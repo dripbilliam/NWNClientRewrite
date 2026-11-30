@@ -5,6 +5,7 @@ const Gameplay=preload("res://systems/native_gameplay_ui.gd")
 const Talk=preload("res://systems/native_data/talk_text.gd")
 const Receipt=preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
 const Overhead=preload("res://systems/native_overhead_speech.gd")
+const Encoding=preload("res://systems/native_data/native_text_encoding.gd")
 class Chat extends Node:
 	var rows: Array=[]
 	func append_message(value: Dictionary) -> void:rows.append(value.duplicate(true))
@@ -29,13 +30,14 @@ func check(value: bool,label: String) -> void:
 	if not value:failures.append(label)
 static func tlk(values: Array) -> PackedByteArray:
 	var size:=20+values.size()*40
-	for value in values:size+=str(value).to_ascii_buffer().size()
+	for value in values:size+=value.size() if value is PackedByteArray else str(value).to_ascii_buffer().size()
 	var data:=PackedByteArray();data.resize(size);var magic:="TLK V3.0".to_ascii_buffer()
 	for at in magic.size():data[at]=magic[at]
 	var offset:=20+values.size()*40;var relative:=0
 	data.encode_u32(8,0);data.encode_u32(12,values.size());data.encode_u32(16,offset)
 	for index in values.size():
-		var bytes:=str(values[index]).to_ascii_buffer();var at:=20+index*40
+		var bytes: PackedByteArray=values[index] if values[index] is PackedByteArray else str(values[index]).to_ascii_buffer()
+		var at:=20+index*40
 		data.encode_u32(at,1);data.encode_u32(at+28,relative);data.encode_u32(at+32,bytes.size())
 		for byte in bytes.size():data[offset+relative+byte]=bytes[byte]
 		relative+=bytes.size()
@@ -65,6 +67,7 @@ func run() -> void:
 	var colored:="<c"+String.chr(1)+String.chr(254)+String.chr(1)+">Tint</c>"
 	var row: Dictionary=ui.speech(message(1,{"text":colored}))
 	check(row.text=="Tint" and row.rich.spans.any(func(span):return span.get("text","")=="Tint" and span.has("color")),"Literal native color commands still reach the font-markup projection")
+	check(ui.speech(message(1,{"text":colored}),{},true).speechDiagnostic=="Speaker: [Talk] "+colored+" ","The diagnostic retains the raw markup passed to the native emitter")
 	check(ui.text.base.open_bytes(tlk(["<CUSTOM12>","", "<<FirstName>"])) and ui.text.publish_native_family(false,true),"Reference fixtures use an actual loaded native TLK pair")
 	row=ui.speech(message(15,{"strRef":0}))
 	check(row.text=="<CUSTOM12>" and row.system,"Channel15 base TLK parseFlag0 remains raw in the system log")
@@ -83,9 +86,23 @@ func run() -> void:
 	check(ui.chat.rows.size()==1 and ui.chat.rows[0].text=="Hidden Context","Channel12 logs its independently BC0-parsed localized body")
 	check(ui.text.parses.size()==2 and ui.text.parses[0].state.nativeBC==1 and ui.text.parses[1].state.nativeBC==0,"Channel12 still executes the unused BC1 copy before the BC0 log copy")
 	check(queued.speechText.overhead.body==" Context" and event==unchanged,"Suppressed copy is separate and the received packet is unchanged")
+	row=ui.speech(event,queued.speechText,true)
+	check(row.text=="Hidden Context" and row.speechDiagnostic=="Speaker: [Talk] <Start>Hidden<Stop> <FirstName> ","The separate diagnostic uses the pre-ParseStr copy on channel12")
 	ui.text.parses.clear();ui.text.overrides[2]="<<FirstName>";event=message(12,{"strRef":2,"gender":1})
 	receipt=Receipt.capture(event,ui.text,ui.overhead_context());row=ui.speech(event,receipt)
 	check(row.text=="Context" and ui.text.parses.size()==3,"Channel12 override performs initial fetch parse and both explicit copies")
 	check(ui.text.parses[0].state.gender==1 and not ui.text.parses[0].state.has("context") and ui.text.parses[1].state.gender==0 and ui.text.parses[2].state.gender==0,"Localized initial wire gender remains separate from both context-derived copy genders")
+	var cyrillic:=PackedByteArray([0xcf,0xf0,0xe8,0xe2,0xe5,0xf2])
+	Encoding.legacy_codepage=1251
+	ui.text.overrides.clear()
+	check(ui.text.base.open_bytes(tlk([cyrillic])) and ui.text.publish_native_family(false,true) and ui.text.raw({"strRef":0})=="Привет","The override decodes actual legacy format TLK rows")
+	var projected:=Encoding.decode(cyrillic).get("text")
+	for channel in [1,12]:
+		event=message(channel,{"text":projected})
+		event.nativeTextEvent.nativeByteProjection="windows-1252"
+		check(ui.speech(event).get("text")=="Привет","Wire text shows the chosen codepage in log channel %d"%channel)
+	check(ui.speech(message(1,{"text":"Déjà, 日本語"})).get("text")=="Déjà, 日本語","Already-decoded Unicode bypasses the override")
+	check(ui.text.parse_native("Déjà").get("body")=="Déjà" and ui.text.parse_native_bytes(cyrillic).get("body")=="Привет","The original parser receives the bytes while decoded string inputs retain their codepoints")
+	Encoding.legacy_codepage=0
 	ui.close();ui.queue_free();await process_frame
 	var file:=FileAccess.open(report,FileAccess.WRITE);file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"literalChannels":13,"scope":"Actual Gameplay literal-channel log projection, reference15 base/override/empty semantics, localized12 initial/BC1/BC0 order, independent context gender and absence of ordinary popup. Controlled received fields/TLK bytes; no optional word filter, server/GPU/native pixels or prefix/name native-provider claim."}));file.close();print("NATIVE_SPEECH_LOG_BODIES ",checks," checks, ",failures.size()," failures");quit(0 if failures.is_empty() else 1)

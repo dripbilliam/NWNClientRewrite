@@ -22,7 +22,7 @@ func run() -> void:
 	text.tables={"classes":{"orderedRows":[{"Name":16777217,"Short":16777218}]},"ruleset":{"orderedRows":[{"Label":"CHARGEN_ABILITY_NEUTRAL_VALUE","Value":"8"}]}}
 	text.overrides={16777217:"Server custom class",16777218:"SCC"}
 	var painter:=Painter.new(); surface.add_child(painter); painter.configure_source(catalog,ProjectSettings.globalize_path("user://native-prepared-v2"))
-	ui=Lobby.new(); surface.add_child(ui); ui.request.connect(func(message):requests.append(message.duplicate(true))); ui.configure_native(painter,text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2")); native=ui.native_chooser
+	ui=Lobby.new(); surface.add_child(ui); ui.preferences.save(false); ui.request.connect(func(message):requests.append(message.duplicate(true))); ui.configure_native(painter,text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2")); native=ui.native_chooser
 	check(await wait_until(func():return native.layout_ready or not native.failure.is_empty()),"Original chooser layout prepares without a world or JS rendering")
 	check(native.failure.is_empty(),"Original model attachments validate: "+native.failure)
 	if native.layout_ready:
@@ -34,7 +34,7 @@ func run() -> void:
 		check(native.visible and not ui.window_column.visible and ui.panel.visible,"Admitted character selection replaces the generic chooser with the original frame")
 		check(native.definition.size.is_equal_approx(Vector2(766,527.000244)) and ui.panel.size.is_equal_approx(native.definition.size),"Original panel dimensions remain unscaled")
 		check(native.definition.portrait.size.is_equal_approx(Vector2(16,25)),"The original row portrait is16x25, not a stretched32x40 substitute")
-		check(native.row_keys==["server:a","server:z"] and not native.show_pregenerated,"Rows sort case-insensitively and supplied pregenerated entries default hidden")
+		check(native.row_keys==["server:a","server:z"] and not native.show_pregenerated,"Rows sort case-insensitively and honor the saved filter")
 		check(native.labels["row:classes:server:z"].text.contains("Server custom class"),"Class captions resolve active server tables and custom TLK")
 		await row_down("server:z")
 		check(requests.back().kind=="lobby-choose" and requests.back().key=="server:z" and requests.back().connection==1 and requests.back().requestId>0,"Original row mouse-down sends a scoped catalog identity and selection nonce")
@@ -67,6 +67,9 @@ func run() -> void:
 		state={"phase":"playing","connected":true}; await present(2)
 		check(not native.visible and not ui.panel.visible,"World entry hides the native chooser and releases its pointer region")
 		state={"phase":"character-selection","canSelect":true,"connected":true,"choices":[{"key":"server:z","label":"Zulu","source":"server","serverSource":17,"portraitRef":"po_clsbard_","classes":[{"id":0}]}],"selected":"server:z","preview":preview_fixture}; await present(3)
+		var frame_key: String=painter.art.models.model_key(native.definition.resource,"")
+		var background: Array=native.get_children().filter(func(child):return child.get_meta("native_gui_art_key","")==frame_key)
+		check(background.size()==1 and background[0].get_index()<native.page.get_index() and native.page.get_index()<native.tabs[0].get_index(),"The chooser draws its record above the opaque background and below the tabs")
 		check(native.record_tabs.size()==4 and native.page.get_index()<native.buttons.playbutton.get_index() and native.page.position.y+native.page.size.y<=native.buttons.playbutton.position.y,"Four original pregame record tabs and the source viewport leave the footer controls visible above the page")
 		if DisplayServer.get_name()!="headless":
 			check(await wait_until(func():return painter.art.waiting.is_empty() and painter.art.models.pending.is_empty() and not painter.art.models.active and painter.fonts.pending.is_empty()),"Original chooser artwork and font preparation settles")

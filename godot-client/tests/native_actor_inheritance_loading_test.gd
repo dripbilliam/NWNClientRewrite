@@ -6,8 +6,8 @@ const Keys=preload("res://systems/native_data/packed_animation_keys.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 class EagerAssets:
 	extends Assets
-	func decode(bytes: PackedByteArray,type: int,decoder: String,cache_path: String,store=null,immutable_source: bool=false) -> Dictionary:
-		return super.decode(bytes,type,"mdl-actor-v2" if decoder in ["mdl-actor-packed-v2","mdl-actor-packed-v3"] else decoder,cache_path,store,immutable_source)
+	func decode(bytes: PackedByteArray,type: int,decoder: String,cache_path: String,store=null,immutable_source: bool=false,known_sha: String="") -> Dictionary:
+		return super.decode(bytes,type,"mdl-actor-v2" if decoder in ["mdl-actor-packed-v2","mdl-actor-packed-v3",Actor.SOURCE_DECODER] else decoder,cache_path,store,immutable_source,known_sha)
 var checks:=0
 var failures: Array=[]
 func check(ok: bool,label: String) -> void:

@@ -48,6 +48,18 @@ func run() -> void:
 	check(sent.any(func(row): return row.get("operation") == "change" and int(row.get("controlId", -1)) == 2 and int(row.get("value", -1)) == 1), "Native popup Down and Enter select exactly the second private choice")
 	check(not popup.visible, "Choosing an entry dismisses the native combo popup")
 	check(not manager.blocks_pointer(outside), "World picking resumes outside the menu after the popup closes")
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_size = root.size
+	root.content_scale_factor = 1.3
+	await process_frame
+	await mouse_at(combo.widget.get_global_rect().get_center())
+	await process_frame
+	var popup_to_viewport := root.get_screen_transform().affine_inverse() * popup.get_screen_transform()
+	var scaled_outside := popup_to_viewport * (popup.get_visible_rect().end - Vector2(5, 5))
+	check(popup.visible and not window.get_global_rect().has_point(scaled_outside) and manager.blocks_pointer(scaled_outside), "At 130 percent scale the embedded dropdown captures pointer input outside its parent")
+	popup.hide()
+	root.content_scale_factor = 1.0
+	await process_frame
 	await mouse_at(color.widget.get_global_rect().get_center()); await process_frame
 	var picker: PopupPanel = color.widget.get_popup()
 	check(picker.visible, "A real native GUI click opens the color picker")

@@ -36,8 +36,22 @@ func run() -> void:
 	check(sent.back().operation == "equip" and sent.back().slot == 16, "Equip drop requests the actual slot rather than predicting ownership")
 	panel.repository.drop_global(drag, panel.repository.global_position + Vector2(125, 85))
 	check(sent.back().operation == "move" and sent.back().x == 3 and sent.back().y == 2, "Backpack drop transmits original grid coordinates")
+	var anchored := drag.duplicate()
+	anchored.grabCell = Vector2i(0,1)
+	var repository: Control = panel.repository
+	check(panel.repository._can_drop_data(Vector2(125,85),anchored) and panel.repository.drop_outline == Rect2i(3,1,1,3), "Three-cell drag highlights its full footprint from the grabbed cell")
+	var requests_before_invalid := sent.size()
+	panel.repository.drop_global(anchored,repository.get_global_transform()*Vector2(125,5))
+	check(sent.size()==requests_before_invalid and not panel.repository.drop_outline_valid, "A clipped footprint highlights invalid placement and sends no move")
+	panel.repository.bottom_origin=true
+	panel.repository.drop_global(anchored,repository.get_global_transform()*Vector2(125,85))
+	check(sent.back().x==3 and sent.back().y==2, "Bottom-origin drop uses the footprint's bottom cell")
+	panel.repository.bottom_origin=false
+	repository.notification(Control.NOTIFICATION_DRAG_END)
+	check(not panel.repository.drop_outline.has_area(), "Drag retirement clears the repository highlight")
 	var old_button: Button = panel.buttons[0]
 	data.viewId = 2
+	data.items[0].x = 1
 	panel.receive(data)
 	var count := sent.size()
 	var click := InputEventMouseButton.new()

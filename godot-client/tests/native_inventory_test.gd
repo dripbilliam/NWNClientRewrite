@@ -47,7 +47,7 @@ func run() -> void:
 			if selected.kind=="armor" and armor.is_empty(): armor=source
 			if selected.kind=="flat" and flat.is_empty(): flat=source
 		for pixel in source.pixels:
-			var result:=Palette.new().prepare(catalog,str(pixel.name),pixel.palette,"",true)
+			var result:=Palette.new().prepare(catalog,str(pixel.name),pixel.palette,"","pal_armor02")
 			check(str(result.get("error","")).is_empty(),"Native original icon PLT preparation")
 			if str(result.get("error","")).is_empty(): check(Cache.digest(result.value.mips[0].data)==pixel.sha256,"Exact original icon metal palette RGBA pixels")
 	check(not armor.is_empty() and not flat.is_empty(),"Original icon corpus includes armor and flat icons")

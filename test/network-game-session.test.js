@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {EventEmitter} from 'node:events';
 import {NetworkGameSession} from '../electron/network_game_session.mjs';
-import {cancelActionRequest} from '../src/network_player_requests.js';
+import {cancelActionRequest,useObjectRequest} from '../src/network_player_requests.js';
 import {writeGff,gffRecord} from '../src/gff_writer.js';
 import {RESOURCE_TYPE} from '../src/resource_archive.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../src/network_spell_input.js';
@@ -12,6 +12,7 @@ import {associateCommandRequest,quickChatRequest} from '../src/network_associate
 import {itemUseRequest} from '../src/network_item_input.js';
 import {restRequest,characterSheetRequest,journalWindowRequest,playerAttitudeRequest,effectIconGuiRequest,chatFocusGuiRequest,chatReplyGuiRequest,skillDescriptionGuiRequest} from '../src/network_hud_input.js';
 import {chatRequest} from '../src/network_chat_input.js';
+import {NativeMessageReader} from '../src/native_message.js';
 
 const capture=JSON.parse(fs.readFileSync(new URL('../backups/animations/local-network-peer-v2.json',import.meta.url)));
 const wireMessage=kind=>structuredClone(capture.transport.messages.find(m=>m.kind===kind));
@@ -104,6 +105,24 @@ test('HUD requests use controlled session and live player lookup, leaving all ca
  for(const change of [{areaGeneration:1},{actorId:1},{areaId:0}])await assert.rejects(s.rest({...base,...change}));await assert.rejects(s.hudPanel({...base,panel:'map',open:true}));await assert.rejects(s.playerAttitude({...base,playerId:8,likes:false}));assert.equal(h.sent.length,5);
 });
 
+test('Pause sends only the stock toggle under the current controlled scope', async () => {
+ const h = harness();
+ const s = h.session;
+ const actor = {id:0x80000005,areaId:0x80000001,objectType:5};
+ s.phase = 'playing';
+ s.areaReadySent = true;
+ s.areaGeneration = 2;
+ s.world.areaId = actor.areaId;
+ s.world.localObjectId = actor.id;
+ s.world.registry.addObjectAtPos(actor.id,actor);
+ const scope = {actorId:actor.id,areaId:actor.areaId,areaGeneration:2};
+ assert.deepEqual(await s.togglePause(scope), {sent:true,serverAcknowledged:false});
+ assert.deepEqual(h.sent, [[112,6,24]]);
+ for (const stale of [{actorId:5},{areaId:1},{areaGeneration:1}]) await assert.rejects(s.togglePause({...scope,...stale}));
+ assert.deepEqual(h.sent, [[112,6,24]]);
+ assert.deepEqual(s.world.registry.get(actor.id), actor);
+});
+
 test('examination uses current canonical targets including owned inventory, rejecting stale scope and foreign items',async()=>{
  const h=harness(),s=h.session,actor={id:0xffffffff,areaId:0x80000001,objectType:5};s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;s.world.areaId=actor.areaId;s.world.localObjectId=actor.id;s.world.registry.addObjectAtPos(actor.id,actor);const target={id:0x80000002,areaId:actor.areaId,objectType:10},item={id:0x80000003,objectType:6,inventoryLocation:{ownerId:actor.id},item:{identified:0}};s.world.registry.addObjectAtPos(target.id,target);s.world.registry.addObjectAtPos(item.id,item);const base={actorId:actor.id,areaId:actor.areaId,areaGeneration:2},before=structuredClone(item);await s.examine({...base,targetId:target.id});await s.examine({...base,targetId:item.id});assert.equal(h.sent.length,2);assert.deepEqual(item,before);for(const change of [{actorId:1},{areaId:0},{areaGeneration:1},{targetId:123}])await assert.rejects(s.examine({...base,targetId:target.id,...change}));item.inventoryLocation.ownerId=123;await assert.rejects(s.examine({...base,targetId:item.id}));item.equipmentOwnerId=actor.id;await s.examine({...base,targetId:item.id});assert.equal(h.sent.length,3);
 });
@@ -111,6 +130,29 @@ test('chat-focus GUI events retain original mode IDs and controlled-scope admiss
  const h=harness(),s=h.session,actor={id:0xffffffff,areaId:0x80000001,objectType:5};s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;s.world.areaId=actor.areaId;s.world.localObjectId=actor.id;s.world.registry.addObjectAtPos(actor.id,actor);const base={areaId:actor.areaId,areaGeneration:2,actorId:actor.id,panel:'chat-focus',mode:2},before=structuredClone(actor);
  for(const revision of [34,35])for(const open of [false,true]){s.serverBuild={number:8193,revision,postfix:0};await s.hudPanel({...base,open});assert.deepEqual(h.sent.at(-1),[...chatFocusGuiRequest({mode:2,focused:open,includePosition:revision>=35})]);}
  for(const change of [{actorId:1},{areaId:0},{areaGeneration:1},{mode:5},{mode:-1},{open:1}])await assert.rejects(s.hudPanel({...base,open:true,...change}));assert.deepEqual(actor,before);assert.equal(h.sent.length,4);
+});
+test('Quick Chat menu emits stock GUI events before any voice, scoped to the current actor',async()=>{
+ const h=harness(),s=h.session,actor={id:42,areaId:77,objectType:5};s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;s.world.areaId=actor.areaId;s.world.localObjectId=actor.id;s.world.registry.addObjectAtPos(actor.id,actor);
+ const base={areaId:77,areaGeneration:2,actorId:42,panel:'quick-chat-menu',open:true};
+ for(const revision of [34,35]){
+  s.serverBuild={number:8193,revision,postfix:0};const start=h.sent.length;
+  await s.hudPanel({...base,operation:'open',selection:0});
+  await s.hudPanel({...base,operation:'select',selection:87});
+  await s.hudPanel({...base,operation:'select',selection:69,quickChat:0});
+  await s.hudPanel({...base,open:false,operation:'dismiss',selection:0});
+  const [open,category,phrase,voice,dismiss]=h.sent.slice(start);
+  assert.deepEqual(voice,[...quickChatRequest({quickChat:0})]);assert.equal(h.sent.length-start,5);
+  for(const [packet,event,selection] of [[open,18,0],[category,19,87],[phrase,19,69],[dismiss,20,0]]){
+   assert.deepEqual(packet.slice(0,3),[112,53,1]);const bytes=Uint8Array.from(packet.slice(3)),r=new NativeMessageReader(1);assert.equal(r.setReadMessage(bytes,bytes.length,0xffffffff,1),1);
+   assert.deepEqual([r.readWord(),r.readWord(),r.readObjectIdClient()],[event,selection,0x7f000000]);
+   if(revision===35)assert.deepEqual([r.readFloat(),r.readFloat(),r.readFloat()],[0,0,0]);
+   assert.equal(r.messageReadOverflow(),0);assert.equal(r.messageReadUnderflow(),0);
+  }
+ }
+ for(const change of [{actorId:1},{areaGeneration:1},{open:false},{selection:0},{selection:256},{quickChat:-1},{operation:'open',selection:0},{operation:'invalid'}])await assert.rejects(s.hudPanel({...base,operation:'select',selection:69,quickChat:0,...change}));
+ assert.equal(h.sent.length,10);
+ const send=h.peer.sendGameMessage;h.peer.sendGameMessage=async packet=>{await send(packet);s.areaGeneration++;};
+ await assert.rejects(s.hudPanel({...base,operation:'select',selection:69,quickChat:0}));assert.equal(h.sent.length,11);
 });
 test('chat replies resolve current controlled player targets and account Tells retain current identity',async()=>{
  const h=harness(),s=h.session,actor={id:0xffffffff,areaId:0x80000001,objectType:5};s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;s.world.areaId=actor.areaId;s.world.localObjectId=actor.id;s.world.registry.addObjectAtPos(actor.id,actor);
@@ -146,6 +188,9 @@ test('container use, close/page and transfers preserve server ownership and reje
  const h=harness(),s=h.session,actor={id:0xffffffff,areaId:0x80000001,objectType:5,replicated:{position:[1,2,0]}},bag={id:0x80000002,objectType:6,item:{baseItem:66},inventoryLocation:{ownerId:actor.id,channel:'R'}},item={id:0x80000003,objectType:6,item:{},inventoryLocation:{ownerId:actor.id,channel:'R'}};s.phase='playing';s.areaReadySent=true;s.areaGeneration=2;s.world.areaId=actor.areaId;s.world.localObjectId=actor.id;for(const o of [actor,bag,item])s.world.registry.addObjectAtPos(o.id,o);const base={areaId:actor.areaId,areaGeneration:2,actorId:actor.id},before=structuredClone(item);
  await s.interact({...base,targetId:bag.id,action:'object.use'});assert.deepEqual(h.sent.at(-1).slice(0,3),[112,6,11]);assert.equal(s.world.containers.size,0);await assert.rejects(s.itemAction({...base,itemId:item.id,operation:'move',destinationId:bag.id}));
  s.world.apply({kind:'container-status',targetId:bag.id,primary:1});await s.itemAction({...base,itemId:item.id,operation:'move',destinationId:bag.id});assert.deepEqual(h.sent.at(-1).slice(0,3),[112,12,9]);assert.deepEqual(item,before);item.inventoryLocation={ownerId:bag.id,channel:'C'};await s.examine({...base,targetId:item.id});await s.itemAction({...base,itemId:item.id,operation:'move',destinationId:actor.id});assert.equal(item.inventoryLocation.ownerId,bag.id);
+ const containerUse={...base,targetId:bag.id,operation:'use'};const containerView=structuredClone(s.world.inventories.get('C'));
+ await s.containerInput(containerUse);assert.deepEqual(h.sent.at(-1),[...useObjectRequest({targetId:bag.id,flag0:false,flag1:false})]);assert.equal(s.world.containers.get('C'),bag.id);assert.deepEqual(s.world.inventories.get('C'),containerView);
+ for(const change of [{actorId:1},{areaGeneration:1},{targetId:123}])await assert.rejects(s.containerInput({...containerUse,...change}));
  await s.containerInput({...base,targetId:bag.id,operation:'next'});assert.deepEqual(h.sent.at(-1),[112,25,2]);await s.containerInput({...base,targetId:bag.id,operation:'close'});assert.equal(s.world.containers.get('C'),0x7f000000);assert.equal(item.inventoryLocation.ownerId,bag.id);for(const change of [{actorId:1},{areaGeneration:1},{targetId:123}])await assert.rejects(s.containerInput({...base,targetId:bag.id,operation:'next',...change}));s.world.apply({kind:'container-status',targetId:0x7f000000,primary:1});await assert.rejects(s.itemAction({...base,itemId:item.id,operation:'move'}));
 });
 
@@ -379,6 +424,11 @@ test('movement requires the current area and controlled creature; requests never
  await assert.rejects(h.session.walkTo({areaId,areaGeneration:areaGeneration-1,position:[6,2,0]}),/not ready/);
  const start=h.sent.length;assert.deepEqual(await h.session.walkTo({areaId,areaGeneration,position:[6,2,0],run:true}),{sequence:1});assert.deepEqual(h.sent.at(-1).slice(0,3),[112,6,1]);assert.equal(h.sent.length,start+1);assert.deepEqual(actor,before);
  h.session.movementSequences.set(actor.id,255);assert.deepEqual(await h.session.walkTo({areaId,areaGeneration,position:[6,3,0],run:false}),{sequence:0});assert.deepEqual(actor,before);
+ actor.playerState={...actor.playerState,playerFlags:0x80};
+ h.session.movementSequences.set(actor.id,255);await h.session.walkTo({areaId,areaGeneration,position:[6,3,0],run:true});
+ const forcedWalk=h.sent.at(-1);
+ h.session.movementSequences.set(actor.id,255);await h.session.walkTo({areaId,areaGeneration,position:[6,3,0],run:false});
+ assert.deepEqual(forcedWalk,h.sent.at(-1));
  await h.session.disconnect();await assert.rejects(h.session.walkTo({areaId,areaGeneration,position:[6,3,0]}),/not ready/);
 });
 

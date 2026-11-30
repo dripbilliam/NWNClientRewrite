@@ -2,16 +2,71 @@ extends SceneTree
 const World=preload("res://systems/native_render/live_world.gd")
 const Actor=preload("res://systems/native_data/combat_actor.gd")
 const Fixture=preload("res://tests/native_combat_handoff_test.gd")
+const Audio=preload("res://systems/world_audio.gd")
 var checks:=0
 var failures: Array=[]
 var fake_ms:=1000
 class Body extends Node3D:
 	var rigs
 	func retire() -> void: queue_free()
+class AudioFixture extends Node:
+	var world_audio: Audio
 func check(ok: bool,label: String) -> void:
 	checks+=1
 	if not ok: failures.append(label)
+func advance(world,frames: int) -> void:
+	for index in frames:
+		fake_ms+=17
+		world._process(1.0/60.0)
 func _initialize() -> void: call_deferred("run")
+func whirlwind_checks(world: World) -> void:
+	var fixture:=AudioFixture.new()
+	world.add_child(fixture)
+	fixture.world_audio=Audio.new()
+	fixture.add_child(fixture.world_audio)
+	fixture.world_audio.set_process(false)
+	world.effects=fixture
+	var cues: Array=[]
+	world.whirlwind_feedback.connect(func(message,epoch):cues.append([message,epoch,fixture.world_audio.voices.size()]))
+	var engine=world.combat.engine
+	var source_plays: int=world.instances[1].rigs.played.size()
+	var before: int=engine.stats.reactions
+	var point: Vector3=world.instances[1].global_position
+	var hit:={"action":"whirlwind-reaction","id":2,"lifetime":20,"sourceId":1,"sourceLifetime":10,
+		"record":{"targetId":2,"reaction":14,"reactionDuration":250,"result":2,"weaponAttackType":1}}
+	var cue:={"action":"whirlwind-cue","id":1,"lifetime":10,"improved":true}
+	world.receive_combat({"generation":6,"areaId":42,"serial":2,"events":[hit,cue]})
+	world.combat.update(0.0,world.desired)
+	check(cues.is_empty() and engine.stats.reactions==before,"Old area Whirlwind never reaches the world owners")
+	world.receive_combat({"generation":7,"areaId":42,"serial":2,"events":[hit,cue]})
+	world.combat.update(0.0,world.desired)
+	var reaction: Dictionary=world.instances[2].rigs.played.back()
+	check(engine.stats.reactions==before+1 and reaction.animation in [13,15,16,213,214,215] and is_equal_approx(reaction.speed,4.0),
+		"Stock selector remaps and schedules the victim reaction with the received duration")
+	check(world.instances[1].rigs.played.size()==source_plays and int(engine.states[1].attackType)==65535,
+		"The source selector runs without queuing its discarded attacker clip")
+	check(cues.size()==1 and cues[0]==[{"kind":"whirlwind-feedback","sourceId":1,"sourceLifetime":10,"improved":true},7,1],
+		"The world publishes the improved caption receipt after scheduling sound")
+	if not fixture.world_audio.voices.is_empty():
+		var voice: Dictionary=fixture.world_audio.voices.values()[0]
+		check(voice.name=="cb_whirlwind" and voice.profile.positional and voice.profile.priority==13 and voice.delay==750 and voice.position==[point.x,-point.z,point.y],
+			"The existing positional audio owner receives the native priority, delay and coordinates")
+	else:
+		check(false,"The existing positional audio owner receives the Whirlwind cue")
+	fake_ms+=300
+	world.combat.update(0.0,world.desired)
+	hit.sourceLifetime=9
+	cue.lifetime=9
+	var draws: int=engine.selector.draws
+	world.receive_combat({"generation":7,"areaId":42,"serial":3,"events":[hit,cue]})
+	world.combat.update(0.0,world.desired)
+	check(cues.size()==1 and fixture.world_audio.voices.size()==1 and engine.selector.draws==draws,
+		"A replaced source produces no selector, caption or sound")
+	check(engine.stats.reactions==before+2 and int(engine.states[2].visual)==14,
+		"The independently admitted victim still plays its unmodified reaction")
+	world.effects=null
+	fixture.free()
+
 func run() -> void:
 	var output:=""
 	for arg in OS.get_cmdline_user_args():
@@ -45,6 +100,35 @@ func run() -> void:
 	for index in 8: fake_ms+=16; world._process(1.0/60.0)
 	check(int(state.visual) in [200,201,202] and int(world.instances[1].rigs.played.size())==requests,"Repeated attack-base observations retain one actual cue without gait replay")
 	check(int(world.motion.objects[1].facingTarget)==2,"Attack handoff retains the exact received facing owner")
+	var resting: Dictionary=sources[0].duplicate(true)
+	resting.replicated.merge({"animation":1.0,"field8D6":0.0,"facingTarget":2130706432.0,"path":[]},true)
+	resting.playerState={"actionQueue":[]}
+	world.receive_delta([resting],[],1)
+	world.observe_movement([{"id":1,"revision":3,"created":false,"initial":resting.replicated,"changes":{"animation":1,"path":[],"facingTarget":2130706432}}])
+	world._process(1.0/60.0)
+	check(int(state.visual) in [200,201,202] and int(state.base)==0,"A final swing still plays with a neutral resting base when combat clears")
+	fake_ms+=1500; world._process(1.0/60.0)
+	check(int(state.visual)==0 and int(world.motion.objects[1].animation)==1 and int(resting.replicated.animation)==1,"The controlled rig rests after the swing while the server code remains ready")
+	advance(world,120)
+	check(int(state.visual)==0,"Repeated ready observations do not raise the cleared character's weapon")
+	var engaged: Dictionary=resting.duplicate(true)
+	engaged.replicated.field8D6=2
+	engaged.replicated.facingTarget=2
+	engaged.playerState.actionQueue=[{"type":3,"group":1}]
+	world.receive_delta([engaged],[],1)
+	world.observe_movement([{"id":1,"revision":4,"created":false,"initial":engaged.replicated,"changes":{"animation":1,"facingTarget":2}}])
+	advance(world,120)
+	check(int(state.visual)==1,"A new attack and facing target restore the ready stance")
+	var idle: Dictionary=resting.duplicate(true)
+	idle.replicated.animation=0
+	world.receive_delta([idle],[],1)
+	world.observe_movement([{"id":1,"revision":5,"created":false,"initial":idle.replicated,"changes":{"animation":0,"facingTarget":2130706432}}])
+	world._process(1.0/60.0)
+	world.receive_delta([resting],[],1)
+	world.observe_movement([{"id":1,"revision":6,"created":false,"initial":resting.replicated,"changes":{"animation":1}}])
+	advance(world,120)
+	check(int(state.visual)==1,"A standalone ready pose after an explicit neutral update remains valid")
+	whirlwind_checks(world)
 	world.close(); check(world.combat.engine.states.is_empty() and world.motion.objects.is_empty(),"World close releases presentation and native path owners")
 	world.free(); await process_frame; await process_frame
-	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"Actual LiveWorld raw movement/combat -> native motion -> pose fourth-arg -> retained-base scheduler -> captured private playback; authored source state, no server/render/pixel claim."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)
+	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"LiveWorld movement and combat observations through native motion, retained-base scheduling and captured playback."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)

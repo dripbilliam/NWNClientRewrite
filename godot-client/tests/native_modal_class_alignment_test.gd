@@ -71,6 +71,29 @@ func run() -> void:
 		accept[0]=true;reopen[0]=true;await click(surface,alignment.buttons.okbutton)
 		check(alignment_calls.size()==2 and alignment.available() and front.scope==[903,3] and alignment.modal_owner_ticket.scope==front.ticket,"Reentrant accepted callback preserves replacement Alignment scope/ticket")
 		front.dismiss();check(ui.modal_order.snapshot().records.is_empty() and not ui.modal_order.snapshot().membership_available,"Actual frontend retirement clears leases while complete coverage stays unavailable")
+		identity=[904,4]
+		var order: Array=[true]
+		var build_count: Array=[0]
+		var source_choices:=func() -> Dictionary:
+			build_count[0]+=1
+			var model:=class_model()
+			if not order[0]: model.entries.reverse()
+			return model
+		front.begin(identity,{"classBase":4},[])
+		front.bind_classes(identity,{},true,text,painter.art,class_commit,source_choices)
+		check(build_count[0]==0,"Binding the Class screen leaves sorting to the actual list construction")
+		order[0]=false
+		front.open_child("classbutton")
+		await frames()
+		check(build_count[0]==1 and classes.state.selected_class()==99,"Opening Class reads the latest order before building rows")
+		order[0]=true
+		await frames()
+		check(build_count[0]==1 and classes.state.selected_class()==99,"An open Class list keeps its rows until the next construction")
+		await click(surface,classes.buttons.cancelbutton)
+		front.open_child("classbutton")
+		await frames()
+		check(build_count[0]==2 and classes.state.selected_class()==4,"Reopening Class builds the current order with the same class IDs")
+		front.dismiss()
 	info.close();info.free();popup_canvas.free();ui.close();ui.free();painter.close();painter.free();text.close();surface.queue_free();await frames(4)
 	var result:={"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"Actual Gameplay/creator Class/Alignment factories and installed source input with authored choices/commit/reentry, controlled art/fonts. No full draft rule, level-up, server/GPU/build/pixel or complete modal coverage acceptance."}
 	var file:=FileAccess.open(args.report,FileAccess.WRITE);file.store_string(JSON.stringify(result,"  ")+"\n");file.close();print("MODAL_CLASS_ALIGNMENT ",JSON.stringify(result));quit(0 if failures.is_empty() else 1)

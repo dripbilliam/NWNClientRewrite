@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
 import {serverDiscoveryRequest,serverInfoRequest,serverDetailsRequest,readServerQueryResponse,readServerInfoAdvertisement} from '../src/server_discovery.js';
+import {queryNetworkServer} from '../electron/server_browser.mjs';
 const capture=JSON.parse(fs.readFileSync(new URL('../backups/animations/local-server-query-v1.json',import.meta.url)));
 
 test('extended BNDS/BNDR uses original length-prefixed strings and signed game-type tail',()=>{
@@ -44,6 +46,32 @@ test('query strings preserve explicit byte lengths, CP1252 and native leading-NU
  bytes[9]=0;assert.equal(readServerQueryResponse(bytes).serverName,'');
  assert.throws(()=>serverDiscoveryRequest(0),/port/);assert.throws(()=>serverInfoRequest(65536),/port/);
  assert.throws(()=>serverDiscoveryRequest(5121,-1),/section/);
+});
+
+test('the loopback browser query uses the selected legacy decoder for server captions only',async()=>{
+ const socket=dgram.createSocket('udp4');
+ await new Promise((resolve,reject)=>{socket.once('error',reject);socket.bind(0,'127.0.0.1',resolve);});
+ try{
+  const {port}=socket.address();
+  const caption=Buffer.from('cff0e8e2e5f2','hex');
+  const info=Buffer.from(capture.responses.find(row=>row.type==='info').hex,'hex');
+  const discovery=Buffer.from(capture.responses.find(row=>row.type==='discovery').hex,'hex').subarray(0,9);
+  const tail=info.subarray(20+info[19]);
+  info[19]=caption.length;
+  discovery[8]=caption.length;
+  socket.on('message',(data,peer)=>{
+   const tag=data.toString('ascii',0,4);
+   if(tag==='BNXI')socket.send(Buffer.concat([info.subarray(0,20),caption,tail]),peer.port,peer.address);
+   if(tag==='BNES')socket.send(Buffer.concat([discovery,caption]),peer.port,peer.address);
+  });
+  const settings={host:'127.0.0.1',port,timeout:1000};
+  const western=await queryNetworkServer(settings);
+  const overridden=await queryNetworkServer({...settings,legacyCodepage:1251});
+  assert.equal(western.serverName,'Ïðèâåò');
+  assert.equal(overridden.serverName,'Привет');
+  assert.equal(overridden.moduleName,'Привет');
+  assert.deepEqual(overridden.advertisement,western.advertisement);
+ }finally{await new Promise(resolve=>socket.close(resolve));}
 });
 
 test('public BNXR resource advertisement preserves native URL/hash and flags/language order',()=>{

@@ -5,9 +5,8 @@ const Creatures=preload("res://systems/native_render/creature_stream.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const Hub=preload("res://systems/native_render/reference_assets.gd")
-class TestWorld:
-	extends World
-	func ready_for_admission() -> bool: return not closed and not retiring and stats.errors.is_empty()
+const Terrain=preload("res://systems/native_render/area_stream.gd")
+const Surface=preload("res://systems/native_render/terrain_surface.gd")
 var checks:=0
 var failures: Array=[]
 func check(ok: bool,reason: String) -> void:
@@ -29,29 +28,50 @@ func run() -> void:
 	write(folder.path_join("auth_parent.mdl"),"newmodel auth_parent\nbeginmodelgeom auth_parent\nnode dummy root\nparent NULL\nendnode\nnode reference marker\nparent root\nrefmodel auth_marker\nreattachable 0\nendnode\nnode emitter source\nparent root\nupdate Fountain\nrender Normal\nblend Normal\ntexture absent_unused\nchunkname auth_chunk\nxgrid 1\nygrid 1\nbirthrate 8\nlifeexp 0.25\nvelocity 0.5\nendnode\nendmodelgeom auth_parent\n")
 	for name in ["placeables","genericdoors","doortypes"]: write(folder.path_join(name+".2da"),"2DA V2.0\n\nModelName\n0 auth_parent\n")
 	var catalog:=Catalog.new(); check(catalog.mount_directory(folder),"Authored production resource catalog mounts")
-	var world:=TestWorld.new(); root.add_child(world); world.set_process(false); world.area_id=1; world.receive([row(2,9),row(3,5)],3)
+	var world:=World.new(); root.add_child(world); world.set_process(false); world.area_id=1; world.receive([row(2,9),row(3,5)],3)
+	world.terrain=Terrain.new(); world.terrain.diagnostics={"errors":[]}; world.add_child(world.terrain); world.terrain.set_process(false)
+	world.surface=Surface.new(); world.surface.table={"fixture":true}; world.add_child(world.surface); world.surface.set_process(false)
 	var camera:=Camera3D.new(); world.add_child(camera); camera.position=Vector3(0,4,7); camera.look_at(Vector3(2,0,0)); camera.current=true
 	var hub:=Hub.new(); world.add_child(hub); hub.configure(catalog,world.pool); world.references=hub; world.set_meta("native_reference_hub",hub)
 	var source:=Assets.new(); world.add_child(source); source.configure(catalog); var bundles: Array=[]; source.completed.connect(func(_id,result):bundles.append(result)); source.request("auth_parent",2002,"actor-model")
 	var deadline:=Time.get_ticks_msec()+10000
 	while bundles.is_empty() and Time.get_ticks_msec()<deadline: await process_frame
 	if bundles.is_empty() or not str(bundles[0].error).is_empty(): check(false,"Native actor source prepares"); source.close(); world.close(); world.queue_free(); quit(1); return
-	var statics:=Objects.new(); statics.admission_parent=world; world.add_child(statics); statics.configure(catalog,world.pool,[row(2,9)],1,"")
+	var statics:=Objects.new(); statics.admission_parent=world; statics.entry_publication_allowed=world.can_publish_entry_object.bind(-1); world.add_child(statics); statics.configure(catalog,world.pool,[row(2,9)],1,"")
 	world.batches.append({"owner":statics,"actors":false,"keys":{2:world.signature(row(2,9))}})
-	var actors:=Creatures.new(); actors.admission_parent=world; world.add_child(actors); actors.assets=Assets.new(); actors.add_child(actors.assets); actors.assets.configure(catalog)
+	var actors:=Creatures.new(); actors.admission_parent=world; actors.entry_publication_allowed=world.can_publish_entry_object; world.add_child(actors); actors.assets=Assets.new(); actors.add_child(actors.assets); actors.assets.configure(catalog)
+	actors.pool=world.pool; actors.controlled_priority=3
 	actors.bundles.auth=bundles[0]; actors.plans=[{"id":3,"kind":5,"position":Vector3(3,0,0),"rotation":0.0,"pieces":[{"key":"auth","model":"auth_parent","anchor":"","follow":true}],"maps":{},"animation":0}]
 	world.batches.append({"owner":actors,"actors":true,"keys":{3:world.signature(row(3,5))}})
 	deadline=Time.get_ticks_msec()+10000
-	while (not statics.done or not actors.done) and Time.get_ticks_msec()<deadline: await process_frame
-	check(statics.done and actors.done and statics.instances.has(2) and actors.actors.has(3),"Actual static and actor stream publication paths prepare complete instances")
-	if not statics.instances.has(2) or not actors.actors.has(3): source.close(); world.close(); world.queue_free(); quit(1); return
-	var static_instance=statics.instances[2]; var actor_instance=actors.actors[3]
-	check(static_instance.get_parent()==world and actor_instance.get_parent()==world and not static_instance.visible and not actor_instance.visible,"Streams attach hidden instances directly to the final world before adoption")
+	while statics.queue.is_empty() and Time.get_ticks_msec()<deadline: await process_frame
+	check(not statics.queue.is_empty() and not actors.bundles.is_empty(),"Object model preparation overlaps the unfinished terrain")
+	check(statics.instances.is_empty() and actors.actors.is_empty() and not world.ready_for_admission(),"Terrain blocks both streams from attaching to the world")
+	world.terrain.done=true
+	await process_frame
+	check(actors.actors.is_empty() and not world.ready_for_admission(),"Walk surfaces still gate first placement and area acknowledgement")
+	world.surface.done=true
+	check(world.ready_for_admission() and not world.ready_for_control(),"Area acknowledgement opens before the selected player arrives")
+	deadline=Time.get_ticks_msec()+10000
+	while not actors.actors.has(3) and Time.get_ticks_msec()<deadline: await process_frame
+	check(actors.actors.has(3) and statics.instances.is_empty(),"The selected player attaches before the earlier ready scenery")
+	if not actors.actors.has(3): source.close(); world.close(); world.queue_free(); quit(1); return
+	var actor_instance=actors.actors[3]
+	check(actor_instance.get_parent()==world and not actor_instance.visible,"Player stream attaches its hidden instance directly to the final world")
+	world._process(0.0)
+	check(world.instances.get(3)==actor_instance and actor_instance.visible and world.entry_player_placed,"Player placement opens subsequent object publication")
+	deadline=Time.get_ticks_msec()+10000
+	while not statics.instances.has(2) and Time.get_ticks_msec()<deadline: await process_frame
+	check(statics.instances.has(2) and statics.done,"Already prepared scenery attaches after the player")
+	if not statics.instances.has(2): source.close(); world.close(); world.queue_free(); quit(1); return
+	var static_instance=statics.instances[2]
+	check(static_instance.get_parent()==world and not static_instance.visible,"Scenery stream attaches directly to the final world before adoption")
 	var static_emitter=static_instance.find_children("native_emitter","Node3D",true,false)[0]; var actor_emitter=actor_instance.find_children("native_emitter","Node3D",true,false)[0]
 	var static_reference=static_instance.find_children("native_reference","Node3D",true,false)[0]; var actor_reference=actor_instance.find_children("native_reference","Node3D",true,false)[0]
 	check(not static_emitter.retired and not actor_emitter.retired and not static_reference.retired and not actor_reference.retired,"Initial native effect/reference owners remain active before admission")
 	world._process(0.0)
 	check(world.instances[2]==static_instance and world.instances[3]==actor_instance and static_instance.visible and actor_instance.visible,"Normal world adoption preserves identity and reveals admitted instances")
+	check(world.stats.admissions.map(func(item):return int(item.id))==[3,2],"Published object order follows terrain, selected player, and then ready scenery")
 	deadline=Time.get_ticks_msec()+10000
 	while not hub.ready() and Time.get_ticks_msec()<deadline: await process_frame
 	deadline=Time.get_ticks_msec()+10000

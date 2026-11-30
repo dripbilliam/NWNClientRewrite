@@ -21,7 +21,9 @@ test('identical scope suppression guards actual setter and keeps all four owner 
  assert.match(session,/refresh_entry_menu_scope\(render_menu,\[session_connection,gameplay_ui\.generation,gameplay_ui\.area_id,gameplay_ui\.controlled_id\]\)/);
 });
 test('independent lobby, readiness, art and key-binding refresh paths remain intact',()=>{
- assert.match(menu,/func observe_lobby\(value: Dictionary\) -> void:\s+lobby_state=value\.duplicate\(true\); update_native\(\)/);
+ const lobby=menu.match(/func observe_lobby\(value: Dictionary\) -> void:[^]*?(?=\nfunc )/)?.[0];
+ assert.ok(lobby);
+ assert.match(lobby,/lobby_state=value\.duplicate\(true\); update_native\(\)/);
  for(const signal of ['native_frame.prepared.connect','native_frame.artwork_ready.connect','video_owner.prepared.connect','key_owner.prepared.connect','observed_bindings.changed.connect'])assert.ok(menu.includes(signal),signal);
  assert.match(menu,/func set_native_scope\(value: Array\) -> void:\s+if value!=native_scope: dismiss\(\)\s+native_scope=value\.duplicate\(\); update_native\(\)/);
 });

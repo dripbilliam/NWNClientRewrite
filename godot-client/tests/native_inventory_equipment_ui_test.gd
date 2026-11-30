@@ -66,7 +66,7 @@ func run() -> void:
 	await click(owner.ui.buttons[11].get_global_rect().get_center())
 	check(owner.ui.selected==11,"Actual pointer selects the authoritative equipped item")
 	await click(owner.ui.buttons[11].get_global_rect().get_center(),MOUSE_BUTTON_RIGHT)
-	check(owner.item_context.wheel.active and owner.item_context.wheel.stage.visible,"Original-slot right click opens the original native item wheel"); owner.item_context.cancel()
+	check(owner.item_context.wheel.active and await wait_for(func():return owner.item_context.wheel.stage.visible),"Original-slot right click opens the original native item wheel"); owner.item_context.cancel()
 	var before:=equipped.duplicate(true); owner.ui.operation(11,"unequip")
 	check(requests.back().kind=="item-action" and requests.back().itemId==11 and requests.back().operation=="unequip" and equipped==before,"Equipment action keeps actual item identity and never predicts a transfer")
 	owner.receive({"kind":"inventory-result","itemId":11,"operation":"unequip","success":false}); owner.refresh()

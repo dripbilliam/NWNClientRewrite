@@ -42,6 +42,11 @@ func run() -> void:
 		var rows: Array=datasets[index]; var digest:=Cache.digest(var_to_bytes(rows))
 		oracle.rows=rows; oracle.last_summary={}; oracle.summary_at=0
 		var expected: Dictionary=oracle.snapshot(); var computed:=Job.calculate(rows)
+		if not rows.is_empty():
+			var walls:=rows.map(func(row):return float(row.wall_ms))
+			walls.sort()
+			check(computed.metrics.wall_ms.p99==walls[ceili(walls.size()*0.99)-1],"Wall p99 uses the native interval percentile: "+str(index))
+			computed.metrics.wall_ms.erase("p99")
 		check(Cache.digest(var_to_bytes(computed.metrics))==Cache.digest(var_to_bytes(expected.metrics)),"Exact original numeric summaries: "+str(index))
 		check(Cache.digest(var_to_bytes(computed.worst_frame))==Cache.digest(var_to_bytes(expected.worst_frame)),"Exact original tie/empty worst frame: "+str(index))
 		check(computed.frames==rows.size() and Cache.digest(var_to_bytes(rows))==digest,"Original window size and immutable caller input: "+str(index))
@@ -54,7 +59,9 @@ func run() -> void:
 	check(job.result.generation==7 and int(job.result.thread)!=OS.get_main_thread_id(),"Worker runs on another thread and preserves generation")
 	check(packet.is_empty() and Cache.digest(var_to_bytes(large))==original_sha,"Worker releases only its copied input window")
 	oracle.rows=large; oracle.last_summary={}; oracle.summary_at=0
-	check(Cache.digest(var_to_bytes(job.result.metrics))==Cache.digest(var_to_bytes(oracle.snapshot().metrics)),"Real worker output remains exactly equal to the previous algorithm")
+	check(job.result.metrics.wall_ms.p99==Job.calculate(large).metrics.wall_ms.p99,"Worker and main path agree on frame p99")
+	job.result.metrics.wall_ms.erase("p99")
+	check(Cache.digest(var_to_bytes(job.result.metrics))==Cache.digest(var_to_bytes(oracle.snapshot().metrics)),"Real worker retains the previous numeric fields")
 	var worker_ms: float=job.result.worker_ms; job=null
 	var profile:=Profile.new(); root.add_child(profile); profile.configure(root); profile.set_process(false); profile.worker_statistics=true; profile.rows=large.duplicate(true)
 	var began:=Time.get_ticks_usec(); var initial: Dictionary=profile.snapshot(); var enqueue_ms:=(Time.get_ticks_usec()-began)/1000.0

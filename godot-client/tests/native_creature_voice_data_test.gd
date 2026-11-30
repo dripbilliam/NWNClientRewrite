@@ -36,6 +36,25 @@ func run() -> void:
 		Voice.play(s,int(c.code),int(c.positional),p)
 		var actual:={"calls":calls,"state":{"delay":s.delay,"sound":s.sound.name if s.sound!=null else null}}; var expected:={"calls":row.calls,"state":row.state}
 		check(same(actual,expected).is_empty(),"Original voice "+JSON.stringify(c)+" "+same(actual,expected))
+	for controlled in [true,false]:
+		var calls: Array=[]
+		var state:={"soundsetId":7,"sound":"old","delay":77}
+		var providers:={"demandSet":func(_id):return {}, "releaseSet":func(_set):pass,
+			"entry":func(_set,code):calls.append(["entry",code]);return {"resRef":"voice"},
+			"exists":func(_name):calls.append(["exists"]);return true,
+			"destroySound":func(id):calls.append(["destroy",id]),
+			"createSound":func(name):calls.append(["create",name]);return "new",
+			"sound3d":func(id,enabled):calls.append(["3d",id,enabled]),
+			"position":func():return [1,2,3],
+			"updateSound":func(id,position,height):calls.append(["position",id,position,height]),
+			"soundPriority":func(id,priority):calls.append(["priority",id,priority]),
+			"controlled":func():return controlled,
+			"playSound":func(id):calls.append(["play",id])}
+		var started:=Voice.play(state,0x112,1,providers,true)
+		check(started and state.sound=="new" and state.delay==0 and calls==[["entry",0x112],["exists"],["destroy","old"],["create","voice"],["3d","new",1],["position","new",[1,2,3],0.0],["priority","new",6 if controlled else 7],["play","new"]],"Original quick-chat preserves the WORD and positions the source before assigning the self or remote priority")
+		calls.clear()
+		providers.exists=func(_name):calls.append(["exists"]);return false
+		check(not Voice.play(state,0x112,1,providers,true) and state.sound=="new" and calls==[["entry",0x112],["exists"]],"A missing quick-chat WAV leaves the current source intact")
 	var bytes:=PackedByteArray(); bytes.resize(68); bytes.fill(0)
 	for i in 8: bytes[i]="SSF V1.0".unicode_at(i)
 	bytes.encode_u32(8,2); bytes.encode_u32(12,40); bytes.encode_u32(40,48); bytes.encode_u32(44,0)

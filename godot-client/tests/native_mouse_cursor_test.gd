@@ -120,6 +120,48 @@ func run() -> void:
 	second.publish(Policy.selection(93),false,1.0)
 	check(packets[-1].name=="gui_mp_custom00u" and packets[-1].id==93 and not cursor.images.has(93),"Custom cursor publication stays isolated from the stock catalog's earlier missing custom image")
 	second.close(); second.free(); override_catalog=null
+	var backend:=Cursor.new()
+	root.add_child(backend)
+	backend.set_process(false)
+	backend.images=cursor.images.duplicate()
+	var shapes: Array=[]
+	backend.hardware_publisher=func(image,shape,hotspot): shapes.append([image,shape,hotspot])
+	backend.publish(Policy.selection(),false,1.0)
+	check(shapes.size()==3 and shapes[0][0].get_data()==cursor.images[1].get_data(),"Hardware mode installs the shipped arrow artwork")
+	backend.set_hardware_enabled(false)
+	shapes.clear()
+	backend.publish(Policy.selection(),true,1.5)
+	backend.place_software_pointer(Vector2(400,400))
+	check(shapes.size()==Input.CURSOR_HELP+1 and shapes[0][0].get_pixel(0,0).a==0.0,"Software cursor hides the system shapes while keeping their input mode")
+	check(backend.software_pointer.visible and backend.software_pointer.texture.get_image().get_data()==cursor.images[2].get_data() and backend.software_pointer.position==Vector2(400,399),"Software cursor uses the original pressed variant and default quad offset")
+	backend.publish_for_pointer(Policy.selection(),{"kind":"native-inventory-item"},2.0)
+	backend.place_software_pointer(Vector2(813,510))
+	check(backend.software_pointer.texture.get_image().get_data()==cursor.images[92].get_data() and backend.software_pointer.position==Vector2(797,494),"Item movement uses the original centered pickup image and quad offset in software mode")
+	if DisplayServer.get_name()!="headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var rendered:=root.get_texture().get_image()
+		var reference: Image=cursor.images[92]
+		var matching_pixels:=0
+		for y in 32:
+			for x in 32:
+				var source:=reference.get_pixel(x,y)
+				if source.a<0.99: continue
+				var pixel:=rendered.get_pixel(797+x,494+y)
+				if absf(pixel.r-source.r)<0.04 and absf(pixel.g-source.g)<0.04 and absf(pixel.b-source.b)<0.04:
+					matching_pixels+=1
+		check(matching_pixels>=16,"The software cursor composites the shipped pickup pixels at the expected viewport position")
+	backend.set_publishing(false)
+	check(not backend.software_pointer.visible and not backend.installed and shapes[-1][0]==null,"Releasing ownership hides the software cursor and restores all system shapes")
+	var retired_publications:=backend.publications
+	backend.publish(Policy.selection(),false,1.0)
+	check(backend.publications==retired_publications,"A non-owning cursor cannot replace the current publisher")
+	backend.set_publishing(true)
+	backend.set_hardware_enabled(true)
+	shapes.clear()
+	backend.publish(Policy.selection(91,true),true,1.5)
+	check(shapes[0][0].get_size()==Vector2i(48,48) and shapes[0][2]==Vector2(24,24) and not backend.software_pointer.visible,"Resuming hardware scales the same pressed image and hotspot without a software overlay")
+	backend.close(); backend.free()
 	if DisplayServer.get_name()!="headless":
 		await process_frame; await RenderingServer.frame_post_draw; root.get_texture().get_image().save_png(output.trim_suffix(".json")+"-scales.png")
 	var before:=cursor.snapshot(); cursor.close()
@@ -127,4 +169,4 @@ func run() -> void:
 	count=packets.size(); cursor.publish(Policy.selection(),false,1.0); cursor.prepared(1,{})
 	check(packets.size()==count,"Closed cursor owner rejects publication and late completion")
 	cursor.free(); slot.free(); inventory.free(); ui_host.free(); owner=null; catalog=null; packets.clear(); await process_frame; await process_frame
-	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"state":before,"temporary_cache":cache,"publicConnections":0,"physical_pointer_changes":0,"scope":"Unchanged original initializer/selection oracle; active-catalog TGA pixels, common world/GUI policy, native publication geometry, cache/missing/stale/teardown. Injected publisher never changes OS cursor. Target/associate/DM/directional policy, exact SDL scaler and interactive original-client comparison remain incomplete."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)
+	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"state":before,"temporary_cache":cache,"publicConnections":0,"physical_pointer_changes":0,"scope":"Unchanged original initializer/selection oracle, active-catalog TGA pixels, hardware shapes, software overlay, cache, fallback and teardown. The graphical run reads the software composited pixels. Injected publishers leave the OS pointer alone."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)

@@ -5,6 +5,7 @@ func row_click(owner,id: String,button: MouseButton=MOUSE_BUTTON_LEFT) -> void:
 	owner.scroller.scroll_vertical=maxi(0,int(row.position.y-owner.scroller.size.y*0.5)); await process_frame; await process_frame
 	await click(row.get_global_rect().get_center(),button)
 func capture(output: String,suffix: String) -> void:
+	if DisplayServer.get_name() == "headless": return
 	await RenderingServer.frame_post_draw; surface.get_texture().get_image().save_png(output.trim_suffix(".json")+suffix+".png")
 func run() -> void:
 	var output:=""; var install:=""
@@ -16,6 +17,7 @@ func run() -> void:
 	var display:=TextureRect.new(); root.add_child(display); display.texture=surface.get_texture(); display.size=root.size; display.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var catalog:=Catalog.new(); check(catalog.mount_install(install),"Original key editor catalog mounts read-only")
 	var ui:=Gameplay.new(); surface.add_child(ui); ui.configure(catalog,install,ProjectSettings.globalize_path("user://native-prepared-v2"),output+".layout.cfg")
+	ui.key_bindings.keyhole_toggle = func(): return true
 	check(await wait_until(func():return ui.tables_ready and ui.inventory.frame_skin.layout_ready and ui.key_bindings.bindings_ready),"Native Keymap, table, font and shared source-art owners prepare")
 	var world:=WorldInput.new(); surface.add_child(world)
 	var menu:=Menu.new(); surface.add_child(menu); menu.layout_path=output+".layout.cfg"; menu.key_bindings=ui.key_bindings
@@ -32,7 +34,7 @@ func run() -> void:
 		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
 		check(editor.visible and not menu.panel.visible and editor.size.distance_to(Vector2(430,447))<0.001,"Actual Controls click opens the complete source-sized key editor")
 		check(editor.page==0 and editor.buttons.tab0.button_pressed and not editor.buttons.tab1.button_pressed,"Opening selects the original first tab without changing bindings")
-		check(editor.row_buttons.has("normal:90") and editor.row_buttons["normal:56"].disabled and editor.row_buttons["normal:56"].tooltip_text.contains("not available"),"Implemented actions can bind while unsupported original actions remain explicit")
+		check(editor.row_buttons.has("normal:90") and not editor.row_buttons["normal:56"].disabled,"Implemented movement and full-zoom actions can bind")
 		check(editor.heading.get_meta("native_font_applied","")=="fnt_galahad14","Original key editor title uses native bitmap font metrics")
 		check(await wait_until(func():return editor.art_ready()),"Original dynamic row state sprites finish publication before visual review")
 		check(editor.row_labels["normal:38"].binding.text=="Right Arrow" and editor.row_labels["normal:38"].binding.get_line_count()==1,"Key-caption terminator does not lift Right Arrow into the preceding row")
@@ -46,6 +48,8 @@ func run() -> void:
 		check(remembered.distance_to(start+Vector2(30,18))<1 and saved.load(menu.layout_path)==OK and saved.get_value("positions","key-settings",Vector2.ZERO)==remembered,"Dragging the original key title saves its independent window position")
 		await click(editor.buttons.tab1.get_global_rect().get_center())
 		check(editor.page==1 and editor.row_buttons.keys().filter(func(id):return str(id).begins_with("hotbar:")).size()==36,"Game tab includes all36 editable hotbar slots after the original source actions")
+		check(not editor.row_buttons["normal:64"].disabled and editor.row_labels["normal:64"].text.text=="Quick Chat","Quick Chat exposes its installed action row")
+		check(not editor.row_buttons["normal:105"].disabled and not editor.row_buttons["normal:106"].disabled,"Both stock backpack tab actions are editable")
 		check(range(36).all(func(index):return not editor.row_buttons["hotbar:"+str(index)].disabled),"All hotbar banks expose real editable controls")
 		await row_click(editor,"hotbar:35")
 		check(ui.key_bindings.capturing and editor.row_labels["hotbar:35"].binding.text.is_empty() and editor.row_labels["hotbar:35"].text.get_theme_color("font_color")==Color(0.8,0.1,0.1),"Actual hotbar click begins capture with original blank/red-caption feedback")
@@ -74,8 +78,108 @@ func run() -> void:
 		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center()); await click(editor.buttons.defaultbutton.get_global_rect().get_center())
 		check(ui.key_bindings.pending.hotbar==ui.key_bindings.hotbar_defaults() and ui.key_bindings.active.hotbar[35].key==0,"Defaults restores every hotbar key in the pending transaction only")
 		await click(editor.buttons.closebutton.get_global_rect().get_center()); check(ui.key_bindings.active.hotbar==ui.key_bindings.hotbar_defaults(),"Close applies restored native defaults to all36 slots")
+		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+		for page_index in 4:
+			await click(editor.buttons["tab"+str(page_index)].get_global_rect().get_center())
+			var expected_rows: Array=[]
+			for entry in ui.key_bindings.pending.normal.rows:
+				if int(entry.page)==page_index: expected_rows.append("normal:"+str(entry.action))
+			check(editor.page==page_index and editor.buttons["tab"+str(page_index)].button_pressed and not expected_rows.is_empty() and editor.row_buttons.keys().filter(func(id):return str(id).begins_with("normal:"))==expected_rows,"Stock page %d exposes the shipped action rows in order"%page_index)
+		await click(editor.buttons.tab2.get_global_rect().get_center()); await row_click(editor,"normal:94")
+		await key(KEY_W); await key(KEY_W,false)
+		check(ui.key_bindings.pending.normal.values[94]==101 and ui.key_bindings.pending.normal.values[90]==0 and ui.key_bindings.active.normal.values[90]==101,"Capture on Misc clears the conflicting Move/Cam row in the pending mapping")
+		await click(editor.buttons.tab0.get_global_rect().get_center())
+		check(editor.row_labels["normal:90"].binding.text.is_empty(),"The other stock page shows the cleared key")
+		await click(editor.buttons.closebutton.get_global_rect().get_center())
+		var restored=preload("res://systems/native_key_bindings.gd").new(); surface.add_child(restored); restored.configure(menu.layout_path); restored.install(ui.text.tables.keymap,ui.text.base.language)
+		check(restored.active.normal.values[94]==101 and restored.active.normal.values[90]==0,"A fresh owner loads strictly the saved cross-page assignment")
+		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center()); await click(editor.buttons.defaultbutton.get_global_rect().get_center())
+		check(ui.key_bindings.pending.normal.values[97]==68 and ui.key_bindings.pending.normal.values[108]==68 and ui.key_bindings.active.normal.values[90]==0,"Restore Defaults stages both stock Tab rows without changing active input")
+		await click(editor.buttons.cancelbutton.get_global_rect().get_center()); restored.install(ui.text.tables.keymap,ui.text.base.language)
+		check(restored.active.normal.values[94]==101 and restored.active.normal.values[90]==0,"A fresh read retains the edited mapping after canceling Defaults")
+		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center()); await click(editor.buttons.defaultbutton.get_global_rect().get_center())
+		await click(editor.buttons.xbutton.get_global_rect().get_center()); restored.install(ui.text.tables.keymap,ui.text.base.language)
+		saved.load(menu.layout_path)
+		check(ui.key_bindings.active.normal.values[108]==0 and restored.active.normal==ui.key_bindings.active.normal and saved.get_value("Keymapping","Action108")=="68","X saves the raw default rows and the first Tab mapping wins both immediately and on reload")
+		await check_keyhole_binding_editor(menu,editor,ui,restored)
+		await check_pause_binding(menu,editor,ui,restored)
+		restored.free()
 		await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center()); await row_click(editor,"normal:90"); await key(KEY_T); await key(KEY_T,false); menu.set_native_scope([1,2,99,42])
 		check(not editor.visible and not ui.key_bindings.capturing and ui.key_bindings.pending.is_empty() and ui.key_bindings.active.normal.values[90]==101,"Area/scope retirement discards stale editor edits and capture")
 		diagnostic=editor.snapshot(); diagnostic.art_failures=ui.inventory.frame_skin.art.failed.keys(); diagnostic.physicalMouseWarped=false
 	menu.dismiss(); menu.detach_native(); menu.free(); ui.close(); ui.free(); world.free(); await process_frame; await process_frame
 	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"diagnostic":diagnostic,"entryOwnerSha256":FileAccess.get_sha256(ProjectSettings.globalize_path("res://native_session_world.gd")),"publicConnections":0,"fullKeySettingsParity":false,"scope":"Native Controls editor pointer/key input, original source artwork and transaction semantics,36 hotbar rows, conflicts, persistence, movement/camera coexistence, retained position and stale scope. Original-server remapped actions, full role/gesture/custom-resource and original-window comparison remain separate."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)
+
+func check_keyhole_binding_editor(menu, editor, ui, restored) -> void:
+	await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+	await click(editor.buttons.tab2.get_global_rect().get_center())
+	check(not editor.row_buttons["normal:108"].disabled and editor.row_labels["normal:108"].text.text == "Enable Keyhole Dissolve",
+		"Miscellaneous exposes the installed dissolve row when the world supplies its handler")
+	await row_click(editor,"normal:108")
+	await key(KEY_BACKSPACE)
+	await key(KEY_BACKSPACE,false)
+	check(ui.key_bindings.pending.normal.values[108] == 69 and ui.key_bindings.active.normal.values[108] == 0,
+		"Capturing with the actual dissolve row stages the replacement key")
+	await click(editor.buttons.cancelbutton.get_global_rect().get_center())
+	check(ui.key_bindings.active.normal.values[108] == 0,"Cancel leaves the originally conflicting dissolve shortcut unbound")
+	await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+	await click(editor.buttons.tab2.get_global_rect().get_center())
+	await row_click(editor,"normal:108")
+	await key(KEY_BACKSPACE)
+	await key(KEY_BACKSPACE,false)
+	await click(editor.buttons.closebutton.get_global_rect().get_center())
+	restored.install(ui.text.tables.keymap,ui.text.base.language)
+	check(restored.active.normal.values[108] == 69 and restored.active.normal.values[97] == 68,
+		"Closing the real editor persists the new shortcut without disturbing Tool Tip")
+
+func check_pause_binding(menu, editor, ui, restored) -> void:
+	await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+	await click(editor.buttons.tab2.get_global_rect().get_center())
+	check(not editor.row_buttons["normal:96"].disabled and editor.row_labels["normal:96"].binding.text == "Space",
+		"Stock Miscellaneous Pause row is enabled and defaults to Space")
+	await row_click(editor,"normal:96")
+	await key(KEY_U)
+	await key(KEY_U,false)
+	check(ui.key_bindings.pending.normal.values[96] == 99 and ui.key_bindings.active.normal.values[96] == 78,
+		"Physical capture stages Pause without changing its active binding")
+	await click(editor.buttons.cancelbutton.get_global_rect().get_center())
+	check(ui.key_bindings.active.normal.values[96] == 78,"Cancel restores the original Pause binding")
+	await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+	await click(editor.buttons.tab2.get_global_rect().get_center())
+	await row_click(editor,"normal:96")
+	await key(KEY_U)
+	await key(KEY_U,false)
+	await click(editor.buttons.closebutton.get_global_rect().get_center())
+	restored.install(ui.text.tables.keymap,ui.text.base.language)
+	check(restored.active.normal.values[96] == 99,"The committed Pause binding survives a fresh preference read")
+	var requests: Array = []
+	var record := func(value: Dictionary):
+		if value.kind == "native-pause-toggle": requests.append(value)
+	ui.request.connect(record)
+	menu.dismiss()
+	ui.set_world(1,55,42,[{"id":42,"objectType":5}])
+	ui.set_gameplay_visible(true)
+	await key(KEY_SPACE)
+	await key(KEY_SPACE,false)
+	await key(KEY_U)
+	await key(KEY_U,false)
+	check(requests == [{"kind":"native-pause-toggle","actorId":42,"areaId":55,"generation":1}],
+		"Only the remapped press sends one request for the current controlled creature")
+	var edit := LineEdit.new()
+	surface.add_child(edit)
+	edit.grab_focus()
+	await key(KEY_U)
+	await key(KEY_U,false)
+	edit.free()
+	check(requests.size() == 1,"A focused text edit consumes the Pause key")
+	ui.set_playing_options_active(true)
+	await key(KEY_U)
+	await key(KEY_U,false)
+	check(requests.size() == 1,"The playing-options modal suppresses Pause")
+	ui.set_playing_options_active(false)
+	menu.open(true)
+	await click(menu.native_frame.buttons.controlsbutton.get_global_rect().get_center())
+	await click(editor.buttons.defaultbutton.get_global_rect().get_center())
+	await click(editor.buttons.closebutton.get_global_rect().get_center())
+	check(ui.key_bindings.active.normal.values[96] == 78,"Restore Defaults returns Pause to Space")
+	ui.request.disconnect(record)

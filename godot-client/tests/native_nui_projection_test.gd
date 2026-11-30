@@ -30,6 +30,9 @@ func run() -> void:
 	check(record.controls.keys()==original_ids,"Binding-only projection retains native control identities")
 	record.ranges["root/1"]={"start":150,"count":8}; result=projector.project(state.windows[1],record)
 	check(result.nodes.size()==11 and int(result.nodes[3].index)==150,"Virtual range changes create the requested distant server rows")
+	layout.root.children[1].row_template=[[{"type":"col","children":[{"type":"label","value":"Nested"}]},75,false]]
+	result=projector.project(state.windows[1],record)
+	check(result.nodes[3].cell=={"row":150,"width":75.0,"variable":false} and not result.nodes[4].has("cell"),"List cell placement belongs to the cell root rather than its descendants")
 	state.local_bind(1,"geometry",{"x":99}); check(state.windows[1].bindings.geometry.x==99,"Native binding updates remain connection-owned")
 	state.receive({"kind":"nui-create","token":1,"nativeSerial":28,"format":1,"layout":{"root":{"type":"label","value":"replacement"}}})
 	check(int(state.windows[1].serial)==28 and state.windows[1].bindings.is_empty(),"Reused server token replaces the old window and its bindings")

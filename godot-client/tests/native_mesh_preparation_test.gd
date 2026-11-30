@@ -19,6 +19,11 @@ func compare(raw: Dictionary,label: String,rigid: bool=false) -> Dictionary:
 	var digest:=Cache.digest(var_to_bytes(raw)); var prepared:=Prepare.prepare(raw)
 	check(str(prepared.error).is_empty() and not prepared.get("empty",false),label+": data-only preparation succeeds")
 	if not str(prepared.error).is_empty() or prepared.get("empty",false): return {}
+	if ClassDB.class_has_method(&"NwnParticleKernel",&"mesh_vertex_upload"):
+		var native:=Prepare.prepare(raw,true)
+		var used_native:=native.erase("compiled_vertices")
+		check(used_native==not raw.normals.is_empty() and same(prepared,native),
+			label+": C++ attribute preparation preserves packed bytes and bounds")
 	check(Cache.digest(var_to_bytes(raw))==digest,label+": original mesh/planes/order remain immutable")
 	var data:=raw.duplicate(); data.native_upload=prepared
 	var reference:=Pool.new(); reference.use_prepared_geometry=false; reference.picking=true
@@ -44,7 +49,8 @@ func compare(raw: Dictionary,label: String,rigid: bool=false) -> Dictionary:
 	check(candidate.geometry(digest,0,data,rigid)==b and candidate.stats.mesh_hits==1,label+": immutable GPU mesh sharing is unchanged")
 	reference.clear(); candidate.clear()
 	return {"reference_publication_ms":reference_ms,"prepared_publication_ms":candidate_ms,"vertices":prepared.positions.size(),"faces":prepared.indices.size()/3}
-func worker(value: Dictionary) -> Dictionary: return Prepare.model(value)
+func worker(value: Dictionary) -> Dictionary:
+	return Prepare.model(value,false,ClassDB.class_has_method(&"NwnParticleKernel",&"mesh_vertex_upload"))
 func run() -> void:
 	var args: Dictionary={}
 	for arg in OS.get_cmdline_user_args():
@@ -79,6 +85,9 @@ func run() -> void:
 	bad.clear()
 	var model:={"nodes":[{"mesh":authored()},{"mesh":{}}]}; var thread:=Thread.new(); thread.start(worker.bind(model)); var result: Dictionary=thread.wait_to_finish()
 	check(str(result.error).is_empty() and result.meshes==1 and result.thread!=OS.get_main_thread_id(),"Actual worker creates only data derivatives for complete source nodes")
+	if ClassDB.class_has_method(&"NwnParticleKernel",&"mesh_vertex_upload"):
+		check(result.compiled_vertex_meshes==1 and same(model.nodes[0].mesh.native_upload,Prepare.prepare(authored())),
+			"C++ upload on the worker produces the same cached packet")
 	var stripped: Dictionary=model.nodes[0].mesh.duplicate(); stripped.erase("native_upload")
 	check(same(stripped,authored()) and model.nodes.size()==2,"Worker keeps raw geometry and empty physical nodes intact")
 	if args.has("catalog"):

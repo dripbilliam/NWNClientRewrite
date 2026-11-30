@@ -6,6 +6,8 @@ const Fixtures=preload("res://tests/native_parity_client_support_scene_test.gd")
 const Geometry=preload("res://systems/native_render/scene_geometry.gd")
 const Kernel=preload("res://systems/native_render/particle_kernel.gd")
 const Polygon=preload("res://systems/native_data/polygon_hit.gd")
+const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
+const Trace=preload("res://systems/native_render/native_support_part_trace_box.gd")
 var checks:=0
 var failures: Array=[]
 var output:=""
@@ -38,6 +40,68 @@ func model(owner: Node3D,z: float,data: Resource,source: Dictionary):
 	part.set_meta("native_pick_geometry",resource);part.set_meta("native_mesh_source",source);value.pick_surfaces.append(part)
 	value.set_meta("native_scene_bounds",AABB(Vector3(-0.01,-0.01,-10.01),Vector3(10.02,0.02,10.02)))
 	return value
+
+func retained_candidates(data: Resource) -> void:
+	var world := Fixtures.WorldStub.new()
+	root.add_child(world)
+	var terrain := Fixtures.TerrainStub.new()
+	world.add_child(terrain)
+	world.terrain = terrain
+	var provenance := facts([0.0,0.0,-0.1],[10.0,10.0,0.1])
+	var tile = model(terrain,0,data,provenance)
+	var distant := Node3D.new()
+	tile.add_child(distant)
+	distant.position.x = 15.0
+	distant.set_meta("native_pick_geometry",tile.pick_surfaces[0].get_meta("native_pick_geometry"))
+	distant.set_meta("native_mesh_source",provenance)
+	tile.pick_surfaces.append(distant)
+	tile.set_meta("native_scene_bounds",AABB(Vector3(-0.01,-2,-10.01),Vector3(25.02,4,10.02)))
+	tile.set_meta("native_support_fixed_parts",true)
+	terrain.instances[0] = tile
+	terrain.collision_index.put(tile)
+
+	var retained := Trace.new()
+	var exact := Trace.new()
+	retained._world_part_box = false
+	exact._world_part_box = false
+	retained._retain_part_candidates = true
+	exact._retain_part_candidates = false
+	var high := [5.0,5.0,3.0]
+	var low := [5.0,5.0,-3.0]
+	var baseline := exact.trace(world,high,low)
+	check(baseline.get("hit",false) and retained.trace(world,high,low)==baseline,"retained vertical hit matches the exact Part trace")
+	check(retained.stats.retained_grid_builds==1 and retained.stats.retained_grid_parts_avoided==1,"fixed tile skips one distant Part")
+	var oblique := [5.2,5.0,-3.0]
+	check(retained.trace(world,high,oblique)==exact.trace(world,high,oblique) and retained.stats.retained_grid_queries==1,"oblique ray preserves the full Part traversal")
+
+	tile.position.x = 40.0
+	terrain.collision_index.put(tile)
+	high[0] = 45.0
+	low[0] = 45.0
+	baseline = exact.trace(world,high,low)
+	check(baseline.get("hit",false) and retained.trace(world,high,low)==baseline and retained.stats.retained_grid_queries==1,"republished root pose takes the exact path")
+
+	tile.position.x = 0.0
+	terrain.collision_index.put(tile)
+	high[0] = 5.0
+	low[0] = 5.0
+	distant.free()
+	check(not retained.trace(world,high,low).available,"removing a skipped Part invalidates the retained column")
+	SupportCandidates.withdraw(tile)
+	distant = Node3D.new()
+	tile.add_child(distant)
+	distant.set_meta("native_mesh_source",provenance)
+	tile.pick_surfaces[1] = distant
+	tile.pick_surfaces[0].position.y = 0.5
+	baseline = exact.trace(world,high,low)
+	var updated := retained.trace(world,high,low)
+	check(baseline.get("hit",false) and is_equal_approx(float(baseline.position[2]),0.5) and updated==baseline,"withdrawn tile observes same-frame Part replacement and transform changes. Exact " + str(baseline) + " retained " + str(updated))
+
+	terrain.collision_index.erase(tile.get_instance_id())
+	terrain.instances.erase(0)
+	tile.free()
+	check(not retained.trace(world,high,low).get("hit",false),"retention does not keep retired tiles in the scene")
+	world.free()
 
 func run() -> void:
 	for arg in OS.get_cmdline_user_args():
@@ -132,6 +196,7 @@ func run() -> void:
 	if require_compiled:check(Kernel.enabled() and Kernel.available() and native_index,"actual existing native query index activation")
 	binding.retire();check(not binding.query(at,11.0).available,"retired support binding cannot reuse authored answer")
 	world.terrain.collision_index.clear();world.static_collision_index.clear();world.free()
+	retained_candidates(data)
 	var file:=FileAccess.open(output,FileAccess.WRITE)
 	if file==null:quit(3);return
 	file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"native_scene_index":native_index,"compiled_required":require_compiled,"policy":snapshot,"scope":"Ordinary native authored-box admission and zero-normal successor; AABB policy retained; original BSP ordering/transforms/full bridge gameplay remain unaccepted"},"  "));file.close()

@@ -46,7 +46,22 @@ func run() -> void:
 		if code in [2,4]:
 			var labels: Array=engine.events.map(func(event):return str(event.kind)+":"+str(event.get("animation",-1)))
 			check(labels.find("prepare-moving-melee:-1")>=0 and labels.find("prepare-moving-melee:-1")<labels.rfind("play:0"),"Received moving-melee admission precedes no-path restore for gait%s"%code)
-	var cleared := {"replicated":{"animation":1.0,"field700":0.0,"field8D6":0.0,"facingTarget":2130706432.0,"path":[]},"playerState":{"actionQueue":[]}}
+	for turn in [24,25]:
+		configure()
+		engine.insert(1,{"animation":turn,"duration":250,"speed":1.0,"record":null,"delay":0})
+		engine.update()
+		engine.receive({"kind":"combat-events","events":[{"id":1,"lifetime":1,"action":"attack-animation","records":[attack],"ageMs":0}]})
+		engine.update()
+		var state: Dictionary=engine.states[1]
+		check(int(state.visual)==turn and state.pending!=null and int(engine.stats.attacks)==0,"A received melee attack waits while turn %s owns the model"%turn)
+		fake_ms+=251
+		engine.base_frame(1,0)
+		engine.update()
+		check(int(state.visual) in [200,201,202] and state.pending==null and int(engine.stats.attacks)==1,"Measuring past turn %s releases its deferred attack on the existing base"%turn)
+		engine.base_frame(1,0)
+		engine.update()
+		check(int(engine.stats.attacks)==1,"Repeating the base observation does not replay the attack after turn %s"%turn)
+	var cleared := {"replicated":{"animation":1.0,"field700":0.0,"field8D6":0.0,"facingTarget":float(Combat.INVALID_TARGET),"path":[]},"playerState":{"actionQueue":[]}}
 	configure()
 	engine.base_frame(1,1,1.0,false,true,cleared)
 	check(int(engine.states[1].base)==0 and int(engine.states[1].visual)==0 and int(engine.stats.attacks)==0,"A fresh controlled actor with the retained ready code and explicit cleared combat joins in ordinary idle")

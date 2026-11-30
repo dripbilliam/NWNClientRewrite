@@ -13,6 +13,7 @@ class FakeTile extends Node3D:
 	var parts: Array=[]
 	var meshes: Array=[]
 	var limitations: Array=[]
+	var reference_graph: RefCounted
 	func retire() -> void:pass
 class FakeTemplate extends RefCounted:
 	func create() -> Node3D:return FakeTile.new()
@@ -34,7 +35,7 @@ func source(names: Array) -> Node3D:
 		if not models.has(name):models[name]=[]
 		models[name].append(index)
 	stream.definition={"tiles":tiles,"models":models}
-	stream.diagnostics={"errors":[],"worker_ms":0.0}
+	stream.diagnostics={"errors":[],"worker_ms":0.0,"max_publish_ms":0.0}
 	return stream
 
 func _initialize() -> void:

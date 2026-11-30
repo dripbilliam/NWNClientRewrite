@@ -57,7 +57,7 @@ func run()->void:
 	var window=Options.acquire(root,storage);window.open_settings();await frames(4)
 	window.settings_changed.connect(func(value):emitted.append(value))
 	var mode: OptionButton=window.fields["ui.text-bubble-mode"];var large: CheckBox=window.fields["ui.large-font"]
-	check(mode.item_count==3 and [mode.get_item_text(0),mode.get_item_text(1),mode.get_item_text(2)]==["Off","Text only","Full background"] and [mode.get_item_id(0),mode.get_item_id(1),mode.get_item_id(2)]==[0,1,2],"Existing ChatOptions exposes the exact three source-defined mode IDs/captions")
+	check(mode.item_count==3 and [mode.get_item_text(0),mode.get_item_text(1),mode.get_item_text(2)]==["Off","Text only","Full (text, portrait, and bubble)"] and [mode.get_item_id(0),mode.get_item_id(1),mode.get_item_id(2)]==[0,1,2],"Existing ChatOptions exposes the exact three source-defined mode IDs/captions")
 	check(mode.get_selected_id()==1 and not large.button_pressed and large.text=="Large dialog font" and Options.acquire(root,storage)==window,"Existing shared window reflects persisted popup values without a second service")
 	check(await choose(mode,0) and window.values["ui.text-bubble-mode"]==0 and emitted.size()==1 and emitted[-1]["ui.text-bubble-mode"]==0,"Actual pointer/keyboard Off selection publishes through current settings_changed")
 	check(await choose(mode,2) and window.values["ui.text-bubble-mode"]==2 and emitted.size()==2,"Actual popup selection restores full background through the same owner")

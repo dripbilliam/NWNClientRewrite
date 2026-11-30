@@ -18,7 +18,11 @@ func run() -> void:
 	fields.Description=Writer.field(12,{"strRef":4294967295,"entries":[{"languageId":0,"text":"Interim description must not replace generated statistics."}]})
 	var raw:=Writer.new().write("BIC ",Writer.record(fields)); var directory:=output.trim_suffix(".json")+"-sources"; DirAccess.make_dir_recursive_absolute(directory); var digest:=Digest.digest(raw); var path:=directory.path_join(digest+".bic"); var file:=FileAccess.open(path,FileAccess.WRITE); file.store_buffer(raw); file.close()
 	ui=Lobby.new(); surface.add_child(ui); ui.request.connect(func(message):requests.append(message.duplicate(true))); ui.configure_preview(directory); ui.configure_native(game.inventory.frame_skin,game.text,catalog,game.assets.cache_directory); native=ui.native_chooser
-	state={"phase":"character-selection","connected":true,"canSelect":true,"canCreate":true,"selected":"installed:stats","choices":[{"key":"installed:stats","label":"Native statistics preview","source":"installed","pregenerated":false}],"preview":{"format":"native-bic-file-v1","sha256":digest,"bytes":raw.size(),"path":path}}
+	state={"phase":"character-selection","connected":true,"canSelect":true,"canCreate":true,"localVaultAllowed":false,"selected":"server:17:stats","choices":[{"key":"server:17:stats","label":"Native statistics preview","source":"server","serverSource":17,"classes":[{"id":10,"level":5}],"pregenerated":false}]}
+	await present()
+	check(await wait_until(func():return native.layout_ready and native.record_labels.title.text.ends_with("Native statistics preview") and native.record_labels.classes.text.contains(" (5)")),"The selected server roster entry shows its name and class before the preview response")
+	check(native.record_labels.hitpoints.text.is_empty(),"A row without a BIC does not invent hit points")
+	state.preview={"format":"native-bic-file-v1","sha256":digest,"bytes":raw.size(),"path":path}
 	await present()
 	check(await wait_until(func():return native.layout_ready and ui.native_preview.stats.decoded==1 and native.record_projection.get("ready",false) and native.rule_jobs.is_empty()),"Typed native BIC and active XP/class dependencies prepare Character labels")
 	if native.layout_ready and native.record_projection.get("ready",false):
@@ -45,6 +49,11 @@ func run() -> void:
 		check(await wait_until(func():return native.record_labels.dexstat.text=="16" and native.record_labels.dexmod.text=="3"),"Active server racial-table changes refresh displayed scores and modifiers")
 		var bab_name: String=native.rules.cell(native.rules.row("classes",10),"AttackBonusTable").to_lower(); var bab: Dictionary=game.text.tables[bab_name].duplicate(true); bab.orderedRows[4].BAB="11"; game.text.publish_table(bab_name,bab)
 		check(await wait_until(func():return native.detail.get_parsed_text().contains(game.text.raw({"strRef":40424})+"11")),"Late active BAB-table publication refreshes the Character detail value")
+		var experience_table: Dictionary=game.text.tables.exptable.duplicate(true)
+		game.text.publish_table("exptable",{"orderedRows":[]})
+		check(await wait_until(func():return native.record_projection.get("ready",false) and native.record_labels.nextlevel.text.is_empty() and native.record_labels.hitpoints.text=="17/40" and not native.detail.get_parsed_text().is_empty()),"A missing next-level threshold leaves the remaining selected-character details visible")
+		game.text.publish_table("exptable",experience_table)
+		check(await wait_until(func():return native.record_labels.nextlevel.text.begins_with("Server next: ")),"A later XP table fills in the missing value without another preview request")
 		check(ui.native_preview.stats.decoded==decoded and requests.size()==before,"Display refresh neither reparses BIC bytes nor fabricates gameplay requests")
 		game.receive({"kind":"tlk-overrides","entries":[{"strRef":317,"text":"Server Fortitude line\n".repeat(40)}]},-1)
 		check(await wait_until(func():return native.detail.get_parsed_text().begins_with("Server Fortitude line\n") and native.detail_scroll.get_v_scroll_bar().max_value>native.detail_scroll.get_v_scroll_bar().page),"Late server detail text refreshes the actual native list and scroll range")

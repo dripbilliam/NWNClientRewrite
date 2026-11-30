@@ -42,7 +42,7 @@ func run() -> void:
 			identities[light.get_instance_id()]=index; lamps.append(light)
 		check(owner.members.size()==128,"All128 physical lamps register independently of the admitted-light limit")
 		for frame in row.case.frames.size():
-			var input: Dictionary=row.case.frames[frame]; owner.history_maximum=int(input.maximum)
+			var input: Dictionary=row.case.frames[frame]; owner.set_stock_maximum(int(input.maximum))
 			owner.history_frame(float(input.delta)); owner.refresh()
 			var expected: Dictionary=row.frames[frame]; var expected_ids: Array=expected.active0.map(func(v):return int(v)); var actual: Array=[]
 			for id in owner.history_result.active0: actual.append(identities[int(id)])

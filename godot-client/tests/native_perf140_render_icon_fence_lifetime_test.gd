@@ -72,6 +72,29 @@ func run() -> void:
 	actual.close()
 	actual.free()
 
+	var snapshot := Icons.new()
+	root.add_child(snapshot)
+	var publications: Array = []
+	snapshot.completed.connect(func(key: String,_texture: Texture2D,_error: String): publications.append(key))
+	snapshot.active = true
+	snapshot.pending_draw = {"render_epoch":13,"model":null}
+	snapshot.pending_gui_snapshots[12] = {"key":"gui:first","began":0}
+	var texture := ImageTexture.new()
+	snapshot.snapshot_ready(11,texture,{})
+	check(publications.is_empty() and snapshot.pending_gui_snapshots.has(12), "Stale GPU copy cannot publish an image")
+	snapshot.snapshot_ready(12,texture,{})
+	snapshot.snapshot_ready(12,texture,{})
+	check(publications == ["gui:first"] and snapshot.stats.gpu_snapshots==1 and snapshot.textures["gui:first"]==texture, "Matching GPU snapshot publishes once")
+	check(snapshot.active and snapshot.pending_draw.render_epoch==13, "Publishing the prior copy leaves the new viewport draw active")
+	snapshot.pending_gui_snapshots[13] = {"key":"gui:fallback","began":0}
+	snapshot.snapshot_ready(13,texture,{"icon_gpu_readback_ms":0.1})
+	check(publications == ["gui:first","gui:fallback"] and snapshot.stats.gpu_snapshot_fallbacks==1 and snapshot.stats.cpu_readbacks==1, "Unsupported GPU copy publishes only the original frame's ordered readback")
+	snapshot.pending_gui_snapshots[14] = {"key":"gui:closed","began":0}
+	snapshot.close()
+	snapshot.snapshot_ready(14,texture,{})
+	check(publications.size()==2 and snapshot.pending_draw.is_empty() and snapshot.pending_gui_snapshots.is_empty(), "Closed GUI owner ignores its queued GPU snapshot")
+	snapshot.free()
+
 	var receiver := Receiver.new()
 	var fence := Fence.new(Callable(receiver, "complete"))
 	fence._render_callback(0, null)

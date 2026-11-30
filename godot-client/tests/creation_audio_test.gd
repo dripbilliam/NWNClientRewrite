@@ -1,7 +1,7 @@
 extends SceneTree
 const NativeAudio = preload("res://systems/creation_audio.gd")
 const Creator = preload("res://systems/server_creation.gd")
-const Client = preload("res://systems/local_connection.gd")
+const SoundOptions = preload("res://systems/native_data/sound_options.gd")
 var checks := 0
 var failures: Array[String] = []
 var observations: Array = []
@@ -32,6 +32,7 @@ func run() -> void:
 	var bytes := tone(8000); var first := packets(bytes, 1)
 	for packet in first: audio.receive(packet)
 	check(audio.player.playing and audio.player.stream is AudioStreamWAV and audio.played == 1, "Native player starts the completely received original-rate PCM stream")
+	check(audio.player.bus == SoundOptions.VOICES_BUS, "Transported character preview goes through the stock Voices Volume group")
 	check(audio.player.stream.mix_rate == 8000 and not audio.player.stream.stereo and audio.player.stream.data == bytes, "Native output preserves mono samples and rate without browser resampling")
 	check(absf(audio.player.stream.get_length() - 1.0) < 0.001 and observations.back().sha256 == first[1].sha256, "Decoded duration and native payload checksum match independent metadata")
 	await create_timer(0.12).timeout

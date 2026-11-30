@@ -14,7 +14,7 @@ func check(value: bool, name: String) -> void:
 		failures.append(name)
 
 func entry(id: int, spell: int, family: bool = false) -> Dictionary:
-	return {"entryId": id, "key": "%s:%s" % [id, spell], "spellId": spell, "label": "Protection from Alignment with a very long caption" if family else "Light", "family": family, "uses": 2.0, "ready": true, "domain": false, "metamagic": 0, "slot": 0, "pending": false, "canCast": spell >= 0, "canDrag": spell >= 0 and not family}
+	return {"entryId": id, "key": "%s:%s" % [id, spell], "spellId": spell, "label": "Protection from Alignment with a very long caption" if family else "Light", "family": family, "uses": 2.0, "ready": true, "domain": false, "metamagic": 0, "classIndex": 0, "level": 0, "slot": 0, "pending": false, "canCast": spell >= 0, "canDrag": spell >= 0 and not family}
 
 func view(id: int) -> Dictionary:
 	return {"kind": "spellbook-view", "viewId": id, "classIndex": 0, "level": 0, "metamagic": 0, "classes": [{"index": 0, "label": "Wizard"}], "metas": [{"value": 0, "label": "Normal"}], "prepared": true, "known": [entry(0, 10, true), entry(1, 100)], "memory": [entry(2, -1), entry(3, 100)], "family": [], "familyTitle": "", "usesLeft": 2}
@@ -47,7 +47,7 @@ func run() -> void:
 	book.receive(family)
 	check(book.widgets.size() == 8, "Native family panel retains all four children beside the parent book")
 	var payload: Dictionary = book.widgets[4].payload
-	check(payload == {"kind": "spell", "viewId": 11, "entryId": 4}, "Variant drag contains only its scoped entry identity")
+	check(payload == {"kind": "spell", "viewId": 11, "entryId": 4, "spellbookOwner": book.get_instance_id()}, "Variant drag carries only its owning spellbook and scoped entry identity")
 	check(book.widgets[2]._can_drop_data(Vector2.ZERO, payload), "Physical prepared slot accepts a current native spell drag")
 	book.widgets[2]._drop_data(Vector2.ZERO, payload)
 	check(sent.back() == {"kind": "book-prepare", "viewId": 11, "entryId": 4, "destinationId": 2}, "Native drop sends the original physical destination independently of variant cast binding")

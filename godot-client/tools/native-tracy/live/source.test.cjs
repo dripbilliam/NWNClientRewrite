@@ -29,13 +29,13 @@ async function main() {
  rejected(() => hostSource(hostOriginal.replace('const performanceOptions=', 'const changedOptions='), config));
  ok(() => assert(host.includes('const runtimeSelection=await privateTracyRuntime.selectPerformanceRuntime(' + JSON.stringify(config.view))));
  ok(() => assert(!host.includes("const runtimeSelection=(await require('./native-performance-runtime.cjs')")));
- ok(() => assert(host.includes("...(engineRuntime==='editor'?['--path'," + JSON.stringify(config.view))));
+ ok(() => assert(host.includes("...(runtimeUsesProject?['--path'," + JSON.stringify(config.view))));
  ok(() => assert(host.includes('featureManifest.createStartupManifest({run,project:' + JSON.stringify(config.view))));
  for (const guard of ["message.kind!=='hello'||message.token!==token", 'featureManifest.verifyNativeObservation(startupFeatureManifest,message.runtimeFeatures)', "send({kind:'finish-ack'})", 'browser=new ServerBrowserService']) ok(() => assert(host.includes(guard)));
  ok(() => assert.equal((host.match(/native=spawn\(launch,launchArgs/g) || []).length, 1));
  ok(() => assert(!fs.readFileSync(path.join(__dirname, 'host-preload.cjs'), 'utf8').includes('child_process')));
  for (const file of ['source.cjs', 'prepare.cjs', 'materialize.cjs', 'verify.cjs', 'bootstrap-preload.cjs', 'host-preload.cjs']) ok(() => new vm.Script(fs.readFileSync(path.join(__dirname, file), 'utf8'), { filename: file }));
- ok(() => assert.deepEqual(manualArguments('foo'), ['--run=foo', '--public-servers', '--detailed-profiling=off'])); rejected(() => manualArguments('bad space'));
+ ok(() => assert.deepEqual(manualArguments('foo'), ['--run=foo', '--public-servers', '--performance-runtime=verified-native', '--particle-presentation=shared', '--detailed-profiling=off'])); rejected(() => manualArguments('bad space'));
  const mayLink = require('./storage-policy.cjs').mayLink;
  ok(() => assert.equal(mayLink({ relative: '.cache/native-kernel/nwn-particle-kernel.dll', sha256: descriptor.nativeKernelSha256 }), false));
  ok(() => assert.equal(mayLink({ relative: 'native/particle_presentation.hpp', sha256: 'a'.repeat(64) }), false));
@@ -43,7 +43,7 @@ async function main() {
  const engineFile = put(config.engineRelative, binary), nativeFile = put('.cache/native-kernel/nwn-particle-kernel.dll', native), descriptorFile = put(config.descriptorRelative, descriptorData);
  put('project.godot', Buffer.from('fixture')); const globalCache = put('.godot/global_script_class_cache.cfg', Buffer.from('fixture'));
  const helperFile = put('tools/native-performance-runtime.cjs', Buffer.from(helperSource)), helper = require(helperFile);
- const normal = require(path.join(project, 'tools/native-client-flags.cjs')).resolvePerformanceOptions(['--detailed-profiling=off'], { env: {} });
+ const normal = require(path.join(project, 'tools/native-client-flags.cjs')).resolvePerformanceOptions(['--performance-runtime=verified-native', '--detailed-profiling=off'], { env: {} });
  const nativeBefore = [...normal.nativeArguments], requestedBefore = JSON.stringify(normal.requested);
  ok(() => assert.equal(normal.renderCore.flags.length, 16)); helper.decorateOptions(normal); checks++;
  ok(() => assert.deepEqual(normal.nativeArguments, nativeBefore)); ok(() => assert.equal(JSON.stringify(normal.requested), requestedBefore));

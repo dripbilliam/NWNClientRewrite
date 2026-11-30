@@ -17,13 +17,13 @@ func run() -> void:
 		if arg.begins_with("--install="): install=arg.substr(10)
 	if report.is_empty() or FileAccess.file_exists(report): quit(2); return
 	check(not Output.options({},false).enabled,"Ordinary launch does not activate the scene carrier")
-	var args:={"native-surface-output":"true","native-lighting":"enhanced","native-postprocess-mask":"28","native-postprocess-intensity":".35","native-postprocess-vibrance":".7"}
+	var args:={"native-surface-output":"true","native-lighting":"enhanced","native-postprocess-mask":"29","native-postprocess-intensity":".35","native-postprocess-vibrance":".7"}
 	check(Output.options(args,false).has("error"),"Surface mode cannot silently use ordinary light admission")
 	var invalid:=args.duplicate(); invalid["native-lighting"]="godot"; check(Output.options(invalid,true).has("error"),"Surface mode requires the compatible model material path")
-	for mask in ["1","32","-1","4.5"]:
+	for mask in ["2","64","-1","4.5"]:
 		invalid=args.duplicate(); invalid["native-postprocess-mask"]=mask; check(Output.options(invalid,true).has("error"),"Unsupported or malformed original stage mask rejects: "+mask)
 	invalid=args.duplicate(); invalid["native-postprocess-intensity"]="nan"; check(Output.options(invalid,true).has("error"),"Non-finite contrast cannot enter GPU scene state")
-	var settings:=Output.options(args,true); check(settings.enabled and settings.postprocess.mask==28,"Explicit full-scene mode selects the requested supported original tonal stages")
+	var settings:=Output.options(args,true); check(settings.enabled and settings.postprocess.mask==29,"Explicit full-scene mode selects all supported original tonal stages")
 	var catalog:=Catalog.new(); check(catalog.mount_install(install),"Original installed resources mount read-only")
 	var world:=World.new(); world.catalog=catalog; world.set_meta("native_surface_output",true); world.set_meta("native_enhanced_lighting",true); root.add_child(world); world.set_process(false)
 	world.focus_lighting.set_process(false); world.focus_lighting.enable_history(1)
@@ -38,7 +38,22 @@ func run() -> void:
 	area.advance(0); world.focus_lighting.history_frame(.1)
 	for n in 12: await process_frame
 	check(output.configured and not output.failed and output.error.is_empty(),"Coordinator binds the actual world/area/history to verified original postprocessing: "+output.error)
-	check(gamma.snapshot().retail_surface_output and gamma.snapshot().postprocess.mask==28 and gamma.snapshot().passes>0,"The final GPU output chain is actually active")
+	var tone_state: Dictionary = gamma.snapshot()
+	check(tone_state.retail_surface_output and tone_state.postprocess.mask==29 and tone_state.passes>0 and not tone_state.has("spatial_failure"),"The final GPU output chain applies the default stages")
+	var toon: Dictionary = settings.postprocess.duplicate()
+	toon.merge({"mask":32,"toon_depth":0.065,"toon_color":1.3,"toon_hardness":0.47},true)
+	output.update_postprocess(toon)
+	for index in 6: await process_frame
+	var toon_state: Dictionary = gamma.snapshot()
+	check(output.configured and toon_state.postprocess == toon and toon_state.scene_inputs.toon_profile == "verified",
+		"The active scene admits the installed Toon shader and all three options through the current output owner")
+	check(toon_state.passes > tone_state.passes and not toon_state.has("spatial_failure") and gamma.effect.access_resolved_depth,
+		"The Toon-only stage uses the resolved scene depth")
+	check(toon_state.scene_inputs.frames == tone_state.scene_inputs.frames,
+		"Toon without Sharpen or Contrast needs no recurring CPU scene capture")
+	output.update_postprocess(settings.postprocess)
+	for index in 6: await process_frame
+	check(gamma.snapshot().postprocess == settings.postprocess,"Disabling Toon restores the combined gameplay stages")
 	world.pool.native_lighting=true; world.pool.native_surface_output=true
 	var material=world.pool.material({"mesh":{"diffuse":[.7,.5,.3]},"selfillum":[0,0,0]})
 	var geometry:=MeshInstance3D.new(); geometry.mesh=QuadMesh.new(); geometry.material_override=material; world.add_child(geometry)

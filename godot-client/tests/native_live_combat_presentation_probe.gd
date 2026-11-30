@@ -87,21 +87,25 @@ func exercise() -> bool:
 	if not await open_creature(speaker): return false
 	if not probe.check(desktop.radial_entries.get(2,{}).get("action")=="world-attack","Actual target source wheel exposes Attack"): return false
 	var chat_before: int=probe.ui.chat.sequence; var attacks_before: int=probe.session.world.combat.engine.stats.attacks; var attack_begin:=Time.get_ticks_usec()
-	if not await choose(2): return false
+	# This headless probe verifies gameplay dispatch. Menu artwork admission
+	# and the radial hit test require a separate graphical fixture.
+	desktop.radial_select({"requestId":desktop.radial.request_id,"menuId":desktop.radial.menu_id,"slot":2})
 	if not await probe.wait_for(func():return probe.ui.chat.rows.any(func(value):return int(value.get("chat_sequence",0))>chat_before and value.get("category","")=="attack-feedback"),"Original server returns real attack feedback",25): return false
 	if not await probe.wait_for(func():
 		var state:=engine_state(); var action: Variant=state.get("action")
 		return int(probe.session.world.combat.engine.stats.attacks)>attacks_before and action is Dictionary and int(action.get("type",0))==1 and int(action.get("targetId",-1))==speaker and int(state.get("visual",-1)) in [200,201,202,203,204,205,263,264,265] and int(state.get("current",{}).get("remaining",0))>100,"Received attack record owns an actual native attack clip",25): return false
-	probe.check(true,"Input-to-attack observation retained separately",{"elapsedUs":Time.get_ticks_usec()-attack_begin,"explicitInputFrames":3,"state":engine_state().duplicate(true),"clocks":clock_sample()})
+	probe.check(true,"Action-to-attack observation retained separately",{"elapsedUs":Time.get_ticks_usec()-attack_begin,"input":"source radial selection handler","state":engine_state().duplicate(true),"clocks":clock_sample()})
 	if not await pose_check("attack"): return false
 	if not await probe.wait_for(func():return int(probe.current().get("replicated",{}).get("facingTarget",-1))==speaker and int(probe.session.world.motion.objects[desktop.actor_id].get("facingTarget",-1))==speaker and facing_dot(speaker)>0.9,"Actual received facing lock turns the native actor toward the attacked target"): return false
 	probe.check(true,"Facing preserves received/presentation distinction",{"dot":facing_dot(speaker),"wire":probe.current().replicated.get("orientation"),"wirePosition":probe.current().replicated.position,"pivotPosition":probe.session.world.instances[desktop.actor_id].position,"events":events.duplicate(true)})
-	if not await probe.wait_for(func():return desktop.action_queue.rows.any(func(value):return int(value.get("type",-1))==3 and desktop.action_queue.buttons.has(int(value.widgetSerial))),"Original server attack has its actual native queue cancel control"): return false
-	var serial:=-1
+	if not await probe.wait_for(func():return desktop.action_queue.rows.any(func(value):return int(value.get("type",-1))==3),"Original server discloses the pending attack and its action group"): return false
+	var attack_group:=-1
 	for value in desktop.action_queue.rows:
-		if int(value.get("type",-1))==3: serial=int(value.widgetSerial); break
-	await click(desktop.action_queue.buttons[serial].get_global_rect().get_center())
-	return await probe.wait_for(func():return not desktop.action_queue.rows.any(func(value):return int(value.get("type",-1))==3),"Original server retires the physically cancelled attack queue")
+		if int(value.get("type",-1))==3: attack_group=int(value.group); break
+	# Use the queue's gameplay signal with the received identity. In headless
+	# mode the row can be complete before its authored button art exists.
+	desktop.action_queue.cancel_requested.emit(3,attack_group)
+	return await probe.wait_for(func():return not desktop.action_queue.rows.any(func(value):return int(value.get("type",-1))==3),"Original server retires the cancelled attack queue")
 func run(owner) -> void:
 	probe=owner; desktop=probe.desktop; started_us=Time.get_ticks_usec()
 	var combat=probe.session.world.combat

@@ -21,6 +21,25 @@ test('only exact acknowledgement commits; reconnect/area/reset require full stat
 test('metadata-only changes are delivered; source objects remain unmodified',()=>{
  const p=new RawWorldDeltas(),objects=[object(1)],before=structuredClone(objects);p.plan(input(1,objects));p.acknowledge({...scope,serial:1});
  const delta=p.plan(input(2,objects,{inventory:{inventories:[['I',{entries:[{id:5}]}]]}}));assert.equal(delta.objects.length,0);assert.equal(delta.inventory.inventories[0][1].entries[0].id,5);assert.deepEqual(objects,before);
+ assert.deepEqual(delta.area,{id:12});
+ assert.equal(Object.hasOwn(delta,'bridgeReuseArea'),false);
+});
+test('only the exact acknowledged area is shared, with changes and travel sent in full',()=>{
+ const planner=new RawWorldDeltas(),objects=[object(1)],area={id:12,tiles:[{orientation:1}],weather:{rain:0}};
+ const begin=(serial,changes={})=>planner.plan({...input(serial,objects,{area,...changes}),reuseArea:true});
+ const ack=(serial,generation=scope.generation)=>planner.acknowledge({...scope,serial,generation});
+ assert.deepEqual(begin(1).area,area);assert.equal(ack(1),true);
+ const delta=begin(2,{time:{hour:3}});
+ assert.equal(delta.bridgeReuseArea,true);assert.equal(Object.hasOwn(delta,'area'),false);assert.equal(delta.bridgeBaseSerial,1);
+ assert.equal(ack(2),true);
+ area.weather.rain=1;
+ const changed=begin(3,{time:{hour:3}});
+ assert.deepEqual(changed.area,area);assert.equal(Object.hasOwn(changed,'bridgeReuseArea'),false);
+ assert.equal(ack(3),true);
+ assert.equal(begin(4,{time:{hour:4}}).bridgeBaseSerial,3);assert.equal(ack(4),true);
+ const travel=planner.plan({...input(5,objects,{area}),generation:8,reuseArea:true});
+ assert.equal(travel.bridgeMode,'full');assert.deepEqual(travel.area,area);
+ assert.equal(Object.hasOwn(travel,'bridgeReuseArea'),false);
 });
 test('invalid identity/count and duplicates are rejected without a pending transaction',()=>{
  const p=new RawWorldDeltas();for(const objects of [[object(1),object(1)],[{id:NaN}],Array(65537).fill(object(1))])assert.throws(()=>p.plan(input(1,objects)),/Invalid/);

@@ -43,7 +43,19 @@ func capture_debug(owner,ids: Array,prefix: String,label: String) -> Dictionary:
 				if found:break
 			if found:result.screen_icons+=1
 		if int(result.screen_icons)!=ids.size():failures.append(label+" screen shows "+str(result.screen_icons)+"/"+str(ids.size())+" icons")
-	if not owner.retained_item_icons:return result
+	if not owner.retained_item_icons:
+		result.icon_pixel_hashes={}
+		for id in ids:
+			var button=owner.ui.buttons.get(id)
+			if button==null or button.image.texture==null:continue
+			var image: Image=button.image.texture.get_image()
+			if image==null or not image.get_used_rect().has_area():continue
+			image.convert(Image.FORMAT_RGBA8)
+			var hash:=HashingContext.new()
+			hash.start(HashingContext.HASH_SHA256); hash.update(image.get_data())
+			result.icon_pixel_hashes[str(id)]=[image.get_width(),image.get_height(),hash.finish().hex_encode()]
+		if result.icon_pixel_hashes.size()!=ids.size():failures.append(label+" bitmap pixel samples are incomplete")
+		return result
 	var host=owner.ui.scene_host
 	var pixels: Image=host.viewport.get_texture().get_image()
 	var host_path:=prefix+"-"+label+"-host.png"
@@ -98,7 +110,7 @@ func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		var pair:=arg.trim_prefix("--").split("=",true,1)
 		if pair.size()==2:options[pair[0]]=pair[1]
-	if not options.has_all(["install","oracle","report","backend","idle-ms","layout"]) or FileAccess.file_exists(str(options.report)) or str(options.backend) not in ["retained","legacy"] or str(options.layout) not in ["compact","full"]:quit(2);return
+	if not options.has_all(["install","oracle","report","backend","idle-ms","layout"]) or FileAccess.file_exists(str(options.report)) or str(options.backend) not in ["retained","legacy","snapshot"] or str(options.layout) not in ["compact","full"]:quit(2);return
 	var idle_ms:=int(options["idle-ms"])
 	if idle_ms<0 or idle_ms>20000:quit(2);return
 	root.set_flag(Window.FLAG_NO_FOCUS,true)
@@ -151,6 +163,7 @@ func run() -> void:
 		else:
 			owner.icons.completed.connect(func(key: String,_texture: Texture2D,error: String):icon_events.append({"key":key,"ready_ms":float(Time.get_ticks_usec())/1000.0,"error":error}))
 	if owner.retained_item_icons!=(str(options.backend)=="retained"):failures.append("Whole-system backend mismatch")
+	if str(options.backend)=="legacy" and not owner.retained_item_icons:owner.icons.keep_item_textures_on_gpu=false
 	var actor:={"id":1,"objectType":5,"replicated":{"name":{"text":"Icon latency"}},"inventoryStats":{"field70":12,"field28c":149},"playerState":{"combat":{"field898":27,"armorClass":13}},"appearance":{"gender":0}}
 	var objects: Array=[actor];var entries: Array=[];var pages: Array=[[],[]]
 	var per_page:=selected.size()/2
@@ -194,6 +207,10 @@ func run() -> void:
 				if image!=null and image.get_used_rect().has_area():final_pixels=true;break
 	if not final_pixels:failures.append("Final page icon texture has no visible pixels")
 	var report:={"success":failures.is_empty(),"backend":str(options.backend),"layout":str(options.layout),"idle_before_open_ms":idle_ms,"prepared_before_open":prepared_before_open,"pending_before_open":pending_before_open,"rows":rows,"captures":captures,"asset_events":asset_events,"icon_events":icon_events,"host_events":host_events,"refresh_events":owner.timing_rows.duplicate(true) if owner.detailed_timings else [],"frame_profile_rows":frame_profiler.rows.duplicate(true) if frame_profiler!=null else [],"final_icon_pixels":final_pixels,"failures":failures,"scope":"Offline installed-content inventory at 1100x850, Forward+/Vulkan, VSync off. Compact has six distinct 1x1 icons per page; full has twelve 1x1 on page 1 and twelve 1x2 on page 2. Times are action to completed visible-icon frame. No server, world, or Arelith."}
+	report.asset_workers=owner.icons.assets.maximum_workers
+	report.waiting_refreshes_skipped=int(owner.stats.get("icon_wait_skips",0))
+	if not owner.retained_item_icons:
+		for key in ["gpu_snapshots","gpu_snapshot_fallbacks","cpu_readbacks"]:report[key]=int(owner.icons.stats.get(key,0))
 	if frame_profiler!=null:frame_profiler.set_enabled(false);frame_profiler.free()
 	owner.close();owner.free();surface.free();text.close();await process_frame
 	finish(options,report)

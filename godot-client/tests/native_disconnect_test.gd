@@ -23,7 +23,7 @@ func run() -> void:
 	character_lobby.request.connect(lobby_request)
 	render_menu=MainMenu.new(); host.add_child(render_menu)
 	render_menu.connection_query=func():return character_lobby.state.get("connected",false) or character_lobby.state.get("canCancelJoin",false)
-	render_menu.disconnect_requested.connect(func():request_disconnect(false))
+	render_menu.disconnect_requested.connect(request_disconnect)
 	server_browser.request.connect(func(value):requests.append(value.duplicate(true)))
 	receive({"kind":"lobby","connection":1,"state":{"phase":"area-loading","busy":true,"connected":true,"canCancelJoin":false,"choices":[]}})
 	check(server_browser.connection==1,"Server browser follows the connection boundary")

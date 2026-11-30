@@ -78,6 +78,11 @@ export async function inspectDenseBenchmarkSource(directory){
    check(v.serial===pending.header.serial&&v.generation===1&&pending.objects.length===pending.header.count,'Captured full/delta count differs');
    if(pending.header.data.bridgeMode==='full')registry.clear();
    else check(pending.header.data.bridgeMode==='delta'&&pending.header.data.bridgeBaseSerial===lastSerial,'Captured delta has no exact base');
+   if(pending.header.data.bridgeReuseArea===true){
+    check(pending.header.data.bridgeMode==='delta'&&pending.header.connection===last?.connection&&last.data.area&&!Object.hasOwn(pending.header.data,'area'),'Captured area reference has no accepted base');
+    delete pending.header.data.bridgeReuseArea;
+    pending.header.data.area=last.data.area;
+   }
    for(const id of pending.header.data.removedObjectIds??[])registry.delete(id);
    for(const row of pending.objects)registry.set(row.id,row);
    first??=copy(pending);last=copy(pending.header);lastSerial=last.serial;pending=null;

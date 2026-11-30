@@ -1,13 +1,16 @@
 param(
     [ValidateSet('Start','Status','Stop')][string]$Action = 'Status',
-    [switch]$Showcase
+    [switch]$Showcase,
+    [switch]$SettingsHub
 )
 $ErrorActionPreference = 'Stop'
+if ($Showcase -and $SettingsHub) { throw 'Choose one Dense Performance module.' }
 $denseRoot = Split-Path $PSScriptRoot -Parent
-$denseProfile = if ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
-$denseModule = if ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
-$densePort = if ($Showcase) { 5133 } else { 5123 }
-$denseName = if ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
+$useLaunchReceipt = $Showcase -or $SettingsHub
+$denseProfile = if ($SettingsHub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
+$denseModule = if ($SettingsHub) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
+$densePort = if ($SettingsHub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
+$denseName = if ($SettingsHub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
 $denseHome = [IO.Path]::GetFullPath((Join-Path $denseRoot "runtime-logs/$denseProfile"))
 $denseExecutable = [IO.Path]::GetFullPath((Join-Path $denseRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
 $denseReceipt = Join-Path $denseHome 'launch.json'
@@ -19,7 +22,7 @@ function Get-ShowcaseEndpoint {
     }
 }
 function Get-DenseOwnedServer {
-    if ($Showcase) {
+    if ($useLaunchReceipt) {
         if (-not (Test-Path -LiteralPath $denseReceipt -PathType Leaf)) { return }
         $launch = Get-Content -LiteralPath $denseReceipt -Raw | ConvertFrom-Json
         $process = Get-Process -Id $launch.processId -ErrorAction SilentlyContinue
@@ -32,11 +35,19 @@ function Get-DenseOwnedServer {
 }
 if ($Action -eq 'Start') {
     if (@(Get-DenseOwnedServer).Count) { throw 'The dense test server is already running.' }
-    $denseEndpoint = if ($Showcase) { Get-ShowcaseEndpoint } else { Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue }
+    $denseEndpoint = if ($useLaunchReceipt) { Get-ShowcaseEndpoint } else { Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue }
     if ($denseEndpoint) { throw "UDP $densePort is occupied." }
     if ((Get-FileHash -LiteralPath $denseExecutable -Algorithm SHA256).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6') { throw 'Unverified installed server build.' }
-    if (-not (Test-Path -LiteralPath (Join-Path $denseHome "modules/$denseModule.mod"))) { throw "Create $denseModule with the authored fixture generator first." }
-    @"
+    $modulePath = Join-Path $denseHome "modules/$denseModule.mod"
+    if ($SettingsHub -and -not (Test-Path -LiteralPath $modulePath)) {
+        Push-Location -LiteralPath $denseRoot
+        try {
+            node 'scripts/create-settings-hub-fixture.mjs' "--output=$modulePath"
+            if ($LASTEXITCODE -ne 0) { throw 'The authored Settings Test Hub could not be built.' }
+        } finally { Pop-Location }
+    }
+    if (-not (Test-Path -LiteralPath $modulePath)) { throw "Create $denseModule with the authored fixture generator first." }
+    $denseSettings = @"
 [server.identity]
 name = "$denseName"
 public = false
@@ -44,13 +55,17 @@ public = false
 accept-relayed-connections = false
 [server.login.player-dm]
 enabled = false
-"@ | Set-Content -LiteralPath (Join-Path $denseHome 'settings.tml') -Encoding utf8
+"@
+    if ($SettingsHub) {
+        $denseSettings += "`n[masterserver.key-authentication]`nmode = `"if-reachable`""
+    }
+    $denseSettings | Set-Content -LiteralPath (Join-Path $denseHome 'settings.tml') -Encoding utf8
     $densePreviousNat = [Environment]::GetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', 'Process')
     try {
         [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', '1', 'Process')
         $denseProcess = Start-Process -FilePath $denseExecutable -WorkingDirectory (Split-Path $denseExecutable) -ArgumentList @('-userdirectory', ('"' + $denseHome + '"'), '-port', "$densePort", '-publicserver', '0', '-servername', ('"' + $denseName + '"'), '-maxclients', '2', '-servervault', '0', '-autosaveinterval', '0', '-module', $denseModule) -WindowStyle Hidden -PassThru
     } finally { [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', $densePreviousNat, 'Process') }
-    if ($Showcase) {
+    if ($useLaunchReceipt) {
         @{ processId = $denseProcess.Id; startedUtcTicks = [string]$denseProcess.StartTime.ToUniversalTime().Ticks } |
             ConvertTo-Json | Set-Content -LiteralPath $denseReceipt -Encoding utf8
     }
@@ -60,7 +75,7 @@ enabled = false
     Write-Output "Stopped only the $denseModule test server."
 } else {
     foreach ($denseProcess in @(Get-DenseOwnedServer)) {
-        if ($Showcase) { Get-ShowcaseEndpoint | Where-Object OwningProcess -eq $denseProcess.ProcessId }
+        if ($useLaunchReceipt) { Get-ShowcaseEndpoint | Where-Object OwningProcess -eq $denseProcess.ProcessId }
         else { Get-NetUDPEndpoint -OwningProcess $denseProcess.ProcessId -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess }
     }
     if (Test-Path -LiteralPath (Join-Path $denseHome 'logs/nwengineLog.txt')) { Get-Content -LiteralPath (Join-Path $denseHome 'logs/nwengineLog.txt') -Tail 12 }

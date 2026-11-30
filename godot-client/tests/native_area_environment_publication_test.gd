@@ -10,6 +10,7 @@ class HeaderWorld extends Node3D:
 	var placeable_lights=null
 	var point_wind=null
 	var effects=null
+	var catalog=null
 	var full_updates:=0
 	var delta_updates:=0
 	func receive(_objects: Array,_controlled: int)->void:full_updates+=1
@@ -53,6 +54,7 @@ func run_publication()->void:
 		if arg.begins_with("--report="):output=arg.trim_prefix("--report=")
 	if output.is_empty() or FileAccess.file_exists(output):quit(2);return
 	root.size=Vector2i(640,480);epoch=7;session_connection=3;cancelled_connection=-1;initialized=true
+	label=Label.new();root.add_child(label)
 	world=HeaderWorld.new();root.add_child(world)
 	camera=Camera3D.new();root.add_child(camera);camera.position=Vector3(0,8,8);camera.look_at(Vector3.ZERO)
 	gameplay_ui=HeaderUi.new();root.add_child(gameplay_ui);transition_targets=HeaderTargets.new()
@@ -128,9 +130,20 @@ func run_publication()->void:
 	check(not accept_connection({"kind":"raw-world-begin","connection":3}),"Old connection stays rejected after reconnect")
 	epoch=7;world=HeaderWorld.new();root.add_child(world);environment=make_environment(world)
 	check(publish_area_environment(header(),7) and environment.get_meta("native_header_scope")[0]==4,"New connection may reuse area/generation only through a fresh Environment owner")
+	world.set_meta("native_cx_particles",true)
+	var weather_header:=header()
+	weather_header.area.weather={"type":1.0,"enabled":1.0}
+	var atmosphere_revision: int=environment.revision
+	check(publish_area_environment(weather_header,7) and environment.weather.target==1 and environment.weather.remaining==6000
+		and environment.revision==atmosphere_revision,"The same-clock live area header starts the CX weather fade without resetting the atmosphere")
+	environment.advance_weather(1.0)
+	check(publish_area_environment(weather_header,7) and environment.weather.remaining==5000,"An unchanged weather header cannot restart the fade")
+	weather_header.area.weather={"type":2.0,"enabled":true}
+	check(not publish_area_environment(weather_header,6) and environment.weather.target==1,"A retired generation cannot switch the live weather")
+	check(publish_area_environment(weather_header,7) and environment.weather.target==2,"A second live weather header replaces the active request")
 	world.retiring=true
 	check(not publish_area_environment(header(),7),"Reopened owner also rejects retirement-time input")
-	environment.queue_free();world.queue_free();camera.queue_free();environment=null;world=null;camera=null
+	environment.queue_free();world.queue_free();camera.queue_free();label.queue_free();environment=null;world=null;camera=null
 	await process_frame;await process_frame
 	render_pool.clear();catalog=null
 	var file:=FileAccess.open(output,FileAccess.WRITE);file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"observations":observations,"scope":"Actual current NativeSessionWorld admission/NativeLiveWorld full+delta callback and real AreaEnvironment publication/phase/fog, same-clock carry, unchanged suppression, malformed input and exact owner/World/generation/area/connection lifetime. World/UI/source headers controlled; sky selection observed at a passive provider. No renderer startup, model resources, network/server/keys/profiles/GPU, native builds, user processes or pixel/full-clock parity."})+"\n");file.close();print("NATIVE_AREA_ENVIRONMENT_PUBLICATION ",checks," checks, ",failures.size()," failures");quit(0 if failures.is_empty() else 1)

@@ -321,6 +321,42 @@ test('Save As Default persists only the accepted name and native trailing spaces
  const saved=JSON.parse(await fs.readFile(f.file,'utf8'));assert.equal(saved.profileDefault,'Native Name ');assert.equal(saved.cdKey,undefined);assert.equal(saved.password,undefined);
 });
 
+test('stock options save updates the next login and Reset clears the remembered default',async t=>{
+ const f=await fixture(t);
+ await f.command('profile',{values:{name:'Session Only',saveDefault:false}});
+ await f.service.saveDefaultPlayerName('Éowyn ');
+ assert.equal(f.view().direct.name,'Éowyn ');
+ assert.equal((await new ServerBrowserStore(f.file).load()).profileDefault,'Éowyn ');
+ assert.equal(f.calls.length,0);
+ await f.command('join',{direct:true,values:{...local,name:f.view().direct.name,password:'',cdKey:''}});
+ assert.equal(f.calls[0].details.name,'Éowyn ');
+ await f.service.saveDefaultPlayerName('');
+ assert.equal(f.calls[0].details.name,'Éowyn ');
+ assert.equal((await new ServerBrowserStore(f.file).load()).profileDefault,'');
+ await f.command('open');
+ assert.equal(f.view().direct.name,'');
+ assert.equal(f.view().hasSessionProfile,false);
+});
+
+test('stock name commits preserve explicit login profile and launch identity overrides',async t=>{
+ const f=await fixture(t);
+ await f.service.adoptLoginProfile({activeProfileId:'id',loginProfiles:[{id:'id',label:'Alt',playerName:'Alt Name'}]});
+ await f.service.saveDefaultPlayerName('Another Default');
+ assert.equal(f.view().direct.name,'Alt Name');
+ f.service.playerName='Launch Name';
+ await f.service.adoptLoginProfile({activeProfileId:null});
+ await f.service.saveDefaultPlayerName('');
+ assert.equal(f.view().direct.name,'Launch Name');
+ assert.equal((await new ServerBrowserStore(f.file).load()).profileDefault,'');
+});
+
+test('stock name transport accepts empty and the native alphabet with a 32-character cap',()=>{
+ const owner={connection:1},command={kind:'stock-player-name',connection:1,requestId:1,operation:'save'};
+ for(const name of ['',"Éowyn, O'Neill ",'A'.repeat(32)])assert.doesNotThrow(()=>protocol.validateCommand({...command,name},owner));
+ for(const name of [' Leading','.Leading','a@b','Hello🙂','Name\n','A'.repeat(33),null])assert.throws(()=>protocol.validateCommand({...command,name},owner));
+ assert.throws(()=>protocol.validateCommand({...command,name:'Name',connection:0},owner));
+});
+
 test('profile storage refusal keeps the old accepted identity and returns a retryable failure',async t=>{
  const f=await fixture(t),name=f.view().direct.name;f.store.profile=async()=>{throw Error('Storage refusal');};
  await f.command('profile',{values:{name:'Not Saved',saveDefault:true}});

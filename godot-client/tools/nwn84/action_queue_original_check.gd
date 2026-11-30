@@ -9,11 +9,13 @@ class FakeDesktop extends Node:
 	var target_prompt
 func _initialize() -> void:call_deferred("run")
 func run() -> void:
-	var install:="";var graphical:=false
+	var install:="";var graphical:=false;var report:="";var cold_replacement_only:=false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--install="):install=arg.trim_prefix("--install=")
 		elif arg=="--graphical":graphical=true
-	if install.is_empty():quit(2);return
+		elif arg.begins_with("--report="):report=arg.trim_prefix("--report=")
+		elif arg=="--cold-replacement-only":cold_replacement_only=true
+	if install.is_empty() or cold_replacement_only and (graphical or report.is_empty() or FileAccess.file_exists(report)):quit(2);return
 	if graphical:
 		root.set_flag(Window.FLAG_NO_FOCUS,true)
 		var primary:=DisplayServer.get_primary_screen()
@@ -23,6 +25,9 @@ func run() -> void:
 		root.size=Vector2i(900,700)
 	var catalog:=Catalog.new()
 	if not catalog.mount_install(install):quit(3);return
+	if cold_replacement_only:
+		await check_cold_replacement(catalog,report)
+		return
 	catalog.build_resource_index()
 	var source: Dictionary=Table.new().parse(catalog.get_resource("actions",2017).get_string_from_ascii())
 	var icons: Array[String]=[]
@@ -59,4 +64,40 @@ func run() -> void:
 	queue.reset();success=success and not queue.visible and queue.rows.is_empty()
 	print(JSON.stringify({"success":success,"icons":icons,"cohort":cohort,"shown_before_ready":shown_before_ready,"rebind_gated":rebind_gated,"missing_gated":missing_gated,"shared_raster":not shared.is_empty() and not second_shared.is_empty(),"failure":queue.failure}))
 	queue.close();queue.free();art.close();art.free();owner.free()
+	quit(0 if success else 1)
+
+func check_cold_replacement(catalog,report: String) -> void:
+	var art:=Art.new();root.add_child(art);art.configure(catalog,"")
+	var owner:=FakeDesktop.new();root.add_child(owner);owner.art=art
+	var queue:=Queue.new();root.add_child(queue);queue.setup(owner)
+	var initially_cold:=not queue.requested and not queue.layout_ready and queue.is_processing()
+	queue.reset();queue.present([])
+	var empty_reset_quiet: bool=not queue.requested and not queue.is_processing() and queue.assets.serial==0
+	var replacement: Array=[{"widgetSerial":1,"type":1,"group":3,"special":false,"icon":"ir_use","label":"Replacement"}]
+	queue.present(replacement)
+	var resumed:=queue.is_processing() and queue.rows.size()==1
+	var deadline:=Time.get_ticks_msec()+5000
+	while not queue.layout_ready and queue.failure.is_empty() and Time.get_ticks_msec()<deadline:await process_frame
+	var layout_ready:=queue.layout_ready and queue.failure.is_empty() and queue.jobs.is_empty() and queue.buttons.has(1)
+	var model_requests:=int(queue.assets.serial)
+	queue.present(replacement)
+	await process_frame
+	var starts_once:=model_requests==Queue.Plan.RESOURCES.size() and int(queue.assets.serial)==model_requests
+	var retained_cancel_identity:=false
+	if layout_ready:
+		var cancels: Array=[]
+		queue.cancel_requested.connect(func(type,group):cancels.append([type,group]))
+		var prior: Button=queue.buttons[1]
+		replacement[0].group=4
+		queue.present(replacement)
+		prior.pressed.emit()
+		queue.buttons[1].pressed.emit()
+		retained_cancel_identity=cancels==[[1,4]]
+	var success: bool=initially_cold and empty_reset_quiet and resumed and layout_ready and starts_once and retained_cancel_identity
+	var result:={"success":success,"initiallyCold":initially_cold,"emptyResetQuiet":empty_reset_quiet,"replacementResumed":resumed,"layoutReady":layout_ready,"modelRequests":model_requests,"startsOnce":starts_once,"replacementCancelIdentity":retained_cancel_identity}
+	queue.close();queue.free();art.close();art.free();owner.free()
+	await process_frame
+	var file:=FileAccess.open(report,FileAccess.WRITE)
+	file.store_string(JSON.stringify(result,"  ")+"\n")
+	file.close()
 	quit(0 if success else 1)

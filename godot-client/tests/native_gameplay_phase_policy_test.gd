@@ -8,7 +8,7 @@ class LoadingGate extends Node:
 	var blocked:=false
 	func blocks_input() -> bool: return blocked
 class PreparedUi extends Node:
-	var presentation_enabled:=false
+	var presentation_admitted:=false
 class LobbyState extends Node:
 	var state: Dictionary={}
 var checks:=0
@@ -33,11 +33,11 @@ func run() -> void:
 	check(not gameplay_presentation_allowed(),"The loading overlay retains the gameplay presentation gate")
 	loading_screen.blocked=false
 	check(gameplay_presentation_allowed(),"Received playing plus initial readiness and reveal permits gameplay")
-	gameplay_ui.presentation_enabled=true; world.control_ready=false
+	gameplay_ui.presentation_admitted=true; world.control_ready=false
 	check(gameplay_presentation_allowed(),"An admitted HUD stays visible during later model/reference preparation")
 	character_lobby.state.phase="area-loading"
 	check(not gameplay_presentation_allowed(),"A new server loading phase overrides an already visible HUD")
-	gameplay_ui.presentation_enabled=false; character_lobby.state.phase="playing"
+	gameplay_ui.presentation_admitted=false; character_lobby.state.phase="playing"
 	check(not gameplay_presentation_allowed(),"The explicit new-area hide resets first-reveal readiness")
 	args["offline-replay"]="true"; character_lobby.state={}; world.control_ready=true
 	check(gameplay_presentation_allowed(),"Sealed replay can reveal without a live lobby phase")
