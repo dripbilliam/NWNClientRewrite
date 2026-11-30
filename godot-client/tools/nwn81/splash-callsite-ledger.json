@@ -7,7 +7,7 @@
     "constructor_end_exclusive": "0x140719d9e",
     "update": "0x14071a4b0",
     "update_end_exclusive": "0x14071b08c",
-    "source": "tools/nwn75/sdl-main-teardown.md and legacy-gui-attachment-callback-producers.md; .pdata confirmed locally"
+    "source": "tools/stock-render-tree/sdl-main-teardown.md and legacy-gui-attachment-callback-producers.md; .pdata confirmed locally"
   },
   "candidate_audio_entries": [
     {"address": "0x140a60d30", "role": "GUI input sound-kind helper", "direct_rel32_fields_in_intro_owner": 0},
