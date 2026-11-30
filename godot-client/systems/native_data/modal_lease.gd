@@ -1,6 +1,7 @@
 extends RefCounted
 # Private optional lease for one explicitly classified native menu owner.
 signal admission_changed(admitted: bool)
+const POINTER_SCOPE:=&"_native_modal_pointer_scope"
 var owner_ref: WeakRef
 var order
 var surfaces
@@ -31,13 +32,35 @@ func configure(owner: Object,value,value_surfaces=null,canvas: CanvasLayer=null)
 	update_input()
 func bind_input(root: Control) -> void:
 	if input_root==root:return
+	remove_pointer_scope()
 	if is_instance_valid(input_root) and recursive_input:input_root.set("mouse_behavior_recursive",mouse_mode);input_root.set("focus_behavior_recursive",focus_mode)
 	input_root=root;recursive_input=false
 	if is_instance_valid(root):
+		root.set_meta(POINTER_SCOPE,weakref(self))
 		var names: Array=root.get_property_list().map(func(row):return str(row.name))
 		recursive_input=names.has("mouse_behavior_recursive") and names.has("focus_behavior_recursive")
 		if recursive_input:mouse_mode=int(root.get("mouse_behavior_recursive"));focus_mode=int(root.get("focus_behavior_recursive"))
 	update_input()
+func remove_pointer_scope() -> void:
+	if is_instance_valid(order):order.retire_pointer_scope(self)
+	if is_instance_valid(input_root) and input_root.has_meta(POINTER_SCOPE) and input_root.get_meta(POINTER_SCOPE).get_ref()==self:
+		input_root.remove_meta(POINTER_SCOPE)
+static func pointer_scope(control: Control) -> Object:
+	var node: Node=control
+	while is_instance_valid(node):
+		if node.has_meta(POINTER_SCOPE):
+			var scope: Object=node.get_meta(POINTER_SCOPE).get_ref()
+			if is_instance_valid(scope):return scope
+		node=node.get_parent()
+	return null
+static func acquire_gui_pointer(control: Control,on_loss: Callable) -> bool:
+	var scope:=pointer_scope(control)
+	if is_instance_valid(scope) and scope.active and scope.admits() and is_instance_valid(scope.order):
+		return scope.order.acquire_pointer(control,on_loss,scope)
+	return true
+static func release_gui_pointer(control: Control) -> void:
+	var scope:=pointer_scope(control)
+	if is_instance_valid(scope) and is_instance_valid(scope.order):scope.order.release_pointer(control)
 func activate(scope: Array=[],kind: String="other",superseded: Callable=Callable()) -> void:
 	if not is_instance_valid(order) or activating:return
 	var owner=owner_ref.get_ref() if owner_ref!=null else null
@@ -72,9 +95,11 @@ func update_input() -> void:
 	if next!=allowed:allowed=next;admission_changed.emit(next)
 func retire() -> void:
 	revision+=1
+	if is_instance_valid(order):order.retire_pointer_scope(self)
 	if is_instance_valid(order) and not ticket.is_empty():order.retire(ticket)
 	ticket.clear();active=false;update_input()
 func close() -> void:
 	retire()
+	remove_pointer_scope()
 	if is_instance_valid(order) and order.changed.is_connected(update_input):order.changed.disconnect(update_input)
 	order=null;surfaces=null;owner_ref=null

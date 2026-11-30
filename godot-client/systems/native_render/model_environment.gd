@@ -6,6 +6,7 @@ extends Node
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Palette=preload("res://systems/native_render/native_light_palette.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
+const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 const RETAIL_SHADERS:={"inc_common":"20ecd0437d31e26ee797c83422c83870d62c7f910ca3bffc2473553401575337","inc_config":"8ae83f7fa429b2d646e7fe421edd25bdfb8c13724a56d5bdb2346b27ae258a8d","inc_material":"e6b53caa87429237c32b37606b956f3b6fc20eeff69ddedd35a3128c0a3992ac","inc_lighting":"8548ea59d662829521e0618edb1511fc2a88a3ecf7108ead86829b8f3d200bf8"}
 const RETAIL_PROGRAMS:={"inc_envmap":"c63fad7bb9734cd566ff0923e30ebefbd36608dc39aef0610e1e21d0449da107","inc_standard":"ba71b3946a52552078db408e4949075f548f4cfc40ea29a89aba138d85545148","fslit":"c7ff8b64841c40a809ef69a28339a2c4b48c7a5ec5e68f32073f411fe6c0cfa6"}
 static var active_id:=0
@@ -65,7 +66,8 @@ func completed(id: int,result: Dictionary) -> void:
 		return
 	var texture: Texture=pool.garment_reflection(result)
 	if texture==null: failure=pool.failure; return
-	Palette.environment(texture); selected=name; selected_cube=texture is Cubemap; map_ready=true; publications+=1; failure=""
+	Palette.environment(texture,Anisotropy.eligible(pool.texture_filter,result))
+	selected=name; selected_cube=texture is Cubemap; map_ready=true; publications+=1; failure=""
 func snapshot() -> Dictionary:
 	return {"enabled":enabled,"ready":map_ready,"requested":requested,"selected":selected,"cube":selected_cube,"closed":closed,"failure":failure,"profile_failure":profile_failure,"pending":jobs.size(),"publications":publications,"profile_us":profile_us,"shader_sha256":hashes.duplicate(),"policy":"SET-selected environment and optional original retail fragment-lit profile"}
 func close() -> void:

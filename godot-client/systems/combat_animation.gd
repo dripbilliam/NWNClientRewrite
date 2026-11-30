@@ -1,11 +1,13 @@
 extends RefCounted
 
 signal presentation_event(value: Dictionary)
+signal whirlwind_cue(row: Dictionary)
 const Queue = preload("res://systems/animation_queue.gd")
 const Selector = preload("res://systems/attack_animation.gd")
 const MovementCue=preload("res://systems/native_data/movement_cue.gd")
 const RELEASE = {17: 250, 18: 251, 19: 252, 20: 253, 61: 261}
 const GAITS = [2, 3, 4, 78, 79, 84, 85, 86, 87]
+const INVALID_TARGET := 0x7f000000
 var rigs
 var _can_check_playback := false
 var pivots: Dictionary = {}
@@ -168,13 +170,12 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 		play(id, animation, speed, bool(rigs.entities[id].loop_map.get(str(animation), true)), false)
 		return
 	if s.pending != null and animation in [0, 1]:
-		var record: Dictionary = s.pending
-		s.pending = null
 		s.visual = animation
-		attack(id, record)
+		_resume_deferred_attack(id,s)
 		return
 	if s.current.is_empty() and s.queue.entries.is_empty():
 		play(id, animation, speed, base_loop(int(actors[id].objectType),animation), false)
+
 static func _cleared_ready_base(state: Dictionary, source: Dictionary) -> bool:
 	# The initial snapshot can retain ready pose 1 after combat has cleared.
 	# Use the disclosed state and keep any current swing until it finishes.
@@ -188,7 +189,6 @@ static func _cleared_ready_base(state: Dictionary, source: Dictionary) -> bool:
 	var path: Variant = received.get("path")
 	var actions: Variant = source.get("playerState", {}).get("actionQueue")
 	return path is Array and path.is_empty() and actions is Array and actions.is_empty() and state.pending == null and state.queue.entries.is_empty()
-
 
 func motion_frame(id: int,remaining_path: Variant) -> void:
 	var s:=ensure(id)
@@ -206,9 +206,13 @@ func finish_locomotion(id: int,s: Dictionary) -> void:
 	if not s.has("motionPathActive") or s.motionPathActive or int(s.visual) not in GAITS: return
 	var base:=int(s.base)
 	if not play(id,base,float(actors[id].get("animationSpeed",1.0)),bool(rigs.entities[id].loop_map.get(str(base),base_loop(int(actors[id].objectType),base))),false): return
-	if s.pending!=null:
-		var record: Dictionary=s.pending; s.pending=null
-		attack(id,record)
+	_resume_deferred_attack(id,s)
+
+func _resume_deferred_attack(id: int,s: Dictionary) -> void:
+	if s.pending==null: return
+	var record: Dictionary=s.pending
+	s.pending=null
+	attack(id,record)
 
 func cast_base(id: int,s: Dictionary,animation: int) -> void:
 	# Original receiver781e80 sets250..253/261 before queuing the cast.
@@ -276,6 +280,9 @@ func attack(id: int, record: Dictionary, age: int = 0) -> void:
 	stats.attacks += 1
 	if selector.random() % 3 == 0:
 		event("bark", id, {"code": 11 + selector.random() % 3})
+	queue_attack_reaction(record, age)
+
+func queue_attack_reaction(record: Dictionary, age: int) -> void:
 	var target := int(record.targetId)
 	var ts := ensure(target)
 	if ts.is_empty() or bit(0x4ab, int(record.result)) or int(ts.visual) not in [0, 1] or int(record.reaction) < 2:
@@ -285,6 +292,17 @@ func attack(id: int, record: Dictionary, age: int = 0) -> void:
 	if reaction_length > 0 and divisor > 0:
 		insert(target, {"animation": int(record.reaction), "duration": int(record.reactionDuration), "speed": Queue.f(reaction_length / divisor), "record": null, "delay": 0}, age)
 		stats.reactions += 1
+
+func whirlwind_reaction(row: Dictionary, age: int) -> void:
+	var source_id := int(row.sourceId)
+	var source: Dictionary = actors.get(source_id, {})
+	var record: Dictionary = row.record.duplicate()
+	record.merge({"type":1,"duration":3000,"reactionDelay":0,"attackType":65535,"ranged":0})
+	if row.sourceLifetime != null and source.get("lifetime") == row.sourceLifetime and not ensure(source_id).is_empty():
+		# Stock mode 0x5c runs the same melee selection and reaction remapping.
+		# This message discards its attacker clip and only queues the victim.
+		selector.select(source, record)
+	queue_attack_reaction(record, age)
 
 static func bit(mask: int, result: int) -> bool:
 	return result < 11 and result >= 0 and bool((mask >> result) & 1)
@@ -380,6 +398,9 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 	for item in pending:
 		var row: Dictionary = item.row
 		var id := int(row.id)
+		if row.action == "whirlwind-cue":
+			whirlwind_cue.emit(row)
+			continue
 		if not actors.has(id) or int(actors[id].lifetime) != int(row.lifetime):
 			continue
 		var s := ensure(id)
@@ -387,7 +408,9 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 			waiting.append(item)
 			continue
 		var age := int(row.get("ageMs", 0)) + maxi(0, now_ms - int(item.received))
-		if row.action == "cast-animation":
+		if row.action == "whirlwind-reaction":
+			whirlwind_reaction(row, age)
+		elif row.action == "cast-animation":
 			var animation := int(row.animation)
 			if not RELEASE.has(animation):
 				failure(id, "Invalid native cast animation")
@@ -415,8 +438,12 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 		if not s.current.is_empty():
 			s.current.remaining = Queue.signed(int(s.current.remaining) - elapsed)
 			if int(s.current.remaining) < 0:
+				# A finite turn can end while the replicated resting animation
+				# remains unchanged. Hand off to its deferred melee record here.
+				var resume_melee: bool=s.pending!=null and int(s.visual) in [24,25] and int(s.base) in [0,1]
 				s.current = {}
-				play(id, int(s.base), float(actors[id].get("animationSpeed", 1.0)), category(int(actors[id].objectType), int(s.base)) == 1)
+				if play(id, int(s.base), float(actors[id].get("animationSpeed", 1.0)), category(int(actors[id].objectType), int(s.base)) == 1) and resume_melee:
+					_resume_deferred_attack(id,s)
 		if category(int(actors[id].objectType), int(s.visual)) != 1:
 			continue
 		var cue: Dictionary = s.queue.next(clock(now_ms))

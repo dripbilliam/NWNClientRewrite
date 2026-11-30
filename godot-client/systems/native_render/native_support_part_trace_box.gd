@@ -4,10 +4,12 @@ extends "res://systems/native_render/native_support_part_trace.gd"
 const AuthoredBox=preload("res://systems/native_data/native_support_authored_box.gd")
 const CandidateGrid=preload("res://systems/native_render/native_support_part_candidates.gd")
 const KernelPolicy=preload("res://systems/native_render/particle_kernel.gd")
+const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 var _world_part_box:=OS.get_cmdline_user_args().has("--client-support-world-part-box")
 var _retain_part_candidates:=not OS.get_cmdline_user_args().has("--client-support-part-candidates=exact")
 var _use_native_fixed_support:=not OS.get_cmdline_user_args().has("--scene-geometry=gd") and KernelPolicy.enabled()
 var _last_candidate_build_frame:=-1
+var _profile_script_parts:=0
 
 func _init() -> void:
 	for key in ["authored_box_queries","authored_box_misses","authored_box_unavailable","aabb_box_retained","tilefade_excluded","inverse_builds","inverse_reuses","world_box_builds","world_box_reuses","world_box_misses","world_box_fallbacks","retained_grid_builds","retained_grid_build_us","retained_grid_build_max_us","retained_grid_queries","retained_grid_parts_avoided","retained_grid_segment_changes","retained_grid_box_misses"]:stats[key]=0
@@ -34,6 +36,9 @@ func _candidate_grid(instance: Node3D, parts: Array, pose: Transform3D) -> Candi
 		instance.set_meta("native_support_part_candidates",grid)
 		var elapsed:=Time.get_ticks_usec()-began
 		stats.retained_grid_builds+=1
+		if FrameProfile.enabled:
+			FrameProfile.record("world_motion_support_fixed_prepare_ms",elapsed/1000.0)
+			FrameProfile.count("count_motion_support_fixed_prepares",1)
 		stats.retained_grid_build_us+=elapsed
 		stats.retained_grid_build_max_us=maxi(stats.retained_grid_build_max_us,elapsed)
 	if not grid.valid or grid.pose!=pose or grid.part_count!=parts.size() or not is_same(grid.parts,parts):
@@ -94,7 +99,9 @@ func model_hit(instance,start: Array,end: Array) -> Dictionary:
 			stats.retained_grid_queries+=1
 			if _use_native_fixed_support and grid.native_batch!=null:
 				var mask: int=grid.native_masks.get(column,grid.native_fallback_mask)
+				var batch_began:=FrameProfile.begin()
 				var batch_result: Variant=grid.native_batch.call("dispatch",1,{"start":start,"end":end,"mask":mask})
+				FrameProfile.finish("world_motion_support_fixed_dispatch_ms",batch_began)
 				if batch_result is Dictionary and batch_result.has("hit"):
 					stats.native_fixed_tile_queries+=1
 					stats.parts+=int(batch_result.tested)
@@ -120,11 +127,16 @@ func model_hit(instance,start: Array,end: Array) -> Dictionary:
 			return remainder if not remainder.available or remainder.hit else result
 	return _parts_hit(parts,world_start,world_limit)
 
+func work_counts() -> Vector4i:
+	return Vector4i(stats.native_fixed_tile_queries,stats.native_fixed_tile_fallbacks,_profile_script_parts,stats.triangle_tests)
+
 func _parts_hit(parts: Array,world_start: Vector3,world_limit: Vector3,column: Variant=null,grid: CandidateGrid=null) -> Dictionary:
+	var profile_parts:=FrameProfile.enabled
 	var best: Variant=null;var normal: Array=[]
 	var ray_min:=world_start.min(world_limit)
 	var ray_max:=world_start.max(world_limit)
 	for part: Dictionary in parts:
+		if profile_parts: _profile_script_parts+=1
 		if not is_instance_valid(part.node) or part.node.is_queued_for_deletion():return unavailable("Support physical Part retired during query")
 		if grid!=null:
 			var bounds: Variant=grid.world_boxes.get(part.node)
@@ -200,13 +212,21 @@ func trace(world,start: Array,end: Array) -> Dictionary:
 	if is_instance_valid(terrain):
 		if is_instance_valid(terrain.batcher) and not terrain.batcher.owners.is_empty():return unavailable("Support Part policy for batched terrain unavailable")
 		if not terrain.has_method("collision_candidates"):return unavailable("Published terrain query index unavailable")
-		for instance in terrain.collision_candidates(Query.engine(start),Query.engine(limit)):
+		var terrain_began:=FrameProfile.begin()
+		var terrain_candidates: Array=terrain.collision_candidates(Query.engine(start),Query.engine(limit))
+		FrameProfile.finish("world_motion_support_terrain_index_ms",terrain_began)
+		if terrain_began>0:FrameProfile.count("count_motion_support_terrain_candidates",terrain_candidates.size())
+		for instance in terrain_candidates:
 			var hit:=model_hit(instance,start,limit)
 			if not hit.available:return hit
 			if hit.hit:best=hit.position;limit=best;normal=hit.normal
 	var statics=world.get("static_collision_index")
 	if statics==null:return unavailable("Published static query index unavailable")
-	for instance in statics.query(Query.engine(start),Query.engine(limit)):
+	var statics_began:=FrameProfile.begin()
+	var static_candidates: Array=statics.query(Query.engine(start),Query.engine(limit))
+	FrameProfile.finish("world_motion_support_static_index_ms",statics_began)
+	if statics_began>0:FrameProfile.count("count_motion_support_static_candidates",static_candidates.size())
+	for instance in static_candidates:
 		var hit:=model_hit(instance,start,limit)
 		if not hit.available:return hit
 		if hit.hit:best=hit.position;limit=best;normal=hit.normal

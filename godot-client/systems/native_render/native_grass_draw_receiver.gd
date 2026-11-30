@@ -1,0 +1,241 @@
+extends Node3D
+
+const AreaStream := preload("res://systems/native_render/area_stream.gd")
+const Timing := preload("res://systems/native_render/frame_profile.gd")
+const Bins := preload("res://systems/native_render/native_grass_bins.gd")
+const SceneBins := preload("res://systems/native_render/native_grass_scene_bins.gd")
+const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
+const Source := preload("res://systems/native_render/native_grass_source.gd")
+const GrassMaterial := preload("res://systems/native_render/native_grass_material.gd")
+const Legacy := preload("res://systems/native_render/native_stock_legacy_grass_light.gd")
+const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const ORDER_METHOD := &"instance_geometry_set_stock_transparent_order"
+const GRASS_PHASE := 1
+
+var _terrain: WeakRef
+var _generation := -1
+var _scene_bins: SceneBins
+var _bins: Bins
+var _materials: Dictionary
+var _legacy_materials: Dictionary
+var _legacy_program: Shader
+var _legacy_lights: Legacy.Early
+var _legacy_uncolored := false
+var _draws: Dictionary
+var _lighting: Dictionary
+
+static func renderer_available() -> bool:
+	return RenderingServer.get_rendering_device() != null and RenderingServer.has_method(ORDER_METHOD) \
+		and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+func bind(terrain: AreaStream, atlases: Dictionary, baked: bool) -> bool:
+	if _terrain != null or not is_inside_tree() or not is_instance_valid(terrain) or not renderer_available():
+		return false
+	var source := terrain.stock_grass_source()
+	if source.is_empty():
+		return false
+	var materials := {}
+	for id: int in source.materials:
+		var atlas: Variant = atlases.get(id)
+		if not atlas is Texture2D:
+			return false
+		materials[id] = GrassMaterial.create(atlas, source.materials[id], baked)
+	var scene_bins := SceneBins.new()
+	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height):
+		return false
+	_terrain = weakref(terrain)
+	_generation = source.generation
+	_scene_bins = scene_bins
+	_bins = Bins.new()
+	# stock_grass_source() publishes the sealed terrain generation.
+	_bins.configure(source.bins, source.materials, true)
+	_materials = materials
+	_legacy_uncolored = source.get("stock_legacy_grass_uncolored", false)
+	return true
+
+func _current() -> bool:
+	var terrain: AreaStream = _terrain.get_ref() if _terrain != null else null
+	return is_instance_valid(terrain) and not terrain.closed and terrain.generation == _generation
+
+func set_legacy_lighting(program: Shader, lights: Legacy.Early) -> bool:
+	if program != null and (not _current() or not _legacy_uncolored or lights == null or not lights.ready):
+		return false
+	if program == _legacy_program and lights == _legacy_lights:
+		return true
+	var variants := {}
+	if program != null:
+		for id: int in _materials:
+			var material := Legacy.receiver(_materials[id], program, lights)
+			if material == null:
+				return false
+			variants[id] = material
+	_legacy_materials = variants
+	_legacy_program = program
+	_legacy_lights = lights if program != null else null
+	for row: Dictionary in _draws.values():
+		var id: int = row.surface.material_id
+		row.instance.material_override = _legacy_materials.get(id, _materials[id])
+	return true
+
+func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode: int, sort_xy: bool,
+		animate: Callable = Callable(), capture_ambient: bool = false) -> Dictionary:
+	if not _current():
+		close()
+		return {"available": false, "reason": "area-retired"}
+	if mode == Geometry.DISABLED:
+		var result := {"available": true, "draws": _apply([])}
+		if capture_ambient and _legacy_program == null:
+			var rows: Array = []
+			rows.make_read_only()
+			result.ambient_rows = rows
+		return result
+	var began := Timing.begin()
+	var projection := Bsp.camera_planes(camera)
+	Timing.finish("stock_grass_planes_ms", began)
+	if not projection.available or mode not in [Geometry.FAST, Geometry.FULL]:
+		_apply([])
+		return {"available": false, "reason": "grass-view-unavailable"}
+	var position: Array = camera.position
+	began = Timing.begin()
+	var admission := _scene_bins.collect(position, projection.planes, _bins.residency_far_squared())
+	Timing.finish("stock_grass_bsp_ms", began)
+	if not admission.available:
+		_apply([])
+		return admission
+	if _legacy_program == null and lighting != _lighting:
+		for material: ShaderMaterial in _materials.values():
+			GrassMaterial.set_lighting(material, lighting)
+		_lighting = lighting.duplicate()
+	var eye := Vector3(position[0], position[1], position[2])
+	var advance := _advance_surface.bind(animate) if animate.is_valid() else Callable()
+	began = Timing.begin()
+	var surfaces := _bins.prepare_frame(admission.resident_candidates, admission.visible, eye, far_squared, mode, sort_xy, advance)
+	Timing.finish("stock_grass_bins_inclusive_ms", began)
+	Timing.count("count_stock_grass_resident_candidates", admission.resident_candidates.size())
+	Timing.count("count_stock_grass_visible_bins", admission.visible.size())
+	Timing.count("count_stock_grass_draw_surfaces", surfaces.size())
+	var ambient_rows: Variant = [] if capture_ambient and _legacy_program == null else null
+	began = Timing.begin()
+	var draws := _apply(surfaces, ambient_rows)
+	Timing.finish("stock_grass_apply_ms", began)
+	var result := {"available": true, "draws": draws, "resident_candidates": admission.resident_candidates.size(),
+		"visible_bins": admission.visible.size()}
+	if ambient_rows != null and ambient_rows.size() == draws.size():
+		ambient_rows.make_read_only()
+		result.ambient_rows = ambient_rows
+	return result
+
+func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
+	var rendered := {}
+	var order := []
+	for ordinal in surfaces.size():
+		var surface: Bins.GrassSurface = surfaces[ordinal]
+		var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
+		var row: Dictionary = _draws.get(key, {})
+		if row.is_empty() or row.surface != surface:
+			if not row.is_empty():
+				_withdraw(row.instance)
+			row = _publish_mesh(surface)
+			_draws[key] = row
+		var instance: MeshInstance3D = row.instance
+		if row.ordinal != ordinal:
+			RenderingServer.call(ORDER_METHOD, instance.get_instance(), GRASS_PHASE, ordinal)
+			row.ordinal = ordinal
+		if row.alpha != surface.attenuation:
+			instance.set_instance_shader_parameter(&"distance_alpha", surface.attenuation)
+			row.alpha = surface.attenuation
+		instance.show()
+		rendered[key] = true
+		order.append({"material": surface.material_id, "bin": surface.bin_key, "ordinal": ordinal,
+			"alpha": surface.attenuation, "vertices": surface.native_positions.size()})
+		if ambient_rows != null:
+			var ambient := _ambient_row(instance, _materials[surface.material_id], ordinal)
+			if not ambient.is_empty():
+				ambient_rows.append(ambient)
+	for key: Vector3i in _draws.keys():
+		if rendered.has(key):
+			continue
+		var row: Dictionary = _draws[key]
+		if _bins.surface_resident(row.surface):
+			row.instance.hide()
+		else:
+			_withdraw(row.instance)
+			_draws.erase(key)
+	return order
+
+# The existing Grass walk owns these exact ordinary alpha draws. AO uses
+# the physical endpoints, preserving the one early draw per retained bin.
+static func _ambient_row(instance: MeshInstance3D, expected: ShaderMaterial, ordinal: int) -> Dictionary:
+	if (not is_instance_valid(instance) or not instance.is_visible_in_tree() or ordinal < 0
+		or not is_instance_valid(expected) or expected.shader != GrassMaterial.Program or expected.next_pass != null
+		or instance.material_override != expected or instance.material_overlay != null or instance.mesh == null
+		or instance.mesh.get_surface_count() != 1 or instance.get_active_material(0) != expected):
+		return {}
+	var cutoff: Variant = expected.get_shader_parameter(&"alpha_minimum")
+	if cutoff != null and cutoff != 0.2:
+		return {}
+	var geometry := instance.get_instance()
+	var mesh := instance.mesh.get_rid()
+	var material := expected.get_rid()
+	if not geometry.is_valid() or not mesh.is_valid() or not material.is_valid():
+		return {}
+	var row := {"instance": instance.get_instance_id(), "geometry": geometry, "mesh": mesh,
+		"material": material, "ordinal": ordinal}
+	row.make_read_only()
+	return row
+
+func _advance_surface(surface: Bins.GrassSurface, mode: int, animate: Callable) -> void:
+	var began := Timing.begin()
+	var advanced: bool = animate.call(surface, mode)
+	Timing.finish("stock_grass_wind_ms", began)
+	if not advanced:
+		return
+	Timing.count("count_stock_grass_animated_vertices", surface.native_positions.size())
+	began = Timing.begin()
+	var upload := surface.vertex_upload_bytes
+	surface.vertex_upload_bytes = PackedByteArray()
+	var positions := Source.positions_for_upload(surface.native_positions) if upload.is_empty() else upload.to_vector3_array()
+	surface.arrays[Mesh.ARRAY_VERTEX] = positions
+	var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
+	var row: Dictionary = _draws.get(key, {})
+	if row.get("surface") == surface:
+		var mesh: ArrayMesh = row.instance.mesh
+		var format := mesh.surface_get_format(0)
+		if RenderingServer.mesh_surface_get_format_vertex_stride(format, positions.size()) == 12:
+			mesh.surface_update_vertex_region(0, 0, positions.to_byte_array() if upload.is_empty() else upload)
+			Timing.count("count_stock_grass_uploaded_vertices", positions.size())
+	Timing.finish("stock_grass_upload_ms", began)
+
+func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
+	Timing.count("count_stock_grass_mesh_builds", 1)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface.arrays, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+	var instance := MeshInstance3D.new()
+	instance.hide()
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.mesh = mesh
+	instance.material_override = _legacy_materials.get(surface.material_id, _materials[surface.material_id])
+	add_child(instance)
+	return {"surface": surface, "instance": instance, "ordinal": -1, "alpha": -1.0}
+
+func _withdraw(instance: MeshInstance3D) -> void:
+	instance.hide()
+	instance.queue_free()
+
+func close() -> void:
+	for row: Dictionary in _draws.values():
+		_withdraw(row.instance)
+	_draws.clear()
+	_legacy_materials.clear()
+	_legacy_program = null
+	_legacy_lights = null
+	_legacy_uncolored = false
+	_materials.clear()
+	_lighting.clear()
+	_scene_bins = null
+	_bins = null
+	_terrain = null
+	_generation = -1
+
+func _exit_tree() -> void:
+	close()

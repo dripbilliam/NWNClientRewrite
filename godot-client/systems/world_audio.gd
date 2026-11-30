@@ -2,6 +2,7 @@ extends Node3D
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Transfer = preload("res://systems/audio_stream_transfer.gd")
 const State = preload("res://systems/world_sound_state.gd")
+const SoundOptions = preload("res://systems/native_data/sound_options.gd")
 var client
 var listener_node: AudioListener3D
 var listener_state: Dictionary = {}
@@ -21,6 +22,7 @@ var stats := {"created":0,"played":0,"retired":0,"parked":0,"stereoRejected":0,"
 func configure(owner) -> void:
 	client = owner;listener_node = AudioListener3D.new();add_child(listener_node)
 	process_priority = 110
+	SoundOptions.clips.gains_refreshed.connect(refresh_clip_gains)
 
 func create_sound(resource_name: String,effect_id: int = 0) -> int:
 	if closed:return -1
@@ -33,7 +35,11 @@ func setting(id: int,key: String,value: int) -> void:
 	var profile: Dictionary = voices[id].profile
 	match key:
 		"setting1401d9e90":profile.positional = value != 0
-		"setting1401da060":profile.priority = value&255
+		"setting1401da060":
+			profile.priority = value&255
+			if is_instance_valid(voices[id].player):
+				voices[id].player.bus = SoundOptions.world_bus(profile.priority)
+				refresh_clip_gain(voices[id])
 		"setting1401d9f90":profile.loop = value != 0
 		_:push_error("Unknown original effect sound setting")
 
@@ -170,7 +176,9 @@ func _tick(row: Dictionary) -> void:
 			player = AudioStreamPlayer3D.new();player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED;player.max_distance = 0;player.unit_size = 1
 			player.attenuation_filter_cutoff_hz = 20500;player.attenuation_filter_db = 0;player.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED
 		else:player = AudioStreamPlayer.new()
+		player.bus = SoundOptions.world_bus(row.profile.priority)
 		add_child(player);row.player = player;player.stream = stream
+		row.bias_gain = SoundOptions.clips.gain(row.profile.positional)
 		player.finished.connect(func():
 			if voices.has(row.id) and row.player == player:
 				row.requested = false;_stop_player(row);_observe(row,"finished")
@@ -182,10 +190,20 @@ func _tick(row: Dictionary) -> void:
 func _apply(row: Dictionary,distance: float) -> void:
 	if not is_instance_valid(row.player):return
 	var gain := State.gain(row.profile,distance)
-	if row.get("lastGain",-1) != gain:row.player.volume_linear = gain;row.lastGain = gain
+	if row.get("lastGain",-1) != gain:row.player.volume_linear = gain * row.bias_gain;row.lastGain = gain
 	if row.profile.positional:
 		var point := render(row.position)
 		if row.player.global_position != point:row.player.global_position = point
+
+func refresh_clip_gain(row: Dictionary) -> void:
+	var factor := SoundOptions.clips.gain(row.player is AudioStreamPlayer3D)
+	if row.bias_gain == factor: return
+	row.bias_gain = factor
+	row.player.volume_linear = float(row.lastGain) * factor
+
+func refresh_clip_gains() -> void:
+	for row in voices.values():
+		if is_instance_valid(row.player): refresh_clip_gain(row)
 
 func _observe(row: Dictionary,stage: String) -> void:
 	row.stage = stage
@@ -226,6 +244,8 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed:return
 	closed = true;set_process(false)
+	if SoundOptions.clips.gains_refreshed.is_connected(refresh_clip_gains):
+		SoundOptions.clips.gains_refreshed.disconnect(refresh_clip_gains)
 	for id in voices.keys():destroy(id)
 	for resource in resources.values():resource.transfer.clear()
 	resources.clear();by_name.clear();cache_bytes = 0;listener_state.clear()

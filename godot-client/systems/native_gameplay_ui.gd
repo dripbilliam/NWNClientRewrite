@@ -12,10 +12,24 @@ var modal_order
 var modal_surfaces
 var modal_radials_bound:=false
 var radial_preferences: Dictionary={}
+var context_drawer_enabled:=false
+func set_context_drawer_enabled(enabled: bool) -> void:
+	context_drawer_enabled=enabled
+	if is_instance_valid(desktop) and is_instance_valid(desktop.radial): desktop.radial.set_drawer_style(enabled)
+	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context): inventory.item_context.wheel.set_drawer_style(enabled)
+	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context): chat_skin.context.set_drawer_style(enabled)
+
 func set_radial_preferences(value: Dictionary) -> void:
 	if value==radial_preferences or not is_instance_valid(desktop): return
+	var grouping_only:=not radial_preferences.is_empty()
+	for key in value:
+		if key not in ["group_spells","group_abilities"] and value[key]!=radial_preferences.get(key):
+			grouping_only=false
+			break
 	radial_preferences=value.duplicate()
 	desktop.ability_rules.always_subradial=bool(value.get("group_abilities",false)); desktop.spell_rules.always_subradial=bool(value.get("group_spells",false))
+	# The shipped constructors read these two choices on the next open.
+	if grouping_only:return
 	for wheel in [desktop.radial,inventory.item_context.wheel]:
 		wheel.submenu_previews=bool(value.get("submenu_previews",true)); wheel.submenu_preview_mode=clampi(int(value.get("submenu_mode",int(wheel.submenu_previews))),0,2); wheel.text_preview_mode=clampi(int(value.get("text_mode",1)),0,2)
 		wheel.hide_icons=bool(value.get("hide_icons",false)); wheel.text_in_center=bool(value.get("text_in_center",false)); wheel.center_align_text=bool(value.get("center_align_text",false)); wheel.use_screen_center=bool(value.get("screen_center",false)); wheel.left_mirrors_right=bool(value.get("left_mirror",true)); wheel.reset()
@@ -26,7 +40,15 @@ var nui
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const TextOwner=preload("res://systems/native_data/talk_text.gd")
 const SpeechHeader=preload("res://systems/native_data/ordinary_speech_header_receipt.gd")
+const SpeechScope=preload("res://systems/native_data/overhead_speech_scope.gd")
+const ChatReply=preload("res://systems/native_data/chat_reply.gd")
+const ChatPreferences=preload("res://systems/native_data/chat_preferences.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
+const TextEncoding=preload("res://systems/native_data/native_text_encoding.gd")
+const CaptionState=preload("res://systems/native_data/popup_caption_state.gd")
 const ActorNames=preload("res://systems/native_data/actor_name_state.gd")
+const DmDebug=preload("res://systems/native_data/stock_dm_object_debug_projection.gd")
+var dm_debug_waiting: Dictionary = {}
 var actor_names=ActorNames.new()
 var actor_name_history_complete:=false
 const Rich=preload("res://systems/native_data/rich_text.gd")
@@ -57,6 +79,13 @@ var world_camera: Camera3D
 var world_camera_yaw: Callable
 var world_registry
 var text:=TextOwner.new()
+const StockSpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
+var _stock_spell_scope: Array=[]
+var _stock_spell_catalog: WeakRef
+var _stock_spell_generation := 0
+var _stock_spell_job := -1
+var _stock_spell_waiting := false
+var _stock_spell_classes: Dictionary={}
 var pool:=Pool.new()
 var assets
 var catalog
@@ -79,6 +108,10 @@ var area_id:=-1
 var controlled_id:=-1
 var closed:=false
 var presentation_enabled:=true
+var presentation_admitted:=true
+var gui_suspended:=false
+var playing_options_active:=false
+var inventory_reveal_surface: Control
 var tables_ready:=false
 var hud_ready:=false
 var bindings_installed:=false
@@ -104,19 +137,26 @@ var examine_requested_target:=-1
 var examine_superseded_targets: Dictionary={}
 var queue: Array=[]
 var pending_speech_logs: Array=[]
+var speech_text_logging_enabled:=Callable()
+var pending_quick_chat: Array=[]
+var quick_chat_talk_color:=ChatPreferences.TALK_COLOR
 var speech_text_revision:=-1
 var revision:=0
 var stats:={"messages":0,"speech":0,"dialogs":0,"examines":0,"portraits":0,"stale_messages":0,"errors":[],"native_only":true,"full_ui_migration":false}
-func configure(source,install: String,cache_path: String,layout: String="user://native-menu-layout.cfg",custom_tlk: Dictionary={}) -> void:
+func configure(source,install: String,cache_path: String,layout: String="user://native-menu-layout.cfg",custom_tlk: Dictionary={},language: String="en",nui_observer_version: int=0) -> void:
 	modal_order=preload("res://systems/native_data/modal_order.gd").new()
 	modal_surfaces=preload("res://systems/native_modal_surfaces.gd").new();add_child(modal_surfaces);modal_surfaces.configure(modal_order)
 	startup_at=Time.get_ticks_msec()
 	catalog=source; feedback.text=text
+	_stock_spell_generation+=1
+	_stock_spell_scope=[get_instance_id(),_stock_spell_generation]
+	_stock_spell_catalog=weakref(catalog)
 	var recorded: bool=catalog.has_method("talk_path")
 	text.retire_native_family(false)
-	var base_loaded: bool=text.base.open_file(catalog.talk_path("base") if recorded else install.path_join("lang/en/data/dialog.tlk"))
+	var locale=preload("res://systems/native_data/game_language.gd")
+	var base_loaded: bool=text.base.open_file(catalog.talk_path("base") if recorded else locale.talk_path(install,language))
 	if not base_loaded: stats.errors.append(text.base.failure)
-	var female_path: String=catalog.talk_path("female") if recorded else install.path_join("lang/en/data/dialogf.tlk")
+	var female_path: String=catalog.talk_path("female") if recorded else locale.talk_path(install,language,true)
 	var female_loaded:=false
 	if FileAccess.file_exists(female_path):
 		female_loaded=text.female.open_file(female_path)
@@ -147,7 +187,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 			if not custom_tlk_female_loaded:custom_tlk_load_failed=true;stats.errors.append(text.custom_female.failure)
 		elif not custom_tlk_female_absent:custom_tlk_load_failed=true
 		publish_custom_native_family()
-	for name in ["racialtypes","classes","baseitems","armor","itempropdef","iprp_costtable","iprp_paramtable","damagetypes","damagetypegroups","effecticons","traps","encumbrance","capart","parts_robe","cloakmodel","iprp_spells","spells","feat","skills","exptable","domains","ranges","actions","ruleset","hen_familiar","hen_companion","spellschools","masterfeats"]: request_startup_table(name)
+	for name in ["racialtypes","classes","baseitems","armor","itempropdef","iprp_costtable","iprp_paramtable","iprp_damagecost","damagetypes","damagetypegroups","effecticons","traps","encumbrance","capart","parts_robe","cloakmodel","iprp_spells","spells","feat","skills","exptable","domains","ranges","actions","ruleset","hen_familiar","hen_companion","spellschools","masterfeats"]: request_startup_table(name)
 	layer=CanvasLayer.new(); layer.layer=10; add_child(layer); controls=Control.new(); controls.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); controls.mouse_filter=Control.MOUSE_FILTER_IGNORE; layer.add_child(controls)
 	chat=Chat.new(); controls.add_child(chat); chat.setup(); chat.request.connect(func(message):
 		desktop.command(message))
@@ -162,14 +202,12 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	inventory.gold.world_blocked=blocks_pointer
 	inventory_windows=preload("res://systems/native_inventory_windows.gd").new(); add_child(inventory_windows); inventory_windows.configure(self,catalog,cache_path,layout)
 	skin_owner=UiSkin.new(); add_child(skin_owner); skin_owner.fonts_ready.connect(func(): controls.theme=skin_owner.theme()); skin_owner.configure(catalog,cache_path)
-	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
-	# Speech and hover captions use the original shared popup resource family.
-	# This owner outlives each area's HUD and cannot lose model-pending speech.
+	popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
 	popup_options=preload("res://systems/native_chat_options.gd").acquire(get_viewport(),layout)
 	popup_preferences=popup_settings_from(popup_options.values)
+	desktop=Desktop.new(); add_child(desktop); desktop.configure(self,catalog,cache_path,layout); desktop.request.connect(request.emit); desktop.options_requested.connect(options_requested.emit)
 	popup_options.settings_changed.connect(popup_preferences_changed)
 	overhead_popup_source=preload("res://systems/native_nameplate_resources.gd").new();add_child(overhead_popup_source);overhead_popup_source.configure(catalog,cache_path)
-	popup_fonts=preload("res://systems/native_popup_fonts.gd").new();add_child(popup_fonts);popup_fonts.configure(catalog,cache_path)
 	var speech_overlay:=Control.new();controls.add_child(speech_overlay);controls.move_child(speech_overlay,0);speech_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overhead=preload("res://systems/native_overhead_speech.gd").new();add_child(overhead)
 	overhead.configure(speech_overlay,text,popup_fonts,desktop.art,overhead_popup_source,overhead_context,overhead_source,overhead_anchor,popup_settings)
@@ -188,14 +226,29 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)
 	bind_modal_radials()
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path)
+	mouse_cursor.target_presentation_origin=spell_target_origin
 	conversation_skin=preload("res://systems/native_conversation_frame.gd").new(); add_child(conversation_skin); conversation_skin.configure(self,catalog,cache_path)
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,catalog,cache_path,layout)
 	examine_skin=preload("res://systems/native_examine_frame.gd").new(); add_child(examine_skin); examine_skin.configure(self,catalog,cache_path)
-	nui=preload("res://systems/native_nui.gd").new(); add_child(nui); nui.configure(self); nui.request.connect(request.emit)
+	nui=preload("res://systems/native_nui.gd").new(); add_child(nui); nui.configure(self,nui_observer_version); nui.request.connect(request.emit)
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
 func set_gameplay_visible(value: bool) -> void:
-	if closed or value==presentation_enabled: return
+	if closed or value==presentation_admitted: return
+	presentation_admitted=value
+	apply_gameplay_visibility()
+	if is_instance_valid(desktop): desktop.refresh_dm_scene_capture()
+func set_gui_suspended(value: bool) -> void:
+	if closed or value==gui_suspended: return
+	gui_suspended=value
+	apply_gameplay_visibility()
+func set_playing_options_active(value: bool) -> void:
+	if closed or value==playing_options_active: return
+	playing_options_active=value
+	gui_suspended=value
+	apply_gameplay_visibility()
+func apply_gameplay_visibility() -> void:
+	var value:=presentation_admitted and not gui_suspended
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
 	# Catalog/font/art owners remain live for the independent pregame chooser,
@@ -204,7 +257,7 @@ func set_gameplay_visible(value: bool) -> void:
 	var canvases: Array=[layer,desktop.radial,inventory.item_context.wheel]
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
 		canvases.append(chat_skin.context)
-		if not value: chat_skin.context.reset()
+		if not presentation_admitted: chat_skin.context.reset()
 	if not value:
 		var focus:=get_viewport().gui_get_focus_owner()
 		for canvas in canvases:
@@ -212,20 +265,76 @@ func set_gameplay_visible(value: bool) -> void:
 	for canvas in canvases:
 		canvas.visible=value
 		canvas.process_mode=Node.PROCESS_MODE_INHERIT if value else Node.PROCESS_MODE_DISABLED
+	if value or playing_options_active or not presentation_admitted:
+		restore_inventory_parent()
+	project_inventory_visibility()
 	# These input owners are siblings of the hidden canvas. Their preparation
 	# and received-state callbacks continue, but hidden menus cannot take keys.
-	set_process_unhandled_key_input(value)
-	desktop.set_process_unhandled_key_input(value)
-	inventory.gold.set_process_input(value)
-	mouse_cursor.set_process_input(value)
-	if not value:
+	set_process_unhandled_key_input(presentation_admitted)
+	desktop.set_process_unhandled_key_input(presentation_admitted and not playing_options_active)
+	mouse_cursor.set_process_input(presentation_admitted)
+	if not presentation_admitted:
 		# A local targeting gesture belongs to the gameplay view being hidden.
 		# Script targeting is still owned by the received server state.
 		if not desktop.target.is_empty() and int(desktop.target.get("type",0))!=45:
 			desktop.cancel_target()
 		mouse_cursor.select(preload("res://systems/native_data/mouse_cursor.gd").selection())
+	if is_instance_valid(desktop.quick_chat) and (playing_options_active or not presentation_admitted):
+		desktop.quick_chat.dismiss()
+func inventory_revealed() -> bool:
+	return is_instance_valid(inventory_reveal_surface) and inventory.ui.get_parent()==inventory_reveal_surface
+func restore_inventory_parent() -> void:
+	if inventory_revealed(): inventory.ui.set_visibility_parent(controls)
+func project_inventory_visibility() -> void:
+	var revealed:=inventory_revealed()
+	var interactive:=presentation_enabled or revealed
+	if is_instance_valid(inventory_reveal_surface):
+		inventory_reveal_surface.get_parent().visible=revealed
+		inventory_reveal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_DISABLED
+	inventory.item_context.wheel.visible=interactive
+	inventory.item_context.wheel.process_mode=Node.PROCESS_MODE_INHERIT if interactive else Node.PROCESS_MODE_DISABLED
+	for dialog in [inventory.gold,inventory.stack_dialog]:
+		if is_instance_valid(dialog.modal_surface):
+			dialog.modal_surface.get_parent().visible=interactive
+			dialog.modal_surface.get_parent().process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
+		dialog.process_mode=Node.PROCESS_MODE_PAUSABLE if revealed else Node.PROCESS_MODE_INHERIT
+	inventory.gold.set_process_input(interactive)
+func toggle_inventory() -> void:
+	var active: bool=inventory.ui.wanted and (presentation_enabled or inventory_revealed())
+	var container_id: int=inventory.active_container_id()
+	if is_instance_valid(gui_panel_access) and not gui_panel_access.inventory_toggle(active,container_id!=InventoryOwner.INVALID): return
+	if container_id!=InventoryOwner.INVALID:
+		inventory.activate_open_container(container_id)
+		return
+	if active:
+		inventory.ui.close_inventory()
+		restore_inventory_parent()
+		project_inventory_visibility()
+		return
+	if int(inventory.objects.get(controlled_id,{}).get("replicated",{}).get("field908",0))==3:
+		if preload("res://systems/native_data/character_record_values.gd").cfg(text.tables,"ALL_ASSOCIATES_CAN_INTERACT",0)==0:
+			chat.append_message({"system":true,"text":text.raw({"strRef":68708})})
+			return
+	if gui_suspended and not inventory_revealed():
+		# Stock 0x14085829a clears suspension on the existing inventory.
+		# Keep the other HUD and script windows on their suspended surfaces.
+		if not is_instance_valid(inventory_reveal_surface):
+			inventory_reveal_surface=modal_surfaces.create_root(controls,layer)
+			if not is_instance_valid(inventory_reveal_surface): return
+			inventory_reveal_surface.theme=controls.theme
+		inventory.ui.set_visibility_parent(inventory_reveal_surface)
+		project_inventory_visibility()
+	if inventory.ui.wanted:
+		inventory.refresh_open_window()
+	else:
+		inventory.ui.open()
 func bind_modal_radials() -> void:
-	if closed or not is_instance_valid(modal_order): return
+	if closed: return
+	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
+		chat_skin.context.set_drawer_style(context_drawer_enabled)
+		chat_skin.context.visible=presentation_enabled
+		chat_skin.context.process_mode=Node.PROCESS_MODE_INHERIT if presentation_enabled else Node.PROCESS_MODE_DISABLED
+	if not is_instance_valid(modal_order): return
 	# Bookkeeping only: coverage remains unavailable until verified non-radial
 	# modal owners opt in. No53/2 close or input gate is enabled by these leases.
 	# Chat creates its wheel only after its asynchronous source models prepare.
@@ -237,6 +346,7 @@ func bind_modal_radials() -> void:
 	modal_radials_bound=count==3
 func bind_modal_radial(wheel,retire: Callable) -> bool:
 	if not is_instance_valid(wheel): return false
+	wheel.key_bindings=key_bindings
 	if is_instance_valid(modal_surfaces):modal_surfaces.bind_layer(wheel,wheel)
 	if wheel.modal_owner_order!=modal_order or wheel.modal_owner_retire!=retire:
 		wheel.set_modal_owner(modal_order,retire)
@@ -255,13 +365,30 @@ func request_startup_table(name: String) -> void:
 	# UI rule projection only reads these graphs. Borrow the decoder's immutable
 	# source instead of deep-copying aliased physical/keyed/ordered row views at
 	# both cache levels. Mutable consumers retain Assets' existing copy default.
-	var id: int=assets.request(name,2017,"2da",{"immutable_source":true})
+	var scoped_spell := name=="spells" and not _stock_spell_scope.is_empty()
+	var options := {"immutable_source":true}
+	if scoped_spell:
+		if not text.tables.has("classes"):
+			_stock_spell_waiting=true
+			return
+		_stock_spell_waiting=false
+		_stock_spell_classes=text.tables.classes
+		var columns:=StockSpellColumns.detachable_columns(_stock_spell_classes)
+		if not columns.is_empty():options[StockSpellColumns.DETACH_COLUMNS]=columns
+	var id: int=assets.request(name,2017,"2da",options)
+	if scoped_spell:
+		if id<0:
+			_stock_spell_classes={}
+			stats.errors.append({"resource":name,"reason":assets.failure})
+			text.publish_table(name,{})
+			return
+		_stock_spell_job=id
 	table_jobs[id]=name; startup_jobs[id]={"name":name,"queued_ms":Time.get_ticks_msec()-startup_at}
 func mark_hud_started() -> void:
 	if not startup_marks.has("hud_presented_ms"): startup_marks.hud_presented_ms=Time.get_ticks_msec()-startup_at
 func panel_ready(id: String) -> bool:
 	if tables_ready or id in ["options","rest"]: return true
-	if id=="map": return hud_ready
+	if id in ["map","inventory"]: return hud_ready
 	if id=="journal": return hud_ready and tlk_jobs.is_empty()
 	if id=="pvp": return hud_ready and tlk_jobs.is_empty() and text.tables.has("classes")
 	return false
@@ -277,10 +404,92 @@ func set_inventory_backdrop_opacity(opacity: float) -> void:
 	inventory.frame_skin.set_backdrop_opacity(opacity)
 	inventory_windows.alternate.frame_skin.set_backdrop_opacity(opacity)
 
+func desktop_world_header(header: Dictionary) -> Dictionary:
+	var ui: Dictionary = header.get("ui", {})
+	return {
+		"area": header.get("area", {}), "module": header.get("module", {}),
+		"scriptTargeting": ui.get("scriptTargeting"), "scriptTargetingData": ui.get("scriptTargetingData"),
+		"spellTargetingOverrides": ui.get("spellTargetingOverrides", {}),
+		"playerAttitudes": ui.get("playerAttitudes", []), "partyInviteNotice": ui.get("partyInviteNotice"),
+		"partyListRevision": ui.get("partyListRevision", 0), "party": ui.get("party", []),
+		"quickbar": ui.get("quickbar", []), "players": ui.get("players", []),
+		"playerRosterKnown": ui.get("playerRosterKnown"), "gameMasterPermission": ui.get("gameMasterPermission"),
+		"journal": ui.get("journal", {}), "mapPins": ui.get("mapPins", []),
+	}
+func spell_target_origin() -> Variant:
+	# The current area registry already holds the presented actor. The cursor
+	# asks only during an admitted spell hover, with no extra pose or pick.
+	if closed or not is_instance_valid(world_registry): return null
+	var actor: Variant = world_registry.native_owners.get(controlled_id)
+	if is_instance_valid(actor) and actor.is_inside_tree() and not actor.is_queued_for_deletion():
+		return actor.global_position
+	return null
+
+func show_dm_area_debug(message: Dictionary, terrain: Dictionary) -> void:
+	if closed or not presentation_admitted or int(message.get("areaId",-1))!=area_id: return
+	var permission := preload("res://systems/native_data/player_identity.gd").permission(desktop.state.get("gameMasterPermission"))
+	if not permission.available or not permission.permission: return
+	var player: Variant = spell_target_origin()
+	if not player is Vector3: return
+	var mouse: Variant = null
+	if is_instance_valid(world_registry) and is_instance_valid(world_camera):
+		mouse = world_registry.pick(world_camera, get_viewport().get_mouse_position(), -1, true).get("position")
+	var module_name := str(desktop.state.get("module", {}).get("resourceName", ""))
+	var area_name := text.raw(desktop.state.get("area", {}).get("name"))
+	var lines := preload("res://systems/native_data/dm_area_debug.gd").rows(module_name, area_name, str(message.get("areaTag", "")), player, mouse, terrain)
+	for line: Dictionary in lines:
+		chat.append_message({"text":line.text,"rich":line,"system":true})
+
+func show_dm_object_debug(message: Dictionary) -> void:
+	if closed or desktop.dm_creator_scope() != [generation,area_id,controlled_id]:
+		return
+	var target_id: Variant = message.get("targetId")
+	if not Desktop.PlayerIdentity.integer(target_id, 0xffffffff) or message.get("areaGeneration") != generation \
+			or message.get("areaId") != area_id or message.get("actorId") != controlled_id:
+		return
+	var owner: Dictionary = text.objects.get(int(target_id), {})
+	if owner.is_empty() or owner.get("areaId") != area_id or owner.get("objectType") != message.get("targetType") \
+			or owner.get("clientKnownLifetime") != message.get("targetLifetime") \
+			or desktop.actor().get("clientKnownLifetime") != message.get("actorLifetime") \
+			or owner.get("replicationRemoved", false) or owner.get("destroyed", false):
+		return
+	var table: String = {
+		"dm-creature-debug-info": "appearance", "dm-item-debug-info": "itemprops",
+		"dm-placeable-debug-info": "placeables", "dm-door-debug-info": "doortypes",
+	}.get(message.kind, "")
+	if not table.is_empty() and not text.tables.has(table) and catalog.has_resource(table, 2017):
+		if not dm_debug_waiting.has(table):
+			dm_debug_waiting[table] = []
+		dm_debug_waiting[table].append(message)
+		if not table_jobs.values().has(table):
+			request_startup_table(table)
+		return
+	var lines: Array[Dictionary] = []
+	match message.kind:
+		"dm-trigger-debug-info":
+			lines = DmDebug.trigger(message, text)
+		"dm-placeable-debug-info", "dm-door-debug-info":
+			lines = DmDebug.environment_rules(message, owner, area_id, text, text.tables.get(table, {}))
+		"dm-item-debug-info":
+			lines = DmDebug.item(message, owner, text, text.tables.get(table, {}))
+		"dm-creature-debug-info":
+			var position: Variant = null
+			var instance: Node3D = world_registry.native_owners.get(int(target_id)) if is_instance_valid(world_registry) else null
+			if is_instance_valid(instance) and not instance.is_queued_for_deletion():
+				var local := instance.global_position
+				position = Vector3(local.x, -local.z, local.y)
+			lines = DmDebug.creature(message, owner, desktop.state.get("area", {}), position,
+				actor_names.name(owner, actor_name_context()), text, text.tables.get(table, {}))
+	for line: Dictionary in lines:
+		chat.append_message({"text": line.text, "rich": line, "system": true})
+
 func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	var began:=Timing.begin()
+	if inventory_revealed() and [generation,area_id,controlled_id]!=[epoch,area,controlled]:
+		restore_inventory_parent()
+		project_inventory_visibility()
 	if generation!=epoch:
-		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests(); clear_floating();pending_speech_logs.clear()
+		conversation.reset(); examine.reset(); examine_message.clear(); clear_examine_requests(); clear_floating();pending_speech_logs.clear();pending_quick_chat.clear()
 	Timing.finish("snapshot_ui_reset_ms",began); began=Timing.begin()
 	generation=epoch; area_id=area; controlled_id=controlled; text.objects={}
 	for object in objects: text.objects[int(object.id)]=object
@@ -293,13 +502,17 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 	inventory.set_world(epoch,area,controlled,objects,raw_inventory)
 	if is_instance_valid(inventory_windows): inventory_windows.synchronize(epoch,area,controlled,raw_inventory)
 	Timing.finish("snapshot_ui_inventory_ms",began); began=Timing.begin()
-	desktop.set_world(epoch,area,controlled,text.objects,{"area":header.get("area",{}),"module":header.get("module",{}),"scriptTargeting":header.get("ui",{}).get("scriptTargeting"),"scriptTargetingData":header.get("ui",{}).get("scriptTargetingData"),"playerAttitudes":header.get("ui",{}).get("playerAttitudes",[]),"partyInviteNotice":header.get("ui",{}).get("partyInviteNotice"),"partyListRevision":header.get("ui",{}).get("partyListRevision",0),"party":header.get("ui",{}).get("party",[]),"quickbar":header.get("ui",{}).get("quickbar",[]),"players":header.get("ui",{}).get("players",[]),"playerRosterKnown":header.get("ui",{}).get("playerRosterKnown"),"gameMasterPermission":header.get("ui",{}).get("gameMasterPermission"),"journal":header.get("ui",{}).get("journal",{}),"mapPins":header.get("ui",{}).get("mapPins",[])})
+	desktop.set_world(epoch,area,controlled,text.objects,desktop_world_header(header))
+	if not dm_debug_waiting.is_empty() and desktop.dm_creator_scope().is_empty(): dm_debug_waiting.clear()
 	Timing.finish("snapshot_ui_desktop_ms",began)
 	if is_instance_valid(gui_panel_access): gui_panel_access.observe_header(header.get("ui",{}).get("guiPanelAccess"))
 	barter.set_world(epoch,area,controlled,text.objects,header.get("ui",{}).get("barter",{}))
 	examine_skin.sync()
 func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	if epoch!=generation or area!=area_id: return
+	if inventory_revealed() and controlled_id!=controlled:
+		restore_inventory_parent()
+		project_inventory_visibility()
 	controlled_id=controlled
 	for id in removed: text.objects.erase(int(id))
 	for object in objects: text.objects[int(object.id)]=object
@@ -310,12 +523,16 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 	drain_speech_logs()
 	inventory.update_world(epoch,area,controlled,objects,removed,raw_inventory)
 	if is_instance_valid(inventory_windows): inventory_windows.synchronize(epoch,area,controlled,raw_inventory)
-	desktop.set_world(epoch,area,controlled,text.objects,{"area":header.get("area",{}),"module":header.get("module",{}),"scriptTargeting":header.get("ui",{}).get("scriptTargeting"),"scriptTargetingData":header.get("ui",{}).get("scriptTargetingData"),"playerAttitudes":header.get("ui",{}).get("playerAttitudes",[]),"partyInviteNotice":header.get("ui",{}).get("partyInviteNotice"),"partyListRevision":header.get("ui",{}).get("partyListRevision",0),"party":header.get("ui",{}).get("party",[]),"quickbar":header.get("ui",{}).get("quickbar",[]),"players":header.get("ui",{}).get("players",[]),"playerRosterKnown":header.get("ui",{}).get("playerRosterKnown"),"gameMasterPermission":header.get("ui",{}).get("gameMasterPermission"),"journal":header.get("ui",{}).get("journal",{}),"mapPins":header.get("ui",{}).get("mapPins",[])})
+	desktop.set_world(epoch,area,controlled,text.objects,desktop_world_header(header))
+	if not dm_debug_waiting.is_empty() and desktop.dm_creator_scope().is_empty(): dm_debug_waiting.clear()
 	if is_instance_valid(gui_panel_access): gui_panel_access.observe_header(header.get("ui",{}).get("guiPanelAccess"))
 	barter.set_world(epoch,area,controlled,text.objects,header.get("ui",{}).get("barter",{}))
 	examine_skin.sync()
 func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) -> void:
 	if closed: return
+	if message.get("major") == 33 and message.get("minor") in [1,2,3,6,7]:
+		if epoch == generation: show_dm_object_debug(message)
+		return
 	if transport_connection!=null and message.get("kind")=="combat-feedback" and preload("res://systems/native_data/overhead_speech_scope.gd").integer(message.get("type"),93,94) and is_instance_valid(script_floating):
 		# The native common log tail belongs to the admitted connection, even
 		# while its widget's area/creature is unavailable. Never recover an
@@ -406,8 +623,8 @@ func overhead_context() -> Dictionary:
 	return {"connection":native_connection_query.call() if native_connection_query.is_valid() else null,"generation":generation if generation>=0 else null,"areaId":area_id if area_id>=0 else null,"enabled":not closed and presentation_enabled}
 func overhead_source(id: int) -> Dictionary:return text.objects.get(id,{})
 static func popup_settings_from(value: Dictionary)->Dictionary:
-	var cleaned:=preload("res://systems/native_data/chat_preferences.gd").clean(value)
-	return {"mode":cleaned["ui.text-bubble-mode"],"largeFont":cleaned["ui.large-font"]}
+	var cleaned:=ChatPreferences.clean(value)
+	return {"mode":cleaned[ChatPreferences.TEXT_BUBBLE_KEY],"largeFont":cleaned[DialogFont.KEY]}
 func popup_settings()->Dictionary:return popup_preferences.duplicate()
 func popup_visual_ready(id: int,visual_source: Dictionary,visual_scope: Array)->void:
 	if closed or not is_instance_valid(overhead):return
@@ -419,6 +636,7 @@ func popup_preferences_changed(value: Dictionary)->void:
 	var next:=popup_settings_from(value)
 	if next==popup_preferences:return
 	popup_preferences=next
+	if is_instance_valid(desktop) and is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.set_large_dialog_font(bool(next.largeFont))
 	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.apply_preferences(next)
 func popup_name_caption(id: int)->Dictionary:
 	return preload("res://systems/native_data/popup_name_cache.gd").capture(text.objects.get(id,{}),text)
@@ -438,6 +656,7 @@ func floating_text_data_changed() -> void:
 	if is_instance_valid(script_floating):script_floating.data_changed()
 	actor_names.data_changed(text,actor_name_context())
 	drain_speech_logs()
+	drain_quick_chat()
 func overhead_claims_nameplate(id: int,row: Dictionary,caption: Dictionary={}) -> bool:
 	if not is_instance_valid(overhead):return false
 	if not caption.is_empty():overhead.update_owner_caption(id,preload("res://systems/native_data/overhead_speech_anchor.gd").witness(row),caption)
@@ -475,12 +694,31 @@ func prepared(id: int,result: Dictionary) -> void:
 		if is_instance_valid(gui_panel_access): gui_panel_access.drain()
 		return
 	if table_jobs.has(id):
-		var name:=str(table_jobs[id]); table_jobs.erase(id)
+		var name:=str(table_jobs[id])
+		var scoped_spell:=id==_stock_spell_job and name=="spells"
+		var class_source: Dictionary={}
+		if scoped_spell:
+			class_source=_stock_spell_classes
+			_stock_spell_job=-1
+			_stock_spell_classes={}
+		table_jobs.erase(id)
 		if startup_jobs.has(id):
 			var row: Dictionary=startup_jobs[id]; startup_jobs.erase(id)
 			row.merge({"completed_ms":Time.get_ticks_msec()-startup_at,"worker_ms":float(result.get("worker_ms",0)),"read_ms":float(result.get("read_ms",0)),"queue_ms":float(result.get("phases",{}).get("service_queue_ms",0)),"decode_ms":float(result.get("timings",{}).get("decode_ms",0)),"memory_decode_hit":bool(result.get("memory_decode_hit",false)),"bytes":result.get("bytes",PackedByteArray()).size(),"error":str(result.get("error",""))}); startup_finished.append(row)
 		if not str(result.error).is_empty(): stats.errors.append({"resource":name,"reason":result.error}); text.publish_table(name,{})
+		elif scoped_spell:
+			if _stock_spell_catalog==null or _stock_spell_catalog.get_ref()!=catalog \
+				or not is_same(text.tables.get("classes"),class_source) \
+				or not text.adopt_stock_spell_rules(_stock_spell_scope,StockSpellColumns.publication(
+					_stock_spell_scope,result.sha256,class_source,result.value,result.get("stock_detached_spell_fields",{}))):
+				stats.errors.append({"resource":name,"reason":"Stale SPELLS source publication"})
+				text.publish_table(name,{})
 		else: text.publish_table(name,result.value)
+		if dm_debug_waiting.has(name):
+			var ready: Array = dm_debug_waiting[name]
+			dm_debug_waiting.erase(name)
+			for reply in ready: show_dm_object_debug(reply)
+		if name=="classes" and _stock_spell_waiting:request_startup_table("spells")
 		floating_text_data_changed()
 		if is_instance_valid(desktop): desktop.ability_table_ready()
 		if is_instance_valid(gui_panel_access): gui_panel_access.drain()
@@ -514,14 +752,17 @@ func _profile_process(_delta: float) -> void:
 		if is_instance_valid(gui_panel_access): gui_panel_access.drain()
 	if speech_text_revision!=text.revision:
 		speech_text_revision=text.revision;actor_names.data_changed(text,actor_name_context());drain_speech_logs()
+		drain_quick_chat()
 	if queue.is_empty() or int(queue[0].generation)>generation: return
 	var next: Dictionary=queue.pop_front()
 	if int(next.generation)!=generation: stats.stale_messages+=1; return
 	present(next.message,next.get("speechText",{})); stats.messages+=1
-func speech(message: Dictionary,receipt: Dictionary={}) -> Dictionary:
+func speech(message: Dictionary,receipt: Dictionary={},include_diagnostic: bool=false) -> Dictionary:
 	var channel:=int(message.channel)
 	if channel==7: return {}
 	var system:=channel in [5,15]; var object: Dictionary=text.objects.get(int(message.get("objectId",-1)),{})
+	# System channels take the direct AppendToMsgBuffer branch at 0x14077dee2.
+	include_diagnostic=include_diagnostic and not system
 	var remote:=channel>=0 and channel<31 and ((0x401e4054>>channel)&1)!=0
 	if receipt.is_empty():receipt=capture_speech_text(message)
 	if not receipt.has("header"):receipt.header=SpeechHeader.capture(message,text,overhead_context())
@@ -532,9 +773,13 @@ func speech(message: Dictionary,receipt: Dictionary={}) -> Dictionary:
 		var resolved:=SpeechText.prepare(receipt,text,overhead_context(),true)
 		if not resolved.get("ready",false):return {"pending":true} if resolved.get("pending",false) else {}
 		raw=str(resolved.body)
-	elif channel in [1,2,3,4,5,6,14,17,18,19,20,22,30]:raw=text.raw(message.text,0) # Native literal body; font markup is parsed below, not ParseStr.
+	elif channel in [1,2,3,4,5,6,14,17,18,19,20,22,30]:
+		raw=text.raw(message.text,0) # Native literal body; font markup is parsed below.
+		var event: Variant=message.get("nativeTextEvent")
+		if event is Dictionary and event.get("nativeByteProjection")=="windows-1252" and (message.text is String or message.text is Dictionary and message.text.has("text")):
+			raw=preload("res://systems/native_data/native_text_encoding.gd").display_transport_text(raw)
 	else:raw=text.resolve(message.text,context)
-	if raw.is_empty(): return {}
+	if raw.is_empty() and (not include_diagnostic or (channel in SpeechText.CHANNELS and str(receipt.get("fetchedBody","")).is_empty())):return {}
 	# Callers of the older body-only receipt API have no captured header yet.
 	# Actual receive() captures both at the same boundary before any queue.
 	var header_state: Dictionary={}
@@ -557,22 +802,141 @@ func speech(message: Dictionary,receipt: Dictionary={}) -> Dictionary:
 	var prepared_prefix:=SpeechHeader.prepare_prefix(receipt.header,text,overhead_context(),header_state)
 	if not prepared_prefix.get("ready",false):return {"pending":true} if prepared_prefix.get("pending",false) else {}
 	var prefix:=str(prepared_prefix.prefix)
+	var diagnostic:=""
+	if include_diagnostic:
+		# HandleServerToPlayerChat logs the pre-ParseStr body of 11/12.
+		# Other channels use their decoded body before combat/pane formatting.
+		var body:=str(receipt.get("fetchedBody",raw)) if channel in SpeechText.LOCALIZED else raw
+		diagnostic=speech_diagnostic(message,object,name,prefix,body)
+	if raw.is_empty():return {"speechDiagnostic":diagnostic,"onlyDiagnostic":true}
 	if channel in [14,30]: prefix="["+prefix+"] "
 	var result:={"kind":"chat","channel":channel,"system":system,"objectId":message.get("objectId",-1),"name":Rich.parse(name),"rich":Rich.parse(prefix+raw),"text":Rich.parse(raw).text,"nativeNameResolved":native_name_resolved}
-	if not system: result.reply=preload("res://systems/native_data/chat_reply.gd").presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text)
+	if not system: result.reply=ChatReply.presentation(int(message.get("objectId",-1)),text.objects,desktop.state.get("players",[]) if is_instance_valid(desktop) else [],text)
+	if include_diagnostic:result.speechDiagnostic=diagnostic
 	return result
+
+func speech_diagnostic(message: Dictionary,object: Dictionary,name: String,prefix: String,body: String) -> String:
+	# Receiver 0x14077ce08 through 0x14077e8b4. The name is formatted
+	# in a separate copy from the rendered line and retains the TLK spaces.
+	var channel:=int(message.channel)
+	match channel:
+		1,8,11,12,17: name+=": [Talk]"
+		2,3,4,6,9,10,18,19,20,22: name+=": "+prefix
+		14,30: name+=": ["+prefix+"] "
+	var envelope: Variant=message.get("nativeTextEvent")
+	if envelope is Dictionary and envelope.get("speakerPeer") is Dictionary:
+		var current:=overhead_context()
+		var event:=SpeechScope.event(message,SpeechScope.context(current.connection,current.generation,current.areaId))
+		var peer: Dictionary=envelope.speakerPeer
+		if event.get("anchor",false) and event.source.objectType==5 and int(event.source.id)==int(message.get("objectId",-1)) and int(object.get("objectType",0))==5 and peer.get("account") is String:
+			return "[%s] %s %s " % [TextEncoding.display_transport_text(peer.account),name,body]
+	return "%s %s " % [name,body]
+
+func publish_speech_row(row: Dictionary) -> void:
+	var diagnostic: String=row.get("speechDiagnostic","")
+	row.erase("speechDiagnostic")
+	if not row.get("onlyDiagnostic",false):
+		chat.append_message(row)
+		stats.speech+=1
+	if not diagnostic.is_empty():print(diagnostic)
+
+func collect_speech_row(message: Dictionary,receipt: Dictionary) -> Dictionary:
+	return speech(message,receipt,speech_text_logging_enabled.is_valid() and speech_text_logging_enabled.call())
+
 func drain_speech_logs() -> void:
 	if closed or pending_speech_logs.is_empty() or not table_jobs.is_empty() or not tlk_jobs.is_empty():return
 	var waiting: Array=pending_speech_logs;pending_speech_logs=[]
 	for entry in waiting:
 		if int(entry.generation)!=generation or entry.connection!=overhead_context().connection:continue
-		var row:=speech(entry.message,entry.receipt)
+		var row:=collect_speech_row(entry.message,entry.receipt)
 		if row.get("pending",false):pending_speech_logs.append(entry)
-		elif not row.is_empty():chat.append_message(row);stats.speech+=1
+		elif not row.is_empty():publish_speech_row(row)
+
+func log_local_emote(animation: int, voice: int) -> void:
+	var reference:=Desktop.QuickbarRadial.emote_log_reference(animation,voice)
+	var label:=text.raw({"strRef":reference}) if reference>=0 else "Unknown"
+	print("[EMOTE] [%s] ** %s **" % [Chat.log_timestamp(),label])
+
+func receive_quick_chat_caption(str_ref: int,metadata: Dictionary,hide_log: bool) -> void:
+	if closed or not is_instance_valid(chat):return
+	var caption:={"strRef":str_ref,"metadata":metadata,"hideLog":hide_log}
+	if not publish_quick_chat(caption) and pending_quick_chat.size()<256:
+		pending_quick_chat.append(caption)
+
+func drain_quick_chat() -> void:
+	if pending_quick_chat.is_empty():return
+	var waiting: Array=[]
+	for caption in pending_quick_chat:
+		if not publish_quick_chat(caption):waiting.append(caption)
+	pending_quick_chat=waiting
+
+func publish_quick_chat(caption: Dictionary) -> bool:
+	var metadata: Dictionary=caption.metadata
+	var current:=overhead_context()
+	var scope:=SpeechScope.context(current.connection,current.generation,current.areaId)
+	var message:={"nativeTextEvent":metadata,"channel":1}
+	var received:=SpeechScope.event(message,scope)
+	if not received.get("ready",false) or not received.get("anchor",false):return true
+	var id:=int(received.source.id)
+	var speaker:=overhead_source(id)
+	if not SpeechScope.received_source(received,speaker,scope).get("ready",false):return true
+	if not caption.has("body"):
+		if int(caption.strRef)&0x01000000 and not tlk_jobs.is_empty():return false
+		var selected:=text.fetch_native_reference(int(caption.strRef),0)
+		if not selected.get("found",false) or str(selected.text).is_empty():return true
+		caption.body=str(selected.text)
+		if selected.get("bytes") is PackedByteArray:
+			caption.bodyBytes=selected.bytes
+			if selected.get("override",false):
+				caption.body=TextEncoding.decode(selected.bytes,int(text.base.language),true,true).get("text",caption.body)
+	if not caption.has("header"):
+		message.objectId=id
+		caption.header=SpeechHeader.capture(message,text,current)
+	var name: String
+	match SpeechHeader.native_actor_mode(caption.header):
+		"native":
+			var named:=SpeechHeader.stored_actor(caption.header,text,current,actor_names)
+			if not named.get("ready",false):return not named.get("pending",false)
+			name=str(named.text)
+		"legacy":
+			name=text.name(null,id)
+		_:
+			return true
+	var body: String=caption.body
+	var controlled: Variant=metadata.get("controlledId")
+	var is_self: bool=controlled!=null and id==int(controlled)
+	var peer: Variant=metadata.get("speakerPeer")
+	var has_peer: bool=peer is Dictionary and SpeechScope.integer(peer.get("id"),0,SpeechScope.MAX_ID)
+	var prefix:="<c"+String.chr(0x8f)+String.chr(0x7f)+String.chr(0xff)+">"
+	var line:=prefix+name+": "+quick_chat_talk_color+body
+	# Quick Chat 22/0 uses the Talk mask and only gives the controlled
+	# speaker a reply link. The caption and explicit SSF WAV are independent.
+	if not caption.hideLog and (not is_self or has_peer):
+		var players: Array=[[int(peer.id),{"objectId":id,"name":str(peer.account)}]] if is_self and has_peer else []
+		var reply:=ChatReply.presentation(id,text.objects,players,text)
+		chat.append_message({"kind":"chat","channel":1,"chat_mask":2,"objectId":id,"rich":Rich.parse(line),"text":Rich.parse(body).text,"reply":reply})
+		stats.speech+=1
+	if is_instance_valid(overhead):
+		var bracketed: bool=not is_self and controlled!=null and has_peer
+		var raw:=PackedByteArray()
+		# Retain the TLK byte stream for a later bubble refit. Rich spans
+		# carry the decoded display text, including localized codepages.
+		if caption.has("bodyBytes"):
+			var encoded_name:=TextEncoding.encode(name,int(text.base.language),true)
+			if encoded_name.get("ready",false):
+				var before:=CaptionState.encoded("[" if bracketed else prefix)
+				var after:=CaptionState.encoded("]: " if bracketed else ": "+quick_chat_talk_color)
+				raw=before.bytes+encoded_name.bytes+after.bytes+caption.bodyBytes
+		overhead.quick_chat(metadata,"["+name+"]: "+body if bracketed else line,raw)
+	return true
 func clear_floating() -> void:
 	for row in floating_rows:
 		if is_instance_valid(row.label): row.label.queue_free()
 	floating_rows.clear()
+func apply_combat_feedback_preferences(values: Dictionary) -> void:
+	feedback.floating_feedback_enabled = values.floatingFeedback
+	feedback.damage_totals_only = values.damageTotalsOnly
+	feedback.damage_totals_prefix = feedback.DamageTotalsColor.prefix(values.get("damageTotalsColor", feedback.DamageTotalsColor.DEFAULT))
 func add_floating(row: Dictionary) -> void:
 	if floating_rows.size()>=64:
 		var old: Dictionary=floating_rows.pop_front(); old.label.queue_free()
@@ -580,7 +944,10 @@ func add_floating(row: Dictionary) -> void:
 	label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); preload("res://systems/server_text.gd").append(label,row.rich); label.pop()
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE; label.scroll_active=false; label.custom_minimum_size.x=500
 	label.add_theme_color_override("font_outline_color",Color.BLACK); label.add_theme_constant_override("outline_size",4)
-	controls.add_child(label); floating_rows.append({"id":int(row.objectId),"label":label,"at":Time.get_ticks_msec()})
+	controls.add_child(label)
+	if row.has("font") and is_instance_valid(popup_fonts):
+		popup_fonts.bind(label,DialogFont.stock_font_name(str(row.font),bool(popup_preferences.largeFont)))
+	floating_rows.append({"id":int(row.objectId),"label":label,"at":Time.get_ticks_msec()})
 func update_floating() -> void:
 	var now:=Time.get_ticks_msec()
 	for index in range(floating_rows.size()-1,-1,-1):
@@ -600,7 +967,7 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				var ref: int={1:0x1a8a,2:0x1a8b,3:0x1a8c,4:0x1a8d,5:0x2848,6:0x107cb}.get(int(message.reason),1)
 				var rich:=Rich.parse(text.resolve({"strRef":ref},int(message.targetId),{"nativeB8":1}))
 				chat.append_message({"category":"barter-reject","system":true,"color":"#ffff00","rich":rich,"text":rich.text,"targetId":int(message.targetId),"operation":int(message.operation),"reason":int(message.reason)})
-		"combat-feedback","spell-feedback","attack-feedback","damage-feedback","initiative-feedback":
+		"combat-feedback","spell-feedback","skill-feedback","counterspell-feedback","attack-feedback","damage-feedback","initiative-feedback","whirlwind-feedback":
 			feedback.controlled=controlled_id
 			for row in feedback.format(message): chat.append_message(row)
 			if message.kind=="combat-feedback" and int(message.get("type",-1)) in [93,94]:feedback.floating.clear()
@@ -608,10 +975,10 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				for row in feedback.floating: add_floating(row)
 			for resource in feedback.sounds: gui_sound_requested.emit(str(resource))
 		"server-speech":
-			var row:=speech(message,speech_receipt)
+			var row:=collect_speech_row(message,speech_receipt)
 			if row.get("pending",false):
 				if pending_speech_logs.size()<512:pending_speech_logs.append({"generation":generation,"connection":overhead_context().connection,"message":message.duplicate(true),"receipt":speech_receipt if not speech_receipt.is_empty() else capture_speech_text(message)})
-			elif not row.is_empty(): chat.append_message(row); stats.speech+=1
+			elif not row.is_empty():publish_speech_row(row)
 		"dialog-close": conversation.reset()
 		"dialog-entry","dialog-selected":
 			var row:=message.duplicate(true); row.rich=text.rich(message.text,int(message.tokenObjectId)); conversation.present(row); stats.dialogs+=1
@@ -670,7 +1037,8 @@ func present_examine(message: Dictionary) -> void:
 	if message.type=="creature" and message.get("hasDetails",false):
 		output.condition=Rich.parse(text.label("damagelevels",int(message.damageLevel),"STRING_REF"))
 		if int(message.reaction)<=2: output.reaction=text.rich({"strRef":[0x1918,0x1919,0x1917][int(message.reaction)]},id)
-		if message.has("challengeRating"): output.facts.append({"name":"Challenge Rating","rich":Rich.parse(Numbers.text(message.challengeRating))})
+		var rating:=ExamineContent.challenge_rating(message,text,controlled_id)
+		if not rating.is_empty(): output.facts.append(rating)
 		if message.has("playerLevel"): output.facts.append({"name":"Level","rich":Rich.parse(Numbers.text(message.playerLevel))})
 	for effect in message.get("effects",[]):
 		var label:=text.label("effecticons",int(effect),"StrRef")
@@ -706,7 +1074,8 @@ func refresh_examine_properties() -> void:
 	var details:=ItemPropertyText.project(examine_message.get("properties",[]),text,int(examine_message.get("actorId",controlled_id)))
 	if examine.refresh_properties(details.properties,details.warnings,int(examine_message.targetId),revision): request_examine_tables()
 func blocks_pointer(point: Vector2) -> bool:
-	if not presentation_enabled: return false
+	if is_instance_valid(desktop) and is_instance_valid(desktop.quick_chat) and desktop.quick_chat.blocks_pointer(point): return true
+	if not presentation_enabled: return inventory_revealed() and inventory.blocks_pointer(point)
 	if is_instance_valid(barter) and barter.blocks_pointer(point): return true
 	if is_instance_valid(nui) and nui.blocks_pointer(point): return true
 	if is_instance_valid(desktop) and desktop.blocks_pointer(point): return true
@@ -717,15 +1086,24 @@ func blocks_pointer(point: Vector2) -> bool:
 		if is_instance_valid(control) and control.visible and control.get_global_rect().has_point(point): return true
 	return false
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not presentation_enabled: return
+	if not presentation_admitted or playing_options_active: return
 	if is_instance_valid(creator) and creator.phase!="closed": return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if (key_bindings.action_matches(63,event) if is_instance_valid(key_bindings) else event.keycode==KEY_I) and not focus is LineEdit and not focus is TextEdit:
-		if inventory.ui.wanted: inventory.ui.close_inventory()
-		else: inventory.ui.open()
+	if focus is LineEdit or focus is TextEdit: return
+	if is_instance_valid(key_bindings) and key_bindings.action_matches(61,event):
+		set_gui_suspended(not gui_suspended)
 		get_viewport().set_input_as_handled(); return
+	if key_bindings.action_matches(63,event) if is_instance_valid(key_bindings) else event.keycode==KEY_I:
+		if not modal_order.has_live_top(): desktop.panel("inventory")
+		get_viewport().set_input_as_handled(); return
+	if is_instance_valid(key_bindings):
+		var tab_action: int=key_bindings.action(event,[105,106])
+		if tab_action!=-1 and (presentation_enabled or inventory_revealed()):
+			inventory.cycle_backpack_tab(-1 if tab_action==105 else 1)
+			get_viewport().set_input_as_handled(); return
+	if not presentation_enabled: return
 	if event.keycode==KEY_ENTER and not get_viewport().gui_get_focus_owner() is LineEdit:
 		chat.entry.grab_focus(); get_viewport().set_input_as_handled()
 func snapshot() -> Dictionary:
@@ -735,6 +1113,8 @@ func snapshot() -> Dictionary:
 func close() -> void:
 	if closed: return
 	closed=true; world_camera_yaw=Callable(); clear_floating()
+	dm_debug_waiting.clear()
+	speech_text_logging_enabled=Callable()
 	if is_instance_valid(popup_options) and popup_options.settings_changed.is_connected(popup_preferences_changed):popup_options.settings_changed.disconnect(popup_preferences_changed)
 	popup_options=null
 	native_connection_query=Callable();overhead_anchor_query=Callable()
@@ -758,11 +1138,16 @@ func close() -> void:
 	if is_instance_valid(gui_panel_access): gui_panel_access.close()
 	if is_instance_valid(desktop): desktop.close()
 	if is_instance_valid(assets): assets.close()
+	_stock_spell_job=-1
+	_stock_spell_waiting=false
+	_stock_spell_classes={}
+	_stock_spell_scope.clear()
+	_stock_spell_catalog=null
 	if is_instance_valid(skin_owner): skin_owner.close()
 	if is_instance_valid(inventory_windows): inventory_windows.close()
 	if is_instance_valid(inventory): inventory.close()
 	if is_instance_valid(examine):examine.close_modal_owner()
 	if is_instance_valid(modal_surfaces):modal_surfaces.close()
 	actor_names.close();actor_name_history_complete=false
-	text.close(); table_jobs.clear(); portrait_jobs.clear(); examine_jobs.clear(); examine_pending.clear(); examine_message.clear(); clear_examine_requests(); queue.clear();pending_speech_logs.clear(); pool.clear(); catalog=null
+	text.close(); table_jobs.clear(); portrait_jobs.clear(); examine_jobs.clear(); examine_pending.clear(); examine_message.clear(); clear_examine_requests(); queue.clear();pending_speech_logs.clear();pending_quick_chat.clear(); pool.clear(); catalog=null
 func _exit_tree() -> void: close()

@@ -33,13 +33,15 @@ static func row(tables: Dictionary,name: String,id: int) -> Dictionary:
 static func number(data: Dictionary,key: String,fallback: int=0) -> int: return Game.number(Game.cell(data,key),fallback)
 static func table_name(data: Dictionary,key: String) -> String:
 	var value:=str(Game.cell(data,key,"")); return "" if value in ["","****"] else value.to_lower()
-static func dependencies(source_data: Dictionary,tables: Dictionary) -> Array:
+static func dependencies(source_data: Dictionary,tables: Dictionary,include_skills: bool=true) -> Array:
 	var names: Array=[]
-	for name in ["classes","racialtypes","skills","ruleset"]:
+	var required:=["classes","racialtypes","ruleset"]
+	if include_skills: required.append("skills")
+	for name in required:
 		if not tables.has(name): names.append(name)
 	for item in source_data.get("classes",[]).slice(0,8):
 		var id:=int(item.id)&255; var data:=row(tables,"classes",id if id<(rows(tables,"classes").size()&255) else 0)
-		for field in ["SkillsTable","StatGainTable"]:
+		for field in ["SkillsTable","StatGainTable"] if include_skills else ["StatGainTable"]:
 			var name:=table_name(data,field)
 			if not name.is_empty() and not tables.has(name) and not names.has(name): names.append(name)
 	return names
@@ -56,16 +58,19 @@ static func class_gains(source_data: Dictionary,tables: Dictionary) -> Array:
 			gains[ability]+=sum
 	for ability in 6: gains[ability]=clampi(int(gains[ability]),-128,127)
 	return gains
-static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
-	var pending:=dependencies(source_data,tables)
-	if not pending.is_empty(): return {"ready":false,"dependencies":pending,"errors":[]}
-	var gains:=class_gains(source_data,tables)
-	if gains.is_empty(): return {"ready":false,"dependencies":[],"errors":["Pregame class stat-gain level exceeds original table storage."]}
+static func ability_scores(source_data: Dictionary,tables: Dictionary,gains: Array) -> Array:
 	var scores: Array=[]; var race:=int(source_data.get("race",6))&255; var race_data:=row(tables,"racialtypes",race)
 	for ability in 6:
 		var score:=Values.cfg(tables,"CHARGEN_BASE_ABILITY_MIN",8)&255
 		if race<(rows(tables,"racialtypes").size()&255): score=(int(source_data.get("abilities",{}).get(KEYS[ability],0))+Values.signed8(number(race_data,KEYS[ability]+"Adjust"))+int(gains[ability]))&255
 		scores.append(score)
+	return scores
+static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
+	var pending:=dependencies(source_data,tables)
+	if not pending.is_empty(): return {"ready":false,"dependencies":pending,"errors":[]}
+	var gains:=class_gains(source_data,tables)
+	if gains.is_empty(): return {"ready":false,"dependencies":[],"errors":["Pregame class stat-gain level exceeds original table storage."]}
+	var scores:=ability_scores(source_data,tables,gains)
 	var count:=rows(tables,"skills").size()&255; var values: Array=[]; var mask:=0; var classes: Array=source_data.get("classes",[]).slice(0,8).duplicate(true); var errors: Array=[]
 	for id in count:
 		var data:=row(tables,"skills",id); var rank:=int(source_data.ranks[id])&255 if id<source_data.get("ranks",[]).size() else 0

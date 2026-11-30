@@ -172,7 +172,9 @@ func attach_models() -> void:
 		_attach_beam()
 	elif type == 5:
 		_alpha_apply(AlphaProgram.attach(_alpha_state(),_program(current_program()),_view(int(state.target54))!=null))
-	elif type in [1, 2, 3, 6]:
+	elif type == 1:
+		_publish_actor_program(current_program(),type,true)
+	elif type in [2, 3, 6]:
 		_diagnose("visual.program-attach-unimplemented", str(type))
 	elif is_instance_valid(state.proceduralB8):
 		_attach(state.proceduralB8, view, str(state.targetAnchor38), 0)
@@ -287,8 +289,19 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 		beam_signature = _beam_signature()
 	elif type == 5:
 		_alpha_apply(AlphaProgram.attach(_alpha_state(),_program(id),_view(int(state.target54))!=null))
+	elif type in [1,8,9]:
+		_publish_actor_program(id,type,true)
 	elif type >= 1 and type <= 13:
 		_diagnose("visual.program-start-unimplemented", str(type))
+
+func _publish_actor_program(id: int,type: int,active: bool) -> void:
+	if not manager.has_method("actor_gore_program"):
+		_diagnose("visual.actor-program-unavailable",str(type))
+		return
+	var target:=int(state.target54)
+	var token:=int(definition.get("hosts",{}).get(str(target),{}).get("privateToken",0))
+	var result: Dictionary=manager.actor_gore_program(effect_id,target,token,type,_program(id),active)
+	if not result.available: _diagnose("visual.actor-program-unavailable",str(result.reason))
 
 func _stop_program(_effect: Dictionary, id: int) -> void:
 	if not state.updateProgramD8:
@@ -300,6 +313,10 @@ func _stop_program(_effect: Dictionary, id: int) -> void:
 		_unscene(state.proceduralB8)
 	elif _type(id) == 5:
 		_alpha_apply(AlphaProgram.stop(_program(id),bool(state.updateProgramD8),_view(int(state.target54))!=null))
+	elif _type(id) == 1:
+		_publish_actor_program(id,1,false)
+	elif _type(id) in [8,9]:
+		pass # Both original phase-stop switch cells select the common return.
 	elif _type(id) >= 1 and _type(id) <= 13:
 		_diagnose("visual.program-stop-unimplemented", str(_type(id)))
 

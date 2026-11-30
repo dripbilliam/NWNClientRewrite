@@ -29,6 +29,7 @@ struct Binding {
  Binding* previous=nullptr;
  Binding* next=nullptr;
  std::unique_ptr<PoseMemo> memo;
+ uint64_t light_transform_revision=0;
 };
 std::mutex bindings_mutex;
 Binding* first_binding=nullptr;
@@ -83,6 +84,18 @@ public:
   if(!binding_)return nullptr;
   if(!binding_->memo)binding_->memo.reset(new(std::nothrow) PoseMemo);
   return binding_->memo.get();
+ }
+
+ uint64_t light_revision(GDExtensionObjectPtr node){
+  // The engine marker is consumed on read. If this node also has a
+  // particle pose memo, leave its invalidation to that owner.
+  if(!binding_||binding_->memo)return 0;
+  alignas(8) std::array<float,12> transform;
+  auto& revision=binding_->light_transform_revision;
+  const auto status=dirty_probe(node,revision==0?1U:0U,transform.data(),static_cast<uint32_t>(transform.size()));
+  if(status==0)++revision;
+  else if(status!=1)return 0;
+  return revision;
  }
 
  void retain(uint64_t identity,GDExtensionObjectPtr node){

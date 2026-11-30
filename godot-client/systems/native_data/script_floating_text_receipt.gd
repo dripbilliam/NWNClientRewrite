@@ -7,7 +7,9 @@ const Frame=preload("res://systems/native_data/script_floating_frame.gd")
 static func capture(type: int,payload: Variant,target: int,show: bool,prefix: String,text,frame: Dictionary={}) -> Dictionary:
 	var receipt:={"type":type,"target":target,"payload":payload.duplicate(true) if payload is Dictionary else payload,"showChat":show,"prefix":prefix,"bodyReady":false,"logged":false,"model":{},"tokenSnapshot":text.custom_tokens.duplicate(true) if type==93 and is_instance_valid(text) else {}}
 	receipt.frame=preload("res://systems/native_data/native_token_context.gd").frame(frame)
-	if frame.get("nativeByteProjection")=="windows-1252":receipt.tokenSnapshot=preload("res://systems/native_data/native_token_context.gd").tokens(receipt.tokenSnapshot,true)
+	if frame.get("nativeByteProjection")=="windows-1252":
+		receipt.tokenSnapshot=preload("res://systems/native_data/native_token_context.gd").tokens(receipt.tokenSnapshot,true)
+		receipt.legacyTransport=true
 	snapshot_raw(receipt,text)
 	return receipt
 static func snapshot_raw(receipt: Dictionary,text) -> void:
@@ -21,7 +23,9 @@ static func prepare(receipt: Dictionary,text) -> Dictionary:
 	if receipt.get("bodyReady",false):return {"ready":true}
 	var body: String
 	var program: Dictionary={}
-	if int(receipt.type)==94:body=str(receipt.payload.text) if receipt.payload is Dictionary else str(receipt.payload)
+	if int(receipt.type)==94:
+		body=str(receipt.payload.text) if receipt.payload is Dictionary else str(receipt.payload)
+		if receipt.get("legacyTransport",false): body=preload("res://systems/native_data/native_text_encoding.gd").display_transport_text(body)
 	else:
 		if not is_instance_valid(text):return {"ready":false,"pending":true}
 		snapshot_raw(receipt,text)
@@ -33,7 +37,7 @@ static func prepare(receipt: Dictionary,text) -> Dictionary:
 		var parsed: Dictionary=text.parse_native_bytes(receipt.rawBytes,call) if receipt.get("rawBytes") is PackedByteArray else text.parse_native(str(receipt.rawSnapshot),call)
 		if not parsed.get("ready",false):return parsed
 		body=str(parsed.body)
-		if parsed.get("bytes") is PackedByteArray:program=Markup.compile_native(parsed.bytes,int(parsed.get("language",call.language)))
+		if parsed.get("bytes") is PackedByteArray:program=Markup.compile_native(parsed.bytes,int(parsed.get("language",call.language)),receipt.get("rawBytes") is PackedByteArray)
 	if program.is_empty():program=Markup.compile(body)
 	if not program.get("ready",false):return program
 	receipt.bodyReady=true;receipt.body=body

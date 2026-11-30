@@ -13,7 +13,7 @@ struct DrawOrder {
  struct Span {uint32_t first,count;size_t next=no_span;};
  struct DepthKey {float distance;uint32_t index;};
  std::array<std::vector<Group>,3> groups;
- std::array<std::unordered_map<uint64_t,size_t>,4> commutative_materials;
+ std::array<std::unordered_map<uint64_t,size_t>,8> commutative_materials;
  std::vector<Span> spans;
  std::vector<DepthKey> depth_keys;
  std::vector<uint32_t> indices;
@@ -26,7 +26,7 @@ struct DrawOrder {
   return material.punch_through?0:material.additive?2:1;
  }
  static bool same_material(const Material& a,const Material& b){
-  return a.rid==b.rid&&a.two_sided==b.two_sided;
+  return a.rid==b.rid&&a.two_sided==b.two_sided&&a.anisotropic_texture==b.anisotropic_texture;
  }
  void append_span(Group& group,const Range& range){
   const size_t slot=spans.size();
@@ -86,7 +86,7 @@ struct DrawOrder {
     if(!last_alpha||!same_material(*list.back().material,material))list.push_back({range.material});
     append_span(list.back(),range);
    }else{
-    const auto cache=(cls==0?0:2)+(material.two_sided?1:0);
+    const auto cache=(cls==0?0:4)+(material.two_sided?1:0)+(material.anisotropic_texture?2:0);
     auto [entry,inserted]=commutative_materials[cache].try_emplace(material.rid,list.size());
     if(inserted)list.push_back({range.material});
     append_span(list[entry->second],range);

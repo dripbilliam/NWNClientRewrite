@@ -21,10 +21,11 @@ func numbers(tokens: PackedStringArray) -> Array:
 		if not token.is_valid_float() or not is_finite(token.to_float()): reject("Non-finite or invalid ASCII MDL number: "+token.substr(0,40)); return []
 		values.append(token.to_float())
 	return values
-func parse(text: String) -> Dictionary:
+func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 	failure=""; source_nodes.clear(); output.clear(); by_name.clear(); by_folded_name.clear(); emitted.clear(); active.clear()
 	var whitespace:=RegEx.new(); whitespace.compile("\\s+")
 	var model_name:=""; var in_geometry:=false; var current: Dictionary={}; var array_kind:=""; var remaining:=0; var supermodel:=""; var animation_scale:=1.0; var classification_flags:=0
+	var model_radius: Variant=7.0 # Original ASCII Model constructor 0x140087ca1.
 	for raw in text.replace("\r","").split("\n"):
 		var line:=str(raw).strip_edges()
 		if line.is_empty() or line.begins_with("#"): continue
@@ -65,6 +66,9 @@ func parse(text: String) -> Dictionary:
 			if not by_folded_name.has(folded): by_folded_name[folded]=[]
 			by_folded_name[folded].append(source_nodes.size()); source_nodes.append(current); continue
 		if command=="endnode": current={}; continue
+		if retain_shadow_bounds and current.is_empty() and command=="radius":
+			# Model::InternalParseField 0x14009ffdd–ffef owns this scalar.
+			model_radius=PackedFloat32Array([tokens[1].to_float()])[0] if tokens.size()>1 and tokens[1].is_valid_float() else null
 		if current.is_empty(): continue
 		if tokens.size()>1: current.properties[command]=" ".join(tokens.slice(1))
 		if command=="tilefade":native_tilefade_field(current," ".join(tokens.slice(1)));continue
@@ -89,7 +93,10 @@ func parse(text: String) -> Dictionary:
 	if remaining>0 or model_name.is_empty() or source_nodes.is_empty(): reject("Truncated or missing ASCII MDL model/arrays"); return {}
 	for index in source_nodes.size(): emit_node(index,0)
 	if not failure.is_empty(): return {}
-	return {"name":model_name,"nodes":output,"classification_flags":classification_flags,"source_node_count":source_nodes.size(),"supermodel":supermodel,"animation_scale":animation_scale,"format":"ASCII MDL","scope":"Original static ASCII MDL; animation, skin, reference, light/emitter behavior pending"}
+	var result:={"name":model_name,"nodes":output,"classification_flags":classification_flags,"source_node_count":source_nodes.size(),"supermodel":supermodel,"animation_scale":animation_scale,"format":"ASCII MDL","scope":"Original static ASCII MDL; animation, skin, reference, light/emitter behavior pending"}
+	if retain_shadow_bounds and model_radius is float and is_finite(model_radius) and model_radius>=0.0:
+		result.stock_gob_shadow_model_radius=model_radius
+	return result
 func emit_node(index: int, depth: int) -> int:
 	if emitted.has(index): return int(emitted[index])
 	if active.has(index) or depth>128: reject("ASCII MDL hierarchy cycle/depth"); return -1
@@ -152,6 +159,9 @@ func geometry(source: Dictionary) -> Array:
 			groups.back().merge(native_metadata,true)
 		var group: Dictionary=groups.back()
 		group.ambient=source.ambient
+		if source.kind=="aabb":
+			if not group.has("stock_grass_surface_types"):group.stock_grass_surface_types=PackedInt32Array()
+			group.stock_grass_surface_types.append(int(face[7]) if face.size()>7 else 0)
 		if source.kind=="animmesh" and not group.has("animation_vertices"): group.animation_vertices=[]; group.animation_uv=[]
 		for corner in 3:
 			var vertex: Array = source.verts[int(face[corner])]

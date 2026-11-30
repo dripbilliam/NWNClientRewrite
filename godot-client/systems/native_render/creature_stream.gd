@@ -1,4 +1,7 @@
 extends Node3D
+const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
+const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
+const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Appearance=preload("res://systems/native_data/creature_appearance.gd")
@@ -100,6 +103,7 @@ var waiting: Array=[]
 var plans: Array=[]
 var done:=false
 var use_skeleton:=false
+var render_cloaks_query: Callable
 var admission_parent: Node3D
 var entry_publication_allowed: Callable
 var closed:=false
@@ -134,13 +138,24 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 	if plan.is_empty(): object_failed(owner_id,parser.failure); return []
 	var selected:=parser.select(plan,catalog)
 	if not parser.failure.is_empty(): object_failed(owner_id,parser.failure); return []
+	var ground_bow: bool=anchor.is_empty() and equipment_slot==0 and plan.modelType==2 and int(item.baseItem) in [8,11]
 	var output: Array=[]
 	for selection in selected:
 		var piece:={"model":selection.name,"anchor":anchor,"scale":scale_value,"follow":false,"initial_clip":"default" if plan.defaultAnimation else "","nativeVisualScope":selection.selector}
 		piece.equipmentSlot=equipment_slot
+		if anchor.is_empty() and equipment_slot==0:
+			if plan.modelType==0:piece.stock_simple_ground_shadow=true
+			elif plan.modelType==2:
+				piece.nativeGroundCompound=true
+				if ground_bow:
+					# CreateItem applies the default environment map, leaving the bow at its authored rest.
+					piece.initial_clip=""
+					piece.nativeGroundBow=not selection.fallback
+				if StockAppendTree.dropped_compound_secondary(piece):piece.attachment="pq"
 		if equipment_slot in [16,32]:
 			var original:=row("baseitems",int(item.baseItem))
 			piece.equipmentVisual={"baseItem":int(item.baseItem),"modelType":int(original.get("ModelType","0"))&255,"itemClass":str(original.get("ItemClass","")).left(10),"itemFlag2a8":int(item.get("field2a8",0))&255}
+			if plan.modelType==2:piece.nativeCompoundFallback=selection.fallback
 		if not anchor.is_empty(): piece.attachment="pq"
 		if plan.palette!=null: piece.paletteColors=plan.palette
 		output.append(piece)
@@ -167,7 +182,8 @@ func _plan_object(object: Dictionary) -> void:
 	var cloak_hidden_scopes: Array=[]
 	if kind==5:
 		stats.planned_creatures+=1
-		var planner:=Appearance.new(); var plan:=planner.plan(object,tables)
+		var render_cloaks: bool=not render_cloaks_query.is_valid() or render_cloaks_query.call()
+		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks)
 		if plan.is_empty(): object_failed(int(object.id),planner.failure); return
 		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
 		pieces.append({"model":plan.model,"fallbackModel":plan.get("fallbackModel",""),"anchor":"","follow":true})
@@ -218,6 +234,12 @@ func _plan_object(object: Dictionary) -> void:
 			options.reflection_map=piece.reflectionMap
 		if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
 			options.garment_material_txi=true
+		if (kind==5 or piece.get("stock_simple_ground_shadow",false) or piece.get("nativeGroundCompound",false)) and StockGobShadow.prepares(pool):
+			options.stock_dynamic_shadow_topology=true
+			if StockAppendTree.uses_ascii_bow_shadow(piece):
+				# Invalidate the prepared and named bundle keys as well as the decoded model.
+				options.stock_bow_shadow_source_revision=1
+		if kind==5 and HeldReflection.request(pool,piece):options[HeldReflection.SOURCE]=true
 		var key:=JSON.stringify([name,options]); piece.key=key
 		piece.source_model=name; piece.source_options=options
 		if covered_by_cloak: piece.covered_by_cloak=true
@@ -308,7 +330,8 @@ func _profile_process(_delta: float) -> void:
 		var pieces: Array=[]
 		for source in plan.pieces:
 			var piece: Dictionary=source.duplicate(); piece.bundle=bundles[source.key]; pieces.append(piece)
-		var actor:=Actor.new();actor.actor_alpha_enabled=int(plan.kind)==5; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
+		# Ground items and creatures both admit the renderer's selection channels.
+		var actor:=Actor.new();actor.actor_alpha_enabled=true; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)
 		else: add_child(actor)
 		if Template.cooperative(pool):

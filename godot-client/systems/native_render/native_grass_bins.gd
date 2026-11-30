@@ -1,0 +1,191 @@
+extends RefCounted
+
+const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
+const Source := preload("res://systems/native_render/native_grass_source.gd")
+const Timing := preload("res://systems/native_render/frame_profile.gd")
+
+class GrassSurface extends RefCounted:
+	var bin_key: Vector2i
+	var material_id: int
+	var native_positions: PackedVector3Array
+	var vertex_upload_bytes: PackedByteArray
+	var arrays: Array
+	var attenuation: float
+
+class ResidentBin extends RefCounted:
+	var surfaces: Dictionary
+
+var _bins: Dictionary
+var _materials: Dictionary
+var _material_ids: Array[int]
+var _centers: Dictionary
+var _resident: Dictionary
+var _residency_far_squared := Geometry.DEFAULT_FAR_SQUARED
+var _sealed_source := false
+var _view_residents: Array
+var _view_visible: Array
+var _view_eye: Vector3
+var _view_radius: float
+var _view_far: float
+var _view_mode := Geometry.DISABLED
+var _view_sorted := false
+var _plan_ready := false
+var _plan_wind_groups: Array[Array] = []
+var _plan_attenuations := PackedFloat32Array()
+var _plan_draw: Array[GrassSurface] = []
+
+# The caller publishes a complete authored generation. Residency belongs to
+# that generation even while the option is disabled.
+func configure(bins: Dictionary, materials: Dictionary, sealed_source: bool = false) -> void:
+	_clear_plan()
+	_sealed_source = sealed_source
+	_bins = bins
+	_materials = materials
+	_material_ids.assign(materials.keys())
+	_material_ids.sort()
+	_centers.clear()
+	for key in bins:
+		var bounds: AABB = bins[key].bounds
+		_centers[key] = (bounds.position + bounds.end) * 0.5
+	_resident.clear()
+	_residency_far_squared = Geometry.DEFAULT_FAR_SQUARED
+
+func residency_far_squared() -> float:
+	return _residency_far_squared
+
+func surface_resident(surface: GrassSurface) -> bool:
+	var bin: ResidentBin = _resident.get(surface.bin_key)
+	return bin != null and bin.surfaces.get(surface.material_id) == surface
+
+func _clear_plan() -> void:
+	_view_residents = []
+	_view_visible = []
+	_plan_ready = false
+	_plan_wind_groups.clear()
+	_plan_attenuations.clear()
+	_plan_draw = []
+
+func _replay_plan(mode: int, animate_surface: Callable) -> Array[GrassSurface]:
+	for index in _plan_wind_groups.size():
+		var surfaces := _plan_wind_groups[index]
+		if animate_surface.is_valid():
+			for surface: GrassSurface in surfaces:
+				animate_surface.call(surface, mode)
+		var attenuation := _plan_attenuations[index]
+		if attenuation != 0.0:
+			for surface: GrassSurface in surfaces:
+				surface.attenuation = attenuation
+	Timing.count("count_stock_grass_draw_plan_reused", 1)
+	Timing.count("count_stock_grass_plan_resident_visits_avoided", _view_residents.size())
+	Timing.count("count_stock_grass_plan_visible_visits_avoided", _view_visible.size())
+	return _plan_draw
+
+# These arrays follow separate stock BSP walks. The distance walk builds or
+# retires geometry. The visible walk controls which resident bins are drawn.
+func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Vector3,
+		far_squared: float, mode: int, sort_xy: bool, animate_surface: Callable = Callable()) -> Array[GrassSurface]:
+	var draw: Array[GrassSurface] = []
+	if mode == Geometry.DISABLED:
+		if not _view_residents.is_empty() or not _view_visible.is_empty() or _plan_ready:
+			_clear_plan()
+		return draw
+	var far := Geometry.f32(clampf(far_squared, Geometry.MIN_FAR_SQUARED, Geometry.MAX_FAR_SQUARED))
+	# Only cache a repeated immutable view within the receiver's sealed area.
+	# Changing views keep the ordinary walk and allocate no replay groups.
+	var repeated := false
+	if _sealed_source and resident_candidates.is_read_only() and visible_draw_bins.is_read_only():
+		repeated = is_same(resident_candidates, _view_residents) and is_same(visible_draw_bins, _view_visible) \
+			and eye == _view_eye and far == _view_far and _residency_far_squared == _view_radius \
+			and mode == _view_mode and sort_xy == _view_sorted
+		if repeated and _plan_ready:
+			return _replay_plan(mode, animate_surface)
+		if not repeated:
+			if _plan_ready:
+				_clear_plan()
+			_view_residents = resident_candidates
+			_view_visible = visible_draw_bins
+			_view_eye = eye
+			_view_radius = _residency_far_squared
+			_view_far = far
+			_view_mode = mode
+			_view_sorted = sort_xy
+	elif _plan_ready or not _view_residents.is_empty() or not _view_visible.is_empty():
+		_clear_plan()
+	var distance_by_bin: Dictionary = {}
+	for key in resident_candidates:
+		if distance_by_bin.has(key) or not _bins.has(key):
+			continue
+		var distance := eye.distance_squared_to(_centers[key])
+		if distance >= _residency_far_squared:
+			continue
+		distance_by_bin[key] = distance
+		if not _resident.has(key):
+			_resident[key] = _build_bin(key, _bins[key])
+	for key in _resident.keys():
+		if not distance_by_bin.has(key):
+			_resident.erase(key)
+	var visible: Array[Vector2i] = []
+	var sort_distance: Dictionary = {}
+	var draw_index: Dictionary = {}
+	for key in visible_draw_bins:
+		if not _bins.has(key):
+			continue
+		# Draw publishes the configured far distance for the next BSP walk,
+		# including an authored bin whose geometry is not resident yet.
+		if not _material_ids.is_empty():
+			_residency_far_squared = far
+		var bin: ResidentBin = _resident.get(key)
+		if bin == null:
+			continue
+		var surfaces := bin.surfaces.values()
+		if animate_surface.is_valid():
+			for surface: GrassSurface in surfaces:
+				animate_surface.call(surface, mode)
+		var attenuation := Geometry.attenuation(distance_by_bin[key], far)
+		if repeated:
+			_plan_wind_groups.append(surfaces)
+			_plan_attenuations.append(attenuation)
+		if attenuation == 0.0:
+			continue
+		if sort_xy:
+			draw_index[key] = visible.size()
+			var grid_center := (Vector2(key) + Vector2(0.5, 0.5)) * Source.BIN_SIZE
+			sort_distance[key] = grid_center.distance_squared_to(Vector2(eye.x, eye.y))
+		for surface: GrassSurface in surfaces:
+			surface.attenuation = attenuation
+		visible.append(key)
+	if sort_xy:
+		visible.sort_custom(func(left, right):
+			if sort_distance[left] == sort_distance[right]:
+				return draw_index[left] < draw_index[right]
+			return sort_distance[left] > sort_distance[right])
+	for id in _material_ids:
+		for key in visible:
+			var bin: ResidentBin = _resident[key]
+			var surface: GrassSurface = bin.surfaces.get(id)
+			if surface != null:
+				draw.append(surface)
+	if repeated:
+		if _residency_far_squared == _view_radius:
+			draw.make_read_only()
+			_plan_draw = draw
+			_plan_ready = true
+		else:
+			_clear_plan()
+	return draw
+
+func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
+	var result := ResidentBin.new()
+	for id in bin.materials:
+		if not _materials.has(id):
+			continue
+		var geometry := Source.build_blades(bin.materials[id], _materials[id])
+		if geometry.native_positions.is_empty():
+			continue
+		var surface := GrassSurface.new()
+		surface.bin_key = key
+		surface.material_id = id
+		surface.native_positions = geometry.native_positions
+		surface.arrays = geometry.arrays
+		result.surfaces[id] = surface
+	return result

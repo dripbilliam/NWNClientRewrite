@@ -52,7 +52,8 @@ var detail_scroll: ScrollContainer
 var detail_bar
 var notice: Label
 var pregen: Button
-var show_pregenerated:=false
+var show_pregenerated: bool:
+	get: return owner_ui.preferences.chooser_value() if is_instance_valid(owner_ui) else true
 var layout_ready:=false
 var art_announced:=false
 var row_art_keys: Array=[]
@@ -76,7 +77,6 @@ var projection_work
 var data_epoch:=0
 func configure(controller,painter,text,catalog,cache_path: String) -> void:
 	owner_ui=controller; frame=painter; text_owner=text; rules.text=text; hide(); mouse_filter=Control.MOUSE_FILTER_STOP; focus_mode=Control.FOCUS_ALL
-	show_pregenerated=owner_ui.preferences.show_pregenerated
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.high_priority=true; assets.completed.connect(received)
 	projection_work=preload("res://systems/native_data/character_picker_work.gd").new(); add_child(projection_work); projection_work.completed.connect(projections_received)
 	bind_data(text,catalog,cache_path,frame.art)
@@ -197,6 +197,9 @@ func build() -> void:
 	definition=Plan.parse(source,models)
 	if not str(definition.error).is_empty(): failure=definition.error; return
 	size=definition.size; frame.image(definition.resource,definition.main,self)
+	# Draw the right-hand page after the opaque frame and before the tabs and
+	# footer buttons. Asset worker children can change the sibling indices.
+	page=control(self,Rect2(definition.page_origin,definition.models.pmod_details800.bounds.size)); page.clip_contents=true
 	mutation_notice=Label.new(); add_child(mutation_notice); mutation_notice.position=Vector2(0,-28); mutation_notice.size=Vector2(size.x,26); mutation_notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER; frame.font_style(mutation_notice,Plan.CAPTION)
 	var entry: Dictionary=definition.entries.buttonlist; frame.image(entry.resource,entry.rect,self)
 	for tag in ["title","savelabel"]:
@@ -215,9 +218,6 @@ func build() -> void:
 	for index in 3:
 		var button: Button=frame.create_button(definition.tabs[index],self,models,true); button.toggle_mode=true; button.button_group=group
 		frame.button_caption(button,text_owner.raw({"strRef":[95,94,96][index]})); tabs.append(button); button.button_down.connect(func():held["page:"+str(index)]=[owner_ui.connection,interaction_epoch]); button.pressed.connect(invoke_page.bind(index))
-	# PRE_PLAYMOD's right-hand pages use the417-pixel source viewport. Their
-	# tall record artwork must not cover the Play/Cancel controls below it.
-	page=control(self,Rect2(definition.page_origin,definition.models.pmod_details800.bounds.size)); page.clip_contents=true; move_child(page,2)
 	record_view=preload("res://systems/native_character_summary_view.gd").new(); page.add_child(record_view); record_view.configure(frame,text_owner,models,page.size)
 	if not record_view.failure.is_empty(): failure=record_view.failure; return
 	record=record_view; record_tabs=record_view.tabs; statistics=record_view.statistics; record_labels=record_view.labels; record_portrait=record_view.portrait; detail=record_view.detail; detail_scroll=record_view.detail_scroll; detail_bar=record_view.detail_bar
@@ -228,7 +228,7 @@ func build() -> void:
 	if not record_skills.failure.is_empty(): failure=record_skills.failure; return
 	record_spells=preload("res://systems/native_lobby_record_feats.gd").new(); record_view.pages[3].add_child(record_spells); record_spells.configure(self,frame,definition.models,record_view.definition.page_size,3)
 	if not record_spells.failure.is_empty(): failure=record_spells.failure; return
-	extra_pages=preload("res://systems/native_lobby_pages.gd").new(); page.add_child(extra_pages); extra_pages.configure(frame,text_owner,definition,models)
+	extra_pages=preload("res://systems/native_lobby_pages.gd").new(); page.add_child(extra_pages); extra_pages.configure(frame,text_owner,definition,models,owner_ui.get("dialog_font_options"))
 	extra_pages.data_art=data_art
 	if not extra_pages.failure.is_empty(): failure=extra_pages.failure; return
 	notice=label(self,"notice",Rect2(0,size.y+4,size.x,45),""); notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -281,7 +281,7 @@ func invoke_page(index: int) -> void:
 func toggle_pregen() -> void:
 	var capture: Array=held.get("pregen",[]); held.erase("pregen")
 	if capture!=[owner_ui.connection,interaction_epoch]: pregen.set_pressed_no_signal(show_pregenerated); return
-	show_pregenerated=pregen.button_pressed; row_signature=""; sync()
+	owner_ui.preferences.chooser_preview=pregen.button_pressed; row_signature=""; sync()
 func service_automatic_selection() -> void:
 	if owner_ui.post_delete_index>=0: return
 	if closed or not layout_ready or not is_visible_in_tree() or automatic_selection.is_empty() or not owner_ui.can_select(): return
@@ -339,9 +339,14 @@ func sync() -> void:
 	buttons.playbutton.disabled=not owner_ui.can_select() or not row_keys.has(state.get("selected")) or not owner_ui.native_selection.is_empty() or not automatic_selection.is_empty()
 	button_captions.playbutton.modulate=Color(0.5,0.5,0.5) if buttons.playbutton.disabled else Color.WHITE
 	for row in rows: row.set_pressed_no_signal(row.get_meta("key")==state.get("selected")); row.disabled=not owner_ui.can_select()
-	var value: Variant=owner_ui.record_preview(); var next_preview:=JSON.stringify([value,text_owner.tables.size(),text_owner.revision])
+	var selected: Dictionary={}
+	for choice in choices:
+		if choice.key==state.get("selected"):
+			selected=choice
+			break
+	var value: Variant=owner_ui.record_preview(); var next_preview:=JSON.stringify([selected,value,text_owner.revision])
 	prepare_record(value)
-	if next_preview!=preview_signature: render_record(value); preview_signature=next_preview
+	if next_preview!=preview_signature: render_record(value,selected); preview_signature=next_preview
 	for index in record_tabs.size():
 		record_tabs[index].disabled=index==3 and not spell_projection.get("ready",false) or index==1 and not skill_projection.get("ready",false) or not owner_ui.can_select() or not owner_ui.native_selection.is_empty()
 		record_tabs[index].tooltip_text=text_owner.raw({"strRef":[0x2940,0x147,0x146,0x145f][index]})
@@ -407,14 +412,17 @@ func _gui_input(event: InputEvent) -> void:
 	if next.scroll!=null: list.scroll_vertical=int(next.scroll)
 	if page_index!=0: select_page(0)
 	owner_ui.choose_native(str(row_keys[int(next.index)]))
-func render_record(value: Variant) -> void:
+func render_record(preview: Variant,selected: Dictionary={}) -> void:
 	for target in record_labels.values(): target.text=""
-	detail.text=""; record_portrait.texture=null
-	if not value is Dictionary: return
-	record_labels.title.text=text_owner.raw({"strRef":0xf182})+", "+text_owner.name({"firstName":value.get("firstName",{}),"lastName":value.get("lastName",{})},-1)
-	if value.has("recordSource"):
-		var resource:=rules.portrait({"replicated":value},4); data_art.bind_portrait(record_portrait,resource)
-		if not record_projection.get("ready",false): return
+	detail.clear(); data_art.unbind(record_portrait); record_portrait.texture=null
+	if selected.is_empty() and not preview is Dictionary: return
+	var value:=selected.duplicate()
+	if preview is Dictionary: value.merge(preview,true)
+	var display_name: String=text_owner.name({"firstName":value.get("firstName",{}),"lastName":value.get("lastName",{})},-1)
+	if display_name.is_empty(): display_name=str(value.get("label",""))
+	record_labels.title.text=text_owner.raw({"strRef":0xf182})+", "+display_name
+	var resource:=rules.portrait({"replicated":value},4); data_art.bind_portrait(record_portrait,resource)
+	if value.has("recordSource") and record_projection.get("ready",false):
 		var model: Dictionary=record_projection; var lines: Array=[]
 		var race: String=model.subrace if not str(model.subrace).is_empty() else rules.title("racialtypes",int(model.race))
 		var heading: String=race+", "+text_owner.raw({"strRef":model.alignmentRef})
@@ -428,23 +436,36 @@ func render_record(value: Variant) -> void:
 		for pair in [["lac",321],["lhp",320]]: record_labels[pair[0]].text=text_owner.raw({"strRef":pair[1]})
 		record_labels.hitpoints.text=str(model.currentHP)+"/"+str(model.maximumHP); record_labels.armorclass.text=str(model.armorClass)
 		record_labels.experience.text=text_owner.raw({"strRef":314})+": "+str(model.experience)
-		record_labels.nextlevel.text=text_owner.raw({"strRef":315})+": "+(text_owner.raw({"strRef":model.nextMaximumRef}) if model.nextMaximumRef>=0 else str(model.nextExperience))
+		if model.nextMaximumRef>=0 or model.nextExperience!=null:
+			record_labels.nextlevel.text=text_owner.raw({"strRef":315})+": "+(text_owner.raw({"strRef":model.nextMaximumRef}) if model.nextMaximumRef>=0 else str(model.nextExperience))
 		var detail_lines: Array=preload("res://systems/native_data/pregame_record_details.gd").markup(model.details,func(ref):return text_owner.raw({"strRef":ref}))
 		preload("res://systems/server_text.gd").set_text(detail,text_owner.rich({"text":"\n".join(detail_lines)},-1))
 		return
 	var lines: Array=[]
-	for item in value.get("classes",[]): lines.append(class_caption(int(item.id))+" ("+Values.integer_text(item.get("level"))+")")
+	var imported: Dictionary=value.get("recordSource",{})
+	var subrace:=str(value.get("subrace",""))
+	var race: String=subrace if not subrace.is_empty() else rules.title("racialtypes",int(value.race)) if value.has("race") and text_owner.tables.has("racialtypes") else ""
+	if value.has_all(["lawChaos","goodEvil"]):
+		var law:=int(value.lawChaos); var good:=int(value.goodEvil)
+		var alignment: String=text_owner.raw({"strRef":112+(2 if law<31 else 0 if law>69 else 1)*3+(2 if good<31 else 0 if good>69 else 1)})
+		if not alignment.is_empty(): race=alignment if race.is_empty() else race+", "+alignment
+	if not race.is_empty(): lines.append(race)
+	for item in value.get("classes",[]):
+		var level:=Values.integer_text(item.get("level"))
+		lines.append(class_caption(int(item.id))+((" ("+level+")") if not level.is_empty() else ""))
 	record_labels.classes.text="\n".join(lines)
-	var abilities: Dictionary=value.get("abilities",{}); var stats: Dictionary=value
+	var abilities: Dictionary=value.get("abilities",{})
 	for key in ["Str","Dex","Con","Int","Wis","Cha"]:
 		if abilities.has(key):
 			record_labels[key.to_lower()+"stat"].text=Values.integer_text(abilities[key]); var modifier: Variant=Values.modifier(int(abilities[key]),text_owner.tables)
 			record_labels[key.to_lower()+"mod"].text=str(modifier) if modifier!=null else ""
 	record_labels.lac.text=text_owner.raw({"strRef":321}); record_labels.lhp.text=text_owner.raw({"strRef":320})
-	if value.has("currentHitPoints") and value.has("hitPoints"): record_labels.hitpoints.text=Values.integer_text(value.currentHitPoints)+"/"+Values.integer_text(value.hitPoints)
-	if stats.has("armorClass"): record_labels.armorclass.text=Values.integer_text(stats.armorClass)
-	if value.has("experience"): record_labels.experience.text="XP: "+Values.integer_text(value.experience)
-	var resource:=rules.portrait({"replicated":value},4); data_art.bind_portrait(record_portrait,resource)
+	if not imported.is_empty() and imported.has_all(["currentHP","maximumHP"]):
+		record_labels.hitpoints.text=Values.integer_text(imported.currentHP)+"/"+Values.integer_text(imported.maximumHP)
+	elif value.has_all(["currentHitPoints","hitPoints"]):
+		record_labels.hitpoints.text=Values.integer_text(value.currentHitPoints)+"/"+Values.integer_text(value.hitPoints)
+	record_labels.armorclass.text=Values.integer_text(imported.get("armorClass",value.get("armorClass")))
+	if value.has("experience"): record_labels.experience.text=text_owner.raw({"strRef":314})+": "+Values.integer_text(value.experience)
 	preload("res://systems/server_text.gd").set_text(detail,text_owner.rich(value.get("description",{}),-1))
 func invoke(tag: String) -> void:
 	if closed or not visible or buttons[tag].disabled: return
@@ -461,7 +482,7 @@ func art_ready() -> bool:
 	return layout_ready and not closed and failure.is_empty() and row_art_keys.all(func(key):return frame.art.textures.has(key)) and preload("res://systems/native_menu_builder.gd").source_ready(self,frame)
 func close() -> void:
 	if closed: return
-	if is_instance_valid(owner_ui) and not owner_ui.preferences.save(show_pregenerated): push_warning(owner_ui.preferences.failure)
+	if is_instance_valid(owner_ui) and not owner_ui.preferences.save_chooser_preview(): push_warning(owner_ui.preferences.failure)
 	closed=true; automatic_selection={}; hide(); clear_portrait_warm_targets()
 	if is_instance_valid(record_feats): record_feats.close()
 	if is_instance_valid(record_skills): record_skills.close()

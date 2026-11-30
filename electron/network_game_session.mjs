@@ -2,12 +2,13 @@ import {nativeLevelUpDraftContext} from '../src/network_level_up_context.js';
 import {networkConnectionFailure,networkConnectionFailureText} from '../src/network_connection_failure.js';
 import {EventEmitter} from 'node:events';
 import {NetworkPortalTransfer} from './network_portal_transfer.mjs';
-import {decodeServerGameMessage,serverStatusRequest,moduleReadyRequest,clientAreaReadyRequest} from '../src/network_game_messages.js';
+import {decodeServerGameMessage,serverStatusRequest,moduleReadyRequest,clientAreaReadyRequest,ShortGameMessageHeaderAssertion} from '../src/network_game_messages.js';
 import {resolveServerResources} from '../src/network_resources.js';
 import {characterBlobRequest,characterExportRequest} from '../src/network_character.js';
-import {serverCharacterListRequest,serverCharacterPreviewRequest,serverCharacterPlayRequest,lobbyPlayerListRequest} from '../src/network_character_selection.js';
+import {serverCharacterListRequest,serverCharacterPreviewRequest,serverCharacterPlayRequest,lobbyPlayerListRequest,ServerCharacterListClassCountAssertion} from '../src/network_character_selection.js';
 import {serverCharacterPreviewSummary} from '../src/network_character_preview.js';
 import {loadNetworkObjectRules} from '../src/network_object_rules.js';
+import {CreatureBodyPartCountAssertion} from '../src/network_object_updates.js';
 import {NetworkWorld} from '../src/network_world.js';
 import {barterRequest} from '../src/network_barter.js';
 import {parseGff} from '../src/gff.js';
@@ -16,16 +17,21 @@ import {RESOURCE_TYPE} from '../src/resource_archive.js';
 import {availableCreationPortraits} from '../src/creation_portraits.js';
 import {isNativeAudioResourceRef} from '../src/native_audio.js';
 import {networkDoorClickState} from '../src/network_door.js';
-import {deviceEchoResponse,loginWaypointResponse,uiScaleDeviceProperty} from '../src/network_runtime_messages.js';
+import {chatSwearFilterDeviceProperty,deviceEchoResponse,loginWaypointResponse,uiScaleDeviceProperty} from '../src/network_runtime_messages.js';
 import {chatRequest} from '../src/network_chat_input.js';
 import {quickbarAssignmentRequest} from '../src/network_quickbar.js';
 import {emptyQuickbarButton} from '../src/quickbar.js';
 import {OBJECT_INVALID} from '../src/game_object_array.js';
+import {CLIENT_PERMISSION_SOURCE,DM_PERMISSION_SOURCE} from '../src/network_dm_permission.js';
+import {dmInstantKillRequest, dmJumpToPointRequest} from '../src/network_dm_command.js';
+import {isNetworkObjectDebugMinor, NetworkDmObjectDebug} from '../src/network_dm_debug_info.js';
+import {dmChooserAreaIdsRequest,projectDmChooserAreas} from '../src/network_dm_chooser.js';
+import {playerDmLoginRequest,playerDmLogoutRequest} from '../src/network_player_dm.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../src/network_spell_input.js';
 import {itemUseRequest} from '../src/network_item_input.js';
 import {containerRequest} from '../src/network_container.js';
 import {storeRequest} from '../src/network_store.js';
-import {restRequest,characterSheetRequest,journalWindowRequest,playerAttitudeRequest,effectIconGuiRequest,chatFocusGuiRequest,chatReplyGuiRequest,skillDescriptionGuiRequest,featDescriptionGuiRequest} from '../src/network_hud_input.js';
+import {restRequest,pauseToggleRequest,quickSaveRequest,debugInfoRequest,characterSheetRequest,journalWindowRequest,playerAttitudeRequest,effectIconGuiRequest,chatFocusGuiRequest,chatReplyGuiRequest,quickChatMenuGuiRequest,skillDescriptionGuiRequest,featDescriptionGuiRequest} from '../src/network_hud_input.js';
 import {NativeJournalEvents} from '../src/network_journal_events.js';
 import {nativeRecordTarget,nativeRecordFeatPresent} from '../src/network_record_target.js';
 import {guiPanelAttemptRequest} from '../src/network_gui_panel_access.js';
@@ -49,11 +55,22 @@ import {walkToWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,a
 // Area-ready is acknowledged by the renderer after loading, never by a timer.
 // This owner does not instantiate ModuleSession, scripts, AI or local rules.
 const clientFailureText=value=>typeof value==='string'?value.replace(/\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){6}\b/gi,'[protected key]').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,384):'';
+// Stock client 0x1407b6481 and 0x1406f3942: the replicated walk-only flag takes precedence over click gait.
+const waypointRuns=(actor,run)=>(run===true||run===1)&&(actor.playerState?.playerFlags&0x80)?false:run;
 export class NetworkGameSession extends EventEmitter {
- constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000}){
+ #debugAssertObserver = null;
+ #peerAdmitted = false;
+ #dmCreatorPalettes = null;
+ #dmChooserAreas = null;
+ #dmObjectDebug = null;
+ #ordinaryConnection = false;
+
+ constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits}){
   super();loginWaypointResponse(loginWaypoint);this.loginWaypoint=loginWaypoint;this.deviceEchoReplies=0;this.loginWaypointRequests=0;this.tlkOverrideMessages=0;Object.assign(this,{peer,identity,build,resources,language,openModule,onDiagnostic,decodeMessage,loadRules});
-  this.uiScaleDelivery=Promise.resolve();
-  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d)});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
+  this.devicePropertyDelivery=Promise.resolve();
+  this.uiScaleDevice={encode:uiScaleDeviceProperty};
+  this.chatSwearFilterDevice={encode:chatSwearFilterDeviceProperty};
+  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d),onDebugAssert:site=>this.#publishDebugAssert(site),gameObjectCacheBits});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
   resources.setProgress?.(progress=>{if(!this.closed){this.resourceProgress=progress;this.publish();}});
   this.serverInfo=serverInfo;this.localVaultAllowed=localVaultAllowed;this.serverCharacters=[];this.characterListGeneration=0;
   this.portalTransfer=new NetworkPortalTransfer(this,{prepare:preparePortal,timeout:portalTimeoutMs});
@@ -69,15 +86,24 @@ export class NetworkGameSession extends EventEmitter {
   peer.on('closed',event=>{if(event?.reason)this.disconnectReason={...event.reason};if(event?.failed&&this.portalTransfer.pending){this.portalTransfer.fail('The old connection failed during its portal handoff');return;}if(event?.failed&&!this.closed&&!this.disconnectReason)this.clientFailure??={code:'network.peer-failed',reason:'The game connection was lost.',cause:{code:'network.peer-failed',reason:'Native network peer failed'},phase:this.phase,areaGeneration:this.areaGeneration};if(!this.portalTransfer.peerClosed())this.finish();});
  }
  diagnose(d){if(d.code==='network.object-import-failed')this.lastImportFailure={code:d.code,reason:clientFailureText(d.reason)};this.onDiagnostic(d);this.emit('diagnostic',d);}
+ setDebugAssertObserver(observer){
+  if(observer!==null&&typeof observer!=='function')throw new TypeError('Invalid Debug Assert observer');
+  this.#debugAssertObserver=this.closed?null:observer;
+  this.peer.setDebugAssertObserver?.(this.#debugAssertObserver?site=>this.#publishDebugAssert(site):null);
+ }
+ #publishDebugAssert(site){
+  try{this.#debugAssertObserver?.(site);}catch{/* Logging cannot affect message rejection. */}
+ }
  state(){return{phase:this.phase,closed:this.closed,...(this.disconnectReason?{disconnectReason:{...this.disconnectReason}}:{}),...(this.clientFailure?{clientFailure:structuredClone(this.clientFailure)}:{}),resourceProgress:this.resourceProgress??null,resourcesReady:Boolean(this.resourceResult?.ready&&this.resolver),characterUploaded:Boolean(this.characterUploaded),characterSubmitted:Boolean(this.characterSubmitted||this.characterUploaded),characterConfirmed:Boolean(this.characterConfirmed),localVaultAllowed:this.localVaultAllowed,serverInfo:this.serverInfo,areaGeneration:this.areaGeneration,areaReady:Boolean(this.areaReadySent),deviceEchoReplies:this.deviceEchoReplies,loginWaypointRequests:this.loginWaypointRequests,tlkOverrideMessages:this.tlkOverrideMessages,world:this.world.snapshot()};}
  publish(){if(!this.closed)this.emit('state',this.state());}
  async connect(options){
   if(this.phase!=='new'||this.closed)throw new Error('Native game session has already started');
   // NetworkPeer.connect forwards metadata to NetworkLogin. A top-level
   // connectionType is not an effective handshake input and must not set role.
-  if(options?.metadata?.connectionType===16)this.world.beginClientConnection(16);
+  this.#ordinaryConnection=options?.metadata?.connectionType===16;
+  if(this.#ordinaryConnection)this.world.beginClientConnection(16);
   this.phase='connecting';this.publish();
-  try{const remote=await this.peer.connect(this.identity,options);if(this.closed)throw new Error('Native game session is closed');this.serverBuild=remote.build;this.phase='resources';this.publish();await this.peer.sendGameMessage(serverStatusRequest());await this.flushUiScale();return remote;}
+  try{const remote=await this.peer.connect(this.identity,options);if(this.closed)throw new Error('Native game session is closed');this.serverBuild=remote.build;this.#peerAdmitted=true;this.phase='resources';this.publish();await this.peer.sendGameMessage(serverStatusRequest());await this.#flushDeviceProperty(this.uiScaleDevice);await this.#flushDeviceProperty(this.chatSwearFilterDevice);return remote;}
   catch(error){const failure=this.peer.connectionFailure??networkConnectionFailure(error,'session-connect');if(!this.peer.disconnecting)this.diagnose({code:'network.session-connect-failed',reason:'Native session connection failed',failure});await this.disconnect();throw new Error(networkConnectionFailureText(failure),{cause:error});}
  }
  async selectCharacter(bytes,{createOnServer=false}={}){
@@ -89,23 +115,32 @@ export class NetworkGameSession extends EventEmitter {
   await this.uploadCharacter();
  }
  setUiScalePercent(value){
-  if(this.closed||!Number.isInteger(value)||value<0||value>1600)return Promise.resolve(false);
-  this.uiScalePercent=value;
-  if(this.phase==='new'||this.phase==='connecting')return Promise.resolve(true);
-  return this.flushUiScale();
+  if(!Number.isInteger(value)||value<0||value>1600)return Promise.resolve(false);
+  return this.#queueDeviceProperty(this.uiScaleDevice,value);
  }
- flushUiScale(){
+ setChatSwearFilterDeviceProperty(enabled){
+  if(typeof enabled!=='boolean')return Promise.resolve(false);
+  return this.#queueDeviceProperty(this.chatSwearFilterDevice,enabled);
+ }
+ #queueDeviceProperty(property,value){
+  if(this.closed)return Promise.resolve(false);
+  property.value=value;
+  if(this.phase==='new'||this.phase==='connecting')return Promise.resolve(true);
+  return this.#flushDeviceProperty(property);
+ }
+ #flushDeviceProperty(property){
   // As in the original connected-frame update, only dirty values go to the
   // current peer. Snapshot the value actually sent before recording success.
-  const delivery=this.uiScaleDelivery.catch(()=>{}).then(async()=>{
-   const value=this.uiScalePercent;
-   if(this.closed||value===undefined||value===this.sentUiScalePercent)return false;
-   await this.peer.sendGameMessage(uiScaleDeviceProperty(value));
+  if(property.value===undefined)return Promise.resolve(false);
+  const delivery=this.devicePropertyDelivery.catch(()=>{}).then(async()=>{
+   const value=property.value;
+   if(this.closed||value===property.sent)return false;
+   await this.peer.sendGameMessage(property.encode(value));
    if(this.closed)return false;
-   this.sentUiScalePercent=value;
+   property.sent=value;
    return true;
   });
-  this.uiScaleDelivery=delivery;
+  this.devicePropertyDelivery=delivery;
   return delivery;
  }
  acceptPortalCharacter(character){
@@ -147,10 +182,47 @@ export class NetworkGameSession extends EventEmitter {
  }
  async receive(bytes,receivedAt=Date.now()){
   if(this.closed)return;
+  if(bytes?.[0]===80&&bytes[1]===31&&[6,7].includes(bytes[2])&&!this.#hasAdmittedDmRole())return;
+  if (bytes?.[0] === 80 && bytes[1] === 33 && isNetworkObjectDebugMinor(bytes[2]) && !this.#dmObjectDebug) return;
   let message;
-  try{message=this.decodeMessage(bytes,{clientBuild:this.build.build,serverBuild:this.serverBuild,objectRules:{...this.objectRules,objectState:id=>this.world.registry.get(id)?.replicated}});}
-  catch(error){this.diagnose({code:'network.game-message-invalid',reason:error.message,length:bytes.length,major:bytes[1],minor:bytes[2],...(error.objectUpdate?{objectUpdate:error.objectUpdate}:{})});return;}
-  if(await this.portalTransfer.receive(message))return;
+  try{message=this.decodeMessage(bytes,{clientBuild:this.build.build,serverBuild:this.serverBuild,objectRules:{...this.objectRules,objectState:id=>this.world.registry.get(id)?.replicated},...(this.preserveNuiInboundNumbers?.()===true?{preserveNuiInboundNumbers:true}:{}),...(this.#debugAssertObserver?{onDebugAssert:site=>this.#publishDebugAssert(site)}:{})});}
+  catch(error){
+   if(this.#debugAssertObserver){
+    let site=null;
+    if(error instanceof ShortGameMessageHeaderAssertion)site='server-application-header-too-short';
+    else if(error instanceof CreatureBodyPartCountAssertion)site='creature-appearance-body-part-count';
+    else if(error instanceof ServerCharacterListClassCountAssertion)site='server-character-list-class-count';
+    if(site)this.#publishDebugAssert(site);
+   }
+   this.diagnose({code:'network.game-message-invalid',reason:error.message,length:bytes.length,major:bytes[1],minor:bytes[2],...(error.objectUpdate?{objectUpdate:error.objectUpdate}:{})});
+   return;
+  }
+  if(message.kind==='dm-creator-lists'){
+   if(this.#hasAdmittedDmRole())this.#dmCreatorPalettes=new Map(message.palettes.map(({name,bytes})=>[name,bytes]));
+   return;
+  }
+  if(message.kind==='dm-chooser-areas'){
+   const module=this.world.module,role=this.world.gameMasterPermission;
+   if(!module||!this.#hasAdmittedDmRole())return;
+   const areas=await projectDmChooserAreas(message.areas,async (ref,gender)=>{
+    try{return await this.talkString(ref,gender);}catch{return null;}
+   });
+   const current=()=>this.world.module===module&&this.world.gameMasterPermission===role&&this.#hasAdmittedDmRole();
+   if(!current())return;
+   await this.peer.sendGameMessage(dmChooserAreaIdsRequest(areas));
+   if(current())this.#dmChooserAreas={module,areas};
+   return;
+  }
+  if (await this.portalTransfer.receive(message)) {
+   this.#dmObjectDebug?.observe(this);
+   return;
+  }
+  if (message.major === 33 && isNetworkObjectDebugMinor(message.minor)) {
+   const admitted = this.#dmObjectDebug?.receive(this, message);
+   if (admitted && this.#hasAdmittedDmRole()) this.emit('message', {message: admitted, areaGeneration: this.areaGeneration});
+   return;
+  }
+  if(message.kind==='dm-area-debug-info'&&!this.admitsAreaDebug(message.areaId))return;
   // Direct native clients load JUI resources on their native asset workers.
   if(message.kind==='nui-create'&&message.format===0&&this.deferNuiResources)message={...message,layout:{}};
   if(message.kind==='nui-create'&&message.format===0&&!this.deferNuiResources){const resolver=this.resolver;if(!resolver)return;try{const data=await resolver.getResource(message.resref,2083);if(this.closed||this.resolver!==resolver)return;message={...message,layout:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data))};}catch(error){this.diagnose({code:'network.nui-resource-unavailable',reason:error.message,resref:message.resref});return;}}
@@ -188,7 +260,12 @@ export class NetworkGameSession extends EventEmitter {
   if(message.kind==='device-echo-request'){await this.peer.sendGameMessage(deviceEchoResponse(message.data));if(!this.closed){this.deviceEchoReplies++;this.publish();}return;}
   if(message.kind==='login-waypoint-request'){this.loginWaypointRequests++;const response=loginWaypointResponse(this.loginWaypoint);if(response)this.loginWaypoint='';if(response)await this.peer.sendGameMessage(response);if(!this.closed)this.publish();return;}
   if(message.kind==='tlk-overrides')this.tlkOverrideMessages++;
-  this.world.apply(message);
+  const nativeNuiLayout=message.major===55&&(message.minor===1&&message.kind==='nui-create'&&message.format===1||
+   message.minor===5&&message.kind==='nui-layout')&&this.nativeNuiLayoutRecovery?.()===true;
+  if(nativeNuiLayout&&message.kind==='nui-create')this.world.nui.admitNativeInlineCreate(message);
+  else this.world.apply(message);
+  if(message.kind==='module-info'||message.kind==='game-master-permission'&&message.permission===0)this.#dmChooserAreas=null;
+  const nuiLayoutSerial=nativeNuiLayout?this.world.nui.windows.get(message.token)?.serial??null:undefined;
   if(message.kind==='object-updates')this.completeLevelUpBegin();
   if(message.kind==='dialog-entry')this.dialog={...message,replies:null};
   if(message.kind==='dialog-replies'&&this.dialog)this.dialog.replies=message;
@@ -208,6 +285,7 @@ export class NetworkGameSession extends EventEmitter {
      const resolver=await this.openModule(module?.resource??null,result.resolved,message.requirements);if(this.closed)return;
      const rules=await this.loadRules(resolver);if(this.closed)return;
      this.resolver=resolver;this.objectRules=rules;this.phase='character-selection';
+     this.recordNWSyncStorage(false);
      if(this.portalCharacter){const selected=this.portalCharacter;this.portalCharacter=null;this.selectedServerCharacter=selected;this.characterSubmitted=true;this.phase='character';await this.peer.sendGameMessage(serverCharacterPlayRequest(selected));}
      else await this.uploadCharacter();
      if(!this.characterSubmitted&&!this.characterUploaded)await this.requestServerCharacters();
@@ -220,19 +298,43 @@ export class NetworkGameSession extends EventEmitter {
   if(message.kind==='module-info'&&this.characterConfirmed&&!this.moduleReadySent){this.moduleReadySent=true;await this.peer.sendGameMessage(moduleReadyRequest());}
   if(this.closed)return;
   if(message.kind==='client-area'){this.areaGeneration++;this.areaReadySent=false;this.phase='area-loading';this.dialog=null;}
+  if (this.#dmObjectDebug && ['client-area','object-control','object-updates','module-info','game-master-permission'].includes(message.kind)) {
+   this.#dmObjectDebug.observe(this);
+  }
   if(message.kind==='unsupported')this.diagnose({code:'network.game-message-unhandled',reason:'Native game-message handler is unavailable',major:message.major,minor:message.minor,length:message.length});
   if(message.kind==='object-updates'&&!message.complete)this.diagnose({code:'network.object-record-unhandled',...message.unhandled});
   // Parsed wire values only: no filesystem paths, authentication material or
   // original peer packets cross into a renderer through this event.
   if(message.kind.startsWith('nui-')){message.nuiTiming={receivedAt,emittedAt:Date.now()};if(message.kind==='nui-create')this.diagnose({code:'network.nui-window-received',reason:'Native NUI create decoded and published',token:message.token,format:message.format,queueAndDecodeMs:Date.now()-receivedAt});}
-  this.emit('message',{message,areaGeneration:this.areaGeneration});this.publish();
+  const delivery={message,areaGeneration:this.areaGeneration};
+  if(nativeNuiLayout)delivery.nuiLayoutSerial=nuiLayoutSerial;
+  this.emit('message',delivery);this.publish();
  }
  completeLevelUpBegin(){const pending=this.pendingLevelUp;if(pending?.operation!=='begin'||!pending.available)return;let actor,snapshot,protocolFeatures;try{actor=this.controlledActor(pending.areaId,pending.areaGeneration);if(actor.id!==pending.actorId)throw Error('Level-up creature changed');snapshot=networkLevelUpSnapshot(actor);protocolFeatures={multiclassRuleset:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})};}catch{return;}const token=this.levelUpToken=(this.levelUpToken??0)+1;this.levelUpDraft={actorId:pending.actorId,areaId:pending.areaId,areaGeneration:pending.areaGeneration,snapshot,available:pending.available,token};clearTimeout(pending.timer);this.pendingLevelUp=null;pending.resolve({token,snapshot,available:pending.available,protocolFeatures,draftContext:nativeLevelUpDraftContext(actor)});}
+ #hasAdmittedDmRole(){
+  const permission=this.world.gameMasterPermission;
+  // The supported connection is ordinary client mode. Stock's separate
+  // authenticated DM-mode path has no supported login producer here.
+  return !this.closed&&this.#peerAdmitted&&this.phase!=='transferring'&&
+   permission?.source===DM_PERMISSION_SOURCE&&permission.permission===1;
+ }
+ getDmCreatorPalette(name){
+  if(typeof name!=='string'||!this.#hasAdmittedDmRole())return null;
+  return this.#dmCreatorPalettes?.get(name.toLowerCase())?.slice()??null;
+ }
+ getDmChooserAreas(){
+  if(!this.#hasAdmittedDmRole()||!this.#dmChooserAreas||this.#dmChooserAreas.module!==this.world.module)return null;
+  return structuredClone(this.#dmChooserAreas.areas);
+ }
  async areaReady(generation){
   if(this.closed||this.phase!=='area-loading'||generation!==this.areaGeneration||this.areaReadySent)throw new Error('Native area presentation acknowledgement is stale');
   this.areaReadySent=true;
-  try{await this.peer.sendGameMessage(clientAreaReadyRequest());if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();}}
+  try{await this.peer.sendGameMessage(clientAreaReadyRequest());if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();if(this.characterConfirmed&&!this.nwsyncPlayRecorded){this.nwsyncPlayRecorded=true;this.recordNWSyncStorage(true);}}}
   catch(error){if(!this.closed&&generation===this.areaGeneration)this.areaReadySent=false;throw error;}
+ }
+ recordNWSyncStorage(played){
+  if(!this.resources.recordNWSyncStorage||!this.resourceResult?.resolved.some(entry=>entry.kind==='nwsync'))return;
+  void this.resources.recordNWSyncStorage(this.resourceResult.resolved,this.serverInfo?.moduleName||this.serverInfo?.serverName,played);
  }
  async getResource(resref,type){
   if(this.closed||!this.resolver)throw new Error('Native session resources are unavailable');
@@ -287,6 +389,48 @@ export class NetworkGameSession extends EventEmitter {
   if(this.closed||this.phase!=='playing'||!this.areaReadySent||areaGeneration!==this.areaGeneration||areaId!==this.world.areaId||actor?.objectType!==5||actor.areaId!==areaId||actor.replicationRemoved)throw new Error('Native controlled creature is not ready for input');
   return actor;
  }
+ async requestPlayerDmLogin({areaId,areaGeneration,actorId,password}){
+  const actor=this.controlledActor(areaId,areaGeneration),permission=this.world.gameMasterPermission;
+  if(!this.#peerAdmitted||!this.#ordinaryConnection||actor.id!==actorId||permission?.permission!==0||
+   (permission.source!==CLIENT_PERMISSION_SOURCE&&permission.source!==DM_PERMISSION_SOURCE))throw new Error('Native DM login requires the current admitted player');
+  const packet=playerDmLoginRequest(password);
+  let send;
+  try {
+   send=this.peer.sendGameMessage(packet);
+  } finally {
+   // NetworkPeer takes its own packetization copy synchronously.
+   packet.fill(0);
+  }
+  await send;
+  return {sent:true};
+ }
+ async requestPlayerDmLogout({areaId,areaGeneration,actorId}){
+  const actor=this.controlledActor(areaId,areaGeneration),permission=this.world.gameMasterPermission;
+  if(!this.#peerAdmitted||actor.id!==actorId||permission?.source!==DM_PERMISSION_SOURCE||permission.permission!==1)
+   throw new Error('Native DM logout requires the current admitted DM');
+  await this.peer.sendGameMessage(playerDmLogoutRequest());
+  return {sent:true};
+ }
+ async requestDmInstantKill({areaId, areaGeneration, actorId, actorLifetime, targetId, targetLifetime}) {
+  const actor = this.controlledActor(areaId, areaGeneration);
+  const target = this.world.registry.get(targetId);
+  const disclosed = (object, lifetime) => object && Number.isSafeInteger(lifetime) && lifetime > 0 &&
+   this.world.entityDisclosures.token(object) === lifetime;
+  if (!this.#hasAdmittedDmRole() || actor.id !== actorId || !disclosed(actor, actorLifetime) ||
+      !target || target.id !== targetId || target.areaId !== areaId ||
+      !Number.isInteger(target.objectType) || target.objectType <= 4 ||
+      target.destroyed || target.replicationRemoved || !disclosed(target, targetLifetime)) {
+   throw new Error('Native DM action requires a current admitted DM and scene target');
+  }
+  await this.peer.sendGameMessage(dmInstantKillRequest({actorId, targetId}));
+  return {sent:true, serverAcknowledged:false};
+ }
+ async requestDmJumpToPoint({areaId,areaGeneration,actorId,x,y}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(actor.id!==actorId||!this.#hasAdmittedDmRole())throw new Error('Native jump requires the current admitted DM');
+  await this.peer.sendGameMessage(dmJumpToPointRequest({x,y}));
+  return {sent:true,serverAcknowledged:false};
+ }
  async cancelAction({areaId,areaGeneration,actorId,actionId,groupId}){
   const actor=this.controlledActor(areaId,areaGeneration),packet=cancelActionRequest({actionId,groupId});
   if(actorId!==actor.id)throw new Error('Action cancellation belongs to an old controlled creature');
@@ -308,14 +452,45 @@ export class NetworkGameSession extends EventEmitter {
   if(rejected){if(this.world.inventoryWindows.rejected!==rejected)throw Error('Native inventory rejection reply changed');this.world.inventoryWindows.rejected=null;}
   return{sent:true};
  }
- async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt}){
+ async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false}){
   const actor=this.controlledActor(areaId,areaGeneration),alternate=inventoryRole==='alternate';
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
-  const packet=inventoryPanelRequest({panel,self:!alternate});this.world.clearRepositoryView(!alternate);await this.peer.sendGameMessage(packet);
+  if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
+  const panels=allBackpackPages?[0,1,2,3,4,5]:[panel];
+  const packets=panels.map(page=>inventoryPanelRequest({panel:page,self:!alternate}));
+  // Combined views retain known absolute positions and apply each server
+  // disclosure as it arrives. Ordinary page views still start fresh.
+  if(!allBackpackPages)this.world.clearRepositoryView(!alternate);
+  for(const [index,packet] of packets.entries()){
+   if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+   if(allBackpackPages)await this.requestBackpackPage(packet,panels[index],areaGeneration);
+   else await this.peer.sendGameMessage(packet);
+  }
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token)this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);
+  else this.primaryInventoryPanel=panels.at(-1);
   return{sent:true};
+ }
+ async requestBackpackPage(packet,panel,areaGeneration){
+  // Sending a packet only queues it on the reliable transport. The server
+  // writes inventory updates for its one selected panel on a later pass.
+  // Empty panels have no R rows or end-of-page marker, so bound the wait.
+  let disclosed,timer;
+  const response=new Promise(resolve=>{disclosed=resolve;});
+  const onMessage=event=>{
+   if(event.areaGeneration!==areaGeneration||event.message.kind!=='object-updates')return;
+   if(event.message.records.some(row=>row.action==='inventory'&&row.channel==='R'&&
+    Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed();
+  };
+  this.on('message',onMessage);
+  try{
+   await this.peer.sendGameMessage(packet);
+   await Promise.race([response,new Promise(resolve=>{timer=setTimeout(resolve,750);})]);
+  }finally{
+   clearTimeout(timer);
+   this.off('message',onMessage);
+  }
  }
  async assignQuickbar({areaId,areaGeneration,index,button}){
   const actor=this.controlledActor(areaId,areaGeneration),b=button??{type:0},normalized=Object.fromEntries(Object.keys(emptyQuickbarButton()).filter(k=>Object.hasOwn(b,k)).map(k=>[k,structuredClone(b[k])]));
@@ -338,6 +513,36 @@ export class NetworkGameSession extends EventEmitter {
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id)throw new Error('Rest belongs to an old controlled creature');
   await this.peer.sendGameMessage(restRequest());return{sent:true};
  }
+ async togglePause({areaId,areaGeneration,actorId}){
+  const actor = this.controlledActor(areaId,areaGeneration);
+  if (actorId !== actor.id) throw Error('Pause belongs to an old controlled creature');
+  await this.peer.sendGameMessage(pauseToggleRequest());
+  return {sent:true,serverAcknowledged:false};
+ }
+ async quickSave({areaId,areaGeneration,actorId}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(actorId!==actor.id)throw Error('Quick Save belongs to an old controlled creature');
+  await this.peer.sendGameMessage(quickSaveRequest());
+  return {sent:true,serverAcknowledged:false};
+ }
+ admitsAreaDebug(areaId){
+  const permission=this.world.gameMasterPermission;
+  return !this.closed&&this.phase==='playing'&&this.areaReadySent&&permission?.source===DM_PERMISSION_SOURCE&&
+   permission.permission===1&&this.world.areaId===areaId&&this.world.registry.get(areaId)?.objectType===4;
+ }
+ async areaDebugInfo({areaId,areaGeneration,actorId}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(actor.id!==actorId||!this.admitsAreaDebug(areaId))throw Error('Native area debug requires a current authorized DM');
+  await this.peer.sendGameMessage(debugInfoRequest(areaId));
+  return {sent:true};
+ }
+ async requestDmObjectDebug(request) {
+  const actor = this.controlledActor(request.areaId, request.areaGeneration);
+  if (actor.id !== request.actorId || !this.#hasAdmittedDmRole())
+   throw new Error('Native object debug requires the current admitted DM');
+  this.#dmObjectDebug ??= new NetworkDmObjectDebug();
+  return this.#dmObjectDebug.send(this, request);
+ }
  async disengage({areaId,areaGeneration,actorId}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id)throw Error('Disengage belongs to an old controlled creature');
   // Original world callback996250 calls attack writer7bf180 with INVALID.
@@ -350,19 +555,30 @@ export class NetworkGameSession extends EventEmitter {
   // removal or appearance prediction; the native server decides the result.
   await this.peer.sendGameMessage(cancelPolymorphRequest({actorId:actor.id}));return{sent:true,serverAcknowledged:false};
  }
- async selectScriptTarget({areaId,areaGeneration,actorId,version,targetId=OBJECT_INVALID,position}){
+ async selectScriptTarget({areaId,areaGeneration,actorId,version,targetId=OBJECT_INVALID,position,cancel=false}){
   const actor=this.controlledActor(areaId,areaGeneration),mode=this.world.scriptTargeting;
   if(actor.id!==actorId||!mode||mode.version!==version||mode.areaId!==areaId||mode.actorId!==actor.id)throw Error('Server target selection is stale');
-  const target=targetId===OBJECT_INVALID?null:this.world.registry.get(targetId);
-  const ownedItem=target?.objectType===6&&(target.equipmentOwnerId===actor.id||target.inventoryLocation?.ownerId===actor.id);
-  if(targetId!==OBJECT_INVALID&&(!target||target.replicationRemoved||target.areaId!==areaId&&!ownedItem))throw Error('Server target is unavailable');
-  if(!scriptTargetAllowed(mode,target))throw Error('Server target type is not allowed');
-  const packet=scriptTargetSelectionRequest({targetId,position});this.world.scriptTargeting=null;await this.peer.sendGameMessage(packet);return{sent:true};
+  if(typeof cancel!=='boolean')throw Error('Invalid script target cancellation');
+  if(cancel){
+   // The shipped loss callback sends its initialized invalid target and zero
+   // point. Cancellation consumes the disclosure independently of its mask.
+   if(targetId!==OBJECT_INVALID||!Array.isArray(position)||position.length!==3||!position.every(value=>Object.is(value,0)))throw Error('Invalid script target cancellation');
+  }else{
+   const target=targetId===OBJECT_INVALID?null:this.world.registry.get(targetId);
+   const ownedItem=target?.objectType===6&&(target.equipmentOwnerId===actor.id||target.inventoryLocation?.ownerId===actor.id);
+   if(targetId!==OBJECT_INVALID&&(!target||target.replicationRemoved||target.areaId!==areaId&&!ownedItem))throw Error('Server target is unavailable');
+   if(!scriptTargetAllowed(mode,target))throw Error('Server target type is not allowed');
+  }
+  const packet=scriptTargetSelectionRequest({targetId,position});
+  this.world.scriptTargeting=null;
+  if(cancel&&!this.peer)return{sent:false};
+  await this.peer.sendGameMessage(packet);
+  return{sent:true};
  }
  async nuiInput({token,serial,events=[],binds=[]}){
   const window=this.world.nui?.windows.get(token);if(this.closed||!this.resolver||!window||window.serial!==serial)throw Error('NUI input belongs to a closed or replaced window');
   if(!Array.isArray(events)||!Array.isArray(binds))throw Error('Invalid NUI input');
-  const packet=nuiInputRequest({events:events.map(e=>({...e,token})),binds:binds.map(b=>({...b,token}))},{indexedBinds:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0})});
+  const packet=nuiInputRequest({events:events.map(e=>({...e,token})),binds:binds.map(b=>({...b,token}))},{indexedBinds:satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0}),typedUnknownBindEcho:this.preserveNuiInboundNumbers?.()===true});
   // Apply before yielding: a server reply received during send may supersede
   // this input and must never be overwritten by a late local completion.
   // Native list edits carry the complete binding value plus a changed-row
@@ -418,8 +634,19 @@ export class NetworkGameSession extends EventEmitter {
   }
   await this.peer.sendGameMessage(packet);return{sent:true,serverAcknowledged:false};
  }
- async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,mode,playerId,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime}){
+ async hudPanel({areaId,areaGeneration,actorId,panel,open,page=0,effectId,mode,playerId,targetId,skillId,featId,journalLifetime,guiPanelId,accessRevision,attemptSerial,sourceKind,position,recordActorLifetime,recordTargetLifetime,operation,selection,quickChat}){
   const actor=this.controlledActor(areaId,areaGeneration);if(actorId!==actor.id||typeof open!=='boolean')throw new Error('Native panel request is stale');
+  if(panel==='quick-chat-menu'){
+   if(open!==(operation!=='dismiss')||(quickChat!==undefined&&(operation!=='select'||!Number.isInteger(quickChat)||quickChat<0||quickChat>65535)))throw Error('Invalid native Quick Chat menu request');
+   const world=this.world,peer=this.peer;
+   const includePosition=satisfiesNativeBuild(this.serverBuild??this.build.build,{number:8193,revision:35,postfix:0});
+   await peer.sendGameMessage(quickChatMenuGuiRequest({operation,selection,includePosition}));
+   if(quickChat!==undefined){
+    if(this.world!==world||this.peer!==peer||this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native Quick Chat owner has retired');
+    await this.quickChat({areaId,areaGeneration,actorId,quickChat});
+   }
+   return{sent:true};
+  }
   const recordWorld=this.world,recordPeer=this.peer,recordRequest={targetId,recordActorLifetime,recordTargetLifetime};let recordScope=null,recordRow=()=>true;
   const recordTarget=()=>{const next=nativeRecordTarget(recordWorld,actor,recordRequest);if(recordScope&&next.target!==recordScope.target)throw Error('Native character-record target has retired');recordScope=next;return next.target;};
   const assertRecordCurrent=()=>{if(!recordScope?.scoped)return;if(this.world!==recordWorld||this.peer!==recordPeer||this.controlledActor(areaId,areaGeneration)!==actor)throw Error('Native character-record session has retired');recordTarget();if(!recordRow())throw Error('Native character-record row has retired');};
@@ -438,7 +665,7 @@ export class NetworkGameSession extends EventEmitter {
    return{sent:true,blocked,serverAcknowledged:false};
   }else if(panel==='blocked-attempt'){
    const displayed=guiPanelId===8?recordTarget():null;
-   if(!open||![5,6,7,8].includes(guiPanelId)||targetId!==(guiPanelId===8?displayed.id:OBJECT_INVALID)||!Number.isSafeInteger(accessRevision)||accessRevision!==this.world.guiPanelAccess.sequence||!this.world.guiPanelAccess.matches(guiPanelId,targetId)||!Number.isSafeInteger(attemptSerial)||attemptSerial<=0)throw Error('Native blocked-panel attempt is stale or unavailable');
+   if(!open||![4,5,6,7,8].includes(guiPanelId)||targetId!==(guiPanelId===8?displayed.id:OBJECT_INVALID)||!Number.isSafeInteger(accessRevision)||accessRevision!==this.world.guiPanelAccess.sequence||!this.world.guiPanelAccess.matches(guiPanelId,targetId)||!Number.isSafeInteger(attemptSerial)||attemptSerial<=0)throw Error('Native blocked-panel attempt is stale or unavailable');
    const world=this.world,peer=this.peer;
    if(!this.guiPanelAttempt||this.guiPanelAttempt.world!==world||this.guiPanelAttempt.peer!==peer||this.guiPanelAttempt.actor!==actor||this.guiPanelAttempt.areaGeneration!==areaGeneration)this.guiPanelAttempt={world,peer,actor,areaGeneration,last:0};
    if(attemptSerial<=this.guiPanelAttempt.last)throw Error('Native blocked-panel attempt has retired');
@@ -603,6 +830,10 @@ export class NetworkGameSession extends EventEmitter {
  async containerInput({areaId,areaGeneration,actorId,targetId,operation}){
   const actor=this.controlledActor(areaId,areaGeneration),world=this.world,peer=this.peer;
   if(actor.id!==actorId||!Number.isInteger(targetId)||targetId!==world.containers.get('C')||targetId===OBJECT_INVALID)throw new Error('Native container request is stale');
+  if(operation==='use'){
+   await peer.sendGameMessage(useObjectRequest({targetId,flag0:false,flag1:false}));
+   return{sent:true};
+  }
   const packet=containerRequest({operation}),receipt=world.primaryContainerReceipt();
   if(operation!=='close')world.clearContainerView();
   await peer.sendGameMessage(packet);
@@ -643,7 +874,7 @@ export class NetworkGameSession extends EventEmitter {
   }else if(placement)throw Error('Native gold ground placement is unavailable');
   await this.peer.sendGameMessage(goldTransferRequest({targetId,amount,position,placement,x,y}));return{sent:true};
  }
- async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount}){
+ async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false}){
   const actor=this.controlledActor(areaId,areaGeneration),item=this.world.registry.get(itemId),location=item?.inventoryLocation;
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
   const equipped=item.equipmentOwnerId===actor.id,owned=equipped||location?.ownerId===actor.id&&['R','I'].includes(location.channel),container=this.world.containers.get('C'),fromContainer=container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container;destinationId??=actor.id;if(destinationId!==actor.id&&(destinationId!==container||container===OBJECT_INVALID||container===undefined))throw new Error('Native destination container is not open');let packet;
@@ -670,6 +901,22 @@ export class NetworkGameSession extends EventEmitter {
    }else if(operation==='drop')packet=dropItemRequest({itemId,position:position??actor.replicated.position});
    else throw new Error('Native item action is unavailable');
   }
+  const backpackMove=allBackpackPages&&operation==='move'&&location?.channel==='R'&&destinationId===actor.id;
+  if(backpackMove){
+   // The server selects the moved item's page and publishes its new
+   // coordinates. Its next selection is unknown until the move runs.
+   this.primaryInventoryPanel=undefined;
+  }else if(allBackpackPages){
+   // Select the affected repository page on the server while retaining
+   // every page already displayed by the client.
+   const placed=destinationId===actor.id&&['move','unequip'].includes(operation)&&y>=0&&y<36;
+   const page=placed?Math.floor(y/6):location?.channel==='R'?Math.floor(location.y/6):-1;
+   if(page>=0&&page<6&&page!==this.primaryInventoryPanel){
+    await this.peer.sendGameMessage(inventoryPanelRequest({panel:page}));
+    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+    this.primaryInventoryPanel=page;
+   }
+  }
   // Native server455f50 queues the action. No local CanUseItem, cursed-item,
   // slot fit, ownership transfer, stack split, equip or drop is performed.
   await this.peer.sendGameMessage(packet);return{sent:true};
@@ -693,7 +940,7 @@ export class NetworkGameSession extends EventEmitter {
    // does not request the server's transition action.
    const sequence=((this.movementSequences.get(actor.id)??0)+1)&255;
    this.movementSequences.set(actor.id,sequence);
-   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run,clientPath:false,fractional:0});
+   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
   }else if(action==='door.open'||action==='door.close'){
    if(target.objectType!==10)throw new Error('Native door target is unavailable');
    packet=doorActionRequest({targetId,action:action==='door.open'?21:22});
@@ -711,11 +958,11 @@ export class NetworkGameSession extends EventEmitter {
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
  async walkTo({areaId,areaGeneration,position,run=true}){
-  const {id}=this.controlledActor(areaId,areaGeneration);
+  const actor=this.controlledActor(areaId,areaGeneration),{id}=actor;
   // Client initializer1407fb4b2 zeroes sequence2d2/last-sent2d3. Ground
   // input1406f3650 increments the BYTE before calling the packet sender.
   const sequence=((this.movementSequences.get(id)??0)+1)&255;
-  const packet=walkToWaypointRequest({areaId,position,sequence,run,clientPath:false,fractional:0});
+  const packet=walkToWaypointRequest({areaId,position,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
   // No client-computed path is advertised: authoritative updates own motion.
   // Sequence is presentation/request state, never a new object identity.
   this.movementSequences.set(id,sequence);await this.peer.sendGameMessage(packet);return{sequence};
@@ -749,6 +996,14 @@ export class NetworkGameSession extends EventEmitter {
   this.finish();this.disconnectPromise=Promise.resolve().then(()=>this.peer.disconnect());return this.disconnectPromise;
  }
  finish(){
-  if(this.closed)return;this.portalTransfer.dispose();if(this.pendingLevelUp){clearTimeout(this.pendingLevelUp.timer);this.pendingLevelUp.reject(Error('Connection closed before level-up completed'));this.pendingLevelUp=null;}this.levelUpDraft=null;this.closed=true;this.phase='closed';this.resources.close?.();if(this.pendingCharacterExport){clearTimeout(this.pendingCharacterExport.timer);this.pendingCharacterExport.reject(new Error('Connection closed before the character export completed'));this.pendingCharacterExport=null;}this.character?.fill(0);this.character=null;this.resolver=null;this.objectRules={};this.identity.dispose();this.build.dispose();this.emit('state',this.state());this.emit('closed');
+  if(this.closed)return;
+  this.#peerAdmitted=false;
+  this.#ordinaryConnection=false;
+  this.#dmCreatorPalettes=null;
+  this.#dmChooserAreas=null;
+  this.#dmObjectDebug?.clear();
+  this.#dmObjectDebug = null;
+  this.setDebugAssertObserver(null);
+  this.portalTransfer.dispose();if(this.pendingLevelUp){clearTimeout(this.pendingLevelUp.timer);this.pendingLevelUp.reject(Error('Connection closed before level-up completed'));this.pendingLevelUp=null;}this.levelUpDraft=null;this.closed=true;this.phase='closed';if(this.nativeNuiLayoutRecovery)this.world.nui.clear();this.resources.close?.();if(this.pendingCharacterExport){clearTimeout(this.pendingCharacterExport.timer);this.pendingCharacterExport.reject(new Error('Connection closed before the character export completed'));this.pendingCharacterExport=null;}this.character?.fill(0);this.character=null;this.resolver=null;this.objectRules={};this.identity.dispose();this.build.dispose();this.emit('state',this.state());this.emit('closed');
  }
 }

@@ -7,6 +7,7 @@ const NWSync=preload("res://systems/native_data/nwsync_store.gd")
 const Loose=preload("res://systems/native_data/loose_index.gd")
 const Residency=preload("res://systems/native_data/resource_residency.gd")
 const SessionUiAssets=preload("res://systems/native_data/session_ui_asset_owner.gd")
+const LookupLog=preload("res://systems/native_data/resource_lookup_log.gd")
 const ItemIconSources=preload("res://systems/native_data/item_icon_sources.gd")
 const SpellbookIconSources=preload("res://systems/native_data/spellbook_icon_sources.gd")
 class BifStore:
@@ -17,14 +18,16 @@ class BifStore:
 var failure := ""
 var layers: Array = []
 var recording
+var ambient_audio_catalog: RefCounted
 var resolved: Dictionary={}
 var resolved_ready:=false
 var _ui_asset_owner
 var _ui_asset_scope_permitted:=true
 var prepared_store:=PreparationStore.new()
-var source_store:=PreparationStore.new()
+var source_store: PreparationStore
 var decoder_store=Residency.decoded
-func _init() -> void:
+func _init(create_source_store: bool=true) -> void:
+	if create_source_store: source_store=Residency.make_source_store()
 	prepared_store.maximum_bytes=Residency.prepared_budget(); prepared_store.maximum_entries=2048
 var bif_store := BifStore.new()
 var bifs: Dictionary = bif_store.entries # Read-only view outside get_resource.
@@ -33,10 +36,20 @@ func count_source_cache(timing: Dictionary) -> void:
 	for name in ["cache_read_us","cache_save_us","cache_prune_us","raw_cache_us"]:
 		var key: String="nwsync_"+str(name); stats[key]=int(stats.get(key,0))+int(timing.get(name,0))
 func residency_stats() -> Dictionary: return Residency.snapshot()
+func debug_mounted_sources() -> Array[Dictionary]:
+	var sources: Array[Dictionary] = []
+	for layer in layers:
+		sources.append({
+			"name": layer.source_name,
+			"priority": layer.priority,
+			"entries": layer.entries.size(),
+		})
+	return sources
+
 func invalidate() -> void:
 	# Detach bindings instead of mutating an index retained by existing forks.
 	_ui_asset_owner=null
-	resolved={}; resolved_ready=false; source_store=PreparationStore.new(); prepared_store.clear()
+	resolved={}; resolved_ready=false; source_store=Residency.make_source_store(); prepared_store.clear()
 func ui_asset_owner():
 	# Generic forks are payload readers, often retired on worker threads. They
 	# must never hold or create the main-thread GPU texture owner.
@@ -69,7 +82,8 @@ func compile_bindings() -> Dictionary:
 	return entries
 func reset() -> void:
 	_ui_asset_owner=null
-	prepared_store=PreparationStore.new(); source_store=PreparationStore.new()
+	ambient_audio_catalog=null
+	prepared_store=PreparationStore.new()
 	decoder_store=Residency.decoded; _init()
 	layers=[]; resolved={}; resolved_ready=false; bif_store = BifStore.new(); bifs = bif_store.entries; failure = ""
 	for key in stats: stats[key]=0
@@ -77,16 +91,19 @@ func mount_install(install_root: String, language: String = "en") -> bool:
 	failure = ""
 	if not language.is_valid_identifier(): failure = "Invalid install language directory"; return false
 	var before: Array = layers.duplicate()
-	var sources := [["data/nwn_base.key", 1000000, true], ["data/nwn_retail.key", 2000000, false], ["lang/" + language + "/data/nwn_base_loc.key", 3000000, false]]
+	# Localized KEY entries name their BIFs relative to the language root.
+	var localized_root := install_root.path_join("lang").path_join(language)
+	var sources := [[install_root, "nwn_base.key", 1000000, true],
+		[install_root, "nwn_retail.key", 2000000, false], [localized_root, "nwn_base_loc.key", 3000000, false]]
 	for source in sources:
-		var path: String = install_root.path_join(source[0])
-		if not FileAccess.file_exists(path) and not source[2]: continue
-		if not mount_key(path, install_root, source[1]): layers = before; return false
+		var path: String = source[0].path_join("data").path_join(source[1])
+		if not FileAccess.file_exists(path) and not source[3]: continue
+		if not mount_key(path, source[0], source[2]): layers = before; return false
 	return true
 func fork() -> RefCounted:
 	# Immutable indexes are shared after locked publication. Every payload read
 	# still opens its own file handle; workers never share a seek position.
-	var copy = get_script().new()
+	var copy = get_script().new(false)
 	copy.layers = layers.duplicate()
 	copy.resolved=resolved; copy.resolved_ready=resolved_ready
 	copy.prepared_store=prepared_store
@@ -96,6 +113,13 @@ func fork() -> RefCounted:
 	copy._ui_asset_scope_permitted=false
 	copy.bif_store = bif_store; copy.bifs = bif_store.entries
 	return copy
+func mount_ambient_audio(directories: Array[String]) -> void:
+	# Loose ambient WAV is a fallback for the stock streaming lookup. Give
+	# this view its own caches so a loose hit cannot enter normal WAV lookup.
+	var copy = fork()
+	copy.prepared_store = PreparationStore.new()
+	for index in directories.size(): copy.mount_directory(directories[index], 980000 - index, [4])
+	ambient_audio_catalog = copy if copy.layers.size() != layers.size() else null
 func preparation_cache(): return prepared_store
 func decoded_cache(): return decoder_store
 func bif_index_build_count() -> int:
@@ -108,7 +132,7 @@ func mount_nwsync(manifest_hash: String, cache_directory: String, native_directo
 	if manifest.has("error"): failure=manifest.error; store.close(); return false
 	stats.nwsync_manifest_bytes+=int(manifest.get("installed_manifest_export_bytes",0))
 	stats.nwsync_manifest_generation_hits+=int(manifest.get("installed_manifest_generation_hit",false))
-	layers.append({"kind":"nwsync","priority":priority,"serial":layers.size(),"storage_class":5,"store":store,"entries":manifest.entries,"binding_identity":"nwsync:"+str(manifest.identity)})
+	layers.append({"kind":"nwsync","priority":priority,"serial":layers.size(),"storage_class":5,"store":store,"entries":manifest.entries,"binding_identity":"nwsync:"+str(manifest.identity),"source_name":manifest_hash})
 	invalidate()
 	layers.sort_custom(func(a,b): return a.priority>b.priority or (a.priority==b.priority and a.serial<b.serial))
 	return true
@@ -117,7 +141,7 @@ func mount_directory(directory: String, priority: int=10000000, types: Array=[],
 	var reader:=Loose.new(); var index:=reader.scan(directory,types)
 	if not reader.failure.is_empty(): failure=reader.failure; return false
 	if index.entries.is_empty(): return true
-	layers.append({"kind":"loose","priority":priority,"serial":layers.size(),"storage_class":2,"entries":index.entries,"binding_identity":reader.index_identity,"portrait_alias":portrait_alias})
+	layers.append({"kind":"loose","priority":priority,"serial":layers.size(),"storage_class":2,"entries":index.entries,"binding_identity":reader.index_identity,"portrait_alias":portrait_alias,"source_name":directory.replace("\\","/").rstrip("/").get_file()})
 	invalidate()
 	layers.sort_custom(func(a,b):return a.priority>b.priority or (a.priority==b.priority and a.serial<b.serial))
 	return true
@@ -126,7 +150,7 @@ func mount_erf(path: String, priority: int = 0) -> bool:
 	var reader := Archive.new(); var index: Dictionary = reader.erf(path)
 	if not reader.failure.is_empty(): failure = reader.failure; return false
 	stats.index_bytes += reader.index_bytes
-	layers.append({"kind": "erf", "priority": priority, "serial": layers.size(), "archive": index, "entries": index.entries,"binding_identity":reader.index_identity})
+	layers.append({"kind": "erf", "priority": priority, "serial": layers.size(), "archive": index, "entries": index.entries,"binding_identity":reader.index_identity,"source_name":path.get_file()})
 	invalidate()
 	layers.sort_custom(func(a, b): return a.priority > b.priority or (a.priority == b.priority and a.serial < b.serial))
 	return true
@@ -135,7 +159,7 @@ func mount_key(path: String, install_root: String, priority: int = 0) -> bool:
 	var reader := Archive.new(); var index: Dictionary = reader.key(path)
 	if not reader.failure.is_empty(): failure = reader.failure; return false
 	stats.index_bytes += reader.index_bytes
-	layers.append({"kind": "key", "priority": priority, "serial": layers.size(), "root": install_root.simplify_path(), "entries": index.entries,"binding_identity":reader.index_identity})
+	layers.append({"kind": "key", "priority": priority, "serial": layers.size(), "root": install_root.simplify_path(), "entries": index.entries,"binding_identity":reader.index_identity,"source_name":path.get_file()})
 	invalidate()
 	layers.sort_custom(func(a, b): return a.priority > b.priority or (a.priority == b.priority and a.serial < b.serial))
 	return true
@@ -208,7 +232,10 @@ func get_resource(name: String, type: int) -> PackedByteArray:
 func read_resource(name: String, type: int) -> PackedByteArray:
 	failure = ""
 	var found := location(name, type)
-	if found.is_empty(): failure = "Resource not found: " + name + ":" + str(type); return PackedByteArray()
+	if found.is_empty():
+		LookupLog.missing(name, type)
+		failure = "Resource not found: " + name + ":" + str(type)
+		return PackedByteArray()
 	var layer: Dictionary = found.layer; var entry: Dictionary = found.entry
 	if layer.kind=="loose":
 		var began:=Time.get_ticks_usec()

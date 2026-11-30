@@ -1,0 +1,128 @@
+diff --git a/platform/windows/display_server_windows.cpp b/platform/windows/display_server_windows.cpp
+index e821786..4fab74c 100644
+--- a/platform/windows/display_server_windows.cpp
++++ b/platform/windows/display_server_windows.cpp
+@@ -2254,6 +2254,16 @@ int DisplayServerWindows::window_get_current_screen(DisplayServerEnums::WindowID
+ 	return data.screen;
+ }
+ 
++static void move_window_preserving_no_focus(HWND p_window, bool p_no_focus, int p_x, int p_y, int p_width, int p_height) {
++	if (!p_no_focus) {
++		MoveWindow(p_window, p_x, p_y, p_width, p_height, TRUE);
++		return;
++	}
++	if (SetWindowPos(p_window, nullptr, p_x, p_y, p_width, p_height, SWP_NOZORDER | SWP_NOACTIVATE)) {
++		UpdateWindow(p_window);
++	}
++}
++
+ void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window) {
+ 	_THREAD_SAFE_METHOD_
+ 
+@@ -2277,14 +2287,14 @@ void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServer
+ 		Size2 size = screen_get_size(p_screen);
+ 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(p_screen) : Vector2i();
+ 
+-		MoveWindow(wd.hWnd, pos.x, pos.y, size.width + off.x, size.height + off.y, TRUE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, pos.x, pos.y, size.width + off.x, size.height + off.y);
+ 	} else if (wd.maximized) {
+ 		Point2 pos = screen_get_position(p_screen) + _get_screens_origin();
+ 		Size2 size = screen_get_size(p_screen);
+ 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(p_screen) : Vector2i();
+ 
+ 		ShowWindow(wd.hWnd, SW_RESTORE);
+-		MoveWindow(wd.hWnd, pos.x, pos.y, size.width + off.x, size.height + off.y, TRUE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, pos.x, pos.y, size.width + off.x, size.height + off.y);
+ 		ShowWindow(wd.hWnd, SW_MAXIMIZE);
+ 	} else {
+ 		Rect2i srect = screen_get_usable_rect(p_screen);
+@@ -2375,7 +2385,7 @@ void DisplayServerWindows::window_set_position(const Point2i &p_position, Displa
+ 	const DWORD exStyle = GetWindowLongPtr(wd.hWnd, GWL_EXSTYLE);
+ 
+ 	AdjustWindowRectEx(&rc, style, false, exStyle);
+-	MoveWindow(wd.hWnd, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, TRUE);
++	move_window_preserving_no_focus(wd.hWnd, wd.no_focus, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+ 
+ 	wd.last_pos = p_position;
+ 	_update_real_mouse_position(p_window);
+@@ -2517,7 +2527,7 @@ void DisplayServerWindows::window_set_size(const Size2i p_size, DisplayServerEnu
+ 		h += (rect.bottom - rect.top) - (crect.bottom - crect.top);
+ 	}
+ 
+-	MoveWindow(wd.hWnd, rect.left, rect.top, w, h, TRUE);
++	move_window_preserving_no_focus(wd.hWnd, wd.no_focus, rect.left, rect.top, w, h);
+ }
+ 
+ Size2i DisplayServerWindows::window_get_size(DisplayServerEnums::WindowID p_window) const {
+@@ -2683,7 +2693,7 @@ void DisplayServerWindows::_update_window_style(DisplayServerEnums::WindowID p_w
+ 		RECT rect;
+ 		GetWindowRect(wd.hWnd, &rect);
+ 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(window_get_current_screen(p_window)) : Vector2i();
+-		MoveWindow(wd.hWnd, rect.left, rect.top, rect.right - rect.left + off.x, rect.bottom - rect.top - off.y, TRUE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, rect.left, rect.top, rect.right - rect.left + off.x, rect.bottom - rect.top - off.y);
+ 	}
+ }
+ 
+@@ -2731,8 +2741,8 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 			rect.bottom = wd.height;
+ 		}
+ 
+-		ShowWindow(wd.hWnd, SW_RESTORE);
+-		MoveWindow(wd.hWnd, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, TRUE);
++		ShowWindow(wd.hWnd, wd.no_focus ? SW_SHOWNOACTIVATE : SW_RESTORE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+ 
+ 		if (restore_mouse_trails > 1) {
+ 			SystemParametersInfoA(SPI_SETMOUSETRAILS, restore_mouse_trails, nullptr, 0);
+@@ -2751,12 +2761,12 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 			rect.bottom = wd.height;
+ 		}
+ 
+-		ShowWindow(wd.hWnd, SW_RESTORE);
+-		MoveWindow(wd.hWnd, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, TRUE);
++		ShowWindow(wd.hWnd, wd.no_focus ? SW_SHOWNOACTIVATE : SW_RESTORE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+ 	}
+ 
+ 	if (p_mode == DisplayServerEnums::WINDOW_MODE_WINDOWED) {
+-		ShowWindow(wd.hWnd, SW_NORMAL);
++		ShowWindow(wd.hWnd, wd.no_focus ? SW_SHOWNOACTIVATE : SW_NORMAL);
+ 		wd.maximized = false;
+ 		wd.minimized = false;
+ 	}
+@@ -2773,7 +2783,7 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 			GetWindowRect(wd.hWnd, &wd.pre_fs_rect);
+ 			wd.pre_fs_valid = true;
+ 		}
+-		ShowWindow(wd.hWnd, SW_NORMAL);
++		ShowWindow(wd.hWnd, wd.no_focus ? SW_SHOWNOACTIVATE : SW_NORMAL);
+ 		wd.maximized = true;
+ 		wd.minimized = false;
+ 
+@@ -2781,7 +2791,7 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 		Rect2i usable = screen_get_usable_rect(cs);
+ 		Point2 pos = usable.position + _get_screens_origin();
+ 		Size2 size = usable.size;
+-		MoveWindow(wd.hWnd, pos.x, pos.y, size.width, size.height, TRUE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, pos.x, pos.y, size.width, size.height);
+ 	}
+ 
+ 	if (p_mode == DisplayServerEnums::WINDOW_MODE_MINIMIZED) {
+@@ -2800,7 +2810,7 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 
+ 	if ((p_mode == DisplayServerEnums::WINDOW_MODE_FULLSCREEN || p_mode == DisplayServerEnums::WINDOW_MODE_EXCLUSIVE_FULLSCREEN) && !wd.fullscreen) {
+ 		if (wd.minimized || wd.maximized) {
+-			ShowWindow(wd.hWnd, SW_RESTORE);
++			ShowWindow(wd.hWnd, wd.no_focus ? SW_SHOWNOACTIVATE : SW_RESTORE);
+ 		}
+ 
+ 		// Save previous maximized stare.
+@@ -2823,7 +2833,7 @@ void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode
+ 		_update_window_style(p_window, false);
+ 
+ 		Vector2i off = (wd.multiwindow_fs || (!wd.fullscreen && wd.borderless && wd.maximized)) ? _get_screen_expand_offset(cs) : Vector2i();
+-		MoveWindow(wd.hWnd, pos.x, pos.y, size.width + off.x, size.height + off.y, TRUE);
++		move_window_preserving_no_focus(wd.hWnd, wd.no_focus, pos.x, pos.y, size.width + off.x, size.height + off.y);
+ 
+ 		// If the user has mouse trails enabled in windows, then sometimes the cursor disappears in fullscreen mode.
+ 		// Save number of trails so we can restore when exiting, then turn off mouse trails

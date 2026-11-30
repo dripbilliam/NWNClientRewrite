@@ -7,6 +7,7 @@ const Prompt=preload("res://systems/native_data/chat_prompt.gd")
 const Text=preload("res://systems/server_text.gd")
 const Scrollbar=preload("res://systems/native_scrollbar.gd")
 const Preferences=preload("res://systems/native_data/chat_preferences.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const Options=preload("res://systems/native_chat_options.gd")
 const Backdrop=preload("res://systems/native_chat_backdrop.gd")
 const Categories=preload("res://systems/native_data/chat_categories.gd")
@@ -16,6 +17,7 @@ const ReplyButton=preload("res://systems/native_chat_reply_button.gd")
 var owner_ui
 var panel
 var frame
+var dialog_fonts
 var assets
 var models: Dictionary={}
 var jobs: Dictionary={}
@@ -61,10 +63,12 @@ var art_error:=""
 var art_notice: Label
 func configure(ui,catalog,cache_path: String,layout: String) -> void:
 	owner_ui=ui; panel=ui.chat; panel.native_skin=self; frame=ui.inventory.frame_skin; storage=layout
+	dialog_fonts=ui.get("popup_fonts")
 	preferences=Preferences.load_settings(storage); split=bool(preferences.split); panel.history_limit=int(preferences.history)
 	options_window=Options.acquire(panel.get_viewport(),storage); options_window.settings_changed.connect(apply_preferences); options_window.latest_requested.connect(jump_latest)
 	options_window.original_requested.connect(original_preset)
 	frame.fonts.loaded.connect(font_loaded)
+	if is_instance_valid(dialog_fonts): dialog_fonts.loaded.connect(font_loaded)
 	var saved:=ConfigFile.new()
 	if not storage.is_empty() and saved.load(storage)==OK:
 		split=bool(saved.get_value("chat-hud","split",false))
@@ -97,7 +101,9 @@ func request_static_art() -> void:
 	for name in ["edit_chat_left","edit_chat_right","edit_chat_main"]:
 		static_art_keys.append(frame.art.request_model(name,"",{},0,"",[],Rect2(0,-10,720.0 if name=="edit_chat_main" else 360.0,2048)))
 	frame.fonts.request(Plan.FONT)
-	frame.fonts.request("ttf fnt_default %d"%int(preferences.font_size))
+	chat_fonts().request(DialogFont.font_name(false))
+	chat_fonts().request(DialogFont.font_name(true))
+	chat_fonts().request(message_font_name())
 func art_snapshot() -> Dictionary:
 	var result:={"ready":false,"models_expected":Plan.RESOURCES.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}
 	if not failure.is_empty():result.failures.append(failure)
@@ -113,15 +119,17 @@ func art_snapshot() -> Dictionary:
 		return result
 	if models.size()!=Plan.RESOURCES.size():result.failures.append("Original chat model cohort is incomplete")
 	for control in [panel.entry,mode_label,notice]+mode_options:
+		var expected_font := Plan.FONT if control == notice else dialog_font_name()
+		var font_owner = frame.fonts if control == notice else chat_fonts()
 		result.fonts_expected+=1
-		if str(control.get_meta("native_font_applied",""))==Plan.FONT:result.fonts_ready+=1
-		elif frame.fonts.failed.has(Plan.FONT):result.failures.append("Chat font: "+str(frame.fonts.failed[Plan.FONT]))
-		else:result.pending.append("font:"+Plan.FONT)
-	var message_font: String="ttf fnt_default %d"%int(preferences.font_size)
+		if str(control.get_meta("native_font_applied",""))==expected_font:result.fonts_ready+=1
+		elif font_owner.failed.has(expected_font):result.failures.append("Chat font: "+str(font_owner.failed[expected_font]))
+		else:result.pending.append("font:"+expected_font)
+	var message_font := message_font_name()
 	for pane in panes:
 		result.fonts_expected+=1
 		if str(pane.label.get_meta("native_font_applied",""))==message_font:result.fonts_ready+=1
-		elif frame.fonts.failed.has(message_font):result.failures.append("Chat message font: "+str(frame.fonts.failed[message_font]))
+		elif chat_fonts().failed.has(message_font):result.failures.append("Chat message font: "+str(chat_fonts().failed[message_font]))
 		else:result.pending.append("font:"+message_font)
 	for background in [prompt_background]+panes.map(func(pane):return pane.background):
 		result.images_expected+=1
@@ -179,6 +187,7 @@ func activate() -> void:
 		activation_probe_active=true;activation_history_us=0;activation_history_calls=0
 	var bind_started:=0
 	var direct_bind_us:=0
+	var dialog_name := dialog_font_name()
 	layout_ready=true; panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.mouse_filter=Control.MOUSE_FILTER_IGNORE; panel.custom_minimum_size=Vector2.ZERO
 	if chat_activation_probe:phases.layout_setup_us=Time.get_ticks_usec()-phase_started;phase_started=Time.get_ticks_usec()
 	context=preload("res://systems/server_radial.gd").new()
@@ -188,6 +197,7 @@ func activate() -> void:
 		phases.context_add_us=Time.get_ticks_usec()-phase_started
 		phases.context_create_us=phases.context_new_us+phases.context_add_us;phase_started=Time.get_ticks_usec()
 	context.configure_art(frame.art); context.configure_text(frame.fonts); context.request.connect(context_request)
+	context.configure_count_font(options_window,chat_fonts())
 	if chat_activation_probe:phases.context_bind_us=Time.get_ticks_usec()-phase_started;phase_started=Time.get_ticks_usec()
 	stage=Control.new(); panel.add_child(stage); stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; stage.hide()
 	if chat_activation_probe:
@@ -202,9 +212,6 @@ func activate() -> void:
 		var body:=Control.new(); scroll.add_child(body); body.mouse_filter=Control.MOUSE_FILTER_PASS; body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var label: RichTextLabel=panel.messages if index==0 else panel.system_messages
 		label.reparent(body,false); label.fit_content=true; label.scroll_active=false; label.custom_minimum_size=Vector2.ZERO; label.mouse_filter=Control.MOUSE_FILTER_PASS; label.selection_enabled=true; label.context_menu_enabled=false; label.add_theme_constant_override("outline_size",0)
-		if chat_activation_probe:bind_started=Time.get_ticks_usec()
-		frame.fonts.bind(label,Plan.FONT)
-		if chat_activation_probe:direct_bind_us+=Time.get_ticks_usec()-bind_started
 		label.gui_input.connect(pane_input.bind(index)); scroll.gui_input.connect(pane_input.bind(index))
 		label.minimum_size_changed.connect(sync_content.bind(index))
 		var bar:=Scrollbar.new(); container.add_child(bar)
@@ -219,7 +226,7 @@ func activate() -> void:
 	panel.entry.reparent(entry_clip,false); panel.entry.placeholder_text=""; panel.entry.max_length=0; panel.entry.custom_minimum_size=Vector2.ZERO; panel.entry.add_theme_font_size_override("font_size",14)
 	for state in ["normal","focus","read_only"]: panel.entry.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 	if chat_activation_probe:bind_started=Time.get_ticks_usec()
-	frame.fonts.bind(panel.entry,Plan.FONT)
+	chat_fonts().bind(panel.entry,dialog_name)
 	if chat_activation_probe:direct_bind_us+=Time.get_ticks_usec()-bind_started
 	panel.entry.minimum_size_changed.connect(place_entry)
 	if chat_activation_probe:phases.prompt_entry_us=Time.get_ticks_usec()-phase_started;phase_started=Time.get_ticks_usec()
@@ -232,7 +239,7 @@ func activate() -> void:
 	mode_label=frame.button_caption(mode_button,"",14)
 	if chat_activation_probe:direct_bind_us+=Time.get_ticks_usec()-bind_started
 	if chat_activation_probe:bind_started=Time.get_ticks_usec()
-	frame.fonts.bind(mode_label,Plan.FONT)
+	chat_fonts().bind(mode_label,dialog_name)
 	if chat_activation_probe:direct_bind_us+=Time.get_ticks_usec()-bind_started
 	mode_label.modulate.a=0.65
 	popup=Control.new(); stage.add_child(popup); popup.mouse_filter=Control.MOUSE_FILTER_IGNORE; popup.hide()
@@ -245,7 +252,7 @@ func activate() -> void:
 		var option:=Button.new(); popup.add_child(option); option.focus_mode=Control.FOCUS_NONE; option.position=Vector2(lo.x,lo.y+index*17); option.size=Vector2(hi.x-lo.x,17)
 		for state in ["normal","hover","pressed","disabled","focus"]: option.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 		if chat_activation_probe:bind_started=Time.get_ticks_usec()
-		frame.fonts.bind(option,Plan.FONT)
+		chat_fonts().bind(option,dialog_name)
 		if chat_activation_probe:direct_bind_us+=Time.get_ticks_usec()-bind_started
 		option.alignment=HORIZONTAL_ALIGNMENT_LEFT; option.pressed.connect(select_mode.bind(index)); mode_options.append(option)
 	notice=Label.new(); stage.add_child(notice); notice.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -368,7 +375,7 @@ func render_history() -> void:
 				if label.get_line_count()-1-first_line<2: Text.append(label,{"text":"\n"})
 				# Smaller user-selected text must still leave the unscaled source
 				# portrait above the next row; extra whole lines avoid overlap.
-				var required: float=label.get_theme_font("normal_font").get_ascent(int(preferences.font_size))+reply_plan.bounds.end.y
+				var required: float=label.get_theme_font("normal_font").get_ascent(label.get_theme_font_size("normal_font_size"))+reply_plan.bounds.end.y
 				for padding in 8:
 					if label.get_line_offset(label.get_line_count()-1)-label.get_line_offset(first_line)>=required: break
 					Text.append(label,{"text":"\n"})
@@ -389,7 +396,7 @@ func sync_content(index: int) -> void:
 	if closed or rendering_history or index>=panes.size(): return
 	var pane: Dictionary=panes[index]; var label: RichTextLabel=pane.label
 	pane.body.custom_minimum_size.y=label.get_combined_minimum_size().y
-	var baseline:=label.get_theme_font("normal_font").get_ascent(int(preferences.font_size))
+	var baseline:=label.get_theme_font("normal_font").get_ascent(label.get_theme_font_size("normal_font_size"))
 	for record in pane.replies.values():
 		var line:=label.get_character_line(int(record.character))
 		if line<0: record.button.hide(); continue
@@ -434,7 +441,7 @@ func fill_context() -> void:
 	if closed or not is_instance_valid(context) or not context.active: return
 	var entries:=Categories.menu(owner_ui.text,preferences,context_pane)
 	context.receive({"kind":"action-menu","requestId":context.request_id,"menuId":context.request_id,"depth":0,"title":owner_ui.text.raw({"strRef":66754}),"entries":entries}); context.set_center("ir_chat")
-	for row in entries: frame.art.bind(context.icons[int(row.slot)],str(row.icon))
+	for row in entries: context.bind_action_icon(int(row.slot),str(row.icon))
 func context_request(message: Dictionary) -> void:
 	if closed or not is_instance_valid(context) or not context.active or not owner_ui.presentation_enabled or not panel.is_visible_in_tree() or context_epoch!=epoch or int(message.get("requestId",-1))!=context.request_id: return
 	if message.kind=="radial-cancel": context.reset(); return
@@ -574,22 +581,37 @@ func open_settings() -> void:
 func apply_preferences(value: Dictionary) -> void:
 	if closed: return
 	var prior_split:=split
+	var prior_dialog_font := dialog_font_name()
+	var prior_message_font := message_font_name()
 	preferences=Preferences.clean(value); split=bool(preferences.split); panel.history_limit=int(preferences.history); panel.trim_history(); scroll_restore.clear()
 	if split!=prior_split:
 		preferences.mask_combined=Categories.ALL; preferences.mask_left=Categories.LEFT; preferences.mask_right=Categories.RIGHT; save(); options_window.reflect(preferences)
 	drag.clear()
 	if is_instance_valid(context): context.reset()
-	if layout_ready: rebuild_admission(); apply_message_font(); place(); render_history()
+	if layout_ready:
+		rebuild_admission()
+		if prior_dialog_font != dialog_font_name(): apply_prompt_font()
+		if prior_message_font != message_font_name(): apply_message_font()
+		place()
+		render_history()
+func dialog_font_name() -> String:
+	return DialogFont.font_name(bool(preferences[DialogFont.KEY]))
+func chat_fonts():
+	return dialog_fonts if is_instance_valid(dialog_fonts) else frame.fonts
+func message_font_name() -> String:
+	var override_height := int(preferences.font_size)
+	if override_height == int(Preferences.DEFAULTS.font_size): override_height = 0
+	return DialogFont.font_name(bool(preferences[DialogFont.KEY]),override_height)
+func apply_prompt_font() -> void:
+	var name := dialog_font_name()
+	for control in [panel.entry,mode_label]+mode_options: chat_fonts().bind(control,name)
 func apply_message_font() -> void:
 	if not layout_ready or closed: return
-	var name: String="ttf fnt_default %d"%int(preferences.font_size)
+	var name := message_font_name()
 	for pane in panes:
-		frame.fonts.bind(pane.label,name)
-		for key in ["normal_font_size","bold_font_size","italics_font_size","bold_italics_font_size","mono_font_size"]: pane.label.add_theme_font_size_override(key,int(preferences.font_size))
+		chat_fonts().bind(pane.label,name)
 func font_loaded(name: String) -> void:
-	if closed or not layout_ready or not name.begins_with("ttf fnt_default "): return
-	for pane in panes:
-		for key in ["normal_font_size","bold_font_size","italics_font_size","bold_italics_font_size","mono_font_size"]: pane.label.add_theme_font_size_override(key,int(preferences.font_size))
+	if closed or not layout_ready or name != message_font_name(): return
 	render_history()
 func jump_latest() -> void:
 	if closed or not layout_ready: return
@@ -598,7 +620,7 @@ func jump_latest() -> void:
 func original_preset() -> void:
 	if closed: return
 	heights=[134.0,134.0]; expanded=heights.duplicate(); preferences=Preferences.DEFAULTS.duplicate(); split=false; panel.history_limit=200; panel.trim_history()
-	if layout_ready: rebuild_admission(); apply_message_font(); place(); render_history()
+	if layout_ready: rebuild_admission(); apply_prompt_font(); apply_message_font(); place(); render_history()
 	save()
 func _input(event: InputEvent) -> void:
 	if closed or not layout_ready: return
@@ -623,7 +645,7 @@ func reset() -> void:
 	if layout_ready: context.reset(); popup.hide(); notice.hide(); refresh_modes(); render_history()
 func save() -> void:
 	if storage.is_empty(): return
-	Preferences.save_settings(storage,preferences)
+	Preferences.save_settings(storage,preferences,not is_instance_valid(options_window) or not options_window.has_stock_preferences())
 	var config:=ConfigFile.new(); config.load(storage); config.set_value("chat-hud","split",split)
 	for index in 2: config.set_value("chat-hud","height%d"%index,expanded[index])
 	config.save(storage)
@@ -643,8 +665,9 @@ func close() -> void:
 		for pane in panes:
 			for record in pane.replies.values(): record.button.close(); record.button.queue_free()
 			pane.replies.clear()
-			pane.bar.close(); pane.background.close(); frame.art.unbind(pane.handle_image); frame.fonts.unbind(pane.label)
-		for control in [panel.entry,mode_label,notice]+mode_options: frame.fonts.unbind(control)
+			pane.bar.close(); pane.background.close(); frame.art.unbind(pane.handle_image); chat_fonts().unbind(pane.label)
+		for control in [panel.entry,mode_label]+mode_options: chat_fonts().unbind(control)
+		frame.fonts.unbind(notice)
 		prompt_background.close(); frame.art.unbind(popup_background)
 		for pair in frame.button_geometry.get(mode_button.get_instance_id(),{}).get("styles",{}).values(): frame.art.unbind(pair[0])
 		if is_instance_valid(stage): stage.hide()
@@ -654,4 +677,5 @@ func close() -> void:
 		if options_window.latest_requested.is_connected(jump_latest): options_window.latest_requested.disconnect(jump_latest)
 		if options_window.original_requested.is_connected(original_preset): options_window.original_requested.disconnect(original_preset)
 	if is_instance_valid(frame.fonts) and frame.fonts.loaded.is_connected(font_loaded): frame.fonts.loaded.disconnect(font_loaded)
+	if is_instance_valid(dialog_fonts) and dialog_fonts.loaded.is_connected(font_loaded): dialog_fonts.loaded.disconnect(font_loaded)
 func _exit_tree() -> void: close()

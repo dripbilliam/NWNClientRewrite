@@ -20,7 +20,7 @@ func consume(frame: Dictionary) -> bool:
 		var key:=material_key+":"+str(occurrence); used[key]=true
 		var surface: Node3D=surfaces.get(key)
 		if surface==null:
-			surface=Surface.new(); add_child(surface); surface.configure(row.texture,1,bool(row.additive),bool(row.two_sided),true); surfaces[key]=surface
+			surface=Surface.new(); add_child(surface); surface.configure(row.texture,1,bool(row.additive),bool(row.two_sided),true,false,row.get("anisotropic_texture",false)); surfaces[key]=surface
 		var count:=int(row.count); var capacity:=maxi(surface.capacity,maxi(96,count))
 		if count>surface.capacity: capacity=mini(Surface.MAX_VERTICES,maxi(capacity,surface.capacity*2)); capacity=ceili(float(capacity)/6.0)*6
 		var b: Array=row.bounds

@@ -17,7 +17,7 @@ export class ServerBrowserStore{
  update(change){const work=this.queue.then(async()=>{const before=await this.load(),next=change(before);await fs.mkdir(path.dirname(this.file),{recursive:true});const temporary=this.file+'.'+crypto.randomUUID()+'.tmp';try{const out=await fs.open(temporary,'wx');try{await out.writeFile(JSON.stringify(next)+'\n');await out.sync();}finally{await out.close();}await fs.rename(temporary,this.file);}catch(e){await fs.unlink(temporary).catch(()=>{});throw e;}this.state=next;return structuredClone(next);});this.queue=work.catch(()=>{});return work;}
  favorite(row,on){const value=browserRow(row),key=serverKey(value);return this.update(s=>({...s,favorites:on?[value,...s.favorites.filter(r=>serverKey(r)!==key)].slice(0,100):s.favorites.filter(r=>serverKey(r)!==key)}));}
  remember(row,name){const value=browserRow(row),key=serverKey(value);return this.update(s=>({...s,last:{...serverEndpoint(value),name:string(name,64)},history:[value,...s.history.filter(r=>serverKey(r)!==key)].slice(0,100)}));}
- profile(name){if(typeof name!=='string'||!name||name.length>32||/[\x00-\x1f]/.test(name))throw Error('Invalid default player name');return this.update(s=>({...s,profileDefault:name}));}
+ profile(name){if(typeof name!=='string'||name.length>32||/[\x00-\x1f]/.test(name))throw Error('Invalid default player name');return this.update(s=>({...s,profileDefault:name}));}
  filters(values){const value=browserFilters(values);return this.update(s=>({...s,browserFilters:value}));}
  async settled(){await this.queue;}
 }

@@ -129,7 +129,12 @@ func _draw() -> void:
 func refresh_row(value: Dictionary,view: int) -> void:
 	row=value; channel=str(row.get("channel","")); bound_view=view
 	update_tooltip(); disabled=bool(row.get("pending",false))
-	count.text=str(int(row.get("stack",1))) if int(row.get("stack",1))>1 else ""
+	var new_count := str(int(row.get("stack",1))) if int(row.get("stack",1))>1 else ""
+	if count.text.is_empty() and not new_count.is_empty() and inventory.has_method("bind_item_count_font"):
+		inventory.bind_item_count_font(count)
+	elif new_count.is_empty() and not count.text.is_empty() and inventory.has_method("unbind_item_count_font"):
+		inventory.unbind_item_count_font(count)
+	count.text=new_count
 	caption.text=str(row.get("name","")).left(8)
 	add_theme_font_size_override("font_size",11)
 func update_tooltip() -> void:
@@ -167,7 +172,8 @@ func _get_drag_data(position_in_slot: Vector2) -> Variant:
 func _make_item_drag(position_in_slot: Vector2) -> Dictionary:
 	if not current() or not inventory.item_commands_enabled or not row.has("entryId") or disabled or inventory.examine_mode or row.get("pending",false): return {}
 	if is_instance_valid(inventory.item_tooltips): inventory.item_tooltips.cancel()
-	var cell: float=inventory.container_repository.cell_size if channel=="C" else inventory.repository.cell_size
+	var repository=get_parent() if slot==0 and channel in ["R","C"] else inventory.repository
+	var cell: float=repository.cell_size
 	var extent:=Vector2(maxi(1,int(row.get("width",1))),maxi(1,int(row.get("height",1))))*cell
 	var grab:=extent*0.5
 	if position_in_slot.is_finite():
@@ -196,7 +202,7 @@ func _can_drop_data(_position: Vector2, data: Variant) -> bool:
 	if current() and slot==0 and channel=="R" and data is Dictionary and data.get("kind","")=="native-barter-item": return is_instance_valid(inventory.barter_owner) and inventory.barter_owner.can_remove(data)
 	if current() and row.has("itemId") and data is Dictionary and data.get("kind","")=="native-inventory-gold": return is_instance_valid(inventory.gold_owner) and inventory.gold_owner.can_target(data,int(row.itemId))
 	if current() and slot==0 and channel in ["R","C"] and data is Dictionary and data.get("grabCell") is Vector2i:
-		var repository: Control=inventory.container_repository if channel=="C" else inventory.repository
+		var repository: Control=get_parent()
 		return repository._can_drop_data(repository.get_global_transform().affine_inverse()*get_global_transform()*_position,data)
 	var valid: bool=current() and inventory.can_drop(data,slot)
 	if slot>0 and current() and data is Dictionary and data.get("kind")=="native-inventory-item" and int(data.get("dragOwner",-1))==inventory.get_instance_id():
@@ -213,5 +219,5 @@ func _drop_data(_position: Vector2, data: Variant) -> void:
 	if not current() or not inventory.can_drop(data, slot): return
 	if slot > 0: inventory.drop_slot(data, slot)
 	else:
-		var repository = inventory.store_panel.repository if channel == "M" and is_instance_valid(inventory.store_panel) else (inventory.container_repository if channel == "C" else inventory.repository)
+		var repository = get_parent() if channel in ["R","C","M"] else inventory.repository
 		repository.drop_global(data,get_global_transform()*_position)

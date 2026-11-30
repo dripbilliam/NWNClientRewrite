@@ -8,6 +8,9 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 const StaticDrawInvalidation=preload("res://systems/native_render/static_draw_invalidation.gd")
 const Recipe=preload("res://systems/native_render/native_model_recipe.gd")
 const PlacementJob=preload("res://systems/native_render/model_placement_job.gd")
+const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
+const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
+const StaticGob=preload("res://systems/native_render/native_stock_static_gob_shadow.gd")
 static var _construction_counts: Dictionary={"templates_built":0,"recipe_capture_attempts":0,"recipe_templates_built":0,"recipe_capture_fallbacks":0,"recipe_clones":0,"packed_templates_built":0,"packed_clones":0,"first_root_reuses":0}
 static var _recipe_fallback_reasons: Dictionary={}
 static var _completion_diagnostics:=OS.get_cmdline_user_args().has("--publication-completion-diagnose")
@@ -35,6 +38,7 @@ var failure:=""
 var reference_rows: Array=[]
 var source_model_name:=""
 var static_draw_proof: Dictionary={}
+var stock_static_gob: Dictionary={}
 var preparation_timings: Dictionary={}
 var _build_progress: Dictionary={}
 var staged_steps:=0
@@ -115,15 +119,38 @@ class Placement:
 		parts.clear(); meshes.clear(); pick_surfaces.clear(); reference_graph=null; random_part_model.clear(); queue_free()
 static func identity(bundle: Dictionary, pool) -> String:
 	var textures: Array=[]; var names: Array=bundle.get("textures",{}).keys(); names.sort()
-	for name in names: textures.append([name,bundle.textures[name].get("sha256","recorded-missing")])
+	for name in names:
+		var raster: Dictionary = bundle.textures[name]
+		textures.append([name,raster.get("sha256","recorded-missing"),raster.get("stock_anisotropy_excluded",false),raster.get("stock_environment_marked",false)])
+		if raster.has("stock_texture_controller_identity") and (raster.stock_texture_controller.controller.kind=="cycle" or raster.get("stock_texture_arturo_publication",0)==1):
+			textures.back().append(raster.stock_texture_controller_identity)
 	var emitter_names: Array=bundle.get("emitter_textures",{}).keys(); emitter_names.sort()
-	for name in emitter_names: textures.append(["emitter:"+str(name),bundle.emitter_textures[name].get("sha256","recorded-missing")])
+	for name in emitter_names:
+		var raster: Dictionary=bundle.emitter_textures[name]
+		textures.append(["emitter:"+str(name),raster.get("sha256","recorded-missing"),raster.get("stock_anisotropy_excluded",false)])
+	for dependency in bundle.get("dependencies",[]):
+		if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
+			textures.append(["environment:"+str(dependency.name),false])
 	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference") or row.has("emitter")) else ""
 	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
+	if bundle.value.has("stock_bumpy_shiny_parts"):policy.append(bundle.value.stock_bumpy_shiny_parts)
+	if bundle.value.has("stock_vertex_quality_parts"):policy.append(["stock-ordinary-vertex",bundle.value.stock_vertex_quality_parts])
+	if bundle.value.has("stock_static_gob"):policy.append("stock-static-gob-geometry-v1")
+	if bundle.value.has("stock_normal_quality_parts"):
+		var parts: Dictionary=bundle.value.stock_normal_quality_parts
+		var programs: Dictionary={}
+		for source: Dictionary in parts.values():
+			var program: String=source.program
+			if not programs.has(program):
+				var path: String = pool.stock_normal_material_path(program)
+				programs[program] = "legacy-bake" if path == "legacy-bake" else not path.is_empty()
+		policy.append(["stock-normal-material",parts,programs])
 	if pool.compact_static_parts: policy.append("compact-leaf-parts-v1")
 	if pool.native_lighting: policy.append("native-enhanced-lighting-v1")
 	if pool.native_standard: policy.append("native-standard-retail-v1")
 	if pool.native_surface_output: policy.append("native-surface-gamma-v1")
+	if SpellTarget.loaded() and (pool.native_lighting or pool.unshaded): policy.append(SpellTarget.source_identity())
+	if bundle.get("stock_keyhole_terrain",false) and Keyhole.loaded() and pool.native_lighting and not pool.unshaded:policy.append(Keyhole.source_identity())
 	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged"):policy.append("base-static-draw-proof-v1")
 	if cooperative(pool):policy.append(Recipe.REVISION)
 	return Cache.digest(var_to_bytes(policy))
@@ -135,6 +162,7 @@ func build(bundle: Dictionary, pool) -> bool:
 	physical_part_count=bundle.value.nodes.size()
 	var source:=Instance.new()
 	if not source.install(bundle,pool): failure=source.failure; source.free(); return false
+	if bundle.value.has("stock_static_gob"):stock_static_gob=StaticGob.template_data(bundle)
 	source_model_name=str(source.get_meta("native_model_name",""))
 	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and bundle.get("static_draw_proof") is Dictionary:static_draw_proof=bundle.static_draw_proof.duplicate(true)
 	if began>0: preparation_timings.source_install_ms=(Time.get_ticks_usec()-phase_began)/1000.0; preparation_timings.install=source.install_timings.duplicate(); phase_began=Time.get_ticks_usec()
@@ -373,6 +401,7 @@ func staged_build_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 				if error!=OK:scene=null;return _staged_failure("Native model template pack failed")
 				packed_template_creations+=1;_construction_counts.packed_templates_built+=1;state.phase="commit";units+=1
 			"commit":
+				if state.bundle.value.has("stock_static_gob"):stock_static_gob=StaticGob.template_data(state.bundle)
 				if state.candidate!=null:recipe=state.candidate;_construction_counts.recipe_templates_built+=1
 				_first_root=state.root;state.root=null;_construction_counts.templates_built+=1
 				_build_progress={};result={"status":"ready","units":units}

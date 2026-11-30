@@ -2,6 +2,7 @@ extends Node3D
 const NativeSurface=preload("res://systems/native_data/tile_surface.gd")
 const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
 const TransitionTargets=preload("res://systems/native_render/transition_targets.gd")
+const HighlightPalette=preload("res://systems/native_data/highlight_palette.gd")
 const WALK_LAYER:=1
 const TARGET_LAYER:=2
 
@@ -16,19 +17,80 @@ var whole_character_highlight_enabled:=OS.get_cmdline_user_args().has("--highlig
 var native_highlight_enabled:=whole_character_highlight_enabled or OS.get_cmdline_user_args().has("--highlight=native-bounds")
 var native_highlight
 var highlight_camera: Camera3D
+var hilite_enabled:=true
+var hilite_glow:=true
+var hilite_palette: Dictionary={}
+var hilite_controlled_id:=-1
+
+func set_hilite_enabled(enabled: bool) -> void:
+	if not enabled and hilite_enabled:
+		# Clear the current Gob pass before closing admission. Discovery,
+		# picking and the separately published trigger surface stay active.
+		mark([], -1, false)
+	hilite_enabled=enabled
+func set_hilite_glow(enabled: bool) -> void:
+	hilite_glow=enabled
+	if native_highlight!=null:native_highlight.set_glow_enabled(enabled)
+func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bool,glow: bool,colors: Dictionary=HighlightPalette.DEFAULTS) -> void:
+	if not native_highlight_enabled:
+		# Live sessions use the selected whole-body presentation. The diagnostic
+		# flags still choose their specific renderer before an owner is created.
+		whole_character_highlight_enabled=true
+		native_highlight_enabled=true
+	set_hilite_enabled(enabled)
+	set_hilite_glow(glow)
+	for role: String in colors:
+		hilite_palette[role]=HighlightPalette.color(colors[role])
+	configure_highlight_assets(assets,catalog,pool)
+
+func set_hilite_color(role: String, color: Color) -> void:
+	if hilite_palette.get(role)==color: return
+	hilite_palette[role]=color
+	for id: int in native_owners.keys():
+		var row: Dictionary=entities.get(id,{})
+		var target_role:=_highlight_role(id,row)
+		if target_role==role or _highlight_pointer_role(target_role,row)==role:
+			_register_highlight(id,row,native_owners.get(id))
+
+func set_hilite_controlled_id(id: int) -> void:
+	if hilite_controlled_id==id: return
+	var previous:=hilite_controlled_id
+	hilite_controlled_id=id
+	for changed_id in [previous,id]:
+		if native_owners.has(changed_id):
+			_register_highlight(changed_id,entities[changed_id],native_owners[changed_id])
+
+func _highlight_role(id: int, row: Dictionary) -> String:
+	if id==hilite_controlled_id and int(row.get("type",0))==5: return "self"
+	return str(row.get("hilite_role",""))
+
+func _highlight_pointer_role(role: String, row: Dictionary) -> String:
+	if role=="self": return role
+	return str(row.get("hilite_pointer_role","item" if role=="placeable" else role))
 func configure_highlights(view: Camera3D) -> void:
 	highlight_camera=view
-	if native_highlight_enabled:_ensure_native_highlight()
+	if native_highlight_enabled:
+		_ensure_native_highlight()
+		native_highlight.configure(view)
 func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
 	if not native_highlight_enabled:return
 	_ensure_native_highlight();native_highlight.configure_assets(assets,catalog,pool)
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
 	native_highlight=(preload("res://tools/native_parity/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else preload("res://systems/native_render/selection_highlight.gd").new());add_child(native_highlight)
+	native_highlight.set_glow_enabled(hilite_glow)
 	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	if not native_highlight_enabled:return
-	_ensure_native_highlight();native_highlight.register_entity(id,row,instance)
+	_ensure_native_highlight()
+	var role:=_highlight_role(id,row)
+	if hilite_palette.has(role):
+		var override: Variant=row.get("hilite_override")
+		var tab_color: Color=override if override is Color else hilite_palette[role]
+		var hover_color: Color=override if override is Color else hilite_palette[_highlight_pointer_role(role,row)]
+		native_highlight.register_entity(id,row,instance,tab_color,hover_color)
+	else:
+		native_highlight.register_entity(id,row,instance)
 var overlays: Dictionary = {}
 var original_overlays: Dictionary = {}
 var cpu_faces: Dictionary = {}
@@ -284,6 +346,7 @@ func register_walkmesh(surface) -> void:
 		body.position=tile.position; body.rotation.y=float(tile.get("rotation_y",int(tile.orientation)*PI/2)); stats.colliders+=1; stats.walkmesh_colliders+=1
 
 func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
+	if not hilite_enabled:return
 	if not native_highlight_enabled:
 		_mark_mesh_overlays(ids);marked=legacy_marked;return
 	_ensure_native_highlight()
@@ -326,12 +389,20 @@ func _mark_mesh_overlays(ids: Array) -> void:
 func highlight_snapshot() -> Dictionary:
 	return native_highlight.snapshot() if native_highlight!=null else {"enabled":false,"legacy":true}
 
-func pick(camera: Camera3D, screen: Vector2) -> Dictionary:
+func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_surface: bool = false) -> Dictionary:
 	var origin := camera.project_ray_origin(screen)
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(screen) * camera.far, TARGET_LAYER)
+	var layers := TARGET_LAYER | WALK_LAYER if nearest_surface else TARGET_LAYER
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(screen) * camera.far, layers)
 	query.hit_back_faces = true
+	if excluded_entity >= 0:
+		var excluded: Array[RID] = []
+		for body in native_bodies.get(excluded_entity, []):
+			if is_instance_valid(body):
+				excluded.append(body.get_rid())
+		if not excluded.is_empty():
+			query.exclude = excluded
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
+	if hit.is_empty() and not nearest_surface:
 		query.collision_mask=WALK_LAYER; hit=get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return {}

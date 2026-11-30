@@ -3,6 +3,7 @@ extends CanvasLayer
 # depend on the overlay or on the optional early-dismiss shortcut.
 signal back_requested
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
+const Rich=preload("res://systems/native_data/rich_text.gd")
 var veil: Control
 var image: TextureRect
 var heading: Label
@@ -10,10 +11,18 @@ var status: Label
 var progress: ProgressBar
 var details: Label
 var art_notice: Label
+var loading_hint: Label
 var back: Button
 var ui
 var table: Dictionary={}
 var table_job:=-1
+var hint_rows: Array=[]
+var hint_job:=-1
+var hint_ref:=-1
+var hint_chosen:=false
+var hint_campaign:=0
+var hint_for_chat: Callable
+var log_loading_hint:=true
 var epoch:=-1
 var active:=false
 var dismissed:=false
@@ -42,12 +51,20 @@ func _ready() -> void:
 	progress=ProgressBar.new(); progress.show_percentage=false; progress.custom_minimum_size=Vector2(520,12); progress.max_value=1; column.add_child(progress)
 	details=Label.new(); details.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; details.custom_minimum_size.x=520; column.add_child(details)
 	art_notice=Label.new(); art_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; art_notice.custom_minimum_size.x=520; art_notice.add_theme_color_override("font_color",Color("e5b66d")); art_notice.hide(); column.add_child(art_notice)
+	loading_hint=Label.new()
+	loading_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	loading_hint.custom_minimum_size.x=520
+	loading_hint.hide()
+	column.add_child(loading_hint)
 	var hint:=Label.new(); hint.text="Ctrl+Shift+L · Show the world early"; column.add_child(hint)
 	back=Button.new(); back.text="Back to server selection"; back.focus_mode=Control.FOCUS_NONE; back.pressed.connect(func():back_requested.emit()); column.add_child(back)
 	veil.hide()
 func configure(owner) -> void:
 	ui=owner; table={}; table_error=""; table_job=ui.assets.request("loadscreens",2017,"2da"); ui.assets.completed.connect(prepared)
 	if table_job<0: table_error="Original loadscreens table could not be prepared: "+str(ui.assets.failure)
+	hint_rows=[]
+	hint_job=ui.assets.request("loadhints",2017,"2da",{"immutable_source":true})
+	ui.assets.prioritize([table_job,hint_job])
 	modal_lease.configure(self,modal_lease.property(owner,"modal_order"),modal_lease.property(owner,"modal_surfaces"),self);modal_lease.bind_input(veil)
 	if active and not dismissed:modal_lease.activate([epoch])
 	ui.desktop.art.loaded.connect(art_ready)
@@ -56,6 +73,12 @@ func configure(owner) -> void:
 	ui.desktop.art.request_model("pnl_loadscreen","up",{"gui_replace01":"ls_load"},0,"gui_replace01")
 	veil.theme=ui.skin_owner.theme()
 func prepared(id: int,result: Dictionary) -> void:
+	if id==hint_job:
+		hint_job=-1
+		if str(result.error).is_empty():
+			hint_rows=result.value.get("orderedRows",[])
+			publish_loading_hint()
+		return
 	if id!=table_job: return
 	table_job=-1
 	if str(result.error).is_empty(): table=result.value
@@ -68,11 +91,39 @@ func update_art_notice() -> void:
 	if not is_instance_valid(art_notice): return
 	art_notice.text=art_error; art_notice.visible=active and not art_error.is_empty()
 func _process(_delta: float) -> void:
+	if hint_ref>=0: publish_loading_hint()
 	if not active or not art_error.is_empty() or art_key.is_empty() or image.texture!=null or not is_instance_valid(ui): return
 	if ui.desktop.art.failed.has(art_key):
 		var shared=ui.desktop.art.ui_assets
 		var reason: String=shared.failure("model",art_key) if shared!=null else "Original model or replacement bitmap could not be prepared"
 		art_error="Original loading art unavailable: "+art_resource+" ("+reason+")"; update_art_notice()
+func publish_loading_hint() -> void:
+	# The provisional lobby update and the accepted snapshot come from the
+	# same area receipt. Select once after the real generation is known.
+	if not active or epoch<0 or not is_instance_valid(ui): return
+	if not hint_chosen:
+		if hint_rows.is_empty(): return
+		hint_chosen=true
+		# Stock retries at most ten times the physical row count, accepting
+		# general hints and hints for the received official campaign byte.
+		for attempt in hint_rows.size()*10:
+			var row: Dictionary=hint_rows[(randi()&0x7fff)%hint_rows.size()]
+			var hint_id:=str(Game.cell(row,"HINT",""))
+			var campaign:=str(Game.cell(row,"CAMPAIGNONLY",""))
+			if campaign.is_valid_int() and int(campaign) in [0,hint_campaign] and hint_id.is_valid_int():
+				hint_ref=int(hint_id)
+				break
+	if hint_ref<0 or (hint_ref&0x01000000)!=0 and not ui.tlk_jobs.is_empty(): return
+	var body: String=ui.text.raw({"strRef":hint_ref})
+	hint_ref=-1
+	var rich: Dictionary=Rich.parse(body)
+	loading_hint.text=rich.text
+	loading_hint.visible=not loading_hint.text.is_empty()
+	if body.is_empty() or not log_loading_hint: return
+	var prefix: String=ui.text.raw({"strRef":7166})
+	if not prefix in [""," "]:
+		rich=Rich.parse(prefix+": "+body)
+	ui.chat.append_message({"system":true,"chat_mask":0x80,"category":"loadscreen-hint","color":"#ffff01","text":rich.text,"rich":rich})
 func select_art() -> void:
 	if not is_instance_valid(ui) or not active or table_job>=0: return
 	var rows: Array=table.get("orderedRows",[]); var name:="ls_load"
@@ -99,7 +150,7 @@ func select_art() -> void:
 func replace_image() -> void:
 	if is_instance_valid(image): veil.remove_child(image); image.queue_free()
 	image=TextureRect.new(); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; image.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(image); veil.move_child(image,1)
-func begin(generation: int,area: String,entry: Dictionary={}) -> void:
+func begin(generation: int,area: String,entry: Dictionary={},official_campaign: int=0) -> void:
 	# Clear a held press from the old area even when the loading veil stays visible.
 	if active and epoch>=0 and generation>=0 and generation!=epoch and not back.disabled:
 		back.disabled=true
@@ -108,7 +159,11 @@ func begin(generation: int,area: String,entry: Dictionary={}) -> void:
 	epoch=generation; active=true; dismissed=false; error=""; milestones={}; started=Time.get_ticks_msec(); stats.shown+=1
 	# A new target makes delayed archive-image callbacks harmless on transition.
 	replace_image(); art_resource=""; art_key=""; art_error=table_error; chosen_row=-1; update_art_notice()
+	clear_loading_hint()
+	hint_campaign=official_campaign
+	log_loading_hint=not hint_for_chat.is_valid() or hint_for_chat.call()
 	screen_id=int(entry.get("loadingScreen",-1)); heading.text="Loading "+area; status.text="Preparing terrain…"; details.text=""; progress.value=0; veil.show(); select_art()
+	publish_loading_hint()
 	modal_lease.activate([epoch])
 func advance(generation: int,values: Dictionary) -> void:
 	if generation!=epoch or not active: return
@@ -126,12 +181,20 @@ func advance(generation: int,values: Dictionary) -> void:
 	if terrain and player and camera:
 		stats.completed+=1
 		if history.size()<32: history.append({"generation":epoch,"elapsed_ms":Time.get_ticks_msec()-started,"dismissed_early":dismissed,"milestones":milestones.duplicate(true)})
-		modal_lease.retire();active=false; veil.hide()
+		modal_lease.retire();active=false; hint_ref=-1; veil.hide()
 func dismiss_early() -> void:
 	if active and not dismissed: modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
 func blocks_input() -> bool: return active and not dismissed
+func clear_loading_hint() -> void:
+	hint_ref=-1
+	hint_chosen=false
+	loading_hint.text=""
+	loading_hint.hide()
 func reset() -> void:
 	modal_lease.retire()
+	clear_loading_hint()
+	hint_job=-1
+	hint_rows=[]
 	epoch=-1; active=false; dismissed=false; error=""; art_error=""; table_error=""; art_key=""; art_resource=""; veil.hide(); image.texture=null; art_notice.hide(); table_job=-1; ui=null; table={}
 func snapshot() -> Dictionary:
 	var result:=stats.duplicate(true); result.merge({"active":active,"generation":epoch,"dismissed":dismissed,"error":error,"art_error":art_error,"art_resource":art_resource,"art_key":art_key,"milestones":milestones.duplicate(true),"history":history.duplicate(true),"shortcut":"Ctrl+Shift+L"}); return result

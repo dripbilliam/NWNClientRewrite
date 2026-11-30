@@ -39,17 +39,31 @@ func vector(value: Variant) -> Vector2:
 func rectangle(value: Variant) -> Rect2:
 	return Rect2(vector(value), Vector2(maxf(0, draw_number(value.get("w"))), maxf(0, draw_number(value.get("h"))))) if value is Dictionary else Rect2()
 func picture(id: int, box: Rect2, aspect: int = 0, halign: int = 0, valign: int = 0) -> void:
-	var texture = element.manager.resources.get(id)
-	if not texture is Texture2D or box.size.x <= 0 or box.size.y <= 0: return
-	var source: Vector2 = texture.get_size()
-	if aspect == 5: draw_texture_rect(texture, box, false); return
-	var scale := maxf(box.size.x / source.x, box.size.y / source.y) if aspect == 1 else minf(box.size.x / source.x, box.size.y / source.y)
-	if aspect in [3, 4]: scale = 1
-	elif aspect == 2: scale = minf(1, scale)
-	var extent := source * scale
-	var offset := Vector2((box.size.x - extent.x) * (0.5 if halign == 0 else (0 if halign == 1 else 1)), (box.size.y - extent.y) * (0.5 if valign == 0 else (0 if valign == 1 else 1)))
-	if aspect == 1: draw_texture_rect_region(texture, box, Rect2(-offset / scale, box.size / scale))
-	else: draw_texture_rect(texture, Rect2(box.position + offset, extent), false)
+	if id < 0 or box.size.x <= 0 or box.size.y <= 0: return
+	var manager = element.manager
+	var texture := manager.resources.get(id) as Texture2D
+	if texture == null:
+		manager.wait_for_native_image(id,self)
+		return
+	var crop: Variant = manager.native_image_regions.get(id)
+	var source := rectangle(crop) if crop is Dictionary else Rect2(Vector2.ZERO,texture.get_size())
+	if source.size.x <= 0 or source.size.y <= 0: return
+	var target := box
+	if aspect != 5:
+		var ratios := box.size / source.size
+		var scale := maxf(ratios.x,ratios.y) if aspect == 1 else minf(ratios.x,ratios.y)
+		if aspect in [3,4]: scale = 1
+		elif aspect == 2: scale = minf(1,scale)
+		var extent := source.size * scale
+		var offset := Vector2((box.size.x - extent.x) * (0.5 if halign == 0 else (0 if halign == 1 else 1)), (box.size.y - extent.y) * (0.5 if valign == 0 else (0 if valign == 1 else 1)))
+		if aspect == 1: source = Rect2(source.position - offset / scale, box.size / scale)
+		else: target = Rect2(box.position + offset,extent)
+	if manager.native_image_regions.has(id):
+		# Archive textures keep the original GL row order. UI crops start at
+		# the upper edge. Flip the draw UVs and keep the shared GPU texture.
+		source.position.y = texture.get_height() - source.end.y
+		target.size.y = -target.size.y
+	draw_texture_rect_region(texture,target,source)
 func _draw() -> void:
 	if element == null: return
 	if image_id >= 0: picture(image_id, Rect2(Vector2.ZERO, size), image_aspect, image_halign, image_valign)

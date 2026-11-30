@@ -3,11 +3,13 @@ extends RefCounted
 # or production hook. Exact original pins are in NATIVE-TILE-FOG-COLLECTOR.md.
 const MAX_CELLS:=131072
 const MAX_PLANES:=64
+const NO_PLANES: Array = []
 var _nodes: Array=[]
 var _root:=-1
 var _cell:=0.0
 var _key: Array=[]
-static func f(value: float) -> float:return PackedFloat32Array([value])[0]
+# Color channels round to binary32 without allocating a packed array.
+static func f(value: float) -> float:return Color(value,0,0,0).r
 static func word(value: float) -> int:return PackedFloat32Array([value]).to_byte_array().decode_u32(0)
 static func scalar(value: int) -> float:
 	var bytes:=PackedByteArray();bytes.resize(4);bytes.encode_u32(0,value);return bytes.decode_float(0)
@@ -114,6 +116,32 @@ func _fit(p: Array,radius: float) -> int:
 			index=int(node.positive)
 		else:index=int(node.negative)
 	return index
+func fit_sphere(position_native: Variant, radius: float) -> int:
+	if _root < 0 or not point(position_native) or not number(radius) or radius < 0.0:
+		return -1
+	return _fit(rounded(position_native), f(radius))
+
+func collect_radius_nodes(position_native: Variant, radius_squared: float) -> PackedInt32Array:
+	var result := PackedInt32Array()
+	if _root >= 0 and point(position_native) and number(radius_squared) and radius_squared > 0.0:
+		_radius_nodes(_root, rounded(position_native), f(radius_squared), result)
+	return result
+
+func _radius_nodes(index: int, origin: Array, radius_squared: float, result: PackedInt32Array) -> void:
+	if index < 0:
+		return
+	result.append(index)
+	var node: Dictionary = _nodes[index]
+	if node.leaf != 0:
+		return
+	# BSPTraverse 0x140229b70 visits +0x18 first and +0x10 second.
+	var signed_distance := distance(node.plane, origin)
+	var signed_squared := f(signed_distance * absf(signed_distance))
+	if signed_squared > -radius_squared:
+		_radius_nodes(int(node.positive), origin, radius_squared, result)
+	if signed_squared < radius_squared:
+		_radius_nodes(int(node.negative), origin, radius_squared, result)
+
 func bind_tile(tile: Variant,position_native: Variant) -> Dictionary:
 	if _root<0 or not (uint(tile) or tile is String and not tile.is_empty()) or not point(position_native):return {"available":false,"reason":"native-tile-placement-unavailable"}
 	var index:=_fit(rounded(position_native),0.)
@@ -124,44 +152,97 @@ func tile_at(position_native: Variant) -> Dictionary:
 	if _root<0 or not point(position_native):return {"available":false}
 	var index:=_fit(rounded(position_native),0.)
 	return {"available":index>=0,"node":index,"tile":_nodes[index].tile if index>=0 else null}
-func _callback(index: int,output: Dictionary,plane_count: int) -> void:
-	output.node_indices.append(index);output.plane_counts.append(plane_count)
+
+static func least_corner_distance(plane: Array, low: Array, high: Array) -> float:
+	var corner := [low[0] if plane[0] > 0.0 else high[0],
+		low[1] if plane[1] > 0.0 else high[1], low[2] if plane[2] > 0.0 else high[2]]
+	return distance(plane,corner)
+
+func fit_part(low_native: Variant, high_native: Variant) -> int:
+	if _root < 0 or not point(low_native) or not point(high_native): return -1
+	var low := rounded(low_native)
+	var high := rounded(high_native)
+	if low[0] > high[0] or low[1] > high[1] or low[2] > high[2]: return -1
+	# BSPFitBox at 0x1402295a0 tests the negative plane first. A box
+	# spanning both sides by more than its tolerance stays at this node.
+	var tolerance := f(-0.02)
+	var index := _root
+	while index >= 0:
+		var node: Dictionary = _nodes[index]
+		if node.leaf != 0: return index
+		var plane: Array = node.plane
+		var opposite := [-plane[0], -plane[1], -plane[2], -plane[3]]
+		if least_corner_distance(opposite,low,high) >= tolerance:
+			index = int(node.negative)
+		elif least_corner_distance(plane,low,high) >= tolerance:
+			index = int(node.positive)
+		else:
+			return index
+	return -1
+
+func _callback(index: int, output: Dictionary, plane_indices: Array) -> void:
+	output.node_indices.append(index)
+	output.plane_counts.append(plane_indices.size())
 	if _nodes[index].tile!=null:output.tiles.append(_nodes[index].tile);output.tile_nodes.append(index)
+	if output.has("callback_plane_indices"): output.callback_plane_indices.append(plane_indices)
 func _ordered(index: int,camera: Array,output: Dictionary) -> void:
 	if index<0:return
-	_callback(index,output,0)
+	_callback(index,output,NO_PLANES)
 	var node: Dictionary=_nodes[index];var negative_first:=distance(node.plane,camera)<=0.
 	# Original229cb0 visits FAR first, unlike the volume path below.
 	_ordered(int(node.positive if negative_first else node.negative),camera,output)
 	_ordered(int(node.negative if negative_first else node.positive),camera,output)
-func _volume(index: int,camera: Array,planes: Array,output: Dictionary) -> void:
+func _volume(index: int,camera: Array,planes: Array,plane_indices: Array,output: Dictionary) -> void:
 	if index<0:return
-	_callback(index,output,planes.size());var node: Dictionary=_nodes[index]
+	_callback(index,output,plane_indices)
+	var node: Dictionary=_nodes[index]
 	if node.leaf!=0:return
 	var lists: Array=[[],[]];var rejected: Array=[false,false]
-	for pindex in range(planes.size()-1,-1,-1):
+	for position in range(plane_indices.size()-1,-1,-1):
+		var pindex: int = plane_indices[position]
 		var plane: Array=planes[pindex];var mask:=0
 		for vertex in node.vertices:
 			mask|=2 if distance(plane,vertex)>=0. else 1
 			if mask==3:break
-		if mask==3:lists[0].append(plane);lists[1].append(plane)
+		if mask==3:lists[0].append(pindex);lists[1].append(pindex)
 		elif mask==1:
 			var side:=0 if dot(plane,node.plane)<=0. else 1
-			if not rejected[side]:lists[side].append(plane)
+			if not rejected[side]:lists[side].append(pindex)
 		elif mask==2:
 			var side:=0 if dot(plane,node.plane)<=0. else 1;rejected[side]=true
 			if rejected[1-side]:return
-			lists[1-side].append(plane)
+			lists[1-side].append(pindex)
 	var near_side:=0 if distance(node.plane,camera)<=0. else 1
 	for side in [near_side,1-near_side]:
 		if rejected[side]:continue
 		var child:=int(node.negative if side==0 else node.positive)
 		if lists[side].is_empty():_ordered(child,camera,output)
-		else:_volume(child,camera,lists[side],output)
-func collect(camera_native: Variant,planes: Variant) -> Dictionary:
+		else:_volume(child,camera,planes,lists[side],output)
+
+func _collect(camera_native: Variant, planes: Variant, capture_planes: bool) -> Dictionary:
 	if _root<0 or not point(camera_native) or not planes is Array or planes.size()>MAX_PLANES or not planes.all(func(p):return point(p,4)):return {"available":false,"reason":"native-bsp-collection-input-unavailable"}
 	var output:={"available":true,"node_indices":[],"plane_counts":[],"tiles":[],"tile_nodes":[]}
-	_volume(_root,rounded(camera_native),planes.map(func(p):return rounded(p)),output)
+	if capture_planes: output.callback_plane_indices = []
+	_volume(_root,rounded(camera_native),planes.map(func(p):return rounded(p)),range(planes.size()),output)
 	return output
+
+func collect(camera_native: Variant, planes: Variant) -> Dictionary:
+	return _collect(camera_native,planes,false)
+
+func collect_part_candidates(camera_native: Variant, planes: Variant, parts_by_node: Dictionary) -> Dictionary:
+	var result := _collect(camera_native,planes,true)
+	if not result.available: return result
+	var candidates: Array[Dictionary] = []
+	for visit in result.node_indices.size():
+		var index: int = result.node_indices[visit]
+		if not parts_by_node.has(index): continue
+		var parts: Variant = parts_by_node[index]
+		if not parts is PackedInt64Array:
+			return {"available":false,"reason":"native-bsp-part-order-unavailable"}
+		if parts.is_empty(): continue
+		candidates.append({"node":index,"plane_indices":PackedInt32Array(result.callback_plane_indices[visit]),"parts":parts})
+	result.candidates = candidates
+	return result
+
 func export_tree() -> Dictionary:
 	return {"root":_root,"key":_key.duplicate(),"nodes":_nodes.duplicate(true)}

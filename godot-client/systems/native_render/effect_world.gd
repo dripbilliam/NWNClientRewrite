@@ -4,20 +4,28 @@ extends "res://systems/visual_world.gd"
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Definition=preload("res://systems/native_data/visual_definition.gd")
 const NativeModel=preload("res://systems/native_render/effect_model.gd")
+const StockShadowModel=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Routing=preload("res://systems/native_data/object_visual_route.gd")
 const AreaDefinition=preload("res://systems/native_data/area_visual_definition.gd")
 const PresentationLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
+const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
+const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
 var reuse_selection_inputs:=not OS.get_cmdline_user_args().has("--effect-inputs=reference")
 var selection_owner_projections:=0
 var selection_presentation_projections:=0
 var world
+var high_quality_visuals := true
 var assets
 var tables: Dictionary={}
 var jobs: Dictionary={}
 var bundles: Dictionary={}
 var requested: Dictionary={}
 var records: Dictionary={}
+var _stock_shadow_area_models: Dictionary={}
+var _stock_shadow_no_caster_models: Dictionary={}
+var _stock_shadow_projectile_models: Dictionary={}
 var queue: Array=[]
 var last_serial:=-1
 var known: Dictionary={}
@@ -39,6 +47,11 @@ var script_sounds
 var history: Array=[]
 var delivery:={"received":0,"stale":0,"overflow":0,"prepared":0}
 var perception_visuals
+var actor_gore_profiles: Dictionary={}
+var actor_chunk_requests: Array[Dictionary]=[]
+var actor_gore_waiters: Array[Dictionary]=[]
+var actor_program_materials: Dictionary={}
+var actor_program_waiters: Dictionary={}
 func _selection_view_gate() -> bool:
 	var reference: WeakRef=world.get_meta("native_focus_light_owner") if world.has_meta("native_focus_light_owner") else null
 	var owner=reference.get_ref() if reference!=null else null
@@ -59,6 +72,8 @@ func configure(owner) -> void:
 	projectiles=preload("res://systems/native_render/projectile_world.gd").new(); add_child(projectiles); projectiles.configure(self)
 	casts=preload("res://systems/native_render/cast_visual_world.gd").new(); casts.configure(self)
 	blood=preload("res://systems/native_render/blood_world.gd").new(); blood.configure(self)
+	if world.has_signal("instance_removed"): world.instance_removed.connect(retire_actor_gore_profile)
+	if world.has_signal("instance_ready"): world.instance_ready.connect(rebind_actor_program_texture)
 	parries=preload("res://systems/native_render/parry_world.gd").new(); parries.configure(self)
 	special_attacks=preload("res://systems/native_render/special_attack_world.gd").new(); special_attacks.configure(self)
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
@@ -80,6 +95,14 @@ func prepared(id: int,result: Dictionary) -> void:
 		else: diagnose("projectile.table-unavailable",str(result.error),0)
 		return
 	if job.kind=="audio": world_audio.resource_ready(int(job.id),result); return
+	if job.kind=="actor-program-material":
+		actor_program_materials[job.name]=result
+		var waiting: Dictionary=actor_program_waiters.get(job.name,{})
+		actor_program_waiters.erase(job.name)
+		for request: Dictionary in waiting.values():
+			var outcome:=publish_actor_program_texture(request.lease,job.name,result)
+			if not outcome.available: diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
+		return
 	if job.kind=="table":
 		if str(result.get("error","")).is_empty(): tables[job.name]=result.value
 		else: diagnose("visual.table-unavailable",str(job.name)+": "+str(result.error),0)
@@ -134,6 +157,195 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 			_:accepted=false
 		if not accepted:return {"available":false,"reason":"Unsupported native alpha command: "+str(command.kind)}
 	return {"available":true,"attachment_scope":"base model; child propagation remains explicit","scene_detach_parity":false}
+func retire_actor_gore_profile(actor_id: int) -> void:
+	if not actor_gore_profiles.has(actor_id): return
+	var object_value: Variant=object(actor_id)
+	var profile: Dictionary=actor_gore_profiles[actor_id]
+	if object_value==null or int(object_value.get("nativeLifetime",0))!=profile.lifetime or PresentationLifetime.token(object_value)!=profile.presentation:
+		actor_gore_profiles.erase(actor_id)
+func rebind_actor_program_texture(actor_id: int,_object: Dictionary,instance: Node3D) -> void:
+	retire_actor_gore_profile(actor_id)
+	if not actor_gore_profiles.has(actor_id): return
+	var profile: Dictionary=actor_gore_profiles[actor_id]
+	if profile.model!=instance.get_instance_id():
+		profile.model=instance.get_instance_id()
+		profile.materials.clear()
+	var result:=request_actor_program_texture(actor_id,instance,profile,0)
+	if not result.available: diagnose("visual.actor-program-unavailable",str(result.reason),0)
+func request_actor_program_texture(actor_id: int,model: Node3D,profile: Dictionary,effect_id: int) -> Dictionary:
+	var name:=str(profile.state.texture).to_lower()
+	if name.is_empty(): return {"available":true}
+	var lease:=GoreModel.capture(world,actor_id,model)
+	if lease.is_empty(): return {"available":false,"reason":"Texture override target retired before preparation"}
+	if actor_program_materials.has(name): return publish_actor_program_texture(lease,name,actor_program_materials[name])
+	if not actor_program_waiters.has(name):
+		var job: int=assets.request(name,2072,"programmed-material")
+		if job<0: return {"available":false,"reason":assets.failure}
+		jobs[job]={"kind":"actor-program-material","name":name}
+		actor_program_waiters[name]={}
+	actor_program_waiters[name][actor_id]={"lease":lease,"effect":effect_id}
+	return {"available":true}
+func publish_actor_program_texture(lease: Dictionary,name: String,record: Dictionary) -> Dictionary:
+	if not GoreModel.current(world,lease) or not actor_gore_profiles.has(lease.actor): return {"available":true}
+	var profile: Dictionary=actor_gore_profiles[lease.actor]
+	if str(profile.state.texture).to_lower()!=name: return {"available":true}
+	if not str(record.get("error","")).is_empty(): return {"available":false,"reason":record.error}
+	var model: Node3D=lease.expected.get_ref()
+	if not ActorProgramMaterial.replace(model,world.pool,record,profile.materials):
+		return {"available":false,"reason":"Actor model has no supported private stock texture receiver"}
+	return {"available":true}
+func actor_gore_program(effect_id: int,actor_id: int,token: int,type: int,program: Dictionary,active: bool) -> Dictionary:
+	if closed or token!=0 or not entries.has(effect_id): return {"available":false,"reason":"Actor program lifetime is unavailable"}
+	var entry: Dictionary=entries[effect_id]
+	if int(entry.actor)!=actor_id or int(entry.privateToken)!=token or not _bound(entry):
+		return {"available":false,"reason":"Actor program target has retired"}
+	var actor: Dictionary=world.desired[actor_id].object
+	if type in [8,9]:
+		if not active: return {"available":true}
+		var request:={"effect":effect_id,"actor":actor_id,"type":type,"lifetime":PresentationLifetime.token(actor),
+			"receipt":records[effect_id].get("bodyPartsReceipt",{})}
+		if not actor_gore_waiters.any(func(waiting):return waiting.actor==actor_id):
+			var outcome:=apply_actor_gore_request(request)
+			if not outcome.get("waiting",false): return outcome
+		if actor_gore_waiters.size()>=512: return {"available":false,"reason":"Programmed model admission queue is full"}
+		actor_gore_waiters.append(request)
+		return {"available":true}
+	var model:=host(actor_id)
+	if not is_instance_valid(model) or model.get("retired")==true or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):
+		return {"available":false,"reason":"Actor program target model has not been admitted"}
+	var creature:=int(actor.objectType)==5
+	retire_actor_gore_profile(actor_id)
+	var profile: Dictionary=actor_gore_profiles.get(actor_id,{})
+	var state: Dictionary=profile.get("state",ActorGoreProgram.empty())
+	if type==1:
+		if profile.is_empty():
+			if not active: return {"available":true}
+			profile={"lifetime":int(actor.get("nativeLifetime",0)),"presentation":PresentationLifetime.token(actor),"state":state,"model":model.get_instance_id(),"materials":{}}
+			actor_gore_profiles[actor_id]=profile
+		elif profile.model!=model.get_instance_id():
+			profile.model=model.get_instance_id()
+			profile.materials.clear()
+		if active:
+			ActorGoreProgram.activate(state,program,creature)
+		else:
+			ActorProgramMaterial.restore(profile.materials)
+			var previous:=ActorGoreProgram.deactivate(state,int(program.id))
+			if previous!=0: ActorGoreProgram.activate(state,state.rows[previous],creature)
+		return request_actor_program_texture(actor_id,model,profile,effect_id)
+	return {"available":false,"reason":"Unknown actor appearance program"}
+
+func apply_actor_gore_request(request: Dictionary) -> Dictionary:
+	var actor_id:=int(request.actor)
+	if closed or world.closed or world.retiring or not world.desired.has(actor_id): return {"available":true}
+	var actor: Dictionary=world.desired[actor_id].object
+	if PresentationLifetime.token(actor)!=request.lifetime: return {"available":true}
+	var receipt: Dictionary=request.receipt
+	var revision:=GoreModel.body_parts_revision(actor)
+	var expired_write:=false
+	if not receipt.is_empty():
+		var received_revision:=GoreModel.sequence(receipt.get("revision"))
+		var disclosure:=GoreModel.sequence(receipt.get("disclosure"))
+		if received_revision<0 or disclosure<0 or disclosure!=GoreModel.sequence(actor.get("clientKnownLifetime")):
+			return {"available":true}
+		if received_revision>revision: return {"waiting":true}
+		expired_write=received_revision<revision
+	var model:=host(actor_id)
+	var model_exists: bool=is_instance_valid(model) and not model.is_queued_for_deletion() and model.get("retired")!=true
+	var model_current: bool=model_exists and world.installed.get(actor_id)==world.desired[actor_id].key
+	if not model_exists or not expired_write and not model_current:
+		if not receipt.is_empty() and not world.failed_objects.has(actor_id): return {"waiting":true}
+		return {"available":false,"reason":"Actor program target model has not been admitted"}
+	var creature:=int(actor.objectType)==5
+	retire_actor_gore_profile(actor_id)
+	var state: Dictionary=actor_gore_profiles.get(actor_id,{}).get("state",ActorGoreProgram.empty())
+	var violence: int=blood.gore() if is_instance_valid(blood) else 1
+	if int(request.type)==8:
+		if not ActorGoreProgram.unload_admitted(violence,creature,state): return {"available":true}
+		if expired_write or model.has_meta(GoreModel.UNLOADED): return {"available":true}
+		var lease:=GoreModel.capture(world,actor_id,model,true)
+		# An authored DeleteModel may follow ChunkModel while the latter
+		# waits for its c_dummy asset. Keep their physical order.
+		for index in range(actor_chunk_requests.size()-1,-1,-1):
+			var pending: Dictionary=actor_chunk_requests[index]
+			if int(pending.lease.actor)==actor_id and GoreModel.current(world,pending.lease):
+				pending.unload=true
+				return {"available":true}
+		return publish_gore_model(lease,{})
+	var appearance_id:=int(actor.get("appearance",{}).get("appearance",65535))&65535
+	var table: Dictionary=tables.get("appearance",{})
+	var size:=int(Definition.query(table,appearance_id,"sizecategory","integer").value)
+	var blood_color:=str(Definition.query(table,appearance_id,"bloodcolr","string").value)
+	var row:=ActorGoreProgram.chunk_visual(violence,int(world.area_id)>0,creature,size,blood_color,state)
+	if row<0: return {"available":true}
+	# Stock admits the standalone area visual before attempting c_dummy. A
+	# newer body publication can obsolete the write while the visual continues.
+	var lease:=GoreModel.capture(world,actor_id,model,true) if not expired_write else {}
+	if not expired_write and lease.is_empty(): return {"available":false,"reason":"Chunk target retired before its model could be captured"}
+	var impact: Array=lease.impact if not lease.is_empty() else GoreModel.impact(model,actor_id)
+	var area_effect:=create_area_visual({"visualId":row,"position":impact})
+	if not expired_write: actor_chunk_requests.append({"effect":request.effect,"lease":lease})
+	if area_effect==0: return {"available":false,"reason":"The standalone chunk visual could not be admitted"}
+	return {"available":true}
+func publish_gore_model(lease: Dictionary,bundle: Dictionary) -> Dictionary:
+	var prepared:=GoreModel.prepare(world,lease,bundle)
+	if prepared.has("error"): return {"available":false,"reason":prepared.error}
+	var replacement: Node3D=prepared.model
+	if not world.publish_programmed_actor_model(lease,replacement):
+		if is_instance_valid(replacement) and not replacement.is_queued_for_deletion(): replacement.retire()
+		return {"available":false,"reason":"Actor presentation changed before replacement publication"}
+	return {"available":true}
+func advance_actor_gore_waiters() -> void:
+	if actor_gore_waiters.is_empty(): return
+	var pending:=actor_gore_waiters
+	actor_gore_waiters=[]
+	var waiting_actors:={}
+	for request in pending:
+		var id:=int(request.actor)
+		if waiting_actors.has(id):
+			actor_gore_waiters.append(request)
+			continue
+		var outcome:=apply_actor_gore_request(request)
+		if outcome.get("waiting",false):
+			waiting_actors[id]=true
+			actor_gore_waiters.append(request)
+		elif not outcome.available:
+			diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
+func advance_gore_models() -> void:
+	advance_actor_gore_waiters()
+	if actor_chunk_requests.is_empty(): return
+	if not ensure_models({ActorGoreProgram.DUMMY_MODEL:true}):
+		if not requested.has(ActorGoreProgram.DUMMY_MODEL):
+			for request in actor_chunk_requests:
+				diagnose("visual.actor-program-unavailable","Cannot request the original c_dummy replacement model",request.effect)
+			actor_chunk_requests.clear()
+		return
+	var pending:=actor_chunk_requests
+	actor_chunk_requests=[]
+	var dummy: Dictionary=bundles[ActorGoreProgram.DUMMY_MODEL]
+	var published: Dictionary={}
+	for request: Dictionary in pending:
+		var original: Dictionary=request.lease
+		var lease:=original
+		var id:=int(lease.actor)
+		var owned: Dictionary=published.get(id,{})
+		if not owned.is_empty() and original.expected.get_ref()==owned.source and original.lifetime==owned.lifetime and original.key==owned.key and original.body_parts_revision==owned.body_parts_revision:
+			# Only a publication completed by this queue can advance another
+			# request's model pointer. An outside appearance change stays stale.
+			lease=GoreModel.capture(world,id,owned.replacement,true)
+		if not GoreModel.current(world,lease): continue
+		if not str(dummy.get("error","")).is_empty():
+			diagnose("visual.actor-program-unavailable",str(dummy.error),request.effect)
+		else:
+			var outcome:=publish_gore_model(lease,dummy)
+			if not outcome.available: diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
+		if request.get("unload",false):
+			var unloading:=GoreModel.capture(world,id,host(id),true)
+			if unloading.get("lifetime")==lease.lifetime and unloading.get("key")==lease.key and unloading.get("body_parts_revision")==lease.body_parts_revision:
+				var outcome:=publish_gore_model(unloading,{})
+				if not outcome.available: diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
+		var replacement:=host(id)
+		if is_instance_valid(replacement) and replacement!=lease.expected.get_ref():
+			published[id]={"source":original.expected.get_ref(),"replacement":replacement,"lifetime":lease.lifetime,"key":lease.key,"body_parts_revision":lease.body_parts_revision}
 func _bound(entry: Dictionary) -> bool:
 	if int(entry.privateToken)!=0: return is_instance_valid(client_dummies) and client_dummies.has(int(entry.actor),int(entry.privateToken))
 	if not world.desired.has(int(entry.actor)) or not records.has(int(entry.id)):return false
@@ -178,6 +390,27 @@ func _competing_entries(current: Dictionary) -> Array:
 	# No bound callbacks occur in the canonical projection. The same ordered
 	# fresh input walk is valid for competing removal as for normal selection.
 	return _selection_entries(int(current.actor),int(current.privateToken))
+
+func stock_selected_projection_source(world_id: int, generation: int) -> Dictionary:
+	if closed or not is_instance_valid(world) or not world.is_inside_tree() or world.get_instance_id() != world_id:
+		return {"available": false}
+	if world.closed or world.retiring or world.generation != generation or world_scope.get("ticket") != generation:
+		return {"available": false}
+	var actor: int = world.controlled_id
+	if actor >= 0:
+		if not is_instance_valid(host(actor)): return {"available": false}
+		for entry: Dictionary in _selection_entries(actor, 0):
+			var state: Dictionary = entry.runtime.state
+			if state.programType10d != 4 or state.finishedF4 or not state.attached114 or not state.shadow108:
+				continue
+			# Stock returns the first qualifying entry's Gob, even if that
+			# particular entry has no Gob. Do not advance to a later result.
+			var model: NativeModel = state.proceduralB8
+			if not is_instance_valid(model): break
+			var source := model.stock_projection_light()
+			return {"available": true, "effect": model, "light": source.light} if source.available else source
+	return {"available": true, "effect": null, "light": null}
+
 func _selection_snapshot(actor: int,token: int) -> Dictionary:
 	# This private schema has no custom bound/property providers. Subclasses
 	# keep the general path so overridden lifetime hooks cannot be bypassed.
@@ -199,6 +432,8 @@ func descriptor(id: int,token: int=0) -> Dictionary:
 	var instance:=host(id)
 	if instance==null or str(world.installed.get(id,""))!=str(world.desired[id].key): return {}
 	var object: Dictionary=world.desired[id].object; var parts: Array=[]; var name:=""
+	if instance.has_meta(GoreModel.UNLOADED):
+		return {"type":int(object.objectType),"parts":parts,"loadedName":name}
 	if instance.get("rigs")!=null:
 		var rig: Dictionary=instance.rigs.entities[id]
 		for index in rig.model_parts[0]: parts.append(rig.authored_names[int(index)])
@@ -207,24 +442,33 @@ func descriptor(id: int,token: int=0) -> Dictionary:
 		for node in instance.get("parts") if instance.get("parts") is Array else []: parts.append(str(node.get_meta("native_part_name","")))
 		name=str(instance.get_meta("native_model_name",""))
 	return {"type":int(object.objectType),"parts":parts,"loadedName":name}
-func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,token: int=0) -> void:
+func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,token: int=0,body_parts_receipt: Dictionary={}) -> void:
 	if entries.size()>=512: delivery.overflow+=1; diagnose("visual.capacity","Native physical effect list reached its admission bound",0); return
 	next_effect+=1
 	super.receive({"kind":"visual-reserve","effectId":next_effect,"actorId":actor_id,"privateToken":token,"visualId":record.visualId,"transient":transient})
 	records[next_effect]={"actor":actor_id,"lifetime":lifetime,"privateToken":token,"area":false,"record":record,"definition":{}}
 	if token==0 and world.desired.has(actor_id):records[next_effect].presentation_lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[actor_id].object)
+	if token==0 and not body_parts_receipt.is_empty():records[next_effect].bodyPartsReceipt=body_parts_receipt
 var next_effect:=0
 func object(id: int) -> Variant: return world.desired[id].object if world.desired.has(id) else null
 func ensure_models(resources: Dictionary) -> bool:
+	const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 	for name in resources:
 		if not requested.has(name):
-			var job: int=assets.request(name,2002,"actor-model")
+			var job: int=assets.request(name,2002,"actor-model",{"stock_dynamic_shadow_topology":true,"stock_effect_shadow_source_revision":1} if StockGobShadow.prepares(world.pool) else {})
 			if job>=0: requested[name]=true; jobs[job]={"kind":"model","name":name}
 	return resources.keys().all(func(name):return bundles.has(name))
 func route(event: Dictionary) -> bool:
+	var receipt: Dictionary=event.get("bodyPartsReceipt",{})
+	if not receipt.is_empty() and world.desired.has(int(event.id)):
+		var disclosure:=GoreModel.sequence(receipt.get("disclosure"))
+		var current:=GoreModel.sequence(world.desired[int(event.id)].object.get("clientKnownLifetime"))
+		# NativeLifetime can survive D/A. A newer disclosure must wait for
+		# its own snapshot rather than binding to the retained old proxy.
+		if disclosure>=0 and disclosure>current: return false
 	if event.kind=="loop":
 		for change in event.changes:
-			if change.action=="A": reserve(int(event.id),int(event.lifetime),{"visualId":change.visualId,"sourceId":change.get("target",0x7f000000),"bodyPart":0,"networkTransform":change.get("visualTransform"),"delivery":{"instant":0,"sourcePart":change.get("field8",0),"targetPart":0,"point":[0,0,0]}},false)
+			if change.action=="A": reserve(int(event.id),int(event.lifetime),{"visualId":change.visualId,"sourceId":change.get("target",0x7f000000),"bodyPart":0,"networkTransform":change.get("visualTransform"),"delivery":{"instant":0,"sourcePart":change.get("field8",0),"targetPart":0,"point":[0,0,0]}},false,0,receipt)
 			elif change.action=="D": super.receive({"kind":"visual-remove","actorId":event.id,"visualId":change.visualId})
 	elif event.kind=="instant":
 		var packet: Dictionary=event.message; var visual:=int(packet.visualId)&65535; var target:=int(packet.targetId); var source:=int(packet.get("sourceId",0x7f000000))
@@ -234,14 +478,14 @@ func route(event: Dictionary) -> bool:
 		var needs_dummy: bool=(not special and target==0x7f000000) or special and (not Routing.valid(object(source)) or not Routing.valid(object(target)))
 		if needs_dummy and not ensure_models({"c_dummy":true}): return false
 		Routing.deliver(packet,{"visualType":func(id):return Definition.query(tables.visualeffects,id,"Type_FD","string"),"object":object,"renderObject":func(actor):return actor,"createDummy":client_dummies.create,
-			"add":func(actor,record):reserve(int(actor.id),int(event.lifetime),record,true,int(actor.get("privateToken",0)))})
+			"add":func(actor,record):reserve(int(actor.id),int(event.lifetime),record,true,int(actor.get("privateToken",0)),receipt)})
 	elif event.kind=="area":
 		create_area_visual(event.message)
 	return true
 func create_area_visual(message: Dictionary) -> int:
 	if closed or not tables.has("visualeffects"): return 0
 	if entries.size()>=512: delivery.overflow+=1; return 0
-	var loader:=AreaDefinition.new(); var definition:=loader.prepare(message,tables.visualeffects)
+	var loader:=AreaDefinition.new(); var definition:=loader.prepare(message,tables.visualeffects,int(high_quality_visuals))
 	if definition.is_empty(): diagnose("visual.native-area-definition-unavailable",loader.failure,0); return 0
 	var allocation: Dictionary=client_dummies.allocate(true)
 	if allocation.is_empty(): return 0
@@ -257,6 +501,7 @@ func observe_source(id: int) -> void:
 	elif known.has(id): removed_states[id]=true
 func advance(delta: float) -> void:
 	if closed: return
+	advance_gore_models()
 	var phase:=Timing.begin()
 	casts.advance()
 	Timing.finish("effect_cast_ms",phase)
@@ -303,7 +548,10 @@ func advance(delta: float) -> void:
 	phase=Timing.begin()
 	var started:=0
 	for effect_id in records.keys():
-		if not entries.has(effect_id): records.erase(effect_id); continue
+		if not entries.has(effect_id):
+			_forget_stock_shadow_model(effect_id)
+			records.erase(effect_id)
+			continue
 		var row: Dictionary=records[effect_id]; var entry: Dictionary=entries[effect_id]
 		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and row.presentation_lifetime!=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[int(row.actor)].object):_forget(effect_id,"retired");continue
 		if int(row.privateToken)==0 and (removed_states.get(row.actor,false) or known.has(row.actor) and int(known[row.actor])!=int(row.lifetime)): _forget(effect_id,"retired"); continue
@@ -317,7 +565,9 @@ func advance(delta: float) -> void:
 				if not data.is_empty(): hosts[actor_id]=data
 			if not hosts.has(int(row.actor)): continue
 			var actor: Dictionary=client_dummies.entries[row.actor].object if int(row.privateToken)!=0 else world.desired[row.actor].object
-			var loader:=Definition.new(); row.definition=loader.prepare(actor,row.record,tables,hosts)
+			var loader:=Definition.new()
+			var violence: int=blood.gore() if is_instance_valid(blood) else 2
+			row.definition=loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence})
 			if row.definition.is_empty(): diagnose("visual.native-definition-unavailable",loader.failure,effect_id); _forget(effect_id,"failed"); continue
 		if not ensure_models(row.definition.resources): continue
 		if started>=2: continue
@@ -336,18 +586,117 @@ func advance(delta: float) -> void:
 func _forget(id: int,reason: String) -> void:
 	if entries.has(id) and reason=="failed": stats.failed+=1
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
+	_forget_stock_shadow_model(id)
 	records.erase(id); super._forget(id,reason)
+
+func _forget_stock_shadow_model(id: int) -> void:
+	_stock_shadow_area_models.erase(id)
+	_stock_shadow_no_caster_models.erase(id)
+
+func stock_shadow_no_caster_count() -> int:
+	return _stock_shadow_no_caster_models.size()+_stock_shadow_projectile_models.size()
+
+func stock_shadow_records_ready() -> bool:
+	# Every ready ID belongs to one live physical model, and removing the
+	# record or its model also removes that ID. Equal counts prove membership
+	# without scanning effect records again during lighting.
+	return not closed and queue.is_empty() and records.size()==_stock_shadow_area_models.size()+_stock_shadow_no_caster_models.size()
+
+static func _stock_shadow_terminal_particles(model: Dictionary) -> bool:
+	if model.get("classification_flags")!=1 or not model.has("model_bytes") or not model.has("raw_bytes"):return false
+	var nodes: Array=model.get("nodes",[])
+	var has_emitter:=false
+	for index in nodes.size():
+		var node: Dictionary=nodes[index]
+		if not node.mesh.is_empty() or not node.light.is_empty() or node.has("reference"):return false
+		if index==0:
+			if node.flags!=1 or node.parent!=-1:return false
+		elif node.parent<0 or node.parent>=index or nodes[node.parent].flags!=1:return false
+		if node.flags==5:
+			# PartEmitter has the nonprojecting Part slot. An authored chunk
+			# could create a separate live Gob with its own shadow geometry.
+			if node.get("emitter",{}).get("chunkname")!="":return false
+			has_emitter=true
+		elif node.flags!=1 or node.has("emitter"):return false
+	return has_emitter
+
+static func _stock_shadow_terminal_recipient(record: Dictionary,definition: Dictionary,resource: String) -> bool:
+	var delivery: Dictionary=record.get("record",{})
+	var state: Dictionary=definition.get("state",{})
+	var instant: Variant=delivery.get("delivery",{}).get("instant")
+	# An ordinary recipient plays impact, duration and cessation on the same
+	# authored slot. Procedural effects and private dummies can add geometry.
+	if record.get("privateToken",-1)!=0 or delivery.get("sourceId",0)!=Routing.INVALID \
+		or not instant is int or instant not in [0,1] or state.get("durationFc",-1)!=1-int(instant) \
+		or not definition.get("programs",{}).is_empty():
+		return false
+	var resources: Dictionary=definition.get("resources",{})
+	var slots: Array=state.get("models88",[])
+	return resources.size()==1 and resources.has(resource) and slots.size()==3 and slots.count(null)==2 and slots.any(func(slot): return slot!=null and slot.resource==resource)
+
+func _capture_stock_shadow_model(effect_id: int,resource: String,instance: Node3D) -> void:
+	if not StockShadowModel.prepares(world.pool):
+		return
+	var record: Dictionary=records.get(effect_id,{})
+	var definition: Dictionary=record.get("definition",{})
+	var area: bool=record.get("area",false)
+	if area:
+		var authored: Variant=definition.get("state",{}).get("model")
+		if authored==null or authored.resource!=resource:
+			return
+	elif not _stock_shadow_terminal_recipient(record,definition,resource):
+		return
+	if _stock_shadow_area_models.has(effect_id) or _stock_shadow_no_caster_models.has(effect_id):
+		# This record admits one model. A competing physical publication
+		# cannot retain the first model's scoped readiness.
+		_forget_stock_shadow_model(effect_id)
+		return
+	var source: Dictionary=instance.get_meta(StockShadowModel.SOURCE,{})
+	var model: Dictionary=instance.bundle_data.value
+	if source.is_empty() and _stock_shadow_terminal_particles(model):
+		_stock_shadow_no_caster_models[effect_id]=instance.get_instance_id()
+		return
+	if not area or not source.get("fixed_effect",false) or source.get("flags")!=1 or source.get("shapes",[]).is_empty() \
+		or source.get("world")!=world.get_instance_id() or source.get("generation")!=world.generation:
+		return
+	var nodes: Array=model.nodes
+	if nodes.any(func(node):return node.has("emitter") or node.has("reference") or not node.get("light",{}).is_empty()):
+		return
+	_stock_shadow_area_models[effect_id]=instance.get_instance_id()
+func capture_stock_shadow_projectile(id: int, token: int, model: Node3D) -> void:
+	if closed or not StockShadowModel.prepares(world.pool) or not is_instance_valid(model) \
+		or client_dummies.host(id,token)!=model or model.has_meta(StockShadowModel.SOURCE):
+		return
+	var model_id:=int(model.get_meta("visual_model_id",-1))
+	var publication: Dictionary=models.get(model_id,{})
+	if publication.get("model")!=model or publication.get("effect")!=id:
+		return
+	# A terminal emitter Part contributes no projector or light. Count its
+	# live model independently of recipient and area record membership.
+	if _stock_shadow_terminal_particles(model.bundle_data.value):
+		_stock_shadow_projectile_models[model_id]=true
 func create_model(effect_id: int,resource: String):
 	if not bundles.has(resource): return null
 	var began:=Timing.begin(); Timing.count("count_effect_models_created",1)
 	var instance:=NativeModel.new(); add_child(instance)
-	if not instance.load_model(bundles[resource],world.pool):
+	Timing.finish("effect_model_node_attach_ms",began)
+	var load_began:=Timing.begin()
+	var loaded:=instance.load_model(bundles[resource],world.pool)
+	Timing.finish("effect_model_load_ms",load_began)
+	if not loaded:
 		diagnose("visual.native-model-failed",instance.failure,effect_id); instance.retire(); Timing.finish("effect_model_create",began); return null
 	next_model+=1; instance.set_meta("visual_model_id",next_model); models[next_model]={"model":instance,"effect":effect_id}
+	_capture_stock_shadow_model(effect_id,resource,instance)
 	Timing.finish("effect_model_create",began)
 	return instance
 func release_model(model) -> void:
-	models.erase(int(model.get_meta("visual_model_id",-1))); model.retire()
+	var id:=int(model.get_meta("visual_model_id",-1))
+	var effect: int=models.get(id,{}).get("effect",-1)
+	var physical: int=model.get_instance_id()
+	if effect>=0 and (_stock_shadow_area_models.get(effect)==physical or _stock_shadow_no_caster_models.get(effect)==physical):
+		_forget_stock_shadow_model(effect)
+	_stock_shadow_projectile_models.erase(id)
+	models.erase(id); model.retire()
 func sample() -> Dictionary:
 	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
 func detach_prepared_data() -> Dictionary:
@@ -364,11 +713,23 @@ func close_controller(owner,phase: String) -> void:
 	var began:=Timing.begin(); owner.close(); Timing.finish("retirement_effect_"+phase,began)
 func close() -> void:
 	if closed: return
-	if perception_visuals!=null:perception_visuals.close()
+	close_controller(perception_visuals,"perception")
 	close_controller(projectiles,"projectiles"); close_controller(casts,"casts")
 	close_controller(blood,"blood"); close_controller(parries,"parries")
 	close_controller(special_attacks,"special_attacks"); close_controller(equipped_attacks,"equipped_attacks")
 	close_controller(creature_voices,"voices"); close_controller(script_sounds,"script_sounds")
+	if is_instance_valid(world) and world.has_signal("instance_removed") and world.instance_removed.is_connected(retire_actor_gore_profile):
+		world.instance_removed.disconnect(retire_actor_gore_profile)
+	if is_instance_valid(world) and world.has_signal("instance_ready") and world.instance_ready.is_connected(rebind_actor_program_texture):
+		world.instance_ready.disconnect(rebind_actor_program_texture)
 	var began:=Timing.begin(); super.close(); Timing.finish("retirement_effect_models",began)
 	close_controller(client_dummies,"dummies"); close_controller(world_audio,"audio"); close_controller(assets,"assets")
-	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); pivots={}; known.clear()
+	began=Timing.begin()
+	for profile in actor_gore_profiles.values():
+		ActorProgramMaterial.restore(profile.materials)
+	_stock_shadow_area_models.clear()
+	_stock_shadow_no_caster_models.clear()
+	_stock_shadow_projectile_models.clear()
+	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
+	actor_program_materials.clear(); actor_program_waiters.clear()
+	Timing.finish("retirement_effect_data_clear",began)

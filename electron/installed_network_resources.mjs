@@ -11,8 +11,12 @@ import {workshopContent} from './workshop_content.mjs';
 
 // Read-only installed/profile content lookup. Names are matched against a
 // directory inventory, never joined to a server-supplied filesystem path.
-export function installedNetworkResources({install,userDirectory=null,modsDirectory=null,disabledMods=[],language='en',cacheDirectory=null,reuseInstalledNWSync=true,onDiagnostic=()=>{},contentOptions={}}){
+export function installedNetworkResources({install,userDirectory=null,modsDirectory=null,disabledMods=[],language='en',legacyCodepage=0,cacheDirectory=null,reuseInstalledNWSync=true,onDiagnostic=()=>{},contentOptions={}}){
  if(typeof reuseInstalledNWSync!=='boolean')throw new Error('Invalid installed NWSync reuse setting');
+ if(!['en','de','fr','es','it','pl','jp','kr','cn'].includes(language))throw new Error('Invalid installed game language');
+ if(![0,1250,1251,1252].includes(legacyCodepage))throw new Error('Invalid installed text codepage');
+ const codepage=legacyCodepage||(language==='pl'?1250:0);
+ const textCodec=codepage===1250||codepage===1251?new TextDecoder(`windows-${codepage}`):null;
  const roots={
   nwm:[...(userDirectory?[path.join(userDirectory,'nwm')]:[]),path.join(install,'data/nwm')],
   hak:[...(userDirectory?[path.join(userDirectory,'hak')]:[]),path.join(install,'data/hk'),path.join(install,'data/hak')],
@@ -32,6 +36,7 @@ export function installedNetworkResources({install,userDirectory=null,modsDirect
   })());return cache.get(directory);
  }
  return{sourcePolicy:{reuseInstalledNWSync},setProgress:callback=>{progress=callback;},close:()=>content.close(),findManifest:(...args)=>content.findManifest(...args),
+ recordNWSyncStorage:(...args)=>content.recordStorage(...args),
  openModule:openContext,
  async waveResource(resolver,resref){
   if(!isNativeAudioResourceRef(resref))throw new Error('Invalid native WAV resource request');
@@ -56,8 +61,8 @@ export function installedNetworkResources({install,userDirectory=null,modsDirect
   let pair=[null,null];
   if(primary){const male=await table(primary),female=typeof primary==='string'?(await index(path.dirname(primary))).get(path.basename(primary).replace(/\.tlk$/i,'f.tlk').toLowerCase()):primary.female;pair=[male,female?await table(female):male];}
   const state={gender},record=createTalkRecord(),providers={override:()=>null,file:(_custom,g)=>pair[g],cached:(f,i)=>f.cache.get(i)??null,cache:(f,i,r)=>f.cache.set(i,r),warning:line=>diagnose({code:'network.talk-table-warning',reason:'Native talk-table lookup warning',line,strRef:ref}),parse:()=>{throw new Error('Network talk token override is unavailable');},size:f=>f.bytes.length,seek:(f,o)=>{f.position=o;return Number(o<=f.bytes.length);},read:(f,out,n)=>{const b=f.bytes.subarray(f.position,f.position+n);out.set(b);f.position+=b.length;return b.length;},allocate:n=>{if(n>64*1024*1024)throw new Error('Native talk-table text exceeds supported size');return{bytes:new Uint8Array(n),defined:new Uint8Array(n)};}};
-  const status=fetchTalkRecordSync(state,ref,record,0,providers);if(pair[0]&&![0,1,2,3,4].includes(pair[0].language))diagnose({code:'network.talk-table-encoding-unhandled',reason:'Non-Western network talk-table display encoding is not connected',language:pair[0].language});
-  return{status,text:decodeGffText(record.text),sound:decodeGffText(record.sound),durationBits:record.durationBits,gender:state.gender};
+  const status=fetchTalkRecordSync(state,ref,record,0,providers);if(pair[0]&&!codepage&&![0,1,2,3,4].includes(pair[0].language))diagnose({code:'network.talk-table-encoding-unhandled',reason:'Non-Western network talk-table display encoding is not connected',language:pair[0].language});
+  return{status,text:textCodec?textCodec.decode(record.text):decodeGffText(record.text),sound:decodeGffText(record.sound),durationBits:record.durationBits,gender:state.gender};
  },async languageId(){
   const file=await fs.open(path.join(install,'lang',language,'data/dialog.tlk'),'r');
   try{const header=Buffer.alloc(12),{bytesRead}=await file.read(header,0,12,0);if(bytesRead!==12||header.subarray(0,8).toString('ascii')!=='TLK V3.0')throw new Error('Native talk-table language is unavailable');return header.readUInt32LE(8);}

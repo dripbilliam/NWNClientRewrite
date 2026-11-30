@@ -86,9 +86,11 @@ func build() -> void:
 		frame.image(plan.resource,Rect2(Vector2.ZERO,plan.size),stage)
 		for tag in ["xbutton","closebutton"]:
 			var button: Button=frame.create_button(plan.entries[tag],stage,models); button.pressed.connect(view.hide)
+			view.bind_pointer_button(button)
 			if tag=="closebutton": frame.button_caption(button,owner_ui.text.raw({"strRef":int(plan.entries[tag].caption.Obj_StrRef)}))
 		if key=="item":
 			identify_button=frame.create_button(plan.entries.identifybutton,stage,models)
+			view.bind_pointer_button(identify_button)
 			frame.button_caption(identify_button,owner_ui.text.raw({"strRef":int(plan.entries.identifybutton.caption.Obj_StrRef)})); identify_button.pressed.connect(identify)
 			if owner_ui.inventory.retained_item_icons:
 				item_icon_host=ItemPanelHost.new(); stage.add_child(item_icon_host)
@@ -97,6 +99,14 @@ func build() -> void:
 		var scrollbar:=preload("res://systems/native_scrollbar.gd").new(); stage.add_child(scrollbar); scrollbars[key]=scrollbar
 		scrollbar.configure(frame,models,plan.entries.description,view.scroll,14)
 	view.title_text.mouse_filter=Control.MOUSE_FILTER_STOP; view.title_text.gui_input.connect(view._title_input)
+func has_scrollbar_pointer_capture() -> bool:
+	var bar: Control=scrollbars.get(mode)
+	return is_instance_valid(bar) and bar.has_pointer_capture()
+func reset_scrollbar_pointer_capture() -> void:
+	var bar: Control=scrollbars.get(mode)
+	if not is_instance_valid(bar):return
+	bar.cancel_drag()
+	bar.stop_repeat()
 func current_scope() -> Array: return [owner_ui.generation,owner_ui.area_id,owner_ui.controlled_id]
 func present(message: Dictionary) -> void:
 	if closed or not layout_ready or message.get("close",false): return

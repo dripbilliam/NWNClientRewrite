@@ -1,10 +1,14 @@
 extends Node
+const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
+const CameraCollision=preload("res://systems/native_render/native_camera_scene_query.gd")
 # One bounded native preparation owner per world, shared by all physical
 # references. Requests deduplicate resource reads; instantiated Parts stay private.
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Actor=preload("res://systems/native_render/actor_instance.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
+const EnvironmentShadowCasters=preload("res://systems/native_render/native_environment_shadow_casters.gd")
+var environment_shadow_casters: EnvironmentShadowCasters
 var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
 var priority_dirty:=false
@@ -91,6 +95,7 @@ func current(request: Dictionary):
 		ancestor=ancestor.get_parent()
 	return node
 func cancel_reference(reference: Node3D) -> void:
+	if reference.has_meta(CameraCollision.HIDDEN_REFERENCE):reference.remove_meta(CameraCollision.HIDDEN_REFERENCE)
 	for resource in requests.keys():
 		requests[resource]=requests[resource].filter(func(request):return request.node.get_ref()!=reference)
 		if requests[resource].is_empty():
@@ -145,10 +150,21 @@ func _profile_process(_delta: float) -> void:
 			if pool!=null and pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 			continue
 		var phase:=Profile.begin(); var model:=Actor.new()
+		# Stock ExpandReferenceParts creates a new ownerless Part tree even
+		# under the animated branch of a stamped world scene object.
+		var ancestor: Node=reference.get_parent()
+		while ancestor!=null:
+			if ancestor.has_meta(Keyhole.GEOMETRY_ORIGIN):
+				model.stock_keyhole_geometry=true
+				break
+			ancestor=ancestor.get_parent()
 		if not reference.install_model(model,generation): model.free(); stats.stale+=1; continue
 		# This ID is private to this model's rig, never a protocol/game registry ID.
 		if not model.install([{"bundle":entry.bundle,"initial_clip":"default","follow":false}],pool,0,{}):
 			reference.reject(model.failure); stats.failed+=1; stats.errors.append({"resource":entry.request.resource,"reason":model.failure}); model.free(); continue
+		CameraCollision.remember_hidden_reference(reference,model,entry.bundle,get_parent())
+		if environment_shadow_casters!=null:
+			environment_shadow_casters.track_published_reference(reference,model,entry.bundle.value)
 		published_count+=1; stats.published+=1; published.emit(reference,model)
 		if pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 		Profile.finish("native_reference_publication",phase)

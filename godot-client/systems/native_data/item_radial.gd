@@ -8,9 +8,11 @@ func text(ref: int) -> String: return rules.text.raw({"strRef":ref})
 func row(slot: int,icon: String,ref: int,action: String,payload: int=0) -> Dictionary:
 	return {"slot":slot,"icon":icon.to_lower(),"label":text(ref),"action":action,"payload":payload,"disabled":false}
 func children(id: int) -> Array:
+	return spell_child_slots(rules.row("spells",id))
+static func spell_child_slots(spell: Dictionary) -> Array:
 	# The original compacts successful numeric reads, including negative IDs.
 	# Filtering missing spells or duplicates here changes the high-WORD variant.
-	var result: Array=[]; var spell: Dictionary=rules.row("spells",id)
+	var result: Array=[]
 	for n in range(1,9):
 		var value:=Rules.number(Rules.cell(spell,"SubRadSpell"+str(n)),-2147483648)
 		if value!=-2147483648: result.append(value)

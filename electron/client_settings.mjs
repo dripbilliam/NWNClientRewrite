@@ -9,12 +9,12 @@ export async function defaultModsDirectory(install,{steamDirectory=path.join(pro
 // Only metadata leaves this main-process store. The OS-protected key is never
 // sent back to the renderer, placed in localStorage, or written as plaintext.
 export class ClientSettings{
- #file;#encryption;#windowsProtection;#default;#state;#queue=Promise.resolve();
- constructor({directory,encryption,windowsProtection=null,modsDirectory=''}){this.#file=path.join(directory,'client-settings.json');this.#encryption=encryption;this.#windowsProtection=windowsProtection;this.#default=modsDirectory;}
+ #file;#encryption;#windowsProtection;#default;#initialVersion;#state;#queue=Promise.resolve();
+ constructor({directory,encryption,windowsProtection=null,modsDirectory='',initialVersion=2}){this.#file=path.join(directory,'client-settings.json');this.#encryption=encryption;this.#windowsProtection=windowsProtection;this.#default=modsDirectory;this.#initialVersion=initialVersion;}
  async #load(){if(this.#state)return this.#state;try{const s=JSON.parse(await fs.readFile(this.#file,'utf8'));if(![1,2,3].includes(s.version)||typeof s.modsDirectory!=='string'||s.modsDirectory.length>4096||s.modsDirectory.includes('\0')||s.modsDirectory&&!path.isAbsolute(s.modsDirectory)||s.disabledMods!==undefined&&(!Array.isArray(s.disabledMods)||s.disabledMods.length>10000||s.disabledMods.some(id=>typeof id!=='string'||!/^(?:local|[0-9]{1,32})$/.test(id)))||!protectedValue(s.protectedCdKey,s.version))throw Error();
   const profiles=s.loginProfiles??[];if(!Array.isArray(profiles)||profiles.length>64||profiles.some(p=>!p||!profileId(p.id)||!profileLabel(p.label)||!playerName(p.playerName)||!protectedValue(p.protectedCdKey,s.version))||new Set(profiles.map(p=>p.id)).size!==profiles.length||s.activeProfileId!=null&&!profiles.some(p=>p.id===s.activeProfileId))throw Error();this.#state={...s,loginProfiles:profiles,activeProfileId:s.activeProfileId??null};
- }catch(error){if(error.code!=='ENOENT')throw Error('Saved client settings could not be read');this.#state={version:2,modsDirectory:this.#default,loginProfiles:[],activeProfileId:null};}return this.#state;}
- #protectionAvailable(version){return Boolean(version===3?this.#windowsProtection?.available():this.#encryption.isEncryptionAvailable());}
+ }catch(error){if(error.code!=='ENOENT')throw Error('Saved client settings could not be read');this.#state={version:this.#initialVersion,modsDirectory:this.#default,loginProfiles:[],activeProfileId:null};}return this.#state;}
+ #protectionAvailable(version){return Boolean(version===3?this.#windowsProtection?.available():this.#encryption?.isEncryptionAvailable());}
  async status(){await this.#queue;const s=await this.#load(),active=s.loginProfiles.find(p=>p.id===s.activeProfileId);return{modsDirectory:s.modsDirectory,defaultModsDirectory:this.#default,disabledMods:[...(s.disabledMods??[])],hasSavedCdKey:Boolean(active?active.protectedCdKey:s.protectedCdKey),hasLegacyCdKey:Boolean(s.protectedCdKey),protectedStorageAvailable:this.#protectionAvailable(s.version),activeProfileId:s.activeProfileId,loginProfiles:s.loginProfiles.map(({id,label,playerName,protectedCdKey})=>({id,label,playerName,hasSavedCdKey:Boolean(protectedCdKey)}))};}
  async #protect(value,version){
   const key=value.trim().toUpperCase();

@@ -1,4 +1,5 @@
 extends RefCounted
+signal stock_shader_quality_availability_changed(available: bool)
 # Native GPU resources shared by content identity, not scene instances.
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
@@ -9,6 +10,41 @@ const MeshPreparation=preload("res://systems/native_data/mesh_preparation.gd")
 const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const NativeDrawCodec=preload("res://systems/native_render/native_mesh_resource_cache.gd")
+const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
+const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
+const SpellTarget=preload("res://systems/native_render/native_target_preview_shader.gd")
+const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
+const CycleFrames=preload("res://systems/native_data/native_texture_cycle_frames.gd")
+const TextureFrameView=preload("res://systems/native_render/native_texture_frame_view.gd")
+const TextureArturoView=preload("res://systems/native_render/native_texture_arturo_view.gd")
+const PltShader=preload("res://systems/native_render/native_plt_shader.gd")
+const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
+const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
+const StockNormalDraw=preload("res://systems/native_render/native_stock_normal_draw.gd")
+const StockVertexScene=preload("res://systems/native_render/native_stock_vertex_scene.gd")
+static var _stock_plt_shader_default := false
+var _stock_plt_shader_override: Variant = null
+var _stock_plt_shader_renderer: PltShader
+var _stock_texture_cycles: Dictionary[RID,WeakRef] = {}
+var _stock_texture_cycles_by_source: Dictionary[String,WeakRef] = {}
+var _stock_texture_cycle_registrations := 0
+var _stock_texture_cycle_generation := 1
+var _stock_arturo_by_source: Dictionary[String,WeakRef] = {}
+var _stock_arturo_generation := 1
+var _stock_arturo_registrations := 0
+var _stock_bumpy_shiny_cubes: Dictionary[String,WeakRef] = {}
+var _stock_bumpy_shiny_cube_registrations := 0
+const ENVIRONMENT_SOURCE := &"nwn_creature_environment_source"
+const ENVIRONMENT_ENABLED := &"nwn_creature_environment_enabled"
+var creature_environment_mapping_enabled := EnvironmentMapping.DEFAULT
+var _environment_generation := 0
+var _environment_service: WeakRef
+var _environment_inflight := -1
+var _environment_textures: Dictionary = {}
+var _environment_refresh: Array[String] = []
+var _environment_registered := 0
+var _initial_environment_images: Dictionary = {}
+var _initial_environment_bytes := 0
 var native_draw_captures: Array=[]
 var use_prepared_geometry:=MeshPreparation.configured_enabled()
 var use_raster_upload_preparation:=RasterUpload.configured_enabled()
@@ -42,7 +78,13 @@ func _observe_scenery_budget(active: bool) -> void:
 	_scenery_budget_active=active
 	if active:_scenery_budget_activations+=1
 	else:_scenery_budget_clears+=1
-func bind_publication_world(world: Node) -> void:publication_world=weakref(world) if is_instance_valid(world) else null
+func bind_publication_world(world: Node) -> void:
+	publication_world=weakref(world) if is_instance_valid(world) else null
+	if not _stock_legacy_mapped.is_empty() and _stock_legacy_mapped.owner.get_ref()!=world: _stock_legacy_mapped.clear()
+	if _stock_live_vertex_scene!=null:
+		if not is_instance_valid(world) or _stock_live_vertex_scene.world_id!=world.get_instance_id() or _stock_live_vertex_scene.generation!=world.get("generation"):
+			_stock_live_vertex_scene.bind(0,-1)
+			_sync_stock_shader_quality()
 func publication_budget_limit_us() -> int:
 	# The ordinary policy has no world-dependent allowance to resolve.
 	if entry_publication_budget_us<=publication_budget_us and scenery_publication_budget_us<=publication_budget_us:return publication_budget_us
@@ -125,6 +167,18 @@ var unshaded := false
 var native_lighting:=false
 var native_standard:=false # Only after the active native shader profile matches.
 var native_surface_output:=false # Research carrier, never selected implicitly.
+var _stock_vertex_scene: Dictionary={}
+var _stock_reflection_source_supported:=false
+var _stock_normal_programs: Dictionary={}
+var _stock_legacy_mapped: Dictionary={}
+var _stock_live_vertex_scene: StockVertexScene
+var _stock_live_vertex_surface:=false
+var _stock_shader_quality_available:=false
+var _stock_live_vertex_catalog: WeakRef
+var _stock_live_vertex_sources: WeakRef
+var _stock_quality_materials: Dictionary[int,WeakRef]={}
+var _stock_quality_mode:=2
+var _stock_quality_bound_mode:=2
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 var picking := false
 var compact_static_parts:=OS.get_cmdline_user_args().has("--static-parts=compact")
@@ -337,18 +391,168 @@ func _take_ready_raster(key: String) -> Dictionary:
 func texture(record: Dictionary) -> Texture2D:
 	var began:=Timing.begin(); var result:=prepare_texture(record)
 	Timing.finish("publication_texture_cpu_ms",began); return result
+static func stock_plt_shaders_available() -> bool:
+	return PltShader.supports_device()
+static func set_stock_plt_shader_default(enabled: bool) -> void:
+	# All pools in the active client follow the stock process setting. Owned
+	# probes may explicitly select a mode on a particular pool.
+	_stock_plt_shader_default = enabled
+func set_stock_plt_shader_enabled(enabled: bool) -> bool:
+	if not main_thread() or (enabled and not PltShader.supports_device()):
+		return false
+	_stock_plt_shader_override = enabled
+	return true
+func stock_plt_shader_enabled() -> bool:
+	return _stock_plt_shader_default if _stock_plt_shader_override == null else _stock_plt_shader_override
+func _publish_stock_plt_texture(record: Dictionary) -> Texture2D:
+	if _stock_plt_shader_renderer==null:
+		_stock_plt_shader_renderer=PltShader.new()
+	var publication: Dictionary = _stock_plt_shader_renderer.publish(record)
+	if not publication.has("texture"):
+		failure = str(publication.get("error","Indexed palette publication did not return a texture."))
+		return null
+	return publication.texture
+func bind_creature_environment_mapping_service(assets: Node) -> void:
+	var previous = _environment_service.get_ref() if _environment_service!=null else null
+	if previous==assets:return
+	if is_instance_valid(previous):previous.environment_mapping_bound=false
+	_environment_service=weakref(assets) if is_instance_valid(assets) else null
+	_environment_inflight=-1
+	if is_instance_valid(assets):
+		assets.environment_mapping_bound=true
+		_queue_environment_images()
+		pump_creature_environment_images(assets)
+func retire_creature_environment_service(assets: Node) -> void:
+	if _environment_service!=null and _environment_service.get_ref()==assets:
+		bind_creature_environment_mapping_service(null)
+func set_creature_environment_mapping(enabled: bool) -> void:
+	if not main_thread() or creature_environment_mapping_enabled==enabled:return
+	creature_environment_mapping_enabled=enabled
+	_environment_generation+=1
+	_initial_environment_images.clear();_initial_environment_bytes=0
+	_queue_environment_images()
+	if _environment_service!=null: pump_creature_environment_images(_environment_service.get_ref())
+func _queue_environment_images() -> void:
+	_environment_refresh.clear()
+	for key in _environment_textures.keys():
+		var texture: ImageTexture=_environment_image(key)
+		if texture!=null and texture.has_meta(ENVIRONMENT_SOURCE) and bool(texture.get_meta(ENVIRONMENT_ENABLED))!=creature_environment_mapping_enabled:
+			_environment_refresh.append(key)
+func _environment_image(key: String) -> ImageTexture:
+	var reference: WeakRef=_environment_textures.get(key)
+	if reference==null:return null
+	var texture: ImageTexture=reference.get_ref()
+	if texture==null:_environment_textures.erase(key)
+	return texture
+func needs_initial_creature_environment_images() -> bool:
+	return not creature_environment_mapping_enabled
+func accept_initial_creature_environment_images(images: Dictionary) -> void:
+	if creature_environment_mapping_enabled:return
+	for key in images:
+		if _initial_environment_images.has(key):continue
+		var existing:=_environment_image(key)
+		if existing!=null and existing.has_meta(ENVIRONMENT_SOURCE):continue
+		var image: Image=images[key]
+		var bytes:=image.get_data_size()
+		if bytes>RasterUpload.MAX_JOB_BYTES:continue
+		while _initial_environment_bytes+bytes>RasterUpload.MAX_JOB_BYTES or _initial_environment_images.size()>=64:
+			_take_initial_environment_image(_initial_environment_images.keys()[0])
+		_initial_environment_images[key]=image
+		_initial_environment_bytes+=bytes
+func _take_initial_environment_image(key: String) -> Image:
+	var image: Image=_initial_environment_images.get(key)
+	if image!=null:
+		_initial_environment_bytes-=image.get_data_size()
+		_initial_environment_images.erase(key)
+	return image
+func _make_initial_environment_image(key: String,record: Dictionary) -> Image:
+	var image:=_take_initial_environment_image(key)
+	if image!=null:
+		stats["environment_initial_worker_images_used"]=int(stats.get("environment_initial_worker_images_used",0))+1
+		return image
+	# Oversized images or an in-flight settings change can miss the bounded
+	# handoff. Preserve the correct first visible image in those cases too.
+	stats["environment_initial_direct_images"]=int(stats.get("environment_initial_direct_images",0))+1
+	return EnvironmentMapping.image_for_setting(record.value,false)
+func _register_environment_image(key: String,record: Dictionary,texture: ImageTexture,uploaded_mode: bool=EnvironmentMapping.DEFAULT) -> void:
+	if not _environment_textures.has(key):
+		_environment_textures[key]=weakref(texture)
+		_environment_registered+=1
+		# Retire dead weak keys independently of changes to the setting.
+		if _environment_registered>=128:
+			_environment_registered=0
+			for old_key in _environment_textures.keys():_environment_image(old_key)
+	if record.get("stock_environment_marked",false) and not texture.has_meta(ENVIRONMENT_SOURCE):
+		# The live Basic owns source bytes only once a material marks it. The
+		# resource dies with its last rendering consumer, even after an LRU hit.
+		texture.set_meta(ENVIRONMENT_SOURCE,record.value)
+		texture.set_meta(ENVIRONMENT_ENABLED,uploaded_mode)
+		if not creature_environment_mapping_enabled and uploaded_mode:
+			var initial:=_make_initial_environment_image(key,record)
+			if initial!=null:
+				texture.update(initial)
+				texture.set_meta(ENVIRONMENT_ENABLED,false)
+		else:_take_initial_environment_image(key)
+func pump_creature_environment_images(assets: Node) -> void:
+	if _environment_inflight>=0 or not is_instance_valid(assets) or _environment_service==null or _environment_service.get_ref()!=assets:return
+	while not _environment_refresh.is_empty():
+		var key: String=_environment_refresh.back()
+		var texture:=_environment_image(key)
+		if texture!=null and texture.has_meta(ENVIRONMENT_SOURCE) and bool(texture.get_meta(ENVIRONMENT_ENABLED))!=creature_environment_mapping_enabled:
+			_environment_inflight=assets.request_environment_image(key,texture.get_meta(ENVIRONMENT_SOURCE),creature_environment_mapping_enabled,_environment_generation)
+			if _environment_inflight<0:return
+			_environment_refresh.pop_back()
+			return
+		_environment_refresh.pop_back()
+func accept_creature_environment_image(assets: Node,result: Dictionary) -> void:
+	if _environment_service==null or _environment_service.get_ref()!=assets or result.id!=_environment_inflight:return
+	_environment_inflight=-1
+	if result.generation!=_environment_generation or result.enabled!=creature_environment_mapping_enabled:return
+	var texture:=_environment_image(result.identity)
+	var image: Image=result.environment_image
+	if texture==null or image==null or texture.get_width()!=image.get_width() or texture.get_height()!=image.get_height() or texture.get_format()!=image.get_format():return
+	# Both images use the same original mip layout. ImageTexture.has_mipmaps()
+	# can report false for a texture created from a mipmapped Image.
+	texture.update(image)
+	texture.set_meta(ENVIRONMENT_ENABLED,result.enabled)
 func prepare_texture(record: Dictionary) -> Texture2D:
 	if not main_thread(): return null
-	var key := str(record.sha256)
+	var controller_key:=texture_controller_identity(record)
+	if not controller_key.is_empty():
+		if record.get("stock_texture_arturo_publication",0)==1:
+			return _prepare_stock_texture_arturo(controller_key,record)
+		return _prepare_stock_texture_cycle(controller_key,record)
+	return _prepare_raster_texture(record)
+
+func _prepare_raster_texture(record: Dictionary) -> Texture2D:
+	var raw_key := str(record.sha256)
+	var key := Cache.key(raw_key,"stock-arturo-without-mips") if record.get("stock_arturo_no_mips",false) else raw_key
+	var environment_basic := record.has("stock_environment_name")
+	var initial_low_end: bool = environment_basic and record.get("stock_environment_marked",false) and not creature_environment_mapping_enabled
 	if textures.has(key):
 		stats.texture_hits += 1; touch("texture",key)
-		if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(key)
+		if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
+		if environment_basic:_register_environment_image(key,record,textures[key])
 		return textures[key]
-	if use_worker_texture_creation and ready_worker_textures.has(key):
-		var prepared: Dictionary=ready_raster_uploads.get(key,{})
-		var precreated: ImageTexture=ready_worker_textures[key]
+	if record.has("stock_plt_shader"):
+		var generated:=_publish_stock_plt_texture(record)
+		if generated!=null:
+			if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
+			retain("texture",textures,key,generated,maximum_textures);stats.textures_created+=1
+		return generated
+	if environment_basic:
+		var existing:=_environment_image(key)
+		if existing!=null:
+			_register_environment_image(key,record,existing)
+			retain("texture",textures,key,existing,maximum_textures)
+			return existing
+	# Worker-created texture resources can be shared across world pools. A
+	# Basic subject to live setting changes needs an instance owned by its pool.
+	if not environment_basic and use_worker_texture_creation and ready_worker_textures.has(raw_key):
+		var prepared: Dictionary=ready_raster_uploads.get(raw_key,{})
+		var precreated: ImageTexture=ready_worker_textures[raw_key]
 		var valid_worker:=RasterUpload.valid(record,prepared) and precreated.get_rid().is_valid() and precreated.get_width()==int(prepared.width) and precreated.get_height()==int(prepared.height) and precreated.get_format()==int(prepared.format) and precreated.has_mipmaps()==bool(prepared.mipmaps)
-		_take_ready_raster(key)
+		_take_ready_raster(raw_key)
 		if valid_worker:
 			retain("texture",textures,key,precreated,maximum_textures);stats.textures_created+=1
 			stats["worker_textures_used"]=int(stats.get("worker_textures_used",0))+1
@@ -362,8 +566,12 @@ func prepare_texture(record: Dictionary) -> Texture2D:
 	if image_format < 0: failure = "Native upload format is unavailable"; return null
 	if mips.size() > 1 and (int(mips.back().width) != 1 or int(mips.back().height) != 1): failure = "Partial native mip chain needs completion before upload"; return null
 	var image: Image=null
-	if use_raster_upload_preparation or use_worker_texture_creation:
-		var packet:=_take_ready_raster(key)
+	if initial_low_end:
+		image=_make_initial_environment_image(key,record)
+		if image==null: failure="Marked environment raster construction failed";return null
+		if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
+	elif use_raster_upload_preparation or use_worker_texture_creation:
+		var packet:=_take_ready_raster(raw_key)
 		if not packet.is_empty():image=RasterUpload.image(record,packet)
 	if image==null:
 		if use_raster_upload_preparation or use_worker_texture_creation:raster_upload_counts.fallbacks+=1
@@ -376,24 +584,132 @@ func prepare_texture(record: Dictionary) -> Texture2D:
 			if image.decompress() != OK: failure = "Native ETC decompression failed"; return null
 			stats.native_decompressions += 1
 		if bool(data.get("generate_mips",false)) and image.generate_mipmaps() != OK: failure = "Native mip generation failed"; return null
-	else:
+	elif not initial_low_end:
 		raster_upload_counts.consumed+=1
 		stats["prepared_raster_uses"]=int(stats.get("prepared_raster_uses",0))+1
 		if image_format==Image.FORMAT_ETC:stats.native_decompressions+=1
 	var result := ImageTexture.create_from_image(image)
+	if environment_basic:_register_environment_image(key,record,result,not initial_low_end)
 	retain("texture",textures,key,result,maximum_textures); stats.textures_created += 1
 	return result
-func geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
-	var began:=Timing.begin(); var result:=prepare_geometry(source_sha,index,data,rigid_skin)
+
+static func texture_controller_identity(record: Dictionary) -> String:
+	if not record.has("stock_texture_controller_identity"):return ""
+	var profile: Dictionary=record.stock_texture_controller
+	return str(record.stock_texture_controller_identity) if profile.controller.kind=="cycle" or record.get("stock_texture_arturo_publication",0)==1 else ""
+
+func stock_texture_cycle_publication_version() -> int:
+	return TextureFrameView.native_cycle_version()
+
+func stock_texture_arturo_publication_version() -> int:
+	return TextureArturoView.native_version()
+
+func _prepare_stock_texture_arturo(identity: String, record: Dictionary) -> Texture2D:
+	var key := "stock-arturo:"+identity
+	if textures.has(key):
+		stats.texture_hits += 1
+		touch("texture",key)
+		return textures[key]
+	var reference: WeakRef = _stock_arturo_by_source.get(identity)
+	var existing: TextureArturoView = reference.get_ref() if reference!=null else null
+	if existing!=null:
+		stats.texture_hits += 1
+		retain("texture",textures,key,existing,maximum_textures)
+		return existing
+	var base := _prepare_raster_texture(record)
+	var view := TextureArturoView.create(base,record,_stock_arturo_generation) as TextureArturoView
+	if view==null:
+		return base
+	_stock_arturo_by_source[identity] = weakref(view)
+	_stock_arturo_registrations += 1
+	if _stock_arturo_registrations>=128:
+		_stock_arturo_registrations = 0
+		for source: String in _stock_arturo_by_source.keys():
+			if _stock_arturo_by_source[source].get_ref()==null:
+				_stock_arturo_by_source.erase(source)
+	retain("texture",textures,key,view,maximum_textures)
+	return view
+
+func _prepare_stock_texture_cycle(identity: String,record: Dictionary) -> Texture2D:
+	var key:="stock-cycle:"+identity
+	if textures.has(key):
+		stats.texture_hits+=1
+		touch("texture",key)
+		return textures[key]
+	var previous: WeakRef=_stock_texture_cycles_by_source.get(identity)
+	var existing: TextureFrameView=previous.get_ref() if previous!=null else null
+	if existing!=null:
+		stats.texture_hits+=1
+		retain("texture",textures,key,existing,maximum_textures)
+		return existing
+	var profile: Dictionary=record.stock_texture_controller
+	var images:=CycleFrames.build(record.value,profile,bool(profile.mipmap))
+	var frames: Array[Texture2D]=[]
+	for image: Image in images:
+		frames.append(ImageTexture.create_from_image(image))
+	var view:=TextureFrameView.create(frames) as TextureFrameView
+	if view==null:
+		failure="Original Cycle texture has no supported sampler frames"
+		return null
+	if record.get("stock_texture_cycle_publication",0)==1:
+		if not view.configure_native_cycle(float(profile.controller.fps),_stock_texture_cycle_generation):
+			failure="The native Cycle texture owner could not register the sampler"
+			return null
+	else:
+		view.configure_cycle(float(profile.controller.fps))
+	var reference: WeakRef=weakref(view)
+	_stock_texture_cycles[view.get_rid()]=reference
+	_stock_texture_cycles_by_source[identity]=reference
+	_stock_texture_cycle_registrations+=1
+	if _stock_texture_cycle_registrations>=128:
+		_stock_texture_cycle_registrations=0
+		for rid: RID in _stock_texture_cycles.keys():
+			if _stock_texture_cycles[rid].get_ref()==null:_stock_texture_cycles.erase(rid)
+		for source: String in _stock_texture_cycles_by_source.keys():
+			if _stock_texture_cycles_by_source[source].get_ref()==null:_stock_texture_cycles_by_source.erase(source)
+	retain("texture",textures,key,view,maximum_textures)
+	stats.textures_created+=1
+	return view
+
+func submit_stock_texture_bind(rid: RID,frame: int,elapsed: float,global_enabled: bool,bind_zero: bool=false) -> bool:
+	# The texture clock observes an admitted render bind for this exact RID.
+	# Preparing a material or processing a scene frame cannot advance it.
+	if bind_zero or not main_thread():return false
+	var view:=_stock_texture_cycle(rid)
+	return view!=null and view.bind_cycle(frame,elapsed,global_enabled)
+
+func set_stock_texture_bind_enabled(rid: RID,enabled: bool,global_enabled: bool) -> void:
+	if not main_thread():return
+	var view:=_stock_texture_cycle(rid)
+	if view!=null:view.set_local_animation_enabled(enabled,global_enabled)
+
+func _stock_texture_cycle(rid: RID) -> TextureFrameView:
+	var reference: WeakRef=_stock_texture_cycles.get(rid)
+	if reference==null:return null
+	var view: TextureFrameView=reference.get_ref()
+	if view==null:_stock_texture_cycles.erase(rid)
+	return view
+func geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false, stock_tangent: Dictionary={}) -> ArrayMesh:
+	var began:=Timing.begin(); var result:=prepare_geometry(source_sha,index,data,rigid_skin,stock_tangent)
 	Timing.finish("publication_mesh_cpu_ms",began); return result
 func garment_reflection(record: Dictionary) -> Texture:
 	if not record.get("cube",false): return texture(record)
 	var data: Dictionary=record.value
 	var size:=int(record.get("cube_face_size",data.width))
 	var key:="garment-cube:"+str(record.sha256)+":"+str(size)
+	var authored:=record.has("stock_cube_txi_sha256")
+	if authored:
+		key+=":authored:"+str(record.stock_cube_name)+":"+str(record.stock_cube_txi_sha256)
 	if textures.has(key):
 		stats.texture_hits+=1; touch("texture",key)
 		return textures[key]
+	if authored and _stock_bumpy_shiny_cubes.has(key):
+		var existing: Cubemap=_stock_bumpy_shiny_cubes[key].get_ref()
+		if existing!=null:
+			stats.texture_hits+=1
+			retain("texture",textures,key,existing,maximum_textures)
+			return existing
+		_stock_bumpy_shiny_cubes.erase(key)
 	var face_height:=floori(float(data.height)/6.0)
 	var strip:=Image.create_from_data(int(data.width),int(data.height),false,Image.FORMAT_RGBA8,data.mips[0].data)
 	if strip==null or strip.is_empty(): return null
@@ -410,13 +726,23 @@ func garment_reflection(record: Dictionary) -> Texture:
 		faces.append(face)
 	var result:=Cubemap.new()
 	if result.create_from_images(faces)!=OK: return null
+	if authored:
+		_stock_bumpy_shiny_cubes[key]=weakref(result)
+		_stock_bumpy_shiny_cube_registrations+=1
+		if _stock_bumpy_shiny_cube_registrations>=128:
+			_stock_bumpy_shiny_cube_registrations=0
+			for identity: String in _stock_bumpy_shiny_cubes.keys():
+				if _stock_bumpy_shiny_cubes[identity].get_ref()==null:_stock_bumpy_shiny_cubes.erase(identity)
 	retain("texture",textures,key,result,maximum_textures); stats.textures_created+=1
 	return result
-func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false) -> ArrayMesh:
+func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_skin: bool=false, stock_tangent: Dictionary={}) -> ArrayMesh:
 	if not main_thread(): return null
-	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else "")+("-pick" if picking else ""))
+	var mapped:=not stock_tangent.is_empty() and not rigid_skin
+	var key := Cache.key(source_sha,"mesh:"+str(index)+("-rigid-skin" if rigid_skin else "")+("-pick" if picking else "")+(":"+StockNormalDraw.GEOMETRY_REVISION if mapped else ""))
 	if meshes.has(key):
-		stats.mesh_hits+=1;touch("mesh",key);capture_native_geometry(source_sha,index,rigid_skin,meshes[key]);return meshes[key]
+		stats.mesh_hits+=1;touch("mesh",key)
+		if not mapped:capture_native_geometry(source_sha,index,rigid_skin,meshes[key])
+		return meshes[key]
 	var phase_began:=Timing.begin()
 	var vertices: PackedFloat32Array = data.vertices; var source_indices: PackedInt32Array = data.indices
 	if vertices.size() % 3 != 0 or source_indices.size() % 3 != 0: failure = "Invalid native mesh stream lengths"; return null
@@ -458,14 +784,23 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 		var bones:=PackedInt32Array(); var weights:=PackedFloat32Array(); bones.resize(count*4); weights.resize(count*4); bones.fill(0); weights.fill(0)
 		for vertex in count: weights[vertex*4]=1.0
 		arrays[Mesh.ARRAY_BONES]=bones; arrays[Mesh.ARRAY_WEIGHTS]=weights
+	if mapped:
+		arrays=StockNormalDraw.prepare_arrays(arrays,source_indices,stock_tangent)
+		if arrays.is_empty(): return prepare_geometry(source_sha,index,data,rigid_skin)
 	Timing.finish("publication_mesh_arrays_ms",phase_began); phase_began=Timing.begin()
 	var mesh: ArrayMesh=null
-	var native_buffers: Dictionary=data.get("native_draw_buffers",{}) if not rigid_skin else {}
+	var native_buffers: Dictionary=data.get("native_draw_buffers",{}) if not (rigid_skin or mapped) else {}
 	if not native_buffers.is_empty() and NativeDrawCodec.valid_buffers(native_buffers) and native_buffers.surfaces.size()==1 and int(native_buffers.surfaces[0].vertex_count)==count and int(native_buffers.surfaces[0].get("index_count",-1))==indices.size():
 		mesh=NativeDrawCodec.new().restore_draw_buffers(native_buffers)
 		if mesh!=null:stats.native_draw_buffer_hits=int(stats.get("native_draw_buffer_hits",0))+1
 	if mesh==null:
-		mesh=ArrayMesh.new();mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		mesh=ArrayMesh.new()
+		var format:=StockNormalDraw.ARRAY_FORMAT if mapped else 0
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},format)
+		if mapped and mesh.get_surface_count()>0:
+			mesh.set_meta("stock_normal_mapped_geometry",true)
+			if stock_tangent.source_indices.size()>count:
+				mesh.set_meta(&"stock_normal_draw_source_vertices",stock_tangent.source_indices)
 	# Optional merge workers reuse the immutable prepared CPU draw streams;
 	# retrieving them must not force a GPU buffer readback per placement.
 	if OS.get_cmdline_user_args().has("--static-scenery=merged") or OS.get_cmdline_user_args().has("--base-scenery-draw=merged"):mesh.set_meta("native_cpu_draw_streams",arrays)
@@ -479,7 +814,7 @@ func prepare_geometry(source_sha: String, index: int, data: Dictionary, rigid_sk
 	retain("mesh",meshes,key,mesh,maximum_meshes)
 	if maximum_meshes>0 and picking: pick_shapes[key]=mesh.get_meta("native_pick_shape")
 	stats.meshes_created += 1
-	capture_native_geometry(source_sha,index,rigid_skin,mesh)
+	if not mapped:capture_native_geometry(source_sha,index,rigid_skin,mesh)
 	Timing.finish("publication_mesh_cache_ms",phase_began)
 	return mesh
 static func valid_prepared(value: Dictionary,count: int,indices: int) -> bool:
@@ -508,32 +843,215 @@ func hidden_geometry(source_sha: String,index: int,data: Dictionary) -> Resource
 		while hidden_hit_geometry.size()>=maximum_meshes and not hidden_hit_order.is_empty(): hidden_hit_geometry.erase(hidden_hit_order.pop_front())
 		hidden_hit_geometry[key]=hit; hidden_hit_order.append(key)
 	return hit
-func material(part: Dictionary, raster: Dictionary = {}) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster)
+# Called only for a new, source-pinned candidate pool. The scene snapshot is
+# already in stock view-space slot order. Ordinary pools never enroll materials.
+func install_stock_shader_quality_source(catalog, scene: Dictionary) -> bool:
+	if not main_thread() or not native_lighting or not native_standard or native_surface_output: return false
+	if not materials.is_empty() or not templates.is_empty() or not _stock_vertex_scene.is_empty() or _stock_live_vertex_scene!=null: return false
+	if not StockVertexLight.valid_scene(scene) or not StockVertexLight.source_supported(catalog): return false
+	_stock_vertex_scene=scene.duplicate(true)
+	return true
+
+func install_live_stock_shader_quality(catalog, allow_native_surface: bool=false) -> bool:
+	if not main_thread() or not native_lighting or not native_standard or (native_surface_output and not allow_native_surface): return false
+	if not _stock_vertex_scene.is_empty() or catalog==null: return false
+	var sources: RefCounted=catalog.get("source_store")
+	if sources==null: return false
+	if not _stock_live_profile_matches(catalog) and not StockVertexLight.source_supported(catalog): return false
+	if _stock_live_vertex_scene==null: _stock_live_vertex_scene=StockVertexScene.new()
+	if not _stock_live_profile_matches(catalog):
+		_stock_reflection_source_supported=StockVertexReflection.source_supported(catalog)
+		_stock_normal_programs=StockNormalDraw.supported_programs(catalog)
+	_stock_live_vertex_catalog=weakref(catalog)
+	_stock_live_vertex_sources=weakref(sources)
+	_stock_live_vertex_surface=native_surface_output
+	return true
+
+func _stock_live_profile_matches(catalog) -> bool:
+	return catalog!=null and _stock_live_vertex_catalog!=null and _stock_live_vertex_catalog.get_ref()==catalog and _stock_live_vertex_sources.get_ref()==catalog.get("source_store")
+
+func bind_stock_shader_quality_world(world: Node3D) -> bool:
+	if not main_thread() or _stock_live_vertex_scene==null or not is_instance_valid(world) or publication_world==null or publication_world.get_ref()!=world: return false
+	var focus: Node=world.get("focus_lighting")
+	var epoch: int=world.get("generation")
+	var id:=world.get_instance_id()
+	if not is_instance_valid(focus) or not _stock_live_profile_matches(world.get("catalog")): return false
+	if not focus.set_stock_full_light_sink(epoch,_accept_stock_shader_quality_frame.bind(id,epoch)): return false
+	_stock_live_vertex_scene.bind(id,epoch)
+	_sync_stock_shader_quality()
+	return true
+
+func _accept_stock_shader_quality_frame(frame: Dictionary,id: int,epoch: int) -> void:
+	if _stock_live_vertex_scene==null or publication_world==null: return
+	var world: Node=publication_world.get_ref()
+	if not is_instance_valid(world) or world.get_instance_id()!=id or world.get("generation")!=epoch: return
+	var available: bool=not (world.get("closed") or world.get("retiring")) and _stock_live_profile_matches(world.get("catalog"))
+	if _stock_live_vertex_scene.receive(frame if available else {},id,epoch): _sync_stock_shader_quality()
+
+func set_stock_shader_quality(value: int) -> bool:
+	if not main_thread() or (_stock_vertex_scene.is_empty() and _stock_live_vertex_scene==null) or value<0 or value>2: return false
+	if _stock_quality_mode==value: return true
+	_stock_quality_mode=value
+	_sync_stock_shader_quality()
+	return true
+
+func stock_shader_quality_available() -> bool:
+	return _stock_shader_quality_available
+
+func stock_water_light_scene(world_id: int, generation: int) -> StockVertexScene:
+	if (not main_thread() or not native_lighting or not native_surface_output or not _stock_live_vertex_surface
+		or _stock_live_vertex_scene == null or publication_world == null):
+		return null
+	var world: Node3D = publication_world.get_ref()
+	if (not is_instance_valid(world) or not world.get_meta("native_enhanced_lighting", false)
+		or world.get("closed") or world.get("retiring") or world.get_instance_id() != world_id
+		or world.get("generation") != generation or _stock_live_vertex_scene.world_id != world_id
+		or _stock_live_vertex_scene.generation != generation):
+		return null
+	return _stock_live_vertex_scene
+
+func _sync_stock_shader_quality() -> void:
+	var available:=_stock_live_vertex_scene!=null and _stock_live_vertex_scene.ready
+	var effective:=2 if _stock_live_vertex_scene!=null and not available else _stock_quality_mode
+	if effective!=_stock_quality_bound_mode:
+		_stock_quality_bound_mode=effective
+		for id in _stock_quality_materials.keys():
+			var current = _stock_quality_materials[id].get_ref()
+			if current==null: _stock_quality_materials.erase(id)
+			else: current.set_stock_shader_quality(effective)
+	if available!=_stock_shader_quality_available:
+		_stock_shader_quality_available=available
+		stock_shader_quality_availability_changed.emit(available)
+
+func _stock_vertex_binding(part: Dictionary, raster: Dictionary, ambient: Array, emission: Array, stock_reflection: bool=false) -> Dictionary:
+	if not part.get("stock_vertex_light") is Dictionary: return {}
+	var source: Dictionary=part.stock_vertex_light
+	if _stock_live_vertex_scene!=null:
+		if not source.get("live_profile",false): return {}
+		if not stock_reflection and (source.get("program")!="vslit/fslit" or source.get("bitmap")!=raster.get("stock_vertex_txi_absent",false) or source.get("raster_sha256")!=raster.get("sha256")): return {}
+	var raw_colors: PackedByteArray=part.mesh.get("vertex_colors",PackedByteArray())
+	var vertices: PackedFloat32Array=part.mesh.vertices
+	var has_colors:=not raw_colors.is_empty() and raw_colors.size()*3==vertices.size()*4
+	if not StockVertexLight.valid_part(source,has_colors): return {}
+	var binding: Dictionary={"part":source.duplicate(),"raw_ambient":Vector3(ambient[0],ambient[1],ambient[2]),"raw_emission":Vector3(emission[0],emission[1],emission[2])}
+	if _stock_live_vertex_scene!=null: binding.scene_texture=_stock_live_vertex_scene.texture
+	else: binding.scene=_stock_vertex_scene
+	return binding
+
+func install_stock_legacy_mapped_source(world: Node3D,catalog) -> bool:
+	if not main_thread() or not native_lighting or not native_standard or not native_surface_output or unshaded \
+		or not is_instance_valid(world) or publication_world==null or publication_world.get_ref()!=world \
+		or world.get_meta("native_enhanced_lighting",false) or catalog==null or world.get("catalog")!=catalog:
+		return false
+	var source_store: RefCounted = catalog.get("source_store")
+	if source_store==null or not StockNormalDraw.source_supported(catalog): return false
+	_stock_legacy_mapped = {"owner":weakref(world),"catalog":weakref(catalog),"sources":weakref(source_store),"generation":world.get("generation")}
+	return true
+
+func stock_normal_material_path(program: String) -> String:
+	if not _stock_legacy_mapped.is_empty():
+		var world: Node3D = _stock_legacy_mapped.owner.get_ref()
+		var catalog = _stock_legacy_mapped.catalog.get_ref()
+		if catalog!=null and is_instance_valid(world) and not world.get("closed") and not world.get("retiring") \
+			and not world.get_meta("native_enhanced_lighting",false) and world.get("generation")==_stock_legacy_mapped.generation \
+			and world.get("catalog")==catalog and catalog.get("source_store")==_stock_legacy_mapped.sources.get_ref():
+			return "legacy-bake" if program==StockNormalDraw.Source.PROGRAM else ""
+		return ""
+	return "standard" if _stock_live_vertex_scene!=null and _stock_normal_programs.get(program,false) else ""
+
+func stock_normal_program_ready(program: String=StockNormalDraw.Source.PROGRAM) -> bool:
+	return not stock_normal_material_path(program).is_empty()
+
+func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_terrain: bool) -> Dictionary:
+	var source: Dictionary=part.get("stock_normal_quality",{})
+	var path := stock_normal_material_path(source.get("program",""))
+	if path.is_empty() or not native_lighting or not native_standard or unshaded or (native_surface_output and not (_stock_live_vertex_surface or path=="legacy-bake")): return {}
+	if texture_filter<0 or texture_filter>=BaseMaterial3D.TEXTURE_FILTER_MAX: return {}
+	if OS.get_cmdline_user_args().has("--static-scenery=merged") or OS.get_cmdline_user_args().has("--base-scenery-draw=merged"): return {}
+	var primary: Dictionary=textures.get(source.get("bitmap",""),{})
+	var companion: Dictionary=textures.get(source.get("normal",""),{})
+	var reflection: Dictionary=textures.get(source.get("reflection",""),{})
+	if not StockNormalDraw.source_matches(source,primary,companion,reflection) or part.get("stock_normal_tangent",{}).is_empty(): return {}
+	var detail:=texture(companion)
+	if detail==null: return {}
+	var binding:={"source":source,"detail":detail,"filter":Anisotropy.filter_for_raster(texture_filter,companion)}
+	if path=="legacy-bake": binding.legacy_bake_only=true
+	if not reflection.is_empty():
+		var environment:=garment_reflection(reflection)
+		if not environment is Texture2D:return {}
+		binding.reflection=reflection
+		binding.reflection_texture=environment
+	return binding
+
+func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
 	if not main_thread(): return null
+	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
 	var diffuse: Array = data.get("diffuse",[1.0,1.0,1.0]); var emission: Array = part.get("selfillum",[0.0,0.0,0.0]); var hint: bool = data.get("transparency_hint",false)
 	var ambient: Array=data.get("ambient",diffuse)
 	var reflection_alpha: bool = raster.get("reflection_alpha",false)
 	var reflection: Dictionary=raster.get("reflection_map",{})
+	if stock_normal.has("reflection"):
+		reflection_alpha=true
+		reflection=stock_normal.reflection
 	var garment: Dictionary=part.get("garment_material",{})
+	var stock_quality:=_stock_legacy_mapped.is_empty() and (_stock_live_vertex_scene!=null or not _stock_vertex_scene.is_empty()) and native_standard and native_lighting and not unshaded and (not native_surface_output or _stock_live_vertex_surface) and garment.is_empty()
+	var stock_source: Variant=part.get("stock_vertex_light")
+	var stock_reflection:=stock_quality and _stock_live_vertex_scene!=null and _stock_reflection_source_supported and not reflection_alpha and stock_source is Dictionary and StockVertexReflection.binding_matches(stock_source,raster)
+	if stock_reflection:
+		reflection_alpha=true
+		reflection=raster.stock_vertex_reflection_map
 	if not reflection_alpha and garment.has("reflection_map"):
 		reflection_alpha=true
 		reflection=garment.reflection_map
+	var reflection_anisotropy := Anisotropy.eligible(texture_filter,reflection)
 	var garment_blend: String=garment.get("blend","")
 	var godot_garment_shading:="unshaded" if unshaded else ("lit" if not native_lighting else "")
 	var authored_transparency: bool=garment_blend=="normal" and (garment.get("transparent",false) or (not reflection_alpha and raster.get("garment_has_alpha",false)))
 	var godot_reflection:=reflection_alpha and not native_lighting and not unshaded
+	var uses_godot_surface:=godot_reflection or (not garment_blend.is_empty() and not godot_garment_shading.is_empty())
+	var keyhole:=stock_keyhole_terrain and Keyhole.loaded() and native_lighting and not unshaded and not uses_godot_surface
 	var alpha_mode:=BaseMaterial3D.TRANSPARENCY_DISABLED
 	if garment_blend=="normal":
 		if opacity<1 or authored_transparency: alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
 	elif garment_blend=="punchthrough": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	elif garment_blend=="additive" or opacity<1 or garment.get("transparent",false) or (hint and not reflection_alpha): alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
 	elif not reflection_alpha and not raster.is_empty() and raster.value.format!="dxt1_rgb": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,texture_filter,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency])
-	if materials.has(key): stats.material_hits += 1; touch("material",key); return materials[key]
+	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,sampler,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency,reflection_anisotropy])
+	var stock_vertex_light: Dictionary={}
+	if stock_quality and (not reflection_alpha or stock_reflection) and alpha_mode!=BaseMaterial3D.TRANSPARENCY_ALPHA:
+		stock_vertex_light=_stock_vertex_binding(part,raster,ambient,emission,stock_reflection)
+		if not stock_vertex_light.is_empty():
+			var source: Dictionary=stock_vertex_light.part
+			key+="|stock-quality-vertex:"+JSON.stringify([source.static_lighting,source.uv_basis,source.discard])
+			if stock_reflection: key+="|stock-quality-reflection:"+source.txi_sha256
+	if not stock_normal.is_empty():
+		var source: Dictionary=stock_normal.source
+		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
+		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
+	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_bound_mode
+	var shiny_water: Dictionary=raster.get("stock_bumpy_shiny",{})
+	if not shiny_water.is_empty():
+		if not part.has("stock_bumpy_shiny_identity") or shiny_water.identity!=part.stock_bumpy_shiny_identity:shiny_water={}
+		else:key+="|bumpy-shiny:"+str(shiny_water.identity)
+	var controlled_texture:=texture_controller_identity(raster)
+	var controlled_reflection:=texture_controller_identity(reflection)
+	if not controlled_texture.is_empty() or not controlled_reflection.is_empty():
+		key+="|controller:"+controlled_texture+":"+controlled_reflection
+	# Stock source changes affect the compiled model program, not the textures.
+	# Keep the previous material identity on branches with no RGB mix consumer.
+	if SpellTarget.loaded() and (native_lighting and not unshaded or unshaded and not garment_blend.is_empty()):
+		key+="|target:"+SpellTarget.source_identity()
+	if keyhole:
+		key+="|keyhole:"+Keyhole.source_identity()
+	if materials.has(key):
+		if raster.get("stock_environment_marked",false):
+			var existing:=_environment_image(str(raster.sha256))
+			if existing!=null:_register_environment_image(str(raster.sha256),raster,existing)
+		stats.material_hits += 1; touch("material",key); return materials[key]
 	if not garment_blend.is_empty() or ((godot_reflection or (native_lighting and not unshaded)) and texture_filter>=0 and texture_filter<BaseMaterial3D.TEXTURE_FILTER_MAX):
 		# Publish only the final ShaderMaterial. Avoid the unused StandardMaterial
 		# CPU property bag; backend material resources are allocated lazily.
@@ -547,11 +1065,12 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
 		var corrected:=preload("res://systems/native_render/native_model_material.gd").new()
 		var reflection_texture: Texture=null
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
-		var uses_godot_surface:=godot_reflection or (not garment_blend.is_empty() and not godot_garment_shading.is_empty())
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
-			reflection_texture=garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,texture_filter,alpha_mode,ambient,emission,native_standard,2,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader)
+			reflection_texture=stock_normal.reflection_texture if stock_normal.has("reflection_texture") else garment_reflection(reflection)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
+		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
+		bind_bumpy_shiny_companion(corrected,shiny_water)
 		Timing.finish("publication_material_native_configure_ms",configure_began)
 		retain("material",materials,key,corrected,maximum_materials);stats.materials_created+=1
 		stats["direct_native_materials"]=int(stats.get("direct_native_materials",0))+1
@@ -559,7 +1078,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
 	var result := StandardMaterial3D.new()
 	result.albedo_color = Color(diffuse[0],diffuse[1],diffuse[2],opacity)
 	result.roughness = 1; result.metallic = 0; result.cull_mode = BaseMaterial3D.CULL_BACK
-	result.texture_repeat = true; result.texture_filter = texture_filter
+	result.texture_repeat = true; result.texture_filter = sampler
 	if unshaded: result.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	result.transparency=alpha_mode
 	if alpha_mode==BaseMaterial3D.TRANSPARENCY_ALPHA: result.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED
@@ -571,12 +1090,21 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}) -> Material:
 	var published: Material=result
 	if native_lighting and not unshaded:
 		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,2,native_surface_output,reflection_alpha); published=corrected
-		if native_standard and not reflection.is_empty(): corrected.reflection_texture=garment_reflection(reflection)
+		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,quality,native_surface_output,reflection_alpha,keyhole,stock_vertex_light); published=corrected
+		if not stock_vertex_light.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
+		if native_standard and not reflection.is_empty():
+			corrected.named_reflection_anisotropy=reflection_anisotropy
+			corrected.reflection_texture=garment_reflection(reflection)
 		corrected.native_world_fog=native_surface_output
 		Timing.finish("publication_material_native_configure_ms",configure_began)
+	bind_bumpy_shiny_companion(published,shiny_water)
 	retain("material",materials,key,published,maximum_materials); stats.materials_created += 1
 	return published
+func bind_bumpy_shiny_companion(material: Material, binding: Dictionary) -> void:
+	if binding.is_empty():return
+	var cube:=garment_reflection(binding.cube_resource) as Cubemap
+	if cube!=null:
+		material.set_meta("stock_bumpy_shiny_binding",{"identity":binding.identity,"primary":binding.primary,"companion":binding.companion,"cube":cube})
 func snapshot() -> Dictionary:
 	var state:=stats.duplicate()
 	state.static_part_layout="compact" if compact_static_parts else "separate"
@@ -599,6 +1127,34 @@ func snapshot() -> Dictionary:
 	if NativeDrawCache.enabled():state.native_draw_cache=NativeDrawCache.snapshot()
 	return state
 func clear() -> void:
+	bind_creature_environment_mapping_service(null)
+	if _stock_live_vertex_scene!=null:
+		_stock_live_vertex_scene.bind(0,-1)
+		_sync_stock_shader_quality()
+	if _stock_plt_shader_renderer!=null:
+		_stock_plt_shader_renderer.retire()
+		_stock_plt_shader_renderer=null
+	for reference: WeakRef in _stock_texture_cycles.values():
+		var view := reference.get_ref() as TextureFrameView
+		if view != null:
+			view.retire_native_cycle()
+	_stock_texture_cycle_generation += 1
+	_stock_texture_cycles.clear(); _stock_texture_cycles_by_source.clear(); _stock_texture_cycle_registrations=0
+	for reference: WeakRef in _stock_arturo_by_source.values():
+		var view := reference.get_ref() as TextureArturoView
+		if view!=null:
+			view.retire()
+	_stock_arturo_generation += 1
+	_stock_arturo_by_source.clear()
+	_stock_arturo_registrations = 0
+	_stock_bumpy_shiny_cubes.clear(); _stock_bumpy_shiny_cube_registrations=0
+	_stock_quality_materials.clear(); _stock_vertex_scene={}; _stock_live_vertex_scene=null; _stock_live_vertex_surface=false; _stock_reflection_source_supported=false; _stock_normal_programs.clear()
+	_stock_live_vertex_catalog=null; _stock_live_vertex_sources=null
+	_stock_legacy_mapped.clear()
+	_stock_quality_mode=2; _stock_quality_bound_mode=2
+	_environment_generation+=1
+	_environment_textures.clear();_environment_refresh.clear();_environment_registered=0
+	_initial_environment_images.clear();_initial_environment_bytes=0
 	if completion_diagnose and not completion_template_peaks.is_empty():
 		print("NWN62_TEMPLATE_SUMMARY ",JSON.stringify({"top":completion_template_peaks}))
 		completion_template_peaks.clear();completion_template_max_us=0;completion_template_logged=0

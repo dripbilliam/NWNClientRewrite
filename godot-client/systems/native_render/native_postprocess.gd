@@ -4,6 +4,9 @@ extends RefCounted
 # only, with explicit original shader-profile validation and no network work.
 const Policy=preload("res://systems/native_render/native_light_policy.gd")
 const SurfaceState=preload("res://systems/native_render/native_surface_state.gd")
+const SHARPEN_BIT := 1
+const TOON_BIT := 32
+const SUPPORTED_MASK := 61
 const MAX_LIGHTS:=128
 const FLOATS:=(9+MAX_LIGHTS*2)*4
 const SHADERS={
@@ -26,19 +29,23 @@ static func empty_frame() -> PackedFloat32Array:
 	var data:=PackedFloat32Array();data.resize(FLOATS)
 	for n in 4:row(data,5+n,Projection.IDENTITY[n])
 	return data
-static func capture(world: Node3D,area: Node,camera: Camera3D) -> Dictionary:
+static func capture(world: Node3D,area: Node,camera: Camera3D,with_contrast: bool=true) -> Dictionary:
 	if not is_instance_valid(world) or not is_instance_valid(area) or not is_instance_valid(camera) or not SurfaceState.owns(world):return {"error":"Native postprocess world/camera owner is inactive"}
 	var reference: WeakRef=world.get_meta("native_focus_light_owner",null);var focus=reference.get_ref() if reference!=null else null
 	if not is_instance_valid(focus) or focus.closed or focus.history==null or not focus.history_result.has("area_fades"):return {"error":"Native postprocess requires actual native admission/fade history"}
 	if area.camera!=camera or area.lighting_world==null or area.lighting_world.get_ref()!=world or not SurfaceState.authoritative(world):return {"error":"Native postprocess area/camera generation differs"}
-	var data:=empty_frame();var view:=camera.get_camera_transform().affine_inverse();var projection:=camera.get_camera_projection()
+	var data:=empty_frame()
+	var fog: Array=SurfaceState.packet(world)
+	row(data,3,Vector4(fog[0],fog[1],fog[2],fog[4]));data[16]=fog[5]
+	if not with_contrast:
+		return {"value":data,"lights":0}
+	var view:=camera.get_camera_transform().affine_inverse();var projection:=camera.get_camera_projection()
 	var fades: Array=focus.history_result.area_fades
 	for index in 2:
 		var name: String=["ambient","diffuse"][index];var raw: Array=focus.area.get(name,{}).get("color",[0,0,0]);var fade: float=fades[index][0]
 		var linear:=Policy.linear_rgb(raw.map(func(v):return Policy.f(v*fade)));row(data,index,Vector4(linear.x,linear.y,linear.z,0))
 	var direction: Vector3=view.basis*area.sunlight.global_basis.z if is_instance_valid(area.sunlight) and area.sunlight.light_energy!=0 else Vector3.ZERO
 	row(data,2,Vector4(direction.x,direction.y,direction.z,0))
-	var fog: Array=SurfaceState.packet(world);row(data,3,Vector4(fog[0],fog[1],fog[2],fog[4]));data[16]=fog[5]
 	for n in 4:row(data,5+n,projection[n])
 	var count:=0
 	for call in focus.history_result.calls:

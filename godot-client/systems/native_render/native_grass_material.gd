@@ -1,0 +1,36 @@
+extends RefCounted
+
+const Program := preload("res://systems/native_render/native_grass.gdshader")
+const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
+const Source := preload("res://systems/native_render/native_grass_source.gd")
+
+# The stock grass program consumes the current Scene light input and the
+# original material's two authored vectors. Distance alpha belongs to diffuse.
+static func create(atlas: Texture2D, authored: Dictionary, baked: bool) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = Program
+	material.set_shader_parameter("grass_atlas", atlas)
+	material.set_shader_parameter("grass_ambient", authored.ambient)
+	material.set_shader_parameter("grass_diffuse", authored.diffuse)
+	material.set_shader_parameter("baked_vertex_light", baked)
+	return material
+
+static func set_lighting(material: ShaderMaterial, light_inputs: Dictionary) -> void:
+	var stock_scene: Texture2D = light_inputs.get("stock_scene")
+	if stock_scene != null:
+		material.set_shader_parameter("stock_scene", stock_scene)
+		material.set_shader_parameter("stock_scene_available", true)
+		return
+	material.set_shader_parameter("stock_scene_available", false)
+	material.set_shader_parameter("area_ambient", light_inputs.ambient)
+	material.set_shader_parameter("area_diffuse", light_inputs.diffuse)
+	material.set_shader_parameter("scene_color", light_inputs.get("scene_color",Vector3.ZERO))
+	material.set_shader_parameter("gamma_exponent", light_inputs.get("gamma_exponent",2.2))
+	material.set_shader_parameter("light_rows", light_inputs.get("point_texture"))
+	material.set_shader_parameter("light_count", light_inputs.get("point_count",0))
+
+static func set_camera_fade(blades: MeshInstance3D, center: Vector3, camera: Vector3, far_squared: float) -> bool:
+	var opacity := Geometry.attenuation(center.distance_squared_to(Source.scene_to_native(camera)), far_squared)
+	blades.set_instance_shader_parameter("distance_alpha", opacity)
+	blades.visible = opacity > 0.0
+	return blades.visible

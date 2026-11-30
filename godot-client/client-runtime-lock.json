@@ -1,5 +1,5 @@
 {
-  "id": "godot-4.7.2-rig-2-scene-pack",
+  "id": "godot-4.7.2-rig-2-scene-pack-stock-log-rotation-stock-hdr-scene-target-stock-texture-draw-controller-stock-second-story-pre-water-windows-no-focus-stock-vulkan-4x-depth-stock-ordered-shadow-scoped-4x-ao-stock-msaa-water-and-actor-ao-stock-ao-grass-water-keyhole",
   "source": {
     "file": "godot-source.tar.gz",
     "url": "https://codeload.github.com/godotengine/godot/tar.gz/ed1daf0bf001b61586d9930840f2f1394092c079",
@@ -40,11 +40,66 @@
     {
       "file": "native/engine_patches/particle-pose-dirty-cache.patch",
       "sha256": "8d09eb926476a48576b202ba15fa2833622164ee3124e233169f043e87c76085"
+    },
+    {
+      "file": "native/engine_patches/stock-log-rotation.patch",
+      "sha256": "2312245a41fac7eb9f8a868e4fc0b78ce0433be7f548535bbec5f4b01180a3eb"
+    },
+    {
+      "file": "native/engine_patches/stock-hdr-scene-target.patch",
+      "sha256": "491a581c83804ddb93b7f1016d23fc29fb809c9df42e1b28580b998dc95024f4"
+    },
+    {
+      "file": "native/engine_patches/stock-texture-draw-controller.patch",
+      "sha256": "7f6c38a10dd98ece14265aaf040ed014de0b7570d91895924ff6d5197b64ee90"
+    },
+    {
+      "file": "native/engine_patches/stock-second-story-and-pre-water.patch",
+      "sha256": "616dc4ca4695e1e3452010c4fd20c0991d85b780ec9ca8c932c392f6129c04d9"
+    },
+    {
+      "file": "native/engine_patches/windows-display-no-focus.patch",
+      "sha256": "eb48364c15415103fd1d8cafcc845dfd3a6e08a0462c254178b34d2a6721f5a6"
+    },
+    {
+      "file": "native/engine_patches/stock-vulkan-4x-depth-profile.patch",
+      "sha256": "48557495abf3dad6243514a7085ff49e7f8a3e2987912958ebaf8f72c46d22cf"
+    },
+    {
+      "file": "native/engine_patches/stock-ordered-shadow-phases.patch",
+      "sha256": "90e8ab6d2262a98c8075f3b911d9cd60b159c57f5bedec065544f28d6f4e58f3"
+    },
+    {
+      "file": "native/engine_patches/stock-shadow-mesh-module.patch",
+      "sha256": "58e6c6c5769722c47a39c05eaad97e8376c6a995c8239be0d1e7739eec9482c6"
+    },
+    {
+      "file": "native/engine_patches/stock-vulkan-scoped-ao-depth.patch",
+      "sha256": "520983d57b15c9ae5299749741535a0fa255d0806adc62e56dc1fe5583c9c904"
+    },
+    {
+      "file": "native/engine_patches/stock-vulkan-msaa-water-and-actor-ao.patch",
+      "sha256": "72e4ee459b23a90089f28f82b938d673c9ae99a80a6c5d14af22a4a443fb4511"
+    },
+    {
+      "file": "native/engine_patches/stock-vulkan-ao-grass-water-keyhole.patch",
+      "sha256": "90433f7ff0a077b7bd9d208775c42b21069a46831386b3d5e17ba590ec80895e"
     }
   ],
   "buildArguments": [
-    "platform=windows", "target=template_release", "arch=x86_64", "use_mingw=yes",
-    "disable_path_overrides=no", "d3d12=no", "vulkan=yes", "opengl3=yes",
-    "accesskit=no", "angle=no", "debug_symbols=no", "optimize=speed", "lto=none", "profiler=none"
+    "platform=windows",
+    "target=template_release",
+    "arch=x86_64",
+    "use_mingw=yes",
+    "disable_path_overrides=no",
+    "d3d12=no",
+    "vulkan=yes",
+    "opengl3=yes",
+    "accesskit=no",
+    "angle=no",
+    "debug_symbols=no",
+    "optimize=speed",
+    "lto=none",
+    "profiler=none"
   ]
 }

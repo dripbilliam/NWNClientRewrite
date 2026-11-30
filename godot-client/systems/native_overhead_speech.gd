@@ -23,6 +23,7 @@ var anchor_reader:=Callable()
 var settings_reader:=Callable()
 var gui_delta_reader:=Callable()
 var pending: Dictionary={}
+var published_serials: Dictionary={}
 var before_scope: Dictionary={}
 var views: Dictionary={}
 var pool: Array=[]
@@ -59,7 +60,7 @@ func popup_expired(id: int,witness: Array,_record: Dictionary)->void:
 	var caption: Dictionary=state.speakers[id].ownerCaption;state.speakers.erase(id);awaiting_visual.erase(id);release_view(id);expired.emit(id,witness,caption);update_processing()
 func configure(parent_control: Control,text_owner,typefaces,images,resources,current: Callable,sources: Callable,anchors: Callable,settings: Callable=Callable()) -> void:
 	# Reconfiguration retires old views and their font/resource connections.
-	clear_views();state.close();pending.clear();before_scope.clear();last_received_serial=-1
+	clear_views();state.close();pending.clear();published_serials.clear();before_scope.clear();last_received_serial=-1
 	overlay=parent_control;text=text_owner;fonts=typefaces;art=images;popup_source=resources;context_reader=current;source_reader=sources;anchor_reader=anchors;settings_reader=settings;closed=false;text_revision=-1
 	process_priority=100
 	if is_instance_valid(overlay):overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.focus_mode=Control.FOCUS_NONE
@@ -133,7 +134,7 @@ func resolved_body(message: Dictionary,current: Dictionary,receipt: Dictionary={
 	if channel in TextReceipt.CHANNELS:
 		if receipt.is_empty():receipt=TextReceipt.capture(message,text,current)
 		return TextReceipt.prepare(receipt,text,current)
-	return {"ready":true,"body":text.raw(value,0),"forced":0.0}
+	return {"ready":true,"body":TextReceipt.present_literal(receipt,text.raw(value,0)),"forced":0.0}
 func resolve_pending(id: int,current: Dictionary) -> Dictionary:
 	if not pending.has(id):return {"ready":false}
 	var request: Dictionary=pending[id];var event: Dictionary=request.event;var row:=source(id)
@@ -164,10 +165,30 @@ func resolve_pending(id: int,current: Dictionary) -> Dictionary:
 	if not model.get("ready",false):return model
 	pending.erase(id)
 	if not model.get("eligible",false):return model
-	var record: Dictionary=popup_registry.caption_record(id,row) if is_instance_valid(popup_registry) and popup_registry.has_method("caption_record") and matched.get("ready",false) else {}
-	var result:=state.replace(event,model,{},float(request.elapsed),record)
+	return publish_caption(event,model,row,current,matched.get("ready",false),float(request.elapsed),int(request.get("elapsedFrame",-1)))
+func quick_chat(metadata: Dictionary,body: String,raw: PackedByteArray) -> void:
+	var current:=ensure_scope()
+	var event:=Scope.event({"nativeTextEvent":metadata},current)
+	if not event.get("ready",false) or not event.get("anchor",false):return
+	var id:=int(event.source.id)
+	if pending.has(id) and int(pending[id].event.serial)>=int(event.serial):return
+	var row:=source(id)
+	if not Scope.received_source(event,row,current).get("ready",false):return
+	var preference:=settings()
+	var model:=Rules.compose(1,5,body,"",1.0,preference.get("mode"),preference.get("largeFont")) if raw.is_empty() else Rules.caption(body,raw.size(),1.0,int(preference.mode),bool(preference.largeFont))
+	if not model.get("ready",false):return
+	if not raw.is_empty():model.rawBytes=raw
+	if publish_caption(event,model,row,current,true).get("ready",false):pending.erase(id)
+	update_processing()
+func publish_caption(event: Dictionary,model: Dictionary,row: Dictionary,current: Dictionary,matched: bool,elapsed: float=0.0,elapsed_frame: int=-1) -> Dictionary:
+	var id:=int(event.source.id)
+	# SSF/TLK preparation can finish after newer speech has already expired.
+	if int(published_serials.get(id,-1))>=int(event.serial):return {"ready":false,"retired":true}
+	var record: Dictionary=popup_registry.caption_record(id,row) if is_instance_valid(popup_registry) and popup_registry.has_method("caption_record") and matched else {}
+	var result:=state.replace(event,model,{},elapsed,record)
 	if result.get("ready",false):
-		if int(request.get("elapsedFrame",-1))==Engine.get_process_frames():state.speakers[id].popup.accountedGuiFrame=Engine.get_process_frames()
+		published_serials[id]=int(event.serial)
+		if elapsed_frame==Engine.get_process_frames():state.speakers[id].popup.accountedGuiFrame=elapsed_frame
 		if is_instance_valid(popup_registry) and popup_registry.has_method("adopt_speech") and not record.is_empty():popup_registry.adopt_speech(id,row,state.speakers[id].popup)
 		state.observe_source(id,row,current);synchronize(id,current)
 	return result
@@ -285,9 +306,9 @@ func release_view(id: int) -> void:
 	var view: Control=views[id];views.erase(id)
 	if is_instance_valid(popup_registry) and popup_registry.has_method("unbind_view"):popup_registry.unbind_view(id,"speech",view)
 	if is_instance_valid(view):view.release();view.remove_meta("speech_revision");view.remove_meta("speech_portrait");pool.append(view)
-func retire(id: int) -> void:pending.erase(id);awaiting_visual.erase(id);state.retire(id);release_view(id)
+func retire(id: int) -> void:pending.erase(id);published_serials.erase(id);awaiting_visual.erase(id);state.retire(id);release_view(id)
 func reset() -> void:
-	pending.clear();before_scope.clear();awaiting_visual.clear();state.close();last_received_serial=-1;deferred_connection=-1;text_revision=-1;projection_pending=false
+	pending.clear();published_serials.clear();before_scope.clear();awaiting_visual.clear();state.close();last_received_serial=-1;deferred_connection=-1;text_revision=-1;projection_pending=false
 	for id in views.keys():release_view(int(id))
 	update_processing()
 func clear_views() -> void:

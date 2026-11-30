@@ -17,17 +17,18 @@ var art
 var stage
 var jobs: Dictionary={}
 var row_keys: Array=[]
-var show_pregenerated:=false
+var show_pregenerated: bool:
+	get: return controller.preferences.chooser_value() if is_instance_valid(controller) else true
 var details_page:=-1
 var last_text_revision:=-1
 var portrait_identity:=""
 var stage_cached:=false
 var closed:=false
 func configure(owner) -> void:
-	controller=owner; show_pregenerated=owner.preferences.show_pregenerated
+	controller=owner
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_IGNORE
 	shell=Shell.new(); add_child(shell); shell.character_selected.connect(func(key,activate):controller.choose_native(key,activate)); shell.action_requested.connect(action)
-	shell.pregenerated_changed.connect(func(on):show_pregenerated=on; sync())
+	shell.pregenerated_changed.connect(func(on):controller.preferences.chooser_preview=on; sync())
 	return_button=shell.button(self,"Back to characters","roster"); return_button.position=Vector2(24,24); return_button.size=Vector2(220,42); return_button.hide()
 	rules.text=text; hide()
 func configure_base(_painter,source_text,_catalog,_path: String) -> void:
@@ -45,9 +46,9 @@ func table_ready(id: int,value: Dictionary) -> void:
 func _process(_delta: float) -> void:
 	if closed or not is_visible_in_tree(): return
 	if text.revision!=last_text_revision: sync()
-func available_rows() -> Array:
+func available_rows(catalog_rows: Array) -> Array:
 	var result: Array=[]
-	for data in controller.catalog_choices(text):
+	for data in catalog_rows:
 		if data.get("source")!="server" and (catalog==null or not text.tables.has("pregen")): continue
 		if not show_pregenerated and data.get("pregenerated",false): continue
 		result.append(data)
@@ -59,7 +60,8 @@ func sync() -> void:
 	if not active:
 		if is_instance_valid(stage): stage.observe([],{},false)
 		return
-	last_text_revision=text.revision; var choices:=available_rows(); var items: Array=[]; var key:=str(state.get("selected","") if state.get("selected")!=null else ""); row_keys=choices.map(func(row):return str(row.key))
+	var catalog_rows: Array=controller.catalog_choices(text)
+	last_text_revision=text.revision; var choices:=available_rows(catalog_rows); var items: Array=[]; var key:=str(state.get("selected","") if state.get("selected")!=null else ""); row_keys=choices.map(func(row):return str(row.key))
 	for data in choices:
 		var parts: Array=[]
 		for entry in data.get("classes",[]): parts.append(rules.title("classes",int(entry.id))+" "+str(int(entry.level)))
@@ -74,11 +76,11 @@ func sync() -> void:
 	if feedback.is_empty(): feedback="Preparing character data…" if not ready else "Choose a character to enter the world"
 	if details_page>=0 and not legacy_ready: feedback="Preparing character details…"
 	var pending_key: String=str(controller.native_selection.key) if controller.native_selection.get("connection")==controller.connection else ""
-	shell.present([controller.connection],items,key,capabilities,server_name,feedback,pending_key); shell.pregen.set_pressed_no_signal(show_pregenerated); shell.pregen.disabled=not ready
+	shell.present([controller.connection],items,key,capabilities,server_name,feedback,pending_key); shell.pregen.set_pressed_no_signal(show_pregenerated)
+	shell.pregen.disabled=not ready or catalog_rows.any(func(row):return row.get("source","")!="server" and not row.has("pregenerated"))
 	shell.buttons.delete.tooltip_text=delete_reason_text; shell.buttons.customize.tooltip_text="Server-vault characters cannot be customized here." if controller.selected_local_row().get("source")=="server" else "Local character customization is not migrated yet."
 	if is_instance_valid(art):
 		for row in choices: art.bind_portrait(shell.row_portraits[str(row.key)],rules.portrait({"replicated":row},1))
-	if legacy_ready: controller.native_chooser.show_pregenerated=show_pregenerated
 	var showing_details: bool=details_page>=0 and legacy_ready; shell.visible=not showing_details; return_button.visible=showing_details
 	if showing_details:
 		controller.native_chooser.automatic_selection={}
@@ -105,7 +107,8 @@ func sync_preview(key: String,choices: Array) -> void:
 		shell.portrait.show(); shell.stage_status.text="Waiting for the selected character's preview…" if not key.is_empty() else "Select a character to see their appearance"; return
 	if catalog==null: return
 	if not is_instance_valid(stage):
-		stage=Stage.new(); shell.preview_mount.add_child(stage); stage.changed.connect(stage_changed); stage.configure(catalog,cache_path)
+		stage=Stage.new(); stage.render_cloaks_query=controller.render_cloaks_query
+		shell.preview_mount.add_child(stage); stage.changed.connect(stage_changed); stage.configure(catalog,cache_path)
 	stage.observe([controller.connection,key,signature],source)
 func stage_changed(value: Dictionary) -> void:
 	shell.stage_status.text=("Last seen appearance · " if stage_cached else "")+"Drag to rotate · Wheel to zoom" if value.phase=="ready" else ("Preparing last seen appearance…" if stage_cached and value.phase=="preparing" else str(value.get("message",""))); shell.portrait.visible=value.phase!="ready"
@@ -122,7 +125,7 @@ func action(tag: String) -> void:
 			controller.sync_native()
 		"roster": details_page=-1; controller.sync_native()
 func clear_source(persist: bool=true) -> void:
-	if persist: controller.preferences.save(show_pregenerated)
+	if persist and not controller.preferences.save_chooser_preview(): push_warning(controller.preferences.failure)
 	if is_instance_valid(stage): stage.close(); stage.queue_free()
 	stage=null
 	for owner in [assets,art]:

@@ -2,7 +2,12 @@ extends "res://systems/native_render/actor_instance.gd"
 # Received non-creature animation owns private physical Parts. This neither
 # changes server state nor turns all static geometry into animated actors.
 const Names = preload("res://systems/native_data/object_animation.gd")
+const LodTiers = preload("res://systems/native_render/native_model_lod_animated_tiers.gd")
+const LodSelection = preload("res://systems/native_render/native_model_lod_instance.gd")
+const LodBounds = preload("res://systems/native_data/native_model_lod_sphere.gd")
 const CODES := [0,14,72,73,74,75,76,77,99,100,213,214,215,216,400,401,402,403,404]
+const ONCE := [14,77,99,100,213,214,215,216,400,401,402,403,404]
+var _stock_lod_tiers: LodTiers
 var received_animation := -1
 var received_speed: Variant = null
 var identified_blocker:=false
@@ -80,16 +85,90 @@ func _publish_received() -> void:
 	entry.clip_map[str(code)] = clip
 	var side_map: Dictionary = entry.side_maps.get("0", entry.clip_map)
 	side_map[str(code)] = clip
+	if _stock_lod_tiers!=null:
+		if rigs.play_native(object_id,0,clip,float(received_speed),1 if code in ONCE else 0,0.0):
+			placeable_stats.plays+=1
+		elif not placeable_stats.missing_clips.has(clip):
+			placeable_stats.missing_clips.append(clip)
+		return
 	if rigs.clip_length(object_id, code) <= 0.0:
 		if not placeable_stats.missing_clips.has(clip): placeable_stats.missing_clips.append(clip)
 		return
 	# Explicit transient codes play once; steady server state is retained.
 	# No guessed on/off transition or post-transition rest state is generated.
-	var once := code in [14,77,99,100,213,214,215,216,400,401,402,403,404]
+	var once := code in ONCE
 	# A different clip already starts at its authored pose. Force/restart would
 	# engage the clip's transition blend and leave the helper halfway underground.
 	rigs.set_playback(object_id, code, float(received_speed), not once, false)
 	placeable_stats.plays += 1
+
+func install_stock_model_lod(definition: Dictionary,alternates: Array,preferences: Callable) -> bool:
+	if retired or not preferences.is_valid() or alternates.size()!=2 or _stock_lod_tiers!=null or identified_blocker:return false
+	var primary:=LodTiers.capture_rigid(self)
+	if primary.is_empty() or received_animation<0:return false
+	var selected:=Names.name(9,received_animation)
+	if not primary.asset.nativeAnimation.clips.get(selected,{}).has("root"):return false
+	var tiers: Array[Dictionary]=[primary,{},{}]
+	var trees: Array[Node3D]=[primary.root,null,null]
+	for index in alternates.size():
+		if alternates[index]==null:continue
+		var tier:=LodTiers.capture_rigid(alternates[index])
+		if tier.is_empty():return false
+		tiers[index+1]=tier
+		trees[index+1]=tier.root
+	if trees[1]==null and trees[2]==null:return false
+	# Publication is off-tree. Preserve the already chosen ingress pose and
+	# seed one clock before alternate Parts can enter the world.
+	var model: Dictionary=rigs.entities[object_id].models[0]
+	if model.has("native_owner"):return false
+	var player: AnimationPlayer=model.player
+	var previous := {
+		"animation":player.current_animation if player!=null else "",
+		"playing":player!=null and player.is_playing(),
+		"player_time":player.current_animation_position if player!=null and not player.current_animation.is_empty() else 0.0,
+		"time":float(model.last_time),"clip":model.clip,"speed":model.speed,
+		"loop":model.loop,"serial":int(model.get("play_serial",0))}
+	var flags:=3 if received_animation in ONCE else 2
+	var presentation:=LodTiers.new()
+	if not rigs.play_native(object_id,0,selected,float(received_speed),flags,0.0) or not presentation.bind(model.native_owner,tiers):
+		if model.has("native_owner"):
+			model.native_owner.close()
+			model.erase("native_owner")
+		model.clip=previous.clip
+		model.speed=previous.speed
+		model.loop=previous.loop
+		model.last_time=previous.time
+		model.play_serial=previous.serial
+		if player!=null and not previous.animation.is_empty():
+			player.play(previous.animation,0.0)
+			player.seek(previous.player_time,true)
+			if not previous.playing:player.pause()
+		return false
+	presentation.bind_stock_shadow(self,alternates)
+	_stock_lod_tiers=presentation
+	for index in alternates.size():
+		if alternates[index]!=null:LodTiers.park_rigid(alternates[index],tiers[index+1],self)
+	var bounds: Array[Dictionary]=[]
+	bounds.assign(definition.spheres)
+	var selection:=LodSelection.new()
+	selection.configure(self,trees,bounds,definition.thresholds,preferences,_switch_stock_lod_tier,_sample_stock_lod_bounds.bind(definition.spheres))
+	return true
+
+func _sample_stock_lod_bounds(tier: int, definitions: Array) -> Dictionary:
+	if retired or _stock_lod_tiers==null or not rigs.entities.has(object_id):return {}
+	var native_owner=rigs.entities[object_id].models[0].native_owner
+	return LodBounds.evaluate(definitions[tier].animated_parts,native_owner.pose)
+
+func _switch_stock_lod_tier(tier: int) -> bool:
+	if retired or _stock_lod_tiers==null or not _stock_lod_tiers.activate(tier):return false
+	var model: Dictionary=rigs.entities[object_id].models[0]
+	rigs._emit_native_events(object_id,0,model)
+	return true
+
+func retire() -> void:
+	if _stock_lod_tiers!=null:_stock_lod_tiers.clear()
+	_stock_lod_tiers=null
+	super.retire()
 
 func snapshot_placeable() -> Dictionary:
 	return {"received_animation": received_animation, "received_speed": received_speed,"identified_original_blocker":identified_blocker,"show_blocker_diagnostic":show_blocker, "playback": rigs.playback_state(object_id, 0) if is_instance_valid(rigs) else {}, "stats": placeable_stats.duplicate(true), "retired": retired}

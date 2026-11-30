@@ -5,6 +5,7 @@ signal loaded(name: String)
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Metrics=preload("res://systems/native_data/bitmap_font.gd")
 const Binary=preload("res://systems/native_data/binary_data.gd")
+const TextEncoding=preload("res://systems/native_data/native_text_encoding.gd")
 const TtfHeight=preload("res://systems/native_data/ttf_pixel_height.gd")
 var assets
 var catalog
@@ -88,8 +89,9 @@ func prepared(id: int,result: Dictionary) -> void:
 		font.font_name=name; font.fixed_size=height; font.fixed_size_scale_mode=TextServer.FIXED_SIZE_SCALE_DISABLE; font.allow_system_fallback=false; font.generate_mipmaps=false; font.multichannel_signed_distance_field=false; font.modulate_color_glyphs=true
 		font.antialiasing=TextServer.FONT_ANTIALIASING_NONE; font.subpixel_positioning=TextServer.SUBPIXEL_POSITIONING_DISABLED; font.hinting=TextServer.HINTING_NONE
 		font.set_cache_ascent(0,height,float(data.baseline)); font.set_cache_descent(0,height,float(data.height)-float(data.baseline)); font.set_cache_scale(0,height,1.0); font.set_texture_image(0,size,0,image)
+		var legacy_map: Array=TextEncoding.codepage_table(TextEncoding.legacy_codepage).get("single",[])
 		for byte in maxi(256,glyphs.size()):
-			var code: int=Binary.CP1252_HIGH[byte-128] if byte>=128 and byte<160 else byte
+			var code: int=legacy_map[byte] if byte<legacy_map.size() else Binary.CP1252_HIGH[byte-128] if byte>=128 and byte<160 else byte
 			var glyph: Dictionary=glyphs[byte if byte<glyphs.size() else 0]
 			font.set_glyph_advance(0,height,code,Vector2(float(glyph.advance),0)); font.set_glyph_offset(0,size,code,Vector2(0,-float(data.baseline)-float(data.spacing_b))); font.set_glyph_size(0,size,code,glyph.size); font.set_glyph_uv_rect(0,size,code,glyph.rect); font.set_glyph_texture_idx(0,size,code,0)
 		fonts[name]=font; metrics[name]=data.duplicate(); metrics[name].mode="bitmap"; publish(name)

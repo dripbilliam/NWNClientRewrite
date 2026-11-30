@@ -29,6 +29,8 @@ func configure(owner) -> void:
 	inventory=owner; rules.text=owner.text_owner; policy.rules=rules
 	wheel=Radial.new(); add_child(wheel); wheel.shortcut_kind="item-radial-entry"; wheel.configure_art(inventory.frame_skin.art); wheel.request.connect(input); wheel.preview_provider=preview
 	wheel.configure_text(inventory.frame_skin.fonts)
+	var view=inventory.get("ui")
+	if is_instance_valid(view): wheel.configure_count_font(view.get("item_count_font_options"),inventory.frame_skin.fonts)
 func cancel() -> void:
 	if is_instance_valid(wheel): wheel.reset()
 	selection.clear(); lifetime.clear(); history.clear(); entries.clear(); trade=null; trade_lock.clear()
@@ -119,7 +121,7 @@ func refresh() -> void:
 	if is_instance_valid(trade) and trade.view.item_buttons.has(int(row.itemId)): texture=trade.view.item_buttons[int(row.itemId)].image.texture
 	if texture!=null:
 		inventory.frame_skin.art.bind(wheel.center_image,""); wheel.center_image.texture=texture; wheel.center_image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	for slot in entries: inventory.frame_skin.art.bind(wheel.icons[int(slot)],str(entries[slot].icon))
+	for slot in entries: wheel.bind_action_icon(int(slot),str(entries[slot].icon))
 func can_shortcut(data: Dictionary) -> bool:
 	return data.get("kind","")=="item-radial-entry" and not current_row().is_empty() and wheel.can_shortcut(data) and entries.has(int(data.get("slot",-1))) and entries[int(data.slot)].has("binding")
 func preview(slot: int,request_id: int,menu_id: int) -> Array:

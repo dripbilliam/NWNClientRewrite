@@ -8,6 +8,9 @@ signal button_sound_requested
 signal title_input(event: InputEvent)
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/entry_menu_layout.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
+const EXIT_PROMPT:=0x2844
+const SAVE_LOCAL_PROMPT:=0xe393
 var frame
 var text_owner
 var assets
@@ -34,6 +37,7 @@ var enabled: Dictionary={}
 var colors: Dictionary={}
 var scope: Array=[]
 var held: Dictionary={}
+var button_capture:=ModalButtons.new()
 var revision:=0
 var build_text:="NWN · Native Godot"
 var art_announced:=false
@@ -88,7 +92,10 @@ func build() -> void:
 		# active Sound button. Direct original-window comparison remains open.
 		if entry.get("model_deleted_after_init",false): continue
 		var button: Button=frame.create_button(entry,stage,models); buttons[tag]=button
+		if kind=="options_main" and tag in ["loadbutton","savebutton"]:
+			button.tooltip_text="Available only when the client hosts the game."
 		var caption: Label=frame.button_caption(button,caption_text(entry)); captions[tag]=caption
+		button_capture.bind(button,button_admitted.bind(tag))
 		button.button_down.connect(button_down.bind(tag))
 		button.pressed.connect(func():invoke(tag))
 	for tag in Plan.MENUS[kind].labels:
@@ -97,10 +104,11 @@ func build() -> void:
 		if entry.has("runtime_color"): label.add_theme_color_override("font_color",entry.runtime_color)
 	confirmation=Control.new(); add_child(confirmation); confirmation.mouse_filter=Control.MOUSE_FILTER_IGNORE; confirmation.size=confirm_definition.size; confirmation.position=(size-confirmation.size)*0.5
 	frame.image(confirm_definition.resource,Rect2(Vector2.ZERO,confirmation.size),confirmation)
-	confirm_body=frame.create_label(confirm_definition.entries.messagelabel,confirmation); confirm_body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; confirm_body.text=text_owner.raw({"strRef":0x2844})
+	confirm_body=frame.create_label(confirm_definition.entries.messagelabel,confirmation); confirm_body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; confirm_body.text=text_owner.raw({"strRef":EXIT_PROMPT})
 	for pair in [["okbutton",0x2052],["cancelbutton",0x2053]]:
 		var button: Button=frame.create_button(confirm_definition.entries[pair[0]],confirmation,models); frame.button_caption(button,text_owner.raw({"strRef":pair[1]})); confirm_buttons[pair[0]]=button
 		var confirm_tag: String=pair[0]
+		button_capture.bind(button,confirmation_admitted)
 		button.button_down.connect(confirmation_down.bind(confirm_tag))
 		button.pressed.connect(confirm_result.bind(confirm_tag=="okbutton"))
 	confirmation.hide()
@@ -121,6 +129,8 @@ func refresh() -> void:
 		captions[tag].add_theme_color_override("font_color",colors.get(tag,Color(0.5,0.5,0.5,1) if button.disabled else Color.WHITE))
 func button_admitted(tag: String) -> bool:
 	return not closed and layout_ready and is_visible_in_tree() and menu_admitted() and buttons.has(tag) and not buttons[tag].disabled
+func has_pointer_capture() -> bool:
+	return button_capture.active()
 func button_down(tag: String) -> void:
 	if not button_admitted(tag): return
 	held[tag]={"scope":scope.duplicate(),"revision":revision}
@@ -131,7 +141,7 @@ func invoke(tag: String) -> void:
 	if int(capture.revision)!=revision or capture.scope!=scope: return
 	action_requested.emit(tag)
 func dismiss() -> void:
-	revision+=1; cancel_confirmation()
+	revision+=1; button_capture.cancel(); cancel_confirmation()
 	# Godot4.7 visibility retirement clears press_attempt but leaves the
 	# pressed_down_with_focus latch. Disabling resets both through the public
 	# API and emits the corresponding button_up; toggled-state setters cannot
@@ -141,13 +151,15 @@ func dismiss() -> void:
 	hide()
 func release_button(button: Button) -> void:
 	var unavailable:=button.disabled; button.disabled=true; button.disabled=unavailable
-func ask_exit() -> void:
+func ask_exit(save_local: bool=false) -> void:
 	if not layout_ready or not menu_admitted() or not bool(enabled.get("exitbutton",false)): return
-	revision+=1; confirm_capture={"scope":scope.duplicate(),"revision":revision}; stage.hide(); confirmation.show()
+	revision+=1; confirm_capture={"scope":scope.duplicate(),"revision":revision,"save_local":save_local}
+	confirm_body.text=text_owner.raw({"strRef":SAVE_LOCAL_PROMPT if save_local else EXIT_PROMPT})
+	stage.hide(); confirmation.show()
 	confirmation_lease.activate(scope)
 func cancel_confirmation() -> bool:
 	var was_open:=is_instance_valid(confirmation) and confirmation.visible
-	if was_open: revision+=1
+	if was_open: revision+=1; button_capture.cancel()
 	confirmation_lease.retire()
 	confirm_capture.clear()
 	if is_instance_valid(confirmation): confirmation.hide()
@@ -158,8 +170,11 @@ func confirm_result(accepted: bool) -> void:
 	var tag: String="@okbutton" if accepted else "@cancelbutton"
 	var press: Dictionary=held.get(tag,confirm_capture); held.erase(tag)
 	var valid: bool=confirm_capture.get("scope",[])==scope and int(confirm_capture.get("revision",-1))==revision and press.get("scope",[])==scope and int(press.get("revision",-1))==revision and bool(enabled.get("exitbutton",false))
+	var save_local: bool=confirm_capture.get("save_local",false)
 	cancel_confirmation()
-	if accepted and valid: action_requested.emit("exit-confirmed")
+	if not valid: return
+	if save_local: action_requested.emit("exit-save-local" if accepted else "exit-without-save")
+	elif accepted: action_requested.emit("exit-confirmed")
 func confirmation_admitted() -> bool:
 	return not closed and is_instance_valid(confirmation) and confirmation.is_visible_in_tree() and confirmation_lease.admits()
 func confirmation_down(tag: String) -> void:

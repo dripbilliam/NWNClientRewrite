@@ -1,9 +1,10 @@
-param([switch]$ProfileOnly)
+param([switch]$ProfileOnly,[string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $project=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $name=if($ProfileOnly){'nwn-windows-profile'}else{'nwn-window-modes'}
 $source=Join-Path $project $(if($ProfileOnly){'native/windows_profile.c'}else{'native/window_modes.c'})
 $output=Join-Path $project $(if($ProfileOnly){'.tools/native-profile'}else{'.cache/native-window'})
+if($OutputDirectory){$output=[IO.Path]::GetFullPath($OutputDirectory)}
 $target=Join-Path $output ($name+'.exe')
 $library=if($ProfileOnly){'crypt32.lib'}else{'user32.lib'}
 $manifest=Join-Path $output 'build-manifest.json'

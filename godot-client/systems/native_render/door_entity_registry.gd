@@ -11,14 +11,15 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 func forget_entity(id: int) -> bool:
 	_door_targets.erase(id)
 	return super.forget_entity(id)
-func pick(camera: Camera3D,screen: Vector2) -> Dictionary:
-	var best:=super.pick(camera,screen)
+func pick(camera: Camera3D,screen: Vector2,excluded_entity: int=-1,nearest_surface: bool=false) -> Dictionary:
+	var best:=super.pick(camera,screen,excluded_entity,nearest_surface)
 	var origin:=camera.project_ray_origin(screen)
 	var end: Vector3=best.position if best.get("position") is Vector3 else origin+camera.project_ray_normal(screen)*camera.far
 	var distance:=origin.distance_squared_to(end)
 	# Pointer picking already runs at a bounded cadence. Visit only admitted
 	# doors, never scan or copy the client-known world on each frame.
 	for id in _door_targets:
+		if id==excluded_entity:continue
 		var owner: Node3D=_door_targets[id].get_ref() as Node3D
 		if not is_instance_valid(owner) or native_owners.get(id)!=owner or not entities.get(id,{}).get("eligible",false):continue
 		var hit: Dictionary=owner.call("native_door_pick",origin,end)

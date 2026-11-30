@@ -3,6 +3,7 @@ const Enhanced=preload("res://systems/native_render/native_model_material.gd")
 const StandardAlpha=preload("res://tools/native_parity/ui/actor-alpha-standard.gd")
 const EnhancedAlpha=preload("res://tools/native_parity/ui/actor-alpha-enhanced.gd")
 const State=preload("res://tools/native_parity/ui/actor-alpha-state.gd")
+const ActorMaterial=preload("res://systems/native_render/actor_program_material.gd")
 const Endpoint=preload("res://tools/native_parity/ui/actor-alpha-endpoint.gd")
 const Publication=preload("res://tools/native_parity/ui/actor-alpha-publication.gd")
 var models: Dictionary={}
@@ -41,6 +42,23 @@ func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
 	mesh.material_override=target
 	preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(mesh)
 	target.refresh_actor_alpha();return true
+func adopt_rigid_tier(previous: RefCounted, meshes: Array) -> bool:
+	if closed or previous==null or previous==self or previous.closed or not models.has(0) or not previous.models.has(0):
+		return false
+	var materials: Array[Material]=[]
+	for mesh: MeshInstance3D in meshes:
+		var material:=ActorMaterial.owned_material(mesh)
+		if material==null or material.actor_alpha_context!=previous.models[0] or not previous.endpoints.has(material.actor_alpha_endpoint):
+			return false
+		materials.append(material)
+	for material: Material in materials:
+		var endpoint: Resource=material.actor_alpha_endpoint
+		previous.endpoints.erase(endpoint)
+		endpoints.append(endpoint)
+		material.actor_alpha_context=models[0]
+		material.refresh_actor_alpha()
+	return true
+
 func set_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colour_shift: bool=true) -> bool:
 	if closed or not is_finite(value):return false
 	# Attachment propagation is explicit until native child+1c is mapped by the

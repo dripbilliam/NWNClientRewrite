@@ -1,6 +1,5 @@
 extends RefCounted
-# CVideoModePanel830160 /832d20. Data and unchanged original float policy;
-# this is not yet the visible video-settings owner or a display-mode service.
+# CVideoModePanel830160 /832d20. Authored controls and stock dimension policy.
 const Geometry=preload("res://systems/native_data/inventory_equipment_layout.gd")
 const Gui=preload("res://systems/native_data/inventory_frame_layout.gd")
 const ACTIONS={"okbutton":"0x14082f8d0","cancelbutton":"0x14082f100","applybutton":"0x14082ef60","xbutton":"0x14082f100","intdownbutton":"0x14082feb0","intupbutton":"0x14082ff20","videomodelist":"0x140832c70"}
@@ -51,6 +50,33 @@ static func display_modes(source: Array) -> Array:
 		if seen.has(label): continue
 		var value: Dictionary=row.duplicate(); value.label=label; result.append(value); seen[label]=true
 	return result
+static func mode_id(row: Dictionary) -> Array:
+	if row.is_empty(): return []
+	return [str(row.get("device","")),int(row.width),int(row.height),int(row.refresh),int(row.depth)]
+static func size_for_mode(row: Dictionary) -> Vector2i:
+	return Vector2i(int(row.get("width",0)),int(row.get("height",0)))
+static func mode_for_startup(rows: Array, desired: Vector2i, refresh: int, desktop: Dictionary) -> Dictionary:
+	if rows.is_empty(): return {}
+	var live:=size_for_mode(desktop)
+	if desired.x<=0: desired.x=live.x
+	if desired.y<=0: desired.y=live.y
+	var closest: Dictionary={}
+	var best_rank: Array=[]
+	for row: Dictionary in rows:
+		var dimensions:=size_for_mode(row)
+		var hz:=int(row.refresh)
+		if dimensions.x<800 or dimensions.y<600: continue
+		# The native nearest-mode selector 0x1400f6190 compares these
+		# unsigned distances in order, retaining SDL's first row on a tie.
+		var rank:=[absi(dimensions.x-desired.x),absi(dimensions.y-desired.y),absi(hz-refresh)]
+		if closest.is_empty() or mode_rank_precedes(rank,best_rank):
+			closest=row
+			best_rank=rank
+	return closest
+static func mode_rank_precedes(left: Array, right: Array) -> bool:
+	for index in left.size():
+		if left[index]!=right[index]: return left[index]<right[index]
+	return false
 static func desired_scale(width: int,height: int,unconstrained: bool=false) -> float:
 	if unconstrained: return 4.0
 	var available:=minf(f(f(width)/900.0),f(f(height)/700.0))

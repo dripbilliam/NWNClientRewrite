@@ -14,18 +14,35 @@ const ParticleRandom=preload("res://systems/native_render/particle_random.gd")
 const ReferenceAssets=preload("res://systems/native_render/reference_assets.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const PointWind=preload("res://systems/native_render/scene_point_wind.gd")
+const CreatureWind=preload("res://systems/native_render/native_creature_wind.gd")
+const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const ParticleMetrics=preload("res://systems/native_render/particle_metrics.gd")
 const SceneHit=preload("res://systems/native_render/projectile_scene.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
 const EntityLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const VerifiedSnapshot=preload("res://systems/native_data/world_snapshot_verified_packet.gd")
 signal instance_ready(id: int,source: Dictionary,instance)
 signal instance_removed(id: int)
 signal instance_state_changed(id: int,source: Dictionary)
+signal whirlwind_feedback(message: Dictionary, epoch: int)
 var pool:=Pool.new()
 var owns_pool:=true
+var stock_shader_quality_pilot:=false
+var stock_shader_quality_surface_pilot:=false
+var stock_legacy_mapped_bake_pilot:=false
+const StockGrassWorld := preload("res://systems/native_render/native_grass_world.gd")
+var stock_grass_source_requested := false
+var stock_grass_world: StockGrassWorld
 var point_wind
+var _creature_wind_configured := false
+var _creature_wind_mode := CreatureWind.DEFAULT_MODE
+var _creature_wind_visibility: Callable
+var _creature_wind_client_mode: Callable
+var _creature_wind_gobs: Dictionary = {}
+var _environment_shadow_casters: EnvironmentShadowCasters
+var _creature_wind_order: Array[int] = []
 var particle_metrics:=ParticleMetrics.new()
 var particle_stream_group: Node
 var catalog
@@ -33,6 +50,7 @@ var terrain
 var borders
 var borders_started:=false
 var tile_borders_enabled:=true
+var render_cloaks_query: Callable
 var border_disabled: Variant=null
 var surface
 var batches: Array=[]
@@ -79,7 +97,8 @@ var placeable_lights
 var base_draw_merge
 var base_draw_merge_enabled:=OS.get_cmdline_user_args().has("--base-scenery-draw=merged")
 func invalidate_static_draw(id: int,reason: String) -> void:
-	if is_instance_valid(base_draw_merge) and instances.has(id):preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instances[id],reason)
+	if (is_instance_valid(base_draw_merge) or has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE)) and instances.has(id):
+		preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instances[id],reason)
 func admit_static_draw(id: int) -> void:
 	if is_instance_valid(base_draw_merge) and instances.has(id):base_draw_merge.consider_instance(id,instances[id])
 func _init() -> void:
@@ -112,6 +131,8 @@ var retirement_physics_scan:=OS.get_cmdline_user_args().has("--retirement-physic
 var stats:={"errors":[],"object_errors":[],"failed_admissions":0,"replacements":0,"stale_results":0,"removed":0,"pose_updates":0,"pose_evaluations":0,"static_pose_evaluations":0,"animation_changes":0,"completed_batches":0,"movement_records":0,"stale_movement_records":0,"simulated_motion_frames":0,"batches":[],"admissions":[]}
 var opened_at:=0
 var references
+var targeting_feedback: Node3D
+var trap_presentation: Node3D
 var maximum_actor_batch:=32
 var maximum_static_batch:=64
 var maximum_base_static_batch:=64 # Separate continuing base lane; not the legacy one-shot prefetch cap.
@@ -223,6 +244,7 @@ func drive_collision_selection_snapshot() -> Dictionary:
 	return result
 var combat
 var effects
+var area_audio
 var release_started:=false
 var retired_data: Dictionary={}
 var retirement_disable_timings: Dictionary={}
@@ -299,6 +321,7 @@ func _enter_tree() -> void:
 			stats.particle_stream_failure=particle_stream_group.failure
 			if particle_mode=="cx": push_error("CX particle presentation unavailable: "+str(particle_stream_group.failure))
 	combat=preload("res://systems/native_render/combat_presentation.gd").new(); add_child(combat)
+	combat.engine.whirlwind_cue.connect(present_whirlwind_cue)
 func particle_collision_indices() -> Array:
 	if closed or retiring or not direct_particle_collision_enabled or not is_instance_valid(terrain): return []
 	var tiles=terrain.get("collision_index")
@@ -313,6 +336,10 @@ func collide_particle(start: Array,end: Array,out: Array,hit: Dictionary) -> boo
 	stats.particle_scene_hits=int(stats.get("particle_scene_hits",0))+int(result.hit)
 	if not result.hit: return false
 	out.assign(result.position); hit.normal=result.normal; return true
+func configure_stock_model_lod(preferences: Callable) -> void:
+	if is_instance_valid(terrain) or not preferences.is_valid(): return
+	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
+
 func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool=null,entry: Dictionary={}) -> void:
 	if not bool(drive_collision_configuration.valid):
 		stats.errors.append("Rejected --drive-collision: "+str(drive_collision_configuration.reason)+" (expected legacy or indexed)")
@@ -331,7 +358,13 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
 	model_environment=preload("res://systems/native_render/model_environment.gd").new(); add_child(model_environment); model_environment.configure(catalog,pool)
+	var stock_quality_bound:=false
+	if stock_shader_quality_pilot and pool.install_live_stock_shader_quality(catalog,stock_shader_quality_surface_pilot):
+		stock_quality_bound=pool.bind_stock_shader_quality_world(self)
+	var stock_legacy_mapped_bound := stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
+	references.environment_shadow_casters = _environment_shadow_casters
+	pool.bind_creature_environment_mapping_service(references.assets)
 	native_sky=preload("res://systems/native_render/sky_world.gd").new(); add_child(native_sky); native_sky.configure(self,catalog,pool,cache_path); set_meta("native_sky_owner",native_sky)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
 	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,pool,cache_path,area.get("placeableLights",[]))
@@ -339,6 +372,11 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	# latest server state, independently of immutable shared render resources.
 	pool.picking=false
 	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
+	terrain.stock_grass_source_requested = stock_grass_source_requested
+	terrain.stock_shader_quality_pilot=stock_quality_bound or stock_legacy_mapped_bound
+	terrain.environment_shadow_casters = _environment_shadow_casters
+	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):
+		terrain.stock_tile_lod_preferences = get_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE)
 	var entry_position: Variant=entry.get("position")
 	if entry_position is Array and entry_position.size()==3:
 		set_priority_origin(Vector3(float(entry_position[0]),float(entry_position[2]),-float(entry_position[1])))
@@ -348,6 +386,12 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 		if has_priority_origin: surface.set_priority_origin(priority_origin)
 		motion.height_query=surface.height)
 	terrain.open_network_area(catalog,area,pool,cache_path)
+	if stock_grass_source_requested:
+		stock_grass_world = StockGrassWorld.new()
+		add_child(stock_grass_world)
+		if not stock_grass_world.watch(self):
+			stock_grass_world.queue_free()
+			stock_grass_world = null
 	drive_collision=_new_drive_collision(); add_child(drive_collision); drive_collision.configure(self,catalog,cache_path)
 static func border_disabled_from_network(area: Dictionary) -> Variant:
 	# Original received CNWCArea+10c, not Interior or a guessed default. Older
@@ -368,6 +412,7 @@ func start_area_border() -> void:
 	# tiles/entities. Our asynchronous adaptation starts AFTER player+base-area
 	# admission so optional work cannot extend the playable-world loading gate.
 	borders=preload("res://systems/native_render/area_border_stream.gd").new();add_child(borders)
+	borders.environment_shadow_casters = _environment_shadow_casters
 	if has_priority_origin:borders.set_priority_origin(priority_origin)
 	borders.open_network(catalog,terrain.definition,{"enabled":tile_borders_enabled,"disabled":border_disabled},pool,[get_instance_id(),generation,area_id],cache_path)
 func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
@@ -478,7 +523,10 @@ func received_snapshot_active() -> bool:
 	return _received_snapshot_commit!=null and _received_snapshot_commit.active
 func received_snapshot_scope_begin(_objects: Array,_controlled: int) -> void:pass
 func received_snapshot_scope_step() -> bool:return true
-func received_snapshot_scope_end(_objects: Array,_controlled: int,_completed: bool) -> void:pass
+func received_snapshot_scope_end(objects: Array,_controlled: int,completed: bool) -> void:
+	if not completed: return
+	if is_instance_valid(targeting_feedback): targeting_feedback.observe()
+	if is_instance_valid(trap_presentation): trap_presentation.receive(objects)
 func receive(objects: Array,controlled: int) -> void:
 	var metadata: Dictionary=_staged_received_metadata if is_same(_staged_received_objects,objects) else {}
 	_staged_received_objects=[];_staged_received_metadata={}
@@ -490,6 +538,8 @@ func receive(objects: Array,controlled: int) -> void:
 	_receive_base_scenery_boundary(objects,controlled,metadata.get("rows",[]))
 	base_scenery_end_boundary()
 	_boundary_received_metadata=previous_metadata
+	if is_instance_valid(targeting_feedback): targeting_feedback.observe()
+	if is_instance_valid(trap_presentation): trap_presentation.receive(objects)
 func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows: Array=[]) -> void:
 	if closed or retiring: return
 	if continuous_base_stream:base_stream_schedule.clear()
@@ -509,7 +559,10 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 		if (prepared.pose if not prepared.is_empty() else object_pose(object)).is_empty():
 			note_omitted_base_scenery(object);continue
 		retire_replaced_lifetime(object)
-		current[int(object.id)]={"object":object,"key":prepared.key if not prepared.is_empty() else signature(object)}
+		var id:=int(object.id)
+		var key: String=prepared.key if not prepared.is_empty() else signature(object)
+		current[id]={"object":object,"key":key}
+		request_programmed_model_rebuild(id,object,key)
 		base_scenery_stamp_slot(int(object.id),current[int(object.id)])
 		base_stream_note_desired(int(object.id),current[int(object.id)])
 		if int(object.objectType)==5 and not motion.objects.has(int(object.id)):
@@ -577,6 +630,8 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 	base_scenery_begin_boundary(false)
 	_receive_delta_base_scenery_boundary(objects,removed,controlled)
 	base_scenery_end_boundary()
+	if is_instance_valid(targeting_feedback): targeting_feedback.observe()
+	if is_instance_valid(trap_presentation): trap_presentation.receive(objects, removed, true)
 func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controlled: int) -> void:
 	if closed or retiring: return
 	if not objects.is_empty() or not removed.is_empty():base_live_revision+=1
@@ -594,7 +649,9 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] or object_pose(object).is_empty():
 			note_omitted_base_scenery(object);remove[id]=true;continue
 		retire_replaced_lifetime(object)
-		var key:=signature(object); base_scenery_replace_desired(id,{"object":object,"key":key}); remove.erase(id)
+		var key:=signature(object)
+		request_programmed_model_rebuild(id,object,key)
+		base_scenery_replace_desired(id,{"object":object,"key":key}); remove.erase(id)
 		if instances.has(id): sync_combat(id)
 		if failed_objects.has(id) and str(failed_objects[id].key)!=key: failed_objects.erase(id)
 		if int(object.objectType)==5 and not motion.objects.has(id):
@@ -611,6 +668,17 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		drive_collision.sync_delta(objects,remove.keys())
 		FrameProfile.finish("drive_publish_delta",drive_publish_began)
 	FrameProfile.finish("snapshot_native_delta",receive_began)
+func request_programmed_model_rebuild(id: int,object: Dictionary,key: String) -> void:
+	if not object.has("nativeBodyPartsRevision"): return
+	var instance: Node3D=instances.get(id)
+	if not is_instance_valid(instance) or not instance.has_meta(GoreModel.BODY_PARTS_REVISION): return
+	var revision:=GoreModel.body_parts_revision(object)
+	if revision<=int(instance.get_meta(GoreModel.REBUILD_REVISION,instance.get_meta(GoreModel.BODY_PARTS_REVISION))): return
+	instance.set_meta(GoreModel.REBUILD_REVISION,revision)
+	# Keep the canonical content signature. Only a replaced physical model
+	# must request a base-body rebuild when the incoming bytes match.
+	if installed.get(id)==key: installed.erase(id)
+	if failed_objects.has(id) and failed_objects[id].key==key: failed_objects.erase(id)
 func sync_combat(id: int) -> void:
 	if str(installed.get(id,""))!=str(desired[id].key):
 		combat.forget(id); return
@@ -619,12 +687,120 @@ func remove_instance(id: int) -> void:
 	base_scenery_begin_boundary(false)
 	_remove_instance_base_scenery_boundary(id)
 	base_scenery_end_boundary()
+
+func configure_creature_wind(mode: int, visibility_phase: Callable, client_mode: Callable) -> void:
+	if closed or retiring or _creature_wind_configured:
+		return
+	_creature_wind_configured = true
+	_creature_wind_visibility = visibility_phase
+	_creature_wind_client_mode = client_mode
+	set_creature_wind_mode(mode)
+	for id in instances:
+		_register_creature_wind(int(id), instances[id])
+
+func configure_environment_shadows(enabled: bool, retained_source := false) -> bool:
+	if closed or retiring or is_instance_valid(terrain) or _environment_shadow_casters != null or base_draw_merge_enabled:
+		return false
+	var arguments := OS.get_cmdline_user_args()
+	if arguments.has("--base-scenery-templates=retained") or arguments.has("--static-scenery=merged") or arguments.has("--static-scenery=batched"):
+		return false
+	var candidate := EnvironmentShadowCasters.new()
+	if retained_source and not candidate.enable_retained_source():
+		return false
+	_environment_shadow_casters = candidate
+	_environment_shadow_casters.set_enabled(enabled)
+	return true
+
+func retained_environment_shadow_packet(lights: EnvironmentShadowCasters.AreaLight.FrameInput, builder_id: int,
+		first_id: int, visible_tiles: PackedInt32Array, near: Plane, far: Plane, flip: bool) -> Dictionary:
+	if (closed or retiring or _environment_shadow_casters == null or lights == null
+		or lights.world_id != get_instance_id() or lights.generation != generation):
+		return {}
+	return _environment_shadow_casters.retained_packet(lights, builder_id, first_id, visible_tiles, near, far, flip)
+
+func set_environment_shadows_enabled(enabled: bool) -> bool:
+	if closed or retiring or _environment_shadow_casters == null:
+		return false
+	_environment_shadow_casters.set_enabled(enabled)
+	return true
+
+func set_creature_wind_mode(mode: int) -> void:
+	if mode in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES]:
+		_creature_wind_mode = mode
+
+func _register_creature_wind(id: int, instance: Node3D) -> void:
+	if not _creature_wind_configured or not is_instance_valid(instance):
+		return
+	var object: Dictionary = desired.get(id, {}).get("object", {})
+	if int(object.get("objectType", 0)) != 5:
+		return
+	_remove_creature_wind(id)
+	if instance.has_meta(GoreModel.UNLOADED):
+		return
+	_creature_wind_gobs[id] = {"instance": weakref(instance), "source": CreatureWind.new(),
+		"lifetime": EntityLifetime.token(object)}
+	_creature_wind_order.append(id)
+
+func _remove_creature_wind(id: int) -> void:
+	if _creature_wind_gobs.erase(id):
+		_creature_wind_order.erase(id)
+
+func _animate_creature_wind() -> void:
+	if _creature_wind_order.is_empty() or not is_instance_valid(point_wind) or point_wind.closed:
+		return
+	var scene_step := Engine.get_process_frames()
+	var client_mode := int(_creature_wind_client_mode.call()) if _creature_wind_mode != CreatureWind.OFF and _creature_wind_client_mode.is_valid() else 0
+	var add_point: Callable = point_wind.add_source
+	# Stock Scene::Animate visits installed Gobs in reverse scene order.
+	for index in range(_creature_wind_order.size() - 1, -1, -1):
+		var id := _creature_wind_order[index]
+		var gob: Dictionary = _creature_wind_gobs[id]
+		var instance: Node3D = gob.instance.get_ref()
+		if not is_instance_valid(instance) or instances.get(id) != instance or instance.is_queued_for_deletion():
+			continue
+		var local := instance.position
+		var position := Vector3(local.x, -local.z, local.y)
+		var emits := false
+		if _creature_wind_mode != CreatureWind.OFF and client_mode != 2 and gob.source.has_displacement(scene_step, position):
+			var received: Dictionary = desired.get(id, {}).get("object", {})
+			if received.get("areaId", -1) == area_id and not received.get("replicationRemoved", false) and EntityLifetime.token(received) == gob.lifetime:
+				var visibility_phase := -1
+				if _creature_wind_mode == CreatureWind.VISIBLE_CREATURES and _creature_wind_visibility.is_valid():
+					visibility_phase = int(_creature_wind_visibility.call(id, instance))
+				emits = CreatureWind.enabled(_creature_wind_mode, id == controlled_id, visibility_phase, client_mode)
+		gob.source.animate(scene_step, position, emits, add_point)
+
+func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bool:
+	if not is_instance_valid(replacement) or replacement.is_queued_for_deletion() or replacement.get_parent()!=self or not GoreModel.current(self,lease): return false
+	if not is_same(replacement.get_meta(GoreModel.PREPARED,{}),lease): return false
+	var id:=int(lease.actor)
+	var previous: Node3D=instances[id]
+	invalidate_static_draw(id,"programmed-model-replacement")
+	instance_removed.emit(id)
+	if not GoreModel.current(self,lease) or not is_instance_valid(replacement) or replacement.is_queued_for_deletion() or replacement.get_parent()!=self:
+		if not closed and not retiring and desired.has(id) and instances.get(id)==previous:
+			instance_ready.emit(id,desired[id].object,previous)
+		return false
+	var retained: Dictionary=previous.retain_decoded_data() if previous.has_method("retain_decoded_data") else {}
+	static_collision_index.erase(previous.get_instance_id())
+	instances[id]=replacement
+	_register_creature_wind(id,replacement)
+	replacement.remove_meta(GoreModel.PREPARED)
+	previous.retire()
+	if is_instance_valid(data_retirement): data_retirement.defer_release(retained)
+	if is_instance_valid(combat):
+		if replacement.has_meta(GoreModel.UNLOADED): combat.forget(id)
+		else: combat.sync(id,desired[id].object,replacement)
+	replacement.show()
+	instance_ready.emit(id,desired[id].object,replacement)
+	return true
 func _remove_instance_base_scenery_boundary(id: int) -> void:
 	var had_instance:=instances.has(id) or hidden.has(id)
 	if desired.has(id) and not BaseScenery.classify(desired[id].object,area_id).base:base_live_revision+=1
 	var removal_began:=FrameProfile.begin()
 	if is_instance_valid(combat): combat.forget(id,not desired.has(id))
 	invalidate_static_draw(id,"world-instance-removal")
+	_remove_creature_wind(id)
 	if instances.has(id): instance_removed.emit(id)
 	if instances.has(id) and is_instance_valid(instances[id]):
 		var instance=instances[id]
@@ -670,6 +846,7 @@ func apply_pose(id: int) -> void:
 		if not static_collision_index.entries.has(node_id) or static_collision_index.entries[node_id].pose!=instance.global_transform: static_collision_index.put(instance)
 	elif static_collision_index.entries.has(node_id): static_collision_index.erase(node_id)
 	if creature:
+		instance.sync_creature_visual_scale(state.get("visualTransform"))
 		var code:=int(movement.animation)
 		var playback_speed:=1.0
 		if movement.active and movement.has("gait"):
@@ -699,6 +876,23 @@ func receive_combat(message: Dictionary) -> void:
 			for row in message.get("events",[]):
 				if row.get("action","")=="cast-state": effects.casts.receive(row)
 		combat.receive(message)
+
+func present_whirlwind_cue(row: Dictionary) -> void:
+	var id := int(row.id)
+	var source: Dictionary = desired.get(id, {}).get("object", {})
+	if closed or retiring or int(source.get("nativeLifetime", -1)) != int(row.lifetime):
+		return
+	if is_instance_valid(effects) and is_instance_valid(effects.world_audio):
+		var point: Variant = source.get("replicated", {}).get("position")
+		var instance: Node3D = instances.get(id)
+		if is_instance_valid(instance):
+			var position := instance.global_position
+			point = [position.x,-position.z,position.y]
+		if point is Array and point.size() == 3:
+			effects.world_audio.one_shot("cb_whirlwind",point,0,13,750,0)
+	whirlwind_feedback.emit({"kind":"whirlwind-feedback","sourceId":id,
+		"sourceLifetime":int(row.lifetime),"improved":row.improved},generation)
+
 func _process(delta: float) -> void:
 	var began:=FrameProfile.begin()
 	_profile_process(delta)
@@ -807,6 +1001,7 @@ func _profile_process(delta: float) -> void:
 		var pose_began:=Time.get_ticks_usec(); apply_pose(id); adoption_timing("pose",pose_began)
 		if instance.has_method("set_show_blockers"):instance.set_show_blockers(show_blockers_enabled)
 		instance.show()
+		_register_creature_wind(id,instance)
 		if id==controlled_id:entry_player_placed=true
 		note_base_scenery_publication(id)
 		var registration_began:=Time.get_ticks_usec(); instance_ready.emit(id,desired[id].object,instance); adoption_timing("registration",registration_began)
@@ -841,6 +1036,7 @@ func _profile_process(delta: float) -> void:
 	var animation_changes_before:=int(stats.animation_changes) if FrameProfile.enabled else 0
 	var pose_input_began:=FrameProfile.begin()
 	apply_poses()
+	_animate_creature_wind()
 	FrameProfile.finish("world_pose_inputs_ms",pose_input_began)
 	if FrameProfile.enabled:
 		var pose_evaluations_this_frame:=int(stats.pose_evaluations)-pose_evaluations_before
@@ -887,6 +1083,7 @@ func _profile_process(delta: float) -> void:
 		var owner_began:=FrameProfile.begin()
 		var owner:=Creatures.new()
 		owner.publication_keys=actor_keys;owner.use_skeleton=use_skeleton;owner.admission_parent=self
+		owner.render_cloaks_query=render_cloaks_query
 		owner.entry_publication_allowed=can_publish_entry_object
 		add_child(owner);owner.configure(catalog,pool,actor_objects,area_id,cache_path,controlled_id);batches.append({"owner":owner,"actors":true,"keys":actor_keys})
 		if has_priority_origin: owner.set_priority_origin(priority_origin)
@@ -923,6 +1120,7 @@ func _profile_process(delta: float) -> void:
 			stats.entry_prefetch_batches=int(stats.get("entry_prefetch_batches",0))+1
 			stats.entry_prefetch_objects=int(stats.get("entry_prefetch_objects",0))+static_objects.size()
 		var owner:=Objects.new();owner.publication_keys=static_keys;owner.admission_parent=self
+		owner.environment_shadow_casters = _environment_shadow_casters
 		owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
 		add_child(owner);owner.configure(catalog,pool,static_objects,area_id,cache_path);batches.append({"owner":owner,"actors":false,"keys":static_keys})
 		if has_priority_origin: owner.set_priority_origin(priority_origin)
@@ -962,6 +1160,7 @@ func base_scenery_stream(objects: Array,before_control: bool):
 		stats.base_owner_reuse_refusals=int(stats.get("base_owner_reuse_refusals",0))+1
 		close_retained_base_owner()
 	var owner:=Objects.new()
+	owner.environment_shadow_casters = _environment_shadow_casters
 	owner.continuous_base_stream=continuous_base_stream
 	owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers
 	owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
@@ -1244,9 +1443,19 @@ func ready_for_admission() -> bool:
 	# Native 4/3 releases initial player replication. Waiting for the player
 	# before acknowledging the prepared area deadlocks a first admission.
 	return not closed and not retiring and entry_terrain_ready() and stats.errors.is_empty()
+func publish_area_audio(fields: Dictionary,phase: int,paused: bool,weather: Dictionary={},chance_lightning: int=0) -> void:
+	if not is_instance_valid(area_audio):
+		area_audio=preload("res://systems/native_render/area_audio.gd").new()
+		add_child(area_audio)
+		area_audio.configure(catalog,fields,phase,paused,_play_area_stinger,weather,chance_lightning)
+	else:
+		area_audio.set_phase(phase)
+func _play_area_stinger(resource: String) -> void:
+	if is_instance_valid(effects) and is_instance_valid(effects.world_audio):
+		effects.world_audio.one_shot(resource,null,0,1)
 func asset_owners() -> Array:
 	var owners: Array=[]
-	for owner in [terrain,surface,references,drive_collision,effects,native_sky,placeable_lights,borders]:
+	for owner in [terrain,surface,references,drive_collision,effects,native_sky,placeable_lights,borders,area_audio]:
 		if is_instance_valid(owner) and owner.get("assets") is Assets: owners.append(owner.assets)
 	if is_instance_valid(effects) and effects.creature_voices!=null and is_instance_valid(effects.creature_voices.assets): owners.append(effects.creature_voices.assets)
 	for batch in batches:
@@ -1274,6 +1483,11 @@ func begin_retirement() -> void:
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
+	if is_instance_valid(stock_grass_world): stock_grass_world.close()
+	if _environment_shadow_casters != null:
+		_environment_shadow_casters.retire()
+	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
+	if is_instance_valid(trap_presentation): trap_presentation.retire()
 	if is_instance_valid(base_draw_merge):base_draw_merge.retire_scope()
 	if is_instance_valid(terrain) and is_instance_valid(terrain.static_scenery_batches) and terrain.static_scenery_batches.has_method("retire_scope"):terrain.static_scenery_batches.retire_scope()
 	if is_instance_valid(drive_collision) and drive_collision.has_method("retire_index"):drive_collision.retire_index()
@@ -1289,6 +1503,7 @@ func begin_retirement() -> void:
 	FrameProfile.finish("retirement_disable_scene_ms",began); began=FrameProfile.begin()
 	if is_instance_valid(effects) and effects.creature_voices!=null: effects.creature_voices.begin_retirement()
 	if is_instance_valid(effects) and is_instance_valid(effects.world_audio): effects.world_audio.close()
+	if is_instance_valid(area_audio): area_audio.retire()
 	FrameProfile.finish("retirement_stop_audio_ms",began); began=FrameProfile.begin()
 	# Root callbacks refer to the current registry. A deferred old-world close
 	# must not remove IDs that the next registry may already have admitted.
@@ -1383,19 +1598,34 @@ func close() -> void:
 	if is_instance_valid(native_sky): native_sky.close()
 	if closed: return
 	closed=true
+	if is_instance_valid(stock_grass_world): stock_grass_world.close()
+	if _environment_shadow_casters != null:
+		_environment_shadow_casters.retire()
+	if is_instance_valid(targeting_feedback): targeting_feedback.retire()
+	if is_instance_valid(trap_presentation): trap_presentation.retire()
 	if is_instance_valid(focus_lighting): focus_lighting.close()
 	if is_instance_valid(particle_stream_group): particle_stream_group.close()
 	var close_began:=FrameProfile.begin()
+	var owner_began:=close_began
 	if is_instance_valid(combat): combat.close()
+	if is_instance_valid(area_audio): area_audio.close()
+	FrameProfile.finish("retirement_combat_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(effects): effects.close()
+	FrameProfile.finish("retirement_effect_owner_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(placeable_lights): placeable_lights.close()
+	FrameProfile.finish("retirement_placeable_lights_close_ms",owner_began)
 	FrameProfile.finish("retirement_effects_close",close_began); close_began=FrameProfile.begin()
 	if is_instance_valid(references): references.close()
 	FrameProfile.finish("retirement_references_close",close_began); close_began=FrameProfile.begin()
+	owner_began=close_began
 	if is_instance_valid(terrain): terrain.close()
+	FrameProfile.finish("retirement_terrain_owner_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(borders):borders.close()
+	FrameProfile.finish("retirement_borders_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(surface): surface.close()
+	FrameProfile.finish("retirement_surface_close_ms",owner_began); owner_began=FrameProfile.begin()
 	if is_instance_valid(drive_collision): drive_collision.close()
+	FrameProfile.finish("retirement_drive_collision_close_ms",owner_began)
 	FrameProfile.finish("retirement_terrain_close",close_began); close_began=FrameProfile.begin()
 	motion.height_query=Callable()
 	motion.facing_target_query=Callable()

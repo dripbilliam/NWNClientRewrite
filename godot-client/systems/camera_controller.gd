@@ -1,5 +1,17 @@
 extends Node
+signal camera_mode_toggle_requested
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const DEFAULT_TURN_SPEED:=1.0
+const MIN_TURN_SPEED:=1.0
+const MAX_TURN_SPEED:=10.0
+const DEFAULT_WHEEL_SENSITIVITY:=3.0
+const MIN_WHEEL_SENSITIVITY:=1.0
+const MAX_WHEEL_SENSITIVITY:=10.0
+const Bounds=preload("res://systems/native_data/camera_limits.gd")
+const CameraSceneQuery=preload("res://systems/native_render/native_camera_scene_query.gd")
+const CAMERA_ACTIONS := [37,38,39,40,41,42,56,57,58,59,60]
+const HELD_CAMERA_ACTIONS := {37:KEY_HOME,38:KEY_END,39:KEY_PAGEUP,40:KEY_PAGEDOWN,41:KEY_INSERT,42:KEY_DELETE}
+const FULL_CAMERA_LIMITS := {56:"minDist",57:"maxDist",58:"minPitch",59:"maxPitch"}
 
 var camera: Camera3D
 var target := Vector3.ZERO
@@ -10,10 +22,25 @@ var dragging := false
 var home: Transform3D
 var home_target: Vector3
 var old_mouse_mode := Input.MOUSE_MODE_VISIBLE
+var gameplay_input_blocked := false
 var keyboard_pan := true
+var edge_turning := false
+var turn_speed := DEFAULT_TURN_SPEED:
+	set(value): turn_speed = Color(value,0,0).r
+var wheel_sensitivity := DEFAULT_WHEEL_SENSITIVITY:
+	set(value): wheel_sensitivity = Color(value,0,0).r
 var follow_state
+var camera_obstruction_query:=CameraSceneQuery.new()
+var preferred_limits:=Bounds.DEFAULTS.duplicate()
+var dialog_zoom_enabled:=true
+var dialog_speaker:=-1
+var pending_dialog_speaker: Variant=null
 var camera_keys: Dictionary = {}
+var camera_down_inside_stop := false
 var view_updates := 0
+var last_follow_request := Transform3D.IDENTITY
+var last_follow_transform := Transform3D.IDENTITY
+var follow_transform_set := false
 var follow_height := NAN
 var key_bindings
 var physical_camera_keys: Dictionary={}
@@ -21,54 +48,136 @@ func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		if key_bindings.changed.is_connected(clear_binding_keys): key_bindings.changed.disconnect(clear_binding_keys)
 		if key_bindings.capture_changed.is_connected(binding_capture): key_bindings.capture_changed.disconnect(binding_capture)
+		if key_bindings.gameplay_suspension_changed.is_connected(binding_capture): key_bindings.gameplay_suspension_changed.disconnect(binding_capture)
 	key_bindings=value
-	if is_instance_valid(key_bindings): key_bindings.changed.connect(clear_binding_keys); key_bindings.capture_changed.connect(binding_capture)
+	if is_instance_valid(key_bindings):
+		key_bindings.changed.connect(clear_binding_keys); key_bindings.capture_changed.connect(binding_capture)
+		key_bindings.gameplay_suspension_changed.connect(binding_capture)
 	clear_binding_keys()
 func clear_binding_keys() -> void: camera_keys.clear(); physical_camera_keys.clear()
 func binding_capture(active: bool) -> void:
 	if active: clear_binding_keys()
 
 func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
+	camera_obstruction_query.retire()
 	if persistent != null:
 		follow_state = persistent
 		follow_state.set_height(height,true)
 		if follow_state.state.get("position") == null:
 			follow_state.state.focus = [follow_state.add(position.x,follow_state.state.offset[0]),follow_state.add(-position.z,follow_state.state.offset[1]),follow_state.add(position.y,follow_state.state.offset[2])]
 	else:
+		var previous: Dictionary=follow_state.state if follow_state!=null else {}
 		follow_state = preload("res://systems/game_camera_state.gd").new()
 		follow_state.reset(mode,height,[position.x,-position.z,position.y],rad_to_deg(yaw))
+		follow_state.inherit_constraints(previous)
+		for key in preferred_limits: follow_state.set_preferred_limit(key,preferred_limits[key])
+		follow_state.refresh_limits(false)
 		follow_state.state.pitch = follow_state.f(90-rad_to_deg(pitch))
 		follow_state.state.distance = follow_state.f(distance)
 		if remembered.get("mode",-1) == mode:
 			for key in ["yaw","pitch","distance"]: follow_state.state[key] = remembered[key]
 		follow_state.state.quaternion = follow_state.quaternion(follow_state.state.yaw,follow_state.state.pitch)
+	follow_state.dialog_zoom_enabled=dialog_zoom_enabled
+	if pending_dialog_speaker!=null:
+		follow_state.request_dialog_camera(int(pending_dialog_speaker),true)
+		pending_dialog_speaker=null
 	keyboard_pan = false
 	follow_height = height
-	camera_keys.clear()
+	clear_binding_keys()
 
 func set_follow_mode(mode: int) -> bool:
 	return follow_state.set_mode(mode) if follow_state != null else false
+
+func set_preferred_limit(key: String,value: float) -> void:
+	preferred_limits[key]=value
+	if follow_state!=null: follow_state.set_preferred_limit(key,value)
+
+func set_dialog_zoom(enabled: bool) -> void:
+	dialog_zoom_enabled=enabled
+	if follow_state!=null: follow_state.dialog_zoom_enabled=enabled
+
+func receive_dialog(message: Dictionary) -> void:
+	match message.get("kind"):
+		"dialog-entry":
+			dialog_speaker=int(message.speakerId)
+		"dialog-replies":
+			# Stock 0x140796ac2 opens the camera only for a first-group reply.
+			if int(message.get("firstCount",0))<=0 or message.get("flag1",true): return
+			if follow_state!=null:
+				follow_state.request_dialog_camera(dialog_speaker,true)
+			elif dialog_zoom_enabled and pending_dialog_speaker==null:
+				pending_dialog_speaker=dialog_speaker
+		"dialog-close":
+			dialog_speaker=-1
+			pending_dialog_speaker=null
+			if follow_state!=null: follow_state.request_dialog_camera(-1,false)
+
+func clear_dialog_camera() -> void:
+	dialog_speaker=-1
+	pending_dialog_speaker=null
+	if follow_state!=null: follow_state.dialog_camera.clear()
 
 func remembered_pose() -> Dictionary:
 	if follow_state == null: return {}
 	var s: Dictionary = follow_state.state
 	return {"mode":s.mode,"yaw":s.yaw,"pitch":s.pitch,"distance":s.distance}
 
-func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0) -> void:
+static func screen_edge_rate(point: Vector2i, size: Vector2i) -> float:
+	# Stock 0x1406f1a86–0x1406f1adc uses the first and last physical
+	# client pixel. Vertical edges do not provide a tilt rate.
+	if point.y < 0 or point.y >= size.y or size.x < 2: return 0.0
+	if point.x == 0: return 75.0
+	if point.x == size.x-1: return -75.0
+	return 0.0
+
+func current_edge_rate() -> float:
+	if gameplay_input_blocked or not edge_turning or dragging or Input.mouse_mode==Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name()=="headless": return 0.0
+	var window := get_window()
+	if not window.has_focus(): return 0.0
+	var id := window.get_window_id()
+	return screen_edge_rate(DisplayServer.mouse_get_position()-DisplayServer.window_get_position(id),DisplayServer.window_get_size(id))
+
+func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}) -> void:
 	if follow_state == null: return
 	if follow_height != height: follow_state.set_height(height,true); follow_height = height
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: clear_binding_keys()
-	var turn := (float(camera_keys.has(KEY_HOME))-float(camera_keys.has(KEY_END)))*75
-	var tilt := (float(camera_keys.has(KEY_INSERT))-float(camera_keys.has(KEY_DELETE)))*75
+	# 0x1406e6401 scales the combined keyboard and edge yaw rate before
+	# submitting it to Follow. Mouse orbit produces a separate impulse.
+	var turn := ((float(camera_keys.has(KEY_HOME))-float(camera_keys.has(KEY_END)))*75 + current_edge_rate()) * turn_speed
+	var camera_down := camera_keys.has(KEY_DELETE)
+	var tilt := (float(camera_down)-float(camera_keys.has(KEY_INSERT)))*75.0
+	if camera_down:
+		# Stock 0x1406e630c–0x1406e6369 consumes the held Down action
+		# when entering the stop range, after counting this frame's tilt.
+		var pitch_inside_stop: bool = follow_state.state.pitch >= 65.0 and follow_state.state.pitch <= 70.0
+		if pitch_inside_stop and not camera_down_inside_stop:
+			camera_keys.erase(KEY_DELETE)
+			for code in physical_camera_keys.keys():
+				if physical_camera_keys[code]==KEY_DELETE: physical_camera_keys.erase(code)
+		camera_down_inside_stop=pitch_inside_stop
 	var wheel := (float(camera_keys.has(KEY_PAGEUP))-float(camera_keys.has(KEY_PAGEDOWN)))*7.5
-	follow_state.rate(follow_state.state,"yaw",turn); follow_state.rate(follow_state.state,"pitch",tilt)
+	follow_state.apply_input_rate("yaw",turn); follow_state.rate(follow_state.state,"pitch",tilt)
 	if wheel != 0: follow_state.input({"zoom":wheel})
-	if not follow_state.update({"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation},delta): return
+	var actor: Dictionary={"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation}
+	if not dialog_inputs.is_empty(): actor.merge(dialog_inputs)
+	if not obstruction_inputs.is_empty():
+		var flags := int(follow_state.state.flags)
+		var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
+		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags) and CameraSceneQuery.available(obstruction_inputs.world):
+			var previous := camera.global_position
+			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
+	if not follow_state.update(actor,delta): return
 	var s: Dictionary = follow_state.state; var p: Array = s.position; var q: Array = s.quaternion; var center: Array = s.focus
 	var view := Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
-	if camera.global_transform != view:
+	var current_view := camera.global_transform
+	# Camera3D can normalize the applied basis. Retain both transforms so
+	# an identical follow request does not republish the same effective view.
+	if current_view != view and (not follow_transform_set or last_follow_request != view or last_follow_transform != current_view):
 		camera.global_transform = view
+		last_follow_request = view
+		last_follow_transform = camera.global_transform
+		follow_transform_set = true
 		view_updates += 1
 	target = Vector3(center[0],center[2],-center[1]); distance = s.distance; yaw = deg_to_rad(s.yaw); pitch = deg_to_rad(90-s.pitch)
 
@@ -80,6 +189,7 @@ func follow_valid(position: Vector3) -> bool:
 
 func configure(value: Camera3D, focus: Vector3) -> void:
 	camera = value
+	follow_transform_set = false
 	target = focus
 	home = camera.global_transform
 	home_target = focus
@@ -92,7 +202,7 @@ func _read_pose() -> void:
 	pitch = asin(clampf(offset.y / distance, -1.0, 1.0))
 
 func _input(event: InputEvent) -> void:
-	if camera == null:
+	if camera == null or gameplay_input_blocked:
 		return
 	if follow_state!=null and event is InputEventKey and is_instance_valid(key_bindings):
 		var code: int=key_bindings.physical(event)
@@ -103,9 +213,16 @@ func _input(event: InputEvent) -> void:
 		if key_bindings.blocked(): return
 		var focus:=get_viewport().gui_get_focus_owner()
 		if not event.pressed or event.echo or focus is LineEdit or focus is TextEdit: return
-		var action: int=key_bindings.action(event,[37,38,39,40,41,42])
-		var canonical: int={37:KEY_HOME,38:KEY_END,39:KEY_PAGEUP,40:KEY_PAGEDOWN,41:KEY_INSERT,42:KEY_DELETE}.get(action,0)
-		if canonical!=0: physical_camera_keys[code]=canonical; camera_keys[canonical]=true; get_viewport().set_input_as_handled()
+		var action: int=key_bindings.action(event,CAMERA_ACTIONS)
+		if action<0: return
+		if HELD_CAMERA_ACTIONS.has(action):
+			var canonical: int=HELD_CAMERA_ACTIONS[action]
+			physical_camera_keys[code]=canonical; camera_keys[canonical]=true
+		elif FULL_CAMERA_LIMITS.has(action):
+			follow_state.apply_full_limit(FULL_CAMERA_LIMITS[action])
+		else:
+			camera_mode_toggle_requested.emit()
+		get_viewport().set_input_as_handled()
 		return
 	if follow_state != null and event is InputEventKey and event.keycode in [KEY_HOME,KEY_END,KEY_INSERT,KEY_DELETE,KEY_PAGEUP,KEY_PAGEDOWN]:
 		if not event.pressed: camera_keys.erase(event.keycode)
@@ -130,17 +247,21 @@ func _input(event: InputEvent) -> void:
 		orbit(delta)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if gameplay_input_blocked: return
 	if camera == null:
 		return
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom(1.0 / 1.12)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom(1.12)
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			var ticks: float=event.factor if event.button_index==MOUSE_BUTTON_WHEEL_UP else -event.factor
+			# Stock 0x1406f1480 multiplies wheel movement by 7.5 and the
+			# configured wheel factor. Keyboard zoom has its own fixed rate.
+			if follow_state!=null: follow_state.input({"zoom":follow_state.mul(7.5*ticks,wheel_sensitivity)})
+			else: zoom(pow(1.12,-ticks))
 	if follow_state == null and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
 		reset()
 
 func _process(delta: float) -> void:
+	if gameplay_input_blocked: return
 	var began:=Timing.begin()
 	_profile_process(delta)
 	Timing.finish("callback_camera",began)
@@ -193,7 +314,15 @@ func reset() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
-		clear_binding_keys()
-		if dragging:
-			dragging = false
-			Input.mouse_mode = old_mouse_mode
+		cancel_manual_input()
+
+func set_gameplay_input_blocked(value: bool) -> void:
+	if gameplay_input_blocked==value: return
+	gameplay_input_blocked=value
+	if value: cancel_manual_input()
+
+func cancel_manual_input() -> void:
+	clear_binding_keys()
+	if dragging:
+		dragging = false
+		Input.mouse_mode = old_mouse_mode

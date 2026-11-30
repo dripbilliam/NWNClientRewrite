@@ -2,9 +2,10 @@ extends CanvasLayer
 signal multiplayer_requested
 signal options_requested
 signal exit_requested
-signal disconnect_requested
+signal disconnect_requested(save_character: bool)
 signal export_requested
 signal client_theme_changed(value: Theme)
+signal playing_options_changed(active: bool)
 const MenuAssets=preload("res://systems/native_data/asset_service.gd")
 var panel: PanelContainer
 var disconnect_button: Button
@@ -12,6 +13,7 @@ var client_style
 var pending_label: Label
 var connection_query: Callable
 var playing_query: Callable
+var options_key_query: Callable
 var escape_override: Callable
 var fallback: VBoxContainer
 var fallback_style: StyleBoxFlat
@@ -24,6 +26,7 @@ var observed_bindings
 var native_scope: Array=[]
 var lobby_state: Dictionary={}
 var native_playing:=false
+var playing_options_active:=false
 var layout_path:="user://native-menu-layout.cfg"
 var retained_position:=Vector2.INF
 var dragging:=false
@@ -32,9 +35,17 @@ var child_return_scope: Array=[]
 var pregame
 var pregame_cleanup: Dictionary={}
 var menu_audio_assets
-var menu_click_player: AudioStreamPlayer
+var menu_click_stream: AudioStream
+var menu_click_players: Array[AudioStreamPlayer] = []
+var menu_click_next := 0
 var menu_click_job:=-1
-var menu_audio_profile:=""
+var menu_music_job := -1
+var menu_music_wanted := false
+var menu_music_admitted := false
+var menu_music_player: AudioStreamPlayer
+var menu_music_theme := SoundOptions.DEFAULT_MENU_THEME
+const MENU_CLICK_POLYPHONY := 4
+const SoundOptions = preload("res://systems/native_data/sound_options.gd")
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
 var modal_order
 var modal_surfaces
@@ -58,6 +69,7 @@ func modal_input_admitted() -> bool:
 	return modal_lease.admits()
 func _ready() -> void:
 	layer = 30
+	SoundOptions.clips.gains_refreshed.connect(refresh_menu_click_gains)
 	var root := Control.new(); root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); root.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(root)
 	panel = PanelContainer.new(); panel.custom_minimum_size = Vector2(320, 280); root.add_child(panel)
 	panel.theme=preload("res://systems/native_client_menu_style.gd").base_theme()
@@ -66,16 +78,18 @@ func _ready() -> void:
 	pending_label=Label.new(); pending_label.text="Preparing menu…"; pending_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER; box.add_child(pending_label)
 	disconnect_button=Button.new(); disconnect_button.text="Cancel connection"; disconnect_button.focus_mode=Control.FOCUS_NONE; box.add_child(disconnect_button); disconnect_button.pressed.connect(choose.bind("disconnect")); disconnect_button.hide()
 	get_viewport().size_changed.connect(place); panel.hide(); call_deferred("place")
-func choose(id: String) -> void:
+func choose(id: String,save_character: bool=false) -> void:
 	if not modal_lease.admits():return
-	dismiss()
+	dismiss(id=="options" and playing_options_active)
 	if id == "multiplayer": multiplayer_requested.emit()
 	elif id == "options": options_requested.emit()
 	elif id == "exit": exit_requested.emit()
-	elif id == "disconnect": disconnect_requested.emit()
+	elif id == "disconnect": disconnect_requested.emit(save_character)
 	elif id == "export": export_requested.emit()
 func open(playing: bool) -> void:
 	native_playing=playing
+	set_playing_options_active(playing)
+	if playing: stop_menu_music()
 	disconnect_button.visible=connection_query.call() if connection_query.is_valid() else playing
 	if not playing and is_instance_valid(pregame):
 		if is_instance_valid(native_frame): native_frame.dismiss()
@@ -85,12 +99,17 @@ func open(playing: bool) -> void:
 	else: show_fallback()
 	panel.show(); place()
 	if playing:modal_lease.activate(native_scope)
-func configure_pregame(sources: Dictionary,cache_path: String) -> void:
+func set_playing_options_active(active: bool) -> void:
+	if active==playing_options_active: return
+	playing_options_active=active
+	playing_options_changed.emit(active)
+func configure_pregame(sources: Dictionary,cache_path: String,music_theme: String=SoundOptions.DEFAULT_MENU_THEME,splash_setting: Variant=null) -> void:
 	close_pregame()
-	menu_audio_profile=str(sources.get("profileDirectory",""))
-	pregame=preload("res://systems/native_pregame_menu.gd").new(); get_child(0).add_child(pregame); pregame.configure(sources,cache_path,layout_path,window_settings)
+	menu_music_theme=music_theme
+	pregame=preload("res://systems/native_pregame_menu.gd").new(); get_child(0).add_child(pregame); pregame.configure(sources,cache_path,layout_path,window_settings,splash_setting)
 	pregame.set_button_audio_status(false)
 	pregame.button_sound_requested.connect(play_menu_click)
+	pregame.main_menu_admitted.connect(start_menu_music)
 	pregame.multiplayer_requested.connect(func():choose("multiplayer"))
 	pregame.exit_requested.connect(func():choose("exit"))
 	pregame.client_settings_requested.connect(func():options_requested.emit())
@@ -101,12 +120,18 @@ func configure_menu_audio(catalog,cache_path: String) -> void:
 	if is_instance_valid(menu_audio_assets):menu_audio_assets.close();menu_audio_assets.queue_free()
 	menu_audio_assets=MenuAssets.new();add_child(menu_audio_assets);menu_audio_assets.configure(catalog);menu_audio_assets.cache_directory=cache_path
 	menu_audio_assets.completed.connect(menu_audio_ready.bind(menu_audio_assets))
-	if not is_instance_valid(menu_click_player):menu_click_player=AudioStreamPlayer.new();menu_click_player.max_polyphony=4;add_child(menu_click_player)
-	menu_click_player.stop();menu_click_player.stream=null
+	menu_music_job=-1
+	request_menu_music()
+	clear_menu_clicks()
 	menu_click_job=menu_audio_assets.request("gui_button",4,"wave-native-v1")
 	if menu_click_job<0 and is_instance_valid(pregame):pregame.set_button_audio_status(false,menu_audio_assets.failure)
 func menu_audio_ready(id: int,result: Dictionary,owner) -> void:
-	if owner!=menu_audio_assets or id!=menu_click_job or not is_instance_valid(menu_click_player):return
+	if owner!=menu_audio_assets:return
+	if id==menu_music_job:
+		menu_music_job=-1
+		if menu_music_wanted and str(result.get("error", "")).is_empty(): play_menu_music(result.bytes)
+		return
+	if id!=menu_click_job:return
 	menu_click_job=-1
 	if not str(result.get("error","")).is_empty():
 		if is_instance_valid(pregame):pregame.set_button_audio_status(false,str(result.error))
@@ -117,28 +142,61 @@ func menu_audio_ready(id: int,result: Dictionary,owner) -> void:
 		var wave:=AudioStreamWAV.new();wave.format=AudioStreamWAV.FORMAT_16_BITS;wave.stereo=int(data.channels)==2;wave.mix_rate=int(data.sampleRate);wave.data=data.pcm;stream=wave
 	elif data.get("codec","")=="wav":stream=AudioStreamWAV.load_from_buffer(bytes)
 	if stream!=null and stream.get_length()>0:
-		menu_click_player.stream=stream
+		menu_click_stream=stream
 		if is_instance_valid(pregame):pregame.set_button_audio_status(true)
 	elif is_instance_valid(pregame):pregame.set_button_audio_status(false,"Original gui_button could not be decoded")
-func menu_effect_volume() -> float:
-	if menu_audio_profile.is_empty():return 1.0
-	var path:=menu_audio_profile.path_join("settings.tml")
-	if not FileAccess.file_exists(path):return 1.0
-	var file:=FileAccess.open(path,FileAccess.READ)
-	if file==null:return 1.0
-	var effects:=false
-	while not file.eof_reached():
-		var line:=file.get_line().strip_edges()
-		if line.begins_with("["):effects=line=="[sound.effects]";continue
-		if effects and line.begins_with("volume"):
-			var parts:=line.split("=",true,1)
-			if parts.size()==2 and parts[1].strip_edges().is_valid_float():return clampf(float(parts[1].strip_edges()),0.0,1.0)
-	return 1.0
+func start_menu_music() -> void:
+	menu_music_admitted=true
+	if menu_music_wanted: return
+	menu_music_wanted=true
+	request_menu_music()
+func request_menu_music() -> void:
+	if not menu_music_wanted or menu_music_theme.is_empty() or not is_instance_valid(menu_audio_assets): return
+	if is_instance_valid(menu_music_player) and menu_music_player.playing: return
+	# The original intro source opens a looping type-8 BMU by resref.
+	menu_music_job=menu_audio_assets.request(menu_music_theme,8)
+func play_menu_music(bytes: PackedByteArray) -> void:
+	var stream:=preload("res://systems/native_data/bmu_wave.gd").playback(bytes,true)
+	if stream==null: return
+	if not is_instance_valid(menu_music_player):
+		menu_music_player=AudioStreamPlayer.new()
+		menu_music_player.bus=SoundOptions.MUSIC_BUS
+		add_child(menu_music_player)
+	menu_music_player.stream=stream
+	menu_music_player.play()
+func stop_menu_music() -> void:
+	if not menu_music_wanted: return
+	menu_music_wanted=false
+	menu_music_job=-1
+	if is_instance_valid(menu_music_player):
+		menu_music_player.stop()
+		menu_music_player.stream=null
 func play_menu_click() -> void:
-	if not is_instance_valid(menu_click_player) or menu_click_player.stream==null:return
-	var gain:=menu_effect_volume()
-	if gain<=0.0:return
-	menu_click_player.volume_linear=gain;menu_click_player.play()
+	if menu_click_stream==null: return
+	# Each overlapping one-shot keeps the gain it received when it started.
+	if menu_click_next == menu_click_players.size():
+		var added := AudioStreamPlayer.new()
+		added.bus = SoundOptions.EFFECTS_BUS
+		add_child(added)
+		menu_click_players.append(added)
+	var player := menu_click_players[menu_click_next]
+	if player.playing: player.stop()
+	if player.stream != menu_click_stream: player.stream = menu_click_stream
+	player.volume_linear = SoundOptions.clips.gain(false)
+	player.play()
+	menu_click_next = (menu_click_next + 1) % MENU_CLICK_POLYPHONY
+
+func refresh_menu_click_gains() -> void:
+	var gain := SoundOptions.clips.gain(false)
+	for player in menu_click_players:
+		if player.playing: player.volume_linear = gain
+
+func clear_menu_clicks() -> void:
+	for player in menu_click_players:
+		player.stop()
+		player.stream = null
+	menu_click_stream = null
+	menu_click_next = 0
 func configure_client_style(painter,entry_staged: bool=false) -> void:
 	if is_instance_valid(client_style): client_style.close(); client_style.queue_free()
 	client_style=preload("res://systems/native_client_menu_style.gd").new(); get_child(0).add_child(client_style)
@@ -146,6 +204,8 @@ func configure_client_style(painter,entry_staged: bool=false) -> void:
 	if entry_staged:client_style.begin_entry_publication()
 	client_style.configure(painter)
 func close_pregame() -> void:
+	stop_menu_music()
+	menu_music_admitted=false
 	if is_instance_valid(pregame): pregame.close(); pregame_cleanup=pregame.snapshot(); pregame.queue_free()
 	pregame=null
 func configure_native(shared_frame,text,catalog,cache_path: String,value: Array) -> void:
@@ -309,13 +369,15 @@ func set_native_scope(value: Array) -> void:
 	if value!=native_scope: dismiss()
 	native_scope=value.duplicate(); update_native()
 func observe_lobby(value: Dictionary) -> void:
+	var phase := str(value.get("phase", ""))
+	if phase in ["area-loading", "playing"]: stop_menu_music()
+	elif menu_music_admitted and phase in ["menu", "closed"]: start_menu_music()
 	lobby_state=value.duplicate(true); update_native()
 func update_native() -> void:
 	if not is_instance_valid(native_frame): return
 	var connected: bool=bool(lobby_state.get("connected",false)); var busy: bool=bool(lobby_state.get("busy",false))
-	# Only implemented capabilities are exposed. Original host Save/Load,
-	# Full ConfigWindow still requires its owner. The video
-	# owner currently implements windowed scale, not display-mode switching.
+	# Stock Save and Load require a server hosted by this client process.
+	# The connected server and character-export capabilities are independent.
 	native_frame.set_context(native_scope,{"resumegamebutton":true,"xbutton":true,"gamebutton":true,"controlsbutton":is_instance_valid(key_owner) and key_owner.art_ready() and key_bindings.bindings_ready,"videooptionsbutton":is_instance_valid(video_owner) and video_owner.art_ready(),"exitbutton":connected and not busy,"savecharbutton":connected and not busy and str(lobby_state.get("phase","")) in ["playing","area-loading"]})
 	if native_playing and native_frame.art_ready():
 		fallback.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=native_frame.definition.size; panel.size=native_frame.definition.size; native_frame.show()
@@ -328,17 +390,24 @@ func native_action(tag: String) -> void:
 		"gamebutton":
 			var previous:=native_scope.duplicate(); choose("options"); child_return_scope=previous
 		"videooptionsbutton":
-			var previous:=native_scope.duplicate(); dismiss(); child_return_scope=previous; video_owner.show_page(previous)
+			var previous:=native_scope.duplicate(); dismiss(true); child_return_scope=previous; video_owner.show_page(previous)
 		"controlsbutton":
-			var previous:=native_scope.duplicate(); dismiss(); child_return_scope=previous; key_owner.show_page(previous)
+			var previous:=native_scope.duplicate(); dismiss(true); child_return_scope=previous; key_owner.show_page(previous)
 		"savecharbutton": choose("export")
 		"exitbutton": native_frame.ask_exit()
-		"exit-confirmed": choose("disconnect")
+		"exit-confirmed":
+			# BNXR allow-local-vault is the server option at +0x18 read by
+			# stock 0x14082f9d6 during an admitted world exit.
+			if lobby_state.get("localAllowed",false)==true and lobby_state.get("phase")=="playing":
+				native_frame.ask_exit(true)
+			else: choose("disconnect")
+		"exit-save-local": choose("disconnect",true)
+		"exit-without-save": choose("disconnect")
 func show_fallback() -> void:
 	if is_instance_valid(native_frame): native_frame.dismiss()
 	fallback.show(); panel.add_theme_stylebox_override("panel",fallback_style); panel.custom_minimum_size=Vector2(320,280); panel.reset_size()
 	modal_lease.bind_input(fallback)
-func dismiss() -> void:
+func dismiss(keep_playing_scope: bool=false) -> void:
 	modal_lease.retire()
 	dragging=false; child_return_scope.clear()
 	if is_instance_valid(pregame): pregame.dismiss()
@@ -346,15 +415,18 @@ func dismiss() -> void:
 	if is_instance_valid(video_owner): video_owner.retire_scope()
 	if is_instance_valid(native_frame): native_frame.dismiss()
 	panel.hide()
+	if not keep_playing_scope: set_playing_options_active(false)
 func child_closed() -> void:
 	if is_instance_valid(pregame) and pregame.child_closed(): return
 	var restore: bool=not child_return_scope.is_empty() and child_return_scope==native_scope and native_playing and is_instance_valid(native_frame) and bool(lobby_state.get("connected",false))
 	child_return_scope.clear()
 	if restore: open(true)
+	elif not panel.visible: set_playing_options_active(false)
 func detach_native() -> void:
 	cancel_native_configuration()
 	modal_lease.retire()
 	child_return_scope.clear()
+	set_playing_options_active(false)
 	if is_instance_valid(observed_bindings) and observed_bindings.changed.is_connected(update_native): observed_bindings.changed.disconnect(update_native)
 	observed_bindings=null
 	if is_instance_valid(key_owner): key_owner.close(); key_owner.queue_free()
@@ -384,12 +456,20 @@ func blocks_pointer(point: Vector2) -> bool:
 	if not panel.visible: return false
 	if is_instance_valid(native_frame) and is_instance_valid(native_frame.confirmation) and native_frame.confirmation.visible: return native_frame.confirmation.get_global_rect().has_point(point)
 	return panel.get_global_rect().has_point(point)
+func has_pointer_capture() -> bool:
+	return dragging or (is_instance_valid(native_frame) and native_frame.has_pointer_capture())
 func _unhandled_key_input(event: InputEvent) -> void:
-	if is_instance_valid(key_owner) and key_owner.visible or is_instance_valid(video_owner) and video_owner.visible:return
-	if panel.visible and not modal_input_admitted():return
-	if not event is InputEventKey or not event.pressed or event.echo or event.keycode!=KEY_ESCAPE: return
+	if not event is InputEventKey or not event.pressed or event.echo: return
 	var focus:=get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: return
+	if is_instance_valid(key_bindings) and options_key_query.is_valid() and options_key_query.call() and key_bindings.action_matches(70,event):
+		if playing_options_active: dismiss()
+		else: open(true)
+		get_viewport().set_input_as_handled()
+		return
+	if is_instance_valid(key_owner) and key_owner.visible or is_instance_valid(video_owner) and video_owner.visible:return
+	if panel.visible and not modal_input_admitted():return
+	if event.keycode!=KEY_ESCAPE: return
 	if escape_override.is_valid() and escape_override.call(): pass
 	elif panel.visible: dismiss()
 	else: open(playing_query.call() if playing_query.is_valid() else false)
@@ -410,7 +490,8 @@ func _input(event: InputEvent) -> void:
 		if video_owner.modal_lease.admits():video_owner.finish_page(); get_viewport().set_input_as_handled()
 		return
 	if panel.visible:
-		if not is_instance_valid(native_frame) or not native_frame.cancel_confirmation(): dismiss()
+		if is_instance_valid(native_frame) and native_frame.confirmation_admitted(): native_frame.confirm_result(false)
+		else: dismiss()
 		get_viewport().set_input_as_handled()
 	elif escape_override.is_valid() and escape_override.call(): get_viewport().set_input_as_handled()
 func _notification(what: int) -> void:
@@ -419,6 +500,8 @@ func _exit_tree() -> void:
 	cancel_native_configuration()
 	modal_lease.close()
 	if is_instance_valid(menu_audio_assets):menu_audio_assets.close()
-	if is_instance_valid(menu_click_player):menu_click_player.stop()
+	if SoundOptions.clips.gains_refreshed.is_connected(refresh_menu_click_gains):
+		SoundOptions.clips.gains_refreshed.disconnect(refresh_menu_click_gains)
+	clear_menu_clicks()
 	if is_instance_valid(client_style): client_style.close()
 	close_pregame()

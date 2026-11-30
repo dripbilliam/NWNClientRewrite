@@ -10,6 +10,7 @@ var client
 var source
 var services
 var enabled:=false
+var overhead_enabled:=false
 var ready:=false
 var connection:=-1
 var current_frame:=-1
@@ -19,22 +20,35 @@ var area_present:=false
 var delivering: Dictionary={}
 var bound_ui: WeakRef
 var diagnostics:={"enabled":false,"ready":false,"protocolFrames":0,"unavailable":0,"lastReason":"","phase":"native-direct-real-candidate"}
-func configure(owner)->void:
+func configure(owner, primary_scene: bool=false, process_options: Dictionary={})->void:
 	client=owner
-	# Kept opt-in until actual pause lower-provider and live visual acceptance.
-	enabled=client.args.get("native-overhead-clocks","")=="true" and client.args.get("offline-replay","")!="true"
+	var live: bool=client.args.get("offline-replay","")!="true"
+	overhead_enabled=live and client.args.get("native-overhead-clocks","")=="true"
+	# Both consumers share one process clock. Scene-only admission does not
+	# change the separately requested overhead-text timing policy.
+	enabled=live and (overhead_enabled or primary_scene)
 	diagnostics.enabled=enabled
 	client.report.native_clock_runtime=diagnostics
 	if not enabled:return
 	source=Source.new()
-	var loaded: Dictionary=source.initialize()
+	var loaded: Dictionary
+	if primary_scene and not overhead_enabled and not process_options.is_empty():
+		var threaded: Variant=process_options.get("threaded")
+		var resolution: Variant=process_options.get("resolution_us")
+		if not threaded is bool or not resolution is int:
+			note({"reason":"Explicit process clock mode and resolution are required."});return
+		loaded=source.initialize_process(threaded,resolution)
+	else:
+		loaded=source.initialize(primary_scene and not overhead_enabled)
 	if not loaded.ready:note(loaded);return
 	services=Services.new()
 	# GUI/profile/scene semantics are not silently replaced with null/no-ops.
 	# The unpaused prefix and GUI T2 path need none of those lower providers.
 	var result: Dictionary=services.construct_process(source.read,{"processConstructionKnown":true},{"acceptedLifecycle":accepted_lifecycle})
 	ready=result.get("ready",false);diagnostics.ready=ready
-	if not ready:note(result)
+	if not ready:note(result);source.close_process()
+func configure_process_clock(threaded: bool,resolution_us: int)->bool:
+	return ready and source.configure_process(threaded,resolution_us)
 func note(result: Dictionary)->void:
 	if result.get("ready",false):return
 	diagnostics.unavailable=mini(int(diagnostics.unavailable)+1,9007199254740991)
@@ -91,10 +105,12 @@ func accepted_lifecycle(event: Dictionary)->Dictionary:
 	# must not make a former token queryable or transfer it to a different area.
 	services.retire_current_reference(event.objectId,current_scope,{"acceptedLifecycleRetirement":true})
 	return {"ready":true,"action":"remove" if event.operation=="remove" else "unknown"}
-func post_receive()->void:
+func post_receive(snapshot_ready: bool=true)->void:
 	if not ready:return
-	note(services.finish_ai(current_frame,{"module":module_present,"area":area_present,"completePass":true}))
-	bind_text_consumers()
+	# An asynchronous world commit can wait across frames. Close the timer
+	# receive phase on every frame without advancing unpublished area objects.
+	note(services.finish_ai(current_frame,{"module":module_present,"area":area_present and snapshot_ready,"completePass":true}))
+	if snapshot_ready and overhead_enabled:bind_text_consumers()
 func bind_text_consumers()->void:
 	var ui=client.gameplay_ui
 	if not is_instance_valid(ui) or bound_ui!=null and bound_ui.get_ref()==ui:return
@@ -134,4 +150,5 @@ func close()->void:
 		cleanup_connection()
 		diagnostics.finalServices=services.state_view()
 		diagnostics.processRelease=services.release_process({"processExiting":true})
+	if source!=null:source.close_process()
 	ready=false;diagnostics.ready=false;bound_ui=null;client=null;source=null;services=null;delivering={};current_scope=[];connection=-1

@@ -486,6 +486,21 @@
       "forwarder": "performance"
     },
     {
+      "name": "combined-backpack",
+      "target": "native",
+      "default": "off",
+      "bare": "on",
+      "choices": [
+        "off",
+        "on"
+      ],
+      "owner": "systems/native_render_settings.gd",
+      "description": "Expose the experimental combined backpack and loot-placement settings.",
+      "status": "selectable",
+      "powershell": "CombinedBackpack",
+      "forwarder": "performance"
+    },
+    {
       "name": "particle-sim-reuse",
       "target": "native",
       "default": "off",

@@ -1,0 +1,290 @@
+diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
+--- a/servers/rendering/rendering_device_driver.h
++++ b/servers/rendering/rendering_device_driver.h
+@@ -243,6 +243,7 @@
+ 	enum TextureUsageMethod {
+ 		TEXTURE_USAGE_VRS_FRAGMENT_SHADING_RATE_BIT = TEXTURE_USAGE_MAX_BIT << 1,
+ 		TEXTURE_USAGE_VRS_FRAGMENT_DENSITY_MAP_BIT = TEXTURE_USAGE_MAX_BIT << 2,
++		STOCK_SCENE_4X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 3,
+ 	};
+ 
+ 	enum TextureAspectBits {
+@@ -628,6 +629,7 @@
+ 		AttachmentStoreOp stencil_store_op = ATTACHMENT_STORE_OP_DONT_CARE;
+ 		TextureLayout initial_layout = TEXTURE_LAYOUT_UNDEFINED;
+ 		TextureLayout final_layout = TEXTURE_LAYOUT_UNDEFINED;
++		bool stock_scene_4x = false;
+ 	};
+ 
+ 	struct AttachmentReference {
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -3191,6 +3191,7 @@
+ 		RDD::Attachment description;
+ 		description.format = p_attachments[i].format;
+ 		description.samples = p_attachments[i].samples;
++		description.stock_scene_4x = (p_attachments[i].usage_flags & RDD::STOCK_SCENE_4X_ATTACHMENT_BIT) != 0;
+ 
+ 		// We can setup a framebuffer where we write to our VRS texture to set it up.
+ 		// We make the assumption here that if our texture is actually used as our VRS attachment.
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+@@ -32,6 +32,7 @@
+ #include "render_scene_buffers_rd.compat.inc"
+ 
+ #include "core/object/class_db.h"
++#include "core/os/os.h"
+ #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+ #include "servers/rendering/rendering_device_binds.h"
+ #include "servers/rendering/rendering_server.h" // IWYU pragma: keep // Needed to bind RSE enums.
+@@ -235,7 +236,21 @@
+ 		if (!ldr_presentation_texture.is_valid()) {
+ 			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+ 		}
+-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
++		// The private stock witness applies only to the ordinary single-camera Forward+ depth target.
++		RD::DataFormat depth_format = get_depth_format(false, true, can_be_storage);
++		uint32_t depth_usage = get_depth_usage_bits(false, true, can_be_storage);
++		static const bool request_stock_sample_positions = OS::get_singleton()->get_environment("NWN_STOCK_VK_MSAA_4X_ORACLE") == "1";
++		if (request_stock_sample_positions && can_be_storage && texture_samples == RD::TEXTURE_SAMPLES_4 &&
++				view_count == 1 && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF &&
++				screen_space_aa == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED && !use_taa &&
++				vrs_mode == RSE::VIEWPORT_VRS_DISABLED && rd->get_device_api_name() == "Vulkan") {
++			const uint32_t stock_usage = depth_usage | RDD::STOCK_SCENE_4X_ATTACHMENT_BIT;
++			if (rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D24_UNORM_S8_UINT, stock_usage)) {
++				depth_format = RD::DATA_FORMAT_D24_UNORM_S8_UINT;
++				depth_usage = stock_usage;
++			}
++		}
++		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, depth_format, depth_usage, texture_samples, Size2i(), 0, 1, true, true);
+ 	}
+ 
+ 	// VRS (note, our vrs object will only be set if VRS is supported)
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
+--- a/drivers/vulkan/rendering_device_driver_vulkan.h
++++ b/drivers/vulkan/rendering_device_driver_vulkan.h
+@@ -168,6 +168,7 @@
+ 	bool pipeline_cache_control_support = false;
+ 	bool device_fault_support = false;
+ 	bool framebuffer_depth_resolve = false;
++	bool stock_scene_4x_supported = false;
+ #if defined(VK_TRACK_DEVICE_MEMORY)
+ 	bool device_memory_report_support = false;
+ #endif
+@@ -627,6 +628,7 @@
+ 
+ 	struct RenderPassInfo {
+ 		VkRenderPass vk_render_pass = VK_NULL_HANDLE;
++		int32_t stock_scene_4x_depth_index = -1;
+ 		bool uses_fragment_density_map = false;
+ 	};
+ 
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -34,6 +34,7 @@
+ #include "core/config/project_settings.h"
+ #include "core/os/os.h"
+ #include "core/templates/fixed_vector.h"
++#include "drivers/vulkan/stock_scene_sample_locations.h"
+ #include "drivers/vulkan/vulkan_hooks.h"
+ 
+ #include <thirdparty/misc/smolv.h>
+@@ -586,6 +587,9 @@
+ 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
++	if (OS::get_singleton()->get_environment("NWN_STOCK_VK_MSAA_4X_ORACLE") == "1" && VulkanHooks::get_singleton() == nullptr) {
++		_register_requested_device_extension(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME, false);
++	}
+ 
+ 	// We don't actually use this extension, but some runtime components on some platforms
+ 	// can and will fill the validation layers with useless info otherwise if not enabled.
+@@ -1845,6 +1849,26 @@
+ 
+ 	_get_device_properties();
+ 
++	// Only the hardware/driver pair with a measured original GL resolve may use this private profile.
++	const auto &context_functions = context_driver->functions_get();
++	if (enabled_device_extension_names.has(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME) &&
++			context_functions.GetPhysicalDeviceProperties2 != nullptr &&
++			StockSceneSampleLocations::matches_original_driver(physical_device_properties)) {
++		VkPhysicalDeviceSampleLocationsPropertiesEXT sample_properties = {};
++		sample_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
++		VkPhysicalDeviceProperties2KHR properties = {};
++		properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR;
++		properties.pNext = &sample_properties;
++		context_functions.GetPhysicalDeviceProperties2(physical_device, &properties);
++		if (StockSceneSampleLocations::supports(sample_properties)) {
++			VkImageFormatProperties image_properties = {};
++			const VkResult format_result = vkGetPhysicalDeviceImageFormatProperties(physical_device,
++					VK_FORMAT_D24_UNORM_S8_UINT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
++					StockSceneSampleLocations::depth_usage, StockSceneSampleLocations::depth_flag, &image_properties);
++			stock_scene_4x_supported = format_result == VK_SUCCESS && (image_properties.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0;
++		}
++	}
++
+ 	err = _check_device_features();
+ 	ERR_FAIL_COND_V_MSG(err != OK, err, "Couldn't initialize Vulkan device features. This may be caused by an incompatible or outdated graphics driver.");
+ 
+@@ -2322,6 +2346,15 @@
+ 
+ 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+ 	create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++	if (p_format.usage_bits & STOCK_SCENE_4X_ATTACHMENT_BIT) {
++		ERR_FAIL_COND_V_MSG(!stock_scene_4x_supported ||
++						create_info.format != VK_FORMAT_D24_UNORM_S8_UINT || create_info.samples != VK_SAMPLE_COUNT_4_BIT ||
++						create_info.usage != StockSceneSampleLocations::depth_usage || create_info.flags != 0 ||
++						create_info.imageType != VK_IMAGE_TYPE_2D || create_info.mipLevels != 1 ||
++						create_info.arrayLayers != 1 || create_info.tiling != VK_IMAGE_TILING_OPTIMAL,
++				TextureID(), "Unproved stock 4x camera depth image format.");
++		create_info.flags |= StockSceneSampleLocations::depth_flag;
++	}
+ 
+ 	// Allocate memory.
+ 
+@@ -2710,6 +2743,9 @@
+ 
+ 	// Everything supported by default makes an all-or-nothing check easier for the caller.
+ 	BitField<RDD::TextureUsageBits> supported = INT64_MAX;
++	if (!stock_scene_4x_supported || p_cpu_readable || p_format != DATA_FORMAT_D24_UNORM_S8_UINT) {
++		supported.clear_flag(static_cast<RDD::TextureUsageBits>(STOCK_SCENE_4X_ATTACHMENT_BIT));
++	}
+ 
+ 	if (!(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+ 		supported.clear_flag(TEXTURE_USAGE_SAMPLING_BIT);
+@@ -2947,6 +2983,10 @@
+ 		vk_image_barriers[i].subresourceRange.levelCount = p_texture_barriers[i].subresources.mipmap_count;
+ 		vk_image_barriers[i].subresourceRange.baseArrayLayer = p_texture_barriers[i].subresources.base_layer;
+ 		vk_image_barriers[i].subresourceRange.layerCount = p_texture_barriers[i].subresources.layer_count;
++		if ((tex_info->vk_create_info.flags & StockSceneSampleLocations::depth_flag) &&
++				StockSceneSampleLocations::needs_preserving_transition(vk_image_barriers[i])) {
++			vk_image_barriers[i].pNext = &StockSceneSampleLocations::locations;
++		}
+ 	}
+ 
+ 	VkPipelineStageFlags src_stage_flags = _rd_to_vk_pipeline_stages(p_src_stages);
+@@ -4183,6 +4223,9 @@
+ 	VkImageView *vk_img_views = ALLOCA_ARRAY(VkImageView, p_attachments.size());
+ 	for (uint32_t i = 0; i < p_attachments.size(); i++) {
+ 		const TextureInfo *texture = (const TextureInfo *)p_attachments[i].id;
++		const bool tagged = (texture->vk_create_info.flags & StockSceneSampleLocations::depth_flag) != 0;
++		ERR_FAIL_COND_V_MSG(tagged != (int32_t(i) == render_pass->stock_scene_4x_depth_index),
++				FramebufferID(), "Stock 4x depth image and render pass identity do not match.");
+ 		vk_img_views[i] = texture->vk_view;
+ 	}
+ 
+@@ -5396,8 +5439,17 @@
+ 	const uint32_t view_mask = (1 << p_view_count) - 1;
+ 	const uint32_t correlation_mask = (1 << p_view_count) - 1;
+ 
++	int32_t stock_scene_4x_depth_index = -1;
+ 	VkAttachmentDescription2KHR *vk_attachments = ALLOCA_ARRAY(VkAttachmentDescription2KHR, p_attachments.size());
+ 	for (uint32_t i = 0; i < p_attachments.size(); i++) {
++		if (p_attachments[i].stock_scene_4x) {
++			ERR_FAIL_COND_V_MSG(!stock_scene_4x_supported || stock_scene_4x_depth_index >= 0 || p_view_count != 1 ||
++							p_subpasses.size() != 1 || p_subpasses[0].depth_stencil_reference.attachment != i ||
++							p_subpasses[0].depth_resolve_reference.attachment != AttachmentReference::UNUSED ||
++							p_attachments[i].format != DATA_FORMAT_D24_UNORM_S8_UINT || p_attachments[i].samples != TEXTURE_SAMPLES_4,
++					RenderPassID(), "Unproved stock 4x depth attachment or subpass scope.");
++			stock_scene_4x_depth_index = int32_t(i);
++		}
+ 		vk_attachments[i] = {};
+ 		vk_attachments[i].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2_KHR;
+ 		vk_attachments[i].format = RD_TO_VK_FORMAT[p_attachments[i].format];
+@@ -5548,6 +5600,7 @@
+ 	RenderPassInfo *render_pass = VersatileResource::allocate<RenderPassInfo>(resources_allocator);
+ 	render_pass->vk_render_pass = vk_render_pass;
+ 	render_pass->uses_fragment_density_map = uses_fragment_density_map;
++	render_pass->stock_scene_4x_depth_index = stock_scene_4x_depth_index;
+ 	return RenderPassID(render_pass);
+ }
+ 
+@@ -5592,6 +5645,14 @@
+ 
+ 	render_pass_begin.clearValueCount = p_clear_values.size();
+ 	render_pass_begin.pClearValues = (const VkClearValue *)p_clear_values.ptr();
++
++	VkAttachmentSampleLocationsEXT initial_locations;
++	VkRenderPassSampleLocationsBeginInfoEXT sample_location_begin;
++	if (render_pass->stock_scene_4x_depth_index >= 0) {
++		initial_locations = { uint32_t(render_pass->stock_scene_4x_depth_index), StockSceneSampleLocations::locations };
++		sample_location_begin = StockSceneSampleLocations::begin_for_attachment(initial_locations);
++		render_pass_begin.pNext = &sample_location_begin;
++	}
+ 
+ 	VkSubpassContents vk_subpass_contents = p_cmd_buffer_type == COMMAND_BUFFER_TYPE_PRIMARY ? VK_SUBPASS_CONTENTS_INLINE : VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS;
+ 	vkCmdBeginRenderPass(command_buffer->vk_command_buffer, &render_pass_begin, vk_subpass_contents);
+@@ -6208,6 +6269,11 @@
+ 	}
+ 
+ 	const RenderPassInfo *render_pass = (const RenderPassInfo *)(p_render_pass.id);
++	if (render_pass->stock_scene_4x_depth_index >= 0) {
++		ERR_FAIL_COND_V_MSG(multisample_state_create_info.rasterizationSamples != VK_SAMPLE_COUNT_4_BIT || p_render_subpass != 0,
++				PipelineID(), "Stock 4x pipeline sample count or subpass changed.");
++		multisample_state_create_info.pNext = &StockSceneSampleLocations::pipeline;
++	}
+ 	pipeline_create_info.pStages = vk_pipeline_stages;
+ 	pipeline_create_info.pVertexInputState = vertex_input_state_create_info;
+ 	pipeline_create_info.pInputAssemblyState = &input_assembly_create_info;
+diff --git a/drivers/vulkan/stock_scene_sample_locations.h b/drivers/vulkan/stock_scene_sample_locations.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/vulkan/stock_scene_sample_locations.h
+@@ -0,0 +1,54 @@
++#pragma once
++
++#include <vulkan/vulkan_core.h>
++
++namespace StockSceneSampleLocations {
++inline constexpr VkSampleLocationEXT stock_pattern[] = {
++	{ 0.375f, 0.875f },
++	{ 0.875f, 0.625f },
++	{ 0.125f, 0.375f },
++	{ 0.625f, 0.125f },
++};
++
++inline constexpr VkImageCreateFlagBits depth_flag = VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
++inline constexpr VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
++		VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++
++inline constexpr VkSampleLocationsInfoEXT locations = {
++	VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT,
++	nullptr,
++	VK_SAMPLE_COUNT_4_BIT,
++	{ 1, 1 },
++	4,
++	stock_pattern,
++};
++
++inline constexpr VkPipelineSampleLocationsStateCreateInfoEXT pipeline = {
++	VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
++	nullptr,
++	VK_TRUE,
++	locations,
++};
++
++inline constexpr VkSubpassSampleLocationsEXT post_subpass = { 0, locations };
++
++constexpr bool matches_original_driver(const VkPhysicalDeviceProperties &properties) {
++	return properties.vendorID == 0x10deu && properties.deviceID == 0x2c05u && properties.driverVersion == 2496905216u;
++}
++
++constexpr bool supports(const VkPhysicalDeviceSampleLocationsPropertiesEXT &props) {
++	return (props.sampleLocationSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
++			props.maxSampleLocationGridSize.width >= 1 && props.maxSampleLocationGridSize.height >= 1 &&
++			props.sampleLocationSubPixelBits >= 3 &&
++			props.sampleLocationCoordinateRange[0] <= 0.125f && props.sampleLocationCoordinateRange[1] >= 0.875f;
++}
++
++constexpr bool needs_preserving_transition(const VkImageMemoryBarrier &barrier) {
++	return barrier.oldLayout != VK_IMAGE_LAYOUT_UNDEFINED && barrier.oldLayout != barrier.newLayout &&
++			(barrier.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT);
++}
++
++inline VkRenderPassSampleLocationsBeginInfoEXT begin_for_attachment(const VkAttachmentSampleLocationsEXT &initial) {
++	return { VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT, nullptr, 1, &initial, 1, &post_subpass };
++}
++} // namespace StockSceneSampleLocations

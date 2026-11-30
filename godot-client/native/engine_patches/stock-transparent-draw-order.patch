@@ -1,0 +1,233 @@
+diff --git a/servers/rendering/renderer_stock_transparent_order.h b/servers/rendering/renderer_stock_transparent_order.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_stock_transparent_order.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include <stdint.h>
++
++// Private NWN scene-submission phases for homogeneous geometry owners.
++namespace StockTransparentOrder {
++enum Pass : uint32_t {
++	DEFAULT = 0,
++	GRASS = 1,
++	TILE_CAP = 2,
++	TILE_FADE = 3,
++};
++
++inline bool is_valid(int32_t p_pass, int32_t p_ordinal) {
++	return p_pass >= int32_t(DEFAULT) && p_pass <= int32_t(TILE_FADE) && p_ordinal >= 0;
++}
++
++inline uint64_t make_key(int32_t p_pass, int32_t p_ordinal) {
++	return p_pass == DEFAULT ? 0 : ((uint64_t(p_pass) << 32) | uint32_t(p_ordinal));
++}
++
++inline uint32_t pass(uint64_t p_key) {
++	return uint32_t(p_key >> 32);
++}
++
++inline bool precedes(uint64_t p_a, uint64_t p_b, uint32_t p_priority_a, uint32_t p_priority_b, float p_depth_a, float p_depth_b) {
++	if (p_a != p_b) {
++		return p_a < p_b;
++	}
++	return p_priority_a == p_priority_b ? p_depth_a > p_depth_b : p_priority_a < p_priority_b;
++}
++} // namespace StockTransparentOrder
+diff --git a/servers/rendering/renderer_geometry_instance.h b/servers/rendering/renderer_geometry_instance.h
+--- a/servers/rendering/renderer_geometry_instance.h
++++ b/servers/rendering/renderer_geometry_instance.h
+@@ -34,11 +34,13 @@
+ #include "core/math/rect2.h"
+ #include "core/math/transform_3d.h"
+ #include "core/templates/rid.h"
++#include "servers/rendering/renderer_stock_transparent_order.h"
+ #include "servers/rendering/storage/utilities.h"
+ 
+ // API definition for our RenderGeometryInstance class so we can expose this through GDExtension in the near future
+ class RenderGeometryInstance {
+ public:
++	uint64_t stock_transparent_order = 0;
+ 	virtual ~RenderGeometryInstance() {}
+ 
+ 	virtual void _mark_dirty() = 0;
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -763,6 +763,7 @@
+ 	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice) = 0;
+ 	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) = 0;
+ 
+ 	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &, const Variant &p_value) = 0;
+ 	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
+diff --git a/servers/rendering/rendering_method.h b/servers/rendering/rendering_method.h
+--- a/servers/rendering/rendering_method.h
++++ b/servers/rendering/rendering_method.h
+@@ -91,6 +91,7 @@
+ 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material) = 0;
+ 	virtual void instance_set_visible(RID p_instance, bool p_visible) = 0;
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) = 0;
+ 
+ 	virtual void instance_teleport(RID p_instance) = 0;
+ 
+diff --git a/servers/rendering/renderer_scene_cull.h b/servers/rendering/renderer_scene_cull.h
+--- a/servers/rendering/renderer_scene_cull.h
++++ b/servers/rendering/renderer_scene_cull.h
+@@ -474,6 +474,7 @@
+ 		// sorting
+ 		float sorting_offset = 0.0;
+ 		bool use_aabb_center = true;
++		uint64_t stock_transparent_order = 0;
+ 
+ 		Vector<Color> lightmap_target_sh; //target is used for incrementally changing the SH over time, this avoids pops in some corner cases and when going interior <-> exterior
+ 
+@@ -1034,6 +1035,7 @@
+ 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
+ 	virtual void instance_set_visible(RID p_instance, bool p_visible);
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal);
+ 
+ 	virtual void instance_teleport(RID p_instance);
+ 
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -969,6 +969,7 @@
+ 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
+ 	FUNC2(instance_geometry_set_lod_bias, RID, float)
+ 	FUNC2(instance_geometry_set_transparency, RID, float)
++	FUNC3(instance_geometry_set_stock_transparent_order, RID, int32_t, int32_t)
+ 	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
+ 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
+ 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -3221,6 +3221,7 @@
+ 	ClassDB::bind_method(D_METHOD("instance_set_surface_override_material", "instance", "surface", "material"), &RenderingServer::instance_set_surface_override_material);
+ 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
+ 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
++	ClassDB::bind_method(D_METHOD("instance_geometry_set_stock_transparent_order", "instance", "draw_pass", "ordinal"), &RenderingServer::instance_geometry_set_stock_transparent_order);
+ 
+ 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
+ 
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -732,6 +732,7 @@
+ 				geom->geometry_instance->set_transform(instance->transform, instance->aabb, instance->transformed_aabb);
+ 				geom->geometry_instance->set_layer_mask(instance->layer_mask);
+ 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
++				geom->geometry_instance->stock_transparent_order = instance->stock_transparent_order;
+ 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
+ 				geom->geometry_instance->set_transparency(instance->transparency);
+ 				geom->geometry_instance->set_use_baked_light(instance->baked_light);
+@@ -982,6 +983,19 @@
+ 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+ 		ERR_FAIL_NULL(geom->geometry_instance);
+ 		geom->geometry_instance->set_transparency(p_transparency);
++	}
++}
++
++void RendererSceneCull::instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) {
++	Instance *instance = instance_owner.get_or_null(p_instance);
++	ERR_FAIL_NULL(instance);
++	ERR_FAIL_COND(!StockTransparentOrder::is_valid(p_pass, p_ordinal));
++
++	instance->stock_transparent_order = StockTransparentOrder::make_key(p_pass, p_ordinal);
++	if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data) {
++		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
++		ERR_FAIL_NULL(geom->geometry_instance);
++		geom->geometry_instance->stock_transparent_order = instance->stock_transparent_order;
+ 	}
+ }
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ -721,7 +721,7 @@
+ 
+ 		struct SortByReverseDepthAndPriority {
+ 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
++				return StockTransparentOrder::precedes(A->owner->stock_transparent_order, B->owner->stock_transparent_order, A->sort.priority, B->sort.priority, A->owner->depth, B->owner->depth);
+ 			}
+ 		};
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -450,6 +450,9 @@
+ 
+ 				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) != 0) {
+ 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT;
++					if (StockTransparentOrder::pass(surf->owner->stock_transparent_order) == StockTransparentOrder::TILE_CAP) {
++						pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP;
++					}
+ 				}
+ 
+ 				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) != 0) {
+@@ -874,7 +877,8 @@
+ 
+ 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
+ 
+-		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
++		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid() ||
++				(p_render_list == RENDER_LIST_ALPHA && inst->stock_transparent_order != 0);
+ 
+ 		if (prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
+ 			//this element is the same as the previous one, count repeats to draw it using instancing
+@@ -1137,7 +1141,7 @@
+ 				bool force_alpha = false;
+ #endif
+ 
+-				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
++				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD || inst->stock_transparent_order != 0) {
+ 					force_alpha = true;
+ 				}
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ -94,7 +94,8 @@
+ 		PIPELINE_COLOR_PASS_FLAG_LIGHTMAP = 1 << 2,
+ 		PIPELINE_COLOR_PASS_FLAG_MULTIVIEW = 1 << 3,
+ 		PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 4,
+-		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 5,
++		PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP = 1 << 5, // Transparent-framebuffer draw with blending disabled.
++		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 6,
+ 		PIPELINE_COLOR_PASS_FLAG_COMBINATIONS = 1 << PIPELINE_COLOR_PASS_FLAG_OPTIONS,
+ 	};
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ -434,14 +434,17 @@
+ 	RD::PipelineColorBlendState blend_state;
+ 	if (p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS) {
+ 		if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
+-			if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
+-				multisample_state.enable_alpha_to_coverage = true;
+-			} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
+-				multisample_state.enable_alpha_to_coverage = true;
+-				multisample_state.enable_alpha_to_one = true;
++			if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP) {
++				blend_state = blend_state_color_opaque;
++			} else {
++				if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
++					multisample_state.enable_alpha_to_coverage = true;
++				} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
++					multisample_state.enable_alpha_to_coverage = true;
++					multisample_state.enable_alpha_to_one = true;
++				}
++				blend_state = blend_state_color_blend;
+ 			}
+-
+-			blend_state = blend_state_color_blend;
+ 
+ 			if (depth_draw == DEPTH_DRAW_OPAQUE) {
+ 				depth_stencil_state.enable_depth_write = false; //alpha does not draw depth

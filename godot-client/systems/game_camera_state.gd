@@ -5,8 +5,15 @@ extends RefCounted
 const WALKING = [2,3,4,78,79,84,85,86,87]
 const RAD := 0.017453292
 const DEG := 57.295776
-const DEFAULT_LIMITS := {"minPitch":1.0,"maxPitch":89.0,"minDist":1.0,"maxDist":25.0}
+const DEFAULT_LIMITS := preload("res://systems/native_data/camera_limits.gd").DEFAULTS
+const CameraLog = preload("res://systems/camera_log.gd")
+const CameraObstruction = preload("res://systems/native_render/native_camera_obstruction.gd")
+var obstruction := CameraObstruction.new()
 var state: Dictionary = {}
+var preferred_limits := DEFAULT_LIMITS.duplicate()
+var limits_dirty := false
+var dialog_zoom_enabled := true
+var dialog_camera: Dictionary = {}
 
 static func f(value: float) -> float: return Vector3(value,0,0).x
 static func add(a: float,b: float) -> float: return f(a+b)
@@ -99,9 +106,9 @@ static func follow(s: Dictionary,seconds: float,target: Array) -> void:
 	s.yaw = add(add(mul(dt,s.get("turn",0)),s.yaw),s.get("turnDelta",0)); s.turn = 0.0; s.turnDelta = 0.0
 	if s.get("clampYaw",0): s.yaw = clampf(s.yaw,s.minYaw,s.maxYaw)
 	s.pitch = add(add(mul(dt,s.get("tilt",0)),s.pitch),s.get("tiltDelta",0)); s.tilt = 0.0; s.tiltDelta = 0.0
-	if s.get("clampPitch",0): s.pitch = clampf(s.pitch,s.minPitch,s.maxPitch)
+	if s.get("clampPitch",0): s.pitch = maxf(minf(s.pitch,s.maxPitch),s.minPitch)
 	s.distance = mul(f(pow(2,mul(mul(dt,s.get("speed",0)),-0.5))),s.distance); s.speed = 0.0
-	if s.get("clampDist",0): s.distance = clampf(s.distance,s.minDist,s.maxDist)
+	if s.get("clampDist",0): s.distance = maxf(minf(s.distance,s.maxDist),s.minDist)
 	var alpha := f(1-f(pow(0.5,mul(dt,s.spring)))); var old := f(1-alpha)
 	var offset: Array = s.get("offset",[0,0,s.get("height",1)])
 	for index in 3: s.focus[index] = add(mul(add(target[index],offset[index]),alpha),mul(old,s.focus[index]))
@@ -112,12 +119,15 @@ static func follow(s: Dictionary,seconds: float,target: Array) -> void:
 	for index in 3: s.position.append(add(mul(axis[index],s.distance),s.focus[index]))
 
 func reset(mode: int = 1,height: float = 1,position: Variant = null,yaw: float = 0) -> void:
+	obstruction.reset()
 	state = {"mode":mode,"appearanceHeight":height,"yaw":f(yaw),"pitch":50.0,"distance":20.0,"spring":750.0,"clampPitch":1,"minPitch":1.0,"maxPitch":89.0,"clampDist":1,"minDist":1.0,"maxDist":25.0,"clampYaw":0,"minYaw":0.0,"maxYaw":360.0,"turn":0.0,"tilt":0.0,"speed":0.0,"turnDelta":0.0,"tiltDelta":0.0,"zoomImpulse":0.0,"manual":0,"manualLatch":0,"turning":0,"wasIdle":1,"flags":0,"predictionInputs":null,"yawEvent":0,"zoomEvent":0}
 	state.merge({"heightOverride":null,"modeAppearanceHeight":null,"rawLimits":{"minPitch":-1.0,"maxPitch":-1.0,"minDist":-1.0,"maxDist":-1.0},"effectiveLimits":DEFAULT_LIMITS.duplicate(),"locks":{"pitch":false,"distance":false,"yaw":false},"savedCamera":null,"scriptLocation":null,"rememberedPose":null,"findClearView":false})
 	set_height(height)
 	state.quaternion = quaternion(state.yaw,state.pitch)
 	state.focus = null if position == null else [add(position[0],state.offset[0]),add(position[1],state.offset[1]),add(position[2],state.offset[2])]
 	state.position = null
+	limits_dirty = preferred_limits != DEFAULT_LIMITS
+	dialog_camera.clear()
 
 func set_height(height: float,preserve_override: bool = false) -> void:
 	state.appearanceHeight = height
@@ -136,7 +146,52 @@ func set_mode(mode: int) -> bool:
 				state[pair[1]] = bound(pair[1]); state[pair[2]] = bound(pair[2])
 	return true
 
-func bound(key: String) -> float: return state.rawLimits[key] if state.rawLimits[key] >= 0 else DEFAULT_LIMITS[key]
+func bound(key: String) -> float: return state.rawLimits[key] if state.rawLimits[key] >= 0 else preferred_limits[key]
+
+func apply_full_limit(key: String) -> void:
+	# Stock Actions 56–59 set the active axis directly from the cached
+	# resolved endpoint. Follow still applies its normal script constraints.
+	var axis := "pitch" if key.ends_with("Pitch") else "distance"
+	state[axis]=state.effectiveLimits[key]
+	state.manual=1
+
+func set_preferred_limit(key: String,value: float) -> void:
+	var runtime_value:=f(value)
+	if preferred_limits[key]==runtime_value: return
+	preferred_limits[key]=runtime_value
+	limits_dirty=true
+
+func refresh_limits(reset_pose: bool = true) -> void:
+	if not limits_dirty: return
+	limits_dirty=false
+	var changed:=false
+	for key: String in DEFAULT_LIMITS:
+		var value:=bound(key)
+		if state.effectiveLimits[key]!=value: changed=true
+		state.effectiveLimits[key]=value
+		var axis: String="pitch" if key.ends_with("Pitch") else "distance"
+		if not state.locks[axis]: state[key]=value
+	# 0x1407d0964 compares resolved bounds before rebuilding Follow. A
+	# preference hidden by a server override leaves the active pose alone.
+	if changed and reset_pose:
+		state.pitch=50.0
+		state.distance=20.0
+
+func inherit_constraints(prior: Dictionary) -> void:
+	if prior.is_empty(): return
+	state.rawLimits=prior.rawLimits.duplicate()
+	state.locks=prior.locks.duplicate()
+	state.flags=prior.flags
+	# Native attachment allocates a fresh Follow. Its locked pitch and
+	# distance bands start at the attachment defaults.
+	if state.locks.pitch:
+		state.minPitch=0.0
+		state.maxPitch=360.0
+	if state.locks.distance:
+		state.minDist=0.0
+		state.maxDist=10.0
+	limits_dirty=true
+
 static func finite_number(v: Variant) -> bool: return (v is int or v is float) and is_finite(float(v))
 static func snap_command(v: float) -> float: return f(float("%.6f" % v))
 func apply_command(command: Dictionary) -> bool:
@@ -162,7 +217,11 @@ func apply_command(command: Dictionary) -> bool:
 			if not command.get("limits") is Dictionary: return false
 			for key in DEFAULT_LIMITS:
 				if not finite_number(command.limits.get(key)): return false
-			for key in DEFAULT_LIMITS: state.rawLimits[key] = f(command.limits[key])
+			for key in DEFAULT_LIMITS:
+				var limit:=f(command.limits[key])
+				if state.rawLimits[key]!=limit:
+					state.rawLimits[key]=limit
+					limits_dirty=true
 			return true
 		"camera-lock":
 			var axis: String = command.get("axis",""); var locked: Variant = command.get("locked")
@@ -202,9 +261,9 @@ static func location(s: Dictionary,seconds: float,paused: bool = false) -> bool:
 	if t == null or t.rate < epsilon: return true
 	if paused: return false
 	var delta := angle(f(t.yaw-s.yaw)); var pitch_delta := f(t.pitch-s.pitch)
-	var ratio := preload("res://systems/camera_log.gd").evaluate(divide(t.distance,s.distance))
+	var ratio := CameraLog.evaluate(divide(t.distance,s.distance))
 	var yaw_rate: float = t.rate; var pitch_rate: float
-	var zoom_rate := divide(t.rate,absf(divide(90,preload("res://systems/camera_log.gd").evaluate(4))))
+	var zoom_rate := divide(t.rate,absf(divide(90,CameraLog.evaluate(4))))
 	var yaw_metric := absf(divide(delta,t.rate)); var zoom_metric := absf(mul(divide(-2,zoom_rate),ratio)); var pitch_metric := absf(divide(pitch_delta,divide(t.rate,f(3.6734693))))
 	if not (yaw_metric > epsilon or zoom_metric > epsilon or pitch_metric > epsilon): return true
 	if yaw_metric < zoom_metric or yaw_metric < pitch_metric:
@@ -234,19 +293,135 @@ func attach(position: Array,height: float = 1,creature: bool = true,find_clear: 
 	state.merge({"focus":position.map(func(v): return f(v)),"distance":8.0,"yaw":0.0,"pitch":state.effectiveLimits.maxPitch,"spring":750.0,"turn":0.0,"tilt":0.0,"speed":0.0,"turnDelta":0.0,"tiltDelta":0.0,"zoomImpulse":0.0,"clampYaw":0,"minYaw":0.0,"maxYaw":360.0,"clampPitch":int(clamps_enabled),"minPitch":0.0 if state.locks.pitch else state.effectiveLimits.minPitch,"maxPitch":360.0 if state.locks.pitch else state.effectiveLimits.maxPitch,"clampDist":int(clamps_enabled),"minDist":0.0 if state.locks.distance else state.effectiveLimits.minDist,"maxDist":10.0 if state.locks.distance else state.effectiveLimits.maxDist,"findClearView":find_clear},true)
 	if pose != null and pose.distance != 0: state.merge(pose,true)
 
+func apply_input_rate(axis: String,value: float,impulse: bool=false) -> void:
+	if rate(state,axis,value,impulse) and value!=0.0 and not dialog_camera.is_empty():
+		if axis=="yaw": dialog_camera.manual_yaw=true
+		if axis=="zoom": dialog_camera.manual_zoom=true
+
 func input(values: Dictionary) -> void:
-	if values.has("yaw"): rate(state,"yaw",values.yaw,true)
+	if values.has("yaw"): apply_input_rate("yaw",values.yaw,true)
 	if values.has("pitch"): rate(state,"pitch",values.pitch,true)
 	if values.has("zoom"): state.zoomImpulse = add(state.get("zoomImpulse",0),values.zoom)
+
+# The native dialog mode is entered by a qualifying replies message. Further
+# replies during the same phase leave the saved view and target intact.
+func request_dialog_camera(speaker: int,opening: bool) -> void:
+	if not dialog_zoom_enabled:
+		dialog_camera.clear()
+		return
+	var phase:=int(dialog_camera.get("phase",0))
+	if phase==(1 if opening else 2): return
+	if not opening:
+		if phase!=1 or (dialog_camera.manual_yaw and dialog_camera.manual_zoom):
+			dialog_camera.clear()
+		else:
+			dialog_camera.phase=2
+			dialog_camera.speaker=-1
+		return
+	var distance: float=dialog_camera.get("distance",0.0)
+	var yaw: float=dialog_camera.get("yaw",0.0)
+	if distance==0.0:
+		distance=state.distance
+		yaw=state.yaw
+		dialog_camera={"phase":1,"speaker":speaker,"distance":distance,"yaw":yaw,"manual_yaw":false,"manual_zoom":false,"settled":false}
+	else:
+		dialog_camera.phase=1
+		dialog_camera.speaker=speaker
+
+func steer_dialog_yaw(target: float,speed: float,seconds: float) -> bool:
+	var from:=angle(state.yaw)
+	var to:=angle(target)
+	var delta:=angle(f(to-from))
+	var turn: float=signf(delta)*speed
+	var next:=add(mul(turn,seconds),from)
+	if (to<from and next<to) or (from<to and to<next):
+		state.yaw=to
+		return true
+	if from==to: return true
+	state.turn=turn
+	return false
+
+func steer_dialog_distance(target: float,speed: float,seconds: float) -> bool:
+	if int(state.mode)==2: return true
+	var from: float=state.distance
+	if from==target: return true
+	var rate_value: float=signf(from-target)*speed
+	var next:=mul(from,f(pow(2,mul(mul(rate_value,seconds),-0.5))))
+	if (target<from and next<target) or (from<target and target<next):
+		state.distance=target
+		return true
+	state.speed=rate_value
+	return false
+
+func advance_dialog_camera(actor: Dictionary,seconds: float) -> bool:
+	var dialog:=dialog_camera
+	var complete:=true
+	var both_manual: bool=dialog.manual_yaw and dialog.manual_zoom
+	if not both_manual and not actor.get("paused",false):
+		if dialog.phase==2:
+			complete=step_dialog_camera(dialog.yaw,dialog.distance,seconds)
+		elif not dialog.settled and actor.get("speaker") is Array:
+			var speaker: Array=actor.speaker
+			var player: Array=actor.position
+			var dx:=f(speaker[0]-player[0])
+			var dy:=f(speaker[1]-player[1])
+			var heading:=0.0 if dx==0 and dy==0 else mul(f(atan2(-dx,dy)),f(DEG))
+			var category: int=actor.get("sizeCategory",3)
+			var distance:=9.0 if category==4 else (13.0 if category==5 else 6.5)
+			complete=step_dialog_camera(add(heading,30.0),distance,seconds)
+	if complete:
+		dialog.settled=true
+		if dialog.phase==2:
+			dialog_camera.clear()
+			return true
+	return dialog.manual_yaw or dialog.manual_zoom
+
+func step_dialog_camera(yaw: float,distance: float,seconds: float) -> bool:
+	# 0x1407d1690 chooses the longer of the two transitions and derives the
+	# faster axis's rate from that duration before applying Follow's bounds.
+	var delta:=angle(f(yaw-state.yaw))
+	var yaw_duration:=0.0 if dialog_camera.manual_yaw else absf(divide(delta,70.0))
+	var zoom_log:=0.0 if dialog_camera.manual_zoom else CameraLog.evaluate(divide(distance,state.distance))
+	var zoom_duration:=absf(mul(zoom_log,f(-0.8)))
+	if yaw_duration<=f(0.0001) and zoom_duration<=f(0.0001): return true
+	var yaw_done:=true
+	var zoom_done:=true
+	if yaw_duration>zoom_duration:
+		yaw_done=steer_dialog_yaw(yaw,70.0,seconds)
+		if not dialog_camera.manual_zoom:
+			zoom_done=steer_dialog_distance(distance,absf(divide(add(zoom_log,zoom_log),yaw_duration)),seconds)
+	else:
+		if not dialog_camera.manual_yaw:
+			yaw_done=steer_dialog_yaw(yaw,absf(divide(delta,zoom_duration)),seconds)
+		zoom_done=steer_dialog_distance(distance,2.5,seconds)
+	return yaw_done and zoom_done
+
+func obstruction_prediction(focus: Array, speed: float, seconds: float, position: Array) -> Dictionary:
+	var limits: Dictionary = state.effectiveLimits
+	var prediction := {"focus":focus.duplicate(),"quaternion":state.quaternion,"yaw":state.yaw,"pitch":state.pitch,"distance":state.distance,"spring":750.0,"offset":[0.0,0.0,1.0],"clampYaw":0,"clampPitch":1,"minPitch":limits.minPitch,"maxPitch":limits.maxPitch,"clampDist":1,"minDist":limits.minDist,"maxDist":limits.maxDist}
+	if state.predictionInputs is Dictionary: prediction.merge(state.predictionInputs,true)
+	prediction.speed = speed
+	follow(prediction,seconds,position)
+	return prediction
 
 func update(actor: Dictionary,seconds: float) -> bool:
 	if not actor.get("position") is Array or not is_finite(seconds) or seconds < 0: return false
 	if state.get("focus") == null: state.focus = [add(actor.position[0],state.offset[0]),add(actor.position[1],state.offset[1]),add(actor.position[2],state.offset[2])]
-	rate(state,"yaw",0); rate(state,"pitch",0)
-	steering(state,actor,seconds)
-	if location(state,seconds,bool(actor.get("paused",false))) and state.scriptLocation != null: state.scriptLocation.rate = 0
-	state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
 	var zoom: float = state.get("zoomImpulse",0); state.zoomImpulse = 0.0
+	var ordinary:=true
+	if not dialog_camera.is_empty():
+		if absf(zoom)>f(0.0001): apply_input_rate("zoom",zoom)
+		zoom=0.0
+		ordinary=advance_dialog_camera(actor,seconds)
+	if ordinary:
+		refresh_limits()
+		rate(state,"yaw",0); rate(state,"pitch",0)
+		steering(state,actor,seconds)
+		if location(state,seconds,bool(actor.get("paused",false))) and state.scriptLocation != null: state.scriptLocation.rate = 0
+	state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
+	if actor.has("obstruction"):
+		var query_context: Dictionary = actor.obstruction
+		zoom = obstruction.step(state,query_context,seconds,zoom,query_context.query,obstruction_prediction.bind(seconds,query_context.position))
 	if absf(zoom) > f(0.0001): rate(state,"zoom",zoom)
 	follow(state,seconds,actor.position); state.manual = 0
 	return true

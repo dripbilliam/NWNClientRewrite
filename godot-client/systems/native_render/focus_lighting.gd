@@ -7,7 +7,11 @@ const Sample=preload("res://systems/native_render/focus_light_sample.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const InputRegistry=preload("res://systems/native_render/native_light_input_registry.gd")
 const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
-const DEFAULT_MAXIMUM:=32 # Original graphics.lighting.max-lights default, not its128-slot storage capacity.
+const StockLightSlots=preload("res://systems/native_render/native_stock_light_slots.gd")
+const StockLegacyWater=preload("res://systems/native_render/native_stock_water_legacy_light.gd")
+const StockLegacyVertex=preload("res://systems/native_render/native_stock_legacy_vertex_light.gd")
+const StockShadowLightIngress=preload("res://systems/native_render/stock_shadow_light_ingress.gd")
+const DEFAULT_MAXIMUM := LightPolicy.DEFAULT_MAXIMUM
 var world: Node3D
 var members: Dictionary={}
 var gate:=Sample.new()
@@ -24,6 +28,7 @@ var excluded_lights:=0
 var peak_ms:=0.0
 var history
 var history_maximum:=DEFAULT_MAXIMUM
+var enhanced_curve := LightPolicy.DEFAULT_CURVE
 var history_radius:=45.0
 var history_camera: WeakRef
 var history_environment: WeakRef
@@ -44,9 +49,24 @@ var member_order_serial:=0
 var dirty_light_inputs: Dictionary={}
 var light_bounds: Dictionary={}
 var mobile_light_inputs: Dictionary={}
+var native_lamp_watches:=false
+var lamp_watch_membership_dirty:=false
+var lamp_position_checks:=0
+var lamp_position_checks_skipped:=0
 var native_fade_view:=false
 var prefer_native_fade_view:=false
 var _input_registry
+var _stock_full_light_slots: StockLightSlots
+var _stock_legacy_water_sink: Callable
+var _stock_legacy_early_sink: Callable
+var _stock_legacy_actor_sink: Callable
+var _stock_legacy_published: Callable
+const STOCK_LEGACY_ACTOR_PHASE := StockLegacyVertex.ACTOR_PHASE
+var _stock_legacy_water_main_effects := false
+var _stock_legacy_water_generation := -1
+var _stock_legacy_resume_lamp_watches := false
+var _stock_shadow_ingress: StockShadowLightIngress
+signal stock_shadow_world_draw_phase(frame: int, preparing: bool)
 func _init() -> void:
 	configure_input_registry(OS.get_cmdline_user_args())
 func configure_input_registry(arguments: PackedStringArray) -> bool:
@@ -63,7 +83,7 @@ func input_registry_snapshot() -> Dictionary:
 	var result: Dictionary=_input_registry.snapshot()
 	result.history_enabled=history!=null
 	result.native_fade_view=native_fade_view
-	result.focus_counts={"registered":members.size(),"input_rows":history_input_rows,"reused":history_input_reused,"view_tests":history_view_tests}
+	result.focus_counts={"registered":members.size(),"input_rows":history_input_rows,"reused":history_input_reused,"view_tests":history_view_tests,"mobile":mobile_light_inputs.size(),"position_checks":lamp_position_checks,"position_checks_skipped":lamp_position_checks_skipped,"native_lamp_watches":native_lamp_watches}
 	return result
 func _input_registry_failure(reason: String) -> void:
 	history_error=reason
@@ -89,6 +109,18 @@ static func maximum_setting(arguments: PackedStringArray) -> Dictionary:
 		if not text.is_valid_int() or int(text)<0 or int(text)>128: return {"error":"Native maximum lights must be an integer from 0 through 128"}
 		maximum=int(text)
 	return {"error":"","maximum":maximum}
+
+func set_stock_maximum(value: int) -> void:
+	if history != null and LightPolicy.valid_maximum(value):
+		history_maximum = value
+
+func set_enhanced_curve(curve: Vector3) -> void:
+	if enhanced_curve == curve: return
+	enhanced_curve = curve
+	for entry in members.values():
+		var light = entry.light.get_ref()
+		if is_instance_valid(light): light.set_enhanced_curve(curve)
+
 func enable_history(maximum: int=DEFAULT_MAXIMUM) -> void:
 	if closed or history!=null: return
 	if _input_registry.effective=="unavailable":history_error=_input_registry.failure;return
@@ -101,10 +133,16 @@ func enable_history(maximum: int=DEFAULT_MAXIMUM) -> void:
 	light_bounds.clear(); mobile_light_inputs.clear()
 	if _input_registry.effective=="script":
 		for id in members: dirty_light_inputs[id]=true
-	var initial: Dictionary=history.dispatch(0,{"enhanced":true,"request_fade_view_support":prefer_native_fade_view})
+	var initial: Dictionary=history.dispatch(0,{"enhanced":true,"request_fade_view_support":prefer_native_fade_view,"request_lamp_watches":_input_registry.effective=="script"})
 	native_fade_view=prefer_native_fade_view and bool(initial.get("fade_view_supported",false))
+	native_lamp_watches=_input_registry.effective=="script" and bool(initial.get("lamp_watches_supported",false))
+	lamp_watch_membership_dirty=false
 func disable_history() -> void:
+	clear_stock_full_light_sink()
+	_stock_shadow_ingress = null
 	native_fade_view=false
+	native_lamp_watches=false
+	lamp_watch_membership_dirty=false
 	blind_light_owner=null
 	if history!=null: history.dispatch(8,{}); history=null
 	for entry in members.values():
@@ -118,24 +156,61 @@ func disable_history() -> void:
 	light_bounds.clear(); mobile_light_inputs.clear()
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
 func mark_light_input_changed(id: int) -> void:
+	if _stock_shadow_ingress != null and members.has(id):
+		_stock_shadow_ingress.lamp_changed(id)
 	if not closed and _input_registry.effective=="script" and members.has(id):
 		dirty_light_inputs[id]=true
+func enable_stock_shadow_history(generation: int) -> bool:
+	if closed or history == null or _stock_shadow_ingress != null or not is_instance_valid(world):
+		return false
+	var next := StockShadowLightIngress.new(world.get_instance_id(), generation)
+	if not next.scope_matches(world):
+		return false
+	var caps: Dictionary = history.dispatch(2, {"request_stock_shadow_selection": true, "request_stock_shadow_build_flags": true})
+	if caps.get("stock_shadow_selection_version", 0) != 1:
+		return false
+	var reply: Dictionary = history.dispatch(5, {"stock_shadow_scope": {"world_id": next.world_id, "generation": generation}})
+	if reply.get("stock_shadow_selection_version", 0) != 1 or not reply.get("armed", false):
+		return false
+	next.build_flags_supported = caps.get("stock_shadow_build_flags_version", 0) == 1
+	_stock_shadow_ingress = next
+	return true
+func disable_stock_shadow_history() -> void:
+	if _stock_shadow_ingress == null:
+		return
+	_stock_shadow_ingress = null
+	if history != null:
+		history.dispatch(5, {})
+func stage_stock_shadow_frame(frame_id: int, cap: int, sun: StockShadowLightIngress.AreaLight.FrameInput,
+		refresh_retained: bool, registered: Variant = null, build_flags: Array = []) -> bool:
+	return (_stock_shadow_ingress != null and _stock_shadow_ingress.scope_matches(world)
+		and _stock_shadow_ingress.stage(frame_id, cap, sun, refresh_retained, registered, build_flags))
+func stock_shadow_frame(frame_id: int) -> Dictionary:
+	if (_stock_shadow_ingress == null or not _stock_shadow_ingress.scope_matches(world)
+			or _stock_shadow_ingress.result.get("frame_id") != frame_id):
+		return {}
+	return _stock_shadow_ingress.result
+func _unwatch_mobile_light(id: int) -> void:
+	if mobile_light_inputs.erase(id): lamp_watch_membership_dirty=true
 func _refresh_light_input(id: int,planes: Array,changed_rows: Dictionary,removed: Array) -> void:
 	var entry: Dictionary=members[id]
 	var light: Node3D=entry.light.get_ref()
 	var parent: Node3D=entry.parent.get_ref() if entry.parent!=null else null
 	if not is_instance_valid(light) or not light.is_inside_tree() or (is_instance_valid(parent) and not parent.is_visible_in_tree()):
 		if history_rows.erase(id): removed.append(id)
-		light_bounds.erase(id); mobile_light_inputs.erase(id)
+		light_bounds.erase(id); _unwatch_mobile_light(id)
 		return
 	var props: Dictionary=light.native_properties
+	var legacy := _has_stock_legacy_receivers()
 	# Area-radius lights belong to the area's separate ambient/diffuse channels.
-	if props.is_empty() or not light.get_meta("native_enhanced_light",false) or float(props.get("radius",0))>=1000:
+	if props.is_empty() or (not legacy and not light.get_meta("native_enhanced_light",false)) or float(props.get("radius",0))>=1000:
 		if history_rows.erase(id): removed.append(id)
-		light_bounds.erase(id); mobile_light_inputs.erase(id)
+		light_bounds.erase(id); _unwatch_mobile_light(id)
 		return
 	var position:=light.global_position
 	var support:=float(light.native_state.get("range",0))
+	if legacy:
+		support=LightPolicy.f(float(props.get("radius",0))*float(props.get("multiplier",1)))
 	var bounds:=Vector4(position.x,position.y,position.z,support)
 	var row: Dictionary={
 		"id":id,"owner":entry.owner_id,"position":native_point(position),
@@ -144,12 +219,16 @@ func _refresh_light_input(id: int,planes: Array,changed_rows: Dictionary,removed
 		"dynamic":props.get("isdynamic",1),"affect":props.get("affectdynamic",1),
 		"fading":props.get("fadinglight",1),"override":int(light.get_meta("native_light_priority",0))
 	}
+	if legacy: row.ambient_only=float(props.get("ambientonly",0))!=0.0
 	if native_fade_view: row.fade_view_bounds=bounds
 	else: row.in_view=_light_in_view(bounds,planes)
 	light_bounds[id]=bounds
 	var source: Node3D=entry.source.get_ref() if entry.source!=null else null
-	if is_instance_valid(source) and source.has_meta("native_tile_index"): mobile_light_inputs.erase(id)
-	else: mobile_light_inputs[id]=entry.light
+	if is_instance_valid(source) and source.has_meta("native_tile_index"):
+		_unwatch_mobile_light(id)
+	elif not mobile_light_inputs.has(id):
+		mobile_light_inputs[id]=entry.light
+		lamp_watch_membership_dirty=true
 	if history_rows.get(id)!=row:
 		history_rows[id]=row
 		changed_rows[id]=row
@@ -175,7 +254,10 @@ func history_frame(delta: float) -> void:
 		if update.has("error"):_input_registry_failure(str(update.error));return
 		var apply_began:=Timing.begin()
 		rows=update.rows;removed=update.removed
-		for id in update.retired:members.erase(id)
+		for id in update.retired:
+			if _stock_shadow_ingress != null and members.has(id):
+				_stock_shadow_ingress.membership_changed(id)
+			members.erase(id)
 		for id in removed:history_rows.erase(id)
 		for row in rows:history_rows[int(row.id)]=row
 		history_view_tests+=int(update.view_tests);history_input_rows+=rows.size();history_input_reused+=int(update.reused)
@@ -184,14 +266,25 @@ func history_frame(delta: float) -> void:
 		var collect_began:=Timing.begin()
 		var changed_rows: Dictionary={}
 		var previous_count:=history_rows.size()
-		# Actor and placeable motion can be written earlier in this same process
-		# pass. Godot flushes its transform notifications after the pass.
-		for id in mobile_light_inputs:
+		# This is before Godot flushes transform notifications. Read positions
+		# only for newly enrolled, invalidated or unsupported mobile lamps.
+		var check_ids: Variant=mobile_light_inputs
+		if native_lamp_watches and (lamp_watch_membership_dirty or not mobile_light_inputs.is_empty()):
+			var watched: Dictionary=history.dispatch(4,{"ids":mobile_light_inputs.keys()} if lamp_watch_membership_dirty else {})
+			lamp_watch_membership_dirty=false
+			if watched.has("check_ids"):
+				check_ids=watched.check_ids
+				lamp_position_checks_skipped+=int(watched.skipped)
+			else: native_lamp_watches=false
+		var position_checks:=0
+		for id in check_ids:
 			if dirty_light_inputs.has(id): continue
+			position_checks+=1
 			var light: Node3D=mobile_light_inputs[id].get_ref()
 			var bounds: Vector4=light_bounds[id]
 			if not is_instance_valid(light) or light.global_position!=Vector3(bounds.x,bounds.y,bounds.z):
 				dirty_light_inputs[id]=true
+		lamp_position_checks+=position_checks
 		for id in dirty_light_inputs: _refresh_light_input(id,planes,changed_rows,removed)
 		if view_changed and not native_fade_view:
 			# A moving camera changes the plane test, not the authored lamp data.
@@ -214,18 +307,42 @@ func history_frame(delta: float) -> void:
 	Timing.finish("light_history_registry",began); var solve_began:=Timing.begin()
 	if not removed.is_empty(): history.dispatch(3,{"ids":removed})
 	var input:={"lights":rows,"collect_radius":maxf(45.0,history_radius),"focus":native_point(focus),"delta":delta,"maximum":history_maximum}
+	input.cutoff = enhanced_curve.x
 	if native_fade_view and view_changed: input.fade_view_planes=planes
 	var only_owner:=only_light_owner()
 	input.only_owner=only_owner
 	for name in ["ambient","diffuse"]:
 		if area.has(name): input[name]={"color":area[name].color,"radius":1000000,"owner":0}
+	var legacy := _has_stock_legacy_receivers()
+	input.enhanced = not legacy
+	if legacy:
+		input.legacy_water_main_effects=_stock_legacy_water_main_effects
+		if _stock_legacy_early_sink.is_valid(): input.capture_legacy_early_lights=true
+		if _stock_legacy_actor_sink.is_valid(): input.capture_legacy_actor_lights=true
+	var shadow_request: Variant = null
+	if _stock_shadow_ingress != null:
+		if not _stock_shadow_ingress.scope_matches(world):
+			disable_stock_shadow_history()
+		else:
+			var offer := _stock_shadow_ingress.consume(delta, members, rows)
+			if not offer.is_empty():
+				shadow_request = offer
+				input.stock_shadow_frame = _stock_shadow_ingress.dispatch_fields(offer)
 	history_result=history.dispatch(1,input)
+	if shadow_request != null:
+		_stock_shadow_ingress.accept(shadow_request, history_result.get("stock_shadow_frame", {}))
+		history_result.erase("stock_shadow_frame")
 	if native_fade_view and not history_result.has("error"):
 		if history_result.has("fade_view_tests"): history_view_tests+=int(history_result.fade_view_tests)
 		else: history_result={"error":"Native fade visibility requires the matching light history kernel"}
 	Timing.finish("light_history_solver",solve_began); var publish_began:=Timing.begin()
 	if history_result.has("error"):
 		history_error=str(history_result.error); push_error(history_error); disable_history(); return
+	if legacy:
+		_publish_stock_legacy_water(camera,history_result.get("legacy_water",{}))
+		Timing.finish("light_history_publication",publish_began)
+		if _stock_legacy_published.is_valid(): _stock_legacy_published.call()
+		return
 	var selected: Dictionary={}
 	for call in history_result.calls:
 		if call.kind=="draw": selected[int(call.id)]=float(call.fade)
@@ -265,20 +382,140 @@ func history_frame(delta: float) -> void:
 	history_draw_ids=selected
 	var environment: Node=history_environment.get_ref() if history_environment!=null else null
 	if is_instance_valid(environment) and not area.is_empty():
-		var policy=preload("res://systems/native_render/native_light_policy.gd")
 		var ambient: Array=area.ambient.color; var diffuse: Array=area.diffuse.color
 		var ambient_fade: float=history_result.area_fades[0][0]; var diffuse_fade: float=history_result.area_fades[1][0]
-		environment.apply_native_area_light(policy.linear_rgb(ambient.map(func(v):return policy.f(v*ambient_fade))),policy.linear_rgb(diffuse.map(func(v):return policy.f(v*diffuse_fade))))
+		var current_ambient:=LightPolicy.linear_rgb(ambient.map(func(v):return LightPolicy.f(v*ambient_fade)))
+		var current_diffuse:=LightPolicy.linear_rgb(diffuse.map(func(v):return LightPolicy.f(v*diffuse_fade)))
+		environment.apply_native_area_light(current_ambient,current_diffuse)
+		if _stock_full_light_slots!=null:
+			var slots:=_stock_full_light_slots
+			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,current_ambient,current_diffuse)
+			slots.publish(scene,history_result.calls,members,history_rows,planes,enhanced_curve,not rows.is_empty() or not removed.is_empty())
+	elif _stock_full_light_slots!=null:
+		_stock_full_light_slots.clear_frame()
 	Timing.finish("light_history_publication",publish_began)
 	var elapsed:=(Time.get_ticks_usec()-began)/1000.0; history_peak_ms=maxf(history_peak_ms,elapsed); Timing.record("callback_light_history",elapsed)
+func _has_stock_legacy_receivers() -> bool:
+	return _stock_legacy_water_sink.is_valid() or _stock_legacy_early_sink.is_valid() or _stock_legacy_actor_sink.is_valid()
+
+func set_stock_full_light_sink(generation: int,consumer: Callable) -> bool:
+	if _stock_full_light_slots!=null or _has_stock_legacy_receivers() \
+		or closed or history==null or not is_instance_valid(world): return false
+	if not consumer.is_valid() or generation<0 or world.get("generation")!=generation: return false
+	if not world.is_inside_tree() or world.is_queued_for_deletion() or world.get("closed") or world.get("retiring"): return false
+	if not world.get_meta("native_enhanced_lighting",false): return false
+	_stock_full_light_slots=StockLightSlots.new(world.get_instance_id(),generation,consumer)
+	return true
+func clear_stock_full_light_sink() -> void:
+	if _has_stock_legacy_receivers():
+		var water := _stock_legacy_water_sink
+		var early := _stock_legacy_early_sink
+		var actor := _stock_legacy_actor_sink
+		_stock_legacy_water_sink=Callable()
+		_stock_legacy_early_sink=Callable()
+		_stock_legacy_actor_sink=Callable()
+		_stock_legacy_published=Callable()
+		_stock_legacy_water_generation=-1
+		native_lamp_watches = _stock_legacy_resume_lamp_watches
+		_stock_legacy_resume_lamp_watches = false
+		lamp_watch_membership_dirty = native_lamp_watches
+		for id in members:
+			dirty_light_inputs[id] = true
+		if water.is_valid(): water.call({})
+		if early.is_valid(): early.call({})
+		if actor.is_valid(): actor.call({})
+	if _stock_full_light_slots==null: return
+	var previous:=_stock_full_light_slots
+	_stock_full_light_slots=null
+	previous.clear_frame()
+func set_stock_legacy_water_sink(generation: int,main_pre_water_effects: bool,consumer: Callable,
+		early_consumer: Callable = Callable(), actor_consumer: Callable = Callable(), published: Callable = Callable()) -> bool:
+	if ((not consumer.is_valid() and not early_consumer.is_valid() and not actor_consumer.is_valid()) or closed or _has_stock_legacy_receivers() or _input_registry.effective!="script"
+			or not is_instance_valid(world) or not world.is_inside_tree() or world.get("generation")!=generation
+			or world.get_meta("native_enhanced_lighting",false) or not ClassDB.class_exists("NwnLightHistory")):
+		return false
+	var had_history := history != null
+	enable_history(history_maximum)
+	if history==null: return false
+	var query := {"request_legacy_water_schedule":true}
+	if early_consumer.is_valid(): query.request_legacy_early_lights=true
+	if actor_consumer.is_valid(): query.request_legacy_actor_lights=true
+	var features: Dictionary=history.dispatch(2,query)
+	if not features.get("legacy_water_schedule_supported",false) or \
+		(early_consumer.is_valid() and not features.get("legacy_early_lighting_supported",false)) or \
+		(actor_consumer.is_valid() and not features.get("legacy_actor_lighting_supported",false)):
+		if not had_history: disable_history()
+		return false
+	clear_stock_full_light_sink()
+	_stock_legacy_water_sink=consumer
+	_stock_legacy_early_sink=early_consumer
+	_stock_legacy_actor_sink=actor_consumer
+	_stock_legacy_published=published
+	_stock_legacy_water_generation=generation
+	_stock_legacy_water_main_effects=main_pre_water_effects
+	# Legacy fixtures use authored rows and direct transform checks. The
+	# enhanced native lamp registry has its own radius/notification inputs.
+	_stock_legacy_resume_lamp_watches = native_lamp_watches
+	native_lamp_watches=false
+	for id in members:
+		dirty_light_inputs[id] = true
+	return true
+func _publish_stock_legacy_water(eye: Camera3D,receipt: Dictionary) -> void:
+	var lamps := {}
+	if _stock_legacy_early_sink.is_valid():
+		var early: Dictionary = receipt.get("early_dynamic",{})
+		_stock_legacy_early_sink.call(_stock_legacy_light_packet(eye,early,1,lamps,StockLegacyVertex.PHASE))
+	if _stock_legacy_actor_sink.is_valid():
+		var actor: Dictionary = receipt.get("dynamic_geometry",{})
+		_stock_legacy_actor_sink.call(_stock_legacy_light_packet(eye,actor,0,lamps,STOCK_LEGACY_ACTOR_PHASE))
+	if _stock_legacy_water_sink.is_valid():
+		_stock_legacy_water_sink.call(_stock_legacy_light_packet(eye,receipt,0,lamps,StockLegacyWater.PHASE))
+
+func _stock_legacy_light_packet(eye: Camera3D,receipt: Dictionary,channel: int,lamps: Dictionary,phase: StringName) -> Dictionary:
+	if (not is_instance_valid(eye) or not is_instance_valid(world) or world.get("generation")!=_stock_legacy_water_generation
+			or not receipt.get("calls") is Array or not receipt.get("area_fades") is Array):
+		return {}
+	if phase == STOCK_LEGACY_ACTOR_PHASE and eye != world.get_viewport().get_camera_3d():
+		return {}
+	var environment: Node = history_environment.get_ref() if history_environment != null else null
+	var id := world.get_instance_id()
+	var area_inputs: Dictionary = (
+		environment.stock_legacy_water_area_inputs(id,_stock_legacy_water_generation,eye,receipt.area_fades,channel)
+		if is_instance_valid(environment) else {})
+	if area_inputs.is_empty():
+		return {}
+	for call: Dictionary in receipt.calls:
+		if call.get("kind")!="draw" or lamps.has(call.id):
+			continue
+		var row: Dictionary=history_rows.get(call.id,{})
+		if row.is_empty():
+			return {}
+		var p: Array=row.position
+		var rgb: Array=row.color
+		lamps[call.id]={"position":Vector3(p[0],p[2],-p[1]),"color":Vector3(rgb[0],rgb[1],rgb[2]),
+			"radius":row.radius,"ambient_only":row.ambient_only}
+	var points := StockLegacyVertex.ordered_points(receipt,lamps,area_inputs.view) if channel == 1 \
+		else StockLegacyWater.ordered_rows(receipt.calls,lamps,area_inputs.view)
+	if points.is_empty():
+		return {}
+	area_inputs.erase("view")
+	area_inputs.merge(points)
+	area_inputs.merge({"world_id":id,"generation":_stock_legacy_water_generation,
+		"phase":phase,"gamma":false,"points":points,"area_fades":receipt.area_fades,
+		"step":receipt.step,"steps_after":history_result.steps})
+	if phase != StockLegacyWater.PHASE: area_inputs.camera_id = eye.get_instance_id()
+	return area_inputs
 func register(light: Node3D) -> void:
 	if closed: return
 	var parent:=light.get_parent()
 	var source:=parent
 	while source!=null and source!=world and not source.get_meta("native_light_source",false): source=source.get_parent()
 	var id:=light.get_instance_id(); var order: int
-	if members.has(id): order=int(members[id].publication_order)
+	var existing := members.has(id)
+	if existing: order=int(members[id].publication_order)
 	else: order=member_order_serial; member_order_serial+=1
+	if _stock_shadow_ingress != null and not existing:
+		_stock_shadow_ingress.membership_changed(id)
 	var owner_id:=source.get_instance_id() if source!=null and source!=world else 0
 	if members.has(id): _disconnect_light_parent(members[id])
 	var parent_3d:=parent as Node3D
@@ -287,6 +524,7 @@ func register(light: Node3D) -> void:
 	members[id]={"light":weakref(light),"source":weakref(source) if owner_id!=0 else null,"owner_id":owner_id,
 		"publication_order":order,"parent":weakref(parent_3d) if parent_3d!=null else null,"changed":changed}
 	light.focus_owner=weakref(self)
+	light.set_enhanced_curve(enhanced_curve)
 	if _input_registry.effective=="builtin":
 		var result: Dictionary=_input_registry.register_light(id,owner_id)
 		if result.has("error"):_input_registry_failure(str(result.error))
@@ -299,13 +537,15 @@ func _disconnect_light_parent(entry: Dictionary) -> void:
 		parent.visibility_changed.disconnect(entry.changed)
 func unregister(light: Node3D) -> void:
 	var id:=light.get_instance_id()
+	if _stock_shadow_ingress != null and members.has(id):
+		_stock_shadow_ingress.membership_changed(id)
 	if not closed and _input_registry.effective=="builtin":
 		var result: Dictionary=_input_registry.erase_light(id)
 		if result.has("error"):_input_registry_failure(str(result.error))
 	if history!=null: history.dispatch(3,{"ids":[id]})
 	if members.has(id): _disconnect_light_parent(members[id])
 	members.erase(id)
-	dirty_light_inputs.erase(id); light_bounds.erase(id); mobile_light_inputs.erase(id); history_rows.erase(id)
+	dirty_light_inputs.erase(id); light_bounds.erase(id); _unwatch_mobile_light(id); history_rows.erase(id)
 	history_draw_ids.erase(id); history_static_ids.erase(id)
 func set_controlled(owner: Node3D) -> void: controlled=weakref(owner) if is_instance_valid(owner) else null
 func set_blind_lights(owner: Node3D=null) -> bool:
@@ -381,7 +621,8 @@ func cx_particle_lighting() -> PackedByteArray:
 		if not state is Dictionary or state.is_empty():
 			var properties: Dictionary=light.get_meta("native_model_light_properties",{})
 			if properties.is_empty(): continue
-			state=LightPolicy.point(properties,2.0,0.2,1.5,float(light.get_meta("native_light_fade",1.0)))
+			state=LightPolicy.point(properties,enhanced_curve.x,enhanced_curve.y,enhanced_curve.z,
+				float(light.get_meta("native_light_fade",1.0)))
 		if not state.enabled: continue
 		var position:=light.global_position
 		var color: Vector3=state.color
@@ -446,7 +687,13 @@ func refresh() -> void:
 	var elapsed:=(Time.get_ticks_usec()-began)/1000.0; peak_ms=maxf(peak_ms,elapsed)
 	Timing.record("callback_focus_lighting",elapsed); Timing.count("count_focus_sample_lights",sampled_lights)
 func _process(_delta: float) -> void:
+	var shadow_order := stock_shadow_world_draw_phase.has_connections()
+	var frame := Engine.get_process_frames() if shadow_order else -1
+	if shadow_order:
+		stock_shadow_world_draw_phase.emit(frame, true)
 	history_frame(_delta)
+	if shadow_order:
+		stock_shadow_world_draw_phase.emit(frame, false)
 	if not requested or closed: return
 	requested=false; refresh()
 func snapshot() -> Dictionary:
@@ -455,6 +702,8 @@ func snapshot() -> Dictionary:
 	result.input_registry_class=result.light_input_registry["class"]
 	return result
 func close() -> void:
+	clear_stock_full_light_sink()
+	_stock_shadow_ingress = null
 	_input_registry.close()
 	if history!=null: history.dispatch(8,{}); history=null
 	for entry in members.values(): _disconnect_light_parent(entry)

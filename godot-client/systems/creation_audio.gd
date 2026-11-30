@@ -1,5 +1,6 @@
 extends Node
 signal observed(value: Dictionary)
+const SoundOptions := preload("res://systems/native_data/sound_options.gd")
 const MAX_BYTES := 64 * 1024 * 1024
 const CHUNK_BYTES := 128 * 1024
 var player: AudioStreamPlayer
@@ -14,8 +15,19 @@ var retired_playback_refs: Array = []
 
 func _ready() -> void:
 	player = AudioStreamPlayer.new(); player.max_polyphony = 1; add_child(player)
+	player.bus = SoundOptions.VOICES_BUS
+	SoundOptions.clips.gains_refreshed.connect(refresh_clip_gain)
 	player.finished.connect(func(): status = "Sample finished. Play sample for the next line.")
 	base64_pattern.compile("^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
+
+func start_sample(stream: AudioStream) -> void:
+	player.stream = stream
+	player.volume_linear = SoundOptions.clips.gain(false)
+	player.play()
+	played += 1
+
+func refresh_clip_gain() -> void:
+	if player.playing: player.volume_linear = SoundOptions.clips.gain(false)
 
 func stop() -> void:
 	retired_playback_refs = retired_playback_refs.filter(func(reference):return reference.get_ref() != null)
@@ -77,9 +89,11 @@ func receive(message: Dictionary) -> void:
 		else: stream = AudioStreamOggVorbis.load_from_buffer(bytes)
 		if stream == null or stream.get_length() <= 0: fail("Native audio decoder could not load the sample"); return
 		last = {"owner":voice_owner,"sequence":sequence,"state":"playing","code":pending.get("code", -1),"voiceId":pending.get("voiceId", -1),"codec":pending.codec,"bytes":pending.bytes,"sha256":pending.sha256,"duration":stream.get_length(),"driver":AudioServer.get_driver_name()}
-		pending.clear(); player.stream = stream; player.volume_db = 0; player.play(); played += 1; status = "Playing voice sample"; observed.emit(last.duplicate(true))
+		pending.clear(); start_sample(stream); status = "Playing voice sample"; observed.emit(last.duplicate(true))
 
 func snapshot() -> Dictionary:
 	return {"owner":voice_owner,"sequence":sequence,"played":played,"playing":player.playing,"position":player.get_playback_position(),"pendingBytes":pending.get("received", 0),"hasStream":player.stream != null,"last":last.duplicate(true)}
 
-func _exit_tree() -> void: stop()
+func _exit_tree() -> void:
+	SoundOptions.clips.gains_refreshed.disconnect(refresh_clip_gain)
+	stop()

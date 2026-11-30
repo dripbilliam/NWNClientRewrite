@@ -2,6 +2,7 @@ extends RefCounted
 # First-level choices derive from this connection's resolved physical 2DA rows.
 # No stock spell/feat/class lists or recommendations are embedded here.
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
 const Writer=preload("res://systems/native_data/gff_writer.gd")
 const ABILITIES=["Str","Dex","Con","Int","Wis","Cha"]
 const ALIGNMENTS=["Lawful Good","Neutral Good","Chaotic Good","Lawful Neutral","True Neutral","Chaotic Neutral","Lawful Evil","Neutral Evil","Chaotic Evil"]
@@ -251,7 +252,9 @@ func spell_options(level: int) -> Array:
 	if num(cls(),"SpellCaster")==0 or not present(column): return result
 	for id in rows("spells").size():
 		var data:=row("spells",id); var master:=num(data,"Master",-1)
-		if num(data,column,255)==level and present(cell(data,"Name")) and num(data,"UserType",1)==1 and (master<0 or master==id) and (num(cls(),"PickSchool")==0 or not present(opposed) or cell(data,"School")!=opposed): result.append(id)
+		var field: Variant=SpellColumns.table_cell(tables.get("spells",{}),id,column)
+		var spell_level:=num(data,column,255) if field==null else Game.number(field.get("text",""),255) if field.get("found",false) else 255
+		if spell_level==level and present(cell(data,"Name")) and num(data,"UserType",1)==1 and (master<0 or master==id) and (num(cls(),"PickSchool")==0 or not present(opposed) or cell(data,"School")!=opposed): result.append(id)
 	return result
 func spell_count(level: int) -> int:
 	if num(cls(),"SpellCaster")==0 or num(cls(),"SkipSpellSelection")!=0 or num(cls(),"SpellbookRestricted")==0 or level>=num(first("SpellGainTable"),"NumSpellLevels"): return 0

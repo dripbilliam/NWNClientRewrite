@@ -1,13 +1,31 @@
 extends RefCounted
+const MAXIMUM_LIGHT_CHOICES := [3, 8, 16, 32, 64, 128]
+const DEFAULT_MAXIMUM := 32
+const DEFAULT_CURVE := Vector3(2.0, 0.2, 1.5)
+const CURVE_OPTIONS := {
+	"light_cutoff_range": {key="cutoff-range-multiplier", label="Lighting Cutoff Range Multiplier",
+		axis=0, minimum=1.0, maximum=10.0},
+	"light_intensity_at_range": {key="intensity-at-range", label="Lighting Intensity At Range",
+		axis=1, minimum=0.01, maximum=1.0},
+	"light_max_intensity": {key="max-intensity", label="Lighting Max Intensity",
+		axis=2, minimum=1.0, maximum=5.0}
+}
 # Enhanced NWN light inputs: GetLightAdjustedColor/Radius, SetLightGL and
 # SetUniforms. Constants are the verified native defaults/current live settings.
 # pow() follows Godot's float math boundary; bit-identical native CRT rounding
 # is not claimed. Authored multiplier changes range, not RGB energy.
 static func f(value: float) -> float: return Vector3(value,0,0).x
+static func valid_maximum(value: Variant) -> bool:
+	return value is int and MAXIMUM_LIGHT_CHOICES.has(value)
+static func clean_curve_value(field: String, value: Variant) -> float:
+	var row: Dictionary = CURVE_OPTIONS[field]
+	if (value is float or value is int) and is_finite(float(value)):
+		return clampf(float(value), row.minimum, row.maximum)
+	return snappedf(DEFAULT_CURVE[row.axis], 0.01)
 static func requested() -> bool: return OS.get_cmdline_user_args().has("--native-lighting=enhanced")
 static func linear(value: float) -> float: return f(pow(f(value),f(2.2))) if value>0 and value!=1 else f(value)
 static func linear_rgb(value: Array) -> Vector3: return Vector3(linear(value[0]),linear(value[1]),linear(value[2]))
-static func point(properties: Dictionary,cutoff: float=2.0,at_range: float=0.2,maximum: float=1.5,fade: float=1.0) -> Dictionary:
+static func point(properties: Dictionary,cutoff: float=DEFAULT_CURVE.x,at_range: float=DEFAULT_CURVE.y,maximum: float=DEFAULT_CURVE.z,fade: float=1.0) -> Dictionary:
 	var source: Array=properties.get("color",[1.0,1.0,1.0]); var color:=Vector3(source[0],source[1],source[2])
 	var radius:=f(float(properties.get("radius",0))); var multiplier:=f(float(properties.get("multiplier",1)))
 	if radius<1000:

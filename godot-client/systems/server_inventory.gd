@@ -3,9 +3,13 @@ extends "res://systems/draggable_panel.gd"
 signal request(message: Dictionary)
 signal menu_requested(entry_id: int, point: Vector2)
 const Slot = preload("res://systems/inventory_slot.gd")
+const DialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const Repository = preload("res://systems/inventory_repository.gd")
 const Images = preload("res://systems/runtime_image.gd")
 const SceneHost = preload("res://systems/native_item_icon_panel_host.gd")
+const BackpackOverview = preload("res://systems/inventory_backpack_overview.gd")
+const LootWindow = preload("res://systems/inventory_loot_window.gd")
+const LootPlacement=preload("res://systems/native_data/client_options_layout.gd").LootPlacement
 var state: Dictionary = {}
 var items: Dictionary = {}
 var buttons: Dictionary = {}
@@ -19,10 +23,20 @@ var scene_icon_sealed:=false
 var scene_icon_failure:=""
 var view_id := -1
 var wanted := false
+var window_host: Node
+var changing_visibility_parent := false
 var native_icon_gate := false
 var item_commands_enabled:=true
 var selected := -1
 var creature_slots := false
+var combined_backpack:=false
+var overview: BackpackOverview
+var loot_window: LootWindow
+var loot_placement: int=LootPlacement.DOCKED:
+	set(value):
+		if loot_placement==value: return
+		loot_placement=value
+		if wanted and has_combined_view(): render()
 var equipment: Control
 var repository
 var container_box: VBoxContainer
@@ -50,6 +64,14 @@ var native_store
 var layout_storage := ""
 var native_equipment
 var native_frame
+var item_count_font_options
+func bind_item_count_font(label: Label) -> void:
+	if not is_instance_valid(native_frame) or not is_instance_valid(item_count_font_options): return
+	var high_resolution := bool(item_count_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT))
+	native_frame.fonts.bind(label,DialogFont.font_name(high_resolution))
+
+func unbind_item_count_font(label: Label) -> void:
+	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.unbind(label)
 var gold_owner
 var barter_owner
 var item_tooltips
@@ -58,6 +80,7 @@ var equipment_controls: Dictionary={}
 var repository_controls: Dictionary={}
 
 func setup(storage: String = "user://native-menu-layout.cfg",window_key: String="inventory") -> void:
+	window_host = get_parent()
 	layout_storage = storage
 	configure("Inventory", window_key, Vector2(80,95) if window_key=="inventory" else Vector2(560,95), storage)
 	custom_minimum_size = Vector2(450, 660)
@@ -137,6 +160,12 @@ func setup(storage: String = "user://native-menu-layout.cfg",window_key: String=
 	close_requested.connect(close_inventory)
 	reset()
 
+func _ready() -> void:
+	super._ready()
+	if window_host==null: window_host=get_parent()
+	get_viewport().size_changed.connect(func():
+		if is_instance_valid(overview) and overview.is_visible_in_tree(): render())
+
 func reset() -> void:
 	cancel_item_drag()
 	view_id = -1; selected = -1; wanted = false
@@ -145,13 +174,17 @@ func reset() -> void:
 	blocked_store_generation = -1
 	if is_instance_valid(store_panel): store_panel.reset()
 	state.clear(); items.clear(); textures.clear(); buttons.clear()
-	if is_instance_valid(scene_host): scene_host.clear()
-	scene_icon_bindings.clear(); scene_icon_sealed=false; scene_icon_failure=""
+	retire_scene_icons()
 	structural_key=null
 	equipment_controls.clear(); repository_controls.clear()
 	if equipment != null:
 		wipe(equipment); wipe(repository)
 		wipe(container_repository)
+		if is_instance_valid(loot_window):
+			wipe(loot_window.repository)
+			loot_window.hide()
+		if is_instance_valid(overview):
+			for repo in overview.repositories: wipe(repo)
 		container_box.hide()
 		equipment.show()
 	hide()
@@ -162,10 +195,20 @@ func wipe(node: Node) -> void:
 		node.remove_child(child)
 		child.queue_free()
 
+func has_combined_view() -> bool:
+	return combined_backpack and view_id>=0 and state.get("combinedBackpack",false)
+
+func set_visibility_parent(parent: Control) -> void:
+	if parent == get_parent(): return
+	# A GUI reveal changes presentation without ending the inventory lifetime.
+	changing_visibility_parent = true
+	reparent(parent, false)
+	changing_visibility_parent = false
+
 func open() -> void:
 	wanted = true
 	if not native_icon_gate: show(); move_to_front()
-	notice.text = "Waiting for server inventory…"
+	if not has_combined_view(): notice.text = "Waiting for server inventory…"
 	request.emit({"kind": "inventory-open"})
 
 func present_received(opened: bool) -> void:
@@ -176,6 +219,7 @@ func present_received(opened: bool) -> void:
 		if not opened:
 			cancel_item_drag()
 			retire_scene_icons()
+			if is_instance_valid(loot_window): loot_window.hide()
 		examine_mode=false;hide()
 
 func close_inventory() -> void:
@@ -184,8 +228,9 @@ func close_inventory() -> void:
 	blocked_container_serial = int(state.get("container", {}).get("serial", -1))
 	blocked_store_generation = int(state.get("store", {}).get("generation", -1))
 	if is_instance_valid(store_panel): store_panel.hide()
+	if is_instance_valid(loot_window) and loot_window.floating: loot_window.hide()
 	wanted = false
-	retire_scene_icons()
+	if not has_combined_view(): retire_scene_icons()
 	hide()
 	request.emit({"kind": "inventory-close"})
 
@@ -226,7 +271,11 @@ func receive(message: Dictionary) -> void:
 			for id in items:
 				if int(items[id].itemId) == selected_item: selected = id; break
 			render()
-			if native_icon_gate and wanted and not scene_icon_backend_selected: show(); move_to_front()
+			if native_icon_gate and wanted and (not scene_icon_backend_selected or has_combined_view()):
+				if is_instance_valid(scene_host): scene_host.move_to_front()
+				if not visible or not has_combined_view():
+					show(); move_to_front()
+					if is_instance_valid(loot_window) and loot_window.floating and loot_window.visible: loot_window.move_to_front()
 		"inventory-icon":
 			if scene_icon_backend_selected: return
 			if int(message.viewId) != view_id: return
@@ -236,26 +285,70 @@ func receive(message: Dictionary) -> void:
 			if buttons.has(int(message.entryId)):
 				buttons[int(message.entryId)].set_icon(texture)
 
+func _resize_overview() -> void:
+	if not is_instance_valid(overview) or not overview.visible: return
+	size=overview.get_combined_minimum_size()
+	_clamp()
+	if scene_icon_backend_selected: sync_scene_icon_host()
+
+func _set_overview(active: bool) -> void:
+	var frame_ready: bool=native_frame!=null and native_frame.layout_ready
+	if active:
+		if not is_instance_valid(overview):
+			overview=BackpackOverview.new()
+			add_child(overview)
+			overview.setup(self)
+			overview.minimum_size_changed.connect(_resize_overview)
+		window_column.hide()
+		if frame_ready: native_frame.stage.hide()
+		if equipment.get_parent()!=overview.equipment_host: equipment.reparent(overview.equipment_host,false)
+		if notice.get_parent()!=overview.column: notice.reparent(overview.column,false)
+		equipment.custom_minimum_size.x=native_equipment.definition.bounds.size.x if frame_ready else 420.0
+		notice.custom_minimum_size=Vector2.ZERO
+		overview.show()
+		custom_minimum_size=Vector2.ZERO
+	elif is_instance_valid(overview) and overview.visible:
+		overview.hide()
+		var old_parent: Control=native_frame.stage if frame_ready else content
+		equipment.reparent(old_parent,false)
+		notice.reparent(old_parent,false)
+		equipment.custom_minimum_size.x=0.0 if frame_ready else 420.0
+		if frame_ready: native_frame.stage.show()
+		else:
+			content.move_child(equipment,0)
+			notice.custom_minimum_size=Vector2(420,30)
+			custom_minimum_size=Vector2(450,660)
+			window_column.show()
+			size=custom_minimum_size
+
 func render() -> void:
 	if state.is_empty(): return
+	var show_overview: bool=state.get("combinedBackpack",false)
+	_set_overview(show_overview)
 	var layouts: Array=native_equipment.rows(creature_slots) if native_equipment!=null and native_equipment.layout_ready else state.layout
 	# Backpack page changes replace repository slots below; equipment and frame
 	# controls retain the same structure and need no full-panel rebuild.
-	var next_key:=hash([layouts,creature_slots,state.get("container",{}).get("ownerId"),state.get("container",{}).get("page"),state.get("store",{}).get("open",false),native_frame.layout_ready if native_frame!=null else false])
+	var container: Dictionary = state.get("container", {})
+	var stock_container_key: Array=[] if show_overview else [container.get("ownerId"),container.get("page")]
+	var next_key:=hash([layouts,creature_slots,show_overview,stock_container_key,state.get("store",{}).get("open",false),native_frame.layout_ready if native_frame!=null else false])
 	var rebuild: bool=structural_key!=next_key
 	structural_key=next_key
 	if rebuild:
 		wipe(equipment); wipe(repository); wipe(container_repository); buttons.clear(); equipment_controls.clear(); repository_controls.clear()
+		if is_instance_valid(loot_window): wipe(loot_window.repository)
+		if is_instance_valid(overview):
+			for repo in overview.repositories: wipe(repo)
 	set_caption("Inventory" + (": " + str(state.title) if not str(state.title).is_empty() else ""))
 	equipment.custom_minimum_size.y = 320 if creature_slots else 240
 	if native_equipment!=null and native_equipment.layout_ready:
 		equipment.custom_minimum_size.y=native_equipment.definition.bounds.size.y+(80 if creature_slots else 0)
 		native_equipment.apply_label()
-	var container: Dictionary = state.get("container", {})
 	var opened := int(container.get("ownerId", 2130706432)) != 2130706432
-	container_box.visible = opened
+	_sync_loot_window(show_overview,opened,container)
+	if show_overview: overview.fit_grids(equipment.custom_minimum_size,loot_window,loot_placement)
+	container_box.visible = opened and not show_overview
 	var store: Dictionary = state.get("store", {})
-	equipment.visible = not opened and not store.get("open", false)
+	equipment.visible = (show_overview or not opened) and not store.get("open", false)
 	for key in ["activate", "drop"]: item_controls[key].visible = not store.get("open", false)
 	container_title.text = str(container.get("title", "Container"))
 	container_page.text = "%s / %s" % [int(container.get("page", 0)) + 1, int(container.get("pageCount", 1))]
@@ -276,7 +369,8 @@ func render() -> void:
 			if changed:
 				if native_equipment!=null: native_equipment.art.unbind(button.image)
 				button.image.texture=null
-			button.refresh_row(item,view_id)
+			if show_overview and button.row==item: button.bound_view=view_id
+			else: button.refresh_row(item,view_id)
 		if item.is_empty(): button.tooltip_text = layout.label
 		if native_equipment!=null and (rebuild or changed): native_equipment.bind_slot(button,layout)
 		if item.has("entryId"): register_button(item, button)
@@ -284,45 +378,77 @@ func render() -> void:
 	ac.move_to_front()
 	ac.text = "AC: " + (str(int(state.armorClass)) if state.armorClass != null else "—")
 	var visible_rows: Dictionary={}
+	var destinations: Dictionary={}
 	for item in state.items:
 		if item.channel not in ["R","C"]: continue
 		var page: int=int(container.get("page",0)) if item.channel=="C" else int(state.page)
 		var page_rows:=5 if item.channel=="C" else 6
-		if floori(float(item.y)/page_rows)!=page or item.channel=="C" and not opened: continue
-		visible_rows[int(item.entryId)]=item
+		var item_page:=floori(float(item.y)/page_rows)
+		var target=container_repository if item.channel=="C" else repository
+		if item.channel=="C" and show_overview and opened: target=loot_window.repository
+		if show_overview and item.channel=="R":
+			if item_page<0 or item_page>=overview.repositories.size(): continue
+			target=overview.repositories[item_page]
+			if not target.fits_page(item): continue
+		elif item_page!=page or item.channel=="C" and not opened: continue
+		var entry:=int(item.entryId)
+		visible_rows[entry]=item
+		destinations[entry]=target
 	for id in repository_controls.keys():
 		var item: Dictionary=visible_rows.get(id,{})
-		var target=container_repository if item.get("channel","")=="C" else repository
+		var target=destinations.get(id)
 		var button: Control=repository_controls[id]
 		if not item.is_empty() and button.get_parent()==target and button.position.is_equal_approx(target.item_position(item)) and button.size.is_equal_approx(target.item_size(item)): continue
 		if buttons.get(id)==button: buttons.erase(id)
 		repository_controls.erase(id); button.get_parent().remove_child(button); button.queue_free()
 	for item in visible_rows.values():
-		var target = container_repository if item.channel == "C" else repository
+		var target = destinations[int(item.entryId)]
 		var button=repository_controls.get(int(item.entryId))
 		if button==null:
 			button=Slot.new(); button.setup(self,item); repository_controls[int(item.entryId)]=button
 			button.position=target.item_position(item); button.size=target.item_size(item); target.add_child(button)
-			if native_frame!=null: native_frame.decorate_item(button,target,item)
+			if native_frame!=null and (not is_instance_valid(loot_window) or target!=loot_window.repository): native_frame.decorate_item(button,target,item)
+		elif show_overview and button.row==item: button.bound_view=view_id
 		else: button.refresh_row(item,view_id)
 		register_button(item, button)
 	for index in pages.size(): pages[index].disabled = index == int(state.page)
 	if store.get("open", false) and not is_instance_valid(store_panel):
 		store_panel = preload("res://systems/server_store.gd").new()
 		store_panel.setup(self, layout_storage)
-		get_parent().add_child(store_panel)
+		window_host.add_child(store_panel)
 		if native_store!=null: native_store.attach(store_panel)
 		_prepare_store_icon_host()
 	if is_instance_valid(store_panel): store_panel.render(store)
 	var summary: Dictionary = state.summary
 	footer.text = "%s / %s lbs.                  GP: %s" % [str(int(summary.weight)) if summary.weight != null else "—", str(int(summary.capacity)) if summary.capacity != null else "—", str(int(summary.gold)) if summary.gold != null else "—"]
 	notice.text = "Click or drag an item to select Buy / Sell." if store.get("open", false) else "Double-click: use / equip · Drag: move / equip · Right-click: actions"
-	if native_frame!=null: native_frame.refresh()
+	if show_overview:
+		overview.synchronize()
+		_resize_overview()
+	elif native_frame!=null: native_frame.refresh()
 	if not item_commands_enabled:
 		for control in item_controls.values():control.disabled=true
 		notice.text=""
 	_clamp()
 	if scene_icon_backend_selected: sync_scene_icon_host()
+
+func _sync_loot_window(combined: bool, opened: bool, container: Dictionary) -> void:
+	if not combined or (not opened and loot_placement!=LootPlacement.INLINE):
+		if is_instance_valid(loot_window): loot_window.hide()
+		return
+	if not is_instance_valid(loot_window):
+		loot_window=LootWindow.new()
+		window_host.add_child(loot_window)
+		loot_window.setup(self,layout_storage)
+		_prepare_loot_icon_host()
+	var parent: Control=window_host
+	if loot_placement==LootPlacement.DOCKED: parent=overview.body
+	elif loot_placement==LootPlacement.INLINE: parent=overview.inline_loot_host
+	loot_window.attach(parent,loot_placement==LootPlacement.FLOATING)
+	loot_window.refresh(container)
+	if not loot_window.visible:
+		loot_window.show()
+		if loot_window.floating: loot_window.move_to_front()
 
 func register_button(item: Dictionary, button) -> void:
 	var id := int(item.entryId)
@@ -336,7 +462,7 @@ func register_button(item: Dictionary, button) -> void:
 func install_native_icon(view: int,entry: int,texture: Texture2D) -> bool:
 	if scene_icon_backend_selected or view!=view_id or texture==null or not items.has(entry): return false
 	textures[entry]=texture
-	if buttons.has(entry): buttons[entry].set_icon(texture)
+	if buttons.has(entry) and (not has_combined_view() or buttons[entry].image.texture!=texture): buttons[entry].set_icon(texture)
 	return true
 
 func configure_scene_icons(source) -> bool:
@@ -350,6 +476,19 @@ func configure_scene_icons(source) -> bool:
 	resized.connect(sync_scene_icon_host)
 	scene_host.presented.connect(func(_revision): try_admit_scene_icons())
 	sync_scene_icon_host(); return true
+
+func _prepare_loot_icon_host() -> void:
+	if not scene_icon_backend_selected or not is_instance_valid(scene_icon_source): return
+	var host:=SceneHost.new()
+	loot_window.add_child(host)
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not host.configure(scene_icon_source.pool):
+		scene_icon_failure=str(host.failure)
+		host.queue_free()
+		return
+	loot_window.icon_host=host
+	loot_window.resized.connect(sync_scene_icon_host)
+	host.presented.connect(func(_revision): try_admit_scene_icons())
 
 func _prepare_store_icon_host() -> void:
 	if not scene_icon_backend_selected or not is_instance_valid(scene_icon_source): return
@@ -368,11 +507,14 @@ func _prepare_store_icon_host() -> void:
 func scene_icon_hosts() -> Array:
 	var hosts: Array=[]
 	if is_instance_valid(scene_host): hosts.append(scene_host)
+	if is_instance_valid(loot_window) and is_instance_valid(loot_window.icon_host): hosts.append(loot_window.icon_host)
 	if is_instance_valid(store_icon_host): hosts.append(store_icon_host)
 	return hosts
 
 func scene_icon_host_for(entry: int):
-	return store_icon_host if items.get(entry,{}).get("channel","")=="M" else scene_host
+	if items.get(entry,{}).get("channel","")=="M": return store_icon_host
+	if is_instance_valid(loot_window) and buttons.has(entry) and buttons[entry].get_parent()==loot_window.repository: return loot_window.icon_host
+	return scene_host
 
 func retire_scene_icons() -> void:
 	for host in scene_icon_hosts(): host.clear()
@@ -387,8 +529,12 @@ func sync_scene_icon_host() -> void:
 	try_admit_scene_icons()
 
 func position_scene_icon(entry: int) -> bool:
+	if not buttons.has(entry) or not scene_icon_bindings.has(entry): return false
 	var host=scene_icon_host_for(entry)
-	if not is_instance_valid(host) or not buttons.has(entry) or not scene_icon_bindings.has(entry): return false
+	if not is_instance_valid(host): return false
+	if _overview_equipment_hidden(entry):
+		host.unbind_slot(str(entry))
+		return true
 	var row: Dictionary=scene_icon_bindings[entry]
 	var button=buttons[entry]
 	var local: Vector2=button.native_icon_center if button.native_icon_center!=null else button.size*0.5
@@ -422,17 +568,22 @@ func seal_scene_icon_view(expected: int) -> void:
 func try_admit_scene_icons() -> void:
 	if not scene_icon_sealed or not is_instance_valid(scene_host) or not wanted or view_id<0 or not scene_icon_failure.is_empty(): return
 	for id in scene_icon_bindings:
+		if _overview_equipment_hidden(id): continue
 		var host=scene_icon_host_for(id)
 		if not is_instance_valid(host) or not host.binding_ready(str(id)): return
-	if not scene_host.presentation_ready(): return
 	# The frame art is a later sibling of the host. Put the transparent icon
 	# image above it so its dark overlay cannot tint the models or cover hover.
 	for host in scene_icon_hosts(): host.move_to_front()
-	show(); move_to_front()
+	if not has_combined_view(): show(); move_to_front()
+
+func _overview_equipment_hidden(entry: int) -> bool:
+	return is_instance_valid(overview) and overview.visible and not overview.equipment_toggle.button_pressed and buttons.has(entry) and buttons[entry].slot>0
 
 func select_item(id: int) -> void:
 	if examine_mode and items.has(id):
-		examine_mode=false; item_controls.examine.set_pressed_no_signal(false); operation(id,"examine"); return
+		examine_mode=false; item_controls.examine.set_pressed_no_signal(false)
+		if is_instance_valid(overview): overview.examine.set_pressed_no_signal(false)
+		operation(id,"examine"); return
 	selected = id
 	if items.has(id): notice.text = str(items[id].name)
 	if is_instance_valid(store_panel) and state.get("store", {}).get("open", false): store_panel.select_item(id)
@@ -519,7 +670,9 @@ func _switch_drag_tab() -> void:
 		_request_page(drag_tab)
 
 func _exit_tree() -> void:
+	if changing_visibility_parent: return
 	if is_instance_valid(store_panel): store_panel.queue_free()
+	if is_instance_valid(loot_window) and loot_window.floating: loot_window.queue_free()
 
 func blocks_pointer(point: Vector2) -> bool:
-	return (visible and get_global_rect().has_point(point)) or (is_instance_valid(store_panel) and store_panel.blocks_pointer(point))
+	return (is_visible_in_tree() and (get_global_transform_with_canvas()*Rect2(Vector2.ZERO,size)).has_point(point)) or (is_instance_valid(store_panel) and store_panel.is_visible_in_tree() and store_panel.blocks_pointer(point)) or (is_instance_valid(loot_window) and loot_window.is_visible_in_tree() and loot_window.get_global_rect().has_point(point))

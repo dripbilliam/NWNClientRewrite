@@ -126,8 +126,18 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 					# a private copy of the binding that is actually drawn; leaving
 					# the shared pool override in place hides all controller changes.
 					if child.material_override is StandardMaterial3D or child.material_override is EnhancedMaterial:
-						var unique=child.material_override.duplicate()
+						var previous: Material = child.material_override
+						var unique = previous.duplicate()
 						child.material_override=unique
+						const STOCK_HANDOFF := &"stock_fixed_gob_shadow_material_handoff"
+						if child.has_meta(STOCK_HANDOFF):
+							var handoff: Callable = child.get_meta(STOCK_HANDOFF)
+							child.remove_meta(STOCK_HANDOFF)
+							var pose_ref:=weakref(self)
+							var part_ref:=weakref(object)
+							handoff.call(previous,unique,func() -> Variant:
+								var pose: RefCounted=pose_ref.get_ref()
+								return pose._fixed_gob_shadow_alpha(index,part_ref) if pose!=null else null)
 						preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(child)
 						materials.append(_material_record(unique,original.transparencyHint))
 						continue
@@ -160,6 +170,16 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 		if result.has("error"):
 			native_failures+=1;diagnose("native model storage configuration failed: "+str(result.error));return
 		native_context=context;native_revision=int(result.revision);snapshot_revision=native_revision
+
+# The fixed-effect caster owns the exact material identity. Read its raw
+# Part alpha through this pose owner, including the resident native storage.
+func _fixed_gob_shadow_alpha(index: int,part_ref: WeakRef) -> Variant:
+	if index<0 or index>=_parts.size():return null
+	var object: Node3D=part_ref.get_ref()
+	var part: Dictionary=_parts[index]
+	if not is_instance_valid(object) or part.object!=object or part.fields.get(168)!=1:return null
+	var alpha:=read(part,168,1)
+	return alpha[0] if alpha.size()==1 else null
 
 func _material_record(material,source_hint: bool) -> Dictionary:
 	# A lazy Part owner can arrive after actor alpha/vector publication. Capture

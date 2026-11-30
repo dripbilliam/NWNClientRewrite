@@ -149,7 +149,28 @@ export class NativeLobby {
   }catch{if(connection===this.connection){this.error='The local character list could not be refreshed.';this.localRefreshAck={connection,requestId:message.requestId,key:row.key,accepted:false};}}
   finally{if(connection===this.connection){this.busy=false;this.emit();}}
  }
- async export(message){this.requireOwner(message);if(this.busy||!this.session||this.session.closed||!['playing','area-loading'].includes(this.session.phase))throw Error('Character export is unavailable');const connection=this.connection;this.busy=true;this.emit();try{const entry=await this.save();if(connection===this.connection){this.vaultId=entry.id;this.publish({kind:'character-saved',connection,key:'vault:'+entry.id,name:entry.name});}return entry;}finally{if(connection===this.connection){this.busy=false;this.emit();}}}
+ async export(message){
+  this.requireOwner(message);
+  const session=this.session,connection=this.connection;
+  if(this.busy||!session||session.closed||!['playing','area-loading'].includes(session.phase))throw Error('Character export is unavailable');
+  const current=()=>this.connection===connection&&this.session===session&&!session.closed;
+  this.busy=true;this.emit();
+  try{
+   const pending=this.save();
+   if(current())this.publish({kind:'character-export-pending',connection});
+   const entry=await pending;
+   if(current()){
+    this.vaultId=entry.id;
+    this.publish({kind:'character-saved',connection,key:'vault:'+entry.id,name:entry.name});
+   }
+   return entry;
+  }catch(error){
+   if(current())this.publish({kind:'character-export-failed',connection});
+   throw error;
+  }finally{
+   if(connection===this.connection){this.busy=false;this.emit();}
+  }
+ }
  async leave(message){
   this.requireOwner(message);if(this.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');
   this.resetPages();

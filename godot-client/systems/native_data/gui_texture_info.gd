@@ -1,6 +1,6 @@
 extends RefCounted
 # Original CAurTextureBasic constructor/ParseField and GL sampler flags.
-# Only GUI sampling is consumed here; other TXI fields remain outside this owner.
+# Shared authored sampler fields for GUI and world texture consumers.
 # v2 also invalidates finished GUI pixels that missed animated mesh identity.
 const REVISION:="original-gui-sampler-v3-source-culling"
 static func defaults() -> Dictionary: return {"filter":true,"mipmap":true,"clamp":0}
@@ -33,3 +33,20 @@ static func attach(reader,name: String,raster: Dictionary) -> Dictionary:
 	var data: Dictionary=raster.get("value",{})
 	result.gui_sampler.mip_levels=int(floor(log(float(maxi(int(data.get("width",1)),int(data.get("height",1)))))/log(2.0)))+1 if data.get("generate_mips",false) else data.get("mips",[]).size()
 	return result
+
+static func attach_stock_anisotropy(reader, name: String, raster: Dictionary) -> Dictionary:
+	if raster.is_empty() or not str(raster.get("error","")).is_empty() or not reader.has_resource(name,2022): return raster
+	var previous_failure: String = reader.failure
+	var bytes: PackedByteArray = reader.get_resource(name,2022)
+	var readable: bool = reader.failure.is_empty()
+	reader.failure = previous_failure
+	return with_stock_anisotropy_flags(raster, bytes if readable else null)
+
+static func with_stock_anisotropy_flags(raster: Dictionary, bytes: Variant) -> Dictionary:
+	if raster.is_empty() or not str(raster.get("error", "")).is_empty(): return raster
+	if bytes is PackedByteArray:
+		var flags := parse(bytes)
+		if flags.filter and flags.mipmap: return raster
+	var selected := raster.duplicate()
+	selected.stock_anisotropy_excluded = true
+	return selected

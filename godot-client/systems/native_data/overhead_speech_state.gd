@@ -27,7 +27,7 @@ func replace(event: Dictionary,model: Dictionary,owner_caption: Dictionary={},el
 	var caption: Dictionary=previous.ownerCaption if same and owner_caption.is_empty() else owner_caption.duplicate(true)
 	var delegated:=not popup.is_empty();var record: Dictionary=popup if delegated else CaptionState.create(int(model.mode),str(model.font)=="ttf fnt_default_hr 16")
 	record.mode=int(model.mode);record.font=str(model.font)
-	if not CaptionState.write(record,str(model.text),model.rich,"speech",str(record.portrait),F.f(float(model.seconds)-F.f(elapsed)),1,true,1).get("ready",false):return {"ready":false}
+	if not CaptionState.write(record,model.get("rawBytes",str(model.text)),model.rich,"speech",str(record.portrait),F.f(float(model.seconds)-F.f(elapsed)),1,true,1).get("ready",false):return {"ready":false}
 	revision+=1;speakers[id]={"id":id,"serial":int(event.serial),"scope":event.scope.duplicate(),"source":event.source.duplicate(),"witness":event.witness.duplicate(),"model":model.duplicate(true),"popup":record,"delegated":delegated,"remaining":record.remaining,"registered":record.guiRegistered,"sourceBound":bool(previous.get("sourceBound",false)) if same else false,"ownerCaption":caption,"revision":revision}
 	return {"ready":true,"replaced":same,"id":id,"revision":revision}
 func synchronize_record(id: int,refit: bool=false,_font_only: bool=false)->void:

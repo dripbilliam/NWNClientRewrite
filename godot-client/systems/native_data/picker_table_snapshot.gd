@@ -3,6 +3,7 @@ extends RefCounted
 # Keep every physical spell row and every active class-level column. Authored
 # nested values retain the original detached worker ownership.
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
 static func spell_columns(classes: Dictionary) -> Dictionary:
 	var wanted: Dictionary={}
 	for row in classes.get("orderedRows",[]):
@@ -30,5 +31,6 @@ static func capture_spells(table: Dictionary,classes: Dictionary) -> Dictionary:
 		for key in use:
 			var value: Variant=row[key]
 			detached[key]=value.duplicate(true) if value is Array or value is Dictionary else value.duplicate() if typeof(value)>=TYPE_PACKED_BYTE_ARRAY else value
+		detached.merge(SpellColumns.detached_class_cells(table,index,wanted))
 		output[index]=detached
 	return {"orderedRows":output}

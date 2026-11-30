@@ -3,6 +3,20 @@ const Draggable=preload("res://systems/draggable_panel.gd")
 const Geometry=preload("res://systems/native_data/inventory_equipment_layout.gd")
 const Gui=preload("res://systems/native_data/inventory_frame_layout.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
+
+class NotePanel extends "res://systems/draggable_panel.gd":
+	var pointer_capture: Callable
+	var cancel_pointer_capture: Callable
+
+	func has_pointer_capture() -> bool:
+		return pointer_capture.is_valid() and pointer_capture.call()
+
+	func _notification(what: int) -> void:
+		super(what)
+		if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT] and cancel_pointer_capture.is_valid():
+			cancel_pointer_capture.call()
+
 var owner_frame
 var panel
 var edit: TextEdit
@@ -18,6 +32,7 @@ var layout_ready:=false
 var pending:=false
 var caret_pending:=0
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
+var button_capture:=ModalButtons.new()
 func configure(owner,layout: Dictionary,models: Dictionary) -> void:
 	owner_frame=owner; set_process(false)
 	var main_name:=str(layout.get("Obj_ResRef","")).to_lower(); var main:=Geometry.model(models[main_name]); var origin: Vector2=-main.bounds.position
@@ -32,10 +47,15 @@ func configure(owner,layout: Dictionary,models: Dictionary) -> void:
 		if not entries.has(tag): failure="Missing original map-note control: "+tag; return
 	var ui=owner.desktop.owner_ui;var order=modal_lease.property(ui,"modal_order");var surfaces=modal_lease.property(ui,"modal_surfaces");var source_canvas=modal_lease.property(ui,"layer");var parent: Node=ui.controls
 	if is_instance_valid(surfaces) and source_canvas is CanvasLayer:parent=surfaces.create_root(ui.controls,source_canvas)
-	panel=Draggable.new(); parent.add_child(panel); panel.configure("Map Note","map-note",Vector2(250,160),owner.panel.settings_path); panel.window_column.hide(); panel.close_requested.connect(cancel); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=main.bounds.size; panel.size=main.bounds.size
+	panel=NotePanel.new(); panel.pointer_capture=has_pointer_capture; panel.cancel_pointer_capture=reset_pointer_capture
+	parent.add_child(panel); panel.configure("Map Note","map-note",Vector2(250,160),owner.panel.settings_path); panel.window_column.hide(); panel.close_requested.connect(cancel); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=main.bounds.size; panel.size=main.bounds.size
 	modal_lease.configure(panel,order,surfaces,parent.get_parent() if parent.get_parent() is CanvasLayer else null);modal_lease.bind_input(panel)
 	modal_lease.admission_changed.connect(func(admitted):
-		if not admitted:panel.dragging=false)
+		if not admitted:
+			panel.dragging=false
+			reset_pointer_capture())
+	panel.visibility_changed.connect(func():
+		if not panel.is_visible_in_tree():reset_pointer_capture())
 	var stage:=Control.new(); panel.add_child(stage); stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; stage.size=main.bounds.size
 	owner.image(owner.picture(stage),main_name,Rect2(Vector2.ZERO,main.bounds.size))
 	var title: Label=owner.frame.create_label(entries.title,stage,owner.desktop.owner_ui.text.raw({"strRef":int(entries.title.caption.get("Obj_StrRef",6379))})); title.mouse_filter=Control.MOUSE_FILTER_STOP; title.gui_input.connect(panel._title_input)
@@ -50,11 +70,22 @@ func configure(owner,layout: Dictionary,models: Dictionary) -> void:
 	bar=Bar.new(); stage.add_child(bar); bar.configure(owner.frame,models,entry,scroll,14)
 	for tag in ["okbutton","cancelbutton","deletebutton"]:
 		var button: Button=owner.frame.create_button(entries[tag],stage,models); owner.frame.button_caption(button,owner.desktop.owner_ui.text.raw({"strRef":int(entries[tag].caption.get("Obj_StrRef",-1))})); buttons[tag]=button
+		button_capture.bind(button,allows_pointer_capture)
 	buttons.okbutton.pressed.connect(func():submit("add" if int(state.get("type",-1))<0 else "change")); buttons.deletebutton.pressed.connect(func():submit("delete")); buttons.cancelbutton.pressed.connect(cancel)
 	notice=Label.new(); stage.add_child(notice); notice.position=Vector2(4,main.bounds.size.y+4); notice.size=Vector2(main.bounds.size.x,40); notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; owner.frame.font_style(notice,{"AurString_Font":"fnt_galahad14"}); notice.add_theme_color_override("font_color",Color(1,0.6,0.5)); notice.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	layout_ready=true; cancel()
+func allows_pointer_capture() -> bool:
+	return layout_ready and is_instance_valid(panel) and panel.is_visible_in_tree() and not state.is_empty() and modal_lease.admits()
+func has_pointer_capture() -> bool:
+	return allows_pointer_capture() and (button_capture.active() or is_instance_valid(bar) and bar.has_pointer_capture())
+func reset_pointer_capture() -> void:
+	button_capture.cancel()
+	if is_instance_valid(bar):
+		bar.cancel_drag()
+		bar.stop_repeat()
 func open(value: Dictionary) -> void:
 	if not layout_ready: return
+	reset_pointer_capture()
 	serial+=1; state=value.duplicate(true); pending=false; edit.text=str(state.get("text","")); notice.text=""; panel.show(); panel.move_to_front(); panel._clamp(); edit.editable=true; edit.grab_focus(); scroll.scroll_vertical=0
 	buttons.okbutton.disabled=false; buttons.deletebutton.visible=int(state.get("type",-1))==1; buttons.deletebutton.disabled=false
 	queue_caret()
@@ -89,6 +120,7 @@ func reject(message: String) -> void:
 func uncertain(message: String) -> void:
 	if layout_ready: notice.text=message
 func cancel() -> void:
+	reset_pointer_capture()
 	modal_lease.retire()
 	serial+=1; state.clear(); pending=false; caret_pending=0; set_process(false)
 	if is_instance_valid(panel): panel.hide()

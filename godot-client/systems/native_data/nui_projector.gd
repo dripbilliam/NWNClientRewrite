@@ -1,5 +1,6 @@
 extends RefCounted
 const State=preload("res://systems/native_data/nui_state.gd")
+const TextFormat=preload("res://systems/native_data/nui_text_format.gd")
 const TYPES=["row","col","group","list","spacer","button","button_image","button_select","check","label","text","image","combo","slider","sliderf","progress","textedit","color_picker","options","tabbar","chart"]
 var control_serial:=0
 var failure:=""
@@ -12,6 +13,7 @@ var window: Dictionary={}
 var record: Dictionary={}
 func label(source: Variant,index: int=-1) -> String:
 	var resolved: Variant=State.value(window,source,index)
+	if window.has("observer"): return TextFormat.render(resolved,source,text_lookup)
 	if resolved is Dictionary and resolved.has("strref") and text_lookup.is_valid(): return str(text_lookup.call(int(resolved.strref)))
 	return State.text(resolved,source if source is Dictionary else {})
 static func color(value: Variant) -> Variant:
@@ -83,7 +85,9 @@ func visit(element: Variant,index: int=-1,parent: int=-1,path: String="root",anc
 			if State.equal(entry[1] if entry is Array and entry.size()>1 else option_index,State.at(window,element,"value",index)) and int(values.selected)<0: values.selected=option_index
 	if kind in ["slider","sliderf","progress"]:
 		for pair in [["value",0],["min",0],["max",1 if kind=="progress" else 100],["step",1 if kind=="slider" else 0.01]]: values[pair[0]]=State.number(State.at(window,element,pair[0],index),float(pair[1]))
-	if kind=="textedit": values.merge({"inputAck":record.acks.get(id,0),"value":State.text(State.at(window,element,"value",index)),"label":label(element.get("label",State.UNDEFINED),index),"multiline":State.truth(element.get("multiline",false)),"max":maxi(0,int(State.number(State.at(window,element,"max",index),1024)))})
+	if kind=="textedit":
+		var edit_value := label(element.get("value",State.UNDEFINED),index) if window.has("observer") else State.text(State.at(window,element,"value",index))
+		values.merge({"inputAck":record.acks.get(id,0),"value":edit_value,"label":label(element.get("label",State.UNDEFINED),index),"multiline":State.truth(element.get("multiline",false)),"max":maxi(0,int(State.number(State.at(window,element,"max",index),1024)))})
 	if kind=="color_picker": values.value=color(State.at(window,element,"value",index)); values.value={"r":0,"g":0,"b":0,"a":255} if values.value==null else values.value
 	if kind=="chart":
 		values.slots=[]; var slots: Variant=State.at(window,element,"value",index)
@@ -101,11 +105,11 @@ func visit(element: Variant,index: int=-1,parent: int=-1,path: String="root",anc
 		for row in range(first,last):
 			var template: Array=element.get("row_template",[])
 			for cell_index in template.size():
-				var cell: Variant=template[cell_index]; var child:=visit(cell[0] if cell is Array else cell,row,id,path+"/%d/%d"%[row,cell_index],parents,depth+1)
+				var cell: Variant=template[cell_index]
+				var child_offset:=nodes.size()
+				var child:=visit(cell[0] if cell is Array else cell,row,id,path+"/%d/%d"%[row,cell_index],parents,depth+1)
 				if child<0: return -1
-				nodes.back().get("values",{}) # Child spec is selected by its ID below.
-				for child_spec in nodes:
-					if int(child_spec.controlId)==child: child_spec.cell={"row":row,"width":State.number(cell[1]) if cell is Array and cell.size()>1 else 0.0,"variable":State.truth(cell[2]) if cell is Array and cell.size()>2 else true}; break
+				nodes[child_offset].cell={"row":row,"width":State.number(cell[1]) if cell is Array and cell.size()>1 else 0.0,"variable":State.truth(cell[2]) if cell is Array and cell.size()>2 else true}
 				spec.children.append(child)
 	else:
 		var children: Variant=element.get("children",[])
@@ -116,18 +120,30 @@ func visit(element: Variant,index: int=-1,parent: int=-1,path: String="root",anc
 			if child<0: return -1
 			spec.children.append(child)
 	return id
+func _layout_rectangle(value: Variant) -> Dictionary:
+	if not value is Dictionary: return {}
+	if window.get("observer") == null: return value
+	const JuiJson = preload("res://systems/native_data/nui_jui_json.gd")
+	var projected: Dictionary = value
+	for key in ["x","y","w","h"]:
+		var component: Variant = value.get(key)
+		if JuiJson.is_wide_unsigned(component):
+			if is_same(projected,value): projected = value.duplicate()
+			projected[key] = JuiJson.as_native_f32(component)
+	return projected
+
 func project(source: Dictionary,target: Dictionary) -> Dictionary:
 	failure=""; window=source; record=target; nodes=[]; controls={}; by_path={}
 	for control in record.get("controls",{}).values(): by_path[control.path]=control
 	var root: Variant=window.layouts.get("_window_",window.layout.get("root")); var root_id:=visit(root) if root!=null else -1
 	if not failure.is_empty(): return {}
 	var geometry: Variant=State.at(window,window.layout,"geometry"); var collapsed: Variant=State.at(window,window.layout,"collapsed")
-	if not record.has("geometry_source") or not State.equal(record.geometry_source,geometry): record.geometry_source=State.copy_value(geometry); record.geometry=geometry if geometry is Dictionary else {}
+	if not record.has("geometry_source") or not State.equal(record.geometry_source,geometry): record.geometry_source=State.copy_value(geometry); record.geometry=_layout_rectangle(geometry)
 	if not record.has("collapsed_source") or not State.equal(record.collapsed_source,collapsed): record.collapsed_source=collapsed; record.collapsed=State.truth(collapsed)
 	var title_value: Variant=window.layout.get("title","Scripted Window"); var title:=label("" if State.strict_false(title_value) else title_value)
 	var frame:={"kind":"nui-frame","windowId":record.id,"version":window.version,"rootId":root_id,"title":title,"closable":not State.strict_false(State.at(window,window.layout,"closable")),"collapsible":not State.strict_false(window.layout.get("collapsed",State.UNDEFINED)),"collapsed":record.collapsed,"header":not title.is_empty() or not State.strict_false(window.layout.get("collapsed",State.UNDEFINED)) or not State.strict_false(State.at(window,window.layout,"closable")),"transparent":State.truth(State.at(window,window.layout,"transparent")),"border":not State.strict_false(State.at(window,window.layout,"border")),"acceptsInput":not State.strict_false(State.at(window,window.layout,"accepts_input")),"resizable":not State.strict_false(State.at(window,window.layout,"resizable")),"geometry":record.geometry,"sizeConstraint":State.at(window,window.layout,"size_constraint"),"edgeConstraint":State.at(window,window.layout,"edge_constraint"),"font":State.at(window,window.layout,"font")}
 	for key in ["sizeConstraint","edgeConstraint"]:
-		if not frame[key] is Dictionary: frame[key]={}
+		frame[key]=_layout_rectangle(frame[key])
 	if not frame.font is String: frame.font="(default)"
 	record.controls=controls; record.version=window.version; record.structure=[window.layout,window.layouts].duplicate(true)
 	return {"frame":frame,"nodes":nodes}

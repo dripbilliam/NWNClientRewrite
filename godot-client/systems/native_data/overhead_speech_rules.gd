@@ -29,4 +29,6 @@ static func compose(channel: Variant,object_type: Variant,body: String,raw_name:
 	if not text.ready:return text
 	var timed:=duration(int(text.byteLength),int(channel),forced)
 	if not timed.ready:return timed
-	return {"ready":true,"eligible":true,"text":text.text,"rich":Rich.parse(text.text),"byteLength":int(text.byteLength),"seconds":timed.seconds,"mode":int(mode),"registered":int(mode)!=0,"font":"ttf fnt_default_hr 16" if large_font else "ttf fnt_default 14","minimumLines":2,"color":Color.WHITE,"depth":-5.0,"extraOutline":0,"extraShadow":Vector2.ZERO}
+	return caption(str(text.text),int(text.byteLength),float(timed.seconds),int(mode),large_font)
+static func caption(text: String,byte_length: int,seconds: float,mode: int,large_font: bool) -> Dictionary:
+	return {"ready":true,"eligible":true,"text":text,"rich":Rich.parse(text),"byteLength":byte_length,"seconds":seconds,"mode":mode,"registered":mode!=0,"font":"ttf fnt_default_hr 16" if large_font else "ttf fnt_default 14","minimumLines":2,"color":Color.WHITE,"depth":-5.0,"extraOutline":0,"extraShadow":Vector2.ZERO}

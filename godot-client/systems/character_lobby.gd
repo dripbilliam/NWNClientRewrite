@@ -39,8 +39,10 @@ var native_selection: Dictionary={}
 var native_serial:=0
 var native_preview
 var preferences=preload("res://systems/native_data/character_lobby_preferences.gd").new()
+var dialog_font_options
 var local_catalog
 var picker
+var render_cloaks_query: Callable
 var appearance_cache=preload("res://systems/native_data/character_appearance_cache.gd").new()
 var appearance_identity: Array=[]
 var appearance_connection:=-1
@@ -151,7 +153,8 @@ func _play() -> void:
 
 func apply_state(value: Dictionary) -> void:
 	var previous_phase := str(state.get("phase", ""))
-	if connection!=int(value.connection):
+	var connection_changed:=connection!=int(value.connection)
+	if connection_changed:
 		native_selection.clear(); delete_lease={}; post_delete_index=-1
 		if is_instance_valid(confirmation): confirmation.dismiss()
 	connection = int(value.connection)
@@ -159,6 +162,9 @@ func apply_state(value: Dictionary) -> void:
 	if value.get("localCharacterRoots") is Array: local_catalog.configure(value.localCharacterRoots)
 	local_catalog.observe(connection,state.get("choices",[]))
 	var phase := str(state.get("phase", "menu"))
+	# These transitions retire the chooser. It can stay allocated to reuse its artwork.
+	if preferences.chooser_preview!=null and (connection_changed or phase in ["playing","menu","closed"]):
+		if not preferences.save_chooser_preview(): push_warning(preferences.failure)
 	if phase=="playing":
 		var scope:=appearance_cache.identity(state)
 		if not scope.is_empty(): appearance_identity=scope; appearance_connection=connection

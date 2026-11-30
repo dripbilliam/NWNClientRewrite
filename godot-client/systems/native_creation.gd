@@ -35,6 +35,7 @@ var preview
 var voice
 var tail
 var source_frontend
+var sort_classes_query := Callable()
 var source_entered: Array=[]
 var source_fallback:=false
 var source_portrait_signature: Array=[]
@@ -176,6 +177,11 @@ func commit_source_race(selected: int,subrace_value: Variant,identity: Array) ->
 func source_binding_needed(tag: String,active: String) -> bool:
 	if not active.is_empty() and active!=tag:return false
 	source_projection_stats.bindings[tag]=int(source_projection_stats.bindings.get(tag,0))+1;return true
+
+func class_choices() -> Dictionary:
+	var sorted: bool=sort_classes_query.call() if sort_classes_query.is_valid() else true
+	return preload("res://systems/native_data/creation_class_state.gd").choices(rules,ui.text,sorted)
+
 func refresh_source() -> void:
 	if not is_instance_valid(source_frontend): return
 	var began:=Time.get_ticks_usec();var active: String=source_frontend.child
@@ -185,7 +191,7 @@ func refresh_source() -> void:
 		# can open. No inactive menu scans the active feat/spell tables per click.
 		if source_binding_needed("genderbutton",active):source_frontend.bind_gender(summary_identity(),int(rules.draft.gender),commit_source_gender)
 		if source_binding_needed("racebutton",active):source_frontend.bind_races(summary_identity(),preload("res://systems/native_data/creation_race_state.gd").choices(rules.rows("racialtypes"),ui.text),int(rules.draft.raceId),str(rules.draft.subrace),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_race)
-		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),preload("res://systems/native_data/creation_class_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_class)
+		if source_binding_needed("classbutton",active):source_frontend.bind_classes(summary_identity(),{},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,commit_source_class,class_choices)
 		if source_binding_needed("alignbutton",active):source_frontend.bind_alignment(summary_identity(),{"data":rules.cls().duplicate(true),"classId":int(rules.draft.classId),"goodEvil":int(rules.draft.goodEvil),"lawChaos":int(rules.draft.lawChaos)},rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,commit_source_alignment)
 		if source_binding_needed("abilitiesbutton",active):source_frontend.bind_attributes(summary_identity(),attribute_source_model(summary_identity()),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,edit_source_attributes,commit_source_attributes)
 		if source_binding_needed("packagesbutton",active):source_frontend.bind_packages(summary_identity(),preload("res://systems/native_data/creation_package_state.gd").choices(rules,ui.text),rules.cfg("ENABLE_RECOMMENDED_BUTTON",1)!=0,ui.text,ui.desktop.art,enter_source_packages,commit_source_package)
@@ -650,8 +656,8 @@ func render() -> void:
 				add(items,"button","Previous portraits","portrait-page",-1,{"disabled":portrait_page==0}); add(items,"button","Next portraits","portrait-page",1,{"disabled":portrait_page>=pages-1})
 				for name in images.slice(portrait_page*48,(portrait_page+1)*48): add(items,"portrait",name,"portrait",name,{"selected":d.portrait==name,"resource":name,"tag":"portrait"})
 			3:
-				for id in rules.rows("classes").size():
-					if rules.num(rules.row("classes",id),"PlayerClass")==0: continue
+				for entry in class_choices().entries:
+					var id: int=entry.id
 					var reason:=rules.class_requirement(id); add(items,"button",title("classes",id),"class",id,{"selected":int(d.classId)==id,"disabled":not reason.is_empty(),"reason":reason,"tag":"class","value":id})
 			4:
 				for id in 9:
@@ -816,6 +822,13 @@ func begin_build() -> void:
 	var source:=Rules.new(); source.tables=rules.tables.duplicate(); source.catalog=rules.catalog.fork(); source.model_names=rules.model_names; source.palette_sizes=rules.palette_sizes; source.portrait_cache=rules.portrait_cache; source.draft=rules.draft.duplicate(true); source.creation_point_budget=rules.creation_point_budget;source.creation_class_points=rules.creation_class_points;source.ability_points_snapshot=rules.ability_points_snapshot.duplicate()
 	source.creation_base_hp=rules.creation_base_hp;source.creation_skill_points=rules.creation_skill_points;source.skill_points_snapshot=rules.skill_points_snapshot.duplicate()
 	source.creation_spell_slots=rules.creation_spell_slots.duplicate();source.creation_spell_selection=rules.creation_spell_selection.duplicate(true)
+	var spell_table: Dictionary=source.tables.get("spells",{})
+	var spell_columns:=preload("res://systems/native_data/stock_spell_column_source.gd")
+	if spell_table.has(spell_columns.BINDING):
+		var detached := spell_columns.detach_for_draft(spell_table,source.tables.get("classes",{}),int(source.draft.get("classId",-1)))
+		if detached.is_empty():
+			phase="editing";status="The active spell data is unavailable.";render();return
+		source.tables.spells=detached
 	build_timings.rulesSnapshotUsec=Time.get_ticks_usec()-capture_at
 	var text_at:=Time.get_ticks_usec()
 	if source.draft.get("sourceSpellChoices",false):

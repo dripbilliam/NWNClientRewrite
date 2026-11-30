@@ -2,6 +2,7 @@ extends Node3D
 # Experimental RenderingDevice path. Each packet owns its bytes until the
 # render-thread callback finishes. GPU resources are strongly retained there.
 const MAX_VERTICES:=196608
+const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 var capacity:=0
 var vertex_count:=0
 var epoch:=-1
@@ -12,6 +13,7 @@ var additive:=false
 var two_sided:=false
 var engine_lighting:=false
 var native_surface_output:=false
+var anisotropic_texture:=false
 var draw_material: ShaderMaterial
 var instances: MultiMesh
 var node: MultiMeshInstance3D
@@ -37,10 +39,11 @@ static func queue_batch(owner: RefCounted,bytes: PackedByteArray,next_sequence: 
 	if not pending_batch.call("enqueue",owner,bytes,next_sequence): return false
 	pending_batch.call_deferred("submit",pending_batch)
 	return true
-func configure(texture: Texture2D,owner_epoch: int,use_additive: bool=false,double_sided: bool=false,scene_lighting: bool=false,native_output: bool=false) -> void:
+func configure(texture: Texture2D,owner_epoch: int,use_additive: bool=false,double_sided: bool=false,scene_lighting: bool=false,native_output: bool=false,anisotropic: bool=false) -> void:
 	retire(); retired=false; epoch=owner_epoch; sequence=-1
 	source_texture=texture; additive=use_additive; two_sided=double_sided; engine_lighting=scene_lighting
 	native_surface_output=native_output
+	anisotropic_texture=anisotropic
 	visible=false; transform=Transform3D.IDENTITY; top_level=true
 static func quad_mesh() -> ArrayMesh:
 	if quad!=null: return quad
@@ -50,21 +53,21 @@ static func quad_mesh() -> ArrayMesh:
 	quad=ArrayMesh.new(); quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return quad
 func _material() -> ShaderMaterial:
-	if native_surface_output: return preload("res://systems/native_render/native_particle_material.gd").make(source_texture,additive,two_sided,vertex_code())
+	if native_surface_output: return preload("res://systems/native_render/native_particle_material.gd").make(source_texture,additive,two_sided,vertex_code(),anisotropic_texture)
 	var enhanced:=engine_lighting and preload("res://systems/native_render/native_light_policy.gd").requested()
 	if enhanced: preload("res://systems/native_render/native_light_palette.gd").ensure()
-	var key:=str(additive)+str(two_sided)+str(engine_lighting)+str(enhanced)
+	var key:=str(additive)+str(two_sided)+str(engine_lighting)+str(enhanced)+str(anisotropic_texture)
 	if not shaders.has(key):
 		var shader:=Shader.new()
 		shader.code="""shader_type spatial;
 render_mode skip_vertex_transform,depth_draw_never,shadows_disabled,specular_disabled,%s,%s%s;
-uniform sampler2D original_texture : source_color,filter_linear_mipmap;
+uniform sampler2D original_texture : source_color,%s;
 void vertex(){
 %s
 }
 void fragment(){vec4 value=texture(original_texture,UV)*COLOR;ALBEDO=value.rgb;ALPHA=value.a;SPECULAR=0.0;}
 %s
-""" % ["blend_add" if additive else "blend_mix","cull_disabled" if two_sided else "cull_front","" if engine_lighting else ",unshaded",vertex_code(),"void light(){DIFFUSE_LIGHT+=ATTENUATION*LIGHT_COLOR/PI;}" if engine_lighting else ""]
+""" % ["blend_add" if additive else "blend_mix","cull_disabled" if two_sided else "cull_front","" if engine_lighting else ",unshaded",Anisotropy.shader_filter(anisotropic_texture),vertex_code(),"void light(){DIFFUSE_LIGHT+=ATTENUATION*LIGHT_COLOR/PI;}" if engine_lighting else ""]
 		if enhanced:
 			shader.code=shader.code.replace("uniform sampler2D original_texture",preload("res://systems/native_render/native_light_palette.gd").shader_code()+"\nuniform sampler2D original_texture").replace("VERTEX=(VIEW_MATRIX*vec4(point,1.0)).xyz;","VERTEX=(VIEW_MATRIX*vec4(point,1.0)).xyz; nwn_world_vertex=point;").replace("DIFFUSE_LIGHT+=ATTENUATION*LIGHT_COLOR/PI;","vec2 native_lamp=nwn_local_light(ATTENUATION,SPECULAR_AMOUNT,LIGHT_IS_DIRECTIONAL); DIFFUSE_LIGHT+=native_lamp.x*LIGHT_COLOR/PI;")
 		shaders[key]=shader

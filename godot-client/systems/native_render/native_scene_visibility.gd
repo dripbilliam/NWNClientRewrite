@@ -14,6 +14,8 @@ var _tiles: Array = [] # Aliases Root's existing canonical tile state.
 var _width := 0
 var _height := 0
 var _flags := 0
+var _stock_tile_grid := false
+var _stock_axis_bounds := {}
 var _records: Dictionary = {}
 var _buckets: Dictionary = {}
 var _active: Dictionary = {}
@@ -73,6 +75,7 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 	_width = int(area.width)
 	_height = int(area.height)
 	_flags = int(area.flags)
+	_stock_tile_grid = callbacks.get("stock_tile_grid") == true
 	_tiles = area.states
 	_callbacks = callbacks.duplicate()
 	_serial = -1
@@ -161,6 +164,8 @@ func _keys(position: Array) -> Variant:
 	if absf(float(position[0]) / 10.0) >= 2147483647.0 or absf(float(position[1]) / 10.0) >= 2147483647.0: return null
 	var x := floori(float(position[0]) / 10.0)
 	var y := floori(float(position[1]) / 10.0)
+	if _stock_tile_grid:
+		return _stock_grid_keys(float(position[0]),float(position[1]),x,y)
 	var keys: Array = []
 	for tx in range(x - 1,x + 2):
 		for ty in range(y - 1,y + 2):
@@ -169,6 +174,30 @@ func _keys(position: Array) -> Variant:
 			var center: Variant = _center(index,tx,ty)
 			if center == null: return null
 			if Tiles.contains_native_xy(center,position).contains: keys.append(index)
+	return keys
+
+func _stock_grid_bounds(index: int) -> Vector2:
+	var retained: Variant = _stock_axis_bounds.get(index)
+	if retained is Vector2: return retained
+	# Runtime's admitted centers are exact integers in this grid. Match the
+	# original f32 rounding of half-width and of both inclusive endpoints.
+	var center := float(index * 10 + 5)
+	var half := float(PackedFloat32Array([5.0001])[0])
+	var limits := PackedFloat32Array([center - half,center + half])
+	var bounds := Vector2(limits[0],limits[1])
+	_stock_axis_bounds[index] = bounds
+	return bounds
+
+func _stock_grid_keys(px: float, py: float, x: int, y: int) -> Array:
+	var keys: Array = []
+	# Preserve controller's x-major/y-minor candidate order and its inclusive
+	# membership on both sides of a southwest or northeast seam.
+	for tx in range(maxi(0,x - 1),mini(_width,x + 2)):
+		var bx := _stock_grid_bounds(tx)
+		if px < bx.x or px > bx.y: continue
+		for ty in range(maxi(0,y - 1),mini(_height,y + 2)):
+			var by := _stock_grid_bounds(ty)
+			if py >= by.x and py <= by.y: keys.append(ty * _width + tx)
 	return keys
 
 func _unindex(id: int, record: Dictionary) -> void:
@@ -207,13 +236,14 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		_records[id] = {"lifetime":token,"kind":kind,"order":_order,"position":position,"tiles":[],"instance":null,"prior_query230":1,"field104":0,"field108":0,"revision":0,"opacity_pending":null,"fade":{"status":1,"desired":1,"opacity_word":Alpha.ONE_WORD,"expiry_enabled":0,"expiry_ms":0,"start_day":0,"start_ms":0}}
 	var record: Dictionary = _records[id]
 	if not _record_current(id,record): return _issue("canonical-object-lifetime-changed",id)
-	_unindex(id,record)
+	if record.tiles != keys:
+		_unindex(id,record)
+		record.tiles = keys
+		for key in keys:
+			if not _buckets.has(key): _buckets[key] = {}
+			_buckets[key][id] = true
 	record.position = position
-	record.tiles = keys
 	if is_instance_valid(instance): record.instance = weakref(instance)
-	for key in keys:
-		if not _buckets.has(key): _buckets[key] = {}
-		_buckets[key][id] = true
 	stats.position_updates += 1
 	var query := Query.read(_flags,_width,_height,_tiles,position)
 	if not query.available: return _issue("native-area-query-unavailable",id)
@@ -240,6 +270,14 @@ func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
 	if Tiles._integer(record.fade.opacity_word,0,4294967295): _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":record.fade.opacity_word})
 	if not _record_current(id,record): return _issue("instance-retired-during-publication",id)
 	return {"available":true,"accepted":true}
+
+func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
+	var record: Dictionary = _records.get(id, {})
+	if record.is_empty() or record.kind != 5 or record.lifetime != lifetime:
+		return -1
+	if not is_instance_valid(instance) or _instance(record) != instance or not _record_current(id, record):
+		return -1
+	return int(record.fade.status)
 
 func set_area_flags(flags: Variant) -> Dictionary:
 	if not _current() or not Tiles._integer(flags,-2147483648,4294967295): return _issue("native-area-flags-unavailable")
@@ -370,6 +408,7 @@ func close() -> void:
 	_closed = true
 	_records.clear()
 	_buckets.clear()
+	_stock_axis_bounds.clear()
 	_active.clear()
 	_callbacks.clear()
 	_tiles = [] # Do not clear the caller's canonical Array.

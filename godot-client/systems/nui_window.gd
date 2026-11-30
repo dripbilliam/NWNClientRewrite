@@ -74,7 +74,7 @@ func commit() -> void:
 	if first: request({"operation": "open"})
 func apply_geometry() -> void:
 	if dragging or resizing: return
-	var g: Dictionary = state.get("geometry", {}); var viewport := get_viewport_rect().size; var constraint: Dictionary = state.get("sizeConstraint", {})
+	var g: Dictionary = state.get("geometry", {}); var viewport := get_viewport().get_visible_rect().size; var constraint: Dictionary = state.get("sizeConstraint", {})
 	var extent := Vector2(maxf(80, float(g.get("w", 500))), maxf(30, float(g.get("h", 400))))
 	extent.x = maxf(extent.x, float(constraint.get("x", 0))); extent.y = maxf(extent.y, float(constraint.get("y", 0)))
 	if float(constraint.get("w", 0)) > 0: extent.x = minf(extent.x, float(constraint.w))
@@ -84,13 +84,18 @@ func apply_geometry() -> void:
 		if at[axis] == -2: at[axis] = spawn_pointer[axis]
 		elif at[axis] == -3: at[axis] = spawn_pointer[axis] - extent[axis] / 2
 		elif at[axis] < 0: at[axis] = (viewport[axis] - extent[axis]) / 2
-		else: at[axis] = minf(at[axis], viewport[axis] - 20)
+	var display_size := Vector2(extent.x, maxf(28, header_height) if state.get("collapsed", false) else extent.y)
+	position = visible_position(at,viewport,display_size)
+	size = display_size
+func visible_position(at: Vector2,viewport: Vector2,extent: Vector2) -> Vector2:
+	var low := Vector2.ZERO
+	var high := (viewport - extent).max(Vector2.ZERO)
 	var edges: Dictionary = state.get("edgeConstraint", {})
-	if not edges.is_empty(): at = at.max(Vector2(float(edges.get("x", 0)), float(edges.get("y", 0)))).min(viewport - Vector2(float(edges.get("w", 20)) if float(edges.get("w", 0)) > 0 else 20.0, float(edges.get("h", 20)) if float(edges.get("h", 0)) > 0 else 20.0))
-	# Headerless toolbars have no draggable title strip. Keeping only twenty
-	# pixels visible cuts their icon boxes in half at smaller viewport sizes.
-	if not state.get("header",true): at=at.clamp(Vector2.ZERO,(viewport-extent).max(Vector2.ZERO))
-	position = at.max(Vector2.ZERO); size = Vector2(extent.x, maxf(28, header_height) if state.get("collapsed", false) else extent.y)
+	if not edges.is_empty():
+		low = Vector2(float(edges.get("x", 0)), float(edges.get("y", 0))).clamp(Vector2.ZERO,high)
+		if float(edges.get("w",0)) > 0: high.x = minf(high.x,viewport.x - float(edges.w))
+		if float(edges.get("h",0)) > 0: high.y = minf(high.y,viewport.y - float(edges.h))
+	return at.clamp(low,high.max(low))
 func restyle() -> void:
 	manager.style(title, "window_title", str(state.get("font", "(default)")), null)
 	manager.style(close, "window_close", str(state.get("font", "(default)")), null); manager.style(collapse, "window_minimize", str(state.get("font", "(default)")), null)
@@ -118,7 +123,7 @@ func _input(event: InputEvent) -> void:
 	if retired or not dragging and not resizing: return
 	if event is InputEventMouseMotion:
 		var delta: Vector2 = event.global_position - drag_start
-		if dragging: position = (start_rect.position + delta).max(Vector2.ZERO)
+		if dragging: position = visible_position(start_rect.position + delta,get_viewport().get_visible_rect().size,size)
 		else: size = (start_rect.size + delta).max(Vector2(80, 40))
 		layout()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:

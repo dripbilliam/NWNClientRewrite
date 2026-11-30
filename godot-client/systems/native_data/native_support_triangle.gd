@@ -4,11 +4,12 @@ extends RefCounted
 # the original subtype from draw visibility, opacity, texture or node name.
 const Polygon=preload("res://systems/native_data/polygon_hit.gd")
 const Kernel=preload("res://systems/native_render/particle_kernel.gd")
+const DEFAULT_AABB_MASK := ~(1 << 30)
 
 static func unavailable(reason: String) -> Dictionary:
 	return {"available":false,"reason":reason,"triangle_tests":0}
 
-static func nearest(geometry,start: Array,end: Array,source: Dictionary) -> Dictionary:
+static func nearest(geometry,start: Array,end: Array,source: Dictionary,mask: int=DEFAULT_AABB_MASK) -> Dictionary:
 	if not source.get("node_is_aabb") is bool: return unavailable("Native support Part subtype unavailable")
 	if start.size()!=3 or end.size()!=3: return unavailable("Malformed support segment")
 	for point in [start,end]:
@@ -30,7 +31,7 @@ static func nearest(geometry,start: Array,end: Array,source: Dictionary) -> Dict
 	# AABB retains its canonical fixed mask. Ordinary material-bearing Parts
 	# use a distinct native owner with all original faces, including 30/94.
 	# If that optional preparation is unavailable, keep the exact GD fallback.
-	if not OS.get_cmdline_user_args().has("--scene-geometry=gd") and Kernel.enabled():
+	if (not aabb or mask==DEFAULT_AABB_MASK) and not OS.get_cmdline_user_args().has("--scene-geometry=gd") and Kernel.enabled():
 		var owner: RefCounted=null
 		if aabb or types.is_empty():owner=geometry.prepare_native()
 		elif geometry.has_method("prepare_native_unmasked_support"):owner=geometry.prepare_native_unmasked_support()
@@ -42,7 +43,7 @@ static func nearest(geometry,start: Array,end: Array,source: Dictionary) -> Dict
 	var best: Variant=null; var limit: Array=end; var normal: Array=[]; var tested:=0
 	for at in range(0,indices.size(),3):
 		var face:=at/3
-		if aabb and (int(types[face])&63)==30:continue
+		if aabb and (mask & (1 << (int(types[face]) & 63)))==0:continue
 		var plane:=face*4; tested+=1
 		var hit: Variant=Polygon.hit(geometry.face(at),[planes[plane],planes[plane+1],planes[plane+2]],planes[plane+3],start,limit)
 		if hit!=null:best=hit;limit=hit;normal=[planes[plane],planes[plane+1],planes[plane+2]]

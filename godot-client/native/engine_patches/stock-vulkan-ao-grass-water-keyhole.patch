@@ -1,0 +1,502 @@
+diff --git a/servers/rendering/nwn_stock_tile_draw_frame.h b/servers/rendering/nwn_stock_tile_draw_frame.h
+--- a/servers/rendering/nwn_stock_tile_draw_frame.h
++++ b/servers/rendering/nwn_stock_tile_draw_frame.h
+@@ -15,6 +15,27 @@
+ 	RenderGeometryInstance *instance = nullptr;
+ 	RID source;
+ 	float alpha = 1.0f;
++};
++
++struct AmbientGrassPart {
++	RID mesh;
++	RID material;
++	uint32_t ordinal;
++};
++
++struct AmbientKeyholePart {
++	Occurrence draw;
++	RID mesh;
++	RID material;
++	AABB bounds;
++};
++
++struct AmbientKeyholeView {
++	bool supplied = false;
++	bool accepted = false;
++	Vector4 plane;
++	float world_height = 0.0f;
++	LocalVector<AmbientKeyholePart> ordered;
+ };
+ 
+ struct Packet {
+@@ -28,6 +49,9 @@
+ 	uint64_t frame = 0;
+ 	RID raw_ao_effect;
+ 	Variant raw_ao_compatible_effects;
++	bool raw_ao_requires_keyhole = false;
++	HashMap<RenderGeometryInstance *, AmbientGrassPart> ambient_grass;
++	AmbientKeyholeView ambient_keyhole;
+ };
+ 
+ struct CameraFrustumProof {
+@@ -56,6 +80,71 @@
+ 	RenderGeometryInstance *geometry = nullptr;
+ };
+ 
++inline void admit_ambient_keyhole(const Variant &p_value, uint64_t p_frame, const HashMap<int64_t, Claim> &p_claims,
++		const LocalVector<Occurrence> &p_regular, AmbientKeyholeView &r_view) {
++	if (!r_view.supplied || p_value.get_type() != Variant::DICTIONARY) {
++		return;
++	}
++	const Dictionary offer = p_value;
++	const Variant version = offer.get("version", Variant());
++	const Variant frame = offer.get("frame", Variant());
++	const Variant plane = offer.get("plane", Variant());
++	const Variant height = offer.get("world_height", Variant());
++	const Variant rows = offer.get("rows", Variant());
++	if (!offer.is_read_only() || version.get_type() != Variant::INT || int64_t(version) != 1 ||
++			frame.get_type() != Variant::INT || int64_t(frame) < 0 || uint64_t(int64_t(frame)) != p_frame ||
++			plane.get_type() != Variant::VECTOR4 || height.get_type() != Variant::FLOAT || rows.get_type() != Variant::DICTIONARY) {
++		return;
++	}
++	const Vector4 clip = plane;
++	const float world_height = height;
++	const Dictionary source = rows;
++	if (!source.is_read_only() || source.size() > int64_t(p_claims.size()) || !clip.is_finite() ||
++			Vector3(clip.x, clip.y, clip.z).is_zero_approx() || !Math::is_finite(world_height)) {
++		return;
++	}
++	HashMap<RenderGeometryInstance *, AmbientKeyholePart> candidates;
++	for (const Variant *key = source.next(nullptr); key != nullptr; key = source.next(key)) {
++		if (key->get_type() != Variant::INT || int64_t(*key) <= 0 || source[*key].get_type() != Variant::DICTIONARY) {
++			return;
++		}
++		const Claim *claim = p_claims.getptr(int64_t(*key));
++		const Dictionary row = source[*key];
++		const Variant instance = row.get("instance", Variant());
++		const Variant mesh = row.get("mesh", Variant());
++		const Variant material = row.get("material", Variant());
++		const Variant bounds = row.get("bounds", Variant());
++		if (!row.is_read_only() || claim == nullptr || instance.get_type() != Variant::RID || RID(instance) != claim->rid ||
++				mesh.get_type() != Variant::RID || !RID(mesh).is_valid() || material.get_type() != Variant::RID || !RID(material).is_valid() ||
++				bounds.get_type() != Variant::AABB) {
++			return;
++		}
++		const AABB local = bounds;
++		if (!local.is_finite() || !local.get_end().is_finite() || local.size.x < 0.0f || local.size.y < 0.0f || local.size.z < 0.0f) {
++			return;
++		}
++		candidates.insert(claim->geometry, { { claim->geometry, claim->rid, 1.0f }, RID(mesh), RID(material), local });
++	}
++
++	// Intersect the resident authored cohort with precisely this PRESENT's
++	// ordered ordinary Parts. A full-area descriptor may include culled rows.
++	LocalVector<AmbientKeyholePart> ordered;
++	HashSet<RenderGeometryInstance *> encountered;
++	for (const Occurrence &row : p_regular) {
++		if (const AmbientKeyholePart *candidate = candidates.getptr(row.instance)) {
++			if (encountered.has(row.instance)) {
++				return;
++			}
++			encountered.insert(row.instance);
++			ordered.push_back(*candidate);
++		}
++	}
++	r_view.plane = clip;
++	r_view.world_height = world_height;
++	r_view.ordered = std::move(ordered);
++	r_view.accepted = true;
++}
++
+ inline bool decode_lane(const Variant &p_value, int64_t p_pass, const HashMap<int64_t, Claim> &p_claims, LocalVector<Occurrence> &r_rows) {
+ 	if (p_value.get_type() != Variant::ARRAY) {
+ 		return false;
+@@ -114,7 +203,8 @@
+ }
+ 
+ template <class Resolve>
+-bool decode(const Dictionary &p_packet, const Object *p_buffers, RID p_viewport, RID p_target, RID p_scenario, RID p_camera, Resolve p_resolve, Packet &r_packet) {
++bool decode(const Dictionary &p_packet, const Object *p_buffers, RID p_viewport, RID p_target, RID p_scenario, RID p_camera,
++		const Variant &p_keyhole, bool p_keyhole_supplied, Resolve p_resolve, Packet &r_packet) {
+ 	const Variant frame = p_packet.get("frame", Variant());
+ 	const Variant scope_value = p_packet.get("scope", Variant());
+ 	const Variant claim_value = p_packet.get("claims", Variant());
+@@ -177,6 +267,10 @@
+ 	}
+ 	r_packet.buffers = p_buffers;
+ 	r_packet.frame = uint64_t(int64_t(frame));
++	r_packet.ambient_keyhole.supplied = p_keyhole_supplied;
++	if (p_keyhole_supplied && version == 2 && p_packet.is_read_only() && scope.is_read_only()) {
++		admit_ambient_keyhole(p_keyhole, r_packet.frame, resolved, regular, r_packet.ambient_keyhole);
++	}
+ 	return true;
+ }
+ 
+@@ -192,16 +286,54 @@
+ 	const Variant effect = offer.get("effect", Variant());
+ 	const Variant compatible = offer.get("compatible_effects", Variant());
+ 	const Variant actor_parts = offer.get("actor_parts", int64_t(0));
++	const Variant requires_keyhole = offer.get("requires_keyhole", false);
+ 	if (!offer.is_read_only() || version.get_type() != Variant::INT || int64_t(version) != 1 ||
+ 			frame.get_type() != Variant::INT || uint64_t(int64_t(frame)) != r_packet.frame ||
+ 			scope.get_type() != Variant::DICTIONARY || scope != p_present.get("scope", Variant()) ||
+ 			effect.get_type() != Variant::RID || !RID(effect).is_valid() ||
+ 			compatible.get_type() != Variant::ARRAY || !Array(compatible).is_read_only() ||
+-			actor_parts.get_type() != Variant::INT || int64_t(actor_parts) != int64_t(r_packet.dynamic_opaque.size())) {
++			actor_parts.get_type() != Variant::INT || int64_t(actor_parts) != int64_t(r_packet.dynamic_opaque.size()) ||
++			requires_keyhole.get_type() != Variant::BOOL) {
+ 		return;
+ 	}
+ 	r_packet.raw_ao_effect = RID(effect);
+ 	r_packet.raw_ao_compatible_effects = compatible;
++	r_packet.raw_ao_requires_keyhole = bool(requires_keyhole);
++}
++
++template <class Resolve>
++void admit_ambient_grass(const Variant &p_value, Resolve p_resolve, Packet &r_packet) {
++	if (p_value.get_type() != Variant::ARRAY) {
++		return;
++	}
++	const Array offered = p_value;
++	if (!offered.is_read_only()) {
++		return;
++	}
++	HashMap<RenderGeometryInstance *, AmbientGrassPart> verified;
++	for (int64_t i = 0; i < offered.size(); ++i) {
++		if (offered[i].get_type() != Variant::DICTIONARY) {
++			return;
++		}
++		const Dictionary row = offered[i];
++		const Variant id = row.get("instance", Variant());
++		const Variant geometry = row.get("geometry", Variant());
++		const Variant mesh = row.get("mesh", Variant());
++		const Variant material = row.get("material", Variant());
++		const Variant ordinal = row.get("ordinal", Variant());
++		if (!row.is_read_only() || id.get_type() != Variant::INT || int64_t(id) == 0 ||
++				geometry.get_type() != Variant::RID || mesh.get_type() != Variant::RID || !RID(mesh).is_valid() ||
++				material.get_type() != Variant::RID || !RID(material).is_valid() ||
++				ordinal.get_type() != Variant::INT || int64_t(ordinal) != i) {
++			return;
++		}
++		RenderGeometryInstance *owner = p_resolve(RID(geometry), uint64_t(int64_t(id)));
++		if (owner == nullptr || r_packet.claims.has(owner) || verified.has(owner)) {
++			return;
++		}
++		verified.insert(owner, { RID(mesh), RID(material), uint32_t(i) });
++	}
++	r_packet.ambient_grass = std::move(verified);
+ }
+ 
+ } // namespace NwnStockTileDraw
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -2816,10 +2816,14 @@
+ 		const Dictionary stamped = stock_buffers->get_meta(SNAME("nwn_stock_tile_frame_v1"), Dictionary());
+ 		stock_buffers->remove_meta(SNAME("nwn_stock_tile_frame_v1"));
+ 		const Variant raw_packet = stamped.get("packet", Variant());
++		const StringName keyhole = SNAME("stock_ambient_keyhole");
++		const bool keyhole_supplied = stamped.has(keyhole);
++		const Variant keyhole_offer = keyhole_supplied && stamped.is_read_only() ? stamped.get(keyhole, Variant()) : Variant();
+ 		if (raw_packet.get_type() == Variant::DICTIONARY && p_xr_interface.is_null() &&
+ 				NwnStockTileDraw::decode(raw_packet, stock_buffers.ptr(), p_viewport, stock_buffers->get_render_target(), p_scenario,
+-						p_camera, resolve_stock_part, stock_tile_packet)) {
++						p_camera, keyhole_offer, keyhole_supplied, resolve_stock_part, stock_tile_packet)) {
+ 			NwnStockTileDraw::admit_raw_ao_offer(stamped.get("stock_raw_ao", Variant()), raw_packet, stock_tile_packet);
++			NwnStockTileDraw::admit_ambient_grass(stamped.get("stock_ambient_grass", Variant()), resolve_stock_part, stock_tile_packet);
+ 			verified_packet = &stock_tile_packet;
+ 		} else {
+ 			Dictionary rejected;
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -1914,6 +1914,10 @@
+ 
+ 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+ 	ERR_FAIL_COND(rb.is_null());
++	const StringName stock_raw_ao_ack = SNAME("nwn_stock_raw_ao_draw_ack_v1");
++	if (rb->has_meta(stock_raw_ao_ack)) {
++		rb->remove_meta(stock_raw_ao_ack);
++	}
+ 	Ref<RenderBufferDataForwardClustered> rb_data;
+ 	if (rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+ 		// Our forward clustered custom data buffer will only be available when we're rendering our normal view.
+@@ -1932,6 +1936,11 @@
+ 			((water_packet->samples == 2 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_2X) ||
+ 					(water_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X)) &&
+ 			stock_water_effect_ready(p_render_data, rb, *water_packet);
++	// These are independent, already decoded offers on this camera and render target.
++	// The AO effect check above also requires the live Water effect in its allowlist.
++	const bool paired_raw_ao_water = pending_stock_ao_depth && pending_stock_water_depth &&
++			water_packet->samples == 4 && water_packet->frame == stock_packet->frame &&
++			water_packet->effect != stock_packet->raw_ao_effect;
+ 	if (!is_reflection_probe && !pending_stock_ao_depth && !pending_stock_water_depth && rb->is_using_stock_ao_depth_4x()) {
+ 		rb->select_stock_ao_depth_4x(false);
+ 	}
+@@ -2139,8 +2148,11 @@
+ 	uint32_t dynamic_opaque_count = 0;
+ 	uint32_t dynamic_alpha_count = 0;
+ 	uint32_t fade_count = 0;
++	uint32_t ambient_grass_count = 0;
++	uint32_t ambient_keyhole_count = 0;
+ 	LocalVector<float> occurrence_alphas;
+ 	bool stock_draw_order_admitted = false;
++	bool stock_keyhole_admitted = false;
+ 	if (stock_packet != nullptr && rb_data.is_valid() && p_render_data->render_buffers.ptr() == stock_packet->buffers && !is_reflection_probe) {
+ 		HashSet<RenderGeometryInstance *> requested;
+ 		for (const auto &row : stock_packet->caps) {
+@@ -2156,16 +2168,30 @@
+ 			requested.insert(row.instance);
+ 		}
+ 
++		const auto &keyhole = stock_packet->ambient_keyhole;
++		bool keyhole_available = keyhole.accepted && rb->get_view_count() == 1 && !p_render_data->scene_data->cam_orthogonal &&
++				!using_motion_pass && !using_ssr && !using_ssil && !using_voxelgi && !using_sdfgi &&
++				!scene_state.used_sss && !scene_state.used_opaque_stencil && !ce_needs_separate_specular && !ce_needs_normal_roughness &&
++				(!p_render_data->environment.is_valid() || !environment_get_ssao_enabled(p_render_data->environment));
++		HashSet<RenderGeometryInstance *> keyhole_requested;
++		if (keyhole_available) {
++			for (const auto &row : keyhole.ordered) {
++				keyhole_requested.insert(row.draw.instance);
++			}
++		}
+ 		HashMap<RenderGeometryInstance *, GeometryInstanceSurfaceDataCache *> surfaces;
+ 		bool available = true;
+ 		for (const RenderListType kind : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
+ 			for (GeometryInstanceSurfaceDataCache *surface : render_list[kind].elements) {
+-				if (!requested.has(surface->owner)) {
++				const bool needed = requested.has(surface->owner);
++				const bool keyhole_needed = keyhole_available && keyhole_requested.has(surface->owner);
++				if (!needed && !keyhole_needed) {
+ 					continue;
+ 				}
+ 				const auto *found = surfaces.getptr(surface->owner);
+ 				if (found != nullptr && *found != surface) {
+-					available = false;
++					available = available && !needed;
++					keyhole_available = keyhole_available && !keyhole_needed;
+ 				} else if (found == nullptr) {
+ 					surfaces.insert(surface->owner, surface);
+ 				}
+@@ -2211,11 +2237,66 @@
+ 				admit(stock_packet->dynamic_alpha, StockSurface::DYNAMIC_ALPHA) && admit(stock_packet->fades, StockSurface::FADE);
+ 		if (available) {
+ 			stock_draw_order_admitted = true;
++			LocalVector<GeometryInstanceSurfaceDataCache *> keyhole_draws;
++			HashSet<RenderGeometryInstance *> keyhole_moved;
++			if (keyhole_available) {
++				constexpr uint32_t required = GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE;
++				constexpr uint32_t forbidden = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
++				auto *materials = RendererRD::MaterialStorage::get_singleton();
++				const Vector3 normal = Vector3(keyhole.plane.x, keyhole.plane.y, keyhole.plane.z);
++				for (const auto &row : keyhole.ordered) {
++					const auto *found = surfaces.getptr(row.draw.instance);
++					if (found == nullptr) {
++						if (frustum != nullptr && frustum->entirely_outside(frustum->context, row.draw.source, row.draw.instance)) {
++							continue;
++						}
++						keyhole_available = false;
++						break;
++					}
++					auto *surface = *found;
++					const auto *shader = surface->shader;
++					if (surface->surface_index != 0 || surface->primitive != RSE::PRIMITIVE_TRIANGLES || (surface->flags & required) != required ||
++							(surface->flags & forbidden) != 0 || surface->color_pass_inclusion_mask != 0u || surface->owner->stock_transparent_order != 0 ||
++							surface->owner->data->base != row.mesh || surface->owner->get_aabb() != row.bounds ||
++							surface->material != materials->material_get_data(row.material, RendererRD::MaterialStorage::SHADER_TYPE_3D) ||
++							shader == nullptr || !shader->uses_discard || shader->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX ||
++							shader->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_OPAQUE ||
++							shader->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED) {
++						keyhole_available = false;
++						break;
++					}
++					// Use the same local bounds and realized model matrix as the
++					// shipped-profile Keyhole vertex shader for this physical Part.
++					const Transform3D &model = surface->owner->transform;
++					const Vector3 end = row.bounds.get_end();
++					const Vector3 half = (end - row.bounds.position) * 0.5f;
++					const Vector3 middle = (row.bounds.position + end) * 0.5f;
++					const Vector3 center = model.xform(middle);
++					const Vector3 extent = model.basis.get_column(0).abs() * half.x + model.basis.get_column(1).abs() * half.y + model.basis.get_column(2).abs() * half.z;
++					const Vector3 low = center - extent;
++					const Vector3 high = center + extent;
++					const Vector3 corner(normal.x > 0.0f ? low.x : high.x, normal.y > 0.0f ? low.y : high.y, normal.z > 0.0f ? low.z : high.z);
++					// In stock coordinates the horizontal products come first.
++					const float distance = ((normal.x * corner.x + normal.z * corner.z) + normal.y * corner.y) + keyhole.plane.w;
++					if (!low.is_finite() || !high.is_finite() || !Math::is_finite(distance)) {
++						keyhole_available = false;
++						break;
++					}
++					if (high.y > keyhole.world_height && distance < 0.0f) {
++						keyhole_moved.insert(row.draw.instance);
++						keyhole_draws.push_back(surface);
++					}
++				}
++				stock_keyhole_admitted = keyhole_available;
++			}
+ 			for (const RenderListType kind : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
+ 				auto &elements = render_list[kind].elements;
+ 				uint32_t kept = 0;
+ 				for (GeometryInstanceSurfaceDataCache *surface : elements) {
+-					if (!stock_packet->claims.has(surface->owner) || stock_packet->ordinary.has(surface->owner)) {
++					const bool skipped = stock_keyhole_admitted && keyhole_moved.has(surface->owner);
++					if (!skipped && (!stock_packet->claims.has(surface->owner) || stock_packet->ordinary.has(surface->owner))) {
+ 						elements[kept++] = surface;
+ 					}
+ 				}
+@@ -2223,6 +2304,29 @@
+ 			}
+ 			alpha_list.sort_by_reverse_depth_and_priority();
+ 			ordinary_alpha_count = alpha_list.elements.size();
++			const uint32_t expected_grass_count = stock_packet->ambient_grass.size();
++			if (expected_grass_count != 0 && (expected_grass_count == ordinary_alpha_count ||
++					(paired_raw_ao_water && expected_grass_count < ordinary_alpha_count))) {
++				constexpr uint32_t incompatible = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
++				RendererRD::MaterialStorage *materials = RendererRD::MaterialStorage::get_singleton();
++				for (uint32_t i = 0; i < expected_grass_count; ++i) {
++					const GeometryInstanceSurfaceDataCache *surface = alpha_list.elements[i];
++					const NwnStockTileDraw::AmbientGrassPart *part = stock_packet->ambient_grass.getptr(surface->owner);
++					if (part == nullptr || part->ordinal != i || surface->surface_index != 0 || surface->owner->data->base != part->mesh ||
++							surface->owner->stock_transparent_order != StockTransparentOrder::make_key(StockTransparentOrder::GRASS, i) ||
++							(surface->flags & incompatible) != 0 || surface->color_pass_inclusion_mask != COLOR_PASS_FLAG_TRANSPARENT ||
++							surface->shader == nullptr || surface->shader->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX ||
++							surface->shader->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_ALWAYS ||
++							surface->shader->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED ||
++							surface->material != materials->material_get_data(part->material, RendererRD::MaterialStorage::SHADER_TYPE_3D)) {
++						ambient_grass_count = 0;
++						break;
++					}
++					++ambient_grass_count;
++				}
++			}
+ 			occurrence_alphas.resize(ordinary_alpha_count);
+ 			for (uint32_t i = 0; i < ordinary_alpha_count; i++) {
+ 				occurrence_alphas[i] = -1.0f;
+@@ -2262,6 +2366,15 @@
+ 				occurrence_alphas.push_back(row.alpha);
+ 				fade_count++;
+ 			}
++			// Keep the existing Grass and Water indexes unchanged. This upload
++			// range is submitted first at the bucket-1 draw boundary below.
++			if (stock_keyhole_admitted) {
++				for (auto *surface : keyhole_draws) {
++					alpha_list.add_element(surface);
++					occurrence_alphas.push_back(0.0f);
++					++ambient_keyhole_count;
++				}
++			}
+ 		}
+ 
+ 		Dictionary record;
+@@ -2272,6 +2385,11 @@
+ 		record["dynamic_opaque"] = dynamic_opaque_count;
+ 		record["dynamic_alpha"] = dynamic_alpha_count;
+ 		record["fade"] = fade_count;
++		// An early Grass prefix is not an AO certificate until its entire suffix is verified.
++		record["ambient_grass"] = ambient_grass_count == ordinary_alpha_count ? ambient_grass_count : 0;
++		record["ambient_water"] = int64_t(0);
++		record["ambient_keyhole"] = int64_t(ambient_keyhole_count);
++		record["ordinary_alpha"] = ordinary_alpha_count;
+ 		record["disposition"] = disposition;
+ 		if (available) {
+ 			record["clipped_caps"] = stock_packet->caps.size() - cap_count;
+@@ -2287,6 +2405,9 @@
+ 	}
+ 
+ 	HashSet<const GeometryInstanceSurfaceDataCache *> water_surfaces;
++	uint32_t checked_water_tail = 0;
++	const bool check_water_tail = paired_raw_ao_water && stock_draw_order_admitted &&
++			ambient_grass_count == stock_packet->ambient_grass.size() && ambient_grass_count < ordinary_alpha_count;
+ 	if (pending_stock_water_depth) {
+ 		for (uint32_t row = 0; row < alpha_list.elements.size(); ++row) {
+ 			const GeometryInstanceSurfaceDataCache *surface = alpha_list.elements[row];
+@@ -2305,13 +2426,37 @@
+ 				break;
+ 			}
+ 			water_surfaces.insert(surface);
+-		}
+-	}
++			if (check_water_tail && row >= ambient_grass_count) {
++				constexpr uint32_t forbidden = GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH |
++						GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE |
++						GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
++				const auto *shader = surface->shader;
++				if (stock_packet->ordinary.has(surface->owner) && surface->surface_index == 0 &&
++						(surface->flags & forbidden) == 0 && surface->color_pass_inclusion_mask == COLOR_PASS_FLAG_TRANSPARENT &&
++						shader != nullptr && shader->blend_mode == SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX &&
++						shader->depth_draw == SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_DISABLED &&
++						shader->depth_test == SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED) {
++					++checked_water_tail;
++				}
++			}
++		}
++	}
++	// The whole ordinary list must be the exact Grass prefix followed by the
++	// verified Water suffix. Extra draws or repeated surface pointers deny AO.
++	const uint32_t ambient_water_count = check_water_tail && checked_water_tail == ordinary_alpha_count - ambient_grass_count &&
++			water_surfaces.size() == checked_water_tail ? checked_water_tail : 0;
+ 	const StringName water_depth_scope = SNAME("nwn_stock_water_depth");
+ 	bool water_profile_ready = false;
++	bool stock_raw_ao_profile_ready = false;
+ 	if (pending_stock_ao_depth || pending_stock_water_depth) {
+-		const bool tagged = rb->select_stock_ao_depth_4x((pending_stock_ao_depth && stock_draw_order_admitted && alpha_list.elements.size() == dynamic_opaque_count) ||
+-				!water_surfaces.is_empty());
++		const bool stock_raw_ao_admitted = pending_stock_ao_depth && stock_draw_order_admitted &&
++				(!(stock_packet->raw_ao_requires_keyhole || stock_packet->ambient_keyhole.supplied) || stock_keyhole_admitted) &&
++				ambient_grass_count == stock_packet->ambient_grass.size() &&
++				ordinary_alpha_count == ambient_grass_count + ambient_water_count &&
++				alpha_list.elements.size() == dynamic_opaque_count + ordinary_alpha_count + ambient_keyhole_count;
++		const bool tagged = rb->select_stock_ao_depth_4x(stock_raw_ao_admitted || !water_surfaces.is_empty());
++		stock_raw_ao_profile_ready = stock_raw_ao_admitted && tagged;
+ 		water_profile_ready = tagged && !water_surfaces.is_empty();
+ 		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+ 		color_only_framebuffer = rb_data->get_color_only_fb();
+@@ -2891,6 +3036,7 @@
+ 			_render_list_with_draw_list(&lane, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
+ 		};
+ 
++		render_phase(ordinary_alpha_count + cap_count + dynamic_opaque_count + dynamic_alpha_count + fade_count, ambient_keyhole_count, true);
+ 		render_phase(0, ordinary_before_water, false);
+ 		uint32_t start = ordinary_alpha_count;
+ 		render_phase(start, cap_count, true);
+@@ -2925,7 +3071,35 @@
+ 				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
+ 				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+ 			}
++			bool stock_raw_ao_acknowledged = false;
++			if (stock_raw_ao_profile_ready) {
++				const RID depth = rb->get_depth_msaa(0);
++				const RID target = rb->get_render_target();
++				if (depth.is_valid() && target.is_valid()) {
++					Dictionary ack;
++					ack["version"] = int64_t(1);
++					ack["frame"] = int64_t(stock_packet->frame);
++					ack["effect"] = stock_packet->raw_ao_effect;
++					ack["target"] = target;
++					ack["depth"] = depth;
++					ack["ambient_water"] = int64_t(ambient_water_count);
++					ack["ambient_keyhole"] = int64_t(ambient_keyhole_count);
++					if (ambient_water_count != 0) {
++						const StringName receipt_key = SNAME("nwn_stock_tile_draw_receipt_v1");
++						Dictionary receipt = rb->get_meta(receipt_key);
++						receipt["ambient_grass"] = ambient_grass_count;
++						receipt["ambient_water"] = int64_t(ambient_water_count);
++						rb->set_meta(receipt_key, receipt);
++					}
++					ack.make_read_only();
++					rb->set_meta(stock_raw_ao_ack, ack);
++					stock_raw_ao_acknowledged = true;
++				}
++			}
+ 			_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++			if (stock_raw_ao_acknowledged) {
++				rb->remove_meta(stock_raw_ao_ack);
++			}
+ 		}
+ 
+ 		if (ordinary_before_water < ordinary_alpha_count) {

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "experimental/particle_pose_cache.hpp"
+#include "stock_shadow_light_selection.hpp"
 
 namespace {
 GDExtensionClassLibraryPtr library;
@@ -149,7 +150,6 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "particle_upload.hpp"
 #include "particle_counters.hpp"
 #include "particle_frame_group.hpp"
-#include "particle_native_sort.hpp"
 #include "emitter_lighting.hpp"
 #include "particle_geometry_worker.hpp"
 #include "particle_presentation.hpp"

@@ -3,6 +3,14 @@
 export class NuiState{
  constructor(){this.windows=new Map();this.version=0;this.serial=0;}
  clear(){this.windows.clear();this.version++;}
+ admitNativeInlineCreate(message){
+  if(message.kind!=='nui-create'||message.major!==55||message.minor!==1||message.format!==1)throw Error('Invalid native NUI inline create');
+  // The bridge owns the window identity. A malformed body belongs to the
+  // native factory, while this mirror must remain safe for ordinary JS reads.
+  const layout=message.layout;
+  const valid=layout!==null&&typeof layout==='object'&&!Array.isArray(layout);
+  return this.apply(valid?message:{...message,layout:{}});
+ }
  apply(message){
   if(message.kind==='nui-create'){if(!Number.isInteger(message.token)||!message.token)throw Error('Invalid NUI window token');if(!message.layout||typeof message.layout!=='object'||Array.isArray(message.layout))throw Error('Invalid NUI window layout');this.windows.set(message.token,{token:message.token,id:message.id,layout:structuredClone(message.layout),bindings:new Map(),layouts:new Map(),version:++this.version,serial:++this.serial});return true;}
   if(message.kind==='nui-destroy'){if(this.windows.delete(message.token))this.version++;return true;}

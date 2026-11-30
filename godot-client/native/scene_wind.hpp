@@ -72,13 +72,95 @@ struct Owner {
   }
   return result;
  }
- V3 sample(const V3& position,float factor){
+ V3 sample(const V3& position,float factor,bool include_point_sources=true){
   if(!configured)throw std::runtime_error("Native scene wind is not configured");++queries;
   const auto x=bucket(position[0]),y=bucket(position[1]),index=x*16+y;auto& saved=cells[index];Cell fresh;
   if(!cache_enabled){fresh=calculate(x,y);++cache_misses;}else if(!saved.ready){saved=calculate(x,y);++cache_misses;}else ++cache_hits;
-  const auto& cell=cache_enabled?saved:fresh;auto result=point_vector(position);const float strength=cell.strength*factor;
+  const auto& cell=cache_enabled?saved:fresh;auto result=include_point_sources?point_vector(position):V3{};const float strength=cell.strength*factor;
   for(size_t j=0;j<3;++j)result[j]=strength*wind[j]+result[j];
   return rotate(cell.rotation,result);
+ }
+ Var advance_grass(const Var& input) {
+  if (!configured || retired) throw std::runtime_error("Native Grass wind source is unavailable");
+  const int64_t mode = get(input, "mode").integer();
+  const float delta = f(input, "delta");
+  const float height = f(input, "height");
+  const float magnitude = f(input, "magnitude");
+  if ((mode != 1 && mode != 2) || !std::isfinite(delta) || !std::isfinite(height) || !std::isfinite(magnitude)) {
+   throw std::runtime_error("Native Grass wind parameters are invalid");
+  }
+
+  auto vertices = get(input, "positions");
+  if (vertices.type() != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) {
+   throw std::runtime_error("Native Grass positions must be packed bytes");
+  }
+  constexpr size_t point_bytes = 3 * sizeof(float);
+  const auto byte_count = static_cast<size_t>(size(vertices));
+  if (byte_count % (6 * point_bytes) != 0) {
+   throw std::runtime_error("Native Grass positions must form complete blades");
+  }
+
+  WritableBytes native_bytes(byte_count), scene_bytes(byte_count);
+  if (byte_count != 0) {
+   alignas(8) uint8_t raw[16];
+   to[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](raw, vertices.data);
+   std::memcpy(native_bytes.data, packed_bytes_read(raw, 0), byte_count);
+   ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(raw);
+
+   auto read = [&native_bytes](size_t offset) {
+    V3 point;
+    std::memcpy(point.data(), native_bytes.data + offset, sizeof(V3));
+    return point;
+   };
+   auto write = [&native_bytes](size_t offset, const V3& point) {
+    std::memcpy(native_bytes.data + offset, point.data(), sizeof(V3));
+   };
+   auto midpoint = [](const V3& left, const V3& right, float z) {
+    return V3{(left[0] + right[0]) * 0.5f, (left[1] + right[1]) * 0.5f, z};
+   };
+   const float ambient_scale = magnitude > 5.0f ? 5.0f / magnitude : 1.0f;
+   const float interval = std::min(0.10000000149011612f, delta);
+   auto ambient_at = [this, ambient_scale](const V3& position) {
+    auto ambient = sample(position, 1.0f, false);
+    for (auto& axis : ambient) axis *= ambient_scale;
+    return ambient;
+   };
+
+   // The original list always samples the first midpoint at Z=0, then
+   // Full replaces that ambient sample per blade before sampling point wind.
+   auto ambient = ambient_at(midpoint(read(0), read(point_bytes), 0.0f));
+   for (size_t offset = 0; offset < byte_count; offset += 6 * point_bytes) {
+    const auto bottom_left = read(offset);
+    const auto bottom_right = read(offset + point_bytes);
+    const auto location = midpoint(bottom_left, bottom_right, bottom_left[2]);
+    if (mode == 2) ambient = ambient_at(location);
+    const auto point = point_vector(location);
+    auto current_left = read(offset + 5 * point_bytes);
+    auto right = read(offset + 2 * point_bytes);
+    auto right_repeat = read(offset + 4 * point_bytes);
+    for (size_t axis = 0; axis < 2; ++axis) {
+     const float force = (ambient[axis] + point[axis]) * 0.5f;
+     const float next_left =
+         (((force + (bottom_left[axis] - current_left[axis])) * interval) * height) + current_left[axis];
+     current_left[axis] = next_left;
+     right[axis] = right_repeat[axis] = (next_left - bottom_left[axis]) + bottom_right[axis];
+    }
+    write(offset + 5 * point_bytes, current_left);
+    write(offset + 2 * point_bytes, right);
+    write(offset + 4 * point_bytes, right_repeat);
+   }
+
+   for (size_t offset = 0; offset < byte_count; offset += point_bytes) {
+    const auto point = read(offset);
+    const V3 mapped{point[0], point[2], -point[1]};
+    std::memcpy(scene_bytes.data + offset, mapped.data(), point_bytes);
+   }
+  }
+
+  auto out = Var::dictionary();
+  set(out, "native_positions", native_bytes.publish());
+  set(out, "scene_positions", scene_bytes.publish());
+  return out;
  }
  float bound()const{float result=std::sqrt((wind[0]*wind[0]+wind[1]*wind[1])+wind[2]*wind[2]);for(const auto& point:points)result+=std::abs(point.strength);return result;}
  void retire(){owners.erase(token);configured=false;retired=true;points.clear();capacity=0;}
@@ -88,6 +170,22 @@ struct Owner {
   auto a=array_empty(),b=array_empty(),sources=array_empty();for(auto value:first)method(a,"append",{Var::number(value)});for(auto value:second)method(b,"append",{Var::number(value)});
   for(const auto& point:points){auto row=array_empty();for(auto value:point.position)method(row,"append",{Var::number(value)});for(auto value:{point.radius,point.duration,point.remaining,point.strength})method(row,"append",{Var::number(value)});method(sources,"append",{row});}
   set(out,"first",a);set(out,"second",b);set(out,"records",sources);return out;
+ }
+ Var stock_render_points()const{
+  if(!configured||retired)throw std::runtime_error("Native water wind source is unavailable");
+  constexpr size_t header_size=16;
+  constexpr size_t point_size=28;
+  const auto count=static_cast<uint32_t>(std::min<size_t>(points.size(),128));
+  WritableBytes data(header_size+count*point_size);
+  std::memcpy(data.data,wind.data(),12);
+  std::memcpy(data.data+12,&count,4);
+  for(size_t index=0;index<count;++index){
+   const auto& point=points[index];
+   const std::array<float,7> values={point.position[0],point.position[1],point.position[2],
+                                    point.radius,point.duration,point.strength,std::max(0.0f,point.remaining)};
+   std::memcpy(data.data+header_size+index*point_size,values.data(),point_size);
+  }
+  return data.publish();
  }
 };
 Owner& owner(uint64_t token){const auto found=owners.find(token);if(found==owners.end())throw std::runtime_error("Native scene wind token is retired");return *found->second;}
@@ -107,6 +205,9 @@ void scene_wind_call(void*,GDExtensionClassInstancePtr instance,const GDExtensio
  case 7:out=owner.summary();break;
  case 8:out=array(owner.point_vector(values<3>(get(input,"position"))));break;
  case 9:owner.retire();break;
+ case 10:out=array(owner.sample(values<3>(get(input,"position")),f(input,"factor"),false));break;
+ case 11:out=owner.stock_render_points();break;
+ case 12:out=has(input,"positions")?owner.advance_grass(input):Var::integer(1);break;
  default:throw std::runtime_error("Unknown native scene wind operation");}new_copy(result,out.data);
  }catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }

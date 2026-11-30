@@ -1,5 +1,6 @@
 extends "res://systems/native_render/actor_instance.gd"
 # Private original model; native run/controller/skin owner, no GLB staging.
+const ProjectionLight = preload("res://systems/native_render/model_point_light.gd")
 var installed:=false
 var playback_limitations: Array=[]
 var anchor_node: Node3D
@@ -33,6 +34,46 @@ func clip_length(clip: String) -> float:
 		if str(row.name).to_lower()==clip.to_lower(): return float(row.length)
 	return 0.0
 func node_for(_id: int,name: String) -> Node3D: return rigs.node_for(0,0,name) if is_instance_valid(rigs) else null
+
+func stock_projection_light() -> Dictionary:
+	if not installed or retired or not is_inside_tree() or not is_instance_valid(rigs) or not rigs.entities.has(0):
+		return {"available": false}
+	var source: Array = bundle_data.value.nodes
+	var parts: Array = rigs.entities[0].model_parts[0]
+	if source.size() != parts.size(): return {"available": false}
+	var depths := PackedInt32Array()
+	var best_depth := source.size()
+	var selected: ProjectionLight
+	for index in source.size():
+		var row: Dictionary = source[index]
+		# A referenced model's independently admitted Part tree may insert an
+		# earlier candidate. Wait for that tree's projection owner.
+		if row.has("reference"): return {"available": false}
+		var parent: int = row.parent
+		var depth := depths[parent] + 1 if parent >= 0 else 0
+		depths.append(depth)
+		var light: Dictionary = row.light
+		if depth >= best_depth or light.is_empty() or bool(light.get("ambientonly", false)):
+			continue
+		# The selected program has already enabled shadowing. Stock
+		# SetShadows enables dynamic or affect-dynamic Parts and otherwise
+		# preserves the constructor's original shadow flag.
+		if not (light.get("isdynamic", 0) or light.get("affectdynamic", 0) or light.get("shadow", 0)):
+			continue
+		var part: Node3D = rigs.node_at(0, int(parts[index]))
+		if not is_instance_valid(part): return {"available": false}
+		var physical: ProjectionLight
+		for child in part.get_children():
+			if child is ProjectionLight:
+				physical = child
+				break
+		if not is_instance_valid(physical) or not physical.is_inside_tree() or physical.is_queued_for_deletion():
+			return {"available": false}
+		best_depth = depth
+		selected = physical
+	# Authored order breaks equal depths, matching Gob::CollectLights BFS.
+	return {"available": true, "light": selected}
+
 func set_part_local_pose(name: String,p: Array,q: Array) -> bool:
 	var node:=node_for(0,name)
 	return node!=null and rigs.set_manual_pose(0,node,Vector3(p[0],p[2],-p[1]),Quaternion(q[1],q[3],-q[2],q[0]))
@@ -55,6 +96,24 @@ func detach() -> void:
 	binding_valid=false
 	if reuse_binding_inputs:set_process(false)
 	if has_meta("native_light_anchor"): remove_meta("native_light_anchor")
+
+func stock_shadow_gob_pose() -> Dictionary:
+	if not installed or retired or not is_inside_tree():
+		return {}
+	var pose := global_transform
+	if is_instance_valid(anchor_node):
+		if anchor_flags!=0 or anchor_inherit_scale or anchor_scale!=Vector3.ONE or not anchor_node.is_inside_tree():
+			return {}
+		var current := anchor_node.global_transform
+		# Stock Attach::Control writes the active Part world pose into the base
+		# Gob (0x140054cb0). Mode 0 has no separate Gob visual interpolation here.
+		var raw := Transform3D(Basis(current.basis.orthonormalized().get_rotation_quaternion()),current.origin)
+		if pose!=raw:
+			return {}
+	elif has_meta("native_light_anchor"):
+		return {}
+	return {"raw":pose,"adjusted":pose}
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(anchor_node):
 		if reuse_binding_inputs:binding_valid=false;set_process(false)

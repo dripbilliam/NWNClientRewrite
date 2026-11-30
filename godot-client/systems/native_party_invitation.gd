@@ -14,11 +14,17 @@ var context: Array=[]
 var seen:=-1
 var wanted:=false
 var enabled:=true
+var preferences
 var layout_ready:=false
 var pending_id:=-1
 func configure(owner) -> void:
 	owner_frame=owner; var config:=ConfigFile.new()
 	if config.load(owner.panel.settings_path)==OK: enabled=bool(config.get_value("ui","party_invite_popup",true))
+func bind_preferences(value) -> void:
+	preferences=value
+	# The stock HUD copies the setting when initialized. Its own checkbox
+	# writes the live HUD value directly, independently of Game Options.
+	enabled=preferences.party_invite_popup
 func observe() -> void:
 	var scope: Array=owner_frame.scope()
 	if scope!=context: reset_view(); context=scope
@@ -28,7 +34,10 @@ func observe() -> void:
 		wanted=false
 		if is_instance_valid(panel): panel.hide()
 		return
-	if not notice is Dictionary or not enabled or int(notice.get("serial",-1))<=seen: return
+	if not notice is Dictionary or int(notice.get("serial",-1))<=seen: return
+	if not enabled:
+		seen=int(notice.serial)
+		return
 	wanted=true
 	if not layout_ready: return
 	seen=int(notice.serial); pending_id=-1; state={"scope":scope.duplicate(),"inviter":inviter,"notice":seen}; panel.show(); panel.move_to_front(); panel._clamp()
@@ -61,8 +70,15 @@ func activate(layout: Dictionary,models: Dictionary) -> void:
 			var label_entry: Dictionary=nested.entries.tguilabel; checkbox_label=owner_frame.make_label(stage,label_entry,owner_frame.desktop.owner_ui.text.raw({"strRef":int(label_entry.caption.get("Obj_StrRef",-1))})); checkbox_label.clip_text=false
 	layout_ready=true; panel.hide()
 func set_enabled(value: bool) -> void:
-	var config:=ConfigFile.new(); config.load(owner_frame.panel.settings_path); config.set_value("ui","party_invite_popup",value)
-	if config.save(owner_frame.panel.settings_path)!=OK:
+	var error: Error
+	if is_instance_valid(preferences):
+		error=preferences.save_party_invite_popup_now(value)
+	else:
+		var config:=ConfigFile.new()
+		config.load(owner_frame.panel.settings_path)
+		config.set_value("ui","party_invite_popup",value)
+		error=config.save(owner_frame.panel.settings_path)
+	if error!=OK:
 		check_button.set_pressed_no_signal(not enabled); owner_frame.help_label.text="Could not save the party invitation preference."; return
 	enabled=value
 func reply(operation: String) -> void:

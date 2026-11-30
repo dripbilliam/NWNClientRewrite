@@ -1,6 +1,7 @@
 extends CompositorEffect
 # Shared native particle raster pass.
 # Native owns simulation packets, draw ranges, buffers and material caches.
+const CameraEffects=preload("res://systems/native_render/camera_effects.gd")
 var state_lock:=Mutex.new()
 var native: RefCounted
 var rd: RenderingDevice
@@ -34,6 +35,7 @@ void main(){
 """
 func _init() -> void:
 	effect_callback_type=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+	set_meta(CameraEffects.ROLE,CameraEffects.SCENE_PARTICLES)
 	access_resolved_color=false; access_resolved_depth=false
 func configure(value: RefCounted,cx: bool=false) -> void:
 	state_lock.lock()

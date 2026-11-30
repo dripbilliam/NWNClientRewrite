@@ -12,6 +12,12 @@ var _closed:=false
 var diagnostics: Dictionary={}
 var _callback_owner:=0
 var _callback_epoch:=0
+var _pointer_owner: WeakRef
+var _pointer_scope: WeakRef
+var _pointer_lost: Callable
+var _pointer_pending:=false
+var _pointer_revision:=0
+var _resetting_pointer:=false
 func note(code: String) -> void: diagnostics[code]=mini(65535,int(diagnostics.get(code,0))+1)
 func set_membership_coverage(known: bool) -> void:
 	if not _closed: _coverage=known
@@ -80,6 +86,48 @@ func has_live_top() -> bool:
 	# A registered live owner is known even when some modal families are unregistered.
 	return not _closed and not _records.is_empty() and _records.back().owner.get_ref() != null
 
+func has_pointer_capture() -> bool:
+	return not _closed and not _pointer_pending and _pointer_owner!=null and is_instance_valid(_pointer_owner.get_ref())
+
+func has_pointer_owner(owner: Object) -> bool:
+	return has_pointer_capture() and _pointer_owner.get_ref()==owner
+
+func acquire_pointer(owner: Object,on_loss: Callable,scope: Object=null) -> bool:
+	if _closed or _resetting_pointer or not is_instance_valid(owner) or not on_loss.is_valid():return false
+	if _pointer_owner!=null and _pointer_owner.get_ref()==owner:
+		_pointer_lost=on_loss
+		return true
+	var notify:=_pointer_owner!=null and is_instance_valid(_pointer_owner.get_ref())
+	var previous:=_pointer_lost
+	_pointer_revision+=1
+	var attempt:=_pointer_revision
+	_pointer_owner=weakref(owner)
+	_pointer_scope=weakref(scope) if is_instance_valid(scope) else null
+	_pointer_lost=on_loss
+	# CaptureMouse clears the old published slot before invoking its loss
+	# callback. Reserve the incoming identity now, then publish only if
+	# that callback did not revoke it or install a newer owner.
+	_pointer_pending=true
+	if notify and previous.is_valid():previous.call()
+	if _pointer_revision!=attempt:return false
+	_pointer_pending=false
+	return has_pointer_owner(owner)
+
+func release_pointer(owner: Object) -> void:
+	if _pointer_owner!=null and _pointer_owner.get_ref()==owner:clear_pointer(false)
+
+func retire_pointer_scope(scope: Object) -> void:
+	if _pointer_scope!=null and _pointer_scope.get_ref()==scope:clear_pointer(true)
+
+func clear_pointer(notify: bool) -> void:
+	var previous:=_pointer_lost
+	_pointer_revision+=1
+	_pointer_pending=false
+	_pointer_owner=null
+	_pointer_scope=null
+	_pointer_lost=Callable()
+	if notify and previous.is_valid():previous.call()
+
 func top() -> Dictionary:
 	if _closed: return unavailable("closed")
 	if not _coverage: return unavailable("membership_unavailable")
@@ -105,7 +153,13 @@ func snapshot() -> Dictionary:
 	return {"closed":_closed,"membership_available":_coverage,"epoch":_epoch,"serial":_serial,"records":_records.map(func(row):return {"kind":row.kind,"ticket":row.ticket.duplicate(true),"owner_available":row.owner.get_ref()!=null}),"diagnostics":diagnostics.duplicate()}
 func reset() -> void:
 	if _closed: return
-	_epoch+=1; _records.clear(); _coverage=false;_callback_owner=0;_callback_epoch=0;changed.emit()
+	_resetting_pointer=true
+	_epoch+=1; _records.clear(); _coverage=false;_callback_owner=0;_callback_epoch=0
+	clear_pointer(true)
+	_resetting_pointer=false
+	changed.emit()
 func close() -> void:
 	if _closed: return
-	_closed=true; _epoch+=1; _records.clear(); _coverage=false;_callback_owner=0;_callback_epoch=0;changed.emit()
+	_closed=true; _epoch+=1; _records.clear(); _coverage=false;_callback_owner=0;_callback_epoch=0
+	clear_pointer(true)
+	changed.emit()

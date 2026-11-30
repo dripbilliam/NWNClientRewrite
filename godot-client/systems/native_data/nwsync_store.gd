@@ -3,6 +3,7 @@ extends RefCounted
 # the protocol service; selection, decompression, verification and preparation
 # have no JavaScript or scene-export dependency.
 const Reader=preload("res://systems/native_data/nwsync_reader.gd")
+const CacheLease=preload("res://systems/native_storage/nwsync_cache_lease.gd")
 const SourceCache=preload("res://systems/native_data/source_bytes_cache.gd")
 const Binary=preload("res://systems/native_data/binary_data.gd")
 const Residency=preload("res://systems/native_data/resource_residency.gd")
@@ -88,9 +89,13 @@ var maximum_readers:=4
 var native_directory:=""
 var helper_executable:=""
 var closed:=false
+var cache_lease: RefCounted
 func configure(cache_directory: String, native_directory: String="", helper: String="", raw_cache_directory: String="") -> bool:
 	if not cache_directory.is_absolute_path(): return false
 	directory=cache_directory.simplify_path()
+	var access:=CacheLease.acquire(directory,false)
+	if not access.has("lease"): return false
+	cache_lease=access.lease
 	if not raw_cache_directory.is_empty():
 		var candidate:=SourceCache.new()
 		if candidate.configure(raw_cache_directory): source_cache=candidate
@@ -154,6 +159,8 @@ static func decode_verified_manifest(bytes: PackedByteArray) -> Dictionary:
 		if index<count: base.append(row)
 	return {"entries":entries}
 func manifest(hash: String) -> Dictionary:
+	var _held_lease := cache_lease
+	if closed: return {"error":"Native NWSync store is closed"}
 	if not valid_hash(hash): return {"error":"Invalid native NWSync manifest identity"}
 	var path:=directory.path_join("manifests").path_join(hash)
 	if FileAccess.file_exists(path):
@@ -215,6 +222,8 @@ func resource(entry: Dictionary) -> Dictionary:
 	store.finish_data(hash,generation,frozen)
 	return result
 func read_resource(entry: Dictionary) -> Dictionary:
+	var _held_lease := cache_lease
+	if closed: return {"error":"Native NWSync store is closed"}
 	var hash:=str(entry.get("hash","")); var size:=int(entry.get("size",-1))
 	if not valid_hash(hash): return {"error":"Invalid native NWSync resource identity"}
 	var cache_read_us:=0
@@ -248,4 +257,4 @@ func queue_cache(hash: String,bytes: PackedByteArray,timing: Dictionary,read_us:
 func close() -> void:
 	reader_mutex.lock(); closed=true; var owned:=readers.duplicate(); readers.clear(); available.clear(); reader_mutex.unlock()
 	for child in owned: child.close()
-	reader=null
+	reader=null; cache_lease=null

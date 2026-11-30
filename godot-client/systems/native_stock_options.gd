@@ -1,0 +1,750 @@
+extends "res://systems/draggable_panel.gd"
+
+signal login_profiles_requested
+
+const Layout = preload("res://systems/native_data/stock_options_layout.gd")
+const ClientOptions = preload("res://systems/native_render_settings.gd")
+const PlayerProfile = preload("res://systems/native_data/player_profile.gd")
+const Licences = preload("res://systems/native_licences.gd")
+const OpaqueRgb = preload("res://systems/native_data/stock_opaque_rgb.gd")
+const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging", "advanced_scripts", "advanced_sqlite_tracing", "advanced_system",
+	"advanced_graphics", "advanced_input", "advanced_accessibility", "advanced_ui", "advanced_camera", "advanced_framebuffer",
+	"advanced_lighting", "advanced_multiplayer", "advanced_vault"]
+
+var preferences: ClientOptions
+var controls: Dictionary
+var searchable_pages: Array[Array] = []
+var search_active := false
+var identity_request: Callable
+var identity_serial := 0
+var identity_loading := false
+var identity_saving := false
+var identity_ready := false
+var saved_player_name := ""
+var cancel_waiting := false
+var window_rollback_started := false
+var licences: Licences
+var defaults: Dictionary
+var text_fields: Array[String]=[]
+
+func setup(owner: ClientOptions, layout_path: String) -> void:
+	preferences = owner
+	defaults=Layout.DEFAULTS.duplicate()
+	var initial := ((get_viewport_rect().size - Vector2(632, 424)) * 0.5).max(Vector2.ZERO)
+	configure("Game Options", "native-stock-options", initial, layout_path)
+	var pages := Layout.pages()
+	var built := MenuBuilder.build(content, Layout.definition(pages))
+	assert(str(built.error).is_empty(), str(built.error))
+	controls = built.nodes
+	controls.host_pvp_mode.select(1)
+	preferences.content.reparent(controls.client_options, false)
+	for page in pages:
+		var rows: Array = []
+		collect_search_rows(page, rows)
+		searchable_pages.append(rows)
+	var search: LineEdit = controls.search
+	search.placeholder_text = "Search …"
+	search.text_submitted.connect(submit_search)
+	controls.no_matches.hide()
+	var categories: TabContainer = controls.categories
+	categories.tab_changed.connect(func(index: int):
+		if index >= 0:
+			categories.set_deselect_enabled(false)
+			refresh_values())
+	close_hides = false
+	close_requested.connect(request_cancel)
+	var setters := {
+		"window_mode": preferences.set_stock_window_mode,
+		"gore": preferences.set_gore,
+		"legacy_codepage": preferences.set_legacy_codepage,
+		"language_override": preferences.set_language_override,
+		"show_pregenerated": preferences.set_show_pregenerated,
+		"gamma": preferences.set_gamma,
+		"tooltip_delay": func(usec: float): preferences.set_tooltip_delay_usec(roundi(usec)),
+		"tooltip_doubletap": preferences.set_tooltip_doubletap,
+		"ui_scale_unconstrained": preferences.set_ui_scale_unconstrained,
+		"vsync_mode": preferences.set_vsync_mode,
+		"msaa_samples": preferences.set_msaa_samples,
+		"anisotropy": preferences.set_anisotropy,
+		"texture_animations": preferences.set_texture_animations,
+		"maximum_dynamic_lights": preferences.set_maximum_dynamic_lights,
+		"stock_environment_shadows": preferences.set_stock_environment_shadows,
+		"stock_shadow_light_limit": func(value: float): preferences.set_stock_shadow_light_limit(roundi(value)),
+		"creature_shadow_detail": preferences.set_stock_creature_shadow_detail,
+		"stock_cast_all_shadow_types": preferences.set_stock_cast_all_shadow_types,
+		"shader_quality": preferences.set_shader_quality,
+		"high_quality_visuals": preferences.set_high_quality_visuals,
+		"stock_shiny_water": preferences.set_stock_shiny_water,
+		"stock_enhanced_lighting": preferences.set_stock_enhanced_lighting,
+		"stock_grass_mode": preferences.set_stock_grass_mode,
+		"stock_grass_distance": preferences.set_stock_grass_distance,
+		"stock_grass_sorted": preferences.set_stock_grass_sorted,
+		"creature_environment_mapping": preferences.set_creature_environment_mapping,
+		"creature_wind": preferences.set_creature_wind_mode,
+		"facelifts_mode": preferences.set_facelifts_mode,
+		"graphics_statistics": preferences.set_graphics_statistics,
+		"debug_selector_visible": preferences.set_debug_selector_visible,
+		"startup_splash": preferences.set_startup_splash,
+		"movies_enabled": preferences.set_movies_enabled,
+		"intro_movie_enabled": preferences.set_intro_movie_enabled,
+		"render_cloaks": preferences.set_render_cloaks,
+		"generate_plt_with_shaders": preferences.set_generate_plt_with_shaders,
+		"sort_creation_classes": preferences.set_sort_creation_classes,
+		"sort_spellbook_spells": preferences.set_sort_spellbook_spells,
+		"party_invite_popup": preferences.set_party_invite_popup,
+		"can_click_self": preferences.set_can_click_self,
+		"display_loadscreen_hints_in_chatlog": preferences.set_display_loadscreen_hints_in_chatlog,
+		"hide_quick_chat_log": preferences.set_hide_quick_chat_log,
+		"chat_swear_filter_enabled": preferences.set_chat_swear_filter_enabled,
+		"sqlite_trace_profile_enabled": preferences.set_sqlite_trace_profile_enabled,
+		"sqlite_trace_threshold_msec": func(msec: float): preferences.set_sqlite_trace_threshold_msec(roundi(msec)),
+		"sqlite_trace_statement_enabled": preferences.set_sqlite_trace_statement_enabled,
+		"log_chat_window": preferences.set_log_chat_window,
+		"log_speech_text": preferences.set_log_speech_text,
+		"log_emotes": preferences.set_log_emotes,
+		"log_resource_lookup_failures": preferences.set_log_resource_lookup_failures,
+		"log_rotation_enabled": preferences.set_log_rotation_enabled,
+		"resource_memory_fraction": preferences.set_resource_memory_fraction,
+		"stock_threaded_timers": preferences.set_stock_threaded_timers,
+		"stock_threaded_timers_resolution": func(usec: float): preferences.set_stock_threaded_timers_resolution(roundi(usec)),
+		"stock_general_work_max_size": func(maximum: float): preferences.set_stock_general_work_max_size(roundi(maximum)),
+		"stock_general_work_idle_wait": func(usec: float): preferences.set_stock_general_work_idle_wait(roundi(usec)),
+		"game_object_cache_bits": func(bits: float): preferences.set_game_object_cache_bits(roundi(bits)),
+		"log_debug_network": preferences.set_log_debug_network,
+		"log_debug_assert": preferences.set_log_debug_assert,
+		"log_debug_nui": preferences.set_log_debug_nui,
+		"stock_tracy_enabled": preferences.set_stock_tracy_enabled,
+		"stock_tracy_port": func(value: float): preferences.set_stock_tracy_port(roundi(value)),
+		"group_spells": preferences.set_radial_preference.bind("group_spells"),
+		"group_abilities": preferences.set_radial_preference.bind("group_abilities"),
+		"sky_boxes": preferences.set_sky_boxes,
+		"tile_borders": preferences.set_tile_borders_enabled,
+		"lod_enabled": preferences.set_stock_lod_enabled,
+		"lod_scale": preferences.set_stock_lod_scale,
+		"second_story_mode": preferences.set_stock_second_story_mode,
+		"text_bubble_mode": preferences.set_text_bubble_mode,
+		"large_dialog_font": preferences.set_large_dialog_font,
+		"targeting_feedback": preferences.set_targeting_feedback,
+		"mouseover_feedback": preferences.set_mouseover_feedback,
+		"hilite_enabled": preferences.set_hilite_enabled,
+		"hilite_glow": preferences.set_hilite_glow,
+		"spell_targeting_effect_enabled": preferences.set_spell_targeting_effect,
+		"floating_feedback": preferences.set_floating_feedback,
+		"damage_totals_only": preferences.set_damage_totals_only,
+		"damage_totals_color": preferences.set_damage_totals_color,
+		"sound_effects_volume": preferences.set_sound_effects_volume,
+		"sound_voices_volume": preferences.set_sound_voices_volume,
+		"sound_music_volume": preferences.set_sound_music_volume,
+		"sound_streams_volume": preferences.set_sound_streams_volume,
+		"sound_3d_bias": preferences.set_sound_3d_bias,
+		"camera_mode": preferences.set_camera_mode,
+		"camera_edge_turning": preferences.set_camera_edge_turning,
+		"camera_turn_speed": preferences.set_camera_turn_speed,
+		"camera_wheel_sensitivity": preferences.set_camera_wheel_sensitivity,
+		"dialog_zoom": preferences.set_dialog_zoom,
+		"invert_shift_walk": preferences.set_invert_shift_walk,
+		"hardware_mouse_pointer": preferences.set_hardware_mouse_pointer,
+		"mouse_scale_enabled": preferences.set_mouse_scale_enabled,
+		"mouse_scale": preferences.set_mouse_scale
+	}
+	for field: String in Layout.CameraLimits.DEFAULTS:
+		setters[field]=preferences.set_camera_limit.bind(field)
+	for field: String in Layout.KEYHOLE_ROWS:
+		var key: String = Layout.KEYHOLE_ROWS[field][0]
+		defaults[field] = Layout.KeyholePolicy.DEFAULTS[key]
+		setters[field] = preferences.set_keyhole_preference.bind(key)
+	for field: String in Layout.Postprocess.ROWS:
+		defaults[field] = Layout.Postprocess.ROWS[field].initial
+		setters[field] = preferences.set_postprocess_preference.bind(field)
+	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
+		defaults[field] = Layout.LightPolicy.clean_curve_value(field,null)
+		setters[field] = preferences.set_enhanced_light_curve_value.bind(field)
+	for field: String in ClientOptions.SELF_CAST_OPTIONS:
+		setters[field]=preferences.set_self_cast_confirmation.bind(field)
+	for role: String in Layout.HighlightPalette.DEFAULTS:
+		var field: String=Layout.HighlightPalette.PREFIX + role
+		defaults[field]=Layout.HighlightPalette.DEFAULTS[role]
+		setters[field]=preferences.set_hilite_color.bind(role)
+	for role: String in Layout.TrapPalette.DEFAULTS:
+		var field: String = Layout.TrapPalette.PREFIX + role
+		defaults[field] = Layout.TrapPalette.DEFAULTS[role]
+		setters[field] = preferences.set_trap_color.bind(role)
+	for role: String in Layout.SpellTargetPalette.DEFAULTS:
+		var field := "spell_target_color_" + role
+		defaults[field] = Layout.SpellTargetPalette.DEFAULTS[role]
+		setters[field] = preferences.set_spell_target_color.bind(role)
+	setters.frame_limiter_enabled=preferences.set_frame_limit.bind("frame_limiter_enabled")
+	for field: String in ["foreground_fps", "background_fps", "non_interactive_fps"]:
+		setters[field]=func(value: float): preferences.set_frame_limit(roundi(value),field)
+	for field: String in setters:
+		var editor: Control = controls[field]
+		var setter: Callable = setters[field]
+		if editor is OptionButton:
+			var choices: Array = Layout.Postprocess.ROWS.get(field, {}).get("choices", [])
+			if choices.is_empty():
+				editor.item_selected.connect(func(index: int): setter.call(editor.get_item_id(index)))
+			else:
+				editor.item_selected.connect(func(index: int): setter.call(choices[index]))
+		elif editor is CheckBox:
+			editor.toggled.connect(setter)
+		elif editor is LineEdit:
+			text_fields.append(field)
+			editor.text_changed.connect(update_color_draft.bind(field))
+			editor.text_submitted.connect(func(value: String):
+				setter.call(value)
+				reflect_color_editor(field, str(preferences.stock_values()[field])))
+			controls[field + "_reset"].pressed.connect(func():
+				setter.call(defaults[field])
+				reflect_color_editor(field, str(preferences.stock_values()[field])))
+			continue
+		else:
+			editor.value_changed.connect(setter)
+		var slider: HSlider = controls.get(field + "_slider")
+		if slider != null:
+			slider.value_changed.connect(setter)
+		controls[field + "_reset"].pressed.connect(setter.bind(defaults[field]))
+	preferences.stock_values_changed.connect(refresh_values)
+	for group: String in ADVANCED_GROUPS:
+		controls[group+"_controls"].hide()
+		controls[group].toggled.connect(func(_expanded: bool): update_advanced_visibility())
+	controls.player_name.max_length = 32
+	controls.player_name.text_changed.connect(refresh_player_name)
+	controls.player_name.text_submitted.connect(func(value: String): set_player_name_draft(value))
+	controls.player_name_reset.pressed.connect(func(): set_player_name_draft(""))
+	for preset: int in Layout.GraphicsPresets.IDS:
+		controls["graphics_preset_%d" % preset].pressed.connect(stage_graphics_preset.bind(preset))
+	controls.login_profiles.pressed.connect(login_profiles_requested.emit)
+	controls.licences.pressed.connect(open_licences)
+	controls.save.pressed.connect(save_and_close)
+	controls.cancel.pressed.connect(request_cancel)
+	controls.save_error.hide()
+	visibility_changed.connect(func():
+		if not visible and is_instance_valid(preferences):
+			if is_instance_valid(licences): licences.hide()
+			identity_serial += 1
+			identity_loading = false
+			identity_saving = false
+			identity_ready = false
+			cancel_waiting = false
+			window_rollback_started = false
+			refresh_player_name("")
+			preferences.cancel_stock_edit())
+	hide()
+
+func window_mode_pending() -> bool:
+	return is_instance_valid(preferences.window_settings) and preferences.window_settings.mode_change_pending()
+
+func window_mode_changed() -> void:
+	if not visible: return
+	refresh_values()
+	refresh_player_name(controls.player_name.text)
+	if cancel_waiting:
+		finish_cancel.call_deferred()
+	elif not preferences.window_settings.display_error.is_empty():
+		controls.save_error.text = preferences.window_settings.display_error
+		controls.save_error.show()
+
+func request_cancel() -> void:
+	if identity_saving or cancel_waiting: return
+	cancel_waiting = true
+	refresh_player_name(controls.player_name.text)
+	finish_cancel()
+
+func finish_cancel() -> void:
+	if not visible or not cancel_waiting or window_mode_pending(): return
+	var original: int = preferences.stock_edit_originals.get("window_mode", Layout.WindowSettings.WINDOW_MODE_DEFAULT)
+	var window: Layout.WindowSettings = preferences.window_settings
+	if not is_instance_valid(window) or window.preferred_window_mode == original:
+		hide()
+		return
+	if not window_rollback_started:
+		window_rollback_started = true
+		if window.set_preferred_window_mode(original):
+			if window_mode_pending(): return
+			if window.preferred_window_mode == original:
+				hide()
+				return
+	cancel_waiting = false
+	window_rollback_started = false
+	controls.save_error.text = window.display_error if not window.display_error.is_empty() else "Could not restore the original window mode."
+	controls.save_error.show()
+	refresh_values()
+	refresh_player_name(controls.player_name.text)
+
+func localize_stock_captions(talk_text) -> void:
+	for preset: int in Layout.GraphicsPresets.IDS:
+		var caption: String = talk_text.raw({"strRef": Layout.GraphicsPresets.LABELS[preset]})
+		if not caption.is_empty():
+			controls["graphics_preset_%d" % preset].text = caption
+	localize_caption(talk_text, 10431, "language_caption", 0, "game.language.override")
+	localize_caption(talk_text, 67538, "msaa_caption", 1, "graphics.video.anti-aliasing.mode")
+	localize_caption(talk_text, 5192, "texture_animations_caption", 1, "graphics.texture-animations.enabled")
+	localize_caption(talk_text, 112071, "stock_enhanced_lighting_caption", 1, "graphics.lighting.enhanced")
+	localize_caption(talk_text, 112155, "texture_animations_group", 1, "graphics.texture-animations.enabled")
+	localize_caption(talk_text, 10497, "creature_environment_mapping_label", 1, "graphics.effects.creature-environment-mapping")
+	localize_caption(talk_text, 67454, "stock_shadow_light_limit_caption", 1, "graphics.shadows.max-casting-lights")
+	localize_caption(talk_text, 10494, "creature_shadow_detail_caption", 1, "graphics.shadows.creatures.mode")
+	localize_caption(talk_text, 112025, "dof_enabled_caption", 1, "graphics.fbo.dof.enabled")
+	localize_caption(talk_text, 2653, "large_dialog_font_caption", 2, Layout.LargeDialogFont.KEY)
+	localize_caption(talk_text, 112156, "facelifts_group", 1, "graphics.facelifts.mode")
+	var framebuffer_group: String = talk_text.raw({"strRef": 112021})
+	if not framebuffer_group.is_empty():
+		controls.advanced_framebuffer.text = framebuffer_group
+		for definition: Dictionary in Layout.Postprocess.ROWS.values():
+			var row_id: String = definition.section + "." + definition.key
+			for row in searchable_pages[1]:
+				if row.control == controls[row_id] and framebuffer_group.to_lower() not in row.fields:
+					row.fields.append(framebuffer_group.to_lower())
+	var radial_group: String = talk_text.raw({"strRef": 112186})
+	if not radial_group.is_empty():
+		controls.radial_menu_group.text = radial_group
+		for row in searchable_pages[2]:
+			if row.control in [controls["ui.radial.spellcasting.always-show-as-subradial"], controls["ui.radial.class-abilities.always-show-as-subradial"]] and not radial_group.to_lower() in row.fields:
+				row.fields.append(radial_group.to_lower())
+	for index in Layout.GameLanguage.UI_STRREFS.size():
+		var label: String = talk_text.raw({"strRef": Layout.GameLanguage.UI_STRREFS[index]})
+		if not label.is_empty(): controls.language_override.set_item_text(index, label)
+	for index in Layout.CREATURE_WIND_STRREFS.size():
+		var label: String = talk_text.raw({"strRef": Layout.CREATURE_WIND_STRREFS[index]})
+		if not label.is_empty(): controls.creature_wind.set_item_text(index, label)
+	localize_caption(talk_text, 63635, "stock_grass_mode_caption", 1, "graphics.grass.mode")
+	for index in Layout.GRASS_STRREFS.size():
+		var label: String = talk_text.raw({"strRef": Layout.GRASS_STRREFS[index]})
+		if not label.is_empty(): controls.stock_grass_mode.set_item_text(index, label)
+
+func localize_caption(talk_text, str_ref: int, caption_id: String, page: int, row_id: String) -> void:
+	var caption: String = talk_text.raw({"strRef": str_ref})
+	if not caption.is_empty():
+		controls[caption_id].text = caption
+		for row in searchable_pages[page]:
+			if row.control==controls[row_id] and not caption.to_lower() in row.fields:
+				row.fields.append(caption.to_lower())
+				break
+
+func open_licences() -> void:
+	if not is_instance_valid(licences):
+		licences = Licences.new()
+		add_child(licences)
+	licences.theme = theme
+	licences.show_licences()
+
+func escape() -> bool:
+	if licences_open():
+		licences.hide()
+	else:
+		request_cancel()
+	return true
+
+func licences_open() -> bool:
+	return is_instance_valid(licences) and licences.is_visible_in_tree()
+
+func open() -> void:
+	if visible:
+		move_to_front()
+		return
+	preferences.begin_stock_edit()
+	var window: Layout.WindowSettings = preferences.window_settings
+	if is_instance_valid(window) and not window.changed.is_connected(window_mode_changed):
+		window.changed.connect(window_mode_changed)
+	controls.save_error.hide()
+	if search_active or not controls.search.text.is_empty():
+		controls.search.clear()
+		submit_search("")
+	refresh_values()
+	var values := preferences.stock_values()
+	for field in text_fields:
+		reflect_color_editor(field, str(values[field]))
+	show()
+	move_to_front()
+	_clamp()
+	if identity_request.is_valid():
+		identity_loading = true
+		identity_serial += 1
+		set_player_name_draft("")
+		identity_request.call({"kind": "stock-player-name", "operation": "load", "requestId": identity_serial})
+
+func stage_graphics_preset(preset: int) -> void:
+	if not visible or cancel_waiting or identity_saving:
+		return
+	if preferences.stage_stock_graphics_preset(preset) != OK:
+		refresh_graphics_presets()
+
+func refresh_graphics_presets() -> void:
+	var available := not preferences.stock_edit_originals.is_empty() and preferences.stock_graphics_presets_available()
+	for preset: int in Layout.GraphicsPresets.IDS:
+		var button: Button = controls["graphics_preset_%d" % preset]
+		button.disabled = not available
+
+func refresh_values() -> void:
+	var values := preferences.stock_values()
+	var originals := preferences.stock_edit_originals
+	refresh_graphics_presets()
+	controls.show_pregenerated.disabled = not values.has("show_pregenerated")
+	controls.show_pregenerated_reset.disabled = controls.show_pregenerated.disabled
+	controls.log_debug_nui.disabled = not preferences.log_debug_nui_available
+	controls.log_debug_nui_reset.disabled = controls.log_debug_nui.disabled
+	controls.log_debug_nui.tooltip_text = "" if preferences.log_debug_nui_available else "Requires matching NUI observer support."
+	var tracy_available := preferences.stock_tracy_available
+	var tracy_hint := ("Applies after restarting. Connect to 127.0.0.1 with Tracy 0.13.0."
+		if tracy_available else "Requires a matching Tracy 0.13.0 engine for this client build.")
+	controls.stock_tracy_enabled.disabled = not tracy_available
+	controls.stock_tracy_port.editable = tracy_available
+	for field: String in ["stock_tracy_enabled", "stock_tracy_port"]:
+		controls[field].tooltip_text = tracy_hint
+		controls[field + "_reset"].disabled = not tracy_available
+	var local_server_options := preferences.local_server_options_editable
+	var log_rotation_available := preferences.log_rotation_setter.is_valid() and local_server_options
+	controls.log_rotation_enabled.disabled = not log_rotation_available
+	controls.log_rotation_enabled_reset.disabled = not log_rotation_available
+	controls.log_rotation_enabled.tooltip_text = ("Change this before joining a remote server." if not local_server_options
+		else "" if log_rotation_available else "Requires the managed client log.")
+	var trace_available:=preferences.sqlite_trace_available
+	var trace_explanation:="Writes a local NWSync trace log." if trace_available else "Requires the SQLite tracing content reader."
+	for field: String in ["sqlite_trace_profile_enabled", "sqlite_trace_statement_enabled", "sqlite_trace_threshold_msec"]:
+		var editor: Control=controls[field]
+		editor.tooltip_text=trace_explanation
+		controls[field+"_reset"].disabled=not trace_available
+		if editor is CheckBox:
+			editor.disabled=not trace_available
+		else:
+			editor.editable=trace_available
+			controls[field+"_slider"].editable=trace_available
+			controls[field+"_slider"].tooltip_text=trace_explanation
+	var memory_budget := ClientOptions.ResourceResidency.resource_memory_budget()
+	var client_cache_editable := local_server_options
+	var memory_available: bool = memory_budget.physical_bytes > 0 and not preferences.stock_offline_replay
+	var memory_refused: bool = memory_budget.physical_bytes > 0 and preferences.resource_memory_refused
+	var memory_hint := ""
+	if preferences.stock_offline_replay:
+		memory_hint = "Unavailable during offline replay."
+	elif memory_budget.physical_bytes <= 0:
+		memory_hint = "Physical memory information is unavailable."
+	elif memory_refused:
+		memory_hint = "The cache could not apply the requested fraction of %s. Its active limit is %d bytes." % [
+			str(values.resource_memory_fraction), memory_budget.effective_bytes]
+	controls.resource_memory_fraction.editable = memory_available
+	controls.resource_memory_fraction_reset.disabled = not memory_available
+	controls.resource_memory_fraction_slider.editable = memory_available
+	controls.resource_memory_fraction.tooltip_text = memory_hint
+	controls.resource_memory_fraction_slider.tooltip_text = memory_hint
+	var process_clock_available := preferences.stock_process_clock_available()
+	var process_clock_hint := "Applies to this client's native scene clock."
+	if not process_clock_available:
+		process_clock_hint = "The native scene clock is unavailable in this client runtime."
+	controls.stock_threaded_timers.disabled = not process_clock_available
+	controls.stock_threaded_timers_reset.disabled = not process_clock_available
+	controls.stock_threaded_timers.tooltip_text = process_clock_hint
+	controls.stock_threaded_timers_resolution.editable = process_clock_available
+	controls.stock_threaded_timers_resolution_reset.disabled = not process_clock_available
+	controls.stock_threaded_timers_resolution_slider.editable = process_clock_available
+	controls.stock_threaded_timers_resolution.tooltip_text = process_clock_hint
+	controls.stock_threaded_timers_resolution_slider.tooltip_text = process_clock_hint
+	var general_work_available := preferences.stock_general_work_available()
+	for field: String in ["stock_general_work_max_size", "stock_general_work_idle_wait"]:
+		var help := "Zero selects an automatic worker count. Changes apply on the next client launch." if field == "stock_general_work_max_size" else "Microseconds each background worker can wait while idle. Changes apply after its current wait."
+		if not general_work_available: help = "The client background worker pool is unavailable in this runtime."
+		controls[field].editable = general_work_available
+		controls[field + "_slider"].editable = general_work_available
+		controls[field + "_reset"].disabled = not general_work_available
+		controls[field].tooltip_text = help
+		controls[field + "_slider"].tooltip_text = help
+	var object_cache_hint := "Applies to the next connection." if client_cache_editable else "Change this before joining a remote server."
+	controls.game_object_cache_bits.editable = client_cache_editable
+	controls.game_object_cache_bits_reset.disabled = not client_cache_editable
+	controls.game_object_cache_bits_slider.editable = client_cache_editable
+	controls.game_object_cache_bits.tooltip_text = object_cache_hint
+	controls.game_object_cache_bits_slider.tooltip_text = object_cache_hint
+	controls.ui_scale_unconstrained.disabled = not is_instance_valid(preferences.window_settings)
+	controls.ui_scale_unconstrained_reset.disabled = controls.ui_scale_unconstrained.disabled
+	controls.vsync_mode.disabled = controls.ui_scale_unconstrained.disabled
+	controls.vsync_mode_reset.disabled = controls.vsync_mode.disabled
+	controls.msaa_samples.disabled = controls.ui_scale_unconstrained.disabled
+	controls.msaa_samples_reset.disabled = controls.msaa_samples.disabled
+	var mode_editor: OptionButton = controls.window_mode
+	var display_owner: Layout.WindowSettings = preferences.window_settings
+	var modes_ready := is_instance_valid(display_owner) and display_owner.window_mode_available(Layout.WindowSettings.WINDOWED)
+	mode_editor.disabled = not modes_ready or window_mode_pending() or cancel_waiting
+	mode_editor.tooltip_text = "" if modes_ready else "Window modes require a graphical display."
+	for index in mode_editor.item_count:
+		mode_editor.set_item_disabled(index, not modes_ready or not display_owner.window_mode_available(mode_editor.get_item_id(index)))
+	controls.window_mode_reset.disabled = mode_editor.disabled
+	controls.anisotropy.disabled = not preferences.anisotropy_available
+	controls.anisotropy_reset.disabled = controls.anisotropy.disabled
+	controls.anisotropy.tooltip_text = "Requires a RenderingDevice renderer." if controls.anisotropy.disabled else ""
+	controls.texture_animations.disabled = not preferences.texture_animations_available
+	controls.texture_animations_reset.disabled = controls.texture_animations.disabled
+	controls.texture_animations.tooltip_text = "Requires the native texture controllers on Forward+ Vulkan." if controls.texture_animations.disabled else ""
+	var wind_editor: OptionButton = controls.creature_wind
+	var full_wind := wind_editor.get_item_index(Layout.CreatureWind.VISIBLE_CREATURES)
+	wind_editor.disabled = not preferences.creature_wind_available
+	controls.creature_wind_reset.disabled = wind_editor.disabled
+	wind_editor.tooltip_text = "Requires the native scene wind owner." if wind_editor.disabled else ""
+	wind_editor.set_item_disabled(full_wind, not preferences.visible_creature_wind_available)
+	wind_editor.set_item_tooltip(full_wind, "Requires the native world clock for creature visibility." if not preferences.visible_creature_wind_available else "")
+	controls.maximum_dynamic_lights.disabled = not preferences.maximum_dynamic_lights_available
+	controls.maximum_dynamic_lights_reset.disabled = controls.maximum_dynamic_lights.disabled
+	controls.maximum_dynamic_lights.tooltip_text = "The active rendering profile or launch override controls this setting." if controls.maximum_dynamic_lights.disabled else ""
+	var environment_shadows_available := preferences.stock_environment_shadows_available()
+	controls.stock_environment_shadows.disabled = not environment_shadows_available
+	controls.stock_environment_shadows_reset.disabled = not environment_shadows_available
+	controls.stock_environment_shadows.tooltip_text = "" if environment_shadows_available else "Requires the stock shadow renderer."
+	var shadow_limit_available := preferences.stock_shadow_light_limit_available()
+	controls.stock_shadow_light_limit.editable = shadow_limit_available
+	controls.stock_shadow_light_limit_slider.editable = shadow_limit_available
+	controls.stock_shadow_light_limit_reset.disabled = not shadow_limit_available
+	var shadow_limit_help := "" if shadow_limit_available else "Requires the stock shadow renderer."
+	controls.stock_shadow_light_limit.tooltip_text = shadow_limit_help
+	controls.stock_shadow_light_limit_slider.tooltip_text = shadow_limit_help
+	var detail_available := preferences.stock_creature_shadow_detail_available()
+	controls.creature_shadow_detail.disabled = not detail_available
+	controls.creature_shadow_detail_reset.disabled = not detail_available
+	controls.creature_shadow_detail.tooltip_text = "" if detail_available else "Requires the stock creature shadow renderer for the current scene."
+	var cast_all_available := preferences.stock_cast_all_shadow_types_available()
+	controls.stock_cast_all_shadow_types.tooltip_text = "" if cast_all_available else "Applies when stock dynamic shadow casting is active."
+	controls.stock_enhanced_lighting.disabled = not preferences.stock_enhanced_lighting_editable
+	controls.stock_enhanced_lighting_reset.disabled = controls.stock_enhanced_lighting.disabled
+	controls.stock_enhanced_lighting_capability.text = preferences.stock_enhanced_lighting_status
+	var lod_available := preferences.stock_model_lod_available
+	controls.lod_enabled.disabled = not lod_available
+	controls.lod_enabled_reset.disabled = not lod_available
+	controls.lod_scale.editable = lod_available
+	controls.lod_scale_slider.editable = lod_available
+	controls.lod_scale_reset.disabled = not lod_available
+	controls.stock_lod_status.text = (
+		"Applies to supported tile models and placeables. Models loaded while off pick up LOD on their next load after enabling."
+		if lod_available else "LOD is unavailable with this loading profile.")
+	controls.second_story_mode.disabled = not preferences.second_story_available
+	controls.second_story_mode_reset.disabled = controls.second_story_mode.disabled
+	controls.second_story_mode.tooltip_text = "Requires a supported scene renderer." if controls.second_story_mode.disabled else ""
+	var water_available := preferences.stock_shiny_water_available
+	controls.stock_shiny_water.disabled = not water_available
+	controls.stock_shiny_water_reset.disabled = not water_available
+	var water_help := ""
+	if not water_available:
+		water_help = "Requires the managed native water renderer and packaged scene clock."
+	elif not preferences.stock_shiny_water_receiver_ready:
+		water_help = "Applies when the active area has compatible water rendering."
+	controls.stock_shiny_water.tooltip_text = water_help
+	var grass_available := preferences.stock_grass_available
+	for field in ["stock_grass_mode", "stock_grass_sorted", "stock_grass_distance"]:
+		controls[field + "_reset"].disabled = not grass_available
+		controls[field].tooltip_text = "" if grass_available else "Requires the native grass renderer and a compatible area view."
+	controls.stock_grass_mode.disabled = not grass_available
+	controls.stock_grass_sorted.disabled = not grass_available
+	controls.stock_grass_distance.editable = grass_available
+	controls.stock_grass_distance_slider.editable = grass_available
+	controls.shader_quality.disabled = not preferences.shader_quality_editable
+	controls.shader_quality_reset.disabled = controls.shader_quality.disabled
+	var quality_status := "Applies to supported terrain materials."
+	if not preferences.shader_quality_editable:
+		quality_status = "Requires Forward+ with enhanced lighting and light history."
+	elif not preferences.shader_quality_available:
+		quality_status = "High Quality stays active until compatible area lighting is available."
+	controls.shader_quality_capability.text = quality_status
+	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
+		var available := preferences.enhanced_light_curve_available
+		controls[field].editable = available
+		controls[field + "_slider"].editable = available
+		controls[field + "_reset"].disabled = not available
+		controls[field].tooltip_text = "" if available else "Requires the enhanced lighting renderer."
+	controls.msaa_fallback.visible = not controls.msaa_samples.disabled and values.msaa_samples == 16
+	for field: String in Layout.KEYHOLE_ROWS:
+		var editor: Control = controls[field]
+		var available := preferences.keyhole_available
+		controls[field + "_reset"].disabled = not available
+		editor.tooltip_text = "" if available else "Requires the installed keyhole shader and individual terrain rendering."
+		if editor is CheckBox:
+			editor.disabled = not available
+		else:
+			editor.editable = available
+			controls[field + "_slider"].editable = available
+	var targeting_available := preferences.spell_targeting_available
+	controls.spell_targeting_effect_enabled.disabled = not targeting_available
+	controls.spell_targeting_effect_enabled_reset.disabled = not targeting_available
+	controls.spell_targeting_effect_enabled.tooltip_text = "" if targeting_available else "Requires the enhanced renderer and its spell targeting shader."
+	for role: String in Layout.SpellTargetPalette.DEFAULTS:
+		var field := "spell_target_color_" + role
+		controls[field].editable = targeting_available
+		controls[field + "_reset"].disabled = not targeting_available
+	for field: String in ["movies_enabled", "intro_movie_enabled"]:
+		controls[field].disabled = not preferences.movie_playback_available
+		controls[field + "_reset"].disabled = not preferences.movie_playback_available
+		controls[field].tooltip_text = "Applies the next time the client starts." if preferences.movie_playback_available else "Movie playback is unavailable in this build."
+	controls.generate_plt_with_shaders.disabled = not preferences.plt_shaders_available
+	controls.generate_plt_with_shaders_reset.disabled = not preferences.plt_shaders_available
+	controls.generate_plt_with_shaders.tooltip_text = (
+		"Applies to newly created palette textures." if preferences.plt_shaders_available
+		else "Requires a compatible rendering device.")
+	var frame_limit_available := is_instance_valid(preferences.window_settings) and preferences.window_settings.frame_limit_context.is_valid()
+	controls.frame_limiter_enabled.disabled = not frame_limit_available
+	for field: String in Layout.WindowSettings.FRAME_LIMIT_DEFAULTS:
+		controls[field + "_reset"].disabled = not frame_limit_available
+		var slider: HSlider = controls.get(field + "_slider")
+		if slider != null:
+			slider.editable = frame_limit_available
+			controls[field].editable = frame_limit_available
+	for field: String in Layout.Postprocess.ROWS:
+		var available: bool = Layout.Postprocess.ROWS[field].engine_key in preferences.postprocess_preference_fields
+		var explanation := "" if available else "Shows the saved preference. The active rendering profile or launch override controls this setting."
+		if field == "hdr_bloom_enabled" and not available:
+			explanation = "Shows the saved preference. HDR Bloom requires the managed Vulkan renderer, a supported viewport and the matching native shader profile."
+		if field == "ssao_enabled" and not available:
+			explanation = "Shows the saved preference. Ambient occlusion needs the matching shaders, a supported Vulkan viewport and verified pre-water material order."
+		var input: Control = controls[field]
+		input.tooltip_text = explanation
+		controls[field + "_reset"].disabled = not available
+		if input is BaseButton:
+			input.disabled = not available
+		else:
+			input.editable = available
+			controls[field + "_slider"].editable = available
+			controls[field + "_slider"].tooltip_text = explanation
+	for field: String in values:
+		var editor: Control = controls[field]
+		var value: Variant = values[field]
+		if editor is OptionButton:
+			var choices: Array = Layout.Postprocess.ROWS.get(field, {}).get("choices", [])
+			editor.select(editor.get_item_index(int(value)) if choices.is_empty() else choices.find(value))
+		elif editor is CheckBox:
+			editor.set_pressed_no_signal(value)
+		elif editor is LineEdit:
+			if not editor.has_meta("applied_value") or str(editor.get_meta("applied_value")) != str(value):
+				reflect_color_editor(field, str(value))
+		else:
+			editor.set_value_no_signal(value)
+		var slider: HSlider = controls.get(field + "_slider")
+		if slider != null:
+			slider.set_value_no_signal(value)
+		var pending: bool = value != originals.get(field, value)
+		var custom: bool = value != defaults[field]
+		var refused: bool = field == "resource_memory_fraction" and memory_refused
+		var marker: Label = controls[field + "_status"]
+		marker.text = ("*" if pending else "") + ("•" if custom else "") + ("!" if refused else "")
+		var explanations: PackedStringArray = []
+		if pending: explanations.append("Value modified since last commit. Click Save or Cancel.")
+		if custom: explanations.append("Value differs from default.")
+		if refused: explanations.append(memory_hint)
+		marker.tooltip_text = "\n".join(explanations)
+	refresh_vsync_status()
+	if visible and DisplayServer.get_name()!="headless" and not RenderingServer.frame_post_draw.is_connected(refresh_vsync_status):
+		RenderingServer.frame_post_draw.connect(refresh_vsync_status, CONNECT_ONE_SHOT)
+
+func refresh_vsync_status() -> void:
+	var window := preferences.window_settings if is_instance_valid(preferences) else null
+	var effective: int = window.effective_vsync() if is_instance_valid(window) else -1
+	var fallback: Label = controls.vsync_fallback
+	fallback.visible = effective == DisplayServer.VSYNC_ENABLED and window.vsync_mode != effective
+	if fallback.visible:
+		fallback.text = "%s unavailable. Using On." % controls.vsync_mode.get_item_text(window.vsync_mode)
+
+func reflect_color_editor(field: String, value: String) -> void:
+	var editor: LineEdit = controls[field]
+	editor.set_meta("applied_value", value)
+	editor.text = value
+	update_color_draft(value, field)
+
+func update_color_draft(value: String, field: String) -> void:
+	var editor: LineEdit = controls[field]
+	var code := Layout.SpellTargetPalette.validate(value) if field.begins_with("spell_target_color_") else OpaqueRgb.validate(value)
+	if code.is_empty():
+		editor.add_theme_color_override("font_color", Color.RED)
+	else:
+		editor.remove_theme_color_override("font_color")
+
+func save_and_close() -> void:
+	if identity_saving or window_mode_pending() or cancel_waiting: return
+	if identity_ready and controls.player_name.text != saved_player_name:
+		set_player_name_draft(controls.player_name.text)
+		if controls.player_name.text != saved_player_name:
+			identity_saving = true
+			identity_serial += 1
+			refresh_player_name(controls.player_name.text)
+			identity_request.call({"kind": "stock-player-name", "operation": "save", "requestId": identity_serial, "name": controls.player_name.text})
+			return
+	commit_and_close()
+
+func commit_and_close() -> void:
+	var result := preferences.commit_stock_edit()
+	if result == OK:
+		hide()
+	else:
+		controls.save_error.text = "Could not save settings. " + error_string(result)
+		controls.save_error.show()
+
+func set_player_name_draft(value: String) -> void:
+	var normalized := PlayerProfile.sanitized(value.left(32))
+	controls.player_name.text = normalized
+	refresh_player_name(normalized)
+
+func refresh_player_name(value: String) -> void:
+	controls.player_name.editable = identity_ready and not identity_saving
+	controls.player_name_reset.disabled = not identity_ready or identity_saving
+	controls.save.disabled = identity_saving or window_mode_pending() or cancel_waiting
+	controls.cancel.disabled = identity_saving or cancel_waiting
+	close_button.disabled = controls.cancel.disabled
+	controls.player_name_status.text = ("*" if identity_ready and value != saved_player_name else "") + ("•" if identity_ready and not value.is_empty() else "")
+
+func receive_player_name(message: Dictionary) -> void:
+	if not visible or message.get("requestId", -1) != identity_serial or not (identity_loading or identity_saving): return
+	var saving := identity_saving
+	identity_loading = false
+	identity_saving = false
+	if not message.get("accepted", false):
+		refresh_player_name(controls.player_name.text)
+		controls.save_error.text = str(message.get("text", "Could not read the default player name."))
+		controls.save_error.show()
+		return
+	identity_ready = true
+	saved_player_name = str(message.name)
+	controls.player_name.text = saved_player_name
+	refresh_player_name(saved_player_name)
+	if saving: commit_and_close()
+
+func _exit_tree() -> void:
+	if is_instance_valid(preferences):
+		if preferences.stock_values_changed.is_connected(refresh_values):
+			preferences.stock_values_changed.disconnect(refresh_values)
+		preferences.cancel_stock_edit()
+
+func collect_search_rows(spec: Dictionary, rows: Array) -> void:
+	if spec.has("search_fields"):
+		var fields: Array[String] = []
+		for field: String in spec.search_fields:
+			fields.append(field.to_lower())
+		rows.append({"control": controls[spec.id], "fields": fields})
+	for child in spec.children:
+		collect_search_rows(child, rows)
+
+func submit_search(text: String) -> void:
+	var query := text.to_lower()
+	search_active = not query.is_empty()
+	var categories: TabContainer = controls.categories
+	var current := categories.current_tab
+	var first_match := -1
+	for index in searchable_pages.size():
+		var found := false
+		for row in searchable_pages[index]:
+			var matches := not search_active
+			for field: String in row.fields:
+				if query in field:
+					matches = true
+					break
+			row.control.visible = matches
+			found = found or matches
+		if found and first_match == -1:
+			first_match = index
+		categories.set_tab_hidden(index, search_active and not found)
+	controls.no_matches.visible = search_active and first_match == -1
+	if not search_active or first_match == -1:
+		# The stock search callback deselects when no category has a match.
+		categories.set_deselect_enabled(true)
+		categories.current_tab = -1
+	elif current == -1 or categories.is_tab_hidden(current):
+		categories.current_tab = first_match
+	update_advanced_visibility()
+
+func update_advanced_visibility() -> void:
+	for group: String in ADVANCED_GROUPS:
+		controls[group].visible=not search_active
+		controls[group+"_controls"].visible=search_active or controls[group].button_pressed
+	controls.stock_lod_group.visible = controls["graphics.lod.enabled"].visible or controls["graphics.lod.scale-factor"].visible

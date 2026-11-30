@@ -1,5 +1,36 @@
 import {decodeGffText} from './gff_text.js';
 import {satisfiesNativeBuild} from './network_build.js';
+
+// CC9 (0x140776d0e) displays a server result, including the signed modifier.
+export function readNetworkSkillFeedback(reader) {
+  const sourceId = reader.readObjectIdClient();
+  const skillRef = reader.readDword();
+  const roll = reader.readByte(5);
+  const modifier = reader.readChar(8);
+  const dc = reader.readByte(7);
+  const take20 = reader.readBool();
+  const outcome = reader.readByte();
+  return {kind: 'skill-feedback', sourceId, skillRef, roll, modifier, dc, take20, outcome};
+}
+
+// Safe Whirlwind 34/2 (0x1407ae8e0). The companion damage packet is separate.
+export function readNetworkWhirlwindAttack(reader) {
+  const sourceId = reader.readObjectIdClient();
+  const improved = Boolean(reader.readBool());
+  const count = reader.readByte();
+  const records = [];
+  for (let index = 0; index < count; index++) {
+    if (reader.readBool()) continue;
+    const targetId = reader.readObjectIdClient();
+    const reaction = reader.readWord();
+    const reactionDuration = reader.readWord();
+    const result = reader.readByte(4);
+    const weaponAttackType = reader.readByte();
+    records.push({targetId, reaction, reactionDuration, result, weaponAttackType});
+  }
+  return {kind: 'whirlwind-attack', sourceId, improved, records};
+}
+
 const string=r=>{const s=r.readCExoString();return{text:s.bytes?decodeGffText(s.bytes):''};};
 const localized=r=>r.readBool()?{gender:r.readByte(1),strRef:r.readDword()}:string(r);
 // Client770c80/CC11 ->777f2f, tables77a6e8/77a65c. Generated grouping from

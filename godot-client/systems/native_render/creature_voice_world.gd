@@ -1,6 +1,6 @@
 extends RefCounted
 # Native actor-owned source+e8: original SSF, voice gate and source replacement.
-# Only decoded protocol identities and combat bark codes enter this owner.
+# Decoded voice and quick-chat identities share the existing combat bark source.
 const Voice=preload("res://systems/native_data/creature_voice.gd")
 const Ssf=preload("res://systems/native_data/sound_set.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
@@ -52,19 +52,24 @@ func set_players(rows: Array) -> void:
 		if value is Dictionary and value.has("objectId"): players[int(value.objectId)]=true
 func combat_event(value: Dictionary) -> void:
 	if not closed and not retiring and value.kind=="bark": request(int(value.id),int(value.code),1)
-func receive_raw(message: Dictionary) -> void:
+func receive_raw(message: Dictionary,caption_receiver: Callable=Callable()) -> void:
 	if closed or retiring or int(message.get("serial",-1))<=wire_serial: return
 	wire_serial=int(message.serial)
-	for value in message.get("events",[]): request(int(value.objectId),int(value.voiceCode)&255,1,int(value.lifetime),int(value.soundsetId))
-func request(id: int,code: int,positional: int=1,lifetime: int=0,soundset: int=-1) -> void:
-	if closed or retiring: return
+	for value in message.get("events",[]):
+		var quick_chat: bool=value.get("quickChat",false)==true
+		var admitted:=request(int(value.objectId),int(value.voiceCode)&(65535 if quick_chat else 255),1,int(value.lifetime),int(value.soundsetId),quick_chat)
+		if admitted and quick_chat and caption_receiver.is_valid() and value.get("nativeTextEvent") is Dictionary:
+			queue.back().caption=caption_receiver.bind(value.nativeTextEvent,message.get("hideQuickChatLog",false)==true)
+func request(id: int,code: int,positional: int=1,lifetime: int=0,soundset: int=-1,quick_chat: bool=false) -> bool:
+	if closed or retiring: return false
 	var object: Variant=manager.object(id)
-	if object==null and lifetime<=0: stats.stale+=1; return
-	if object!=null and int(object.get("objectType",0))!=5: stats.suppressed+=1; return
-	if queue.size()>=256: stats.overflow+=1; return
+	if object==null and lifetime<=0: stats.stale+=1; return false
+	if object!=null and int(object.get("objectType",0))!=5: stats.suppressed+=1; return false
+	if queue.size()>=256: stats.overflow+=1; return false
 	serial+=1
-	queue.append({"id":id,"code":code&65535,"positional":positional,"lifetime":lifetime if lifetime>0 else int(object.get("nativeLifetime",0)),"soundset":soundset if soundset>=0 else int(object.get("appearance",{}).get("field8A0",65535))&65535,"sequence":serial})
+	queue.append({"id":id,"code":code&65535,"positional":positional,"lifetime":lifetime if lifetime>0 else int(object.get("nativeLifetime",0)),"soundset":soundset if soundset>=0 else int(object.get("appearance",{}).get("field8A0",65535))&65535,"sequence":serial,"quickChat":quick_chat})
 	stats.requested+=1
+	return true
 func valid(r: Dictionary) -> bool:
 	var object: Variant=manager.object(int(r.id))
 	return object!=null and int(object.get("objectType",0))==5 and int(object.get("nativeLifetime",0))==int(r.lifetime)
@@ -93,7 +98,7 @@ func advance() -> void:
 		if object==null or int(object.get("nativeLifetime",0))<int(q.lifetime): waiting.append(q); continue
 		if int(object.get("nativeLifetime",0))!=int(q.lifetime) or int(object.get("objectType",0))!=5 or (int(object.get("appearance",{}).get("field8A0",65535))&65535)!=int(q.soundset): stats.stale+=1; continue
 		if int(q.soundset)==65535 or table_failed: stats.suppressed+=1; continue
-		if table.is_empty() or not manager.tables.has("appearance"): waiting.append(q); continue
+		if table.is_empty() or not q.quickChat and not manager.tables.has("appearance"): waiting.append(q); continue
 		var rows: Array=table.get("orderedRows",[])
 		if int(q.soundset)>=(rows.size()&65535): diagnose("Soundset index exceeds active table",int(q.id)); continue
 		var name:=Sound.resource_ref(str(rows[int(q.soundset)].get("RESREF",""))).to_lower()
@@ -105,23 +110,30 @@ func advance() -> void:
 			waiting.append(q); continue
 		if not str(sets[name].error).is_empty(): stats.suppressed+=1; continue
 		sets[name].last=int(q.sequence)
+		var data: Dictionary=sets[name].data
+		var entry: Variant=Ssf.entry(data,int(q.code))
+		if q.has("caption"):
+			var caption: Callable=q.caption
+			q.erase("caption")
+			if caption.is_valid() and entry is Dictionary and int(entry.strRef)!=0xffffffff:
+				caption.call(int(entry.strRef))
 		var position: Variant=position_for(object)
 		if not position is Array or position.size()!=3: waiting.append(q); continue
 		if not records.has(int(q.id)): records[int(q.id)]={"id":q.id,"lifetime":q.lifetime,"soundsetId":q.soundset,"sound":null,"delay":0,"validSequence":-1}
 		var r: Dictionary=records[int(q.id)]
 		if int(q.sequence)<int(r.validSequence): stats.stale+=1; continue
 		r.soundsetId=q.soundset
-		var data: Dictionary=sets[name].data; var admitted: Array=[false]; var old: Variant=r.sound
-		var providers:={"demandSet":func(_id):return data,"entry":func(sound_set,code):return Ssf.entry(sound_set,code),"releaseSet":func(_data):pass,
+		var admitted: Array=[false]; var old: Variant=r.sound
+		var providers:={"demandSet":func(_id):return data,"entry":func(_set,_code):return entry,"releaseSet":func(_data):pass,
 			"exists":func(resource):admitted[0]=manager.world.catalog.has_resource(resource,4); return admitted[0],"controlled":func():return int(q.id)==int(manager.world.controlled_id),"player":func():return players.has(int(q.id)),
 			"sizeCategory":func():return Fields.integer(manager.tables.appearance,int(object.appearance.appearance),"SIZECATEGORY"),"destroySound":manager.world_audio.destroy,"createSound":create_source,
 			"sound3d":func(sound,value):manager.world_audio.setting(int(sound),"setting1401d9e90",int(value)),"soundPriority":func(sound,value):manager.world_audio.setting(int(sound),"setting1401da060",int(value)),
 			"position":func():return position,"updateSound":manager.world_audio.move,"playSound":manager.world_audio.play}
-		var started:=Voice.play(r,int(q.code),int(q.positional),providers)
+		var started:=Voice.play(r,int(q.code),int(q.positional),providers,q.quickChat)
 		if admitted[0]: r.validSequence=q.sequence
 		if started: stats.started+=1; stats.replaced+=int(old!=null)
 		else: stats.suppressed+=1
-		event("request",{"actor":q.id,"code":q.code,"set":q.soundset,"sequence":q.sequence,"started":started,"sound":r.sound})
+		event("request",{"actor":q.id,"code":q.code,"set":q.soundset,"sequence":q.sequence,"started":started,"sound":r.sound,"quickChat":q.quickChat})
 	queue=waiting
 	# Bounded decoded SSF cache. Preserve sets still needed by pending requests.
 	while sets.size()>128:
@@ -139,7 +151,7 @@ func forget(id: int) -> void:
 	if r.sound!=null: manager.world_audio.destroy(int(r.sound)); r.sound=null; stats.destroyed+=1
 	records.erase(id)
 func snapshot() -> Dictionary:
-	return {"stats":stats.duplicate(),"owners":records.size(),"pending":queue.size(),"sets":sets.size(),"jobs":jobs.size(),"retiring":retiring,"events":history.duplicate(true),"scope":"Original creature voice source gate/SSF/priorities/replacement for combat barks and server voice26/1. Quick-chat/captions, full mixer priority/device/audibility and real-server acceptance remain open."}
+	return {"stats":stats.duplicate(),"owners":records.size(),"pending":queue.size(),"sets":sets.size(),"jobs":jobs.size(),"retiring":retiring,"events":history.duplicate(true),"scope":"Creature voice, combat bark and quick-chat audio source selection, lifetimes and priorities."}
 func begin_retirement() -> void:
 	if closed or retiring: return
 	retiring=true; queue.clear()

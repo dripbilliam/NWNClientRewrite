@@ -1,6 +1,7 @@
 extends Node
 # Native archive reads and GUI-model rendering. No browser or prepared images.
 signal loaded(key: String,texture: Texture2D,bounds: Dictionary)
+signal load_failed(key: String)
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Pool=preload("res://systems/native_render/resource_pool.gd")
 const Icons=preload("res://systems/native_item_icons.gd")
@@ -150,6 +151,7 @@ func fail_image(key: String,reason: String="Original UI image could not be prepa
 	for listener in waiting.get(key,[]):
 		if bindings.get(listener.binding_key,-1)==listener.serial: bindings.erase(listener.binding_key); binding_resources.erase(listener.binding_key)
 	waiting.erase(key); deferred.erase(key)
+	load_failed.emit(key)
 func close() -> void:
 	closed=true
 	if is_instance_valid(assets): assets.close()

@@ -16,7 +16,7 @@ Due to my lack of fluency with Gadot, there is a good chance anything that needs
 Also, a large portion of the workload here was reverse engineering the ENTIRE rendering flow. From request, to load, to transform, to overlay into finally rendering order and onto the screen. At such a time I feel it proper, I may release a Ghidra debugger file that annotates alot of the static decompiled code for others to potentially bunny hop off of.
 
 At this time I use a Linear board, but as those cannot be publicly shared, ticket work and progress can be seen here:
-https://github.com/users/dripbilliam/projects/3
+https://github.com/dripbilliam/NWNClientRewrite/issues
 
 ## Why this client exists
 

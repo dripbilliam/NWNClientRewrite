@@ -47,7 +47,7 @@ function resolvePerformanceOptions(argv=[],context={}){
  const parsed=parseManagedOptions(argv),nativeArguments=[];
  const names=new Set(argv.filter(a=>a.startsWith('--')).map(a=>a.slice(2).split('=',1)[0]));
  // Covers every declared host/bootstrap check, including composed action checks
- // and scalar prework-check-limit, plus the visual and particle-crowd routes.
+ // and the visual and particle-crowd routes.
  const isolated=[...names].some(name=>/(?:^|-)(?:check|visual|probe)(?:-|$)/.test(name)||['action-particle-crowd','local-stream-abort','native-headless'].includes(name));
  const runtimeChoice=argv.find(value=>value.startsWith('--native-runtime='))?.slice('--native-runtime='.length);
  const nativeRuntime={value:runtimeChoice??'editor',explicit:runtimeChoice!==undefined};
@@ -73,7 +73,7 @@ function resolvePerformanceOptions(argv=[],context={}){
   if(parsed.explicit.includes('detailed-profiling')&&parsed.values['detailed-profiling']!=='saved')throw Error('Do not combine --native-profile with an explicit detailed-profiling policy');
   if(!parsed.explicit.includes('detailed-profiling'))parsed.values['detailed-profiling']='saved';
  }
- for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','light-input-registry','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse']){
+ for(const name of ['drive-collision','drive-height-plan','drive-preview-height-index','drive-preview-worker','drive-preview-surface-cache','light-input-registry','world-snapshot-preparation','world-snapshot-verified-packet','entry-commit','entry-commit-budget','binary-clips','particle-animation-snapshot','particle-sim-reuse','combined-backpack']){
   if(parsed.explicit.includes(name)||(normalGameplay&&name==='light-input-registry'))nativeArguments.push('--'+name+'='+parsed.values[name]);
  }
  if(parsed.values['detailed-profiling']!=='saved')nativeArguments.push('--profile='+(parsed.values['detailed-profiling']==='on'?'true':'false'));
@@ -88,8 +88,8 @@ function resolvePerformanceOptions(argv=[],context={}){
   scope:'Resolved normal-gameplay policy plus explicit selections. Actual executable, render thread, light owner and feature use are independently verified.'};
 }
 
-function validateHostOptions(argv=[],project=path.resolve(__dirname,'..')){
- const parsed=parseManagedOptions(argv),inputs=parserInputs(project),inputMap=new Map(inputs.map(row=>[row.name,row])),known=new Set(inputMap.keys()),seen=new Set();
+function validateHostOptions(argv=[],project=path.resolve(__dirname,'..'),includeBootstrap=true){
+ const parsed=parseManagedOptions(argv),inputs=parserInputs(project,includeBootstrap),inputMap=new Map(inputs.map(row=>[row.name,row])),known=new Set(inputMap.keys()),seen=new Set();
  for(const row of registry.features)known.add(row.name);
  for(const name of ['list-flags','native-postprocess-mask','native-postprocess-midpoint','native-postprocess-intensity','native-postprocess-vibrance'])known.add(name);
  for(const argument of argv){
@@ -111,9 +111,9 @@ function validateHostOptions(argv=[],project=path.resolve(__dirname,'..')){
  }
  return parsed;
 }
-function parserInputs(project=path.resolve(__dirname,'..')){
+function parserInputs(project=path.resolve(__dirname,'..'),includeBootstrap=true){
  const rows=new Map();
- for(const relative of ['tools/native-session-host.cjs','tools/native-session-bootstrap.cjs','tools/native-render-configuration.cjs']){
+ for(const relative of ['tools/native-session-host.cjs',...(includeBootstrap?['tools/native-session-bootstrap.cjs']:[]),'tools/native-render-configuration.cjs']){
   const source=fs.readFileSync(path.join(project,relative),'utf8');
   const add=(name,index,form)=>{if(!/^[a-z][a-z0-9-]*$/.test(name))return;const record=rows.get(name)??{name,forms:[],parserSources:[]};if(!record.forms.includes(form))record.forms.push(form);const line=source.slice(0,index).split('\n').length;if(!record.parserSources.some(row=>row.file===relative&&row.line===line))record.parserSources.push({file:relative,line});rows.set(name,record);};
   for(const match of source.matchAll(/\barg\(['"]([a-z][a-z0-9-]*)['"]\)/g))add(match[1],match.index,'value');

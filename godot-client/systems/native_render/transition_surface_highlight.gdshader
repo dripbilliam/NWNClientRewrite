@@ -5,6 +5,7 @@ uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_neare
 uniform vec3 polygon[255];
 uniform int vertex_count;
 uniform float half_height;
+uniform vec4 volume_color = vec4(0.0, 0.0, 1.0, 0.25);
 
 float wedge(vec2 a, vec2 b) {
 	return a.x * b.y - a.y * b.x;
@@ -43,6 +44,6 @@ void fragment() {
 	if (abs(coverage) < 0.5) {
 		discard;
 	}
-	ALBEDO = vec3(0.0, 0.0, 1.0);
-	ALPHA = 0.25;
+	ALBEDO = volume_color.rgb;
+	ALPHA = volume_color.a;
 }

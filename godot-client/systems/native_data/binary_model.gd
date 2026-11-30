@@ -116,6 +116,11 @@ func read_mesh(at: int) -> Dictionary:
 	var authored_max: Array=[reader.f32(at+0x20),reader.f32(at+0x24),reader.f32(at+0x28)]
 	result.native_bounds={"min":authored_min,"max":authored_max}
 	result.native_bounds_available=true;result.native_bounds_source="binary_mdl_header";result.native_bounds_offset=at+0x14
+	# Header copier 0x140078ab0 preserves the original light-admission sphere
+	# and node render hint. The runtime Part pose is applied by LightNodeTile.
+	if result.render and vertex_count > 0:
+		result.static_light_volume=Vector4(reader.f32(at+0x30),reader.f32(at+0x34),reader.f32(at+0x38),reader.f32(at+0x2c))
+		result.static_light_hint=reader.u32(at+0x74)
 	result.native_bounds_valid=true
 	for axis in 3:
 		if not is_finite(float(authored_min[axis])) or not is_finite(float(authored_max[axis])) or float(authored_min[axis])>float(authored_max[axis]):result.native_bounds_valid=false

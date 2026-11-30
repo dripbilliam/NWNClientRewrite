@@ -2,6 +2,8 @@ extends RefCounted
 # Creation package callbacks8e4620/1ec0. Existing native prerequisite/rule
 # providers remain separate; this module never invents fallback preferences.
 const State=preload("res://systems/native_data/creation_package_state.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
+const Game=preload("res://systems/native_data/game_ui_rules.gd")
 static func scalar(rules,data: Dictionary,key: String) -> Variant:return rules.num(data,key) if State.present(rules.cell(data,key)) else null
 static func resource(rules,data: Dictionary,key: String) -> String:
 	var value: Variant=rules.cell(data,key);return str(value).to_lower() if State.present(value) else ""
@@ -52,7 +54,10 @@ static func recommend_skills(rules,data: Dictionary) -> void:
 		while rules.change_skill(id,1):pass
 static func spell_level(rules,id: int) -> int:
 	if rules.row("spells",id).is_empty():return 255
-	return rules.num(rules.row("spells",id),str(rules.cell(rules.cls(),"SpellTableColumn","")),255)&255
+	var column:=str(rules.cell(rules.cls(),"SpellTableColumn",""))
+	var field: Variant=SpellColumns.table_cell(rules.tables.get("spells",{}),id,column)
+	if field!=null:return Game.number(field.get("text",""),255)&255 if field.get("found",false) else 255
+	return rules.num(rules.row("spells",id),column,255)&255
 static func recommend_spells(rules,data: Dictionary) -> void:
 	if rules.num(rules.cls(),"SpellbookRestricted")==0:return
 	var memorizes: bool=rules.num(rules.cls(),"MemorizesSpells")!=0

@@ -23,6 +23,7 @@ var skin_unchanged_setter_skips: int=0
 var native_skin_publishers: Dictionary={}
 var native_skin_reentrant_fallbacks: int=0
 var idle_suspended: bool=true
+var stock_gob_bounds_after_pose := Callable()
 var _event_batches: Array=[]
 var event_batch_counts:={"allocated":0,"reused":0}
 var event_batch_rows:=0
@@ -193,6 +194,7 @@ func forget_entity(id: int) -> void:
 func sync_attachments(id: int) -> void:
 	if not entities.has(id):return
 	var entry: Dictionary = entities[id]
+	var wearer_scale:=float(entry.get("wearer_visual_scale",1.0))
 	for attachment in entry.attachments:
 		var held: Node3D = entry.nodes[int(attachment.node)]
 		var external: bool = attachment.has("external_anchor")
@@ -202,7 +204,10 @@ func sync_attachments(id: int) -> void:
 			continue
 		if external:held.visible = bool(attachment.get("reference_visible",true))
 		var rotation: Quaternion = (held.global_basis if int(attachment.get("flags",0)) == 3 else anchor.global_basis).orthonormalized().get_rotation_quaternion()
-		var target:=Transform3D(Basis(rotation).scaled(_vec(attachment.scale)),anchor.global_position)
+		var held_scale:=_vec(attachment.scale)
+		# The item uses the creature Gob's visual scale, independent of hand bone scale.
+		if not external and wearer_scale!=1.0:held_scale*=wearer_scale
+		var target:=Transform3D(Basis(rotation).scaled(held_scale),anchor.global_position)
 		# Idle held objects often keep the exact same world transform. Avoid
 		# re-dirtying their subtree; still read the live transform so an external
 		# pose edit is corrected on the next rig update.
@@ -431,7 +436,7 @@ func _deferred_clip(model: Dictionary,name: String) -> Dictionary:
 		return asset.clips[int(asset.clipIndex[name])] if asset.clipIndex.has(name) else {}
 	return model.get("deferred",{}).get(name,{})
 
-func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false) -> void:
+func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false, blend_clip_change: bool = false) -> void:
 	var deferred_clip: Dictionary=_deferred_clip(model,name) if not model.names.has(name) else {}
 	if not model.names.has(name) and not deferred_clip.is_empty():
 		var builder: Dictionary = model.clip_builder
@@ -449,12 +454,18 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 		return
 	var player: AnimationPlayer = model.player
 	var key: String = model.names[name]
-	if model.clip != name or model.loop != loop:
+	var clip_changed: bool = model.clip != name
+	if clip_changed or model.loop != loop:
 		player.get_animation(key).loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 	player.speed_scale = speed
-	if model.clip != name or model.loop != loop or restart:
+	if clip_changed or model.loop != loop or restart:
 		model.play_serial = int(model.get("play_serial", 0)) + 1
-		player.play(key, maxf(0.0, float(model.get("transitions", {}).get(name, 0.0))) if restart else 0.0)
+		# Ordinary Gob::PlayAnimation changes admit the incoming clip's authored
+		# transition even when the caller did not request a restart.
+		var transition := 0.0
+		if restart or (blend_clip_change and clip_changed and not str(model.clip).is_empty()):
+			transition = maxf(0.0, float(model.get("transitions", {}).get(name, 0.0)))
+		player.play(key, transition)
 		player.seek(time, true)
 		model.last_time = time
 	model.clip = name
@@ -513,6 +524,10 @@ func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Va
 	if name.is_empty():
 		return
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
+	# Stock Wield requests the selected clip on the separate item Gobs
+	# before the body. An absent item clip leaves its current run alone.
+	for model_index in entry.get("compound_item_models",[]):
+		_play(entry.models[model_index],name,loop,speed,0.0,restart,true)
 	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
 		var model: Dictionary=entry.models[int(model_index)]
 		if not model.get("follow", false):
@@ -521,7 +536,7 @@ func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Va
 			var missing := "%s/%s/%s" % [id, animation, name]
 			if not stats.missing_requested_clips.has(missing):
 				stats.missing_requested_clips.append(missing)
-		_play(model, name, loop, speed, 0.0, restart)
+		_play(model, name, loop, speed, 0.0, restart, true)
 	entry.animation = animation
 
 func clip_length(id: int, animation: int, side: int = -1) -> float:
@@ -729,6 +744,8 @@ func _update(delta: float) -> void:
 					model_event.emit(int(id),int(emitted[event_index+3]),str(emitted[event_index]),int(emitted[event_index+1]))
 					if event_model.get("event_source",false):animation_event.emit(int(id),str(emitted[event_index]),int(emitted[event_index+1]))
 				event_index+=4
+		if stock_gob_bounds_after_pose.is_valid():
+			stock_gob_bounds_after_pose.call(int(id))
 		if phase_began>0:FrameProfile.finish("actor_animation",phase_began)
 		if not entry.attachments.is_empty():
 			phase_began=FrameProfile.begin() if FrameProfile.enabled else 0

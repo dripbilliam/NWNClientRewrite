@@ -5,6 +5,7 @@ const Plan=preload("res://systems/native_data/character_lobby_layout.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const Text=preload("res://systems/server_text.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const INFO_FONT="ttf fnt_default 14" # CTlkTable default pointer14128f1d8.
 const Values=preload("res://systems/native_data/character_record_values.gd")
 var frame
@@ -26,10 +27,13 @@ var info_signature:=""
 var player_signature:=""
 var failure:=""
 var closed:=false
+var dialog_font_options
+var info_font_connection:=-1
 func control(parent: Control,rect: Rect2) -> Control:
 	var target:=Control.new(); parent.add_child(target); target.mouse_filter=Control.MOUSE_FILTER_IGNORE; target.position=rect.position; target.size=rect.size; return target
-func configure(painter,text,plan: Dictionary,source: Dictionary) -> void:
+func configure(painter,text,plan: Dictionary,source: Dictionary,font_options=null) -> void:
 	frame=painter; data_art=painter.art; text_owner=text; rules.text=text; definition=plan; models=source; mouse_filter=Control.MOUSE_FILTER_IGNORE; size=definition.models.pmod_details800.bounds.size
+	dialog_font_options=font_options
 	info=control(self,Rect2(Vector2.ZERO,size)); players=control(self,Rect2(Vector2.ZERO,size))
 	frame.image("pmod_details800",definition.models.pmod_details800.bounds,info)
 	var data: Dictionary=definition.models.pmod_details800
@@ -37,6 +41,7 @@ func configure(painter,text,plan: Dictionary,source: Dictionary) -> void:
 	var rect:=Sheet.box(data,"text0","text1")
 	info_scroll=ScrollContainer.new(); info.add_child(info_scroll); info_scroll.position=rect.position; info_scroll.size=rect.size; info_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; info_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	info_text=Text.label({},rect.size.x); info_scroll.add_child(info_text); frame.font_style(info_text,{"AurString_Font":INFO_FONT})
+	if is_instance_valid(dialog_font_options): frame.fonts.request(DialogFont.font_name(true))
 	data=definition.models.ctl_pre_plyrlist
 	for hook in ["top","bottom","listitem","scrollmin","scrollmax"]:
 		if not data.hooks.has(hook): failure="Original lobby player list hook missing: "+hook; return
@@ -52,6 +57,10 @@ func configure(painter,text,plan: Dictionary,source: Dictionary) -> void:
 	info.hide(); players.hide()
 func present(index: int,state: Dictionary,connection: int) -> void:
 	if closed or not failure.is_empty(): return
+	if info_font_connection!=connection and is_instance_valid(dialog_font_options) and str(state.get("phase","")) in ["character-selection","character-rejected"]:
+		info_font_connection=connection
+		var high_resolution:=bool(dialog_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT))
+		frame.fonts.bind(info_text,DialogFont.font_name(high_resolution))
 	info.visible=index==1; players.visible=index==2
 	# Hidden pages have no display work. Text/table publication increments the
 	# owner's revision; do not serialize entire class/portrait tables per click.

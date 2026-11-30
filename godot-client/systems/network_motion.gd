@@ -1,5 +1,7 @@
 extends RefCounted
 
+const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+
 # Immediate, detached logical-position batches for an explicitly bound owner.
 # Consumers must call position_change_is_current() inside the signal callback;
 # deferred connections and retained rows are intentionally not admissible.
@@ -83,6 +85,7 @@ func configure(rows: Array) -> void:
 		var notification_lifetime: int=entry._position_notification_lifetime
 		for key in state:
 			entry[key] = state[key]
+		entry.erase("_shadow_support_normal")
 		# This identity belongs to this physical local state, never to a saved
 		# row or incoming packet which may carry a reused ordinary lifetime.
 		entry._position_notification_lifetime=notification_lifetime
@@ -277,9 +280,15 @@ func step_path(state: Dictionary, amount: float) -> Dictionary:
 func _resolve_path_support(state: Dictionary,position: Vector3) -> Vector3:
 	if support_query.is_valid():
 		support_stats.queries+=1
+		var support_began:=FrameProfile.begin()
 		var support: Variant=support_query.call(position,state.position.z)
+		FrameProfile.finish("world_motion_support_scene_ms",support_began)
 		if support is Dictionary and support.get("available") is bool and support.available and support.get("position") is Vector3 and support.position.is_finite() and support.get("normal") is Vector3 and support.normal.is_finite():
 			position=support.position
+			# The native pose writer sends this same admitted support normal to
+			# CNWCObject+0x208 for its retained shadowblob orientation.
+			if support.normal != state.get("_shadow_support_normal", Vector3.BACK):
+				state._shadow_support_normal = support.normal
 			support_stats.available+=1; support_stats.last_reason=""
 		else:
 			# An unprepared/retired provider has not executed a native no-hit
@@ -291,8 +300,14 @@ func _resolve_path_support(state: Dictionary,position: Vector3) -> Vector3:
 			else:
 				support_stats.malformed+=1; support_stats.last_reason="Malformed client support projection"
 	else:
+		var height_began:=FrameProfile.begin()
 		position.z = f(float(height_query.call(position, state.position.z))) if height_query.is_valid() else state.position.z
+		FrameProfile.finish("world_motion_support_height_lane_ms",height_began)
 	return position
+
+func shadow_support_normal(id: int) -> Variant:
+	# Default written by the native object constructor, in NWN coordinates.
+	return objects[id].get("_shadow_support_normal", Vector3.BACK) if objects.has(id) else null
 
 func support_snapshot() -> Dictionary:
 	return support_stats.duplicate()
@@ -396,6 +411,7 @@ func update(seconds: float) -> void:
 	var notify_update:=_position_update
 	var diagnostics:=collect_diagnostics
 	var evaluated:=0;var settled:=0;var cardinal_rows:=0;var deadband_rows:=0;var full_steps:=0;var active_rows:=0;var correcting:=0;var targeted:=0
+	var solve_began:=FrameProfile.begin()
 	if use_native_batch:
 		var step:=_advance_row.bind(dt,pending)
 		var totals: Dictionary=ClassDB.class_call_static("NwnParticleKernel","advance_world_motion",objects,step,diagnostics,dt)
@@ -420,6 +436,7 @@ func update(seconds: float) -> void:
 				if branch==1: cardinal_rows+=1
 				if branch==3: deadband_rows+=1
 				if branch==0: full_steps+=1
+	FrameProfile.finish("world_motion_solve_inclusive_ms",solve_began)
 	if diagnostics:
 		evaluation_stats.updates+=1
 		evaluation_stats.rows+=evaluated
@@ -434,7 +451,9 @@ func update(seconds: float) -> void:
 		evaluation_stats.last_correcting=correcting
 		evaluation_stats.last_targeted=targeted
 	if notify and not pending.is_empty():
+		var publish_began:=FrameProfile.begin()
 		_publish_positions(pending,notify_scope,notify_update)
+		FrameProfile.finish("world_motion_position_publish_inclusive_ms",publish_began)
 
 # Return the settled-facing branch for the frame counters. Active path and
 # support callbacks execute at the original row boundary in either loop.
@@ -528,7 +547,9 @@ func _publish_positions(pending: Array,scope: int,revision: int) -> void:
 	var prior_states:=_position_emission_states
 	_position_emitting=true
 	_position_emission_states=states
+	var emit_began:=FrameProfile.begin()
 	positions_changed.emit(rows)
+	FrameProfile.finish("world_motion_position_signal_ms",emit_began)
 	_position_emission_states=prior_states
 	_position_emitting=prior_emitting
 

@@ -41,6 +41,8 @@ const SkillAdmission=preload("res://systems/native_data/skill_admission.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
 const RecordEntries=preload("res://systems/native_data/character_record_entries.gd")
 const PartyHealth=preload("res://systems/native_data/party_health.gd")
+const ClassMetadata=preload("res://systems/native_data/creation_class_metadata.gd")
+const SpellbookKnownOrder=preload("res://systems/native_data/spellbook_known_order.gd")
 const HUD_ACTIONS=[["map","Map","pb_but_map","m"],["inventory","Inventory","pb_but_inv","i"],["journal","Journal","pb_but_jour","j"],["character","Character Sheet","pb_but_char","c"],["rest","Rest","pb_but_rest","r"],["spells","Spellbook","pb_but_spell","b"],["options","Options","pb_but_opts","o"],["pvp","Player versus Player","pb_but_pvp",null]]
 static func number(value: Variant,fallback: int=-1) -> int:
 	if value is int or value is float: return int(value)
@@ -70,6 +72,9 @@ func skill_admission(actor: Dictionary,id: Variant) -> Dictionary:
 	return result
 func title(table: String,id: int,column: String="Name") -> String:
 	var data:=row(table,id); var value: Variant=cell(data,column)
+	if value==null and table=="spells" and text is Object and text.has_method("stock_spell_cell"):
+		var scoped: Variant=text.stock_spell_cell(id,column)
+		if scoped is Dictionary and scoped.get("found",false):value=scoped.text
 	var result: String=text.raw({"strRef":number(value,4294967295)}) if value!=null else ""
 	return result if not result.is_empty() else str(cell(data,"Label",table+" "+str(id)))
 func description(table: String,id: int) -> Dictionary:
@@ -121,7 +126,7 @@ func feat_uses(actor: Dictionary,id: int) -> Variant:
 	var uses: Dictionary=actor.get("playerState",{}).get("featUses",{})
 	if not feats(actor).has(id): return 0
 	return uses.get(str(id),uses.get(id,100 if number(cell(row("feat",id),"UsesPerDay"),0)==0 else 0))
-func record(actor: Dictionary,identity: String) -> Dictionary:
+func record(actor: Dictionary,identity: String,hands: Dictionary={}) -> Dictionary:
 	var replicated: Dictionary=actor.get("replicated",{}); var stats: Dictionary=replicated.get("stats",{}); var inv: Dictionary=actor.get("inventoryStats",{}); var player: Dictionary=actor.get("playerState",{}); var combat: Dictionary=inv.get("combatInformation",{})
 	var base_values: Array=inv.get("fields76",[])
 	var abilities:=RecordValues.abilities(inv.get("fields70",player.get("abilities",{}).get("current",[])),inv.get("fields7d",[]),int(base_values[6]) if base_values.size()>6 else 0,text.tables)
@@ -130,9 +135,109 @@ func record(actor: Dictionary,identity: String) -> Dictionary:
 	for cls in stats.get("classes",[]): classes.append(title("classes",int(cls.id))+" ("+Numbers.text(cls.level)+")"); level+=int(cls.level)
 	var alignment:=""; var law:=number(stats.get("fieldDE6")); var good:=number(stats.get("fieldDE4"))
 	if law>=0 and good>=0: alignment=text.raw({"strRef":112+(2 if law<31 else 0 if law>69 else 1)*3+(2 if good<31 else 0 if good>69 else 1)})
-	var hp: Dictionary=replicated.get("hitPoints",{}); var details: Array=[]
-	for pair in [[317,inv.get("field98")],[318,inv.get("field9a")],[319,inv.get("field99")],[40424,inv.get("field9b") if inv.get("field9b")!=-1 else null],[58349,combat.get("field5")],[58350,Numbers.text(combat.field6)+"%" if combat.has("field6") else null],[58351,("0" if int(combat.field7)==0 else "-"+Numbers.text(combat.field7)) if combat.has("field7") else null]]: details.append({"label":text.raw({"strRef":pair[0]}),"value":pair[1]})
-	return {"identity":identity,"name":text.name(null,int(actor.id)),"labels":{"experience":text.raw({"strRef":314}),"nextLevel":text.raw({"strRef":315})},"race":str(stats.get("fieldD28","")) if not str(stats.get("fieldD28","")).is_empty() else title("racialtypes",number(stats.get("racialType"))),"alignment":alignment,"classes":classes,"abilities":abilities,"armorClass":player.get("combat",{}).get("armorClass"),"currentHP":int(hp.current)+int(hp.get("fieldE8",0)) if hp.has("current") else null,"maximumHP":hp.get("maximum"),"experience":inv.get("field94"),"nextExperience":cell(row("exptable",level),"XP"),"details":details}
+	var race:=str(stats.get("fieldD28",""))
+	if race.is_empty() and stats.has("racialType"): race=title("racialtypes",number(stats.racialType))
+	var hp: Dictionary=replicated.get("hitPoints",{}); var details:=record_combat(actor,inv,combat,hands)
+	var bab: Variant=null
+	if inv.has("field9b"):
+		bab=RecordValues.signed8(int(inv.field9b))
+		if bab==-1: bab=text.raw({"strRef":0x146ee})
+	for pair in [[317,inv.get("field98")],[318,inv.get("field9a")],[319,inv.get("field99")],[40424,bab],[58349,combat.get("field5")],[58350,Numbers.text(combat.field6)+"%" if combat.has("field6") else null],[58351,("0" if int(combat.field7)==0 else "-"+Numbers.text(combat.field7)) if combat.has("field7") else null],[58348,alignment]]:
+		details.append({"label":text.raw({"strRef":pair[0]}),"value":pair[1]})
+	return {"identity":identity,"name":text.name(null,int(actor.id)),"labels":{"experience":text.raw({"strRef":314}),"nextLevel":text.raw({"strRef":315})},"race":race,"alignment":alignment,"classes":classes,"abilities":abilities,"armorClass":player.get("combat",{}).get("armorClass"),"currentHP":int(hp.current)+int(hp.get("fieldE8",0)) if hp.has("current") else null,"maximumHP":hp.get("maximum"),"experience":inv.get("field94"),"nextExperience":cell(row("exptable",level),"XP"),"details":details}
+
+# CCharPageChar1409b6380 reads the creature's equipment slots and the
+# received combat buffer. An empty hand and an undisclosed item are distinct.
+func record_combat(actor: Dictionary,inv: Dictionary,combat: Dictionary,hands: Dictionary) -> Array:
+	if not combat.has("field0"): return []
+	var main: Variant=hands.get(16)
+	var off: Variant=hands.get(32)
+	var off_active:=flag(combat.get("field18",false))
+	if off_active and off is Dictionary and off.is_empty() and main is Dictionary and number(cell(row("baseitems",number(main.get("baseItem"))),"WeaponWield"))==8:
+		off=main
+	var rows: Array=[]
+	var main_armed: Variant=null if main==null else not main.is_empty()
+	for is_off in [false,true]:
+		var weapon: Variant=off if is_off else main
+		var name: Variant=null
+		if is_off and not off_active:
+			name=text.raw({"strRef":58329})
+		elif weapon is Dictionary:
+			name=text.raw({"strRef":58329 if is_off else 58291}) if weapon.is_empty() else text.raw(weapon.get("name"))
+		rows.append({"label":text.raw({"strRef":58328 if is_off else 58290}),"value":name})
+		if is_off and not off_active: break
+		var count:=number(combat.get("field0"),0)
+		if is_off: count=2 if feats(actor).has(20) else 1
+		rows.append({"label":text.raw({"strRef":58292}),"value":record_attacks(inv,combat,count,is_off,main_armed)})
+		rows.append({"label":text.raw({"strRef":58313}),"value":record_damage(combat,weapon,is_off)})
+		for node in combat.get("group1",[]):
+			if not record_combat_node(node,is_off,main_armed): continue
+			var detail:=record_extra_damage(node)
+			if not detail.is_empty(): rows.append(detail)
+	return rows
+
+func record_combat_node(node: Dictionary,offhand: bool,main_armed: Variant) -> bool:
+	var mode:=number(node.get("field2"))
+	return mode in [1,2,6,7] and mode!=(1 if offhand else 2) and (mode!=7 or main_armed==false)
+
+func record_attacks(inv: Dictionary,combat: Dictionary,count: int,offhand: bool,main_armed: Variant) -> Variant:
+	if not inv.has("field9b"): return null
+	var bab:=RecordValues.signed8(number(inv.get("field9b")))
+	if bab==-1: return text.raw({"strRef":0x146ee})
+	var modifier: String="field3" if offhand else "field1"
+	if not combat.has(modifier): return null
+	var first:=bab+RecordValues.signed8(int(combat[modifier]))
+	for node in combat.get("group0",[]):
+		if number(node.get("field5"),28)!=28 or flag(node.get("field3",0)) or flag(node.get("field4",0)): continue
+		if number(node.get("field2"))==7 and main_armed==null: return null
+		if record_combat_node(node,offhand,main_armed):
+			first+=RecordValues.signed8(number(node.get("field0"),0))
+	var monk:=flag(inv.get("fielda0",false))
+	var step:=RecordValues.cfg(text.tables,"MULTIPLE_ATTACKS_BAB_PENALTY_MULTIPLIER_MONK" if monk else "MULTIPLE_ATTACKS_BAB_PENALTY_MULTIPLIER",3 if monk else 5)
+	var attacks:=PackedStringArray()
+	for index in count: attacks.append(record_signed(first-index*step))
+	return "/".join(attacks)
+
+func record_damage(combat: Dictionary,weapon: Variant,offhand: bool) -> Variant:
+	if weapon==null: return null
+	var base:=row("baseitems",number(weapon.get("baseItem")))
+	var unarmed: bool=weapon.is_empty()
+	var dice:=number(combat.get("field8") if unarmed else cell(base,"NumDice"))
+	var sides:=number(combat.get("field9") if unarmed else cell(base,"DieToRoll"))
+	var threat:=number(combat.get("field1c" if offhand else "field13"))
+	var critical:=number(combat.get("field1d" if offhand else "field14"))
+	var modifier: String="field4" if offhand else "field2"
+	if dice<0 or sides<0 or threat<0 or critical<0 or not combat.has(modifier): return null
+	var bonus:=RecordValues.signed8(int(combat[modifier]))
+	var damage: String="%d-%d" % [dice,dice*sides]
+	if bonus!=0: damage+=" %s %d" % ["-" if bonus<0 else "+",absi(bonus)]
+	var range_text: String="20" if threat<=1 else "%d-20" % (21-threat)
+	return "%s (%s %s / x%d)" % [damage,text.raw({"strRef":58312}).strip_edges(),range_text,critical]
+
+func record_extra_damage(node: Dictionary) -> Dictionary:
+	var amount:=RecordValues.signed8(number(node.get("field0"),0))
+	var damage_kind:=row("damagetypes",number(node.get("field1")))
+	var amount_text: String=record_signed(amount) if amount<6 else text.raw({"strRef":number(cell(row("iprp_damagecost",amount),"GameString"))})
+	var damage_text: String=text.raw({"strRef":number(cell(damage_kind,"CharsheetStrref"))})
+	if amount_text.is_empty() or damage_text.is_empty(): return {}
+	if not amount_text.begins_with("-") and not amount_text.contains("+") and amount!=0: amount_text="+"+amount_text
+	var group:=row("damagetypegroups",number(cell(damage_kind,"DamageTypeGroup")))
+	var rgb:=Vector3i(number(cell(group,"ColorR")),number(cell(group,"ColorG")),number(cell(group,"ColorB")))
+	var span: Dictionary={"text":damage_text}
+	if rgb.x>=0 and rgb.y>=0 and rgb.z>=0:
+		span.color="#"+Color8(clampi(rgb.x,1,255),clampi(rgb.y,1,255),clampi(rgb.z,1,255)).to_html(false)
+	var qualifiers:=PackedStringArray()
+	var moral:=number(node.get("field3"),0)
+	var ethical:=number(node.get("field4"),0)
+	var race:=number(node.get("field5"),28)
+	if moral!=0: qualifiers.append(text.raw({"strRef":268 if moral==2 else 267 if moral==3 else 116 if ethical==1 else 264}))
+	if ethical!=0: qualifiers.append(text.raw({"strRef":265 if ethical==4 else 266 if ethical==5 else 264}))
+	if race!=28: qualifiers.append(text.raw({"strRef":number(cell(row("racialtypes",race),"NamePlural"))}))
+	var suffix: String=" "+text.raw({"strRef":7603})+" "+" ".join(qualifiers) if not qualifiers.is_empty() else ""
+	return {"parts":[{"text":amount_text+" "},span,{"text":suffix}]}
+
+static func record_signed(value: int) -> String:
+	return "+%d" % value if value>0 else str(value)
 func record_entries(actor: Dictionary,page: int) -> Array:
 	var result: Array=[]
 	if page==1:
@@ -168,6 +273,9 @@ func spell_children(id: int,ancestors: Array=[]) -> Array:
 		if child>=0 and child!=id and not ancestors.has(child) and not result.has(child) and not row("spells",child).is_empty(): result.append(child)
 	return result
 func spell_level(id: int,class_id: int) -> int:
+	if text is Object and text.has_method("stock_spell_level"):
+		var scoped: Variant=text.stock_spell_level(id,class_id)
+		if scoped!=null:return int(scoped)
 	return number(cell(row("spells",id),str(cell(row("classes",class_id),"SpellTableColumn",""))),255)&255
 func rule_value(label: String,fallback: int=0) -> int:
 	return RecordValues.cfg(text.tables,label,fallback)
@@ -195,7 +303,47 @@ func spell_uses(actor: Dictionary,id: int,class_index: int,meta: int=0,domain: i
 func spell_row(actor: Dictionary,id: int,class_index: int,level: int,meta: int,slot: int=-1,ready: bool=true,domain: bool=false) -> Dictionary:
 	var family:=not spell_children(id).is_empty(); var uses:=spell_uses(actor,id,class_index,meta,level-meta_cost(meta) if domain else 0) if id>=0 else 0
 	return {"entryId":0,"key":"%d:%d:%d:%d:%d"%[id,class_index,level,meta,slot],"spellId":id,"classIndex":class_index,"level":level,"metamagic":meta,"slot":slot,"label":title("spells",id) if id>=0 else "Empty spell slot","icon":icon("spells",id),"family":family,"canCast":id>=0 and uses>0,"canDrag":id>=0 and not family,"pending":false,"uses":uses,"ready":ready,"domain":domain,"binding":{"type":2,"intParam":id,"classIndex":class_index,"metamagic":meta,"domainLevel":level-meta_cost(meta) if domain else 0}}
-func spellbook(actor: Dictionary,class_index: int,level: int,meta: int,family_path: Array=[],family_domain: bool=false) -> Dictionary:
+func known_spell_candidates(character_class: Dictionary, class_index: int, base_level: int, meta: int, received: Array) -> Array[Vector2i]:
+	# Stock GetNextTreebuttonSpellID (0x14088ddb0) reads the current class.
+	# In unrestricted books it walks the table before the two domain slots.
+	var result: Array[Vector2i] = []
+	if base_level < 0 or base_level >= 10 or class_index >= 8:
+		return result
+	var class_id := int(character_class.id)
+	var class_row := row("classes", class_id)
+	var defaults := ClassMetadata.legacy(class_id)
+	var restricted := number(cell(class_row, "SpellbookRestricted"), defaults.SpellbookRestricted) != 0
+	var minimum := number(cell(class_row, "MinCastingLevel"), defaults.MinCastingLevel)
+	if not restricted and (int(character_class.get("level", 0)) & 255) < minimum:
+		return result
+	var ids = received if restricted else range(text.tables.get("spells", {}).get("orderedRows", []).size())
+	for id: int in ids:
+		if spell_level(id, class_id) == base_level and spell_allows_metamagic(id, meta):
+			result.append(Vector2i(id, 0))
+	if not restricted and number(cell(class_row, "PickDomains"), defaults.PickDomains) != 0:
+		var first_domain_spell := -1
+		var domains: Array = character_class.get("domains", [])
+		for domain in domains.slice(0, 2):
+			var id := number(cell(row("domains", int(domain)), "Level_" + str(base_level)))
+			if id >= 0 and id != first_domain_spell and spell_allows_metamagic(id, meta):
+				result.append(Vector2i(id, 1))
+			first_domain_spell = id
+	return result
+
+func spell_allows_metamagic(id: int, meta: int) -> bool:
+	return meta == 0 or (number(cell(row("spells", id), "MetaMagic"), 0) & meta) != 0
+
+func spell_sort_name(id: int) -> PackedByteArray:
+	# CNWSpell::GetSpellNameText (0x1402af780) fetches the raw male TLK
+	# text for Name. The presentation Label fallback never enters the sort.
+	var ref := number(cell(row("spells", id), "Name"), 4294967295)
+	var source: Dictionary = text.fetch_native_reference(ref)
+	if source.get("bytes") is PackedByteArray:
+		return source.bytes
+	var value := str(source.get("text", ""))
+	return value.to_utf8_buffer()
+
+func spellbook(actor: Dictionary,class_index: int,level: int,meta: int,family_path: Array=[],family_domain: bool=false,sort_spells: bool=true) -> Dictionary:
 	var classes: Array=actor.get("replicated",{}).get("stats",{}).get("classes",[]); var choices: Array=[]
 	for index in classes.size():
 		if number(cell(row("classes",int(classes[index].id)),"SpellCaster"),0)!=0: choices.append({"index":index,"classId":int(classes[index].id),"label":title("classes",int(classes[index].id)),"icon":icon("classes",int(classes[index].id))})
@@ -208,17 +356,16 @@ func spellbook(actor: Dictionary,class_index: int,level: int,meta: int,family_pa
 	var book: Dictionary=actor.get("playerState",{}).get("spellbooks",{}).get(str(class_index),{}); var known: Array=[]; var memory: Array=[]; var family: Array=[]; var prepared:=false
 	if class_index>=0 and class_index<classes.size():
 		var class_id:=int(classes[class_index].id); var rules:=row("classes",class_id); prepared=number(cell(rules,"MemorizesSpells"),0)!=0
-		var ids: Array=book.get("known",[]).duplicate()
-		if number(cell(rules,"SpellbookRestricted"),1)==0:
-			ids.clear()
-			for id in text.tables.get("spells",{}).get("orderedRows",[]).size():
-				if spell_level(id,class_id)==base_level and number(cell(row("spells",id),"Master"),id)==id: ids.append(id)
-		for id in ids:
-			if spell_level(int(id),class_id)==base_level and (meta==0 or number(cell(row("spells",int(id)),"MetaMagic"),0)&meta!=0): known.append(spell_row(actor,int(id),class_index,level,meta))
-		if base_level>0:
-			for domain in classes[class_index].get("domains",[]):
-				var id:=number(cell(row("domains",int(domain)),"Level_"+str(base_level)))
-				if id>=0 and not known.any(func(entry):return entry.spellId==id) and (meta==0 or number(cell(row("spells",id),"MetaMagic"),0)&meta!=0): known.append(spell_row(actor,id,class_index,level,meta,-1,true,true))
+		var sort_names := {}
+		for candidate in known_spell_candidates(classes[class_index], class_index, base_level, meta, book.get("known", [])):
+			var entry := spell_row(actor, candidate.x, class_index, level, meta, -1, true, candidate.y != 0)
+			if entry.domain:
+				entry.key += ":domain"
+			known.append(entry)
+			if sort_spells and not sort_names.has(candidate.x):
+				sort_names[candidate.x] = spell_sort_name(candidate.x)
+		if sort_spells:
+			SpellbookKnownOrder.sort(known, sort_names)
 		var slots: Array=book.get("memorized",{}).get(str(level),[])
 		for index in slots.size():
 			var slot: Variant=slots[index]; memory.append(spell_row(actor,int(slot.spell) if slot is Dictionary else -1,class_index,level,int(slot.get("metamagic",0)) if slot is Dictionary else 0,index,flag(slot.get("ready",false)) if slot is Dictionary else false,flag(slot.get("domain",false)) if slot is Dictionary else false))
@@ -229,13 +376,13 @@ func spellbook(actor: Dictionary,class_index: int,level: int,meta: int,family_pa
 	for list in [known,memory,family]:
 		for entry in list: entry.entryId=entry_id; entry_id+=1
 	return {"classes":choices,"classIndex":class_index,"level":level,"metamagic":meta,"metas":metas,"prepared":prepared,"known":known,"memory":memory,"family":family,"familyTitle":title("spells",int(family_path[-1])) if not family_path.is_empty() else ""}
-func spellbook_tree(actor: Dictionary,class_index: int,level: int,meta: int,family_path: Array=[],family_domain: bool=false) -> Dictionary:
+func spellbook_tree(actor: Dictionary,class_index: int,level: int,meta: int,family_path: Array=[],family_domain: bool=false,sort_spells: bool=true) -> Dictionary:
 	# Each expanded group shares one private view but owns distinct entry handles.
 	# Reuse the same active rules projection for every metamagic branch.
-	var result:=spellbook(actor,class_index,level,meta,family_path,family_domain); class_index=int(result.classIndex)
+	var result:=spellbook(actor,class_index,level,meta,family_path,family_domain,sort_spells); class_index=int(result.classIndex)
 	var groups: Array=[]; var known: Array=[]; var memory_groups: Array=[]; var memory: Array=[]
 	for option in result.metas:
-		var value:=int(option.value); var branch: Dictionary=result if value==int(result.metamagic) else spellbook(actor,class_index,level,value)
+		var value:=int(option.value); var branch: Dictionary=result if value==int(result.metamagic) else spellbook(actor,class_index,level,value,[],false,sort_spells)
 		var entries: Array=branch.known
 		for entry in entries: entry.key="known:"+str(value)+":"+str(entry.key)
 		groups.append({"metamagic":value,"label":option.label,"entries":entries}); known.append_array(entries)

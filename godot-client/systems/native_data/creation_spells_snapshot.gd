@@ -2,6 +2,7 @@ extends RefCounted
 # First-level active-table adapter for CG_SPELLS. It borrows existing draft,
 # ability and spell-gain owners; it does not own Nodes or replicated world data.
 const Tables=preload("res://systems/native_data/creation_feat_tables.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
 const State=preload("res://systems/native_data/creation_spells_state.gd")
 const Vitals=preload("res://systems/native_data/creation_vitals.gd")
 const Values=preload("res://systems/native_data/character_record_values.gd")
@@ -17,6 +18,8 @@ static func level(table: Dictionary,id: int,column: String,caster: bool,player: 
 	# Original2af530: standard columns consume cached255 defaults; custom
 	# columns consume a successful active C2DA lookup. Neither filters Master,
 	# UserType or Name, unlike the older generic spell_options method.
+	var scoped: Variant=SpellColumns.table_level(table,id,column,caster,player)
+	if scoped!=null:return scoped
 	if not caster and player:return {"ready":true,"value":255}
 	var read:=Tables.integer(table,id,column,lookup)
 	if not read.ready:return read

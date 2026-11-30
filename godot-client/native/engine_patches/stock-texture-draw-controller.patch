@@ -1,0 +1,1153 @@
+diff --git a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/material_storage.cpp
+@@ -29,6 +29,7 @@
+ /**************************************************************************/
+ 
+ #include "material_storage.h"
++#include "../forward_clustered/arturo_normal_registry.h"
+ 
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+@@ -837,6 +838,8 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
+ }
+ 
+ MaterialStorage::MaterialData::~MaterialData() {
++	StockCycleNormal::reset_material(this);
++		StockArturo::reset_material(this);
+ 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+ 
+ 	if (global_buffer_E) {
+@@ -865,6 +868,10 @@ MaterialStorage::MaterialData::~MaterialData() {
+ }
+ 
+ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_use_linear_color, bool p_3d_material) {
++	if (p_3d_material) {
++		StockCycleNormal::reset_material(this);
++		StockArturo::reset_material(this);
++	}
+ 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+ 
+ #ifdef TOOLS_ENABLED
+@@ -983,6 +990,12 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
+ 
+ 				if (tex) {
+ 					rd_texture = (srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
++					if (p_3d_material && !StockCycleNormal::owners.is_empty()) {
++						StockCycleNormal::receive_slot(this, textures[j], k, srgb);
++					}
++					if (p_3d_material && !StockArturo::owners.is_empty()) {
++						StockArturo::receive_slot(this, textures[j], k, srgb);
++					}
+ #ifdef TOOLS_ENABLED
+ 					if (tex->detect_3d_callback && p_3d_material) {
+ 						tex->detect_3d_callback(tex->detect_3d_callback_ud);
+@@ -1244,6 +1257,10 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
+ 	uniform_set = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_shader_uniform_set);
+ 
+ 	RD::get_singleton()->uniform_set_set_invalidation_callback(uniform_set, MaterialStorage::_material_uniform_set_erased, &self);
++	if (p_3d_material) {
++		StockCycleNormal::prepare_sets(this, p_texture_uniforms, texture_cache, uniform_buffer[p_use_linear_color], uniform_set, p_shader, p_shader_uniform_set);
++		StockArturo::prepare_sets(this, p_texture_uniforms, texture_cache, uniform_buffer[p_use_linear_color], uniform_set, p_shader, p_shader_uniform_set);
++	}
+ 
+ 	return true;
+ }
+diff --git a/servers/register_server_types.cpp b/servers/register_server_types.cpp
+--- a/servers/register_server_types.cpp
++++ b/servers/register_server_types.cpp
+@@ -29,6 +29,7 @@
+ /**************************************************************************/
+ 
+ #include "register_server_types.h"
++#include "rendering/renderer_rd/forward_clustered/arturo_normal_registry.h"
+ 
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+@@ -163,6 +164,8 @@ void register_server_types() {
+ 	GDREGISTER_ABSTRACT_CLASS(AccessibilityServer);
+ 	GDREGISTER_ABSTRACT_CLASS(DisplayServer);
+ 	GDREGISTER_ABSTRACT_CLASS(RenderingServer);
++	StockCycleNormal::bind_api();
++	StockArturo::bind_api();
+ 	GDREGISTER_CLASS(AudioServer);
+ 
+ 	GDREGISTER_CLASS(NativeMenu);
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -29,6 +29,7 @@
+ /**************************************************************************/
+ 
+ #include "render_forward_clustered.h"
++#include "arturo_normal_registry.h"
+ 
+ #include "core/config/project_settings.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+@@ -308,16 +309,70 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 	RD::DrawListID draw_list = p_draw_list;
+ 	RD::FramebufferFormatID framebuffer_format = p_framebuffer_Format;
+ 
+-	//global scope bindings
+-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, render_base_uniform_set, SCENE_UNIFORM_SET);
+-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, p_params->render_pass_uniform_set, RENDER_PASS_UNIFORM_SET);
+-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, scene_shader.default_vec4_xform_uniform_set, TRANSFORMS_UNIFORM_SET);
+-
++	// Only a list with a participating Arturo source defers recording. Both
++	// paths consume the same validated commands and direct lists never collect.
++	const StockArturo::PendingList *pending = StockArturo::PendingScope::current;
++	struct PreparedDraw {
++		RID vertices, indices, pipeline, transforms, before, after, indirect;
++		SceneState::PushConstant push;
++		size_t push_size;
++		uint32_t instances, split, indirect_offset, point_vertices;
++		bool emulated, uses_indirect;
++	};
++	LocalVector<PreparedDraw> prepared;
+ 	RID prev_material_uniform_set;
+-
+ 	RID prev_vertex_array_rd;
+ 	RID prev_index_array_rd;
+ 	RID prev_xforms_uniform_set;
++	RD *device = RD::get_singleton();
++	auto bind_scope = [&]() {
++		device->draw_list_bind_uniform_set(draw_list, render_base_uniform_set, SCENE_UNIFORM_SET);
++		device->draw_list_bind_uniform_set(draw_list, p_params->render_pass_uniform_set, RENDER_PASS_UNIFORM_SET);
++		device->draw_list_bind_uniform_set(draw_list, scene_shader.default_vec4_xform_uniform_set, TRANSFORMS_UNIFORM_SET);
++	};
++	auto record = [&](PreparedDraw &draw) {
++		if (prev_vertex_array_rd != draw.vertices) {
++			device->draw_list_bind_vertex_array(draw_list, draw.vertices);
++			prev_vertex_array_rd = draw.vertices;
++		}
++		if (prev_index_array_rd != draw.indices) {
++			if (draw.indices.is_valid()) {
++				device->draw_list_bind_index_array(draw_list, draw.indices);
++			}
++			prev_index_array_rd = draw.indices;
++		}
++		if (!draw.pipeline.is_null()) {
++			device->draw_list_bind_render_pipeline(draw_list, draw.pipeline);
++		}
++		if (draw.transforms.is_valid() && prev_xforms_uniform_set != draw.transforms) {
++			device->draw_list_bind_uniform_set(draw_list, draw.transforms, TRANSFORMS_UNIFORM_SET);
++			prev_xforms_uniform_set = draw.transforms;
++		}
++		if (draw.before != prev_material_uniform_set) {
++			if (draw.before.is_valid() && device->uniform_set_is_valid(draw.before)) {
++				device->draw_list_bind_uniform_set(draw_list, draw.before, MATERIAL_UNIFORM_SET);
++			}
++			prev_material_uniform_set = draw.before;
++		}
++		device->draw_list_set_push_constant(draw_list, &draw.push, draw.push_size);
++		if (draw.emulated) {
++			device->draw_list_draw(draw_list, false, draw.point_vertices, draw.instances * 6);
++		} else if (draw.uses_indirect) {
++			device->draw_list_draw_indirect(draw_list, draw.indices.is_valid(), draw.indirect, draw.indirect_offset, 1, 0);
++		} else {
++			device->draw_list_draw(draw_list, draw.indices.is_valid(), draw.split);
++			if (draw.split < draw.instances) {
++				device->draw_list_bind_uniform_set(draw_list, draw.after, MATERIAL_UNIFORM_SET);
++				prev_material_uniform_set = draw.after;
++				draw.push.base_index += draw.split;
++				device->draw_list_set_push_constant(draw_list, &draw.push, draw.push_size);
++				device->draw_list_draw(draw_list, draw.indices.is_valid(), draw.instances - draw.split);
++			}
++		}
++	};
++	if (!pending) {
++		bind_scope();
++	}
+ 
+ 	SceneShaderForwardClustered::ShaderData *shader = nullptr;
+ 	SceneShaderForwardClustered::ShaderData *prev_shader = nullptr;
+@@ -544,36 +599,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 				index_array_rd = RID();
+ 			}
+ 
+-			if (prev_vertex_array_rd != vertex_array_rd) {
+-				RD::get_singleton()->draw_list_bind_vertex_array(draw_list, vertex_array_rd);
+-				prev_vertex_array_rd = vertex_array_rd;
+-			}
+-
+-			if (prev_index_array_rd != index_array_rd) {
+-				if (index_array_rd.is_valid()) {
+-					RD::get_singleton()->draw_list_bind_index_array(draw_list, index_array_rd);
+-				}
+-				prev_index_array_rd = index_array_rd;
+-			}
+-
+-			if (!pipeline_rd.is_null()) {
+-				RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, pipeline_rd);
+-			}
+-
+-			if (xforms_uniform_set.is_valid() && prev_xforms_uniform_set != xforms_uniform_set) {
+-				RD::get_singleton()->draw_list_bind_uniform_set(draw_list, xforms_uniform_set, TRANSFORMS_UNIFORM_SET);
+-				prev_xforms_uniform_set = xforms_uniform_set;
+-			}
+-
+-			if (material_uniform_set != prev_material_uniform_set) {
+-				// Update uniform set.
+-				if (material_uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(material_uniform_set)) { // Material may not have a uniform set.
+-					RD::get_singleton()->draw_list_bind_uniform_set(draw_list, material_uniform_set, MATERIAL_UNIFORM_SET);
+-				}
+-
+-				prev_material_uniform_set = material_uniform_set;
+-			}
+-
+ 			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
+ 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+ 			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
+@@ -593,30 +618,52 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 				push_constant_size = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
+ 			}
+ 
+-			RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
+-
+-			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
++			uint32_t count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
+ 			if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
+-				instance_count /= surf->owner->trail_steps;
++				count /= surf->owner->trail_steps;
+ 			}
+-
+-			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
+-
+-			if (emulate_point_size) {
+-				if (indirect) {
+-					WARN_PRINT("Indirect draws are not supported when emulating point size.");
+-				}
+-				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
++			RID indirect_buffer;
++			uint32_t indirect_offset = 0;
++			const bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
++			if (emulate_point_size && indirect) {
++				WARN_PRINT("Indirect draws are not supported when emulating point size.");
+ 			} else if (indirect) {
+-				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
++				indirect_buffer = mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base);
++				indirect_offset = surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE;
++			}
++			StockArturo::Groups draw{ material_uniform_set, material_uniform_set, count };
++			const bool eligible = p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0 &&
++					!emulate_point_size && !indirect && surf->owner->instance_count == 1 &&
++					(surf->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0;
++			if (eligible && pending && StockArturo::find_slot(surf->material)) {
++				draw = StockArturo::plan_draws(surf->material, material_uniform_set, RSG::rasterizer->get_frame_number(), float(time_step), count);
++			} else if (eligible && !StockCycleNormal::owners.is_empty()) {
++				const auto sets = StockCycleNormal::draw_sets(static_cast<const RendererRD::MaterialStorage::MaterialData *>(surf->material), material_uniform_set,
++						RSG::rasterizer->get_frame_number(), float(time_step), element_info.repeat);
++				draw = { sets.first, sets.repeated, sets.first != sets.repeated && count > 1 ? 1u : count };
++			}
++			PreparedDraw command{ vertex_array_rd, index_array_rd, pipeline_rd, xforms_uniform_set, draw.before, draw.after, indirect_buffer,
++				push_constant, push_constant_size, count, draw.first_count, indirect_offset,
++				emulate_point_size ? mesh_storage->mesh_surface_get_vertex_count(mesh_surface) : 0u, emulate_point_size, indirect };
++			if (pending) {
++				prepared.push_back(command);
+ 			} else {
+-				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
++				record(command);
+ 			}
+ 		}
+ 
+ 		i += element_info.repeat - 1; //skip equal elements
+ 	}
+ 
++	if (pending) {
++		draw_list = pending->begin();
++		bind_scope();
++		for (PreparedDraw &command : prepared) {
++			record(command);
++		}
++		device->draw_list_end();
++	}
++
+ 	// Make the actual redraw request
+ 	if (should_request_redraw) {
+ 		RenderingServerDefault::redraw_request();
+@@ -683,6 +730,20 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
+ 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
+ 	p_params->framebuffer_format = fb_format;
+ 
++	if (!StockArturo::owners.is_empty() && p_params->pass_mode == PASS_MODE_COLOR && (p_params->color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0) {
++		for (int index = 0; index < p_params->element_count; index++) {
++			const GeometryInstanceSurfaceDataCache *surface = p_params->elements[index];
++			if (surface->owner->instance_count == 1 && (surface->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0 &&
++					StockArturo::find_slot(surface->material)) {
++				const StockArturo::PendingList pending{ p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region };
++				const StockArturo::PendingScope scoped(pending);
++				StockArturo::prepared_lists++;
++				_render_list(RD::INVALID_ID, fb_format, p_params, 0, p_params->element_count);
++				return;
++			}
++		}
++	}
++	StockArturo::ordinary_lists++;
+ 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region);
+ 	_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+ 	RD::get_singleton()->draw_list_end();
+diff --git a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+@@ -0,0 +1,212 @@
++#pragma once
++
++#include "cycle_probe_clock.h"
++
++#include "core/math/math_funcs.h"
++#include "core/object/callable_mp.h"
++#include "core/object/class_db.h"
++#include "core/templates/hash_map.h"
++#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
++#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
++#include "servers/rendering/rendering_server.h"
++#include "servers/rendering/shader_compiler.h"
++
++namespace StockCycleNormal {
++
++struct Owner {
++	StockCycleProbeClock clock;
++	Vector<RID> frames;
++	float frequency = 0.0f;
++	int64_t generation = 0;
++};
++
++struct MaterialUse {
++	RID proxy;
++	int64_t generation = 0;
++	int slot = -1;
++	bool srgb = false;
++	RID base_set;
++	Vector<RID> sets;
++};
++
++inline HashMap<RID, Owner> owners;
++inline HashMap<uint64_t, MaterialUse> materials;
++inline bool global_enabled = true;
++
++inline int version() {
++	RenderingServer *server = RenderingServer::get_singleton();
++	return server && server->get_rendering_device() && server->get_current_rendering_method() == "forward_plus" &&
++			server->get_current_rendering_driver_name() == "vulkan" ? 1 : 0;
++}
++
++inline void install(RID proxy, Array frame_ids, float frequency, int64_t generation) {
++	if (owners.has(proxy)) {
++		return;
++	}
++	RendererRD::TextureStorage *storage = RendererRD::TextureStorage::get_singleton();
++	if (!storage || !storage->texture_get_rd_texture(proxy).is_valid()) {
++		return;
++	}
++	Vector<RID> frames;
++	for (const Variant &value : frame_ids) {
++		const RID frame = value;
++		if (!storage->texture_get_rd_texture(frame).is_valid()) {
++			return;
++		}
++		frames.push_back(frame);
++	}
++	owners.insert(proxy, Owner{ {}, frames, frequency, generation });
++}
++
++inline bool register_source(RID proxy, Array frame_ids, float frequency, int64_t generation) {
++	if (version() != 1 || !proxy.is_valid() || frame_ids.is_empty() || !Math::is_finite(frequency) || generation <= 0) {
++		return false;
++	}
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&install).bind(proxy, frame_ids, frequency, generation));
++	return true;
++}
++
++inline void retire(RID proxy, int64_t generation) {
++	const Owner *owner = owners.getptr(proxy);
++	if (owner && owner->generation == generation) {
++		owners.erase(proxy);
++	}
++}
++
++inline void retire_source(RID proxy, int64_t generation) {
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&retire).bind(proxy, generation));
++}
++
++inline void select(RID proxy, int index, int64_t generation) {
++	Owner *owner = owners.getptr(proxy);
++	if (owner && owner->generation == generation && index >= 0 && index < owner->frames.size()) {
++		owner->clock.tid = index;
++	}
++}
++
++inline bool select_source(RID proxy, int index, int64_t generation) {
++	if (version() != 1 || !proxy.is_valid() || index < 0 || generation <= 0) {
++		return false;
++	}
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&select).bind(proxy, index, generation));
++	return true;
++}
++
++inline void apply_enabled(bool enabled) {
++	global_enabled = enabled;
++}
++
++inline void set_enabled(bool enabled) {
++	if (version() == 1) {
++		RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&apply_enabled).bind(enabled));
++	}
++}
++
++inline void bind_api() {
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_cycle_version"), &version);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_cycle_register", "proxy", "frames", "frequency", "generation"), &register_source);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_cycle_retire", "proxy", "generation"), &retire_source);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_cycle_select", "proxy", "index", "generation"), &select_source);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_cycle_set_enabled", "enabled"), &set_enabled);
++}
++
++inline void reset_material(const void *material) {
++	if (!materials.is_empty()) {
++		materials.erase(reinterpret_cast<uintptr_t>(material));
++	}
++}
++
++inline void receive_slot(const void *material, RID proxy, int index, bool srgb) {
++	const Owner *owner = owners.getptr(proxy);
++	if (!owner) {
++		return;
++	}
++	const uint64_t key = reinterpret_cast<uintptr_t>(material);
++	MaterialUse *use = materials.getptr(key);
++	if (use) {
++		// This first world texture consumer has one authored sampler slot. A
++		// multi-controller material requires the original slot bind order.
++		use->slot = -1;
++		return;
++	}
++	materials.insert(key, MaterialUse{ proxy, owner->generation, index, srgb, {}, {} });
++}
++
++inline RID make_slot_set(const Vector<ShaderCompiler::GeneratedCode::Texture> &layout, const Vector<RID> &values,
++		RID buffer, RID shader, uint32_t set_index, int first_slot, RID replacement) {
++	LocalVector<RD::Uniform> uniforms;
++	if (buffer.is_valid()) {
++		RD::Uniform block;
++		block.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
++		block.binding = 0;
++		block.append_id(buffer);
++		uniforms.push_back(block);
++	}
++	for (int index = 0, offset = 0; index < layout.size(); index++) {
++		RD::Uniform texture;
++		texture.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
++		texture.binding = 1 + offset;
++		const int count = MAX(1, layout[index].array_size);
++		for (int item = 0; item < count; item++, offset++) {
++			texture.append_id(offset == first_slot ? replacement : values[offset]);
++		}
++		uniforms.push_back(texture);
++	}
++	return UniformSetCacheRD::get_singleton()->get_cache_vec(shader, set_index, uniforms);
++}
++
++inline void prepare_sets(const void *material, const Vector<ShaderCompiler::GeneratedCode::Texture> &layout,
++		const Vector<RID> &values, RID buffer, RID base_set, RID shader, uint32_t set_index) {
++	MaterialUse *use = materials.getptr(reinterpret_cast<uintptr_t>(material));
++	if (!use || use->slot < 0 || use->slot >= values.size() || !base_set.is_valid()) {
++		return;
++	}
++	Owner *owner = owners.getptr(use->proxy);
++	if (!owner || owner->generation != use->generation) {
++		return;
++	}
++	Vector<RID> sets;
++	sets.push_back(base_set);
++	RendererRD::TextureStorage *storage = RendererRD::TextureStorage::get_singleton();
++	for (int frame = 1; frame < owner->frames.size(); frame++) {
++		const RID replacement = storage->texture_get_rd_texture(owner->frames[frame], use->srgb);
++		if (!replacement.is_valid()) {
++			return;
++		}
++		const RID set = make_slot_set(layout, values, buffer, shader, set_index, use->slot, replacement);
++		if (!set.is_valid()) {
++			return;
++		}
++		sets.push_back(set);
++	}
++	use->base_set = base_set;
++	use->sets = sets;
++}
++
++struct DrawSets {
++	RID first;
++	RID repeated;
++};
++
++inline DrawSets draw_sets(const void *material, RID ordinary_set, uint64_t frame, float elapsed, uint32_t repeat) {
++	const MaterialUse *use = materials.getptr(reinterpret_cast<uintptr_t>(material));
++	if (!use || use->base_set != ordinary_set || use->sets.is_empty()) {
++		return { ordinary_set, ordinary_set };
++	}
++	Owner *owner = owners.getptr(use->proxy);
++	if (!owner || owner->generation != use->generation || use->sets.size() != owner->frames.size()) {
++		return { ordinary_set, ordinary_set };
++	}
++	StockCycleProbeClock clock = owner->clock;
++	const auto chosen = clock.select_draw(frame, elapsed, owner->frequency, global_enabled, -1, repeat, owner->frames.size());
++	RenderingDevice *device = RD::get_singleton();
++	const RID first = use->sets[chosen.first];
++	const RID repeated = use->sets[chosen.repeated];
++	if (!device->uniform_set_is_valid(first) || !device->uniform_set_is_valid(repeated)) {
++		return { ordinary_set, ordinary_set };
++	}
++	owner->clock = clock;
++	return { first, repeated };
++}
++
++} // namespace StockCycleNormal
+diff --git a/servers/rendering/renderer_rd/forward_clustered/cycle_probe_clock.h b/servers/rendering/renderer_rd/forward_clustered/cycle_probe_clock.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/cycle_probe_clock.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <cstdint>
++
++// Small host-independent witness used by the isolated Forward+ hook. One
++// stock Cycle owner can be leased by multiple ordinary material bindings.
++struct StockCycleProbeClock {
++	struct DrawSelection {
++		int first = 0;
++		int repeated = 0;
++	};
++
++	uint64_t frame = 0;
++	float seconds = 0.0f;
++	int tid = 0;
++	int phase = 0;
++
++	int bind(uint64_t p_frame, float p_delta, float p_frequency, bool p_enabled, int p_explicit, int p_frame_count) {
++		if (p_explicit >= 0) {
++			tid = p_explicit;
++		}
++		const int sample = tid;
++		if (p_enabled && p_frame != frame) {
++			frame = p_frame;
++			seconds += p_delta;
++			if (seconds > 1.0f / p_frequency) {
++				seconds = 0.0f;
++				phase = (phase + 1) % p_frame_count;
++				tid = phase;
++			}
++		}
++		return sample;
++	}
++
++	DrawSelection select_draw(uint64_t p_frame, float p_delta, float p_frequency, bool p_enabled, int p_explicit, uint32_t p_repeat, int p_frame_count = 2) {
++		const int first = bind(p_frame, p_delta, p_frequency, p_enabled, p_explicit, p_frame_count);
++		// Repeating an identical render binding reapplies its authored atlas index.
++		const int repeated = p_repeat > 1 ? bind(p_frame, p_delta, p_frequency, p_enabled, p_explicit, p_frame_count) : first;
++		return { first, repeated };
++	}
++};
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_native_clock.h b/servers/rendering/renderer_rd/forward_clustered/arturo_native_clock.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_native_clock.h
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++
++namespace StockArturo {
++
++inline float as_f32(float value) {
++	volatile float rounded = value;
++	return rounded;
++}
++
++struct Clock {
++	uint32_t last_frame = UINT32_MAX;
++	float interpolation = 0.0f;
++	bool enabled = true;
++};
++
++struct SharedPhase {
++	float seconds = 0.0f;
++	int phase = 0;
++
++	int bind(Clock &clock, uint32_t frame, float elapsed, bool enabled) {
++		if (!enabled || !clock.enabled) {
++			return -1;
++		}
++		constexpr float interval = 0.03f;
++		seconds = as_f32(seconds + elapsed);
++		if (seconds <= interval) {
++			return -1;
++		}
++		seconds = as_f32(seconds - as_f32(std::floor(as_f32(seconds / interval)) * interval));
++		if (clock.last_frame == frame) {
++			return -1;
++		}
++		clock.last_frame = frame;
++		phase = (phase + 1) % 3;
++		return phase;
++	}
++};
++
++} // namespace StockArturo
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h b/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h
+@@ -0,0 +1,194 @@
++#pragma once
++
++#include "arturo_native_clock.h"
++
++#include <algorithm>
++#include <array>
++#include <utility>
++#include <vector>
++
++namespace StockArturo {
++
++struct Pixels {
++	int width = 0;
++	int height = 0;
++	int columns = 0;
++	int rows = 0;
++	int channels = 0;
++	bool distort = false;
++	float speed = 1.0f;
++	std::vector<float> current;
++	std::vector<float> previous;
++	std::vector<float> next;
++	std::vector<uint8_t> heights;
++	std::vector<uint8_t> original;
++	std::array<std::pair<int, int>, 256> offsets;
++	std::array<float, 8> channel_scale{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
++	std::array<float, 8> channel_translate{};
++	Clock clock;
++
++	static float blend(float a, float b, float weight) {
++		return as_f32(as_f32(as_f32(1.0f - weight) * a) + as_f32(weight * b));
++	}
++
++	static int trunc_i32(float value) {
++		// Match the stock CVTTSS2SI indefinite result outside int32 range.
++		return value >= -2147483648.0f && value < 2147483648.0f ? int(value) : INT32_MIN;
++	}
++
++	template <typename Random>
++	void build_next(Random &random) {
++		const int impulse_x = random() % columns;
++		const int impulse_y = random() % rows;
++		for (int y = 0; y < rows; y++) {
++			const int row = y * columns;
++			const int upper = ((y + rows - 1) % rows) * columns;
++			const int lower = ((y + 1) % rows) * columns;
++			for (int x = 0; x < columns; x++) {
++				float total = as_f32(current[row + (x + columns - 1) % columns] + 0.0f);
++				total = as_f32(total + current[row + (x + 1) % columns]);
++				total = as_f32(total + current[upper + x]);
++				total = as_f32(total + current[lower + x]);
++				float point = as_f32(as_f32(total * 0.5f) - previous[row + x]);
++				if (x == impulse_x && y == impulse_y) {
++					point = as_f32(point + float((random() & 255) - 128));
++				}
++				next[row + x] = as_f32(std::clamp(as_f32(point + 127.0f), 0.0f, 255.0f) - 127.0f);
++			}
++		}
++		previous.swap(current);
++		current.swap(next);
++	}
++
++	template <typename Random>
++	void initialize(float amplitude, bool angular, Random &random) {
++		current.resize(size_t(columns) * rows);
++		previous.assign(current.size(), 0.0f);
++		next.resize(current.size());
++		for (int y = 0; y < rows; y++) {
++			const float v = as_f32(as_f32(as_f32(float(y) / rows) * 2.0f) - 1.0f);
++			for (int x = 0; x < columns; x++) {
++				const float u = as_f32(as_f32(as_f32(float(x) / columns) * 2.0f) - 1.0f);
++				const float radius = as_f32(std::sqrt(as_f32(as_f32(u * u) + as_f32(v * v))));
++				current[y * columns + x] = as_f32(as_f32(std::sin(radius)) * 127.0f);
++			}
++		}
++		for (int value = 0; distort && value < 256; value++) {
++			if (angular) {
++				const float argument = as_f32(float(value) * 0.024543693f);
++				const int entry = int(as_f32(as_f32(argument / 0.19634955f) + 0.5f)) & 31;
++				const double angle = 6.28318530717958647692 * double(entry) / 32.0;
++				const float sine = (entry & 15) ? as_f32(float(std::sin(angle))) : 0.0f;
++				const float cosine = (entry & 15) != 8 ? as_f32(float(std::cos(angle))) : 0.0f;
++				offsets[value] = { trunc_i32(as_f32(as_f32(sine * amplitude) - 0.5f)), trunc_i32(as_f32(as_f32(cosine * amplitude) - 0.5f)) };
++			} else {
++				const int offset = trunc_i32(as_f32(as_f32(as_f32(float(value - 127) * 0.0078125f) * amplitude) - 0.5f));
++				offsets[value] = { offset, offset };
++			}
++		}
++		build_next(random);
++		build_next(random);
++	}
++
++	uint8_t channel_from_height(int height_sample, int channel) const {
++		if (channels == 4) {
++			const float scale = channel_scale[channel];
++			const float translate = channel_translate[channel];
++			uint32_t value = scale > 0.0f ? uint32_t(trunc_i32(as_f32(height_sample * scale))) : 0;
++			if (translate > 0.0f) {
++				value += uint32_t(trunc_i32(as_f32(translate * 255.0f)));
++			}
++			return uint8_t(value & 255);
++		}
++		const int sample = height_sample >> 4;
++		const float low_scale = channel_scale[channel * 2];
++		const float high_scale = channel_scale[channel * 2 + 1];
++		const float low_translate = channel_translate[channel * 2];
++		const float high_translate = channel_translate[channel * 2 + 1];
++		int value = low_scale > 0.0f ? trunc_i32(as_f32(sample * low_scale)) & 15 : 0;
++		if (low_translate > 0.0f) {
++			value = ((trunc_i32(as_f32(low_translate * 15.0f)) & 15) + value) & 15;
++		}
++		if (high_scale > 0.0f) {
++			value = (trunc_i32(as_f32(sample * high_scale)) & 15) * 16;
++		}
++		if (high_translate > 0.0f) {
++			value = ((trunc_i32(as_f32(high_translate * 15.0f)) & 15) * 16 + (value & 240)) & 240;
++		}
++		return uint8_t(value);
++	}
++
++	float read_height(const std::vector<float> &field, float x, float y) const {
++		const int left = int(as_f32(x - 0.5f));
++		const int top = int(as_f32(y - 0.5f));
++		const int right = (left + 1) % columns;
++		const int lower = ((top + 1) % rows) * columns;
++		const float horizontal = as_f32(x - float(left));
++		const float vertical = as_f32(y - float(top));
++		return blend(blend(field[top * columns + left], field[top * columns + right], horizontal),
++				blend(field[lower + left], field[lower + right], horizontal), vertical);
++	}
++
++	void band(int phase) {
++		const int first = (height / 2) * phase;
++		const int stop = phase == 1 ? height : height / 2;
++		const float step_x = as_f32(float(columns) / width);
++		const float step_y = as_f32(float(rows) / height);
++		float v = as_f32(float(first) * step_y);
++		for (int y = first; y < stop; y++) {
++			float u = 0.0f;
++			for (int x = 0; x < width; x++) {
++				const float a = read_height(previous, u, v);
++				const float b = read_height(current, u, v);
++				heights[y * width + x] = uint8_t(int(as_f32(blend(a, b, clock.interpolation) + 127.0f)) & 255);
++				u = as_f32(u + step_x);
++			}
++			v = as_f32(v + step_y);
++		}
++	}
++
++	template <typename Random>
++	bool apply_phase(int phase, float elapsed, Random &random, std::vector<uint8_t> &rgba) {
++		if (phase < 0) {
++			return false;
++		}
++		if (phase == 0) {
++			clock.interpolation = as_f32(clock.interpolation + as_f32(as_f32(elapsed * speed) * 1.5f));
++			if (clock.interpolation > 1.0f) {
++				build_next(random);
++				while (clock.interpolation > 1.0f) {
++					clock.interpolation = as_f32(clock.interpolation - 1.0f);
++				}
++			}
++		}
++		if (phase <= 1) {
++			if (distort) {
++				band(phase);
++			}
++			return false;
++		}
++		rgba.resize(heights.size() * 4);
++		for (int y = 0; y < height; y++) {
++			for (int x = 0; x < width; x++) {
++				const int pixel = y * width + x;
++				if (distort) {
++					const auto offset = offsets[heights[pixel]];
++					const uint32_t source_x = (uint32_t(x) + uint32_t(offset.first)) & uint32_t(width - 1);
++					const uint32_t source_y = (uint32_t(y) + uint32_t(offset.second)) & uint32_t(height - 1);
++					const uint32_t source = (source_y * width + source_x) * channels;
++					std::copy_n(original.data() + source, channels, rgba.data() + (pixel * 4));
++				} else {
++					for (int channel = 0; channel < channels; channel++) {
++						rgba[pixel * 4 + channel] = channel_from_height(heights[pixel], channel);
++					}
++				}
++				if (channels == 3) {
++					rgba[pixel * 4 + 3] = 255;
++				}
++			}
++		}
++		return true;
++	}
++};
++
++} // namespace StockArturo
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+@@ -0,0 +1,351 @@
++#pragma once
++
++#include "arturo_native_pixels.h"
++#include "cycle_normal_registry.h"
++
++#include "core/io/image.h"
++
++// Renderer-owned texture phases for ordinary model materials with one
++// eligible texture controller and a matching Vulkan world draw.
++namespace StockArturo {
++
++struct PendingList {
++	RID framebuffer;
++	BitField<RD::DrawFlags> flags;
++	const Vector<Color> &clear;
++	float depth;
++	uint32_t stencil;
++	const Rect2 &region;
++
++	RD::DrawListID begin() const { return RD::get_singleton()->draw_list_begin(framebuffer, flags, clear, depth, stencil, region); }
++};
++
++struct PendingScope {
++	inline static thread_local const PendingList *current = nullptr;
++	const PendingList *previous;
++	PendingScope(const PendingList &value) : previous(current) { current = &value; }
++	~PendingScope() { current = previous; }
++};
++
++struct Revision {
++	RID linear;
++	RID srgb;
++	uint64_t last_used = 0;
++};
++
++struct Owner {
++	Pixels pixels;
++	RD::TextureFormat format;
++	Vector<Revision> revisions;
++	std::vector<uint8_t> scratch;
++	int64_t generation = 0;
++	int active = -1;
++	bool use_srgb = false;
++};
++
++struct Slot {
++	RID texture;
++	int64_t generation = 0;
++	int index = -1;
++	bool srgb = false;
++	RID ordinary;
++	RID buffer;
++	RID shader;
++	uint32_t set_index = 0;
++	const Vector<ShaderCompiler::GeneratedCode::Texture> *layout = nullptr;
++	Vector<RID> textures;
++};
++
++struct Groups {
++	RID before;
++	RID after;
++	uint32_t first_count = 0;
++};
++
++inline HashMap<RID, Owner> owners;
++inline HashMap<uint64_t, Slot> materials;
++inline SharedPhase shared;
++// The stock CRT recurrence is shared across textures. The rewrite keeps
++// its texture stream independent of unrelated engine and gameplay RNG.
++inline uint32_t texture_rand = 1;
++inline int64_t ordinary_lists = 0;
++inline int64_t prepared_lists = 0;
++inline int64_t written_revisions = 0;
++inline int64_t reused_revisions = 0;
++inline int64_t allocated_revisions = 0;
++inline int64_t released_revisions = 0;
++inline int64_t interior_splits = 0;
++inline int64_t first_segment_draws = 0;
++inline int64_t second_segment_draws = 0;
++inline int64_t eligible_binds = 0;
++inline int64_t rejected_updates = 0;
++
++inline int next_texture_rand() {
++	texture_rand = texture_rand * 214013u + 2531011u;
++	return (texture_rand >> 16) & 0x7fff;
++}
++
++inline void install(RID texture, Dictionary spec, int64_t generation) {
++	if (owners.has(texture)) {
++		return;
++	}
++	RendererRD::TextureStorage *storage = RendererRD::TextureStorage::get_singleton();
++	RD *device = RD::get_singleton();
++	const RID linear = storage->texture_get_rd_texture(texture);
++	if (!linear.is_valid()) {
++		return;
++	}
++	Owner value;
++	value.format = device->texture_get_format(linear);
++	value.use_srgb = storage->texture_get_rd_texture(texture, true) != linear;
++	value.generation = generation;
++	Pixels &pixels = value.pixels;
++	pixels.width = spec.get("width", 0);
++	pixels.height = spec.get("height", 0);
++	pixels.columns = spec.get("columns", 0);
++	pixels.rows = spec.get("rows", 0);
++	pixels.channels = spec.get("channels", 0);
++	pixels.speed = spec.get("speed", 0.0);
++	pixels.distort = spec.get("distort", false);
++	const float amplitude = spec.get("amplitude", 0.0);
++	const bool angular = spec.get("angular", false);
++	const PackedByteArray pixels_input = spec.get("original", PackedByteArray());
++	const PackedFloat32Array scales = spec.get("scales", PackedFloat32Array());
++	const PackedFloat32Array translations = spec.get("translations", PackedFloat32Array());
++	const int64_t pixel_count = int64_t(pixels.width) * pixels.height;
++	if (pixels.width <= 0 || pixels.height <= 0 || pixels.columns <= 0 || pixels.rows <= 0 ||
++			int64_t(pixels.columns) * pixels.rows > INT32_MAX || pixel_count > INT32_MAX / 4 ||
++			(pixels.channels != 3 && pixels.channels != 4) || !Math::is_finite(pixels.speed) || !Math::is_finite(amplitude) ||
++			(pixels.distort && pixel_count * pixels.channels != pixels_input.size()) ||
++			uint32_t(pixels.width) != value.format.width || uint32_t(pixels.height) != value.format.height ||
++			value.format.format != RD::DATA_FORMAT_R8G8B8A8_UNORM || value.format.texture_type != RD::TEXTURE_TYPE_2D) {
++		return;
++	}
++	if (pixels.distort) {
++		pixels.original.assign(pixels_input.ptr(), pixels_input.ptr() + pixels_input.size());
++	} else {
++		for (int index = 0; index < scales.size() && index < int(pixels.channel_scale.size()); index++) {
++			if (!Math::is_finite(scales[index])) {
++				return;
++			}
++			pixels.channel_scale[index] = scales[index];
++		}
++		for (int index = 0; index < translations.size() && index < int(pixels.channel_translate.size()); index++) {
++			if (!Math::is_finite(translations[index])) {
++				return;
++			}
++			pixels.channel_translate[index] = translations[index];
++		}
++	}
++	// The original leaves a separate allocator-owned scratch band untouched
++	// until its scheduled write. Use explicit zero bytes for that first use.
++	pixels.heights.assign(pixel_count, 0);
++	pixels.initialize(amplitude, angular, next_texture_rand);
++	owners.insert(texture, value);
++}
++
++inline bool register_source(RID texture, Dictionary spec, int64_t generation) {
++	if (StockCycleNormal::version() != 1 || !texture.is_valid() || generation <= 0) {
++		return false;
++	}
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&install).bind(texture, spec, generation));
++	return true;
++}
++
++inline void retire(RID texture, int64_t generation) {
++	Owner *owner = owners.getptr(texture);
++	if (!owner || owner->generation != generation) {
++		return;
++	}
++	for (const Revision &revision : owner->revisions) {
++		// The linear backing retires the shared sRGB view and dependent sets.
++		RD::get_singleton()->free_rid(revision.linear);
++		released_revisions++;
++	}
++	owners.erase(texture);
++}
++
++inline void retire_source(RID texture, int64_t generation) {
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&retire).bind(texture, generation));
++}
++
++inline Dictionary receipt() {
++	Dictionary value;
++	value["owners"] = owners.size();
++	value["ordinary_lists"] = ordinary_lists;
++	value["prepared_lists"] = prepared_lists;
++	value["eligible_binds"] = eligible_binds;
++	value["written_revisions"] = written_revisions;
++	value["reused_revisions"] = reused_revisions;
++	value["allocated_revisions"] = allocated_revisions;
++	value["released_revisions"] = released_revisions;
++	value["interior_splits"] = interior_splits;
++	value["first_segment_draws"] = first_segment_draws;
++	value["second_segment_draws"] = second_segment_draws;
++	value["rejected_updates"] = rejected_updates;
++	return value;
++}
++
++inline void bind_api() {
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_version"), &StockCycleNormal::version);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_register", "texture", "spec", "generation"), &register_source);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_retire", "texture", "generation"), &retire_source);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_receipt"), &receipt);
++}
++
++inline void reset_material(const void *material) {
++	materials.erase(reinterpret_cast<uintptr_t>(material));
++}
++
++inline void receive_slot(const void *material, RID texture, int index, bool srgb) {
++	const Owner *owner = owners.getptr(texture);
++	if (!owner) {
++		return;
++	}
++	const uint64_t key = reinterpret_cast<uintptr_t>(material);
++	if (Slot *previous = materials.getptr(key)) {
++		previous->index = -1;
++		return;
++	}
++	Slot slot;
++	slot.texture = texture;
++	slot.generation = owner->generation;
++	slot.index = index;
++	slot.srgb = srgb;
++	materials.insert(key, slot);
++}
++
++inline void prepare_sets(const void *material, const Vector<ShaderCompiler::GeneratedCode::Texture> &layout,
++		const Vector<RID> &values, RID buffer, RID ordinary, RID shader, uint32_t set_index) {
++	Slot *slot = materials.getptr(reinterpret_cast<uintptr_t>(material));
++	if (!slot || slot->index < 0 || slot->index >= values.size() || !ordinary.is_valid()) {
++		return;
++	}
++	slot->ordinary = ordinary;
++	slot->buffer = buffer;
++	slot->shader = shader;
++	slot->set_index = set_index;
++	slot->layout = &layout;
++	slot->textures = values;
++}
++
++inline const Slot *find_slot(const void *material) {
++	const uint64_t key = reinterpret_cast<uintptr_t>(material);
++	const Slot *slot = materials.getptr(key);
++	if (!slot || !slot->layout || !slot->ordinary.is_valid() || StockCycleNormal::materials.has(key)) {
++		return nullptr;
++	}
++	const Owner *owner = owners.getptr(slot->texture);
++	return owner && owner->generation == slot->generation ? slot : nullptr;
++}
++
++inline bool upload_revision(Owner &owner, uint64_t frame) {
++	RD *device = RD::get_singleton();
++	Vector<uint8_t> rgba;
++	rgba.resize(owner.scratch.size());
++	memcpy(rgba.ptrw(), owner.scratch.data(), owner.scratch.size());
++	if (owner.format.mipmaps > 1) {
++		Ref<Image> image = Image::create_from_data(owner.pixels.width, owner.pixels.height, false, Image::FORMAT_RGBA8, rgba);
++		if (image.is_null() || image->generate_mipmaps() != OK || uint32_t(image->get_mipmap_count() + 1) != owner.format.mipmaps) {
++			return false;
++		}
++		rgba = image->get_data();
++	}
++	const uint32_t delay = device->get_frame_delay();
++	for (int index = 0; index < owner.revisions.size(); index++) {
++		const Revision &candidate = owner.revisions[index];
++		if (index != owner.active && frame >= candidate.last_used && frame - candidate.last_used >= delay) {
++			if (device->texture_update(candidate.linear, 0, rgba) != OK) {
++				return false;
++			}
++			owner.active = index;
++			reused_revisions++;
++			return true;
++		}
++	}
++	if (uint32_t(owner.revisions.size()) >= delay + 1) {
++		return false;
++	}
++	RD::TextureFormat format = owner.format;
++	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
++	format.shareable_formats.clear();
++	if (owner.use_srgb) {
++		format.shareable_formats.push_back(format.format);
++		format.shareable_formats.push_back(RD::DATA_FORMAT_R8G8B8A8_SRGB);
++	}
++	Vector<Vector<uint8_t>> data;
++	data.push_back(rgba);
++	const RID linear = device->texture_create(format, RD::TextureView(), data);
++	if (!linear.is_valid()) {
++		return false;
++	}
++	RID srgb = linear;
++	if (owner.use_srgb) {
++		RD::TextureView view;
++		view.format_override = RD::DATA_FORMAT_R8G8B8A8_SRGB;
++		srgb = device->texture_create_shared(view, linear);
++		if (!srgb.is_valid()) {
++			device->free_rid(linear);
++			return false;
++		}
++	}
++	owner.active = owner.revisions.size();
++	owner.revisions.push_back(Revision{ linear, srgb, frame });
++	allocated_revisions++;
++	return true;
++}
++
++inline RID sample_revision(const Slot &slot, Owner &owner, uint64_t frame) {
++	if (owner.active < 0) {
++		return slot.ordinary;
++	}
++	Revision &revision = owner.revisions.write[owner.active];
++	revision.last_used = frame;
++	const RID view = slot.srgb ? revision.srgb : revision.linear;
++	const RID set = StockCycleNormal::make_slot_set(*slot.layout, slot.textures, slot.buffer, slot.shader, slot.set_index, slot.index, view);
++	return set.is_valid() ? set : slot.ordinary;
++}
++
++inline Groups plan_draws(const void *material, RID ordinary, uint64_t renderer_frame, float elapsed, uint32_t count) {
++	const Slot *slot = find_slot(material);
++	if (!slot || slot->ordinary != ordinary || count == 0) {
++		return { ordinary, ordinary, count };
++	}
++	Owner *owner = owners.getptr(slot->texture);
++	const uint64_t frame = RD::get_singleton()->get_frames_drawn();
++	RID before;
++	RID after;
++	RID sampled;
++	int sampled_revision = -2;
++	uint32_t first_count = count;
++	for (uint32_t index = 0; index < count; index++) {
++		eligible_binds++;
++		const int phase = shared.bind(owner->pixels.clock, uint32_t(renderer_frame), elapsed, StockCycleNormal::global_enabled);
++		if (owner->pixels.apply_phase(phase, elapsed, next_texture_rand, owner->scratch)) {
++			if (upload_revision(*owner, frame)) {
++				written_revisions++;
++			} else {
++				rejected_updates++;
++			}
++		}
++		if (sampled_revision != owner->active) {
++			sampled_revision = owner->active;
++			sampled = sample_revision(*slot, *owner, frame);
++		}
++		if (index == 0) {
++			before = sampled;
++			after = sampled;
++		} else if (sampled != before && first_count == count) {
++			first_count = index;
++			after = sampled;
++		}
++	}
++	if (first_count != count) {
++		interior_splits++;
++		first_segment_draws += first_count;
++		second_segment_draws += count - first_count;
++	}
++	return { before, after, first_count };
++}
++
++} // namespace StockArturo

@@ -48,7 +48,7 @@ func prepared(id: int,result: Dictionary) -> void:
 	elif bytes.size()>=3 and (bytes.slice(0,3).get_string_from_ascii()=="ID3" or bytes[0]==255 and (bytes[1]&224)==224):
 		var mp3:=AudioStreamMP3.new(); mp3.data=bytes; stream=mp3
 	if stream==null or stream.get_length()<=0: audio.status="Native decoder could not open this voice sample."; return
-	audio.player.stream=stream; audio.player.play(); audio.played+=1; audio.status="Playing sample "+str(int(last.code)+1)+"."; last.seconds=stream.get_length(); last.played=true
+	audio.start_sample(stream); audio.status="Playing sample "+str(int(last.code)+1)+"."; last.seconds=stream.get_length(); last.played=true
 func stop() -> void:
 	request_id=-1; stage=""
 	if is_instance_valid(audio): audio.stop()

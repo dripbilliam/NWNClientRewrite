@@ -1,0 +1,273 @@
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -587,8 +587,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
+ 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
+-	if (OS::get_singleton()->get_environment("NWN_STOCK_VK_MSAA_4X_ORACLE") == "1" && VulkanHooks::get_singleton() == nullptr) {
+-		_register_requested_device_extension(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME, false);
++	if (VulkanHooks::get_singleton() == nullptr) {
++		VkPhysicalDeviceProperties properties = {};
++		vkGetPhysicalDeviceProperties(physical_device, &properties);
++		if (StockSceneSampleLocations::matches_original_driver(properties)) {
++			_register_requested_device_extension(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME, false);
++		}
+ 	}
+ 
+ 	// We don't actually use this extension, but some runtime components on some platforms
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+@@ -32,7 +32,6 @@
+ #include "render_scene_buffers_rd.compat.inc"
+ 
+ #include "core/object/class_db.h"
+-#include "core/os/os.h"
+ #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+ #include "servers/rendering/rendering_device_binds.h"
+ #include "servers/rendering/rendering_server.h" // IWYU pragma: keep // Needed to bind RSE enums.
+@@ -142,6 +141,7 @@ void RenderSceneBuffersRD::cleanup() {
+ 		free_named_texture(E.value);
+ 	}
+ 	named_textures.clear();
++	stock_ao_depth_4x_active = false;
+ 
+ 	// Clear weight_buffer / blur textures.
+ 	for (WeightBuffers &weight_buffer : weight_buffers) {
+@@ -159,6 +159,50 @@ void RenderSceneBuffersRD::cleanup() {
+ #endif
+ }
+ 
++bool RenderSceneBuffersRD::select_stock_ao_depth_4x(bool p_admitted) {
++	if (!p_admitted && !stock_ao_depth_4x_active) {
++		return false;
++	}
++	const NTKey active(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA);
++	const StringName parked_name = SNAME("stock_ao_ordinary_depth_msaa");
++	const NTKey parked(RB_SCOPE_BUFFERS, parked_name);
++	if (!p_admitted) {
++		// Allocation-free fallback. The original texture and its framebuffer dependencies
++		// have remained valid throughout the borrowed stock attachment's lifetime.
++		ERR_FAIL_COND_V(!named_textures.has(active) || !named_textures.has(parked), false);
++		SWAP(named_textures[active], named_textures[parked]);
++		free_named_texture(named_textures[parked]);
++		named_textures.erase(parked);
++		stock_ao_depth_4x_active = false;
++		return false;
++	}
++	if (stock_ao_depth_4x_active) {
++		return true;
++	}
++
++	RD *rd = RD::get_singleton();
++	if (!can_be_storage || texture_samples != RD::TEXTURE_SAMPLES_4 || view_count != 1 ||
++			scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || screen_space_aa != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED ||
++			use_taa || vrs_mode != RSE::VIEWPORT_VRS_DISABLED || rd->get_device_api_name() != "Vulkan" ||
++			!named_textures.has(active) || !named_textures[active].texture.is_valid()) {
++		return false;
++	}
++	RD::TextureFormat format = named_textures[active].format;
++	format.format = RD::DATA_FORMAT_D24_UNORM_S8_UINT;
++	format.usage_bits |= RDD::STOCK_SCENE_4X_ATTACHMENT_BIT;
++	if (!rd->texture_is_format_supported_for_usage(format.format, format.usage_bits)) {
++		return false;
++	}
++	ERR_FAIL_COND_V(named_textures.has(parked), false);
++	if (!create_texture_from_format(RB_SCOPE_BUFFERS, parked_name, format, RD::TextureView(), true).is_valid()) {
++		named_textures.erase(parked);
++		return false;
++	}
++	SWAP(named_textures[active], named_textures[parked]);
++	stock_ao_depth_4x_active = true;
++	return true;
++}
++
+ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_config) {
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+ 
+@@ -236,21 +280,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
+ 		if (!ldr_presentation_texture.is_valid()) {
+ 			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+ 		}
+-		// The private stock witness applies only to the ordinary single-camera Forward+ depth target.
+-		RD::DataFormat depth_format = get_depth_format(false, true, can_be_storage);
+-		uint32_t depth_usage = get_depth_usage_bits(false, true, can_be_storage);
+-		static const bool request_stock_sample_positions = OS::get_singleton()->get_environment("NWN_STOCK_VK_MSAA_4X_ORACLE") == "1";
+-		if (request_stock_sample_positions && can_be_storage && texture_samples == RD::TEXTURE_SAMPLES_4 &&
+-				view_count == 1 && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF &&
+-				screen_space_aa == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED && !use_taa &&
+-				vrs_mode == RSE::VIEWPORT_VRS_DISABLED && rd->get_device_api_name() == "Vulkan") {
+-			const uint32_t stock_usage = depth_usage | RDD::STOCK_SCENE_4X_ATTACHMENT_BIT;
+-			if (rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D24_UNORM_S8_UINT, stock_usage)) {
+-				depth_format = RD::DATA_FORMAT_D24_UNORM_S8_UINT;
+-				depth_usage = stock_usage;
+-			}
+-		}
+-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, depth_format, depth_usage, texture_samples, Size2i(), 0, 1, true, true);
++		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+ 	}
+ 
+ 	// VRS (note, our vrs object will only be set if VRS is supported)
+@@ -546,6 +576,9 @@ Size2i RenderSceneBuffersRD::get_texture_slice_size(const StringName &p_context,
+ }
+ 
+ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
++	if (p_context == RB_SCOPE_BUFFERS) {
++		stock_ao_depth_4x_active = false;
++	}
+ 	Vector<NTKey> to_free; // free these
+ 
+ 	// Find all entries for our context, we don't want to free them yet or our loop fails.
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+@@ -98,6 +98,7 @@ private:
+ 	bool use_taa = false;
+ 	bool use_debanding = false;
+ 	RD::TextureSamples texture_samples = RD::TEXTURE_SAMPLES_1;
++	bool stock_ao_depth_4x_active = false;
+ 
+ 	// Named Textures
+ 
+@@ -201,6 +202,8 @@ public:
+ 	RSE::ViewportVRSMode get_vrs_mode() { return vrs_mode; }
+ 
+ 	void cleanup();
++	bool select_stock_ao_depth_4x(bool p_admitted);
++	bool is_using_stock_ao_depth_4x() const { return stock_ao_depth_4x_active; }
+ 	virtual void configure(const RenderSceneBuffersConfiguration *p_config) override;
+ 	void configure_for_reflections(const Size2i p_reflection_size);
+ 	virtual void set_fsr_sharpness(float p_fsr_sharpness) override;
+diff --git a/servers/rendering/nwn_stock_tile_draw_frame.h b/servers/rendering/nwn_stock_tile_draw_frame.h
+--- a/servers/rendering/nwn_stock_tile_draw_frame.h
++++ b/servers/rendering/nwn_stock_tile_draw_frame.h
+@@ -26,6 +26,8 @@ struct Packet {
+ 	LocalVector<Occurrence> dynamic_opaque;
+ 	LocalVector<Occurrence> dynamic_alpha;
+ 	uint64_t frame = 0;
++	RID raw_ao_effect;
++	Variant raw_ao_compatible_effects;
+ };
+ 
+ struct CameraFrustumProof {
+@@ -178,4 +180,27 @@ bool decode(const Dictionary &p_packet, const Object *p_buffers, RID p_viewport,
+ 	return true;
+ }
+ 
++inline void admit_raw_ao_offer(const Variant &p_offer, const Dictionary &p_present, Packet &r_packet) {
++	if (p_offer.get_type() != Variant::DICTIONARY || int64_t(p_present.get("version", -1)) != 2 ||
++			!r_packet.caps.is_empty() || !r_packet.fades.is_empty() ||
++			!r_packet.dynamic_opaque.is_empty() || !r_packet.dynamic_alpha.is_empty()) {
++		return;
++	}
++	const Dictionary offer = p_offer;
++	const Variant version = offer.get("version", Variant());
++	const Variant frame = offer.get("frame", Variant());
++	const Variant scope = offer.get("scope", Variant());
++	const Variant effect = offer.get("effect", Variant());
++	const Variant compatible = offer.get("compatible_effects", Variant());
++	if (!offer.is_read_only() || version.get_type() != Variant::INT || int64_t(version) != 1 ||
++			frame.get_type() != Variant::INT || uint64_t(int64_t(frame)) != r_packet.frame ||
++			scope.get_type() != Variant::DICTIONARY || scope != p_present.get("scope", Variant()) ||
++			effect.get_type() != Variant::RID || !RID(effect).is_valid() ||
++			compatible.get_type() != Variant::ARRAY || !Array(compatible).is_read_only()) {
++		return;
++	}
++	r_packet.raw_ao_effect = RID(effect);
++	r_packet.raw_ao_compatible_effects = compatible;
++}
++
+ } // namespace NwnStockTileDraw
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -51,6 +51,28 @@
+ using namespace RendererSceneRenderImplementation;
+ 
+ namespace {
++bool stock_raw_ao_effect_ready(const RenderDataRD *p_data, const Ref<RenderSceneBuffersRD> &p_buffers,
++		const NwnStockTileDraw::Packet &p_packet) {
++	if (!p_packet.raw_ao_effect.is_valid() || !p_data->compositor.is_valid() ||
++			(p_data->render_region != Rect2i() && p_data->render_region != Rect2i(Point2i(), p_buffers->get_internal_size()))) {
++		return false;
++	}
++	const RendererCompositorStorage *storage = RendererCompositorStorage::get_singleton();
++	if (!storage->is_compositor(p_data->compositor)) {
++		return false;
++	}
++	const Array approved = p_packet.raw_ao_compatible_effects;
++	bool found_ao = false;
++	for (const RID effect : storage->compositor_get_compositor_effects(p_data->compositor)) {
++		if (effect == p_packet.raw_ao_effect) {
++			found_ao = storage->compositor_effect_get_callback_type(effect) == RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER;
++		} else if (!approved.has(effect)) {
++			return false;
++		}
++	}
++	return found_ao;
++}
++
+ struct StockShadowPhases {
+ 	static constexpr int64_t VERSION = 1;
+ 	enum Phase : int { DYNAMIC, RETAINED };
+@@ -1880,6 +1902,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+ 	}
+ 	bool is_reflection_probe = p_render_data->reflection_probe.is_valid();
++	const auto *stock_packet = NwnStockTileDraw::active_packet;
++	const bool pending_stock_ao_depth = rb_data.is_valid() && !is_reflection_probe && stock_packet != nullptr &&
++			p_render_data->render_buffers.ptr() == stock_packet->buffers && stock_packet->raw_ao_effect.is_valid() &&
++			rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X &&
++			stock_raw_ao_effect_ready(p_render_data, rb, *stock_packet);
++	if (!is_reflection_probe && !pending_stock_ao_depth && rb->is_using_stock_ao_depth_4x()) {
++		rb->select_stock_ao_depth_4x(false);
++	}
+ 
+ 	static const int texture_multisamples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };
+ 
+@@ -2057,8 +2087,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 			global_pipeline_data_required.use_multiview = true;
+ 		}
+ 
+-		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+-		color_only_framebuffer = rb_data->get_color_only_fb();
++		if (!pending_stock_ao_depth) {
++			color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
++			color_only_framebuffer = rb_data->get_color_only_fb();
++		}
+ 		samplers = rb->get_samplers();
+ 	}
+ 
+@@ -2084,7 +2116,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 	uint32_t fade_count = 0;
+ 	LocalVector<float> occurrence_alphas;
+ 	bool stock_draw_order_admitted = false;
+-	const auto *stock_packet = NwnStockTileDraw::active_packet;
+ 	if (stock_packet != nullptr && rb_data.is_valid() && p_render_data->render_buffers.ptr() == stock_packet->buffers && !is_reflection_probe) {
+ 		HashSet<RenderGeometryInstance *> requested;
+ 		for (const auto &row : stock_packet->caps) {
+@@ -2225,6 +2256,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		}
+ 		p_render_data->render_buffers->set_meta(SNAME("nwn_stock_tile_draw_receipt_v1"), record);
+ 	}
++	if (pending_stock_ao_depth) {
++		rb->select_stock_ao_depth_4x(stock_draw_order_admitted && alpha_list.elements.is_empty());
++		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
++		color_only_framebuffer = rb_data->get_color_only_fb();
++	}
++
+ 	if (occurrence_alphas.is_empty()) {
+ 		alpha_list.sort_by_reverse_depth_and_priority();
+ 		ordinary_alpha_count = alpha_list.elements.size();
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -2818,6 +2818,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
+ 		if (raw_packet.get_type() == Variant::DICTIONARY && p_xr_interface.is_null() &&
+ 				NwnStockTileDraw::decode(raw_packet, stock_buffers.ptr(), p_viewport, stock_buffers->get_render_target(), p_scenario,
+ 						p_camera, resolve_stock_part, stock_tile_packet)) {
++			NwnStockTileDraw::admit_raw_ao_offer(stamped.get("stock_raw_ao", Variant()), raw_packet, stock_tile_packet);
+ 			verified_packet = &stock_tile_packet;
+ 		} else {
+ 			Dictionary rejected;

@@ -3,6 +3,9 @@ extends PanelContainer
 signal request(message: Dictionary)
 var native_skin
 const Text = preload("res://systems/server_text.gd")
+const LOG_WEEKDAYS := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const LOG_MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+var chat_window_logging_enabled: Callable
 var messages: RichTextLabel
 var system_messages: RichTextLabel
 var entry: LineEdit
@@ -98,6 +101,8 @@ func append_message(message: Dictionary) -> void:
 			indices.append(index)
 	if indices.size() > history_limit:
 		rows.remove_at(indices[0])
+	if chat_window_logging_enabled.is_valid() and chat_window_logging_enabled.call():
+		log_chat_window_row(row)
 	if native_skin!=null: native_skin.receive_row(row); return
 	# Rebuild only on a received message; history is bounded independently.
 	messages.clear()
@@ -112,6 +117,22 @@ func append_message(message: Dictionary) -> void:
 		var fallback := Color.html(color) if color.length() == 7 and color.begins_with("#") and color.substr(1).is_valid_hex_number(false) else Color(0.9, 0.88, 0.78)
 		Text.append(target, item.get("rich", {"text": item.get("text", "")}), fallback)
 		Text.append(target, {"text": "\n"})
+
+func log_chat_window_row(row: Dictionary) -> void:
+	# Stock AppendToMsgBuffer logs once per insertion before pane filtering.
+	# The stored rich text already separates the color codes from the body.
+	var body: Dictionary = row.get("rich", {})
+	var line := str(body.get("text", row.get("text", "")))
+	var name: Dictionary = row.get("name", {})
+	var speaker := str(name.get("text", ""))
+	if not speaker.is_empty() or (row.get("nativeNameResolved", false) and not row.system):
+		line=speaker+": "+line
+	print("[CHAT WINDOW TEXT] [%s] %s" % [log_timestamp(),line])
+
+static func log_timestamp() -> String:
+	var local := Time.get_datetime_dict_from_system()
+	return "%s %s %2d %02d:%02d:%02d" % [LOG_WEEKDAYS[local.weekday], LOG_MONTHS[local.month-1],
+		local.day, local.hour, local.minute, local.second]
 
 func blocks_pointer(point: Vector2) -> bool:
 	return native_skin.blocks_pointer(point) if native_skin!=null else visible and get_global_rect().has_point(point)

@@ -2,15 +2,19 @@ extends RefCounted
 # Native retail ovr.bif fslit / material / lighting / config, ordinary unmapped
 # fragment-lit material at quality 1/2. Base archive and quality-0 vertex paths
 # are different policies; do not substitute those equations for this revision.
-static func reflection_code() -> String:
+static func reflection_code(named_anisotropy: bool=false) -> String:
+	var filter := "filter_linear_mipmap_anisotropic" if named_anisotropy else "filter_linear_mipmap"
 	return """
 #ifdef NWN_CUBE_REFLECTION
-uniform samplerCube native_reflection_map : filter_linear_mipmap;
+uniform samplerCube native_reflection_map : %s;
 #elif defined(NWN_NAMED_REFLECTION)
-uniform sampler2D native_reflection_map : filter_linear_mipmap,repeat_disable;
+uniform sampler2D native_reflection_map : %s,repeat_disable;
 #endif
 global uniform samplerCube nwn_native_environment_cube;
 global uniform bool nwn_native_environment_is_cube;
+global uniform bool nwn_native_environment_anisotropic;
+global uniform sampler2D nwn_native_environment_filtered : filter_linear_mipmap_anisotropic;
+global uniform samplerCube nwn_native_environment_cube_filtered : filter_linear_mipmap_anisotropic;
 vec2 nwn_standard_environment_uv(vec3 normal,vec3 position_view){
  vec2 reflect_uv=normal.xy/(1.0+abs(normal.z));
  reflect_uv+=0.5*(position_view.xy/(-position_view.z+0.2));
@@ -22,18 +26,31 @@ vec3 nwn_cube_direction(vec3 world_reflection){
 vec3 nwn_sample_scene_environment(vec3 view,vec3 normal,mat3 view_to_world,vec2 uv,float lod){
  if(nwn_native_environment_is_cube){
   vec3 direction=nwn_cube_direction(view_to_world*reflect(-view,normal));
+  if(nwn_native_environment_anisotropic){return texture(nwn_native_environment_cube_filtered,direction).rgb;}
   return texture(nwn_native_environment_cube,direction).rgb;
  }
+ if(nwn_native_environment_anisotropic){return texture(nwn_native_environment_filtered,uv,lod).rgb;}
  return texture(nwn_native_environment,uv,lod).rgb;
 }
-"""
-static func code(quality: int) -> String:
-	return "#define NWN_STANDARD_QUALITY "+str(clampi(quality,1,2))+"\n"+reflection_code()+"""
-varying vec3 nwn_specular_color;
+""" % [filter,filter]
+static func code(quality: int,named_anisotropy: bool=false,stock_normal: bool=false,packed_terms: bool=false) -> String:
+	# These values all travel from fragment to light at the same precision.
+	# A mapped native-surface program also needs its authored tangent frame.
+	var terms:="""
 varying float nwn_specularity;
 varying float nwn_environment_specularity;
 varying float nwn_roughness;
 varying float nwn_effective_alpha;
+"""
+	if packed_terms:
+		terms="""
+varying vec4 nwn_standard_surface_terms;
+#define nwn_specularity nwn_standard_surface_terms.x
+#define nwn_environment_specularity nwn_standard_surface_terms.y
+#define nwn_roughness nwn_standard_surface_terms.z
+#define nwn_effective_alpha nwn_standard_surface_terms.w
+"""
+	return "#define NWN_STANDARD_QUALITY "+str(clampi(quality,0 if stock_normal else 1,2))+"\n"+reflection_code(named_anisotropy)+"\nvarying vec3 nwn_specular_color;"+terms+"""
 varying vec2 nwn_environment_uv;
 varying vec3 nwn_environment_rgb;
 float nwn_fresnel(float cosine){
@@ -71,6 +88,8 @@ float nwn_standard_specular(vec3 normal,vec3 light,vec3 view,float ndotl){
  base*=1.0/mix(ndotv,1.0,nwn_roughness);
  distribution*=mix(nwn_specularity,1.0,nwn_fresnel(vdoth));
  distribution*=1.0/mix(ndotl,1.0,nwn_roughness);
+ #elif NWN_STANDARD_QUALITY==0
+ distribution*=nwn_specularity;
  #else
  distribution*=nwn_environment_specularity;
  #endif
@@ -84,7 +103,9 @@ float nwn_standard_environment_scale(){
  return value;
 }
 """
-static func vertex_code() -> String:
+static func vertex_code(stock_reflection: bool=false) -> String:
+	if stock_reflection:
+		return "nwn_environment_uv=nwn_standard_environment_uv(mat3(MODELVIEW_MATRIX)*NORMAL,(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
 	return "nwn_environment_uv=nwn_standard_environment_uv(normalize(MODELVIEW_NORMAL_MATRIX*NORMAL),(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
 static func fragment_code() -> String:
 	# Godot requires fragment->light varying writes in fragment() itself.
@@ -94,7 +115,7 @@ static func fragment_code() -> String:
 #ifdef NWN_REFLECTION_ALPHA
  float reflection=1.0-texel.a;
  nwn_specularity=mix(0.04,0.98,min(reflection*8.0,1.0));
- #if NWN_STANDARD_QUALITY>1
+ #if NWN_STANDARD_QUALITY>1 || defined(NWN_STOCK_MAPPED_REFLECTION)
  nwn_roughness=mix(0.55,0.125,min(reflection*2.5,1.0));
  #else
  nwn_roughness=mix(0.55,0.175,min(reflection*2.5,1.0));
@@ -103,17 +124,24 @@ static func fragment_code() -> String:
  float nwn_ndotv=dot(NORMAL,VIEW);
  if(nwn_ndotv<0.0){NORMAL=normalize(NORMAL-nwn_ndotv*VIEW);nwn_ndotv=0.0;}
  nwn_environment_specularity=nwn_specularity;
+#if NWN_STANDARD_QUALITY>0
  nwn_environment_specularity=mix(mix(nwn_environment_specularity,1.0,nwn_fresnel(nwn_ndotv)),nwn_environment_specularity,sqrt(nwn_roughness));
+#endif
  vec3 nwn_albedo=ALBEDO*native_diffuse;
  nwn_specular_color=vec3(min(1.0,max(nwn_albedo.r,max(nwn_albedo.g,nwn_albedo.b))/pow(0.5,2.2)));
 #ifdef NWN_REFLECTION_ALPHA
+#ifdef NWN_STOCK_REFLECTION_METAL
+ float specularity_squared=nwn_specularity*nwn_specularity;
+ float nwn_metallicness=clamp(specularity_squared/(0.04+0.96*specularity_squared),0.0,1.0);
+#else
  float nwn_metallicness=clamp(10.0*(nwn_specularity-0.04),0.0,1.0);
+#endif
  nwn_specular_color=mix(nwn_specular_color,nwn_albedo,nwn_metallicness);
  nwn_effective_alpha=native_alpha;
 #else
  nwn_effective_alpha=texel.a*native_alpha;
 #endif
- #if NWN_STANDARD_QUALITY>1
+ #if NWN_STANDARD_QUALITY>1 || defined(NWN_STOCK_NORMAL_DRAW)
  vec2 nwn_sample_uv=nwn_standard_environment_uv(NORMAL,VERTEX);
  #else
  vec2 nwn_sample_uv=nwn_environment_uv;

@@ -6,9 +6,14 @@ const Plan=preload("res://systems/native_data/character_sheet_layout.gd")
 const Text=preload("res://systems/server_text.gd")
 const Entry=preload("res://systems/record_entry.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
+const DialogFonts=preload("res://systems/native_data/popup_caption_state.gd")
 const PAGE_FOOTER_INSET:=11.0 # In-game CPanelCharSheet resize callback14088aa90.
+const DETAIL_ROW_HEIGHT:=20 # CCharPageChar1409b3440 sets CGuiListBox's item height.
+const DETAIL_CAPTION_COLOR:=Color8(170,170,170)
 var panel
 var frame
+var detail_fonts
+var detail_font: String
 var text_owner
 var assets
 var models: Dictionary={}
@@ -34,18 +39,25 @@ var icon_catalog
 var ui_assets
 var icon_warm_targets: Array=[]
 var prewarmed_page_keys: Array=[]
-func configure(target,catalog,cache_path: String,text,painter) -> void:
+func configure(target,catalog,cache_path: String,text,painter,dialog_fonts=null,large_dialog_font: bool=false) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text; icon_catalog=catalog; ui_assets=catalog.ui_asset_owner()
+	detail_fonts=dialog_fonts if dialog_fonts!=null else frame.fonts
+	set_large_dialog_font(large_dialog_font)
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(func():if not panel.visible: stop_resize())
 	for name in Plan.RESOURCES:
 		var id: int=assets.request(name,2002,"actor-model" if name=="scrollbar_simple" else "mdl-original")
 		if id<0: failure=str(assets.failure); return
 		jobs[id]=name
-	if frame.fonts.has_method("request"):
-		for font in ["fnt_galahad14","ttf fnt_default 14"]: frame.fonts.request(font)
+	if frame.fonts.has_method("request"): frame.fonts.request("fnt_galahad14")
 	for ability in ["str","dex","con","int","wis","cha"]:
 		var icon:=TextureRect.new(); add_child(icon); icon.hide(); icon_warm_targets.append(icon); frame.art.bind(icon,"gui_chrsht_"+ability)
+func set_large_dialog_font(large: bool) -> void:
+	var choice:=DialogFonts.font_name(large)
+	if closed or detail_font==choice: return
+	detail_font=choice
+	detail_fonts.request(choice)
+	if layout_ready and panel.wanted and panel.page==0 and not panel.state.is_empty(): panel.render()
 func _process(_delta: float) -> void:
 	if closed: return
 	if panel.wanted and not requested: requested=true
@@ -79,9 +91,11 @@ func current_icon_bindings() -> Dictionary:
 func current_icon_names() -> Array: return current_icon_bindings().values()
 func art_failure() -> String:
 	var font_failures: Variant=frame.fonts.get("failed")
-	if font_failures is Dictionary:
-		for name in ["fnt_galahad14","ttf fnt_default 14"]:
-			if font_failures.has(name): return "Original character-sheet font could not be prepared: "+name
+	if font_failures is Dictionary and font_failures.has("fnt_galahad14"):
+		return "Original character-sheet font could not be prepared: fnt_galahad14"
+	var dialog_failures: Variant=detail_fonts.get("failed")
+	if panel.page==0 and dialog_failures is Dictionary and dialog_failures.has(detail_font):
+		return "Original character-sheet font could not be prepared: "+detail_font
 	for key in prewarmed_page_keys:
 		if frame.art.failed.has(key): return "Original character-sheet page could not be prepared: "+str(key)
 	for data in image_requests.values():
@@ -103,9 +117,8 @@ func art_failure() -> String:
 	return ""
 func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or panel.state.is_empty(): return false
-	if frame.fonts.has_method("request"):
-		for name in ["fnt_galahad14","ttf fnt_default 14"]:
-			if not frame.fonts.fonts.has(name): return false
+	if frame.fonts.has_method("request") and not frame.fonts.fonts.has("fnt_galahad14"): return false
+	if panel.page==0 and not detail_fonts.fonts.has(detail_font): return false
 	for key in prewarmed_page_keys:
 		if not frame.art.textures.has(key): return false
 	for data in image_requests.values():
@@ -155,7 +168,7 @@ func activate() -> void:
 	window_height=definition.size.y
 	stage=control(panel,Rect2(Vector2.ZERO,definition.size)); stage.clip_contents=true
 	image("pnl_chrsht",stage,definition.models.pnl_chrsht.bounds)
-	frame.label(panel.heading,{"rect":definition.title,"caption":Plan.CAPTION},stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
+	frame.label(panel.heading,{"rect":definition.title,"caption":Plan.LEFT_CAPTION},stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
 	frame.button(panel.close_button,definition.close,stage,models,false)
 	var group:=ButtonGroup.new()
 	for index in 3:
@@ -193,12 +206,16 @@ func scroll(key: String,resource: String,parent: Control,offset: Vector2,font: S
 		model.hooks.text1.y=height; model.hooks.scrollmax.y=height-14
 	var rect:=Plan.box(model,"text0","text1",offset)
 	var target: ScrollContainer=panel.scroll_box(key,Vector2.ZERO); parent.add_child(target); target.position=rect.position; target.size=rect.size; target.size_flags_horizontal=Control.SIZE_FILL; target.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
-	var bar:=Bar.new(); parent.add_child(bar); bar.configure(frame,models,{"offset":offset,"model":model,"caption":{"AurString_Font":font}},target,20); bars.append(bar)
-	if height>=0: resizable_scrolls[key]={"scroll":target,"bar":bar,"entry":{"offset":offset,"model":model,"caption":{"AurString_Font":font}},"bottom":"text1"}
+	var caption:={"AurString_Font":font}
+	var entry:={"offset":offset,"model":model,"caption":caption}
+	var bar:=Bar.new(); parent.add_child(bar); bar.configure(frame,models,entry,target,DETAIL_ROW_HEIGHT); bars.append(bar)
+	if height>=0: resizable_scrolls[key]={"scroll":target,"bar":bar,"entry":entry,"bottom":"text1"}
 	return target
 func render() -> void:
 	if closed or not layout_ready: return
-	panel.set_caption(str(panel.state.model.get("name","—"))); panel.notice.hide()
+	var record_title: String=text_owner.raw({"strRef":0xf182})
+	if record_title.is_empty(): record_title="Character Record"
+	panel.set_caption(record_title+", "+str(panel.state.model.get("name","—"))); panel.notice.hide()
 	for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	image(background,page_root,Rect2(0,0,definition.size.x,background_height),"gui_boxes_ingame",Rect2(0,0,definition.size.x,background_height))
@@ -210,15 +227,20 @@ func statistics() -> void:
 	picture("portrait",Rect2(1,0,128,200),page_root)
 	# The shield is a separate original texture layer; never stretch the tall page.
 	image("pnl_chrsht_char",page_root,Rect2(3,211,32,32),"gui_shield",Rect2(3,211,32,32))
-	var lines: String=str(model.get("race",""))+", "+str(model.get("alignment",""))+"\n"
-	for item in model.get("classes",[]): lines+=str(item)+"\n"
-	label("race",lines,Plan.box(layout,"racealignclass0","racealignclass1"),page_root)
+	var race: String=str(model.get("race",""))
+	var alignment: String=str(model.get("alignment",""))
+	var lines:=PackedStringArray()
+	if not race.is_empty() or not alignment.is_empty():
+		lines.append(", ".join([race,alignment]) if not race.is_empty() and not alignment.is_empty() else race+alignment)
+	for item in model.get("classes",[]): lines.append(str(item))
+	if not model.get("classes",[]).is_empty(): lines.append("")
+	label("race","\n".join(lines),Plan.box(layout,"racealignclass0","racealignclass1"),page_root,Plan.LEFT_CAPTION)
 	var names: Dictionary={"STR":["strength",0x87],"DEX":["dexterity",0x85],"CON":["constitution",0x84],"INT":["intelligence",0x86],"WIS":["wisdom",0x88],"CHA":["charisma",0x83]}
 	for row in model.get("abilities",[]):
 		var key:=str(row.key).to_upper()
 		if not names.has(key): continue
 		var prefix:=key.to_lower(); var long_name: String=names[key][0]
-		label(prefix+"label",text_owner.raw({"strRef":names[key][1]}),Plan.box(layout,"l"+long_name+"0","l"+long_name+"1"),page_root)
+		label(prefix+"label",text_owner.raw({"strRef":names[key][1]}),Plan.box(layout,"l"+long_name+"0","l"+long_name+"1"),page_root,Plan.LEFT_CAPTION)
 		for field in ["score","modifier"]:
 			var hook: String=prefix+("stat" if field=="score" else "mod")
 			var target:=label(prefix+field,panel.value(row.get(field)),Plan.box(layout,hook+"0",hook+"1"),page_root)
@@ -226,13 +248,18 @@ func statistics() -> void:
 			if adjustment!=0: target.add_theme_color_override("font_color",preload("res://systems/native_data/character_record_values.gd").tone(adjustment))
 		picture("ability:"+str(row.key),Rect2(layout.hooks[prefix+"icon"]-Vector2(8,8),Vector2(16,16)),page_root)
 	for pair in [["armorclass",panel.value(model.get("armorClass"))],["hitpoints",panel.value(model.get("currentHP"))+"/"+panel.value(model.get("maximumHP"))],["lac",text_owner.raw({"strRef":0x141})],["lhp",text_owner.raw({"strRef":0x140})],["experience",str(model.get("labels",{}).get("experience","Experience"))+": "+panel.value(model.get("experience"))],["nextlevel",str(model.get("labels",{}).get("nextLevel","Next level"))+": "+panel.value(model.get("nextExperience"))]]:
-		label(pair[0],pair[1],Plan.box(layout,pair[0]+"0",pair[0]+"1"),page_root)
-	var details:=scroll("details","ctl_chrsht_lstbx",page_root,layout.hooks.list,"ttf fnt_default 14",maxf(1,page_root.size.y-layout.hooks.list.y-PAGE_FOOTER_INSET))
-	var text:=Text.label({},details.size.x); details.add_child(text); text.custom_minimum_size.x=details.size.x; text.size_flags_horizontal=Control.SIZE_EXPAND_FILL; frame.font_style(text,{"AurString_Font":"ttf fnt_default 14"})
+		var caption:=Plan.LEFT_CAPTION if pair[0] in ["lac","lhp","experience","nextlevel"] else Plan.CAPTION
+		label(pair[0],pair[1],Plan.box(layout,pair[0]+"0",pair[0]+"1"),page_root,caption)
+	var details:=scroll("details","ctl_chrsht_lstbx",page_root,layout.hooks.list,"",maxf(1,page_root.size.y-layout.hooks.list.y-PAGE_FOOTER_INSET))
+	var text:=Text.label({},details.size.x); details.add_child(text)
+	text.set_meta("native_text_color",Color.WHITE)
+	text.add_theme_color_override("default_color",Color.WHITE)
+	text.add_theme_constant_override("line_separation",DETAIL_ROW_HEIGHT-detail_font.get_slice(" ",2).to_int())
+	detail_fonts.bind(text,detail_font)
 	var spans: Array=[]
 	for row in model.get("details",[]):
 		if not spans.is_empty(): spans.append({"text":"\n"})
-		if str(row.get("label","")).length()>0: spans.append({"text":str(row.label).strip_edges().trim_suffix(":")+": "})
+		if str(row.get("label","")).length()>0: spans.append({"text":str(row.label).strip_edges().trim_suffix(":")+": ","color":"#"+DETAIL_CAPTION_COLOR.to_html(false)})
 		spans.append_array(row.get("parts",[{"text":panel.value(row.get("value"))}]))
 	Text.set_text(text,{"spans":spans})
 func entries() -> void:
@@ -254,7 +281,7 @@ func entries() -> void:
 		frame.button(button,Plan.entry(definition.models,resource,origin),rows,models,false,true); button.toggle_mode=true; button.button_group=group
 		var local: Vector2=-row_model.bounds.position
 		var icon:=picture("entry:"+str(int(row.entryId)),Rect2(local+row_model.hooks.icon-Vector2(16,16),Vector2(32,32)),button); button.image=icon
-		label("entry:"+str(row.entryId),str(row.name),Rect2(local+row_model.hooks.text-Vector2(0,17),Vector2(250 if panel.page==1 else 280,34)),button,{"AurString_Font":"fnt_galahad14","AurString_AlignH":0.0,"AurString_AlignV":0.5})
+		label("entry:"+str(row.entryId),str(row.name),Rect2(local+row_model.hooks.text-Vector2(0,17),Vector2(250 if panel.page==1 else 280,34)),button,Plan.LEFT_CAPTION)
 		if row.has("value"): label("value:"+str(row.entryId),str(int(row.value)),Rect2(local+row_model.hooks.value-Vector2(16,17),Vector2(33,34)),button)
 		panel.entry_nodes[int(row.entryId)]=button
 		if int(row.id)==int(panel.selected.get(str(panel.page),-1)): panel.select_entry(int(row.entryId))

@@ -85,12 +85,24 @@ export class ServerBrowserService{
   if(this.tab==='Internet'&&this.policy.internet&&!this.internetLoaded&&this.now()>=this.refreshReadyAt)await this.refreshInternet();
   else await this.render();
  }
+ async saveDefaultPlayerName(name){
+  const saved=await this.store.profile(name);
+  if(this.closed)return saved.profileDefault;
+  this.saved=saved;
+  if(!this.loginProfile&&this.playerName===null){
+   this.profileName=name||undefined;
+   this.direct={...this.direct,name};
+   if(this.lastAttempt)this.lastAttempt={...this.lastAttempt,name};
+  }
+  if(this.owned()&&!this.busy)await this.render();
+  return saved.profileDefault;
+ }
  async adoptLoginProfile(status,publish=true){
   if(!Object.hasOwn(status,'activeProfileId'))return;
   const previous=this.activeLoginProfileId;this.activeLoginProfileId=status.activeProfileId;
   this.loginProfile=(status.loginProfiles??[]).find(p=>p.id===status.activeProfileId)??null;
   if(this.loginProfile){this.profileName=this.loginProfile.playerName;this.direct={...this.direct,name:this.profileName};if(this.lastAttempt)this.lastAttempt={...this.lastAttempt,name:this.profileName};}
-  else if(previous!=null){this.profileName=undefined;const name=this.saved?.profileDefault||this.saved?.last?.name||'';this.direct={...this.direct,name};if(this.lastAttempt)this.lastAttempt={...this.lastAttempt,name};}
+  else if(previous!=null){this.profileName=undefined;const name=this.playerName?.trim()??this.saved?.profileDefault??'';this.direct={...this.direct,name};if(this.lastAttempt)this.lastAttempt={...this.lastAttempt,name};}
   if(publish&&this.owned()&&!this.busy)await this.render();
  }
  async refreshInternet(){

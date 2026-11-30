@@ -34,7 +34,7 @@ func _begin_entity()->void:
 	var rig:=Node3D.new();rig.name="NativeSkeletalRig" if skeletal else "ModelRig"
 	rig.hide();owner.add_child(rig)
 	var nodes: Array[Node3D]=[]
-	entry={"root":rig,"nodes":nodes,"parents":[],"models":[],"animated_models":[],"skins":[],"attachments":source.get("attachments",[]),"clip_map":source.get("clipMap",{}),"side_maps":source.get("sideMaps",{}),"context":source.get("context",{}).duplicate(true),"body_type":int(source.get("bodyType",0)),"side":0,"loop_map":source.get("loopMap",{}),"animation":-1,"authored_names":[],"model_parts":[],"manual_poses":{},"model18":false if skeletal else bool(source.get("model18",false)),"model18_unavailable":false if skeletal else bool(source.get("model18Unavailable",false))}
+	entry={"root":rig,"nodes":nodes,"parents":[],"models":[],"animated_models":[],"compound_item_models":[],"skins":[],"attachments":source.get("attachments",[]),"clip_map":source.get("clipMap",{}),"side_maps":source.get("sideMaps",{}),"context":source.get("context",{}).duplicate(true),"body_type":int(source.get("bodyType",0)),"side":0,"loop_map":source.get("loopMap",{}),"animation":-1,"authored_names":[],"model_parts":[],"manual_poses":{},"model18":false if skeletal else bool(source.get("model18",false)),"model18_unavailable":false if skeletal else bool(source.get("model18Unavailable",false))}
 	if skeletal:
 		var skeleton:=Skeleton3D.new();skeleton.name="OriginalBones";rig.add_child(skeleton);entry.skeleton=skeleton;entry.bone_nodes={};entry.gpu_meshes=[];entry.conservative=AABB();entry.has_bounds=false
 	phase="nodes";index=0
@@ -53,7 +53,9 @@ func _model()->void:
 	if skeletal:binding.skeleton_target=entry.skeleton
 	var asset: Dictionary=data.assets[int(original.asset)];var model: Dictionary=owner._model(entry.root,entry.nodes,binding,asset)
 	model.asset_source=asset;model.part_source=binding;model.event_source=index==int(source.get("animationSource",0))
-	if model.player!=null:entry.animated_models.append(index)
+	if model.player!=null:
+		entry.animated_models.append(index)
+		if bool(original.get("compound_item_playback",false)):entry.compound_item_models.append(index)
 	entry.models.append(model);entry.model_parts.append(original.parts.duplicate());index+=1
 func _bone_node(part: int)->Node3D:
 	if not entry.bone_nodes.has(part):

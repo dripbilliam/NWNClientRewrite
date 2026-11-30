@@ -14,10 +14,13 @@ export function writeReliableFrame({kind=0,sequence=0,expected=0,compression=fal
  bytes[0]=77;view.setUint16(3,sequence,false);view.setUint16(5,(expected-1)&65535,false);
  bytes[7]=(bytes[7]&0x8f)|(kind<<4)|(compression?64:0);view.setUint16(1,nativeFrameChecksum(bytes),false);return bytes;
 }
-export function readReliableFrame(bytes){
+export function readReliableFrame(bytes,onChecksumMismatch=null){
  if(!isNetworkBytes(bytes)||bytes.length<12||bytes.length>65466||bytes[0]!==77)throw new Error('Invalid native reliable frame envelope');
  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
- if(view.getUint16(1,false)!==nativeFrameChecksum(bytes))throw new Error('Native reliable frame checksum mismatch');
+ if(view.getUint16(1,false)!==nativeFrameChecksum(bytes)){
+  try{onChecksumMismatch?.();}catch{/* Diagnostics cannot change frame rejection. */}
+  throw new Error('Native reliable frame checksum mismatch');
+ }
  const kind=(bytes[7]>>>4)&3;if(kind===3)throw new Error('Unsupported native reliable frame kind');
  return{kind,sequence:view.getUint16(3,false),acknowledgement:view.getUint16(5,false),highPriority:Boolean(bytes[7]&8),compression:Boolean(bytes[7]&64),bytes:Uint8Array.from(bytes)};
 }
