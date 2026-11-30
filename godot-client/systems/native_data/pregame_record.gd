@@ -24,21 +24,24 @@ static func source(document: Dictionary,stats: Dictionary) -> Dictionary:
 	result.merge(Details.source(document))
 	return result
 static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
-	var projection:=Skills.compute(source_data.get("stats",{}),tables)
-	var pending: Array=projection.get("dependencies",[]).duplicate()
-	if not tables.has("exptable"): pending.append("exptable")
+	var stats: Dictionary=source_data.get("stats",{})
+	var pending:=Skills.dependencies(stats,tables,false)
 	if not pending.is_empty(): return {"ready":false,"dependencies":pending,"errors":[]}
-	if not projection.get("ready",false): return {"ready":false,"dependencies":[],"errors":projection.get("errors",[])}
-	var details:=Details.compute(source_data,tables,projection.classes)
-	if not details.ready: return {"ready":false,"dependencies":details.dependencies,"errors":[]}
+	var gains:=Skills.class_gains(stats,tables)
+	if gains.is_empty(): return {"ready":false,"dependencies":[],"errors":["Pregame class stat-gain level exceeds original table storage."]}
+	var scores:=Skills.ability_scores(stats,tables,gains)
+	var classes: Array=stats.get("classes",[]).slice(0,8)
+	var details:=Details.compute(source_data,tables,classes)
+	pending.append_array(details.dependencies)
 	var level:=0
-	for item in projection.classes: level=(level+int(item.level))&255
+	for item in classes: level=(level+int(item.level))&255
 	var next_value: Variant=null
 	if level<40:
-		var raw: Variant=Values.field(Skills.row(tables,"exptable",level),"XP")
-		if raw==null or str(raw) in ["","****"]: return {"ready":false,"dependencies":[],"errors":["The active experience table has no next-level value."]}
-		next_value=Values.signed32(Skills.number({"XP":raw},"XP"))
+		if not tables.has("exptable"): pending.append("exptable")
+		else:
+			var raw: Variant=Values.field(Skills.row(tables,"exptable",level),"XP")
+			if raw!=null and str(raw) not in ["","****"]: next_value=Values.signed32(Skills.number({"XP":raw},"XP"))
 	var law:=int(source_data.get("lawChaos",15)); var good:=int(source_data.get("goodEvil",85))
 	var law_index:=2 if law<31 else 0 if law>69 else 1
 	var good_index:=2 if good<31 else 0 if good>69 else 1
-	return {"ready":true,"dependencies":[],"errors":[],"abilities":Values.abilities(projection.scores,[0,0,0,0,0,0],0,tables),"classes":projection.classes,"race":int(source_data.get("stats",{}).get("race",6)),"subrace":str(source_data.get("subrace","")),"alignmentRef":112+law_index*3+good_index,"armorClass":signed16(int(source_data.get("armorClass",0))),"currentHP":signed16(int(source_data.get("currentHP",0))),"maximumHP":signed16(int(source_data.get("maximumHP",0))),"experience":Values.signed32(int(source_data.get("experience",0))),"nextExperience":next_value,"nextMaximumRef":0x285f if level>=40 else -1,"details":details.entries,"native_only":true,"fullRecordParity":false}
+	return {"ready":true,"dependencies":pending,"errors":[],"abilities":Values.abilities(scores,[0,0,0,0,0,0],0,tables),"classes":classes,"race":int(stats.get("race",6)),"subrace":str(source_data.get("subrace","")),"alignmentRef":112+law_index*3+good_index,"armorClass":signed16(int(source_data.get("armorClass",0))),"currentHP":signed16(int(source_data.get("currentHP",0))),"maximumHP":signed16(int(source_data.get("maximumHP",0))),"experience":Values.signed32(int(source_data.get("experience",0))),"nextExperience":next_value,"nextMaximumRef":0x285f if level>=40 else -1,"details":details.entries,"native_only":true,"fullRecordParity":false}

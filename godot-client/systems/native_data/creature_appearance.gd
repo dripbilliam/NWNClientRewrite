@@ -39,7 +39,7 @@ func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, 
 		var name:=str(original_part.get("MODEL","")).to_lower().left(16)
 		if name in ["","****"]: continue
 		result.attachments.append({"model":name,"node":pair[2],"nativeVisualScope":pair[3],"paletteColors":colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
-func plan(object: Dictionary, tables: Dictionary) -> Dictionary:
+func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> Dictionary:
 	failure=""; warnings=[]
 	var data:=appearance(object)
 	if data.is_empty(): failure="Raw creature appearance is unavailable"; return {}
@@ -48,8 +48,7 @@ func plan(object: Dictionary, tables: Dictionary) -> Dictionary:
 	var colors: Array=[]
 	for name in ["Skin","Hair","Metal1","Metal2","Cloth1","Cloth2","Leather1","Leather2","Tattoo1","Tattoo2"]: colors.append(int(data.get("Color_"+name,0)))
 	var result:={"model":race,"parts":[],"paletteColors":colors,"sourceIndex":int(object.id),"attachments":[]}
-	var a: Dictionary=object.appearance; var cloak: Dictionary=equipped(object,64).get("item",{})
-	var cloak_parts: Array=cloak.get("parts",[]); var cloak_row:=row(tables,"cloakmodel",int(cloak_parts[0])) if not cloak_parts.is_empty() else {}
+	var a: Dictionary=object.appearance
 	if str(original.get("MODELTYPE",""))!="P":
 		append_tail_wings(result,a,original,tables,colors)
 		return result
@@ -85,6 +84,8 @@ func plan(object: Dictionary, tables: Dictionary) -> Dictionary:
 		var part:={"model":(str(result.model)+suffix).left(16),"fallbackModel":(str(result.fallbackModel)+suffix).left(16),"pltCandidates":candidates(result.model,result.fallbackModel,gender,pheno,suffix),"node":null if index==18 else anchor,"partIndex":index,"paletteColors":palette,"metalPalette":"pal_armor01"}
 		if index==18: part.nativeVisualScope=18
 		result.parts.append(part)
+	var cloak: Dictionary=equipped(object,64).get("item",{}) if render_cloaks else {}
+	var cloak_parts: Array=cloak.get("parts",[]); var cloak_row:=row(tables,"cloakmodel",int(cloak_parts[0])) if not cloak_parts.is_empty() else {}
 	var cloak_model:=int(cloak_row.get("MODEL",0))
 	if cloak_model>0:
 		var cloak_suffix:="_cloak_"+str(cloak_model).pad_zeros(3)

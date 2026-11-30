@@ -1,15 +1,26 @@
 extends Node
-# Original TGA bytes -> native worker decoder -> Godot hardware cursor. This
-# owner never moves/captures the pointer. Tests inject publication instead.
+# Original TGA bytes feed the same cursor selection in hardware and software.
+# This owner never moves or captures the pointer.
 const Policy=preload("res://systems/native_data/mouse_cursor.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Slot=preload("res://systems/inventory_slot.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 var publisher: Callable
 # Isolated test seam. Production leaves this empty and uses Input directly.
 var hardware_publisher: Callable
+var hardware_enabled := true
+var scale_override_enabled := false
+var scale_override := 1.0
+var publishing := true
+var software_pointer: Sprite2D
+var software_origin := Vector2.ZERO
+var software_anchor: Variant = null
+var blank_cursor: Image
 var cursor_images: Dictionary={}
 var ui
+var target_presentation_origin: Callable
+var target_preview_owner:=0
 var assets
 var jobs: Dictionary={}
 var images: Dictionary={}
@@ -21,12 +32,17 @@ var desired:=Policy.selection()
 var pressed:=false
 var focused:=false
 var installed:=false
+var drag_shapes_installed:=false
 var closed:=false
 var stamp:=""
 var failures: Array=[]
 var publications:=0
-func configure(owner,catalog,cache_path: String) -> void:
+func configure(owner,catalog,cache_path: String,menu_only: bool=false) -> void:
 	ui=owner; assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(prepared)
+	if menu_only:
+		ensure(1)
+		ensure(2)
+		return
 	jobs[assets.request("cursors",2017,"2da",{"immutable_source":true})]=-1
 	# Tiny stock cursor images are prepared independently of the rule-table gate.
 	# Custom00..99 remain demand loaded from the active catalog.
@@ -58,20 +74,54 @@ func select(value: Dictionary,down: bool=false) -> void:
 func world_pointer(hit: Dictionary,blocked: bool) -> void:
 	if closed: return
 	# Gameplay visibility disables this input owner during area loading.
-	if not is_processing_input(): select(Policy.selection(),pressed); return
+	if not is_processing_input():
+		clear_target_preview_hover()
+		select(Policy.selection(),pressed)
+		return
 	var desktop=ui.desktop
 	# GUI hover is resolved separately so slots win over the generic menu arrow.
-	if not is_instance_valid(desktop): select(Policy.selection(),pressed); return
+	if not is_instance_valid(desktop):
+		clear_target_preview_hover()
+		select(Policy.selection(),pressed)
+		return
 	if blocked:
+		clear_target_preview_hover()
 		var fallback: Dictionary=desktop.target_cursor(-1)
 		select(fallback if not fallback.is_empty() else Policy.selection(),pressed); return
 	var targeting: Dictionary=desktop.target_cursor(int(hit.get("id",-1)),not hit.is_empty())
+	if target_preview_owner==0: target_preview_owner=desktop.get_instance_id()
+	if SpellTargetVisual.has_activation(target_preview_owner):
+		present_target_preview(desktop,hit,targeting)
 	if not targeting.is_empty(): select(targeting,pressed); return
 	var player_ids: Array=[]
 	for entry in desktop.state.get("players",[]):
-		var player: Variant=entry[1] if entry is Array and entry.size()>1 else entry
-		if player is Dictionary: player_ids.append(int(player.get("objectId",player.get("character",{}).get("id",-1))))
+		var player_id:=Policy.Interaction.roster_current_object_id(entry)
+		if player_id>=0: player_ids.append(player_id)
 	select(Policy.world(hit,desktop.objects,desktop.actor_id,cursors,player_ids),pressed)
+func clear_target_preview_hover() -> void:
+	if target_preview_owner!=0: SpellTargetVisual.clear_hover(target_preview_owner)
+func present_target_preview(desktop,hit: Dictionary,targeting: Dictionary) -> void:
+	if not publishing or not focused or not targeting.get("valid",false) or not desktop.target_preview_scope_current():
+		clear_target_preview_hover()
+		return
+	var point: Variant=hit.get("position")
+	if not point is Vector3 or not point.is_finite():
+		clear_target_preview_hover()
+		return
+	var native_origin: Variant=null
+	if target_presentation_origin.is_valid():
+		var presented: Variant=target_presentation_origin.call()
+		if presented is Vector3 and presented.is_finite(): native_origin=Vector3(presented.x,-presented.z,presented.y)
+	if native_origin==null:
+		var replicated: Variant=desktop.actor().get("replicated",{}).get("position")
+		if replicated is Array and replicated.size()==3:
+			if (replicated[0] is float or replicated[0] is int) and (replicated[1] is float or replicated[1] is int) and (replicated[2] is float or replicated[2] is int):
+				native_origin=Vector3(replicated[0],replicated[1],replicated[2])
+	if not native_origin is Vector3:
+		clear_target_preview_hover()
+		return
+	var kind:=int(desktop.objects.get(int(hit.get("id",-1)),{}).get("objectType",2))
+	SpellTargetVisual.set_hover(kind,Vector3(point.x,-point.z,point.y),native_origin,target_preview_owner)
 func hovered_selection(control: Control,dragging: bool) -> Dictionary:
 	if not is_processing_input(): return Policy.selection()
 	while is_instance_valid(control):
@@ -86,10 +136,11 @@ func hovered_selection(control: Control,dragging: bool) -> Dictionary:
 		if not fallback.is_empty(): return fallback
 	return Policy.selection()
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouse: software_anchor=null
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT: pressed=event.pressed; stamp=""
 	if closed or not event is InputEventMouseButton or not event.pressed or not is_instance_valid(ui) or not is_instance_valid(ui.desktop): return
 	if event.button_index==MOUSE_BUTTON_RIGHT and not ui.desktop.target.is_empty():
-		ui.desktop.cancel_target(); get_viewport().set_input_as_handled()
+		ui.desktop.cancel_target(true); get_viewport().set_input_as_handled()
 	elif event.button_index==MOUSE_BUTTON_LEFT and target_slot(get_viewport().gui_get_hovered_control()): get_viewport().set_input_as_handled()
 func target_slot(control: Control) -> bool:
 	if not is_instance_valid(ui) or not is_instance_valid(ui.desktop) or ui.desktop.target.is_empty(): return false
@@ -101,32 +152,73 @@ func target_slot(control: Control) -> bool:
 		control=control.get_parent() as Control
 	return false
 func _process(_delta: float) -> void:
-	var began:=Timing.begin(); cursor_step(); Timing.finish("callback_mouse_cursor",began)
+	var began:=Timing.begin()
+	cursor_step()
+	if target_preview_owner!=0 and SpellTargetVisual.has_activation(target_preview_owner):
+		SpellTargetVisual.tick(Time.get_ticks_msec())
+	Timing.finish("callback_mouse_cursor",began)
 func cursor_step() -> void:
-	if closed: return
+	if closed or not publishing: return
 	var window:=get_window(); var point:=get_viewport().get_mouse_position()
+	if software_anchor!=null: point=software_anchor
 	var allowed:=window.has_focus() and not window.unfocusable and get_viewport().get_visible_rect().has_point(point)
 	if not allowed:
+		clear_target_preview_hover()
 		if installed: release()
 		focused=false; pressed=false; return
 	focused=true
-	var hover:=get_viewport().gui_get_hovered_control()
-	var value: Dictionary=hovered_selection(hover,get_viewport().gui_is_dragging()) if hover!=null else desired
-	var drag: Variant=get_viewport().gui_get_drag_data()
-	if drag is Dictionary and str(drag.get("kind", "")) in ["native-inventory-item","native-barter-item"]: value=Policy.selection(92,true)
+	var value:=desired
+	if software_anchor!=null:
+		value=Policy.selection()
+	else:
+		var hover:=get_viewport().gui_get_hovered_control()
+		if hover!=null: value=hovered_selection(hover,get_viewport().gui_is_dragging())
 	# Physical camera capture owns its cursor visibility; never force it visible.
-	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE: return
-	publish(value,pressed,float(window.content_scale_factor))
-func publish(value: Dictionary,down: bool,scale: float) -> void:
-	if closed: return
+	if Input.mouse_mode!=Input.MOUSE_MODE_VISIBLE:
+		clear_target_preview_hover()
+		if is_instance_valid(software_pointer): software_pointer.hide()
+		return
+	publish_for_pointer(value,get_viewport().gui_get_drag_data(),float(window.content_scale_factor))
+	if not hardware_enabled: place_software_pointer(point)
+func set_publishing(enabled: bool) -> void:
+	if publishing==enabled: return
+	publishing=enabled
+	if not enabled:
+		release()
+		pressed=false
+func set_hardware_enabled(enabled: bool) -> void:
+	if hardware_enabled==enabled: return
+	release()
+	hardware_enabled=enabled
+func set_scale_override(enabled: bool,value: float) -> void:
+	scale_override_enabled=enabled
+	# The native configuration callback stores the constrained double as float32.
+	scale_override=PackedFloat32Array([value])[0]
+func anchor_software_pointer(point: Vector2) -> void:
+	if hardware_enabled: return
+	software_anchor=point
+	place_software_pointer(point)
+func place_software_pointer(point: Vector2) -> void:
+	if hardware_enabled or not installed or not is_instance_valid(software_pointer): return
+	software_pointer.position=point+software_origin
+	software_pointer.show()
+func publish_for_pointer(value: Dictionary,drag: Variant,scale: float) -> void:
+	var item_drag: bool=drag is Dictionary and str(drag.get("kind","")) in ["native-inventory-item","native-barter-item"]
+	publish(Policy.selection(92,true) if item_drag else value,pressed,scale,item_drag)
+func publish(value: Dictionary,down: bool,scale: float,item_drag: bool=false) -> void:
+	if closed or not publishing: return
 	var id:=Policy.variant(int(value.id),bool(value.allow_pressed),down); ensure(id)
-	var key:="%s:%s:%s"%[id,scale,value.centered]
+	var effective_scale: float=1.0
+	if hardware_enabled:
+		effective_scale=scale_override if scale_override_enabled else scale
+	var key:="%s:%s:%s:%s"%[id,effective_scale,value.centered,item_drag]
 	if key==stamp: return
 	var present:=id if images.has(id) else 1
 	if not images.has(present): return
 	var publication_key:=key if present==id else "fallback:"+key
 	if stamp==publication_key: return
-	var geometry:=Policy.geometry(scale,bool(value.centered) if present==id else false)
+	var centered:=bool(value.centered) and present==id
+	var geometry:=Policy.geometry(effective_scale,centered)
 	var texture_key:="%s:%s"%[present,geometry.size]
 	if not cursor_images.has(texture_key):
 		while cursor_images.size()>=128:
@@ -141,17 +233,53 @@ func publish(value: Dictionary,down: bool,scale: float) -> void:
 	if publisher.is_valid():
 		if not textures.has(texture_key):textures[texture_key]=ImageTexture.create_from_image(cursor_images[texture_key])
 		packet.texture=textures[texture_key];publisher.call(packet)
-	else:publish_hardware(packet.image,packet.hotspot)
+	elif hardware_enabled:
+		publish_hardware(packet.image,packet.hotspot,item_drag)
+	else:
+		if not textures.has(texture_key): textures[texture_key]=ImageTexture.create_from_image(cursor_images[texture_key])
+		publish_software(textures[texture_key],centered)
 	installed=true; publications+=1; stamp=publication_key
-func publish_hardware(image: Image,hotspot: Vector2) -> void:
+func publish_software(texture: Texture2D,centered: bool) -> void:
+	if not is_instance_valid(software_pointer):
+		var layer:=CanvasLayer.new()
+		layer.layer=127
+		add_child(layer)
+		software_pointer=Sprite2D.new()
+		software_pointer.centered=false
+		layer.add_child(software_pointer)
+		software_pointer.hide()
+	if not installed:
+		# Replacing the system shapes with transparent pixels preserves both
+		# physical input and the camera controller's independent capture mode.
+		if blank_cursor==null: blank_cursor=Image.create_empty(1,1,false,Image.FORMAT_RGBA8)
+		publish_system_shapes(blank_cursor)
+	software_pointer.texture=texture
+	software_origin=Policy.software_origin(centered)
+func publish_system_shapes(image: Image) -> void:
+	for shape in range(Input.CURSOR_ARROW,Input.CURSOR_HELP+1):
+		set_hardware_shape(image,shape,Vector2.ZERO)
+func publish_hardware(image: Image,hotspot: Vector2,item_drag: bool=false) -> void:
 	for shape in [Input.CURSOR_ARROW,Input.CURSOR_POINTING_HAND,Input.CURSOR_HELP]:
-		if hardware_publisher.is_valid():hardware_publisher.call(image,shape,hotspot)
-		elif DisplayServer.get_name()!="headless":Input.set_custom_mouse_cursor(image,shape,hotspot)
+		set_hardware_shape(image,shape,hotspot)
+	# Godot changes to these shapes on each drag motion. Only our item drags
+	# own the pickup artwork for them, so restore the defaults when they end.
+	if item_drag or drag_shapes_installed:
+		for shape in [Input.CURSOR_CAN_DROP,Input.CURSOR_FORBIDDEN]:
+			set_hardware_shape(image if item_drag else null,shape,hotspot if item_drag else Vector2.ZERO)
+	drag_shapes_installed=item_drag
 	if not hardware_publisher.is_valid() and DisplayServer.get_name()!="headless":Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+func set_hardware_shape(image: Image,shape: Input.CursorShape,hotspot: Vector2) -> void:
+	if hardware_publisher.is_valid():hardware_publisher.call(image,shape,hotspot)
+	elif DisplayServer.get_name()!="headless":Input.set_custom_mouse_cursor(image,shape,hotspot)
 func release() -> void:
+	clear_target_preview_hover()
+	software_anchor=null
 	if installed:
 		if publisher.is_valid(): publisher.call({"reset":true})
-		else:publish_hardware(null,Vector2.ZERO)
+		elif hardware_enabled: publish_hardware(null,Vector2.ZERO)
+		else:
+			software_pointer.hide()
+			publish_system_shapes(null)
 	installed=false; stamp=""
 func snapshot() -> Dictionary:
 	return {"native_only":true,"prepared":images.size(),"pending":jobs.size(),"missing":missing.keys(),"failures":failures.duplicate(),"publications":publications,"desired":desired.duplicate(),"focused":focused,"full_cursor_parity":false}
@@ -160,4 +288,5 @@ func close() -> void:
 	closed=true; release()
 	if is_instance_valid(assets): assets.close()
 	jobs.clear(); images.clear(); textures.clear(); cursor_images.clear(); texture_order.clear(); ui=null; hardware_publisher=Callable()
+	target_presentation_origin=Callable()
 func _exit_tree() -> void: close()

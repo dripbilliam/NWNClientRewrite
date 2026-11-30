@@ -10,6 +10,7 @@ const vector=r=>[r.readFloat(),r.readFloat(),r.readFloat()];
 const atLeast=(build,revision,postfix=0)=>satisfiesNativeBuild(build,{number:8193,revision,postfix});
 function count(r,n,min,label){if(!Number.isInteger(n)||n<0||n>Math.floor((r.byteSize40-r.byteCursor44)/min))throw new Error(`Invalid native ${label} count`);return n;}
 class UnhandledRecord extends Error{}
+export class CreatureBodyPartCountAssertion extends Error {}
 
 // ObjectVisualTransformData::Write596760 ->596610 ->596980. The two map
 // passes (keys, then keyed values) are distinct and both must be consumed.
@@ -116,7 +117,7 @@ function appearance(r,build,p){
  if(mask&1)s.appearance=r.readWord();if(mask&2)s.phenotype=r.readByte();if(mask&4)s.gender=r.readByte();if(mask&128)s.head=part();
  if(mask&0x800)s.fieldAA4=r.readDword();if(mask&0x1000)s.fieldAA8=r.readDword();
  for(const [bit,name]of [[8,'skin'],[16,'hair'],[32,'tattoo1'],[64,'tattoo2']])if(mask&bit)s[name]=r.readByte();
- if(mask&256){const n=r.readByte();if(n>19)throw new Error('Invalid native creature body-part count');s.bodyParts=[];if(n<10){for(let i=0;i<n;i++){const index=r.readByte();if(index>=19)throw new Error('Invalid native creature body-part index');s.bodyParts.push({index,value:part()});}}else for(let index=0;index<19;index++)s.bodyParts.push({index,value:part()});}
+ if(mask&256){const n=r.readByte();if(n>19)throw new CreatureBodyPartCountAssertion('Invalid native creature body-part count');s.bodyParts=[];if(n<10){for(let i=0;i<n;i++){const index=r.readByte();if(index>=19)throw new Error('Invalid native creature body-part index');s.bodyParts.push({index,value:part()});}}else for(let index=0;index<19;index++)s.bodyParts.push({index,value:part()});}
  if(mask&0x2000){s.field8A0=r.readWord();s.field8A4=r.readInt();}if(mask&0x4000&&atLeast(build,14))s.field8F0=r.readByte();
  if(mask&512){s.equipment=[];const n=count(r,r.readByte(),9,'equipment appearance');for(let i=0;i<n;i++)s.equipment.push(inventoryEntry(r,build,p));}
  return record;
@@ -129,6 +130,8 @@ function update(r,build,p){
  if(mask&0x100000)s.visualTransform=readObjectVisualTransform(r,build);
  if(mask&0x200000){s.uniforms=[];const n=count(r,r.readWord(),9,'shader uniform');for(let i=0;i<n;i++){const u={type:r.readByte()};if(u.type===1)u.value=r.readInt();else if(u.type===2)u.value=Array.from({length:4},()=>r.readFloat());u.name=text(r);u.selector=text(r);s.uniforms.push(u);}}
  if(mask&32){s.portrait=r.readWord();if(s.portrait>0xfffd){const b=r.readCResRef();s.portraitRef=decodeGffText(b.subarray(0,b.indexOf(0)<0?b.length:b.indexOf(0)));}}
+ // 4eba73 writes object+254 RGB and +260 cursor. Client78281f reads them
+ // into object+10c and +118. Keep the existing projected field names.
  if(mask&0x400000){s.light={};if(atLeast(build,14)){s.light.position=vector(r);s.light.field260=r.readInt();}if(atLeast(build,35)){s.light.field264=r.readBool();s.light.field26c=r.readInt();s.light.field270=r.readInt();s.light.field278=text(r);}}
  for(const [bit,name]of [[0x800000,'materials'],[0x1000000,'textures']])if(mask&bit&&atLeast(build,bit===0x800000?14:35)){
   const n=count(r,r.readDword(),32,'material override');s[name]=[];for(let i=0;i<n;i++)s[name].push([r.readCResRef(),r.readCResRef()]);

@@ -13,19 +13,316 @@ signal creature_slots_changed(value: bool)
 signal inventory_backdrop_changed(opacity: float)
 signal inventory_click_pickup_changed(enabled: bool)
 signal combined_backpack_changed(enabled: bool)
+signal loot_placement_changed(placement: int)
+signal drawer_context_menu_changed(enabled: bool)
 signal gore_changed(value: int)
 signal compact_scenery_changed(value: bool)
 signal entity_inspector_requested
-signal prework_requested
-signal prework_cancel_requested
-signal prework_clear_requested
-signal prework_workers_changed(value: int)
-signal prework_folder_requested
-signal ui_preload_requested
-signal ui_preload_cancel_requested
 signal login_profiles_requested
 signal chat_settings_requested
 signal radial_preferences_changed(value: Dictionary)
+signal stock_values_changed
+signal stock_edit_started
+signal stock_edit_finished(committed: bool)
+signal log_debug_network_changed(enabled: bool)
+signal log_debug_assert_changed(enabled: bool)
+signal chat_swear_filter_changed(enabled: bool)
+signal sqlite_trace_changed
+signal game_object_cache_bits_changed(bits: int)
+signal text_bubble_mode_changed(value: int)
+signal large_dialog_font_changed(enabled: bool)
+signal second_story_mode_changed(mode: int)
+signal keyhole_preferences_changed
+signal mouseover_feedback_changed(enabled: bool)
+signal hilite_enabled_changed(enabled: bool)
+signal hilite_glow_changed(enabled: bool)
+signal hilite_color_changed(role: String, color: Color)
+signal combat_feedback_changed(values: Dictionary)
+signal camera_mode_changed(value: int)
+signal camera_edge_turning_changed(enabled: bool)
+signal camera_turn_speed_changed(value: float)
+signal camera_wheel_sensitivity_changed(value: float)
+signal camera_limit_changed(field: String,value: float)
+signal dialog_zoom_changed(enabled: bool)
+signal invert_shift_walk_changed(inverted: bool)
+signal hardware_mouse_pointer_changed(enabled: bool)
+signal mouse_scale_changed(enabled: bool,value: float)
+signal sky_boxes_changed(enabled: bool)
+signal graphics_statistics_changed(enabled: bool)
+signal debug_selector_visibility_changed(enabled: bool)
+signal postprocess_preferences_changed
+signal maximum_dynamic_lights_changed(value: int)
+signal enhanced_light_curve_changed(value: Vector3)
+signal shader_quality_changed(value: int)
+signal high_quality_visuals_changed(enabled: bool)
+signal stock_shiny_water_changed(enabled: bool)
+signal stock_enhanced_lighting_changed(enabled: bool)
+signal creature_environment_mapping_changed(enabled: bool)
+signal creature_wind_changed(mode: int)
+signal anisotropy_changed(level: int)
+signal targeting_feedback_changed(mode: int)
+signal trap_color_changed(role: String, color: Color)
+signal spell_targeting_changed
+const ChatPreferences = preload("res://systems/native_data/chat_preferences.gd")
+const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
+const DamageTotalsColor = preload("res://systems/native_data/damage_totals_color.gd")
+const HighlightPalette = preload("res://systems/native_data/highlight_palette.gd")
+const TrapPalette = preload("res://systems/native_data/trap_palette.gd")
+const SpellTargetPalette = preload("res://systems/native_data/spell_targeting_palette.gd")
+const SoundOptions = preload("res://systems/native_data/sound_options.gd")
+const LookupLog = preload("res://systems/native_data/resource_lookup_log.gd")
+const ResourceResidency = preload("res://systems/native_data/resource_residency.gd")
+const CameraController = preload("res://systems/camera_controller.gd")
+const CameraLimits = preload("res://systems/native_data/camera_limits.gd")
+const CharacterPreferences = preload("res://systems/native_data/character_lobby_preferences.gd")
+const TextEncoding = preload("res://systems/native_data/native_text_encoding.gd")
+const GameLanguage = preload("res://systems/native_data/game_language.gd")
+const WindowSettings = preload("res://systems/native_window_settings.gd")
+const MouseCursor = preload("res://systems/native_data/mouse_cursor.gd")
+const StartupSplash = preload("res://systems/native_startup_splash.gd")
+const MoviePlayer = preload("res://systems/native_movie_player.gd")
+const PostprocessPreferences = preload("res://systems/native_data/postprocess_preferences.gd")
+const LightPolicy = preload("res://systems/native_render/native_light_policy.gd")
+const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
+const TextureCycleView = preload("res://systems/native_render/native_texture_frame_view.gd")
+const TextureArturoView = preload("res://systems/native_render/native_texture_arturo_view.gd")
+const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
+const CreatureWind = preload("res://systems/native_render/native_creature_wind.gd")
+const Facelifts = preload("res://systems/native_data/stock_facelifts.gd")
+const ModelLod = preload("res://systems/native_data/native_model_lod_data.gd")
+const SecondStory = preload("res://systems/native_data/stock_second_story_preferences.gd")
+const PltRenderPool = preload("res://systems/native_render/resource_pool.gd")
+const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_light.gd")
+const StockGraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
+const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
+const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
+const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
+const StockGrass = preload("res://systems/native_render/native_grass_geometry.gd")
+const KEYHOLE_KEYS := {
+	"keyhole_enabled": "enabled", "keyhole_min_diameter": "min-diameter",
+	"keyhole_max_diameter": "max-diameter", "keyhole_min_z_offset": "min-z-offset",
+	"keyhole_with_tooltip": "with-tooltip",
+	"keyhole_disables_camera_collisions": "disables-camera-collisions",
+}
+const SELF_CAST_OPTIONS := ["confirm_self_cast_spells", "confirm_self_cast_feats", "confirm_self_cast_items"]
+const STOCK_CONFIG_KEYS := {
+	"gore": ["rendering", "gore"],
+	"legacy_codepage": ["game.language", "codepage"],
+	"language_override": ["game.language", "override"],
+	"gamma": ["rendering", "gamma"],
+	"tooltip_delay": ["interface", "tooltip_delay_usec"],
+	"tooltip_doubletap": ["interface", "tooltip_doubletap_ms"],
+	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
+	"window_mode": ["graphics.window", "mode"],
+	"vsync_mode": ["graphics.video", "vsync_mode"],
+	"msaa_samples": ["graphics.video", "msaa_samples"],
+	"anisotropy": ["graphics.video.anisotropic-filtering", "mode"],
+	"texture_animations": ["graphics.texture-animations", "enabled"],
+	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
+	"stock_environment_shadows": ["graphics.shadows.environment", "enabled"],
+	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
+	"creature_shadow_detail": ["rendering", "creature_shadow_detail"],
+	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
+	"shader_quality": ["graphics.general", "shader-quality"],
+	"high_quality_visuals": ["graphics.effects", "high-quality"],
+	"stock_shiny_water": ["graphics.water", "shiny"],
+	"stock_enhanced_lighting": ["graphics.lighting", "enhanced"],
+	"stock_grass_mode": ["graphics.grass", "mode"],
+	"stock_grass_distance": ["graphics.grass", "render-distance"],
+	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
+	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
+	"creature_wind": ["graphics.creature-wind", "mode"],
+	"facelifts_mode": [Facelifts.SECTION, "mode"],
+	"frame_limiter_enabled": ["graphics.framelimiter", "frame_limiter_enabled"],
+	"foreground_fps": ["graphics.framelimiter", "foreground_fps"],
+	"background_fps": ["graphics.framelimiter", "background_fps"],
+	"non_interactive_fps": ["graphics.framelimiter", "non_interactive_fps"],
+	"graphics_statistics": ["graphics.stats", "enabled"],
+	"debug_selector_visible": ["debug.panel", "visible"],
+	"startup_splash": ["graphics.intro.splash", "enabled"],
+	"movies_enabled": ["graphics.movies", "enabled"],
+	"intro_movie_enabled": ["graphics.movies.intro", "enabled"],
+	"render_cloaks": ["graphics.experimental", "render-cloaks"],
+	"generate_plt_with_shaders": ["graphics.experimental", "generate-plt-with-shaders"],
+	"sort_creation_classes": ["ui.chargen", "sort-classes"],
+	"sort_spellbook_spells": ["ui.spellbook", "sort-spells"],
+	"party_invite_popup": ["ui.party.invite-popup", "enabled"],
+	"can_click_self": ["ui", "can-click-self-while-walking"],
+	"display_loadscreen_hints_in_chatlog": ["ui", "display-loadscreen-hints-in-chatlog"],
+	"hide_quick_chat_log": ["ui", "hide-quick-chat-text-in-chat-window"],
+	"chat_swear_filter_enabled": ["ui.chat.swear-filter", "enabled"],
+	"sqlite_trace_profile_enabled": ["sqlite3.trace.profile", "enabled"],
+	"sqlite_trace_threshold_msec": ["sqlite3.trace.profile", "threshold-msec"],
+	"sqlite_trace_statement_enabled": ["sqlite3.trace.stmt", "enabled"],
+	"log_chat_window": ["game.log.chat.all", "enabled"],
+	"log_speech_text": ["game.log.chat.text", "enabled"],
+	"log_emotes": ["game.log.chat.emotes", "enabled"],
+	"log_resource_lookup_failures": ["game.log.resman.lookup-failures", "enabled"],
+	"log_rotation_enabled": ["server.log.rotation", "enabled"],
+	"stock_tracy_enabled": ["instrumentation.tracy", "enabled"],
+	"stock_tracy_port": ["instrumentation.tracy", "port"],
+	"resource_memory_fraction": ["server.tweaks.resman", "max-memory-usage"],
+	"stock_threaded_timers": ["server.tweaks", "use-threaded-timers"],
+	"stock_threaded_timers_resolution": ["server.tweaks", "threaded-timers-resolution"],
+	"stock_general_work_max_size": ["taskmanager.threadpool", "max-size"],
+	"stock_general_work_idle_wait": ["taskmanager.threadpool", "max-mutex-wait-time"],
+	"game_object_cache_bits": ["server.tweaks", "game-object-cache-size"],
+	"confirm_self_cast_spells": ["ui", "confirm-self-cast-spells"],
+	"confirm_self_cast_feats": ["ui", "confirm-self-cast-feats"],
+	"confirm_self_cast_items": ["ui", "confirm-self-cast-items"],
+	"group_spells": ["interface", "radial_group_spells"],
+	"group_abilities": ["interface", "radial_group_abilities"],
+	"sky_boxes": ["rendering", "sky_boxes_enabled"],
+	"tile_borders": ["rendering", "tile_borders_enabled"],
+	"lod_enabled": [ModelLod.PREFERENCE_SECTION, "enabled"],
+	"lod_scale": [ModelLod.PREFERENCE_SECTION, "scale-factor"],
+	"second_story_mode": [SecondStory.SECTION, "mode"],
+	"text_bubble_mode": ["chat-hud", ChatPreferences.TEXT_BUBBLE_KEY],
+	"large_dialog_font": ["ui", "large-font"],
+	"keyhole_enabled": ["graphics.keyholing", "enabled"],
+	"keyhole_min_diameter": ["graphics.keyholing", "min-diameter"],
+	"keyhole_max_diameter": ["graphics.keyholing", "max-diameter"],
+	"keyhole_min_z_offset": ["graphics.keyholing", "min-z-offset"],
+	"keyhole_with_tooltip": ["graphics.keyholing", "with-tooltip"],
+	"keyhole_disables_camera_collisions": ["graphics.keyholing", "disables-camera-collisions"],
+	"targeting_feedback": ["ui", "targeting-feedback-mode"],
+	"mouseover_feedback": ["interface", "ui.mouseover-feedback"],
+	"hilite_enabled": ["graphics.hilite", "enabled"],
+	"hilite_glow": ["graphics.hilite", "glow"],
+	"hilite_color_self": ["graphics.hilite.color", "self"],
+	"hilite_color_enemy": ["graphics.hilite.color", "enemy"],
+	"hilite_color_friend": ["graphics.hilite.color", "friend"],
+	"hilite_color_neutral": ["graphics.hilite.color", "neutral"],
+	"hilite_color_item": ["graphics.hilite.color", "item"],
+	"hilite_color_door": ["graphics.hilite.color", "door"],
+	"hilite_color_placeable": ["graphics.hilite.color", "placeable"],
+	"hilite_color_trigger": ["graphics.hilite.color", "trigger"],
+	"trap_color_friendly": [TrapPalette.PREFERENCE_SECTION, "friendly"],
+	"trap_color_hostile": [TrapPalette.PREFERENCE_SECTION, "hostile"],
+	"spell_targeting_effect_enabled": ["graphics.spell-targeting-effect", "enabled"],
+	"spell_target_color_dangerous": ["graphics.spell-targeting-effect.color", "dangerous"],
+	"spell_target_color_harmful": ["graphics.spell-targeting-effect.color", "harmful"],
+	"spell_target_color_helpful": ["graphics.spell-targeting-effect.color", "helpful"],
+	"spell_target_color_other": ["graphics.spell-targeting-effect.color", "other"],
+	"floating_feedback": ["feedback", "floating"],
+	"damage_totals_only": ["feedback", "total_damage"],
+	"damage_totals_color": ["feedback", "total_damage_color"],
+	"sound_effects_volume": ["sound", "effects_volume"],
+	"sound_voices_volume": ["sound", "voices_volume"],
+	"sound_music_volume": ["sound", "music_volume"],
+	"sound_streams_volume": ["sound", "streams_volume"],
+	"sound_3d_bias": ["sound", "3d_bias"],
+	"camera_mode": ["camera", "mode"],
+	"camera_edge_turning": ["camera", "edge_turning"],
+	"camera_turn_speed": ["camera", "turn_speed"],
+	"camera_wheel_sensitivity": ["camera", "wheel_sensitivity"],
+	"dialog_zoom": ["camera", "dialog-zoom"],
+	"invert_shift_walk": ["input.keyboard", "shift-walk-mode-inverted"],
+	"minPitch": ["camera.limits", "min-pitch"],
+	"maxPitch": ["camera.limits", "max-pitch"],
+	"minDist": ["camera.limits", "min-dist"],
+	"maxDist": ["camera.limits", "max-dist"],
+	"hardware_mouse_pointer": ["input.mouse", "hardware-pointer"],
+	"mouse_scale_enabled": ["ui.mouse.scale", "enabled"],
+	"mouse_scale": ["ui.mouse.scale", "value"]
+}
+const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
+var stock_edit_originals: Dictionary = {}
+var character_preferences: CharacterPreferences
+var window_settings: WindowSettings
+var sky_boxes_enabled := true
+var postprocess_preferences: Dictionary = {}
+var postprocess_preference_fields := PackedStringArray()
+var maximum_dynamic_lights := LightPolicy.DEFAULT_MAXIMUM
+var maximum_dynamic_lights_available := false
+var stock_environment_shadows := true
+var _stock_environment_shadow_receiver: Callable
+var stock_shadow_light_limit := ShadowClock.DEFAULT_LIMIT
+var _stock_shadow_light_receiver: Callable
+var stock_cast_all_shadow_types := true
+var _stock_cast_all_shadow_types_scope: Callable
+var shader_quality := ShaderQuality.DEFAULT_QUALITY
+var shader_quality_available := false
+var shader_quality_editable := false
+var anisotropy_available := false
+var anisotropy := Anisotropy.DEFAULT
+var texture_animations_enabled := true
+var texture_animations_available := false
+var enhanced_light_curve_available := false
+var enhanced_light_curve_values: Dictionary = {}
+var startup_splash_enabled := true
+var movies_enabled := true
+var intro_movie_enabled := true
+var movie_playback_available := false
+var render_cloaks_enabled := true
+var generate_plt_with_shaders := true
+var plt_shaders_available := false
+var high_quality_visuals := true
+var stock_shiny_water := true
+var stock_shiny_water_available := false
+var stock_shiny_water_receiver_ready := false
+var stock_enhanced_lighting := true
+var stock_enhanced_lighting_editable := false
+var stock_enhanced_lighting_status := "Requires the source-matched legacy lighting renderer."
+var stock_grass_available := false
+var stock_grass_mode := StockGrass.DEFAULT_MODE
+var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
+var stock_grass_sorted := StockGrass.DEFAULT_SORTED
+var creature_environment_mapping := true
+var creature_wind_mode := CreatureWind.DEFAULT_MODE
+var facelifts_mode := Facelifts.DEFAULT
+var creature_wind_available := false
+var visible_creature_wind_available := false
+var targeting_feedback_mode := 2
+var sort_creation_classes := true
+var sort_spellbook_spells := true
+var party_invite_popup := true
+var can_click_self := false
+var display_loadscreen_hints_in_chatlog := true
+var hide_quick_chat_log := false
+var chat_swear_filter_enabled := false
+const SQLiteTrace=preload("res://systems/native_data/nwsync_reader.gd")
+var sqlite_trace_available:=false
+var sqlite_trace_profile_enabled:=false
+var sqlite_trace_threshold_msec:=SQLiteTrace.TRACE_THRESHOLD_DEFAULT
+var sqlite_trace_statement_enabled:=false
+var log_chat_window := false
+var log_speech_text := false
+var log_emotes := false
+var log_resource_lookup_failures := false
+var log_rotation_enabled := true
+var log_rotation_setter: Callable
+var resource_memory_fraction := ResourceResidency.Store.PayloadBudget.DEFAULT_FRACTION
+var game_object_cache_bits := 16
+var stock_threaded_timers := true
+var stock_threaded_timers_resolution := 100
+var _stock_process_clock := Callable()
+var stock_general_work_max_size := 0
+var stock_general_work_idle_wait := 5000
+var _stock_general_work_wait := Callable()
+var local_server_options_editable := true
+var stock_offline_replay := false
+var resource_memory_refused := false
+var log_debug_network := false
+var log_debug_assert := false
+var log_debug_nui := false
+var log_debug_nui_available := false
+var stock_tracy_enabled := false
+var stock_tracy_port := 8086
+var stock_tracy_available := false
+var hilite_enabled := true
+var hilite_glow := true
+var hilite_colors := HighlightPalette.DEFAULTS.duplicate()
+var trap_colors := TrapPalette.DEFAULTS.duplicate()
+var spell_targeting_effect_enabled := true
+var spell_target_colors := SpellTargetPalette.DEFAULTS.duplicate()
+var spell_targeting_available := false
+var self_cast_confirmation: Dictionary = {}
+var graphics_statistics_enabled := false
+var debug_selector_visible := false
+var pending_show_pregenerated:=CharacterPreferences.DEFAULT
+var legacy_codepage:=0
+var language_override:=0
 var radial_preferences: Dictionary={"group_abilities":false,"group_spells":false,"submenu_previews":true,"submenu_mode":1,"text_mode":1,"hide_icons":false,"text_in_center":false,"center_align_text":false,"screen_center":false,"left_mirror":true}
 var radial_toggles: Dictionary={}
 var radial_choices: Dictionary={}
@@ -40,40 +337,49 @@ var fov_reset: Button
 # Original CreatureShadowDetail / graphics.shadows.creatures.mode, default2.
 # This policy is separate from the point-light/shadow-map budget.
 var creature_shadow_detail:=2
+var _stock_creature_shadow_scope: Callable
 var creature_shadow_select: OptionButton
 var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
 var tooltip_doubletap_control: SpinBox
-var ui_preload_prepare: Button
-var ui_preload_cancel: Button
-var ui_preload_content: OptionButton
-var ui_preload_progress: ProgressBar
-var ui_preload_status: Label
-var ui_preload_active:=false
-var prework_prepare: Button
-var prework_cancel: Button
-var prework_clear: Button
-var prework_status: Label
-var prework_scope: OptionButton
-var prework_content: OptionButton
-var prework_workers: OptionButton
-var prework_worker_setting:=0
-var prework_folder: Button
-var prework_sources_signature: Array=[]
-var prework_progress: ProgressBar
-var prework_available:=false
-var prework_active:=false
-var prework_clearing:=false
+var text_bubble_mode: int = ChatPreferences.DEFAULTS[ChatPreferences.TEXT_BUBBLE_KEY]
+var large_dialog_font := LargeDialogFont.DEFAULT
+var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
+var keyhole_available := false
+var mouseover_feedback_enabled := true
+var floating_feedback_enabled := true
+var damage_totals_only := false
+var damage_totals_color := DamageTotalsColor.DEFAULT
+var sound_effects_volume := SoundOptions.DEFAULT_VOLUME
+var sound_voices_volume := SoundOptions.DEFAULT_VOLUME
+var sound_music_volume := SoundOptions.DEFAULT_VOLUME
+var sound_streams_volume := SoundOptions.DEFAULT_VOLUME
+var sound_main_menu_theme := SoundOptions.DEFAULT_MENU_THEME
+var sound_3d_bias := SoundOptions.DEFAULT_BIAS
+var camera_mode := 1
+var camera_edge_turning := true
+var camera_turn_speed := CameraController.DEFAULT_TURN_SPEED
+var camera_wheel_sensitivity := CameraController.DEFAULT_WHEEL_SENSITIVITY
+var camera_limits := CameraLimits.DEFAULTS.duplicate()
+var dialog_zoom := true
+var invert_shift_walk := false
+var hardware_mouse_pointer := true
+var mouse_scale_enabled := false
+var mouse_scale := MouseCursor.SCALE_DEFAULT
 var entity_inspector_button: Button
 var preference_path:="user://native-options.cfg"
 var particles_enabled:=false
 var particle_shadows_enabled:=true
 var tile_borders_enabled:=true
 var tile_borders_toggle: CheckBox
+var stock_model_lod_available := false
+var _stock_model_lod := {"enabled": ModelLod.DEFAULT_ENABLED, "scale": ModelLod.DEFAULT_SCALE}
+var second_story_available := false
+var second_story_mode := SecondStory.DEFAULT
 var show_blockers_enabled:=false
 var show_blockers_toggle: CheckBox
-var gamma_value:=2.2
+var gamma_value:=GammaPreference.DEFAULT
 var gamma_control: SpinBox
 var particle_collision_enabled:=true
 var profiling_enabled:=false
@@ -82,6 +388,9 @@ var drive_group_cell_size_select: OptionButton
 var creature_slots:=false
 var inventory_click_pickup:=false
 var combined_backpack:=false
+const LootPlacement=preload("res://systems/native_data/client_options_layout.gd").LootPlacement
+var loot_placement: int=LootPlacement.DOCKED
+var drawer_context_menu:=false
 var inventory_background:=InventoryBackground.INSTALLED
 var inventory_opacity:=DEFAULT_INVENTORY_OPACITY
 var inventory_background_select: OptionButton
@@ -97,13 +406,226 @@ var particle_collision_toggle: CheckBox
 var profile_toggle: CheckBox
 var performance: RichTextLabel
 var tabs: TabContainer
-func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="") -> void:
+func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
+	stock_offline_replay=offline_replay
+	var arguments:=OS.get_cmdline_user_args()
+	var combined_backpack_available:=arguments.has("--combined-backpack=on") or arguments.has("--combined-backpack")
 	var config:=ConfigFile.new(); config.load(preference_path)
+	var saved_tracy: Variant = config.get_value("instrumentation.tracy", "enabled", false)
+	var saved_tracy_port: Variant = config.get_value("instrumentation.tracy", "port", 8086)
+	stock_tracy_enabled = saved_tracy if saved_tracy is bool else false
+	stock_tracy_port = saved_tracy_port if saved_tracy_port is int and saved_tracy_port >= 1 and saved_tracy_port <= 65535 else 8086
+	stock_tracy_available = OS.get_environment("NWN_STOCK_TRACY_AVAILABLE") == "1"
+	var saved_texture_animations: Variant = config.get_value("graphics.texture-animations", "enabled", true)
+	texture_animations_enabled = saved_texture_animations if saved_texture_animations is bool else true
+	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
+	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
+	var saved_enhanced: Variant = config.get_value("graphics.lighting", "enhanced", true)
+	stock_enhanced_lighting = saved_enhanced if saved_enhanced is bool else true
+	var saved_grass_mode: Variant = config.get_value("graphics.grass", "mode", StockGrass.DEFAULT_MODE)
+	stock_grass_mode = saved_grass_mode if saved_grass_mode is int and saved_grass_mode in [StockGrass.DISABLED, StockGrass.FAST, StockGrass.FULL] else StockGrass.DEFAULT_MODE
+	var saved_grass_distance: Variant = config.get_value("graphics.grass", "render-distance", StockGrass.DEFAULT_FAR_SQUARED)
+	stock_grass_distance = _stock_grass_distance(saved_grass_distance)
+	var saved_grass_sort: Variant = config.get_value("graphics.experimental", "render-grass-sorted", StockGrass.DEFAULT_SORTED)
+	stock_grass_sorted = saved_grass_sort if saved_grass_sort is bool else StockGrass.DEFAULT_SORTED
+	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
+	if texture_animations_available:
+		_apply_texture_animations()
+	var saved_quality: Variant = config.get_value("graphics.general", "shader-quality", ShaderQuality.QUALITY_NAMES[ShaderQuality.DEFAULT_QUALITY])
+	if saved_quality is String:
+		# Stock string constraints fall back to the first registered choice.
+		shader_quality = maxi(0, ShaderQuality.QUALITY_NAMES.find(saved_quality))
+	var saved_maximum: Variant = config.get_value("graphics.lighting", "max-lights", LightPolicy.DEFAULT_MAXIMUM)
+	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
+	var saved_environment_shadows: Variant = config.get_value("graphics.shadows.environment", "enabled", true)
+	stock_environment_shadows = saved_environment_shadows if saved_environment_shadows is bool else true
+	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", ShadowClock.DEFAULT_LIMIT)
+	stock_shadow_light_limit = clampi(saved_shadow_limit, ShadowClock.MIN_LIMIT, ShadowClock.MAX_LIMIT) \
+		if saved_shadow_limit is int else ShadowClock.DEFAULT_LIMIT
+	var saved_cast_all: Variant = config.get_value("graphics.shadows", "all-types-can-cast-dynamic", true)
+	stock_cast_all_shadow_types = saved_cast_all if saved_cast_all is bool else true
+	for field: String in LightPolicy.CURVE_OPTIONS:
+		var row: Dictionary = LightPolicy.CURVE_OPTIONS[field]
+		enhanced_light_curve_values[field] = LightPolicy.clean_curve_value(field, config.get_value("graphics.lighting", row.key, LightPolicy.DEFAULT_CURVE[row.axis]))
+	for field: String in PostprocessPreferences.ROWS:
+		var row: Dictionary = PostprocessPreferences.ROWS[field]
+		postprocess_preferences[field] = PostprocessPreferences.normalize(field, config.get_value(row.section, row.key, row.initial))
+	var saved_self_click: Variant=config.get_value("ui","can-click-self-while-walking",false)
+	can_click_self=saved_self_click if saved_self_click is bool else false
+	var saved_loadscreen_hints: Variant=config.get_value("ui","display-loadscreen-hints-in-chatlog",true)
+	display_loadscreen_hints_in_chatlog=saved_loadscreen_hints if saved_loadscreen_hints is bool else true
+	var saved_hide_quick_chat: Variant=config.get_value("ui","hide-quick-chat-text-in-chat-window",false)
+	hide_quick_chat_log=saved_hide_quick_chat if saved_hide_quick_chat is bool else false
+	var saved_swear_filter: Variant = config.get_value("ui.chat.swear-filter", "enabled", false)
+	chat_swear_filter_enabled = saved_swear_filter if saved_swear_filter is bool else false
+	var saved_sqlite_profile: Variant=config.get_value("sqlite3.trace.profile","enabled",false)
+	sqlite_trace_profile_enabled=saved_sqlite_profile if saved_sqlite_profile is bool else false
+	var saved_sqlite_threshold: Variant=config.get_value("sqlite3.trace.profile","threshold-msec",SQLiteTrace.TRACE_THRESHOLD_DEFAULT)
+	sqlite_trace_threshold_msec=clampi(saved_sqlite_threshold,0,SQLiteTrace.TRACE_THRESHOLD_MAX) if saved_sqlite_threshold is int else SQLiteTrace.TRACE_THRESHOLD_DEFAULT
+	var saved_sqlite_statement: Variant=config.get_value("sqlite3.trace.stmt","enabled",false)
+	sqlite_trace_statement_enabled=saved_sqlite_statement if saved_sqlite_statement is bool else false
+	var saved_log_chat_window: Variant=config.get_value("game.log.chat.all","enabled",false)
+	log_chat_window=saved_log_chat_window if saved_log_chat_window is bool else false
+	var saved_log_speech_text: Variant=config.get_value("game.log.chat.text","enabled",false)
+	log_speech_text=saved_log_speech_text if saved_log_speech_text is bool else false
+	var saved_log_emotes: Variant=config.get_value("game.log.chat.emotes","enabled",false)
+	log_emotes=saved_log_emotes if saved_log_emotes is bool else false
+	var saved_lookup_log: Variant=config.get_value("game.log.resman.lookup-failures","enabled",false)
+	log_resource_lookup_failures=saved_lookup_log if saved_lookup_log is bool else false
+	LookupLog.set_enabled(log_resource_lookup_failures)
+	var saved_log_rotation: Variant = config.get_value("server.log.rotation", "enabled", true)
+	log_rotation_enabled = saved_log_rotation if saved_log_rotation is bool else true
+	var native_log_rotation: Variant = ProjectSettings.get_meta(&"_nwn_stock_log_rotation_setter", Callable())
+	log_rotation_setter = native_log_rotation if native_log_rotation is Callable else Callable()
+	var memory_key: Array = STOCK_CONFIG_KEYS.resource_memory_fraction
+	var saved_fraction: Variant = config.get_value(memory_key[0], memory_key[1], ResourceResidency.Store.PayloadBudget.DEFAULT_FRACTION)
+	if (saved_fraction is float or saved_fraction is int) and is_finite(float(saved_fraction)):
+		resource_memory_fraction = clampf(float(saved_fraction), 0.01, 0.8)
+	else:
+		resource_memory_fraction = ResourceResidency.Store.PayloadBudget.DEFAULT_FRACTION
+	resource_memory_refused = not ResourceResidency.apply_resource_memory_fraction(resource_memory_fraction)
+	var object_cache_key: Array = STOCK_CONFIG_KEYS.game_object_cache_bits
+	var saved_object_cache: Variant = config.get_value(object_cache_key[0], object_cache_key[1], 16)
+	game_object_cache_bits = clampi(saved_object_cache, 12, 20) if saved_object_cache is int else 16
+	var process_clock := stock_process_clock_config(config)
+	stock_threaded_timers = process_clock.threaded
+	stock_threaded_timers_resolution = process_clock.resolution_us
+	var max_size_key: Array = STOCK_CONFIG_KEYS.stock_general_work_max_size
+	var idle_wait_key: Array = STOCK_CONFIG_KEYS.stock_general_work_idle_wait
+	var max_size: Variant = config.get_value(max_size_key[0], max_size_key[1], 0)
+	var idle_wait: Variant = config.get_value(idle_wait_key[0], idle_wait_key[1], 5000)
+	stock_general_work_max_size = max_size if max_size is int and max_size >= 0 and max_size <= 128 else 0
+	stock_general_work_idle_wait = idle_wait if idle_wait is int and idle_wait >= 100 and idle_wait <= 100000 else 5000
+	var saved_hilite: Variant=config.get_value("graphics.hilite","enabled",true)
+	hilite_enabled=saved_hilite if saved_hilite is bool else true
+	var saved_glow: Variant=config.get_value("graphics.hilite","glow",true)
+	hilite_glow=saved_glow if saved_glow is bool else true
+	for role: String in HighlightPalette.DEFAULTS:
+		var saved: Variant=config.get_value("graphics.hilite.color",role,HighlightPalette.DEFAULTS[role])
+		var code := HighlightPalette.OpaqueRgb.validate(saved) if saved is String else ""
+		hilite_colors[role]=HighlightPalette.DEFAULTS[role] if code.is_empty() else code
+	for role: String in TrapPalette.DEFAULTS:
+		var saved: Variant = config.get_value(TrapPalette.PREFERENCE_SECTION, role, TrapPalette.DEFAULTS[role])
+		var code := TrapPalette.OpaqueRgb.validate(saved) if saved is String else ""
+		trap_colors[role] = TrapPalette.DEFAULTS[role] if code.is_empty() else code
+	var saved_spell_targeting: Variant = config.get_value("graphics.spell-targeting-effect", "enabled", true)
+	spell_targeting_effect_enabled = saved_spell_targeting if saved_spell_targeting is bool else true
+	for role: String in SpellTargetPalette.DEFAULTS:
+		var saved: Variant = config.get_value("graphics.spell-targeting-effect.color", role, SpellTargetPalette.DEFAULTS[role])
+		var code := SpellTargetPalette.validate(saved) if saved is String else ""
+		spell_target_colors[role] = SpellTargetPalette.DEFAULTS[role] if code.is_empty() else code
+	for field in SELF_CAST_OPTIONS:
+		var saved_confirmation: Variant=config.get_value("ui",STOCK_CONFIG_KEYS[field][1],false)
+		self_cast_confirmation[field]=saved_confirmation if saved_confirmation is bool else false
+	var saved_statistics: Variant=config.get_value("graphics.stats","enabled",config.get_value("presentation","show_fps",false))
+	graphics_statistics_enabled=saved_statistics if saved_statistics is bool else false
+	var saved_selector: Variant = config.get_value("debug.panel", "visible", false)
+	debug_selector_visible = saved_selector is bool and saved_selector
+	var saved_cloaks: Variant=config.get_value("graphics.experimental","render-cloaks",true)
+	render_cloaks_enabled=saved_cloaks if saved_cloaks is bool else true
+	var saved_plt_shaders: Variant = config.get_value("graphics.experimental", "generate-plt-with-shaders", true)
+	generate_plt_with_shaders = saved_plt_shaders if saved_plt_shaders is bool else true
+	var saved_visual_quality: Variant = config.get_value("graphics.effects", "high-quality", true)
+	high_quality_visuals = saved_visual_quality if saved_visual_quality is bool else true
+	var saved_creature_environment: Variant = config.get_value("graphics.effects", "creature-environment-mapping", true)
+	creature_environment_mapping = saved_creature_environment if saved_creature_environment is bool else true
+	var saved_creature_wind: Variant = config.get_value("graphics.creature-wind", "mode", CreatureWind.DEFAULT_MODE)
+	creature_wind_mode = saved_creature_wind if saved_creature_wind is int and saved_creature_wind in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES] else CreatureWind.DEFAULT_MODE
+	var saved_facelifts: Variant = config.get_value(Facelifts.SECTION, "mode", Facelifts.DEFAULT)
+	facelifts_mode = Facelifts.NONE if saved_facelifts == Facelifts.NONE else Facelifts.DEFAULT
+	var saved_anisotropy: Variant = config.get_value("graphics.video.anisotropic-filtering", "mode", Anisotropy.DEFAULT)
+	anisotropy = saved_anisotropy if saved_anisotropy is int and Anisotropy.LEVELS.has(saved_anisotropy) else Anisotropy.DEFAULT
+	var saved_targeting_feedback: Variant = config.get_value("ui", "targeting-feedback-mode", 2)
+	targeting_feedback_mode = saved_targeting_feedback if saved_targeting_feedback is int and saved_targeting_feedback in [0,1,2] else 2
+	var saved_class_sort: Variant=config.get_value("ui.chargen","sort-classes",true)
+	sort_creation_classes=saved_class_sort if saved_class_sort is bool else true
+	var saved_spell_sort: Variant=config.get_value("ui.spellbook","sort-spells",true)
+	sort_spellbook_spells=saved_spell_sort if saved_spell_sort is bool else true
+	var saved_invite: Variant=config.get_value("ui.party.invite-popup","enabled","")
+	if saved_invite is bool:
+		party_invite_popup=saved_invite
+	else:
+		var saved_layout:=ConfigFile.new()
+		party_invite_popup=true
+		if saved_layout.load(layout)==OK:
+			party_invite_popup=bool(saved_layout.get_value("ui","party_invite_popup",true))
+	var saved_splash: Variant=config.get_value("graphics.intro.splash","enabled", "")
+	startup_splash_enabled=saved_splash if saved_splash is bool else StartupSplash.enabled(installed_profile)
+	var installed_movies := MoviePlayer.installed_preferences(installed_profile)
+	var saved_movies: Variant = config.get_value("graphics.movies", "enabled", installed_movies.movies_enabled)
+	var saved_intro: Variant = config.get_value("graphics.movies.intro", "enabled", installed_movies.intro_movie_enabled)
+	movies_enabled = saved_movies if saved_movies is bool else installed_movies.movies_enabled
+	intro_movie_enabled = saved_intro if saved_intro is bool else installed_movies.intro_movie_enabled
+	var saved_sky_boxes: Variant=config.get_value("rendering","sky_boxes_enabled",true)
+	sky_boxes_enabled=saved_sky_boxes if saved_sky_boxes is bool else true
+	legacy_codepage=TextEncoding.codepage_setting(config.get_value("game.language","codepage",""))
+	language_override=GameLanguage.setting(config.get_value("game.language","override",""))
+	var saved_camera: Variant = config.get_value("camera","mode",1)
+	camera_mode = saved_camera if saved_camera is int and saved_camera in [0,1,2] else 1
+	var saved_edge: Variant = config.get_value("camera","edge_turning",true)
+	camera_edge_turning = saved_edge if saved_edge is bool else true
+	var saved_turn_speed: Variant = config.get_value("camera","turn_speed",CameraController.DEFAULT_TURN_SPEED)
+	if (saved_turn_speed is float or saved_turn_speed is int) and is_finite(float(saved_turn_speed)):
+		camera_turn_speed = clampf(float(saved_turn_speed),CameraController.MIN_TURN_SPEED,CameraController.MAX_TURN_SPEED)
+	var saved_wheel_sensitivity: Variant = config.get_value("camera","wheel_sensitivity",CameraController.DEFAULT_WHEEL_SENSITIVITY)
+	if (saved_wheel_sensitivity is float or saved_wheel_sensitivity is int) and is_finite(float(saved_wheel_sensitivity)):
+		camera_wheel_sensitivity = clampf(float(saved_wheel_sensitivity),CameraController.MIN_WHEEL_SENSITIVITY,CameraController.MAX_WHEEL_SENSITIVITY)
+	for field: String in CameraLimits.DEFAULTS:
+		var entry: Array=STOCK_CONFIG_KEYS[field]
+		var limit: Variant=config.get_value(entry[0],entry[1],CameraLimits.DEFAULTS[field])
+		if (limit is int or limit is float) and is_finite(float(limit)): camera_limits[field]=CameraLimits.clean(field,float(limit))
+	var saved_hardware_pointer: Variant=config.get_value("input.mouse","hardware-pointer",true)
+	hardware_mouse_pointer=saved_hardware_pointer if saved_hardware_pointer is bool else true
+	var saved_mouse_scale: Variant=config.get_value("ui.mouse.scale","enabled",false)
+	mouse_scale_enabled=saved_mouse_scale if saved_mouse_scale is bool else false
+	mouse_scale=MouseCursor.clean_scale(config.get_value("ui.mouse.scale","value",MouseCursor.SCALE_DEFAULT))
+	var saved_dialog_zoom: Variant=config.get_value("camera","dialog-zoom",true)
+	dialog_zoom=saved_dialog_zoom if saved_dialog_zoom is bool else true
+	var saved_invert_shift_walk: Variant=config.get_value("input.keyboard","shift-walk-mode-inverted",false)
+	invert_shift_walk=saved_invert_shift_walk if saved_invert_shift_walk is bool else false
+	var bubble_key := ChatPreferences.TEXT_BUBBLE_KEY
+	var legacy_chat: Dictionary = {}
+	if config.has_section_key("chat-hud", bubble_key):
+		text_bubble_mode = ChatPreferences.clean_text_bubble_mode(config.get_value("chat-hud", bubble_key))
+	else:
+		# Earlier clients saved this setting beside chat layout and filter values.
+		legacy_chat = ChatPreferences.load_settings(layout)
+		text_bubble_mode = legacy_chat[bubble_key]
+	var saved_large_font: Variant
+	if config.has_section_key("ui", "large-font"):
+		saved_large_font = config.get_value("ui", "large-font")
+	elif config.has_section_key("chat-hud", LargeDialogFont.KEY):
+		saved_large_font = config.get_value("chat-hud", LargeDialogFont.KEY)
+	else:
+		if legacy_chat.is_empty(): legacy_chat = ChatPreferences.load_settings(layout)
+		saved_large_font = legacy_chat[LargeDialogFont.KEY]
+	large_dialog_font = saved_large_font if saved_large_font is bool else LargeDialogFont.DEFAULT
+	for key: String in KEYHOLE_KEYS.values():
+		keyhole_preferences[key] = KeyholePolicy.normalized(key, config.get_value("graphics.keyholing", key, KeyholePolicy.DEFAULTS[key]))
+	var saved_mouseover: Variant = config.get_value("interface", "ui.mouseover-feedback", true)
+	mouseover_feedback_enabled = saved_mouseover if saved_mouseover is bool else true
+	var saved_floating: Variant = config.get_value("feedback", "floating", true)
+	var saved_damage_totals: Variant = config.get_value("feedback", "total_damage", false)
+	floating_feedback_enabled = saved_floating if saved_floating is bool else true
+	damage_totals_only = saved_damage_totals if saved_damage_totals is bool else false
+	var saved_damage_color: Variant = config.get_value("feedback", "total_damage_color", DamageTotalsColor.DEFAULT)
+	damage_totals_color = DamageTotalsColor.validate(saved_damage_color) if saved_damage_color is String else DamageTotalsColor.DEFAULT
+	var stock_sound := SoundOptions.profile_settings(installed_profile)
+	sound_effects_volume = SoundOptions.volume(config.get_value("sound", "effects_volume", stock_sound.get("effects_volume", SoundOptions.DEFAULT_VOLUME)))
+	sound_voices_volume = SoundOptions.volume(config.get_value("sound", "voices_volume", stock_sound.get("voices_volume", SoundOptions.DEFAULT_VOLUME)))
+	sound_music_volume = SoundOptions.volume(config.get_value("sound", "music_volume", stock_sound.get("music_volume", SoundOptions.DEFAULT_VOLUME)))
+	sound_streams_volume = SoundOptions.volume(config.get_value("sound", "streams_volume", stock_sound.get("streams_volume", SoundOptions.DEFAULT_VOLUME)))
+	sound_main_menu_theme = stock_sound.get("main_menu_theme", SoundOptions.DEFAULT_MENU_THEME)
+	sound_3d_bias = SoundOptions.clip_bias(config.get_value("sound", "3d_bias", stock_sound.get("3d_bias", SoundOptions.DEFAULT_BIAS)))
+	SoundOptions.clips.bias = sound_3d_bias
+	SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS, sound_effects_volume)
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS, sound_voices_volume)
+	SoundOptions.apply_volume(SoundOptions.MUSIC_BUS, sound_music_volume)
+	SoundOptions.apply_volume(SoundOptions.STREAMS_BUS, sound_streams_volume)
 	tooltip_delay_usec=TooltipPreferences.apply(config.get_value("interface","tooltip_delay_usec",TooltipPreferences.DEFAULT_USEC))
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(config.get_value("interface","tooltip_doubletap_ms",TooltipPreferences.Highlight.DEFAULT_MS))
-	var saved_gamma: Variant=config.get_value("rendering","gamma",2.2)
-	if preload("res://systems/native_render/native_gamma_effect.gd").valid_value(saved_gamma): gamma_value=clampf(float(saved_gamma),0.0,1000.0)
+	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
 	var saved_shadows: Variant=config.get_value("rendering","creature_shadow_detail",2)
@@ -121,6 +643,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	# A server area's separate TileBorderDisabled state still takes priority.
 	value=config.get_value("rendering","tile_borders_enabled",true)
 	tile_borders_enabled=value if value is bool else true
+	_stock_model_lod = ModelLod.preferences(config, installed_profile)
+	stock_model_lod_available = ModelLod.supports_client_profile(OS.get_cmdline_user_args())
+	second_story_mode = SecondStory.load_mode(config, installed_profile)
 	value=config.get_value("rendering","show_blockers",false)
 	show_blockers_enabled=value if value is bool else false
 	value=config.get_value("rendering","particle_collision_enabled",true)
@@ -135,7 +660,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("interface","inventory_click_pickup",false)
 	inventory_click_pickup=value if value is bool else false
 	value=config.get_value("enhancements","combined_backpack",false)
-	combined_backpack=value if value is bool else false
+	combined_backpack=combined_backpack_available and value is bool and bool(value)
+	value=config.get_value("enhancements","loot_placement",LootPlacement.DOCKED)
+	loot_placement=value if value is int and value in LootPlacement.values() else LootPlacement.DOCKED
+	value=config.get_value("enhancements","drawer_context_menu",false)
+	drawer_context_menu=value if value is bool else false
 	value=config.get_value("interface","inventory_background",InventoryBackground.INSTALLED)
 	inventory_background=value if value is int and value in InventoryBackground.values() else InventoryBackground.INSTALLED
 	value=config.get_value("interface","inventory_opacity",DEFAULT_INVENTORY_OPACITY)
@@ -145,27 +674,25 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("rendering","compact_scenery",false)
 	compact_scenery_enabled=value if value is bool else false
 	if static_parts_requested in ["compact","separate"]: compact_scenery_enabled=static_parts_requested=="compact"
-	value=config.get_value("rendering","prework_workers",0)
-	prework_worker_setting=value if value is int and value in [0,1,2,4,8] else 0
 	configure("Client Options","native-render-settings",Vector2(220,100),layout)
 	apply_native_theme(preload("res://systems/native_client_menu_style.gd").base_theme())
-	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition())
+	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available))
 	assert(str(built.error).is_empty(),str(built.error))
 	for key in radial_preferences:
 		if key=="submenu_previews": continue # Migrate the former Boolean, no duplicate control.
 		if radial_preferences[key] is int:
 			var choice: OptionButton=built.nodes["radial_"+str(key)]; choice.select(int(radial_preferences[key])); radial_choices[key]=choice
-			choice.item_selected.connect(func(index):save_radial_preference(key,index)); continue
+			choice.item_selected.connect(set_radial_preference.bind(key)); continue
 		var toggle: CheckBox=built.nodes["radial_"+str(key)]; toggle.set_pressed_no_signal(bool(radial_preferences[key]))
 		radial_toggles[key]=toggle
-		toggle.toggled.connect(func(on):save_radial_preference(key,on))
+		toggle.toggled.connect(set_radial_preference.bind(key))
 	tabs=built.nodes.tabs
 	tooltip_delay_control=built.nodes.tooltip_delay_control; tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
-	tooltip_delay_control.value_changed.connect(func(value):tooltip_delay_usec=TooltipPreferences.save(preference_path,roundi(value*1000.0)))
+	tooltip_delay_control.value_changed.connect(set_tooltip_delay)
 	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
-	tooltip_doubletap_control.value_changed.connect(func(value):tooltip_doubletap_ms=TooltipPreferences.save_doubletap(preference_path,roundi(value)))
+	tooltip_doubletap_control.value_changed.connect(set_tooltip_doubletap)
 	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
-	gamma_control.value_changed.connect(func(value):gamma_value=value; persist("gamma",value); gamma_changed.emit(value))
+	gamma_control.value_changed.connect(set_gamma)
 	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
 	fov_control=HSlider.new();fov_control.min_value=CameraFov.MIN_DEGREES;fov_control.max_value=CameraFov.MAX_DEGREES;fov_control.step=1;fov_control.size_flags_horizontal=Control.SIZE_EXPAND_FILL;fov_control.custom_minimum_size.x=120;fov_control.tooltip_text="Vertical angle. Original gameplay camera:45°. Wider angles show more of the world."
 	built.nodes.fov_row.add_child(fov_control);built.nodes.fov_row.move_child(fov_control,1)
@@ -175,8 +702,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	creature_shadow_select=built.nodes.creature_shadow_select
 	creature_shadow_select.select(creature_shadow_select.get_item_index(creature_shadow_detail))
 	creature_shadow_select.item_selected.connect(func(index):
-		creature_shadow_detail=creature_shadow_select.get_item_id(index)
-		persist("creature_shadow_detail",creature_shadow_detail);creature_shadow_detail_changed.emit(creature_shadow_detail))
+		set_creature_shadow_detail(creature_shadow_select.get_item_id(index)))
 	particles_toggle=built.nodes.particles_toggle
 	particle_shadows_toggle=built.nodes.particle_shadows_toggle
 	tile_borders_toggle=built.nodes.tile_borders_toggle
@@ -196,6 +722,21 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	entity_inspector_button=built.nodes.entity_inspector_button
 	built.nodes.login_profiles_button.pressed.connect(func():login_profiles_requested.emit())
 	built.nodes.chat_settings_button.pressed.connect(func():chat_settings_requested.emit())
+	var portable_launcher:=OS.get_environment("NWN_PORTABLE_LAUNCHER")
+	if not portable_launcher.is_empty() and FileAccess.file_exists(portable_launcher):
+		var backup_button:=Button.new()
+		backup_button.text="Back up NWN Documents…"
+		var settings_column: Node=built.nodes.login_profiles_button.get_parent()
+		settings_column.add_child(backup_button)
+		settings_column.move_child(backup_button,built.nodes.chat_settings_button.get_index()+1)
+		backup_button.pressed.connect(func():
+			if OS.create_process(portable_launcher,PackedStringArray(["--backup"]),false)<0:
+				var dialog:=AcceptDialog.new()
+				dialog.dialog_text="Could not open the backup window."
+				dialog.confirmed.connect(dialog.queue_free)
+				dialog.canceled.connect(dialog.queue_free)
+				add_child(dialog)
+				dialog.popup_centered())
 	performance=built.nodes.performance
 	creature_toggle=built.nodes.creature_toggle
 	var pickup_toggle: CheckBox=built.nodes.inventory_click_pickup_toggle
@@ -208,16 +749,38 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		saved.set_value("interface","inventory_click_pickup",enabled)
 		saved.save(preference_path)
 		inventory_click_pickup_changed.emit(enabled))
-	var backpack_toggle: CheckBox=built.nodes.combined_backpack_toggle
-	backpack_toggle.set_pressed_no_signal(combined_backpack)
-	backpack_toggle.tooltip_text="Opening inventory shows all six backpack pages together, with collapsible equipment."
-	backpack_toggle.toggled.connect(func(enabled: bool):
-		combined_backpack=enabled
+	if combined_backpack_available:
+		var backpack_toggle: CheckBox=built.nodes.combined_backpack_toggle
+		var loot_choice: OptionButton=built.nodes.loot_placement
+		loot_choice.select(loot_placement)
+		loot_choice.disabled=not combined_backpack
+		loot_choice.item_selected.connect(func(placement: int):
+			loot_placement=placement
+			var saved:=ConfigFile.new()
+			saved.load(preference_path)
+			saved.set_value("enhancements","loot_placement",placement)
+			saved.save(preference_path)
+			loot_placement_changed.emit(placement))
+		backpack_toggle.set_pressed_no_signal(combined_backpack)
+		backpack_toggle.tooltip_text="Opening inventory shows all six backpack pages together, with collapsible equipment."
+		backpack_toggle.toggled.connect(func(enabled: bool):
+			combined_backpack=enabled
+			loot_choice.disabled=not enabled
+			var saved:=ConfigFile.new()
+			saved.load(preference_path)
+			saved.set_value("enhancements","combined_backpack",enabled)
+			saved.save(preference_path)
+			combined_backpack_changed.emit(enabled))
+	var drawer_toggle: CheckBox=built.nodes.drawer_context_menu_toggle
+	drawer_toggle.set_pressed_no_signal(drawer_context_menu)
+	drawer_toggle.tooltip_text="List right-click actions in a drawer. Click an action with an arrow to open its submenu."
+	drawer_toggle.toggled.connect(func(enabled: bool):
+		drawer_context_menu=enabled
 		var saved:=ConfigFile.new()
 		saved.load(preference_path)
-		saved.set_value("enhancements","combined_backpack",enabled)
+		saved.set_value("enhancements","drawer_context_menu",enabled)
 		saved.save(preference_path)
-		combined_backpack_changed.emit(enabled))
+		drawer_context_menu_changed.emit(enabled))
 	inventory_background_select=built.nodes.inventory_background_select
 	inventory_background_select.select(inventory_background_select.get_item_index(inventory_background))
 	inventory_opacity_control=built.nodes.inventory_opacity_control
@@ -231,20 +794,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if inventory_background!=InventoryBackground.ADJUSTABLE: return
 		inventory_opacity=roundi(amount)
 		save_inventory_background())
-	prework_content=built.nodes.prework_content
-	prework_scope=built.nodes.prework_scope
-	prework_workers=built.nodes.prework_workers
-	prework_prepare=built.nodes.prework_prepare
-	prework_cancel=built.nodes.prework_cancel
-	prework_progress=built.nodes.prework_progress
-	prework_status=built.nodes.prework_status
-	prework_clear=built.nodes.prework_clear
-	prework_folder=built.nodes.prework_folder
-	ui_preload_content=built.nodes.ui_preload_content
-	ui_preload_prepare=built.nodes.ui_preload_prepare
-	ui_preload_cancel=built.nodes.ui_preload_cancel
-	ui_preload_progress=built.nodes.ui_preload_progress
-	ui_preload_status=built.nodes.ui_preload_status
 	particles_toggle.set_pressed_no_signal(particles_enabled)
 	particle_shadows_toggle.set_pressed_no_signal(particle_shadows_enabled)
 	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
@@ -252,17 +801,16 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	particle_collision_toggle.set_pressed_no_signal(particle_collision_enabled)
 	compact_scenery_toggle.set_pressed_no_signal(compact_scenery_enabled)
 	profile_toggle.set_pressed_no_signal(profiling_enabled); creature_toggle.set_pressed_no_signal(creature_slots)
-	gore_select.select(gore); prework_workers.select(prework_workers.get_item_index(prework_worker_setting))
-	for control in [prework_clear,prework_folder]: control.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	gore_select.select(gore)
 	particles_toggle.toggled.connect(func(on): particles_enabled=on; persist("particles_enabled",on); particles_changed.emit(on))
 	particle_shadows_toggle.toggled.connect(func(on):
 		particle_shadows_enabled=on
 		persist("particle_shadows_enabled",on)
 		particle_shadows_changed.emit(on))
-	tile_borders_toggle.toggled.connect(func(on):tile_borders_enabled=on;persist("tile_borders_enabled",on);tile_borders_changed.emit(on))
+	tile_borders_toggle.toggled.connect(set_tile_borders_enabled)
 	show_blockers_toggle.toggled.connect(func(on):show_blockers_enabled=on;persist("show_blockers",on);show_blockers_changed.emit(on))
 	particle_collision_toggle.toggled.connect(func(on): particle_collision_enabled=on; persist("particle_collision_enabled",on); particle_collision_changed.emit(on))
-	gore_select.item_selected.connect(func(index): gore=index; persist("gore",index); gore_changed.emit(index))
+	gore_select.item_selected.connect(set_gore)
 	compact_scenery_toggle.toggled.connect(func(on): compact_scenery_enabled=on; persist("compact_scenery",on); compact_scenery_changed.emit(on))
 	profile_toggle.toggled.connect(func(on): profiling_enabled=on; persist("profiling_enabled",on); profiling_changed.emit(on))
 	entity_inspector_button.pressed.connect(func():entity_inspector_requested.emit())
@@ -270,15 +818,1204 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		creature_slots=on
 		var saved:=ConfigFile.new(); saved.load(preference_path); saved.set_value("interface","creature_slots",on); saved.save(preference_path)
 		creature_slots_changed.emit(on))
-	prework_workers.item_selected.connect(func(index):
-		prework_worker_setting=prework_workers.get_item_id(index); persist("prework_workers",prework_worker_setting); prework_workers_changed.emit(prework_worker_setting))
-	prework_prepare.pressed.connect(func():prework_requested.emit())
-	prework_cancel.pressed.connect(func():prework_cancel_requested.emit())
-	prework_clear.pressed.connect(func():prework_clear_requested.emit())
-	prework_folder.pressed.connect(func():prework_folder_requested.emit())
-	ui_preload_prepare.pressed.connect(func():ui_preload_requested.emit())
-	ui_preload_cancel.pressed.connect(func():ui_preload_cancel_requested.emit())
 	hide()
+func set_gore(value: int) -> void:
+	if gore == value: return
+	gore=value
+	gore_select.select(value)
+	if stock_edit_originals.is_empty(): persist("gore",value)
+	gore_changed.emit(value)
+	stock_values_changed.emit()
+func set_gamma(value: float) -> void:
+	if not is_finite(value): return
+	value = GammaPreference.clean(value)
+	if gamma_value == value: return
+	gamma_value=value
+	gamma_control.set_value_no_signal(value)
+	if stock_edit_originals.is_empty(): persist("gamma",value)
+	gamma_changed.emit(value)
+	stock_values_changed.emit()
+func set_tooltip_delay(value: float) -> void:
+	set_tooltip_delay_usec(roundi(value * 1000.0))
+func set_tooltip_delay_usec(usec: int) -> void:
+	if TooltipPreferences.clean(usec) == tooltip_delay_usec: return
+	tooltip_delay_usec=TooltipPreferences.apply(usec) if not stock_edit_originals.is_empty() else TooltipPreferences.save(preference_path,usec)
+	tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
+	stock_values_changed.emit()
+func set_tooltip_doubletap(value: float) -> void:
+	var msec := roundi(value)
+	if TooltipPreferences.clean_doubletap(msec) == tooltip_doubletap_ms: return
+	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(msec) if not stock_edit_originals.is_empty() else TooltipPreferences.save_doubletap(preference_path,msec)
+	tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
+	stock_values_changed.emit()
+func set_text_bubble_mode(mode: int) -> void:
+	if mode not in [0,1,2] or text_bubble_mode == mode: return
+	text_bubble_mode = mode
+	if stock_edit_originals.is_empty(): persist(ChatPreferences.TEXT_BUBBLE_KEY, mode, "chat-hud")
+	text_bubble_mode_changed.emit(mode)
+	stock_values_changed.emit()
+func set_large_dialog_font(enabled: bool) -> void:
+	if large_dialog_font == enabled: return
+	large_dialog_font = enabled
+	if stock_edit_originals.is_empty(): persist("large-font", enabled, "ui")
+	large_dialog_font_changed.emit(enabled)
+	stock_values_changed.emit()
+func set_keyhole_preference(value: Variant, key: String) -> void:
+	if stock_edit_originals.is_empty() or not keyhole_available: return
+	var accepted: Variant = KeyholePolicy.normalized(key, value)
+	if keyhole_preferences[key] == accepted: return
+	keyhole_preferences[key] = accepted
+	keyhole_preferences_changed.emit()
+	stock_values_changed.emit()
+func set_mouseover_feedback(enabled: bool) -> void:
+	if mouseover_feedback_enabled == enabled: return
+	mouseover_feedback_enabled = enabled
+	if stock_edit_originals.is_empty(): persist("ui.mouseover-feedback", enabled, "interface")
+	mouseover_feedback_changed.emit(enabled)
+	stock_values_changed.emit()
+func combat_feedback_values() -> Dictionary:
+	return {"floatingFeedback": floating_feedback_enabled, "damageTotalsOnly": damage_totals_only, "damageTotalsColor": damage_totals_color}
+func set_floating_feedback(enabled: bool) -> void:
+	if floating_feedback_enabled == enabled: return
+	floating_feedback_enabled = enabled
+	if stock_edit_originals.is_empty(): persist("floating", enabled, "feedback")
+	combat_feedback_changed.emit(combat_feedback_values())
+	stock_values_changed.emit()
+func set_damage_totals_only(enabled: bool) -> void:
+	if damage_totals_only == enabled: return
+	damage_totals_only = enabled
+	if stock_edit_originals.is_empty(): persist("total_damage", enabled, "feedback")
+	combat_feedback_changed.emit(combat_feedback_values())
+	stock_values_changed.emit()
+func set_damage_totals_color(code: String) -> void:
+	code = DamageTotalsColor.validate(code)
+	if damage_totals_color == code: return
+	damage_totals_color = code
+	if stock_edit_originals.is_empty(): persist("total_damage_color", code, "feedback")
+	combat_feedback_changed.emit(combat_feedback_values())
+	stock_values_changed.emit()
+func set_sound_effects_volume(value: float) -> void:
+	value = SoundOptions.volume(value)
+	if sound_effects_volume == value: return
+	sound_effects_volume = value
+	SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS, value)
+	if stock_edit_originals.is_empty(): persist("effects_volume", value, "sound")
+	stock_values_changed.emit()
+func set_sound_voices_volume(value: float) -> void:
+	value = SoundOptions.volume(value)
+	if sound_voices_volume == value: return
+	sound_voices_volume = value
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS, value)
+	if stock_edit_originals.is_empty(): persist("voices_volume", value, "sound")
+	stock_values_changed.emit()
+func set_sound_music_volume(value: float) -> void:
+	value = SoundOptions.volume(value)
+	if sound_music_volume == value: return
+	sound_music_volume = value
+	SoundOptions.apply_volume(SoundOptions.MUSIC_BUS, value)
+	if stock_edit_originals.is_empty(): persist("music_volume", value, "sound")
+	stock_values_changed.emit()
+func set_sound_streams_volume(value: float) -> void:
+	value = SoundOptions.volume(value)
+	if sound_streams_volume == value: return
+	sound_streams_volume = value
+	SoundOptions.apply_volume(SoundOptions.STREAMS_BUS, value)
+	if stock_edit_originals.is_empty(): persist("streams_volume", value, "sound")
+	stock_values_changed.emit()
+func set_sound_3d_bias(value: float) -> void:
+	value = SoundOptions.clip_bias(value)
+	if sound_3d_bias == value: return
+	sound_3d_bias = value
+	SoundOptions.clips.bias = value
+	if stock_edit_originals.is_empty(): persist("3d_bias", value, "sound")
+	stock_values_changed.emit()
+func set_camera_mode(value: int) -> void:
+	if value not in [0,1,2] or camera_mode == value: return
+	camera_mode = value
+	if stock_edit_originals.is_empty(): persist("mode", value, "camera")
+	camera_mode_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_camera_edge_turning(enabled: bool) -> void:
+	if camera_edge_turning == enabled: return
+	camera_edge_turning = enabled
+	if stock_edit_originals.is_empty(): persist("edge_turning", enabled, "camera")
+	camera_edge_turning_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_camera_turn_speed(value: float) -> void:
+	if not is_finite(value): return
+	value = clampf(value, CameraController.MIN_TURN_SPEED, CameraController.MAX_TURN_SPEED)
+	if camera_turn_speed == value: return
+	camera_turn_speed = value
+	if stock_edit_originals.is_empty(): persist("turn_speed", value, "camera")
+	camera_turn_speed_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_camera_wheel_sensitivity(value: float) -> void:
+	if not is_finite(value): return
+	value = clampf(value, CameraController.MIN_WHEEL_SENSITIVITY, CameraController.MAX_WHEEL_SENSITIVITY)
+	if camera_wheel_sensitivity == value: return
+	camera_wheel_sensitivity = value
+	if stock_edit_originals.is_empty(): persist("wheel_sensitivity", value, "camera")
+	camera_wheel_sensitivity_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_camera_limit(value: float,field: String) -> void:
+	if not is_finite(value) or not CameraLimits.DEFAULTS.has(field): return
+	value=CameraLimits.clean(field,value)
+	if camera_limits[field]==value: return
+	camera_limits[field]=value
+	if stock_edit_originals.is_empty():
+		var entry: Array=STOCK_CONFIG_KEYS[field]
+		persist(entry[1],value,entry[0])
+	camera_limit_changed.emit(field,value)
+	stock_values_changed.emit()
+
+func set_hardware_mouse_pointer(enabled: bool) -> void:
+	if hardware_mouse_pointer==enabled: return
+	hardware_mouse_pointer=enabled
+	if stock_edit_originals.is_empty(): persist("hardware-pointer",enabled,"input.mouse")
+	hardware_mouse_pointer_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_mouse_scale_enabled(enabled: bool) -> void:
+	set_mouse_scale_override(enabled,mouse_scale)
+
+func set_mouse_scale(value: float) -> void:
+	set_mouse_scale_override(mouse_scale_enabled,value)
+
+func set_mouse_scale_override(enabled: bool,value: float) -> void:
+	if stock_edit_originals.is_empty() or not is_finite(value): return
+	value=MouseCursor.clean_scale(value)
+	if enabled==mouse_scale_enabled and value==mouse_scale: return
+	mouse_scale_enabled=enabled
+	mouse_scale=value
+	mouse_scale_changed.emit(enabled,value)
+	stock_values_changed.emit()
+
+func set_dialog_zoom(enabled: bool) -> void:
+	if dialog_zoom==enabled: return
+	dialog_zoom=enabled
+	if stock_edit_originals.is_empty(): persist("dialog-zoom",enabled,"camera")
+	dialog_zoom_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_invert_shift_walk(inverted: bool) -> void:
+	if invert_shift_walk==inverted: return
+	invert_shift_walk=inverted
+	if stock_edit_originals.is_empty(): persist("shift-walk-mode-inverted",inverted,"input.keyboard")
+	invert_shift_walk_changed.emit(inverted)
+	stock_values_changed.emit()
+
+func stock_values() -> Dictionary:
+	var values := {
+		"gore": gore,
+		"legacy_codepage": legacy_codepage,
+		"language_override": language_override,
+		"gamma": gamma_value,
+		"tooltip_delay": tooltip_delay_usec,
+		"tooltip_doubletap": tooltip_doubletap_ms,
+		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
+		"window_mode": window_settings.preferred_window_mode if is_instance_valid(window_settings) else WindowSettings.WINDOW_MODE_DEFAULT,
+		"vsync_mode": window_settings.vsync_mode if is_instance_valid(window_settings) else WindowSettings.VSYNC_DEFAULT,
+		"msaa_samples": window_settings.msaa_samples if is_instance_valid(window_settings) else WindowSettings.MSAA_DEFAULT,
+		"anisotropy": anisotropy,
+		"maximum_dynamic_lights": maximum_dynamic_lights,
+		"stock_environment_shadows": stock_environment_shadows,
+		"stock_shadow_light_limit": stock_shadow_light_limit,
+		"creature_shadow_detail": creature_shadow_detail,
+		"stock_cast_all_shadow_types": stock_cast_all_shadow_types,
+		"shader_quality": shader_quality,
+		"high_quality_visuals": high_quality_visuals,
+		"stock_shiny_water": stock_shiny_water,
+		"stock_enhanced_lighting": stock_enhanced_lighting,
+		"stock_grass_mode": stock_grass_mode,
+		"stock_grass_distance": stock_grass_distance,
+		"stock_grass_sorted": stock_grass_sorted,
+		"creature_environment_mapping": creature_environment_mapping,
+		"creature_wind": creature_wind_mode,
+		"facelifts_mode": Facelifts.VALUES.find(facelifts_mode),
+		"graphics_statistics": graphics_statistics_enabled,
+		"debug_selector_visible": debug_selector_visible,
+		"startup_splash": startup_splash_enabled,
+		"movies_enabled": movies_enabled,
+		"intro_movie_enabled": intro_movie_enabled,
+		"render_cloaks": render_cloaks_enabled,
+		"generate_plt_with_shaders": generate_plt_with_shaders,
+		"sort_creation_classes": sort_creation_classes,
+		"sort_spellbook_spells": sort_spellbook_spells,
+		"party_invite_popup": party_invite_popup,
+		"can_click_self": can_click_self,
+		"display_loadscreen_hints_in_chatlog": display_loadscreen_hints_in_chatlog,
+		"hide_quick_chat_log": hide_quick_chat_log,
+		"chat_swear_filter_enabled": chat_swear_filter_enabled,
+		"sqlite_trace_profile_enabled": sqlite_trace_profile_enabled,
+		"sqlite_trace_threshold_msec": sqlite_trace_threshold_msec,
+		"sqlite_trace_statement_enabled": sqlite_trace_statement_enabled,
+		"log_chat_window": log_chat_window,
+		"log_speech_text": log_speech_text,
+		"log_emotes": log_emotes,
+		"log_resource_lookup_failures": log_resource_lookup_failures,
+		"log_rotation_enabled": log_rotation_enabled,
+		"resource_memory_fraction": resource_memory_fraction,
+		"stock_threaded_timers": stock_threaded_timers,
+		"stock_threaded_timers_resolution": stock_threaded_timers_resolution,
+		"stock_general_work_max_size": stock_general_work_max_size,
+		"stock_general_work_idle_wait": stock_general_work_idle_wait,
+		"game_object_cache_bits": game_object_cache_bits,
+		"log_debug_network": log_debug_network,
+		"log_debug_assert": log_debug_assert,
+		"log_debug_nui": log_debug_nui,
+		"stock_tracy_enabled": stock_tracy_enabled,
+		"stock_tracy_port": stock_tracy_port,
+		"group_spells": radial_preferences.group_spells,
+		"group_abilities": radial_preferences.group_abilities,
+		"sky_boxes": sky_boxes_enabled,
+		"tile_borders": tile_borders_enabled,
+		"texture_animations": texture_animations_enabled,
+		"lod_enabled": _stock_model_lod.enabled,
+		"lod_scale": _stock_model_lod.scale,
+		"second_story_mode": second_story_mode,
+		"text_bubble_mode": text_bubble_mode,
+		"large_dialog_font": large_dialog_font,
+		"targeting_feedback": targeting_feedback_mode,
+		"mouseover_feedback": mouseover_feedback_enabled,
+		"hilite_enabled": hilite_enabled,
+		"hilite_glow": hilite_glow,
+		"floating_feedback": floating_feedback_enabled,
+		"damage_totals_only": damage_totals_only,
+		"damage_totals_color": damage_totals_color,
+		"sound_effects_volume": sound_effects_volume,
+		"sound_voices_volume": sound_voices_volume,
+		"sound_music_volume": sound_music_volume,
+		"sound_streams_volume": sound_streams_volume,
+		"sound_3d_bias": sound_3d_bias,
+		"camera_mode": camera_mode,
+		"camera_edge_turning": camera_edge_turning,
+		"camera_turn_speed": camera_turn_speed,
+		"camera_wheel_sensitivity": camera_wheel_sensitivity,
+		"dialog_zoom": dialog_zoom,
+		"invert_shift_walk": invert_shift_walk,
+		"hardware_mouse_pointer": hardware_mouse_pointer,
+		"mouse_scale_enabled": mouse_scale_enabled,
+		"mouse_scale": mouse_scale
+	}.merged(camera_limits)
+	values.merge(self_cast_confirmation)
+	for field: String in KEYHOLE_KEYS:
+		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
+	values.merge(postprocess_preferences)
+	values.merge(enhanced_light_curve_values)
+	values.spell_targeting_effect_enabled = spell_targeting_effect_enabled
+	for role: String in hilite_colors:
+		values[HighlightPalette.PREFIX + role]=hilite_colors[role]
+	for role: String in trap_colors:
+		values[TrapPalette.PREFIX + role] = trap_colors[role]
+	for role: String in spell_target_colors:
+		values["spell_target_color_" + role] = spell_target_colors[role]
+	values.merge(window_settings.frame_limit_values if is_instance_valid(window_settings) else WindowSettings.FRAME_LIMIT_DEFAULTS)
+	if character_preferences!=null:
+		values.show_pregenerated=character_preferences.show_pregenerated if stock_edit_originals.is_empty() else pending_show_pregenerated
+	return values
+
+func set_postprocess_preference(value: Variant, field: String) -> void:
+	if stock_edit_originals.is_empty() or PostprocessPreferences.ROWS[field].engine_key not in postprocess_preference_fields:
+		return
+	_apply_postprocess_preference(value, field)
+
+func _apply_postprocess_preference(value: Variant, field: String) -> void:
+	var accepted: Variant = PostprocessPreferences.normalize(field, value)
+	if postprocess_preferences[field] == accepted:
+		return
+	postprocess_preferences[field] = accepted
+	postprocess_preferences_changed.emit()
+	stock_values_changed.emit()
+
+func set_show_pregenerated(enabled: bool) -> void:
+	if not stock_edit_originals.has("show_pregenerated"): return
+	pending_show_pregenerated=enabled
+	stock_values_changed.emit()
+
+func set_legacy_codepage(code: int) -> void:
+	if stock_edit_originals.is_empty() or not TextEncoding.LEGACY_NAMES.has(code): return
+	legacy_codepage=code
+	stock_values_changed.emit()
+
+func set_language_override(choice: int) -> void:
+	if stock_edit_originals.is_empty() or choice<0 or choice>=GameLanguage.NAMES.size(): return
+	language_override=choice
+	stock_values_changed.emit()
+
+func set_ui_scale_unconstrained(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings) or window_settings.unconstrained==enabled: return
+	# The original key has no resize callback. Its draft is read on the
+	# next scale calculation and uses the same rollback as other options.
+	window_settings.unconstrained=enabled
+	stock_values_changed.emit()
+
+func set_vsync_mode(mode: int) -> void:
+	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings) or mode<0 or mode>=WindowSettings.VSYNC_NAMES.size() or window_settings.vsync_mode==mode: return
+	window_settings.vsync_mode=mode
+	window_settings.apply_vsync()
+	stock_values_changed.emit()
+
+func set_msaa_samples(samples: int) -> void:
+	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings) or not WindowSettings.MSAA_SAMPLES.has(samples) or window_settings.msaa_samples==samples: return
+	window_settings.msaa_samples=samples
+	window_settings.apply_msaa()
+	stock_values_changed.emit()
+
+func set_stock_window_mode(value: int) -> void:
+	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings): return
+	if not window_settings.window_mode_available(value): return
+	window_settings.set_preferred_window_mode(value)
+	stock_values_changed.emit()
+
+func set_anisotropy(level: int, allow_unavailable: bool = false) -> void:
+	if stock_edit_originals.is_empty() or (not allow_unavailable and not anisotropy_available) or not Anisotropy.LEVELS.has(level) or anisotropy == level: return
+	anisotropy = level
+	anisotropy_changed.emit(level)
+	stock_values_changed.emit()
+
+func set_texture_animations(enabled: bool, allow_unavailable: bool = false) -> void:
+	if stock_edit_originals.is_empty() or (not allow_unavailable and not texture_animations_available) or texture_animations_enabled == enabled: return
+	texture_animations_enabled = enabled
+	if texture_animations_available:
+		_apply_texture_animations()
+	stock_values_changed.emit()
+
+func _apply_texture_animations() -> void:
+	RenderingServer.call(&"nwn_stock_cycle_set_enabled", texture_animations_enabled)
+
+func set_frame_limit(value: Variant, field: String) -> void:
+	if stock_edit_originals.is_empty() or not is_instance_valid(window_settings) or not WindowSettings.FRAME_LIMIT_DEFAULTS.has(field): return
+	var limit: Variant=WindowSettings.clean_frame_limit(field,value)
+	if window_settings.frame_limit_values[field]==limit: return
+	window_settings.frame_limit_values[field]=limit
+	stock_values_changed.emit()
+
+func set_graphics_statistics(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or graphics_statistics_enabled==enabled: return
+	graphics_statistics_enabled=enabled
+	graphics_statistics_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_debug_selector_visible(enabled: bool) -> void:
+	if not stock_edit_originals.is_empty(): apply_debug_selector_visibility(enabled)
+
+func apply_debug_selector_visibility(enabled: bool) -> void:
+	if debug_selector_visible == enabled: return
+	debug_selector_visible = enabled
+	debug_selector_visibility_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func toggle_debug_selector_shortcut() -> void:
+	var enabled := not debug_selector_visible
+	if stock_edit_originals.is_empty() and not preference_path.is_empty():
+		var saved := ConfigFile.new()
+		var error := saved.load(preference_path)
+		if error != OK and error != ERR_FILE_NOT_FOUND: return
+		saved.set_value("debug.panel", "visible", enabled)
+		if write_stock_config(saved) != OK: return
+	apply_debug_selector_visibility(enabled)
+
+func set_sky_boxes(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or sky_boxes_enabled==enabled: return
+	sky_boxes_enabled=enabled
+	sky_boxes_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_startup_splash(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or startup_splash_enabled==enabled: return
+	startup_splash_enabled=enabled
+	stock_values_changed.emit()
+
+func set_movies_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not movie_playback_available or movies_enabled == enabled: return
+	movies_enabled = enabled
+	stock_values_changed.emit()
+
+func set_intro_movie_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not movie_playback_available or intro_movie_enabled == enabled: return
+	intro_movie_enabled = enabled
+	stock_values_changed.emit()
+
+func set_targeting_feedback(mode: int) -> void:
+	if stock_edit_originals.is_empty() or mode not in [0,1,2] or targeting_feedback_mode == mode: return
+	targeting_feedback_mode = mode
+	targeting_feedback_changed.emit(mode)
+	stock_values_changed.emit()
+
+func set_creature_environment_mapping(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or creature_environment_mapping == enabled: return
+	creature_environment_mapping = enabled
+	creature_environment_mapping_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_creature_wind_mode(mode: int) -> void:
+	if stock_edit_originals.is_empty() or mode not in [CreatureWind.OFF, CreatureWind.PLAYER, CreatureWind.VISIBLE_CREATURES] or creature_wind_mode == mode: return
+	creature_wind_mode = mode
+	creature_wind_changed.emit(mode)
+	stock_values_changed.emit()
+
+func set_facelifts_mode(index: int) -> void:
+	if stock_edit_originals.is_empty() or index < 0 or index >= Facelifts.VALUES.size(): return
+	var mode: String = Facelifts.VALUES[index]
+	if facelifts_mode == mode: return
+	facelifts_mode = mode
+	stock_values_changed.emit()
+
+func set_high_quality_visuals(enabled: bool) -> void:
+	if high_quality_visuals == enabled: return
+	high_quality_visuals = enabled
+	high_quality_visuals_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_render_cloaks(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or render_cloaks_enabled==enabled: return
+	render_cloaks_enabled=enabled
+	stock_values_changed.emit()
+
+func configure_stock_plt_shaders() -> void:
+	plt_shaders_available = PltRenderPool.stock_plt_shaders_available()
+	PltRenderPool.set_stock_plt_shader_default(plt_shaders_available and generate_plt_with_shaders)
+
+func set_generate_plt_with_shaders(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not plt_shaders_available or generate_plt_with_shaders == enabled: return
+	generate_plt_with_shaders = enabled
+	PltRenderPool.set_stock_plt_shader_default(enabled)
+	stock_values_changed.emit()
+
+func set_sort_creation_classes(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or sort_creation_classes==enabled: return
+	sort_creation_classes=enabled
+	stock_values_changed.emit()
+
+func set_sort_spellbook_spells(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or sort_spellbook_spells==enabled: return
+	sort_spellbook_spells=enabled
+	stock_values_changed.emit()
+
+func set_party_invite_popup(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or party_invite_popup==enabled: return
+	party_invite_popup=enabled
+	stock_values_changed.emit()
+
+func set_can_click_self(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or can_click_self==enabled: return
+	can_click_self=enabled
+	stock_values_changed.emit()
+
+func set_display_loadscreen_hints_in_chatlog(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or display_loadscreen_hints_in_chatlog==enabled: return
+	display_loadscreen_hints_in_chatlog=enabled
+	stock_values_changed.emit()
+
+func set_hide_quick_chat_log(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or hide_quick_chat_log==enabled: return
+	hide_quick_chat_log=enabled
+	stock_values_changed.emit()
+
+func set_chat_swear_filter_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or chat_swear_filter_enabled == enabled:
+		return
+	chat_swear_filter_enabled = enabled
+	chat_swear_filter_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func sqlite_trace_config() -> Dictionary:
+	return {"profileTrace":sqlite_trace_profile_enabled,"thresholdMsec":sqlite_trace_threshold_msec,"statementTrace":sqlite_trace_statement_enabled}
+
+func set_sqlite_trace_profile_enabled(enabled: bool) -> void:
+	set_sqlite_trace(enabled,sqlite_trace_threshold_msec,sqlite_trace_statement_enabled)
+
+func set_sqlite_trace_threshold_msec(value: int) -> void:
+	set_sqlite_trace(sqlite_trace_profile_enabled,value,sqlite_trace_statement_enabled)
+
+func set_sqlite_trace_statement_enabled(enabled: bool) -> void:
+	set_sqlite_trace(sqlite_trace_profile_enabled,sqlite_trace_threshold_msec,enabled)
+
+func set_sqlite_trace(profile_enabled: bool,threshold_msec: int,statements_enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not sqlite_trace_available: return
+	var threshold:=clampi(threshold_msec,0,SQLiteTrace.TRACE_THRESHOLD_MAX)
+	if profile_enabled==sqlite_trace_profile_enabled and threshold==sqlite_trace_threshold_msec and statements_enabled==sqlite_trace_statement_enabled: return
+	sqlite_trace_profile_enabled=profile_enabled
+	sqlite_trace_threshold_msec=threshold
+	sqlite_trace_statement_enabled=statements_enabled
+	sqlite_trace_changed.emit()
+	stock_values_changed.emit()
+
+func set_log_chat_window(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_chat_window==enabled: return
+	log_chat_window=enabled
+	stock_values_changed.emit()
+
+func set_log_speech_text(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_speech_text==enabled: return
+	log_speech_text=enabled
+	stock_values_changed.emit()
+
+func set_log_emotes(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_emotes==enabled: return
+	log_emotes=enabled
+	stock_values_changed.emit()
+
+func set_log_resource_lookup_failures(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_resource_lookup_failures==enabled: return
+	log_resource_lookup_failures=enabled
+	LookupLog.set_enabled(enabled)
+	stock_values_changed.emit()
+
+func set_log_rotation_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not local_server_options_editable: return
+	apply_log_rotation_enabled(enabled)
+
+func apply_log_rotation_enabled(enabled: bool) -> void:
+	if not log_rotation_setter.is_valid() or log_rotation_enabled == enabled: return
+	log_rotation_enabled = enabled
+	log_rotation_setter.call(enabled)
+	stock_values_changed.emit()
+
+func set_log_debug_network(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_debug_network == enabled: return
+	log_debug_network = enabled
+	log_debug_network_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_log_debug_assert(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or log_debug_assert == enabled: return
+	log_debug_assert = enabled
+	log_debug_assert_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_log_debug_nui_available(available: bool) -> void:
+	if log_debug_nui_available == available: return
+	log_debug_nui_available = available
+	if not available and log_debug_nui: apply_log_debug_nui(false)
+	else: stock_values_changed.emit()
+
+func set_log_debug_nui(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not log_debug_nui_available: return
+	apply_log_debug_nui(enabled)
+
+func apply_log_debug_nui(enabled: bool) -> void:
+	if log_debug_nui == enabled: return
+	log_debug_nui = enabled
+	preload("res://systems/native_data/nui_debug_log.gd").set_enabled(enabled)
+	stock_values_changed.emit()
+
+func set_stock_tracy_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not stock_tracy_available or stock_tracy_enabled == enabled: return
+	stock_tracy_enabled = enabled
+	stock_values_changed.emit()
+
+func set_stock_tracy_port(port: int) -> void:
+	if stock_edit_originals.is_empty() or not stock_tracy_available or port < 1 or port > 65535 or stock_tracy_port == port: return
+	stock_tracy_port = port
+	stock_values_changed.emit()
+
+func set_hilite_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or hilite_enabled==enabled: return
+	hilite_enabled=enabled
+	hilite_enabled_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_hilite_glow(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or hilite_glow==enabled: return
+	hilite_glow=enabled
+	hilite_glow_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_hilite_color(value: String, role: String) -> void:
+	if stock_edit_originals.is_empty() or not hilite_colors.has(role) or hilite_colors[role]==value: return
+	if HighlightPalette.OpaqueRgb.validate(value).is_empty(): return
+	hilite_colors[role]=value
+	hilite_color_changed.emit(role, HighlightPalette.color(value))
+	stock_values_changed.emit()
+
+func set_trap_color(value: String, role: String) -> void:
+	if stock_edit_originals.is_empty() or not trap_colors.has(role) or trap_colors[role] == value: return
+	if TrapPalette.OpaqueRgb.validate(value).is_empty(): return
+	trap_colors[role] = value
+	trap_color_changed.emit(role, TrapPalette.rgb(role, value))
+	stock_values_changed.emit()
+
+func set_spell_targeting_effect(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or spell_targeting_effect_enabled == enabled: return
+	spell_targeting_effect_enabled = enabled
+	spell_targeting_changed.emit()
+	stock_values_changed.emit()
+
+func set_spell_target_color(code: String, role: String) -> void:
+	if stock_edit_originals.is_empty() or not spell_target_colors.has(role) or spell_target_colors[role] == code: return
+	if SpellTargetPalette.validate(code).is_empty(): return
+	spell_target_colors[role] = code
+	spell_targeting_changed.emit()
+	stock_values_changed.emit()
+
+func set_self_cast_confirmation(enabled: bool,field: String) -> void:
+	if stock_edit_originals.is_empty() or not self_cast_confirmation.has(field) or self_cast_confirmation[field]==enabled:return
+	self_cast_confirmation[field]=enabled
+	stock_values_changed.emit()
+
+func requires_self_cast_confirmation(field: String) -> bool:
+	return self_cast_confirmation.get(field,false)
+
+func save_party_invite_popup_now(enabled: bool) -> Error:
+	# The invite panel commits this key directly. It cannot save other edits
+	# in a still-open Game Options transaction.
+	if not preference_path.is_empty():
+		var saved:=ConfigFile.new()
+		var error:=saved.load(preference_path)
+		if error!=OK and error!=ERR_FILE_NOT_FOUND: return error
+		saved.set_value("ui.party.invite-popup","enabled",enabled)
+		error=write_stock_config(saved)
+		if error!=OK: return error
+	if not stock_edit_originals.is_empty():
+		stock_edit_originals.party_invite_popup=enabled
+	party_invite_popup=enabled
+	stock_values_changed.emit()
+	return OK
+
+func set_tile_borders_enabled(enabled: bool) -> void:
+	if tile_borders_enabled==enabled: return
+	tile_borders_enabled=enabled
+	tile_borders_toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty(): persist("tile_borders_enabled",enabled)
+	tile_borders_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_maximum_dynamic_lights(value: int, allow_unavailable: bool = false) -> void:
+	if (not allow_unavailable and not maximum_dynamic_lights_available) or not LightPolicy.valid_maximum(value) or value == maximum_dynamic_lights:
+		return
+	maximum_dynamic_lights = value
+	if stock_edit_originals.is_empty(): persist("max-lights", value, "graphics.lighting")
+	maximum_dynamic_lights_changed.emit(value)
+	stock_values_changed.emit()
+
+func bind_stock_environment_shadows(receiver: Callable) -> void:
+	if _stock_environment_shadow_receiver == receiver:
+		return
+	_stock_environment_shadow_receiver = receiver
+	stock_values_changed.emit()
+
+func stock_environment_shadows_available() -> bool:
+	return _stock_environment_shadow_receiver.is_valid()
+
+func set_stock_environment_shadows(enabled: bool, allow_unavailable: bool = false) -> void:
+	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_environment_shadows_available()):
+		_apply_stock_environment_shadows(enabled, allow_unavailable)
+
+func _apply_stock_environment_shadows(enabled: bool, retain_request: bool = false) -> void:
+	if stock_environment_shadows == enabled:
+		return
+	var applied: bool = _stock_environment_shadow_receiver.is_valid() and _stock_environment_shadow_receiver.call(enabled) == true
+	if applied or retain_request:
+		stock_environment_shadows = enabled
+	stock_values_changed.emit()
+
+func bind_stock_shadow_light_limit(receiver: Callable) -> void:
+	if _stock_shadow_light_receiver == receiver:
+		return
+	_stock_shadow_light_receiver = receiver
+	stock_values_changed.emit()
+
+func bind_stock_creature_shadow_scope(current: Callable) -> void:
+	if _stock_creature_shadow_scope == current:
+		return
+	_stock_creature_shadow_scope = current
+	stock_values_changed.emit()
+
+func stock_creature_shadow_detail_available() -> bool:
+	return _stock_creature_shadow_scope.is_valid() and _stock_creature_shadow_scope.call() == true
+
+func set_stock_creature_shadow_detail(value: int) -> void:
+	if not stock_edit_originals.is_empty() and stock_creature_shadow_detail_available():
+		set_creature_shadow_detail(value)
+
+func set_creature_shadow_detail(value: int) -> void:
+	if value not in [2, 1, 0] or value == creature_shadow_detail:
+		return
+	creature_shadow_detail = value
+	if is_instance_valid(creature_shadow_select):
+		creature_shadow_select.select(creature_shadow_select.get_item_index(value))
+	if stock_edit_originals.is_empty():
+		persist("creature_shadow_detail", value)
+	creature_shadow_detail_changed.emit(value)
+	stock_values_changed.emit()
+
+func bind_stock_cast_all_shadow_types(scope_current: Callable) -> void:
+	if _stock_cast_all_shadow_types_scope == scope_current:
+		return
+	_stock_cast_all_shadow_types_scope = scope_current
+	stock_values_changed.emit()
+
+func stock_cast_all_shadow_types_available() -> bool:
+	return _stock_cast_all_shadow_types_scope.is_valid() and _stock_cast_all_shadow_types_scope.call() == true
+
+func set_stock_cast_all_shadow_types(enabled: bool) -> void:
+	# The stock config callback keeps the request before a scene binds.
+	if not stock_edit_originals.is_empty():
+		_apply_stock_cast_all_shadow_types(enabled)
+
+func _apply_stock_cast_all_shadow_types(enabled: bool) -> void:
+	if enabled == stock_cast_all_shadow_types:
+		return
+	stock_cast_all_shadow_types = enabled
+	stock_values_changed.emit()
+
+func stock_shadow_light_limit_available() -> bool:
+	return _stock_shadow_light_receiver.is_valid()
+
+func set_stock_shadow_light_limit(value: int, allow_unavailable: bool = false) -> void:
+	if stock_edit_originals.is_empty() or (not allow_unavailable and not stock_shadow_light_limit_available()):
+		return
+	_apply_stock_shadow_light_limit(clampi(value, ShadowClock.MIN_LIMIT, ShadowClock.MAX_LIMIT), allow_unavailable)
+
+func _apply_stock_shadow_light_limit(value: int, retain_request: bool = false) -> void:
+	if stock_shadow_light_limit == value:
+		return
+	var applied: bool = _stock_shadow_light_receiver.is_valid() and _stock_shadow_light_receiver.call(value) == true
+	if applied or retain_request:
+		stock_shadow_light_limit = value
+	stock_values_changed.emit()
+
+func enhanced_light_curve() -> Vector3:
+	return Vector3(enhanced_light_curve_values.light_cutoff_range,
+		enhanced_light_curve_values.light_intensity_at_range, enhanced_light_curve_values.light_max_intensity)
+
+func set_shader_quality_available(available: bool) -> void:
+	if shader_quality_available == available: return
+	shader_quality_available = available
+	stock_values_changed.emit()
+
+func set_stock_shiny_water_availability(available: bool, receiver_ready: bool) -> void:
+	if available == stock_shiny_water_available and receiver_ready == stock_shiny_water_receiver_ready: return
+	stock_shiny_water_available = available
+	stock_shiny_water_receiver_ready = receiver_ready
+	stock_values_changed.emit()
+
+func set_stock_enhanced_lighting_availability(editable: bool, status: String) -> void:
+	if stock_enhanced_lighting_editable==editable and stock_enhanced_lighting_status==status:return
+	stock_enhanced_lighting_editable=editable
+	stock_enhanced_lighting_status=status
+	stock_values_changed.emit()
+
+func set_stock_enhanced_lighting(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not stock_enhanced_lighting_editable:return
+	apply_stock_enhanced_lighting(enabled)
+
+func apply_stock_enhanced_lighting(enabled: bool) -> void:
+	if enabled==stock_enhanced_lighting:return
+	stock_enhanced_lighting=enabled
+	stock_enhanced_lighting_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_stock_shiny_water(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not stock_shiny_water_available: return
+	apply_stock_shiny_water(enabled)
+
+func set_stock_grass_available(available: bool) -> void:
+	if stock_grass_available != available:
+		stock_grass_available = available
+		stock_values_changed.emit()
+
+func set_stock_grass_mode(value: int, allow_unavailable: bool = false) -> void:
+	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_grass_available) and value in [StockGrass.DISABLED, StockGrass.FAST, StockGrass.FULL]:
+		_apply_stock_grass(value, stock_grass_distance, stock_grass_sorted)
+
+func set_stock_grass_distance(value: float) -> void:
+	if not stock_edit_originals.is_empty() and stock_grass_available and is_finite(value):
+		_apply_stock_grass(stock_grass_mode, _stock_grass_distance(value), stock_grass_sorted)
+
+func set_stock_grass_sorted(value: bool, allow_unavailable: bool = false) -> void:
+	if not stock_edit_originals.is_empty() and (allow_unavailable or stock_grass_available):
+		_apply_stock_grass(stock_grass_mode, stock_grass_distance, value)
+
+func _apply_stock_grass(mode: int, distance: float, sorted: bool) -> void:
+	if mode == stock_grass_mode and distance == stock_grass_distance and sorted == stock_grass_sorted:
+		return
+	stock_grass_mode = mode
+	stock_grass_distance = distance
+	stock_grass_sorted = sorted
+	stock_values_changed.emit()
+
+static func _stock_grass_distance(value: Variant) -> float:
+	if (value is float or value is int) and is_finite(value):
+		return clampf(float(value), StockGrass.MIN_FAR_SQUARED, StockGrass.MAX_FAR_SQUARED)
+	return StockGrass.DEFAULT_FAR_SQUARED
+
+func apply_stock_shiny_water(enabled: bool) -> void:
+	if enabled == stock_shiny_water: return
+	stock_shiny_water = enabled
+	stock_shiny_water_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_shader_quality(value: int) -> void:
+	if shader_quality_editable and not stock_edit_originals.is_empty():
+		apply_shader_quality(value)
+
+func apply_shader_quality(value: int) -> void:
+	if value == shader_quality or value < 0 or value >= ShaderQuality.QUALITY_NAMES.size(): return
+	shader_quality = value
+	shader_quality_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_enhanced_light_curve_value(value: float, field: String, allow_unavailable: bool = false) -> void:
+	if stock_edit_originals.is_empty() or (not allow_unavailable and not enhanced_light_curve_available) or not is_finite(value):
+		return
+	var accepted := LightPolicy.clean_curve_value(field, value)
+	if enhanced_light_curve_values[field] == accepted:
+		return
+	enhanced_light_curve_values[field] = accepted
+	enhanced_light_curve_changed.emit(enhanced_light_curve())
+	stock_values_changed.emit()
+
+func stock_model_lod_options() -> Dictionary:
+	return _stock_model_lod
+
+func set_stock_lod_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not stock_model_lod_available or enabled == _stock_model_lod.enabled: return
+	_stock_model_lod.enabled = enabled
+	stock_values_changed.emit()
+
+func set_stock_lod_scale(scale: float) -> void:
+	if stock_edit_originals.is_empty() or not stock_model_lod_available or not is_finite(scale): return
+	var accepted := clampf(scale, ModelLod.MINIMUM_SCALE, ModelLod.MAXIMUM_SCALE)
+	if accepted == _stock_model_lod.scale: return
+	_stock_model_lod.scale = accepted
+	stock_values_changed.emit()
+
+func set_stock_second_story_available(available: bool) -> void:
+	if available != second_story_available:
+		second_story_available = available
+		stock_values_changed.emit()
+
+func set_stock_second_story_mode(mode: int) -> void:
+	if not stock_edit_originals.is_empty() and second_story_available:
+		_apply_stock_second_story_mode(mode)
+
+func _apply_stock_second_story_mode(mode: int) -> void:
+	if mode != second_story_mode and SecondStory.valid(mode):
+		second_story_mode = mode
+		second_story_mode_changed.emit(mode)
+		stock_values_changed.emit()
+
+func begin_stock_edit() -> void:
+	if stock_edit_originals.is_empty():
+		stock_edit_originals = stock_values()
+		pending_show_pregenerated=stock_edit_originals.get("show_pregenerated",CharacterPreferences.DEFAULT)
+		stock_edit_started.emit()
+
+func stock_graphics_presets_available() -> bool:
+	return is_instance_valid(window_settings)
+
+func stage_stock_graphics_preset(preset: int) -> Error:
+	if preset not in StockGraphicsPresets.IDS:
+		return ERR_INVALID_PARAMETER
+	if stock_edit_originals.is_empty() or not stock_graphics_presets_available():
+		return ERR_UNCONFIGURED
+	var values := StockGraphicsPresets.changes(preset)
+	# Presets use the ordinary configuration draft. Each output owner still
+	# decides whether it can apply the requested value in the current view.
+	var receivers := {
+		"graphics.creature-wind.mode": set_creature_wind_mode,
+		"graphics.effects.creature-environment-mapping": set_creature_environment_mapping,
+		"graphics.effects.high-quality": set_high_quality_visuals,
+		"graphics.experimental.render-grass-sorted": set_stock_grass_sorted.bind(true),
+		"graphics.fbo.dof.enabled": _apply_postprocess_preference.bind("dof_enabled"),
+		"graphics.fbo.hdr-bloom.enabled": _apply_postprocess_preference.bind("hdr_bloom_enabled"),
+		"graphics.fbo.sharpen.enabled": _apply_postprocess_preference.bind("sharpen_enabled"),
+		"graphics.general.shader-quality": _apply_stock_preset_shader_quality,
+		"graphics.grass.mode": set_stock_grass_mode.bind(true),
+		"graphics.lighting.cutoff-range-multiplier": set_enhanced_light_curve_value.bind("light_cutoff_range", true),
+		"graphics.lighting.enhanced": apply_stock_enhanced_lighting,
+		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
+		"graphics.shadows.creatures.mode": set_creature_shadow_detail,
+		"graphics.shadows.environment.enabled": set_stock_environment_shadows.bind(true),
+		"graphics.shadows.max-casting-lights": set_stock_shadow_light_limit.bind(true),
+		"graphics.skyboxes.enabled": set_sky_boxes,
+		"graphics.texture-animations.enabled": set_texture_animations.bind(true),
+		"graphics.video.anisotropic-filtering.mode": set_anisotropy.bind(true),
+		"graphics.water.shiny": apply_stock_shiny_water,
+	}
+	for key: String in values:
+		if key != STOCK_PRESET_MSAA and key != STOCK_PRESET_AO:
+			if not receivers.has(key):
+				return ERR_UNCONFIGURED
+	for key: String in values:
+		if stock_edit_originals.is_empty():
+			return ERR_UNCONFIGURED
+		if key != STOCK_PRESET_MSAA and key != STOCK_PRESET_AO:
+			var receiver: Callable = receivers[key]
+			receiver.call(values[key])
+	# Select the target sample count before applying the draft AO request.
+	if stock_edit_originals.is_empty():
+		return ERR_UNCONFIGURED
+	set_msaa_samples(values[STOCK_PRESET_MSAA])
+	if stock_edit_originals.is_empty():
+		return ERR_UNCONFIGURED
+	_apply_postprocess_preference(values[STOCK_PRESET_AO], "ssao_enabled")
+	return OK
+
+func _apply_stock_preset_shader_quality(name: String) -> void:
+	apply_shader_quality(ShaderQuality.QUALITY_NAMES.find(name))
+
+func set_resource_memory_fraction(value: float) -> void:
+	if stock_edit_originals.is_empty() or stock_offline_replay or not is_finite(value): return
+	if ResourceResidency.resource_memory_budget().physical_bytes <= 0: return
+	apply_resource_memory_fraction(clampf(value, 0.01, 0.8))
+
+func apply_resource_memory_fraction(accepted: float) -> void:
+	if accepted == resource_memory_fraction: return
+	resource_memory_fraction = accepted
+	# Stock stores the requested fraction separately from the live budget.
+	resource_memory_refused = not ResourceResidency.apply_resource_memory_fraction(accepted)
+	stock_values_changed.emit()
+
+func set_local_server_options_editable(editable: bool) -> void:
+	if local_server_options_editable == editable: return
+	local_server_options_editable = editable
+	stock_values_changed.emit()
+
+static func stock_process_clock_config(config: ConfigFile) -> Dictionary:
+	var enabled_key: Array = STOCK_CONFIG_KEYS.stock_threaded_timers
+	var resolution_key: Array = STOCK_CONFIG_KEYS.stock_threaded_timers_resolution
+	var enabled: Variant = config.get_value(enabled_key[0], enabled_key[1], true)
+	var resolution: Variant = config.get_value(resolution_key[0], resolution_key[1], 100)
+	return {"threaded": enabled if enabled is bool else true,
+		"resolution_us": clampi(resolution, 1, 1000) if resolution is int else 100}
+
+func stock_process_clock_available() -> bool:
+	# The clock belongs to this client process in every live session.
+	return _stock_process_clock.is_valid()
+
+func bind_stock_process_clock(configure: Callable) -> void:
+	_stock_process_clock = configure
+	stock_values_changed.emit()
+
+func set_stock_threaded_timers(enabled: bool) -> void:
+	if not stock_edit_originals.is_empty() and stock_process_clock_available():
+		_apply_stock_process_clock(enabled, stock_threaded_timers_resolution)
+
+func set_stock_threaded_timers_resolution(resolution_us: int) -> void:
+	if not stock_edit_originals.is_empty() and stock_process_clock_available():
+		_apply_stock_process_clock(stock_threaded_timers, resolution_us)
+
+func _apply_stock_process_clock(enabled: bool, resolution_us: int, restore: bool = false) -> void:
+	if enabled == stock_threaded_timers and resolution_us == stock_threaded_timers_resolution:
+		return
+	var applied: bool = _stock_process_clock.is_valid() and _stock_process_clock.call(enabled, resolution_us) == true
+	if applied or restore:
+		stock_threaded_timers = enabled
+		stock_threaded_timers_resolution = resolution_us
+	stock_values_changed.emit()
+
+func stock_general_work_available() -> bool:
+	return _stock_general_work_wait.is_valid()
+
+func bind_stock_general_work(set_wait: Callable) -> void:
+	_stock_general_work_wait = set_wait
+	stock_values_changed.emit()
+
+func set_stock_general_work_max_size(maximum: int) -> void:
+	if stock_edit_originals.is_empty() or not stock_general_work_available() or maximum < 0 or maximum > 128:
+		return
+	if stock_general_work_max_size == maximum: return
+	stock_general_work_max_size = maximum
+	stock_values_changed.emit()
+
+func set_stock_general_work_idle_wait(usec: int) -> void:
+	if stock_edit_originals.is_empty() or not stock_general_work_available() or usec < 100 or usec > 100000:
+		return
+	_apply_stock_general_work_idle_wait(usec)
+
+func _apply_stock_general_work_idle_wait(usec: int, restore: bool = false) -> void:
+	if stock_general_work_idle_wait == usec: return
+	var applied: bool = _stock_general_work_wait.is_valid() and _stock_general_work_wait.call(usec) == true
+	if applied or restore: stock_general_work_idle_wait = usec
+	stock_values_changed.emit()
+
+func set_game_object_cache_bits(bits: int) -> void:
+	if stock_edit_originals.is_empty() or not local_server_options_editable: return
+	apply_game_object_cache_bits(clampi(bits, 12, 20))
+
+func apply_game_object_cache_bits(bits: int) -> void:
+	if game_object_cache_bits == bits: return
+	game_object_cache_bits = bits
+	game_object_cache_bits_changed.emit(bits)
+	stock_values_changed.emit()
+
+func cancel_stock_edit() -> void:
+	if stock_edit_originals.is_empty(): return
+	# Keep the edit active while restoring so the same runtime callbacks run
+	# without overwriting the committed preferences.
+	set_gore(stock_edit_originals.gore)
+	set_legacy_codepage(stock_edit_originals.legacy_codepage)
+	set_language_override(stock_edit_originals.language_override)
+	set_gamma(stock_edit_originals.gamma)
+	apply_shader_quality(stock_edit_originals.shader_quality)
+	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
+	apply_stock_enhanced_lighting(stock_edit_originals.stock_enhanced_lighting)
+	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
+		stock_edit_originals.stock_grass_sorted)
+	var restore_postprocess := false
+	for field: String in PostprocessPreferences.ROWS:
+		if postprocess_preferences[field] != stock_edit_originals[field]:
+			postprocess_preferences[field] = stock_edit_originals[field]
+			restore_postprocess = true
+	if restore_postprocess: postprocess_preferences_changed.emit()
+	set_tooltip_delay_usec(stock_edit_originals.tooltip_delay)
+	set_tooltip_doubletap(stock_edit_originals.tooltip_doubletap)
+	set_ui_scale_unconstrained(stock_edit_originals.ui_scale_unconstrained)
+	set_vsync_mode(stock_edit_originals.vsync_mode)
+	set_msaa_samples(stock_edit_originals.msaa_samples)
+	set_anisotropy(stock_edit_originals.anisotropy, true)
+	set_texture_animations(stock_edit_originals.texture_animations, true)
+	set_maximum_dynamic_lights(stock_edit_originals.maximum_dynamic_lights, true)
+	_apply_stock_environment_shadows(stock_edit_originals.stock_environment_shadows, true)
+	_apply_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit, true)
+	set_creature_shadow_detail(stock_edit_originals.creature_shadow_detail)
+	_apply_stock_cast_all_shadow_types(stock_edit_originals.stock_cast_all_shadow_types)
+	var old_curve := enhanced_light_curve()
+	for field: String in LightPolicy.CURVE_OPTIONS:
+		enhanced_light_curve_values[field] = stock_edit_originals[field]
+	if enhanced_light_curve() != old_curve: enhanced_light_curve_changed.emit(enhanced_light_curve())
+	set_graphics_statistics(stock_edit_originals.graphics_statistics)
+	set_debug_selector_visible(stock_edit_originals.debug_selector_visible)
+	set_high_quality_visuals(stock_edit_originals.high_quality_visuals)
+	set_creature_environment_mapping(stock_edit_originals.creature_environment_mapping)
+	set_creature_wind_mode(stock_edit_originals.creature_wind)
+	set_facelifts_mode(stock_edit_originals.facelifts_mode)
+	for field: String in WindowSettings.FRAME_LIMIT_DEFAULTS: set_frame_limit(stock_edit_originals[field],field)
+	set_sky_boxes(stock_edit_originals.sky_boxes)
+	set_startup_splash(stock_edit_originals.startup_splash)
+	set_movies_enabled(stock_edit_originals.movies_enabled)
+	set_intro_movie_enabled(stock_edit_originals.intro_movie_enabled)
+	set_render_cloaks(stock_edit_originals.render_cloaks)
+	set_generate_plt_with_shaders(stock_edit_originals.generate_plt_with_shaders)
+	set_sort_creation_classes(stock_edit_originals.sort_creation_classes)
+	set_sort_spellbook_spells(stock_edit_originals.sort_spellbook_spells)
+	set_party_invite_popup(stock_edit_originals.party_invite_popup)
+	set_can_click_self(stock_edit_originals.can_click_self)
+	set_display_loadscreen_hints_in_chatlog(stock_edit_originals.display_loadscreen_hints_in_chatlog)
+	set_hide_quick_chat_log(stock_edit_originals.hide_quick_chat_log)
+	set_chat_swear_filter_enabled(stock_edit_originals.chat_swear_filter_enabled)
+	set_sqlite_trace(stock_edit_originals.sqlite_trace_profile_enabled,stock_edit_originals.sqlite_trace_threshold_msec,stock_edit_originals.sqlite_trace_statement_enabled)
+	set_log_chat_window(stock_edit_originals.log_chat_window)
+	set_log_speech_text(stock_edit_originals.log_speech_text)
+	set_log_emotes(stock_edit_originals.log_emotes)
+	set_log_resource_lookup_failures(stock_edit_originals.log_resource_lookup_failures)
+	apply_log_rotation_enabled(stock_edit_originals.log_rotation_enabled)
+	apply_resource_memory_fraction(stock_edit_originals.resource_memory_fraction)
+	_apply_stock_process_clock(stock_edit_originals.stock_threaded_timers, stock_edit_originals.stock_threaded_timers_resolution, true)
+	stock_general_work_max_size = stock_edit_originals.stock_general_work_max_size
+	_apply_stock_general_work_idle_wait(stock_edit_originals.stock_general_work_idle_wait,true)
+	apply_game_object_cache_bits(stock_edit_originals.game_object_cache_bits)
+	# Stock Cancel reads the committed value. These diagnostics always commit Off to disk.
+	set_log_debug_network(false)
+	set_log_debug_assert(false)
+	apply_log_debug_nui(false)
+	stock_tracy_enabled = stock_edit_originals.stock_tracy_enabled
+	stock_tracy_port = stock_edit_originals.stock_tracy_port
+	for field in SELF_CAST_OPTIONS:set_self_cast_confirmation(stock_edit_originals[field],field)
+	set_radial_preference(stock_edit_originals.group_spells,"group_spells")
+	set_radial_preference(stock_edit_originals.group_abilities,"group_abilities")
+	set_tile_borders_enabled(stock_edit_originals.tile_borders)
+	set_stock_lod_enabled(stock_edit_originals.lod_enabled)
+	set_stock_lod_scale(stock_edit_originals.lod_scale)
+	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
+	set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
+	set_large_dialog_font(stock_edit_originals.large_dialog_font)
+	var restore_keyhole := false
+	for field: String in KEYHOLE_KEYS:
+		var key: String = KEYHOLE_KEYS[field]
+		if keyhole_preferences[key] == stock_edit_originals[field]: continue
+		keyhole_preferences[key] = stock_edit_originals[field]
+		restore_keyhole = true
+	if restore_keyhole:
+		keyhole_preferences_changed.emit()
+		stock_values_changed.emit()
+	set_targeting_feedback(stock_edit_originals.targeting_feedback)
+	set_mouseover_feedback(stock_edit_originals.mouseover_feedback)
+	set_hilite_enabled(stock_edit_originals.hilite_enabled)
+	set_hilite_glow(stock_edit_originals.hilite_glow)
+	for role: String in hilite_colors:
+		set_hilite_color(stock_edit_originals[HighlightPalette.PREFIX + role], role)
+	for role: String in trap_colors:
+		set_trap_color(stock_edit_originals[TrapPalette.PREFIX + role], role)
+	set_spell_targeting_effect(stock_edit_originals.spell_targeting_effect_enabled)
+	for role: String in spell_target_colors:
+		set_spell_target_color(stock_edit_originals["spell_target_color_" + role], role)
+	set_floating_feedback(stock_edit_originals.floating_feedback)
+	set_damage_totals_only(stock_edit_originals.damage_totals_only)
+	set_damage_totals_color(stock_edit_originals.damage_totals_color)
+	set_sound_3d_bias(stock_edit_originals.sound_3d_bias)
+	set_camera_mode(stock_edit_originals.camera_mode)
+	set_camera_edge_turning(stock_edit_originals.camera_edge_turning)
+	set_camera_turn_speed(stock_edit_originals.camera_turn_speed)
+	set_camera_wheel_sensitivity(stock_edit_originals.camera_wheel_sensitivity)
+	for field: String in CameraLimits.DEFAULTS: set_camera_limit(stock_edit_originals[field],field)
+	set_dialog_zoom(stock_edit_originals.dialog_zoom)
+	set_invert_shift_walk(stock_edit_originals.invert_shift_walk)
+	set_hardware_mouse_pointer(stock_edit_originals.hardware_mouse_pointer)
+	set_mouse_scale_override(stock_edit_originals.mouse_scale_enabled,stock_edit_originals.mouse_scale)
+	set_sound_effects_volume(stock_edit_originals.sound_effects_volume)
+	set_sound_voices_volume(stock_edit_originals.sound_voices_volume)
+	set_sound_music_volume(stock_edit_originals.sound_music_volume)
+	set_sound_streams_volume(stock_edit_originals.sound_streams_volume)
+	stock_edit_originals.clear()
+	stock_edit_finished.emit(false)
+func commit_stock_edit() -> Error:
+	if stock_edit_originals.is_empty(): return OK
+	if is_instance_valid(window_settings) and window_settings.mode_change_pending(): return ERR_BUSY
+	var current := stock_values()
+	# Keep the live diagnostic for this process without writing the preference file.
+	current.log_debug_network = stock_edit_originals.log_debug_network
+	current.log_debug_assert = stock_edit_originals.log_debug_assert
+	current.log_debug_nui = stock_edit_originals.log_debug_nui
+	var pregen_changed: bool=current.get("show_pregenerated")!=stock_edit_originals.get("show_pregenerated")
+	if current != stock_edit_originals and not preference_path.is_empty():
+		var saved := ConfigFile.new()
+		var load_error := saved.load(preference_path)
+		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
+		for field: String in STOCK_CONFIG_KEYS:
+			if current[field] == stock_edit_originals[field]: continue
+			var entry: Array = STOCK_CONFIG_KEYS[field]
+			var value: Variant=TextEncoding.LEGACY_NAMES[current[field]] if field=="legacy_codepage" else current[field]
+			if field=="language_override": value=GameLanguage.NAMES[value]
+			if field=="vsync_mode": value=WindowSettings.VSYNC_NAMES[value]
+			if field=="window_mode": value=WindowSettings.WINDOW_MODE_NAMES[value]
+			if field=="facelifts_mode": value=Facelifts.VALUES[value]
+			if field=="shader_quality": value=ShaderQuality.QUALITY_NAMES[value]
+			saved.set_value(entry[0], entry[1], value)
+		for field: String in PostprocessPreferences.ROWS:
+			if current[field] != stock_edit_originals[field]:
+				var row: Dictionary = PostprocessPreferences.ROWS[field]
+				saved.set_value(row.section, row.key, current[field])
+		for field: String in LightPolicy.CURVE_OPTIONS:
+			if current[field] != stock_edit_originals[field]:
+				saved.set_value("graphics.lighting", LightPolicy.CURVE_OPTIONS[field].key, current[field])
+		if pregen_changed:
+			var stage_error:=character_preferences.stage_save(saved,pending_show_pregenerated)
+			if stage_error!=OK: return stage_error
+		var write_error := write_stock_config(saved)
+		if write_error != OK:
+			return write_error
+	if pregen_changed: character_preferences.accept_saved(pending_show_pregenerated)
+	stock_edit_originals.clear()
+	stock_edit_finished.emit(true)
+	return OK
+
+func write_stock_config(saved: ConfigFile) -> Error:
+	var target := ProjectSettings.globalize_path(preference_path)
+	var temporary := target + ".%d.options.tmp" % OS.get_process_id()
+	var error := saved.save(temporary)
+	if error==OK:
+		error=DirAccess.rename_absolute(temporary,target)
+	if error!=OK and FileAccess.file_exists(temporary):
+		DirAccess.remove_absolute(temporary)
+	return error
 func set_fov_degrees(value: float) -> void:
 	if not CameraFov.valid(value):return
 	fov_control.set_value_no_signal(value);fov_degrees=fov_control.value
@@ -298,84 +2035,25 @@ func save_inventory_background() -> void:
 	config.save(preference_path)
 	inventory_backdrop_changed.emit(inventory_backdrop_opacity())
 
-func save_radial_preference(key: String,value: Variant) -> void:
+func set_radial_preference(value: Variant,key: String) -> void:
 	if not radial_preferences.has(key) or typeof(value)!=typeof(radial_preferences[key]): return
 	if value is int and value not in [0,1,2]: return
+	if radial_preferences[key]==value:return
 	radial_preferences[key]=value
-	var saved:=ConfigFile.new(); saved.load(preference_path); saved.set_value("interface","radial_"+key,value)
+	if radial_toggles.has(key):radial_toggles[key].set_pressed_no_signal(value)
 	if key=="submenu_mode":
-		radial_preferences.submenu_previews=int(value)!=0; saved.set_value("interface","radial_submenu_previews",radial_preferences.submenu_previews)
-	saved.save(preference_path); radial_preferences_changed.emit(radial_preferences.duplicate())
-func set_prework_available(available: bool) -> void:
-	prework_available=available; update_preparation_controls()
-func update_preparation_controls() -> void:
-	var busy:=prework_active or ui_preload_active
-	prework_prepare.disabled=not prework_available or busy
-	prework_content.disabled=not prework_available or busy; prework_scope.disabled=busy
-	ui_preload_prepare.disabled=not prework_available or busy
-	ui_preload_content.disabled=not prework_available or busy
-	ui_preload_cancel.disabled=not ui_preload_active
-	prework_clear.disabled=ui_preload_active or prework_clearing
-func set_prework_sources(labels: Array,connected: bool) -> void:
-	var signature: Array=[labels,connected]
-	if signature==prework_sources_signature: return
-	var previous:=prework_content.get_item_text(prework_content.selected) if prework_content.selected>=0 else ""
-	var initial:=prework_sources_signature.is_empty(); prework_sources_signature=signature.duplicate(true)
-	prework_content.clear()
-	if connected: prework_content.add_item("Current server")
-	for label in labels: prework_content.add_item(str(label))
-	if prework_content.item_count==0: prework_content.add_item("No local content available")
-	prework_content.disabled=prework_active or not connected and labels.is_empty()
-	var selected:=0 if connected or labels.size()<2 else 1
-	for index in prework_content.item_count:
-		if prework_content.get_item_text(index)==previous: selected=index; break
-	prework_content.select(selected)
-	var ui_previous:=ui_preload_content.get_item_text(ui_preload_content.selected) if ui_preload_content.selected>=0 else ""
-	ui_preload_content.clear()
-	for index in prework_content.item_count: ui_preload_content.add_item(prework_content.get_item_text(index))
-	var ui_selected:=selected
-	for index in ui_preload_content.item_count:
-		if ui_preload_content.get_item_text(index)==ui_previous: ui_selected=index; break
-	ui_preload_content.select(ui_selected)
-	if initial and not connected: prework_scope.select(1)
-	set_prework_available(connected or not labels.is_empty())
-	if not prework_active and prework_status.text in ["Finding installed and downloaded content…","Connect to a server to prepare its available assets."]:
-		prework_status.text="Ready to prepare the selected local content." if prework_available else "Local content is unavailable."
-func update_prework(state: Dictionary) -> void:
-	prework_clearing=str(state.get("message","")).begins_with("Clearing")
-	prework_active=bool(state.get("active",false)); prework_prepare.disabled=not prework_available or prework_active
-	prework_content.disabled=prework_active or not prework_available; prework_scope.disabled=prework_active
-	prework_cancel.disabled=not prework_active; prework_clear.disabled=str(state.get("message","")).begins_with("Clearing")
-	prework_progress.max_value=maxi(1,int(state.get("total",0))); prework_progress.value=int(state.get("completed",0))
-	prework_status.text=str(state.get("message",""))
-	if int(state.get("total",0))>0:
-		prework_status.text+="\n%d / %d · Saved %d · Reused %d · Unavailable %d"%[int(state.get("completed",0)),int(state.total),int(state.get("saved",0)),int(state.get("reused",0)),int(state.get("failed",0))]
-	if state.has("workers"):
-		prework_status.text+="\n%d workers · %d active · %.1f items/s"%[int(state.workers),int(state.get("running",0)),float(state.get("items_per_second",0.0))]
-		if int(state.get("rejection_hits",0))>0: prework_status.text+=" · %d known issues skipped"%int(state.rejection_hits)
-	if state.has("last_error"):
-		var model:=str(state.get("last_error_model","")); var route:=str(state.get("last_error_route",""))
-		prework_status.text+="\nLast issue"+(" · "+model+(" ["+route+"]" if not route.is_empty() else "") if not model.is_empty() else "")+": "+str(state.last_error).left(180)
-	prework_status.tooltip_text=prework_status.text
-	if state.has("diagnostics_path"): prework_status.tooltip_text+="\nFull model diagnostics: "+str(state.diagnostics_path)
-	update_preparation_controls()
-	call_deferred("_clamp")
-func update_ui_preload(state: Dictionary) -> void:
-	ui_preload_active=bool(state.get("active",false)); update_preparation_controls()
-	ui_preload_progress.max_value=maxi(1,int(state.get("total",0))); ui_preload_progress.value=int(state.get("completed",0))
-	ui_preload_status.text=str(state.get("message",""))
-	if int(state.get("total",0))>0:
-		ui_preload_status.text+="\n%d / %d resources · Saved %d images · Reused %d\nUnavailable %d · %.1f s"%[int(state.get("completed",0)),int(state.total),int(state.get("saved",0)),int(state.get("reused",0)),int(state.get("failed",0)),float(state.get("elapsed_ms",0))/1000.0]
-	if not ui_preload_active and not state.get("issues",[]).is_empty():
-		for problem in state.issues: ui_preload_status.text+="\n"+str(problem)
-	elif state.has("last_error"): ui_preload_status.text+="\nLast issue: "+str(state.last_error).left(240)
-	ui_preload_status.tooltip_text=ui_preload_status.text
-	call_deferred("_clamp")
-func persist(key: String,value: Variant) -> void:
+		radial_preferences.submenu_previews=int(value)!=0
+	if not stock_edit_originals.has(key) and not preference_path.is_empty():
+		var saved:=ConfigFile.new(); saved.load(preference_path); saved.set_value("interface","radial_"+key,value)
+		if key=="submenu_mode":saved.set_value("interface","radial_submenu_previews",radial_preferences.submenu_previews)
+		saved.save(preference_path)
+	radial_preferences_changed.emit(radial_preferences.duplicate())
+	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
+func persist(key: String,value: Variant,section: String="rendering") -> void:
 	if preference_path.is_empty(): return
-	var config:=ConfigFile.new(); config.load(preference_path); config.set_value("rendering",key,value); config.save(preference_path)
+	var config:=ConfigFile.new(); config.load(preference_path); config.set_value(section,key,value); config.save(preference_path)
 func update_performance(profile: Dictionary) -> void:
-	if not visible: return
+	if not content.is_visible_in_tree(): return
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]
 	lines.append("Particle shadows: "+("on" if particle_shadows_enabled else "off"))
 	lines.append("Particle collision: "+("on" if particle_collision_enabled else "off"))

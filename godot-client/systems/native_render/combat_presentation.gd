@@ -30,7 +30,7 @@ func receive(message: Dictionary) -> void:
 	if serial<=last_serial: stats.stale+=message.get("events",[]).size(); return
 	last_serial=serial
 	for row in message.get("events",[]):
-		if row.get("action","") not in ["cast-animation","attack-animation"]: continue
+		if row.get("action","") not in ["cast-animation","attack-animation","whirlwind-reaction","whirlwind-cue"]: continue
 		if pending.size()>=512: stats.overflow+=1; continue
 		pending.append({"row":row.duplicate(true),"received":Time.get_ticks_msec()}); stats.received+=1
 func base_frame(id: int,animation: int,speed: float,remaining_path: Variant=null,controlled_source: Dictionary={}) -> void:
@@ -53,7 +53,9 @@ func update(delta: float,desired: Dictionary) -> void:
 		var current:=int(desired[id].object.get("nativeLifetime",0))
 		if current<lifetime: waiting.append(entry); continue
 		if current!=lifetime: stats.stale+=1; continue
-		if not engine.actors.has(id) or not rigs.targets.has(id) or int(engine.actors[id].lifetime)!=current: waiting.append(entry); continue
+		# The sound and caption are attached to a live replicated source and do
+		# not wait for the source's animation rig to finish publishing.
+		if row.action!="whirlwind-cue" and (not engine.actors.has(id) or not rigs.targets.has(id) or int(engine.actors[id].lifetime)!=current): waiting.append(entry); continue
 		row.ageMs=int(row.get("ageMs",0))+maxi(0,now-int(entry.received)); ready.append(row); stats.delivered+=1
 	pending=waiting
 	if not ready.is_empty(): engine.receive({"kind":"combat-events","events":ready})

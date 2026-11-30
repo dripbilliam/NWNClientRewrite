@@ -5,6 +5,7 @@ extends Node3D
 # far depth replaces the original temporary 1000-unit projection/depth mask.
 const Resources = preload("res://systems/visual_resources.gd")
 const State = preload("res://systems/area_sky_state.gd")
+const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 var resources
 var phases: Array = []
 var instances: Dictionary = {}
@@ -73,11 +74,11 @@ func install(message: Dictionary) -> bool:
 	configured = true
 	return true
 
-static func _shader(native_output: bool=false) -> Shader:
+static func _shader(native_output: bool=false, anisotropic: bool=false) -> Shader:
 	var shader := Shader.new()
 	shader.code = """shader_type spatial;
 render_mode unshaded, fog_disabled, depth_draw_never, cull_disabled, blend_mix;
-uniform sampler2D original_texture : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D original_texture : source_color, %s, repeat_enable;
 uniform bool textured;
 uniform bool vertex_tint;
 uniform vec4 original_color : source_color = vec4(1.0);
@@ -100,7 +101,7 @@ void fragment() {
  ALBEDO = value.rgb;
  ALPHA = value.a * sky_weight;
 }
-"""
+""" % Anisotropy.shader_filter(anisotropic)
 	if native_output:
 		# Original vsvtc/inc_standard converts vertex RGB before interpolation;
 		# fstc uses the converted global color and texture, then RevertColorSpace.

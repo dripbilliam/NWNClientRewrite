@@ -4,6 +4,24 @@ class RawCombatEvents {
  constructor(){this.identities=new WeakMap();this.nextIdentity=0;this.serial=0;}
  identity(object){if(!this.identities.has(object))this.identities.set(object,++this.nextIdentity);return this.identities.get(object);}
  object(object){return {...object,nativeLifetime:this.identity(object)};}
+ envelope(world,generation,connection,events){
+  return events.length?{kind:'raw-combat-events',connection,generation,areaId:world.areaId,serial:++this.serial,events}:null;
+ }
+ whirlwind(world,generation,connection,message){
+  const lifetime=id=>{
+   const actor=world.registry.get(id);
+   return actor?.objectType===5&&!actor.replicationRemoved&&actor.areaId===world.areaId?this.identity(actor):null;
+  };
+  const sourceLifetime=lifetime(message.sourceId),events=[];
+  for(const record of message.records){
+   const targetLifetime=lifetime(record.targetId);
+   if(targetLifetime!==null)events.push({action:'whirlwind-reaction',id:record.targetId,lifetime:targetLifetime,
+    sourceId:message.sourceId,sourceLifetime,record:{...record},ageMs:0});
+  }
+  if(sourceLifetime!==null)events.push({action:'whirlwind-cue',id:message.sourceId,lifetime:sourceLifetime,
+   improved:message.improved,ageMs:0});
+  return this.envelope(world,generation,connection,events);
+ }
  frame(world,generation,connection){
   const events=[];
   for(const event of world.presentationChanges){
@@ -19,7 +37,7 @@ class RawCombatEvents {
    if(!object||object.replicationRemoved||object.areaId!==world.areaId)continue;
    events.push({...structuredClone(event),lifetime:this.identity(object),ageMs:0});
   }
-  return events.length?{kind:'raw-combat-events',connection,generation,areaId:world.areaId,serial:++this.serial,events}:null;
+  return this.envelope(world,generation,connection,events);
  }
 }
 module.exports={RawCombatEvents};

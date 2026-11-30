@@ -1,5 +1,7 @@
 extends Node
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const DOUBLE_CLICK_MS := 350
+const DOUBLE_CLICK_PIXELS := 2
 
 var registry
 var camera: Camera3D
@@ -18,7 +20,14 @@ var extra_pointer_block: Callable
 var context_action: Callable
 var cursor_action: Callable
 var hover_presentation: Callable
+var left_click_exclusion: Callable
 var pending_point := Vector2.ZERO
+var pending_shift := false
+var pending_ctrl := false
+var last_ctrl_state := -1
+var pending_double_click := false
+var previous_left_ms := -1
+var previous_left_pixel := Vector2i.ZERO
 var last_hit: Dictionary = {}
 var key_bindings
 var highlight_key:=0
@@ -48,6 +57,10 @@ func text_focus_changed(control: Control) -> void:
 	if control is LineEdit or control is TextEdit: clear_binding_keys()
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and (event.keycode == KEY_CTRL or event.physical_keycode == KEY_CTRL):
+		# Both original Ctrl actions write the same modal slot. Use each
+		# edge, including release while the other Ctrl key is still held.
+		last_ctrl_state = int(event.pressed)
 	# GUI text controls may consume key-up before _unhandled_input. Observe
 	# release without taking the event, so holding Tab cannot leave plates on
 	# after entering chat, editing a field or moving focus between controls.
@@ -62,7 +75,22 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		pending_button = event.button_index
 		pending_point = event.position
+		if pending_button == MOUSE_BUTTON_LEFT:
+			pending_shift = event.shift_pressed
+			pending_ctrl = event.ctrl_pressed if last_ctrl_state < 0 else last_ctrl_state != 0
+			var pixel := Vector2i(get_viewport().get_final_transform() * event.position)
+			pending_double_click = note_left_press(pixel, Time.get_ticks_msec())
 		since_pick = 1.0
+
+func note_left_press(pixel: Vector2i, pressed_ms: int) -> bool:
+	# Stock CExoInput 0x140170277 marks the second press and consumes the pair.
+	var displacement := (pixel - previous_left_pixel).abs()
+	if previous_left_ms >= 0 and pressed_ms - previous_left_ms <= DOUBLE_CLICK_MS and maxi(displacement.x, displacement.y) <= DOUBLE_CLICK_PIXELS:
+		previous_left_ms = -1
+		return true
+	previous_left_ms = pressed_ms
+	previous_left_pixel = pixel
+	return false
 
 func _physics_process(delta: float) -> void:
 	var phase_began:=FrameProfile.begin()
@@ -86,14 +114,15 @@ func _pointer_step(delta: float) -> void:
 		last_hit.clear()
 	elif since_pick >= 0.05:
 		since_pick = 0.0
-		var hit: Dictionary = registry.pick(camera, pending_point if pending_button else point)
+		var excluded: int = left_click_exclusion.call(pending_ctrl) if pending_button == MOUSE_BUTTON_LEFT and left_click_exclusion.is_valid() else -1
+		var hit: Dictionary = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
 		last_hit = hit
 		hovered = int(hit.get("id", -1))
 		if not registry.entities.get(hovered, {}).get("eligible", false):
 			hovered = -1
 		if pending_button != 0:
 			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid() and not hit.is_empty():
-				action.call(hit)
+				action.call(hit.merged({"shift_pressed": pending_shift, "double_click": pending_double_click}, true))
 			selected = hovered
 			hud.current_id = selected
 			if pending_button == MOUSE_BUTTON_RIGHT:
@@ -148,5 +177,7 @@ func _run_smoke() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		clear_binding_keys()
+		last_ctrl_state = -1
 		hovered = -1
 		pending_button = 0
+		previous_left_ms = -1

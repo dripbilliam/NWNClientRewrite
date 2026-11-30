@@ -6,7 +6,21 @@ const Accounting=preload("res://systems/native_data/resource_index_backend.gd")
 static var indexes=make_store(256*1024*1024,256)
 static var bindings=make_store(256*1024*1024,16)
 static var decoded=make_store(1024*1024*1024,4096)
-static var synced_bytes=make_store(256*1024*1024,4096)
+static var _payload_budget:=Store.PayloadBudget.new(int(OS.get_memory_info().get("physical",-1)))
+static var synced_bytes:=make_source_store(4096)
+
+static func make_source_store(maximum_entries: int=512) -> Store:
+	var store:=Store.new()
+	store.maximum_entries=maximum_entries
+	store.attach_payload_budget(_payload_budget)
+	return store
+
+static func apply_resource_memory_fraction(fraction: float) -> bool:
+	return _payload_budget.apply(fraction)
+
+static func resource_memory_budget() -> Dictionary:
+	return _payload_budget.snapshot()
+
 static func prepared_budget() -> int:
 	var requested:=OS.get_environment("NWN_RESOURCE_PREPARED_MIB")
 	# Retained-container accounting includes allocator/container overhead absent

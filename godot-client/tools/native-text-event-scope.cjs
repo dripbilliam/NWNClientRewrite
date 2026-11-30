@@ -37,7 +37,7 @@ const nameBytes=value=>{
 const invalid=()=>{throw new TypeError('Invalid native text event scope');};
 const sourceId=message=>{
  const kind=own(message,'kind');
- if(kind==='server-speech')return {supported:true,id:own(message,'objectId')};
+ if(kind==='server-speech'||kind==='quick-chat')return {supported:true,id:own(message,'objectId')};
  if(kind==='combat-feedback'&&[93,94].includes(own(message,'type'))){
   return {supported:true,id:own(own(own(message,'data'),'objects'),'0')};
  }
@@ -102,11 +102,40 @@ class NativeTextEventScope {
   const rawArea=own(world,'areaId'),areaId=rawArea===undefined||rawArea===null?null:rawArea;
   if(!safe(connection)||!safe(generation)||areaId!==null&&!uint32(areaId)||this.serial>=this.maximumSerial)invalid();
   const event={version:1,serial:++this.serial,connection,generation,areaId,source:this.reference(world,selected.id,areaId),nativeByteProjection:'windows-1252'};
+  if(own(message,'kind')==='quick-chat'){
+   if(!event.source)return event;
+   const actorName=this.actorName(world,event.source);
+   if(actorName!==null)event.actorName=actorName;
+   const controlledId=own(world,'localObjectId');
+   event.controlledId=uint32(controlledId)&&controlledId!==0x7f000000?controlledId:null;
+   event.speakerPeer=null;
+   const players=own(world,'players');
+   if(players instanceof Map){
+    for(const [id,player] of players){
+     if(uint32(id)&&own(player,'objectId')===selected.id){
+      event.speakerPeer={id,account:own(player,'name')??''};
+      break;
+     }
+    }
+   }
+   return event;
+  }
   const time=own(world,'time');event.nativeWorld={};
   for(const [field,key] of [['native160','year'],['native164','month'],['native16c','hour'],['native17c','dawn'],['native17d','dusk']]){
    const value=own(time,key);if(uint32(value)&&(key==='year'||value<=255))event.nativeWorld[field]=value;
   }
-  const players=own(world,'players');if(players instanceof Map){event.nativePlayers={};event.nativePlayersComplete=own(world,'playerRosterKnown')===true;for(const [id,player] of players){if(!uint32(id))continue;const name=byteProjection(own(player,'name'));event.nativePlayers[id]={known:true,present:true,...(name!==null?{name}:{})};}}
+  const players=own(world,'players'),speech=own(message,'kind')==='server-speech';
+  if(players instanceof Map){
+   event.nativePlayers={};event.nativePlayersComplete=own(world,'playerRosterKnown')===true;
+   for(const [id,player] of players){
+    if(!uint32(id))continue;
+    const account=own(player,'name'),name=byteProjection(account);
+    event.nativePlayers[id]={known:true,present:true,...(name!==null?{name}:{})};
+    if(speech&&event.speakerPeer===undefined&&uint32(selected.id)&&selected.id!==0x7f000000&&own(player,'objectId')===selected.id){
+     event.speakerPeer={id,account:typeof account==='string'?account:''};
+    }
+   }
+  }
   if(own(message,'kind')==='server-speech'){
    const actorName=this.actorName(world,event.source);if(actorName!==null)event.actorName=actorName;
   }

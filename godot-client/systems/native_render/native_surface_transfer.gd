@@ -4,6 +4,9 @@ extends RefCounted
 # Its in/out light accumulators hold linear energy and the compensating output.
 # Do not select for a world until every drawing family shares this carrier.
 static func code(enabled: bool=false) -> String:
+	return fog_code(enabled,true)
+
+static func fog_code(enabled: bool=false, light_accumulation: bool=false) -> String:
 	return ("instance uniform float nwn_tile_fog_factor=1.0;" if enabled else "const float nwn_tile_fog_factor=1.0;")+"\n"+"""
 uniform vec3 native_surface_fog_color=vec3(0.0);
 uniform vec3 native_surface_fog_params=vec3(0.0,0.0,1.0);
@@ -18,9 +21,7 @@ global uniform vec4 nwn_cx_fog_layer;
 global uniform vec4 nwn_cx_fog_sun;
 global uniform vec4 nwn_cx_fog_sun_color;
 #include "res://systems/native_render/cx_fog_common.gdshaderinc"
-varying vec3 nwn_surface_texture;
-varying vec3 nwn_surface_base;
-varying vec3 nwn_surface_display_base;
+"""+("varying vec3 nwn_surface_texture;\nvarying vec3 nwn_surface_base;\nvarying vec3 nwn_surface_display_base;" if light_accumulation else "")+"""
 varying float nwn_surface_fog;
 varying vec3 nwn_surface_fog_color;
 varying float nwn_surface_reveal;
@@ -31,7 +32,7 @@ vec3 nwn_surface_transfer(vec3 value){
  return mix(display,nwn_fragment_fog_color,nwn_fragment_fog);
 }
 """
-static func vertex_code() -> String:
+static func vertex_code(view_z: String="(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).z") -> String:
 	return """
  vec3 nwn_fog=native_world_fog?nwn_native_fog_params:native_surface_fog_params;
  nwn_surface_fog_color=native_world_fog?nwn_native_fog_color:native_surface_fog_color;
@@ -44,9 +45,9 @@ static func vertex_code() -> String:
   nwn_surface_fog_color*=nwn_tile_factor*nwn_tile_factor;
   nwn_fog=vec3(1.0,nwn_begin,1.0/(nwn_end-nwn_begin));
  }
- nwn_surface_fog=nwn_fog.x==0.0?0.0:(-(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).z-nwn_fog.y)*nwn_fog.z;
-"""
-static func fragment_code() -> String:
+ nwn_surface_fog=nwn_fog.x==0.0?0.0:(-%s-nwn_fog.y)*nwn_fog.z;
+""" % view_z
+static func fog_fragment_code() -> String:
 	return """
  float amount=clamp(nwn_surface_fog,0.0,1.0);
  vec3 target=nwn_surface_fog_color;
@@ -63,6 +64,10 @@ static func fragment_code() -> String:
  }
  nwn_fragment_fog=amount;
  nwn_fragment_fog_color=target;
+"""
+
+static func fragment_code() -> String:
+	return fog_fragment_code()+"""
  nwn_surface_texture=ALBEDO;
  nwn_surface_base=EMISSION;
  nwn_surface_display_base=nwn_surface_transfer(nwn_surface_base);

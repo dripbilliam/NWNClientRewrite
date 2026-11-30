@@ -5,6 +5,7 @@ const SummaryJob=preload("res://systems/native_render/frame_summary_job.gd")
 
 class ViewportTiming extends RefCounted:
 	var pending := false
+	var requested_at := 0
 	var generation := 0
 	var latest: Dictionary = {}
 
@@ -12,19 +13,23 @@ class ViewportTiming extends RefCounted:
 		if pending:
 			return
 		pending = true
+		requested_at = Time.get_ticks_usec()
 		# Retain the sampler through the render command without holding a
 		# viewport Node or accessing the scene tree on the render thread.
-		RenderingServer.call_on_render_thread(_read.bind(viewport_rid, generation, self))
+		RenderingServer.call_on_render_thread(_read.bind(viewport_rid, generation, requested_at, self))
 
-	func _read(viewport_rid: RID, request_generation: int, _keep_alive: RefCounted) -> void:
+	func _read(viewport_rid: RID, request_generation: int, request_usec: int, _keep_alive: RefCounted) -> void:
+		var sampled_at := Time.get_ticks_usec()
 		var cpu := RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid)
 		var gpu := RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid)
-		_publish.call_deferred(request_generation, cpu, gpu)
+		_publish.call_deferred(request_generation, cpu, gpu, request_usec, sampled_at)
 
-	func _publish(request_generation: int, cpu: float, gpu: float) -> void:
+	func _publish(request_generation: int, cpu: float, gpu: float, request_usec: int, sampled_at: int) -> void:
 		pending = false
 		if request_generation == generation:
-			latest = {"render_cpu_ms": cpu, "render_gpu_ms": gpu}
+			latest = {"render_cpu_ms": cpu, "render_gpu_ms": gpu,
+				"render_sampler_queue_ms": (sampled_at - request_usec) / 1000.0,
+				"render_sampler_delivery_ms": (Time.get_ticks_usec() - sampled_at) / 1000.0}
 
 	func take() -> Dictionary:
 		var value := latest
@@ -38,6 +43,10 @@ class ViewportTiming extends RefCounted:
 # Callback totals are disjoint owners. Detailed child spans, render CPU/GPU,
 # physics and profiler self-time overlap and must not be added to that total.
 const CALLBACKS=["callback_root","callback_world","callback_rigs","callback_particles","callback_effects","callback_dummies","callback_projectiles","callback_audio","callback_terrain","callback_area_border","callback_objects","callback_creatures","callback_references","callback_reference_poses","callback_wind","callback_lights","callback_light_history","callback_focus_lighting","callback_native_lighting","callback_walkmesh","callback_drive_geometry","callback_retirement","callback_data_retirement","callback_assets","callback_catalog","callback_ui","callback_overhead_text","callback_overhead_layout","callback_script_floating","callback_inventory","callback_icons","callback_fonts","callback_keyboard","callback_selection","callback_mouse_cursor","callback_camera","callback_environment","callback_material_prewarm"]
+const HITCH_MIN_MS := 25.0
+const HITCH_RATIO := 1.75
+const HITCH_HISTORY := 8
+const HITCH_DETAIL_LIMIT := 10
 static var enabled:=false
 static var phase_frame:=-1
 static var phases: Dictionary={}
@@ -63,6 +72,19 @@ var render_thread_info:=RenderThreadInfo.new()
 var viewport_timing := ViewportTiming.new()
 var render_started:=0
 var render_boundary_count:=0
+var scene_deferred_at := 0
+var render_submit_at := 0
+var render_post_draw_at := 0
+var physics_first_at := 0
+var physics_started := 0
+var physics_end_at := 0
+var physics_callback_usec := 0
+var physics_steps := 0
+var typical_frame_ms := HITCH_MIN_MS / HITCH_RATIO
+var hitch_context: Callable
+var hitch_count := 0
+var recent_hitches: Array[Dictionary] = []
+var worst_hitch: Dictionary = {}
 var worker_statistics:=not OS.get_cmdline_user_args().has("--profile-summary=main")
 var summary_generation:=0
 var summary_task: int=-1
@@ -100,13 +122,16 @@ static func record_batch(batch: Dictionary) -> void:
 	for name in batch: target[str(name)]=float(target.get(str(name),0.0))+float(batch[name])
 	if after_collection: postdraw_record_usec+=Time.get_ticks_usec()-began
 	else: record_usec+=Time.get_ticks_usec()-began
-func configure(value: Viewport) -> void:
+func configure(value: Viewport, context: Callable = Callable()) -> void:
 	viewport=value; process_priority=1000000
+	hitch_context = context
+	process_physics_priority = process_priority
 	render_thread_info.request()
 	var available:=ClassDB.class_get_integer_constant_list("Performance")
 	for monitor in available:
 		if str(monitor).begins_with("PIPELINE_COMPILATIONS_") or str(monitor).begins_with("RENDER_PIPELINE_COMPILATIONS_"): pipeline_monitors[str(monitor).to_lower()]=ClassDB.class_get_integer_constant("Performance",monitor)
 	if not get_tree().process_frame.is_connected(start_frame): get_tree().process_frame.connect(start_frame)
+	if not get_tree().physics_frame.is_connected(start_physics): get_tree().physics_frame.connect(start_physics)
 	if not RenderingServer.frame_pre_draw.is_connected(start_render): RenderingServer.frame_pre_draw.connect(start_render)
 	if not RenderingServer.frame_post_draw.is_connected(finish_render): RenderingServer.frame_post_draw.connect(finish_render)
 	set_enabled(true)
@@ -118,12 +143,18 @@ func set_enabled(value: bool) -> void:
 	viewport_timing.reset()
 	render_started=0
 	render_boundary_count=0
+	typical_frame_ms = HITCH_MIN_MS / HITCH_RATIO
+	reset_interval_markers()
+	set_physics_process(value)
 	if is_instance_valid(viewport): RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(),value)
 func start_render() -> void:
-	if enabled: render_started=Time.get_ticks_usec()
+	if enabled:
+		render_started=Time.get_ticks_usec()
+		render_submit_at = render_started
 func finish_render() -> void:
 	if not enabled or render_started<=0: return
-	var elapsed:=(Time.get_ticks_usec()-render_started)/1000.0
+	render_post_draw_at=Time.get_ticks_usec()
+	var elapsed:=(render_post_draw_at-render_started)/1000.0
 	render_started=0
 	render_boundary_count+=1
 	# Engine pre/post draw boundaries include render setup and waits. This is
@@ -134,13 +165,102 @@ func finish_render() -> void:
 func start_frame() -> void:
 	if enabled and started_frame!=Engine.get_process_frames():
 		ensure_frame(); started_frame=Engine.get_process_frames(); frame_started=Time.get_ticks_usec()
+func start_physics() -> void:
+	if not enabled or previous <= 0: return
+	physics_started = Time.get_ticks_usec()
+	if physics_first_at == 0: physics_first_at = physics_started
+func _physics_process(_delta: float) -> void:
+	if physics_started == 0: return
+	physics_end_at = Time.get_ticks_usec()
+	physics_callback_usec += physics_end_at - physics_started
+	physics_started = 0
+	physics_steps += 1
+func mark_scene_deferred(interval_start: int) -> void:
+	if enabled and previous == interval_start:
+		scene_deferred_at = Time.get_ticks_usec()
+func reset_interval_markers() -> void:
+	scene_deferred_at = 0
+	render_submit_at = 0
+	render_post_draw_at = 0
+	physics_first_at = 0
+	physics_started = 0
+	physics_end_at = 0
+	physics_callback_usec = 0
+	physics_steps = 0
+func outside_segments(interval_start: int, callback_start: int) -> Dictionary:
+	# Main-thread wall boundaries only. The render-submit signal follows
+	# engine rendering sync. The deferred fence can include earlier deferred work.
+	var segments: Dictionary = {}
+	var cursor := interval_start
+	if scene_deferred_at > cursor and scene_deferred_at <= callback_start:
+		segments.collect_to_deferred_fence_ms = (scene_deferred_at - cursor) / 1000.0
+		cursor = scene_deferred_at
+	if render_submit_at > cursor and render_submit_at <= callback_start:
+		var key := "deferred_fence_to_render_submit_ms" if cursor != interval_start else "collect_to_render_submit_ms"
+		segments[key] = (render_submit_at - cursor) / 1000.0
+		cursor = render_submit_at
+		if render_post_draw_at > cursor and render_post_draw_at <= callback_start and (physics_first_at == 0 or render_post_draw_at <= physics_first_at):
+			segments.render_submit_to_post_draw_signal_ms = (render_post_draw_at - cursor) / 1000.0
+			cursor = render_post_draw_at
+	if physics_first_at >= cursor and physics_end_at >= physics_first_at and physics_end_at <= callback_start:
+		segments.before_physics_ms = (physics_first_at - cursor) / 1000.0
+		var physics_span := physics_end_at - physics_first_at
+		var callbacks := mini(physics_callback_usec, physics_span)
+		segments.physics_callbacks_ms = callbacks / 1000.0
+		segments.between_physics_steps_ms = (physics_span - callbacks) / 1000.0
+		cursor = physics_end_at
+	segments.remaining_before_process_ms = (callback_start - cursor) / 1000.0
+	return segments
+func retain_hitch(row: Dictionary, interval_start: int, now: int, threshold_ms: float) -> void:
+	hitch_count += 1
+	var phases_by_cost: Array[Dictionary] = []
+	for name: String in row:
+		if not row[name] is float: continue
+		if name in ["wall_ms", "callback_envelope_ms", "accounted_callback_ms", "outside_callback_ms", "process_ms", "physics_ms"]: continue
+		if name.begins_with("pipeline_") or name.begins_with("render_pipeline_"): continue
+		if name in ["draws", "triangles", "nodes", "objects", "resources", "orphan_nodes"] or name.ends_with("_bytes"): continue
+		var elapsed := float(row[name])
+		if elapsed >= 0.5: phases_by_cost.append({"phase": name, "ms": elapsed})
+	phases_by_cost.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.ms) > float(b.ms))
+	if phases_by_cost.size() > HITCH_DETAIL_LIMIT: phases_by_cost.resize(HITCH_DETAIL_LIMIT)
+	var pipeline_delta: Dictionary = {}
+	for monitor: String in pipeline_monitors:
+		var delta := int(row[monitor + "_delta"])
+		if delta > 0: pipeline_delta[monitor] = delta
+	var backlog_ms := (now - viewport_timing.requested_at) / 1000.0 if viewport_timing.pending else 0.0
+	var hitch := {
+		"id": hitch_count, "native_ticks_ms": now / 1000.0, "process_frame": collected_frame,
+		"threshold_ms": threshold_ms, "wall_ms": row.wall_ms,
+		"callback_envelope_ms": row.callback_envelope_ms, "outside_callback_ms": row.outside_callback_ms,
+		"outside_segments": outside_segments(interval_start, clampi(frame_started if frame_started > 0 else now, interval_start, now)),
+		"physics_steps": physics_steps, "render_sampler_pending_ms": backlog_ms,
+		"render_cpu_ms": row.get("render_cpu_ms"), "render_gpu_ms": row.get("render_gpu_ms"),
+		"render_sampler_queue_ms": row.get("render_sampler_queue_ms"), "render_sampler_delivery_ms": row.get("render_sampler_delivery_ms"),
+		"pipeline_compilation_deltas": pipeline_delta, "draws": row.draws, "triangles": row.triangles,
+		"area_transitions": int(row.get("count_area_transitions", 0)) + int(row.get("postdraw_count_area_transitions", 0)),
+		"phases": phases_by_cost, "mode": mode, "control_serial": control_serial,
+		"context": hitch_context.call() if hitch_context.is_valid() else {},
+	}
+	recent_hitches.append(hitch)
+	if recent_hitches.size() > HITCH_HISTORY: recent_hitches.pop_front()
+	if worst_hitch.is_empty() or float(hitch.wall_ms) > float(worst_hitch.wall_ms): worst_hitch = hitch
+func hitch_snapshot(include_history := false) -> Dictionary:
+	var result := {
+		"count": hitch_count,
+		"latest": recent_hitches.back() if not recent_hitches.is_empty() else {},
+		"worst": worst_hitch,
+		"scope": "Outside segments partition time before process_frame. Time up to the deferred fence includes earlier deferred work. Time up to render submit can include engine cleanup, render sync and scheduling. Post-draw is signal delivery. Render samples are asynchronous. Named phases overlap their parents.",
+	}
+	if include_history: result.recent = recent_hitches.duplicate()
+	return result
 func collect(now: int) -> Dictionary:
+	var interval_start := previous
 	var row: Dictionary=phases.duplicate() if phase_frame==Engine.get_process_frames() else {}
 	for name in postdraw_phases: row["postdraw_"+str(name)]=postdraw_phases[name]
 	row.postdraw_profiler_record_ms=postdraw_record_usec/1000.0
 	postdraw_phases={}; postdraw_record_usec=0; collected_frame=Engine.get_process_frames()
 	row.wall_ms=(now-previous)/1000.0 if previous>0 else 0.0; previous=now
-	row.callback_envelope_ms=(now-frame_started)/1000.0 if frame_started>0 else 0.0
+	row.callback_envelope_ms=(now-maxi(frame_started,interval_start))/1000.0 if frame_started>0 else 0.0
 	var accounted:=0.0
 	for name in CALLBACKS: accounted+=float(row.get(name,0.0))
 	row.accounted_callback_ms=accounted
@@ -153,7 +273,6 @@ func collect(now: int) -> Dictionary:
 	# Viewport timing describes completed render work, which can arrive
 	# later than the game frame. Include each completed sample once.
 	row.merge(viewport_timing.take())
-	viewport_timing.request(viewport.get_viewport_rid())
 	row.render_setup_cpu_ms=RenderingServer.get_frame_setup_time_cpu()
 	row.draws=Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 	row.triangles=Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
@@ -169,6 +288,12 @@ func collect(now: int) -> Dictionary:
 		var value:=Performance.get_monitor(int(pipeline_monitors[monitor])); row[monitor]=value
 		row[monitor+"_delta"]=maxf(0.0,value-float(previous_pipeline_counts.get(monitor,value)))
 		previous_pipeline_counts[monitor]=value
+	if interval_start > 0:
+		var threshold_ms := maxf(HITCH_MIN_MS, typical_frame_ms * HITCH_RATIO)
+		if float(row.wall_ms) >= threshold_ms: retain_hitch(row, interval_start, now, threshold_ms)
+		typical_frame_ms = lerpf(typical_frame_ms, minf(float(row.wall_ms), typical_frame_ms * 2.0), 0.05)
+	reset_interval_markers()
+	viewport_timing.request(viewport.get_viewport_rid())
 	return row
 func _process(_delta: float) -> void:
 	poll_summary()
@@ -185,6 +310,7 @@ func _process(_delta: float) -> void:
 	row.profiler_collect_ms=(Time.get_ticks_usec()-began)/1000.0
 	rows.append(row)
 	if rows.size()>maximum_rows: rows.pop_front()
+	mark_scene_deferred.call_deferred(now)
 func snapshot() -> Dictionary:
 	poll_summary()
 	if not enabled: return {"enabled":false}
@@ -197,14 +323,14 @@ func snapshot() -> Dictionary:
 			summary_task=WorkerThreadPool.add_task(summary_job.run.bind(rows.duplicate(),summary_generation),false,"Frame statistics")
 			summary_stats.submitted+=1; summary_stats.pending=1; summary_stats.peak_pending=1; summary_stats.closed=false
 			finish("profiler_summary_ms",began)
-		if last_summary.is_empty(): return {"enabled":true,"frames":0,"metrics":{},"worst_frame":{},"pending":true,"summary_policy":"worker","mode":mode,"control_serial":control_serial}
-		return last_summary
-	if Time.get_ticks_msec()-summary_at<500 and not last_summary.is_empty(): return last_summary
+		if last_summary.is_empty(): return {"enabled":true,"frames":0,"metrics":{},"worst_frame":{},"pending":true,"summary_policy":"worker","mode":mode,"control_serial":control_serial,"hitches":hitch_snapshot()}
+		return last_summary.merged({"hitches":hitch_snapshot()})
+	if Time.get_ticks_msec()-summary_at<500 and not last_summary.is_empty(): return last_summary.merged({"hitches":hitch_snapshot()})
 	var began:=begin(); summary_at=Time.get_ticks_msec()
 	var computed: Dictionary=SummaryJob.calculate(rows)
 	last_summary=describe_summary(computed,"main",summary_at)
 	finish("profiler_summary_ms",began)
-	return last_summary
+	return last_summary.merged({"hitches":hitch_snapshot()})
 func describe_summary(computed: Dictionary,policy: String,captured_at: int) -> Dictionary:
 	return {"enabled":true,"frames":computed.frames,"mode":mode,"control_serial":control_serial,"metrics":computed.metrics,"worst_frame":computed.worst_frame,"pending":false,"summary_policy":policy,"captured_at_ms":captured_at,"callback_owners":CALLBACKS,"pipeline_monitors":pipeline_monitors.keys(),"render_thread":render_thread_info.snapshot(),"scope":"Callback accounting covers instrumented main-thread owners, not complete engine internals. Child spans/self-time overlap. postdraw_ spans were recorded after the prior collection, belong to the next wall interval and may include asynchronous wall waits; never add them to callback CPU totals. Outside-callback time includes engine, rendering, physics, waits and scheduling; not an attribution to one of them. Pipeline counters are cumulative plus nonnegative per-frame deltas (first sample baseline zero); render counters are asynchronous. Worker summaries describe a completed captured window, not the current frame. Profiling has overhead; not clean FPS acceptance."}
 func poll_summary() -> void:
@@ -228,6 +354,8 @@ func _notification(what: int) -> void:
 	if what==NOTIFICATION_PREDELETE: close_summary()
 func _exit_tree() -> void:
 	close_summary()
+	if get_tree().process_frame.is_connected(start_frame): get_tree().process_frame.disconnect(start_frame)
+	if get_tree().physics_frame.is_connected(start_physics): get_tree().physics_frame.disconnect(start_physics)
 	if RenderingServer.frame_pre_draw.is_connected(start_render): RenderingServer.frame_pre_draw.disconnect(start_render)
 	if RenderingServer.frame_post_draw.is_connected(finish_render): RenderingServer.frame_post_draw.disconnect(finish_render)
 	render_started=0

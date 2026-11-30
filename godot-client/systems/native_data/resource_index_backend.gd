@@ -14,3 +14,8 @@ static func two_da_available() -> bool:
 	return OS.get_environment("NWN_RESOURCE_2DA")!="gd" and ClassDB.class_exists(&"NwnResourceIndex") and ClassDB.class_has_method(&"NwnResourceIndex",&"two_da")
 static func two_da(text: String) -> Dictionary:
 	return ClassDB.class_call_static(&"NwnResourceIndex",&"two_da",text)
+static func jui_reals_available() -> bool:
+	return OS.get_name()=="Windows" and ClassDB.class_exists(&"NwnResourceIndex") and ClassDB.class_has_method(&"NwnResourceIndex",&"jui_reals")
+static func jui_reals(spellings: PackedStringArray) -> Dictionary:
+	if not jui_reals_available(): return {}
+	return ClassDB.class_call_static(&"NwnResourceIndex",&"jui_reals",spellings)

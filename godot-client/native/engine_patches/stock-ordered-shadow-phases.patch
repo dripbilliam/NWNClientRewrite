@@ -1,0 +1,172 @@
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -43,11 +43,97 @@
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #include "servers/rendering/rendering_device.h"
+ #include "servers/rendering/rendering_server_default.h"
++#include "servers/rendering/storage/compositor_storage.h"
+ #include "servers/rendering/storage/ltc_lut.gen.h"
+ 
+ #include <algorithm>
+ 
+ using namespace RendererSceneRenderImplementation;
++
++namespace {
++struct StockShadowPhases {
++	static constexpr int64_t VERSION = 1;
++	enum Phase : int { DYNAMIC, RETAINED };
++
++	Callable draw;
++	RID color;
++	RID depth;
++	int64_t owner = 0;
++
++	bool valid() const {
++		return !draw.is_null();
++	}
++
++	static StockShadowPhases acquire(const RenderDataRD *p_data, const Ref<RenderSceneBuffersRD> &p_buffers,
++			bool p_msaa, int64_t p_frame, const Variant &p_offer) {
++		if (p_offer.get_type() != Variant::DICTIONARY || p_data->reflection_probe.is_valid() || p_buffers->get_view_count() != 1 ||
++				(p_data->render_region != Rect2i() && p_data->render_region != Rect2i(Point2i(), p_buffers->get_internal_size())) ||
++				p_buffers->has_texture(RB_SCOPE_VRS, RB_TEXTURE)) {
++			return {};
++		}
++		const Dictionary offer = p_offer;
++		const Variant version = offer.get("version", Variant());
++		const Variant frame = offer.get("frame", Variant());
++		const Variant target = offer.get("target", Variant());
++		const Variant owner_id = offer.get("owner", Variant());
++		const Variant callback = offer.get("draw", Variant());
++		const Variant ordinary_effects = offer.get("ordinary_effects", Variant());
++		if (version.get_type() != Variant::INT || int64_t(version) != VERSION ||
++				frame.get_type() != Variant::INT || int64_t(frame) != p_frame ||
++				target.get_type() != Variant::RID || RID(target) != p_buffers->get_render_target() ||
++				owner_id.get_type() != Variant::INT || int64_t(owner_id) == 0 ||
++				callback.get_type() != Variant::CALLABLE || ordinary_effects.get_type() != Variant::ARRAY) {
++			return {};
++		}
++		const Callable draw = callback;
++		if (!draw.is_standard() || draw.get_object_id() != ObjectID(int64_t(owner_id)) ||
++				draw.get_method() != SNAME("receive_stock_shadow_phase_v1") || !draw.is_valid()) {
++			return {};
++		}
++
++		// A compatible effect is admitted by its exact active renderer RID.
++		// Only an owned current-frame offer needs a compositor enumeration.
++		if (p_data->compositor.is_valid()) {
++			const RendererCompositorStorage *storage = RendererCompositorStorage::get_singleton();
++			if (!storage->is_compositor(p_data->compositor)) {
++				return {};
++			}
++			const Array approved = ordinary_effects;
++			for (const RID effect : storage->compositor_get_compositor_effects(p_data->compositor)) {
++				if (!approved.has(effect)) {
++					return {};
++				}
++			}
++		}
++
++		const RID depth = p_msaa ? p_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA) : p_buffers->get_depth_texture();
++		const RID color = p_msaa ? p_buffers->get_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA) : p_buffers->get_internal_texture();
++		if (!depth.is_valid() || !color.is_valid() || depth == color) {
++			return {};
++		}
++		RD *device = RD::get_singleton();
++		const auto depth_format = device->texture_get_format(depth);
++		const auto color_format = device->texture_get_format(color);
++		if ((depth_format.format != RD::DATA_FORMAT_D24_UNORM_S8_UINT && depth_format.format != RD::DATA_FORMAT_D32_SFLOAT_S8_UINT) ||
++				depth_format.width != color_format.width || depth_format.height != color_format.height || depth_format.samples != color_format.samples ||
++				depth_format.array_layers != 1 || color_format.array_layers != 1) {
++			return {};
++		}
++		return { draw, color, depth, int64_t(owner_id) };
++	}
++
++	bool invoke(Phase p_phase, const RenderDataRD *p_data) const {
++		const Variant phase = int(p_phase);
++		const Variant render_data = p_data;
++		const Variant *args[] = { &phase, &render_data };
++		Callable::CallError error;
++		Variant result;
++		draw.callp(args, 2, result, error);
++		return error.error == Callable::CallError::CALL_OK && result.get_type() == Variant::BOOL && bool(result);
++	}
++};
++} // namespace
++
+ 
+ #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
+ 
+@@ -1997,6 +2083,7 @@
+ 	uint32_t dynamic_alpha_count = 0;
+ 	uint32_t fade_count = 0;
+ 	LocalVector<float> occurrence_alphas;
++	bool stock_draw_order_admitted = false;
+ 	const auto *stock_packet = NwnStockTileDraw::active_packet;
+ 	if (stock_packet != nullptr && rb_data.is_valid() && p_render_data->render_buffers.ptr() == stock_packet->buffers && !is_reflection_probe) {
+ 		HashSet<RenderGeometryInstance *> requested;
+@@ -2067,6 +2154,7 @@
+ 				admit(stock_packet->dynamic_opaque, StockSurface::DYNAMIC_OPAQUE) &&
+ 				admit(stock_packet->dynamic_alpha, StockSurface::DYNAMIC_ALPHA) && admit(stock_packet->fades, StockSurface::FADE);
+ 		if (available) {
++			stock_draw_order_admitted = true;
+ 			for (const RenderListType kind : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
+ 				auto &elements = render_list[kind].elements;
+ 				uint32_t kept = 0;
+@@ -2656,9 +2744,23 @@
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), ordinary_alpha_count, reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+ 		const bool stock_pre_water = rb_data.is_valid() && rb->get_view_count() == 1 &&
+ 				_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++		StockShadowPhases stock_shadows;
++		const StringName shadow_offer = SNAME("nwn_stock_shadow_offer_v1");
++		if (stock_draw_order_admitted && rb->has_meta(shadow_offer)) {
++			const Variant offered = rb->get_meta(shadow_offer);
++			rb->remove_meta(shadow_offer);
++			if (!scene_state.used_opaque_stencil) {
++				stock_shadows = StockShadowPhases::acquire(p_render_data, rb, use_msaa, int64_t(stock_packet->frame), offered);
++				for (uint32_t i = 0; stock_shadows.valid() && i < render_list[RENDER_LIST_ALPHA].elements.size(); i++) {
++					if (render_list[RENDER_LIST_ALPHA].elements[i]->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL) {
++						stock_shadows = {};
++					}
++				}
++			}
++		}
+ 		const bool cap_fade_sections = cap_count || dynamic_opaque_count || dynamic_alpha_count || fade_count;
+ 		uint32_t ordinary_before_water = ordinary_alpha_count;
+-		if ((stock_pre_water || cap_fade_sections) && ordinary_alpha_count != 0) {
++		if ((stock_pre_water || stock_shadows.valid() || cap_fade_sections) && ordinary_alpha_count != 0) {
+ 			auto begin = render_list_params.elements;
+ 			auto late = std::lower_bound(begin, begin + ordinary_alpha_count, uint32_t(StockTransparentOrder::WATER), [](const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_phase) {
+ 				return StockTransparentOrder::pass(p_surface->owner->stock_transparent_order) < p_phase;
+@@ -2685,11 +2787,30 @@
+ 		uint32_t start = ordinary_alpha_count;
+ 		render_phase(start, cap_count, true);
+ 		start += cap_count;
++		if (stock_shadows.valid()) {
++			Dictionary shadow_frame;
++			shadow_frame["version"] = StockShadowPhases::VERSION;
++			shadow_frame["owner"] = stock_shadows.owner;
++			shadow_frame["frame"] = int64_t(stock_packet->frame);
++			shadow_frame["target"] = rb->get_render_target();
++			shadow_frame["color"] = stock_shadows.color;
++			shadow_frame["depth"] = stock_shadows.depth;
++			shadow_frame.make_read_only();
++			rb->set_meta(SNAME("nwn_stock_shadow_active_v1"), shadow_frame);
++			if (!stock_shadows.invoke(StockShadowPhases::DYNAMIC, p_render_data)) {
++				rb->remove_meta(SNAME("nwn_stock_shadow_active_v1"));
++				stock_shadows = {};
++			}
++		}
+ 		render_phase(start, dynamic_opaque_count, true);
+ 		start += dynamic_opaque_count;
+ 		render_phase(start, dynamic_alpha_count, false);
+ 		start += dynamic_alpha_count;
+ 		render_phase(start, fade_count, false);
++		if (stock_shadows.valid()) {
++			stock_shadows.invoke(StockShadowPhases::RETAINED, p_render_data);
++			rb->remove_meta(SNAME("nwn_stock_shadow_active_v1"));
++		}
+ 
+ 		if (stock_pre_water) {
+ 			if (use_msaa) {

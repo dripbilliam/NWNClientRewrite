@@ -77,6 +77,25 @@ func vertical_candidates(point: Array) -> Array:
 		var bounds: Dictionary=vertical_bounds[i]
 		if point[0]>=bounds.min.x and point[1]>=bounds.min.y and point[0]<=bounds.max.x and point[1]<=bounds.max.y: result.append(i)
 	result.sort(); return result
+func camera_segment_candidates(start: Array, end: Array) -> Array:
+	var low := Vector2(minf(start[0],end[0]),minf(start[1],end[1]))
+	var high := Vector2(maxf(start[0],end[0]),maxf(start[1],end[1]))
+	var first := Vector2i(floori(low.x/10.0),floori(low.y/10.0))
+	var last := Vector2i(floori(high.x/10.0),floori(high.y/10.0))
+	var candidates := {}
+	if (last.x-first.x+1)*(last.y-first.y+1)>1024:
+		for index in vertical_bounds:candidates[index]=true
+	else:
+		for index in vertical_global:candidates[index]=true
+		for y in range(first.y,last.y+1):
+			for x in range(first.x,last.x+1):
+				for index in vertical_grid.get(Vector2i(x,y),[]):candidates[index]=true
+	var result := []
+	for index in candidates:
+		var box: Dictionary=vertical_bounds[index]
+		if high.x>=box.min.x and high.y>=box.min.y and low.x<=box.max.x and low.y<=box.max.y:result.append(index)
+	result.sort()
+	return result
 func tile_origin(index: int) -> Vector2:
 	# Decoded WOK vertices already include the native +5 offset. Their origin
 	# is the grid corner, whereas visual MDL tile.position is the grid center.

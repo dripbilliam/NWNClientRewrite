@@ -1,4 +1,13 @@
 extends Node
+const GobShadowShape=preload("res://systems/native_data/native_model_lod_sphere.gd")
+const GOB_SHADOW_DECODER="mdl-actor-packed-shadow-topology-v6"
+const GOB_SHADOW_ASCII_DECODER="mdl-actor-packed-shadow-topology-ascii-v7"
+const GOB_SHADOW_DOOR_DECODER="mdl-actor-packed-shadow-topology-door-v7"
+const GOB_SHADOW_EFFECT_DECODER="mdl-actor-packed-shadow-topology-effect-v8"
+const GOB_SHADOW_STATIC_DECODER="mdl-static-render-v1-class8-gob-shadow"
+const GOB_SHADOW_STATIC_DANGLY_REVISION="stock-static-dangly-shadow-1"
+const GOB_SHADOW_STATIC_ASCII_DECODER="mdl-static-render-v1-ascii-grass-stock-gob-v1"
+const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 # Native worker jobs ordinarily own only data/FileAccess/RefCounted parsers.
 # The private worker-texture option creates immutable ImageTexture resources
@@ -7,6 +16,7 @@ signal completed(request_id: int, result: Dictionary)
 const Gff = preload("res://systems/native_data/gff_document.gd")
 const Table = preload("res://systems/native_data/two_da.gd")
 const Binary = preload("res://systems/native_data/binary_data.gd")
+const StockSpellColumns = preload("res://systems/native_data/stock_spell_column_source.gd")
 const Model = preload("res://systems/native_data/binary_model.gd")
 const AsciiModel = preload("res://systems/native_data/ascii_model.gd")
 const Raster = preload("res://systems/native_data/texture_data.gd")
@@ -28,6 +38,13 @@ const CacheWrites=preload("res://systems/native_data/prepared_write_queue.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 const Prework=preload("res://systems/native_data/prework_store.gd")
 const GuiTextureInfo=preload("res://systems/native_data/gui_texture_info.gd")
+const TextureController=preload("res://systems/native_data/native_texture_controller.gd")
+const ArturoSource=preload("res://systems/native_data/native_texture_arturo_source.gd")
+const BumpyShinySource=preload("res://systems/native_data/native_bumpy_shiny_source.gd")
+const StockVertexLight=preload("res://systems/native_render/native_stock_vertex_light.gd")
+const StockVertexReflection=preload("res://systems/native_render/native_stock_reflection_quality.gd")
+const StockNormalMaterial=preload("res://systems/native_data/native_stock_normal_material_source.gd")
+const EnvironmentMapping=preload("res://systems/native_data/creature_environment_mapping.gd")
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
@@ -60,6 +77,8 @@ var mutex := Mutex.new()
 var completion_budget_us:=1500
 var maximum_completions_per_pass:=8
 var completion_pool
+var palette_publication_pool
+var environment_mapping_bound := false
 var _consuming_completions:=false
 var completion_stats:={"passes":0,"delivered":0,"stale":0,"deferred":0,"reentrant":0,"max_pass_us":0,"max_callback_us":0}
 var completion_diagnose:=OS.get_cmdline_user_args().has("--publication-completion-diagnose")
@@ -91,14 +110,48 @@ func configure(source) -> void:
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
-	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "nui-skin-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
+	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "nui-skin-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
 	if pending.size() + running.size() >= maximum_pending: failure = "Native asset queue is full"; return -1
 	Prework.remember_request(catalog,name,type,decoder,options)
 	serial += 1
 	if completion_diagnose:completion_diagnostic_requests[serial]={"name":name.get_file().substr(0,96),"type":type,"decoder":decoder,"epoch":epoch}
 	var store=catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
 	var pool_ready: bool=(raster_upload_preparation_enabled or worker_texture_creation_enabled) and OS.get_thread_caller_id()==OS.get_main_thread_id() and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("raster_upload_preparation_active") and completion_pool.raster_upload_preparation_active()
-	pending.append({"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "catalog": catalog.fork(), "cache_directory": cache_directory, "options":options.duplicate(true),"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)})
+	var owned_options:=options.duplicate(true)
+	owned_options.erase(Palette.SHADER_OPTION)
+	owned_options.erase("gui_palette_output_revision")
+	owned_options.erase("stock_texture_cycle_publication")
+	owned_options.erase("stock_texture_arturo_publication")
+	if decoder in ["actor-model","static-model"] and not owned_options.has("gui_texture_info") and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("stock_texture_cycle_publication_version"):
+		var cycle_version: int = completion_pool.stock_texture_cycle_publication_version()
+		if cycle_version == 1:
+			owned_options.stock_texture_cycle_publication = cycle_version
+		if completion_pool.has_method("stock_texture_arturo_publication_version") and completion_pool.stock_texture_arturo_publication_version() == 1:
+			owned_options.stock_texture_arturo_publication = 1
+	var replacements: Variant = owned_options.get("texture_overrides")
+	if decoder in ["actor-model","static-model"] and replacements is Dictionary and replacements.values().any(func(value):return value is Dictionary):
+		# Both full prepared bundles and finished bitmap caches include the
+		# corrected GUI swatch row semantics, including in exported builds.
+		owned_options.gui_palette_output_revision = GuiPalette.OUTPUT_REVISION
+	var palette_owner = palette_publication_pool if palette_publication_pool!=null else completion_pool
+	if decoder in ["actor-model","static-model","gui-icon-v1"] and palette_owner is Object and is_instance_valid(palette_owner) and palette_owner.has_method("stock_plt_shader_enabled") and palette_owner.stock_plt_shader_enabled():
+		# Capture representation at request admission. The versioned option
+		# keeps model/warm/prework bundles separate while preserving the model's
+		# ordinary texture identity when it is already resident in the pool.
+		# Mesh names can resolve to PLT implicitly through model_raster.
+		# Inventory templates declare their replacement types at admission.
+		var layers: Variant = owned_options.get("icon_layers",[])
+		if decoder!="gui-icon-v1" or (layers is Array and layers.any(func(layer):return layer is Dictionary and int(layer.get("type",-1))==6)):
+			owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
+	pending.append({"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "catalog": catalog.fork(), "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)})
+	pump()
+	return serial
+func request_environment_image(identity: String,source: Dictionary,enabled: bool,generation: int) -> int:
+	# A pool queues one retained-image refresh alongside normal asset work.
+	# It uses the usual capacity, worker lifetime and publication budget.
+	if closed or catalog==null or pending.size()+running.size()>=maximum_pending:return -1
+	serial+=1
+	pending.append({"id":serial,"decoder":"creature-environment-image","epoch":epoch,"identity":identity,"source":source,"enabled":enabled,"generation":generation})
 	pump()
 	return serial
 func pump() -> void:
@@ -113,6 +166,8 @@ func pump() -> void:
 		if not WorkerThreadPool.is_task_completed(int(task)):active+=1
 	while not closed and not pending.is_empty() and active<worker_limit and running.size()<worker_limit*2:
 		var job: Dictionary = pending.pop_front()
+		if job.decoder in ["actor-model","static-model"] and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("needs_initial_creature_environment_images"):
+			job.initial_creature_environment_images=completion_pool.needs_initial_creature_environment_images()
 		job.dispatched_us=Time.get_ticks_usec()
 		if running.size()>=worker_limit:worker_capacity_stats.completed_slot_reuses+=1
 		running[job.id] = WorkerThreadPool.add_task(_work.bind(job), high_priority, "Native NWN asset " + str(job.id))
@@ -125,8 +180,18 @@ func prioritize(request_ids: Array) -> void:
 	for index in request_ids.size(): ranks[int(request_ids[index])]=index
 	pending.sort_custom(func(a,b):return int(ranks.get(int(a.id),2147483647))<int(ranks.get(int(b.id),2147483647)))
 func _work(job: Dictionary) -> void:
+	if job.decoder=="creature-environment-image":
+		var image := EnvironmentMapping.image_for_setting(job.source,bool(job.enabled))
+		var prepared := {"id":job.id,"epoch":job.epoch,"environment_image":image,"identity":job.identity,"enabled":job.enabled,"generation":job.generation}
+		mutex.lock(); results[job.id]=prepared; mutex.unlock()
+		return
 	var began := Time.get_ticks_usec()
 	var reader = job.catalog
+	if job.decoder=="programmed-material":
+		var programmed:=programmed_material(reader,job,str(job.name))
+		programmed.merge({"id":job.id,"epoch":job.epoch,"resource_name":str(job.name),"thread":OS.get_thread_caller_id(),"worker_ms":(Time.get_ticks_usec()-began)/1000.0},true)
+		publish_result(job,programmed)
+		return
 	if job.decoder=="reflection-map":
 		var reflection:=reflection_raster(reader,job,str(job.name))
 		var error:=str(reader.failure)
@@ -136,31 +201,63 @@ func _work(job: Dictionary) -> void:
 			"worker_ms":(Time.get_ticks_usec()-began)/1000.0},true)
 		publish_result(job,reflection)
 		return
+	# A bundle without PLT content is identical in both modes. Reuse the
+	# ordinary keys only for a verified neutral bundle so explicit and implicit
+	# PLTs still get distinct representations and dependency validation.
+	var neutral_options: Dictionary = job.options
+	if job.options.has(Palette.SHADER_OPTION) and job.decoder in ["actor-model","static-model"]:
+		neutral_options = job.options.duplicate()
+		neutral_options.erase(Palette.SHADER_OPTION)
+	var check_neutral: bool = neutral_options.size() != job.options.size()
+	var stock_quality_revision: String=(StockVertexLight.PLAIN_REVISION+":"+StockNormalMaterial.REVISION) if job.options.get("stock_vertex_plain",false) else ""
 	var named_key:=""
+	var neutral_named_key:=""
 	var named_bundle: Dictionary={}
 	# A mounted KEY binding has a catalog lifetime. A named alias shares the
 	# existing bundle's allocation and is detached with the catalog generation.
 	if job.memory_store!=null and not job.status_only and job.type==2002 and job.decoder in ["static-model","actor-model"] \
 			and not job.prework_write \
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
-		named_key="model-name:"+Cache.digest(var_to_bytes([job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled]))
+		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION]
+		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
+		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
 		named_bundle=job.memory_store.load_data(named_key,int(job.memory_epoch))
+		if check_neutral and named_bundle.is_empty():
+			named_policy[2]=neutral_options
+			neutral_named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
+			var reused: Dictionary = job.memory_store.load_data(neutral_named_key,int(job.memory_epoch))
+			if palette_mode_independent(reused): named_bundle=reused
 	var named_hit:=named_bundle.has("bytes")
 	var bytes: PackedByteArray = named_bundle.bytes if named_hit else reader.get_resource(job.name, job.type)
+	var ascii_static_grass: bool = job.decoder == "static-model" and bytes.size() >= 4 and bytes.decode_u32(0) != 0
+	var stock_static_ascii: bool = ascii_static_grass and job.options.get("stock_static_gob_shadow", false)
+	var stock_static_gob: bool = job.decoder == "static-model" and job.options.get("stock_static_gob_shadow", false) and _rigid_static_gob_header(bytes)
+	var stock_static_dangly: bool = stock_static_gob and bytes.decode_u8(12+0x72) == 2 and bytes.size() >= 244 \
+		and Binary.new(bytes).text(12+168,64,true).to_lower() in ["","null","****"]
 	var result := {"id": job.id, "epoch": job.epoch, "resource_name":str(job.name),"resource_error":reader.failure,"error": reader.failure, "thread": OS.get_thread_caller_id(), "bytes": bytes, "read_ms":0.0 if named_hit else (Time.get_ticks_usec()-began)/1000.0}
 	var digest_began:=Time.get_ticks_usec()
 	var source_sha:String=named_bundle.sha256 if named_hit else Cache.digest(bytes) if reader.failure.is_empty() else ""
 	var source_digest_ms:=0.0 if named_hit else (Time.get_ticks_usec()-digest_began)/1000.0
 	result.requested_ms=int(job.requested_us)/1000.0; result.started_ms=began/1000.0
 	var memory_key:=""
+	var neutral_memory_key:=""
 	var phases:={"service_queue_ms":(int(job.dispatched_us)-int(job.requested_us))/1000.0,"worker_queue_ms":(began-int(job.dispatched_us))/1000.0,"source_digest_ms":source_digest_ms,"memory_lookup_ms":0.0,"model_ms":0.0,"rig_ms":0.0,"textures_ms":0.0,"memory_save_ms":0.0}
 	var phase_began:=Time.get_ticks_usec()
-	var prework:=Prework.new(); var prework_key:=""; var icon_key:=""
+	var prework:=Prework.new(); var prework_key:=""; var icon_key:=""; var neutral_prework_key:=""
 	var eligible: bool=reader.failure.is_empty() and job.decoder in ["actor-model","static-model","gui-icon-v1"] and not str(job.cache_directory).is_empty()
 	if eligible and prework.configure(str(job.cache_directory)):
 		var preparation_policy: Array=[mesh_preparation_enabled,skin_preparation_enabled,mesh_revision()]
+		if job.decoder in ["actor-model","static-model"]:preparation_policy.append(EnvironmentMapping.REVISION)
+		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
+		if job.options.get("stock_bumpy_shiny_companions",false):preparation_policy.append(BumpyShinySource.REVISION)
+		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
+		if ascii_static_grass: preparation_policy.append("ascii-static-grass-surfaces-1")
+		if stock_static_ascii: preparation_policy.append(GOB_SHADOW_STATIC_ASCII_DECODER)
+		if stock_static_dangly: preparation_policy.append(GOB_SHADOW_STATIC_DANGLY_REVISION)
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
 		prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,source_sha,preparation_policy)
+		if check_neutral and not job.options.has("icon_descriptor"):
+			neutral_prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),neutral_options,source_sha,preparation_policy)
 		if job.options.has("icon_descriptor"): icon_key=Cache.key(prework_key,"finished-icon-v1:"+Cache.digest(var_to_bytes(job.options.icon_descriptor)))
 		if job.prework_read:
 			var saved: Dictionary=prework.load_entry(icon_key,reader,true) if not icon_key.is_empty() else {}
@@ -175,11 +272,20 @@ func _work(job: Dictionary) -> void:
 	if reader.failure.is_empty() and job.memory_store!=null and job.decoder in ["2da","actor-model","static-model","gui-icon-v1"] and not (job.decoder=="2da" and job.options.get("immutable_source",false)):
 		if not named_hit:
 			var preparation_revision:="native-preparation-5-vertex-colors"
-			if job.decoder in ["actor-model","static-model"]:preparation_revision+=":"+Prework.MODEL_METADATA_REVISION
+			if job.decoder in ["actor-model","static-model"]:preparation_revision+=":"+Prework.MODEL_METADATA_REVISION+":"+EnvironmentMapping.REVISION
+			if ascii_static_grass: preparation_revision += ":ascii-static-grass-surfaces-1"
+			if stock_static_ascii: preparation_revision += ":"+GOB_SHADOW_STATIC_ASCII_DECODER
+			if stock_static_dangly: preparation_revision += ":"+GOB_SHADOW_STATIC_DANGLY_REVISION
 			if job.options.get("garment_material_txi",false):preparation_revision+=":"+Prework.GARMENT_MATERIAL_REVISION
+			if not stock_quality_revision.is_empty():preparation_revision+=":"+stock_quality_revision
 			if shared_animation_preparation_enabled: preparation_revision+=":"+SharedAnimation.REVISION
 			memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,job.options,mesh_preparation_enabled,skin_preparation_enabled]))
+			if check_neutral:
+				neutral_memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,neutral_options,mesh_preparation_enabled,skin_preparation_enabled]))
 		var saved: Dictionary=named_bundle if named_hit else job.memory_store.load_data(memory_key,int(job.memory_epoch))
+		if saved.is_empty() and not neutral_memory_key.is_empty():
+			var reused: Dictionary=job.memory_store.load_data(neutral_memory_key,int(job.memory_epoch))
+			if palette_mode_independent(reused): saved=reused
 		phases.memory_lookup_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 		if not saved.is_empty():
 			result.merge(saved,true); result.cache_hit=true; result.memory_cache_hit=true; result.worker_ms=(Time.get_ticks_usec()-began)/1000.0; result.phases=phases
@@ -187,14 +293,18 @@ func _work(job: Dictionary) -> void:
 			attach_shared_rig(job,result,phases)
 			result.phases.resource_io=resource_metrics(reader)
 			if job.prework_write and not prework_key.is_empty() and result.has("prework_inputs"):
-				result.prework_saved=prework.save_entry(prework_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
+				var save_key := neutral_prework_key if not neutral_prework_key.is_empty() and palette_mode_independent(result) else prework_key
+				result.prework_saved=prework.save_entry(save_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 				if not result.prework_saved: result.prework_error=prework.failure
 			result.prework_icon_key=icon_key
 			if shared_animation_preparation_enabled: result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
 			publish_result(job,result); return
 	if job.prework_read and not prework_key.is_empty():
 		var saved:=prework.load_entry(prework_key,job.catalog)
-		if not saved.is_empty():
+		if saved.is_empty() and not neutral_prework_key.is_empty():
+			var reused:=prework.load_entry(neutral_prework_key,job.catalog)
+			if palette_mode_independent(reused): saved=reused
+		if not saved.is_empty() and (not mesh_preparation_enabled or MeshPreparation.repair_saved_vertices(saved.get("value",{}))):
 			result.merge(saved,true); result.prework_hit=true; result.cache_hit=true; result.prework_icon_key=icon_key
 			attach_shared_rig(job,result,phases)
 			if job.memory_store!=null and not memory_key.is_empty() and not job.status_only:
@@ -206,12 +316,27 @@ func _work(job: Dictionary) -> void:
 	if reader.failure.is_empty():
 		phase_began=Time.get_ticks_usec()
 		var decoder: String="mdl-static-render-v1" if job.decoder=="static-model" else str(job.decoder)
-		var decoded := actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
+		if ascii_static_grass: decoder = GOB_SHADOW_STATIC_ASCII_DECODER if stock_static_ascii else "mdl-static-render-v1-ascii-grass"
+		elif stock_static_gob:
+			decoder = GOB_SHADOW_STATIC_DECODER
+		elif job.decoder == "static-model" and job.options.get("stock_retained_shadow_topology", false):
+			decoder = "mdl-static-render-v1-retained-shadow-topology"
+		var decoded: Dictionary
+		if decoder=="2da" and job.type==2017 and job.name=="spells" and job.options.has(StockSpellColumns.DETACH_COLUMNS):
+			decoded=_decode_stock_spell_projection(bytes,source_sha,job)
+		else:
+			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false)) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
 		# Placeable/tile emitters can be driven by original pause/loop clips.
 		# Retain those channels on the static-world route too, without expanding
 		# inherited actor animation data for every non-animated static model.
 		if job.decoder=="static-model" and str(decoded.get("error","")).is_empty() and decoded.value.has("animations"):
 			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{},source_sha,decoded)
+		if str(decoded.error).is_empty() and decoded.value.get("animations",[]).is_empty() \
+				and (decoder==GOB_SHADOW_STATIC_DECODER or decoded.value.get("stock_static_ascii_gob",false)):
+			var definitions:=GobShadowShape.rigid_definitions(decoded.value,bytes,true,stock_static_dangly)
+			var radius: Variant=decoded.value.get("stock_gob_shadow_model_radius") if stock_static_ascii else bytes.decode_float(0xac)
+			if not definitions.is_empty() and radius is float and is_finite(radius) and radius>=0.0:
+				decoded.value.stock_static_gob={"definitions":definitions,"radius":radius}
 		phases.model_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 		phases.model_sources=decoded.get("preparation_sources",[])
 		if decoded.has("ancestor_preparation"): phases.ancestor_preparation=decoded.ancestor_preparation
@@ -221,7 +346,7 @@ func _work(job: Dictionary) -> void:
 			if not result.value.animations.is_empty(): result.error="Animated original GUI icon template needs a native up-pose adapter"
 			else:
 				var icon_textures_began:=Time.get_ticks_usec()
-				result.merge(icon_textures(reader,result.value,job.options.get("icon_layers",[]),str(job.cache_directory)),true)
+				result.merge(icon_textures(reader,result.value,job.options.get("icon_layers",[]),str(job.cache_directory),job.options.has(Palette.SHADER_OPTION)),true)
 				phases.icon_textures_ms=(Time.get_ticks_usec()-icon_textures_began)/1000.0
 		phase_began=Time.get_ticks_usec()
 		if job.decoder in ["actor-model","static-model"] and str(result.error).is_empty() and result.value.has("animations"):
@@ -237,6 +362,7 @@ func _work(job: Dictionary) -> void:
 			var palette_override: Dictionary={}
 			var metal_palette: String=job.options.get("metal_palette","")
 			var worn_palette := not metal_palette.is_empty()
+			var generate_plt_with_shaders: bool=job.options.has(Palette.SHADER_OPTION)
 			# Body-part PLTs replace the model bitmap as a whole, following the
 			# explicit original candidate order. Present corrupt PLTs are errors.
 			for candidate in job.options.get("plt_candidates",[]):
@@ -250,7 +376,8 @@ func _work(job: Dictionary) -> void:
 						break
 					palette_override=ordinary.get("raster",{})
 				if palette_override.is_empty():
-					palette_override=Palette.new().prepare(reader,str(candidate),job.options.get("palette_colors",[]),str(job.cache_directory),metal_palette)
+					palette_override=Palette.new().prepare(reader,str(candidate),job.options.get("palette_colors",[]),str(job.cache_directory),metal_palette,generate_plt_with_shaders)
+					palette_override=GuiTextureInfo.attach_stock_anisotropy(reader,str(candidate),palette_override)
 				if not str(palette_override.get("error","")).is_empty(): result.error=palette_override.error
 				break
 			if job.options.get("garment_material_txi",false) and str(result.error).is_empty():
@@ -271,7 +398,7 @@ func _work(job: Dictionary) -> void:
 						continue
 					var replacement:Variant=job.options.get("texture_overrides",{}).get(name,name)
 					if replacement is Dictionary:
-						var gui_palette:=GuiPalette.prepare(reader,replacement,str(job.cache_directory))
+						var gui_palette:=GuiPalette.prepare(reader,replacement,str(job.cache_directory),generate_plt_with_shaders)
 						if not str(gui_palette.get("error","")).is_empty():result.error=gui_palette.error;break
 						if job.options.has("gui_texture_info"):gui_palette=GuiTextureInfo.attach(reader,str(replacement.resource),gui_palette)
 						if not reader.failure.is_empty():result.error=reader.failure;break
@@ -281,8 +408,9 @@ func _work(job: Dictionary) -> void:
 					var loaded: Dictionary={"palette":true} if has_named_palette and not worn_palette else model_raster(reader,job,raster_name)
 					if loaded.is_empty() and has_named_palette: loaded={"palette":true}
 					if bool(loaded.get("palette",false)):
-						var palette:=Palette.new().prepare(reader,name,job.options.get("palette_colors",[]),str(job.cache_directory),metal_palette)
+						var palette:=Palette.new().prepare(reader,name,job.options.get("palette_colors",[]),str(job.cache_directory),metal_palette,generate_plt_with_shaders)
 						if not str(palette.get("error","")).is_empty(): result.error=palette.error; break
+						if not job.options.has("gui_texture_info"):palette=GuiTextureInfo.attach_stock_anisotropy(reader,name,palette)
 						textures[name]=palette; dependencies.append({"name":name,"sha256":palette.sha256,"cache_hit":palette.cache_hit,"palette":true}); continue
 					if loaded.is_empty():
 						# An explicit original lookup failure is different from a
@@ -299,6 +427,16 @@ func _work(job: Dictionary) -> void:
 						if not reader.failure.is_empty(): result.error=reader.failure; break
 					textures[name] = raster; dependencies.append({"name":name,"sha256":raster.sha256,"cache_hit":raster.cache_hit,"read_ms":loaded.read_ms,"timings":raster.timings})
 				if not str(result.error).is_empty(): break
+			if str(result.error).is_empty() and not job.options.has("gui_texture_info"):
+				mark_environment_images(reader,result.value,textures)
+				if job.options.get(HeldReflection.SOURCE,false):
+					prepare_held_reflection(reader,job,result.value,textures,dependencies)
+				if job.options.get("stock_bumpy_shiny_companions",false) and palette_override.is_empty():
+					result.value=prepare_bumpy_shiny_companions(reader,job,result.value,textures)
+				if job.decoder=="static-model" and job.options.get("stock_vertex_plain",false) and palette_override.is_empty() and job.options.get("texture_overrides",{}).is_empty() and not job.options.get("reflection_alpha",false):
+					var admitted_companion:=_stock_static_companion.bind(reader,job)
+					result.value=StockVertexLight.prepare_plain_parts(reader,result.value,textures,admitted_companion)
+					result.value=StockNormalMaterial.prepare(reader,result.value,bytes,textures,admitted_companion)
 			if job.options.get("reflection_alpha",false):
 				var reflection_name: String=job.options.get("reflection_map","default")
 				var reflection: Dictionary={}
@@ -324,6 +462,10 @@ func _work(job: Dictionary) -> void:
 					result.emitter_textures=emitter.textures; result.dependencies.append_array(emitter.dependencies)
 		phases.textures_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	phase_began=Time.get_ticks_usec()
+	if check_neutral and palette_mode_independent(result):
+		if not neutral_memory_key.is_empty(): memory_key=neutral_memory_key
+		if not neutral_named_key.is_empty(): named_key=neutral_named_key
+		if not neutral_prework_key.is_empty(): prework_key=neutral_prework_key
 	if inputs!=null and str(result.error).is_empty(): result.prework_inputs=inputs.snapshot()
 	if job.prework_write and not prework_key.is_empty() and str(result.error).is_empty():
 		result.prework_saved=prework.save_entry(prework_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
@@ -334,8 +476,18 @@ func _work(job: Dictionary) -> void:
 		for field in ["cache_hit","timings"]:
 			if result.has(field): content[field]=result[field]
 		var identities: Array=[]
-		for name in result.get("textures",{}): identities.append([name,result.textures[name].get("sha256","missing")])
-		for name in result.get("emitter_textures",{}): identities.append(["emitter:"+str(name),result.emitter_textures[name].get("sha256","missing")])
+		for name in result.get("textures",{}):
+			var texture: Dictionary=result.textures[name]
+			identities.append([name,texture.get("sha256","missing"),texture.get("stock_anisotropy_excluded",false),texture.get("stock_environment_marked",false)])
+			if texture.has("stock_bumpy_shiny"):identities.back().append(texture.stock_bumpy_shiny.identity)
+		for name in result.get("emitter_textures",{}):
+			var emitter_raster: Dictionary=result.emitter_textures[name]
+			identities.append(["emitter:"+str(name),emitter_raster.get("sha256","missing"),emitter_raster.get("stock_anisotropy_excluded",false)])
+		for dependency in result.get("dependencies",[]):
+			if dependency.get("role") == "garment_environment" and dependency.get("stock_anisotropy_excluded",false):
+				identities.append(["environment:"+str(dependency.name),false])
+		if not stock_quality_revision.is_empty() and result.value.has("stock_normal_quality_parts"):
+			identities.append(["stock-normal-material",result.value.stock_normal_quality_parts])
 		identities.sort_custom(func(a,b): return str(a[0])<str(b[0]))
 		var identity:=Cache.digest(var_to_bytes([memory_key,result.get("animation_sources",[]),identities]))
 		if not named_key.is_empty(): content.bytes=bytes
@@ -345,7 +497,23 @@ func _work(job: Dictionary) -> void:
 	result.phases.resource_io=resource_metrics(reader)
 	result.worker_ms = (Time.get_ticks_usec()-began)/1000.0
 	publish_result(job,result)
-func model_raster(reader,job: Dictionary,name: String) -> Dictionary:
+static func palette_mode_independent(bundle: Dictionary) -> bool:
+	if not bundle.get("textures") is Dictionary:
+		return false
+	for raster: Dictionary in bundle.textures.values():
+		if raster.has("stock_plt_shader") or int(raster.get("value",{}).get("type",-1))==6:
+			return false
+	return true
+func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) -> Dictionary:
+	var stock_vertex_plain: bool=(job.options.get("stock_vertex_plain",false) or job.options.get(HeldReflection.SOURCE,false)) and job.catalog.recording==null
+	var owned_txi: Variant = null
+	var native_cycle: int = job.options.get("stock_texture_cycle_publication",0)
+	var native_arturo: int = job.options.get("stock_texture_arturo_publication",0)
+	if fetch_sampler and not job.options.has("gui_texture_info") and (native_cycle == 1 or native_arturo == 1 or job.options.get("stock_texture_controllers",false)):
+		var original := stock_model_texture_source(reader,job,name)
+		if original.has("raster"):
+			return {"raster":original.raster,"read_ms":original.read_ms}
+		owned_txi = original.get("txi")
 	# The catalog epoch owns the winning installed name/type. The decoded store
 	# still owns the content and can evict it independently.
 	var bindings=job.memory_store if job.catalog.has_method("has_installed_archive_binding") and job.catalog.recording==null else null
@@ -363,9 +531,10 @@ func model_raster(reader,job: Dictionary,name: String) -> Dictionary:
 				if reader is Prework.Inputs:
 					reader.remember_raster(name,{"name":name.to_lower(),"type":int(binding.type)})
 					reader.remember(name,int(binding.type),PackedByteArray(),str(binding.sha256))
-				var raster: Dictionary=saved.result
+				var raster: Dictionary=saved.result.duplicate()
 				raster.memory_decode_hit=true
 				raster.timings={"named_raster_hit":true,"memory_decode_ms":(Time.get_ticks_usec()-began)/1000.0}
+				if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi,stock_vertex_plain)
 				return {"raster":raster,"read_ms":0.0}
 	var selected: Dictionary=reader.raster_location(name)
 	if selected.is_empty(): return {}
@@ -378,7 +547,227 @@ func model_raster(reader,job: Dictionary,name: String) -> Dictionary:
 	var raster:=decode(pair.bytes,type,"raster",str(job.cache_directory),decoded,false,str(pair.sha256))
 	if bindings!=null and decoded!=null and str(raster.error).is_empty() and job.catalog.has_installed_archive_binding(name,type):
 		bindings.save_data(named_key,named_key,{"type":type,"sha256":raster.sha256},generation,256)
+	if fetch_sampler and not job.options.has("gui_texture_info"):raster=attach_model_txi(reader,name,raster,owned_txi,stock_vertex_plain)
 	return {"raster":raster,"read_ms":read_ms}
+func stock_model_texture_source(reader,job: Dictionary,name: String) -> Dictionary:
+	# Basic::Init reads the named TXI before the texture chooses its raster.
+	# An installed controller disables compressed selection even for a 1x1 grid.
+	if not reader.has_resource(name,2022):return {}
+	var previous_failure: String=reader.failure
+	var txi: PackedByteArray=reader.get_resource(name,2022)
+	var readable: bool=reader.failure.is_empty()
+	reader.failure=previous_failure
+	if not readable:return {}
+	if not txi.get_string_from_ascii().to_lower().contains("proceduretype"):return {"txi":txi}
+	var profile := TextureController.parse_txi(txi)
+	var controller: Dictionary=profile.controller
+	var options: Dictionary = job.get("options",{})
+	var cycle_version: int = options.get("stock_texture_cycle_publication",0)
+	var native_arturo: bool = options.get("stock_texture_arturo_publication",0)==1 and controller.get("kind")=="arturo"
+	if controller.is_empty() or ((cycle_version==1 or options.get("stock_texture_arturo_publication",0)==1)
+			and not (options.get("stock_texture_controllers",false) or (cycle_version==1 and controller.kind=="cycle") or native_arturo)):
+		return {"txi":txi}
+	var source := {"profile":profile,"name":name.to_lower(),"txi_sha256":Cache.digest(txi),"txi":txi}
+	if profile.cube:
+		source.reason="Controller cube sampler has separate publication rules"
+		return source
+	var began:=Time.get_ticks_usec()
+	var raster: Dictionary={}
+	if int(profile.filerange)==0:
+		raster=stock_controller_uncompressed_raster(reader,job,name,profile)
+		if native_arturo and raster.is_empty():
+			raster = stock_generated_arturo_raster(profile)
+	elif int(profile.filerange)>0:
+		raster=stock_controller_file_range(reader,job,name,int(profile.filerange))
+	if raster.is_empty():
+		source.reason="Controller requires generated or unavailable original image data"
+		return source
+	if raster.has("unavailable"):
+		source.reason=raster.unavailable
+		return source
+	if str(raster.get("error","")).is_empty():
+		raster=attach_model_txi(reader,name,raster,txi,(cycle_version==1 or native_arturo) and options.get("stock_vertex_plain",false) and job.catalog.recording==null)
+		raster.stock_texture_controller=profile
+		var identity: Array = [name.to_lower(),source.txi_sha256,raster.sha256]
+		if cycle_version==1 and controller.kind=="cycle":
+			raster.stock_texture_cycle_publication=cycle_version
+			identity.append(cycle_version)
+		if native_arturo and stock_prepare_arturo_source(raster,profile):
+			raster.stock_texture_arturo_publication = 1
+			identity.append("arturo-1")
+		raster.stock_texture_controller_identity=Cache.digest(var_to_bytes(identity))
+	source.raster=raster
+	source.read_ms=(Time.get_ticks_usec()-began)/1000.0
+	return source
+
+func stock_generated_arturo_raster(profile: Dictionary) -> Dictionary:
+	var width: int = profile.defaultwidth
+	var height: int = profile.defaultheight
+	if not Raster.new().dimensions(width,height):
+		return {}
+	var rgba := PackedByteArray()
+	if rgba.resize(width*height*4)!=OK:
+		return {}
+	rgba.fill(127)
+	return {"error":"","cache_hit":false,"timings":{},"sha256":Cache.digest(var_to_bytes(["stock-arturo-base",width,height])),
+		"stock_arturo_source_layout":{"size":Vector2i(width,height),"channels":4},
+		"value":{"width":width,"height":height,"format":"rgba8","mips":[{"width":width,"height":height,"data":rgba}],
+			"generate_mips":true,"uv_flip_y":false}}
+
+func stock_prepare_arturo_source(raster: Dictionary,profile: Dictionary) -> bool:
+	var layout: Dictionary = raster.get("stock_arturo_source_layout",{})
+	if layout.get("channels",0) not in [3,4]:
+		return false
+	var controller: Dictionary = profile.controller
+	if not Raster.new().dimensions(int(controller.arturowidth),int(controller.arturoheight)):
+		return false
+	if int(controller.distort)!=0:
+		var source := ArturoSource.source_pixels(raster.value,layout)
+		if source.is_empty():
+			return false
+		raster.stock_arturo_original = source
+	if not bool(profile.mipmap) and raster.value.get("generate_mips",false):
+		raster.value = raster.value.duplicate()
+		raster.value.generate_mips = false
+		raster.stock_arturo_no_mips = true
+	return true
+
+func stock_controller_uncompressed_raster(reader,job: Dictionary,name: String,profile: Dictionary={},authored_cube: bool=false) -> Dictionary:
+	var packed: bool=reader.has_resource(name,2059)
+	var tga: bool=reader.has_resource(name,3)
+	if packed:
+		var catalog=reader.source if reader is Prework.Inputs else reader
+		if not tga or not catalog.has_method("location"):
+			return {"unavailable":"Selected packed 4PC controller source needs the original two-byte upload"}
+		var selected_packed: Dictionary=catalog.location(name,2059)
+		var selected_tga: Dictionary=catalog.location(name,3)
+		var priorities := [2,5,3,1]
+		var packed_rank:=priorities.find(stock_controller_storage_class(selected_packed))
+		var tga_rank:=priorities.find(stock_controller_storage_class(selected_tga))
+		if packed_rank<0 or tga_rank<0 or packed_rank<=tga_rank:
+			return {"unavailable":"Selected packed 4PC controller source needs the original two-byte upload"}
+	if not tga:return {}
+	var pair: Dictionary=reader.get_resource_with_digest(name,3) if reader is Prework.Inputs else {"bytes":reader.get_resource(name,3),"sha256":""}
+	if not reader.failure.is_empty():return {}
+	if authored_cube and not BumpyShinySource.supported_tga(pair.bytes):
+		return {"unavailable":"Authored shiny-water cube needs an admitted truecolor TGA source"}
+	var raster:=decode(pair.bytes,3,"raster",str(job.cache_directory),job.decoder_store,false,str(pair.sha256))
+	if str(raster.get("error","")).is_empty() and not profile.is_empty():
+		var source_layout:=ArturoSource.layout(profile,raster.value,pair.bytes)
+		if source_layout.is_empty() and job.get("options",{}).get("stock_texture_arturo_publication",0)==1 and profile.controller.get("kind")=="arturo" \
+				and not authored_cube and pair.bytes.size()>=18 and pair.bytes[1]==0 and pair.bytes[2] in [2,10] and pair.bytes[16] in [24,32]:
+			var size := Vector2i(pair.bytes.decode_u16(12),pair.bytes.decode_u16(14))
+			if not ArturoSource.base_pixels(raster.value,size).is_empty():
+				source_layout = {"size":size,"channels":int(pair.bytes[16])>>3}
+		if not source_layout.is_empty():raster.stock_arturo_source_layout=source_layout
+	return raster
+
+static func stock_controller_storage_class(location: Dictionary) -> int:
+	var layer: Dictionary=location.get("layer",{})
+	return int(layer.get("storage_class",1 if layer.get("kind")=="key" else 3))
+
+func stock_controller_file_range(reader,job: Dictionary,name: String,count: int) -> Dictionary:
+	var pixels:=PackedByteArray()
+	var hashes: Array[String]=[]
+	var width:=0
+	var height:=0
+	var cached:=true
+	for index in count:
+		var image:=stock_controller_uncompressed_raster(reader,job,name+str(index))
+		if image.is_empty():
+			reader.failure=""
+			image=stock_controller_uncompressed_raster(reader,job,name+"0"+str(index))
+		if image.is_empty() or image.has("unavailable") or not str(image.get("error","")).is_empty():return image
+		var data: Dictionary=image.value
+		if index==0:
+			width=int(data.width)
+			height=int(data.height)
+			if height*count>=32768 or width*height*count>Raster.MAX_PIXELS:return {}
+		if int(data.width)!=width or int(data.height)!=height:return {}
+		pixels.append_array(data.mips[0].data)
+		hashes.append(str(image.sha256))
+		cached=cached and bool(image.cache_hit)
+	var full_height:=height*count
+	var value:={"width":width,"height":full_height,"mips":[{"width":width,"height":full_height,"data":pixels}],"format":"rgba8","generate_mips":true,"type":3}
+	return {"sha256":Cache.digest(var_to_bytes(hashes)),"cache_hit":cached,"error":"","timings":{},"value":value}
+
+func attach_model_txi(reader,name: String,raster: Dictionary,owned_txi: Variant=null,stock_vertex_plain: bool=false) -> Dictionary:
+	if raster.is_empty() or not str(raster.get("error","")).is_empty():return raster
+	var named := EnvironmentMapping.name_basic(raster,name)
+	var txi: Variant=owned_txi
+	if txi==null:
+		if not reader.has_resource(name,2022):
+			if stock_vertex_plain: named.stock_vertex_txi_absent=name
+			return named
+		var previous_failure: String=reader.failure
+		var bytes: PackedByteArray=reader.get_resource(name,2022)
+		txi=bytes if reader.failure.is_empty() else null
+		reader.failure=previous_failure
+	if txi!=null and named.has("stock_environment_name") and EnvironmentMapping.txi_marks_basic(txi):
+		named.stock_environment_txi = true
+	if stock_vertex_plain and txi is PackedByteArray:
+		var reflection:=StockVertexReflection.authored_source(name,txi)
+		if not reflection.is_empty(): named.stock_vertex_reflection_source=reflection
+	return GuiTextureInfo.with_stock_anisotropy_flags(named,txi)
+
+func _stock_static_companion(name: String,reader,job: Dictionary) -> Dictionary:
+	# The current direct profiles have no companion TXI or controller.
+	if reader.has_resource(name,2022): return {}
+	var previous_failure: String=reader.failure
+	var result: Dictionary=model_raster(reader,job,name,false).get("raster",{})
+	reader.failure=previous_failure
+	return result
+func programmed_material(reader,job: Dictionary,name: String) -> Dictionary:
+	# ReplaceTexture checks the named SharedMaterial before a same-name
+	# texture. Reuse the installed-resource precedence and native raster cache.
+	if reader.has_resource(name,2072):
+		var raw: PackedByteArray=reader.get_resource(name,2072)
+		if not reader.failure.is_empty(): return {"error":reader.failure}
+		const Recipe=preload("res://systems/native_data/programmed_material_recipe.gd")
+		var recipe:=Recipe.parse(raw.get_string_from_ascii())
+		var unavailable:=Recipe.unavailable(recipe)
+		if not unavailable.is_empty(): return {"error":"Programmed shared material %s requires %s"%[name,unavailable]}
+		var slot0:=str(recipe.textures.get(0,"null"))
+		var raster: Dictionary={}
+		if slot0!="null":
+			raster=model_raster(reader,job,slot0).get("raster",{})
+			if raster.is_empty() or not str(raster.get("error","")).is_empty(): return {"error":"Programmed shared material %s could not resolve texture0 %s"%[name,slot0]}
+		return {"error":"","raster":raster,"shared_material":true,"recipe":recipe}
+	var raster: Dictionary=model_raster(reader,job,name).get("raster",{})
+	var error:=str(raster.get("error",""))
+	if raster.is_empty(): error=reader.failure if not reader.failure.is_empty() else "Programmed replacement texture unavailable: "+name
+	return {"error":error,"raster":raster,"shared_material":false}
+func mark_environment_images(reader,model: Dictionary,textures: Dictionary) -> void:
+	var marked: Dictionary = {}
+	var original_txi: Dictionary = {}
+	for part in model.nodes:
+		if not part.mesh.get("render",false):continue
+		var slots: Array = part.mesh.get("textures",[])
+		var slot := str(slots[0]).to_lower() if not slots.is_empty() else ""
+		var bitmap := str(part.mesh.get("material_bitmap",""))
+		if bitmap.is_empty():bitmap=slot
+		if bitmap.is_empty() or bitmap=="null":continue
+		var actual := str(part.get("garment_material",{}).get("raster_name",slot))
+		var raster: Dictionary = textures.get(actual,{})
+		var source_name := str(raster.get("stock_environment_name",""))
+		if source_name.is_empty() or marked.has(raster.sha256):continue
+		if source_name==bitmap:
+			if raster.get("stock_environment_txi",false):marked[raster.sha256] = true
+			continue
+		# A shared material or a body replacement can bind another image.
+		# Stock takes its mark from the primary model bitmap's TXI.
+		if not original_txi.has(bitmap):
+			var previous_failure: String = reader.failure
+			original_txi[bitmap] = reader.has_resource(bitmap,2022) and EnvironmentMapping.txi_marks_basic(reader.get_resource(bitmap,2022)) and reader.failure.is_empty()
+			reader.failure = previous_failure
+		if original_txi[bitmap]:marked[raster.sha256] = true
+	if marked.is_empty():return
+	for name in textures:
+		var raster: Dictionary = textures[name]
+		if not marked.has(raster.get("sha256","")):continue
+		var selected := raster.duplicate()
+		selected.stock_environment_marked = true
+		textures[name] = selected
 func prepare_garment_materials(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> Dictionary:
 	var materials: Dictionary={}
 	var bitmap_materials: Dictionary={}
@@ -464,43 +853,131 @@ func optional_garment_reflection(reader,job: Dictionary,name: String,dependencie
 	if not reader.failure.is_empty() or not reflection.get("error","").is_empty(): reflection={}
 	reader.failure=""
 	if not reflection.is_empty():
-		dependencies.append({"name":name,"role":"garment_environment","sha256":reflection.sha256,"cache_hit":reflection.cache_hit})
+		dependencies.append({"name":name,"role":"garment_environment","sha256":reflection.sha256,"cache_hit":reflection.cache_hit,"stock_anisotropy_excluded":reflection.get("stock_anisotropy_excluded",false)})
 	return reflection
-func reflection_raster(reader,job: Dictionary,name: String) -> Dictionary:
+func prepare_bumpy_shiny_companions(reader,job: Dictionary,model: Dictionary,textures: Dictionary) -> Dictionary:
+	var bindings: Dictionary={}
+	var cubes: Dictionary={}
+	var attached: Dictionary={}
+	var replacements: Dictionary=job.options.get("texture_overrides",{})
+	for index in model.nodes.size():
+		var part: Dictionary=model.nodes[index]
+		var bitmap:=BumpyShinySource.primary_bitmap(part)
+		var named_material:=str(part.get("mesh",{}).get("material_name",""))
+		if bitmap.is_empty() or (not named_material.is_empty() and reader.has_resource(named_material,2072)):continue
+		if not bindings.has(bitmap):
+			bindings[bitmap]={}
+			var raster: Dictionary=textures.get(bitmap,{})
+			if raster.is_empty() or int(raster.get("value",{}).get("type",-1))==6 or replacements.get(bitmap,bitmap)!=bitmap:continue
+			var binding:=resolve_bumpy_shiny_companion(reader,job,bitmap,cubes)
+			if binding.is_empty():continue
+			bindings[bitmap]=binding
+			var admitted:=raster.duplicate()
+			admitted.stock_bumpy_shiny=binding
+			textures[bitmap]=admitted
+		if not bindings[bitmap].is_empty():attached[index]=bindings[bitmap].identity
+	if attached.is_empty():return model
+	var prepared:=model.duplicate()
+	prepared.nodes=model.nodes.duplicate()
+	for index in attached:
+		var part: Dictionary=prepared.nodes[index].duplicate()
+		part.stock_bumpy_shiny_identity=attached[index]
+		prepared.nodes[index]=part
+	prepared.stock_bumpy_shiny_parts=attached
+	return prepared
+func resolve_bumpy_shiny_companion(reader,job: Dictionary,bitmap: String,cubes: Dictionary) -> Dictionary:
+	if not reader.has_resource(bitmap,2022):return {}
+	var previous: String=reader.failure
+	var attributes: PackedByteArray=reader.get_resource(bitmap,2022)
+	var companion:=BumpyShinySource.companion_name(attributes) if reader.failure.is_empty() else ""
+	reader.failure=previous
+	if companion.is_empty():return {}
+	if not cubes.has(companion):
+		cubes[companion]=reflection_raster(reader,job,companion,true)
+		reader.failure=previous
+	return BumpyShinySource.bind(bitmap,attributes,companion,cubes[companion])
+func prepare_held_reflection(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> void:
+	# A model using mixed or unverified texture/Part ownership stays on its
+	# ordinary material. Shared rasters are never changed by this candidate.
+	if job.decoder!="actor-model" or job.catalog.recording!=null or not job.options.get("texture_overrides",{}).is_empty() \
+		or job.options.get("reflection_alpha",false) or job.options.get("garment_material_txi",false):return
+	var names:={}
+	for part: Dictionary in model.nodes:
+		if not part.mesh.get("render",false):continue
+		var name:=HeldReflection.bitmap(part)
+		if name.is_empty():return
+		names[name]=true
+	if names.size()!=1:return
+	var name: String=names.keys()[0]
+	var raster: Dictionary=textures.get(name,{})
+	var info: Dictionary=raster.get("stock_vertex_reflection_source",{})
+	if info.is_empty() or int(raster.get("value",{}).get("type",-1))!=3 or not raster.get("stock_environment_txi",false) \
+		or reader.has_resource(name,2072) or reader.has_resource(info.companion,2072):return
+	var previous: String=reader.failure
+	var map: Dictionary=reflection_raster(reader,job,info.companion)
+	reader.failure=previous
+	var bound:=HeldReflection.bind(name,raster,map)
+	if bound.is_empty():return
+	textures[name]=bound
+	dependencies.append({"name":info.companion,"role":"stock_held_environment","sha256":map.sha256,"cache_hit":map.cache_hit})
+
+func reflection_raster(reader,job: Dictionary,name: String,authored_cube: bool=false) -> Dictionary:
 	var cube:=false
 	var columns:=1
 	var rows:=1
 	var file_range:=0
+	var authored_mipmaps:=true
+	var attributes := PackedByteArray()
 	if reader.has_resource(name,2022):
-		var attributes: PackedByteArray=reader.get_resource(name,2022)
+		attributes=reader.get_resource(name,2022)
 		if not reader.failure.is_empty(): return {}
-		for line in attributes.get_string_from_ascii().replace("\r","\n").split("\n",false):
-			var fields:=line.strip_edges().replace("\t"," ").split(" ",false,2)
-			if fields.size()<2: continue
-			match fields[0].to_lower():
-				"cube": cube=fields[1].to_lower() in ["1","true"]
-				"numx": columns=int(fields[1]) if fields[1].is_valid_int() else columns
-				"numy": rows=int(fields[1]) if fields[1].is_valid_int() else rows
-				"filerange": file_range=int(fields[1]) if fields[1].is_valid_int() else file_range
-	if not cube: return model_raster(reader,job,name).get("raster",{})
+		if authored_cube:
+			var profile:=TextureController.parse_txi(attributes)
+			cube=profile.cube
+			columns=profile.numx
+			rows=profile.numy
+			file_range=profile.filerange
+			authored_mipmaps=profile.mipmap
+		else:
+			for line in attributes.get_string_from_ascii().replace("\r","\n").split("\n",false):
+				var fields:=line.strip_edges().replace("\t"," ").split(" ",false,2)
+				if fields.size()<2: continue
+				match fields[0].to_lower():
+					"cube": cube=fields[1].to_lower() in ["1","true"]
+					"numx": columns=int(fields[1]) if fields[1].is_valid_int() else columns
+					"numy": rows=int(fields[1]) if fields[1].is_valid_int() else rows
+					"filerange": file_range=int(fields[1]) if fields[1].is_valid_int() else file_range
+	if not cube:
+		if authored_cube:return {}
+		var raster: Dictionary=model_raster(reader,job,name,false).get("raster",{})
+		return GuiTextureInfo.with_stock_anisotropy_flags(raster,attributes)
 	# Stock excludes its compressed callbacks for cube textures and uses a
 	# vertically stacked ordinary raster for all six faces.
 	if columns<1 or rows<1 or file_range<0 or file_range>32767: return {}
-	var result:=cube_file_range(reader,job,name,file_range) if file_range>0 else cube_raster(reader,job,name)
-	if result.is_empty(): return {}
+	if authored_cube and (columns!=1 or rows!=1):return {}
+	var result:=cube_file_range(reader,job,name,file_range,authored_cube) if file_range>0 else cube_raster(reader,job,name,authored_cube)
+	if result.is_empty() or result.has("unavailable") or not str(result.get("error","")).is_empty(): return {}
 	var size:=floori(float(result.value.width)/columns)
 	var face_height:=floori(float(result.value.height)/6.0)
 	if size<1 or size!=floori(float(face_height)/rows): return {}
+	if authored_cube:
+		if int(result.value.height)!=size*6:return {}
+		result.value=result.value.duplicate()
+		result.value.generate_mips=authored_mipmaps
+		result.stock_cube_name=name
+		result.stock_cube_txi_sha256=Cache.digest(attributes)
 	result.cube=true
 	result.cube_face_size=size
-	return result
-func cube_raster(reader,job: Dictionary,name: String) -> Dictionary:
+	return GuiTextureInfo.with_stock_anisotropy_flags(result,attributes)
+func cube_raster(reader,job: Dictionary,name: String,authored_cube: bool=false) -> Dictionary:
+	if authored_cube:
+		return stock_controller_uncompressed_raster(reader,job,name,{},true)
 	if not reader.has_resource(name,3): return {}
 	var bytes: PackedByteArray=reader.get_resource(name,3)
 	if not reader.failure.is_empty(): return {}
 	var result:=decode(bytes,3,"raster",str(job.cache_directory),job.decoder_store)
 	return result if result.get("error","").is_empty() else {}
-func cube_file_range(reader,job: Dictionary,name: String,count: int) -> Dictionary:
+func cube_file_range(reader,job: Dictionary,name: String,count: int,authored_cube: bool=false) -> Dictionary:
 	var pixels:=PackedByteArray()
 	var hashes: Array[String]=[]
 	var width:=0
@@ -509,11 +986,11 @@ func cube_file_range(reader,job: Dictionary,name: String,count: int) -> Dictiona
 	for index in count:
 		# CAurTextureBasic::LoadImageA tries the ordinary index before its
 		# zero-prefixed alias, then concatenates the resolved rasters.
-		var face:=cube_raster(reader,job,name+str(index))
-		if face.is_empty():
+		var face:=cube_raster(reader,job,name+str(index),authored_cube)
+		if face.is_empty() and (not authored_cube or reader.failure.is_empty()):
 			reader.failure=""
-			face=cube_raster(reader,job,name+"0"+str(index))
-		if face.is_empty(): return {}
+			face=cube_raster(reader,job,name+"0"+str(index),authored_cube)
+		if face.is_empty() or face.has("unavailable") or not str(face.get("error","")).is_empty(): return {}
 		var data: Dictionary=face.value
 		if index==0:
 			width=int(data.width)
@@ -528,8 +1005,21 @@ func cube_file_range(reader,job: Dictionary,name: String,count: int) -> Dictiona
 		"value":{"width":width,"height":full_height,"mips":[{"width":width,"height":full_height,"data":pixels}],
 			"format":"rgba8","generate_mips":true,"type":3}}
 func raster_decode_key(type: int, source_sha: String) -> String:
-	return "decoded-native-v1:"+str(type)+":raster:"+source_sha+(":"+Raster.DDS_ALPHA_REVISION if type==2033 else "")
+	return "decoded-native-v1:"+str(type)+":raster:"+source_sha+(":"+Raster.DDS_ALPHA_REVISION if type==2033 else ":"+EnvironmentMapping.REVISION if type==3 else "")
 func publish_result(job: Dictionary,result: Dictionary) -> void:
+	if not job.status_only and job.get("initial_creature_environment_images",false) and str(result.get("error","")).is_empty():
+		var images: Dictionary={}
+		var retained_bytes:=0
+		for raster in result.get("textures",{}).values():
+			if not raster.get("stock_environment_marked",false) or images.has(raster.sha256):continue
+			var data: Dictionary=raster.value
+			var expected_bytes:=RasterUpload.byte_count(data.width,data.height,Image.FORMAT_RGBA8,data.mips.size()>1 or data.get("generate_mips",false))
+			if expected_bytes>RasterUpload.MAX_JOB_BYTES-retained_bytes:continue
+			var image:=EnvironmentMapping.image_for_setting(data,false)
+			if image!=null:
+				images[raster.sha256]=image
+				retained_bytes+=image.get_data_size()
+		if not images.is_empty():result._initial_creature_environment_images=images
 	if not job.status_only and (bool(job.get("raster_upload_preparation",false)) or bool(job.get("worker_texture_creation",false))) and str(result.get("error","")).is_empty():
 		var upload_began:=Time.get_ticks_usec();var sidecar:=RasterUpload.sidecar_on_worker(result,bool(job.get("worker_texture_creation",false)))
 		if not sidecar.get("rows",{}).is_empty():result._raster_upload_sidecar=sidecar
@@ -592,13 +1082,14 @@ func prepare_emitter_textures(reader,model: Dictionary,cache_path: String) -> Di
 		if not reader.failure.is_empty(): return {"error":reader.failure}
 		var raster:=decode(raw,int(selected.type),"raster",cache_path,decoded_store(reader),false,str(read_pair.sha256))
 		if not str(raster.error).is_empty(): return {"error":name+": "+str(raster.error)}
+		raster=GuiTextureInfo.attach_stock_anisotropy(reader,name,raster)
 		textures[name]=raster; dependencies.append({"name":name,"role":"emitter","sha256":raster.sha256,"cache_hit":raster.cache_hit})
 	return {"error":"","textures":textures,"dependencies":dependencies}
-func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String) -> Dictionary:
+func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,generate_plt_with_shaders: bool=false) -> Dictionary:
 	var textures: Dictionary={}; var dependencies: Array=[]
 	for index in layers.size():
 		var layer: Dictionary=layers[index]; var raster: Dictionary={}
-		if int(layer.type)==6: raster=Palette.new().prepare(reader,str(layer.name),layer.get("palette",[]),cache_path,"pal_armor02")
+		if int(layer.type)==6: raster=Palette.new().prepare(reader,str(layer.name),layer.get("palette",[]),cache_path,"pal_armor02",generate_plt_with_shaders)
 		else:
 			var selected: Dictionary=reader.raster_location(str(layer.name))
 			if selected.is_empty(): return {"error":"Original icon raster is absent: "+str(layer.name)}
@@ -615,19 +1106,30 @@ func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String) ->
 		for name in part.mesh.get("textures",[]):
 			if str(name) not in ["","null"] and not textures.has(str(name).to_lower()): return {"error":"Original GUI icon has an unmatched replacement texture: "+str(name)}
 	return {"textures":textures,"dependencies":dependencies}
-func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={}) -> Dictionary:
+func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
 	# Only the required/high-priority actor can start helpers. Other sources may
 	# reuse its immutable decoded work, without spawning competing helper waves.
 	var prefetch: Dictionary={}
 	if ancestors.is_empty() and high_priority and ancestor_preparation_enabled: prefetch=Ancestors.start(reader,name,bytes,cache_path,decode)
-	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source)
+	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology)
 	# Join on every normal/error return before the asset owner can retire. Child
 	# results affect caching/timings only; authoritative parsing owns correctness.
 	if not prefetch.is_empty(): result.ancestor_preparation=Ancestors.finish(prefetch)
 	return result
-func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={}) -> Dictionary:
+func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
 	if ancestors.size()>=16 or ancestors.has(name.to_lower()): return {"error":"Original actor supermodel inheritance cycle/depth"}
-	var decoded:=decode(bytes,2002,ActorModel.SOURCE_DECODER,cache_path,decoded_store(reader),false,known_sha) if prepared_source.is_empty() else prepared_source
+	var decoder:=ActorModel.SOURCE_DECODER
+	if retain_shadow_topology:
+		# Binary Model classification is serialized at byte 0x7e. Keep
+		# other classes on their existing prepared-cache identity.
+		decoder=GOB_SHADOW_DECODER
+		if bytes.size()>=4 and bytes.decode_u32(0)!=0:
+			decoder=GOB_SHADOW_ASCII_DECODER
+		elif bytes.size()>=0xb0:
+			match bytes[0x7e]:
+				1:decoder=GOB_SHADOW_EFFECT_DECODER
+				8:decoder=GOB_SHADOW_DOOR_DECODER
+	var decoded:=decode(bytes,2002,decoder,cache_path,decoded_store(reader),false,known_sha) if prepared_source.is_empty() else prepared_source
 	if not str(decoded.error).is_empty(): return decoded
 	decoded.preparation_sources=[{"name":name,"source_bytes":bytes.size(),"memory_hit":decoded.get("memory_decode_hit",false),"timings":decoded.get("timings",{})}]
 	var model: Dictionary=decoded.value; var parent_name:=str(model.get("supermodel","")).to_lower()
@@ -723,6 +1225,23 @@ func resource_metrics(reader) -> Dictionary:
 	return value.duplicate() if value is Dictionary else {}
 func decoded_store(reader):
 	return reader.decoded_cache() if reader.has_method("decoded_cache") else (reader.preparation_cache() if reader.has_method("preparation_cache") else null)
+func _decode_stock_spell_projection(bytes: PackedByteArray,source_sha: String,job: Dictionary) -> Dictionary:
+	var fields: Dictionary=job.options[StockSpellColumns.DETACH_COLUMNS]
+	if not StockSpellColumns.has_detachable_header(bytes,fields):
+		return decode(bytes,int(job.type),"2da",str(job.cache_directory),job.decoder_store,true,source_sha)
+	var decoded:=decode_uncached(bytes,int(job.type),"2da","",source_sha)
+	if not str(decoded.error).is_empty():return decoded
+	var projected:=StockSpellColumns.partition(decoded.value,fields)
+	if projected.is_empty():
+		decoded.error="Current SPELLS column projection failed"
+	else:
+		decoded.value=projected.metadata
+		decoded.stock_detached_spell_fields=projected.strings
+	return decoded
+static func _rigid_static_gob_header(bytes: PackedByteArray) -> bool:
+	return bytes.size()>=0xb0 and bytes.decode_u32(0)==0 and bytes.decode_u32(4)>=0xa4 \
+		and bytes.decode_u8(12+0x72) in [0,2,4,8] and bytes.decode_u32(12+124)==0
+
 func decode(bytes: PackedByteArray, type: int, decoder: String, cache_path: String, store=null, immutable_source: bool=false,known_sha: String="") -> Dictionary:
 	if store==null or decoder=="bytes":return decode_uncached(bytes,type,decoder,cache_path,known_sha)
 	var began:=Time.get_ticks_usec();var source_sha:=known_sha if not known_sha.is_empty() else Cache.digest(bytes)
@@ -783,7 +1302,10 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 		began = Time.get_ticks_usec()
 		var saved := cache.load_data(identity,source_sha,decoder)
 		timings.cache_read_ms = (Time.get_ticks_usec()-began)/1000.0
-		if not saved.is_empty(): return {"value":saved,"error":"","sha256":source_sha,"cache_hit":true,"timings":timings}
+		if not saved.is_empty() and (not mesh_preparation_enabled or not decoder.begins_with("mdl-") or MeshPreparation.repair_saved_vertices(saved)):
+			var hit := {"value":saved,"error":"","sha256":source_sha,"cache_hit":true,"timings":timings}
+			if decoder=="raster" and EnvironmentMapping.source_has_four_byte_pixels(bytes,type):hit.stock_environment_four_bytes = true
+			return hit
 	var result := {"error":"","sha256":source_sha,"cache_hit":false,"timings":timings}
 	began = Time.get_ticks_usec()
 	match decoder:
@@ -811,10 +1333,23 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 			var parser := Model.new(); result.value = parser.parse(bytes); result.error = parser.failure
 		"mdl-actor-v2":
 			var parser := ActorModel.new(); result.value = parser.parse(bytes); result.error = parser.failure
-		"mdl-actor-packed-v1", "mdl-actor-packed-v2", "mdl-actor-packed-v3", "mdl-actor-packed-v4", ActorModel.SOURCE_DECODER:
-			var parser:=ActorModel.new(); parser.packed_keys=true; result.value=parser.parse(bytes); result.error=parser.failure
-		"mdl-static-render-v1":
-			var parser:=ActorModel.new(); parser.packed_keys=true; result.value=parser.parse(bytes,true); result.error=parser.failure
+		"mdl-actor-packed-v1", "mdl-actor-packed-v2", "mdl-actor-packed-v3", "mdl-actor-packed-v4", ActorModel.SOURCE_DECODER, GOB_SHADOW_DECODER, GOB_SHADOW_DOOR_DECODER, GOB_SHADOW_ASCII_DECODER, GOB_SHADOW_EFFECT_DECODER:
+			var retain_shadow_topology := decoder in [GOB_SHADOW_DECODER,GOB_SHADOW_DOOR_DECODER,GOB_SHADOW_ASCII_DECODER,GOB_SHADOW_EFFECT_DECODER]
+			var parser:=ActorModel.new(); parser.packed_keys=true; result.value=parser.parse(bytes,false,retain_shadow_topology); result.error=parser.failure
+			if retain_shadow_topology and result.error.is_empty():
+				var definitions:=GobShadowShape.rigid_definitions(result.value,bytes,true)
+				if not definitions.is_empty():
+					var radius: Variant=result.value.get("stock_gob_shadow_model_radius")
+					if bytes.size()>=0xb0 and bytes.decode_u32(0)==0:
+						radius=bytes.decode_float(0xac) # Model loader 0x14007a077–7e.
+					if radius is float and is_finite(radius) and radius>=0.0:
+						result.value.stock_gob_shadow_definitions=definitions
+						result.value.stock_gob_shadow_model_radius=radius
+		"mdl-static-render-v1", "mdl-static-render-v1-ascii-grass", "mdl-static-render-v1-retained-shadow-topology", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER:
+			var parser:=ActorModel.new()
+			parser.packed_keys=true
+			result.value=parser.parse(bytes,true,decoder in ["mdl-static-render-v1-retained-shadow-topology", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER],decoder==GOB_SHADOW_STATIC_ASCII_DECODER)
+			result.error=parser.failure
 		"mdl-original":
 			if bytes.size()>=4 and bytes.decode_u32(0)==0:
 				var parser := Model.new(); result.value = parser.parse(bytes); result.error = parser.failure
@@ -822,9 +1357,10 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 				var parser := AsciiModel.new(); result.value = parser.parse(Binary.new(bytes).text(0,bytes.size())); result.error = parser.failure
 		"raster":
 			var parser := Raster.new(); result.value = parser.parse(bytes,type); result.error = parser.failure; timings.raster_conversion=parser.stats.duplicate()
+			if EnvironmentMapping.source_has_four_byte_pixels(bytes,type):result.stock_environment_four_bytes = true
 	timings.decode_ms = (Time.get_ticks_usec()-began)/1000.0
 	if mesh_preparation_enabled and decoder.begins_with("mdl-") and str(result.error).is_empty():
-		var prepared:=MeshPreparation.model(result.value,skin_preparation_enabled,compiled_mesh_vertices and decoder=="mdl-static-render-v1")
+		var prepared:=MeshPreparation.model(result.value,skin_preparation_enabled,compiled_mesh_vertices and decoder.begins_with("mdl-static-render-v1"))
 		timings.mesh_preparation=prepared
 		if not str(prepared.error).is_empty(): result.error=prepared.error
 	if cache_ok and decoder != "bytes" and str(result.error).is_empty():
@@ -839,7 +1375,9 @@ func _process(_delta: float) -> void:
 	_profile_process(_delta)
 	Timing.finish("callback_assets",began)
 func _profile_process(_delta: float) -> void:
+	var phase_began:=Timing.begin()
 	if native_draw_cache_lease:NativeDrawCache.poll()
+	Timing.finish("asset_completion_draw_cache_poll_ms",phase_began)
 	Timing.count("count_asset_workers",running.size()); Timing.count("count_asset_queued",pending.size())
 	if _consuming_completions:completion_stats.reentrant+=1;return
 	_consuming_completions=true
@@ -861,26 +1399,42 @@ func _profile_process(_delta: float) -> void:
 			if budget_owner.has_method("begin_prioritized_completion_scope"):budget_owner.begin_prioritized_completion_scope(high_priority and consumed==0)
 			else:budget_owner.begin_completion_scope()
 		if completion_diagnose:diagnostic_phases.scope_begin_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
+		phase_began=Timing.begin()
 		WorkerThreadPool.wait_for_task_completion(task)
+		Timing.finish("asset_completion_worker_join_ms",phase_began); phase_began=Timing.begin()
 		if completion_diagnose:diagnostic_phases.join_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		running.erase(id)
 		mutex.lock(); var result: Dictionary = results.get(id, {}); results.erase(id); mutex.unlock()
+		Timing.finish("asset_completion_result_take_ms",phase_began)
 		if completion_diagnose:diagnostic_phases.result_take_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		var diagnostic_sha: String=str(result.get("sha256","")) if completion_diagnose else ""
 		var diagnostic_request: Variant=null
 		if completion_diagnose:diagnostic_request=completion_diagnostic_requests.get(id,{})
 		if not closed and int(result.get("epoch", -1)) == epoch:
+			phase_began=Timing.begin()
 			var upload_sidecar: Variant=result.get("_raster_upload_sidecar")
 			result.erase("_raster_upload_sidecar") # Never expose ready pixels to caller key/serialization/template code.
 			if upload_sidecar is Dictionary and budget_owner is Object and is_instance_valid(budget_owner) and budget_owner.has_method("accept_raster_upload_sidecar"):budget_owner.accept_raster_upload_sidecar(upload_sidecar)
 			upload_sidecar=null
+			if result.has("_initial_creature_environment_images"):
+				if budgeted:budget_owner.accept_initial_creature_environment_images(result._initial_creature_environment_images)
+				result.erase("_initial_creature_environment_images")
+			Timing.finish("asset_completion_raster_sidecar_ms",phase_began)
 			if completion_diagnose:diagnostic_phases.sidecar_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
-			completed.emit(int(id), result);completion_stats.delivered+=1
+			phase_began=Timing.begin()
+			if result.has("environment_image"):
+				if budgeted: budget_owner.accept_creature_environment_image(self,result)
+			else:
+				completed.emit(int(id), result)
+			completion_stats.delivered+=1
+			Timing.finish("asset_completion_consumer_ms",phase_began)
 			if completion_diagnose:diagnostic_phases.consumer_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		else:completion_stats.stale+=1
 		# Drop the drain's result reference inside the measured scope. Consumers
 		# which retained it keep ownership; stale graphs release here as well.
+		phase_began=Timing.begin()
 		result={}
+		Timing.finish("asset_completion_result_release_ms",phase_began)
 		if completion_diagnose:diagnostic_phases.release_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		if budgeted:budget_owner.end_completion_scope()
 		var callback_us:=Time.get_ticks_usec()-callback_began
@@ -890,7 +1444,11 @@ func _profile_process(_delta: float) -> void:
 			_record_completion_diagnostic(int(id),diagnostic_request,diagnostic_sha,callback_us,diagnostic_phases)
 		consumed+=1
 	_consuming_completions=false;completion_stats.passes+=1;completion_stats.max_pass_us=maxi(int(completion_stats.max_pass_us),Time.get_ticks_usec()-began)
+	phase_began=Timing.begin()
 	pump()
+	if environment_mapping_bound:
+		completion_pool.pump_creature_environment_images(self)
+	Timing.finish("asset_completion_pump_ms",phase_began)
 func _record_completion_diagnostic(id: int,request: Dictionary,source_sha: String,callback_us: int,phases: Dictionary) -> void:
 	completion_diagnostic_requests.erase(id)
 	if callback_us<5000 or request.is_empty():return
@@ -906,7 +1464,9 @@ func retire_scope() -> void:
 	if completion_diagnose and not completion_diagnostic_peaks.is_empty():
 		print("NWN62_COMPLETION_SUMMARY ",JSON.stringify({"service":str(get_path()),"top":completion_diagnostic_peaks}))
 		completion_diagnostic_peaks.clear();completion_diagnostic_reported_max_us=0;completion_diagnostic_logged=0
-	epoch += 1;pending.clear();completion_pool=null
+	if environment_mapping_bound:
+		completion_pool.retire_creature_environment_service(self)
+	epoch += 1;pending.clear();completion_pool=null;palette_publication_pool=null
 	if completion_diagnose:completion_diagnostic_requests.clear()
 	# Stale workers still need to finish and release their results, without
 	# delivering completion into the replacement scope.

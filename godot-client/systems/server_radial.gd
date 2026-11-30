@@ -5,11 +5,16 @@ const Images = preload("res://systems/runtime_image.gd")
 const DragButton = preload("res://systems/radial_button.gd")
 const Layout=preload("res://systems/native_data/radial_layout.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const GuiIcons=preload("res://systems/native_item_icons.gd")
 const Bubble=preload("res://systems/native_data/radial_text.gd")
+const ActionDrawer=preload("res://systems/context_action_drawer.gd")
 var stage: Control
+var drawer: ActionDrawer
+var drawer_style:=false
 var art
 var key_bindings
+const KEY_ACTION_SLOTS := {47:5,48:4,49:3,50:6,51:-1,52:2,53:7,54:0,55:1}
 var layout_job:=-1
 var layout_ready:=false
 var hooks: Dictionary={}
@@ -21,6 +26,8 @@ var selection: TextureRect
 var title: Label
 var hint: Label
 var text_fonts
+var count_font_options
+var count_fonts
 var text_backgrounds: Dictionary={}
 var center: Button
 var buttons: Dictionary = {}
@@ -34,6 +41,7 @@ var active := false
 var pending := false
 var menu_art_pending:=false
 var menu_art_failure:=""
+var queued_keyboard_action := -1
 var center_resource:=""
 var modal_owner_order
 var modal_owner_ticket: Dictionary={}
@@ -139,6 +147,13 @@ func prepare_text(label: Label) -> void:
 func configure_text(source) -> void:
 	text_fonts=source; text_fonts.loaded.connect(text_font_ready)
 	for label in [hint]+captions.values(): text_fonts.bind(label,Bubble.DIALOG_FONT)
+func configure_count_font(options, font_owner) -> void:
+	count_font_options=options
+	count_fonts=font_owner
+func bind_count_font(label: Label) -> void:
+	if label.text.is_empty() or not is_instance_valid(count_font_options) or not is_instance_valid(count_fonts): return
+	var name:=DialogFont.font_name(bool(count_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT)))
+	if str(label.get_meta("native_font_resource","")) != name: count_fonts.bind(label,name)
 func text_font_ready(name: String) -> void:
 	if name!=Bubble.DIALOG_FONT: return
 	refresh_text()
@@ -226,6 +241,7 @@ func layout_controls() -> void:
 	if selected>=0: highlight(selected)
 
 func set_center(resource: String,portrait: bool=false) -> void:
+	if drawer_style: return
 	center_resource=art.portrait_resource(resource) if portrait and not resource.is_empty() and is_instance_valid(art) else resource.to_lower()
 	center_image.texture=null; center_image.flip_v=false
 	center.size=Vector2(64,100) if portrait else Vector2(56,56)
@@ -290,12 +306,32 @@ func menu_art_snapshot() -> Dictionary:
 	result.ready=result.failures.is_empty() and result.pending.is_empty()
 	return result
 
+func set_drawer_style(enabled: bool) -> void:
+	if drawer_style==enabled: return
+	if active: dismiss_menu()
+	drawer_style=enabled
+
+func action_icon(slot: int) -> TextureRect:
+	return drawer.icons.get(slot) if drawer_style and is_instance_valid(drawer) else icons.get(slot)
+
+func bind_action_icon(slot: int,resource: String) -> void:
+	var target:=action_icon(slot)
+	if is_instance_valid(art) and is_instance_valid(target) and (not drawer_style or not hide_icons):
+		art.bind(target,resource)
+
+func clear_drawer_icons() -> void:
+	if not is_instance_valid(drawer): return
+	for icon in drawer.icons.values():
+		if is_instance_valid(art): art.bind(icon,"")
+		icon.texture=null
+
 func reset() -> void:
 	retire_modal_owner()
 	request_id += 1
 	active = false
 	pending = false
 	menu_art_pending=false;menu_art_failure="";center_resource=""
+	queued_keyboard_action=-1
 	menu_id = -1
 	entries.clear()
 	selected=-1
@@ -309,13 +345,17 @@ func reset() -> void:
 		for icon in icons.values(): art.bind(icon,"")
 	if is_instance_valid(stage):
 		stage.hide()
+	if is_instance_valid(drawer):
+		clear_drawer_icons()
+		drawer.hide()
 
-func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request: bool = true) -> void:
+func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request: bool = true, exact_position: bool = false) -> void:
 	retire_modal_owner()
 	request_id += 1
 	active = true
 	pending = true
 	menu_art_pending=false;menu_art_failure="";center_resource=""
+	queued_keyboard_action=-1
 	menu_id = -1
 	selected = -1
 	entries.clear()
@@ -324,7 +364,9 @@ func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request
 	initial_gesture = true
 	click_mode = not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var size := get_viewport().get_visible_rect().size
-	origin = size*0.5 if use_screen_center else point.clamp(Vector2(155,155), (size-Vector2(156,156)).max(Vector2(155,155)))
+	origin = point
+	if not exact_position:
+		origin = size*0.5 if use_screen_center else point.clamp(Vector2(155,155), (size-Vector2(156,156)).max(Vector2(155,155)))
 	stage.position = origin-Vector2(155,155)
 	title.text = "Loading actions…"
 	hint.text = "Esc: close · movement keys remain available"
@@ -335,19 +377,31 @@ func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request
 	for button in buttons.values():
 		button.hide()
 	stage.hide()
+	if drawer_style:
+		if not is_instance_valid(drawer):
+			drawer=ActionDrawer.new()
+			stage.get_parent().add_child(drawer)
+			drawer.setup(self)
+		drawer.theme=stage.theme
+		drawer.anchor=point
+		clear_drawer_icons()
+		drawer.show_message("Loading actions…")
+	if is_instance_valid(modal_owner_order): modal_input.bind_input(drawer if drawer_style else stage)
 	register_modal_owner()
 	if emit_request: emit_request({"kind": "radial-open", "requestId": request_id, "targetId": target_id, "position": [position.x, position.y, position.z]})
 
 func set_modal_owner(order,retire: Callable) -> void:
 	retire_modal_owner(); modal_owner_order=order; modal_owner_retire=retire
-	modal_input.configure(self,order);modal_input.bind_input(stage)
+	modal_input.configure(self,order);modal_input.bind_input(drawer if drawer_style and is_instance_valid(drawer) else stage)
 	if active: register_modal_owner()
 func register_modal_owner() -> void:
 	if not active or not is_instance_valid(modal_owner_order) or not modal_owner_retire.is_valid(): return
 	var ticket: Dictionary=modal_owner_order.activate(self,"Rmnu",request_id,[],deactivate_modal_owner,superseded_modal_owner)
 	modal_owner_ticket=ticket if ticket.has("registry") else {}
 	modal_input.active=true;modal_input.ticket=modal_owner_ticket;modal_input.update_input()
+	publish_pointer_capture()
 func retire_modal_owner() -> void:
+	if is_instance_valid(modal_owner_order):modal_owner_order.release_pointer(self)
 	if is_instance_valid(modal_owner_order) and not modal_owner_ticket.is_empty(): modal_owner_order.retire(modal_owner_ticket)
 	modal_owner_ticket.clear()
 	modal_input.active=false;modal_input.ticket={};modal_input.update_input()
@@ -358,6 +412,20 @@ func superseded_modal_owner(ticket: Dictionary) -> void:
 	if is_instance_valid(modal_owner_order) and not modal_owner_order.callback_owner(ticket):deactivate_modal_owner(ticket)
 func modal_admitted() -> bool:
 	return not is_instance_valid(modal_owner_order) or modal_owner_order.admits(modal_owner_ticket)
+func has_pointer_capture() -> bool:
+	# Stock ActivateInternal installs CaptureMouse with flags 0 when the
+	# wheel is ready, independent of the button or key that opened it.
+	if not active or not visible or menu_art_pending or not menu_art_failure.is_empty() or menu_id<0 or not modal_admitted(): return false
+	var body: Control=drawer if drawer_style else stage
+	return is_instance_valid(body) and body.is_visible_in_tree()
+func publish_pointer_capture() -> void:
+	if is_instance_valid(modal_owner_order) and has_pointer_capture():
+		modal_owner_order.acquire_pointer(self,lose_pointer_capture,modal_input)
+func lose_pointer_capture() -> void:
+	# An admitted wheel can retire on takeover. A lower wheel retained by
+	# its own popup callback keeps that existing modal lifetime.
+	if is_instance_valid(modal_owner_order) and modal_admitted() and not modal_owner_order.callback_owner(modal_owner_ticket):
+		deactivate_modal_owner(modal_owner_ticket)
 func emit_request(message: Dictionary) -> void:
 	if is_instance_valid(modal_owner_order):modal_owner_order.with_callback(modal_owner_ticket,func():request.emit(message))
 	else:request.emit(message)
@@ -370,12 +438,28 @@ func receive(message: Dictionary) -> void:
 		"action-error":
 			pending = false
 			menu_art_pending=false
+			if drawer_style:
+				entries.clear()
+				menu_id=-1
+				if is_instance_valid(modal_owner_order):modal_owner_order.release_pointer(self)
+				clear_drawer_icons()
+				drawer.show_message(str(message.text))
+				return
 			hint.text = str(message.text)
 			hint.position=Vector2(35,200); hint.show();stage.show()
 		"action-menu":
+			if is_instance_valid(modal_owner_order):modal_owner_order.release_pointer(self)
+			if menu_id!=int(message.menuId): queued_keyboard_action=-1
 			menu_id = int(message.menuId)
 			depth = int(message.depth)
 			pending = false
+			if drawer_style:
+				menu_art_pending=false
+				entries=message.entries.duplicate()
+				clear_drawer_icons()
+				drawer.show_actions(str(message.title),depth,entries)
+				publish_pointer_capture()
+				return
 			menu_art_pending=true;menu_art_failure="";stage.hide()
 			center_resource="";center_image.texture=null
 			if is_instance_valid(art):art.bind(center_image,"")
@@ -386,7 +470,7 @@ func receive(message: Dictionary) -> void:
 			title.text = str(message.title)
 			center.text = ("↩" if depth else "×") if center_frame.visible else ""
 			center.tooltip_text=("Back — " if depth else "Close — ")+str(message.title)
-			hint.text = "Click to use · Drag a power to a shortcut · Esc" if entries.any(func(entry): return entry.get("canDrag", false)) else "Click an action · 1–8 · center: back · Esc"
+			hint.text = "Click to use · Drag a power to a shortcut · Esc" if entries.any(func(entry): return entry.get("canDrag", false)) else "Click an action · center: back · Esc"
 			for slot in buttons:
 				var button: DragButton = buttons[slot]
 				button.hide()
@@ -398,6 +482,7 @@ func receive(message: Dictionary) -> void:
 						icons[slot].set_meta("original_resource",str(entry.get("icon","")).to_lower())
 						captions[slot].text = str(entry.label)
 						counts[slot].text = Numbers.text(entry.get("uses"), "")
+						bind_count_font(counts[slot])
 						button.tooltip_text = captions[slot].text + (" · uses: " + counts[slot].text if entry.get("uses") != null else "") + (" · drag to a shortcut" if entry.get("canDrag",false) and not entry.get("submenu",false) else "")
 						button.disabled = bool(entry.get("disabled", false))
 						arrows[slot].visible=not hide_icons and bool(entry.get("submenu",false)); arrows[slot].modulate.a=0.4 if button.disabled else 1.0
@@ -408,8 +493,9 @@ func receive(message: Dictionary) -> void:
 						button.show()
 			refresh_text(); refresh_previews()
 		"action-icon":
-			if int(message.get("menuId", -1)) == menu_id and buttons.has(int(message.slot)):
-				icons[int(message.slot)].texture = Images.png(str(message.image), 512)
+			if int(message.get("menuId", -1)) == menu_id:
+				var target:=action_icon(int(message.slot))
+				if is_instance_valid(target): target.texture=Images.png(str(message.image),512)
 
 func choose(slot: int) -> void:
 	if not active or pending or menu_art_pending or not menu_art_failure.is_empty() or not modal_admitted():
@@ -431,11 +517,14 @@ func back() -> void:
 	if not active or not modal_admitted():
 		return
 	if depth == 0 or menu_id < 0:
-		emit_request({"kind": "radial-cancel", "requestId": request_id})
-		reset()
+		dismiss_menu()
 	elif not pending:
 		pending = true
 		emit_request({"kind": "radial-back", "requestId": request_id, "menuId": menu_id})
+
+func dismiss_menu() -> void:
+	emit_request({"kind":"radial-cancel","requestId":request_id})
+	if active: reset()
 
 func highlight(slot: int) -> void:
 	var changed:=selected!=slot
@@ -504,12 +593,19 @@ func build_preview(entry: Dictionary) -> void:
 		art.bind(icon,"gui_icon_1x1mrng" if not resource.is_empty() else "gui_ra_multisub8","texture",true,"",false,{"gui_replace01":resource} if not resource.is_empty() else {})
 	preview_layer.show()
 func _process(_delta: float) -> void:
+	if drawer_style: return
 	if menu_art_pending:
 		var cohort: Dictionary=menu_art_snapshot()
 		if cohort.ready:
 			menu_art_pending=false;stage.show()
+			publish_pointer_capture()
+			var action:=queued_keyboard_action
+			queued_keyboard_action=-1
+			if action>=0 and is_instance_valid(key_bindings) and not key_bindings.blocked() and modal_admitted():
+				dispatch_keyboard_action(action)
 		elif not cohort.failures.is_empty():
 			menu_art_pending=false;menu_art_failure=str(cohort.failures[0]);pending=true
+			queued_keyboard_action=-1
 			for button in buttons.values():button.hide()
 			for arrow in arrows.values():arrow.hide()
 			hint.text="Original radial art unavailable: "+menu_art_failure
@@ -532,11 +628,14 @@ func on_button(point: Vector2) -> bool:
 func _input(event: InputEvent) -> void:
 	if not active or not modal_admitted():
 		return
-	if menu_art_pending or not menu_art_failure.is_empty():
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
-			emit_request({"kind":"radial-cancel","requestId":request_id});reset();get_viewport().set_input_as_handled()
+	if event is InputEventKey:
+		_menu_key_input(event)
 		return
-	if event is InputEventKey and is_instance_valid(key_bindings) and key_bindings.blocked(): return
+	if drawer_style:
+		_drawer_input(event)
+		return
+	if menu_art_pending or not menu_art_failure.is_empty():
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not blocks_pointer(event.position):
 		# Leave this press unhandled so it can still click-move in the world.
 		emit_request({"kind": "radial-cancel", "requestId": request_id})
@@ -598,22 +697,52 @@ func _input(event: InputEvent) -> void:
 				back()
 			initial_gesture = false
 		get_viewport().set_input_as_handled()
-	if event is InputEventKey and event.pressed and not event.echo:
-		var focus := get_viewport().gui_get_focus_owner()
-		if focus is LineEdit or focus is TextEdit:
+
+func _drawer_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		if event.button_index==MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				var inside:=blocks_pointer(event.position)
+				dismiss_menu()
+				if inside: get_viewport().set_input_as_handled()
+			elif initial_gesture:
+				initial_gesture=false
+				get_viewport().set_input_as_handled()
 			return
-		if event.keycode == KEY_ESCAPE:
-			emit_request({"kind": "radial-cancel", "requestId": request_id})
-			reset()
-		elif event.keycode in [KEY_BACKSPACE, KEY_0]:
-			back()
-		elif event.keycode >= KEY_1 and event.keycode <= KEY_8:
-			choose(int(event.keycode) - KEY_1)
-		else:
-			return
-		get_viewport().set_input_as_handled()
+		if event.pressed and event.button_index==MOUSE_BUTTON_LEFT and not blocks_pointer(event.position):
+			dismiss_menu()
+		return
+
+func _menu_key_input(event: InputEventKey) -> void:
+	if not event.pressed or event.echo: return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit: return
+	if is_instance_valid(key_bindings) and key_bindings.blocked(): return
+	if event.keycode==KEY_ESCAPE:
+		dismiss_menu()
+	elif is_instance_valid(key_bindings):
+		var action: int=key_bindings.action(event,KEY_ACTION_SLOTS.keys())
+		if action<0: return
+		if menu_art_pending and not pending: queued_keyboard_action=action
+		elif menu_art_failure.is_empty(): dispatch_keyboard_action(action)
+	elif menu_art_pending or not menu_art_failure.is_empty():
+		return
+	elif event.keycode in [KEY_BACKSPACE,KEY_0]:
+		back()
+	elif event.keycode>=KEY_1 and event.keycode<=KEY_8:
+		choose(int(event.keycode)-KEY_1)
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+func dispatch_keyboard_action(action: int) -> void:
+	var slot: int=KEY_ACTION_SLOTS[action]
+	if slot<0: back()
+	else: choose(slot)
 
 func blocks_pointer(point: Vector2) -> bool:
+	if drawer_style:
+		return active and visible and modal_admitted() and is_instance_valid(drawer) and drawer.blocks_pointer(point)
 	return active and modal_admitted() and point.distance_squared_to(origin) <= 155 * 155
 
 func _notification(what: int) -> void:

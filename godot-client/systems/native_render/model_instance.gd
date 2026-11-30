@@ -111,6 +111,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		emitter.original_texture_absent=emitter_raster.is_empty() and emitter_bitmaps.has(texture_name)
 		if not emitter_raster.is_empty():
 			emitter.original_texture=pool.texture(emitter_raster)
+			emitter.anisotropic_texture=preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(pool.texture_filter,emitter_raster)
 			if emitter.original_texture==null: emitter.free(); failure=pool.failure; _clear_parts(); return false
 		emitter.source_path=NodePath("../"+str(part.get_path_to(self))); part.add_child(emitter)
 	# Reference nodes are already constructed in source-index order; their
@@ -129,7 +130,18 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		# need a new scene node just to support a possible later flag change.
 		part.set_meta("native_pick_geometry",hit); pick_surfaces.append(part)
 		return true
-	var mesh = pool.geometry(str(bundle.sha256),index,data)
+	var keyhole := false
+	if bundle.get("stock_keyhole_terrain",false):
+		var owned: PackedByteArray = bundle.stock_keyhole_owned_parts
+		keyhole = owned[index] == 0
+	var stock_normal: Dictionary={}
+	var mesh: ArrayMesh
+	if row.has("stock_normal_quality"):
+		stock_normal=pool.stock_normal_binding(row,bundle.textures,keyhole)
+		if not stock_normal.is_empty():
+			mesh=pool.geometry(str(bundle.sha256),index,data,false,row.stock_normal_tangent)
+			if mesh!=null and not mesh.has_meta("stock_normal_mapped_geometry"):stock_normal={}
+	if mesh==null and stock_normal.is_empty():mesh=pool.geometry(str(bundle.sha256),index,data)
 	if phase_began>0: install_timings.geometry_ms=float(install_timings.get("geometry_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if mesh == null: failure = pool.failure; _clear_parts(); return false
 	var raster := {}; var texture_names: Array = data.textures
@@ -138,7 +150,11 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		if not texture_name.is_empty() and texture_name != "null":
 			if not bundle.get("textures",{}).has(texture_name): failure = "Original bitmap not prepared: "+texture_name; _clear_parts(); return false
 			raster = bundle.textures[texture_name]
-	var material = pool.material(row,raster)
+	var dormant_mapped: Dictionary = {}
+	if stock_normal.get("legacy_bake_only",false):
+		dormant_mapped = stock_normal
+		stock_normal = {}
+	var material = pool.material(row,raster,keyhole,stock_normal) if not stock_normal.is_empty() else (pool.material(row,raster,true) if keyhole else pool.material(row,raster))
 	if phase_began>0: install_timings.material_ms=float(install_timings.get("material_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if material == null: failure = pool.failure; _clear_parts(); return false
 	var binding_began:=Time.get_ticks_usec() if _completion_diagnostics else Timing.begin()
@@ -148,6 +164,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	geometry.mesh=mesh
 	if binding_began>0: install_timings.mesh_bind_ms=float(install_timings.get("mesh_bind_ms",0.0))+(Time.get_ticks_usec()-binding_began)/1000.0; binding_began=Time.get_ticks_usec()
 	geometry.material_override=material
+	if not dormant_mapped.is_empty(): geometry.set_meta(&"stock_legacy_baked_normal",dormant_mapped)
 	geometry.set_meta("native_mesh_source",part.get_meta("native_mesh_source"))
 	if binding_began>0: install_timings.material_bind_ms=float(install_timings.get("material_bind_ms",0.0))+(Time.get_ticks_usec()-binding_began)/1000.0
 	if mesh.has_meta("native_pick_shape"): geometry.set_meta("native_pick_shape",mesh.get_meta("native_pick_shape"))
@@ -158,6 +175,7 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	meshes.append(geometry)
 	if phase_began>0: install_timings.mesh_nodes_ms=float(install_timings.get("mesh_nodes_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0
 	return true
+
 func _clear_parts() -> void:
 	_end_install_capture()
 	_installation.clear()

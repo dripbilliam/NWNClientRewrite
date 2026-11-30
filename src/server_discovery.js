@@ -31,10 +31,10 @@ export function readServerInfoAdvertisement(bytes){
  for(let i=0;i<count;i++)manifests.push({flags:byte(),language:byte(),hash:hash()});
  return{url,hash:primary,manifests};
 }
-export function readServerQueryResponse(bytes){
+export function readServerQueryResponse(bytes,decodeText=decodeGffText){
  if(!(bytes instanceof Uint8Array))throw new Error('Server-query bytes are unavailable');
  const requireBytes=(offset,size)=>{if(offset+size>bytes.length)throw new Error('Truncated native server-query response');};
- requireBytes(0,4);const tag=String.fromCharCode(...bytes.subarray(0,4)),string=(offset,length)=>{requireBytes(offset,length);return bytes[offset]===0?'':decodeGffText(bytes.subarray(offset,offset+length));};
+ requireBytes(0,4);const tag=String.fromCharCode(...bytes.subarray(0,4)),string=(offset,length)=>{requireBytes(offset,length);return bytes[offset]===0?'':decodeText(bytes.subarray(offset,offset+length));};
  if(tag==='BNDR'){
   requireBytes(0,20);let at=6;
   const field=()=>{requireBytes(at,4);const size=new DataView(bytes.buffer,bytes.byteOffset+at,4).getUint32(0,true);at+=4;const value=string(at,size);at+=size;return value;};

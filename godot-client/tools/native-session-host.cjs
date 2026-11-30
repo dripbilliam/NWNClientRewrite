@@ -1,9 +1,11 @@
 // Protocol and protected-login owner only. No BrowserWindow or render staging.
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),net=require('node:net'),crypto=require('node:crypto'),{spawn}=require('node:child_process'),{registerHooks}=require('node:module'),{fileURLToPath}=require('node:url');
 if(process.argv.includes('--list-flags')){const flags=require('./native-client-flags.cjs');process.stdout.write(process.argv.includes('--json')?JSON.stringify(flags.catalogue(),null,2)+'\n':flags.markdown());process.exit(0);}
-const clientFlags=require('./native-client-flags.cjs');const managedClientOptions=clientFlags.validateHostOptions(process.argv.slice(2));
+const portableData=process.env.NWN_PORTABLE_DATA||null;
+const clientFlags=require('./native-client-flags.cjs');const managedClientOptions=clientFlags.validateHostOptions(process.argv.slice(2),undefined,!portableData);
 const performanceOptions=clientFlags.resolvePerformanceOptions(process.argv.slice(2),{env:process.env});
 const featureManifest=require('./native-feature-manifest.cjs');let startupFeatureManifest=null,featureWorldScope='';
+const nuiInboundNumbers=require('./native-nui-inbound-numbers.cjs');
 const project=path.resolve(__dirname,'..'),root=path.dirname(project),loaded=new Set();
 const {previewProofMatches}=require('./native-character-preview-proof.cjs');
 registerHooks({resolve(specifier,context,next){const value=next(specifier,context);if(specifier==='three'||specifier.startsWith('three/')||/\/(?:character_creation|character_creation_assets|model_parser|model_hierarchy|prepared_model_geometry|network_scene|native_ui_assets|native_rich_text|network_text|nui_skin|inventory_layout|item_icon|main|model_particles|particle_[^/]+|fountain_emitter|fountain_particle_providers|burst_single_emitter|lightning_emitter|emitter_target|model_reference_assets|model_reference_scene|model_references)\.js$/.test(value.url)||/\/(?:export-room|export-rigs|export-particles|particle-simulation|particle-workers|particle-worker|staging-area|staging-content|creation-service|gameplay-text|nui-service|inventory-service)\./.test(value.url))throw Error('Rendering dependency forbidden in native session owner: '+specifier);if(value.url.startsWith('file:'))loaded.add(fileURLToPath(value.url));return value;}});
@@ -20,11 +22,10 @@ const menuCheck=process.argv.includes('--menu-check'),headless=process.argv.incl
 const startupFeatureCheck=process.argv.includes('--startup-feature-check');if(startupFeatureCheck&&(!headless||process.argv.some(value=>['--menu-check','--public-servers','--local-check','--action-check','--creation-check','--script-floating-check','--script-floating-visual','--direct-handoff-check','--level-source-check','--record-loading'].includes(value))))throw Error('Startup feature checks require exclusive headless startup mode without server admission');
 const menuExitCheck=process.argv.includes('--menu-exit-check');
 if(menuExitCheck&&!menuCheck)throw Error('Original Exit control check requires the isolated no-server menu check');
-const preworkCheckLimit=arg('prework-check-limit');
-if(preworkCheckLimit!==undefined&&(!menuCheck||!/^[1-9][0-9]{0,3}$/.test(preworkCheckLimit)))throw Error('Prework corpus checks require an isolated menu check and a bounded model count');
-const preworkCheckCold=process.argv.includes('--prework-check-cold');if(preworkCheckCold&&preworkCheckLimit===undefined)throw Error('Cold prework requires an isolated corpus check');
 const nativeScreen=arg('native-screen');if(nativeScreen!==undefined&&!/^(0|[1-9][0-9]*)$/.test(nativeScreen))throw Error('Invalid native display index');
 const actionNuiCheck=process.argv.includes('--action-nui-check');
+const actionNuiObserverFixture=arg('action-nui-observer-fixture'),actionNuiObserverVersion=arg('action-nui-observer-version');
+const actionNuiObserverCheck=actionNuiObserverFixture!==undefined||actionNuiObserverVersion!==undefined;
 const actionCorrectionCheck=process.argv.includes('--action-correction-check');
 const actionRadialCheck=process.argv.includes('--action-radial-check');
 const actionQuickbarCheck=process.argv.includes('--action-quickbar-check');
@@ -76,7 +77,13 @@ const creationCompletion=creationCheck?new(require('./native-creation-completion
 const creationDirectory=arg('creation-directory'),creationReconnectFrom=arg('creation-reconnect-from');
 if((creationDirectory||arg('creation-port')||creationReconnectFrom)&&(!creationCheck||!creationDirectory||arg('creation-port')!=='5129'))throw Error('Vault parameters require isolated creation5129');
 const actionCheck=process.argv.includes('--action-check'),localPort=directHandoffCheck||scriptFloatingOwned||levelSourceCheck||creationDirectory?5129:actionAssociateRecordCheck?5127:actionCheck?5125:5121;
-const headlessPlayersCheck=actionCheck&&(actionPlayersCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionAssociateRecordCheck||actionNpcCombatCheck)&&headless;
+const headlessPlayersCheck=actionCheck&&(actionPlayersCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionAssociateRecordCheck||actionNpcCombatCheck||actionNuiObserverCheck)&&headless;
+if(actionNuiObserverCheck){
+ const selected=new Set(['--action-check','--action-nui-check','--action-nui-observer-fixture','--action-nui-observer-version']);
+ const conflicts=process.argv.some(value=>value.startsWith('--action-')&&!selected.has(value.split('=',1)[0])||
+  ['--menu-check','--startup-feature-check','--creation-check','--record-loading','--public-servers'].includes(value));
+ if(!actionCheck||!actionNuiCheck||!headless||engineRuntime!=='editor'||portableData||!actionNuiObserverFixture||!['0','1'].includes(actionNuiObserverVersion)||localPort!==5125||conflicts)throw Error('NUI observer check requires its exclusive owned headless loopback fixture');
+}
 if(actionNpcCombatCheck&&(!actionCheck||!headless||actionAssociateRecordCheck||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLobbyPagesCheck||actionLocalVaultCheck))throw Error('NPC combat requires its isolated owned headless loopback fixture');
 if(actionAssociateRecordCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionCombatPresentationCheck||actionPlayersCheck||actionBarterCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck||actionRangedCheck||actionParryCheck||actionSpecialAttackCheck||actionLobbyPagesCheck||actionLocalVaultCheck))throw Error('Associate Record requires its isolated owned headless loopback fixture');
 if(actionCombatPresentationCheck&&(!actionCheck||!headless||actionQuickbarCheck||actionPolymorphCheck||actionWorldRadialCheck||actionPlayersCheck||actionNuiCheck||actionEffectsCheck||actionRadialCheck||actionFeatCheck))throw Error('CombatPresentation requires its isolated owned headless loopback fixture');
@@ -89,6 +96,8 @@ if(actionShieldCheck&&(!actionCheck||!actionRangedCheck||rangedWeapon!=='bow'||a
 if(actionParryCheck&&(!actionCheck||actionRangedCheck||actionEffectsCheck||actionNuiCheck))throw Error('Parry requires one isolated melee check');
 if(actionSpecialAttackCheck&&(!actionCheck||actionRangedCheck||actionEffectsCheck||actionNuiCheck||actionParryCheck))throw Error('Special attacks require isolated melee checks');
 const localCheck=directHandoffCheck||scriptFloatingOwned||levelSourceCheck||creationCheck||actionCheck||process.argv.includes('--local-check');if(localCheck&&process.argv.includes('--public-servers'))throw Error('Local check forbids public endpoints');
+const privateNuiInboundNumbers=nuiInboundNumbers.enabled({requested:process.env.NWN_PRIVATE_NUI_INBOUND_NUMBERS,localCheck,headless,runtime:engineRuntime,portable:portableData,publicServers:process.argv.includes('--public-servers')});
+const privateNuiLayoutRecovery=nuiInboundNumbers.enabled({requested:process.env.NWN_PRIVATE_NUI_LAYOUT_RECOVERY,localCheck,headless,runtime:engineRuntime,portable:portableData,publicServers:process.argv.includes('--public-servers')});
 const localOnly=process.argv.includes('--local-only');
 const lightFadeView=arg('light-fade-view');
 if(lightFadeView!==undefined&&!['script','native'].includes(lightFadeView))throw Error('Invalid light fade view mode');
@@ -114,12 +123,24 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
-const output=path.join(project,'reports',run+'.json'),nativeReport=path.join(project,'reports',run+'.native.json');
+const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
+const output=path.join(reportsDirectory,run+'.json'),nativeReport=path.join(reportsDirectory,run+'.native.json');
 if(creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'&&(!debuggerCheck||engineRuntime!=='editor'))throw Error('Owned apply diagnostic requires the verified existing editor runtime under its debugger');
 const creationApplyDiagnostic=creationCheck&&process.env.NWN_CREATION_APPLY_DIAGNOSTIC==='1'?new(require('./native-creation-apply-diagnostic.cjs').CreationApplyDiagnostic)(path.join(project,'reports',run+'.apply')):null;let creationStackWork=null,creationCpuWork=null;
 const worldRadialCapture=actionWorldRadialCheck?new(require('./native-world-radial-capture.cjs').NativeWorldRadialCapture)(path.join(project,'reports',run+'.first-raw-world.json')):null;
 let directPortal,directRawWire=null;
 let session,lobby,browser,server,socket,native,temporary,timer,ending=false,authenticated=false,setupSession=null,snapshotGeneration=-1;
+const creatorAdmissions=new WeakMap();
+let nuiObserverVersion=0;
+let nuiObserverHome,nuiObserverLogStart;
+const nuiObserverModule='GodotNui427';
+const nuiObserverAssetPins={
+ [`server/modules/${nuiObserverModule}.mod`]:'ff66a25be69b5334fe7734f2729d597dda232814440361f654a697f123c79d6d',
+ [`client/nwm/${nuiObserverModule}.nwm`]:'ff66a25be69b5334fe7734f2729d597dda232814440361f654a697f123c79d6d',
+ 'server/override/obs427_jui.jui':'5ec967fb9c94e1cd63dc71a254f87bc21e6d11971480d897cd79f01debee55e5',
+ 'client/override/obs427_jui.jui':'5ec967fb9c94e1cd63dc71a254f87bc21e6d11971480d897cd79f01debee55e5'
+};
+const usesNuiObserver=(privateMode)=>actionNuiObserverCheck?nuiObserverVersion===1:privateMode;
 let catalogReady=false;
 let settingsBroker,loginProfiles;
 let localPlaying=false,localWork=null,localWalk=false,localWalkAt=0,localWalkProof=null;
@@ -149,6 +170,12 @@ const nativeClockBridge=new (require('./native-clock-bridge.cjs').NativeClockBri
 let nativeClockOwner=null,nativeClockConnection=-1;
 const report={success:false,protocolOnly:true,renderingPrepared:false,publicConnections:0,states:[],areas:[],diagnostics:[],scope:'Direct native world entry; gameplay/effects/UI migration incomplete'};
 const sessionFailureJournal=require('./native-session-failure-journal.cjs').createSessionFailureJournal({report,append:line=>fs.appendFile(output.replace(/\.json$/,'.connection.jsonl'),line)});
+const networkApplicationJournal=require('./native-network-application-journal.cjs').createNetworkApplicationJournal({output,report,
+ isPreferenceScope:connection=>authenticated&&!ending&&connection===lobby.connection,
+ isCurrent:(current,connection)=>authenticated&&!ending&&current!=null&&current===session&&current===lobby?.session&&!current.closed&&connection===lobby.connection});
+const debugAssertJournal=require('./native-debug-assert-journal.cjs').createDebugAssertJournal({output,report,
+ isPreferenceScope:connection=>authenticated&&!ending&&connection===lobby.connection,
+ isCurrent:(current,connection)=>authenticated&&!ending&&current!=null&&current===session&&current===lobby?.session&&!current.closed&&connection===lobby.connection});
 const creationBridge=(direction,kind,bytes,details={})=>{if(!creationCheck)return;report.creationBridgeTrace??={rows:[],dropped:0};const trace=report.creationBridgeTrace;if(trace.rows.length>=256){trace.dropped++;return;}trace.rows.push({direction,kind,bytes,at:Date.now(),ending,...details});};
 const combatCheckLifecycle=actionCombatPresentationCheck?new(require('./native-combat-check-lifecycle.cjs').NativeCombatCheckLifecycle)():null;
 const associateRecordLifecycle=actionAssociateRecordCheck?new(require('./native-combat-check-lifecycle.cjs').NativeCombatCheckLifecycle)():null;
@@ -165,13 +192,30 @@ const send=value=>{if(scriptFloatingCheck&&scriptFloatingHarness&&value.kind==='
  const state=value.state;value.localCharacterRoots=localCharacterRoots;
  report.lobbyStates??=[];
  if(report.lobbyStates.length<256)report.lobbyStates.push({connection:value.connection,phase:state.phase,busy:state.busy,error:state.error,canSelect:state.canSelect,connected:state.connected,at:Date.now()});
- }if(socket&&!socket.destroyed){const scoped={connection:lobby?.connection??0,...value};if(recordLoading&&scoped.kind==='setup')scoped.recordingDirectory=path.join(recordingDirectory,'catalog-'+(++recordingCatalog));const text=JSON.stringify(scoped,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v)+'\n';if(worldRadialCapture&&scoped.kind==='setup')worldRadialCapture.observeSetup(text);if(creationApplyDiagnostic&&scoped.kind==='setup')creationApplyDiagnostic.setupFrame(text);if(creationCheck){creationBridge('write',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,phase:scoped.state?.phase??null,queued:socket.writableLength});socket.write(text,error=>{creationBridge('flushed',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,error:error?.code??null,queued:socket?.writableLength??null});if(creationApplyDiagnostic&&['finish','finish-ack'].includes(scoped.kind))creationApplyDiagnostic.boundary('host',scoped.kind+':write-callback',{connection:scoped.connection,queued:socket?.writableLength,code:error?.code,ending});});}else socket.write(text);loadingRecording?.frame(scoped,text);}};
+ }if(socket&&!socket.destroyed){const scoped={connection:lobby?.connection??0,...value};if(recordLoading&&scoped.kind==='setup')scoped.recordingDirectory=path.join(recordingDirectory,'catalog-'+(++recordingCatalog));const text=scoped.kind==='ui-protocol'&&scoped.message?.stockNuiNumbers!==undefined?nuiInboundNumbers.frameText(scoped):JSON.stringify(scoped,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v)+'\n';if(worldRadialCapture&&scoped.kind==='setup')worldRadialCapture.observeSetup(text);if(creationApplyDiagnostic&&scoped.kind==='setup')creationApplyDiagnostic.setupFrame(text);if(creationCheck){creationBridge('write',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,phase:scoped.state?.phase??null,queued:socket.writableLength});socket.write(text,error=>{creationBridge('flushed',scoped.kind,Buffer.byteLength(text),{connection:scoped.connection,error:error?.code??null,queued:socket?.writableLength??null});if(creationApplyDiagnostic&&['finish','finish-ack'].includes(scoped.kind))creationApplyDiagnostic.boundary('host',scoped.kind+':write-callback',{connection:scoped.connection,queued:socket?.writableLength,code:error?.code,ending});});}else socket.write(text);loadingRecording?.frame(scoped,text);}};
 const sendForConnection=(connection,value)=>send({...value,connection});
+const generalWork=require('./native-general-work-host.cjs').createGeneralWorkHost({send,currentConnection:()=>lobby?.connection??0});
 const rejectRetired=message=>{if(report.retiredCommands===undefined)report.retiredCommands=[];if(report.retiredCommands.length<64)report.retiredCommands.push({kind:message.kind,connection:message.connection,current:lobby.connection});};
 const ownsConnection=message=>session&&!session.closed&&Number.isSafeInteger(message.connection)&&message.connection===lobby.connection;
+function submitNativePlayerDmInput(message,owner,currentLobby,active){
+ const hasPassword=Object.hasOwn(message,'password'),password=message.password;
+ delete message.password;
+ if(!active||!owner||!currentLobby||owner!==currentLobby.session||owner.closed||owner.phase!=='playing'||!owner.areaReadySent)return false;
+ if(!Number.isSafeInteger(message.connection)||message.connection!==currentLobby.connection||
+  message.generation!==owner.areaGeneration||message.areaId!==owner.world.areaId||message.actorId!==owner.world.localObjectId)return false;
+ const scope={areaId:message.areaId,areaGeneration:message.generation,actorId:message.actorId};
+ if(message.kind==='native-player-dm-login'){
+  // The stock Debug DM field uses a 255-byte buffer including its terminator.
+  if(typeof password!=='string'||password.length>254||password.includes('\0'))return false;
+  return owner.requestPlayerDmLogin({...scope,password});
+ }
+ if(message.kind==='native-player-dm-logout'&&!hasPassword)return owner.requestPlayerDmLogout(scope);
+ return false;
+}
 const movementKeys=['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'];let revision=0;
 async function finish(reason){
  if(ending)return;if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('host','finish:start',{ending,success:report.success===true});ending=true;hostDelay.disable();clearInterval(timer);if(reason)report.failure=reason;
+ generalWork.close();
  if(levelSourceCheck&&levelSourceHarness){report.levelUpSourceObservations=levelSourceHarness.snapshot();if(!report.levelUpSourceObservations.bounded){report.success=false;report.failure??='Source level-up observation bounds were exceeded';}}
  if(scriptFloatingCheck&&scriptFloatingHarness)report.scriptFloatingObservations=scriptFloatingHarness.snapshot();
  report.nativeClockProtocol=nativeClockBridge.snapshot();
@@ -207,6 +251,15 @@ async function finish(reason){
   if(creationApplyDiagnostic){report.creationNativeRuntimeTrace=value.creation_runtime_trace??null;if(!require('./native-creation-apply-diagnostic.cjs').runtimeTraceReady(report.creationNativeRuntimeTrace)){report.success=false;report.failure??='Owned native diagnostic trace did not retain valid armed evidence';}}
   if(menuExitCheck){report.menuExitCheck=value.menu_exit_check;report.success=report.success&&value.menu_exit_check?.success===true&&value.clean_exit===true&&value.gameplay_success===false;}
   if(actionCheck&&(!report.actions?.success||!report.exportedCharacter||!creationCheck&&!headlessPlayersCheck&&!report.characterPreviewProof?.success))report.success=false;
+ if(actionNuiObserverCheck&&nuiObserverLogStart&&report.actions?.success){
+  const log=nuiObserverLogStart.file;
+  const bytes=await fs.realpath(log)===log&&(await fs.stat(log)).size<=4194304?await fs.readFile(log):Buffer.alloc(0);
+  const sameLog=bytes.length<=4194304&&crypto.createHash('sha256').update(bytes.subarray(0,nuiObserverLogStart.offset)).digest('hex')===nuiObserverLogStart.sha256;
+  const marks=sameLog?(bytes.subarray(nuiObserverLogStart.offset).toString('utf8').match(/\bNWN427_(?:RESOURCE_REQUEST|OPEN_BINDS|UNKNOWN_RECEIVED|UNKNOWN_REAL|CLOSE)\b/g)??[]):[];
+  const expected=['NWN427_RESOURCE_REQUEST','NWN427_OPEN_BINDS',...(nuiObserverVersion===1?['NWN427_UNKNOWN_RECEIVED','NWN427_UNKNOWN_REAL']:[]),'NWN427_CLOSE'];
+  report.nuiObserverServerCallbacks={success:marks.length===expected.length&&marks.every((marker,index)=>marker===expected[index]),markers:marks};
+  if(!report.nuiObserverServerCallbacks.success){report.success=false;report.failure??='Owned original-server NUI callback sequence was not verified';}
+ }
   if(actionAssociateRecordCheck){
    const {NativeMessageReader}=await import('../../src/native_message.js');
    const target=report.actions?.checks?.find(row=>row.passed&&row.label==='Authoritative owned associate retains its source Record target')?.details?.targetId;
@@ -294,6 +347,8 @@ async function finish(reason){
  report.unpinnedProtocolModules=report.loadedProtocolModules.filter(file=>!Object.hasOwn(report.sourceSha256??{},path.relative(project,path.join(root,file)).replaceAll('\\','/')));
  if(localCheck&&report.unpinnedProtocolModules.length){report.success=false;report.failure??='Observed protocol modules lacked an initial source pin';}
  await sessionFailureJournal.settled();
+ await networkApplicationJournal.close();
+ await debugAssertJournal.close();
  if(creationApplyDiagnostic){creationApplyDiagnostic.boundary('host','report:write',{ending,success:report.success===true});report.creationApplyDiagnostic=creationApplyDiagnostic.summary();}await fs.writeFile(output,JSON.stringify(report,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify({success:report.success,failure:report.failure,report:output}));process.exit(report.success?0:1);
 }
 (async()=>{
@@ -338,11 +393,20 @@ async function finish(reason){
  }
  if(actionCheck){
   let actionsHome;
-  if(actionAssociateRecordCheck){
+  if(actionNuiObserverCheck){
+   const audit=await fs.realpath(path.join(project,'.cache/stock-options-audit'));
+   nuiObserverHome=actionsHome=await fs.realpath(actionNuiObserverFixture);
+   if(path.dirname(actionsHome)!==audit||!/^stock-427-hosted-[a-z0-9-]+$/.test(path.basename(actionsHome)))throw Error('NUI observer fixture escapes its owned acceptance directory');
+   for(const [name,expected] of Object.entries(nuiObserverAssetPins)){
+    const file=path.join(actionsHome,name);
+    if(await fs.realpath(file)!==file||crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')!==expected)throw Error('NUI observer fixture resource ownership changed');
+   }
+  }else if(actionAssociateRecordCheck){
    actionsHome=await fs.realpath(associateRecordHome);const ownedRoot=await fs.realpath(path.join(project,'.cache/associate-record-live-tests'));
    if(!actionsHome.startsWith(ownedRoot+path.sep)||path.basename(actionsHome)!=='server')throw Error('Associate Record fixture escapes its owned acceptance directory');
   }else ({actionsHome}=await import('./native-actions-fixture.mjs'));
   startup.userDirectory=path.join(actionsHome,'client');startup.settingsDirectory=path.join(actionsHome,'client');startup.settings={...startup.settings,modsDirectory:path.join(actionsHome,'client/workshop'),disabledMods:[]};report.actionFixture=JSON.parse(await fs.readFile(path.join(actionsHome,'fixture.json')));
+  if(actionNuiObserverCheck&&(report.actionFixture.module!==nuiObserverModule||report.actionFixture.host!=='127.0.0.1'||report.actionFixture.port!==localPort))throw Error('NUI observer check requires its exact authored fixture');
   if(actionNpcCombatCheck){
    if(report.actionFixture.module!=='GodotCombatNpc1'||report.actionFixture.port!==5125||report.actionFixture.npcCombat?.canonicalClassesUnchanged!==true||report.actionFixture.npcCombat?.pcUnchanged!==true)throw Error('NPC combat requires its exact owned fixture');
    for(const file of ['modules/GodotCombatNpc1.mod','client/nwm/GodotCombatNpc1.nwm'])if(crypto.createHash('sha256').update(await fs.readFile(path.join(actionsHome,file))).digest('hex')!==report.actionFixture.sha256)throw Error('NPC original-server and native catalog module bytes differ');
@@ -359,7 +423,7 @@ async function finish(reason){
  const settings=require('./settings-client.cjs').credentialSettings(settingsBroker,()=>startup.settings,()=>savedKey,{fixedResources:actionCheck||levelSourceCheck||scriptFloatingOwned});
  report.bootStage='loading-protocol-modules';const startupStatus=setInterval(()=>{void fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify({bootStage:report.bootStage,loaded:[...loaded].map(file=>path.relative(root,file))}));},2000);startupStatus.unref();
  for(const file of [output,nativeReport,...(creationApplyDiagnostic?[nativeReport+'.phases.jsonl',nativeReport+'.runtime.jsonl']:[])]){try{await fs.access(file);throw Error('Native report already exists');}catch(error){if(error.code!=='ENOENT')throw error;}}
- const {NativeCharacterPreviewStore}=await import('./native-character-preview-store.mjs');characterPreviewStore=await new NativeCharacterPreviewStore(path.join(root,'runtime-logs/native-character-previews',run)).open();
+ const {NativeCharacterPreviewStore}=await import('./native-character-preview-store.mjs');characterPreviewStore=await new NativeCharacterPreviewStore(path.join(portableData?path.join(portableData,'sessions'):path.join(root,'runtime-logs'),'native-character-previews',run)).open();
  const {NativeCommandPump}=await import('./native-command-pump.mjs');
  const {guiPanelEventForHost,guiPanelHeaderForHost}=await import('../../src/network_gui_panel_access.js');
  const {playerRosterHeader}=await import('../../src/network_player_roster.js');
@@ -369,14 +433,19 @@ async function finish(reason){
  const {NativeLobby}=await import('./native-lobby.mjs'),{ServerBrowserService}=await import('./server-browser-service.mjs'),{ServerBrowserStore}=await import('./server-browser-store.mjs'),{nativeSessionEndpointPolicy,parseAllowedServer}=await import('./server-endpoint.mjs'),{queryNetworkServer,fetchNetworkServerList}=await import('../../electron/server_browser.mjs'),{createInstalledNetworkSession}=await import('../../electron/installed_network_session.mjs');
  const {NetworkCharacterVault}=await import('../../electron/network_character_vault.mjs');
  report.bootStage='reading-protected-settings';
+ if(!portableData){
  const sourceFiles=['tools/native-handoff-character-proof.mjs','tools/native-direct-handoff-recovery.cjs','tools/native-direct-handoff-host-check.cjs','tools/native-direct-handoff-capture.cjs','tools/native-direct-handoff-fixture.mjs','tools/native-direct-handoff-query.mjs','tools/test-native-direct-handoff.ps1','tests/native_direct_handoff_world.gd','tests/native_direct_handoff_probe.gd','tools/native-direct-portal.mjs','tools/portal-adoption.mjs','tools/native-direct-handoff-mode.cjs','native_live_world.gd','native_session_world.gd','tools/native-session-host.cjs','tools/native-session-bootstrap.cjs','tools/raw-world-frames.cjs','tools/raw-world-deltas.cjs','tools/raw-combat-events.cjs','systems/native_level_up.gd','systems/native_game_desktop.gd','systems/native_ui_art.gd','systems/native_render_settings.gd','systems/native_main_menu.gd','systems/draggable_panel.gd','systems/native_gameplay_ui.gd','systems/native_inventory.gd','systems/bridge_frames.gd','systems/model_rigs.gd','systems/model_reference_state.gd','systems/particle_surface.gd','systems/entity_registry.gd','systems/native_interaction_policy.gd','systems/native_hud.gd','systems/world_input.gd'];
  sourceFiles.push('project.godot','tools/native-window-screen.ps1','tools/settings-broker.cjs','tools/settings-client.cjs','tools/login-profile-service.mjs','../electron/client_settings.mjs');
  sourceFiles.push('tools/native-dialog-input.mjs','tools/native-correction-fixture.mjs');
  sourceFiles.push('tools/activity-input.mjs');
+ sourceFiles.push('tools/native-network-message-names.json');
+ sourceFiles.push('../src/network_dm_debug_info.js','../src/network_dm_creator.js','../src/dm_creator_tree.js','tools/native-dm-creator-tree.mjs','../src/network_dm_placement.js','tools/native-dm-creator-placement.mjs','../src/network_player_dm.js');
+ sourceFiles.push('tools/native-debug-assert-journal.cjs');
  sourceFiles.push('tools/native-loading-recording.mjs','tools/native-loading-writer.mjs');
  for(const file of ['tools/raw-visual-events.cjs','tools/native-effects-fixture.mjs','tools/native-particle-crowd-fixture.mjs','tools/native-ranged-fixture.mjs','tools/native-parry-fixture.mjs','tools/native-special-attack-fixture.mjs','systems/native_keyboard.gd','systems/native_item_icons.gd','systems/native_ui_skin.gd','systems/camera_controller.gd','systems/area_environment.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
  for(const file of await fs.readdir(path.join(project,'systems')))if(file.endsWith('.gd')&&!sourceFiles.includes('systems/'+file))sourceFiles.push('systems/'+file);
  sourceFiles.push('tools/native-lobby-participant.mjs','tools/native-command-pump.mjs','tools/native-lobby.mjs','tools/native-character-preview-store.mjs','systems/native_character_preview.gd','tools/server-browser-service.mjs','../electron/network_abort.mjs','../electron/network_peer.mjs','../electron/installed_network_session.mjs','../electron/server_browser.mjs','tools/skill-input.mjs','tools/native-actions-fixture.mjs','tests/native_live_actions_probe.gd','systems/native_data/feedback_descriptors.json','../electron/network_game_session.mjs');
+ if(actionNuiObserverCheck)sourceFiles.push('tests/native_live_nui_observer_probe.gd',...['fixture.json',...Object.keys(nuiObserverAssetPins)].map(name=>path.relative(project,path.join(nuiObserverHome,name)).split(path.sep).join('/')));
  if(levelSourceCheck)sourceFiles.push('tests/native_live_level_up_source_probe.gd','tests/native_creation_source_live_probe.gd','tools/native-level-up-source-check.cjs','tools/native-level-up-source-proof.cjs','tools/native-level-up-snapshot-evidence.cjs','tools/native-level-up-source-fixture.mjs','tools/native-level-up-source-server.cjs','tools/query-native-level-up-source-server.mjs','tools/test-native-level-up-source-live.ps1','tools/native-level-up-no-build.ps1',path.relative(project,path.join(levelSourceDirectory,'fixture.json')).split(path.sep).join('/'));
  if(scriptFloatingCheck)sourceFiles.push('tests/native_script_floating_world.gd','tests/native_live_script_floating_probe.gd','tools/native-script-floating-capture.cjs','tools/native-script-floating-server.mjs','tools/query-native-script-floating-server.mjs','tools/test-native-script-floating-live.ps1','tools/native-level-up-no-build.ps1','tools/native-text-event-scope.cjs','join-native.ps1',path.relative(project,path.join(scriptFloatingDirectory,'fixture.json')).split(path.sep).join('/'));
  if(scriptFloatingVisual)sourceFiles.push('tests/native_ordinary_speech_visual_world.gd','tests/native_ordinary_speech_visual_probe.gd','tools/native-ordinary-speech-visual-mode.cjs','tools/native-ordinary-speech-visual.test.cjs','tools/test-native-ordinary-speech-visual.ps1','tools/native-script-floating-server.mjs','tools/query-native-script-floating-server.mjs','tools/native-level-up-no-build.ps1','join-native.ps1',path.relative(project,path.join(scriptFloatingDirectory,'fixture.json')).split(path.sep).join('/'));
@@ -396,7 +465,6 @@ async function finish(reason){
  sourceFiles.push('tools/native-character-preview-proof.cjs');
  sourceFiles.push('tools/native-local-character-files.mjs');
  sourceFiles.push('tools/native-local-character-discovery.mjs','../electron/workshop_content.mjs');
- sourceFiles.push('tools/native_prework_worker.gd');
  sourceFiles.push('../src/network_map_input.js','../src/network_area.js','../src/network_hud_messages.js','tools/native-map-fixture.mjs','tools/native-journal-fixture.mjs');
  sourceFiles.push('../src/network_party_input.js','../src/network_party.js');
  sourceFiles.push('tools/native-players-fixture.mjs','tools/test-native-actions.ps1','../src/network_hud_input.js','tools/chat-input.mjs','../src/network_chat_input.js');
@@ -418,15 +486,25 @@ async function finish(reason){
  for(const file of loaded)if(file.startsWith(root+path.sep)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}
  // Owned checks also pin potential lazy protocol imports before they execute.
  // This has no polling/rendering effect and does not expand normal launch IO.
+ if(localCheck)sourceFiles.push('tools/native-stock-log-runtime.cjs','tools/native-stock-tracy-runtime.cjs');
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(path.join(project,file))).digest('hex');
- const install=path.resolve(root,'../FullDecomp/NwnRootInstall'),userDirectory=startup.userDirectory;
+ }
+ const install=portableData?startup.install:path.resolve(root,'../FullDecomp/NwnRootInstall'),userDirectory=startup.userDirectory;
+ if(!path.isAbsolute(install)||!path.isAbsolute(userDirectory))throw Error('Invalid game or Documents folder');
+ let activeLanguage='en',legacyCodepage=0;
  const selectedServer=arg('server')?parseAllowedServer(arg('server')):null;
  const loopbackEndpoint=localCheck
   ?{host:'127.0.0.1',port:localPort}
   :localOnly&&selectedServer?.host==='127.0.0.1'?selectedServer:undefined;
  const policy=nativeSessionEndpointPolicy({isolated:localOnly||localCheck||menuCheck||startupFeatureCheck,loopbackEndpoint});
- const cacheDirectory=path.join(userDirectory,'replacement-client/server-content');
+ const cacheDirectory=portableData?path.join(portableData,'cache','nwsync'):path.join(userDirectory,'replacement-client/server-content');
+ const {NWSyncReader}=await import('../../electron/nwsync_reader.mjs');
+ const applySqliteTrace=value=>{
+  if(!value||typeof value!=='object'||!NWSyncReader.configureSqliteTrace(value,reportsDirectory,()=>{
+   report.sqliteTraceHelperUnavailable=true;
+  }))throw Error('Invalid or unavailable native SQLite trace configuration');
+ };
  if(scriptFloatingOwned)policy.allowed.delete('127.0.0.1:5121');
  if(directHandoffCheck){policy.allowed.clear();for(const target of directHandoffFixture.servers)policy.allowed.add(target.host+':'+target.port);}
  const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters')),localCatalog=new Map();
@@ -441,20 +519,29 @@ async function finish(reason){
    archives.push({path:path.resolve(entry.resource),priority:base+order});
   }
   const tlk=current.resourceResult.resolved.find(entry=>entry.kind==='tlk');
-  const config=sessionConfigs.get(current),descriptor={install,archives,nwsync,customTlk:tlk?{name:tlk.name,path:typeof tlk.resource==='string'?tlk.resource:null}:null,profileDirectory:config?.userDirectory??userDirectory,modsDirectory:config?.modsDirectory??startup.settings.modsDirectory,disabledMods:config?.disabledMods??startup.settings.disabledMods};if(creationCheck)report.creationResourceSources=structuredClone(descriptor);return descriptor;
+  const config=sessionConfigs.get(current),descriptor={install,language:activeLanguage,archives,nwsync,customTlk:tlk?{name:tlk.name,path:typeof tlk.resource==='string'?tlk.resource:null}:null,profileDirectory:config?.userDirectory??userDirectory,modsDirectory:config?.modsDirectory??startup.settings.modsDirectory,disabledMods:config?.disabledMods??startup.settings.disabledMods};if(creationCheck)report.creationResourceSources=structuredClone(descriptor);return descriptor;
  };
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
  const sessionConfigs=new WeakMap(),sessionPersistence=new WeakMap();
- let uiScalePercent;
+ let uiScalePercent,chatSwearFilterEnabled,gameObjectCacheBits;
  const validUiScalePercent=value=>Number.isInteger(value)&&value>=0&&value<=1600;
+ const setGameObjectCacheBits=value=>{
+  if(value===undefined)return;
+  if(!Number.isInteger(value)||value<12||value>20)throw Error('Invalid game object cache size');
+  gameObjectCacheBits=value;
+ };
  const rememberVaultId=current=>{const state=sessionPersistence.get(current);if(state&&lobby.session===current&&lobby.connection===state.connection)state.vaultId=lobby.vaultId??state.vaultId;return state?.vaultId??null;};
  const retirePresentation=(current,connection)=>{
+  if(current){networkApplicationJournal.retire(current);debugAssertJournal.retire(current);}
   if(current&&nativeClockOwner===current){nativeClockBridge.retire(current,nativeClockConnection);nativeClockOwner=null;nativeClockConnection=-1;}
   if(session!==current)return;
   session=null;setupSession=null;catalogReady=false;rawPending=null;worldDeltas.reset();snapshotGeneration=-1;sendForConnection(connection,{kind:'session-reset'});
  };
  const attach=(current,connection)=>{
   const send=value=>sendForConnection(connection,value);
+  const ownsPrivateNui=enabled=>nuiInboundNumbers.current({enabled,authenticated,ending,session,lobby,owner:current,connection});
+  if(usesNuiObserver(privateNuiInboundNumbers))current.preserveNuiInboundNumbers=()=>ownsPrivateNui(usesNuiObserver(privateNuiInboundNumbers));
+  if(usesNuiObserver(privateNuiLayoutRecovery))current.nativeNuiLayoutRecovery=()=>ownsPrivateNui(usesNuiObserver(privateNuiLayoutRecovery));
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
   if(directHandoffCheck)current.on('portal-ready',next=>{try{directHandoffHarness.ready({previous:current,next});}catch(error){directHandoffHarness.fail(error.message);}});
   session=current;setupSession=null;catalogReady=false;snapshotGeneration=-1;rawPending=null;worldDeltas.reset();send({kind:'session-reset'});
@@ -489,7 +576,7 @@ async function finish(reason){
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&(bytes[1]===21&&bytes[2]===1||bytes[1]===53&&bytes[2]===1)&&report.associateRecordWireSent.length<96)report.associateRecordWireSent.push({at:Date.now(),major:bytes[1],minor:bytes[2],controlledId:current.world.localObjectId,bytes:[...bytes]});return originalSend(bytes,...options);};
   }
   current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});});
-  current.on('message',({message,areaGeneration})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
+  current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
    if(actionQuickbarCheck&&message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory'&&['r','i'].includes(row.channel))){quickbarInventoryRevision++;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-inventory-message',at:Date.now(),revision:quickbarInventoryRevision});}
    if(actionQuickbarCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='inventory'&&['r','i'].includes(row.channel)){report.quickbarAssociateInventory??=[];if(report.quickbarAssociateInventory.length<64)report.quickbarAssociateInventory.push({at:Date.now(),id:row.id,operation:row.operation,channel:row.channel,slot:row.slot,x:row.x,y:row.y,panel:row.panel,pageCount:row.pageCount,ownerId:current.world.inventories.get(row.channel)?.ownerId,entries:current.world.inventories.get(row.channel)?.entries?.length});}
@@ -514,24 +601,47 @@ async function finish(reason){
     let nativeTextEvent=null;try{nativeTextEvent=nativeTextEvents.capture(current.world,message,areaGeneration,connection);}catch{report.nativeTextEventCaptureFailures=Math.min(65535,(report.nativeTextEventCaptureFailures??0)+1);}
    for(const frame of rawTileVisibility.frames(current.world,message,areaGeneration,connection))send(frame);
    for(const frame of rawCreatureVisibilityPermission.frames(current.world,message,areaGeneration,connection))send(frame);
-   if(message.kind==='voice-play'){const frame=rawVoice.frame(current.world,message,areaGeneration,connection);if(frame)send(frame);}
+   if(message.kind==='voice-play'||message.kind==='quick-chat'){const frame=rawVoice.frame(current.world,message,areaGeneration,connection,nativeTextEvent);if(frame)send(frame);}
    if(message.kind==='script-sound'){const frame=rawScriptSounds.frame(current.world,message,areaGeneration,connection);if(frame)send(frame);}
+   if(message.kind==='ambient-command'&&areaGeneration>0&&Number.isInteger(current.world.areaId))send({kind:'raw-area-audio',generation:areaGeneration,areaId:current.world.areaId,command:message});
+   if(message.kind==='area-weather'&&areaGeneration>0&&Number.isInteger(current.world.areaId))send({kind:'raw-area-audio',generation:areaGeneration,areaId:current.world.areaId,command:{weather:message.weather}});
+   if(message.kind==='area-shadow-direction'&&areaGeneration>0&&message.areaId===current.world.areaId)send({kind:'raw-area-shadow-direction',generation:areaGeneration,areaId:message.areaId,role:message.role,direction:message.direction,durationSeconds:message.durationSeconds});
+   if(message.kind==='module-pause-state')send({kind:'raw-area-audio-pause',mask:message.mask,value:message.value});
+   if(message.kind==='camera-mode')send({kind:'raw-camera-mode',mode:message.mode});
+   if(message.kind==='cutscene-mode')send({kind:'raw-camera-cutscene',enabled:message.enabled});
+   if(message.kind==='camera-limits'||message.kind==='camera-lock')send({kind:'raw-camera-constraints',command:message});
+   if(message.kind==='audio-stream'&&current.resourceResult?.ready)send(message);
    if(['object-updates','object-visual','area-visual','safe-projectile'].includes(message.kind)){const frame=rawVisual.frame(current.world,areaGeneration,connection,message);if(frame){send(frame);report.rawVisualEvents=(report.rawVisualEvents??0)+frame.events.length;}}
    if(message.kind==='gui-panel-disabled'||message.kind==='gui-panel-popup'){const event=guiPanelEventForHost(current.world,message,areaGeneration);if(event)send({kind:'ui-protocol',generation:areaGeneration,message:{kind:'gui-panel-access-event',event}});}
    if(message.kind==='inventory-window-status')send({kind:'ui-protocol',generation:areaGeneration,message:{...message,windows:current.world.inventoryWindows.snapshot()}});
-   if(message.kind.startsWith('nui-'))send({kind:'ui-protocol',generation:areaGeneration,message:{...message,...(message.kind==='nui-create'?{nativeSerial:current.world.nui.windows.get(message.token)?.serial}:{})}});
+   if(message.kind==='dm-area-debug-info')send({kind:'ui-protocol',generation:areaGeneration,message});
+   if (message.major === 33 && [1,2,3,6,7].includes(message.minor))
+    sendForConnection(connection,{kind:'ui-protocol',generation:areaGeneration,message});
+   if(message.kind.startsWith('nui-')){
+    const serial=message.kind==='nui-create'||nuiLayoutSerial!==undefined?current.world.nui.windows.get(message.token)?.serial:undefined;
+    const recovery=nuiLayoutSerial!==undefined?{serial:nuiLayoutSerial,current:current.nativeNuiLayoutRecovery?.()===true,generation:current.areaGeneration}:undefined;
+    const frame=nuiInboundNumbers.protocolFrame(message,areaGeneration,serial,current.preserveNuiInboundNumbers?.()===true,recovery);
+    if(frame)send(frame);
+   }
    if(message.kind.startsWith('barter-'))send({kind:'ui-protocol',generation:areaGeneration,message:{...message,nativeBarterSerial:current.world.barter?.serial??0,nativeBarterRevision:current.world.barter?.revision??0}});
-    else if(['combat-feedback','spell-feedback','damage-feedback','attack-feedback','initiative-feedback','server-speech','dialog-entry','dialog-replies','dialog-selected','dialog-close','examine','custom-token','tlk-overrides','inventory-result','inventory-ack','level-up-classes','level-up-available','level-up-result','store-open','store-close','store-transaction'].includes(message.kind))send({kind:'ui-protocol',generation:areaGeneration,message:nativeTextEvent?{...message,nativeTextEvent}:message});
+    else if(['combat-feedback','spell-feedback','skill-feedback','counterspell-feedback','damage-feedback','attack-feedback','initiative-feedback','server-speech','dialog-entry','dialog-replies','dialog-selected','dialog-close','examine','custom-token','tlk-overrides','inventory-result','inventory-ack','level-up-classes','level-up-available','level-up-result','store-open','store-close','store-transaction'].includes(message.kind))send({kind:'ui-protocol',generation:areaGeneration,message:nativeTextEvent?{...message,nativeTextEvent}:message});
    if(message.kind==='object-updates'){const frame=rawCombat.frame(current.world,areaGeneration,connection);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
+   if(message.kind==='whirlwind-attack'){const frame=rawCombat.whirlwind(current.world,areaGeneration,connection,message);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
    if(snapshotGeneration!==areaGeneration||message.kind!=='object-updates')return;
    const records=[];for(const event of current.world.presentationChanges){if(event.action!=='movement')continue;const object=current.world.registry.get(event.id);if(!object||object.objectType!==5||object.areaId!==current.world.areaId||object.replicationRemoved)continue;records.push({id:event.id,revision:++revision,created:Boolean(event.created),changes:structuredClone(event.changes),initial:Object.fromEntries(movementKeys.filter(key=>object.replicated[key]!==undefined).map(key=>[key,structuredClone(object.replicated[key])]))});}
    if(actionCorrectionCheck)for(const record of records){if(record.id!==current.world.localObjectId||!record.changes.position)continue;report.correctionWirePositions??=[];if(report.correctionWirePositions.length>=16)report.correctionWirePositions.shift();report.correctionWirePositions.push({revision:record.revision,position:record.changes.position});}
    if(records.length)send({kind:'movement',areaId:current.world.areaId,generation:areaGeneration,records});
   });
  };
+ const attachLiveSession=(current,connection)=>{
+  attach(current,connection);
+  lobby.attach(current,connection);
+  networkApplicationJournal.attach(current,connection);
+  debugAssertJournal.attach(current,connection);
+ };
  const createSession=async(request,connection,{signal,owned=()=>!ending&&connection===lobby.connection}={})=>{
   const {nativeVaultId=null,...options}=request,state={connection,vaultId:nativeVaultId};
-   const created=await createInstalledNetworkSession({...options,signal,onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
+   const created=await createInstalledNetworkSession({...options,language:activeLanguage,legacyCodepage,gameObjectCacheBits,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
     if(directHandoffCheck){if(!directHandoffHarness.exported(created.session,connection,message.data))throw Error('Unexpected owned direct export');return{id:'native-direct-handoff',name:'Original handoff fixture'};}
     if(!actionCheck&&!creationCheck&&!levelSourceCheck&&!scriptFloatingOwned){rememberVaultId(created.session);const saved=await vault.save(message,{id:state.vaultId});state.vaultId=saved.id;return saved;}
     const {parseGff}=await import('../../src/gff.js'),c=parseGff(message.data,'BIC ').root;
@@ -548,6 +658,7 @@ async function finish(reason){
   sessionConfigs.set(created.session,Object.freeze(config));sessionPersistence.set(created.session,state);
   created.session.deferNuiResources=true;
   if(uiScalePercent!==undefined)await created.session.setUiScalePercent(uiScalePercent);
+  if(chatSwearFilterEnabled!==undefined)await created.session.setChatSwearFilterDeviceProperty(chatSwearFilterEnabled);
   return created;
  };
  const {readCatalogCharacter}=await import('./native-local-character-files.mjs');
@@ -560,13 +671,24 @@ async function finish(reason){
    signal?.throwIfAborted();
    if(menuCheck||startupFeatureCheck)throw Error('Network connections forbidden in startup checks');
    const endpoint=policy.require(details),credentials={...details.credentials};lobby.endpoint=endpoint;report.endpoint=`${endpoint.host}:${endpoint.port}`;if(!credentials.cdKey)credentials.cdKey=await settings.cdKey();
+   let pin;
+   if(actionNuiObserverCheck){
+    if(endpoint.host!=='127.0.0.1'||endpoint.port!==localPort)throw Error('NUI observer check requires its owned loopback game peer');
+    const log=path.join(nuiObserverHome,'server','logs','nwengineLog.txt');
+    if(await fs.realpath(log)!==log||(await fs.stat(log)).size>4194304)throw Error('NUI observer identity log escapes its owned fixture');
+    const bytes=await fs.readFile(log),contents=bytes.toString('utf8');
+    pin=contents.match(/cryptographic public identity is: ([A-Za-z0-9+/=]+)/)?.[1];
+    if(!pin||!contents.includes('Loading Module: '+nuiObserverModule))throw Error('NUI observer check requires its exact running original server');
+    nuiObserverLogStart={file:log,offset:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
+    report.nuiObserverServerIdentity={fileSha256:nuiObserverLogStart.sha256,identitySha256:crypto.createHash('sha256').update(Buffer.from(pin,'base64')).digest('hex')};
+   }
    if(actionCheck){if((!headlessPlayersCheck&&!report.nativeAdmission?.success)||details.name!=='GodotNativeLocalTest')throw Error('Owned action admission must pass through the native profile and Direct Connect controls');report.nativeAdmissionIdentity={name:details.name,...endpoint,admission:headlessPlayersCheck?'headless-protocol':'native-controls'};}
    const status=await settings.status();signal?.throwIfAborted();
    const created=await createSession({install,...endpoint,name:details.name,credentials,userDirectory,cacheDirectory,modsDirectory:status.modsDirectory,disabledMods:status.disabledMods},connection,{signal});
    if(signal?.aborted||connection!==lobby.connection){await created.session.disconnect();throw Error('Cancelled native connection');}
    lobby.previewAccountScope=crypto.createHash('sha256').update(JSON.stringify([created.session.identity.publicKey,created.metadata.name])).digest('hex');
-   attach(created.session,connection);lobby.attach(created.session,connection);directPortal.bind(created.session,connection);report.publicConnections+=endpoint.host==='127.0.0.1'?0:1;
-   let pin;if((localCheck||localOnly)&&endpoint.host==='127.0.0.1'&&endpoint.port===localPort){if(directHandoffCheck){const source=await(await import('./native-direct-handoff-fixture.mjs')).identityPin(directHandoffMode.directory,endpoint);pin=source.pin;}else if(scriptFloatingOwned){const source=await(await import('./native-script-floating-server.mjs')).pin(scriptFloatingDirectory);pin=source.pin;report.scriptFloatingServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(levelSourceCheck){const source=await require('./native-level-up-source-server.cjs').pin(levelSourceDirectory);pin=source.pin;report.levelUpSourceServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(creationDirectory){const source=await require('./native-creation-vault-fixture.cjs').pin(creationDirectory);pin=source.pin;report.creationServerIdentitySource={path:path.relative(root,source.sourcePath).replaceAll('\\','/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(actionAssociateRecordCheck){const source=await require('./native-associate-record-pin.cjs').readAssociateRecordServerPin(report.associateRecordFixtureDirectory);pin=source.pin;report.associateRecordServerIdentitySource={path:path.relative(root,source.sourcePath).split(path.sep).join('/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256};}else{const log=await fs.readFile(path.join(root,actionCheck?'runtime-logs/native-playability-actions-server/logs/nwengineLog.txt':'runtime-logs/local-multiplayer-server/logs/nwengineLog.txt'),'utf8');pin=log.match(/cryptographic public identity is: ([A-Za-z0-9+/=]+)/)?.[1];if(!pin)throw Error('Owned local server identity is unavailable');}}
+   attachLiveSession(created.session,connection);directPortal.bind(created.session,connection);report.publicConnections+=endpoint.host==='127.0.0.1'?0:1;
+   if(!pin&&(localCheck||localOnly)&&endpoint.host==='127.0.0.1'&&endpoint.port===localPort){if(directHandoffCheck){const source=await(await import('./native-direct-handoff-fixture.mjs')).identityPin(directHandoffMode.directory,endpoint);pin=source.pin;}else if(scriptFloatingOwned){const source=await(await import('./native-script-floating-server.mjs')).pin(scriptFloatingDirectory);pin=source.pin;report.scriptFloatingServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(levelSourceCheck){const source=await require('./native-level-up-source-server.cjs').pin(levelSourceDirectory);pin=source.pin;report.levelUpSourceServerIdentity={fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(creationDirectory){const source=await require('./native-creation-vault-fixture.cjs').pin(creationDirectory);pin=source.pin;report.creationServerIdentitySource={path:path.relative(root,source.sourcePath).replaceAll('\\','/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256,descriptorSha256:source.descriptorSha256};}else if(actionAssociateRecordCheck){const source=await require('./native-associate-record-pin.cjs').readAssociateRecordServerPin(report.associateRecordFixtureDirectory);pin=source.pin;report.associateRecordServerIdentitySource={path:path.relative(root,source.sourcePath).split(path.sep).join('/'),fileSha256:source.fileSha256,identitySha256:source.identitySha256};}else{const log=await fs.readFile(path.join(root,actionCheck?'runtime-logs/native-playability-actions-server/logs/nwengineLog.txt':'runtime-logs/local-multiplayer-server/logs/nwengineLog.txt'),'utf8');pin=log.match(/cryptographic public identity is: ([A-Za-z0-9+/=]+)/)?.[1];if(!pin)throw Error('Owned local server identity is unavailable');}}
    if(signal?.aborted||connection!==lobby.connection){await created.session.disconnect();return;}
    const connecting=created.session.connect({...endpoint,metadata:created.metadata,timeout:45000,...(pin?{expectedServerPublicKey:Buffer.from(pin,'base64')}:{})});
    if(localCancelCheck&&cancellationStage===1){setTimeout(()=>{if(connection===lobby.connection&&!created.session.closed){cancellationSentAt=performance.now();send({kind:'probe-session-cancel'});}},100);}
@@ -582,17 +704,22 @@ async function finish(reason){
   configFor:current=>{const config=sessionConfigs.get(current);return config?{...structuredClone(config),nativeVaultId:rememberVaultId(current)}:null;},
   prepare:async(request,connection,owned,signal)=>{const current=session,from=lobby.connection,next=await createSession(request,connection,{owned,signal});try{if(directHandoffCheck){const pin=await(await import('./native-direct-handoff-fixture.mjs')).identityPin(directHandoffMode.directory,request);next.expectedServerPublicKey=Buffer.from(pin.pin,'base64');directHandoffHarness.preparing({current,connection:from,next,endpoint:request});}return next;}catch(error){await next.session.disconnect();throw error;}},
   retire:async context=>{const{previous,to,current,signal}=context;signal.throwIfAborted();if(!current())throw Error('Retired native portal source');retirePresentation(previous,to);if(directHandoffCheck)await directHandoffHarness.retire(context);},
-  install:(next,connection,previous)=>{if(directHandoffCheck)directHandoffHarness.install({previous,next,connection});const origin=sessionPersistence.get(previous),destination=sessionPersistence.get(next.session);if(origin&&destination)destination.vaultId=origin.vaultId??destination.vaultId;attach(next.session,connection);lobby.attach(next.session,connection);report.publicConnections+=lobby.endpoint.host==='127.0.0.1'?0:1;},
+  install:(next,connection,previous)=>{if(directHandoffCheck)directHandoffHarness.install({previous,next,connection});const origin=sessionPersistence.get(previous),destination=sessionPersistence.get(next.session);if(origin&&destination)destination.vaultId=origin.vaultId??destination.vaultId;attachLiveSession(next.session,connection);report.publicConnections+=lobby.endpoint.host==='127.0.0.1'?0:1;},
   resetFailed:(current,connection,previous)=>{if(lobby.connection!==connection||session!==current&&session!==previous)return;retirePresentation(session,connection);},
   onEvent:event=>{if(directHandoffCheck)directHandoffHarness.transferevent(event);report.portalEvents??=[];if(report.portalEvents.length>=128)report.portalEvents.shift();report.portalEvents.push({...event,at:Date.now()});}
  });
  if(directHandoffCheck)directHandoffHarness=new NativeDirectHandoffHostCheck({canonicalCharacterContinuity:true,compareCharacterChain:handoffCharacterProof.compareHandoffCharacterChain,compareRetryCharacter:handoffCharacterProof.compareHandoffCharacters,progressDiagnostics:true,fixture:directHandoffFixture,scenario:directHandoffMode.scenario,send,finish:reason=>void finish(reason),getScope:()=>({session,lobby,catalogReady,rawSerial,portalState:directPortal.snapshot(),rawPending:Boolean(rawPending),rawPendingSerial:rawPending?.serial,rawPendingGeneration:rawPending?.generation,pendingCommands:commandPump.tasks.size,lastCommandKind:report.lastCommandKind,socketBytesWritten:socket?.bytesWritten,socketWritableLength:socket?.writableLength,socketBytesRead:socket?.bytesRead,socketDestroyed:socket?.destroyed,...(directRawWire??{})}),rawCombat,characterDigest:bytes=>handoffCharacterProof.readHandoffCharacter(bytes)});
- lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryNetworkServer({...target,signal,extended:true});};
- browser=new ServerBrowserService({lobby,policy,store:new ServerBrowserStore(path.join(startup.settingsDirectory,'native-server-browser.json')),query:queryNetworkServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
+ const queryLegacyServer=options=>queryNetworkServer({...options,legacyCodepage,runGeneralWork:generalWork.available()?generalWork.run:null,onDebugNetwork:networkApplicationJournal.observeServerQuery(lobby.connection)});
+ lobby.inspectServer=async({endpoint,signal})=>{const target=policy.require(endpoint);return queryLegacyServer({...target,signal,extended:true});};
+ browser=new ServerBrowserService({lobby,policy,store:new ServerBrowserStore(path.join(startup.settingsDirectory,'native-server-browser.json')),query:queryLegacyServer,discover:fetchNetworkServerList,settings:()=>settings.status(),send,playerName:arg('player-name')??null});
  const {LoginProfileService}=await import('./login-profile-service.mjs');
  loginProfiles=new LoginProfileService({store:settings,connection:()=>lobby.connection,locked:()=>localCheck||actionCheck||creationCheck||menuCheck||!lobby.snapshot().canJoin||browser.busy,send,onChange:status=>browser.adoptLoginProfile(status)});
- if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).last.name};
+ if(selectedServer)browser.lastAttempt={...selectedServer,name:arg('player-name')??(await browser.store.load()).profileDefault};
  async function command(message,sessionAtDispatch=session,sendAtDispatch=send){
+  if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
+   await submitNativePlayerDmInput(message,sessionAtDispatch,lobby,authenticated&&!ending&&ownsConnection(message));
+   return;
+  }
   loadingRecording?.acknowledgement(message);
   if(message.kind==='catalog-ready'&&message.nativeView)loadingRecording?.view(message.nativeView);
   const session=sessionAtDispatch;
@@ -601,20 +728,81 @@ async function finish(reason){
   if(authenticated&&message.kind==='login-profile-input'){await loginProfiles.command(message);return;}
   if(!authenticated){
    if(message.kind!=='hello'||message.token!==token)throw Error('Native session handshake failed');
+   if(actionNuiObserverCheck){
+    if(actionNuiObserverVersion==='1'&&message.nuiObserverVersion!==1)throw Error('NUI observer v1 requires the paired native JUI helper');
+    nuiObserverVersion=Number(actionNuiObserverVersion);
+    report.nuiObserverCheck={version:nuiObserverVersion,helperOffered:message.nuiObserverVersion===1};
+   }else if(privateNuiInboundNumbers&&privateNuiLayoutRecovery&&message.nuiObserverVersion===1)nuiObserverVersion=1;
+   if(message.language!==undefined){
+    if(!['en','de','fr','es','it','pl','jp','kr','cn'].includes(message.language))throw Error('Invalid native session language');
+    activeLanguage=message.language;
+   }
+   if(message.legacyCodepage!==undefined){
+    if(![0,1250,1251,1252].includes(message.legacyCodepage))throw new Error('Invalid native text codepage');
+    legacyCodepage=message.legacyCodepage;
+   }
    if(message.guiScalePercent!==undefined){
     if(!validUiScalePercent(message.guiScalePercent))throw Error('Invalid native UI scale property');
     uiScalePercent=message.guiScalePercent;
    }
+   if(message.debugNetwork!==undefined&&typeof message.debugNetwork!=='boolean')throw Error('Invalid native Debug Network property');
+   if(message.debugAssert!==undefined&&typeof message.debugAssert!=='boolean')throw Error('Invalid native Debug Assert property');
+   if(message.chatSwearFilterEnabled!==undefined){
+    if(typeof message.chatSwearFilterEnabled!=='boolean')throw Error('Invalid native chat swear-filter property');
+    chatSwearFilterEnabled=message.chatSwearFilterEnabled;
+   }
+   if(message.sqliteTrace!==undefined)applySqliteTrace(message.sqliteTrace);
+   setGameObjectCacheBits(message.gameObjectCacheBits);
    authenticated=true;
+   generalWork.negotiate(message.generalWorkVersion);
+   if(message.debugNetwork===true)networkApplicationJournal.setPreference(session,message.connection,true);
+   if(message.debugAssert===true)debugAssertJournal.setPreference(session,message.connection,true);
    report.rawWorldAreaReuse=message.runtimeFeatures?.raw_world_area_reuse===true;
    if(startupFeatureManifest){startupFeatureManifest.nativeStartup=message.runtimeFeatures;startupFeatureManifest.verification=featureManifest.verifyNativeObservation(startupFeatureManifest,message.runtimeFeatures);await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');if(startupFeatureManifest.verification.status==='rejected'){void finish('Native startup feature verification failed: '+startupFeatureManifest.verification.errors.join('; '));return;}}
-   lobby.emit();report.startupSurface=localCheck?'browser':'main-menu';send({kind:localCheck?'browser-open':'main-menu-open'});return;
+   lobby.emit();report.startupSurface=localCheck?'browser':'main-menu';send({kind:localCheck?'browser-open':'main-menu-open',nuiObserverVersion});return;
   }
   if(message.kind==='device-ui-scale'){
    if(message.connection!==lobby.connection)return;
    if(!validUiScalePercent(message.guiScalePercent))throw Error('Invalid native UI scale property');
    uiScalePercent=message.guiScalePercent;
    if(session===lobby.session&&session&&!session.closed)await session.setUiScalePercent(uiScalePercent);
+   return;
+  }
+  if(message.kind==='device-chat-swear-filter'){
+   if(message.connection!==lobby.connection)return;
+   if(typeof message.enabled!=='boolean')throw Error('Invalid native chat swear-filter property');
+   chatSwearFilterEnabled=message.enabled;
+   if(session===lobby.session&&session&&!session.closed)await session.setChatSwearFilterDeviceProperty(chatSwearFilterEnabled);
+   return;
+  }
+  if(message.kind==='sqlite-trace-config'){
+   if(message.connection===lobby.connection)applySqliteTrace(message);
+   return;
+  }
+  if(message.kind==='game-object-cache-config'){
+   if(message.connection===lobby.connection)setGameObjectCacheBits(message.gameObjectCacheBits);
+   return;
+  }
+  if(message.kind==='stock-debug-network'){
+   networkApplicationJournal.setPreference(session,message.connection,message.enabled);
+   return;
+  }
+  if(message.kind==='stock-debug-assert'){
+   debugAssertJournal.setPreference(session,message.connection,message.enabled);
+   return;
+  }
+  if(message.kind==='debug-assert-event'){
+   debugAssertJournal.acceptNativeScene(message.connection,message.site);
+   return;
+  }
+  if(message.kind==='stock-player-name'){
+   if(message.connection!==lobby.connection)return;
+   const reply={kind:'stock-player-name-result',requestId:message.requestId};
+   try{
+    require('./local-protocol.cjs').validateCommand(message,{connection:lobby.connection});
+    const name=message.operation==='save'?await browser.saveDefaultPlayerName(message.name):(await browser.store.load()).profileDefault;
+    send({...reply,accepted:true,name});
+   }catch{send({...reply,accepted:false,text:message.operation==='save'?'Could not save the default player name.':'Could not read the default player name.'});}
    return;
   }
   if(authenticated&&directHandoffHarness?.command(message,session,message.connection??lobby.connection))return;
@@ -809,6 +997,64 @@ async function finish(reason){
    if(actionCheck&&actionBarterCheck&&ownsConnection(message)){report.peerStatusTrace??=[];if(report.peerStatusTrace.length>=128)report.peerStatusTrace.shift();report.peerStatusTrace.push({serial:message.serial,at:Date.now(),direction:'observed',invitation:Boolean(message.invitation)});}return;
   }
   if(!ownsConnection(message)){rejectRetired(message);return;}
+  if (message.kind === 'native-dm-chooser-areas') {
+   const {connection, generation, areaId, actorId, requestId} = message;
+   if (!Number.isSafeInteger(requestId) || requestId <= 0) return;
+   const owner = session;
+   const world = owner.world;
+   let actor;
+   try { actor = owner.controlledActor(areaId, generation); }
+   catch { return; }
+   const permission = world.gameMasterPermission;
+   const current = () => authenticated && !ending && owner === session && owner === lobby.session &&
+    connection === lobby.connection && !owner.closed && owner.phase === 'playing' &&
+    owner.areaReadySent && generation === owner.areaGeneration && owner.world === world &&
+    areaId === world.areaId && actorId === world.localObjectId && actor.id === actorId &&
+    actor === world.registry.get(actorId) && actor.areaId === areaId && !actor.replicationRemoved &&
+    permission === world.gameMasterPermission && permission?.permission === 1 &&
+    permission.source === 'received_game_master_permission_31_22';
+   if (!current()) return;
+   const {creatorTreeFrames} = await import('./native-dm-creator-tree.mjs');
+   if (!current()) return;
+   const reply = {
+    kind: 'native-action-result', action: 'native-dm-chooser-areas', requestId, generation, areaId, actorId,
+    accepted: true, result: {tree: owner.getDmChooserAreas() ?? []},
+   };
+   for (const frame of creatorTreeFrames(reply))
+    sendForConnection(connection, {kind: 'ui-protocol', generation, message: frame});
+   return;
+  }
+  if(message.kind==='native-dm-creator-tree'){
+   const owner=session,world=owner.world,connection=message.connection,permission=world.gameMasterPermission,actor=world.registry.get(message.actorId);
+   const current=()=>authenticated&&!ending&&owner===session&&owner===lobby.session&&connection===lobby.connection&&
+    !owner.closed&&owner.phase==='playing'&&message.generation===owner.areaGeneration&&world===owner.world&&
+    message.areaId===world.areaId&&message.actorId===world.localObjectId&&actor===world.registry.get(message.actorId)&&
+    world.gameMasterPermission===permission&&!actor?.replicationRemoved;
+   if(!current())return;
+   creatorAdmissions.delete(owner);
+   const {creatorTreeReply,creatorTreeFrames}=await import('./native-dm-creator-tree.mjs');
+   const reply=await creatorTreeReply(owner,message,current);
+   if(reply?.accepted&&current()){
+    const {creatorPaletteAdmission}=await import('./native-dm-creator-placement.mjs');
+    if(!current())return;
+    const admission=creatorPaletteAdmission(owner,actor,message.requestId,reply.result.tree);
+    if(admission)creatorAdmissions.set(owner,admission);
+   }
+   if(reply)for(const frame of creatorTreeFrames(reply)){
+    if(!current())break;
+    sendForConnection(connection,{kind:'ui-protocol',generation:message.generation,message:frame});
+   }
+   return;
+  }
+  if(['native-dm-creator-placement','native-dm-creator-retire'].includes(message.kind)){
+   const owner=session,connection=message.connection,admission=creatorAdmissions.get(owner);
+   if(!admission||message.requestId!==admission.requestId||message.generation!==admission.generation||message.areaId!==admission.areaId||message.actorId!==admission.actorId)return;
+   if(message.kind==='native-dm-creator-retire'){creatorAdmissions.delete(owner);return;}
+   const current=()=>authenticated&&!ending&&owner===session&&owner===lobby.session&&connection===lobby.connection;
+   const {submitDmCreatorPlacement}=await import('./native-dm-creator-placement.mjs');
+   try{await submitDmCreatorPlacement(owner,admission,message,current);}catch{/* This point is never retried or acknowledged as a creation. */}
+   return;
+  }
   if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId)throw Error('Native input belongs to a retired world');
   if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});return;}
   if(message.kind==='test-barter-peer'){
@@ -823,13 +1069,30 @@ async function finish(reason){
    if(!barterPeer)throw Error('Owned barter peer is not ready');await barterPeer.perform(message.operation,message.value);return;
   }
   const scope={areaId:message.areaId,areaGeneration:message.generation};if(session.phase!=='playing')throw Error('Native world is not playing');
+  if (message.kind === 'native-dm-jump-to-point') {
+   await session.requestDmJumpToPoint({...message, ...scope});
+   return;
+  }
+  if (message.kind === 'native-dm-instant-kill') {
+   await session.requestDmInstantKill({...message, ...scope});
+   return;
+  }
+  if (message.kind === 'native-dm-object-debug') {
+   await session.requestDmObjectDebug({...message, ...scope});
+   return;
+  }
+  if(message.kind==='native-dm-area-debug'){
+   await session.areaDebugInfo({...scope,actorId:message.actorId});
+   return;
+  }
   if(message.kind.startsWith('native-')){
 	if(actionQuickbarCheck&&['native-quickbar-assign','native-emote','native-quickchat','native-barter'].includes(message.kind)){report.quickbarRequests??=[];if(report.quickbarRequests.length<128)report.quickbarRequests.push(structuredClone(message));if(message.kind==='native-quickbar-assign'&&message.button?.type===1)for(const id of [message.button.itemId,message.button.secondaryItemId])if(Number.isInteger(id)&&id!==0x7f000000)quickbarTestItemIds.add(id);}
 	if(actionSpecialAttackCheck&&['native-feat','native-cancel-action'].includes(message.kind)){report.specialAttackRequests??=[];report.specialAttackRequests.push({kind:message.kind,featId:message.featId,targetId:message.targetId,auxiliary:message.auxiliary,actionId:message.actionId,groupId:message.groupId});}
     if(actionFeatCheck&&['native-feat','native-quickbar-assign','native-mode','walk'].includes(message.kind)){report.featFamilyRequests??=[];if(report.featFamilyRequests.length<16)report.featFamilyRequests.push(structuredClone(message));}
    const input={...message,...scope,actorId:session.world.localObjectId};let result;
-   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-rest'].includes(message.kind))input.actorId=message.actorId;
-   if(message.kind==='native-panel'&&message.panel==='journal')input.actorId=message.actorId;
+   if(['native-map','native-party','native-chat-party','native-players','native-player-attitude','native-disengage','native-cancel-polymorph','native-rest','native-pause-toggle','native-quick-save'].includes(message.kind))input.actorId=message.actorId;
+   if(message.kind==='native-script-target'&&message.cancel===true)input.actorId=message.actorId;
+   if(message.kind==='native-panel'&&['journal','quick-chat-menu'].includes(message.panel))input.actorId=message.actorId;
    // Correlate transport refusal only. Success still waits for raw server slots.
    const preparationReply=message.kind==='native-chat-party'?{generation:message.generation,areaId:message.areaId,actorId:input.actorId}:['native-prepare','native-map','native-party','native-players','native-player-attitude','native-cancel-action'].includes(message.kind)&&Number.isSafeInteger(message.requestId)?{requestId:message.requestId,generation:message.generation,areaId:message.areaId,actorId:input.actorId}:{};
    let partyTrace,levelSourceObservation,levelReply={};
@@ -841,7 +1104,7 @@ async function finish(reason){
    try{
     if(message.kind==='native-level-up')levelReply=require('./native-level-up-reply-scope.cjs').captureLevelUpReplyScope(message)??{};
     if(levelSourceCheck&&message.kind==='native-level-up')levelSourceObservation=levelSourceHarness.request(session,lobby.connection,input);
-    const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
+    const handlers={'native-barter':'barterInput','native-script-target':'selectScriptTarget','native-nui-input':'nuiInput','native-cancel-action':'cancelAction','native-rest':'rest','native-pause-toggle':'togglePause','native-quick-save':'quickSave','native-disengage':'disengage','native-cancel-polymorph':'cancelPolymorph','native-panel':'hudPanel','native-cast':'castSpell','native-spell-like':'castSpellLike','native-feat':'useFeat','native-mode':'changeMode','native-quickbar-assign':'assignQuickbar','native-quickbar-activate':'activateQuickbar','native-prepare':'prepareSpell','native-player-attitude':'playerAttitude','native-associate':'associateCommand','native-quickchat':'quickChat','native-level-up':'levelUp','native-store':'storeInput','native-item-ability':'useItem','native-possess':'possessFamiliar'};
     if(message.kind==='native-emote')result=await session.playEmote(input);
     else if(message.kind==='native-map')result=await session.mapInput(input);
     else if(message.kind==='native-party')result=await session.partyInput(input);
@@ -855,12 +1118,12 @@ async function finish(reason){
     send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,accepted:true,result}});
    }catch(error){if(levelSourceObservation)levelSourceHarness.refused(levelSourceObservation,error,levelReply);if(partyTrace){partyTrace.accepted=false;partyTrace.error=error.message;}send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,accepted:false,text:error.message}});}
   }
-  else if(message.kind==='walk')await session.walkTo({...scope,position:message.position,run:false});
+  else if(message.kind==='walk')await session.walkTo({...scope,position:message.position,run:message.run===true});
   else if(message.kind==='drive'){
    const result=await session.keyboardMove({...scope,actorId:message.actorId,operation:message.operation,position:message.position,heading:message.heading,flags:message.flags,transmit:message.transmit??true});
    send({kind:'drive-ack',connection:message.connection,generation:message.generation,areaId:message.areaId,actorId:message.actorId,lifetime:message.lifetime,requestId:message.requestId,...result});
   }
-  else if(message.kind==='interact')await session.interact({...scope,targetId:message.targetId,action:message.action,...(message.position?{position:message.position}:{})});
+  else if(message.kind==='interact')await session.interact({...scope,targetId:message.targetId,action:message.action,position:message.position??null,run:typeof message.run==='boolean'?message.run:true});
   else if(message.kind==='pickup')await session.itemAction({...scope,itemId:message.targetId,operation:'pickup'});
   else if(message.kind==='examine')await session.examine({...scope,actorId:session.world.localObjectId,targetId:message.targetId});
   else if(message.kind==='chat'){
@@ -872,34 +1135,49 @@ async function finish(reason){
   }
   else if(message.kind==='reply'){
    if(actionQuickbarCheck){report.quickbarDialogTimeline??=[];if(report.quickbarDialogTimeline.length<64)report.quickbarDialogTimeline.push({at:Date.now(),direction:'client',kind:'reply',entryId:message.entryId,replyId:message.replyId,abort:message.abort});}
-   const result=await(await import('./native-dialog-input.mjs')).submitNativeDialogReply(session,{...scope,entryId:message.entryId,replyId:message.replyId,abort:message.abort},value=>send({kind:'ui-protocol',generation:message.generation,message:value}));
+   const result=await(await import('./native-dialog-input.mjs')).submitNativeDialogReply(session,{...scope,entryId:message.entryId,replyId:message.replyId,abort:message.abort},value=>send({kind:'ui-protocol',generation:message.generation,message:value,dialogResynchronization:true}));
    if(actionQuickbarCheck&&report.quickbarDialogTimeline.length<64)report.quickbarDialogTimeline.push({at:Date.now(),direction:'result',kind:'reply',resynchronized:result.resynchronized??false});
    if(result.resynchronized)report.dialogResynchronizations=(report.dialogResynchronizations??0)+1;
   }
-  else if(message.kind==='inventory-open'){const view=Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]));await session.inventoryWindow({...scope,...view,open:true});await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true});}
+  else if(message.kind==='inventory-open'){
+   const view=Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]));
+   await session.inventoryWindow({...scope,...view,open:true});
+   if(!message.windowOnly)await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true});
+  }
   else if(message.kind==='inventory-close')await session.inventoryWindow({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),open:false});
   else if(message.kind==='inventory-page')await session.inventoryPanel({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),panel:message.page,allBackpackPages:message.allBackpackPages===true});
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation});
   else if(message.kind==='inventory-gold')await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
   else if(message.kind==='item-use')await session.interact({...scope,targetId:message.itemId,action:'object.use'});
-  else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,...Object.fromEntries(['slot','x','y','destinationId','amount'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});}
+  else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,allBackpackPages:message.allBackpackPages===true,...Object.fromEntries(['slot','x','y','destinationId','amount'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});}
   else throw Error('Unsupported native protocol command');
   if(['inventory-open','inventory-close','inventory-page','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
  const commandPump=new NativeCommandPump(command,(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
- server=net.createServer(client=>{if(socket){client.destroy();return;}socket=client;report.nativeSocketConnected=true;let buffered='';client.on('data',bytes=>{buffered+=bytes.toString('utf8');if(buffered.length>1024*1024){void finish('Native command exceeds bound');return;}let at;while((at=buffered.indexOf('\n'))>=0){const line=buffered.slice(0,at);buffered=buffered.slice(at+1);try{const message=JSON.parse(line);creationBridge('received',message.kind,Buffer.byteLength(line)+1,{connection:message.connection??null});if(authenticated&&directHandoffCheck&&message.kind==='direct-handoff-progress')directHandoffHarness.command(message,session,message.connection);else commandPump.push(message);}catch{void finish('Invalid native command');}}});
+ server=net.createServer(client=>{if(socket){client.destroy();return;}socket=client;report.nativeSocketConnected=true;let buffered='';client.on('data',bytes=>{buffered+=bytes.toString('utf8');if(buffered.length>1024*1024){void finish('Native command exceeds bound');return;}let at;while((at=buffered.indexOf('\n'))>=0){const line=buffered.slice(0,at);buffered=buffered.slice(at+1);try{const message=JSON.parse(line);creationBridge('received',message.kind,Buffer.byteLength(line)+1,{connection:message.connection??null});if(authenticated&&message.kind==='general-work-started'){if(!ending&&client===socket)generalWork.started(message);}else if(authenticated&&directHandoffCheck&&message.kind==='direct-handoff-progress')directHandoffHarness.command(message,session,message.connection);else commandPump.push(message);}catch{void finish('Invalid native command');}}});
   const socketEvent=(kind,details={})=>{report.nativeSocketEvents??=[];if(report.nativeSocketEvents.length>=16)report.nativeSocketEvents.shift();report.nativeSocketEvents.push({kind,at:Date.now(),ending,read:client.bytesRead,written:client.bytesWritten,...details});if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('socket',kind,{ending,read:client.bytesRead,written:client.bytesWritten,...details});};
-  client.on('end',()=>socketEvent('end'));client.on('close',hadError=>{socketEvent('close',{hadError});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket closed before completion');if(actionCombatPresentationCheck&&!combatCheckLifecycle.transportClosed(hadError)&&!ending)void finish('Owned CombatPresentation native socket closed before completion');if(actionAssociateRecordCheck&&!associateRecordLifecycle.transportClosed(hadError)&&!ending)void finish('Owned Associate Record native socket closed before completion');if(actionNpcCombatCheck&&!npcCombatLifecycle.transportClosed(hadError)&&!ending)void finish('Owned NPC combat native socket closed before completion');});client.on('error',error=>{socketEvent('error',{code:error.code});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket failed before completion');if(actionCombatPresentationCheck&&!ending)void finish('Owned CombatPresentation native socket failed before completion');if(actionAssociateRecordCheck&&!ending)void finish('Owned Associate Record native socket failed before completion');if(actionNpcCombatCheck&&!ending)void finish('Owned NPC combat native socket failed before completion');});
+  client.on('end',()=>socketEvent('end'));client.on('close',hadError=>{socketEvent('close',{hadError});if(client===socket)generalWork.close();if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket closed before completion');if(actionCombatPresentationCheck&&!combatCheckLifecycle.transportClosed(hadError)&&!ending)void finish('Owned CombatPresentation native socket closed before completion');if(actionAssociateRecordCheck&&!associateRecordLifecycle.transportClosed(hadError)&&!ending)void finish('Owned Associate Record native socket closed before completion');if(actionNpcCombatCheck&&!npcCombatLifecycle.transportClosed(hadError)&&!ending)void finish('Owned NPC combat native socket closed before completion');});client.on('error',error=>{socketEvent('error',{code:error.code});if(actionWorldRadialCheck&&!ending)void finish('Owned WorldRadial native socket failed before completion');if(actionCombatPresentationCheck&&!ending)void finish('Owned CombatPresentation native socket failed before completion');if(actionAssociateRecordCheck&&!ending)void finish('Owned Associate Record native socket failed before completion');if(actionNpcCombatCheck&&!ending)void finish('Owned NPC combat native socket failed before completion');});
  });
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
- const preworkSources={install,profileDirectory:userDirectory,modsDirectory:startup.settings.modsDirectory,disabledMods:startup.settings.disabledMods??[],cacheDirectory,nativeDirectory:path.join(userDirectory,'nwsync'),helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe')};
+ const movieExecutable = portableData ? path.join(root,'movie','electron.exe') : process.env.NWN_CLIENT_MOVIE_RUNTIME ?? path.join(root,'node_modules','electron','dist','electron.exe');
+ const preworkSources={install,profileDirectory:userDirectory,modsDirectory:startup.settings.modsDirectory,disabledMods:startup.settings.disabledMods??[],cacheDirectory,nativeDirectory:path.join(userDirectory,'nwsync'),helper:path.join(root,'tooling/native/content-reader/nwn-content-reader.exe'),movieExecutable,movieScript:path.join(project,'tools','native-movie-worker.cjs')};
  const ticket=path.join(temporary,'ticket.json');await fs.writeFile(ticket,JSON.stringify({host:'127.0.0.1',port:server.address().port,token,preworkSources,featureSelection:performanceOptions.requested,localCharacterRoots:[path.join(install,'data/lcv'),path.join(vault.directory,'blobs')]}),{flag:'wx'});
- const useInstalledClient=!performanceOptions.nativeRuntime.explicit&&!nativeOverheadClocks&&!process.argv.includes('--native-debugger')&&(!performanceOptions.policy.isolated||startupFeatureCheck);
- const runtimeSelection=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient);
+ const useInstalledClient=Boolean(portableData)||!performanceOptions.nativeRuntime.explicit&&!nativeOverheadClocks&&!process.argv.includes('--native-debugger')&&(!performanceOptions.policy.isolated||startupFeatureCheck);
+ const ordinaryRuntime=(await require('./native-performance-runtime.cjs').selectPerformanceRuntime(project,performanceOptions.runtime))??await require('./native-engine-runtime.cjs').selectNativeRuntime(project,engineRuntime,enginePackage,useInstalledClient,Boolean(portableData));
+ const stockTracy=require('./native-stock-tracy-runtime.cjs');
+ const tracyLaunch=await stockTracy.selectForLaunch(project,ordinaryRuntime,
+  useInstalledClient&&engineRuntime==='editor'&&ordinaryRuntime.kind==='client'&&!portableData,process.env.APPDATA);
+ const {runtime:runtimeSelection,...tracyState}=tracyLaunch;
+ report.stockTracy=tracyState;
  report.engineRuntime=runtimeSelection;
  const runtimeUsesProject=engineRuntime!=='release';
- const executable=runtimeSelection.executable,nativeArgs=[...(runtimeUsesProject?['--path',project]:[]),'--rendering-method','forward_plus','--rendering-driver','vulkan',...(headless?['--headless','--max-fps','60']:scriptFloatingVisual?['--max-fps','60']:[]),'--log-file',path.join(project,'reports',run+'.engine.log'),...(runtimeUsesProject?['--script',directHandoffCheck?'res://tests/native_direct_handoff_world.gd':scriptFloatingVisual?'res://tests/native_ordinary_speech_visual_world.gd':scriptFloatingCheck?'res://tests/native_script_floating_world.gd':'res://native_session_world.gd']:[]),'--',...(engineRuntime==='release'?['--release-entry=res://native_session_world.gd']:[]),'--ticket='+ticket,'--report='+nativeReport,'--profile-control='+path.join(project,'reports',run+'.profile-control.json'),...(creationCheck?['--creation-class='+(arg('creation-class')??'fighter'),'--creation-package='+creationPackage]:[]),...(actionCheck?['--actions-check=true']:[]),...(actionNuiCheck?['--actions-nui-check=true']:[]),...(localCheck&&!directHandoffCheck&&!scriptFloatingOwned?['--settings-check=true']:[]),...((localCheck||actionCheck)?['--render-preferences='+path.join(project,'reports',run+'.settings.cfg'),'--menu-layout='+path.join(project,'reports',run+'.layout.cfg')]:[]),...(nativeProfile?['--profile=true']:[])];
+ const executable=runtimeSelection.executable,nativeArgs=[...(runtimeUsesProject?['--path',project]:[]),'--rendering-method','forward_plus','--rendering-driver','vulkan',...(headless?['--headless','--max-fps','60']:scriptFloatingVisual?['--max-fps','60']:[]),'--log-file',path.join(reportsDirectory,run+'.engine.log'),...(runtimeUsesProject?['--script',directHandoffCheck?'res://tests/native_direct_handoff_world.gd':scriptFloatingVisual?'res://tests/native_ordinary_speech_visual_world.gd':scriptFloatingCheck?'res://tests/native_script_floating_world.gd':'res://native_session_world.gd']:[]),'--',...(engineRuntime==='release'?['--release-entry=res://native_session_world.gd']:[]),'--ticket='+ticket,'--report='+nativeReport,'--profile-control='+path.join(reportsDirectory,run+'.profile-control.json'),...(creationCheck?['--creation-class='+(arg('creation-class')??'fighter'),'--creation-package='+creationPackage]:[]),...(actionCheck?['--actions-check=true']:[]),...(actionNuiCheck?['--actions-nui-check=true']:[]),...(localCheck&&!directHandoffCheck&&!scriptFloatingOwned?['--settings-check=true']:[]),...((localCheck||actionCheck||menuCheck)?['--render-preferences='+path.join(project,'reports',run+'.settings.cfg'),'--menu-layout='+path.join(project,'reports',run+'.layout.cfg')]:[]),...(nativeProfile?['--profile=true']:[])];
+ if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockSecondStoryAbi===2)nativeArgs.push('--stock-second-story-receiver=2');
+ if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoRawViewAbi===2)nativeArgs.push('--stock-raw-ao-view-receiver=2');
+ if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockWaterMsaaAbi===1)nativeArgs.push('--stock-water-msaa-copy=1');
+ if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoOpaqueActors===true)nativeArgs.push('--stock-raw-ao-opaque-actors=1');
+ if(runtimeSelection===ordinaryRuntime&&runtimeSelection.stockAoCombinedDrawAbi===1)nativeArgs.push('--stock-ao-grass-depth=1','--stock-ao-water-tail=1','--stock-ao-keyhole-depth=1');
  if(steadyObservation)nativeArgs.push('--steady-observation-ms=2000');
  if(levelSourceCheck)nativeArgs.push('--level-source-check=true','--level-source-case='+levelSourceName);
  if(nativeOverheadClocks)nativeArgs.push('--native-overhead-clocks=true');
@@ -926,10 +1204,9 @@ async function finish(reason){
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
  if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);
+ if(actionNuiObserverCheck)nativeArgs.push('--actions-nui-observer-version='+actionNuiObserverVersion);
  nativeArgs.push('--preview-directory='+characterPreviewStore.directory);
  if(creationReconnectFrom)nativeArgs.push('--creation-reconnect-report='+report.creationReconnectReference.file,'--creation-reconnect-sha='+report.creationReconnectReference.sha256);
- if(preworkCheckLimit!==undefined)nativeArgs.push('--prework-check-limit='+preworkCheckLimit);
- if(preworkCheckCold)nativeArgs.push('--prepared-cache='+path.join(temporary,'prework-cold'));
  if(recordLoading)nativeArgs.push('--prepared-cache='+path.join(temporary,'prepared'),'--recording=true');
  report.startupScreen=nativeScreen===undefined?null:Number(nativeScreen);
  if(actionEffectsCheck)nativeArgs.push('--actions-effects-check=true');
@@ -963,8 +1240,26 @@ async function finish(reason){
   const socketTrace=boundedCreationTrace?boundedCreationTrace.commands:localCheck&&headless&&process.env.NWN_NATIVE_SOCKET_TRACE==='1'?['bu ws2_32!closesocket ".echo NATIVE_SOCKET_CLOSE;r rcx;k 10;gc"','bu ws2_32!shutdown ".echo NATIVE_SOCKET_SHUTDOWN;r rcx;k 10;gc"']:[];
   report.nativeSocketTrace=socketTrace.length>0;
   await fs.writeFile(commands,[...['av','bpe','0xc0000374','0xc0000409','0xc000001d'].map(value=>`sxe -c "${trap}" ${value}`),...socketTrace,'.echo NATIVE_SESSION_ARMED','g'].join('\n')+'\n',{flag:'wx'});launch='C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe';launchArgs=['-hd','-G','-sins','-y',path.join(project,'.tools'),'-logo',path.join(project,'reports',run+'.cdb.log'),'-cf',commands,executable,...nativeArgs];}
- native=spawn(launch,launchArgs,{cwd:runtimeSelection.directory,windowsHide:true,env:{...process.env,...renderConfiguration.environment},stdio:['ignore','pipe','pipe']});
- native.stdout.on('data',bytes=>{report.nativeOutput=((report.nativeOutput??'')+bytes.toString()).slice(-5000);});native.stderr.on('data',bytes=>{report.engineErrors=((report.engineErrors??'')+bytes.toString()).slice(-12000);if(creationCheck&&/SCRIPT ERROR|Parse Error|^ERROR:/m.test(report.engineErrors))void finish('Owned creation check reported a native engine error');});native.once('error',()=>void finish('Native engine could not start'));native.once('exit',code=>{if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','process:exit',{exitCode:code,ending});report.nativeExit=code;void finish(code===0?null:'Native engine exited with failure');});
+ const noticeEnvironment={
+  NWN_CLIENT_NOTICE_ROOT:root,
+  NWN_CLIENT_NOTICE_NODE_VERSION:process.version,
+  NWN_CLIENT_NOTICE_NODE_DIRECTORY:path.dirname(process.execPath),
+  NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:portableData?'':process.env.NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY??'',
+ };
+ const nativeEnvironment={...process.env,...renderConfiguration.environment,...noticeEnvironment};
+ // Managed profiles never inherit the private rendering oracles from their parent shell.
+ for(const key of Object.keys(nativeEnvironment))if(/^NWN_STOCK_VK_(?:MSAA_4X|SHADOW_PAIR)_ORACLE$/i.test(key))delete nativeEnvironment[key];
+ stockTracy.configureEnvironment(nativeEnvironment,tracyLaunch);
+ delete nativeEnvironment.ELECTRON_RUN_AS_NODE;
+ delete nativeEnvironment.NWN_PRIVATE_NATIVE_NUI_LAYOUT_OWNER;
+ require('./native-stock-log-runtime.cjs').configureStockEngineLogDirectory(nativeEnvironment,{
+  runtimeKind:runtimeSelection.kind,isolatedDirectory:headless||performanceOptions.policy.isolated?temporary:null,
+  settingsDirectory:startup.settingsDirectory,portableData
+ });
+ if(actionNuiObserverCheck)delete nativeEnvironment.NWN_PRIVATE_NATIVE_NUI_LAYOUT_OWNER;
+ else if(privateNuiLayoutRecovery)nativeEnvironment.NWN_PRIVATE_NATIVE_NUI_LAYOUT_OWNER='1';
+ native=spawn(launch,launchArgs,{cwd:runtimeSelection.directory,windowsHide:true,env:nativeEnvironment,stdio:['ignore','pipe','pipe']});
+ native.stdout.on('data',bytes=>{report.nativeOutput=((report.nativeOutput??'')+bytes.toString()).slice(-5000);});native.stderr.on('data',bytes=>{report.engineErrors=((report.engineErrors??'')+bytes.toString()).slice(-12000);if(creationCheck&&/SCRIPT ERROR|Parse Error|^ERROR:/m.test(report.engineErrors))void finish('Owned creation check reported a native engine error');});native.once('error',error=>{report.nativeSpawnError=error.code;void finish('Native engine could not start');});native.once('exit',code=>{if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','process:exit',{exitCode:code,ending});report.nativeExit=code;void finish(code===0?null:'Native engine exited with failure');});
  const runCreationOwnedHelper=observeOnly=>new Promise(resolve=>{
   const helperOutput=path.join(project,'reports',run+(observeOnly?'.owned-cpu-before.json':'.owned-stack-trigger.json'));
   const helper=spawn('pwsh.exe',['-NoProfile','-File',path.join(project,'tools/break-owned-creation-native.ps1'),'-DebuggerProcessId',String(native.pid),'-NativeExecutable',executable,'-ReportFile',nativeReport,'-Output',helperOutput,...(observeOnly?['-ObserveOnly']:[])],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
@@ -1013,13 +1308,14 @@ async function finish(reason){
     })().catch(error=>finish(error.message));
    }
    nativeClockBridge.flush(session,lobby.connection);
-   if(session.resourceResult?.ready&&setupSession!==session){send({kind:'setup',interactive:directHandoffCheck||!localCheck||recordLoading||scriptFloatingVisual,install,moduleName:session.serverInfo?.moduleName??'Multiplayer',serverLabel:`${lobby.endpoint.host}:${lobby.endpoint.port}`,resourceSources:sourceDescriptor(session)});setupSession=session;}
+   if(session.resourceResult?.ready&&setupSession!==session){send({kind:'setup',interactive:directHandoffCheck||!localCheck||recordLoading||scriptFloatingVisual,install,moduleName:session.serverInfo?.moduleName??'Multiplayer',serverLabel:`${lobby.endpoint.host}:${lobby.endpoint.port}`,resourceSources:sourceDescriptor(session),nuiObserverVersion});setupSession=session;}
    if(!catalogReady)return;const area=session.world.registry.get(session.world.areaId)?.state;if(!area?.tiles)return;
    if(rawPending)return;
    const serial=++rawSerial,generation=session.areaGeneration,data={area,objects:[...session.world.registry.objects.values()].map(object=>session.world.entityDisclosures.transportRow(object,{...rawCombat.object(object),nativeActorNameState:session.world.nativeActorNameTransport(object),nativeClockOwner:session.world.nativeClockOwnerTransport(object)})),controlledId:session.world.localObjectId,actorNameHistory:session.world.nativeActorNameHistory(),entry:session.world.entry,time:session.world.time,module:session.world.module,inventory:{inventories:[...session.world.inventories],containers:[...session.world.containers],store:session.world.store,windows:session.world.inventoryWindows.snapshot()},ui:{...playerRosterHeader(session.world),guiPanelAccess:guiPanelHeaderForHost(session.world,generation),scriptTargeting:session.world.scriptTargeting,scriptTargetingData:session.world.scriptTargetingData,party:session.world.party,quickbar:session.world.quickbar,journal:{entries:[...session.world.journal.entries],worldEntries:[...session.world.journal.worldEntries],loaded:session.world.journal.loaded},barter:session.world.barter,mapPins:[...session.world.mapPins]}};
    data.ui.partyInviteNotice=session.world.partyInviteNotice;
    data.ui.playerAttitudes=[...session.world.playerAttitudes];
    data.ui.partyListRevision=session.world.partyListRevision;
+   data.ui.spellTargetingOverrides=Object.fromEntries(session.world.spellTargetingOverrides);
    const changed=worldDeltas.plan({serial,generation,data,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse});
    if(!changed)return;
    report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
@@ -1035,6 +1331,6 @@ async function finish(reason){
  },200);
  console.log('DIRECT NATIVE GODOT · protocol-only host · no automatic server connection');
  report.bootStage='native-launched';clearInterval(startupStatus);
- if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),preworkCheckLimit===undefined?20000:240000);deadline.unref();}
+ if(menuCheck){const deadline=setTimeout(()=>void finish('Native menu check timed out'),20000);deadline.unref();}
  if(localCheck){const deadline=setTimeout(()=>void finish('Native localhost check timed out'),(directHandoffCheck||actionCheck||creationCheck||levelSourceCheck||scriptFloatingOwned?360000:120000)*localCycles);deadline.unref();}
 })().catch(error=>void finish(error.message));

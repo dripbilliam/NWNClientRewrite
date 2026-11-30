@@ -3,6 +3,7 @@ extends Control
 # own their actions, not asset decoding, source button styling or scope guards.
 signal prepared
 const Assets=preload("res://systems/native_data/asset_service.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
 var frame
 var text_owner
 var assets
@@ -16,6 +17,10 @@ var plan: Dictionary={}
 var buttons: Dictionary={}
 var scope: Array=[]
 var held: Dictionary={}
+var button_capture:=ModalButtons.new()
+var pointer_button: BaseButton:
+	get:return button_capture.held_button
+var scrollbar_captures: Dictionary={}
 var revision:=0
 var started:=false
 var layout_ready:=false
@@ -27,6 +32,8 @@ var modal_owner_kind:=""
 var modal_owner_lifetime:=0
 var modal_owner_ticket: Dictionary={}
 var modal_input=preload("res://systems/native_data/modal_lease.gd").new()
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:button_capture.cancel()
 func configure(painter,text,catalog,cache_path: String) -> void:
 	frame=painter;text_owner=text;mouse_filter=Control.MOUSE_FILTER_STOP;hide()
 	assets=Assets.new();add_child(assets);assets.maximum_workers=2;assets.configure(catalog);assets.cache_directory=cache_path;assets.completed.connect(received)
@@ -62,8 +69,22 @@ func caption(entry: Dictionary) -> String:
 	return text_owner.raw({"strRef":ref}) if ref!=4294967295 else str(value.get("AurString_Text",""))
 func make_button(tag: String,entry: Dictionary,parent: Control=null,radio: bool=false) -> Button:
 	var button: Button=frame.create_button(entry,self if parent==null else parent,models,radio);buttons[tag]=button;frame.button_caption(button,caption(entry))
-	button.button_down.connect(capture.bind(tag));button.pressed.connect(invoke.bind(tag));return button
+	button.button_down.connect(capture.bind(tag));button.pressed.connect(invoke.bind(tag))
+	button_capture.bind(button,available)
+	return button
 func available() -> bool:return not closed and wanted and is_visible_in_tree() and (not is_instance_valid(modal_owner_order) or modal_owner_order.admits(modal_owner_ticket))
+func register_scrollbar_capture(control: Control) -> void:
+	var id:=control.get_instance_id()
+	if scrollbar_captures.has(id): return
+	scrollbar_captures[id]=weakref(control)
+	control.tree_exiting.connect(func():scrollbar_captures.erase(id),CONNECT_ONE_SHOT)
+func has_pointer_capture() -> bool:
+	if not available(): return false
+	if button_capture.active():return true
+	for capture: WeakRef in scrollbar_captures.values():
+		var bar: Control=capture.get_ref()
+		if is_instance_valid(bar) and bar.has_pointer_capture(): return true
+	return false
 func capture(tag: String) -> void:
 	if available():held[tag]={"revision":revision,"scope":scope.duplicate()}
 func valid_press(tag: String) -> bool:
@@ -97,7 +118,10 @@ func retire_modal_owner() -> void:
 	modal_owner_ticket.clear()
 	modal_input.active=false;modal_input.ticket={};modal_input.update_input()
 func retire_input() -> void:
-	revision+=1;held.clear()
+	button_capture.cancel();revision+=1;held.clear()
+	for capture: WeakRef in scrollbar_captures.values():
+		var bar: Control=capture.get_ref()
+		if is_instance_valid(bar): bar.cancel_drag();bar.stop_repeat()
 	for button in buttons.values():
 		if not is_instance_valid(button):continue
 		var disabled: bool=button.disabled;button.disabled=true;button.disabled=disabled

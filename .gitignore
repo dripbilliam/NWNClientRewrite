@@ -19,10 +19,13 @@ __pycache__/
 *.dmp
 *.pcap
 *.pcapng
+*_test.gd
+*.test.js
 captures/
 backups/
 runtime-logs/
 tooling/native/
+godot-client/tests
 stock-render-tree/
 docs/
 *.gar

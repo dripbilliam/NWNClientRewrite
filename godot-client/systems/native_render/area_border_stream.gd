@@ -6,9 +6,11 @@ const Assets=preload("res://systems/native_data/asset_service.gd")
 const Loader=preload("res://systems/native_render/area_border_loader.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const EnvironmentShadowCasters=preload("res://systems/native_render/native_environment_shadow_casters.gd")
 var assets
 var loader
 var pool
+var environment_shadow_casters: EnvironmentShadowCasters
 var scope: Array=[]
 var generation:=0
 var loader_ticket:=-1
@@ -141,6 +143,8 @@ func publish()->void:
 		if not is_instance_valid(instance):stats.failed+=1
 		else:
 			add_child(instance);instance.position=row.position;instance.rotation.y=float(row.orientation)*PI/2
+			if environment_shadow_casters!=null:
+				environment_shadow_casters.track_border_model(instance,bundles[name].value)
 			instance.set_meta("native_area_border_index",index);instance.set_meta("native_area_border_scope",scope.duplicate());instances[index]=instance;stats.published+=1
 		if pool.has_method("publication_finished"):pool.publication_finished(unit)
 		if groups[name].is_empty():ready_models.erase(name);groups.erase(name);bundles.erase(name);templates.erase(name)
@@ -171,6 +175,7 @@ func worker_tasks()->Array:
 func begin_retirement()->void:
 	if retiring:return
 	retiring=true;generation+=1;hide();set_process(false);waiting.clear();requests.clear();ready_models.clear()
+	environment_shadow_casters=null
 	if is_instance_valid(loader):loader.retire_scope()
 	if is_instance_valid(assets):assets.retire_scope();assets.set_process(false)
 	retire_keys=instances.keys();retire_template_keys=templates.keys()

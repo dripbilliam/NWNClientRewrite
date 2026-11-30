@@ -2,7 +2,7 @@ extends RefCounted
 # Explicit input-polling backend only. The existing Focus owner/history solver
 # retain membership policy, native selection/fades and renderer publication.
 const CanonicalWriter=preload("res://systems/native_render/model_point_light.gd")
-const CANONICAL_WRITER_SHA:="554f168dac6f090e64587e400ba9b2842d9da5d28b6af1b7f9dccc82e36eb622"
+const CANONICAL_WRITER_SHA:="cda8589e4fe42454267b337add7c2130137e9ff248917bb5f661b5981cc94c5b"
 const REVISION:="production-light-input-selection-v1"
 const NATIVE_CLASS:=&"NwnBuiltinLightInputRegistry"
 const FLAG:="--light-input-registry="

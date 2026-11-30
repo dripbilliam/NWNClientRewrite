@@ -162,7 +162,10 @@ func draw_static(light: Light, build_volume: bool, camera: Vector3, focus_z: flo
 func release() -> void:
 	if _rd != null:
 		for index in range(_resources.size() - 1, -1, -1):
-			_rd.free_rid(_resources[index])
+			var resource := _resources[index]
+			if resource != _framebuffer or _rd.framebuffer_is_valid(_framebuffer):
+				_rd.free_rid(resource)
+	_framebuffer = RID()
 	_resources.clear()
 	_plane_buffers.clear()
 	_local_plane_arrays.clear()
@@ -179,6 +182,12 @@ static func volume_stencil(depth_fail: bool) -> RDPipelineDepthStencilState:
 	state.back_op_compare = RenderingDevice.COMPARE_OP_ALWAYS
 	state.front_op_write_mask = 0xff
 	state.back_op_write_mask = 0xff
+	state.front_op_fail = RenderingDevice.STENCIL_OP_KEEP
+	state.back_op_fail = RenderingDevice.STENCIL_OP_KEEP
+	state.front_op_pass = RenderingDevice.STENCIL_OP_KEEP
+	state.back_op_pass = RenderingDevice.STENCIL_OP_KEEP
+	state.front_op_depth_fail = RenderingDevice.STENCIL_OP_KEEP
+	state.back_op_depth_fail = RenderingDevice.STENCIL_OP_KEEP
 	if depth_fail:
 		state.front_op_depth_fail = RenderingDevice.STENCIL_OP_DECREMENT_AND_CLAMP
 		state.back_op_depth_fail = RenderingDevice.STENCIL_OP_INCREMENT_AND_CLAMP

@@ -49,7 +49,8 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 			recorded_stats.overlap={"thread_started":bool(recorded.stats.overlap_thread_started),"validation_us":int(recorded.stats.get("overlap_validation_us",0)),"seal_us":int(recorded.stats.get("overlap_seal_us",0)),"join_us":int(recorded.stats.get("overlap_join_us",0)),"packed_mount_us":int(recorded.stats.get("overlap_packed_mount_us",0)),"bindings_us":int(recorded.stats.get("overlap_packed_bindings_us",0)),"start_error":int(recorded.stats.get("overlap_start_error",0))}
 		return {"catalog":recorded,"error":"" if accepted else recorded.failure,"stats":recorded_stats}
 	var install:=str(sources.get("install",""))
-	if not install.is_absolute_path() or not catalog.mount_install(install,str(sources.get("language","en"))): return {"catalog":catalog,"error":catalog.failure if not catalog.failure.is_empty() else "Native install path is unavailable"}
+	var language:=str(sources.get("language","en"))
+	if not install.is_absolute_path() or not catalog.mount_install(install,language): return {"catalog":catalog,"error":catalog.failure if not catalog.failure.is_empty() else "Native install path is unavailable"}
 	phases.installed_ms=(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	stop=stopped(guard,catalog,began,"installed"); if not stop.is_empty(): return stop
 	var archives: Variant=sources.get("archives",[]); var manifests: Variant=sources.get("nwsync",[])
@@ -93,12 +94,26 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 		index+=1
 	phases.manifests_ms=(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	var profile:=str(sources.get("profileDirectory","")); var portraits: Array=[]; var overrides: Array=[]
+	var music: Array[String]=[]
+	var ambient: Array[String]=[]
 	if not profile.is_empty():
 		if not profile.is_absolute_path(): return {"catalog":catalog,"error":"Native profile directory must be absolute"}
 		portraits.append(profile.path_join("portraits")); overrides.append(profile.path_join("override"))
+		music.append(profile.path_join("music"))
+		ambient.append(profile.path_join("ambient"))
+	music.append(install.path_join("data/mus"))
+	ambient.append(install.path_join("data/amb"))
+	if language!="en": overrides.append(install.path_join("lang").path_join(language).path_join("data/ovr"))
 	overrides.append_array([install.path_join("ovr"),install.path_join("override")])
 	for selected in roots:
 		portraits.append(str(selected.directory).path_join("portraits")); overrides.append(str(selected.directory).path_join("override"))
+		music.append(str(selected.directory).path_join("music"))
+		ambient.append(str(selected.directory).path_join("ambient"))
+	# Strict BMU lookup keeps archives and overrides ahead of loose music.
+	# An unavailable optional music directory must not prevent entry.
+	for number in music.size():
+		stop=stopped(guard,catalog,began,"music"); if not stop.is_empty(): return stop
+		catalog.mount_directory(music[number],990000-number,[8])
 	if not catalog.mount_directory(install.path_join("data/prt"),90000000,[3,2033],"portraitsinstall"): return {"catalog":catalog,"error":catalog.failure}
 	for number in portraits.size():
 		stop=stopped(guard,catalog,began,"portraits"); if not stop.is_empty(): return stop
@@ -110,6 +125,7 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 	phases.overrides_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	stop=stopped(guard,catalog,began,"resource index"); if not stop.is_empty(): return stop
 	var index_stats:=catalog.build_resource_index()
+	catalog.mount_ambient_audio(ambient)
 	stop=stopped(guard,catalog,began,"publication"); if not stop.is_empty(): return stop
 	# Original source reads fall through to the catalog's selected archive and
 	# session store on demand. Only explicit diagnostics preload every icon.

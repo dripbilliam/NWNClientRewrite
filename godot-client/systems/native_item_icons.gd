@@ -26,6 +26,7 @@ var deferred_models: Array=[]
 var maximum_deferred_models:=4096
 var textures: Dictionary={}
 var queue: Array=[]
+var priority_item_keys: Dictionary={}
 var viewport: SubViewport
 var stage: Node3D
 var camera: Camera3D
@@ -56,6 +57,9 @@ func configure(source,cache_path: String) -> void:
 	catalog=source; ui_assets=source.ui_asset_owner() if source!=null and source.has_method("ui_asset_owner") else null
 	pool.unshaded=true; pool.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(catalog); assets.cache_directory=cache_path; assets.completed.connect(prepared)
+	# This viewport retains its own texture identities. Asset scheduling can
+	# still use an enclosing world completion owner independently.
+	assets.palette_publication_pool=pool
 	viewport=SubViewport.new(); viewport.own_world_3d=true; viewport.transparent_bg=true; viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED; viewport.msaa_3d=Viewport.MSAA_4X; add_child(viewport)
 	stage=Node3D.new(); viewport.add_child(stage); camera=Camera3D.new(); camera.projection=Camera3D.PROJECTION_ORTHOGONAL; camera.keep_aspect=Camera3D.KEEP_HEIGHT; camera.near=0.1; camera.far=200; stage.add_child(camera); camera.current=true
 	# Compositor callbacks are supported only by RD renderers. Keep the old
@@ -70,6 +74,8 @@ func session_ui_owner():
 	# The explicit disk-prework renderer erases each completed live image. It must
 	# not turn a 3,819-image bake into an unbounded session GPU residency job.
 	return ui_assets if ui_assets!=null and is_instance_valid(assets) and not assets.prework_write else null
+func set_stock_plt_shader_enabled(enabled: bool) -> bool:
+	return pool.set_stock_plt_shader_enabled(enabled)
 func request(item: Dictionary,tables: Dictionary,gender: int=0) -> String:
 	last_request_error=""
 	var decoder:=Plan.new(); var plan:=decoder.plan(item,tables,gender)
@@ -86,6 +92,19 @@ func request(item: Dictionary,tables: Dictionary,gender: int=0) -> String:
 	var id: int=assets.request(str(selected.model),2002,"gui-icon-v1",{"icon_layers":selected.layers,"icon_descriptor":["item",key],"gui_texture_info":GuiTextureInfo.REVISION})
 	if id<0: last_request_error=assets.failure; stats.errors.append(assets.failure); return ""
 	requests[id]=key; pending[key]=true; stats.requested+=1; return key
+func prioritize_item_icons(keys: Dictionary) -> void:
+	priority_item_keys=keys
+	var ids: Array=[]
+	for id in requests:
+		var key: Variant=requests[id]
+		if key is String and keys.has(key): ids.append(id)
+	if not ids.is_empty(): assets.prioritize(ids)
+
+func next_icon_draw_index() -> int:
+	if not priority_item_keys.is_empty():
+		for index in queue.size():
+			if priority_item_keys.has(queue[index].key): return index
+	return 0
 static func model_key(name: String,clip: String="up",overrides: Dictionary={},turn: int=0,texture_layer: String="",poses: Array=[],render_region: Rect2=Rect2()) -> String:
 	return "gui:"+name.to_lower()+":"+clip+(":"+Cache.digest(var_to_bytes([overrides,turn,texture_layer])) if not overrides.is_empty() or turn!=0 or not texture_layer.is_empty() else "")+(":pose:"+Cache.digest(var_to_bytes(poses)) if not poses.is_empty() else "")+(":region:"+Cache.digest(var_to_bytes(render_region)) if render_region!=Rect2() else "")
 func request_model(name: String,clip: String="up",overrides: Dictionary={},turn: int=0,texture_layer: String="",poses: Array=[],render_region: Rect2=Rect2()) -> String:
@@ -146,7 +165,7 @@ func _process(_delta: float) -> void:
 	Timing.finish("callback_icons",began)
 func _profile_process(_delta: float) -> void:
 	pump_models()
-	if not closed and not active and not queue.is_empty() and pending_gui_snapshots.size()<MAX_PENDING_GUI_SNAPSHOTS: draw_icon(queue.pop_front())
+	if not closed and not active and not queue.is_empty() and pending_gui_snapshots.size()<MAX_PENDING_GUI_SNAPSHOTS: draw_icon(queue.pop_at(next_icon_draw_index()))
 	_refresh_processing()
 func draw_icon(job: Dictionary) -> void:
 	active=true

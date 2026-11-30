@@ -2,6 +2,7 @@ extends Node
 # Original programmatic in-game chat dialog, over received reply ownership.
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/conversation_layout.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const Text=preload("res://systems/server_text.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
 const ViewportFit=preload("res://tools/native_parity/ui/conversation_viewport.gd")
@@ -37,6 +38,8 @@ var canvas_space: Dictionary={}
 var portrait_key:=""
 var fallback_portrait_preload:=StyleBoxTexture.new()
 var rendered_serial:=-1
+var dialog_font:=Plan.FONT
+var dialog_font_pinned:=false
 func configure(owner,catalog,cache_path: String) -> void:
 	ui=owner; view=ui.conversation; view.native_skin=self; frame=ui.inventory.frame_skin
 	view.modal_order=ui.modal_order
@@ -50,6 +53,7 @@ func configure(owner,catalog,cache_path: String) -> void:
 		jobs[id]=name
 	if frame.fonts.has_method("request"):
 		frame.fonts.request(Plan.FONT); frame.fonts.request("fnt_galahad14")
+		if is_instance_valid(ui.get("popup_options")): frame.fonts.request(DialogFont.font_name(true))
 	# Warm the installed fallback without creating a control outside the dialogue.
 	frame.art.bind(fallback_portrait_preload,frame.art.portrait_resource(FALLBACK_PORTRAIT))
 func _process(_delta: float) -> void:
@@ -103,6 +107,12 @@ func activate() -> void:
 	changed("dialog-replies")
 func changed(kind: String) -> void:
 	if closed or not layout_ready: return
+	if view.opened and not dialog_font_pinned:
+		dialog_font_pinned=true
+		var options=ui.get("popup_options")
+		if is_instance_valid(options):
+			dialog_font=DialogFont.font_name(bool(options.values.get(DialogFont.KEY,DialogFont.DEFAULT)))
+			frame.fonts.bind(view.body,dialog_font)
 	if kind in ["dialog-entry","dialog-replies","dialog-selected"]:
 		for index in view.replies.get_child_count(): style_reply(index)
 		geometry.clear(); background_key=""
@@ -111,7 +121,7 @@ func changed(kind: String) -> void:
 	refresh_speaker()
 	view.present_if_ready()
 func font_loaded(name: String) -> void:
-	if name in [Plan.FONT,"fnt_galahad14"]:
+	if name in [dialog_font,"fnt_galahad14"]:
 		metrics.clear();reply_metrics_dirty=true
 		if view.opened and not view.visible: view.call_deferred("present_if_ready")
 func style_reply(index: int) -> void:
@@ -121,8 +131,8 @@ func style_reply(index: int) -> void:
 	for connection in label.resized.get_connections(): label.resized.disconnect(connection.callable)
 	button.custom_minimum_size=Vector2(331,0); button.focus_mode=Control.FOCUS_NONE
 	for state in ["normal","hover","pressed","disabled","focus"]: button.add_theme_stylebox_override(state,StyleBoxEmpty.new())
-	label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); label.position=Vector2(20,0); label.custom_minimum_size=Vector2(311,0); label.size=Vector2(311,0); label.size_flags_horizontal=0; label.fit_content=true; label.scroll_active=false;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; frame.font_style(label,{"AurString_Font":Plan.FONT,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
-	var number:=Label.new(); button.add_child(number); number.position=Vector2.ZERO; number.size=Vector2(16,20); number.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT; number.vertical_alignment=VERTICAL_ALIGNMENT_TOP; number.mouse_filter=Control.MOUSE_FILTER_IGNORE; number.text=str(index+1)+"."; frame.font_style(number,{"AurString_Font":Plan.FONT,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
+	label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); label.position=Vector2(20,0); label.custom_minimum_size=Vector2(311,0); label.size=Vector2(311,0); label.size_flags_horizontal=0; label.fit_content=true; label.scroll_active=false;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; frame.font_style(label,{"AurString_Font":dialog_font,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
+	var number:=Label.new(); button.add_child(number); number.position=Vector2.ZERO; number.size=Vector2(16,20); number.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT; number.vertical_alignment=VERTICAL_ALIGNMENT_TOP; number.mouse_filter=Control.MOUSE_FILTER_IGNORE; number.text=str(index+1)+"."; frame.font_style(number,{"AurString_Font":dialog_font,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
 	button.set_meta("native_dialog_number",number)
 	var bound: int=view.serial
 	label.resized.connect(func():if not closed and view.serial==bound and is_instance_valid(button):reply_metrics_dirty=true)
@@ -218,7 +228,7 @@ func art_failure() -> String:
 	if not failure.is_empty(): return failure
 	var fonts_failed: Variant=frame.fonts.get("failed")
 	if fonts_failed is Dictionary:
-		for name in [Plan.FONT,"fnt_galahad14"]:
+		for name in [dialog_font,"fnt_galahad14"]:
 			if fonts_failed.has(name): return "Original conversation font could not be prepared: "+name
 	var art_failures: Variant=frame.art.get("failed")
 	if art_failures is Dictionary and not background_key.is_empty() and art_failures.has(background_key): return "Original conversation artwork could not be prepared: "+background_key
@@ -229,7 +239,7 @@ func display_ready() -> bool:
 	if closed or not failure.is_empty() or not layout_ready or rendered_serial!=view.serial or geometry.is_empty() or background_key.is_empty(): return false
 	var font_map: Variant=frame.fonts.get("fonts")
 	if font_map is Dictionary:
-		for name in [Plan.FONT,"fnt_galahad14"]:
+		for name in [dialog_font,"fnt_galahad14"]:
 			if not font_map.has(name): return false
 	if not frame.art.textures.has(background_key) or background.texture!=frame.art.textures[background_key]: return false
 	var shared_owner: Variant=frame.art.get("ui_assets")

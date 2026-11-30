@@ -1,6 +1,7 @@
 extends "res://systems/draggable_panel.gd"
 
 const Text = preload("res://systems/server_text.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
 var state: Dictionary = {}
 var body: VBoxContainer
 var portrait: TextureRect
@@ -13,15 +14,33 @@ var admission_pending:=false
 var admission_failure:=""
 var admission_notice: Label
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
+var button_capture:=ModalButtons.new()
 func set_modal_order(order,surfaces=null,canvas: CanvasLayer=null) -> void:
 	modal_lease.configure(self,order,surfaces,canvas);modal_lease.bind_input(self)
 	if not visibility_changed.is_connected(modal_visibility_changed):visibility_changed.connect(modal_visibility_changed)
+	if not modal_lease.admission_changed.is_connected(modal_admission_changed):modal_lease.admission_changed.connect(modal_admission_changed)
 	if visible and not state.is_empty():modal_lease.activate([],"other",superseded_modal_owner)
 func modal_visibility_changed() -> void:
+	if not is_visible_in_tree():reset_pointer_capture()
 	if not visible:modal_lease.retire()
+func modal_admission_changed(admitted: bool) -> void:
+	if not admitted:reset_pointer_capture()
+func bind_pointer_button(button: BaseButton) -> void:
+	button_capture.bind(button,allows_pointer_capture)
+func allows_pointer_capture() -> bool:
+	return is_visible_in_tree() and not state.is_empty() and not admission_pending and modal_lease.admits()
+func has_pointer_capture() -> bool:
+	if not allows_pointer_capture():return false
+	return button_capture.active() or is_instance_valid(native_skin) and native_skin.has_scrollbar_pointer_capture()
+func reset_pointer_capture() -> void:
+	button_capture.cancel()
+	if is_instance_valid(native_skin):native_skin.reset_scrollbar_pointer_capture()
 func superseded_modal_owner(_ticket: Dictionary) -> void:reset()
 func close_modal_owner() -> void:modal_lease.close()
 func _exit_tree() -> void:close_modal_owner()
+func _notification(what: int) -> void:
+	super(what)
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:reset_pointer_capture()
 
 func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	configure("Examine", "local-examine", Vector2(90, 90), storage)
@@ -46,10 +65,13 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	close.focus_mode = Control.FOCUS_NONE
 	close.pressed.connect(hide)
 	content.add_child(close)
+	bind_pointer_button(close_button)
+	bind_pointer_button(close)
 	admission_notice=Label.new();add_child(admission_notice);admission_notice.position=Vector2(20,20);admission_notice.size=Vector2(520,64);admission_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;admission_notice.mouse_filter=Control.MOUSE_FILTER_IGNORE;admission_notice.hide()
 	reset()
 
 func reset() -> void:
+	reset_pointer_capture()
 	modal_lease.retire()
 	if native_skin!=null:native_skin.cancel_art_admission()
 	dragging=false

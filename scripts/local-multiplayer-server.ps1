@@ -3,12 +3,51 @@ param(
     [ValidateRange(1024,65535)][int]$Port = 5121,
     [ValidatePattern('^[A-Za-z0-9 _-]+$')][string]$Module = 'Prelude',
     [string]$NWSyncUrl = '',
-    [ValidatePattern('^$|^[a-f0-9]{40}$')][string]$NWSyncHash = ''
+    [ValidatePattern('^$|^[a-f0-9]{40}$')][string]$NWSyncHash = '',
+    [ValidateRange(0.01, 0.8)][double]$ResmanMaxMemoryUsage,
+    [ValidateRange(1, 1000)][int]$TwoDAEngineCacheSize,
+    [ValidateRange(1, 1000)][int]$TwoDAUserCacheSize,
+    [bool]$UseThreadedTimers,
+    [ValidateRange(1, 1000)][int]$ThreadedTimersResolution
 )
 $ErrorActionPreference = 'Stop'
 $serverWorkspace = Split-Path $PSScriptRoot -Parent
 $serverHome = [IO.Path]::GetFullPath((Join-Path $serverWorkspace 'runtime-logs/local-multiplayer-server'))
 $serverExecutable = [IO.Path]::GetFullPath((Join-Path $serverWorkspace '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
+function New-LocalServerTuningLaunch([string]$Executable, [string[]]$Arguments, [System.Collections.IDictionary]$Settings) {
+    # The original server maps config dots and hyphens to underscores for
+    # NWN_CONFIG_SET_. Use its typed startup config with child-only scope.
+    $keys = @{
+        ResmanMaxMemoryUsage = 'server_tweaks_resman_max_memory_usage'
+        TwoDAEngineCacheSize = 'server_tweaks_2da_engine_cache_size'
+        TwoDAUserCacheSize = 'server_tweaks_2da_user_cache_size'
+        UseThreadedTimers = 'server_tweaks_use_threaded_timers'
+        ThreadedTimersResolution = 'server_tweaks_threaded_timers_resolution'
+    }
+    $overrides = @{}
+    foreach ($option in $keys.Keys) {
+        if ($Settings.ContainsKey($option)) {
+            $value = $Settings[$option]
+            $overrides['NWN_CONFIG_SET_' + $keys[$option]] = if ($value -is [bool]) {
+                $value.ToString().ToLowerInvariant()
+            } else {
+                $value.ToString('G', [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+    }
+    if ($overrides.Count -eq 0) { return $null }
+    $start = [Diagnostics.ProcessStartInfo]::new($Executable, ($Arguments -join ' '))
+    $start.WorkingDirectory = Split-Path $Executable
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $start.EnvironmentVariables['NWN_DO_NOT_NAT_PUNCH'] = '1'
+    foreach ($name in $overrides.Keys) {
+        $start.EnvironmentVariables[$name] = $overrides[$name]
+    }
+    return $start
+}
+
 function Get-OwnedServer {
     Get-CimInstance Win32_Process -Filter "Name = 'nwserver.exe'" |
         Where-Object { $_.ExecutablePath -eq $serverExecutable -and $_.CommandLine -and $_.CommandLine.Contains('"' + $serverHome + '"') }
@@ -40,12 +79,17 @@ enabled = false
         if($repository.Scheme-ne'http' -or $repository.Host-ne'127.0.0.1' -or $repository.UserInfo -or $repository.Query -or $repository.Fragment -or -not $NWSyncHash){throw 'Owned NWSync fixture must use an explicit loopback HTTP repository and manifest hash'}
         $serverArguments+=@('-nwsyncurl',$repository.AbsoluteUri,'-nwsynchash',$NWSyncHash,'-reloadwhenempty','0')
     }
-    $serverPreviousNat = [Environment]::GetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', 'Process')
-    try {
-        [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', '1', 'Process')
-        $serverProcess = Start-Process -FilePath $serverExecutable -WorkingDirectory (Split-Path $serverExecutable) -ArgumentList $serverArguments -WindowStyle Hidden -PassThru
-    } finally {
-        [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', $serverPreviousNat, 'Process')
+    $serverStart = New-LocalServerTuningLaunch $serverExecutable $serverArguments $PSBoundParameters
+    if ($null -ne $serverStart) {
+        $serverProcess = [Diagnostics.Process]::Start($serverStart)
+    } else {
+        $serverPreviousNat = [Environment]::GetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', 'Process')
+        try {
+            [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', '1', 'Process')
+            $serverProcess = Start-Process -FilePath $serverExecutable -WorkingDirectory (Split-Path $serverExecutable) -ArgumentList $serverArguments -WindowStyle Hidden -PassThru
+        } finally {
+            [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', $serverPreviousNat, 'Process')
+        }
     }
     Write-Output "Started installed NWN server PID $($serverProcess.Id); requested module $Module on UDP $Port."
     Write-Output "Profile: $serverHome"

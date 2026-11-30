@@ -35,7 +35,7 @@ func configure(world: Node,scope: Dictionary,area: Dictionary,ports: Dictionary)
 		if not ports.get(key) is Callable or not ports[key].is_valid():return _unavailable("required-owner-port-unavailable/"+key)
 	_world=weakref(world);_scope=normalized;_ports=ports.duplicate();_closed=false
 	_owner=Reveal.new()
-	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"tile_center":_tile_center,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
+	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
 	if not result.available:
 		_owner.close();_owner=null;_world=null;_scope={};_ports={};_closed=true
 	return result
@@ -235,6 +235,21 @@ func capture_shadow_model(id: int,lifetime: Array) -> Dictionary:
 	_shadow_models[id]={"lifetime":lifetime.duplicate(true),"instance":weakref(instance),"parts":endpoints}
 	return {"available":true,"accepted":true,"parts":endpoints.size()}
 
+func shadow_model_state(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired") == true or _source(id, lifetime).is_empty():
+		return {"available": false}
+	var model: Dictionary = _shadow_models.get(id, {})
+	var world := _current()
+	if model.is_empty() or model.lifetime != lifetime or model.instance.get_ref() != instance:
+		return {"available": false}
+	if world == null or world.get("instances").get(id) != instance or world.get("installed").get(id) != world.get("desired")[id].key:
+		return {"available": false}
+	var state: Dictionary = _reveal_shadow.get(id, {})
+	# CNWCObject initializes F4 to one at 0x140761941. Only an admitted
+	# native reveal setter updates the scoped value for this object lifetime.
+	var revealed: bool = state.get("revealed", true) if state.get("lifetime") == lifetime else true
+	return {"available": true, "revealed": revealed}
+
 func set_native_shadow(id: int,lifetime: Array,enabled: bool) -> Dictionary:
 	if _source(id,lifetime).is_empty() or not _shadow_models.has(id):return _unavailable("cold-shadow-model-baseline-unavailable",id)
 	var record: Dictionary=_shadow_models[id];var instance: Node3D=record.instance.get_ref();var world:=_current()
@@ -285,6 +300,9 @@ func receive_wire(frame: Dictionary) -> Dictionary:
 
 func set_native_gates(id: int,lifetime: Array,temporary104: Variant,blocked108: Variant) -> Dictionary:
 	return _owner.set_native_gates(id,lifetime,temporary104,blocked108) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
+
+func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
+	return _owner.creature_wind_phase(id, lifetime, instance) if _owner != null and not _closed else -1
 
 func set_area_flags(flags: Variant) -> Dictionary:
 	return _owner.set_area_flags(flags) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")

@@ -1,9 +1,32 @@
 extends RefCounted
-# Original item Examine140899040 ordering and TLK/2DA presentation only.
+# Original Examine ordering and TLK/2DA presentation.
 # Never computes identification, cost, charges, properties or use permission.
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const Item=preload("res://systems/native_data/item_icon.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
+# Exact float32 constants used by stock 0x1407f0e50.
+const FRACTIONAL_RATING_THRESHOLDS=[0.15000000596046448,0.20000000298023224,0.30000001192092896,0.44999998807907104]
+
+static func challenge_rating(message: Dictionary,text,actor_id: int) -> Dictionary:
+	var rating: Variant=message.get("challengeRating")
+	if not (rating is int or rating is float) or not is_finite(float(rating)) or rating==-1.0: return {}
+	var classes: Variant=text.objects.get(actor_id,{}).get("replicated",{}).get("stats",{}).get("classes")
+	if not classes is Array: return {}
+	var level:=0
+	for row: Dictionary in classes.slice(0,8): level+=int(row.get("level",0))&255
+	# Stock 0x1407f0e50 compares float32 thresholds and uses the local
+	# creature's summed class-level byte. The raw disclosure stays intact.
+	var score:=1
+	if rating>=1.0:
+		score=int(rating)+5
+	else:
+		for threshold in FRACTIONAL_RATING_THRESHOLDS:
+			if rating<threshold: break
+			score+=1
+	var excess:=score-(level&255)
+	var category:=0 if excess<0 else mini(6,1+(excess>>1))
+	return {"name":text.raw({"strRef":0x1428}),"rich":text.rich({"strRef":0x1910+category},int(message.targetId))}
+
 static func string_ref(value: Variant) -> int: return Item.number(value,4294967295)
 static func cell(row: Dictionary,column: String) -> Variant:
 	for key in row:

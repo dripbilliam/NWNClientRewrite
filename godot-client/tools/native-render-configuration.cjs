@@ -48,20 +48,29 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
   maximumLights=Number(requestedMaximum??32);
   if(String(requestedMaximum??32).trim()===''||!Number.isInteger(maximumLights)||maximumLights<0||maximumLights>128)throw Error('Invalid native maximum lights');
   args.push('--native-light-history','--native-max-lights='+maximumLights);
+  if(requestedMaximum===undefined)args.push('--native-max-lights-preference=true');
  }
  if(surface==='true'){
   args.push('--native-surface-output=true');
   // Match the original client's enabled high-contrast/vibrance stages. Gamma
   // alone can fix brightness while leaving this room's colors visibly flat.
-  const tonalDefaults=profile==='gameplay'?{mask:'28',midpoint:'.4',intensity:'.15',vibrance:'.7'}:{};
+  const tonalDefaults=profile==='gameplay'?{mask:'29',midpoint:'.4',intensity:'.15',vibrance:'.7'}:{};
+  const stockPreferenceFields=[];
   for(const field of ['mask','midpoint','intensity','vibrance']){
-   const value=arg('native-postprocess-'+field)??env['NWN_NATIVE_POSTPROCESS_'+field.toUpperCase()]??tonalDefaults[field];
+   const override=arg('native-postprocess-'+field)??env['NWN_NATIVE_POSTPROCESS_'+field.toUpperCase()];
+   const value=override??tonalDefaults[field];
    if(value!==undefined){
     const numeric=Number(value);
-    if(String(value).trim()===''||!Number.isFinite(numeric)||!Number.isFinite(Math.fround(numeric))||(field==='mask'&&(!Number.isInteger(numeric)||numeric<0||numeric>28||(numeric&~28)!==0)))throw Error('Invalid native postprocess '+field);
+    if(String(value).trim()===''||!Number.isFinite(numeric)||!Number.isFinite(Math.fround(numeric))||(field==='mask'&&(!Number.isInteger(numeric)||numeric<0||numeric>61||(numeric&~61)!==0)))throw Error('Invalid native postprocess '+field);
     args.push('--native-postprocess-'+field+'='+numeric);postprocess[field]=numeric;
+    if(override===undefined)stockPreferenceFields.push(field);
    }
   }
+  if(profile==='gameplay'){
+   stockPreferenceFields.push('force_pass');
+   if(stockPreferenceFields.includes('mask'))stockPreferenceFields.push('dof');
+  }
+  if(stockPreferenceFields.length)args.push('--native-postprocess-preferences='+stockPreferenceFields.join(','));
  }
  const gamma=arg('native-gamma')??env.NWN_NATIVE_GAMMA;
  let gammaValue;
@@ -72,7 +81,7 @@ function resolveNativeRenderConfiguration({arg=()=>undefined,env={},isolated=fal
  }
  const selected={lighting,history,surface,presentation,particleLighting};
  let effective=Object.keys(profiles).find(name=>Object.entries(profiles[name]).every(([key,value])=>selected[key]===value))??'custom';
- if(effective==='gameplay'&&(maximumLights!==32||postprocess.mask!==28||postprocess.midpoint!==.4||postprocess.intensity!==.15||postprocess.vibrance!==.7))effective='custom';
+ if(effective==='gameplay'&&(maximumLights!==32||postprocess.mask!==29||postprocess.midpoint!==.4||postprocess.intensity!==.15||postprocess.vibrance!==.7))effective='custom';
  if(shadowLights!==1)effective='custom';
  return {
   arguments:args,

@@ -23,7 +23,9 @@ static func compose(display: Dictionary,projection: Dictionary,text,rules,revisi
 		var key:=str(ability.key).to_lower();labels[key+"stat"]={"text":Values.integer_text(ability.score)};labels[key+"mod"]={"text":Values.integer_text(ability.modifier)}
 	for pair in [["lac",321],["lhp",320]]:labels[pair[0]]={"text":text.raw({"strRef":pair[1]})}
 	labels.hitpoints={"text":Values.integer_text(model.currentHP)+"/"+Values.integer_text(model.maximumHP)};labels.armorclass={"text":Values.integer_text(model.armorClass)}
-	labels.experience={"text":text.raw({"strRef":314})+": "+Values.integer_text(model.experience)};labels.nextlevel={"text":text.raw({"strRef":315})+": "+(text.raw({"strRef":model.nextMaximumRef}) if model.nextMaximumRef>=0 else Values.integer_text(model.nextExperience))}
+	labels.experience={"text":text.raw({"strRef":314})+": "+Values.integer_text(model.experience)}
+	if model.nextMaximumRef>=0 or model.nextExperience!=null:
+		labels.nextlevel={"text":text.raw({"strRef":315})+": "+(text.raw({"strRef":model.nextMaximumRef}) if model.nextMaximumRef>=0 else Values.integer_text(model.nextExperience))}
 	var lists: Dictionary={}
 	for pair in [["1","skills","skills"],["3","spells","spells"]]:
 		var page: Dictionary=projection.get(pair[1],{});var entries: Array=[]

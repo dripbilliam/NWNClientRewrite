@@ -6,6 +6,8 @@ var json_packets = preload("res://systems/nui_packets.gd").new()
 var overlay: CanvasLayer
 var windows: Dictionary = {}
 var resources: Dictionary = {}
+var native_image_regions: Dictionary = {}
+var image_waiters: Dictionary = {}
 var transfers: Dictionary = {}
 var skin: Dictionary = {}
 var fonts: Dictionary = {}
@@ -13,10 +15,38 @@ var images: Dictionary = {}
 var boxes: Dictionary = {}
 var native_skin_ids: Array=[]
 var resources_dirty := false
+var viewport_reflow_queued := false
 var retired_windows: Array = []
 var retired_resources: Array = []
 var statistics := {"frames": 0, "nodes": 0, "resources": 0, "failed": 0, "largest_list": 0}
-func setup(parent: CanvasLayer) -> void: overlay = parent; theming.owner = self
+func setup(parent: CanvasLayer) -> void:
+	overlay = parent
+	theming.owner = self
+	overlay.get_viewport().size_changed.connect(queue_viewport_reflow)
+func queue_viewport_reflow() -> void:
+	if viewport_reflow_queued or windows.is_empty(): return
+	viewport_reflow_queued = true
+	reflow_viewport.call_deferred()
+func reflow_viewport() -> void:
+	viewport_reflow_queued = false
+	for window in windows.values():
+		if not window.state.is_empty(): window.apply_geometry()
+func wait_for_native_image(id: int,canvas: Control) -> void:
+	if not native_image_regions.has(id): return
+	if not image_waiters.has(id): image_waiters[id] = {}
+	var waiting: Dictionary = image_waiters[id]
+	var instance_id := canvas.get_instance_id()
+	if not waiting.has(instance_id): waiting[instance_id] = weakref(canvas)
+func publish_native_image(id: int,texture: Texture2D) -> void:
+	resources[id] = texture
+	statistics.resources = resources.size()
+	for entry in image_waiters.get(id,{}).values():
+		var canvas: Control = entry.get_ref()
+		if canvas != null: canvas.queue_redraw()
+	image_waiters.erase(id)
+func discard_native_image(id: int) -> void:
+	native_image_regions.erase(id)
+	image_waiters.erase(id)
 func skin_ready() -> bool:
 	if skin.is_empty() or resources_dirty: return false
 	for id in images.values():
@@ -42,7 +72,7 @@ func reset() -> void:
 	if not windows.is_empty(): retired_windows = windows.values().map(func(value): return weakref(value))
 	if not resources.is_empty(): retired_resources = (resources.values() + theming.derived.values()).map(func(value): return weakref(value))
 	for window in windows.values(): window.retire()
-	windows.clear(); resources.clear(); transfers.clear(); skin.clear(); fonts.clear(); images.clear(); boxes.clear(); native_skin_ids.clear(); theming.invalidate(); resources_dirty = false
+	windows.clear(); resources.clear(); native_image_regions.clear(); image_waiters.clear(); transfers.clear(); skin.clear(); fonts.clear(); images.clear(); boxes.clear(); native_skin_ids.clear(); theming.invalidate(); resources_dirty = false
 func retired_state() -> Dictionary:
 	return {"windows": retired_windows.filter(func(value): return value.get_ref() != null).size(), "resources": retired_resources.filter(func(value): return value.get_ref() != null).size()}
 func accepts(id: int) -> bool: return windows.has(id) and windows[id].accepts()

@@ -286,7 +286,12 @@ func prepare(event_data: Dictionary,received: int) -> bool:
 	s.lastTime.time=received
 	var direction:=M.normalize(M.subtract(M.values(header.to),M.values(header.from)))
 	if path!=7: orient(s,direction)
-	State.stage(s,1,p); State.configure_path(s,path,p); event("ready",s,{"duration":int(header.duration),"preparationMs":Time.get_ticks_msec()-received,"sourceLifetime":int(event_data.get("sourceLifetime",0)),"targetLifetime":int(event_data.lifetime)}); return true
+	State.stage(s,1,p)
+	State.configure_path(s,path,p)
+	if int(header.appearance)==6 and path==1 and int(s.targetLifetime)>0:
+		manager.capture_stock_shadow_projectile(int(s.id),int(s.token),model)
+	event("ready",s,{"duration":int(header.duration),"preparationMs":Time.get_ticks_msec()-received,"sourceLifetime":int(event_data.get("sourceLifetime",0)),"targetLifetime":int(event_data.lifetime)})
+	return true
 func destroy(s: Dictionary) -> void:
 	if s.destroyed: return
 	s.destroyed=true; event("destroy",s); active.erase(int(s.id))

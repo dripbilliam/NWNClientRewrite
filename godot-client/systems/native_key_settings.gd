@@ -5,9 +5,10 @@ signal artwork_ready
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/key_settings_layout.gd")
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
 # Only rows with an installed native input/action path can accept edits.
 # Remaining original actions stay visible with explicit unavailable tooltips.
-const SUPPORTED=[37,38,39,40,41,42,62,63,65,66,67,68,69,70,87,88,89,90,91,92,93,97,107]
+const SUPPORTED=[37,38,39,40,41,42,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,73,74,87,88,89,90,91,92,93,94,96,97,100,102,103,104,105,106,107]
 var frame
 var text_owner
 var bindings
@@ -41,6 +42,7 @@ var retained_position:=Vector2.INF
 var dragging:=false
 var drag_offset:=Vector2.ZERO
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
+var button_capture:=ModalButtons.new()
 var _entry_configuration: Dictionary={}
 func set_modal_order(order,surfaces=null,canvas: CanvasLayer=null) -> void:
 	modal_lease.configure(self,order,surfaces,canvas);modal_lease.bind_input(self)
@@ -49,7 +51,17 @@ func set_modal_order(order,surfaces=null,canvas: CanvasLayer=null) -> void:
 func modal_admission_changed(admitted: bool) -> void:
 	if not admitted:
 		dragging=false;held.clear()
+		reset_pointer_capture()
 		if is_instance_valid(bindings):bindings.stop_capture();refresh_bindings()
+func allows_pointer_capture() -> bool:
+	return not closed and is_visible_in_tree() and modal_lease.admits() and bindings.valid_transaction(ticket)
+func has_pointer_capture() -> bool:
+	return allows_pointer_capture() and (button_capture.active() or is_instance_valid(scrollbar) and scrollbar.has_pointer_capture())
+func reset_pointer_capture() -> void:
+	button_capture.cancel()
+	if is_instance_valid(scrollbar):
+		scrollbar.cancel_drag()
+		scrollbar.stop_repeat()
 func configure(painter,text,catalog,cache_path: String,service,placement: String) -> void:
 	frame=painter; text_owner=text; bindings=service; storage=placement; mouse_filter=Control.MOUSE_FILTER_STOP; hide()
 	var saved:=ConfigFile.new()
@@ -124,6 +136,7 @@ func build() -> void:
 		var tab: bool=str(tag).begins_with("tab")
 		var button: Button=frame.create_button(entry,self,models,tab); buttons[tag]=button
 		frame.button_caption(button,text_owner.raw({"strRef":int(entry.get("caption",{}).get("Obj_StrRef",-1))}))
+		button_capture.bind(button,allows_pointer_capture)
 		button.button_down.connect(capture.bind(tag))
 		button.pressed.connect(invoke.bind(tag))
 	buttons.tab1.tooltip_text="Game actions and editable hotbar keys"
@@ -131,6 +144,8 @@ func build() -> void:
 	scroller=ScrollContainer.new(); add_child(scroller); scroller.position=definition.clip.position; scroller.size=definition.clip.size; scroller.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; scroller.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	body=Control.new(); scroller.add_child(body); body.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	scrollbar=preload("res://systems/native_scrollbar.gd").new(); add_child(scrollbar); scrollbar.configure(frame,models,definition.page.entries.buttonlist,scroller,float(definition.row.step.y))
+	visibility_changed.connect(func():
+		if not is_visible_in_tree():reset_pointer_capture())
 	if not scrollbar.failure.is_empty(): failure=scrollbar.failure; return
 	# The checked row button uses five authored poses that are first bound only
 	# when a binding page opens. Request them with the static page cohort.
@@ -172,7 +187,8 @@ func render_rows() -> void:
 			var label: Label=frame.create_label({"rect":rect,"caption":{"AurString_Font":"fnt_galahad14","AurString_AlignV":0.5}},body); label.text=source.text; continue
 		var id:=key_id(source.kind,int(source.index)); var button:=Button.new(); body.add_child(button)
 		frame.button(button,{"resource":definition.row.resource,"rect":rect,"offset":origin,"caption":{"AurString_Font":"fnt_galahad14"}},body,models,false,true); button.toggle_mode=true
-		button.disabled=source.kind=="normal" and int(source.index) not in SUPPORTED
+		button_capture.bind(button,allows_pointer_capture)
+		button.disabled=source.kind=="normal" and not supports_action(int(source.index))
 		button.tooltip_text="This action is not available in the native client yet." if button.disabled else "Click to bind. Right-click to clear." if source.kind=="hotbar" else "Click to bind."
 		button.button_down.connect(capture.bind(id))
 		button.pressed.connect(select_row.bind(source.kind,int(source.index),id))
@@ -191,6 +207,9 @@ func align_row(id: String) -> void:
 	var extent: Vector2=labels.binding.get_combined_minimum_size(); labels.binding.size=extent; labels.binding.position=origin+definition.row.binding.anchor-extent*definition.row.binding.align
 	var height: float=maxf(17,labels.text.get_combined_minimum_size().y)
 	labels.text.position=origin+definition.row.text.anchor-Vector2(0,height*0.5); labels.text.size=Vector2(maxf(0,definition.row.binding.anchor.x-extent.x-definition.row.text.anchor.x-8),height)
+func supports_action(action: int) -> bool:
+	return action in SUPPORTED or (action == 108 and bindings.keyhole_toggle.is_valid())
+
 func refresh_bindings() -> void:
 	if closed or not layout_ready or not bindings.valid_transaction(ticket): return
 	for id in row_buttons:
@@ -291,8 +310,9 @@ func cohort_snapshot() -> Dictionary:
 	return result
 func art_ready() -> bool:return bool(cohort_snapshot().ready)
 func snapshot() -> Dictionary:
-	return {"ready":layout_ready,"art_ready":art_ready(),"failure":failure,"page":page,"visible":visible,"rows":row_buttons.size(),"capturing":bindings.capturing,"hotbar_slots":36,"unsupported_actions":bindings.active.get("normal",{}).get("rows",[]).filter(func(row):return int(row.action) not in SUPPORTED).size(),"cohort":cohort_snapshot(),"native_only":true,"full_key_settings_parity":false}
+	return {"ready":layout_ready,"art_ready":art_ready(),"failure":failure,"page":page,"visible":visible,"rows":row_buttons.size(),"capturing":bindings.capturing,"hotbar_slots":36,"unsupported_actions":bindings.active.get("normal",{}).get("rows",[]).filter(func(row):return not supports_action(int(row.action))).size(),"cohort":cohort_snapshot(),"native_only":true,"full_key_settings_parity":false}
 func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:reset_pointer_capture()
 	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		if is_instance_valid(bindings): bindings.stop_capture(); refresh_bindings()
 		if dragging: dragging=false; save_position()

@@ -1,13 +1,19 @@
 extends RefCounted
-# Original client CC3/5/6/8/11/14 presentation, translated from the verified
+# Original client CC3/5/6/8/9/11/12/14 presentation, translated from the verified
 # binary-derived reference. This owner never rolls, damages or changes actors.
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const Scroll=preload("res://systems/native_data/scroll_feedback.gd")
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
+const DamageTotalsColor=preload("res://systems/native_data/damage_totals_color.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
+const SKILL_OUTCOMES := [5353,5352,8100,8101,53306,40091]
 var descriptors: Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://systems/native_data/feedback_descriptors.json"))
 var text
 var controlled:=-1
+var floating_feedback_enabled := true
+var damage_totals_only := false
+var damage_totals_prefix := DamageTotalsColor.prefix(DamageTotalsColor.DEFAULT)
 var tokens: Dictionary={}
 var floating: Array=[]
 var sounds: Array=[]
@@ -31,8 +37,11 @@ func string(value: Variant) -> String:
 func slot(data: Dictionary,family: String,index: int,fallback: Variant=null) -> Variant:
 	var entries: Variant=data.get(family,{})
 	return entries[index] if entries is Array and index>=0 and index<entries.size() else entries.get(str(index),entries.get(index,fallback)) if entries is Dictionary else fallback
-func float_text(id: int,content: String) -> void:
-	if text.objects.has(id) and not content.is_empty(): floating.append({"objectId":id,"rich":Rich.parse(content)})
+func float_text(id: int,content: String,font: String="") -> void:
+	if not text.objects.has(id) or content.is_empty(): return
+	var row:={"objectId":id,"rich":Rich.parse(content)}
+	if not font.is_empty(): row["font"]=font
+	floating.append(row)
 func format(message: Dictionary) -> Array:
 	tokens.clear(); floating.clear(); sounds.clear(); var output: Array=[]; var content:=""; var tint:=color([255,255,1]); var kind:=str(message.kind)
 	match kind:
@@ -48,6 +57,20 @@ func format(message: Dictionary) -> Array:
 				if has_item and not identified: tokens[0]=raw(num("baseitems",int(message.get("baseItem",-1)),"Name",-1)); spell_name=parse(63265)
 				tokens[0]=name(int(message.sourceId),true); tokens[1]=verb; tokens[2]=spell_name; content=parse(10482)
 			tint=color([204,119,255])
+		"counterspell-feedback":
+			content=counterspell(message)
+			tint=color([204,119,255])
+		"skill-feedback":
+			content=skill_check(message)
+			tint=color([1,102,255])
+		"whirlwind-feedback":
+			var source := int(message.sourceId)
+			var object: Dictionary = text.objects.get(source,{})
+			if floating_feedback_enabled and int(object.get("objectType",-1))==5 and int(object.get("nativeLifetime",-1))==int(message.sourceLifetime):
+				var ref := num("feat",868 if Rules.flag(message.improved) else 867,"FEAT",-1)
+				var caption := raw(ref)
+				if not caption.is_empty():
+					float_text(source,color([255,255,255])+caption+"</c>")
 		"initiative-feedback":
 			var roll:=int(message.roll); var modifier:=int(message.modifier); var total:=roll+modifier
 			for pair in [[0,name(int(message.sourceId),true)],[1,str(total)],[2,str(roll)],[3,"-" if modifier<0 else "+"],[4,str(absi(modifier))],[5,str(total)]]: tokens[pair[0]]=pair[1]
@@ -80,6 +103,54 @@ func format(message: Dictionary) -> Array:
 	if not content.is_empty(): output.append({"system":true,"category":kind,"rich":Rich.parse(tint+content+"</c>"),"text":Rich.parse(content).text})
 	if message.get("debug") is String and not str(message.debug).is_empty(): output.append({"system":true,"category":kind+"-debug","rich":Rich.parse(str(message.debug))})
 	return output
+func counterspell(message: Dictionary) -> String:
+	var caster := int(message.casterId)
+	var counterspeller := int(message.counterspellerId)
+	var identified := Rules.flag(message.identified)
+	tokens[0] = name(caster)
+	tokens[1] = raw(int(message.spellRef) if identified else 1502)
+	tokens[2] = name(counterspeller, is_creature(controlled))
+	tokens[3] = raw(int(message.counterspellRef) if identified else 1502)
+	var content := parse(10483)
+	if floating_feedback_enabled:
+		var white := color([255,255,255])
+		for pair in [[counterspeller,53239],[caster,53238]]:
+			if is_creature(pair[0]):
+				float_text(pair[0], white+"*"+raw(pair[1])+"*</c>")
+	return content
+
+func is_creature(id: int) -> bool:
+	return int(text.objects.get(id,{}).get("objectType",-1)) == 5
+
+func skill_check(message: Dictionary) -> String:
+	var source := int(message.sourceId)
+	var ref := int(message.skillRef)
+	var outcome := int(message.outcome)
+	var skill := raw(ref)
+	var result := raw(SKILL_OUTCOMES[outcome]) if outcome >= 0 and outcome < SKILL_OUTCOMES.size() else ""
+	var actor := name(source, is_creature(controlled))
+	var content := ""
+	if outcome == 5:
+		content = "%s : %s : *%s*" % [actor,skill,result]
+	else:
+		var roll := int(message.roll)
+		var modifier := int(message.modifier)
+		tokens.merge({0:actor,1:skill,2:result,3:str(roll),4:"-" if modifier<0 else "+",
+			5:str(absi(modifier)),6:str(roll+modifier),7:str(int(message.dc))})
+		content = parse(10484)
+		if Rules.flag(message.take20):
+			content = raw(10485)+" : "+content
+	if floating_feedback_enabled and is_creature(source):
+		float_text(source, color([255,255,255])+("%s: *%s*" % [skill,result])+"</c>")
+	# The original cue tail runs independently of the float flag and actor lookup.
+	if outcome in [1,4]:
+		var cue: String = {278:"gui_picklockopen",285:"gui_traparm",271:"gui_trapdisarm",1473:"gui_trapdisarm"}.get(ref,"")
+		if not cue.is_empty():
+			sounds.append(cue)
+	elif ref==278 and outcome in [0,2,3]:
+		sounds.append("gui_picklockfail")
+	return content
+
 func attack(m: Dictionary) -> String:
 	var special:=int(m.minor)==6; var modifier:=int(m.modifier); var sign:="-" if modifier<0 else "+"; var absolute:=str(absi(modifier)); var total:=int(m.roll)+modifier; var confirmation:=""; var attack_name:=""
 	if Rules.flag(m.threatened): tokens[0]=Numbers.text(m.confirmation); confirmation=parse(61953)+" "+sign+" "+absolute+" = "+str(int(m.confirmation)+modifier)
@@ -101,6 +172,7 @@ func attack(m: Dictionary) -> String:
 		content=mode_buffer+" : "+content
 	if not special and Rules.flag(m.specialMinus534): content=raw(6626)+" : "+content
 	if Rules.flag(m.offhand): content=raw(1559)+" : "+content
+	if not floating_feedback_enabled: return content
 	if special and int(m.attackType) not in [867,868]: float_text(int(m.sourceId),attack_name+": *"+result+"*")
 	elif not special:
 		for pair in [["sneakAttack",53237],["deathAttack",3952],["coupDeGrace",61630],["specialMinus534",67595]]:
@@ -116,7 +188,13 @@ func damage(m: Dictionary) -> String:
 		var group:=num("damagetypes",index,"DamageTypeGroup",-1)
 		if group>=0 and group<m.damage.size(): groups[group]=int(groups.get(group,0))+int(m.damage[index])
 	tokens[0]=name(int(m.sourceId),true); tokens[1]=name(int(m.targetId)); tokens[2]=str(total); var header:=parse(10466)
-	for group in groups:
+	var group_order := groups.keys()
+	group_order.sort()
+	for group in group_order:
 		tokens[0]=str(groups[group]); var group_color:=color([num("damagetypegroups",group,"ColorR",255),num("damagetypegroups",group,"ColorG",255),num("damagetypegroups",group,"ColorB",255)])
-		parts.append(group_color+parse(num("damagetypegroups",group,"FeedbackStrref",-1))+"</c>"); float_text(int(m.targetId),group_color+str(groups[group])+"</c>")
+		parts.append(group_color+parse(num("damagetypegroups",group,"FeedbackStrref",-1))+"</c>")
+		if floating_feedback_enabled and not damage_totals_only:
+			float_text(int(m.targetId),group_color+str(groups[group])+"</c>",DialogFont.FLOATY_ALIAS)
+	if floating_feedback_enabled and damage_totals_only:
+		float_text(int(m.targetId),damage_totals_prefix+str(total)+"</c>",DialogFont.FLOATY_ALIAS)
 	return header+" ("+" ".join(parts)+")"

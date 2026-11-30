@@ -7,7 +7,7 @@ using NativeOwner=resident::Owner;
 using Clock=std::chrono::steady_clock;
 #include "particle_frame_sampler.hpp"
 bool registered=false;
-struct Material {EngineVar texture;uint64_t rid=0;bool additive=false,two_sided=false,lighting=false,punch_through=false;};
+struct Material {EngineVar texture;uint64_t rid=0;bool additive=false,two_sided=false,lighting=false,punch_through=false,anisotropic_texture=false;};
 struct Owner;
 std::mutex registry_mutex;std::unordered_map<GDExtensionObjectPtr,Owner*> registry;
 struct Controls {
@@ -248,6 +248,7 @@ struct Owner {
    material->additive=::has(config,"additive")&&::get(config,"additive").boolean();
    material->two_sided=::has(config,"two_sided")&&::get(config,"two_sided").boolean();
    material->lighting=::has(config,"lighting")&&::get(config,"lighting").boolean();
+   material->anisotropic_texture=::has(config,"anisotropic_texture")&&::get(config,"anisotropic_texture").boolean();
    material->punch_through=::has(config,"punch_through")&&::get(config,"punch_through").boolean();
    if(material->punch_through&&(!cx_records||material->additive))
     throw std::runtime_error("Punch-through requires a CX particle material with alpha blending");
@@ -357,7 +358,7 @@ struct Owner {
   // combined, with a new shard before the existing MultiMesh capacity limit.
   std::vector<int64_t> scene_for_entry(drawing.size(),-1);int64_t current_scene=-1;
   if(scene_instances)for(size_t n=0;n<drawing.size();++n){const auto* entry=drawing[n];const auto count=entry->step.vertices();if(!count)continue;const auto& material=entry->material;if(!material||!material->lighting){current_scene=-1;continue;}
-   const auto equal=[&](const SceneBatch& batch){return batch.material->rid==material->rid&&batch.material->additive==material->additive&&batch.material->two_sided==material->two_sided&&batch.count+count<=196608;};
+   const auto equal=[&](const SceneBatch& batch){return batch.material->rid==material->rid&&batch.material->additive==material->additive&&batch.material->two_sided==material->two_sided&&batch.material->anisotropic_texture==material->anisotropic_texture&&batch.count+count<=196608;};
    if(current_scene<0||!equal(next->scene_batches[static_cast<size_t>(current_scene)])){current_scene=static_cast<int64_t>(next->scene_batches.size());SceneBatch batch;batch.material=material;next->scene_batches.push_back(std::move(batch));}scene_for_entry[n]=current_scene;next->scene_batches[static_cast<size_t>(current_scene)].count+=count;next->scene_vertices+=count;
   }
   std::vector<std::unique_ptr<WritableBytes>> scene_bytes;std::vector<int64_t> scene_offsets(next->scene_batches.size(),0);for(const auto& batch:next->scene_batches)scene_bytes.push_back(std::make_unique<WritableBytes>(static_cast<size_t>(batch.count/6)*80));
@@ -478,7 +479,7 @@ struct Owner {
   // read-only and retained by queued GPU uploads. Cold inspect() never exposes
   // this storage for mutation and therefore needs no per-frame deep copy.
   auto out=EngineVar::dictionary();::set(out,"generation",EngineVar::integer(packet?packet->generation:0));auto rows=::array_empty();
-  if(packet)for(const auto& batch:packet->scene_batches){auto row=EngineVar::dictionary();const auto key=std::to_string(batch.material->rid)+":"+(batch.material->additive?"1":"0")+(batch.material->two_sided?"1":"0");::set(row,"material_key",EngineVar::text(key.c_str()));::set(row,"texture",batch.material->texture);::set(row,"additive",EngineVar::boolean(batch.material->additive));::set(row,"two_sided",EngineVar::boolean(batch.material->two_sided));::set(row,"count",EngineVar::integer(batch.count));::set(row,"buffer",batch.instances);::set(row,"bounds",::array(std::array<float,6>{batch.minimum[0],batch.minimum[1],batch.minimum[2],batch.maximum[0]-batch.minimum[0],batch.maximum[1]-batch.minimum[1],batch.maximum[2]-batch.minimum[2]}));::method(rows,"append",{row});}::set(out,"batches",rows);return out;
+  if(packet)for(const auto& batch:packet->scene_batches){auto row=EngineVar::dictionary();auto key=std::to_string(batch.material->rid)+":"+(batch.material->additive?"1":"0")+(batch.material->two_sided?"1":"0");if(batch.material->anisotropic_texture)key+=":anisotropic";::set(row,"material_key",EngineVar::text(key.c_str()));::set(row,"texture",batch.material->texture);::set(row,"additive",EngineVar::boolean(batch.material->additive));::set(row,"two_sided",EngineVar::boolean(batch.material->two_sided));::set(row,"anisotropic_texture",EngineVar::boolean(batch.material->anisotropic_texture));::set(row,"count",EngineVar::integer(batch.count));::set(row,"buffer",batch.instances);::set(row,"bounds",::array(std::array<float,6>{batch.minimum[0],batch.minimum[1],batch.minimum[2],batch.maximum[0]-batch.minimum[0],batch.maximum[1]-batch.minimum[1],batch.maximum[2]-batch.minimum[2]}));::method(rows,"append",{row});}::set(out,"batches",rows);return out;
  }
  void configure_sampler(const EngineVar& input){
   if(closed||running)throw std::runtime_error("Frame sampler/setup changes require an open frame boundary");

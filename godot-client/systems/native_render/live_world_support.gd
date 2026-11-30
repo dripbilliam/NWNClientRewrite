@@ -3,6 +3,7 @@ extends "res://systems/native_render/live_world_quiescent_candidate.gd"
 # Navigation and received server positions stay with their existing owners.
 # Exact BSP tie order and uncommon model subtypes remain explicit limitations.
 const SupportScene=preload("res://systems/native_render/native_client_support_scene_box.gd")
+const SupportFrameProfile=preload("res://systems/native_render/frame_profile.gd")
 var client_support_scene
 var client_support_revision:=0
 var _support_terrain_id:=0
@@ -102,8 +103,18 @@ func _profile_process(delta: float) -> void:
 	# Parent adoption/removal is synchronous. Fencing both sides also catches a
 	# reentrant state update from a provider during a support-query fixture.
 	client_support_revision+=1
+	if not SupportFrameProfile.enabled or client_support_scene==null:
+		super._profile_process(delta)
+		client_support_revision+=1
+		return
+	var before: Vector4i=client_support_scene.work_counts()
 	super._profile_process(delta)
 	client_support_revision+=1
+	var change: Vector4i=client_support_scene.work_counts()-before
+	SupportFrameProfile.count("count_motion_support_native_fixed_queries",change.x)
+	SupportFrameProfile.count("count_motion_support_native_fixed_fallbacks",change.y)
+	SupportFrameProfile.count("count_motion_support_script_parts",change.z)
+	SupportFrameProfile.count("count_motion_support_script_triangles",change.w)
 
 func snapshot(details: bool=true) -> Dictionary:
 	var result:=super.snapshot(details)

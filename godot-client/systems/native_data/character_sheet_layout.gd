@@ -4,6 +4,7 @@ extends RefCounted
 const Model=preload("res://systems/native_data/inventory_equipment_layout.gd")
 const RESOURCES=["pnl_chrsht","pnl_chrsht_char","pnl_chrsht_skils","ctl_chrsht_resiz","ctl_btn_x","ctl_chrsht_lstbx","ctl_chrsht_lvlup","ctl_chrsht_desc","ctl_chr_btnlstbx","ctl_chr_btn_skil","ctl_chr_btn_feat","ctl_chr_btn_tab1","ctl_chr_btn_tab2","ctl_chr_btn_tab3","scrollbar_simple","pb_scrl_up","pb_scrl_down"]
 const CAPTION={"AurString_Font":"fnt_galahad14","AurString_AlignH":0.5,"AurString_AlignV":0.5}
+const LEFT_CAPTION={"AurString_Font":"fnt_galahad14","AurString_AlignH":0.0,"AurString_AlignV":0.5}
 static func box(model: Dictionary,first: String,last: String,offset: Vector2=Vector2.ZERO) -> Rect2:
 	return Rect2(offset+model.hooks[first],model.hooks[last]-model.hooks[first]).abs()
 static func entry(models: Dictionary,name: String,offset: Vector2) -> Dictionary:

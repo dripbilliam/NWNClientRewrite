@@ -28,6 +28,7 @@ var race_applying:=false
 var class_chooser
 var class_scope: Array=[]
 var class_values: Dictionary={}
+var class_choices_provider := Callable()
 var class_recommended:=true
 var class_text
 var class_text_revision:=-1
@@ -254,12 +255,15 @@ func bind_portraits(value_scope: Array,values: Array,current: String,art,catalog
 		# previous result tickets when its active catalog/choices are replaced.
 		serial+=1; ticket=scope+[serial,child]; portrait.set_context(portrait_values,current_portrait,ticket,portrait_art,portrait_catalog); portrait.open()
 	return true
-func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,commit: Callable) -> bool:
+func bind_classes(value_scope: Array,values: Dictionary,recommended: bool,active_text,art,commit: Callable,choices: Callable=Callable()) -> bool:
 	if closed or (wanted or not summary_scope.is_empty()) and value_scope!=scope:return false
+	var active := not class_applying and child=="classbutton" and scope==value_scope
+	var entries: Dictionary=choices.call() if active and choices.is_valid() else values
 	var text_revision: int=int(active_text.revision) if active_text!=null else -1
-	var changed: bool=class_scope!=value_scope or class_values!=values or class_recommended!=recommended or class_commit!=commit or class_text!=active_text or class_text_revision!=text_revision or class_art!=art
-	class_scope=value_scope.duplicate();class_values=values.duplicate(true);class_recommended=recommended;class_text=active_text;class_text_revision=text_revision;class_art=art;class_commit=commit
-	if changed and not class_applying and child=="classbutton" and scope==class_scope:
+	var changed: bool=class_scope!=value_scope or class_values!=entries or class_recommended!=recommended or class_commit!=commit or class_text!=active_text or class_text_revision!=text_revision or class_art!=art
+	class_scope=value_scope.duplicate();class_choices_provider=choices;class_values=entries.duplicate(true)
+	class_recommended=recommended;class_text=active_text;class_text_revision=text_revision;class_art=art;class_commit=commit
+	if changed and active:
 		serial+=1;ticket=scope+[serial,child];class_chooser.set_context(class_values,class_recommended,class_text,class_art,ticket);class_chooser.open()
 	return true
 func begin(value_scope: Array,rule_context: Dictionary,active_classes: Array) -> void:
@@ -417,6 +421,7 @@ func open_child(tag: String,code: int=0x8010) -> void:
 	elif tag=="racebutton" and scope==race_scope and race_commit.is_valid():
 		race.set_context(race_values,current_race,current_subrace,race_recommended,race_text,race_art,ticket);race.open()
 	elif tag=="classbutton" and scope==class_scope and class_commit.is_valid():
+		if class_choices_provider.is_valid():class_values=class_choices_provider.call()
 		class_chooser.set_context(class_values,class_recommended,class_text,class_art,ticket);class_chooser.open()
 	elif tag=="alignbutton" and scope==alignment_scope and alignment_commit.is_valid():open_alignment()
 	elif tag=="abilitiesbutton" and scope==attributes_scope and attributes_commit.is_valid() and attributes_edit.is_valid():open_attributes()

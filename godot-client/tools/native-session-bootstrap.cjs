@@ -24,7 +24,7 @@ app.whenReady().then(async()=>{
  let userDirectory;for(const name of ['Neverwinter Nights.0','Neverwinter Nights']){const candidate=path.join(app.getPath('documents'),name);try{await fs.access(path.join(candidate,'nwsync/nwsyncmeta.sqlite3'));userDirectory=candidate;break;}catch{}}
  userDirectory??=path.join(app.getPath('documents'),'Neverwinter Nights');
  const args=process.argv.slice(2);let cdKey=privateTestKey;privateTestKey='';
- const child=spawn('node',[path.join(__dirname,'native-session-host.cjs'),...args],{cwd:root,windowsHide:true,stdio:['pipe','inherit','inherit','ipc']});
+ const child=spawn('node',[path.join(__dirname,'native-session-host.cjs'),...args],{cwd:root,windowsHide:true,env:{...process.env,NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:path.dirname(process.execPath),NWN_CLIENT_MOVIE_RUNTIME:process.execPath},stdio:['pipe','inherit','inherit','ipc']});
  const removeBroker=require('./settings-broker.cjs').installSettingsBroker(child,settings);child.once('exit',removeBroker);
  child.once('error',()=>app.exit(1));child.once('exit',code=>app.exit(code??1));
  const bytes=Buffer.from(JSON.stringify({settingsDirectory,userDirectory,settings:status,cdKey,barterPeerCdKey}));cdKey='';barterPeerCdKey='';child.stdin.end(bytes,()=>bytes.fill(0));

@@ -2,6 +2,12 @@ extends RefCounted
 # nwmain 14083a2c0/14083b3e0; exact names and press flags are independently
 # executed in scripts/inspect-native-mouse-cursor.py. No JS image/layout path.
 const ObjectAnimation=preload("res://systems/native_data/object_animation.gd")
+const Interaction=preload("res://systems/native_interaction_policy.gd")
+const SCALE_MIN:=0.5
+const SCALE_MAX:=8.0
+# The native binding uses the float32 literal 0.1 promoted to double.
+const SCALE_STEP:=0.10000000149011612
+const SCALE_DEFAULT:=10.0*SCALE_STEP
 const BASE=["default","walk","nowalk","attack","noatck","talk","notalk","follow","examine","noexam","trans","door","use","nouse","magic","nomagic","disarm","nodisarm","action","noaction","lock","nolock","pushpin","create","nocreat","kill","nokill","heal","noheal"]
 static func resource(id: int) -> String:
 	if id<1 or id>292: return ""
@@ -14,12 +20,20 @@ static func variant(id: int,allow_pressed: bool,pressed: bool) -> int:
 	return id+id%2 if allow_pressed and pressed else id
 static func selection(id: int=1,centered: bool=false,allow_pressed: bool=true) -> Dictionary:
 	return {"id":id,"centered":centered,"allow_pressed":allow_pressed}
+static func clean_scale(value: Variant) -> float:
+	if (value is int or value is float) and is_finite(float(value)):
+		return roundf(clampf(float(value),SCALE_MIN,SCALE_MAX)/SCALE_STEP)*SCALE_STEP
+	return SCALE_DEFAULT
 static func geometry(scale: float,centered: bool) -> Dictionary:
 	# Godot hardware cursor limit is256px. Until software cursor publication is
 	# ported, keep its hotspot inside that image at exceptionally large UI scales.
 	scale=clampf(scale,1.0/32.0,8.0)
 	var physical:=clampi(int(scale*32.0),1,256)
 	return {"size":physical,"hotspot":Vector2i(int(scale*16.0),int(scale*16.0)) if centered else Vector2i.ZERO}
+static func software_origin(centered: bool) -> Vector2:
+	# gui_mouse.mdl is a 0.32-unit quad. The default clip offsets its centre
+	# by (0.16,-0.15) and the center clip keeps it at the pointer.
+	return Vector2(-16,-16) if centered else Vector2(0,-1)
 static func trigger_id(table: Dictionary,display_type: int,fallback: int=21) -> int:
 	# 14086f6a0: physical cursors.2da row (BYTE), CursorID column. ResRef is
 	# not a replacement filename map for the global cursor enum.
@@ -48,7 +62,9 @@ static func target(binding: Dictionary,kind: int,is_self: bool,mask: int=0,prope
 		good=37; bad=39; valid=kind==5
 	else:
 		if type==4: bad=39
-		var bit:= (1 if is_self else 2) if kind==5 else int({2:4,6:8,10:16,9:32,7:64}.get(kind,0))
+		# Feats register the creature class for either bit and install no
+		# separate self/other veto. Spell and item targeters install that veto.
+		var bit:= (3 if type==4 else 1 if is_self else 2) if kind==5 else int({2:4,6:8,10:16,9:32,7:64}.get(kind,0))
 		valid=(mask&bit)!=0
 	var result:=selection(good if valid else bad); result.valid=valid; return result
 static func world(hit: Dictionary,objects: Dictionary,actor_id: int,cursors: Dictionary,players: Array=[]) -> Dictionary:
@@ -58,7 +74,7 @@ static func world(hit: Dictionary,objects: Dictionary,actor_id: int,cursors: Dic
 	var state: Dictionary=object.get("replicated",{}); var custom:=override_id(object)
 	match int(object.get("objectType",0)):
 		5:
-			var cursor:=1 if id==actor_id or players.has(id) else 7 if int(state.get("reaction",0))>1 else 11
+			var cursor:=1 if id==actor_id or players.has(id) else 7 if Interaction.creature_hostile(object) else 11
 			return selection(custom if custom>=0 else cursor)
 		6: return selection(custom if custom>=0 else 91)
 		7: return selection(3 if state.get("isTrap",false) else trigger_id(cursors,int(state.get("displayType",0))))

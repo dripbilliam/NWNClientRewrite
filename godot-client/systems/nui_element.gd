@@ -71,10 +71,9 @@ func retire() -> void:
 	retired = true; dismiss_popup()
 func popup_blocks_pointer(point: Vector2) -> bool:
 	if popup == null or not popup.visible or retired: return false
-	var at := Vector2(popup.position)
-	# Embedded popups use client coordinates; native windows use desktop ones.
-	if not popup.is_embedded(): at -= Vector2(get_window().position)
-	return Rect2(at, Vector2(popup.size)).has_point(point)
+	var screen_point := get_viewport().get_screen_transform() * point
+	var popup_point := popup.get_screen_transform().affine_inverse() * screen_point
+	return popup.get_visible_rect().has_point(popup_point)
 func event(type: String, fields: Dictionary = {}) -> void: send({"operation": "event", "event": type}.merged(fields))
 func change(value: Variant) -> void: send({"operation": "change", "value": value})
 func pressed() -> void:

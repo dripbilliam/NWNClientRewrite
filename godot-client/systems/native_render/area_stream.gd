@@ -4,26 +4,44 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 signal progress(state: Dictionary)
 signal finished(state: Dictionary)
 signal tile_published(index: int,instance)
+signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dictionary, selected_tile_gob: bool)
 signal definition_ready(value: Dictionary)
 const Definition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
+const Keyhole = preload("res://systems/native_render/native_keyhole_shader.gd")
+const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
 const TerrainBatches = preload("res://systems/native_render/terrain_batches.gd")
 const StaticSceneryBatches = preload("res://systems/native_render/static_scenery_batches.gd")
 const StaticSceneryMerge = preload("res://systems/native_render/static_scenery_merge.gd")
 const TileLights = preload("res://systems/native_render/tile_lights.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
+const TileLodPublication = preload("res://systems/native_render/native_tile_model_lod_publication.gd")
+const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
+const StockWaterView = preload("res://systems/native_render/native_stock_water_view.gd")
+const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
+var environment_shadow_casters: EnvironmentShadowCasters
+var stock_tile_lod_preferences: Callable
+var stock_shader_quality_pilot:=false
+var stock_grass_source_requested := false
+var _stock_grass_source: StockGrassAreaSource
+var _stock_water_companions := false
+var _pending_stock_water_parts: Array[Dictionary] = []
+var _tile_lod: TileLodPublication
 var _template_pending: Dictionary={}
 var _template_entry: Dictionary={}
 var _clone_pending: Dictionary={}
 var _clone_entry: Dictionary={}
+static func keyhole_renderer_available(pool) -> bool:
+	return Keyhole.renderer_available(pool)
 func _cancel_staged_publication() -> void:
 	if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 	else:
 		if _template_pending.has("template"):_template_pending.template.cancel_staged_build()
 		_template_pending.clear()
 	Template.cancel_creation(_clone_pending);_clone_entry={};_template_entry={}
+	if _tile_lod != null: _tile_lod.discard_preparation(pool)
 func _resume_clone_head() -> void:
 	var entry: Dictionary=_clone_entry if not _clone_entry.is_empty() else _template_entry
 	if entry.is_empty():return
@@ -131,6 +149,9 @@ func open_source(catalog, area_name: String, shared_pool, cache_path: String, ne
 	if closed: failure="Native area owner is closed"; return
 	retire_scope(); pool=shared_pool; load_started=Time.get_ticks_usec()
 	enforce_native_order_batch_contract()
+	var world := get_parent()
+	_stock_water_companions = (static_scenery_mode == "individual" and not use_terrain_batches
+		and is_instance_valid(world) and world.get_meta(StockWaterView.PREPARE_COMPANIONS, false))
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
 	if not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
@@ -161,6 +182,8 @@ func poll_definition() -> void:
 			failure=result.error; diagnostics.errors.append(failure); complete()
 		else:
 			definition=result.value; waiting=definition.models.keys(); diagnostics.unique_models=waiting.size(); priority_dirty=true
+			if stock_grass_source_requested:
+				_stock_grass_source = StockGrassAreaSource.new(generation, definition)
 			definition_ready.emit(definition)
 	start_definition()
 func model_prepared(id: int, result: Dictionary) -> void:
@@ -169,13 +192,25 @@ func model_prepared(id: int, result: Dictionary) -> void:
 		if not str(result.error).is_empty(): failure="Original LightColor table: "+str(result.error); diagnostics.errors.append(failure); complete()
 		else: light_table=result.value
 		return
+	if not closed and _tile_lod != null and _tile_lod.requests.owns(id):
+		var completed := _tile_lod.completed(assets, id, result)
+		if not completed.is_empty(): accept_model(str(completed.name), completed.result)
+		return
 	if closed or not requests.has(id): return
 	var model_name := str(requests[id]); requests.erase(id)
+	if str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches and static_scenery_mode == "individual":
+		if _tile_lod == null: _tile_lod = TileLodPublication.new()
+		if _tile_lod.request(assets, model_name, result, stock_tile_lod_preferences): return
+	accept_model(model_name, result)
+
+func accept_model(model_name: String, result: Dictionary) -> void:
 	diagnostics.worker_ms+=float(result.worker_ms)
 	if not str(result.error).is_empty():
 		if native_order_active():failed_models[model_name]=true
 		failed_tiles+=definition.models[model_name].size(); diagnostics.errors.append(model_name+": "+str(result.error)); return
 	if result.cache_hit: diagnostics.cache_hits+=1
+	if _stock_grass_source != null:
+		_stock_grass_source.accept_model(model_name, result.value, generation)
 	if use_terrain_batches:
 		var tiles: Array=[]
 		for index in definition.models[model_name]: tiles.append(definition.tiles[index])
@@ -189,6 +224,8 @@ func model_prepared(id: int, result: Dictionary) -> void:
 		if prepared.groups.is_empty(): completed_tiles+=tiles.size(); batch_remaining.erase(model_name)
 		for group in prepared.groups: group.model_name=model_name; batch_queue.append(group)
 		return
+	if static_scenery_mode == "individual" and keyhole_renderer_available(pool):
+		result = KeyholePolicy.ownerless_placement_bundle(result)
 	bundles[model_name]=result
 	template_keys[model_name]=Template.identity(result,pool)
 	publication_remaining[model_name]=definition.models[model_name].size()
@@ -198,6 +235,40 @@ func _process(_delta: float) -> void:
 	var began:=Timing.begin()
 	_profile_process(_delta)
 	Timing.finish("callback_terrain",began)
+func _offer_stock_water_parts(model: Node3D, authored: Dictionary, orientation: int) -> void:
+	var world := get_parent()
+	if not is_instance_valid(world):
+		return
+	var owner: Variant = world.get_meta(StockWaterView.PART_OWNER, false)
+	var parts: Array = model.get("parts")
+	for index: int in authored.stock_bumpy_shiny_parts:
+		if index < 0 or index >= parts.size() or index >= authored.nodes.size():
+			continue
+		var part: Node3D = parts[index]
+		if not is_instance_valid(part) or int(part.get_meta("native_part_index", -1)) != index:
+			continue
+		var geometry := part as MeshInstance3D
+		if geometry == null:
+			geometry = part.get_node_or_null("mesh") as MeshInstance3D
+		if geometry == null or geometry.material_override == null:
+			continue
+		if owner is StockWaterView:
+			owner.offer_part(geometry, geometry.material_override, authored.nodes[index], orientation)
+		else:
+			_pending_stock_water_parts.append({"geometry": weakref(geometry), "ordinary": geometry.material_override,
+				"part": authored.nodes[index], "orientation": orientation})
+
+func publish_pending_stock_water_parts(owner: StockWaterView) -> void:
+	var world := get_parent()
+	if (closed or _pending_stock_water_parts.is_empty() or not is_instance_valid(world)
+		or world.get_meta(StockWaterView.PART_OWNER, false) != owner):
+		return
+	var pending := _pending_stock_water_parts
+	_pending_stock_water_parts = []
+	for row in pending:
+		var geometry: MeshInstance3D = row.geometry.get_ref()
+		if is_instance_valid(geometry) and geometry.material_override == row.ordinary:
+			owner.offer_part(geometry, row.ordinary, row.part, row.orientation)
 func _profile_process(_delta: float) -> void:
 	if closed: return
 	poll_definition()
@@ -210,7 +281,15 @@ func _profile_process(_delta: float) -> void:
 	if definition.is_empty() or done: return
 	refresh_priority()
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
-		var model_name := str(waiting.pop_front()); var id: int = assets.request(model_name,2002,"static-model")
+		var model_name := str(waiting.pop_front())
+		var options := {}
+		if _stock_water_companions:
+			options.stock_bumpy_shiny_companions = true
+		if stock_shader_quality_pilot:
+			options.stock_vertex_plain = true
+		if environment_shadow_casters != null and environment_shadow_casters.has_retained_source():
+			options.stock_retained_shadow_topology = true
+		var id: int = assets.request(model_name, 2002, "static-model", options)
 		if id<0:
 			if native_order_active():failed_models[model_name]=true
 			failed_tiles+=definition.models[model_name].size(); diagnostics.errors.append(assets.failure)
@@ -259,6 +338,12 @@ func _profile_process(_delta: float) -> void:
 			else: diagnostics.errors.append(str(row.model)+": "+pool.failure)
 			diagnostics.template_ms+=(Time.get_ticks_usec()-template_begin)/1000.0
 		else: diagnostics.templates_reused+=1
+		var lod_data: Variant = bundles[row.model].get("stock_model_lod") if _tile_lod != null else null
+		if lod_data != null and templates.has(key) and not _tile_lod.prepare_step(lod_data, pool):
+			_clone_entry=row; publish_queue.push_front(row)
+			if pool.has_method("construction_finished"): pool.construction_finished(tile_begin)
+			elif pool.has_method("publication_finished"): pool.publication_finished(tile_begin)
+			continue
 		var clone_begin:=Time.get_ticks_usec()
 		var model
 		if templates.has(key) and Template.cooperative(pool) and templates[key].has_method("create_step"):
@@ -269,23 +354,38 @@ func _profile_process(_delta: float) -> void:
 				if pool.has_method("construction_finished"):pool.construction_finished(tile_begin)
 				elif pool.has_method("publication_finished"):pool.publication_finished(tile_begin)
 				continue
-			_clone_entry={};model=creation.get("instance")
+			model=creation.get("instance")
 		else:model=templates[key].create() if templates.has(key) else null
+		_clone_entry={}
 		diagnostics.clone_ms+=(Time.get_ticks_usec()-clone_begin)/1000.0
 		var native_row_failed:=model==null and native_order_active()
-		if model==null: failed_tiles+=1
+		if model==null:
+			failed_tiles+=1
+			if lod_data != null: _tile_lod.discard_preparation(pool)
 		else:
 			var attach_begin:=Time.get_ticks_usec()
+			if bundles[row.model].get("stock_keyhole_terrain",false):
+				Keyhole.bind_placement(model, model.meshes)
+			var has_tile_gob := lod_data != null and _tile_lod.commit(model, lod_data, stock_tile_lod_preferences, pool)
+			if has_tile_gob: diagnostics.stock_tile_gobs = int(diagnostics.get("stock_tile_gobs", 0)) + 1
 			add_child(model)
 			diagnostics.attach_ms+=(Time.get_ticks_usec()-attach_begin)/1000.0
 			model.position=tile.position; model.rotation.y=float(tile.rotation_y); model.set_meta("native_tile_index",int(row.index)); instances[int(row.index)]=model; completed_tiles+=1
+			if environment_shadow_casters != null and static_scenery_mode == "individual":
+				environment_shadow_casters.track_stamped_model(model, bundles[row.model].value, has_tile_gob,
+					int(row.index), str(bundles[row.model].get("sha256", "")))
 			if not diagnostics.has("first_tile_ms"): diagnostics.first_tile_ms=(Time.get_ticks_usec()-load_started)/1000.0
 			collision_index.put(model)
 			# Standalone terrain has no rig or received pose writer. Reference
 			# graphs can change physical descendants and use live Part checks.
-			if model.reference_graph==null and model.has_meta("native_scene_bounds"):
+			if not has_tile_gob and model.reference_graph==null and model.has_meta("native_scene_bounds"):
 				model.set_meta("native_support_fixed_parts",true)
 			diagnostics.tile_lights.append({"index":int(row.index),"model":row.model,"indices":tile.main_lights.duplicate(),"lights":TileLights.apply(model,str(row.model),TileLights.colors(tile.main_lights,light_table))})
+			if tile_part_source_ready.has_connections():
+				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
+				if generation != row_generation: return
+			if _stock_water_companions and not has_tile_gob and bundles[row.model].value.has("stock_bumpy_shiny_parts"):
+				_offer_stock_water_parts(model, bundles[row.model].value, int(tile.orientation))
 			tile_published.emit(int(row.index),model)
 			if native_order_active() and generation!=row_generation:return
 			if is_instance_valid(static_scenery_batches):static_scenery_batches.consider_tile(int(row.index),model)
@@ -305,7 +405,7 @@ func _profile_process(_delta: float) -> void:
 		var elapsed:=(Time.get_ticks_usec()-begin)/1000.0
 		diagnostics.publish_frames+=1; diagnostics.publish_ms+=elapsed; diagnostics.max_publish_ms=maxf(diagnostics.max_publish_ms,elapsed); progress.emit(snapshot())
 	if check_native_tile_failure():return
-	if waiting.is_empty() and requests.is_empty() and publish_queue.is_empty(): complete()
+	if waiting.is_empty() and requests.is_empty() and publish_queue.is_empty() and (_tile_lod == null or not _tile_lod.requests.pending()): complete()
 func publish_batches() -> void:
 	var begin:=Time.get_ticks_usec(); var published:=0
 	while not batch_queue.is_empty() and published<maximum_batches_per_frame:
@@ -329,7 +429,13 @@ func snapshot() -> Dictionary:
 	return state
 func complete() -> void:
 	if done: return
+	if _stock_grass_source != null:
+		_stock_grass_source.seal(generation, failed_tiles == 0 and diagnostics.errors.is_empty())
 	done=true; diagnostics.complete_ms=(Time.get_ticks_usec()-load_started)/1000.0; finished.emit(snapshot())
+
+func stock_grass_source() -> Dictionary:
+	return _stock_grass_source.read(generation) if not closed and _stock_grass_source != null else {}
+
 func collision_candidates(start: Vector3,end: Vector3) -> Array: return collision_index.query(start,end)
 func invalidate_support_tile(index: int) -> void:
 	# Before mutating a published tile's physical Parts, withdraw its fixed
@@ -342,6 +448,11 @@ func invalidate_static_scenery_tile(index: int,reason: String="authored-tile-dra
 	if is_instance_valid(static_scenery_batches) and instances.get(index) is Node3D:static_scenery_batches.withdraw_model(instances[index],reason)
 func retire_scope() -> void:
 	_cancel_staged_publication()
+	if _stock_grass_source != null:
+		_stock_grass_source.close()
+		_stock_grass_source = null
+	_pending_stock_water_parts.clear()
+	if _tile_lod != null: _tile_lod.clear(pool)
 	generation+=1; definition_wait={}; waiting.clear(); requests.clear(); publish_queue.clear(); bundles.clear(); template_keys.clear(); definition={}; light_table={}; light_table_job=-1; failure=""; done=false; completed_tiles=0; failed_tiles=0;native_tile_cursor=0;native_tile_failure_index=-1;native_tile_batch_forced_off=false;failed_models.clear()
 	batch_queue.clear(); batch_remaining.clear()
 	publication_remaining.clear(); priority_dirty=true

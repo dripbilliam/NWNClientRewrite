@@ -14,6 +14,25 @@ static func colors(bytes: PackedByteArray,count: int) -> PackedColorArray:
 	return result
 static func configured_enabled() -> bool: return not OS.get_cmdline_user_args().has("--mesh-preparation=main")
 static func point(values: PackedFloat32Array,index: int) -> Vector3: return Vector3(values[index*3],values[index*3+2],-values[index*3+1])
+static func _valid_vertex_upload(upload: Dictionary, count: int) -> bool:
+	return upload.get("positions") is PackedVector3Array and upload.positions.size()==count \
+		and upload.get("normals") is PackedVector3Array and upload.normals.size()==count \
+		and upload.get("source_bounds") is AABB and upload.get("pick_bounds") is AABB
+
+static func repair_saved_vertices(model: Dictionary) -> bool:
+	for node: Dictionary in model.get("nodes",[]):
+		var mesh: Dictionary=node.get("mesh",{})
+		var prepared: Variant=mesh.get("native_upload")
+		if prepared==null or (prepared is Dictionary and _valid_vertex_upload(prepared,mesh.vertices.size()/3)):
+			continue
+		var rebuilt:=prepare(mesh)
+		if not str(rebuilt.error).is_empty():
+			return false
+		# This model has no upload packet when either original stream is empty.
+		if rebuilt.get("empty",false):mesh.erase("native_upload")
+		else:mesh.native_upload=rebuilt
+	return true
+
 static func prepare(data: Dictionary, native_vertices: bool=false) -> Dictionary:
 	var vertices: PackedFloat32Array=data.vertices; var source_indices: PackedInt32Array=data.indices
 	if vertices.size()%3!=0 or source_indices.size()%3!=0: return {"error":"Invalid native mesh stream lengths"}
@@ -29,7 +48,8 @@ static func prepare(data: Dictionary, native_vertices: bool=false) -> Dictionary
 	if native_vertices and not authored_normals.is_empty():
 		upload=ClassDB.class_call_static(&"NwnParticleKernel",&"mesh_vertex_upload",
 			vertices.to_byte_array(),authored_normals.to_byte_array())
-	if upload.is_empty():
+	var compiled_vertices:=_valid_vertex_upload(upload,count)
+	if not compiled_vertices:
 		positions.resize(count); normals.resize(count); uv.resize(count)
 		for vertex in count:
 			positions[vertex]=point(vertices,vertex)
@@ -67,7 +87,7 @@ static func prepare(data: Dictionary, native_vertices: bool=false) -> Dictionary
 			var p:=Polygon.plane(physical); planes.append_array(PackedFloat32Array([p.normal[0],p.normal[1],p.normal[2],p.constant]))
 	source_bounds=source_bounds.grow(maxf(1.0,maxf(source_bounds.position.abs().length(),source_bounds.end.abs().length()))*0.000003814697265625)
 	var result:={"error":"","revision":REVISION,"positions":positions,"normals":normals,"uv":uv,"colors":colors(authored_colors,count),"indices":indices,"pick_bounds":pick_bounds,"source_bounds":source_bounds,"planes":planes}
-	if not upload.is_empty(): result.compiled_vertices=true
+	if compiled_vertices: result.compiled_vertices=true
 	return result
 static func model(value: Dictionary,prepare_skins: bool=false,native_vertices: bool=false) -> Dictionary:
 	var began:=Time.get_ticks_usec(); var meshes:=0; var vertices:=0; var faces:=0

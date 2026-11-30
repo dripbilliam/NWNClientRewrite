@@ -1,0 +1,231 @@
+diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+index fb4d422..cce5dd4 100644
+--- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
++++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+@@ -342,7 +342,7 @@ void RendererSceneRenderRD::_render_buffers_ensure_screen_texture(const RenderDa
+ 			usage_bits |= can_use_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+ 			// This needs to have mipmaps if any shader needs textureLod to work on screen_texture
+ 			uint32_t mipmaps_required = Image::get_image_required_mipmaps(size.x, size.y, Image::FORMAT_RGBAH);
+-			rb->create_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_COLOR, rb->get_base_data_format(), usage_bits, RenderingDeviceCommons::TEXTURE_SAMPLES_1, { 0, 0 }, 0U, mipmaps_required);
++			rb->create_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_COLOR, rb->get_scratch_data_format(), usage_bits, RenderingDeviceCommons::TEXTURE_SAMPLES_1, { 0, 0 }, 0U, mipmaps_required);
+ 		}
+ 	}
+ }
+@@ -808,7 +808,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
+ 		}
+ 
+ 		if (can_use_storage) {
+-			tone_mapper->tonemapper(color_texture, dest_fb, tonemap);
++			const RID presentation = rb->get_ldr_presentation_texture();
++			tone_mapper->tonemapper(presentation.is_valid() ? presentation : color_texture, dest_fb, tonemap);
+ 		} else {
+ 			tone_mapper->tonemapper_mobile(color_texture, dest_fb, tonemap);
+ 		}
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+index 610ab92..75c0769 100644
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+@@ -130,6 +130,12 @@ void RenderSceneBuffersRD::cleanup() {
+ 		E.value->free_data();
+ 	}
+ 
++	// Release the sampled alias before the named color image that owns it.
++	if (ldr_presentation_texture.is_valid()) {
++		RD::get_singleton()->free_rid(ldr_presentation_texture);
++		ldr_presentation_texture = RID();
++	}
++
+ 	// Clear our named textures
+ 	for (KeyValue<NTKey, NamedTexture> &E : named_textures) {
+ 		free_named_texture(E.value);
+@@ -183,7 +189,37 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
+ 
+ 	// Create our color buffer.
+ 	const bool resolve_target = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
+-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), get_color_usage_bits(resolve_target, false, can_be_storage));
++	const uint32_t color_usage = get_color_usage_bits(resolve_target, false, can_be_storage);
++	RD *rd = RD::get_singleton();
++	const bool allow_ldr_3d = p_config->get_use_ldr_3d() && preferred_data_format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT &&
++			!force_hdr && can_be_storage && view_count == 1 && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_OFF &&
++			screen_space_aa == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED && !use_taa && rd->get_device_api_name() == "Vulkan" &&
++			rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8G8B8A8_UNORM, color_usage) &&
++			rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8G8B8A8_SRGB, RD::TEXTURE_USAGE_SAMPLING_BIT);
++	if (allow_ldr_3d) {
++		RD::TextureFormat format;
++		format.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
++		format.width = internal_size.x;
++		format.height = internal_size.y;
++		format.usage_bits = color_usage;
++		format.shareable_formats.push_back(RD::DATA_FORMAT_R8G8B8A8_UNORM);
++		format.shareable_formats.push_back(RD::DATA_FORMAT_R8G8B8A8_SRGB);
++		const RID ldr_color = create_texture_from_format(RB_SCOPE_BUFFERS, RB_TEX_COLOR, format);
++		if (ldr_color.is_valid()) {
++			RD::TextureView view;
++			view.format_override = RD::DATA_FORMAT_R8G8B8A8_SRGB;
++			ldr_presentation_texture = rd->texture_create_shared(view, ldr_color);
++		}
++		const bool msaa_color_available = !resolve_target ||
++				(ldr_presentation_texture.is_valid() &&
++						create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), msaa_to_samples(msaa_3d), Size2i(), 0, 1, true, true).is_valid());
++		if (!ldr_presentation_texture.is_valid() || !msaa_color_available) {
++			cleanup();
++		}
++	}
++	if (!ldr_presentation_texture.is_valid()) {
++		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR, get_base_data_format(), color_usage);
++	}
+ 
+ 	// TODO: Detect when it is safe to use RD::TEXTURE_USAGE_TRANSIENT_BIT for RB_TEX_DEPTH, RB_TEX_COLOR_MSAA and/or RB_TEX_DEPTH_MSAA.
+ 	// (it means we cannot sample from it, we cannot copy from/to it) to save VRAM (and maybe performance too).
+@@ -196,7 +232,9 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
+ 		texture_samples = RD::TEXTURE_SAMPLES_1;
+ 	} else {
+ 		texture_samples = msaa_to_samples(msaa_3d);
+-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
++		if (!ldr_presentation_texture.is_valid()) {
++			create_texture(RB_SCOPE_BUFFERS, RB_TEX_COLOR_MSAA, get_base_data_format(), get_color_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
++		}
+ 		create_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA, get_depth_format(false, true, can_be_storage), get_depth_usage_bits(false, true, can_be_storage), texture_samples, Size2i(), 0, 1, true, true);
+ 	}
+ 
+@@ -531,8 +569,8 @@ void RenderSceneBuffersRD::allocate_blur_textures() {
+ 		usage_bits += RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+ 	}
+ 
+-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
+-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
++	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_scratch_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
++	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_scratch_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
+ 
+ 	// TODO redo this:
+ 	if (!can_be_storage) {
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+index cae09e1..cc2f713 100644
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+@@ -71,6 +71,7 @@ private:
+ 	bool force_hdr = false;
+ 	uint32_t max_cluster_elements = 512;
+ 	RD::DataFormat preferred_data_format = RD::DATA_FORMAT_MAX;
++	RID ldr_presentation_texture;
+ 	RendererRD::VRS *vrs = nullptr;
+ 	uint64_t auto_exposure_version = 1;
+ 	RSE::ViewportVRSMode vrs_mode = RSE::VIEWPORT_VRS_DISABLED;
+@@ -192,7 +193,9 @@ public:
+ 	uint32_t get_max_cluster_elements() { return max_cluster_elements; }
+ 	void set_preferred_data_format(const RD::DataFormat p_preferred_data_format) { preferred_data_format = p_preferred_data_format; }
+ 	RD::DataFormat get_preferred_data_format() const { return preferred_data_format; }
+-	RD::DataFormat get_base_data_format() const { return force_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : preferred_data_format; }
++	RD::DataFormat get_scratch_data_format() const { return force_hdr ? RD::DATA_FORMAT_R16G16B16A16_SFLOAT : preferred_data_format; }
++	RD::DataFormat get_base_data_format() const { return ldr_presentation_texture.is_valid() ? RD::DATA_FORMAT_R8G8B8A8_UNORM : get_scratch_data_format(); }
++	RID get_ldr_presentation_texture() const { return ldr_presentation_texture; }
+ 	float get_luminance_multiplier() const;
+ 	void set_vrs(RendererRD::VRS *p_vrs) { vrs = p_vrs; }
+ 	RSE::ViewportVRSMode get_vrs_mode() { return vrs_mode; }
+diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
+index 8098fea..4f4fbf6 100644
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -296,6 +296,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+ 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
+ 			rb_config.set_use_taa(use_taa);
+ 			rb_config.set_use_debanding(p_viewport->use_debanding);
++			rb_config.set_use_ldr_3d(p_viewport->use_ldr_3d);
+ 
+ 			p_viewport->render_buffers->configure(&rb_config);
+ 		}
+@@ -1409,6 +1410,16 @@ void RendererViewport::viewport_set_msaa_3d(RID p_viewport, RSE::ViewportMSAA p_
+ 	_configure_3d_render_buffers(viewport);
+ }
+ 
++void RendererViewport::viewport_set_use_ldr_3d(RID p_viewport, bool p_enabled) {
++	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
++	ERR_FAIL_NULL(viewport);
++	if (viewport->use_ldr_3d == p_enabled) {
++		return;
++	}
++	viewport->use_ldr_3d = p_enabled;
++	_configure_3d_render_buffers(viewport);
++}
++
+ void RendererViewport::viewport_set_use_hdr_2d(RID p_viewport, bool p_use_hdr_2d) {
+ 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+ 	ERR_FAIL_NULL(viewport);
+diff --git a/servers/rendering/renderer_viewport.h b/servers/rendering/renderer_viewport.h
+index 2c70de5..0ac429d 100644
+--- a/servers/rendering/renderer_viewport.h
++++ b/servers/rendering/renderer_viewport.h
+@@ -117,6 +117,7 @@ public:
+ 
+ 		bool transparent_bg = false;
+ 		bool use_hdr_2d = false;
++		bool use_ldr_3d = false;
+ 		float window_output_max_value = 1.0;
+ 
+ 		uint32_t canvas_cull_mask = 0xffffffff;
+@@ -264,6 +265,7 @@ public:
+ 	void viewport_set_canvas_transform(RID p_viewport, RID p_canvas, const Transform2D &p_offset);
+ 	void viewport_set_transparent_background(RID p_viewport, bool p_enabled);
+ 	void viewport_set_use_hdr_2d(RID p_viewport, bool p_use_hdr_2d);
++	void viewport_set_use_ldr_3d(RID p_viewport, bool p_enabled);
+ 
+ 	bool viewport_is_using_hdr_2d(RID p_viewport) const;
+ 
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+index d2b235f..1067a24 100644
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -2895,6 +2895,7 @@ void RenderingServer::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("viewport_set_msaa_3d", "viewport", "msaa"), &RenderingServer::viewport_set_msaa_3d);
+ 	ClassDB::bind_method(D_METHOD("viewport_set_msaa_2d", "viewport", "msaa"), &RenderingServer::viewport_set_msaa_2d);
+ 	ClassDB::bind_method(D_METHOD("viewport_set_use_hdr_2d", "viewport", "enabled"), &RenderingServer::viewport_set_use_hdr_2d);
++	ClassDB::bind_method(D_METHOD("viewport_set_use_ldr_3d", "viewport", "enabled"), &RenderingServer::viewport_set_use_ldr_3d);
+ 	ClassDB::bind_method(D_METHOD("viewport_set_screen_space_aa", "viewport", "mode"), &RenderingServer::viewport_set_screen_space_aa);
+ 	ClassDB::bind_method(D_METHOD("viewport_set_use_taa", "viewport", "enable"), &RenderingServer::viewport_set_use_taa);
+ 	ClassDB::bind_method(D_METHOD("viewport_set_use_debanding", "viewport", "enable"), &RenderingServer::viewport_set_use_debanding);
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+index 4a5f852..01673b0 100644
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -572,6 +572,7 @@ public:
+ 	virtual void viewport_set_canvas_transform(RID p_viewport, RID p_canvas, const Transform2D &p_offset) = 0;
+ 	virtual void viewport_set_transparent_background(RID p_viewport, bool p_enabled) = 0;
+ 	virtual void viewport_set_use_hdr_2d(RID p_viewport, bool p_use_hdr) = 0;
++	virtual void viewport_set_use_ldr_3d(RID p_viewport, bool p_use_ldr) = 0;
+ 	virtual bool viewport_is_using_hdr_2d(RID p_viewport) const = 0;
+ 	virtual void viewport_set_snap_2d_transforms_to_pixel(RID p_viewport, bool p_enabled) = 0;
+ 	virtual void viewport_set_snap_2d_vertices_to_pixel(RID p_viewport, bool p_enabled) = 0;
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+index 30d52d8..591662b 100644
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -772,6 +772,7 @@ public:
+ 	FUNC3(viewport_set_canvas_transform, RID, RID, const Transform2D &)
+ 	FUNC2(viewport_set_transparent_background, RID, bool)
+ 	FUNC2(viewport_set_use_hdr_2d, RID, bool)
++	FUNC2(viewport_set_use_ldr_3d, RID, bool)
+ 	FUNC1RC(bool, viewport_is_using_hdr_2d, RID)
+ 	FUNC2(viewport_set_snap_2d_transforms_to_pixel, RID, bool)
+ 	FUNC2(viewport_set_snap_2d_vertices_to_pixel, RID, bool)
+diff --git a/servers/rendering/storage/render_scene_buffers.h b/servers/rendering/storage/render_scene_buffers.h
+index c67a022..b7d2774 100644
+--- a/servers/rendering/storage/render_scene_buffers.h
++++ b/servers/rendering/storage/render_scene_buffers.h
+@@ -52,6 +52,7 @@ private:
+ 	float texture_mipmap_bias = 0.0;
+ 	bool use_taa = false;
+ 	bool use_debanding = false;
++	bool use_ldr_3d = false;
+ 
+ protected:
+ 	static void _bind_methods();
+@@ -93,6 +94,9 @@ public:
+ 	bool get_use_debanding() const { return use_debanding; }
+ 	void set_use_debanding(bool p_use_debanding) { use_debanding = p_use_debanding; }
+ 
++	bool get_use_ldr_3d() const { return use_ldr_3d; }
++	void set_use_ldr_3d(bool p_enabled) { use_ldr_3d = p_enabled; }
++
+ 	RenderSceneBuffersConfiguration() {}
+ 	virtual ~RenderSceneBuffersConfiguration() {}
+ };

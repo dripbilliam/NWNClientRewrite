@@ -7,6 +7,26 @@ const Assets=preload("res://systems/native_data/asset_service.gd")
 const Template=preload("res://systems/native_render/model_template.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Placeable=preload("res://systems/native_render/placeable_instance.gd")
+const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
+const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
+const KeyholePolicy=preload("res://systems/native_render/native_keyhole_policy.gd")
+const ModelLodRequests=preload("res://systems/native_render/native_model_lod_requests.gd")
+const ModelLodData=preload("res://systems/native_data/native_model_lod_data.gd")
+const ModelLodPublication=preload("res://systems/native_render/native_model_lod_publication.gd")
+const AnimatedModelLodPublication=preload("res://systems/native_render/native_model_lod_animated_publication.gd")
+const StaticRelightSources=preload("res://systems/native_render/native_static_mesh_relight_sources.gd")
+const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
+const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
+const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
+const LOD_STATIC_GROUP:="lod:static:"
+const LOD_ANIMATED_GROUP:="lod:animated:"
+var stock_keyhole_base:=false
+var environment_shadow_casters: EnvironmentShadowCasters
+var stock_model_lod_preferences: Callable
+var _stock_lod_requests: ModelLodRequests
+var _stock_lod_publication: ModelLodPublication
+var _stock_animated_lod_publication: AnimatedModelLodPublication
+var _stock_lod_entry: Dictionary={}
 var publication_keys: Dictionary={}
 var _animated_instance
 var _animated_entry: Dictionary={}
@@ -28,6 +48,9 @@ func _animated_publication(entry: Dictionary,door: bool) -> Dictionary:
 		_cancel_animated_publication();stats.superseded_animated_states=int(stats.get("superseded_animated_states",0))+1
 	if not is_instance_valid(_animated_instance):
 		var instance=preload("res://systems/native_render/door_instance.gd").new() if door else Placeable.new()
+		if not door and stock_keyhole_base:
+			instance.stock_keyhole_geometry=true
+			instance.stock_keyhole_owned_parts=entry.bundle.stock_keyhole_owned_parts
 		var accepted: bool=instance.begin_install_door(entry.bundle,pool,int(placement.id),publication_state(placement)) if door else instance.begin_install_placeable(entry.bundle,pool,int(placement.id),publication_state(placement))
 		if not accepted:
 			var reason: String=instance.failure;instance.retire();return {"status":"failed","reason":reason}
@@ -60,13 +83,20 @@ func planning_step() -> bool:
 	_planning_active=false;_planning_cursor=0;waiting=groups.keys();priority_dirty=true;return true
 func _cancel_staged_publication() -> void:
 	_cancel_animated_publication()
+	_cancel_stock_lod_publication()
 	if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 	else:
 		if _template_pending.has("template"):_template_pending.template.cancel_staged_build()
 		_template_pending.clear()
 	Template.cancel_creation(_clone_pending);_clone_entry={};_template_entry={}
+func _cancel_stock_lod_publication() -> void:
+	if _stock_lod_publication!=null: _stock_lod_publication.clear(pool)
+	if _stock_animated_lod_publication!=null:_stock_animated_lod_publication.close()
+	_stock_lod_publication=null;_stock_lod_entry={}
+	_stock_animated_lod_publication=null
 func _resume_clone_head() -> void:
 	var entry: Dictionary=_animated_entry if not _animated_entry.is_empty() else _clone_entry if not _clone_entry.is_empty() else _template_entry
+	if entry.is_empty():entry=_stock_lod_entry
 	if entry.is_empty():return
 	for index in queue.size():
 		if is_same(queue[index],entry):
@@ -78,6 +108,7 @@ func _resume_clone_head() -> void:
 	if not _template_entry.is_empty():
 		if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 		_template_entry={}
+	_cancel_stock_lod_publication()
 func _cancel_publication_row(entry: Dictionary) -> void:
 	if not _animated_entry.is_empty() and is_same(entry,_animated_entry):_cancel_animated_publication()
 	if not _clone_entry.is_empty() and is_same(entry,_clone_entry):
@@ -85,6 +116,7 @@ func _cancel_publication_row(entry: Dictionary) -> void:
 	if not _template_entry.is_empty() and is_same(entry,_template_entry):
 		if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 		_template_entry={}
+	if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
 var priority_dirty:=false
@@ -142,7 +174,7 @@ var maximum_continuous_rows:=64
 var stats: Dictionary={"planned":0,"rendered":0,"invisible":0,"deferred_actors":0,"deferred_items":0,"errors":[],"scope_errors":[],"object_failures":{},"warnings":[],"limitations":[],"model_jobs":0}
 func object_failed(id: int,reason: String,model: String="") -> void:
 	var diagnostic:={"id":id,"reason":reason}
-	if not model.is_empty(): diagnostic.model=model
+	if not model.is_empty(): diagnostic.model=requested_model(model)
 	stats.errors.append(diagnostic); stats.object_failures[id]=diagnostic
 func model_failed(name: String,reason: String) -> void:
 	for placement in groups.get(name,[]): object_failed(int(placement.id),reason,name)
@@ -151,6 +183,14 @@ func configure(catalog, shared_pool, objects: Array, target_area: int, cache_pat
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=maxi(1,maximum_asset_workers); assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
 	reusable_table_scope=_table_scope(catalog);reusable_asset_epoch=assets.epoch;wave_parked=false
 	initial_static_tables_only=base_static_snapshot()
+	refresh_keyhole_base()
+	if not stock_model_lod_preferences.is_valid() and is_instance_valid(admission_parent) and admission_parent.has_meta(STOCK_LOD_PREFERENCES_SCOPE):
+		var receiver: Variant=admission_parent.get_meta(STOCK_LOD_PREFERENCES_SCOPE)
+		if receiver is Callable:stock_model_lod_preferences=receiver
+	var launch_args:=OS.get_cmdline_user_args()
+	if (stock_model_lod_preferences.is_valid() and not reuse_base_templates
+			and not launch_args.has("--static-scenery=merged") and not launch_args.has("--static-scenery=batched") and not launch_args.has("--base-scenery-draw=merged")):
+		_stock_lod_requests=ModelLodRequests.new()
 	if continuous_base_stream and initial_static_tables_only:
 		for object in objects:continuous_rows[int(object.id)]=true
 	if reuse_base_templates and initial_static_tables_only:
@@ -161,6 +201,12 @@ func base_static_snapshot() -> bool:
 	for object in snapshot_objects:
 		if int(object.get("objectType",-1))!=9 or not object.has("staticState"):return false
 	return true
+func refresh_keyhole_base() -> void:
+	# The stock static-placeable list stamps a native scene tile. Live entity
+	# batches do not acquire this provenance through a shared ModelName.
+	var eligible:=initial_static_tables_only and Keyhole.renderer_available(pool) and snapshot_objects.all(func(row):return BaseScenery.classify(row,area_id).base)
+	if stock_keyhole_base!=eligible and base_templates!=null:base_templates.clear()
+	stock_keyhole_base=eligible
 func _fresh_wave_stats() -> Dictionary:
 	return {"planned":0,"rendered":0,"invisible":0,"deferred_actors":0,"deferred_items":0,"errors":[],"scope_errors":[],"object_failures":{},"warnings":[],"limitations":[],"model_jobs":0}
 func _table_scope(source) -> Dictionary:
@@ -172,6 +218,7 @@ func _table_scope(source) -> Dictionary:
 	return {"catalog":source,"store":store,"generation":epoch}
 func _wave_empty() -> bool:
 	if not (instances.is_empty() and invisible_ids.is_empty() and table_requests.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and waiting.is_empty() and queue.is_empty() and is_instance_valid(assets) and not assets.closed and assets.pending.is_empty() and assets.running.is_empty()):return false
+	if _stock_lod_requests!=null and _stock_lod_requests.pending():return false
 	if not assets.mutex.try_lock():return false
 	var empty: bool=assets.results.is_empty();assets.mutex.unlock();return empty
 func can_park_wave() -> bool:
@@ -202,6 +249,7 @@ func resume_wave(source,shared_pool,objects: Array,target_area: int,cache_path: 
 	# Match a fresh owner's worker policy before its first immediate request.
 	assets.maximum_workers=maxi(1,maximum_asset_workers);set_process(true);assets.set_process(true)
 	initial_static_tables_only=base_static_snapshot()
+	refresh_keyhole_base()
 	if base_templates!=null:base_templates.begin_wave(assets,pool,area_id)
 	for table_name in (["placeables"] if initial_static_tables_only else ["placeables","genericdoors","doortypes"]):
 		if not tables.has(table_name):table_requests[assets.request(table_name,2017,"2da")]=table_name
@@ -221,6 +269,16 @@ static func pose(object: Dictionary) -> Dictionary:
 func table_row(name: String, index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
+
+static func requested_model(key: String) -> String:
+	return key.trim_prefix(LOD_STATIC_GROUP).trim_prefix(LOD_ANIMATED_GROUP)
+
+func construction_group(name: String, object: Dictionary) -> String:
+	if _stock_lod_requests==null or not stock_model_lod_preferences.is_valid() or int(object.objectType)!=9: return name
+	if not bool(stock_model_lod_preferences.call().get("enabled",false)) or not assets.catalog.has_resource(name,ModelLodData.RESOURCE_TYPE): return name
+	if not Placeable.requires_animation(object.get("replicated",{})): return LOD_STATIC_GROUP+name
+	return name if object.has("staticState") else LOD_ANIMATED_GROUP+name
+
 func plan_objects() -> void:
 	plan_object_rows(snapshot_objects)
 	waiting=groups.keys()
@@ -241,9 +299,12 @@ func plan_object_rows(objects: Array) -> Array:
 			if str(row.get("VisibleModel","1"))=="0": stats.invisible+=1; invisible_ids.append(int(object.id)); continue
 		var name:=str(row.get("ModelName",row.get("Model",""))).to_lower()
 		if name.is_empty() or name=="****": object_failed(int(object.id),"Original appearance table has no model"); continue
-		placement.merge({"id":int(object.id),"object":object,"model":name}); stats.planned+=1
-		if not groups.has(name): groups[name]=[]
-		groups[name].append(placement)
+		# Stock takes the enable setting at named construction. Retain it on
+		# the reserved row through late publication and continuous refills.
+		var group := construction_group(name,object) if _stock_lod_requests!=null else name
+		placement.merge({"id":int(object.id),"object":object,"model":group}); stats.planned+=1
+		if not groups.has(group): groups[group]=[]
+		groups[group].append(placement)
 		planned.append(placement)
 	priority_dirty=true
 	return planned
@@ -256,6 +317,7 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 	var additions: Dictionary={}
 	for object in objects:
 		if not object is Dictionary or int(object.get("objectType",-1))!=9 or not object.has("staticState") or int(object.get("areaId",-1))!=area_id or continuous_rows.has(int(object.get("id",-1))) or additions.has(int(object.get("id",-1))):return false
+		if stock_keyhole_base and not BaseScenery.classify(object,area_id).base:return false
 		# A newly animated row may require a different group decoder. Let the
 		# existing reservation finish and start its ordinary correctly typed wave.
 		if Placeable.requires_animation(object.get("replicated",{})):return false
@@ -266,7 +328,8 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 		var name: String=placement.model
 		if group_bundles.has(name):queue.append({"model":name,"bundle":group_bundles[name],"placement":placement})
 		elif templates.has(name) and base_templates!=null and base_templates.still_bound(name,templates[name]):queue.append({"model":name,"bundle":{},"placement":placement,"base_template_hit":true})
-		elif not waiting.has(name) and not model_requests.values().has(name):waiting.append(name);base_template_probes.erase(name)
+		elif not waiting.has(name) and not model_requests.values().has(name) and (_stock_lod_requests==null or not _stock_lod_requests.pending_group(name)):
+			waiting.append(name);base_template_probes.erase(name)
 	done=false;set_process(true);assets.set_process(true);priority_dirty=true
 	stats["continuous_refills"]=int(stats.get("continuous_refills",0))+1
 	stats["continuous_refilled_rows"]=int(stats.get("continuous_refilled_rows",0))+objects.size()
@@ -285,6 +348,10 @@ func discard_publication(id: int) -> void:
 func prepared(id: int, result: Dictionary) -> void:
 	if closed: return
 	if base_retry_requests.has(id):prepared_base_retry(id,result);return
+	if _stock_lod_requests!=null and _stock_lod_requests.owns(id):
+		var completion:=_stock_lod_requests.completed(assets,id,result)
+		if not completion.is_empty():_queue_prepared_model(completion.name,completion.result)
+		return
 	if table_requests.has(id):
 		var table_name: String=table_requests[id]; table_requests.erase(id)
 		if not str(result.error).is_empty():
@@ -294,12 +361,16 @@ func prepared(id: int, result: Dictionary) -> void:
 			# The caller owns mutable rows. Escalate before planning if the batch changed.
 			if initial_static_tables_only and not base_static_snapshot():
 				initial_static_tables_only=false
+				refresh_keyhole_base()
 				for name in ["genericdoors","doortypes"]:table_requests[assets.request(name,2017,"2da")]=name
 			elif Template.cooperative(pool):begin_planning()
 			else:plan_objects()
 		return
 	if not model_requests.has(id): return
 	var name: String=model_requests[id]; model_requests.erase(id)
+	_queue_prepared_model(name,result)
+func _queue_prepared_model(name: String,result: Dictionary) -> void:
+	if not groups.has(name):return
 	if not str(result.error).is_empty(): model_failed(name,str(result.error)); return
 	if not result.get("cache_hit",false):
 		var timings: Dictionary=result.get("timings",{}).get("mesh_preparation",{})
@@ -307,7 +378,8 @@ func prepared(id: int, result: Dictionary) -> void:
 			stats.mesh_preparation_ms=float(stats.get("mesh_preparation_ms",0.0))+float(timings.mesh_ms)
 			stats.meshes_prepared=int(stats.get("meshes_prepared",0))+int(timings.meshes)
 			stats.compiled_vertex_meshes=int(stats.get("compiled_vertex_meshes",0))+int(timings.get("compiled_vertex_meshes",0))
-	stats.warnings.append_array(prepared_warnings(name,result))
+	stats.warnings.append_array(prepared_warnings(requested_model(name) if _stock_lod_requests!=null else name,result))
+	if stock_keyhole_base:result=KeyholePolicy.ownerless_placement_bundle(result)
 	if continuous_base_stream:group_bundles[name]=result
 	# Model de-duplication must not turn into model-group publication order.
 	for placement in groups[name]: queue.append({"model":name,"bundle":result,"placement":placement})
@@ -350,16 +422,23 @@ func probe_ready_base_templates() -> void:
 			stats["base_template_probe_misses"]=int(stats.get("base_template_probe_misses",0))+1
 			remaining.append(value)
 	waiting=remaining
+func _model_options(animated: bool) -> Dictionary:
+	if not animated:return {"stock_static_gob_shadow":true} if StockGobShadow.prepares(pool) else {}
+	var options: Dictionary={"relevant_tracks":true}
+	if StockGobShadow.prepares(pool):options.stock_dynamic_shadow_topology=true
+	return options
+
 func request_base_retry(name: String,placement: Dictionary,animated: bool) -> void:
 	# A queued hit can outlive its classification/scope. Acquire an ordinary
 	# fresh packet for this one current-wave placement instead of using {}.
-	var request_id: int=assets.request(name,2002,"actor-model" if animated else "static-model",{"relevant_tracks":true} if animated else {})
+	var request_id: int=assets.request(name,2002,"actor-model" if animated else "static-model",_model_options(animated))
 	if request_id<0:object_failed(int(placement.id),str(assets.failure),name)
 	else:base_retry_requests[request_id]={"model":name,"placement":placement};stats.model_jobs+=1
 func prepared_base_retry(id: int,result: Dictionary) -> void:
 	var entry: Dictionary=base_retry_requests[id];base_retry_requests.erase(id)
 	if not str(result.get("error","")).is_empty():object_failed(int(entry.placement.id),str(result.error),str(entry.model));return
 	stats.warnings.append_array(prepared_warnings(str(entry.model),result))
+	if stock_keyhole_base:result=KeyholePolicy.ownerless_placement_bundle(result)
 	queue.append({"model":entry.model,"bundle":result,"placement":entry.placement,"base_template_retry":true});priority_dirty=true
 func _process(_delta: float) -> void:
 	var began:=Timing.begin()
@@ -376,11 +455,15 @@ func _profile_process(_delta: float) -> void:
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
 		var name:=str(waiting.pop_front()); var door: bool=groups[name].any(func(row):return int(row.object.objectType)==10)
 		var animated: bool=door or groups[name].any(func(row):return int(row.object.objectType)==9 and Placeable.requires_animation(row.object.get("replicated",{})))
+		var source_name := requested_model(name) if _stock_lod_requests!=null else name
+		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated)):
+			stats.model_jobs+=1
+			continue
 		if not animated:
 			# A speculative miss never suppresses this later ordinary lookup.
 			if probe_base_templates and base_template_probes.has(name):stats["base_template_probe_rechecks"]=int(stats.get("base_template_probe_rechecks",0))+1
 			if queue_base_template(name):continue
-		var id: int=assets.request(name,2002,"actor-model" if animated else "static-model",{"relevant_tracks":true} if animated else {})
+		var id: int=assets.request(source_name,2002,"actor-model" if animated else "static-model",_model_options(animated))
 		if id<0: model_failed(name,str(assets.failure))
 		else: model_requests[id]=name; stats.model_jobs+=1
 	Timing.finish("object_stream_requests_ms",phase_began)
@@ -436,6 +519,26 @@ func _profile_process(_delta: float) -> void:
 			if reusable_static_group(name):base_templates.remember(name,Template.identity(entry.bundle,pool),prepared_warnings(name,entry.bundle))
 			for feature in template.limitations:
 				if not stats.limitations.has(feature): stats.limitations.append(feature)
+		if not door and not placeable and entry.bundle.has("stock_model_lod"):
+			if _stock_lod_publication==null:
+				_stock_lod_entry=entry
+				_stock_lod_publication=ModelLodPublication.new()
+				_stock_lod_publication.configure(entry.bundle.stock_model_lod,stock_keyhole_base)
+			if not _stock_lod_publication.step(pool):
+				queue.push_front(entry)
+				if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
+				elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
+				continue
+		if placeable and entry.bundle.has("stock_model_lod") and entry.bundle.stock_model_lod.animated:
+			if _stock_animated_lod_publication==null:
+				_stock_lod_entry=entry
+				_stock_animated_lod_publication=AnimatedModelLodPublication.new()
+				_stock_animated_lod_publication.configure(entry.bundle.stock_model_lod)
+			if not _stock_animated_lod_publication.step(pool,int(placement.id),publication_state(placement)):
+				queue.push_front(entry)
+				if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
+				elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
+				continue
 		var instance
 		phase_began=Timing.begin()
 		if (door or placeable) and Template.cooperative(pool):
@@ -454,6 +557,9 @@ func _profile_process(_delta: float) -> void:
 				object_failed(int(placement.id),instance.failure,name); instance.retire(); instance=null
 		elif placeable:
 			instance=Placeable.new()
+			if stock_keyhole_base:
+				instance.stock_keyhole_geometry=true
+				instance.stock_keyhole_owned_parts=entry.bundle.stock_keyhole_owned_parts
 			if not instance.install_placeable(entry.bundle,pool,int(placement.id),placement.object.get("replicated",{})):
 				object_failed(int(placement.id),instance.failure,name);instance.retire();instance=null
 		elif Template.cooperative(pool) and templates[name].has_method("create_step"):
@@ -470,6 +576,11 @@ func _profile_process(_delta: float) -> void:
 		if instance==null: object_failed(int(placement.id),"Native model instance failed",name)
 		else:
 			instance.position=placement.position; instance.rotation.y=float(placement.rotation); instance.set_meta("world_object_id",placement.id)
+			if stock_keyhole_base:Keyhole.bind_placement(instance, [] if placeable else instance.meshes)
+			if _stock_lod_publication!=null and is_same(entry,_stock_lod_entry):
+				_stock_lod_publication.commit(instance,stock_model_lod_preferences)
+			if _stock_animated_lod_publication!=null and is_same(entry,_stock_lod_entry):
+				_stock_animated_lod_publication.commit(instance,stock_model_lod_preferences)
 			phase_began=Timing.begin()
 			if is_instance_valid(admission_parent): instance.hide(); admission_parent.add_child(instance)
 			else: add_child(instance)
@@ -477,12 +588,24 @@ func _profile_process(_delta: float) -> void:
 			if closed or not publication_current(int(placement.id)):
 				instance.retire()
 				discard_publication(int(placement.id))
-			else:instances[placement.id]=instance; stats.rendered+=1
+			else:
+				if environment_shadow_casters != null and entry.bundle.has("value"):
+					var source: Dictionary = admission_parent.desired[int(placement.id)].object if not publication_keys.is_empty() else placement.object
+					if BaseScenery.classify(source, area_id).base:
+						environment_shadow_casters.track_stamped_model(instance, entry.bundle.value)
+				if is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
+					StaticRelightSources.stage_object(instance,entry.bundle)
+				if is_instance_valid(admission_parent) and admission_parent.has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE):
+					preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").stage(admission_parent,instance,entry.bundle)
+				if not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):
+					StockGobShadow.capture_static(instance,templates[name].stock_static_gob,pool)
+				instances[placement.id]=instance; stats.rendered+=1
+		if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
 		published+=1
 		phase_began=Timing.begin()
 		if pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 		Timing.finish("object_stream_bookkeeping_ms",phase_began)
-	if waiting.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and queue.is_empty():
+	if waiting.is_empty() and model_requests.is_empty() and base_retry_requests.is_empty() and queue.is_empty() and (_stock_lod_requests==null or not _stock_lod_requests.pending()):
 		done=true
 		# Counters accumulate across this retained owner's waves; byte/entry gauges
 		# describe this completion only. The envelope contains no live object refs.
@@ -493,6 +616,7 @@ func _profile_process(_delta: float) -> void:
 func detach_prepared_data() -> Dictionary:
 	_planning_active=false;_planning_cursor=0
 	_cancel_staged_publication()
+	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	var payload:={"queue":queue,"groups":groups,"objects":snapshot_objects,"tables":tables,"base_retry_requests":base_retry_requests,"base_template_probes":base_template_probes,"group_bundles":group_bundles}
 	queue=[]; groups={}; snapshot_objects=[]; tables={};base_retry_requests={};base_template_probes={}
 	group_bundles={};continuous_rows.clear()
@@ -501,6 +625,7 @@ func close() -> void:
 	if closed: return
 	_planning_active=false;_planning_cursor=0
 	_cancel_staged_publication()
+	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	publication_keys={}
 	closed=true;wave_parked=false;reusable_table_scope={};reusable_asset_epoch=-1
 	if base_templates!=null:base_templates.clear();base_templates=null

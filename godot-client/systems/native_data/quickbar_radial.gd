@@ -52,6 +52,15 @@ func associate(binding: Dictionary) -> Dictionary:
 	return {"icon":str(source[0]),"labelRef":int(source[1]),"command":command_id} if not source.is_empty() else {}
 func emote(id: int) -> Dictionary:
 	return {"icon":str(EMOTES[id][0]),"labelRef":int(EMOTES[id][1]),"animation":int(EMOTE_ANIMATIONS[id]),"voice":int(EMOTE_VOICES[id])} if id>=0 and id<EMOTES.size() else {}
+
+static func emote_log_reference(animation: int, voice: int) -> int:
+	# Stock LogEmoteUsage shares the menu references except for its
+	# animation 29 voice split and the Poisoned text for animation 58.
+	if animation==29: return 1069 if voice==34 else 66857
+	if animation==58: return 4723
+	var index:=EMOTE_ANIMATIONS.find(animation)
+	return int(EMOTES[index][1]) if index>=0 else -1
+
 func emotes(page: int,first_class: int) -> Array:
 	var result: Array=[];var ids: Array=[];var slots: Array=[]
 	if page==0:

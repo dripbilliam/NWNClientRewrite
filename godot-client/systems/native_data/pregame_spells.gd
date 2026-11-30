@@ -3,6 +3,7 @@ extends RefCounted
 const Skills=preload("res://systems/native_data/pregame_skills.gd")
 const Values=preload("res://systems/native_data/character_record_values.gd")
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
 const SUMMARY_CLERIC=[0,68520,68522,68523,68524,68525,68526,68527,68529,68530]
 const SUMMARY_DRUID=[0,68531,68532,68533,68534,68535,68536,68537,68538,68539]
 const SUMMARY_ICONS=["ir_cantrips","ir_level1","ir_level2","ir_level3","ir_level4","ir_level5","ir_level6","ir_level789","ir_level789","ir_level789"]
@@ -70,9 +71,11 @@ static func slots(stats: Dictionary,books: Array,classes: Array,gains: Array,sco
 	if level>=(Skills.number(gain,"NumSpellLevels")&255): return 0
 	var base:=Skills.number(gain,"SpellLevel"+str(level),255)&255
 	return 0 if base==255 else (base+bonus)&255
-static func spell_level(data: Dictionary,spell: Dictionary) -> int:
+static func spell_level(data: Dictionary,spell: Dictionary, table: Dictionary={},id: int=-1) -> int:
 	if spell.is_empty() or not is_caster(data) and Skills.number(data,"PlayerClass")!=0: return 255
 	var column:=str(Game.cell(data,"SpellTableColumn",""))
+	var field: Variant=SpellColumns.table_cell(table,id,column)
+	if field!=null:return Game.number(field.get("text",""),255)&255 if field.get("found",false) else 255
 	return Skills.number(spell,column,255)&255 if column not in ["","****"] else 255
 static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
 	if source_data.has("error"): return {"ready":false,"dependencies":[],"errors":[str(source_data.error)]}
@@ -96,7 +99,7 @@ static func compute(source_data: Dictionary,tables: Dictionary) -> Dictionary:
 		for level in 10: grouped.append([])
 		if index<books.size():
 			for raw_id in books[index].get("known",[]):
-				var id:=int(raw_id)&65535; var spell:=Skills.row(tables,"spells",id); var level:=spell_level(data,spell)
+				var id:=int(raw_id)&65535; var spell:=Skills.row(tables,"spells",id); var level:=spell_level(data,spell,tables.get("spells",{}),id)
 				if level<10: grouped[level].append(id)
 		for level in 10:
 			if grouped[level].size()>255: return {"ready":false,"dependencies":[],"errors":["Original pregame spell-row index exceeds its supported width."]}

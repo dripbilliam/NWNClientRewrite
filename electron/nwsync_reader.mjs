@@ -1,11 +1,28 @@
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {mkdirSync} from 'node:fs';
+
+let tracePreferences={generation:0,mask:0,threshold:800,directory:'',onUnavailable:null};
 
 // A separate process keeps SQLite and decompression work off the renderer and
 // Electron's event loop. All database opens in this helper are READONLY.
 export class NWSyncReader{
+ static configureSqliteTrace({profileTrace,thresholdMsec,statementTrace},directory,onUnavailable=null){
+  if(typeof profileTrace!=='boolean'||typeof statementTrace!=='boolean'||!Number.isInteger(thresholdMsec)||thresholdMsec<0||thresholdMsec>60000)return false;
+  const mask=Number(statementTrace)|(Number(profileTrace)<<1);
+  if(mask){
+   if(typeof directory!=='string'||!path.isAbsolute(directory))return false;
+   try{mkdirSync(directory,{recursive:true});}catch{return false;}
+  }
+  if(tracePreferences.mask!==mask||tracePreferences.threshold!==thresholdMsec||tracePreferences.directory!==directory){
+   tracePreferences={generation:tracePreferences.generation+1,mask,threshold:thresholdMsec,directory,onUnavailable};
+  }
+  return true;
+ }
  constructor(directory,{executable=fileURLToPath(new URL('../tooling/native/content-reader/nwn-content-reader.exe',import.meta.url))}={}){
   this.child=spawn(executable,[directory],{windowsHide:true,stdio:['pipe','pipe','ignore']});this.tail=Promise.resolve();this.closed=false;
+  this.traceGeneration=0;this.traceEnabled=false;this.traceReportedUnavailable=false;
   this.child.stdout.on('data',data=>this.receive(data));this.child.on('error',()=>this.fail());this.child.stdin.on('error',()=>this.fail());this.child.on('close',()=>this.fail());
  }
  fail(){this.closed=true;if(this.pending){clearTimeout(this.pending.timer);this.pending.reject(new Error('NWSync content reader is unavailable'));this.pending=null;}}
@@ -18,10 +35,32 @@ export class NWSyncReader{
    if(status===1)p.resolve(null);else if(status!==0)p.reject(new Error('NWSync content reader rejected the data'));else p.resolve(value.subarray(1));
   }
  }
+ exchange(operation,payload){
+  if(this.closed)throw new Error('NWSync content reader is closed');if(payload.length+1>256*1024*1024)throw new Error('NWSync reader request exceeds the supported size');
+  return new Promise((resolve,reject)=>{const header=Buffer.alloc(5);header.writeUInt32LE(payload.length+1);header[4]=operation;this.pending={resolve,reject,header:Buffer.alloc(4),headerBytes:0,chunks:[],bytes:0,timer:setTimeout(()=>this.close(),30000)};this.child.stdin.write(header);this.child.stdin.write(payload);});
+ }
+ async syncSqliteTrace(){
+  const current=tracePreferences;
+  if(this.traceGeneration===current.generation)return;
+  this.traceGeneration=current.generation;
+  if(!this.traceEnabled&&!current.mask)return;
+  const values=Buffer.alloc(5);
+  values[0]=current.mask;
+  values.writeUInt32LE(current.threshold,1);
+  const log=current.mask?Buffer.from(path.join(current.directory,`nwn-sqlite-trace-host-${process.pid}-${this.child.pid}.log`)):null;
+  try{
+   const acknowledgement=await this.exchange(8,log?Buffer.concat([values,log]):values);
+   if(!acknowledgement||acknowledgement.length)throw new Error('Malformed SQLite tracing acknowledgement');
+   this.traceEnabled=Boolean(current.mask);
+  }catch{
+   if(!this.traceReportedUnavailable)current.onUnavailable?.();
+   this.traceReportedUnavailable=true;
+  }
+ }
  request(operation,payload){
-  const run=this.tail.then(()=>{
-   if(this.closed)throw new Error('NWSync content reader is closed');if(payload.length+1>256*1024*1024)throw new Error('NWSync reader request exceeds the supported size');
-   return new Promise((resolve,reject)=>{const header=Buffer.alloc(5);header.writeUInt32LE(payload.length+1);header[4]=operation;this.pending={resolve,reject,header:Buffer.alloc(4),headerBytes:0,chunks:[],bytes:0,timer:setTimeout(()=>this.close(),30000)};this.child.stdin.write(header);this.child.stdin.write(payload);});
+  const run=this.tail.then(async()=>{
+   if(operation!==3)await this.syncSqliteTrace();
+   return this.exchange(operation,payload);
   });this.tail=run.catch(()=>{});return run;
  }
  async manifest(hash){

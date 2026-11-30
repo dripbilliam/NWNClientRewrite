@@ -4,7 +4,23 @@ extends Control
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Layout=preload("res://systems/native_data/inventory_frame_layout.gd")
 const Amount=preload("res://systems/native_data/amount_dialog.gd")
+const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
 const INVALID:=2130706432
+
+class AmountSurface extends Control:
+	var button_capture:=ModalButtons.new()
+	var admits: Callable
+
+	func allows_pointer_capture() -> bool:
+		return is_visible_in_tree() and admits.is_valid() and admits.call()
+
+	func has_pointer_capture() -> bool:
+		return allows_pointer_capture() and button_capture.active()
+
+	func _notification(what: int) -> void:
+		if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_OUT]:
+			button_capture.cancel()
+
 var owner_inventory
 var frame
 var assets
@@ -12,7 +28,7 @@ var jobs: Dictionary={}
 var gui: Dictionary={}
 var models: Dictionary={}
 var entries: Dictionary={}
-var modal: Control
+var modal: AmountSurface
 var number: LineEdit
 var title_label: Label
 var buttons: Dictionary={}
@@ -59,7 +75,9 @@ func bind_modal_control() -> void:
 	# repeated setup does not promote an existing lower lease or register a drag.
 	if modal.visible and not context.is_empty() and context==current_context() and modal_lease.ticket.is_empty():modal_lease.activate(context)
 func modal_admission_changed(admitted: bool) -> void:
-	if not admitted:repeat_step=0;repeat_button=null;repeat_elapsed=0
+	if not admitted:
+		if is_instance_valid(modal):modal.button_capture.cancel()
+		repeat_step=0;repeat_button=null;repeat_elapsed=0
 func modal_parent() -> Node:return modal_surface if is_instance_valid(modal_surface) else get_parent()
 func dialog_title() -> String: return owner_inventory.text_owner.raw({"strRef":63448})
 func configure(inventory,parent: Control,catalog,cache_path: String) -> void:
@@ -96,7 +114,7 @@ func build() -> void:
 	if not flatten(gui,-panel.bounds.position): return
 	for tag in ["title","numedit","okbutton","cancelbutton","allbutton","upbutton","downbutton"]:
 		if not entries.has(tag): failure="Original amount control missing: "+tag; return
-	modal=Control.new(); modal.mouse_filter=Control.MOUSE_FILTER_STOP; modal_parent().add_child(modal); modal.size=panel.bounds.size;bind_modal_control()
+	modal=AmountSurface.new(); modal.admits=modal_lease.admits; modal.mouse_filter=Control.MOUSE_FILTER_STOP; modal_parent().add_child(modal); modal.size=panel.bounds.size;bind_modal_control()
 	frame.image(str(gui.Obj_ResRef),Rect2(Vector2.ZERO,panel.bounds.size),modal)
 	for tag in ["ctl_btn_inv_st","numedit"]:
 		if entries.has(tag): frame.image(entries[tag].resource,entries[tag].rect,modal)
@@ -110,6 +128,7 @@ func build() -> void:
 	frame.font_style(number,entries.numedit.caption)
 	for tag in ["okbutton","cancelbutton","allbutton","upbutton","downbutton"]:
 		var button: Button=frame.create_button(entries[tag],modal,models); buttons[tag]=button
+		modal.button_capture.bind(button,modal.allows_pointer_capture)
 		if entries[tag].get("caption",{}).has("Obj_StrRef"):
 			frame.button_caption(button,owner_inventory.text_owner.raw({"strRef":int(entries[tag].caption.Obj_StrRef)}))
 	buttons.okbutton.pressed.connect(confirm); buttons.cancelbutton.pressed.connect(cancel)

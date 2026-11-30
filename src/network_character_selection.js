@@ -29,12 +29,16 @@ export function serverCharacterPreviewRequest({source,resref}){
 export function serverCharacterPlayRequest({source,resref}){
  if(!validSource(source))throw new Error('Unsupported server character source');const ref=selectionReference(resref);return packet(2,source,w=>w.writeCResRef(ref));
 }
+export class ServerCharacterListClassCountAssertion extends Error {}
+
 // SendServerToPlayerCharList4d1260: localized names, CResRef, source,
 // portrait WORD + unconditional custom CResRef, class BYTE count + INT/BYTE.
 export function readServerCharacterList(r){
  const count=r.readWord(),characters=[];if(count>Math.floor((r.byteSize40-r.byteCursor44)/44))throw new Error('Invalid server character list count');
  for(let i=0;i<count;i++){
   const firstName=localized(r),lastName=localized(r),resref=reference(r),source=r.readByte(),portrait=r.readWord(),portraitRef=reference(r),classCount=r.readByte(),classes=[];
+  // HandleServerToPlayerCharacterList77bf38 checks the count before consuming any class rows.
+  if(classCount>8)throw new ServerCharacterListClassCountAssertion('Invalid server character class count');
   if(classCount>Math.floor((r.byteSize40-r.byteCursor44)/5))throw new Error('Invalid server character class count');
   for(let j=0;j<classCount;j++)classes.push({id:r.readInt(),level:r.readByte()});
   if(!validSource(source))throw new Error('Unsupported server character list source');selectionReference(resref);

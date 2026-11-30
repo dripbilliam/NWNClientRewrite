@@ -2,6 +2,13 @@ extends RefCounted
 # MPEG iterator6a4430/ProcessFrame6a3b00 layout/sample-count adapter. Codec PCM
 # decoding remains Godot's MP3 provider, not emulated original codec internals.
 var failure:=""
+static func playback(bytes: PackedByteArray,loop: bool) -> AudioStreamMP3:
+	if bytes.size()<=8 or bytes.slice(0,8).get_string_from_ascii()!="BMU V1.0": return null
+	var stream:=AudioStreamMP3.new()
+	stream.data=bytes.slice(8)
+	if stream.get_length()<=0.0: return null
+	stream.loop=loop
+	return stream
 func parse(bytes: PackedByteArray) -> Dictionary:
 	failure=""
 	if bytes.size()<8 or bytes.slice(0,8).get_string_from_ascii()!="BMU V1.0": failure="Unsupported BMU header"; return {}

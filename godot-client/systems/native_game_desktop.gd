@@ -4,10 +4,12 @@ extends Node
 signal request(message: Dictionary)
 signal options_requested
 signal target_changed(active: bool)
+signal dm_scene_capture_changed(active: bool)
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const FeatRadial=preload("res://systems/native_data/feat_radial.gd")
 const AbilityRadial=preload("res://systems/native_data/ability_radial.gd")
 const SpellRadial=preload("res://systems/native_data/spell_radial.gd")
+const ItemRadial=preload("res://systems/native_data/item_radial.gd")
 const QuickbarRadial=preload("res://systems/native_data/quickbar_radial.gd")
 const QuickbarAssociates=preload("res://systems/native_quickbar_associate_commands.gd")
 const CreatureRadial=preload("res://systems/native_data/creature_radial.gd")
@@ -15,11 +17,14 @@ const OtherCreatureRadial=preload("res://systems/native_data/other_creature_radi
 const AssociateCreatureRadial=preload("res://systems/native_data/associate_creature_radial.gd")
 const RecordTarget=preload("res://systems/native_data/character_record_target.gd")
 const PlayerIdentity=preload("res://systems/native_data/player_identity.gd")
+const DmScenePick=preload("res://systems/native_render/stock_dm_scene_pick.gd")
 const Art=preload("res://systems/native_ui_art.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Draggable=preload("res://systems/draggable_panel.gd")
 const Preparation=preload("res://systems/native_data/spell_preparation.gd")
+const SpellTargetDescriptor=preload("res://systems/native_data/spell_targeting_descriptor.gd")
+const SpellTargetVisual=preload("res://systems/native_render/native_target_preview_shader.gd")
 const INVALID:=2130706432
 const PARTY_COMMANDS=[[0,"Attack nearest","IR_ATTACKNEAREST"],[22,"Follow","IR_FOLLOW"],[10,"Stand ground","IR_STANDGROUND"],[9,"Guard","IR_GUARD"],[4,"Heal me","IR_HEALME"]]
 var rules:=Rules.new()
@@ -27,6 +32,7 @@ var party_details=preload("res://systems/native_data/party_details.gd").new()
 var feat_rules:=FeatRadial.new()
 var ability_rules:=AbilityRadial.new()
 var spell_rules:=SpellRadial.new()
+var self_cast_confirmation_query:=Callable()
 var ability_tables_pending: Array=[]
 var radial_history: Array=[]
 var art
@@ -68,12 +74,15 @@ var level_rules_waiting:=false
 var radial
 var target: Dictionary={}
 var target_prompt: Label
+var script_pointer:=RefCounted.new()
+var script_pointer_version:=-1
 var startup_notice: Label
 var book_class:=0
 var book_level:=0
 var book_meta:=0
 var family_path: Array=[]
 var family_domain:=false
+var sort_spells_query := Callable()
 var radial_stack: Array=[]
 var radial_target:=INVALID
 var radial_position:=Vector3.ZERO
@@ -101,6 +110,15 @@ var quickbar_icon_errors: Dictionary={}
 var quickbar_art_view:=-1
 var quickbar_binding_art:=false
 var theme_ready:=false
+var quick_chat
+var dm_creator
+var dm_chooser
+var dm_scene_query := Callable()
+var dm_scene_capture_active := false
+var dm_creator_text_prompt
+var dm_creator_layout:=""
+var dm_creator_commit_serial:=0
+const DM_CREATOR_TARGET:=-459
 var map_cells: Array=[]
 var map_jobs: Dictionary={}
 var map_queue: Array=[]
@@ -110,6 +128,7 @@ var map_view:=-1
 var map_tile_queued: Dictionary={}
 var closed:=false
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
+	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path); art.assets.completed.connect(map_prepared); art.loaded.connect(map_art_ready)
 	party=preload("res://systems/server_party.gd").new(); ui.controls.add_child(party); party.setup(); party.panel_requested.connect(panel)
 	party.portrait_selected.connect(func(index,_point):
@@ -117,8 +136,8 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 		if party.rows[index].self: panel("character")
 		else: request.emit({"kind":"examine","targetId":party.rows[index].id}))
 	party.portrait_menu.connect(func(index,point): if index<party.rows.size(): open_radial({"id":int(party.rows[index].id),"position":Vector3.ZERO,"origin":"portrait"},point))
-	party.request.connect(func(_message): command({"kind":"native-rest"}))
-	party_frame=preload("res://systems/native_party_frame.gd").new(); add_child(party_frame); party_frame.configure(party,catalog,cache_path,ui.text,ui.inventory.frame_skin)
+	party.request.connect(func(_message): request_rest())
+	party_frame=preload("res://systems/native_party_frame.gd").new(); add_child(party_frame); party_frame.configure(party,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_options,ui.popup_fonts)
 	party_frame.locator_context=party_locator_context
 	quickbar=preload("res://systems/server_quickbar.gd").new(); ui.controls.add_child(quickbar); quickbar.retained_item_icons=ui.inventory.retained_item_icons; quickbar.setup(); quickbar.request.connect(input_request)
 	quickbar.set_key_bindings(ui.key_bindings)
@@ -126,13 +145,13 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	quickbar.assignment_requested.connect(shortcut_menu); quickbar.rendered.connect(bind_quickbar_art)
 	shortcut_rules.rules=rules
 	shortcut_dialogs=preload("res://systems/native_quickbar_context.gd").new();add_child(shortcut_dialogs);shortcut_dialogs.configure(self,catalog,cache_path)
-	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.inventory.icons.pool if ui.inventory.retained_item_icons else null)
+	quickbar_frame=preload("res://systems/native_quickbar_frame.gd").new(); add_child(quickbar_frame); quickbar_frame.configure(quickbar,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.inventory.icons.pool if ui.inventory.retained_item_icons else null,ui.popup_options,ui.popup_fonts)
 	quickbar.admission_check=quickbar_item_icons_ready
 	for button in quickbar.pages[0].get_parent().get_children():
 		if not button is Button or not quickbar.pages.has(button): button.hide()
 	sheet=preload("res://systems/server_character_sheet.gd").new(); ui.controls.add_child(sheet); sheet.setup(layout); sheet.request.connect(input_request); sheet.level_requested.connect(func(): if sheet_context.is_empty():panel("level-up"))
 	sheet.rendered.connect(bind_sheet_art)
-	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin)
+	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont))
 	book=preload("res://systems/server_spellbook.gd").new(); ui.controls.add_child(book); book.setup(layout); book.request.connect(input_request)
 	book.rendered.connect(bind_book_art)
 	book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame); book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book)
@@ -153,12 +172,20 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	radial.preview_provider=radial_preview
 	radial.configure_art(art)
 	radial.configure_text(ui.inventory.frame_skin.fonts)
+	radial.configure_count_font(ui.popup_options,ui.popup_fonts)
 	quickbar.record_valid=sheet.can_drag; quickbar.inventory_valid=func(data): return owner_ui.inventory.ui.can_shortcut(data)
 	quickbar.radial_valid=func(data): return owner_ui.inventory.item_context.can_shortcut(data) if data.get("kind","")=="item-radial-entry" else can_radial_shortcut(data)
 	owner_ui.inventory.ability_requested.connect(use_inventory_item)
 	if owner_ui.inventory.retained_item_icons:owner_ui.inventory.icons.prepared.connect(item_icon_prepared)
 	else:owner_ui.inventory.icons.completed.connect(item_icon_ready)
 	owner_ui.inventory.item_context.opened.connect(radial.reset)
+	var quick_chat_layer := CanvasLayer.new()
+	quick_chat_layer.layer = ui.layer.layer + 1
+	add_child(quick_chat_layer)
+	quick_chat = preload("res://systems/native_quick_chat.gd").new()
+	quick_chat_layer.add_child(quick_chat)
+	quick_chat.configure(ui,quick_chat_layer)
+	quick_chat.request.connect(command)
 	owner_ui.inventory.item_context.ability_selected.connect(item_menu_ability)
 	owner_ui.inventory.item_context.spell_entries=func():return spell_branches(8)
 	owner_ui.inventory.item_context.spell_menu=func(menu):return spell_entries(menu,8)
@@ -172,22 +199,43 @@ func command(value: Dictionary) -> void:
 	if value.get("kind","")=="native-activity" and int(value.get("activityId",-1))==0 and rules.feats(actor()).has(240):
 		owner_ui.chat.append_message({"system":true,"text":owner_ui.text.raw({"strRef":66728})}); return
 	var message:=value.duplicate(); message.actorId=actor_id; message.areaId=area_id; message.generation=generation; request.emit(message)
+func request_rest() -> void:
+	if closed: return
+	var area: Dictionary=state.get("area",{})
+	if area.is_empty() or int(area.get("id",-1))!=area_id: return
+	# Stock Action107 and both Rest buttons consult the area first, then
+	# CNWCCreature+420, which receives player state bit 12.
+	var feedback_ref:=-1
+	if int(area.get("fields",{}).get("100",0))!=0: feedback_ref=10492
+	else:
+		var controlled:=actor()
+		if controlled.get("objectType")!=5 or controlled.get("replicationRemoved",false): return
+		if int(controlled.get("playerState",{}).get("playerFlags",0))&0x1000: feedback_ref=7951
+	if feedback_ref>=0:
+		owner_ui.chat.append_message({"system":true,"text":owner_ui.text.raw({"strRef":feedback_ref})})
+	else:
+		command({"kind":"native-rest"})
 func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,header: Dictionary) -> void:
 	var began:=Timing.begin()
 	if epoch!=generation or controlled!=actor_id: rules.party_indicators.reset()
 	retain_replaced_raw_state(raw_objects)
 	Timing.finish("snapshot_ui_desktop_retain_ms",began); began=Timing.begin()
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
+		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
 		sheet_context.clear()
 		for view in [party,quickbar,sheet,book,journal,area_map,players,buffs,radial,level_up,action_queue]: view.reset()
 		Timing.finish("snapshot_ui_desktop_views_ms",began); began=Timing.begin()
-		signatures.clear(); family_path.clear(); family_domain=false; radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target()
+		signatures.clear(); family_path.clear(); family_domain=false; radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target(false)
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
+	if is_instance_valid(quick_chat) and not objects.has(actor_id): quick_chat.dismiss()
 	if preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()): signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
 	state=header; dirty=true
+	if is_instance_valid(dm_creator): dm_creator.observe_scope()
+	if is_instance_valid(dm_chooser): dm_chooser.observe_scope()
+	refresh_dm_scene_capture()
 	if is_instance_valid(level_owner):level_owner.observe_received()
 	if not world_context.is_empty() and not world_scope_valid():retire_current_radial(radial.request_id)
 	if not sheet_context.is_empty() and not sheet_scope_valid():retire_sheet_target()
@@ -212,6 +260,141 @@ func retain_replaced_raw_state(replacement: Dictionary) -> void:
 			raw_data_retirements+=1; return
 		ancestor=ancestor.get_parent()
 func actor() -> Dictionary: return objects.get(actor_id,{})
+func dm_creator_scope() -> Array:
+	if closed or not owner_ui.presentation_admitted or generation<0 or area_id<0:return []
+	var permission:=PlayerIdentity.permission(state.get("gameMasterPermission"))
+	if permission.source!=PlayerIdentity.RECEIVED_PERMISSION or not permission.permission:return []
+	var current:=actor()
+	if current.get("objectType")!=5 or current.get("replicationRemoved",false):return []
+	return [generation,area_id,actor_id]
+func dm_creator_input_allowed() -> bool:
+	return owner_ui.presentation_enabled and not owner_ui.playing_options_active and not owner_ui.modal_order.has_live_top()
+func toggle_dm_creator() -> void:
+	if dm_creator_scope().is_empty() or not dm_creator_input_allowed():return
+	if not is_instance_valid(dm_creator):
+		dm_creator=preload("res://systems/native_dm_creator_panel.gd").new()
+		owner_ui.controls.add_child(dm_creator)
+		dm_creator.setup(dm_creator_scope,dm_creator_input_allowed,dm_creator_layout)
+		owner_ui.modal_order.changed.connect(dm_creator.observe_scope)
+		dm_creator.tree_requested.connect(func(request_id:int): command({"kind":"native-dm-creator-tree","requestId":request_id}))
+		dm_creator.retired.connect(retire_dm_creator)
+		dm_creator.placement_requested.connect(arm_dm_placement)
+		dm_creator.input_suspended.connect(cancel_dm_placement)
+	dm_creator.toggle()
+func toggle_dm_chooser() -> bool:
+	if dm_creator_scope().is_empty() or not dm_creator_input_allowed():
+		return false
+	if not is_instance_valid(dm_chooser):
+		dm_chooser = preload("res://systems/native_dm_chooser_panel.gd").new()
+		owner_ui.controls.add_child(dm_chooser)
+		dm_chooser.setup(dm_creator_scope, dm_creator_input_allowed, dm_creator_layout)
+		owner_ui.modal_order.changed.connect(dm_chooser.observe_scope)
+		dm_chooser.areas_requested.connect(func(request_id: int):
+			command({"kind": "native-dm-chooser-areas", "requestId": request_id})
+		)
+	return dm_chooser.toggle()
+func refresh_dm_scene_capture() -> void:
+	if not dm_scene_query.is_valid():
+		return
+	var grant: Variant = state.get("gameMasterPermission")
+	var active: bool = grant is Dictionary and grant.get("source") == PlayerIdentity.RECEIVED_PERMISSION \
+		and grant.get("permission") == 1 and not dm_creator_scope().is_empty()
+	if dm_scene_capture_active != active:
+		dm_scene_capture_active = active
+		dm_scene_capture_changed.emit(active)
+func dispatch_dm_scene_action(action: int) -> bool:
+	if not dm_scene_query.is_valid() or not dm_creator_input_allowed() or dm_creator_scope().is_empty():
+		return false
+	var current := actor()
+	if not DmScenePick.allows_control_mode(current.get("replicated", {})):
+		return true
+	var hit: Dictionary = dm_scene_query.call(action, get_viewport().get_mouse_position())
+	if not hit.get("available", false):
+		return true
+	if action == 103:
+		if hit.get("kind") == DmScenePick.Kind.BSP and hit.get("position") is Vector3:
+			var point: Vector3 = hit.position
+			command({"kind": "native-dm-jump-to-point", "x": point.x, "y": -point.z})
+		return true
+	if hit.get("kind") != DmScenePick.Kind.GOB or not hit.has("targetId") or int(hit.get("targetType", 0)) <= 4:
+		return true
+	var lifetime: Variant = current.get("clientKnownLifetime")
+	if not PlayerIdentity.integer(lifetime, 0x1fffffffffffff) or int(lifetime) == 0:
+		return true
+	command({
+		"kind": "native-dm-instant-kill" if action == 100 else "native-dm-object-debug",
+		"actorLifetime": int(lifetime), "targetId": hit.targetId,
+		"targetType": hit.targetType, "targetLifetime": hit.targetLifetime,
+	})
+	return true
+func retire_dm_creator(request_id: int,previous: Array) -> void:
+	if is_instance_valid(dm_creator_text_prompt):dm_creator_text_prompt.dismiss()
+	cancel_dm_placement()
+	if previous==dm_creator_scope():command({"kind":"native-dm-creator-retire","requestId":request_id})
+func cancel_dm_placement() -> void:
+	if int(target.get("type",0))==DM_CREATOR_TARGET:cancel_target(false)
+func dm_placement_current(request_id: int) -> bool:
+	return is_instance_valid(dm_creator) and dm_creator.same_owner() and dm_creator_input_allowed() and request_id==dm_creator.serial
+func arm_dm_placement(request_id: int,object_type: int,resref: String) -> void:
+	if not dm_placement_current(request_id) or dm_creator.selected_placement()!={"type":object_type,"resref":resref}:return
+	cancel_target(true)
+	if not dm_placement_current(request_id):return
+	if object_type in [12,15]:
+		open_dm_creator_text_prompt(request_id,object_type)
+		return
+	target={"type":DM_CREATOR_TARGET,"requestId":request_id,"objectType":object_type,"resref":resref}
+	var caption: String={5:"Choose where to place the creature",6:"Choose where to create the item",7:"Choose where to place the trigger or trap",9:"Choose where to place the object",13:"Choose where to place the encounter"}[object_type]
+	show_target_prompt(caption)
+func open_dm_creator_text_prompt(request_id: int,object_type: int) -> void:
+	if not is_instance_valid(dm_creator_text_prompt):
+		var surface: Control=owner_ui.modal_surfaces.create_root(owner_ui.controls,owner_ui.layer)
+		if surface==null:return
+		surface.theme=owner_ui.controls.theme
+		dm_creator_text_prompt=preload("res://systems/native_dm_creator_text_prompt.gd").new()
+		surface.add_child(dm_creator_text_prompt)
+		dm_creator_text_prompt.configure(surface,owner_ui.modal_order,owner_ui.modal_surfaces,owner_ui.text)
+		dm_creator_text_prompt.accepted.connect(arm_dm_named_placement)
+	dm_creator_text_prompt.open(dm_creator_scope(),request_id,object_type)
+func arm_dm_named_placement(request_id: int,object_type: int,value: String) -> void:
+	if not dm_placement_current(request_id):return
+	target={"type":DM_CREATOR_TARGET,"requestId":request_id,"objectType":object_type,"resref":"","name":value,"initial":true}
+	show_target_prompt("Choose where to place the waypoint" if object_type==12 else "Choose where to place the portal")
+func dm_recipient_lifetime(id: int, template_type: int) -> int:
+	var object: Dictionary=objects.get(id,{})
+	var token: Variant=object.get("clientKnownLifetime")
+	var kinds: Array=[5,9] if template_type==6 else [9,10] if template_type==7 else []
+	if int(object.get("objectType",0)) not in kinds or int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or object.get("destroyed",false):return -1
+	return int(token) if PlayerIdentity.integer(token,9007199254740991) and token>0 else -1
+func dm_placement_world_click(hit: Dictionary) -> bool:
+	var order=action_pointer_order()
+	var request_id:=int(target.requestId)
+	if not dm_placement_current(request_id) or not is_instance_valid(order) or not order.has_pointer_owner(self):
+		cancel_target(false)
+		return true
+	var id:=int(hit.get("id",-1))
+	if not target_cursor(id,not hit.is_empty()).get("valid",false):return true
+	var object_type:=int(target.objectType)
+	var recipient:=dm_recipient_lifetime(id,object_type) if object_type in [6,7] and id>=0 else -1
+	var message:={"kind":"native-dm-creator-placement","requestId":request_id,"objectType":object_type,"resref":str(target.resref)}
+	if recipient>0:
+		message.targetId=id
+		message.targetLifetime=recipient
+	else:
+		var point: Variant=hit.get("position")
+		if not point is Vector3 or not point.is_finite():return true
+		message.position=[point.x,-point.z,point.y]
+		if object_type==9:
+			var basis: Variant=owner_ui.spell_target_origin()
+			if not basis is Vector3 or not basis.is_finite():return true
+			message.creaturePosition=[basis.x,-basis.z,basis.y]
+		if object_type in [12,15]:message.name=target.name
+	dm_creator_commit_serial+=1
+	message.commitSerial=dm_creator_commit_serial
+	if not hit.get("shift_pressed",false):cancel_target(false)
+	elif object_type in [12,15]:target.initial=false
+	owner_ui.gui_sound_requested.emit("gui_dm_drop")
+	if dm_placement_current(request_id):command(message)
+	return true
 func _process(_delta: float) -> void:
 	if not shortcut_context.is_empty() and not shortcut_scope_valid(shortcut_context):retire_shortcut_context()
 	if closed or not objects.has(actor_id) or not owner_ui.hud_ready: return
@@ -244,13 +427,17 @@ func changed(key: String,value: Variant) -> bool:
 	var digest:=Cache.digest(var_to_bytes(value))
 	if signatures.get(key)==digest: return false
 	signatures[key]=digest; return true
-func sync() -> void:
-	var current:=actor()
+func sync_script_target() -> void:
 	var script_mode: Variant=state.get("scriptTargeting")
 	if changed("script-target",script_mode):
+		retire_script_pointer()
 		if script_mode is Dictionary and not script_mode.is_empty():
-			target={"type":45,"version":int(script_mode.version),"objectMask":int(script_mode.objectMask),"cursor":int(script_mode.get("cursor",29)),"badCursor":int(script_mode.get("badCursor",31))}; target_prompt.text="Choose a server target · Esc or right-click to cancel"; target_prompt.show(); target_changed.emit(true)
-		elif int(target.get("type",0))==45: cancel_target()
+			target={"type":45,"version":int(script_mode.version),"objectMask":int(script_mode.objectMask),"cursor":int(script_mode.get("cursor",29)),"badCursor":int(script_mode.get("badCursor",31))}
+			show_target_prompt("Choose a server target · Esc or right-click to cancel")
+		elif int(target.get("type",0))==45: cancel_target(false)
+func sync() -> void:
+	var current:=actor()
+	sync_script_target()
 	var actions: Array=current.get("playerState",{}).get("actionQueue",[])
 	if changed("action-queue",[actions,rules.text.revision]): action_queue.present(rules.queued_actions(actions))
 	sync_party()
@@ -264,7 +451,10 @@ func sync() -> void:
 		buffs.receive({"kind":"buff-begin","viewId":serial,"actorId":actor_id,"count":rows.size()}); buffs.receive({"kind":"buff-rows","viewId":serial,"rows":rows}); buffs.receive({"kind":"buff-commit","viewId":serial})
 	if sheet.wanted:
 		var displayed:=sheet_character()
-		if not displayed.is_empty() and changed("sheet",[displayed.get("id"),sheet_context,displayed.get("inventoryStats",{}),displayed.get("replicated",{}).get("stats",{}),displayed.get("replicated",{}).get("hitPoints",{}),displayed.get("playerState",{})]):refresh_sheet()
+		if not displayed.is_empty():
+			var hands:=sheet_hands(displayed) if sheet.page==0 else {}
+			var replicated: Dictionary=displayed.get("replicated",{})
+			if changed("sheet",[displayed.id,sheet_context,displayed.get("inventoryStats",{}),replicated.get("name"),replicated.get("stats",{}),replicated.get("hitPoints",{}),displayed.get("playerState",{}),hands,rules.text.revision]): refresh_sheet()
 	if book.wanted and changed("book",[current.get("playerState",{}).get("spellbooks",{}),current.get("replicated",{}).get("stats",{}).get("classes",[]),rules.feats(current)]): refresh_book()
 	if journal.wanted and changed("journal",state.get("journal",{})): refresh_journal(journal.page)
 	if players.wanted and changed("players",[players_frame.rows(),current.get("replicated",{}).get("party",{})]): refresh_players()
@@ -320,13 +510,12 @@ func panel(id: String) -> void:
 	match id:
 		"options": options_requested.emit()
 		"inventory":
-			if owner_ui.inventory.ui.wanted: owner_ui.inventory.ui.close_inventory()
-			else: owner_ui.inventory.ui.open()
+			owner_ui.toggle_inventory()
 		"character":
 			if sheet.wanted: sheet.close_sheet()
 			else: sheet.open()
 		"spells":
-			if book.wanted: book.wanted=false; book.hide()
+			if book.wanted: book.close_requested.emit(); book.hide()
 			else: book.open()
 		"map":
 			if area_map.wanted: area_map.close_map()
@@ -337,7 +526,7 @@ func panel(id: String) -> void:
 		"pvp":
 			if players.wanted: players.close_players()
 			else: players.open()
-		"rest": command({"kind":"native-rest"})
+		"rest": request_rest()
 		"level-up": level_up.open()
 func sheet_scope_valid() -> bool:
 	return not closed and RecordTarget.valid(sheet_context,get_instance_id(),generation,area_id,actor_id,objects) and RecordTarget.admission(actor_id,int(sheet_context.target),objects,state).available
@@ -383,6 +572,27 @@ func open_character_record(target_id: int) -> bool:
 	if sheet.wanted:input_request({"kind":"sheet-page","page":0})
 	else:sheet.open()
 	return true
+func sheet_hands(displayed: Dictionary) -> Dictionary:
+	var slots: Dictionary=displayed.get("clientEquipmentSlots",{})
+	var appearance: Dictionary=displayed.get("appearance",{})
+	var disclosed: Array=appearance.get("equipment",[])
+	var hands: Dictionary={}
+	for slot in [16,32]:
+		var known_id: Variant=slots.get(str(slot),slots.get(slot))
+		if known_id!=null:
+			if int(known_id)==INVALID:
+				hands[slot]={}
+				continue
+			var item: Dictionary=objects.get(int(known_id),{})
+			if item.get("item") is Dictionary and not item.get("replicationRemoved",false):
+				hands[slot]=item.item
+				continue
+		for entry in disclosed:
+			if int(entry.get("slot",0))==slot and (known_id==null or int(entry.get("id",INVALID))==int(known_id)) and entry.get("item") is Dictionary:
+				hands[slot]=entry.item
+				break
+		if known_id==null and not hands.has(slot) and appearance.has("equipment"): hands[slot]={}
+	return hands
 func refresh_sheet() -> void:
 	var displayed:=sheet_character()
 	if displayed.is_empty():
@@ -390,7 +600,7 @@ func refresh_sheet() -> void:
 		return
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
-	var model:=rules.record(displayed,identity);var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
+	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {});var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
 	if foreign:
 		# Original nonself record hides progression. The controlled armor/mode
 		# buffer is not the NPC's current armor result; leave unproved data null.
@@ -425,7 +635,18 @@ func bind_sheet_art() -> void:
 	for entry in sheet.state.get("entries",[]):
 		if sheet.image_nodes.has("entry:"+str(entry.entryId)): art.bind(sheet.image_nodes["entry:"+str(entry.entryId)],str(entry.icon))
 func refresh_book() -> void:
-	serial+=1; var model: Dictionary=rules.spellbook_tree(actor(),book_class,book_level,book_meta,family_path,family_domain) if is_instance_valid(book_frame) and book_frame.layout_ready else rules.spellbook(actor(),book_class,book_level,book_meta,family_path,family_domain); preparation.decorate(model); model.kind="spellbook-view"; model.viewId=serial; book_class=int(model.classIndex); book.receive(model)
+	serial += 1
+	var sorted: bool = sort_spells_query.call() if sort_spells_query.is_valid() else true
+	var model: Dictionary
+	if is_instance_valid(book_frame) and book_frame.layout_ready:
+		model = rules.spellbook_tree(actor(), book_class, book_level, book_meta, family_path, family_domain, sorted)
+	else:
+		model = rules.spellbook(actor(), book_class, book_level, book_meta, family_path, family_domain, sorted)
+	preparation.decorate(model)
+	model.kind = "spellbook-view"
+	model.viewId = serial
+	book_class = int(model.classIndex)
+	book.receive(model)
 	if not preparation.notice.is_empty(): book.notice.text=preparation.notice
 func bind_book_art() -> void:
 	for id in book.widgets:
@@ -632,12 +853,103 @@ func play_emote(id: int) -> void:
 			if is_instance_valid(body) and is_instance_valid(body.rigs):duration=maxf(0,body.rigs.clip_length(actor_id,int(value.animation)))
 	var position: Array=actor().get("replicated",{}).get("position",[])
 	if position.size()==3:command({"kind":"native-emote","animation":int(value.animation),"position":position.duplicate(),"duration":duration,"voice":int(value.voice)})
+func confirm_self_cast(field: String) -> bool:
+	return self_cast_confirmation_query.is_valid() and bool(self_cast_confirmation_query.call(field))
+func inventory_targeting_active() -> bool:
+	if not is_instance_valid(owner_ui):return false
+	var inventory: Variant=owner_ui.get("inventory")
+	if is_instance_valid(inventory) and is_instance_valid(inventory.ui) and inventory.ui.wanted:return true
+	var windows: Variant=owner_ui.get("inventory_windows")
+	return is_instance_valid(windows) and is_instance_valid(windows.alternate) and is_instance_valid(windows.alternate.ui) and windows.alternate.ui.wanted
+func item_target_property(binding: Dictionary) -> Dictionary:
+	var item: Dictionary=objects.get(int(binding.get("itemId",-1)),{}).get("item",{})
+	var index:=int(binding.get("intParam",0))&65535
+	var properties: Array=item.get("properties",[])
+	return properties[index] if index<properties.size() else {}
+func cast_target_spell_id(binding: Dictionary) -> int:
+	var type:=int(binding.get("type",0))
+	var spell_id:=int(binding.get("spellId",binding.get("intParam",-1)))
+	if type in [2,44]:spell_id&=65535
+	var variant:=((int(binding.get("intParam",0))>>16)&65535) if type==1 else 0
+	if type not in [1,2,44] or variant==255:return spell_id
+	var spell:=rules.row("spells",spell_id)
+	var children:=ItemRadial.spell_child_slots(spell)
+	if children.is_empty():return spell_id
+	var slot:=variant&255
+	return int(children[slot]) if slot<children.size() else -1
+func cast_target_spell(binding: Dictionary) -> Dictionary:
+	return rules.row("spells",cast_target_spell_id(binding))
+func target_preview_descriptor() -> Dictionary:
+	var type:=int(target.get("type",0))
+	if type==45:
+		var data: Variant=state.get("scriptTargetingData")
+		return data if data is Dictionary and target_preview_scope_current() else {}
+	if type not in [1,2,4,44] or type==1 and int(item_target_property(target).get("type",-1))!=15:
+		return {}
+	var spell_id:=cast_target_spell_id(target)
+	if spell_id<0: return {}
+	var overrides: Variant=state.get("spellTargetingOverrides")
+	var override: Variant=overrides.get(str(spell_id),overrides.get(spell_id)) if overrides is Dictionary else null
+	var feat_id: int=(int(target.get("intParam",0))&65535) if type==4 else -1
+	return SpellTargetDescriptor.for_spell(spell_id,rules.row("spells",spell_id),rules.text.tables.get("ranges",{}),override if override is Dictionary else {},feat_id)
+func target_preview_scope_current() -> bool:
+	if target.is_empty() or not objects.has(actor_id): return false
+	if int(target.get("type",0))!=45: return true
+	var mode: Variant=state.get("scriptTargeting")
+	return mode is Dictionary and int(mode.get("version",-1))==int(target.get("version",-2)) \
+		and int(mode.get("areaId",area_id))==area_id and int(mode.get("actorId",actor_id))==actor_id
+func show_target_prompt(prompt: String) -> void:
+	var order=action_pointer_order()
+	if is_instance_valid(order):
+		var type:=int(target.get("type",0))
+		if type==45 and target_preview_scope_current():
+			var admitted_target:=target
+			script_pointer_version=int(target.version)
+			if not order.acquire_pointer(script_pointer,lose_script_pointer.bind(script_pointer_version)):
+				if is_same(admitted_target,target) and not target.is_empty():cancel_target(false)
+				return
+		# Item/spell and CGuiCreatureActionTarget share this native slot.
+		# Direct casts and immediate mode changes never reach the prompt.
+		elif type in [1,2,3,4,6,7,10,40,41,44,DM_CREATOR_TARGET] and target_preview_scope_current():
+			var admitted_target:=target
+			if not order.acquire_pointer(self,lose_local_target.bind(admitted_target)):
+				if is_same(admitted_target,target) and not target.is_empty():cancel_target(false)
+				return
+		else:
+			order.release_pointer(self)
+			retire_script_pointer()
+	SpellTargetVisual.begin(target_preview_descriptor(),get_instance_id())
+	target_prompt.text=prompt
+	target_prompt.show()
+	target_changed.emit(true)
+func action_pointer_order() -> Object:
+	return owner_ui.get("modal_order") if is_instance_valid(owner_ui) else null
+func lose_local_target(previous: Dictionary) -> void:
+	if is_same(previous,target):cancel_target(false)
+func retire_script_pointer() -> void:
+	script_pointer_version=-1
+	var order=action_pointer_order()
+	if is_instance_valid(order):order.release_pointer(script_pointer)
+func lose_script_pointer(version: int) -> void:
+	if version!=script_pointer_version:return
+	if int(target.get("type",0))==45 and int(target.get("version",-1))==version:
+		cancel_target(true)
+	else:
+		retire_script_pointer()
+		report_script_target_cancel(version)
+func report_script_target_cancel(version: int) -> void:
+	if version<0 or closed or not is_instance_valid(owner_ui) or bool(owner_ui.get("closed")):return
+	var mode: Variant=state.get("scriptTargeting")
+	if mode is Dictionary and int(mode.get("version",-1))==version and int(mode.get("areaId",-1))==area_id and int(mode.get("actorId",-1))==actor_id:
+		command({"kind":"native-script-target","version":version,"cancel":true,"targetId":INVALID,"position":[0,0,0]})
 func begin_target(binding: Dictionary) -> void:
 	target=binding.duplicate(true); var type:=int(binding.get("type",0)); var id:=int(binding.get("intParam",0))
 	if type in [6,7,40,41]:
-		target_prompt.text="Choose a target for "+str(shortcut_row(binding).label)+" · Esc or right-click to cancel";target_prompt.show();target_changed.emit(true);return
+		show_target_prompt("Choose a target for "+str(shortcut_row(binding).label)+" · Esc or right-click to cancel")
+		return
 	if type==10:
-		target_prompt.text="Choose a creature to counterspell · Esc or right-click to cancel"; target_prompt.show(); target_changed.emit(true); return
+		show_target_prompt("Choose a creature to counterspell · Esc or right-click to cancel")
+		return
 	if type==3 and id==10: cancel_target(); command({"kind":"native-mode","modeId":2}); return
 	if type==3 and id==22: cast_target(actor_id,Vector3.ZERO); return
 	if type==4:
@@ -646,16 +958,46 @@ func begin_target(binding: Dictionary) -> void:
 		if info.is_empty(): cancel_target(); return
 		if auxiliary==0 and FeatRadial.MODES.has(id): cancel_target(); command({"kind":"native-mode","modeId":FeatRadial.MODES[id]}); return
 		target.spellId=feat_rules.target_spell(id,auxiliary)
-		if int(info.targetSelf)!=0: cast_target(actor_id,Vector3.ZERO); return
-	else:
-		var data:=rules.row("spells" if type in [1,2,44] else "skills",int(binding.get("spellId",id)))
-		if Rules.number(Rules.cell(data,"TargetType"),-1)==1: cast_target(actor_id,Vector3.ZERO); return
-	target_prompt.text="Choose a target for "+str(shortcut_row(binding).label)+" · Esc or right-click to cancel"; target_prompt.show(); target_changed.emit(true)
-func cancel_target() -> void:
+		if int(info.targetSelf)!=0 and not confirm_self_cast("confirm_self_cast_feats"):
+			cast_target(actor_id,Vector3.ZERO); return
+	elif type in [2,44] and not confirm_self_cast("confirm_self_cast_spells"):
+		var mask:=Rules.number(Rules.cell(cast_target_spell(target),"TargetType"),0)&65535
+		if mask in [1,5] or mask==9 and not inventory_targeting_active():
+			var position: Array=actor().get("replicated",{}).get("position",[])
+			var point:=Vector3(position[0],position[2],-position[1]) if position.size()==3 else Vector3.ZERO
+			cast_target(actor_id,point); return
+	elif type==1 and not confirm_self_cast("confirm_self_cast_items") and int(item_target_property(target).get("type",-1))==15:
+		var spell:=cast_target_spell(target)
+		var item: Dictionary=objects.get(int(target.get("itemId",-1)),{}).get("item",{})
+		var base:=rules.row("baseitems",int(item.get("baseItem",-1)))
+		var mask:=Rules.number(Rules.cell(spell,"TargetType"),0)&65535
+		if not spell.is_empty() and not base.is_empty() and ((Rules.number(Rules.cell(base,"QBBehaviour"),0)&255)==2 or mask==1 or mask==9 and not inventory_targeting_active()):
+			cast_target(actor_id,Vector3.ZERO); return
+	elif type==3 and Rules.number(Rules.cell(rules.row("skills",id),"TargetType"),-1)==1:
+		cast_target(actor_id,Vector3.ZERO); return
+	show_target_prompt("Choose a target for "+str(shortcut_row(binding).label)+" · Esc or right-click to cancel")
+func cancel_target(notify_script: bool=false) -> void:
+	var version:=int(target.get("version",-1)) if notify_script and int(target.get("type",0))==45 else -1
+	var order=action_pointer_order()
+	if is_instance_valid(order):order.release_pointer(self)
+	retire_script_pointer()
 	target.clear()
+	SpellTargetVisual.reset(get_instance_id())
 	if is_instance_valid(target_prompt): target_prompt.hide()
 	target_changed.emit(false)
+	if version>=0:report_script_target_cancel(version)
+func dm_creator_hit_allowed(id: int,family: int) -> bool:
+	if id<0:return true
+	var object: Dictionary=objects.get(id,{})
+	var object_type:=int(object.get("objectType",0))
+	if object_type==7:return true
+	if family in [6,7]:return dm_recipient_lifetime(id,family)>0
+	return family in [12,15] and target.get("initial",false) and object_type==5 and int(object.get("areaId",-1))==area_id and not object.get("replicationRemoved",false) and not object.get("destroyed",false)
 func target_cursor(id: int,has_ground: bool=false) -> Dictionary:
+	if int(target.get("type",0))==DM_CREATOR_TARGET:
+		var family:=int(target.objectType)
+		var valid: bool=has_ground and dm_placement_current(int(target.requestId)) and dm_creator_hit_allowed(id,family)
+		return {"valid":valid,"id":47 if valid else 27,"centered":false,"allow_pressed":true}
 	if int(target.get("type",0)) in [6,7,40,41]:
 		var kind:=int(objects.get(id,{}).get("objectType",0));var type:=int(target.type)
 		var valid: bool=kind in [5,6,7,9,10] if type==40 else kind in [5,9,10] and id!=actor_id if type==7 else kind==5 and id!=actor_id
@@ -666,15 +1008,9 @@ func target_cursor(id: int,has_ground: bool=false) -> Dictionary:
 		return {"valid":valid,"id":29 if valid else 31,"centered":false,"allow_pressed":true}
 	if target.is_empty(): return {}
 	var type:=int(target.get("type",0)); var object: Dictionary=objects.get(id,{})
-	var kind:=int(object.get("objectType",2 if has_ground else 0)); var spell_id:=int(target.get("spellId",target.get("intParam",-1))); var property_type:=-1
-	if type==1:
-		var properties: Array=objects.get(int(target.get("itemId",-1)),{}).get("item",{}).get("properties",[]); var index:=int(target.get("intParam",0))&65535
-		if index<properties.size(): property_type=int(properties[index].get("type",-1))
-		var variant:=(int(target.get("intParam",0))>>16)&255
-		var children:=preload("res://systems/native_data/item_radial.gd").new(); children.rules=rules
-		var variants: Array=children.children(spell_id)
-		if variant!=255 and variant<variants.size(): spell_id=int(variants[variant])
-	var mask:=Rules.number(Rules.cell(rules.row("spells",spell_id),"TargetType"),0)&65535
+	var kind:=int(object.get("objectType",2 if has_ground else 0))
+	var property_type:=int(item_target_property(target).get("type",-1)) if type==1 else -1
+	var mask:=Rules.number(Rules.cell(cast_target_spell(target),"TargetType"),0)&65535
 	return preload("res://systems/native_data/mouse_cursor.gd").target(target,kind,id==actor_id,mask,property_type)
 func cast_target(id: int,point: Vector3) -> void:
 	if target.is_empty(): return
@@ -692,7 +1028,7 @@ func cast_target(id: int,point: Vector3) -> void:
 	if type==45:
 		var kind:=int(objects.get(id,{}).get("objectType",2)); var bit: int=[5,6,7,10,11,12,9,14,13,2].find(kind)
 		if bit<0 or (int(binding.objectMask)&(1<<bit))==0: target_prompt.text="Choose a valid target for the server action."; return
-		cancel_target(); command({"kind":"native-script-target","version":int(binding.version),"targetId":INVALID if id<0 else id,"position":[point.x,-point.z,point.y]}); return
+		cancel_target(false); command({"kind":"native-script-target","version":int(binding.version),"targetId":INVALID if id<0 else id,"position":[point.x,-point.z,point.y]}); return
 	if type==3 and (not objects.has(id) or int(objects[id].get("objectType",0)) not in ([9,10] if int(binding.intParam)==9 else [5])): target_prompt.text="Choose a valid target for this skill."; return
 	cancel_target()
 	var message:={"kind":"native-item-ability" if type==1 else "native-cast" if type==2 else "native-spell-like" if type==44 else "native-feat" if type==4 else "native-skill","targetId":INVALID if id<0 else id,"position":[point.x,-point.z,point.y]}
@@ -703,6 +1039,7 @@ func cast_target(id: int,point: Vector3) -> void:
 	command(message)
 func world_click(hit: Dictionary) -> bool:
 	if target.is_empty(): return false
+	if int(target.get("type",0))==DM_CREATOR_TARGET:return dm_placement_world_click(hit)
 	var cursor:=target_cursor(int(hit.get("id",-1)),not hit.is_empty())
 	if not cursor.get("valid",false): target_prompt.text="Choose a valid target for this action."; return true
 	cast_target(int(hit.get("id",-1)),hit.get("position",Vector3.ZERO)); return true
@@ -981,6 +1318,20 @@ func normal_other_creature(object: Dictionary,portrait: String) -> bool:
 	var center: String=portrait if model.portrait and not portrait.is_empty() else "ir_examine"
 	show_radial({"title":owner_ui.text.name(null,radial_target),"entries":model.entries,"center":center,"portraitCenter":model.portrait and not portrait.is_empty()},true)
 	return true
+func open_keyboard_self_radial() -> void:
+	if not owner_ui.presentation_admitted or actor().is_empty() or not target.is_empty(): return
+	if is_instance_valid(owner_ui.modal_order) and owner_ui.modal_order.has_live_top(): return
+	for wheel in [radial,owner_ui.inventory.item_context.wheel,owner_ui.chat_skin.context]:
+		if is_instance_valid(wheel) and wheel.active: return
+	# Action62 establishes the logical center before invoking the creature menu.
+	var viewport:=get_viewport()
+	var point:=(viewport.get_visible_rect().size*0.5).floor()
+	if not owner_ui.mouse_cursor.hardware_enabled:
+		owner_ui.mouse_cursor.anchor_software_pointer(point)
+	elif DisplayServer.get_name()!="headless" and get_window().has_focus() and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE:
+		viewport.warp_mouse(point)
+	open_radial({"id":actor_id,"origin":"keyboard"},point)
+
 func open_radial(hit: Dictionary,point: Vector2) -> void:
 	if not target.is_empty(): cancel_target(); return
 	if actor().is_empty():return
@@ -993,12 +1344,11 @@ func open_radial(hit: Dictionary,point: Vector2) -> void:
 		if source_kind.is_empty() or not world_point is Vector3 or not world_point.is_finite():return
 		var access=owner_ui.get("gui_panel_access")
 		if not is_instance_valid(access) or not access.context_attempt(source_kind,INVALID if clicked_id<0 else clicked_id,Vector3(world_point.x,-world_point.z,world_point.y)):return
-	# Portrait851020 has a separate source owner and no world GUI26/access gate.
-	# Keyboard action62's original caller is not yet verified; retain its UI open.
+	# Portrait851020 and keyboard Action62 use their own admission rules.
 	retire_shortcut_context(false)
 	world_radial_coverage.clear()
 	owner_ui.inventory.item_context.cancel()
-	radial_target=int(hit.get("id",-1)); radial_position=hit.get("position",Vector3.ZERO); radial_stack.clear(); pending_shortcuts.clear(); radial.open_at(point,radial_target,radial_position,false)
+	radial_target=int(hit.get("id",-1)); radial_position=hit.get("position",Vector3.ZERO); radial_stack.clear(); pending_shortcuts.clear(); radial.open_at(point,radial_target,radial_position,false,origin=="keyboard")
 	var object: Dictionary=objects.get(radial_target,{}); var kind:=int(object.get("objectType",0)); var entries: Array=[]
 	var portrait:=rules.portrait(object) if kind==5 else ""
 	if origin=="portrait" and kind!=5:
@@ -1239,7 +1589,7 @@ func show_radial(menu: Dictionary,push: bool=false) -> void:
 	radial_history.append(record)
 	if radial_history.size()>64: radial_history.pop_front()
 	radial.set_center(str(menu.get("center","ir_use")),bool(menu.get("portraitCenter",false)))
-	for slot in radial_entries: art.bind(radial.icons[int(slot)],str(radial_entries[slot].icon))
+	for slot in radial_entries: radial.bind_action_icon(int(slot),str(radial_entries[slot].icon))
 func radial_preview(slot: int,request_id: int,menu_id: int) -> Array:
 	if not radial.active or request_id!=radial.request_id or menu_id!=radial.menu_id or not radial_entries.has(slot): return []
 	var parent: Dictionary=radial_entries[slot]; var values: Array=ability_entries(parent.menu) if parent.has("menu") else parent.get("children",[])
@@ -1295,7 +1645,7 @@ func radial_select(message: Dictionary) -> void:
 				elif radial_target<0: begin_target(item.binding)
 				else: target=item.binding.duplicate(); cast_target(radial_target,radial_position)
 			"panel": panel(str(item.panel))
-			"rest": command({"kind":"native-rest"})
+			"rest": request_rest()
 			"examine":
 				var selected_object: Dictionary=objects.get(radial_target,{})
 				if (selected_object.get("id") == radial_target and selected_object.get("areaId") == area_id
@@ -1341,6 +1691,9 @@ func retire_shortcut_context(reset_wheel: bool=true) -> void:
 	if reset_wheel and is_instance_valid(radial):radial.reset();radial_stack.clear();radial_entries.clear()
 	if is_instance_valid(shortcut_dialogs):shortcut_dialogs.clear()
 func blocks_pointer(point: Vector2) -> bool:
+	if is_instance_valid(dm_creator_text_prompt) and dm_creator_text_prompt.active():return true
+	if is_instance_valid(dm_creator) and dm_creator.blocks_pointer(point):return true
+	if is_instance_valid(dm_chooser) and dm_chooser.blocks_pointer(point): return true
 	if is_instance_valid(shortcut_dialogs) and shortcut_dialogs.blocks_pointer(point):return true
 	if is_instance_valid(players_frame) and players_frame.popup.blocks_pointer(point): return true
 	if is_instance_valid(map_frame) and map_frame.blocks_pointer(point): return true
@@ -1356,19 +1709,55 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if is_instance_valid(bindings) and bindings.blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: return
-	if event.keycode==KEY_ESCAPE and not target.is_empty(): cancel_target(); get_viewport().set_input_as_handled(); return
+	if event.keycode==KEY_ESCAPE and not target.is_empty(): cancel_target(true); get_viewport().set_input_as_handled(); return
 	if event.keycode==KEY_ESCAPE:
 		var candidates: Array=owner_ui.controls.get_children(); candidates.reverse()
+		if owner_ui.inventory_revealed(): candidates.push_front(owner_ui.inventory.ui)
 		for view in candidates:
-			if view is Draggable and view.visible:
+			if (view == dm_creator or view == dm_chooser) and not dm_creator_input_allowed(): continue
+			if view is Draggable and view.is_visible_in_tree():
 				view.close_requested.emit()
 				if view.close_hides: view.hide()
 				get_viewport().set_input_as_handled(); return
 	if is_instance_valid(bindings):
-		var actions:={66:"character",68:"map",65:"journal",70:"options",107:"rest",69:"pvp"}
+		var command_shortcut: int = bindings.action(event, [71, 96])
+		if command_shortcut != -1:
+			if owner_ui.presentation_admitted and not owner_ui.playing_options_active and not owner_ui.modal_order.has_live_top():
+				command({"kind":"native-quick-save" if command_shortcut == 71 else "native-pause-toggle"})
+			get_viewport().set_input_as_handled()
+			return
+		if bindings.action_matches(73,event) and dm_creator_input_allowed() and not dm_creator_scope().is_empty():
+			toggle_dm_creator()
+			get_viewport().set_input_as_handled()
+			return
+		if bindings.action_matches(74, event) and toggle_dm_chooser():
+			get_viewport().set_input_as_handled()
+			return
+		if dm_scene_query.is_valid() and not dm_creator_scope().is_empty():
+			var dm_action: int = bindings.action(event, [100,103,104])
+			if dm_action != -1 and dispatch_dm_scene_action(dm_action):
+				get_viewport().set_input_as_handled()
+				return
+		if bindings.action_matches(102,event):
+			var permission := PlayerIdentity.permission(state.get("gameMasterPermission"))
+			if permission.available and permission.permission:
+				if owner_ui.presentation_admitted and not owner_ui.playing_options_active and not owner_ui.modal_order.has_live_top():
+					command({"kind":"native-dm-area-debug"})
+				get_viewport().set_input_as_handled()
+				return
+		var actions:={65:"journal",66:"character",67:"spells",68:"map",69:"pvp",107:"rest"}
 		var selected: int=bindings.action(event,actions.keys())
-		if actions.has(selected): panel(str(actions[selected])); get_viewport().set_input_as_handled()
-		elif bindings.action_matches(62,event): open_radial({"id":actor_id,"origin":"keyboard"},get_viewport().get_mouse_position()); get_viewport().set_input_as_handled()
+		if actions.has(selected):
+			# The stock HUD shortcuts check the live modal stack before
+			# invoking their panel-owned toggles. Rest has its own admission.
+			if selected==107 or (owner_ui.presentation_admitted and not owner_ui.modal_order.has_live_top()):
+				panel(str(actions[selected]))
+			get_viewport().set_input_as_handled()
+		elif bindings.action_matches(62,event): open_keyboard_self_radial(); get_viewport().set_input_as_handled()
+		elif bindings.action_matches(64,event):
+			if owner_ui.presentation_admitted and is_instance_valid(quick_chat) and actor().get("objectType")==5:
+				quick_chat.open([generation,area_id,actor_id])
+			get_viewport().set_input_as_handled()
 	else:
 		var panels:={KEY_C:"character",KEY_M:"map",KEY_J:"journal",KEY_O:"options",KEY_R:"rest"}
 		if panels.has(event.keycode): panel(str(panels[event.keycode])); get_viewport().set_input_as_handled()
@@ -1386,6 +1775,12 @@ func class_tables_ready(class_id: int) -> bool:
 	return ready
 func receive(message: Dictionary) -> void:
 	if message.kind!="native-action-result": return
+	if message.action == "native-dm-chooser-areas":
+		if is_instance_valid(dm_chooser): dm_chooser.receive(message)
+		return
+	if message.action=="native-dm-creator-tree":
+		if is_instance_valid(dm_creator):dm_creator.receive(message)
+		return
 	if message.action in ["native-players","native-party","native-player-attitude"]: players_frame.receive(message); return
 	if message.action=="native-map": map_frame.receive(message); return
 	if message.action=="native-prepare":
@@ -1411,8 +1806,16 @@ func snapshot() -> Dictionary:
 	return {"native_only":true,"menus":menus,"radial_diagnostics":radial_diagnostic(),"party_members":party.rows.size(),"party_skin":party_frame.snapshot(),"players_skin":players_frame.snapshot(),"quickbar_slots":quickbar.rows.size(),"quickbar_skin":quickbar_frame.snapshot(),"journal_skin":journal_frame.snapshot(),"buffs":buffs.buttons.size(),"queued_actions":action_queue.rows.size(),"cancel_pending":action_queue.pending.size(),"radial":radial.active,"targeting":not target.is_empty(),"map_art":area_map.board.art.size(),"map_skin":map_frame.snapshot(),"art":art.models.snapshot(),"missing_art":art.failed.keys(),"raw_data_retirement_enabled":raw_data_retirement_enabled,"raw_data_retirements":raw_data_retirements,"radial_skin":radial.skin_snapshot(),"stale_art_bindings":art.stale_bindings,"full_binary_parity":false}
 func close() -> void:
 	if closed: return
+	if is_instance_valid(dm_creator): dm_creator.dismiss()
+	if is_instance_valid(dm_chooser): dm_chooser.dismiss()
+	self_cast_confirmation_query=Callable()
+	dm_scene_query=Callable()
+	if dm_scene_capture_active:
+		dm_scene_capture_active = false
+		dm_scene_capture_changed.emit(false)
+	if is_instance_valid(quick_chat): quick_chat.close()
 	if level_owner!=null:level_owner.close()
-	closed=true; cancel_target(); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear()
+	closed=true; cancel_target(false); objects.clear(); state.clear(); world_context.clear(); sheet_context.clear()
 	rules.party_indicators.reset()
 	party_details.reset()
 	preparation.reset()

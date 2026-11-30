@@ -2,6 +2,7 @@ import {GameObjectArray,GAME_OBJECT_TYPE,OBJECT_INVALID,EXTERNAL_OBJECT} from '.
 import {runtimeDiagnostics} from './runtime_diagnostics.js';
 import {applyPlayerState} from './network_player_state_store.js';
 import {applyNetworkDoorOpenState} from './network_door.js';
+import {nextNetworkTrapPresentation} from './network_trap_presentation.js';
 import {nativeCosf,nativeSinf} from './native_math.js';
 import {networkAttackAnimationRecords} from './network_attack_animation.js';
 import {applyClientItemUses,mergeNetworkItem} from './network_item_uses.js';
@@ -34,6 +35,7 @@ const immutableActorName=value=>{
 // A connection owns its client proxies. No ModuleSession, script VM, AI,
 // combat resolver or ID allocator runs when importing server state.
 export class NetworkWorld {
+ #gameObjectCacheBits;
  #actorNameStates;
  #actorNameHistoryComplete;
  #actorNameSequence;
@@ -41,8 +43,15 @@ export class NetworkWorld {
  #clockLifecycleRecords;
  #clockLifecycleFailures;
  #primaryContainerReceipt;
- constructor({onDiagnostic=d=>runtimeDiagnostics.record(d.code,d.reason,d)}={}){this.onDiagnostic=onDiagnostic;this.reset();}
- reset(){this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
+ #debugAssertObserver;
+ constructor({onDiagnostic=d=>runtimeDiagnostics.record(d.code,d.reason,d),onDebugAssert=null,gameObjectCacheBits=16}={}){
+  if(!Number.isInteger(gameObjectCacheBits)||gameObjectCacheBits<12||gameObjectCacheBits>20)throw new RangeError('Invalid game object cache size');
+  this.#gameObjectCacheBits=gameObjectCacheBits;
+  this.#debugAssertObserver=onDebugAssert;
+  this.onDiagnostic=onDiagnostic;
+  this.reset();
+ }
+ reset(){this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
  beginClientConnection(connectionType){
   const value=normalConnectionPermission(connectionType);if(!value)return false;
   // Native254ed0 resets normal16 permission on both connection-start paths.
@@ -121,6 +130,7 @@ export class NetworkWorld {
    if(message.major===5&&message.minor===2){
     if(this.localObjectId!==message.objectId){
      this.scriptTargeting=null;
+     this.inventories.delete('R');
      retireNetworkBarter(this);
      this.apply({kind:'store-close'});
     }
@@ -171,14 +181,26 @@ export class NetworkWorld {
    retireNetworkBarter(this);this.scriptTargeting=null;this.containers.clear();this.inventories.delete('C');this.inventories.delete('c');this.store=null;this.inventories.delete('M');this.mapPins=new Map(area.mapPins.map(pin=>[pin.id,{...pin}]));this.areaId=area.id;this.entry={loadingScreen:entry.loadingScreen,position:entry.position,facing:entry.facing,flag:entry.flag};this.time={...area.time};return true;
   }catch(error){this.onDiagnostic({code:'network.area-import-failed',reason:error.message});throw error;}
  }
+ #soundCreateAssertion(site){
+  try{this.#debugAssertObserver?.(site);}catch{/* A diagnostic cannot change sound admission. */}
+ }
  applySoundObject(message){
   const {operation,objectId}=message,old=this.registry.get(objectId),isSound=old?.objectType===GAME_OBJECT_TYPE.sound;
   if(operation===6){
-   if(old){this.onDiagnostic({code:'network.sound-create-duplicate',reason:'Native sound create references an existing object',objectId});return false;}
-   if(message.areaId!==this.areaId){this.onDiagnostic({code:'network.sound-create-wrong-area',reason:'Native sound create references another area',objectId,areaId:message.areaId});return false;}
+   if(old){
+    this.#soundCreateAssertion('server-sound-create-duplicate-object');
+    this.onDiagnostic({code:'network.sound-create-duplicate',reason:'Native sound create references an existing object',objectId});return false;
+   }
+   const areaRecord=this.registry.get(this.areaId),hasArea=areaRecord?.objectType===GAME_OBJECT_TYPE.area;
+   if(!hasArea||message.areaId!==this.areaId){
+    this.#soundCreateAssertion(hasArea?'server-sound-create-area-mismatch':'server-sound-create-no-active-area');
+    if(message.areaId!==this.areaId)this.onDiagnostic({code:'network.sound-create-wrong-area',reason:'Native sound create references another area',objectId,areaId:message.areaId});
+    else this.onDiagnostic({code:'network.sound-create-no-area',reason:'Native sound create has no active area',objectId});
+    return false;
+   }
    const sound=message.sound;if(sound.id!==objectId||!Number.isInteger(sound.id)||sound.id<EXTERNAL_OBJECT||sound.id>0xffffffff){this.onDiagnostic({code:'network.sound-create-invalid-id',reason:'Native sound create has inconsistent canonical IDs',objectId,packedId:sound.id});return false;}
    const record={id:sound.id,objectType:GAME_OBJECT_TYPE.sound,areaId:message.areaId,state:structuredClone(sound),nativeSoundHeight:sound.position[2]};
-   if(this.registry.addExternalObject(sound.id,record).status!==0)throw new Error('Native sound object ID cannot be registered');const area=this.registry.get(this.areaId)?.state;if(area?.sounds)area.sounds.push(record.state);return true;
+   if(this.registry.addExternalObject(sound.id,record).status!==0)throw new Error('Native sound object ID cannot be registered');if(areaRecord.state?.sounds)areaRecord.state.sounds.push(record.state);return true;
   }
   if(!isSound){if(operation===7)this.onDiagnostic({code:'network.sound-destroy-missing',reason:'Native sound destroy has no matching sound object',objectId});return false;}
   if(operation===2||operation===3)old.state.fields['308']=operation===2?1:0;
@@ -239,6 +261,7 @@ export class NetworkWorld {
  nativeActorNameSequence(){return this.#actorNameSequence;}
  applyObjectUpdates(records,protocol={}){
   const staged=new Map(),actorNames=new Map(),events=[],inventories=structuredClone(this.inventories);let localObjectId=this.localObjectId;
+  let creatureLoopEvents;
   let clockTracked=false,clockPrepared=false;
   const rejectClock=()=>{
    this.#clockLifecycleFailures=Math.min(Number.MAX_SAFE_INTEGER,this.#clockLifecycleFailures+1);
@@ -313,10 +336,20 @@ export class NetworkWorld {
       if(channel==='I'){item.inventoryEquipmentSlot=record.slot;const actor=staged.get(ownerId)??this.registry.get(ownerId);if(actor?.objectType===GAME_OBJECT_TYPE.creature)setClientEquipmentSlot(object(ownerId,GAME_OBJECT_TYPE.creature),record.slot,item,id=>{const old=staged.get(id)??this.registry.get(id);return old?.objectType===GAME_OBJECT_TYPE.item?object(id,GAME_OBJECT_TYPE.item):null;});}
       const displaced=index>=0?view.entries[index]:null;
       if(displaced&&displaced.id!==record.id){const previous=object(displaced.id,GAME_OBJECT_TYPE.item);if(previous.inventoryLocation?.channel===channel)previous.inventoryLocation=null;}
+      // Page refreshes can redisclose the same backpack item. Keep the row
+      // in place so an unchanged reply does not invalidate the UI snapshot.
+      const backpackRow=channel==='R'?displaced:null;
       const group=channel===channel.toUpperCase()?['R','I','C','M','A','B']:['r','i','c'];
-      if(group.includes(channel))for(const c of group){const v=inventories.get(c);if(v)v.entries=v.entries.filter(e=>e.id!==record.id&&(c!==channel||e[key]!==record[key]));}
-      else view.entries=view.entries.filter(e=>e.id!==record.id&&e[key]!==record[key]);
-      item.inventoryLocation={channel,ownerId,...(record.slot!==undefined?{slot:record.slot}:{x:record.x,y:record.y})};view.entries.push({id:record.id,...(record.slot!==undefined?{slot:record.slot}:{x:record.x,y:record.y})});
+      if(group.includes(channel)){
+       for(const c of group){
+        const inventory=inventories.get(c);
+        if(inventory&&!(c===channel&&backpackRow))inventory.entries=inventory.entries.filter(e=>e.id!==record.id&&(c!==channel||e[key]!==record[key]));
+       }
+      }else view.entries=view.entries.filter(e=>e.id!==record.id&&e[key]!==record[key]);
+      const position=record.slot!==undefined?{slot:record.slot}:{x:record.x,y:record.y};
+      item.inventoryLocation={channel,ownerId,...position};
+      if(backpackRow)Object.assign(backpackRow,position);
+      else view.entries.push({id:record.id,...position});
      }else if(operation==='U'||operation==='M'){
       const item=object(record.id,GAME_OBJECT_TYPE.item);
       if(record.stackSize!==undefined){item.item??={};item.item.stackSize=record.stackSize;item.item.field280=record.field280;item.item.cost=record.field280;}
@@ -337,7 +370,12 @@ export class NetworkWorld {
      // ownership. Renderers can remove the visual on this explicit event.
      // Explicit null survives Object.assign into the retained proxy at commit;
      // deleting a staged property would leave its old live value behind.
-     o.clientSkillAdmission=null;o.replicationRemoved=true;o.deletionFlag=record.remove;events.push(structuredClone(record));continue;
+     if(o.objectType===GAME_OBJECT_TYPE.creature){
+      if(Object.hasOwn(o,'nativeBodyPartsRevision'))o.nativeBodyPartsRevision=0;
+      for(const event of creatureLoopEvents?.get(o.id)??[])event.nativeBodyPartsRevision=null;
+      creatureLoopEvents?.delete(o.id);
+     }
+     o.clientSkillAdmission=null;o.replicationRemoved=true;o.deletionFlag=record.remove;delete o.replicated.trapPresentation;events.push(structuredClone(record));continue;
     }
     if(record.action==='create'){
      if(o.replicationRemoved)o.clientSkillAdmission=null;
@@ -348,7 +386,7 @@ export class NetworkWorld {
      if(o.objectType===GAME_OBJECT_TYPE.item){o.areaId=this.areaId;o.inventoryLocation=null;o.inventoryLocationStatus='current';o.equipmentOwnerId=null;if(record.state?.item)o.item=mergeNetworkItem(o.item,record.state.item);for(const view of inventories.values())view.entries=view.entries.filter(e=>e.id!==o.id);}
     }
     const state=structuredClone(record.state);
-    if(record.action==='player-state'){if(Object.hasOwn(state,'skillFlags'))o.clientSkillAdmission=mergeNativeSkillAdmission(o.clientSkillAdmission,state,'player');o.playerState=applyPlayerState(o.playerState,state);if(state.automap){const area=this.registry.get(this.areaId)?.state;if(!area)throw new Error('Native automap area is unavailable');o.playerState.mapExploration??={};o.playerState.mapExploration[this.areaId]=applyNetworkAutomap(o.playerState.mapExploration[this.areaId],state.automap,area.width,area.height);}if(state.abilities)o.clientAbilityCache=mergeNetworkAbilityCache(o.clientAbilityCache,state,'player');localObjectId=record.id;}
+    if(record.action==='player-state'){if(Object.hasOwn(state,'skillFlags'))o.clientSkillAdmission=mergeNativeSkillAdmission(o.clientSkillAdmission,state,'player');o.playerState=applyPlayerState(o.playerState,state);if(state.automap){const area=this.registry.get(this.areaId)?.state;if(!area)throw new Error('Native automap area is unavailable');o.playerState.mapExploration??={};o.playerState.mapExploration[this.areaId]=applyNetworkAutomap(o.playerState.mapExploration[this.areaId],state.automap,area.width,area.height);}if(state.abilities)o.clientAbilityCache=mergeNetworkAbilityCache(o.clientAbilityCache,state,'player');if(localObjectId!==record.id)inventories.delete('R');localObjectId=record.id;}
     else if(record.action==='inventory-stats'){
      o.inventoryStats??={};
      // Use the incoming ordered flags, before raw inventory's sticky merge.
@@ -360,6 +398,11 @@ export class NetworkWorld {
     }
     else if(record.action==='appearance'){
      o.appearance??={};
+     // Stock 780a34 requests a base model rebuild on a nonempty P/0x100
+     // receipt even when the previous appearance values match.
+     if(hadProxy&&!o.replicationRemoved&&o.areaId===this.areaId&&(record.mask&0x100)&&state.bodyParts?.length){
+      o.nativeBodyPartsRevision=Math.min(Number.MAX_SAFE_INTEGER,(o.nativeBodyPartsRevision??0)+1);
+     }
      for(const e of state.equipment??[])if(e.action==='A')e.item=mergeNetworkItem((staged.get(e.id)??this.registry.get(e.id))?.item,e.item);
      if(state.bodyParts){const parts=new Map(o.appearance.bodyParts?.map(p=>[p.index,p.value]));for(const p of state.bodyParts)parts.set(p.index,p.value);state.bodyParts=[...parts].sort((a,b)=>a[0]-b[0]).map(([index,value])=>({index,value}));}
      if(state.equipment){
@@ -381,7 +424,20 @@ export class NetworkWorld {
      Object.assign(o.appearance,state);
     }else{
      // Looping effects are change records, not a replacement effect list.
-     if(state.visualEffects){events.push({action:'visual-effects',id:o.id,changes:state.visualEffects});delete state.visualEffects;}
+     if(state.visualEffects){
+      const event={action:'visual-effects',id:o.id,changes:state.visualEffects};
+      if(o.objectType===GAME_OBJECT_TYPE.creature){
+       // Take the revision at this record, before a later P or D in the same
+       // packet. The bridge's final registry lookup cannot recover that order.
+       event.nativeBodyPartsRevision=o.replicationRemoved?null:o.nativeBodyPartsRevision??0;
+       if(!o.replicationRemoved){
+        creatureLoopEvents??=new Map();
+        const previous=creatureLoopEvents.get(o.id);
+        if(previous)previous.push(event);else creatureLoopEvents.set(o.id,[event]);
+       }
+      }
+      events.push(event);delete state.visualEffects;
+     }
      // Attack groups are delivered on every update, even when the base WORD
      // and speed FLOAT match the preceding round. Presentation consumes these
      // events; retaining a group as ordinary state would replay stale attacks.
@@ -393,6 +449,11 @@ export class NetworkWorld {
       else if(networkCastReleaseBase(state.animation)!==null&&state.cast)events.push({action:'cast-animation',id:o.id,animation:state.animation,record:networkCastAnimationRecord(state.cast)});
      }
      if(o.objectType===GAME_OBJECT_TYPE.creature&&['position','orientation','facingTarget','animation','path','walkRate','runRate'].some(key=>state[key]!==undefined))events.push({action:'movement',id:o.id,created:record.action==='create',changes:Object.fromEntries(['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'].filter(key=>state[key]!==undefined).map(key=>[key,structuredClone(state[key])]))});
+     if(o.objectType===7||o.objectType===9||o.objectType===10){
+      delete state.trapPresentation;
+      const trapPresentation=nextNetworkTrapPresentation(o,record.action,state,this.areaId);
+      if(trapPresentation!==undefined)state.trapPresentation=trapPresentation;
+     }
      Object.assign(o.replicated,state);
      // Original item primary+16c/+170 and object subobject+124/+128 are the
      // same storage. Retain the latest received value across G/A/U and24/5.

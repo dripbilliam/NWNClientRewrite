@@ -1,6 +1,5 @@
 extends RefCounted
 # Diagnostic projection only. Never writes received state or invents absent fields.
-const Driver=preload("res://systems/keyboard_drive.gd")
 const VECTORS=["position","render","orientation","targetOrientation","previewFacing","movementDirection"]
 const SCALARS=["animation","active","cursor","acceleration","correction","script","factor","newPath","driveHeld","driveSequence","driveSentSequence","driveSentRequestId","releasedTerminalCorrections","releasedTerminalSequence","walkRate","runRate","walkDistance","runDistance"]
 static func integer(value: Variant,maximum: int=4294967295) -> bool:
@@ -16,7 +15,7 @@ static func sample(current: Dictionary,keyboard,connection: int,generation: int,
 	if current.get("position") is Vector3:view.received_position=[current.position.x,current.position.y,current.position.z]
 	var input: Dictionary={}
 	if is_instance_valid(keyboard):
-		input={"flags":Driver.flags(keyboard.held,keyboard.walking or not keyboard.walk_forward_held.is_empty()),"moving":keyboard.moving,"request_serial":keyboard.request_serial,"accepted_serial":keyboard.accepted_serial}
+		input={"flags":keyboard.drive_flags(current),"moving":keyboard.moving,"request_serial":keyboard.request_serial,"accepted_serial":keyboard.accepted_serial}
 	return {"kind":"movement-sample","connection":connection,"generation":generation,"areaId":area_id,"actorId":current.id,"lifetime":state.lifetime,"native_ticks_us":Time.get_ticks_usec(),"native_frame":Engine.get_process_frames(),"state":view,"keyboard":input}
 static func replay(value: Dictionary,current: Dictionary,keyboard,predict: Callable,end_prediction: Callable) -> Dictionary:
 	# Caller additionally admits only offline-replay + movement-timing, and checks

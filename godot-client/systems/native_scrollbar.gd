@@ -4,6 +4,7 @@ extends Control
 const Layout=preload("res://systems/native_data/scrollbar_layout.gd")
 const Repeat=preload("res://systems/native_data/gui_repeat.gd")
 const ThumbRange=preload("res://systems/native_data/gui_scroll_range.gd")
+const ModalLease=preload("res://systems/native_data/modal_lease.gd")
 var frame
 var art
 var scroll: ScrollContainer
@@ -31,6 +32,7 @@ var repeat_clock:=Repeat.new()
 var arrow_direction:=0
 var page_direction:=0
 var page_held:=false
+var arrow_mouse_down:=false
 var font_name:=""
 var source_models: Dictionary={}
 var layout_target: Dictionary={}
@@ -55,6 +57,7 @@ func configure(painter,models: Dictionary,entry: Dictionary,owner: ScrollContain
 		var button:=Button.new(); add_child(button)
 		var resource: String="pb_scrl_"+name; var rect: Rect2=plan[name]; rect.position+=origin
 		frame.button(button,{"resource":resource,"rect":rect,"offset":origin+plan.hooks[name]},self,models,false)
+		button.gui_input.connect(observe_arrow_pointer.bind(button))
 		button.button_down.connect(func():begin_arrow(-1 if name=="up" else 1))
 		button.button_up.connect(stop_repeat)
 		if name=="up": up=button
@@ -67,6 +70,12 @@ func configure(painter,models: Dictionary,entry: Dictionary,owner: ScrollContain
 	rail.set_meta("native_gui_art_key",rail_key); thumb.set_meta("native_gui_art_key",thumb_key)
 	for key in [rail_key,thumb_key]:
 		if art.textures.has(key): loaded(key,art.textures[key],art.bounds.get(key,{}))
+	var owner_root:=get_parent()
+	while owner_root!=null:
+		if owner_root.has_method("register_scrollbar_capture"):
+			owner_root.call("register_scrollbar_capture",self)
+			break
+		owner_root=owner_root.get_parent()
 	refresh()
 func picture() -> TextureRect:
 	var control:=TextureRect.new(); control.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; control.mouse_filter=Control.MOUSE_FILTER_IGNORE; control.stretch_mode=TextureRect.STRETCH_SCALE; add_child(control); return control
@@ -108,16 +117,39 @@ func content_input(event: InputEvent) -> void:
 	# Signal precedes Godot's viewport-height-relative native wheel default.
 	# Only the visible original bar owns this scroll container in this mode.
 	if not closed and art_ready and is_visible_in_tree() and wheel_input(event): scroll.accept_event()
+func observe_arrow_pointer(event: InputEvent,button: Button) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		arrow_mouse_down=event.pressed and not button.disabled
 func begin_arrow(direction: int) -> void:
 	if closed or not art_ready or not is_visible_in_tree(): return
-	stop_repeat(); arrow_direction=direction; repeat_clock.begin(); change(direction*line_step); set_process(true)
+	var physical_press:=arrow_mouse_down
+	arrow_mouse_down=false
+	stop_repeat(); arrow_direction=direction; repeat_clock.begin()
+	if physical_press and not ModalLease.acquire_gui_pointer(self,lose_pointer_capture):
+		stop_repeat()
+		return
+	change(direction*line_step); set_process(true)
 func begin_page() -> void:
 	stop_repeat(); page_held=true; repeat_clock.begin_rail(); set_process(true)
 func stop_repeat() -> void:
+	var held:=arrow_direction!=0 or page_held
 	repeat_clock.stop(); arrow_direction=0; page_direction=0; page_held=false
+	arrow_mouse_down=false
+	if held and not dragging:ModalLease.release_gui_pointer(self)
 func cancel_drag() -> void:
-	if dragging and is_instance_valid(range_control): range_control.value=drag_start_value
+	if not dragging:return
 	dragging=false
+	ModalLease.release_gui_pointer(self)
+	if is_instance_valid(range_control): range_control.value=drag_start_value
+func lose_pointer_capture() -> void:
+	cancel_drag();stop_repeat()
+func has_pointer_capture() -> bool:
+	if closed or not art_ready or not is_visible_in_tree(): return false
+	# The authored thumb and track acquire CGuiControlDrag capture. The
+	# source arrow buttons have no keyboard focus and use a held press.
+	if dragging or page_held: return true
+	var arrow:=up if arrow_direction<0 else down
+	return arrow_direction!=0 and is_instance_valid(arrow) and not arrow.disabled and arrow.is_pressed()
 func advance_repeat(microseconds: int) -> void:
 	if not is_visible_in_tree(): stop_repeat(); return
 	if arrow_direction!=0:
@@ -197,7 +229,11 @@ func _gui_input(event: InputEvent) -> void:
 				dragging=thumb.get_rect().has_point(event.position); drag_offset=event.position.y-thumb.position.y
 				if dragging: drag_start_value=range_control.value
 				if not dragging: begin_page()
-			else: dragging=false; stop_repeat()
+				if not ModalLease.acquire_gui_pointer(self,lose_pointer_capture):lose_pointer_capture()
+			else:
+				dragging=false
+				ModalLease.release_gui_pointer(self)
+				stop_repeat()
 			accept_event()
 	elif event is InputEventMouseMotion and dragging:
 		if not event.button_mask&MOUSE_BUTTON_MASK_LEFT: cancel_drag(); stop_repeat(); return

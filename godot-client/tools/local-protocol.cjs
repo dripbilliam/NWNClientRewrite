@@ -14,6 +14,11 @@ class JsonLines extends EventEmitter{
  sendParticles(scope,result){if(!this.socket.destroyed){const{particlePackets}=require('./particle-wire.cjs');for(const packet of particlePackets(scope,result))this.socket.write(packet);}}
 }
 function validateCommand(message,current){
+ if(message.kind==='stock-player-name'){
+  if(!current||message.connection!==current.connection||!Number.isSafeInteger(message.requestId)||message.requestId<0||!['load','save'].includes(message.operation))throw Error('Invalid stock player-name request');
+  if(message.operation==='save'&&(typeof message.name!=='string'||message.name.length>32||/^[. ]|[^a-zA-Z0-9.',ßéÉèÈÇçùÙñÑàÀÄäÜüÖö_ -]/u.test(message.name)))throw Error('Invalid stock player name');
+  return;
+ }
  if(message.kind==='client-feedback-options'){
   const values=message.values;
   if(!current||message.connection!==current.connection||!values||Array.isArray(values)||typeof values!=='object'||Object.keys(values).length!==2||Object.keys(values).some(k=>!['floatingFeedback','damageTotalsOnly'].includes(k))||typeof values.floatingFeedback!=='boolean'||typeof values.damageTotalsOnly!=='boolean')throw Error('Invalid native feedback preferences');
@@ -113,6 +118,7 @@ function validateCommand(message,current){
  }else if(message.kind==='journal-page'){
   if(!serial(message.viewId)||!Number.isInteger(message.page)||message.page<0||message.page>3)throw Error('Invalid native journal category');
  }else if(['inventory-open','inventory-close'].includes(message.kind)){
+  if(message.windowOnly!==undefined&&(message.kind!=='inventory-open'||message.windowOnly!==true||message.inventoryRole!==undefined&&message.inventoryRole!=='primary'))throw Error('Invalid native inventory visibility refresh');
  }else if(message.kind==='sheet-close'){
  }else if(['level-open','level-cancel'].includes(message.kind)){
  }else if(['level-page','level-control','level-submit'].includes(message.kind)){
@@ -130,7 +136,7 @@ function validateCommand(message,current){
   if(message.operation==='panel'&&(!Number.isInteger(message.panel)||message.panel<0||message.panel>=5))throw Error('Invalid native store category');
   if(message.operation==='page'&&(!Number.isInteger(message.page)||message.page<0||message.page>255))throw Error('Invalid native store page');
  }else if(message.kind==='inventory-container'){
-  if(!serial(message.viewId)||!['close','next','previous'].includes(message.operation))throw Error('Invalid native container selection');
+  if(!serial(message.viewId)||!['close','next','previous','use'].includes(message.operation))throw Error('Invalid native container selection');
  }else if(message.kind==='radial-shortcut'){
   shortcut();if(!serial(message.quickbarId)||!serial(message.menuId)||message.menuId<1||!serial(message.requestId)||!Number.isInteger(message.slot)||message.slot<0||message.slot>7)throw Error('Invalid native radial shortcut owner');
  }else if(message.kind==='inventory-shortcut'){

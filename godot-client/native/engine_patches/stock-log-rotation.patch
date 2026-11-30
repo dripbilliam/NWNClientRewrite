@@ -1,0 +1,326 @@
+diff --git a/core/io/logger.cpp b/core/io/logger.cpp
+--- a/core/io/logger.cpp
++++ b/core/io/logger.cpp
+@@ -33,12 +33,17 @@
+ #include "core/core_globals.h"
+ #include "core/io/dir_access.h"
+ #include "core/io/file_access.h"
++#include "core/io/nwn_stock_log_api.h"
++#include "core/io/nwn_stock_log_directory_lease.h"
++#include "core/io/nwn_stock_log_rotation.h"
+ #include "core/object/script_backtrace.h"
++#include "core/os/mutex.h"
+ #include "core/os/time.h"
+ #include "core/templates/rb_set.h"
+ 
+ #include "modules/modules_enabled.gen.h" // For regex.
+ 
++#include <atomic>
+ #include <cstdio>
+ 
+ #ifdef MODULE_REGEX_ENABLED
+@@ -170,55 +175,140 @@ void RotatedFileLogger::rotate_file() {
+ 	file->detach_from_objectdb(); // Note: This FileAccess instance will exist longer than ObjectDB, therefore can't be registered in ObjectDB.
+ }
+ 
++static void prepare_file_log_regex([[maybe_unused]] Ref<RegEx> &p_regex) {
++#ifdef MODULE_REGEX_ENABLED
++	p_regex.instantiate();
++	p_regex->detach_from_objectdb(); // The logger outlives ObjectDB.
++	p_regex->compile("\u001b\\[((?:\\d|;)*)([a-zA-Z])");
++#endif
++}
++
++static uint64_t write_file_log_record(Ref<FileAccess> &p_file, [[maybe_unused]] const Ref<RegEx> &p_regex, const char *p_format, va_list p_list, bool p_flush, [[maybe_unused]] bool p_count_bytes) {
++	const int static_buf_size = 512;
++	char static_buf[static_buf_size];
++	char *buf = static_buf;
++	va_list list_copy;
++	va_copy(list_copy, p_list);
++	int len = vsnprintf(buf, static_buf_size, p_format, p_list);
++	if (len >= static_buf_size) {
++		buf = (char *)Memory::alloc_static(len + 1);
++		vsnprintf(buf, len + 1, p_format, list_copy);
++	}
++	va_end(list_copy);
++	if (len < 0) {
++		return 0;
++	}
++
++	uint64_t logical_bytes = len;
++#ifdef MODULE_REGEX_ENABLED
++	// Strip ANSI escapes before writing, preserving the normal diagnostic format.
++	const String clean = p_regex->sub(String::utf8(buf), "", true);
++	if (p_count_bytes) {
++		const CharString bytes = clean.utf8();
++		logical_bytes = bytes.length();
++		p_file->store_buffer(reinterpret_cast<const uint8_t *>(bytes.get_data()), logical_bytes);
++	} else {
++		p_file->store_string(clean);
++	}
++#else
++	p_file->store_buffer(reinterpret_cast<const uint8_t *>(buf), logical_bytes);
++#endif
++
++	if (len >= static_buf_size) {
++		Memory::free_static(buf);
++	}
++	if (p_flush) {
++		p_file->flush();
++	}
++	return logical_bytes;
++}
++
+ RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files) :
+ 		base_path(p_base_path.simplify_path()),
+ 		max_files(p_max_files > 0 ? p_max_files : 1) {
+ 	rotate_file();
+-
+-#ifdef MODULE_REGEX_ENABLED
+-	strip_ansi_regex.instantiate();
+-	strip_ansi_regex->detach_from_objectdb(); // Note: This RegEx instance will exist longer than ObjectDB, therefore can't be registered in ObjectDB.
+-	strip_ansi_regex->compile("\u001b\\[((?:\\d|;)*)([a-zA-Z])");
+-#endif // MODULE_REGEX_ENABLED
++	prepare_file_log_regex(strip_ansi_regex);
+ }
+ 
+ void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
+-	if (!should_log(p_err)) {
+-		return;
++	if (should_log(p_err) && file.is_valid()) {
++		write_file_log_record(file, strip_ansi_regex, p_format, p_list, p_err || _flush_stdout_on_print, false);
+ 	}
++}
+ 
+-	if (file.is_valid()) {
+-		const int static_buf_size = 512;
+-		char static_buf[static_buf_size];
+-		char *buf = static_buf;
+-		va_list list_copy;
+-		va_copy(list_copy, p_list);
+-		int len = vsnprintf(buf, static_buf_size, p_format, p_list);
+-		if (len >= static_buf_size) {
+-			buf = (char *)Memory::alloc_static(len + 1);
+-			vsnprintf(buf, len + 1, p_format, list_copy);
+-		}
+-		va_end(list_copy);
++static std::atomic<bool> nwn_stock_log_rotation_enabled{ true };
+ 
+-#ifdef MODULE_REGEX_ENABLED
+-		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
+-		// before writing to file, as text editors cannot display those
+-		// correctly.
+-		file->store_string(strip_ansi_regex->sub(String::utf8(buf), "", true));
+-#else
+-		file->store_buffer((uint8_t *)buf, len);
+-#endif // MODULE_REGEX_ENABLED
++void nwn_set_stock_log_rotation(bool p_enabled) {
++	nwn_stock_log_rotation_enabled.store(p_enabled);
++}
++
++class NwnStockFileLogger final : public Logger {
++	String directory;
++	// The file closes before the directory lease releases.
++	NwnStockLogDirectoryLease lease;
++	Ref<FileAccess> file;
++	Ref<RegEx> strip_ansi_regex;
++	NwnStockLogRotation rotation;
++	Mutex mutex;
++	bool writing = false;
++
++	bool open_slot(int p_slot, bool p_append) {
++		file.unref();
++		const String filename = directory.path_join("nwclientLog" + itos(p_slot) + ".txt");
++		const bool append_existing = p_append && FileAccess::exists(filename);
++		file = FileAccess::open(filename, append_existing ? FileAccess::READ_WRITE : FileAccess::WRITE);
++		if (file.is_null()) {
++			return false;
++		}
++		file->detach_from_objectdb();
++		if (append_existing) {
++			file->seek_end();
++		}
++		return true;
++	}
+ 
+-		if (len >= static_buf_size) {
+-			Memory::free_static(buf);
++public:
++	explicit NwnStockFileLogger(const String &p_directory, bool p_enabled) :
++			directory(p_directory.simplify_path()) {
++#ifdef WINDOWS_ENABLED
++		Ref<DirAccess> dir = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
++		if (dir.is_null() || dir->make_dir_recursive(directory) != OK) {
++			return;
++		}
++		const Char16String guard = directory.path_join("nwclient-log.owner").utf16();
++		if (!lease.acquire(reinterpret_cast<const wchar_t *>(guard.get_data()))) {
++			return;
+ 		}
++		prepare_file_log_regex(strip_ansi_regex);
++		rotation.start(p_enabled, [this](int p_slot, bool p_append) { return open_slot(p_slot, p_append); });
++#endif
++	}
+ 
+-		if (p_err || _flush_stdout_on_print) {
+-			// Don't always flush when printing stdout to avoid performance
+-			// issues when `print()` is spammed in release builds.
+-			file->flush();
++	bool available() const { return file.is_valid(); }
++
++	void logv(const char *p_format, va_list p_list, bool p_err) override _PRINTF_FORMAT_ATTRIBUTE_2_0 {
++		if (!should_log(p_err)) {
++			return;
++		}
++		MutexLock lock(mutex);
++		if (writing || file.is_null()) {
++			return;
+ 		}
++		writing = true;
++		const uint64_t bytes = write_file_log_record(file, strip_ansi_regex, p_format, p_list, p_err || _flush_stdout_on_print, true);
++		rotation.record_message(bytes, nwn_stock_log_rotation_enabled.load(), [this](int p_slot, bool p_append) { return open_slot(p_slot, p_append); });
++		writing = false;
++	}
++};
++
++Logger *nwn_create_stock_file_logger(const String &p_directory, bool p_enabled) {
++	NwnStockFileLogger *logger = memnew(NwnStockFileLogger(p_directory, p_enabled));
++	if (!logger->available()) {
++		memdelete(logger);
++		return nullptr;
+ 	}
++	nwn_set_stock_log_rotation(p_enabled);
++	return logger;
+ }
+ 
+ void StdLogger::logv(const char *p_format, va_list p_list, bool p_err) {
+diff --git a/main/main.cpp b/main/main.cpp
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -32,6 +32,9 @@
+ 
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
++#include "core/io/config_file.h"
++#include "core/io/nwn_stock_log_api.h"
++#include "core/object/callable_mp.h"
+ #include "core/core_globals.h"
+ #include "core/crypto/crypto.h"
+ #include "core/debugger/engine_debugger.h"
+@@ -2339,6 +2342,27 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 		OS::get_singleton()->add_logger(memnew(RotatedFileLogger(base_path, max_files)));
+ 	}
+ 
++	if (const String nwn_log_directory = OS::get_singleton()->get_environment("NWN_STOCK_ENGINE_LOG_DIRECTORY");
++			!editor && !project_manager && nwn_log_directory.is_absolute_path() && FileAccess::get_create_func(FileAccess::ACCESS_FILESYSTEM)) {
++		String preferences_path = "user://native-options.cfg";
++		for (const String &argument : user_args) {
++			if (argument.begins_with("--render-preferences=")) {
++				preferences_path = argument.trim_prefix("--render-preferences=");
++			}
++		}
++		Ref<ConfigFile> preferences;
++		preferences.instantiate();
++		bool rotation = true;
++		if (preferences->load(preferences_path) == OK) {
++			const Variant stored = preferences->get_value("server.log.rotation", "enabled", true);
++			rotation = stored.get_type() == Variant::BOOL ? bool(stored) : true;
++		}
++		if (Logger *logger = nwn_create_stock_file_logger(nwn_log_directory, rotation)) {
++			OS::get_singleton()->add_logger(logger);
++			ProjectSettings::get_singleton()->set_meta(SNAME("_nwn_stock_log_rotation_setter"), callable_mp_static(&nwn_set_stock_log_rotation));
++		}
++	}
++
+ 	if (main_args.is_empty() && String(GLOBAL_GET("application/run/main_scene")) == "") {
+ #ifdef TOOLS_ENABLED
+ 		if (!editor && !project_manager) {
+diff --git a/core/io/nwn_stock_log_rotation.h b/core/io/nwn_stock_log_rotation.h
+new file mode 100644
+--- /dev/null
++++ b/core/io/nwn_stock_log_rotation.h
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <cstdint>
++
++class NwnStockLogRotation {
++	uint32_t bytes = 0;
++	int slot = 1;
++
++public:
++	template <class OpenSlot>
++	bool start(bool rotation, OpenSlot open_slot) {
++		bytes = 0;
++		slot = 1;
++		return open_slot(slot, !rotation);
++	}
++
++	template <class OpenSlot>
++	bool record_message(uint64_t length, bool rotation, OpenSlot open_slot) {
++		bytes += static_cast<uint32_t>(length);
++		const uint32_t units = bytes * 4u;
++		if (!rotation || units <= 10'000'000u || (units & 0x8000'0000u) != 0) {
++			return true;
++		}
++		slot = slot == 4 ? 1 : slot + 1;
++		if (!open_slot(slot, false)) {
++			return false;
++		}
++		bytes = 0;
++		return true;
++	}
++
++	int current_slot() const { return slot; }
++	uint32_t logical_bytes() const { return bytes; }
++};
+diff --git a/core/io/nwn_stock_log_api.h b/core/io/nwn_stock_log_api.h
+new file mode 100644
+--- /dev/null
++++ b/core/io/nwn_stock_log_api.h
+@@ -0,0 +1,7 @@
++#pragma once
++
++class Logger;
++class String;
++
++Logger *nwn_create_stock_file_logger(const String &p_directory, bool p_enabled);
++void nwn_set_stock_log_rotation(bool p_enabled);
+diff --git a/core/io/nwn_stock_log_directory_lease.h b/core/io/nwn_stock_log_directory_lease.h
+new file mode 100644
+--- /dev/null
++++ b/core/io/nwn_stock_log_directory_lease.h
+@@ -0,0 +1,33 @@
++#pragma once
++
++#include <cstdio>
++
++#ifdef _WIN32
++#include <share.h>
++#endif
++
++class NwnStockLogDirectoryLease {
++	std::FILE *file = nullptr;
++
++public:
++	NwnStockLogDirectoryLease() = default;
++	NwnStockLogDirectoryLease(const NwnStockLogDirectoryLease &) = delete;
++	NwnStockLogDirectoryLease &operator=(const NwnStockLogDirectoryLease &) = delete;
++
++	~NwnStockLogDirectoryLease() {
++		if (file != nullptr) {
++			std::fclose(file);
++		}
++	}
++
++	bool acquire(const wchar_t *p_guard_path) {
++#ifdef _WIN32
++		if (file == nullptr) {
++			file = _wfsopen(p_guard_path, L"a+b", _SH_DENYRW);
++		}
++#else
++		(void)p_guard_path;
++#endif
++		return file != nullptr;
++	}
++};

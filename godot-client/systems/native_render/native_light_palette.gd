@@ -33,6 +33,9 @@ static func ensure() -> void:
 	environment_cube=empty_environment_cube
 	RenderingServer.global_shader_parameter_add("nwn_native_environment_cube",RenderingServer.GLOBAL_VAR_TYPE_SAMPLERCUBE,environment_cube)
 	RenderingServer.global_shader_parameter_add("nwn_native_environment_is_cube",RenderingServer.GLOBAL_VAR_TYPE_BOOL,false)
+	RenderingServer.global_shader_parameter_add("nwn_native_environment_anisotropic",RenderingServer.GLOBAL_VAR_TYPE_BOOL,false)
+	RenderingServer.global_shader_parameter_add("nwn_native_environment_filtered",RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D,environment_texture)
+	RenderingServer.global_shader_parameter_add("nwn_native_environment_cube_filtered",RenderingServer.GLOBAL_VAR_TYPE_SAMPLERCUBE,environment_cube)
 	for index in range(CAPACITY-1,-1,-1): free_slots.append(index)
 static func acquire(owner: Node) -> int:
 	ensure()
@@ -51,12 +54,15 @@ static func release(slot: int) -> void:
 	active.erase(slot); free_slots.append(slot); image.set_pixel(1,slot,Color(0,0,0,0)); dirty=true; revision+=1
 static func ambient(value: Vector3) -> void:
 	ensure(); RenderingServer.global_shader_parameter_set("nwn_native_ambient",value)
-static func environment(value: Texture) -> void:
+static func environment(value: Texture, anisotropic: bool=false) -> void:
 	ensure()
 	environment_texture=value if value is Texture2D else empty_environment
 	environment_cube=value if value is Cubemap else empty_environment_cube
 	RenderingServer.global_shader_parameter_set("nwn_native_environment",environment_texture)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_cube",environment_cube)
+	RenderingServer.global_shader_parameter_set("nwn_native_environment_filtered",environment_texture if anisotropic else empty_environment)
+	RenderingServer.global_shader_parameter_set("nwn_native_environment_cube_filtered",environment_cube if anisotropic else empty_environment_cube)
+	RenderingServer.global_shader_parameter_set("nwn_native_environment_anisotropic",anisotropic and value!=null)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_is_cube",value is Cubemap)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_ready",value!=null)
 static func upload_snapshot() -> Image:

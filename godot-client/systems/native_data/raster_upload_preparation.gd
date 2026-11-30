@@ -242,7 +242,7 @@ static func sidecar_on_worker(result: Dictionary,worker_texture: bool=false) -> 
 		var packet:=prepare_cached(record)
 		if packet.is_empty():stats.declined+=1;continue
 		rows[sha]=packet.prepared;stats.prepared+=1;stats.bytes+=retained_size(packet.prepared)
-		if worker_texture:
+		if worker_texture and not record.has("stock_environment_name"):
 			var gpu:=texture_cached_on_worker(record,packet.prepared)
 			if gpu.has("declined"):stats["gpu_redundant_skips"]=int(stats.get("gpu_redundant_skips",0))+1
 			elif gpu.is_empty():stats.gpu_failures+=1

@@ -19,6 +19,7 @@ var nameplates: Dictionary = {}
 var nameplate_signatures: Dictionary={}
 var nameplate_values: Dictionary={}
 var nameplate_shown: Dictionary={}
+var mouseover_feedback_enabled := true
 var nameplate_ui: WeakRef
 var nameplate_source
 var nameplate_source_owned:=false
@@ -189,7 +190,10 @@ func labels(ids: Array,hovered: int=-1) -> void:
 	# AABB path. Pending native scope/model data cannot borrow that fallback.
 	var native_projection: bool=is_instance_valid(ui) and context.get("connection")!=null
 	var current:=SpeechScope.context(context.get("connection"),context.get("generation"),context.get("areaId")) if native_projection else {}
-	for id in PlateState.visible_ids(ids,registry.entities,hovered):
+	# The native preference gates the caption writer for both ordinary and
+	# highlight-key mouse-over events. Hit testing and speech own other paths.
+	var caption_ids := PlateState.visible_ids(ids,registry.entities,hovered) if mouseover_feedback_enabled else []
+	for id in caption_ids:
 		var raw: Dictionary=ui.text.objects.get(id,{}) if is_instance_valid(ui) else {}
 		if is_instance_valid(ui) and (raw.is_empty() or int(raw.get("areaId",-1))!=ui.area_id):continue
 		var screen: Vector2

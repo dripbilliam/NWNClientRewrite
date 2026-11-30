@@ -14,6 +14,7 @@ var camera: Camera3D
 var plinth: Node3D
 var asset_service
 var catalog
+var render_cloaks_query: Callable
 var cache_path:=""
 var pool:=Pool.new()
 var baseitems: Dictionary={}
@@ -71,7 +72,8 @@ func dispatch() -> void:
 	if closed or pending.is_empty() or baseitems.is_empty() or is_instance_valid(retiring) or is_instance_valid(stream): return
 	var object:=Visual.actor(pending,baseitems); pending={}
 	if object.has("error"): publish("unavailable",object.error); return
-	stream=Stream.new(); pivot.add_child(stream); stream.configure(catalog,pool,[object],0,cache_path,1); update_visibility()
+	stream=Stream.new(); stream.render_cloaks_query=render_cloaks_query
+	pivot.add_child(stream); stream.configure(catalog,pool,[object],0,cache_path,1); update_visibility()
 func retire_stream() -> void:
 	if not is_instance_valid(stream): return
 	stream.hide(); stream.process_mode=Node.PROCESS_MODE_DISABLED

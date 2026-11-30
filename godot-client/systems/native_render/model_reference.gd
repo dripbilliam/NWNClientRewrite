@@ -1,5 +1,6 @@
 extends Node3D
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+signal shadow_attachment_changed
 # Original PartReference owns an independent model. Packed templates keep only
 # this immutable header; asynchronous native preparation/publication is scoped
 # to the admitted world and never creates a canonical game object.
@@ -35,7 +36,10 @@ func reject(reason: String) -> void:
 func reattach_to(anchor: Node3D) -> bool:
 	if retired or not is_instance_valid(model68): return false
 	if anchor!=null and (not is_instance_valid(anchor) or is_ancestor_of(anchor)): return false
-	external_anchor=weakref(anchor) if anchor!=null else null; failure=""; revision+=1; set_process(true); model68.visible=true; synchronize_reference_pose(); return true
+	var shadow_attachment_moved: bool = (external_anchor != null if anchor == null else external_anchor == null or external_anchor.get_ref() != anchor)
+	external_anchor=weakref(anchor) if anchor!=null else null; failure=""; revision+=1; set_process(true); model68.visible=true; synchronize_reference_pose()
+	if shadow_attachment_moved: shadow_attachment_changed.emit()
+	return true
 func install_model(value: Node3D,epoch: int) -> bool:
 	if retired or not is_inside_tree() or epoch!=generation or model68!=null: return false
 	model68=value; add_child(value); value.top_level=true; revision+=1

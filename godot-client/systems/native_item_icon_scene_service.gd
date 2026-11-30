@@ -25,7 +25,11 @@ func configure(source,cache_path: String) -> void:
 	pool=Pool.new(); pool.unshaded=true; pool.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	assets=Assets.new(); add_child(assets)
 	assets.maximum_workers=4; assets.configure(catalog); assets.cache_directory=cache_path
+	assets.palette_publication_pool=pool
 	assets.completed.connect(_asset_ready)
+
+func set_stock_plt_shader_enabled(enabled: bool) -> bool:
+	return not closed and pool.set_stock_plt_shader_enabled(enabled)
 
 func binding_scope() -> Array:
 	# Mounts are immutable snapshots for asset workers. Include every ordered
@@ -121,6 +125,12 @@ func request(item: Dictionary,tables: Dictionary,gender: int=0,presentation: Str
 	request_ids[id]={"key":key,"presentation":resolved_presentation,"requested_presentation":presentation,"model":model_name,"plan":plan,"selected":selected,"bindings":scope,"source_bindings":source_scope,"source_epoch":source_epoch}
 	pending[key]=true
 	return key
+
+func prioritize_item_icons(keys: Dictionary) -> void:
+	var ids: Array=[]
+	for id in request_ids:
+		if keys.has(request_ids[id].key): ids.append(id)
+	if not ids.is_empty(): assets.prioritize(ids)
 
 func _asset_ready(id: int,result: Dictionary) -> void:
 	if closed or not request_ids.has(id): return

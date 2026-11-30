@@ -2,11 +2,14 @@ extends RefCounted
 # Original77c140/9735f0: a FetchInternal result, then separate localized
 # overhead/log copies. This is text presentation data, not a second world store.
 const Scope=preload("res://systems/native_data/overhead_speech_scope.gd")
+const Codec=preload("res://systems/native_data/native_text_encoding.gd")
 const OBJECT_INVALID=0x7f000000
 const CHANNELS=[8,9,10,11,12,15]
 const LOCALIZED=[11,12]
-static func capture(message: Dictionary,text,current: Dictionary) -> Dictionary:
+static func capture(message: Dictionary,text,current: Dictionary,swear_filter: RefCounted=null) -> Dictionary:
 	var receipt:={"message":message.duplicate(true),"tokens":text.custom_tokens.duplicate(true) if is_instance_valid(text) else {},"tokensReady":is_instance_valid(text),"language":text.base.language if is_instance_valid(text) else 0}
+	if swear_filter != null and message.get("kind") == "server-speech":
+		receipt.swearFilter = swear_filter
 	var admitted:=Scope.context(current.get("connection"),current.get("generation"),current.get("areaId"))
 	if Scope.event(message,admitted).get("ready",false):
 		receipt.frame=preload("res://systems/native_data/native_token_context.gd").event_frame(message.nativeTextEvent)
@@ -14,8 +17,11 @@ static func capture(message: Dictionary,text,current: Dictionary) -> Dictionary:
 		if receipt.wire:receipt.tokens=preload("res://systems/native_data/native_token_context.gd").tokens(receipt.tokens,true)
 	snapshot_raw(receipt,text)
 	if receipt.get("wire",false) and receipt.has("raw") and not receipt.has("rawBytes") and not receipt.override:
-		var encoded:=preload("res://systems/native_data/native_talk_parser.gd").encode(str(receipt.raw),0)
-		if encoded.get("ready",false):receipt.rawBytes=encoded.bytes
+		var encoded:=Codec.encode(str(receipt.raw),0)
+		if encoded.get("ready",false):
+			receipt.rawBytes=encoded.bytes
+			if Codec.legacy_codepage!=0:
+				receipt.raw=str(Codec.decode(encoded.bytes,0,true,true).get("text",receipt.raw))
 	snapshot_context(receipt,text,current)
 	return receipt
 static func pending(reason: String) -> Dictionary:return {"ready":false,"pending":true,"reason":reason}
@@ -79,6 +85,39 @@ static func snapshot_context(receipt: Dictionary,text,current: Dictionary) -> Di
 	return {"ready":true}
 static func context_view(row: Dictionary) -> Dictionary:
 	return preload("res://systems/native_data/native_token_context.gd").project(row)
+
+static func present_literal(receipt: Dictionary, body: String) -> String:
+	# This is still transport text. Its consumer applies its normal display
+	# decoding and markup after the received-body copy has been filtered.
+	if not receipt.has("swearFilter"):
+		return body
+	var message: Dictionary = receipt.get("message", {})
+	var event: Variant = message.get("nativeTextEvent")
+	var wire: bool = event is Dictionary and event.get("nativeByteProjection") == "windows-1252"
+	var language := 0 if wire else int(receipt.get("language", 0))
+	return str(_filtered_body(receipt, body, null, language, false).body)
+
+static func _filtered_body(receipt: Dictionary, body: String, source: Variant, language: int, legacy: bool) -> Dictionary:
+	var original := {"body": body, "bytes": source}
+	var filter: RefCounted = receipt.get("swearFilter")
+	if filter == null or body.is_empty():
+		return original
+	var bytes: PackedByteArray
+	if source is PackedByteArray:
+		bytes = source
+	else:
+		var encoded := Codec.encode(body, language)
+		if not encoded.get("ready", false):
+			return original
+		bytes = encoded.bytes
+	var filtered: Dictionary = filter.filter_bytes(bytes)
+	if filtered.bytes == bytes:
+		return original
+	var decoded := Codec.decode(filtered.bytes, language, true, legacy)
+	if not decoded.get("ready", false):
+		return original
+	return {"body": decoded.text, "bytes": filtered.bytes}
+
 static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=false) -> Dictionary:
 	var key:="log" if for_log else "overhead"
 	if receipt.has(key):return receipt[key].duplicate(true)
@@ -105,6 +144,12 @@ static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=f
 		receipt.fetchedBody=str(initial.body)
 		if initial.get("bytes") is PackedByteArray:receipt.fetchedBytes=initial.bytes.duplicate()
 	var body:=str(receipt.fetchedBody)
+	var presentation_bytes: Variant = receipt.get("fetchedBytes")
+	if receipt.has("swearFilter"):
+		if not receipt.has("presentation"):
+			receipt.presentation = _filtered_body(receipt, body, presentation_bytes, int(receipt.language), presentation_bytes is PackedByteArray)
+		body = str(receipt.presentation.body)
+		presentation_bytes = receipt.presentation.bytes
 	if int(receipt.message.channel) in LOCALIZED:
 		snapshot_context(receipt,text,current)
 		if receipt.has("contextNameOwner") and receipt.has("context"):
@@ -122,7 +167,9 @@ static func prepare(receipt: Dictionary,text,current: Dictionary,for_log: bool=f
 		# each explicit copy. Initial wire/fetch gender is not that value. The
 		# mapped Stats+68 BYTE is optional; absent data stays unknown, so only
 		# providers that actually need it wait. See context-gender source dossier.
-		var parsed: Dictionary=text.parse_native_bytes(receipt.fetchedBytes,call_state) if receipt.get("fetchedBytes") is PackedByteArray else text.parse_native(body,call_state)
+		if not receipt.get("fetchedBytes") is PackedByteArray and presentation_bytes is PackedByteArray and Codec.legacy_codepage != 0:
+			call_state.decoded_input = true
+		var parsed: Dictionary=text.parse_native_bytes(presentation_bytes,call_state) if presentation_bytes is PackedByteArray else text.parse_native(body,call_state)
 		if not parsed.get("ready",false):return parsed
 		body=str(parsed.body)
 	var result:={"ready":true,"body":body,"forced":float(receipt.forced)}

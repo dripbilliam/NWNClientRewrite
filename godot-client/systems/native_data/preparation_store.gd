@@ -17,6 +17,91 @@ var evictions:=0
 var flights: Dictionary={}
 var coalesced:=0
 var accounting:={"native":0,"serialized":0,"hinted":0,"usec":0,"shared_storage":0,"bounded":0}
+var _payload_budget: PayloadBudget
+var _payload_bytes:=0
+var _payload_owner_id:=0
+
+class PayloadBudget extends RefCounted:
+	const DEFAULT_FRACTION:=0.125
+	const MIN_BYTES:=64*1024*1024
+	var mutex:=Mutex.new()
+	var physical_bytes: int
+	var requested_fraction:=DEFAULT_FRACTION
+	var maximum_bytes:=-1
+	var used_bytes:=0
+	var next_sequence:=0
+	var stores: Dictionary={}
+
+	func _init(physical: int) -> void:
+		physical_bytes=physical
+
+	func apply(fraction: float) -> bool:
+		if not is_finite(fraction) or fraction<0.01 or fraction>0.8: return false
+		mutex.lock()
+		requested_fraction=fraction
+		var raw:=int(float(physical_bytes)*fraction)
+		var proposed:=maxi(MIN_BYTES,raw)
+		var accepted:=physical_bytes>0 and raw<=physical_bytes and proposed>=used_bytes
+		if accepted: maximum_bytes=proposed
+		mutex.unlock()
+		return accepted
+
+	func snapshot() -> Dictionary:
+		mutex.lock()
+		var state:={"physical_bytes":physical_bytes,"requested_fraction":requested_fraction,
+			"effective_bytes":maximum_bytes,"used_bytes":used_bytes,"stores":stores.size()}
+		mutex.unlock()
+		return state
+
+	func make_room_unlocked(size: int,detached: Array,held_stores: Array) -> void:
+		if maximum_bytes<0 or used_bytes+size<=maximum_bytes: return
+		# Keep strong references past unlock even when a retiring catalog is
+		# otherwise held only by a worker. Its last reference can reenter cleanup.
+		for holder: WeakRef in stores.values():
+			var store: Variant=holder.get_ref()
+			if store!=null: held_stores.append(store)
+		while used_bytes+size>maximum_bytes:
+			var oldest: Variant=null
+			var sequence:=next_sequence
+			for store in held_stores:
+				var first: int=store.first_payload_sequence_unlocked()
+				if first<sequence: oldest=store; sequence=first
+			if oldest==null: return
+			oldest.evict_first_unlocked(detached)
+
+func attach_payload_budget(budget: PayloadBudget) -> void:
+	# Called on a freshly constructed raw-byte store, before publication.
+	_payload_budget=budget
+	_payload_owner_id=get_instance_id()
+	mutex=budget.mutex
+	mutex.lock()
+	budget.stores[_payload_owner_id]=weakref(self)
+	mutex.unlock()
+
+func _notification(what: int) -> void:
+	if what!=NOTIFICATION_PREDELETE or _payload_budget==null: return
+	mutex.lock()
+	_payload_budget.used_bytes-=_payload_bytes
+	_payload_budget.stores.erase(_payload_owner_id)
+	mutex.unlock()
+
+func first_payload_sequence_unlocked() -> int:
+	return _payload_budget.next_sequence if order.is_empty() else int(entries[order[0]].payload_sequence)
+
+func evict_first_unlocked(detached: Array) -> void:
+	var old: String=order.pop_front()
+	var entry: Dictionary=entries[old]
+	detached.append(entry)
+	entries.erase(old)
+	bytes-=int(entry.bytes)
+	evictions+=1
+	if _payload_budget!=null:
+		var charge:=int(entry.payload_bytes)
+		_payload_bytes-=charge
+		_payload_budget.used_bytes-=charge
+	for key in requests.keys():
+		if requests[key]==old: requests.erase(key)
+
 func begin_data(request: String,expected: int,private_graph: bool=true) -> Dictionary:
 	var flight_key:=str(expected)+":"+request
 	mutex.lock()
@@ -47,6 +132,9 @@ func generation() -> int:
 func clear() -> void:
 	mutex.lock(); epoch+=1
 	var detached:={"entries":entries,"requests":requests,"order":order}; entries={}; requests={}; order=[]; bytes=0
+	if _payload_budget!=null:
+		_payload_budget.used_bytes-=_payload_bytes
+		_payload_bytes=0
 	mutex.unlock()
 	# Recursive Variant destruction can take seconds for expanded model graphs.
 	# Never hold the shared catalog lock while releasing those graphs.
@@ -65,14 +153,29 @@ func save_data(request: String,identity: String,value: Dictionary,expected: int,
 	# requesting private state retain the deep-copy default.
 	var copy: Dictionary=value if retain_immutable else value.duplicate(true)
 	var detached: Array=[]
+	var held_stores: Array=[]
 	mutex.lock()
 	if epoch!=expected: mutex.unlock(); return
 	if not entries.has(identity):
+		var entry:={"value":copy,"bytes":size}
+		var payload: Variant=value.get("bytes") if _payload_budget!=null else null
+		var charge: int=payload.size() if payload is PackedByteArray else 0
+		if _payload_budget!=null and _payload_budget.maximum_bytes>=0 and charge>_payload_budget.maximum_bytes:
+			mutex.unlock()
+			return
 		while not order.is_empty() and (bytes+size>maximum_bytes or entries.size()>=maximum_entries):
-			var old: String=order.pop_front(); bytes-=int(entries[old].bytes); detached.append(entries[old]); entries.erase(old); evictions+=1
-			for key in requests.keys():
-				if requests[key]==old: requests.erase(key)
-		entries[identity]={"value":copy,"bytes":size}; order.append(identity); bytes+=size
+			evict_first_unlocked(detached)
+		if _payload_budget!=null:
+			_payload_budget.make_room_unlocked(charge,detached,held_stores)
+			if _payload_budget.maximum_bytes>=0 and _payload_budget.used_bytes+charge>_payload_budget.maximum_bytes:
+				mutex.unlock()
+				return
+			entry.payload_bytes=charge
+			entry.payload_sequence=_payload_budget.next_sequence
+			_payload_budget.next_sequence+=1
+			_payload_bytes+=charge
+			_payload_budget.used_bytes+=charge
+		entries[identity]=entry; order.append(identity); bytes+=size
 	requests[request]=identity
 	if not alias.is_empty(): requests[alias]=identity
 	mutex.unlock()

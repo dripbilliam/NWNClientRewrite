@@ -10,6 +10,7 @@ var closed:=false
 var failure:=""
 var last_noise_draws:=0
 var point_count:=0
+var grass_batch_available := false
 var area_signature: Array=[]
 var parameters: Dictionary={}
 var stats:={"added":0,"expired":0,"frames":0,"samples":0,"peak_records":0}
@@ -31,6 +32,7 @@ func _ready() -> void:
 	var result: Dictionary=native_owner.call("dispatch",0,{"seed":rng.state,"deviation":0.0,"pitch":0.0,"cache":not OS.get_cmdline_user_args().has("--wind-cache=off")})
 	if not accept(result): return
 	token=int(native_owner.call("dispatch",6,{}))
+	grass_batch_available = native_owner.call("dispatch",12,{}) == 1
 func accept(value: Dictionary,sync_rng: bool=true) -> bool:
 	if value.has("error"): failure=str(value.error); return false
 	if sync_rng and value.has("seed"):
@@ -73,6 +75,39 @@ func point_vector(position: Array) -> Array:
 	if closed or native_owner==null: return []
 	stats.samples+=1
 	return native_owner.call("dispatch",8,{"position":position})
+func grass_sampling_available() -> bool:
+	if closed or native_owner == null or not failure.is_empty(): return false
+	var sample: Variant = native_owner.call("dispatch", 10, {"position": [0.0, 0.0, 0.0], "factor": 1.0})
+	return sample is Array and sample.size() == 3
+func advance_grass_positions(positions: PackedVector3Array, mode: int, delta: float, height: float, magnitude: float) -> Dictionary:
+	if not grass_batch_available or closed or native_owner == null:
+		return {}
+	var result: Variant = native_owner.call("dispatch", 12, {"positions":positions.to_byte_array(),
+		"mode":mode,"delta":delta,"height":height,"magnitude":magnitude})
+	if not result is Dictionary or result.has("error"):
+		return {}
+	stats.samples += int(positions.size() / 6.0)
+	return result
+
+func grass_ambient_magnitude() -> float:
+	var value: Array = parameters.get("wind", [0.0, 0.0, 0.0])
+	return Vector3(value[0], value[1], value[2]).length()
+func grass_ambient_vector(position: Vector3) -> Vector3:
+	var sample: Array = native_owner.call("dispatch", 10, {"position": [position.x, position.y, position.z], "factor": 1.0})
+	return Vector3(sample[0], sample[1], sample[2])
+func grass_point_vector(position: Vector3) -> Vector3:
+	var sample := point_vector([position.x, position.y, position.z])
+	return Vector3(sample[0], sample[1], sample[2])
+func stock_render_points() -> PackedByteArray:
+	if closed or native_owner == null:
+		return PackedByteArray()
+	var payload: Variant = native_owner.call("dispatch", 11, {})
+	if not payload is PackedByteArray or payload.size() < 16:
+		return PackedByteArray()
+	var count: int = payload.decode_u32(12)
+	if count > 128 or payload.size() != 16 + count * 28:
+		return PackedByteArray()
+	return payload
 func wind_vector(position: Array,factor: float) -> Array:
 	if closed or native_owner==null: return []
 	stats.samples+=1
@@ -89,5 +124,5 @@ func close() -> void:
 	if closed: return
 	closed=true; set_process(false)
 	if native_owner!=null: native_owner.call("dispatch",9,{})
-	native_owner=null; token=0; point_count=0
+	native_owner=null; token=0; point_count=0; grass_batch_available=false
 func _exit_tree() -> void: close()

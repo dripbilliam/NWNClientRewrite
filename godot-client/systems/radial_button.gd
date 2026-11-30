@@ -3,11 +3,14 @@ extends Button
 var radial
 var payload: Dictionary = {}
 var frame: TextureRect
+var circular:=true
 
 func _has_point(point: Vector2) -> bool:
+	if not circular: return Rect2(Vector2.ZERO,size).has_point(point)
 	return point.distance_squared_to(size*0.5)<=pow(minf(size.x,size.y)*0.5,2)
 
 func _draw() -> void:
+	if not circular: return
 	# Only a temporary/missing-resource fallback. Original model art owns the
 	# normal appearance; an inherited Button theme must never add rectangles.
 	if is_instance_valid(radial) and radial.hide_icons: return

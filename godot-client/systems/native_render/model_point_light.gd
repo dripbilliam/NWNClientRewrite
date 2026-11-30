@@ -12,6 +12,7 @@ var animation_publications:=0
 var focus_owner: WeakRef
 var native_admitted:=true
 var native_fade:=1.0
+var enhanced_curve := Policy.DEFAULT_CURVE
 # The normal path retains Godot lighting. Opt-in native materials use verified
 # enhanced radius/color/falloff and ambient-only response, with Godot shadows.
 # The separately selected history owner publishes admission/fade here; lens
@@ -30,7 +31,7 @@ func configure(properties: Dictionary,preserve_selected_shadow: bool=false) -> v
 	var final_specular:=0.5
 	var final_visible:=radius>0 and multiplier>0
 	if get_meta("native_enhanced_light",false) and (not is_inside_tree() or native_slot>=0):
-		native_state=Policy.point(properties,2.0,0.2,1.5,native_fade)
+		native_state=Policy.point(properties,enhanced_curve.x,enhanced_curve.y,enhanced_curve.z,native_fade)
 		var rgb: Vector3=native_state.color
 		final_color=Color(rgb.x,rgb.y,rgb.z).linear_to_srgb()
 		final_energy=1.0
@@ -70,6 +71,16 @@ func apply_native_admission(admitted: bool,fade: float) -> void:
 	if native_admitted==admitted and native_fade==fade: return
 	native_admitted=admitted; native_fade=fade; set_meta("native_light_fade",fade)
 	configure(get_meta("native_model_light_properties",{}),true)
+
+func set_enhanced_curve(curve: Vector3) -> void:
+	if not get_meta("native_enhanced_light",false) or enhanced_curve == curve:
+		return
+	enhanced_curve = curve
+	if native_slot < 0:
+		return
+	var cached_animation := animation_cached
+	configure(native_properties,true)
+	animation_cached = cached_animation
 func publish_native_light(color_value: Color,radius: float,shadow_radius: float,vertical: float,multiplier: float) -> void:
 	var values:=Vector4(radius,shadow_radius,vertical,multiplier)
 	if animation_cached and color_value==animation_color and values==animation_values: return
@@ -85,7 +96,9 @@ func _enter_tree() -> void:
 		var reference: WeakRef=ancestor.get_meta("native_focus_light_owner") if ancestor.has_meta("native_focus_light_owner") else null
 		if reference!=null:
 			var owner=reference.get_ref()
-			if is_instance_valid(owner): focus_owner=reference; owner.register(self)
+			if is_instance_valid(owner):
+				focus_owner=reference
+				owner.register(self)
 			break
 		ancestor=ancestor.get_parent()
 	if get_meta("native_enhanced_light",false):

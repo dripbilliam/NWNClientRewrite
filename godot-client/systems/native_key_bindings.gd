@@ -3,8 +3,10 @@ extends Node
 # table policy come from Keymap; editable36-slot hotbars are a user extension.
 signal changed
 signal capture_changed(active: bool)
+signal gameplay_suspension_changed(active: bool)
 signal edited
 signal cancel_requested
+signal screen_capture_requested
 signal highlight_changed(enabled: bool)
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const Highlight=preload("res://systems/native_data/tooltip_highlight.gd")
@@ -22,6 +24,7 @@ var pending: Dictionary={}
 var bindings_ready:=false
 var closed:=false
 var capturing:=false
+var gameplay_shortcuts_suspended:=false
 var capture_kind:=""
 var capture_index:=-1
 var revision:=0
@@ -29,6 +32,7 @@ var failure:=""
 var highlight_policy:=Highlight.new()
 var highlighted:=false
 var highlight_key:=0
+var keyhole_toggle: Callable
 func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(highlight_focus)
 	get_window().focus_exited.connect(clear_highlight)
@@ -51,7 +55,15 @@ func _process(_delta: float) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit or not action_matches(97,event): return
+	if focus is LineEdit or focus is TextEdit: return
+	if action_matches(94,event):
+		screen_capture_requested.emit()
+		get_viewport().set_input_as_handled()
+		return
+	if keyhole_toggle.is_valid() and action_matches(108,event) and keyhole_toggle.call():
+		get_viewport().set_input_as_handled()
+		return
+	if not action_matches(97,event): return
 	highlight_key=physical(event)
 	apply_highlight(highlight_policy.key(true,Time.get_ticks_msec(),TooltipPreferences.doubletap_ms))
 	get_viewport().set_input_as_handled()
@@ -115,17 +127,15 @@ func assign(kind: String,index: int,value: Dictionary,ticket: int) -> bool:
 		if at<0 or int(value.modifiers)!=0 or not pending.normal.rows.any(func(row):return int(row.action)==index): return false
 		native=at+40
 	elif kind!="hotbar" or index<0 or index>=36: return false
-	# Clear actual chord conflicts across original rows and all36 extension
-	# slots. An unbound action is local input state, never server shortcut data.
-	for row in pending.normal.rows:
-		if native_chord(int(row.binding))==value: row.binding=0; pending.normal.values[int(row.action)]=0
+	if kind=="normal":
+		# Stock capture compares the complete encoded value on all four pages.
+		pending.normal=Rules.assign(pending.normal,index,native)
+	else:
+		for row in pending.normal.rows:
+			if native_chord(int(row.binding))==value: row.binding=0; pending.normal.values[int(row.action)]=0
 	for slot in 36:
 		if pending.hotbar[slot]==value: pending.hotbar[slot]={"key":0,"modifiers":0}
-	if kind=="normal":
-		for row in pending.normal.rows:
-			if int(row.action)==index: row.binding=native
-		pending.normal.values[index]=native
-	else: pending.hotbar[index]={"key":int(value.key),"modifiers":int(value.modifiers)}
+	if kind=="hotbar": pending.hotbar[index]={"key":int(value.key),"modifiers":int(value.modifiers)}
 	stop_capture(); edited.emit(); return true
 func unbind(kind: String,index: int,ticket: int) -> bool:
 	if not valid_transaction(ticket): return false
@@ -139,18 +149,32 @@ func unbind(kind: String,index: int,ticket: int) -> bool:
 func commit(ticket: int) -> bool:
 	if not valid_transaction(ticket): return false
 	stop_capture(); failure=""
+	var writes:=Rules.writes(pending.normal)
 	var saved:=ConfigFile.new()
 	if not path.is_empty():
 		var loaded:=saved.load(path)
 		if loaded not in [OK,ERR_FILE_NOT_FOUND]: failure="Key preferences could not be read"; return false
-		var writes:=Rules.writes(pending.normal)
 		for name in writes: saved.set_value("Keymapping",name,writes[name])
 		for index in 36: saved.set_value("HotbarKeymapping","Slot"+str(index),pending.hotbar[index])
-		if saved.save(path)!=OK: failure="Key preferences could not be saved"; return false
-	clear_highlight(); active=pending.duplicate(true); pending.clear(); revision+=1; changed.emit(); return true
+		var target:=ProjectSettings.globalize_path(path)
+		var temporary:=target+".%d.keys.tmp"%OS.get_process_id()
+		var error:=saved.save(temporary)
+		if error==OK: error=DirAccess.rename_absolute(temporary,target)
+		if error!=OK:
+			if FileAccess.file_exists(temporary): DirAccess.remove_absolute(temporary)
+			failure="Key preferences could not be saved"; return false
+	# OK refreshes input from the saved mapping. Raw Defaults can show a
+	# duplicate on two rows, but input and a reopened editor keep the first.
+	clear_highlight(); active={"normal":Rules.populate(table,language,writes),"hotbar":pending.hotbar.duplicate(true)}
+	pending.clear(); revision+=1; changed.emit(); return true
 func retire() -> void:
 	clear_highlight(); stop_capture(); pending.clear(); revision+=1
-func blocked() -> bool: return closed or not bindings_ready or capturing
+func set_gameplay_shortcuts_suspended(value: bool) -> void:
+	if gameplay_shortcuts_suspended==value: return
+	gameplay_shortcuts_suspended=value
+	if value: clear_highlight()
+	gameplay_suspension_changed.emit(value)
+func blocked() -> bool: return closed or not bindings_ready or capturing or gameplay_shortcuts_suspended
 func hotbar_index(event: InputEventKey,page: int=0) -> int:
 	if blocked(): return -1
 	var value:=chord(event); var defaults_list:=hotbar_defaults()
@@ -168,7 +192,7 @@ func hotbar_index(event: InputEventKey,page: int=0) -> int:
 func action_matches(action: int,event: InputEventKey,movement: bool=false) -> bool:
 	if blocked() or hotbar_index(event)>=0: return false
 	var binding:=int(active.normal.values.get(action,0))
-	if binding<=0: return false
+	if binding<=0 or not Rules.remappable(binding): return false
 	var wanted:=native_chord(binding); var value:=chord(event)
 	if movement and int(wanted.modifiers)==0: value.modifiers=int(value.modifiers)&~SHIFT
 	return wanted==value

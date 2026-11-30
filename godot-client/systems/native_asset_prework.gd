@@ -24,7 +24,6 @@ var started_usec:=0
 var published_ms:=0
 var worker_threads: Dictionary={}
 var active_jobs: Dictionary={}
-var folder_opener: Callable=func(path: String) -> int: return OS.shell_open(path)
 var state:={"active":false,"completed":0,"total":0,"saved":0,"reused":0,"failed":0,"message":"Choose installed or downloaded content, then prepare its assets."}
 var names: Array=[]
 var variants: Array=[]
@@ -42,12 +41,6 @@ func set_workers(value: int) -> void:
 	worker_count=automatic_workers() if worker_setting==0 else worker_setting
 	if is_instance_valid(service): service.maximum_workers=worker_count; service.maximum_pending=worker_count
 	state.workers=worker_count; pump_workers(); publish(true)
-func view_saved_files(cache_path: String) -> bool:
-	var location:=Store.new()
-	if not location.configure(cache_path): state.message=location.failure; publish(true); return false
-	var error: int=folder_opener.call(location.directory)
-	if error!=OK: state.message="Could not open the saved prework folder."; publish(true)
-	return error==OK
 func start_sources(sources: Dictionary,cache_path: String,all_models: bool=true) -> bool:
 	if state.active or task>=0 or source_loader!=null: return false
 	if not store.configure(cache_path): state.message=store.failure; changed.emit(state.duplicate()); return false

@@ -3,6 +3,7 @@ const Tlk=preload("res://systems/native_data/talk_table.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const RulesetCache=preload("res://systems/native_data/ruleset_cache.gd")
 const NativeParser=preload("res://systems/native_data/native_talk_parser.gd")
+const SpellColumns=preload("res://systems/native_data/stock_spell_column_source.gd")
 var base:=Tlk.new()
 var female:=Tlk.new()
 var custom:=Tlk.new()
@@ -19,9 +20,27 @@ var revision:=0
 var native_families: Dictionary={}
 var ruleset_owner:=RulesetCache.Owner.new()
 var ruleset_publication:=0
+var _spell_columns:=SpellColumns.new()
+var _spell_scope:= []
+
+func adopt_stock_spell_rules(scope: Array,prepared: Dictionary) -> bool:
+	if not _spell_columns.adopt(scope,prepared):return false
+	_spell_scope=scope.duplicate()
+	publish_table("spells",_spell_columns.public_view(_spell_scope))
+	return true
+
+func stock_spell_level(id: int,class_id: int) -> Variant:
+	if _spell_scope.is_empty():return null
+	return _spell_columns.level(_spell_scope,id,class_id).value
+
+func stock_spell_cell(id: int,column: String) -> Variant:
+	return SpellColumns.table_cell(tables.get("spells",{}),id,column)
 func mark_changed() -> void: revision+=1
 func publish_table(name: String,value: Dictionary) -> void:
 	if name=="stringtokens":named_ready=false
+	if name=="spells" and not _spell_scope.is_empty() and not value.has(SpellColumns.BINDING):
+		_spell_columns.retire()
+		_spell_scope.clear()
 	if name=="ruleset":
 		ruleset_publication+=1
 		var entry=ruleset_owner.prepare(value,[get_instance_id(),ruleset_publication])
@@ -83,8 +102,13 @@ static func integer(value: Variant) -> int:
 	var text:=str(value); return int(float(text)) if text.is_valid_float() else 0
 func label(table_name: String,index: int,column: String="Name") -> String:
 	var rows: Array=tables.get(table_name,{}).get("orderedRows",[])
-	if index<0 or index>=rows.size() or not rows[index].has(column): warn("Original UI rule row unavailable: %s/%d/%s"%[table_name,index,column]); return ""
-	return raw({"strRef":integer(rows[index][column])})
+	if index>=0 and index<rows.size():
+		if rows[index].has(column):return raw({"strRef":integer(rows[index][column])})
+		if table_name=="spells" and not _spell_scope.is_empty():
+			var field:=_spell_columns.raw_cell(_spell_scope,index,column,true)
+			if field.get("found",false):return raw({"strRef":integer(field.text)})
+	warn("Original UI rule row unavailable: %s/%d/%s"%[table_name,index,column])
+	return ""
 func token_value(token: Dictionary,context: Dictionary,state: Dictionary) -> String:
 	var action:=int(token.action); var gender:=int(state.gender)
 	if action==0: return raw({"strRef":int(token.refs[0])&0xffffffff},gender)
@@ -241,6 +265,8 @@ func parse_native(input: String,call_state: Dictionary={}) -> Dictionary:
 	if not native_integer(language,0,4294967295):return NativeParser.pending("Native text language is malformed.")
 	var encoded:=NativeParser.encode(input,int(language))
 	if not encoded.get("ready",false):return encoded
+	if NativeParser.Encoding.legacy_codepage!=0:
+		call_state=call_state.merged({"decoded_input":true},true)
 	return parse_native_bytes(encoded.bytes,call_state)
 func parse_native_bytes(input: PackedByteArray,call_state: Dictionary={}) -> Dictionary:
 	var language: Variant=call_state.get("language",base.language)
@@ -262,7 +288,7 @@ func parse_native_bytes(input: PackedByteArray,call_state: Dictionary={}) -> Dic
 	# avoid feeding embedded NUL to Godot's Unicode string conversion.
 	var visible: PackedByteArray=parsed.bytes;var zero:=visible.find(0)
 	if zero>=0:visible=visible.slice(0,zero)
-	var decoded:=NativeParser.Encoding.decode(visible,int(language),true)
+	var decoded:=NativeParser.Encoding.decode(visible,int(language),true,not call_state.get("decoded_input",false))
 	if not decoded.get("ready",false):decoded.bytes=parsed.bytes.duplicate();return decoded
 	parsed.body=str(decoded.text);parsed.language=int(language)
 	parsed.state={"suppression":int(state.suppression)}
@@ -305,6 +331,10 @@ func native_rule_reference(table_name: String,index: Variant,column: String) -> 
 		var cell: Variant=rows[int(index)][key]
 		if cell is String and cell.is_valid_int():cell=int(cell)
 		if native_integer(cell,-2147483648,4294967295):return {"ready":true,"ref":int(cell)&4294967295}
+	if table_name=="spells" and not _spell_scope.is_empty():
+		for value: String in _spell_columns.split_values(_spell_scope,int(index),column):
+			if value.is_valid_int() and native_integer(int(value),-2147483648,4294967295):
+				return {"ready":true,"ref":int(value)&4294967295}
 	return NativeParser.pending("Native token rule STRREF is unavailable.")
 func native_getter_fetch(ref: Variant,state: Dictionary,call_state: Dictionary,depth: int) -> Dictionary:
 	# Race/class/alignment lower getters set gender0, then GetTokenValue
@@ -457,4 +487,6 @@ func close() -> void:
 	named_ready=false
 	native_families.clear()
 	ruleset_owner.retire()
+	_spell_columns.retire()
+	_spell_scope.clear()
 	base.close(); female.close(); custom.close(); custom_female.close(); objects.clear(); custom_tokens.clear(); overrides.clear(); named.clear(); tables.clear()

@@ -1,0 +1,36 @@
+NWNAnalog portable preview for Windows x64
+
+Extract the entire folder and double-click NWNAnalog.exe. The first-run
+window asks for the supported Neverwinter Nights installation and its
+Documents folder. The original game must already be installed. The ZIP
+contains no original game assets or saved login credentials.
+
+Select "Back up NWN Documents before starting" to make a first-run copy.
+Close the original game first so its files are consistent. Find completed
+copies in Data\Backups. Copies run in the background at 8 MiB/s by default.
+Adjust the speed before or during a backup. The window shows overall and
+current-file progress, with Pause, Resume and Cancel controls. Each source
+filename is recorded in the adjacent backup log. A .partial folder marks
+an incomplete or canceled attempt.
+The backup includes hidden files and empty folders. Linked and offline
+cloud entries are skipped and reported in the backup log.
+If this package is inside NWN Documents, the complete package folder
+is excluded from the backup.
+
+Run a new copy from Client Options > Interface > Back up NWN Documents,
+or hold Shift while starting NWNAnalog.exe to open launcher Settings.
+Use a folder with enough free disk space for the full profile and caches.
+To restore, exit both clients and copy the files you need from a finished
+backup using Explorer.
+
+The preview starts with a fresh profile and keeps its data in Data.
+Enter the CD key through Login Profiles if you need multiplayer access.
+Moving the folder to a different Windows account can require key re-entry.
+If the original installation moved, hold Shift to choose its new folder.
+This build needs a writable extracted folder, .NET Framework 4.6.2 or newer and
+a Vulkan driver. Startup and host errors are logged under Data\logs.
+
+This example uses the existing gameplay client and a bundled Node host.
+Its Godot project is staged as runtime files. It needs no checkout,
+Electron install, or system Node. This is a preview for local evaluation.
+Native and third-party component versions are recorded in manifest.json.

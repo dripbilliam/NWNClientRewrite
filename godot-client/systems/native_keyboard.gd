@@ -4,6 +4,10 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 # objects are never changed; preview geometry is supplied by the live world.
 const Driver=preload("res://systems/keyboard_drive.gd")
 const Motion=preload("res://systems/network_motion.gd")
+# Walk and Run have independent held bits in the stock client.
+const DRIVE_ACTIONS:=[87,88,89,90,91,92,93]
+const DRIVE_KEYS:={87:KEY_Q,88:KEY_E,89:KEY_UP,90:KEY_W,91:KEY_S,92:KEY_A,93:KEY_D}
+const TRANSLATION_KEYS:=[KEY_Q,KEY_E,KEY_UP,KEY_W,KEY_S]
 var context_query: Callable
 var transmit: Callable
 var predict: Callable
@@ -22,7 +26,6 @@ var minimum_serial:=0
 var require_focus:=true
 var key_bindings
 var physical_held: Dictionary={}
-var walk_forward_held: Dictionary={}
 # Private, explicit event-admission mode. Public key()/update_input() calls stay
 # synchronous; only OS _input uses the frame boundary supplied by its owner.
 var frame_input_admission:=false
@@ -36,7 +39,7 @@ var _completed_preview_serial:=-1
 func preview_token(flags: int=-1) -> Dictionary:
 	# Captured only during predict.call after the request serial is assigned.
 	var current:=context()
-	return {"request_serial":request_serial,"owner_identity":owner_identity,"stop_generation":_stop_generation,"flags":flags if flags>=0 else last_flags if current.is_empty() else Driver.flags(held,walking or not walk_forward_held.is_empty()),"actor_id":int(current.get("id",-1)),"lifetime":int(current.get("state",{}).get("lifetime",0)),"at_ms":_preview_request_at}
+	return {"request_serial":request_serial,"owner_identity":owner_identity,"stop_generation":_stop_generation,"flags":flags if flags>=0 else last_flags if current.is_empty() else drive_flags(current),"actor_id":int(current.get("id",-1)),"lifetime":int(current.get("state",{}).get("lifetime",0)),"at_ms":_preview_request_at}
 func complete_async_preview(token: Dictionary,result: Dictionary) -> bool:
 	# A later key, stop, owner change or server lifetime supersedes this preview.
 	# Never let an old worker completion change the next send deadline.
@@ -92,7 +95,7 @@ func _update_from_event(admit_only: bool)->void:
 	_admitted_identity=identity;_admitted_events+=1;_admitted_dirty=_admitted_dirty or input_pending;stats.admission_events+=1
 	# Cancellation never waits for a frame or executes a path solve. Keep the
 	# existing opposing-key preservation in update_input's zero-flags branch.
-	if Driver.flags(held,walking or not walk_forward_held.is_empty())==0:update_input()
+	if drive_flags(current)==0:update_input()
 func _input_scope_continues(current: Dictionary,serial: int)->bool:
 	if not frame_input_admission:return true
 	if serial!=_stop_generation:return false
@@ -105,8 +108,11 @@ func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		if key_bindings.changed.is_connected(binding_changed): key_bindings.changed.disconnect(binding_changed)
 		if key_bindings.capture_changed.is_connected(binding_capture): key_bindings.capture_changed.disconnect(binding_capture)
+		if key_bindings.gameplay_suspension_changed.is_connected(binding_capture): key_bindings.gameplay_suspension_changed.disconnect(binding_capture)
 	key_bindings=value
-	if is_instance_valid(key_bindings): key_bindings.changed.connect(binding_changed); key_bindings.capture_changed.connect(binding_capture)
+	if is_instance_valid(key_bindings):
+		key_bindings.changed.connect(binding_changed); key_bindings.capture_changed.connect(binding_capture)
+		key_bindings.gameplay_suspension_changed.connect(binding_capture)
 	stop()
 func binding_changed() -> void: stop()
 func binding_capture(active: bool) -> void:
@@ -120,15 +126,39 @@ func enabled() -> bool:
 func stop(send_stop: bool=true) -> void:
 	_stop_generation+=1
 	var current:=context()
-	if not current.is_empty() and str(current.identity)==owner_identity and end_prediction.is_valid(): end_prediction.call(current.id)
+	if (moving or last_flags!=0) and not current.is_empty() and str(current.identity)==owner_identity and end_prediction.is_valid(): end_prediction.call(current.id)
 	if moving and send_stop and not current.is_empty() and str(current.identity)==owner_identity:
 		request(current,{"operation":"stop"}); stats.stop+=1
 	stats.admission_cancelled_events+=_admitted_events;_admitted_identity="";_admitted_events=0;_admitted_dirty=false
-	held.clear(); physical_held.clear(); walk_forward_held.clear(); walking=false; moving=false; last_flags=0; last_sent=-INF; preview_at=-INF; input_pending=false; owner_identity=""; accepted_serial=-1
+	held.clear(); physical_held.clear(); walking=false; moving=false; last_flags=0; last_sent=-INF; preview_at=-INF; input_pending=false; owner_identity=""; accepted_serial=-1
 func request(current: Dictionary,value: Dictionary) -> void:
 	value.merge({"kind":"drive","actorId":current.id})
 	request_serial+=1; value.requestId=request_serial; value.lifetime=int(current.state.get("lifetime",0))
 	if transmit.is_valid(): transmit.call(value)
+func drive_flags(current: Dictionary) -> int:
+	if physical_held.is_empty(): return Driver.flags(held,walking)
+	var forward:=0
+	if held.has(KEY_W):
+		forward=1 if current.get("force_walk",false) else 3
+	elif held.has(KEY_UP):
+		forward=1
+	elif held.has(KEY_S):
+		forward=2
+	return forward | (Driver.flags(held,false)&~3)
+func abort_mapped_translation(current: Dictionary) -> void:
+	# 0x1406ed720 sends the abort on the release edge, before the held tick
+	# can resume another direction. Retire previews and ACKs from the old drive.
+	var identity:=str(current.identity)
+	if (not owner_identity.is_empty() and owner_identity!=identity) or (not _admitted_identity.is_empty() and _admitted_identity!=identity):
+		stop(false);return
+	retire_mapped_drive(current)
+	request(current,{"operation":"stop"});stats.stop+=1
+	minimum_serial=request_serial+1
+func retire_mapped_drive(current: Dictionary) -> void:
+	_stop_generation+=1
+	moving=false;last_flags=0;last_sent=-INF;preview_at=-INF
+	minimum_serial=request_serial+1
+	if end_prediction.is_valid(): end_prediction.call(int(current.id))
 func key(code: int,pressed: bool,modifiers: bool=false,admit_only: bool=false) -> bool:
 	if code==KEY_SHIFT:
 		walking=pressed; _update_from_event(admit_only); return false
@@ -152,20 +182,21 @@ func _input(event: InputEvent) -> void:
 func mapped_input(event: InputEventKey,admit_only: bool=false) -> bool:
 	var code: int=key_bindings.physical(event)
 	if not event.pressed and physical_held.has(code):
-		physical_held.erase(code); walk_forward_held.erase(code); held.clear()
+		var current:=context()
+		if current.is_empty(): stop(false);return true
+		var released: int=physical_held[code]
+		physical_held.erase(code); held.clear()
 		for canonical in physical_held.values(): held[int(canonical)]=true
-		walking=event.shift_pressed; _update_from_event(admit_only); return true
+		if released in TRANSLATION_KEYS: abort_mapped_translation(current)
+		input_pending=true; _update_from_event(admit_only); return true
 	if key_bindings.blocked() or not enabled(): return false
-	walking=event.shift_pressed
-	if code==KEY_SHIFT: _update_from_event(admit_only); return false
 	if not event.pressed or context().is_empty(): return false
-	var action: int=key_bindings.action(event,[87,88,89,90,91,92,93],true)
-	var canonical: int={87:KEY_Q,88:KEY_E,89:KEY_W,90:KEY_W,91:KEY_S,92:KEY_A,93:KEY_D}.get(action,0)
+	var action: int=key_bindings.action(event,DRIVE_ACTIONS,true)
+	var canonical: int=DRIVE_KEYS.get(action,0)
 	if canonical==0: return false
 	var focus:=get_viewport().gui_get_focus_owner()
 	if code in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT] and (focus is BaseButton or focus is Range or focus is ItemList or focus is Tree or focus is TabBar): return false
 	physical_held[code]=canonical; held[canonical]=true
-	if action==89: walk_forward_held[code]=true
 	input_pending=true; _update_from_event(admit_only); return true
 func update_input(now_ms: float=-1) -> void:
 	var current:=context()
@@ -173,12 +204,17 @@ func update_input(now_ms: float=-1) -> void:
 	if not owner_identity.is_empty() and owner_identity!=str(current.identity): stats.stale_scopes+=1; stop(false); return
 	if owner_identity.is_empty(): minimum_serial=request_serial+1
 	owner_identity=str(current.identity)
+	if not physical_held.is_empty() and not current.get("drive_allowed",true):
+		if last_flags!=0:
+			retire_mapped_drive(current)
+			input_pending=true
+		return
 	var stop_generation:=_stop_generation
-	var flags:=Driver.flags(held,walking or not walk_forward_held.is_empty())
+	var flags:=drive_flags(current)
 	if flags==0:
 		var keys:=held.duplicate(); var walk:=walking
-		var physical_keys:=physical_held.duplicate(); var walk_keys:=walk_forward_held.duplicate()
-		stop(); held=keys; walking=walk; physical_held=physical_keys; walk_forward_held=walk_keys; return
+		var physical_keys:=physical_held.duplicate()
+		stop(); held=keys; walking=walk; physical_held=physical_keys; return
 	var now:=Time.get_ticks_usec()/1000.0 if now_ms<0 else now_ms
 	var turn_only:=(flags&15)==0
 	var changed:=input_pending or flags!=last_flags

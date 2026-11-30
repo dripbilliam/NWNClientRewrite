@@ -1,0 +1,135 @@
+diff --git a/scene/resources/compositor.cpp b/scene/resources/compositor.cpp
+index c189064..871deb7 100644
+--- a/scene/resources/compositor.cpp
++++ b/scene/resources/compositor.cpp
+@@ -43,7 +43,7 @@ void CompositorEffect::_bind_methods() {
+ 
+ 	ClassDB::bind_method(D_METHOD("set_effect_callback_type", "effect_callback_type"), &CompositorEffect::set_effect_callback_type);
+ 	ClassDB::bind_method(D_METHOD("get_effect_callback_type"), &CompositorEffect::get_effect_callback_type);
+-	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent"), "set_effect_callback_type", "get_effect_callback_type");
++	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent,Stock Pre Water"), "set_effect_callback_type", "get_effect_callback_type");
+ 
+ 	ClassDB::bind_method(D_METHOD("set_access_resolved_color", "enable"), &CompositorEffect::set_access_resolved_color);
+ 	ClassDB::bind_method(D_METHOD("get_access_resolved_color"), &CompositorEffect::get_access_resolved_color);
+@@ -70,6 +70,7 @@ void CompositorEffect::_bind_methods() {
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_SKY)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_TRANSPARENT)
++	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_MAX)
+ 
+ 	GDVIRTUAL_BIND(_render_callback, "effect_callback_type", "render_data");
+diff --git a/scene/resources/compositor.h b/scene/resources/compositor.h
+index 648be5a..46d3982 100644
+--- a/scene/resources/compositor.h
++++ b/scene/resources/compositor.h
+@@ -46,6 +46,7 @@ public:
+ 		EFFECT_CALLBACK_TYPE_POST_SKY,
+ 		EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 		EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++		EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 		EFFECT_CALLBACK_TYPE_MAX
+ 	};
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+index 62f675a..6bf7954 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -42,6 +42,8 @@
+ #include "servers/rendering/rendering_server_default.h"
+ #include "servers/rendering/storage/ltc_lut.gen.h"
+ 
++#include <algorithm>
++
+ using namespace RendererSceneRenderImplementation;
+ 
+ #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
+@@ -2427,7 +2429,57 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 
+ 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+-		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		const bool stock_pre_water = rb_data.is_valid() && rb->get_view_count() == 1 &&
++				_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++		if (!stock_pre_water) {
++			_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		} else {
++			const int alpha_count = render_list_params.element_count;
++			int early_count = alpha_count;
++			if (alpha_count > 0) {
++				auto begin = render_list_params.elements;
++				auto late = std::lower_bound(begin, begin + alpha_count, uint32_t(StockTransparentOrder::WATER), [](const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_phase) {
++					return StockTransparentOrder::pass(p_surface->owner->stock_transparent_order) < p_phase;
++				});
++				early_count = late - begin;
++			}
++			// The bounded ranges reuse the sorted list, instance data and pass uniforms.
++			if (early_count > 0) {
++				RenderListParameters early = render_list_params;
++				early.element_count = early_count;
++				_render_list_with_draw_list(&early, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++			}
++
++			// Stock samples resolved inputs, and composites into the live draw target.
++			if (use_msaa) {
++				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
++			}
++			_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++
++			if (early_count < alpha_count) {
++				uint32_t late_inputs = 0;
++				const uint32_t screen_input = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
++				const uint32_t depth_input = GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE;
++				for (int i = early_count; i < alpha_count && (late_inputs & (screen_input | depth_input)) != (screen_input | depth_input); i++) {
++					late_inputs |= render_list_params.elements[i]->flags;
++				}
++				if (late_inputs & screen_input) {
++					if (use_msaa) {
++						RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++					}
++					_render_buffers_copy_screen_texture(p_render_data);
++				}
++				if (late_inputs & depth_input) {
++					_render_buffers_copy_depth_texture(p_render_data);
++				}
++				render_list_params.elements += early_count;
++				render_list_params.element_info += early_count;
++				render_list_params.element_offset += early_count;
++				render_list_params.element_count = alpha_count - early_count;
++				_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++			}
++		}
+ 	}
+ 
+ 	RD::get_singleton()->draw_command_end_label();
+diff --git a/servers/rendering/renderer_stock_transparent_order.h b/servers/rendering/renderer_stock_transparent_order.h
+index 96755a4..5178f67 100644
+--- a/servers/rendering/renderer_stock_transparent_order.h
++++ b/servers/rendering/renderer_stock_transparent_order.h
+@@ -9,10 +9,12 @@ enum Pass : uint32_t {
+ 	GRASS = 1,
+ 	TILE_CAP = 2,
+ 	TILE_FADE = 3,
++	WATER = 4,
++	ADDITIVE = 5,
+ };
+ 
+ inline bool is_valid(int32_t p_pass, int32_t p_ordinal) {
+-	return p_pass >= int32_t(DEFAULT) && p_pass <= int32_t(TILE_FADE) && p_ordinal >= 0;
++	return p_pass >= int32_t(DEFAULT) && p_pass <= int32_t(ADDITIVE) && p_ordinal >= 0;
+ }
+ 
+ inline uint64_t make_key(int32_t p_pass, int32_t p_ordinal) {
+diff --git a/servers/rendering/rendering_server_enums.h b/servers/rendering/rendering_server_enums.h
+index 47d4dbf..7fbe54f 100644
+--- a/servers/rendering/rendering_server_enums.h
++++ b/servers/rendering/rendering_server_enums.h
+@@ -631,6 +631,7 @@ enum CompositorEffectCallbackType {
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++	COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_MAX,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY = -1,
+ };

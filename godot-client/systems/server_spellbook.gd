@@ -2,9 +2,76 @@ extends "res://systems/draggable_panel.gd"
 
 signal request(message: Dictionary)
 signal rendered
-const Slot = preload("res://systems/spell_slot.gd")
 const Images = preload("res://systems/runtime_image.gd")
 const Text = preload("res://systems/server_text.gd")
+class Slot:
+	extends "res://systems/spell_slot.gd"
+	var sticky_pickup:=false
+	var tracking_press:=false
+	var click_can_pick_up:=false
+	var press_position:=Vector2.ZERO
+	var prepared_slot:=false
+	var selected_entry: Callable
+	var current: Callable
+	var clear_prepared: Callable
+
+	func _gui_input(event: InputEvent) -> void:
+		if not sticky_pickup or payload.is_empty():
+			return
+		if event is InputEventMouseMotion:
+			# Stock spellbook leaves specialize the drag source to 5 screen
+			# pixels. Memorization cells retain the 4-pixel base threshold.
+			var point: Vector2 = get_global_transform_with_canvas()*event.position
+			if tracking_press and point.distance_squared_to(press_position)>=(16.0 if prepared_slot else 25.0):
+				tracking_press=false
+				pick_up()
+			return
+		if not event is InputEventMouseButton or event.button_index!=MOUSE_BUTTON_LEFT:
+			return
+		if event.pressed:
+			tracking_press=true
+			press_position=get_global_transform_with_canvas()*event.position
+			# A first click on a book leaf selects it. A repeat click can
+			# leave the spell attached to the cursor after release.
+			click_can_pick_up=not event.double_click and (prepared_slot or selected_entry.call())
+			return
+		if tracking_press and click_can_pick_up and Rect2(Vector2.ZERO,size).has_point(event.position):
+			# Finish the release before starting a carry or refreshing the book.
+			if prepared_slot:
+				clear_prepared.call_deferred()
+			else:
+				pick_up.call_deferred()
+		tracking_press=false
+
+	func _get_drag_data(point: Vector2) -> Variant:
+		tracking_press=false
+		if not current.is_valid() or not current.call():
+			return null
+		if not sticky_pickup:
+			return super._get_drag_data(point)
+		set_drag_preview(make_preview())
+		return payload.duplicate(true)
+
+	func pick_up() -> void:
+		if is_visible_in_tree() and current.is_valid() and current.call() and not get_viewport().gui_is_dragging():
+			force_drag(payload.duplicate(true),make_preview())
+
+	func make_preview() -> Control:
+		var preview:=Control.new()
+		if image.texture!=null:
+			var icon:=TextureRect.new()
+			icon.texture=image.texture
+			icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.size=image.size
+			icon.position=-image.size*0.5
+			preview.add_child(icon)
+		else:
+			var label:=Label.new()
+			label.text=tooltip_text
+			preview.add_child(label)
+		return preview
+
 var view_id := -1
 var state: Dictionary = {}
 var rows: Dictionary = {}
@@ -74,6 +141,7 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	notice.add_theme_font_size_override("font_size", 12)
 	content.add_child(notice)
 	close_requested.connect(func():
+		cancel_spell_drag()
 		wanted = false
 		request.emit({"kind": "spellbook-close"}))
 	resized.connect(_fit_above_quickbar)
@@ -94,6 +162,7 @@ func action_button(parent: Node, label: String, callback: Callable) -> Button:
 	return button
 
 func reset() -> void:
+	cancel_spell_drag()
 	wanted = false
 	pending_view.clear()
 	set_process(false)
@@ -112,6 +181,7 @@ func reset() -> void:
 	hide()
 
 func open() -> void:
+	cancel_spell_drag()
 	wanted = true
 	pending_view.clear()
 	if not is_instance_valid(native_skin):
@@ -145,6 +215,10 @@ func receive(message: Dictionary) -> void:
 				present(message)
 
 func present(message: Dictionary) -> void:
+	if int(message.viewId)!=view_id and carries_spell():
+		# A successful drop can synchronously refresh the book before Godot
+		# ends its drag. Leave that completion intact and retire stale carries.
+		cancel_retired_drag.call_deferred(view_id)
 	if is_instance_valid(native_skin) and not native_skin.view_icons_ready(message):
 		pending_view=message
 		hide()
@@ -224,11 +298,22 @@ func make_list(parent: Node, caption: String, entries: Array, height: float = 22
 		var owner_view := view_id
 		rows[id] = row
 		var button := Slot.new()
-		if is_instance_valid(native_skin) and native_skin.layout_ready: button.right_click_activates=false
+		if is_instance_valid(native_skin) and native_skin.layout_ready:
+			button.right_click_activates=false
+			button.sticky_pickup=true
+			button.prepared_slot=int(row.get("slot",-1))>=0 and entries==state.get("memory",[])
+			button.selected_entry=func(): return selected_id==id
 		var ready_text := (" · Ready" if row.ready else " · Used / rest required") if entries == state.get("memory", []) and int(row.spellId) >= 0 else ""
 		button.setup(str(row.label) + (" ›" if row.family else "") + ready_text + (" · waiting" if row.pending else ""), row.uses if int(row.spellId) >= 0 else null)
 		if row.canDrag and not row.pending:
-			button.payload = {"kind": "spell", "viewId": view_id, "entryId": id}
+			button.payload = {"kind": "spell", "viewId": view_id, "entryId": id, "spellbookOwner":get_instance_id()}
+		button.current=func(): return wanted and view_id==owner_view and widgets.get(id)==button and not button.payload.is_empty()
+		if button.prepared_slot:
+			# Stock clears a filled memory cell on release without travel.
+			# The server owns the new slot state after this request.
+			button.clear_prepared=func():
+				if button.current.call():
+					request.emit({"kind":"book-clear","viewId":owner_view,"entryId":id})
 		button.selected.connect(func():
 			if wanted and view_id == owner_view and widgets.get(id)==button:
 				select_entry(id))
@@ -238,7 +323,11 @@ func make_list(parent: Node, caption: String, entries: Array, height: float = 22
 			select_entry(id)
 			if not row.family:
 				operation("book-activate"))
-		button.accepts = func(data): return wanted and view_id == owner_view and widgets.get(id)==button and data.get("kind") == "spell" and int(data.get("viewId", -2)) == owner_view and rows.has(int(data.get("entryId", -1))) and not row.pending and not rows[int(data.entryId)].pending and int(rows[int(data.entryId)].classIndex)==int(row.classIndex) and int(rows[int(data.entryId)].level)==int(row.level) and row.get("slot", -1) >= 0 and entries == state.get("memory", [])
+		button.accepts = func(data):
+			if not wanted or view_id!=owner_view or widgets.get(id)!=button or data.get("kind")!="spell" or int(data.get("viewId",-2))!=owner_view:
+				return false
+			var source: Dictionary=rows.get(int(data.get("entryId",-1)),{})
+			return source.get("canDrag",false) and not source.get("pending",false) and not row.pending and int(source.classIndex)==int(row.classIndex) and int(source.level)==int(row.level) and int(row.get("slot",-1))>=0 and entries==state.get("memory",[])
 		button.dropped.connect(func(data):
 			if wanted and view_id == owner_view and widgets.get(id)==button:
 				request.emit({"kind": "book-prepare", "viewId": owner_view, "entryId": data.entryId, "destinationId": id}))
@@ -248,6 +337,47 @@ func make_list(parent: Node, caption: String, entries: Array, height: float = 22
 		var empty := Label.new()
 		empty.text = "No spells at this level."
 		list.add_child(empty)
+
+func carries_spell() -> bool:
+	if not is_inside_tree() or not get_viewport().gui_is_dragging():
+		return false
+	var data: Variant=get_viewport().gui_get_drag_data()
+	return data is Dictionary and data.get("kind")=="spell" and data.get("spellbookOwner")==get_instance_id()
+
+func cancel_spell_drag() -> void:
+	if carries_spell():
+		get_viewport().gui_cancel_drag()
+
+func cancel_retired_drag(retired_view: int) -> void:
+	if carries_spell() and int(get_viewport().gui_get_drag_data().get("viewId",-1))==retired_view:
+		get_viewport().gui_cancel_drag()
+
+func _notification(what: int) -> void:
+	super._notification(what)
+	if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT or what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		cancel_spell_drag()
+
+func _input(event: InputEvent) -> void:
+	super._input(event)
+	if not carries_spell():
+		return
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		var viewport:=get_viewport()
+		if event.pressed:
+			# Let Godot deliver the release as a drop without pressing its target.
+			viewport.set_input_as_handled()
+		elif viewport.gui_get_hovered_control()==null:
+			var drag: Dictionary=viewport.gui_get_drag_data()
+			var entry:=int(drag.get("entryId",-1))
+			var source: Dictionary=rows.get(entry,{})
+			var clear_prepared: bool=wanted and int(drag.get("viewId",-1))==view_id and int(source.get("slot",-1))>=0 and not source.get("pending",false) and state.get("memory",[]).has(source)
+			cancel_spell_drag()
+			viewport.set_input_as_handled()
+			if clear_prepared:
+				request.emit({"kind":"book-clear","viewId":view_id,"entryId":entry})
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		cancel_spell_drag()
+		get_viewport().set_input_as_handled()
 
 func select_entry(id: int, restoring: bool = false) -> void:
 	if not rows.has(id):

@@ -86,11 +86,11 @@ func finite(at: int) -> float:
 	var value: float=reader.f32(at)
 	if not is_finite(value): reject("Non-finite original actor value")
 	return value
-func parse(bytes: PackedByteArray,static_if_no_emitters: bool=false) -> Dictionary:
+func parse(bytes: PackedByteArray,static_if_no_emitters: bool=false,retain_shadow_topology: bool=false,retain_static_ascii_shadow: bool=false) -> Dictionary:
 	failure=""; reader=Binary.new(bytes); visited={}; physical=0
 	var model: Dictionary={}
 	if bytes.size()>=4 and bytes.decode_u32(0)==0:
-		var parser:=BinaryModel.new(); model=parser.parse(bytes)
+		var parser:=BinaryModel.new(); model=parser.parse(bytes,retain_shadow_topology)
 		if not parser.failure.is_empty(): reject(parser.failure); return {}
 		if static_if_no_emitters and not model.nodes.any(func(node):return node.has("emitter")): return model
 		model_end=12+reader.u32(4); raw_start=model_end
@@ -99,12 +99,26 @@ func parse(bytes: PackedByteArray,static_if_no_emitters: bool=false) -> Dictiona
 		binary_parts(reader.u32(84),model.nodes,0)
 		model.animations=_parallel_binary_animations(bytes) if configured_parallel_binary_clips() else binary_animations()
 	else:
-		var parser:=AsciiModel.new(); var text: String=reader.text(0,bytes.size()); model=parser.parse(text)
+		var parser:=AsciiModel.new(); var text: String=reader.text(0,bytes.size()); model=parser.parse(text,retain_shadow_topology)
 		if not parser.failure.is_empty(): reject(parser.failure); return {}
-		if static_if_no_emitters and not model.nodes.any(func(node):return node.has("emitter")): return model
+		if static_if_no_emitters and not model.nodes.any(func(node):return node.has("emitter")):
+			if retain_static_ascii_shadow and model.classification_flags==4 and model.supermodel in ["","null","****"]:
+				var clip_header:=RegEx.create_from_string("(?im)^[ \\t]*newanim(?:[ \\t\\r]|$)")
+				if clip_header.search(text)==null:
+					var shadow:=preload("res://systems/native_data/native_stock_ascii_shadow_geometry.gd").new()
+					if shadow.attach_static_gob(model.nodes,parser.source_nodes): model.stock_static_ascii_gob=true
+			return model
 		ascii_skins(text,model,parser.source_nodes)
 		model.animations=ascii_animations(text)
 		model.native_ascii_preparation=AsciiNative.new().prepare(text,model,parser.source_nodes)
+		if retain_shadow_topology:
+			var shadow_geometry := preload("res://systems/native_data/native_stock_ascii_shadow_geometry.gd").new()
+			var bow_animation: bool = model.animations.size() == 1 and model.animations[0].name == "bowshot"
+			if bow_animation and model.get("classification_flags") in [0,4]:
+				if shadow_geometry.attach_bow(model.nodes,parser.source_nodes):
+					model.stock_ascii_bow_shadow = true
+			elif model.get("classification_flags") == 4:
+				shadow_geometry.attach_clothing(model.nodes,parser.source_nodes)
 		if parser.source_nodes.any(func(node):return node.kind=="animmesh"):
 			var decoder:=preload("res://systems/native_data/animated_mesh.gd").new(); decoder.ascii_tracks(text,model,parser.source_nodes)
 			if not decoder.failure.is_empty(): reject(decoder.failure); return {}

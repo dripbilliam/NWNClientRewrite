@@ -1,10 +1,13 @@
 extends Node3D
 signal equipment_colour_changed(slot: int,scope: int,rgb: Variant)
 const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
+const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
+const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
 const ShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
+const VisualCurve=preload("res://systems/native_data/visual_curve.gd")
 var use_prepared_skins:=SkinPreparation.configured_enabled()
 # Assemble original native model data into the existing Godot rig/skin owner.
 # The adapter itself performs no JS export, GLB import or asset transfer.
@@ -14,11 +17,15 @@ const PointLight=preload("res://systems/native_render/model_point_light.gd")
 const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const MeshProvenance=preload("res://tools/native_parity/visibility/mesh_provenance.gd")
+const StockDynamicParts=preload("res://systems/native_render/stock_second_story_dynamic_parts.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
+const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ActorAlpha=preload("res://tools/native_parity/ui/actor-alpha-owner.gd")
 # Explicit world-owner enrollment only. GUI/preview and ordinary actors retain
 # their existing materials until the caller opts in before install().
 var actor_alpha_enabled:=false
+var stock_keyhole_geometry:=false
+var stock_keyhole_owned_parts:=PackedByteArray()
 var actor_alpha
 var renderer_alpha_primary_models: Array[int]=[]
 var failure:=""
@@ -41,6 +48,40 @@ var equipment_models: Dictionary={}
 var equipment_visuals: Dictionary={}
 var equipment_colour_scopes: Dictionary={}
 var body_model_scopes: Dictionary={}
+var _visual_scale_input: Variant
+var _visual_scale_source: Dictionary={}
+var _visual_scale_curve: Dictionary={}
+var _visual_base_scale:=Vector3.ONE
+var _visual_scale:=1.0
+
+func sync_creature_visual_scale(input: Variant,world_timer: Variant=null) -> void:
+	if is_same(input,_visual_scale_input):
+		if _visual_scale_curve.is_empty() or int(_visual_scale_curve.kind)==0:return
+	else:
+		_visual_scale_input=input
+		var root: Variant=null
+		if input is Dictionary:
+			root=input.get("legacy")
+			if root==null:
+				for entry in input.get("entries",[]):
+					if int(entry.key)==0:root=entry.value;break
+		var source: Dictionary={}
+		if root is Dictionary and not root.get("identity",false):
+			var channels: Array=root.get("channels",[])
+			if not channels.is_empty() and channels[0] is Dictionary:source=channels[0]
+		if source!=_visual_scale_source:
+			_visual_scale_source=source
+			_visual_scale_curve=VisualCurve.copy_channel(source,0,world_timer) if not source.is_empty() else {}
+	var value:=1.0 if _visual_scale_curve.is_empty() else VisualCurve.sample(_visual_scale_curve,world_timer)
+	if not is_finite(value) or value==_visual_scale:return
+	# Scope zero adjusts the rendered model and its children. The published
+	# movement position and the authored scales inside the rig stay intact.
+	if _visual_scale==1.0:_visual_base_scale=scale
+	_visual_scale=value
+	scale=_visual_base_scale*value
+	if not use_skeleton and is_instance_valid(rigs) and rigs.entities.has(object_id):
+		rigs.entities[object_id]["wearer_visual_scale"]=value
+
 func vector(values: PackedFloat32Array,index: int) -> Vector3:
 	return Vector3(values[index*3],values[index*3+2],-values[index*3+1])
 func skin_source(row: Dictionary,model_index: int,part_index: int) -> Dictionary:
@@ -105,6 +146,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if anchor_name.is_empty(): parent=0
 			elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 			else: parent=int(anchors[anchor_name])
+		parent=_compound_component_anchor(piece,pieces,models,parent)
 		var root_index:=nodes.size(); var scale_value:=float(piece.get("scale",1.0))
 		var physical_parent:=parent if parent>0 else int(models[0].parts[0]) if model_index>0 else -1
 		if str(piece.get("attachment",""))=="pq":
@@ -131,7 +173,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 				if not emitter_raster.is_empty():
 					texture=shared_pool.texture(emitter_raster)
 					if texture==null: failure=shared_pool.failure; holder.free(); return false
-				emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name)})
+				emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name),"anisotropic_texture":preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter,emitter_raster)})
 			var data: Dictionary=row.mesh
 			var source_facts: Dictionary=MeshProvenance.capture(bundle,row,index,model_index) if not data.is_empty() else {}
 			if not source_facts.is_empty(): provenance.append({"node":target,"facts":source_facts})
@@ -144,25 +186,30 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if not texture_name.is_empty():
 				if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
 				raster=bundle.textures[texture_name]
-			var material=shared_pool.material(row,raster)
+			var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
+			var material=shared_pool.material(row,raster,true) if keyhole else shared_pool.material(row,raster)
 			if material==null: failure=shared_pool.failure; holder.free(); return false
 			var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
 			if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
 				failure=actor_alpha.failure;mesh.free();holder.free();return false
+			if actor_alpha!=null:
+				preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool,mesh,row,raster,model_index,piece,target,model.get("classification_flags"))
 			# Animated meshes are children of one rig holder, unlike static Parts.
 			# Keep physical source identity for per-mesh consumers such as GUI TXI.
 			mesh.set_meta("native_source_part_index",index); mesh.set_meta("native_source_model_index",model_index)
 			mesh.set_meta("native_mesh_source",source_facts)
+			if model_index==0: StockDynamicParts.stamp(shared_pool,mesh,row,raster,model.get("classification_flags"))
 			if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
 			mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
+			if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
 			var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
 			if row.has("skin"): binding.skin=skin_source(row,model_index,index)
 			bindings.append(binding)
 		assets.append(converted)
 		var requested:=str(piece.get("initial_clip",maps.get("0",{}).get(str(initial_animation),""))); var available: bool=converted.clips.any(func(clip): return clip.name==requested)
-		models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
+		models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"compound_item_playback":StockAppendTree.bow_attachment(piece),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
 	Timing.finish("actor_install_bindings_ms",began); began=Timing.begin()
 	rigs=SkeletalRigs.new() if use_skeleton else Rigs.new()
@@ -181,6 +228,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.data; reference.origin_resource=str(row.origin); rigs.node_at(id,int(row.node)).add_child(reference)
 	for row in emitters:
 		var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.properties; emitter.channel_asset=row.asset; emitter.physical_part=int(row.part); emitter.original_texture=row.texture; emitter.clock_provider=rigs.playback_state.bind(id,int(row.model))
+		emitter.anisotropic_texture=row.anisotropic_texture
 		emitter.original_texture_absent=row.texture_absent
 		var target: Node3D=rigs.node_at(id,int(row.node)); var source_root: Node3D=rigs.node_at(id,int(row.root))
 		# Source path must be assigned before add_child invokes _ready.
@@ -207,6 +255,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var owner_index:=int(nodes[int(part_indices[0])].parent); var graph:=ReferenceGraph.new()
 		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
 		reference_graphs.append(graph)
+	if StockGobShadow.prepares(shared_pool): StockGobShadow.capture(self,pieces,shared_pool)
 	holder.queue_free(); Timing.finish("actor_install_helpers_ms",began); return true
 
 var _actor_install: Dictionary={}
@@ -221,6 +270,15 @@ func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_an
 	var holder:=Node3D.new();add_child(holder)
 	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"emitters":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_emitters":[],"helper_refs":{},"helper_listeners":[]}
 	return true
+func _compound_component_anchor(piece: Dictionary,pieces: Array,models: Array,anchor: int) -> int:
+	# Gob::FindPart resolves the literal "root" to the primary Part regardless of its authored name.
+	if StockAppendTree.dropped_compound_secondary(piece):return int(models[0].parts[0])
+	if not StockAppendTree.bow_attachment(piece) or piece.get("nativeVisualScope") not in [254,253]:return anchor
+	var slot_models: Array = equipment_models[16]
+	var primary := int(slot_models[0])
+	if primary>=models.size() or pieces[primary].get("nativeVisualScope")!=255 or not StockAppendTree.bow_attachment(pieces[primary]):return anchor
+	return int(models[primary].parts[0])
+
 func _install_model_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
 	var nodes: Array=state.nodes
@@ -244,6 +302,7 @@ func _install_model_begin(state: Dictionary) -> bool:
 		if anchor_name.is_empty(): parent=0
 		elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 		else: parent=int(anchors[anchor_name])
+	parent=_compound_component_anchor(piece,pieces,models,parent)
 	var root_index:=nodes.size(); var scale_value:=float(piece.get("scale",1.0))
 	var physical_parent:=parent if parent>0 else int(models[0].parts[0]) if model_index>0 else -1
 	if str(piece.get("attachment",""))=="pq":
@@ -289,7 +348,7 @@ func _install_model_part(state: Dictionary) -> bool:
 		if not emitter_raster.is_empty():
 			texture=shared_pool.texture(emitter_raster)
 			if texture==null: failure=shared_pool.failure; holder.free(); return false
-		emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name)})
+		emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name),"anisotropic_texture":preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter,emitter_raster)})
 	var data: Dictionary=row.mesh
 	var source_facts: Dictionary=MeshProvenance.capture(bundle,row,index,model_index) if not data.is_empty() else {}
 	if not source_facts.is_empty(): provenance.append({"node":target,"facts":source_facts})
@@ -302,19 +361,24 @@ func _install_model_part(state: Dictionary) -> bool:
 	if not texture_name.is_empty():
 		if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
 		raster=bundle.textures[texture_name]
-	var material=shared_pool.material(row,raster)
+	var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
+	var material=shared_pool.material(row,raster,true) if keyhole else shared_pool.material(row,raster)
 	if material==null: failure=shared_pool.failure; holder.free(); return false
 	var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
 	if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
 		failure=actor_alpha.failure;mesh.free();holder.free();return false
+	if actor_alpha!=null:
+		preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool,mesh,row,raster,model_index,state.current.piece,target,model.get("classification_flags"))
 	# Animated meshes are children of one rig holder, unlike static Parts.
 	# Keep physical source identity for per-mesh consumers such as GUI TXI.
 	mesh.set_meta("native_source_part_index",index); mesh.set_meta("native_source_model_index",model_index)
 	mesh.set_meta("native_mesh_source",source_facts)
+	if model_index==0: StockDynamicParts.stamp(shared_pool,mesh,row,raster,model.get("classification_flags"))
 	if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
 	mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
 	mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
+	if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
 	var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
 	if row.has("skin"): binding.skin=skin_source(row,model_index,index)
 	bindings.append(binding)
@@ -336,7 +400,7 @@ func _install_model_finish(state: Dictionary) -> void:
 	var parts: Array=state.current.parts
 	assets.append(converted)
 	var requested:=str(piece.get("initial_clip",maps.get("0",{}).get(str(initial_animation),""))); var available: bool=converted.clips.any(func(clip): return clip.name==requested)
-	models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
+	models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"compound_item_playback":StockAppendTree.bow_attachment(piece),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
 
 func _install_rigs_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
@@ -378,6 +442,7 @@ func _install_helper_emitter(state: Dictionary) -> bool:
 	var emitters: Array=state.emitters
 	var row: Dictionary=state.emitters[int(state.index)]
 	var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.properties; emitter.channel_asset=row.asset; emitter.physical_part=int(row.part); emitter.original_texture=row.texture; emitter.clock_provider=rigs.playback_state.bind(id,int(row.model))
+	emitter.anisotropic_texture=row.anisotropic_texture
 	emitter.original_texture_absent=row.texture_absent
 	var target: Node3D=rigs.node_at(id,int(row.node)); var source_root: Node3D=rigs.node_at(id,int(row.root))
 	# Source path must be assigned before add_child invokes _ready.
@@ -461,7 +526,9 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 				state.index=index+1
 			"commit":
 				accepted=_activate_install(state)
-				if accepted:state.holder.queue_free();rigs.set_process(not rigs.idle_suspended);_actor_install={};installation_complete=true
+				if accepted:
+					if StockGobShadow.prepares(state.pool): StockGobShadow.capture(self,state.pieces,state.pool)
+					state.holder.queue_free();rigs.set_process(not rigs.idle_suspended);_actor_install={};installation_complete=true
 		units+=1
 		if not accepted:cancel_install();break
 	var elapsed:=Time.get_ticks_usec()-began;installation_steps+=1;installation_max_step_us=maxi(installation_max_step_us,elapsed)

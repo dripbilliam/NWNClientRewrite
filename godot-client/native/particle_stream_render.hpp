@@ -49,7 +49,14 @@ struct Owner {
  std::array<uint8_t,112> cluster_view{};
  std::atomic<int64_t> cluster_builds{0},last_grid_cells{0};
  bool cx_records=false;
- struct Uniform {std::shared_ptr<const particle_presentation::Material> material;uint64_t rid;};std::unordered_map<uint64_t,Uniform> uniforms;
+ struct Uniform {std::shared_ptr<const particle_presentation::Material> material;uint64_t rid;};
+ std::unordered_map<uint64_t,Uniform> uniforms,anisotropic_uniforms;
+ std::atomic<int64_t> requested_anisotropy{1};
+ int64_t active_anisotropy=1;
+ uint64_t anisotropic_sampler=0;
+ void set_anisotropy(int64_t level){
+  if(level==1||level==2||level==4||level==8||level==16)requested_anisotropy.store(level);
+ }
  void configure(const EngineVar& input){
   if(!retained.nil()||!alive.load())throw std::runtime_error("Particle stream renderer configures once");auto source=::get(input,"presentation");if(source.type()!=GDEXTENSION_VARIANT_TYPE_OBJECT)throw std::runtime_error("Particle stream renderer requires native presentation");
   GDExtensionObjectPtr pointer=nullptr;to[GDEXTENSION_VARIANT_TYPE_OBJECT](&pointer,source.data);std::lock_guard<std::mutex> lock(particle_presentation::registry_mutex);auto found=particle_presentation::registry.find(pointer);if(found==particle_presentation::registry.end())throw std::runtime_error("Particle presentation is absent");retained=source;presentation=found->second;debug_no_depth=::has(input,"debug_no_depth")&&::get(input,"debug_no_depth").boolean();debug_readback=::has(input,"debug_readback")&&::get(input,"debug_readback").boolean();native_surface_output=::has(input,"native_surface_output")&&::get(input,"native_surface_output").boolean();
@@ -97,6 +104,9 @@ struct Owner {
   if(rd){
    for(auto& row:uniforms)discard(rd,row.second.rid);
    uniforms.clear();
+   for(auto& row:anisotropic_uniforms)discard(rd,row.second.rid);
+   anisotropic_uniforms.clear();
+   discard(rd,anisotropic_sampler);
    for(auto& pipeline:pipelines)discard(rd,pipeline);
    if(depth_binding_valid(rd))discard(rd,depth_set);
    discard(rd,empty_depth);discard(rd,empty_haze);discard(rd,haze_sampler);discard(rd,record_set);
@@ -268,10 +278,38 @@ if(scene_fog.rain_haze.x>0.0){
   }
   result=rid_value(::method(device,"render_pipeline_create",{rid(shader),EngineVar::integer(framebuffer_format),EngineVar::integer(vertex_format),EngineVar::integer(5),raster,multisample,depth,blend,EngineVar::integer(0),EngineVar::integer(0),typed_array(constants,GDEXTENSION_VARIANT_TYPE_OBJECT,"RDPipelineSpecializationConstant")}));if(!result)throw std::runtime_error("Shared particle pipeline creation failed");return result;
  }
+ // Color samplers follow the viewport setting. Depth, shadow and haze retain
+ // their original bindings. Only the filtered color sets need replacement.
+ void update_anisotropy(GDExtensionObjectPtr rd){
+  const auto level=requested_anisotropy.load();
+  if(level==active_anisotropy)return;
+  for(auto& row:anisotropic_uniforms)discard(rd,row.second.rid);
+  anisotropic_uniforms.clear();
+  discard(rd,anisotropic_sampler);
+  active_anisotropy=level;
+ }
+ bool filtered(const particle_presentation::Material& material)const{
+  return active_anisotropy>1&&material.anisotropic_texture;
+ }
+ uint64_t bound_uniform(const particle_presentation::Material& material)const{
+  const auto& cache=filtered(material)?anisotropic_uniforms:uniforms;
+  return cache.at(material.rid).rid;
+ }
  uint64_t uniform(EngineVar& device,const std::shared_ptr<const particle_presentation::Material>& material){
-  const auto found=uniforms.find(material->rid);if(found!=uniforms.end())return found->second.rid;
+  const bool use_anisotropy=filtered(*material);
+  auto& cache=use_anisotropy?anisotropic_uniforms:uniforms;
+  const auto found=cache.find(material->rid);if(found!=cache.end())return found->second.rid;
+  if(use_anisotropy&&!anisotropic_sampler){
+   auto state=object_resource("RDSamplerState");
+   for(const char* setting:{"mag_filter","min_filter","mip_filter"})property(state,setting,EngineVar::integer(1));
+   for(const char* setting:{"repeat_u","repeat_v","repeat_w"})property(state,setting,EngineVar::integer(0));
+   property(state,"use_anisotropy",EngineVar::boolean(true));
+   property(state,"anisotropy_max",EngineVar::number(static_cast<float>(active_anisotropy)));
+   anisotropic_sampler=rid_value(::method(device,"sampler_create",{state}));
+   if(!anisotropic_sampler)throw std::runtime_error("Particle anisotropic sampler creation failed");
+  }
   Name rs("RenderingServer");auto server=global_singleton(rs.data);uint64_t texture=0;GDExtensionBool srgb=!native_surface_output;const GDExtensionConstTypePtr args[]={&material->rid,&srgb};ptrcall(texture_rd,server,args,&texture);if(!texture)throw std::runtime_error("Shared particle source texture is unavailable");
-  auto entry=object_resource("RDUniform");property(entry,"uniform_type",EngineVar::integer(1));property(entry,"binding",EngineVar::integer(0));::method(entry,"add_id",{rid(sampler)});::method(entry,"add_id",{rid(texture)});auto list=::array_empty();::method(list,"append",{entry});auto fog=object_resource("RDUniform");property(fog,"uniform_type",EngineVar::integer(7));property(fog,"binding",EngineVar::integer(1));::method(fog,"add_id",{rid(fog_buffer)});::method(list,"append",{fog});auto result=rid_value(::method(device,"uniform_set_create",{typed_array(list,GDEXTENSION_VARIANT_TYPE_OBJECT,"RDUniform"),rid(shader),EngineVar::integer(0)}));if(!result)throw std::runtime_error("Shared particle texture binding creation failed");uniforms.emplace(material->rid,Uniform{material,result});return result;
+  auto entry=object_resource("RDUniform");property(entry,"uniform_type",EngineVar::integer(1));property(entry,"binding",EngineVar::integer(0));::method(entry,"add_id",{rid(use_anisotropy?anisotropic_sampler:sampler)});::method(entry,"add_id",{rid(texture)});auto list=::array_empty();::method(list,"append",{entry});auto fog=object_resource("RDUniform");property(fog,"uniform_type",EngineVar::integer(7));property(fog,"binding",EngineVar::integer(1));::method(fog,"add_id",{rid(fog_buffer)});::method(list,"append",{fog});auto result=rid_value(::method(device,"uniform_set_create",{typed_array(list,GDEXTENSION_VARIANT_TYPE_OBJECT,"RDUniform"),rid(shader),EngineVar::integer(0)}));if(!result)throw std::runtime_error("Shared particle texture binding creation failed");cache.emplace(material->rid,Uniform{material,result});return result;
  }
  bool has_soft_draw(){
   if(!alive.load()||error.load()||!native_surface_output||debug_no_depth||alpha_discard>=0.0f)return false;
@@ -606,6 +644,7 @@ if(scene_fog.rain_haze.x>0.0){
   if(samples<0||samples>6)throw std::runtime_error("Shared particle multisample mode is invalid");Raw projection(matrix,GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);auto matrix_copy=matrix;if(::size(matrix_copy)!=128)throw std::runtime_error("Shared particle projection must contain projection and view matrices");
   GDExtensionObjectPtr rd=nullptr;to[GDEXTENSION_VARIANT_TYPE_OBJECT](&rd,device.data);Name server_name("RenderingServer");auto server=global_singleton(server_name.data);GDExtensionBool thread=false;ptrcall(particle_upload::is_render_thread,server,nullptr,&thread);if(!thread||!rd)throw std::runtime_error("Particle stream drawing requires the render thread");
   if(!shader)initialize(device);
+  update_anisotropy(rd);
   std::array<uint64_t,4> sun_depths{};
   if(cx_records){
    upload_sun(rd,sun);
@@ -652,10 +691,10 @@ if(scene_fog.rain_haze.x>0.0){
   }
   auto begin=::method(device,"draw_list_begin",{framebuffer,EngineVar::integer(0)});const auto list=begin.integer();struct End{GDExtensionObjectPtr rd;~End(){ptrcall(end_list,rd,nullptr,nullptr);}}end{rd};
   uint64_t bound_pipeline=0,bound_texture=0;int64_t frame_draws=0,frame_vertices=0;
-  for(size_t at=0;at<draw_ranges.size();){const auto& range=draw_ranges[at++];if(!range.count)continue;const auto index=pipeline_index(*range.material);const auto p=pipelines[static_cast<size_t>(index)],texture=uniforms.at(range.material->rid).rid;int64_t count=range.count;
+  for(size_t at=0;at<draw_ranges.size();){const auto& range=draw_ranges[at++];if(!range.count)continue;const auto index=pipeline_index(*range.material);const auto p=pipelines[static_cast<size_t>(index)],texture=bound_uniform(*range.material);int64_t count=range.count;
    // Preserve painter order and exact vertex coverage. Never join across a
    // hidden-source gap, zero range, sampler or pipeline-state boundary.
-   if(batch_ranges&&!cx_records)while(at<draw_ranges.size()){const auto& next=draw_ranges[at];if(!next.count||next.first!=range.first+count||pipeline_index(*next.material)!=index||uniforms.at(next.material->rid).rid!=texture)break;count+=next.count;++at;}
+   if(batch_ranges&&!cx_records)while(at<draw_ranges.size()){const auto& next=draw_ranges[at];if(!next.count||next.first!=range.first+count||pipeline_index(*next.material)!=index||bound_uniform(*next.material)!=texture)break;count+=next.count;++at;}
    if(p!=bound_pipeline){
     const GDExtensionConstTypePtr args[]={&list,&p};ptrcall(bind_pipeline,rd,args,nullptr);
     bound_pipeline=p;bound_texture=0;
@@ -720,6 +759,11 @@ void has_soft_draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionC
 void has_omni_shadow_draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt,GDExtensionVariantPtr result,GDExtensionCallError*){
  auto answer=EngineVar::boolean(static_cast<Owner*>(instance)->has_omni_shadow_draw());new_copy(result,answer.data);
 }
+void set_anisotropy(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
+ if(!particle_upload::count_ok(count,1,result,error))return;
+ static_cast<Owner*>(instance)->set_anisotropy(EngineVar(args[0]).integer());
+ new_nil(result);
+}
 template<typename Property>void register_owner(const Property& p){
  if(!bind())return;Name name("NwnParticleStreamRender"),base("RefCounted"),empty("");GDExtensionClassCreationInfo6 info{};info.is_exposed=true;info.is_runtime=true;info.create_instance_func=create;info.free_instance_func=free;register_class(library,name.data,base.data,&info);registered=true;
  const auto method=[&](const char* label,GDExtensionClassMethodCall call,std::vector<GDExtensionPropertyInfo> args,bool returns,GDExtensionVariantType type=GDEXTENSION_VARIANT_TYPE_DICTIONARY){Name method_name(label);auto ret=p(type,empty);GDExtensionClassMethodArgumentMetadata metadata[8]{};GDExtensionClassMethodInfo m{};m.name=method_name.data;m.call_func=call;m.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;m.argument_count=static_cast<uint32_t>(args.size());m.arguments_info=args.data();m.arguments_metadata=metadata;m.has_return_value=returns;m.return_value_info=returns?&ret:nullptr;register_method(library,name.data,&m);};
@@ -729,6 +773,7 @@ template<typename Property>void register_owner(const Property& p){
  method("draw",draw,{p(GDEXTENSION_VARIANT_TYPE_OBJECT,rd),p(GDEXTENSION_VARIANT_TYPE_RID,framebuffer),p(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY,matrix),p(GDEXTENSION_VARIANT_TYPE_INT,samples),p(GDEXTENSION_VARIANT_TYPE_RID,depth),p(GDEXTENSION_VARIANT_TYPE_RID,haze),p(GDEXTENSION_VARIANT_TYPE_VECTOR4,haze_terms),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,sun)},false);
  method("has_soft_draw",has_soft_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  method("has_omni_shadow_draw",has_omni_shadow_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
+ Name level("level");method("set_anisotropy",set_anisotropy,{p(GDEXTENSION_VARIANT_TYPE_INT,level)},false);
 }
 void unregister_owner(){if(registered){Name name("NwnParticleStreamRender");unregister_class(library,name.data);registered=false;}}
 } // namespace particle_stream_render

@@ -19,6 +19,7 @@ var table: Dictionary={}
 var failures: Array=[]
 var world_owner: WeakRef
 var sky_shader: Shader
+var filtered_sky_shader: Shader
 var cx_fog_enabled:=false
 var texture_means: Dictionary={}
 func configure(world: Node,source,shared_pool,cache_path: String="") -> void:
@@ -105,12 +106,16 @@ func build_model(resource: String,bundle: Dictionary) -> Node3D:
 		var mesh=pool.geometry(str(bundle.sha256),index,data)
 		if mesh==null: error=pool.failure; model.free(); return null
 		var texture: Texture2D
+		var shader := sky_shader
 		if not data.textures.is_empty() and str(data.textures[0]).to_lower() not in ["","null"]:
 			var name:=str(data.textures[0]).to_lower()
 			if not bundle.get("textures",{}).has(name): error="Original sky bitmap is unavailable: "+name; model.free(); return null
 			var record: Dictionary=bundle.textures[name]
 			texture=pool.texture(record)
 			if texture==null: error=pool.failure; model.free(); return null
+			if Anisotropy.eligible(pool.texture_filter,record):
+				if filtered_sky_shader==null: filtered_sky_shader=_shader(native_surface_output,true)
+				shader=filtered_sky_shader
 			if cx_fog_enabled and resource!="skyfade1":
 				var key: String=record.sha256
 				if not texture_means.has(key): texture_means[key]=_fog_texture_mean(record.value)
@@ -118,7 +123,7 @@ func build_model(resource: String,bundle: Dictionary) -> Node3D:
 		var geometry:=MeshInstance3D.new(); part.add_child(geometry); geometry.mesh=mesh; geometry.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; geometry.extra_cull_margin=1000
 		var pair: Array=[]
 		for overlay in [false,true]:
-			var material:=ShaderMaterial.new(); material.shader=sky_shader; material.render_priority=-126 if resource=="skyfade1" else -127 if overlay else -128
+			var material:=ShaderMaterial.new(); material.shader=shader; material.render_priority=-126 if resource=="skyfade1" else -127 if overlay else -128
 			material.set_meta("native_surface_output",native_surface_output)
 			material.set_shader_parameter("horizon",resource=="skyfade1"); material.set_shader_parameter("original_texture",texture); material.set_shader_parameter("textured",texture!=null)
 			color_parameter(material,"original_color",Color(1,1,1,float(row.alpha)),native_surface_output); material.set_shader_parameter("vertex_tint",not data.get("vertex_colors",PackedByteArray()).is_empty())

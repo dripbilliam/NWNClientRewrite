@@ -3,6 +3,7 @@ extends RefCounted
 const Gff = preload("res://systems/native_data/gff_document.gd")
 const Binary = preload("res://systems/native_data/binary_data.gd")
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
+const Grass = preload("res://systems/native_data/tileset_grass.gd")
 const MAX_TILES := 65536
 var failure := ""
 func reject(message: String) -> Dictionary:
@@ -12,15 +13,27 @@ func whole(value: Variant, minimum: int, maximum: int) -> bool:
 func parse_set(text: String) -> Dictionary:
 	failure = ""
 	var sections := {}; var section := ""
+	var grass_fields := {}
+	var read_grass := false
+	var seen_grass := false
 	for source_line in text.replace("\r", "").split("\n"):
 		var line := source_line.strip_edges()
 		if line.is_empty() or line.begins_with(";"): continue
 		if line.begins_with("[") and line.ends_with("]"):
-			section = line.substr(1,line.length()-2).to_upper()
+			var section_name := line.substr(1,line.length()-2)
+			section = section_name.to_upper()
+			# CResSET looks up the first exact section and entry name.
+			read_grass = section_name == "GRASS" and not seen_grass
+			seen_grass = seen_grass or read_grass
 			if not sections.has(section): sections[section] = {}
 			continue
 		var split := line.find("=")
-		if split > 0 and not section.is_empty(): sections[section][line.left(split).strip_edges()] = line.substr(split+1).strip_edges()
+		if split > 0 and not section.is_empty():
+			var key := line.left(split).strip_edges()
+			var value := line.substr(split+1).strip_edges()
+			sections[section][key] = value
+			if read_grass and not grass_fields.has(key):
+				grass_fields[key] = value
 	var count_text := str(sections.get("TILES",{}).get("Count",""))
 	if not count_text.is_valid_int() or not whole(count_text.to_int(),1,MAX_TILES): return reject("Invalid SET tile count")
 	var transition_text := str(sections.get("GENERAL",{}).get("Transition","1"))
@@ -29,8 +42,8 @@ func parse_set(text: String) -> Dictionary:
 	for index in count_text.to_int():
 		var row: Dictionary = sections.get("TILE"+str(index),{})
 		tiles.append({"model":str(row.get("Model","")).to_lower(),"fields":row.duplicate(true)})
-	return {"transition":transition_text.to_float(),"tiles":tiles,"sections":sections}
-func compose(area: Dictionary, tileset: Dictionary, signed_heights: bool=false) -> Dictionary:
+	return {"transition":transition_text.to_float(),"tiles":tiles,"sections":sections,"grass":Grass.tileset_default(grass_fields)}
+func compose(area: Dictionary, tileset: Dictionary, signed_heights: bool=false, network_area: Dictionary={}) -> Dictionary:
 	failure = ""
 	if not whole(area.get("Width"),1,MAX_TILES) or not whole(area.get("Height"),1,MAX_TILES): return reject("Invalid ARE dimensions")
 	var width := int(area.Width); var height := int(area.Height)
@@ -50,7 +63,8 @@ func compose(area: Dictionary, tileset: Dictionary, signed_heights: bool=false) 
 		tiles.append(tile)
 		if not models.has(model): models[model] = []
 		models[model].append(index)
-	return {"width":width,"height":height,"tiles":tiles,"models":models,"transition":tileset.transition,"area":area,"tileset":tileset,"scope":"Native terrain definition; replicated actors, behavior, lighting and tile animation still separate"}
+	var grass_materials := Grass.area_materials(tileset.get("grass", {}), area, network_area)
+	return {"width":width,"height":height,"tiles":tiles,"models":models,"transition":tileset.transition,"area":area,"tileset":tileset,"grass_materials":grass_materials,"scope":"Native terrain definition; replicated actors, behavior, lighting and tile animation still separate"}
 func load_original(catalog, name: String) -> Dictionary:
 	failure = ""
 	var bytes: PackedByteArray = catalog.get_resource(name,2012)
@@ -79,7 +93,7 @@ func load_network(catalog, state: Dictionary) -> Dictionary:
 	if not catalog.failure.is_empty(): return reject(catalog.failure)
 	var tileset:=parse_set(Binary.new(raw).text(0,raw.size()))
 	if not failure.is_empty(): return {}
-	var definition:=compose(root_data,tileset,true)
+	var definition:=compose(root_data,tileset,true,state)
 	if not failure.is_empty(): return {}
 	definition.merge({"name":str(state.get("resRef","")),"tileset_name":set_name,"network_area":state,"set_sha256":Cache.digest(raw),"source":"raw-network-area"})
 	return definition

@@ -1,0 +1,882 @@
+diff --git a/scene/resources/compositor.cpp b/scene/resources/compositor.cpp
+--- a/scene/resources/compositor.cpp
++++ b/scene/resources/compositor.cpp
+@@ -43,7 +43,7 @@
+ 
+ 	ClassDB::bind_method(D_METHOD("set_effect_callback_type", "effect_callback_type"), &CompositorEffect::set_effect_callback_type);
+ 	ClassDB::bind_method(D_METHOD("get_effect_callback_type"), &CompositorEffect::get_effect_callback_type);
+-	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent"), "set_effect_callback_type", "get_effect_callback_type");
++	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent,Stock Pre Water"), "set_effect_callback_type", "get_effect_callback_type");
+ 
+ 	ClassDB::bind_method(D_METHOD("set_access_resolved_color", "enable"), &CompositorEffect::set_access_resolved_color);
+ 	ClassDB::bind_method(D_METHOD("get_access_resolved_color"), &CompositorEffect::get_access_resolved_color);
+@@ -70,6 +70,7 @@
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_SKY)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_TRANSPARENT)
++	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_MAX)
+ 
+ 	GDVIRTUAL_BIND(_render_callback, "effect_callback_type", "render_data");
+diff --git a/scene/resources/compositor.h b/scene/resources/compositor.h
+--- a/scene/resources/compositor.h
++++ b/scene/resources/compositor.h
+@@ -46,6 +46,7 @@
+ 		EFFECT_CALLBACK_TYPE_POST_SKY,
+ 		EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 		EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++		EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 		EFFECT_CALLBACK_TYPE_MAX
+ 	};
+ 
+diff --git a/servers/rendering/nwn_stock_tile_draw_frame.h b/servers/rendering/nwn_stock_tile_draw_frame.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/nwn_stock_tile_draw_frame.h
+@@ -0,0 +1,181 @@
++#pragma once
++
++#include "core/math/math_funcs.h"
++#include "core/templates/hash_map.h"
++#include "core/templates/hash_set.h"
++#include "core/templates/local_vector.h"
++#include "core/variant/dictionary.h"
++#include "servers/rendering/renderer_geometry_instance.h"
++
++namespace NwnStockTileDraw {
++
++constexpr uint32_t ALPHA_FLAG = 1u << 0;
++
++struct Occurrence {
++	RenderGeometryInstance *instance = nullptr;
++	RID source;
++	float alpha = 1.0f;
++};
++
++struct Packet {
++	const Object *buffers = nullptr;
++	HashSet<RenderGeometryInstance *> claims;
++	HashSet<RenderGeometryInstance *> ordinary;
++	LocalVector<Occurrence> caps;
++	LocalVector<Occurrence> fades;
++	LocalVector<Occurrence> dynamic_opaque;
++	LocalVector<Occurrence> dynamic_alpha;
++	uint64_t frame = 0;
++};
++
++struct CameraFrustumProof {
++	const void *context = nullptr;
++	bool (*entirely_outside)(const void *, RID, const RenderGeometryInstance *) = nullptr;
++};
++
++inline thread_local const Packet *active_packet = nullptr;
++inline thread_local const CameraFrustumProof *camera_frustum = nullptr;
++inline thread_local const LocalVector<float> *upload_alpha = nullptr;
++
++template <class T>
++struct ScopedPointer {
++	const T *&slot;
++	const T *previous;
++	ScopedPointer(const T *&p_slot, const T *p_value) :
++			slot(p_slot), previous(p_slot) {
++		slot = p_value;
++	}
++	~ScopedPointer() { slot = previous; }
++	ScopedPointer(const ScopedPointer &) = delete;
++};
++
++struct Claim {
++	RID rid;
++	RenderGeometryInstance *geometry = nullptr;
++};
++
++inline bool decode_lane(const Variant &p_value, int64_t p_pass, const HashMap<int64_t, Claim> &p_claims, LocalVector<Occurrence> &r_rows) {
++	if (p_value.get_type() != Variant::ARRAY) {
++		return false;
++	}
++	const Array rows = p_value;
++	for (int64_t i = 0; i < rows.size(); i++) {
++		if (rows[i].get_type() != Variant::DICTIONARY) {
++			return false;
++		}
++		const Dictionary row = rows[i];
++		const Variant id = row.get("part_id", Variant());
++		const Variant rid = row.get("instance", Variant());
++		const Variant alpha = row.get("alpha", Variant());
++		if (id.get_type() != Variant::INT || rid.get_type() != Variant::RID || alpha.get_type() != Variant::FLOAT ||
++				int64_t(row.get("pass", -1)) != p_pass || int64_t(row.get("ordinal", -1)) != i || int64_t(row.get("tile", -1)) < 0) {
++			return false;
++		}
++		const Claim *claim = p_claims.getptr(int64_t(id));
++		const double value = alpha;
++		if (claim == nullptr || claim->rid != RID(rid) || !Math::is_finite(value) ||
++				(p_pass == 3 ? value <= 0.0 || value > 1.0 : value != 1.0)) {
++			return false;
++		}
++		r_rows.push_back({ claim->geometry, claim->rid, float(value) });
++	}
++	return true;
++}
++
++template <class Resolve>
++bool decode_dynamic_lane(const Variant &p_value, Resolve p_resolve, HashSet<RenderGeometryInstance *> &r_claims, LocalVector<Occurrence> &r_rows) {
++	if (p_value.get_type() != Variant::ARRAY) {
++		return false;
++	}
++	const Array rows = p_value;
++	for (int64_t i = 0; i < rows.size(); i++) {
++		if (rows[i].get_type() != Variant::DICTIONARY) {
++			return false;
++		}
++		const Dictionary row = rows[i];
++		const Variant id = row.get("part_id", Variant());
++		const Variant value = row.get("instance", Variant());
++		const Variant object = row.get("object", Variant());
++		if (id.get_type() != Variant::INT || int64_t(id) <= 0 || value.get_type() != Variant::RID ||
++				object.get_type() != Variant::INT || int64_t(object) < 0 || int64_t(row.get("ordinal", -1)) != i || double(row.get("alpha", 0.0)) != 1.0) {
++			return false;
++		}
++		const RID rid = value;
++		RenderGeometryInstance *geometry = p_resolve(rid, uint64_t(int64_t(id)));
++		if (geometry == nullptr || r_claims.has(geometry)) {
++			return false;
++		}
++		r_claims.insert(geometry);
++		r_rows.push_back({ geometry, rid, 1.0f });
++	}
++	return true;
++}
++
++template <class Resolve>
++bool decode(const Dictionary &p_packet, const Object *p_buffers, RID p_viewport, RID p_target, RID p_scenario, RID p_camera, Resolve p_resolve, Packet &r_packet) {
++	const Variant frame = p_packet.get("frame", Variant());
++	const Variant scope_value = p_packet.get("scope", Variant());
++	const Variant claim_value = p_packet.get("claims", Variant());
++	const int64_t version = p_packet.get("version", -1);
++	if ((version != 1 && version != 2) || int64_t(p_packet.get("operation", -1)) != 0 ||
++			frame.get_type() != Variant::INT || int64_t(frame) < 0 || scope_value.get_type() != Variant::DICTIONARY ||
++			claim_value.get_type() != Variant::DICTIONARY) {
++		return false;
++	}
++	const Dictionary scope = scope_value;
++	const Variant owner = scope.get("owner", Variant());
++	if (RID(scope.get("viewport_rid", RID())) != p_viewport || RID(scope.get("target", RID())) != p_target ||
++			RID(scope.get("scenario", RID())) != p_scenario || RID(scope.get("camera_rid", RID())) != p_camera ||
++			int64_t(scope.get("generation", -1)) < 0 || int64_t(scope.get("terrain_generation", -1)) < 0 ||
++			owner.get_type() != Variant::INT || !ObjectID(int64_t(owner)).is_valid() || int64_t(scope.get("lease", -1)) <= 0) {
++		return false;
++	}
++
++	const Dictionary claims = claim_value;
++	const Array ids = claims.keys();
++	HashMap<int64_t, Claim> resolved;
++	for (int64_t i = 0; i < ids.size(); i++) {
++		const Variant value = claims[ids[i]];
++		if (ids[i].get_type() != Variant::INT || int64_t(ids[i]) <= 0 || value.get_type() != Variant::RID) {
++			return false;
++		}
++		const int64_t id = ids[i];
++		const RID rid = value;
++		RenderGeometryInstance *geometry = p_resolve(rid, uint64_t(id));
++		if (geometry == nullptr || r_packet.claims.has(geometry)) {
++			return false;
++		}
++		resolved.insert(id, { rid, geometry });
++		r_packet.claims.insert(geometry);
++	}
++	LocalVector<Occurrence> regular;
++	if (!decode_lane(p_packet.get("ordinary", Variant()), 0, resolved, regular) ||
++			!decode_lane(p_packet.get("caps", Variant()), 2, resolved, r_packet.caps) ||
++			!decode_lane(p_packet.get("fade", Variant()), 3, resolved, r_packet.fades)) {
++		return false;
++	}
++	for (const Occurrence &row : regular) {
++		r_packet.ordinary.insert(row.instance);
++	}
++	HashSet<RenderGeometryInstance *> opaque_caps;
++	for (const Occurrence &row : r_packet.caps) {
++		if (r_packet.ordinary.has(row.instance)) {
++			return false;
++		}
++		opaque_caps.insert(row.instance);
++	}
++	for (const Occurrence &row : r_packet.fades) {
++		if (r_packet.ordinary.has(row.instance) || opaque_caps.has(row.instance)) {
++			return false;
++		}
++	}
++	if (version == 2 && (!decode_dynamic_lane(p_packet.get("dynamic_opaque", Variant()), p_resolve, r_packet.claims, r_packet.dynamic_opaque) ||
++						!decode_dynamic_lane(p_packet.get("dynamic_alpha", Variant()), p_resolve, r_packet.claims, r_packet.dynamic_alpha))) {
++		return false;
++	}
++	r_packet.buffers = p_buffers;
++	r_packet.frame = uint64_t(int64_t(frame));
++	return true;
++}
++
++} // namespace NwnStockTileDraw
+diff --git a/servers/rendering/renderer_geometry_instance.h b/servers/rendering/renderer_geometry_instance.h
+--- a/servers/rendering/renderer_geometry_instance.h
++++ b/servers/rendering/renderer_geometry_instance.h
+@@ -34,11 +34,13 @@
+ #include "core/math/rect2.h"
+ #include "core/math/transform_3d.h"
+ #include "core/templates/rid.h"
++#include "servers/rendering/renderer_stock_transparent_order.h"
+ #include "servers/rendering/storage/utilities.h"
+ 
+ // API definition for our RenderGeometryInstance class so we can expose this through GDExtension in the near future
+ class RenderGeometryInstance {
+ public:
++	uint64_t stock_transparent_order = 0;
+ 	virtual ~RenderGeometryInstance() {}
+ 
+ 	virtual void _mark_dirty() = 0;
+diff --git a/servers/rendering/renderer_rd/forward_clustered/nwn_stock_late_opaque_depth.h b/servers/rendering/renderer_rd/forward_clustered/nwn_stock_late_opaque_depth.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/forward_clustered/nwn_stock_late_opaque_depth.h
+@@ -0,0 +1,6 @@
++#pragma once
++
++#include <cstdint>
++
++// Hashed as a raster state. Strip before indexing the existing shader variants.
++inline constexpr uint32_t NWN_STOCK_LATE_OPAQUE_DEPTH = 1u << 31;
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "render_forward_clustered.h"
+ #include "arturo_normal_registry.h"
++#include "nwn_stock_late_opaque_depth.h"
++#include "servers/rendering/nwn_stock_tile_draw_frame.h"
+ 
+ #include "core/config/project_settings.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+@@ -42,6 +44,8 @@
+ #include "servers/rendering/rendering_device.h"
+ #include "servers/rendering/rendering_server_default.h"
+ #include "servers/rendering/storage/ltc_lut.gen.h"
++
++#include <algorithm>
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
+@@ -486,6 +490,9 @@
+ 		}
+ 
+ 		pipeline_key.color_pass_flags = 0;
++		if constexpr (p_pass_mode == PASS_MODE_COLOR && !(p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT)) {
++			pipeline_key.color_pass_flags = p_params->color_pass_flags & NWN_STOCK_LATE_OPAQUE_DEPTH;
++		}
+ 
+ 		switch (p_pass_mode) {
+ 			case PASS_MODE_COLOR: {
+@@ -505,6 +512,9 @@
+ 
+ 				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_TRANSPARENT) != 0) {
+ 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT;
++					if (StockTransparentOrder::pass(surf->owner->stock_transparent_order) == StockTransparentOrder::TILE_CAP) {
++						pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP;
++					}
+ 				}
+ 
+ 				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) != 0) {
+@@ -680,7 +690,7 @@
+ 	} break;
+ 
+ 		case PASS_MODE_COLOR: {
+-			switch (p_params->color_pass_flags) {
++			switch (p_params->color_pass_flags & ~NWN_STOCK_LATE_OPAQUE_DEPTH) {
+ 				VALID_FLAG_COMBINATION(0);
+ 				VALID_FLAG_COMBINATION(COLOR_PASS_FLAG_TRANSPARENT);
+ 				VALID_FLAG_COMBINATION(COLOR_PASS_FLAG_TRANSPARENT | COLOR_PASS_FLAG_MULTIVIEW);
+@@ -933,9 +943,15 @@
+ 		instance_data.set_compressed_aabb(surface_aabb);
+ 		instance_data.set_uv_scale(uv_scale);
+ 
++		const auto *stock_alphas = NwnStockTileDraw::upload_alpha;
++		const float stock_alpha = stock_alphas != nullptr ? (*stock_alphas)[i + p_offset] : -1.0f;
++		if (stock_alpha > 0.0f) {
++			instance_data.flags |= NwnStockTileDraw::ALPHA_FLAG;
++			instance_data.compressed_aabb_position[3] = stock_alpha;
++		}
+ 		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
+-
+-		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
++		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid() || stock_alpha >= 0.0f ||
++				(p_render_list == RENDER_LIST_ALPHA && inst->stock_transparent_order != 0);
+ 
+ 		if (prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
+ 			//this element is the same as the previous one, count repeats to draw it using instancing
+@@ -1198,7 +1214,7 @@
+ 				bool force_alpha = false;
+ #endif
+ 
+-				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
++				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD || inst->stock_transparent_order != 0) {
+ 					force_alpha = true;
+ 				}
+ 
+@@ -1974,12 +1990,166 @@
+ 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
+ 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
+ 	render_list[RENDER_LIST_MOTION].sort_by_key();
+-	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
++	RenderList &alpha_list = render_list[RENDER_LIST_ALPHA];
++	uint32_t ordinary_alpha_count = 0;
++	uint32_t cap_count = 0;
++	uint32_t dynamic_opaque_count = 0;
++	uint32_t dynamic_alpha_count = 0;
++	uint32_t fade_count = 0;
++	LocalVector<float> occurrence_alphas;
++	const auto *stock_packet = NwnStockTileDraw::active_packet;
++	if (stock_packet != nullptr && rb_data.is_valid() && p_render_data->render_buffers.ptr() == stock_packet->buffers && !is_reflection_probe) {
++		HashSet<RenderGeometryInstance *> requested;
++		for (const auto &row : stock_packet->caps) {
++			requested.insert(row.instance);
++		}
++		for (const auto &row : stock_packet->fades) {
++			requested.insert(row.instance);
++		}
++		for (const auto &row : stock_packet->dynamic_opaque) {
++			requested.insert(row.instance);
++		}
++		for (const auto &row : stock_packet->dynamic_alpha) {
++			requested.insert(row.instance);
++		}
++
++		HashMap<RenderGeometryInstance *, GeometryInstanceSurfaceDataCache *> surfaces;
++		bool available = true;
++		for (const RenderListType kind : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
++			for (GeometryInstanceSurfaceDataCache *surface : render_list[kind].elements) {
++				if (!requested.has(surface->owner)) {
++					continue;
++				}
++				const auto *found = surfaces.getptr(surface->owner);
++				if (found != nullptr && *found != surface) {
++					available = false;
++				} else if (found == nullptr) {
++					surfaces.insert(surface->owner, surface);
++				}
++			}
++		}
++
++		HashSet<RenderGeometryInstance *> clipped;
++		const auto *frustum = NwnStockTileDraw::camera_frustum;
++		const char *disposition = "ready";
++		enum class StockSurface { CAP, FADE, DYNAMIC_OPAQUE, DYNAMIC_ALPHA };
++		const auto admit = [&](const LocalVector<NwnStockTileDraw::Occurrence> &p_rows, StockSurface p_lane) {
++			for (const auto &row : p_rows) {
++				const auto *found = surfaces.getptr(row.instance);
++				if (found == nullptr) {
++					if (clipped.has(row.instance)) {
++						continue;
++					}
++					if (frustum != nullptr && frustum->entirely_outside(frustum->context, row.source, row.instance)) {
++						clipped.insert(row.instance);
++						continue;
++					}
++					disposition = "missing-in-current-view";
++					return false;
++				}
++				const auto *surface = *found;
++				const bool opaque = surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE;
++				const bool ordinary_alpha = surface->color_pass_inclusion_mask == COLOR_PASS_FLAG_TRANSPARENT;
++				if (surface->shader == nullptr || surface->shader->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX ||
++						(p_lane == StockSurface::CAP && !opaque) ||
++						(p_lane == StockSurface::DYNAMIC_OPAQUE && (!opaque || surface->color_pass_inclusion_mask != 0u)) ||
++						(p_lane == StockSurface::DYNAMIC_ALPHA && (opaque || !ordinary_alpha))) {
++					disposition = "material";
++					return false;
++				}
++			}
++			return true;
++		};
++		if (!available) {
++			disposition = "multiple-surfaces";
++		}
++		available = available && admit(stock_packet->caps, StockSurface::CAP) &&
++				admit(stock_packet->dynamic_opaque, StockSurface::DYNAMIC_OPAQUE) &&
++				admit(stock_packet->dynamic_alpha, StockSurface::DYNAMIC_ALPHA) && admit(stock_packet->fades, StockSurface::FADE);
++		if (available) {
++			for (const RenderListType kind : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
++				auto &elements = render_list[kind].elements;
++				uint32_t kept = 0;
++				for (GeometryInstanceSurfaceDataCache *surface : elements) {
++					if (!stock_packet->claims.has(surface->owner) || stock_packet->ordinary.has(surface->owner)) {
++						elements[kept++] = surface;
++					}
++				}
++				elements.resize(kept);
++			}
++			alpha_list.sort_by_reverse_depth_and_priority();
++			ordinary_alpha_count = alpha_list.elements.size();
++			occurrence_alphas.resize(ordinary_alpha_count);
++			for (uint32_t i = 0; i < ordinary_alpha_count; i++) {
++				occurrence_alphas[i] = -1.0f;
++			}
++			for (const auto &row : stock_packet->caps) {
++				if (clipped.has(row.instance)) {
++					continue;
++				}
++				auto *surface = *surfaces.getptr(row.instance);
++				surface->color_pass_inclusion_mask = 0u;
++				alpha_list.add_element(surface);
++				occurrence_alphas.push_back(0.0f);
++				cap_count++;
++			}
++			// Draw the admitted creature Gob Parts after cap bucket 7. Their own
++			// live material publishes Part alpha, so no tile fade multiplier is used.
++			const auto append_dynamic = [&](const LocalVector<NwnStockTileDraw::Occurrence> &p_rows, uint32_t &r_count) {
++				for (const auto &row : p_rows) {
++					if (!clipped.has(row.instance)) {
++						alpha_list.add_element(*surfaces.getptr(row.instance));
++						// Zero keeps the material alpha and prevents one instancing
++						// run from reaching across the explicit pass boundary.
++						occurrence_alphas.push_back(0.0f);
++						r_count++;
++					}
++				}
++			};
++			append_dynamic(stock_packet->dynamic_opaque, dynamic_opaque_count);
++			append_dynamic(stock_packet->dynamic_alpha, dynamic_alpha_count);
++			for (const auto &row : stock_packet->fades) {
++				if (clipped.has(row.instance)) {
++					continue;
++				}
++				auto *surface = *surfaces.getptr(row.instance);
++				surface->color_pass_inclusion_mask = COLOR_PASS_FLAG_TRANSPARENT;
++				alpha_list.add_element(surface);
++				occurrence_alphas.push_back(row.alpha);
++				fade_count++;
++			}
++		}
++
++		Dictionary record;
++		record["accepted"] = available;
++		record["stage"] = "surface-admission";
++		record["frame"] = stock_packet->frame;
++		record["caps"] = cap_count;
++		record["dynamic_opaque"] = dynamic_opaque_count;
++		record["dynamic_alpha"] = dynamic_alpha_count;
++		record["fade"] = fade_count;
++		record["disposition"] = disposition;
++		if (available) {
++			record["clipped_caps"] = stock_packet->caps.size() - cap_count;
++			record["clipped_dynamic_opaque"] = stock_packet->dynamic_opaque.size() - dynamic_opaque_count;
++			record["clipped_dynamic_alpha"] = stock_packet->dynamic_alpha.size() - dynamic_alpha_count;
++			record["clipped_fades"] = stock_packet->fades.size() - fade_count;
++		}
++		p_render_data->render_buffers->set_meta(SNAME("nwn_stock_tile_draw_receipt_v1"), record);
++	}
++	if (occurrence_alphas.is_empty()) {
++		alpha_list.sort_by_reverse_depth_and_priority();
++		ordinary_alpha_count = alpha_list.elements.size();
++	}
+ 
+ 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
+ 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
+ 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
+-	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
++	{
++		const auto *upload = occurrence_alphas.is_empty() ? nullptr : &occurrence_alphas;
++		NwnStockTileDraw::ScopedPointer<LocalVector<float>> alpha_scope(NwnStockTileDraw::upload_alpha, upload);
++		_fill_instance_data(RENDER_LIST_ALPHA, render_info);
++	}
+ 
+ 	RD::get_singleton()->draw_command_end_label();
+ 
+@@ -2483,8 +2653,73 @@
+ 		transparent_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS);
+ 
+ 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+-		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+-		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), ordinary_alpha_count, reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
++		const bool stock_pre_water = rb_data.is_valid() && rb->get_view_count() == 1 &&
++				_has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++		const bool cap_fade_sections = cap_count || dynamic_opaque_count || dynamic_alpha_count || fade_count;
++		uint32_t ordinary_before_water = ordinary_alpha_count;
++		if ((stock_pre_water || cap_fade_sections) && ordinary_alpha_count != 0) {
++			auto begin = render_list_params.elements;
++			auto late = std::lower_bound(begin, begin + ordinary_alpha_count, uint32_t(StockTransparentOrder::WATER), [](const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_phase) {
++				return StockTransparentOrder::pass(p_surface->owner->stock_transparent_order) < p_phase;
++			});
++			ordinary_before_water = late - begin;
++		}
++
++		const auto render_phase = [&](uint32_t p_start, uint32_t p_count, bool p_opaque) {
++			if (p_count == 0) {
++				return;
++			}
++			RenderListParameters lane = render_list_params;
++			lane.elements += p_start;
++			lane.element_info += p_start;
++			lane.element_offset = p_start;
++			lane.element_count = p_count;
++			if (p_opaque) {
++				lane.color_pass_flags = (lane.color_pass_flags & ~uint32_t(COLOR_PASS_FLAG_TRANSPARENT)) | NWN_STOCK_LATE_OPAQUE_DEPTH;
++			}
++			_render_list_with_draw_list(&lane, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		};
++
++		render_phase(0, ordinary_before_water, false);
++		uint32_t start = ordinary_alpha_count;
++		render_phase(start, cap_count, true);
++		start += cap_count;
++		render_phase(start, dynamic_opaque_count, true);
++		start += dynamic_opaque_count;
++		render_phase(start, dynamic_alpha_count, false);
++		start += dynamic_alpha_count;
++		render_phase(start, fade_count, false);
++
++		if (stock_pre_water) {
++			if (use_msaa) {
++				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
++			}
++			_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER, p_render_data);
++		}
++
++		if (ordinary_before_water < ordinary_alpha_count) {
++			uint32_t late_inputs = 0;
++			const uint32_t screen_input = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
++			const uint32_t depth_input = GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE;
++			for (uint32_t i = ordinary_before_water; i < ordinary_alpha_count && (late_inputs & (screen_input | depth_input)) != (screen_input | depth_input); i++) {
++				late_inputs |= render_list_params.elements[i]->flags;
++			}
++			if (late_inputs & screen_input) {
++				if (use_msaa) {
++					RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++				}
++				_render_buffers_copy_screen_texture(p_render_data);
++			}
++			if (late_inputs & depth_input) {
++				if (use_msaa && !stock_pre_water) {
++					resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
++				}
++				_render_buffers_copy_depth_texture(p_render_data);
++			}
++			render_phase(ordinary_before_water, ordinary_alpha_count - ordinary_before_water, false);
++		}
+ 	}
+ 
+ 	RD::get_singleton()->draw_command_end_label();
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ -721,7 +721,7 @@
+ 
+ 		struct SortByReverseDepthAndPriority {
+ 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
++				return StockTransparentOrder::precedes(A->owner->stock_transparent_order, B->owner->stock_transparent_order, A->sort.priority, B->sort.priority, A->owner->depth, B->owner->depth);
+ 			}
+ 		};
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "scene_shader_forward_clustered.h"
+ 
++#include "nwn_stock_late_opaque_depth.h"
++
+ #include "core/config/project_settings.h"
+ #include "core/math/math_defs.h"
+ #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
+@@ -276,6 +278,8 @@
+ }
+ 
+ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const {
++	static_assert((NWN_STOCK_LATE_OPAQUE_DEPTH & (PIPELINE_COLOR_PASS_FLAG_COMBINATIONS - 1u)) == 0);
++	p_color_pass_flags &= ~NWN_STOCK_LATE_OPAQUE_DEPTH;
+ 	uint32_t ubershader_base = p_ubershader ? ShaderVersion::SHADER_VERSION_COLOR_PASS : 0;
+ 	switch (p_pipeline_version) {
+ 		case PIPELINE_VERSION_DEPTH_PASS:
+@@ -434,14 +438,17 @@
+ 	RD::PipelineColorBlendState blend_state;
+ 	if (p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS) {
+ 		if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
+-			if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
+-				multisample_state.enable_alpha_to_coverage = true;
+-			} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
+-				multisample_state.enable_alpha_to_coverage = true;
+-				multisample_state.enable_alpha_to_one = true;
++			if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP) {
++				blend_state = blend_state_color_opaque;
++			} else {
++				if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
++					multisample_state.enable_alpha_to_coverage = true;
++				} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {
++					multisample_state.enable_alpha_to_coverage = true;
++					multisample_state.enable_alpha_to_one = true;
++				}
++				blend_state = blend_state_color_blend;
+ 			}
+-
+-			blend_state = blend_state_color_blend;
+ 
+ 			if (depth_draw == DEPTH_DRAW_OPAQUE) {
+ 				depth_stencil_state.enable_depth_write = false; //alpha does not draw depth
+@@ -449,7 +456,8 @@
+ 		} else {
+ 			blend_state = blend_state_color_opaque;
+ 
+-			if (depth_pre_pass_enabled) {
++			// Ordered opaque surfaces excluded from the prepass still own their depth writes.
++			if (depth_pre_pass_enabled && !(p_pipeline_key.color_pass_flags & NWN_STOCK_LATE_OPAQUE_DEPTH)) {
+ 				// We already have a depth from the depth pre-pass, there is no need to write it again.
+ 				// In addition we can use COMPARE_OP_EQUAL instead of COMPARE_OP_LESS_OR_EQUAL.
+ 				// This way we can use the early depth test to discard transparent fragments before the fragment shader even starts.
+diff --git a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+--- a/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
++++ b/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ -94,7 +94,8 @@
+ 		PIPELINE_COLOR_PASS_FLAG_LIGHTMAP = 1 << 2,
+ 		PIPELINE_COLOR_PASS_FLAG_MULTIVIEW = 1 << 3,
+ 		PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 4,
+-		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 5,
++		PIPELINE_COLOR_PASS_FLAG_STOCK_TILE_CAP = 1 << 5, // Transparent-framebuffer draw with blending disabled.
++		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 6,
+ 		PIPELINE_COLOR_PASS_FLAG_COMBINATIONS = 1 << PIPELINE_COLOR_PASS_FLAG_OPTIONS,
+ 	};
+ 
+diff --git a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+--- a/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
++++ b/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ -3082,6 +3082,10 @@
+ 
+ #else //MODE_SEPARATE_SPECULAR
+ 
++	// Only the ordered per-occurrence Fade draw publishes this padding word.
++	if ((instances.data[instance_index].flags & 1u) != 0u) {
++		alpha *= instances.data[instance_index].compressed_aabb_position_pad.w;
++	}
+ 	alpha *= scene_data.pass_alpha_multiplier;
+ 
+ #ifdef MODE_UNSHADED
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -30,6 +30,11 @@
+ 
+ #include "renderer_scene_cull.h"
+ 
++#ifdef RD_ENABLED
++#include "servers/rendering/nwn_stock_tile_draw_frame.h"
++#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
++#endif
++
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
+ #include "core/math/geometry_3d.h"
+@@ -732,6 +737,7 @@
+ 				geom->geometry_instance->set_transform(instance->transform, instance->aabb, instance->transformed_aabb);
+ 				geom->geometry_instance->set_layer_mask(instance->layer_mask);
+ 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
++				geom->geometry_instance->stock_transparent_order = instance->stock_transparent_order;
+ 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
+ 				geom->geometry_instance->set_transparency(instance->transparency);
+ 				geom->geometry_instance->set_use_baked_light(instance->baked_light);
+@@ -982,6 +988,19 @@
+ 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+ 		ERR_FAIL_NULL(geom->geometry_instance);
+ 		geom->geometry_instance->set_transparency(p_transparency);
++	}
++}
++
++void RendererSceneCull::instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) {
++	Instance *instance = instance_owner.get_or_null(p_instance);
++	ERR_FAIL_NULL(instance);
++	ERR_FAIL_COND(!StockTransparentOrder::is_valid(p_pass, p_ordinal));
++
++	instance->stock_transparent_order = StockTransparentOrder::make_key(p_pass, p_ordinal);
++	if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data) {
++		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
++		ERR_FAIL_NULL(geom->geometry_instance);
++		geom->geometry_instance->stock_transparent_order = instance->stock_transparent_order;
+ 	}
+ }
+ 
+@@ -2780,6 +2799,35 @@
+ 	// For now just cull on the first camera
+ 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+ 
++#ifdef RD_ENABLED
++	NwnStockTileDraw::Packet stock_tile_packet;
++	const NwnStockTileDraw::Packet *verified_packet = nullptr;
++	Ref<RenderSceneBuffersRD> stock_buffers = p_render_buffers;
++	if (stock_buffers.is_valid() && stock_buffers->has_meta(SNAME("nwn_stock_tile_frame_v1"))) {
++		const Dictionary stamped = stock_buffers->get_meta(SNAME("nwn_stock_tile_frame_v1"), Dictionary());
++		stock_buffers->remove_meta(SNAME("nwn_stock_tile_frame_v1"));
++		const Variant raw_packet = stamped.get("packet", Variant());
++		const auto resolve_stock_part = [&](RID p_instance, uint64_t p_object_id) -> RenderGeometryInstance * {
++			Instance *instance = instance_owner.get_or_null(p_instance);
++			if (instance == nullptr || instance->scenario == nullptr || instance->scenario->self != p_scenario ||
++					uint64_t(instance->object_id) != p_object_id || instance->base_type != RSE::INSTANCE_MESH || instance->base_data == nullptr) {
++				return nullptr;
++			}
++			return static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance;
++		};
++		if (raw_packet.get_type() == Variant::DICTIONARY && p_xr_interface.is_null() &&
++				NwnStockTileDraw::decode(raw_packet, stock_buffers.ptr(), p_viewport, stock_buffers->get_render_target(), p_scenario,
++						p_camera, resolve_stock_part, stock_tile_packet)) {
++			verified_packet = &stock_tile_packet;
++		} else {
++			Dictionary rejected;
++			rejected["accepted"] = false;
++			rejected["stage"] = "physical-view";
++			stock_buffers->set_meta(SNAME("nwn_stock_tile_draw_receipt_v1"), rejected);
++		}
++	}
++	NwnStockTileDraw::ScopedPointer<NwnStockTileDraw::Packet> stock_scope(NwnStockTileDraw::active_packet, verified_packet);
++#endif
+ 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+ #endif
+ }
+@@ -3703,6 +3751,27 @@
+ 	}
+ 
+ 	RENDER_TIMESTAMP("Render 3D Scene");
++#ifdef RD_ENABLED
++	struct StockClipContext {
++		RendererSceneCull *owner;
++		const Scenario *scenario;
++		const Frustum *frustum;
++	};
++	const StockClipContext stock_clip{ this, scenario, &cull.frustum };
++	const NwnStockTileDraw::CameraFrustumProof stock_proof{ &stock_clip, [](const void *p_context, RID p_rid, const RenderGeometryInstance *p_geometry) {
++		const auto *view = static_cast<const StockClipContext *>(p_context);
++		const Instance *instance = view->owner->instance_owner.get_or_null(p_rid);
++		if (instance == nullptr || instance->scenario != view->scenario || !instance->visible ||
++				instance->base_type != RSE::INSTANCE_MESH || instance->base_data == nullptr ||
++				static_cast<const InstanceGeometryData *>(instance->base_data)->geometry_instance != p_geometry ||
++				instance->array_index < 0 || uint32_t(instance->array_index) >= view->scenario->instance_aabbs.size()) {
++			return false;
++		}
++		return !view->scenario->instance_aabbs[instance->array_index].in_frustum(*view->frustum);
++	} };
++	NwnStockTileDraw::ScopedPointer<NwnStockTileDraw::CameraFrustumProof> stock_clip_scope(NwnStockTileDraw::camera_frustum,
++			NwnStockTileDraw::active_packet != nullptr ? &stock_proof : nullptr);
++#endif
+ 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
+ 
+ 	if (p_viewport.is_valid()) {
+diff --git a/servers/rendering/renderer_scene_cull.h b/servers/rendering/renderer_scene_cull.h
+--- a/servers/rendering/renderer_scene_cull.h
++++ b/servers/rendering/renderer_scene_cull.h
+@@ -474,6 +474,7 @@
+ 		// sorting
+ 		float sorting_offset = 0.0;
+ 		bool use_aabb_center = true;
++		uint64_t stock_transparent_order = 0;
+ 
+ 		Vector<Color> lightmap_target_sh; //target is used for incrementally changing the SH over time, this avoids pops in some corner cases and when going interior <-> exterior
+ 
+@@ -1034,6 +1035,7 @@
+ 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
+ 	virtual void instance_set_visible(RID p_instance, bool p_visible);
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal);
+ 
+ 	virtual void instance_teleport(RID p_instance);
+ 
+diff --git a/servers/rendering/renderer_stock_transparent_order.h b/servers/rendering/renderer_stock_transparent_order.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_stock_transparent_order.h
+@@ -0,0 +1,34 @@
++#pragma once
++
++#include <stdint.h>
++
++// Private NWN scene-submission phases for homogeneous geometry owners.
++namespace StockTransparentOrder {
++enum Pass : uint32_t {
++	DEFAULT = 0,
++	GRASS = 1,
++	TILE_CAP = 2,
++	TILE_FADE = 3,
++	WATER = 4,
++	ADDITIVE = 5,
++};
++
++inline bool is_valid(int32_t p_pass, int32_t p_ordinal) {
++	return p_pass >= int32_t(DEFAULT) && p_pass <= int32_t(ADDITIVE) && p_ordinal >= 0;
++}
++
++inline uint64_t make_key(int32_t p_pass, int32_t p_ordinal) {
++	return p_pass == DEFAULT ? 0 : ((uint64_t(p_pass) << 32) | uint32_t(p_ordinal));
++}
++
++inline uint32_t pass(uint64_t p_key) {
++	return uint32_t(p_key >> 32);
++}
++
++inline bool precedes(uint64_t p_a, uint64_t p_b, uint32_t p_priority_a, uint32_t p_priority_b, float p_depth_a, float p_depth_b) {
++	if (p_a != p_b) {
++		return p_a < p_b;
++	}
++	return p_priority_a == p_priority_b ? p_depth_a > p_depth_b : p_priority_a < p_priority_b;
++}
++} // namespace StockTransparentOrder
+diff --git a/servers/rendering/rendering_method.h b/servers/rendering/rendering_method.h
+--- a/servers/rendering/rendering_method.h
++++ b/servers/rendering/rendering_method.h
+@@ -91,6 +91,7 @@
+ 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material) = 0;
+ 	virtual void instance_set_visible(RID p_instance, bool p_visible) = 0;
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) = 0;
+ 
+ 	virtual void instance_teleport(RID p_instance) = 0;
+ 
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -3222,6 +3222,7 @@
+ 	ClassDB::bind_method(D_METHOD("instance_set_surface_override_material", "instance", "surface", "material"), &RenderingServer::instance_set_surface_override_material);
+ 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
+ 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
++	ClassDB::bind_method(D_METHOD("instance_geometry_set_stock_transparent_order", "instance", "draw_pass", "ordinal"), &RenderingServer::instance_geometry_set_stock_transparent_order);
+ 
+ 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
+ 
+diff --git a/servers/rendering/rendering_server.h b/servers/rendering/rendering_server.h
+--- a/servers/rendering/rendering_server.h
++++ b/servers/rendering/rendering_server.h
+@@ -764,6 +764,7 @@
+ 	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice) = 0;
+ 	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+ 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
++	virtual void instance_geometry_set_stock_transparent_order(RID p_instance, int32_t p_pass, int32_t p_ordinal) = 0;
+ 
+ 	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &, const Variant &p_value) = 0;
+ 	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -970,6 +970,7 @@
+ 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
+ 	FUNC2(instance_geometry_set_lod_bias, RID, float)
+ 	FUNC2(instance_geometry_set_transparency, RID, float)
++	FUNC3(instance_geometry_set_stock_transparent_order, RID, int32_t, int32_t)
+ 	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
+ 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
+ 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)
+diff --git a/servers/rendering/rendering_server_enums.h b/servers/rendering/rendering_server_enums.h
+--- a/servers/rendering/rendering_server_enums.h
++++ b/servers/rendering/rendering_server_enums.h
+@@ -631,6 +631,7 @@
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++	COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_MAX,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY = -1,
+ };

@@ -90,10 +90,19 @@ func ordinary(name: String) -> bool:
 	var target: int=d.actor_id if id==8 else Policy.INVALID
 	if not Policy.uint(target): note("unavailable_target"); return false
 	if node.wanted or not policy.matches(id,target): return true
+	blocked_attempt(id,target)
+	return false
+func inventory_toggle(visible: bool,container_mode: bool) -> bool:
+	if closed: return false
+	if not policy.complete: note("state_gap"); return false
+	if visible or container_mode or not policy.matches(4,Policy.INVALID): return true
+	blocked_attempt(4,Policy.INVALID)
+	return false
+func blocked_attempt(id: int,target: int) -> void:
 	# Each physical blocked attempt is distinct; do not dedupe by panel/lifetime.
+	var d=owner_ui.desktop
 	if d.objects.has(d.actor_id) and d.generation==owner_ui.generation and d.actor_id==owner_ui.controlled_id and d.area_id==owner_ui.area_id:
 		attempt_serial+=1; d.command({"kind":"native-panel","panel":"blocked-attempt","open":true,"guiPanelId":id,"targetId":target,"accessRevision":policy.revision,"attemptSerial":attempt_serial})
-	return false
 func character_target(target_id: int) -> bool:
 	# Original6fb330 gates the requested displayed target even when this shared
 	# sheet is already wanted. Ordinary self-toggle admission remains separate.

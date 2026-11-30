@@ -8,6 +8,7 @@ const Fog=preload("res://systems/native_render/particle_stream_fog.gd")
 const SceneBatches=preload("res://systems/native_render/particle_scene_batches.gd")
 const CameraEffects=preload("res://systems/native_render/camera_effects.gd")
 const DirectionalDepth=preload("res://systems/native_render/cx_directional_depth.gd")
+const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
 var pooled_lighting:=OS.get_cmdline_user_args().has("--particle-lighting=pooled") or OS.get_environment("NWN_PARTICLE_LIGHTING")=="pooled"
 var geometry_worker:=OS.get_cmdline_user_args().has("--particle-geometry-worker=on")
 var animation_snapshot:=OS.get_cmdline_user_args().has("--particle-animation-snapshot=on")
@@ -58,6 +59,9 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	var result: Dictionary=native.call("dispatch",8,{"counters":metrics.native_counters})
 	if not result.has("error"): result=renderer.call("dispatch",0,{"presentation":native,"native_surface_output":native_surface_output,"cx_records":cx_records})
 	if result.has("error"): failure=str(result.error); close(); return false
+	if renderer.has_method("set_anisotropy"):
+		add_to_group(Anisotropy.PARTICLE_SAMPLERS)
+		set_anisotropy(Anisotropy.LEVELS[get_viewport().anisotropic_filtering_level])
 	var coarse_enabled: bool=OS.get_cmdline_user_args().has("--particle-coarse-timing")
 	var sparse_enabled: bool=coarse_enabled or OS.get_cmdline_user_args().has("--particle-sparse-timing")
 	# CX remembers static clocks at registration. Dynamic clocks still validate live.
@@ -81,6 +85,8 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	RenderingServer.frame_pre_draw.connect(refresh_visibility)
 	if cx_records: RenderingServer.frame_pre_draw.connect(_flush_sun_update)
 	return true
+func set_anisotropy(level: int) -> void:
+	if renderer!=null and not closed: renderer.set_anisotropy(level)
 func visibility_changed() -> void: visibility_dirty=true
 func scene_status(emitter: Node3D) -> int:
 	if not emitter.is_inside_tree(): return 0
@@ -140,7 +146,7 @@ func register(emitter: Node3D) -> bool:
 		if is_instance_valid(emitter.chunk_models) and not emitter.chunk_models.ready(): config.ready=Callable(emitter,"shared_chunk_ready")
 		if emitter.original_texture!=null:
 			var blend:=int(emitter._state.get("blendMode68",0))
-			config.merge({"texture":emitter.original_texture,"additive":blend!=0 and (not cx_records or blend!=1),"punch_through":cx_records and blend==1,"two_sided":bool(emitter._state.get("twoSided",false)),"lighting":(emitter.effective_flags()&8)!=0})
+			config.merge({"texture":emitter.original_texture,"anisotropic_texture":emitter.anisotropic_texture,"additive":blend!=0 and (not cx_records or blend!=1),"punch_through":cx_records and blend==1,"two_sided":bool(emitter._state.get("twoSided",false)),"lighting":(emitter.effective_flags()&8)!=0})
 		if is_instance_valid(emitter.native_wind_owner): config.wind_token=emitter.native_wind_owner.token
 	else: config.fallback=Callable(self,"suppressed_fallback_tick") if geometry_worker else Callable(emitter,"grouped_fallback_tick")
 	var result: Dictionary=native.call("dispatch",0,config)

@@ -2,6 +2,7 @@ extends Node
 # Source model geometry over the existing received party/action owner.
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/party_bar_layout.gd")
+const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const Status=preload("res://systems/native_status_bar.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
 const Locator=preload("res://systems/native_party_locator.gd")
@@ -25,11 +26,26 @@ var last_bar_height:=-1.0
 var leader: TextureRect
 var locator_context: Callable
 var static_art_keys: Array[String]=[]
-func configure(target,catalog,cache_path: String,text,painter) -> void:
+var dialog_fonts
+var dialog_options
+var dialog_font := Plan.FONT
+var pending_dialog_font := Plan.FONT
+func configure(target,catalog,cache_path: String,text,painter,font_options=null,font_owner=null) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	frame.fonts.loaded.connect(font_loaded)
+	dialog_fonts=font_owner if is_instance_valid(font_owner) else frame.fonts
+	dialog_fonts.loaded.connect(font_loaded)
+	dialog_options=font_options
+	if is_instance_valid(dialog_options):
+		dialog_options.settings_changed.connect(apply_dialog_preferences)
+		apply_dialog_preferences(dialog_options.values)
 	request_models()
+func apply_dialog_preferences(values: Dictionary) -> void:
+	var requested_font := DialogFont.font_name(bool(values.get(DialogFont.KEY,DialogFont.DEFAULT)))
+	if requested_font == pending_dialog_font: return
+	pending_dialog_font=requested_font
+	dialog_fonts.request(pending_dialog_font)
+	if dialog_fonts.fonts.has(pending_dialog_font): font_loaded(pending_dialog_font)
 func request_models() -> void:
 	if requested or closed:return
 	requested=true
@@ -91,7 +107,9 @@ func update_card(row: Dictionary) -> void:
 		var name: Label=box.get_node("Name"); name.visible=not row.self
 		if not row.self:
 			image("pb_nametag",definition.models.pb_pnl_member.hooks.text,box)
-			frame.label(name,{"rect":Rect2(Vector2.ZERO,Vector2(62,14)),"caption":{"AurString_Font":Plan.FONT,"AurString_AlignH":0.0,"AurString_AlignV":1.0,"AurString_ColorR":0.8,"AurString_ColorG":0.8,"AurString_ColorB":0.8}},box)
+			frame.label(name,{"rect":Rect2(Vector2.ZERO,Vector2(62,14)),"caption":{"AurString_AlignV":1.0}},box)
+			name.add_theme_color_override("font_color",Color(0.8,0.8,0.8))
+			dialog_fonts.bind(name,dialog_font)
 			var indicator:=image("pb_mbr_state",definition.models.pb_pnl_member.hooks.properties,box,false); indicator.name="NativeState"; box.move_child(indicator,box.get_child_count()-1); indicator.hide()
 			var locator:=Locator.new(); locator.name="NativeLocator"; box.add_child(locator); locator.configure(models.pb_mbr_pos,frame.art,definition.models.pb_pnl_member.hooks.pos)
 		if row.self:
@@ -146,15 +164,20 @@ func retire_card(card: Control) -> void:
 	if box.has_node("NativeState"): frame.art.unbind(box.get_node("NativeState"))
 	if box.has_node("NativeLocator"): box.get_node("NativeLocator").close()
 	if box.has_node("NativeHealth"): box.get_node("NativeHealth").close()
-	if box.has_node("Name"): frame.fonts.unbind(box.get_node("Name"))
+	if box.has_node("Name"): dialog_fonts.unbind(box.get_node("Name"))
 func layout_name(card: Control) -> void:
 	var label: Label=card.get_node("Box/Name"); var height:=label.get_minimum_size().y
 	var point: Vector2=definition.models.pb_pnl_member.hooks.text+definition.models.pb_nametag.hooks.text
 	label.position=point-Vector2(0,height); label.size=Vector2(62,height)
 func font_loaded(name: String) -> void:
-	if closed or not layout_ready or name!=Plan.FONT: return
+	if closed or name != pending_dialog_font: return
+	var changed := dialog_font != name
+	dialog_font=name
+	if not layout_ready: return
 	for card in panel.cards.values():
-		if not card.get_meta("self",false) and card.has_meta("native_party_frame"): layout_name(card)
+		if not card.get_meta("self",false) and card.has_meta("native_party_frame"):
+			if changed: dialog_fonts.bind(card.get_node("Box/Name"),dialog_font)
+			layout_name(card)
 func cohort_snapshot() -> Dictionary:
 	var result:={"scope":"party_hud","ready":false,"models_expected":Plan.RESOURCES.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}
 	if closed:result.failures.append("Party HUD owner is closed")
@@ -215,9 +238,9 @@ func cohort_snapshot() -> Dictionary:
 		else:
 			var label: Label=box.get_node("Name")
 			result.fonts_expected+=1
-			if str(label.get_meta("native_font_applied",""))==Plan.FONT:result.fonts_ready+=1
-			elif frame.fonts.failed.has(Plan.FONT):result.failures.append("Party name font: "+str(frame.fonts.failed[Plan.FONT]))
-			else:result.pending.append("font:"+Plan.FONT)
+			if str(label.get_meta("native_font_applied",""))==pending_dialog_font:result.fonts_ready+=1
+			elif dialog_fonts.failed.has(pending_dialog_font):result.failures.append("Party name font: "+str(dialog_fonts.failed[pending_dialog_font]))
+			else:result.pending.append("font:"+pending_dialog_font)
 			var state: TextureRect=box.get_node("NativeState")
 			if state.visible:
 				var clip:=str(row.get("indicators",{}).get("state",""))
@@ -286,5 +309,6 @@ func close() -> void:
 	for card in panel.cards.values(): retire_card(card)
 	if is_instance_valid(leader): frame.art.unbind(leader); leader.queue_free(); leader=null
 	if is_instance_valid(assets): assets.close()
-	if is_instance_valid(frame) and is_instance_valid(frame.fonts) and frame.fonts.loaded.is_connected(font_loaded): frame.fonts.loaded.disconnect(font_loaded)
+	if is_instance_valid(dialog_options) and dialog_options.settings_changed.is_connected(apply_dialog_preferences): dialog_options.settings_changed.disconnect(apply_dialog_preferences)
+	if is_instance_valid(dialog_fonts) and dialog_fonts.loaded.is_connected(font_loaded): dialog_fonts.loaded.disconnect(font_loaded)
 func _exit_tree() -> void: close()

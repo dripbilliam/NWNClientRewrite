@@ -29,6 +29,7 @@ const TREE_UNSUSPENDED:=9004
 @export var physical_part: int=-1
 @export var source_path: NodePath
 @export var original_texture: Texture2D
+@export var anisotropic_texture:=false
 @export var original_texture_absent:=false
 @export var origin_resource: String=""
 @export var source_model_flags: int=-1
@@ -217,7 +218,7 @@ func _ready() -> void:
 		if channels.clips.has(candidate): static_clip=candidate; break
 	if not static_clip.is_empty(): limitations.append("Static pause/default channel clock lacks full authoritative object-animation/event binding")
 	surface=Surface.new(); surface.name="NativeParticleSurface"
-	if not cx_required: surface.configure(original_texture,1,int(state.blendMode68)!=0,bool(state.twoSided),(flags&8)!=0,native_surface_output)
+	if not cx_required: surface.configure(original_texture,1,int(state.blendMode68)!=0,bool(state.twoSided),(flags&8)!=0,native_surface_output,anisotropic_texture)
 	add_child(surface)
 	if fused_dispatch and Kernel.streams_enabled() and ((flags&1)==0 or cx_target_motion) and not force_reference and not OS.get_cmdline_user_args().has("--particle-owner=reference") and services.keys().all(func(name):return name in ["addPointSourceWind","collide","wind"] or name in Chunks.REQUIRED) and (cx_required or not services.has("wind") or is_instance_valid(native_wind_owner)):
 		var owner: RefCounted=ClassDB.instantiate("NwnParticleOwner")
@@ -225,7 +226,7 @@ func _ready() -> void:
 		if instance_streams and cx_required:
 			reject_cx_presentation("individual instance stream was explicitly selected"); return
 		if instance_streams:
-			surface.queue_free(); surface=InstanceSurface.new(); surface.name="NativeParticleInstances"; surface.configure(original_texture,1,int(state.blendMode68)!=0,bool(state.twoSided),(flags&8)!=0,native_surface_output); add_child(surface)
+			surface.queue_free(); surface=InstanceSurface.new(); surface.name="NativeParticleInstances"; surface.configure(original_texture,1,int(state.blendMode68)!=0,bool(state.twoSided),(flags&8)!=0,native_surface_output,anisotropic_texture); add_child(surface)
 		var configuration:={"state":_state,"parameters":parameters,"clips":channels.clips,"update":update.to_lower(),"cacheConstants":channels.cache_constants,"compactRecords":not OS.get_cmdline_user_args().has("--particle-records=legacy") and (OS.get_cmdline_user_args().has("--particle-records=compact") or OS.get_environment("NWN_PARTICLE_RECORDS")!="legacy")}
 		native_pose_bound=not OS.get_cmdline_user_args().has("--particle-poses=gd")
 		configuration.instanceStreams=instance_streams

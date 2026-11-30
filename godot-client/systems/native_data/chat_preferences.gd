@@ -1,12 +1,15 @@
 extends RefCounted
-const DEFAULTS={"width":720,"x":0,"bottom":0,"compact_prompt":false,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,"ui.text-bubble-mode":2,"ui.large-font":true}
+const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
+const TEXT_BUBBLE_KEY := "ui.text-bubble-mode"
+const TEXT_BUBBLE_LABELS := ["Off", "Text only", "Full (text, portrait, and bubble)"]
+const TALK_COLOR := "<c\u00f0\u00f0\u00f0>"
+const DEFAULTS={"width":720,"x":0,"bottom":0,"compact_prompt":false,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,"ui.text-bubble-mode":2,LargeDialogFont.KEY:LargeDialogFont.DEFAULT}
 static func clean(value: Dictionary) -> Dictionary:
 	var result:=DEFAULTS.duplicate()
 	for key in result:
 		if not value.has(key): continue
-		if key=="ui.text-bubble-mode":
-			# Canonical persisted INT, not a clamped numeric/string or BOOL alias.
-			if value[key] is int and value[key]>=0 and value[key]<=2:result[key]=value[key]
+		if key==TEXT_BUBBLE_KEY:
+			result[key]=clean_text_bubble_mode(value[key])
 		elif result[key] is bool:
 			if value[key] is bool: result[key]=value[key]
 		elif value[key] is int or value[key] is float:
@@ -15,16 +18,45 @@ static func clean(value: Dictionary) -> Dictionary:
 	result.x=clampi(int(result.x),0,4096); result.bottom=clampi(int(result.bottom),0,4096)
 	for key in ["mask_combined","mask_left","mask_right"]: result[key]=clampi(int(result[key]),0,0xffffffff)
 	return result
+static func clean_text_bubble_mode(value: Variant) -> int:
+	return value if value is int and value in [0,1,2] else DEFAULTS[TEXT_BUBBLE_KEY]
+static func talk_color(profile: String) -> String:
+	# Stock LoadChatColors reads nwnplayer.ini slot 1 once on startup.
+	if profile.is_empty():return TALK_COLOR
+	var file:=FileAccess.open(profile.path_join("nwnplayer.ini"),FileAccess.READ)
+	if file==null:return TALK_COLOR
+	var colors:=false
+	while not file.eof_reached():
+		var line:=file.get_line().strip_edges()
+		if line.begins_with("[") and line.contains("]"):
+			if colors:break
+			colors=line.get_slice("]",0).substr(1).strip_edges().nocasecmp_to("Chat Colors")==0
+		elif colors and line.contains("=") and line.get_slice("=",0).strip_edges().nocasecmp_to("TalkColor")==0:
+			var value:=line.split("=",true,1)[1].strip_edges()
+			if value.length()>1 and value[0]==value[-1] and value[0] in ['"',"'"]:value=value.substr(1,value.length()-2)
+			value=value.left(255)
+			var parts:=value.split(",")
+			if parts.size()<3:return TALK_COLOR
+			for character in value:
+				if character not in "0123456789,":return TALK_COLOR
+			# Stock accepts only digits and comma, then uses atoi on the
+			# components and clamps the resulting channel values to 1..255.
+			var tag:="<c"
+			for i in 3:tag+=String.chr(clampi(parts[i].to_int(),1,255))
+			return tag+">"
+	return TALK_COLOR
 static func load_settings(path: String) -> Dictionary:
 	var config:=ConfigFile.new(); var value: Dictionary={}
 	if not path.is_empty() and config.load(path)==OK:
 		for key in DEFAULTS: value[key]=config.get_value("chat-hud",key,DEFAULTS[key])
 	return clean(value)
-static func save_settings(path: String,value: Dictionary) -> void:
+static func save_settings(path: String,value: Dictionary,include_stock_preferences: bool=true) -> void:
 	if path.is_empty(): return
 	var config:=ConfigFile.new(); config.load(path)
 	var normalized:=clean(value)
-	for key in normalized: config.set_value("chat-hud",key,normalized[key])
+	for key in normalized:
+		if include_stock_preferences or key not in [TEXT_BUBBLE_KEY, LargeDialogFont.KEY]:
+			config.set_value("chat-hud",key,normalized[key])
 	config.save(path)
 static func visible(row: Dictionary,settings: Dictionary) -> bool:
 	if row.get("system",false): return bool(settings.show_system)
