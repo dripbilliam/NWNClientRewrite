@@ -10,6 +10,11 @@ test('inventory shortcut drops require scoped private inventory/quickbar handles
  const c={connection:2,areaId:7,generation:1},m={...c,kind:'inventory-shortcut',viewId:4,entryId:9,quickbarId:6,index:35};
  assert.doesNotThrow(()=>validateCommand(m,c));for(const change of [{viewId:-1},{entryId:'9'},{quickbarId:-1},{index:36},{index:0.5},{generation:0},{connection:1}])assert.throws(()=>validateCommand({...m,...change},c));
 });
+test('a primary window refresh uses the open operation and current area scope',()=>{
+ const c={connection:2,areaId:7,generation:1},m={...c,kind:'inventory-open',windowOnly:true};
+ assert.doesNotThrow(()=>validateCommand(m,c));
+ for(const change of [{kind:'inventory-close'},{inventoryRole:'alternate'},{windowOnly:'true'},{generation:0}])assert.throws(()=>validateCommand({...m,...change},c));
+});
 test('map and journal requests remain local scoped commands with bounded category handles',()=>{const c={connection:2,areaId:7,generation:1};for(const row of[{kind:'map-open'},{kind:'map-close'},{kind:'journal-open'},{kind:'journal-close'},{kind:'journal-page',viewId:2,page:3}])assert.doesNotThrow(()=>validateCommand({...c,...row},c));for(const row of[{kind:'journal-page',viewId:-1,page:0},{kind:'journal-page',viewId:2,page:4},{kind:'map-open',generation:0}])assert.throws(()=>validateCommand({...c,...row},c));});
 test('context menus accept only scoped IDs/slots; targeting and original cursors stay bounded',()=>{
  const current={connection:3,areaId:7,generation:2},open={...current,kind:'radial-open',requestId:4,targetId:null,position:[1,2,3]};assert.doesNotThrow(()=>validateCommand(open,current));

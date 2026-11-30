@@ -20,7 +20,7 @@ func run() -> void:
 	check(await wait_until(func():return ui.tables_ready and ui.inventory.frame_skin.fonts!=null),"Native table and shared source-font owner prepare")
 	var world:=WorldInput.new(); surface.add_child(world)
 	var menu:=Menu.new(); surface.add_child(menu); menu.layout_path=output+".layout.cfg"; menu.playing_query=func():return true; menu.connection_query=func():return true
-	var events: Array=[]; menu.options_requested.connect(func():events.append("options")); menu.export_requested.connect(func():events.append("export")); menu.disconnect_requested.connect(func():events.append("disconnect")); menu.exit_requested.connect(func():events.append("exit"))
+	var events: Array=[]; menu.options_requested.connect(func():events.append("options")); menu.export_requested.connect(func():events.append("export")); menu.disconnect_requested.connect(func(_save_character: bool):events.append("disconnect")); menu.exit_requested.connect(func():events.append("exit"))
 	menu.configure_native(ui.inventory.frame_skin,ui.text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2"),[1,1,55,42]); menu.observe_lobby({"connected":true,"busy":false,"phase":"playing"}); menu.open(true)
 	var view=menu.native_frame
 	check(await wait_until(func():return view.art_ready() and view.visible or not view.failure.is_empty()),"Original in-game menu and exit confirmation prepare and present source art and fonts")

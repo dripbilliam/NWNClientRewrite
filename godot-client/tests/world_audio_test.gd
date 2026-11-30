@@ -2,6 +2,7 @@ extends SceneTree
 const Audio = preload("res://systems/world_audio.gd")
 const Transfer = preload("res://systems/audio_stream_transfer.gd")
 const State = preload("res://systems/world_sound_state.gd")
+const SoundOptions = preload("res://systems/native_data/sound_options.gd")
 class Client:
 	extends RefCounted
 	var pivots: Dictionary = {}
@@ -78,11 +79,117 @@ func check_cached_resource_failure(audio: Audio, client: Client) -> void:
 		"An unrelated valid resource still plays for both callers after one request")
 	audio.destroy(valid_first)
 	audio.destroy(valid_second)
+func check_effect_mix(audio: Audio,capture: AudioEffectCapture) -> void:
+	var effect:=audio.create_sound("loop")
+	audio.setting(effect,"setting1401d9f90",1)
+	audio.play(effect)
+	var player: AudioStreamPlayer = audio.voices[effect].player
+	check(player.bus==SoundOptions.EFFECTS_BUS and player.playing,"A flat effect loop routes to the same effects bus as spatial effects")
+	var measured:=AudioServer.get_driver_name()!="Dummy" or OS.get_cmdline_user_args().has("--capture-mixer")
+	if measured:
+		for setting in [["effects_full",1.0],["effects_half",0.5],["effects_muted",0.0]]:
+			SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS,setting[1])
+			await create_timer(0.10).timeout
+			capture.clear_buffer()
+			await create_timer(0.16).timeout
+			captured[setting[0]]=energy(capture)
+		var full: float = captured.effects_full.length()
+		check(full>0.000001 and absf(captured.effects_half.length()/full-0.25)<0.04,"Half effects gain has a quarter of the full mixed signal energy")
+		check(captured.effects_muted.length()<0.000000001 and player.playing,"Zero effects gain silences an active loop without retiring it")
+	for priority in [6,7,14,15]:
+		audio.setting(effect,"setting1401da060",priority)
+		check(player.bus==SoundOptions.VOICES_BUS and player.playing,"Native creature-voice priority uses only the voice bus: "+str(priority))
+	if measured:
+		for setting in [["voice_full",1.0],["voice_half",0.5],["voice_muted",0.0]]:
+			SoundOptions.apply_volume(SoundOptions.VOICES_BUS,setting[1])
+			await create_timer(0.10).timeout
+			capture.clear_buffer()
+			await create_timer(0.16).timeout
+			captured[setting[0]]=energy(capture)
+		var full: float = captured.voice_full.length()
+		check(full>0.000001 and absf(captured.voice_half.length()/full-0.25)<0.04,"Voice gain mixes at full and half independently while effects are muted")
+		check(captured.voice_muted.length()<0.000000001 and player.playing,"Voices Volume zero silences output and keeps the same playback alive")
+	audio.setting(effect,"setting1401da060",9)
+	check(player.bus==SoundOptions.EFFECTS_BUS and player.playing,"Changing priority reapplies the native category on the current source")
+	SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS,SoundOptions.DEFAULT_VOLUME)
+	if measured:
+		await create_timer(0.10).timeout
+		capture.clear_buffer()
+		await create_timer(0.16).timeout
+		captured.effects_with_voice_muted=energy(capture)
+		check(captured.effects_with_voice_muted.length()>0.000001,"The mixer still outputs effects while Voices Volume is zero")
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS,SoundOptions.DEFAULT_VOLUME)
+	audio.destroy(effect)
+func compare_clip_bias(path: String) -> void:
+	var oracle: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not oracle is Dictionary or oracle.get("binarySha256")!="3b7cb1252e0edb2ce22d7971f333aade027039ae30a45b4bc64732c3e6bec73a":
+		check(false,"The clip bias oracle is pinned to the shipped NWN:EE executable")
+		return
+	for row in oracle.rows:
+		SoundOptions.clips.bias = SoundOptions.clip_bias(row.input)
+		var category := 0.75 if int(row.priority)==6 else 0.5
+		var factor := SoundOptions.clips.gain(row.positional)
+		var applied := factor * category * float(row.sourceVolume) / (255.0 if row.positional else 127.0)
+		check(is_equal_approx(factor,row.factor) and is_equal_approx(applied,row.applied),"Original gain for bias %s, positional %s, priority %s, source level %s" % [row.input,row.positional,row.priority,row.sourceVolume])
+	SoundOptions.clips.bias = SoundOptions.DEFAULT_BIAS
+func check_clip_bias(audio: Audio,capture: AudioEffectCapture) -> void:
+	var flat := audio.create_sound("loop")
+	var spatial := audio.create_sound("loop")
+	audio.setting(flat,"setting1401d9f90",1)
+	audio.setting(spatial,"setting1401d9f90",1)
+	audio.setting(spatial,"setting1401d9e90",1)
+	audio.move(spatial,[0,0,1.5])
+	audio.play(flat)
+	audio.play(spatial)
+	var flat_player: AudioStreamPlayer = audio.voices[flat].player
+	var spatial_player: AudioStreamPlayer3D = audio.voices[spatial].player
+	var spatial_level := spatial_player.volume_linear
+	SoundOptions.clips.bias = 0.5
+	await frames()
+	check(flat_player.volume_linear==1.0 and is_equal_approx(spatial_player.volume_linear,spatial_level),"Bias alone leaves active 2D and 3D loops at their previously applied gains")
+	var added := audio.one_shot("loop",[0,0,1.5],0,11)
+	check(is_equal_approx(audio.voices[added].player.volume_linear,spatial_level*0.5),"New spatial playback uses the latest clamped bias")
+	var issued : int = audio.stats.played
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS,0.6)
+	check(is_equal_approx(spatial_player.volume_linear,spatial_level*0.5) and flat_player.volume_linear==1.0 and audio.stats.played==issued,"Category gain mutation refreshes stored bias across existing clip categories without new playback")
+	SoundOptions.clips.bias = 1.5
+	audio.setting(flat,"setting1401da060",8)
+	check(is_equal_approx(flat_player.volume_linear,0.5) and is_equal_approx(spatial_player.volume_linear,spatial_level*0.5),"A source priority change refreshes only that source")
+	SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS,0.5)
+	check(is_equal_approx(spatial_player.volume_linear,spatial_level) and is_equal_approx(flat_player.volume_linear,0.5),"Bias above neutral attenuates only flat sound at the next gain update")
+	for id in [flat,spatial,added]: audio.destroy(id)
+	SoundOptions.clips.bias = SoundOptions.DEFAULT_BIAS
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS,SoundOptions.DEFAULT_VOLUME)
+	if AudioServer.get_driver_name()=="Dummy" and not OS.get_cmdline_user_args().has("--capture-mixer"): return
+	for positional in [false,true]:
+		var id := audio.create_sound("loop")
+		audio.setting(id,"setting1401d9f90",1)
+		audio.setting(id,"setting1401d9e90",int(positional))
+		audio.move(id,[0,0,1.5])
+		SoundOptions.clips.bias = SoundOptions.DEFAULT_BIAS
+		audio.play(id)
+		var results: Array[Vector2] = []
+		for value in [1.0,0.5 if positional else 1.5]:
+			SoundOptions.clips.bias = value
+			SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS,0.5)
+			await create_timer(0.10).timeout
+			capture.clear_buffer()
+			await create_timer(0.16).timeout
+			results.append(energy(capture))
+		var label := "3D" if positional else "2D"
+		captured["bias_"+label+"_neutral"] = results[0]
+		captured["bias_"+label+"_attenuated"] = results[1]
+		check(results[0].length()>0.000001 and absf(results[1].length()/results[0].length()-0.25)<0.04,"Stationary mixer output for the "+label+" bias is attenuated to a quarter of the neutral signal energy")
+		audio.destroy(id)
+	SoundOptions.clips.bias = SoundOptions.DEFAULT_BIAS
 func run() -> void:
 	var output := ""
+	var bias_oracle := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--report="):output = arg.substr(9)
+		if arg.begins_with("--bias-oracle="):bias_oracle = arg.trim_prefix("--bias-oracle=")
 	if output.is_empty() or FileAccess.file_exists(output):quit(2);return
+	if not bias_oracle.is_empty(): compare_clip_bias(bias_oracle)
 	var capture := AudioEffectCapture.new();capture.buffer_length = 0.5
 	var capture_index := AudioServer.get_bus_effect_count(0);AudioServer.add_bus_effect(0,capture)
 	var scene := Node3D.new();root.add_child(scene)
@@ -103,6 +210,7 @@ func run() -> void:
 	await frames()
 	var player = audio.voices[id].player
 	check(is_instance_valid(player) and player is AudioStreamPlayer3D and player.playing,"Completed mono resource starts actual positional Godot playback")
+	check(player.bus == SoundOptions.EFFECTS_BUS,"The positional effect uses the live effects bus")
 	check(player.stream is AudioStreamWAV and player.stream.data == mono and player.stream.mix_rate == 8000,"Native positional stream preserves exact PCM bytes and original rate")
 	check(player.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD and player.stream.loop_end == 8000 and audio.resources[1].stream.loop_mode == AudioStreamWAV.LOOP_DISABLED,"Per-source looping does not mutate immutable cached stream")
 	check(absf(player.volume_linear-State.f(127.0/255.0)) < 0.000001 and player.global_position == Vector3(0,1.5,0),"Native volume denominator and effect height reach actual source")
@@ -165,6 +273,12 @@ func run() -> void:
 	audio.receive({"kind":"world-audio-begin","resourceId":999,"name":"absent"})
 	check(audio.stats.imports == before,"Unknown resource identity cannot allocate a native transfer")
 	check_cached_resource_failure(audio, client)
+	for remaining_id in [duplicate,flat,delayed]:audio.destroy(remaining_id)
+	await check_effect_mix(audio,capture)
+	await check_clip_bias(audio,capture)
+	SoundOptions.apply_volume(SoundOptions.EFFECTS_BUS,0.75)
+	SoundOptions.apply_volume(SoundOptions.VOICES_BUS,0.3)
+	SoundOptions.clips.bias = 1.6
 	client.pivots.clear();await frames();check(audio.listener_state.is_empty(),"Missing controlled actor suppresses listener projection")
 	client.pivots[1] = actor;await frames()
 	var snapshot := audio.snapshot();audio.close();await frames()
@@ -175,6 +289,34 @@ func run() -> void:
 	check(playback_refs.all(func(reference):return reference.get_ref() == null),"Stopped native audio stream/playback resources retire through the actual mixer")
 	var audio_ref: WeakRef = weakref(audio);scene.queue_free();await frames()
 	check(audio_ref.get_ref() == null,"Outer scene retirement frees native audio owner and listener")
+	var next_area := Node3D.new()
+	root.add_child(next_area)
+	var next_camera := Camera3D.new()
+	var next_actor := Node3D.new()
+	next_area.add_child(next_camera)
+	next_area.add_child(next_actor)
+	next_camera.make_current()
+	client.owner_scene.camera = next_camera
+	client.pivots[1] = next_actor
+	var next_audio := Audio.new()
+	next_area.add_child(next_audio)
+	client.world_scope.ticket += 1
+	next_audio.configure(client)
+	await frames()
+	var next_sound := next_audio.one_shot("new_area_cue",null)
+	for message in packets(tone(8000),1,"new_area_cue"):next_audio.receive(message)
+	var next_player: AudioStreamPlayer = next_audio.voices[next_sound].player
+	var effects_bus := AudioServer.get_bus_index(SoundOptions.EFFECTS_BUS)
+	check(next_player.playing and next_player.bus==SoundOptions.EFFECTS_BUS and is_equal_approx(AudioServer.get_bus_volume_linear(effects_bus),0.75),"A fresh area audio owner and its new resources inherit the committed effects gain")
+	var next_voice := next_audio.one_shot("new_area_cue",null,0,7)
+	var next_voice_player: AudioStreamPlayer = next_audio.voices[next_voice].player
+	var voices_bus := AudioServer.get_bus_index(SoundOptions.VOICES_BUS)
+	check(next_voice_player.playing and next_voice_player.bus==SoundOptions.VOICES_BUS and is_equal_approx(AudioServer.get_bus_volume_linear(voices_bus),0.3),"The new area and its fresh actors inherit the current voice gain")
+	var next_spatial := next_audio.one_shot("new_area_cue",[0,0,1.5],0,11)
+	check(is_equal_approx(next_player.volume_linear,0.4) and is_equal_approx(next_audio.voices[next_spatial].player.volume_linear,State.f(127.0/255.0)),"Area retirement preserves bias for new flat and positional playback at the next stationary listener")
+	next_audio.close()
+	next_area.queue_free()
+	await frames()
 	AudioServer.remove_bus_effect(0,capture_index)
 	await create_timer(0.08).timeout
 	for key in captured:captured[key] = [captured[key].x,captured[key].y]

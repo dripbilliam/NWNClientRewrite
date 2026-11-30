@@ -1,4 +1,6 @@
 extends "res://tests/native_quickbar_frame_test.gd"
+const InvitePreferences = preload("res://systems/native_render_settings.gd")
+const InviteOptions = preload("res://systems/native_stock_options.gd")
 func ack(desktop,message: Dictionary,accepted: bool,text: String="") -> void:
 	desktop.receive({"kind":"native-action-result","action":message.kind,"operation":message.get("operation",""),"requestId":message.requestId,"generation":message.generation,"areaId":message.areaId,"actorId":message.actorId,"accepted":accepted,"text":text,"result":{"sent":accepted,"serverAcknowledged":false}})
 func players_settled(ui) -> bool:
@@ -8,10 +10,13 @@ func type_text(value: String) -> void:
 	for letter in value:
 		var event:=InputEventKey.new(); event.keycode=letter.to_upper().unicode_at(0); event.unicode=letter.unicode_at(0); event.pressed=true; surface.push_input(event,true); await process_frame; event=event.duplicate(); event.pressed=false; surface.push_input(event,true); await process_frame
 
-func present_invite(ui, actor_id: int, inviter: int, notice: int) -> bool:
+func publish_invite(ui, actor_id: int, inviter: int, notice: int) -> void:
 	var actor := {"id":actor_id,"objectType":5,"areaId":55,"replicated":{"name":{"text":"Tester"},"position":[5,5,0],"hitPoints":{"current":10,"maximum":10},"stats":{"racialType":6,"classes":[{"id":10,"level":1}]},"party":{"singleton":1,"leader":1,"field7DC":1,"field7D8":inviter}}}
 	var header := {"area":{"pvp":1},"ui":{"partyInviteNotice":{"serial":notice,"name":"Inviter " + str(inviter)}}}
 	ui.set_world(1,55,actor_id,[actor],{},header)
+
+func present_invite(ui, actor_id: int, inviter: int, notice: int) -> bool:
+	publish_invite(ui,actor_id,inviter,notice)
 	var skin = ui.desktop.players_frame
 	var popup = skin.popup
 	var deadline := Time.get_ticks_msec() + 7000
@@ -89,12 +94,78 @@ func run_invitation_lifetime(ui, output: String) -> void:
 	var replacement := await replace_invite_while_held(ui,42,42,1)
 	var control_change := await replace_invite_while_held(ui,42,43,3)
 	var current_controls := await verify_invitation_controls(ui)
+	await verify_invitation_preference(ui,output)
 	ui.close()
 	ui.free()
 	var file := FileAccess.open(output,FileAccess.WRITE)
-	file.store_string(JSON.stringify({"checks":checks,"failures":failures,"success":failures.is_empty(),"replacement":replacement,"controlChange":control_change,"currentControls":current_controls,"scope":"Installed native invitation controls and standalone SubViewport input, with authored received actor and invite notices. No graphical client or server session."},"  "))
+	file.store_string(JSON.stringify({"checks":checks,"failures":failures,"success":failures.is_empty(),"replacement":replacement,"controlChange":control_change,"currentControls":current_controls,"scope":"Installed invitation controls and real SubViewport input with authored received notices, shared Game Options, legacy preference and both persistence paths."},"  "))
 	file.close()
 	quit(0 if failures.is_empty() else 1)
+
+func verify_invitation_preference(ui, output: String) -> void:
+	var preferences_path := output + ".invite.cfg"
+	var legacy_path := output + ".invite-layout.cfg"
+	var saved := ConfigFile.new()
+	saved.set_value("ui","party_invite_popup",false)
+	check(saved.save(legacy_path)==OK,"The test has a saved legacy Off preference")
+	var layer := CanvasLayer.new()
+	surface.add_child(layer)
+	layer.layer=150
+	var preferences := InvitePreferences.new()
+	layer.add_child(preferences)
+	preferences.setup(preferences_path,legacy_path)
+	var stock := InviteOptions.new()
+	layer.add_child(stock)
+	stock.setup(preferences,legacy_path)
+	var popup = ui.desktop.players_frame.popup
+	popup.reset_view()
+	popup.bind_preferences(preferences)
+	check(not preferences.party_invite_popup and not popup.enabled,"Legacy Off reaches both Game Options and the joined HUD")
+	stock.open()
+	stock.submit_search("ui.party.invite-popup.enabled")
+	await process_frame
+	var toggle: CheckBox = stock.controls.party_invite_popup
+	var reset: Button = stock.controls.party_invite_popup_reset
+	check(toggle.is_visible_in_tree() and not toggle.button_pressed,"Shared Feedback checkbox is searchable with the saved value")
+	await click(reset.get_global_rect().get_center())
+	check(preferences.party_invite_popup and not popup.enabled,"Reset stages the native On default without changing the joined HUD")
+	await click(stock.controls.cancel.get_global_rect().get_center())
+	check(not preferences.party_invite_popup and not FileAccess.file_exists(preferences_path),"Cancel restores saved Off")
+	stock.open()
+	stock.submit_search("ui.party.invite-popup.enabled")
+	await process_frame
+	await click(toggle.get_global_rect().get_center())
+	await click(stock.controls.save.get_global_rect().get_center())
+	check(not stock.visible and preferences.party_invite_popup and not popup.enabled,"Save keeps the active HUD suppression and stores On for the next join")
+	var before := invitation_replies().size()
+	publish_invite(ui,43,90,10)
+	for at in 3:
+		await process_frame
+	check(popup.seen==10 and not popup.panel.visible and invitation_replies().size()==before,"A suppressed incoming notice is consumed without a reply")
+	var reopened := InvitePreferences.new()
+	layer.add_child(reopened)
+	reopened.setup(preferences_path,legacy_path)
+	popup.bind_preferences(reopened)
+	check(reopened.party_invite_popup and popup.enabled,"A new HUD binding reads saved On ahead of the legacy value")
+	var admitted := await present_invite(ui,44,91,12)
+	check(admitted,"The next HUD admits a new received invitation when enabled")
+	if admitted:
+		reopened.begin_stock_edit()
+		reopened.set_sort_spellbook_spells(false)
+		await click(popup.check_button.get_global_rect().get_center())
+		saved.clear()
+		check(saved.load(preferences_path)==OK and not saved.get_value("ui.party.invite-popup","enabled",true) and not saved.has_section_key("ui.spellbook","sort-spells"),"The popup checkbox immediately persists just its own preference")
+		check(not popup.enabled and popup.panel.visible and invitation_replies().size()==before,"The current popup stays open and its Disable checkbox emits no party reply")
+		reopened.cancel_stock_edit()
+		check(not reopened.party_invite_popup and reopened.sort_spellbook_spells,"Cancel preserves the immediate popup commit and restores an unrelated pending change")
+		publish_invite(ui,44,92,13)
+		for at in 3:
+			await process_frame
+		check(popup.seen==13 and popup.state.notice==12,"An invitation received after immediate Disable does not replace the open popup")
+		await click(popup.check_button.get_global_rect().get_center())
+		check(popup.enabled and popup.state.notice==12,"Re-enabling the popup cannot resurrect a suppressed notice")
+		check(await present_invite(ui,44,93,14),"A later invitation displays after immediate re-enable")
+	layer.queue_free()
 
 func run() -> void:
 	var output:=""; var install:=""

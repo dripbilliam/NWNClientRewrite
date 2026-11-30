@@ -14,6 +14,20 @@ test('all original CC14 writer cases agree on ID namespace, five-bit roll and si
 test('truncated and trailing CC14 packets reject through the normal feedback envelope',()=>{
  const bytes=Buffer.from(wire.cases.find(c=>c.case.format===1).packet,'hex');for(let end=0;end<bytes.length;end++)assert.throws(()=>decodeServerGameMessage(bytes.subarray(0,end)));assert.throws(()=>decodeServerGameMessage(Buffer.concat([bytes,Buffer.from([0,0])])));
 });
+test('CC9 from the shipped server retains signed modifiers, Take 20, and the complete outcome byte', () => {
+  // NWN:EE 26c6e573, original writer at 0x1404cf090 and its native codecs.
+  const cases = [
+    ['501209110000002a00008016010000fd001332', 278, 19, -3, 25, 0, 0],
+    ['501209110000002a00008016010000fd051333', 278, 19, -3, 25, 1, 5],
+    ['501209110000002a0000801d01000080001ffe', 285, 31, -128, 127, 0, 0],
+  ];
+  for (const [hex, skillRef, roll, modifier, dc, take20, outcome] of cases) {
+    const bytes = Buffer.from(hex, 'hex');
+    assert.deepEqual(decodeServerGameMessage(bytes), {kind: 'skill-feedback', major: 18, minor: 9, sourceId: 0x8000002a, skillRef, roll, modifier, dc, take20, outcome});
+    for (let end = 3; end < bytes.length; end++) assert.throws(() => decodeServerGameMessage(bytes.subarray(0, end)));
+    assert.throws(() => decodeServerGameMessage(Buffer.concat([bytes, Buffer.from([0, 0])])));
+  }
+});
 const asciiJSON=value=>JSON.stringify(value).replace(/[\u007f-\uffff]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
 const pythonObject=value=>'{'+Object.keys(value).sort().map(k=>asciiJSON(k)+': '+asciiJSON(value[k])).join(', ')+'}';
 test('original client initiative arithmetic, token order, name fallback, colors and display flags agree',async()=>{

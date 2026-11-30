@@ -16,7 +16,7 @@ func run() -> void:
 	var catalog:=Catalog.new(); check(catalog.mount_install(install),"Original catalog mounts read-only for local row metadata")
 	var text=preload("res://systems/native_data/talk_text.gd").new(); check(text.base.open_file(install.path_join("lang/en/data/dialog.tlk")),"Local metadata uses the installed TLK through native text")
 	var painter:=Painter.new(); surface.add_child(painter); painter.configure_source(catalog,ProjectSettings.globalize_path("user://native-prepared-v2"))
-	ui=Lobby.new(); surface.add_child(ui); ui.local_catalog.configure([fixture.directory]); ui.request.connect(func(message):requests.append(message.duplicate(true))); ui.configure_native(painter,text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2")); native=ui.native_chooser
+	ui=Lobby.new(); surface.add_child(ui); ui.preferences.save(false); ui.local_catalog.configure([fixture.directory]); ui.request.connect(func(message):requests.append(message.duplicate(true))); ui.configure_native(painter,text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2")); native=ui.native_chooser
 	state={"phase":"character-selection","connected":true,"canSelect":true,"selected":null,"choices":choices}; await present()
 	check(await wait_until(func():return native.layout_ready and ui.can_select()),"Native worker and active Pregen/classes/portrait tables become ready without a world")
 	check(ui.local_catalog.errors.is_empty() and ui.local_catalog.values.size()==39 and ui.local_catalog.decoded==39,"All39 real BIC records decode once natively with no metadata failures")
@@ -28,7 +28,7 @@ func run() -> void:
 		for entry in expected.classes: expected_classes.append({"id":int(entry.id),"level":int(entry.level)})
 		if differences.size()<3 and matches.size()==1: differences.append({"key":source.key,"expected":expected,"actual":{"name":matches[0].label,"classes":matches[0].classes,"portrait":matches[0].portrait,"firstName":matches[0].firstName}})
 		check(matches.size()==1 and matches[0].label==expected.name and matches[0].native_only and expected.classes.all(func(entry):return entry.id==floor(entry.id) and entry.level==floor(entry.level)) and matches[0].classes==expected_classes and matches[0].portrait==expected.portrait and (matches[0].portrait<65534 or matches[0].portraitRef==str(expected.portraitRef).to_lower()),"Native name/classes/portrait match independently decoded raw BIC: "+str(source.key))
-	check(decoded.all(func(row):return row.pregenerated) and native.row_keys.is_empty() and requests.is_empty() and not native.pregen.disabled,"Actual original Pregen.2DA hides all39 installed pregenerated characters by default without a Play or selection request")
+	check(decoded.all(func(row):return row.pregenerated) and native.row_keys.is_empty() and requests.is_empty() and not native.pregen.disabled,"With the filter off, original Pregen.2DA hides all 39 installed pregenerated characters without a Play or selection request")
 	text.publish_table("pregen",{"columns":["LABEL","FILENAME"],"orderedCells":[["OnlyMage","wizard"]],"orderedRows":[{"LABEL":"OnlyMage","FILENAME":"wizard"}]}); await process_frame
 	check(native.row_keys.size()==38 and not native.row_keys.has("installed:wizard.bic") and ui.local_catalog.decoded==39,"An active server table override refilters cached native metadata without decoding BICs again")
 	await click(native.pregen.get_global_rect().get_center())

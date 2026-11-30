@@ -64,6 +64,21 @@ test('inventory deltas preserve canonical IDs, separate GUI channels and remove 
  world.applyObjectUpdates([{action:'inventory-stats',objectType:5,id,state:{skills:[{index:1,value:2,flag:1}],featsAdded:[{id:25,flag:1}]}},{action:'inventory-stats',objectType:5,id,state:{skills:[{index:1,value:3,flag:0}],featsRemoved:[25],featsAdded:[{id:101,flag:0}]}}]);assert.deepEqual(world.registry.get(id).inventoryStats.skills,[{index:1,value:3,flag:1}]);assert.deepEqual(world.registry.get(id).inventoryStats.feats,[{id:101,flag:0}]);
 });
 
+test('backpack updates still apply to canonical items after the displayed page is cleared',()=>{
+ const world=new NetworkWorld(),actor=0xffffffff,item=0x80001001;
+ world.applyObjectUpdates([{action:'player-state',objectType:5,id:actor,state:{}}]);
+ world.applyObjectUpdates([{action:'inventory',channel:'R',operation:'A',id:item,x:2,y:3,item:{field454:1}}]);
+ world.clearRepositoryView();
+ assert.deepEqual(world.inventories.get('R').entries,[]);
+ assert.deepEqual(world.registry.get(item).inventoryLocation,{channel:'R',ownerId:actor,x:2,y:3});
+ world.applyObjectUpdates([{action:'inventory',channel:'R',operation:'M',id:item,x:4,y:9}]);
+ assert.deepEqual(world.registry.get(item).inventoryLocation,{channel:'R',ownerId:actor,x:4,y:9});
+ assert.deepEqual(world.inventories.get('R').entries,[]);
+ world.applyObjectUpdates([{action:'inventory',channel:'R',operation:'D',id:item}]);
+ assert.equal(world.registry.get(item).inventoryLocation,null);
+ assert.deepEqual(world.inventories.get('R').entries,[]);
+});
+
 test('real inventory UI opens, closes and reopens with the same server item IDs and installed names',()=>{
  const report=load('local-network-renderer-v21');assert.equal(report.connected,true);assert.equal(report.failure,undefined);assert.equal(report.sampleFailure,undefined);assert.deepEqual(report.inventoryRequests.map(v=>[v.open,v.result.clicked]),[[true,true],[false,true],[true,true]]);
  const first=report.samples.find(s=>s.inventory)?.inventory,last=report.samples.at(-1).inventory;assert.equal(first.equipment.length,3);assert.equal(first.backpack.length,5);assert.deepEqual(last,first);assert.ok([...last.equipment,...last.backpack].every(v=>v.name&&!v.name.includes('<')&&v.stackSize>=1));assert.ok(report.samples.some(s=>s.at>report.inventoryRequests[1].at&&s.at<report.inventoryRequests[2].at&&!s.inventory));

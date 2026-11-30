@@ -63,6 +63,14 @@ func run() -> void:
 	ui.text.tables.itempropdef.orderedRows[0].SubTypeResRef="late_table"
 	ui.present_examine(message); check(not ui.examine_jobs.is_empty(),"New dependent resource request starts")
 	var late: int=ui.examine_jobs.keys()[0]
+	var previous_revision: int=ui.revision
+	var previous_portrait:=ImageTexture.create_from_image(Image.create(2,2,false,Image.FORMAT_RGBA8))
+	check(ui.examine.set_native_portrait(previous_portrait,20,previous_revision),"Current Examine target can publish its portrait")
+	ui.begin_examine_request(20)
+	check(ui.examine.visible and ui.examine.portrait.texture==previous_portrait,"A repeated request keeps the current target visible")
+	ui.begin_examine_request(30)
+	check(not ui.examine.visible and ui.examine.state.is_empty() and ui.examine.body.get_child_count()==0 and ui.examine.portrait.texture==null,"Requesting a different target retires the old Examine record before the reply")
+	check(not ui.examine.set_native_portrait(previous_portrait,20,previous_revision),"While the replacement is pending, the previous target's portrait cannot publish")
 	ui.present_examine({"kind":"examine","type":"placeable","targetId":30,"name":{"text":"Other target"},"description":{"text":"Different description"}})
 	ui.prepared(late,{"error":"","value":{"orderedRows":[{"Name":"101"}]}})
 	check(ui.examine.state.targetId==30 and ui.examine.state.description.text=="Different description" and ui.examine.state.properties.is_empty(),"Late item tables cannot replace a different examine target")

@@ -25,6 +25,11 @@ class MenuAdapter extends Node:
 	func open(playing: bool)->void:opens.append(playing)
 	func dismiss()->void:dismisses+=1
 	func detach_native()->void:detaches+=1
+class ExportUiAdapter extends Node:
+	var text=preload("res://systems/native_data/talk_text.gd").new()
+	var chat=preload("res://systems/server_chat.gd").new()
+	func _ready()->void:
+		add_child(chat); chat.setup()
 
 var failure_checks:=0
 var failure_failures: Array=[]
@@ -48,8 +53,10 @@ func reset_adapters()->void:
 
 func run_failure_test()->void:
 	var output:=""
+	var install:=""
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--report="):output=argument.trim_prefix("--report=")
+		if argument.begins_with("--install="):install=argument.trim_prefix("--install=")
 	if output.is_empty() or FileAccess.file_exists(output):quit(2);return
 	label=Label.new();root.add_child(label)
 	server_browser=BrowserAdapter.new();root.add_child(server_browser)
@@ -100,8 +107,24 @@ func run_failure_test()->void:
 	reset_adapters();var retired_applied: int=character_lobby.applied.size();stale_before=int(report.get("stale_session_messages",0))
 	publish(state({"phase":"closed"}),6)
 	failure_check(character_lobby.applied.size()==retired_applied and int(report.get("stale_session_messages",0))==stale_before+1 and server_browser.opens==0,"Retired closed phase cannot reset or reopen the current session")
+	if not install.is_empty():
+		reset_adapters()
+		var export_ui:=ExportUiAdapter.new(); root.add_child(export_ui); gameplay_ui=export_ui
+		var tlk_ready: bool=export_ui.text.base.open_file(install.path_join("lang/en/data/dialog.tlk"))
+		failure_check(tlk_ready,"Installed TLK is available for the export status check")
+		if tlk_ready:
+			receive_profiled({"kind":"character-export-pending","connection":7})
+			receive_profiled({"kind":"character-saved","connection":7,"name":"Fixture"})
+			receive_profiled({"kind":"character-export-failed","connection":7})
+			failure_check(export_ui.chat.rows.map(func(row):return row.text)==["Export request sent. Waiting for reply...","Your character was exported successfully.","There was an error exporting your character."],"Live receive uses the installed stock export strings in order")
+			failure_check(export_ui.chat.rows.all(func(row):return row.system) and export_receipt_serial==1,"Export status belongs to system chat and only a saved receipt completes the operation")
+			cancelled_connection=7
+			receive_profiled({"kind":"character-export-failed","connection":7})
+			receive_profiled({"kind":"character-saved","connection":6})
+			failure_check(export_ui.chat.rows.size()==3 and export_receipt_serial==1,"Retired export notices cannot populate system chat or update the receipt count")
+		gameplay_ui=null; export_ui.free()
 	failure_check(refusal_messages.is_empty() and observed_sends.is_empty() and native_clock_runtime==null and peer.get_status()==StreamPeerTCP.STATUS_NONE,"Actual receive tests emit no refusals/transport messages and start no services")
-	var result: Dictionary={"success":failure_failures.is_empty(),"checks":failure_checks,"failures":failure_failures,"sourceConnection":session_connection,"scope":"Actual startup-suppressed SessionWorld receive_profiled/accept_connection/lobby/reset route. Inert view adapters observe calls only; no real Browser rendering, pointer readiness, transport, server, install/profile/key/native build/GPU."}
+	var result: Dictionary={"success":failure_failures.is_empty(),"checks":failure_checks,"failures":failure_failures,"sourceConnection":session_connection,"scope":"Startup-suppressed SessionWorld receive, lobby and reset routes with view adapters. Export feedback uses the installed TLK and system-chat owner when --install is supplied. Transport and rendering are checked separately."}
 	server_browser.free();character_lobby.free();render_menu.free();label.free()
 	server_browser=null;character_lobby=null;render_menu=null;label=null;catalog=null;render_pool.clear()
 	var file:=FileAccess.open(output,FileAccess.WRITE);file.store_string(JSON.stringify(result,"\t"));file.close()

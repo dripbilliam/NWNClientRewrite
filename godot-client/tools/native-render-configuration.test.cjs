@@ -24,7 +24,7 @@ test('Ordinary launches select separate rendering with the current standard runt
 });
 test('Normal gameplay keeps the user-validated lighting chain and CX particles together',()=>{
  const config=select();
- assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-surface-output=true','--native-postprocess-mask=28','--native-postprocess-midpoint=0.4','--native-postprocess-intensity=0.15','--native-postprocess-vibrance=0.7']);
+ assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-max-lights-preference=true','--native-surface-output=true','--native-postprocess-mask=29','--native-postprocess-midpoint=0.4','--native-postprocess-intensity=0.15','--native-postprocess-vibrance=0.7','--native-postprocess-preferences=mask,midpoint,intensity,vibrance,force_pass,dof']);
  assert.deepEqual(config.environment,{NWN_PARTICLE_PRESENTATION:'cx',NWN_PARTICLE_LIGHTING:'pooled'});
  assert.equal(config.summary.profile,'gameplay');assert.equal(config.summary.selection,'normal gameplay');
  assert.equal(config.summary.engine,'godot-forward-plus');
@@ -65,18 +65,20 @@ test('Previous explicit enhanced-only research is preserved and labelled custom'
 });
 test('Historical full-scene research keeps its original gamma-only tonal inputs',()=>{
  const config=select({}, {NWN_NATIVE_LIGHTING:'enhanced',NWN_NATIVE_LIGHT_HISTORY:'1',NWN_NATIVE_SURFACE_OUTPUT:'true',NWN_PARTICLE_PRESENTATION:'shared',NWN_PARTICLE_LIGHTING:'pooled'});
- assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-surface-output=true']);assert.deepEqual(config.environment,{NWN_PARTICLE_PRESENTATION:'shared',NWN_PARTICLE_LIGHTING:'pooled'});assert.equal(config.summary.postprocess.mask,16);
+ assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-max-lights-preference=true','--native-surface-output=true']);assert.deepEqual(config.environment,{NWN_PARTICLE_PRESENTATION:'shared',NWN_PARTICLE_LIGHTING:'pooled'});assert.equal(config.summary.postprocess.mask,16);
 });
 test('Explicit command arguments keep precedence over historical environment flags',()=>{
  const config=select({'native-lighting':'enhanced','native-light-history':'1','native-surface-output':'true'}, {NWN_NATIVE_LIGHTING:'godot',NWN_NATIVE_LIGHT_HISTORY:'0',NWN_NATIVE_SURFACE_OUTPUT:'false'});
- assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-surface-output=true']);assert.equal(config.summary.light_history,true);assert.equal(config.summary.surface_output,true);
+ assert.deepEqual(config.arguments,['--native-lighting=enhanced','--native-light-history','--native-max-lights=32','--native-max-lights-preference=true','--native-surface-output=true']);assert.equal(config.summary.light_history,true);assert.equal(config.summary.surface_output,true);
 });
 test('Tonal options and gamma are forwarded without inventing a brightness override',()=>{
  assert.equal(select().summary.gamma,undefined);
  const config=select({'render-profile':'gameplay','native-postprocess-mask':'28','native-postprocess-intensity':'.35','native-gamma':'2.4'}, {NWN_NATIVE_POSTPROCESS_MIDPOINT:'.4',NWN_NATIVE_POSTPROCESS_VIBRANCE:'.7'});
  for(const arg of ['--native-postprocess-mask=28','--native-postprocess-midpoint=0.4','--native-postprocess-intensity=0.35','--native-postprocess-vibrance=0.7','--native-gamma=2.4'])assert.ok(config.arguments.includes(arg));
+ assert.ok(config.arguments.includes('--native-postprocess-preferences=force_pass'));
+ assert.ok(select({'native-postprocess-intensity':'.35'}).arguments.includes('--native-postprocess-preferences=mask,midpoint,vibrance,force_pass,dof'));
  assert.equal(config.summary.gamma,2.4);
- assert.deepEqual(select().summary.postprocess,{mask:28,midpoint:.4,intensity:.15,vibrance:.7});
+ assert.deepEqual(select().summary.postprocess,{mask:29,midpoint:.4,intensity:.15,vibrance:.7});
 });
 test('Incompatible lighting combinations fail explicitly instead of quietly selecting a dark fallback',()=>{
  for(const args of [{'render-profile':'gameplay','native-lighting':'godot'},{'native-light-history':'1'},{'native-lighting':'enhanced','native-surface-output':'true'}])assert.throws(()=>select(args),/requires enhanced lighting/);
@@ -87,7 +89,8 @@ test('Invalid profiles, particle modes and gamma are rejected before spawning an
  for(const gamma of ['', 'NaN','Infinity','-1','1001'])assert.throws(()=>select({'native-gamma':gamma}),/Invalid native gamma/);
 });
 test('Unsupported tonal stages and invalid color values cannot reach the native renderer',()=>{
- for(const value of ['1','32','-1','1.5','NaN'])assert.throws(()=>select({'native-postprocess-mask':value}),/Invalid native postprocess mask/);
+ assert.equal(select({'native-postprocess-mask':'61'}).summary.postprocess.mask,61);
+ for(const value of ['2','64','-1','1.5','NaN'])assert.throws(()=>select({'native-postprocess-mask':value}),/Invalid native postprocess mask/);
  for(const field of ['midpoint','intensity','vibrance'])for(const value of ['','NaN','Infinity','1e100'])assert.throws(()=>select({['native-postprocess-'+field]:value}),/Invalid native postprocess/);
 });
 test('Diagnostic configuration excludes unrelated environment and account values',()=>{
@@ -97,6 +100,8 @@ test('Diagnostic configuration excludes unrelated environment and account values
 test('Actual child receives the original32-light default; explicit diagnostic limits remain available',()=>{
  const normal=select();assert.equal(normal.summary.maximum_lights,32);
  const custom=select({'native-max-lights':'128'});assert.equal(custom.summary.maximum_lights,128);assert.equal(custom.summary.profile,'custom');
+ assert.ok(!custom.arguments.includes('--native-max-lights-preference=true'));
+ assert.ok(!select({}, {NWN_NATIVE_MAX_LIGHTS:'32'}).arguments.includes('--native-max-lights-preference=true'));
  const child=spawnSync(process.execPath,['-e','process.stdout.write(JSON.stringify(process.argv.slice(1)))','--',...custom.arguments],{encoding:'utf8',windowsHide:true});
  assert.equal(child.status,0,child.stderr);assert.ok(JSON.parse(child.stdout).includes('--native-max-lights=128'));
  assert.equal(select({'render-profile':'gameplay'},{NWN_NATIVE_MAX_LIGHTS:'128'}).summary.maximum_lights,32);

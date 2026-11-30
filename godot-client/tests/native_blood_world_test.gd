@@ -45,7 +45,7 @@ func run() -> void:
 	var expected:=str(Query.query(owner.tables.visualeffects,low,"Imp_Impact_Node","string").value).to_lower()
 	check(blood.hp_defaults.maximum==1 and slots[0].resource==expected and blood.stats.failed==0,"Original private constructor selects the low-violence medium effect")
 	check(object==private_before and not object.replicated.has("hitPoints"),"Undisclosed NPC HP stays absent from authoritative data")
-	world.set_meta("native_gore",2); check(blood.gore()==2,"World inherits full blood selection from native Graphics preference")
+	world.set_meta("native_gore",2); check(blood.gore()==2,"World inherits the stock Special violence level")
 	object.nativeLifetime=2; await settle_retirement()
 	check(blood.owners.is_empty() and refs[2].get_ref()==null,"Canonical creature reuse destroys the old three-slot model owner")
 	blood.receive(world.controlled_id,record,[1,0,0],"impact"); object.nativeLifetime=3; blood.advance()

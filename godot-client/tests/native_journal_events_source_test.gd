@@ -9,6 +9,18 @@ class InventoryFrameOwner extends Node:
 var journal
 func journal_requests() -> Array:
 	return requests.filter(func(message):return message.get("kind")=="native-panel" and message.get("panel")=="journal")
+func selected_sort(skin) -> Array[int]:
+	var selected: Array[int]=[]
+	for mode in 3:
+		if skin.sort_controls[mode].button_pressed: selected.append(mode)
+	return selected
+func sort_order(skin) -> Array:
+	var keys: Array=journal.state.entries.map(func(row):return row.key)
+	var titles: Array=skin.row_controls.map(func(row):return row.label.get_parsed_text())
+	return [keys,titles]
+func quest_row(key: String,title: String,date: int,priority: int,completed: bool=false) -> Array:
+	return [key,{"tag":key,"title":{"text":title},"description":{"text":"Current journal body"},
+		"date":date,"time":420000,"priority":priority,"completed":completed,"isQuest":true}]
 func key_input(code: int) -> void:
 	for pressed in [true,false]:
 		var event:=InputEventKey.new(); event.keycode=code; event.physical_keycode=code; event.pressed=pressed; surface.push_input(event,true); await process_frame
@@ -39,7 +51,13 @@ func exercise_journal(options: Dictionary) -> Dictionary:
 	journal=Journal.new(); ui.controls.add_child(journal); journal.setup(str(options.report)+".layout.cfg"); desktop.journal=journal; journal.request.connect(desktop.input_request); desktop.request.connect(func(message):requests.append(message.duplicate(true)))
 	var skin:=JournalFrame.new(); desktop.add_child(skin); desktop.journal_frame=skin; skin.configure(desktop,catalog,str(options.report).get_base_dir().path_join("model-cache"))
 	var actor:={"id":42,"objectType":5,"areaId":55,"replicated":{"name":{"text":"Source journal fixture"}}}
-	var data:={"entries":[["quest",{"tag":"quest","title":{"text":"Received quest"},"description":{"text":"Current journal body"},"date":450270,"time":420000,"priority":5,"completed":false,"isQuest":true}]],"worldEntries":[],"loaded":true}
+	var data:={"entries":[
+		quest_row("quest","Received quest",450270,5),
+		quest_row("amber","Amber lead",450265,0),
+		quest_row("zebra","Zebra gate",450272,3),
+		quest_row("done_amber","Finished amber",450267,2,true),
+		quest_row("done_zebra","Finished zebra",450271,1,true)
+	],"worldEntries":[],"loaded":true}
 	var original:=data.duplicate(true); desktop.objects={42:actor}; desktop.generation=1; desktop.area_id=55; desktop.actor_id=42; desktop.state={"journal":data,"module":{"minutesPerHour":5}}; ui.text.objects=desktop.objects
 	await key_input(KEY_J)
 	if not check(journal.wanted and journal_requests().size()==1,"Real J key opens the native journal with one logical transition"): return {}
@@ -50,12 +68,41 @@ func exercise_journal(options: Dictionary) -> Dictionary:
 	if not check(skin.layout_ready and skin.failure.is_empty(),"Native asset service decodes installed journal models/GUI: "+skin.failure): return {"skin":skin.snapshot()}
 	await frames(5)
 	check(not journal.window_column.visible and journal.size.distance_to(Vector2(360,460))<0.01,"Actual original journal geometry replaces the prototype control layout")
-	check(skin.models.size()==JournalPlan.RESOURCES.size()+4 and skin.row_controls.size()==1,"Original journal components, utility and scroll models create the real row controls")
+	check(skin.models.size()==JournalPlan.RESOURCES.size()+4 and skin.row_controls.size()==3,"Original journal components, utility and scroll models create the real row controls")
 	check(skin.title.get_meta("native_font_applied","")==JournalPlan.FONT and art.calls>0,"Controlled fonts/rasters bind through the actual source painter")
 	check(painter.button_geometry.has(journal.close_button.get_instance_id()),"Journal close uses its installed source button geometry")
 	var count:=journal_requests().size(); var view: int=journal.view_id
 	journal.open(); journal.hide(); journal.open(); desktop.refresh_journal(0); await frames()
 	check(journal_requests().size()==count and journal.journal_lifetime==first_lifetime and journal.view_id>view,"Repeated open/show and journal refresh preserve the logical owner without another GUI transition")
+	check(selected_sort(skin)==[0],"The initial Active page selects Date after refresh")
+	var active_orders: Array=[
+		[["zebra","quest","amber"],["Zebra gate","Received quest","Amber lead"]],
+		[["amber","quest","zebra"],["Amber lead","Received quest","Zebra gate"]],
+		[["amber","zebra","quest"],["Amber lead","Zebra gate","Received quest"]]
+	]
+	var observed_orders: Array=[]
+	for mode in [0,1,2]:
+		if mode!=0: await click(skin.sort_controls[mode])
+		check(skin.model.modes[0]==mode and selected_sort(skin)==[mode],"Active selects exactly one sort mode %d"%mode)
+		var order:=sort_order(skin)
+		observed_orders.append(order)
+		check(order==active_orders[mode],"Active model keys and rendered titles match sort mode %d"%mode)
+		var sort_view: int=journal.view_id
+		await click(skin.sort_controls[mode])
+		check(skin.model.modes[0]==mode and selected_sort(skin)==[mode] and journal.view_id==sort_view,"Repeated sort click retains selected mode %d without a refresh"%mode)
+		check(sort_order(skin)==order,"Repeated sort click preserves Active model and rendered order %d"%mode)
+		desktop.refresh_journal(0); await frames()
+		check(selected_sort(skin)==[mode] and sort_order(skin)==order,"Active refresh restores its sort selection and row order %d"%mode)
+	var completed_date: Array=[["done_zebra","done_amber"],["Finished zebra","Finished amber"]]
+	var completed_name: Array=[["done_amber","done_zebra"],["Finished amber","Finished zebra"]]
+	await click(journal.tabs[1])
+	check(journal.page==1 and selected_sort(skin)==[0] and sort_order(skin)==completed_date,"Completed starts with its own Date selection and order")
+	await click(skin.sort_controls[1])
+	check(skin.model.modes==[2,1] and selected_sort(skin)==[1] and sort_order(skin)==completed_name,"Completed changes sort and row order independently of Active")
+	await click(journal.tabs[0])
+	check(journal.page==0 and selected_sort(skin)==[2] and sort_order(skin)==active_orders[2],"Active restores its Priority selection and order on return")
+	await click(journal.tabs[1])
+	check(journal.page==1 and selected_sort(skin)==[1] and sort_order(skin)==completed_name,"Completed restores its Name selection and order on return")
 	await click(journal.tabs[1]); await click(journal.tabs[0])
 	check(journal.page==0 and journal_requests().size()==count,"Actual original page tabs do not notify journal open/close")
 	await click(journal.close_button)
@@ -85,4 +132,4 @@ func exercise_journal(options: Dictionary) -> Dictionary:
 	count=journal_requests().size(); desktop.closed=true; journal.close_journal(); journal.open(); check(journal_requests().size()==count,"Closed Desktop command owner rejects late journal boundaries"); desktop.closed=false
 	var model_hashes: Dictionary={}
 	for name in JournalPlan.RESOURCES: model_hashes[name]=digest(catalog.read_resource(name,2002))
-	return {"models":model_hashes,"physical_keyboard":true,"physical_close_pointer":true,"raster":"Controlled8x8RGBA8","font":"Godot fallback; original named bindings preserved","pair_ms":{"p50":samples[99],"p95":samples[189],"max":samples.back(),"count":samples.size()},"skin":skin.snapshot()}
+	return {"models":model_hashes,"physical_keyboard":true,"physical_close_pointer":true,"raster":"Controlled8x8RGBA8","font":"Godot fallback; original named bindings preserved","active_sort_orders":observed_orders,"pair_ms":{"p50":samples[99],"p95":samples[189],"max":samples.back(),"count":samples.size()},"skin":skin.snapshot()}

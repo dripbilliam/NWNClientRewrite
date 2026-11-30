@@ -96,6 +96,38 @@ test('late server name resolution retains an actively selected allowed local cha
 test('export persists a character and normal disconnect passes the chosen save policy',async()=>{
  const options=[],f=fixture({disconnect:async value=>{options.push(value);f.sessions[0].state('closed');}});await f.join();f.sessions[0].state('playing');await f.lobby.export({connection:1});assert.equal(f.lobby.vaultId,'saved-id');assert.ok(f.events.some(e=>e.kind==='character-saved'));await f.lobby.leave({connection:1,saveCharacter:true});assert.equal(options.length,1);assert.equal(options[0].saveCharacter,true);assert.equal(options[0].targetSession,f.sessions[0]);
 });
+test('standalone Save Character reports pending, verified receipt and failure in the current session',async()=>{
+ const saved=later(),failed=later();let calls=0;
+ const f=fixture({local:false,save:()=>++calls===1?saved.promise:failed.promise});
+ const notices=()=>f.events.filter(e=>e.kind.startsWith('character-export')||e.kind==='character-saved').map(e=>e.kind);
+ await f.join();
+ await assert.rejects(f.lobby.export({connection:1}),/unavailable/);
+ assert.deepEqual(notices(),[]);
+ f.sessions[0].state('playing');
+ const first=f.lobby.export({connection:1});
+ await assert.rejects(f.lobby.export({connection:1}),/unavailable/);
+ assert.deepEqual(notices(),['character-export-pending']);
+ assert.equal(calls,1);
+ saved.resolve({id:'persisted',name:'Owned fixture'});await first;
+ assert.deepEqual(notices(),['character-export-pending','character-saved']);
+ assert.equal(f.lobby.vaultId,'persisted');
+ const retry=f.lobby.export({connection:1});
+ failed.reject(Error('Export refused'));await assert.rejects(retry,/Export refused/);
+ assert.deepEqual(notices(),['character-export-pending','character-saved','character-export-pending','character-export-failed']);
+ assert.equal(f.lobby.vaultId,'persisted');
+ assert.equal(f.lobby.phase,'playing');
+ assert.equal(f.lobby.busy,false);
+});
+test('closing a pending export cannot announce success or failure in a later session',async()=>{
+ const saved=later(),f=fixture({save:()=>saved.promise});await f.join();f.sessions[0].state('playing');
+ const first=f.lobby.export({connection:1});
+ await f.lobby.leave({connection:1,saveCharacter:false});await f.join();
+ saved.reject(Error('Connection closed'));await assert.rejects(first,/Connection closed/);
+ assert.ok(f.events.some(e=>e.kind==='character-export-pending'&&e.connection===1));
+ assert.ok(!f.events.some(e=>['character-export-failed','character-saved'].includes(e.kind)));
+ assert.equal(f.lobby.vaultId,null);
+ assert.equal(f.lobby.busy,false);
+});
 test('area generation alone cannot authorize input from a previous connection',()=>{
  const current={connection:3,areaId:2147483649,generation:1},message={...current,kind:'walk',position:[3,0,-5]};assert.doesNotThrow(()=>protocol.validateCommand(message,current));assert.throws(()=>protocol.validateCommand({...message,connection:1},current),/Stale/);
 });

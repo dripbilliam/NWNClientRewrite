@@ -69,6 +69,21 @@ func run() -> void:
 		check(programs.size()==1 and sky.snapshot().glb_imports==0 and sky.snapshot().table_reads==1,"All native phases share one shader and use zero GLB imports")
 		day=await pixel(); fields.dc=true; area.receive({"revision":2,"state":state}); area.advance(0); night=await pixel()
 		check(Vector3(day.r,day.g,day.b).length()>.03 and Vector3(day.r-night.r,day.g-night.g,day.b-night.b).length()>.02,"Actual original day/night models reach distinct GPU pixels")
+		var range_before: Dictionary=area.range_state.duplicate()
+		area.set_sky_boxes_enabled(false)
+		check(sky.configured and sky.requested_id==0 and sky.instances.is_empty() and sky.horizon.is_empty(),"Disabling removes the active phase and horizon geometry")
+		check(camera.far==range_before.far-90.0 and area.range_state.start==range_before.start and area.range_state.end==range_before.end,"Disabling removes only the extra camera range, keeping the authored fog band")
+		var without_sky:=await pixel()
+		check(Vector3(night.r-without_sky.r,night.g-without_sky.g,night.b-without_sky.b).length()>.02,"The actual sky pixel is replaced by the area clear color")
+		fields.e0=6
+		check(area.receive({"revision":3,"state":state}) and area.source.fields.e0==6 and sky.requested_id==0 and sky.pending.is_empty(),"A new authored sky ID does not start asset work while disabled")
+		area.set_sky_boxes_enabled(true)
+		check(await wait_sky(sky,6),"Re-enabling selects the latest authored sky ID")
+		area.advance(0)
+		check(camera.far==range_before.far and sky.horizon=="skyfade1" and sky.table_reads==1,"Re-enabling restores the camera allowance and horizon using the resident table")
+		fields.e0=1
+		area.receive({"revision":4,"state":state})
+		check(await wait_sky(sky,1),"Normal area updates still replace the active sky")
 		camera.position=Vector3(40,15,20); area.advance(0); check(sky.global_position==camera.global_position,"Native sky remains camera-centered independently of area coordinates")
 		var identity: int=sky.instances[sky.phases[0]].get_instance_id(); sky.select_sky(255)
 		for n in 6: await process_frame

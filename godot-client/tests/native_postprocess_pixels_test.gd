@@ -39,7 +39,7 @@ func run() -> void:
 					observations.append({"mask":mask,"lights":int(frame[3]),"gamma":value,"actual":[actual.r,actual.g,actual.b],"expected":Array(expected.slice(0,3)),"midpoint":expected[3],"max_error":error})
 	var state: Dictionary=gamma.effect.postprocess_state();var invalid: PackedFloat32Array=frames[0].duplicate();invalid[3]=129
 	check(not gamma.effect.publish_postprocess_frame(invalid,int(state.revision)),"Oversized native admitted-light packets are rejected")
-	check(not gamma.effect.set_postprocess({"mask":1}) and gamma.effect.postprocess_state()==state,"Unsupported spatial stage cannot silently replace a working color chain")
+	check(not gamma.effect.set_postprocess({"mask":2}) and gamma.effect.postprocess_state()==state,"Unsupported depth-of-field stage cannot silently replace a working color chain")
 	check(not gamma.effect.set_postprocess({"mask":4,"intensity":INF}) and gamma.effect.postprocess_state()==state,"Nonfinite settings cannot poison the working chain")
 	check(gamma.effect.set_postprocess({"mask":8,"vibrance":.7}),"Vibrance-only selection prepares without a scene-light scan")
 	check(not gamma.effect.publish_postprocess_frame(frames[0],int(state.revision)),"Stale scene publication cannot rewrite new options")

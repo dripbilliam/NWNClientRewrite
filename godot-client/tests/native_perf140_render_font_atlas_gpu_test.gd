@@ -104,7 +104,7 @@ func run() -> void:
 	# free. The queued upload must own its independent Image, not this object.
 	var last_glyph := ts.font_get_glyph_index(font,24,90,0); ts.font_render_glyph(font,size,last_glyph)
 	var gate := block_render(); ts.font_get_glyph_texture_rid(font,size,last_glyph)
-	var last_image := ts.font_get_texture_image(font,size,0); var weak := weakref(last_image); last_image=null
+	var last_image := ts.font_get_texture_image(font,size,0); var weak: WeakRef = weakref(last_image); last_image=null
 	ts.free_rid(font); bytes=PackedByteArray()
 	check(weak.get_ref()==null,"freed font releases canonical Image while queued upload owns snapshot")
 	release_render(gate); await completed_draw(fence)

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {NativeMessageReader} from '../src/native_message.js';
+import {NativeMessageReader,NativeMessageWriter} from '../src/native_message.js';
 import {readObjectUpdates} from '../src/network_object_updates.js';
 import {loadNetworkObjectRules} from '../src/network_object_rules.js';
 import {decodeServerGameMessage,clientAreaReadyRequest} from '../src/network_game_messages.js';
@@ -29,6 +29,34 @@ test('48 original UpdateObject executions decode exactly like native scalar/rang
  const fixture=load('native-network-object-delta-observations');assert.equal(fixture.target,target);assert.equal(fixture.cases.length,48);
  for(const c of fixture.cases){const {r,errors}=reader(c.packet,c.format),d=readObjectUpdates(r,{clientBuild:build});assert.equal(d.complete,true);assert.equal(d.records.length,1);const record=d.records[0];assert.equal(record.action,'update');assert.equal(record.id,0x80123456);assert.equal(record.objectType,9);assert.equal(record.mask,c.mask);
   const observed={...record.state};if(observed.orientation)observed.orientation=observed.orientation.vector;assert.deepEqual(observed,c.observed);assert.equal(r.messageReadOverflow(),0);assert.equal(r.messageReadUnderflow(),0);assert.deepEqual(errors,[]);
+ }
+});
+
+test('replicated misc fields preserve authored highlight RGB and its reset sentinel',()=>{
+ const world=new NetworkWorld(),id=0x80123456,objectType=9;
+ world.apply({kind:'object-updates',records:[{action:'create',id,objectType,state:{appearance:1}}]});
+ const object=world.registry.get(id);
+ for(const rgb of [[0,.5,1],[-1,-1,-1]]){
+  const writer=new NativeMessageWriter(1);
+  writer.create(64,0xffffffff,1);
+  writer.setPrefix(Uint8Array.of(80,5,1));
+  writer.writeByte('U'.charCodeAt(0));
+  writer.writeByte(objectType);
+  writer.writeObjectIdClient(id);
+  writer.writeDword(0x400000);
+  for(const component of rgb)writer.writeFloat(component);
+  writer.writeInt(19);
+  writer.writeBool(false);
+  writer.writeInt(0);
+  writer.writeInt(0);
+  writer.writeStringBytes(new Uint8Array(0));
+  const message=decodeServerGameMessage(writer.getWriteMessage().data,{clientBuild:build});
+  assert.equal(message.complete,true);
+  assert.deepEqual(message.records[0].state.light.position,rgb);
+  world.apply(message);
+  assert.equal(world.registry.get(id),object);
+  assert.deepEqual(object.replicated.light.position,rgb);
+  assert.equal(object.replicated.light.field260,19);
  }
 });
 

@@ -302,9 +302,12 @@ func entry_menu_check() -> bool:
 	var view=menu.native_frame
 	if not check(not menu.fallback.visible and view.buttons.has("savecharbutton") and not view.buttons.savecharbutton.disabled,"Live original Export control is available in its received connection context"): return false
 	view.buttons.gamebutton.pressed.emit()
-	if not check(session.render_settings.visible and not menu.panel.visible,"Live Game Options opens the current native child settings page"): return false
-	session.render_settings.close_button.pressed.emit()
-	if not check(menu.panel.visible and not session.render_settings.visible,"Closing the real settings page restores the original Options parent"): return false
+	var options=session.stock_options
+	if not check(options.visible and not menu.panel.visible,"Live Game Options opens the categorized child settings page"): return false
+	options.controls.categories.current_tab=6
+	if not check(session.render_settings.tabs.is_visible_in_tree(),"The Client Options category contains the live settings controls"): return false
+	options.close_button.pressed.emit()
+	if not check(menu.panel.visible and not options.visible,"Closing the categorized settings page restores the original Options parent"): return false
 	if not await video_menu_check(menu): return false
 	if not await key_menu_check(menu): return false
 	check(view.buttons.savebutton.disabled and view.buttons.loadbutton.disabled,"Joining a loopback original server does not fabricate local-host Save/Load privileges")
@@ -319,12 +322,18 @@ func entry_menu_check() -> bool:
 	view.buttons.savecharbutton.pressed.emit()
 	if not check(not menu.panel.visible,"Live original Export click dismisses only the menu"): return false
 	if not await wait_for(func():return session.export_receipt_serial==before+1 and not session.character_lobby.state.get("busy",true),"Original Export control receives a real original-server BIC save acknowledgment",25): return false
-	check(ui.chat.rows.any(func(row):return bool(row.get("system",false)) and str(row.get("text","")).begins_with("Character exported:")),"Export completion produces native system feedback after actual persistence")
+	var reply: String=ui.text.raw({"strRef":0x2899})
+	check(ui.chat.rows.any(func(row):return bool(row.get("system",false)) and row.get("text","")==reply),"Export completion produces stock system feedback after actual persistence")
 	menu.open(true); view.buttons.resumegamebutton.pressed.emit()
 	return check(not menu.panel.visible and session.character_lobby.state.get("connected",false),"Live Resume returns to the same authoritative world")
 func run(owner) -> void:
 	session=owner; ui=session.gameplay_ui; desktop=ui.desktop; epoch=session.epoch
 	if not await wait_for(func():return ui.tables_ready,"Native original tables ready"): complete(); return
+	if session.args.has("actions-nui-observer-version"):
+		var script := load("res://tests/native_live_nui_observer_probe.gd")
+		if check(script is GDScript,"The isolated NUI observer probe is available"):
+			await script.new().run(self,str(session.args["actions-nui-observer-version"]))
+		complete(); return
 	if session.args.get("actions-special-attack-check","")=="true":
 		var particles_before: bool=session.particle_visibility.enabled; session.particle_visibility.set_enabled(true)
 		if session.args.get("actions-special-attack-kind","")=="ki" and is_instance_valid(session.frame_profile): await impact_profile_check()
@@ -342,13 +351,17 @@ func run(owner) -> void:
 		elif is_instance_valid(session.frame_profile): await heal_profile_check()
 		else: await effects_check()
 		session.particle_visibility.set_enabled(particles_before); complete(); return
+	# The combat probe waits for its own controlled model and spellbook. It
+	# does not need a headless inventory icon draw or character sheet.
+	if session.args.get("actions-combat-presentation-check","")=="true":
+		await preload("res://tests/native_live_combat_presentation_probe.gd").new().run(self)
+		complete(); return
 	if not ui.inventory.ui.wanted: ui.inventory.ui.open()
 	if not desktop.sheet.wanted: desktop.sheet.open()
 	if not await wait_for(func():return ui.inventory.views.size()>0 and current().get("inventoryStats",{}).has("fields70"),"Inventory and record receive authoritative data"): complete(); return
 	if session.args.get("actions-quickbar-check","")=="true":await preload("res://tests/native_live_quickbar_probe.gd").new().run(self);complete();return
 	if session.args.get("actions-polymorph-check","")=="true":await preload("res://tests/native_live_polymorph_probe.gd").new().run(self);complete();return
 	if session.args.get("actions-world-radial-check","")=="true":await preload("res://tests/native_live_world_radial_probe.gd").new().run(self);complete();return
-	if session.args.get("actions-combat-presentation-check","")=="true":await preload("res://tests/native_live_combat_presentation_probe.gd").new().run(self);complete();return
 	if session.args.get("actions-npc-combat-check","")=="true":await preload("res://tests/native_live_npc_combat_probe.gd").new().run(self);complete();return
 	if session.args.get("actions-associate-record-check","")=="true":await preload("res://tests/native_live_associate_record_probe.gd").new().run(self);complete();return
 	if session.args.get("actions-nui-check","")=="true": await nui_check(); complete(); return

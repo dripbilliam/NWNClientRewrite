@@ -143,12 +143,36 @@ func run() -> void:
 	await process_frame
 	var toolbar = manager.windows[1000]; var slot = toolbar.nodes[9002]
 	check(toolbar.header_height == 0 and toolbar.body.size.y == 50 and slot.widget.size.y == 48 and toolbar.get_global_rect().encloses(slot.widget.get_global_rect()), "A titleless 50-pixel toolbar displays the entire 48-pixel button without header clipping")
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_size = root.size
+	root.content_scale_factor = 1.3
+	await process_frame
+	await process_frame
+	check(root.get_visible_rect().encloses(toolbar.get_global_rect()), "Applying 130 percent scale to an open toolbar keeps it inside the logical viewport")
+	var canvas_scale: Vector2 = (root.get_final_transform() * toolbar.get_global_transform()).get_scale()
+	observations.scale = {"toolbar": str(toolbar.get_global_rect()), "viewport": str(root.get_visible_rect()), "canvas": str(canvas_scale)}
+	check(toolbar.size == Vector2(600, 50) and is_equal_approx(canvas_scale.x, 1.3), "NUI keeps authored logical dimensions and scales the canvas once")
+	check(manager.blocks_pointer(slot.get_global_rect().get_center()), "Scaled NUI button still captures its logical pointer position")
+	root.content_scale_factor = 1.0
+	await process_frame
 	toolbar.state.acceptsInput = false; manager.input_policy(toolbar, false)
 	check(not manager.blocks_pointer(slot.get_global_rect().get_center()) and slot.widget.mouse_filter == Control.MOUSE_FILTER_IGNORE, "A passive server window and its descendants pass world clicks through")
 	manager.receive({"kind": "nui-remove", "windowId": 1000})
 	manager.receive({"kind": "nui-remove", "windowId": window.window_id}); await process_frame
 	check(manager.windows.is_empty(), "Server window removal retires native controls")
 	await exercise_choices(manager, sent)
+	var shared := ImageTexture.create_from_image(Image.create_empty(8, 8, false, Image.FORMAT_RGBA8))
+	var canvas := Control.new()
+	manager.add_child(canvas)
+	manager.native_image_regions[1900] = {"x": 0, "y": 0, "w": 8, "h": 4}
+	manager.native_image_regions[1901] = {"x": 0, "y": 4, "w": 8, "h": 4}
+	manager.wait_for_native_image(1900, canvas)
+	manager.wait_for_native_image(1900, canvas)
+	check(manager.image_waiters[1900].size() == 1, "A canvas registers one redraw per pending image")
+	manager.publish_native_image(1900, shared)
+	manager.publish_native_image(1901, shared)
+	check(manager.resources[1900] == manager.resources[1901] and manager.image_waiters.is_empty() and not manager.resources_dirty, "Native image regions share one texture and avoid a full skin/layout refresh")
+	shared = null
 	manager.reset(); await process_frame; await process_frame
 	check(int(manager.retired_state().windows) == 0 and int(manager.retired_state().resources) == 0, "Reset releases old native windows and decoded image resources")
 	manager.free(); overlay.free(); await process_frame

@@ -77,12 +77,21 @@ func run() -> void:
 	var records: Array=[]
 	if is_instance_valid(summary.detail) and frame.layout_ready:
 		Text.set_text(summary.detail,{"text":"Nibs\nUninjured"})
-		sheet.receive({"kind":"sheet-view","viewId":1,"page":0,"model":{"identity":1,"name":"Font gate","details":[{"label":"","parts":[{"text":"Nibs\nUninjured"}]}],"abilities":[],"classes":[]}})
+		sheet.receive({"kind":"sheet-view","viewId":1,"page":0,"model":{"identity":1,"name":"Font gate","details":[{"label":"","parts":[{"text":"Nibs\nUninjured"}]}],"abilities":[{"key":"Str","score":16,"modifier":3}],"classes":[]}})
 		check(await wait_for(func():return fonts.fonts.has("ttf fnt_default 14") and fonts.fonts.has("fnt_galahad14")),"Actual font worker publishes source TTF and original bitmap font")
 		await process_frame; await process_frame
 		if fonts.fonts.has("ttf fnt_default 14"):
 			records.append(inspect_text(summary.detail,fonts,"ttf fnt_default 14")); records.append(inspect_text(sheet.active_scrolls.details.get_child(0),fonts,"ttf fnt_default 14"))
 			check(records[0].font_id==records[1].font_id and fonts.builds.filter(func(value):return value.name=="ttf fnt_default 14").size()==1,"Both real source views share exactly one owner font publication")
+			check(records[1].content_height==40 and frame.bars[0].line_step==20,"The in-game sheet lays out two original 20-pixel rows and scrolls in the same units")
+		check(sheet.heading.text=="Character Record, Font gate" and sheet.heading.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and frame.labels.strlabel.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and frame.labels.strscore.horizontal_alignment==HORIZONTAL_ALIGNMENT_CENTER,"The title and ability caption alignment match the in-game record")
+		frame.set_large_dialog_font(true)
+		check(await wait_for(func():return fonts.fonts.has("ttf fnt_default_hr 16")),"The open sheet requests the other original dialog font when the preference changes")
+		await process_frame
+		var large: RichTextLabel=sheet.active_scrolls.details.get_child(0)
+		check(large.get_theme_font("normal_font")==fonts.fonts.get("ttf fnt_default_hr 16") and large.get_theme_font_size("normal_font_size")==16 and large.get_content_height()==40,"Large dialog font changes the face and height while retaining original row spacing")
+		frame.set_large_dialog_font(false)
+		check(sheet.active_scrolls.details.get_child(0).get_theme_font_size("normal_font_size")==14,"Switching back uses the cached regular dialog font")
 		check(summary.labels.title.get_meta("native_font_applied","")=="fnt_galahad14" and fonts.metrics.fnt_galahad14.mode=="bitmap","Unrelated original bitmap typography retains its original source path")
 	var label:=Label.new(); surface.add_child(label); fonts.bind(label,"ttf fnt_default 28")
 	check(await wait_for(func():return fonts.fonts.has("ttf fnt_default 28")),"Independent requested-height28 cache publishes")

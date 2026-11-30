@@ -51,12 +51,16 @@ func run() -> void:
 	var registry:=Registry.new();root.add_child(registry)
 	var request:={"post_window":true,"measurement_active":false,"expected_world_instance_id":world.get_instance_id(),"expected_generation":3,"expected_area_id":42,"connection_scope":"fixture","ids":[7,8]}
 	world.desired[7]={"object":{"id":7,"objectType":5,"areaId":42,"nativeLifetime":11,"replicated":{"position":[1.0,2.0,3.0],"visibility":[1,0,0]},"playerState":{"visibility":{"8":[1,1,0]}}}}
+	world.failed_objects[7]={"key":"actor-key","error":{"reason":"Model decode failed","model":"actor-model"}}
 	var result:=Trace.capture(world,registry,null,request)
 	check(result.status=="complete","cold query completes")
 	check(result.records.size()==2,"explicit missing entities retained")
 	check(result.records[0].received.visibility.value==[1,0,0],"raw triple preserved")
 	check(result.records[0].received.disclosure_lifetime.available==false,"missing lifetime explicit")
 	check(result.records[0].instance_present==false,"known unrendered entity retained")
+	var failure: Dictionary=result.records[0].admission.failure
+	check(failure.reason.value=="Model decode failed" and failure.model.value=="actor-model" and failure.key.value=="actor-key","Nested admission failure is exported with its key")
+	world.failed_objects.erase(7)
 	check(result.records[1].known_in_current_desired==false,"absent entity distinguished")
 	check(result.records[1].controlled_visibility.value==[1,1,0],"controlled perception retained")
 	check(safe(result),"detached values only")

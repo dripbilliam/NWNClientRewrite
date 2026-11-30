@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {NetworkWorld} from '../src/network_world.js';
 import {NetworkGameSession} from '../electron/network_game_session.mjs';
 import {decodeServerGameMessage} from '../src/network_game_messages.js';
-import {inventoryWindowRequest,inventoryPanelRequest} from '../src/network_player_requests.js';
+import {inventoryWindowRequest,inventoryPanelRequest,moveItemRequest} from '../src/network_player_requests.js';
 const INVALID=0x7f000000,PC=0xffffffff,NPC=0x80000002,OTHER=0x80000003,AREA=0x80000004;
 function world(){const w=new NetworkWorld();w.localObjectId=PC;w.areaId=AREA;for(const id of [PC,NPC,OTHER])w.registry.addObjectAtPos(id,{id,objectType:5,areaId:AREA});return w;}
 const status=(w,ownerId,open=true)=>w.apply({kind:'inventory-window-status',ownerId,open});
@@ -37,6 +37,70 @@ test('actual Session alternate paging sends original self=false and close retain
  assert.deepEqual(await s.inventoryPanel({...r,panel:1}),{sent:true});assert.deepEqual(sent.at(-1),[...inventoryPanelRequest({panel:1,self:false})]);assert.equal(s.world.inventories.get('r').entries.length,0);assert.equal(s.world.inventories.get('R').entries.length,1);
  assert.deepEqual(await s.inventoryWindow({...r,open:false}),{sent:true});assert.deepEqual(sent.at(-1),[...inventoryWindowRequest({ownerId:NPC,open:false})]);assert.equal(s.world.inventoryWindows.alternate.ownerId,NPC);assert.equal(s.world.inventoryWindows.alternate.open,false);assert.equal(s.world.inventoryWindows.alternate.source,'client-close');assert.deepEqual(s.world.registry.get(NPC),before);await assert.rejects(s.inventoryPanel({...r,panel:0}),/retired/);
 });
+test('combined backpack retains cached positions and applies replies during the page scan',async()=>{
+ const {s,peer,sent}=harness();
+ const inventory={areaId:AREA,areaGeneration:2,panel:0};
+ const openingItem=0x80000200,lastPageItem=0x80000205,removedItem=0x80000300;
+ const add=(id,x,y)=>({action:'inventory',channel:'R',operation:'A',id,x,y,item:{baseItem:1}});
+ s.world.applyObjectUpdates([add(openingItem,3,0),add(lastPageItem,0,30),add(removedItem,2,25)]);
+ const selected=[];
+ const snapshots=[];
+ let pendingPage=-1,updateScheduled=false;
+ peer.sendGameMessage=async packet=>{
+  pendingPage=sent.length;
+  sent.push([...packet]);
+  // The server keeps one selected panel until its next update. Sending
+  // back-to-back packets before this callback overwrites earlier selections.
+  if(updateScheduled)return;
+  updateScheduled=true;
+  setImmediate(()=>{
+   updateScheduled=false;
+   const page=pendingPage;
+   selected.push(page);
+   if(page===2)return;
+   const records=[add(openingItem+page,0,page*6)];
+   if(page===4)records.unshift({action:'inventory',channel:'R',operation:'D',id:removedItem});
+   s.world.applyObjectUpdates(records);
+   snapshots.push(s.world.inventories.get('R').entries.map(({id,x,y})=>[id,x,y]));
+   s.emit('message',{areaGeneration:2,message:{kind:'object-updates',records}});
+  });
+ };
+ const refresh=s.inventoryPanel({...inventory,allBackpackPages:true});
+ assert.deepEqual(s.world.inventories.get('R').entries.map(({id,x,y})=>[id,x,y]),[[openingItem,3,0],[lastPageItem,0,30],[removedItem,2,25]]);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(sent.length,2);
+ assert.deepEqual(snapshots[0],[[openingItem,0,0],[lastPageItem,0,30],[removedItem,2,25]]);
+ assert.deepEqual(await refresh,{sent:true});
+ assert.deepEqual(sent,Array.from({length:6},(_,panel)=>[...inventoryPanelRequest({panel})]));
+ assert.deepEqual(selected,[0,1,2,3,4,5]);
+ assert.deepEqual(s.world.inventories.get('R').entries.map(entry=>entry.y),[0,30,6,18,24]);
+ assert.equal(s.world.registry.get(removedItem).inventoryLocation,null);
+ assert.equal(s.listenerCount('message'),0);
+ status(s.world,NPC);
+ await assert.rejects(s.inventoryPanel({...request(s.world),panel:0,allBackpackPages:true}),/primary inventory/);
+ assert.equal(sent.length,6);
+});
+
+test('a combined backpack drop sends one move and applies the returned coordinates',async()=>{
+ const {s,sent}=harness();
+ const itemId=0x80000200,otherId=0x80000201;
+ const put=(id,y)=>({action:'inventory',channel:'R',operation:'A',id,x:0,y,item:{baseItem:1}});
+ s.world.applyObjectUpdates([put(itemId,0),put(otherId,18)]);
+ s.primaryInventoryPanel=5;
+ const move={areaId:AREA,areaGeneration:2,itemId,operation:'move',allBackpackPages:true};
+ await s.itemAction({...move,x:2,y:13});
+ assert.deepEqual(sent,[[...moveItemRequest({itemId,destinationId:PC,x:2,y:13})]]);
+ assert.equal(s.primaryInventoryPanel,undefined);
+ assert.equal(s.world.registry.get(itemId).inventoryLocation.y,0);
+ s.world.applyObjectUpdates([{action:'inventory',channel:'R',operation:'M',id:itemId,x:2,y:13}]);
+ assert.deepEqual(s.world.inventories.get('R').entries,[{id:itemId,x:2,y:13},{id:otherId,x:0,y:18}]);
+ await s.itemAction({...move,x:3,y:14});
+ assert.deepEqual(sent.slice(1),[[...moveItemRequest({itemId,destinationId:PC,x:3,y:14})]]);
+ // A canceled move has no coordinate update and leaves the last confirmed slot in place.
+ s.world.apply({kind:'inventory-result',itemId,operation:'move',success:false,alternate:false});
+ assert.equal(s.world.registry.get(itemId).inventoryLocation.y,13);
+});
+
 test('Session validates exact current owner, receipt, actor and area both before and after async transmission',async()=>{
  const {s,peer,sent}=harness();status(s.world,NPC);const r=request(s.world);
  for(const change of [{ownerId:OTHER},{windowSerial:r.windowSerial+1},{inventoryReceipt:r.inventoryReceipt-1},{areaGeneration:1},{areaId:AREA+1}])await assert.rejects(s.inventoryPanel({...r,panel:0,...change}));assert.equal(sent.length,0);

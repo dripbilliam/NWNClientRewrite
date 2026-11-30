@@ -21,6 +21,21 @@ test('180 original whole CC8 writers with real wire codecs match native field se
  }
 });
 
+test('CC12 from the original server writer preserves actor order, raw spell references and identification', () => {
+  // Bytes produced by NWN:EE 26c6e573 at 0x1404cf090 with native codecs.
+  const examples = [
+    ['50120c170000002a0000802b000080770300007903000085', 0x8000002a, 0x8000002b, 887, 889, 0],
+    ['50120c170000002a0000802b000080770300007903000095', 0x8000002a, 0x8000002b, 887, 889, 1],
+    ['50120c170000000000007fffffffff32000001ffffffff95', 0x7f000000, 0xffffffff, 0x01000032, 0xffffffff, 1],
+  ];
+  for (const [hex, casterId, counterspellerId, spellRef, counterspellRef, identified] of examples) {
+    const frame = bytes(hex);
+    assert.deepEqual(decode(frame), {kind: 'counterspell-feedback', major: 18, minor: 12, casterId, counterspellerId, spellRef, counterspellRef, identified});
+    for (let length = 3; length < frame.length; length++) assert.throws(() => decode(frame.subarray(0, length)));
+    assert.throws(() => decode(Uint8Array.from([...frame, 0, 0])));
+  }
+});
+
 test('asynchronous presentation preserves all 512 successful original CC8 branch call sequences and token state',async()=>{
  let checked=0;
  for(const row of native.rows.filter(r=>r.case.fail===0)){const c=row.case,tokens={1:'old1',2:'old2'},calls=[],add=(name,fn)=>(...args)=>{calls.push([name,...args]);return Promise.resolve(fn(...args));};

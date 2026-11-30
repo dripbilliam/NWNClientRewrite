@@ -10,6 +10,8 @@ const SpeechRules=preload("res://systems/native_data/overhead_speech_rules.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const Preferences=preload("res://systems/native_data/chat_preferences.gd")
 const Options=preload("res://systems/native_chat_options.gd")
+const RenderSettings=preload("res://systems/native_render_settings.gd")
+const StockOptions=preload("res://systems/native_stock_options.gd")
 const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const Fonts=preload("res://systems/native_bitmap_fonts.gd")
 const Resources=preload("res://systems/native_nameplate_resources.gd")
@@ -52,8 +54,13 @@ func click(control: Control)->void:
 func key(code: Key)->void:
 	for pressed in [true,false]:
 		var event:=InputEventKey.new();event.keycode=code;event.physical_keycode=code;event.pressed=pressed;root.push_input(event,true);await frames()
-func choose(id: int)->bool:
-	var choice: OptionButton=settings.fields["ui.text-bubble-mode"]
+func choose(id: int,choice: OptionButton=null)->bool:
+	if choice==null:choice=settings.fields[Preferences.TEXT_BUBBLE_KEY]
+	var container:=choice.get_parent()
+	while container!=null and not container is ScrollContainer:container=container.get_parent()
+	if container is ScrollContainer:
+		container.ensure_control_visible(choice)
+		await frames()
 	await click(choice)
 	var popup:=choice.get_popup()
 	if not popup.visible:return false
@@ -90,7 +97,21 @@ func run()->void:
 	ui.text.objects={42:source(),43:source(43)}
 	var desktop:=Desktop.new();ui.add_child(desktop);desktop.art=art;ui.desktop=desktop
 	var inventory:=Inventory.new();ui.add_child(inventory);inventory.frame_skin=FrameSkin.new();inventory.frame_skin.fonts=fonts;ui.inventory=inventory
-	settings=Options.acquire(root,report+".settings.cfg");ui.popup_options=settings;ui.popup_preferences=ui.popup_settings_from(settings.values);settings.settings_changed.connect(ui.popup_preferences_changed)
+	var render_path:=report+".preferences.cfg"
+	var layout_path:=report+".settings.cfg"
+	var saved:=ConfigFile.new()
+	saved.set_value("chat-hud",Preferences.TEXT_BUBBLE_KEY,1)
+	saved.set_value("chat-hud","history",300)
+	check(saved.save(layout_path)==OK,"Fixture writes an existing legacy bubble setting and separate chat preference")
+	settings=Options.acquire(root,layout_path)
+	var render_settings:=RenderSettings.new();root.add_child(render_settings);render_settings.setup(render_path,layout_path)
+	check(render_settings.text_bubble_mode==1,"Game Options imports the value from the existing Chat Settings file")
+	settings.bind_stock_preferences(render_settings)
+	render_settings.set_text_bubble_mode(2)
+	ui.popup_options=settings;ui.popup_preferences=ui.popup_settings_from(settings.values);settings.settings_changed.connect(ui.popup_preferences_changed)
+	var stock:=StockOptions.new();root.add_child(stock);stock.setup(render_settings,layout_path)
+	var stock_choice: OptionButton=stock.controls.text_bubble_mode
+	check(stock_choice.get_item_text(0)=="Off" and stock_choice.get_item_text(1)=="Text only" and stock_choice.get_item_text(2)=="Full (text, portrait, and bubble)","Game Options presents the exact three stock TLK choices in their native order")
 	var overlay:=Control.new();root.add_child(overlay);overlay.size=Vector2(800,600)
 	var registry:=Registry.new();root.add_child(registry);registry.automatic=false;registry.configure(context,row,ui.popup_settings,ui.popup_name_caption,ui.popup_restoration);ui.overhead_popup_registry=registry
 	var owner:=Owner.new();root.add_child(owner);owner.configure(overlay,ui.text,fonts,art,resources,context,row,ui.overhead_anchor,ui.popup_settings);owner.configure_processing(false);owner.bind_popup_registry(registry);ui.overhead=owner;ui.overhead_popup_source=resources
@@ -114,9 +135,16 @@ func run()->void:
 	registry.register(43,ui.text.objects[43]);var inactive: Dictionary=registry.slots[43].caption;CaptionState.write(inactive,"inactive current",Rich.parse("inactive current"),"hover","",1.0,0,false);inactive.sceneActive=false;inactive.guiRegistered=false
 	registry.popup_changed.connect(func(id,_witness,_record,mode_changed,_font_changed):
 		if mode_changed:changed_order.append(id))
-	check(await choose(0),"Actual mode control selects Off")
+	settings.hide();stock.open();stock.controls.categories.current_tab=2;await frames()
+	check(stock_choice.get_selected_id()==2 and await choose(0,stock_choice),"Actual Game Options mode control selects Off")
+	saved.load(render_path)
+	check(saved.get_value("chat-hud",Preferences.TEXT_BUBBLE_KEY)==2 and settings.values[Preferences.TEXT_BUBBLE_KEY]==0,"Off is active and reflected in Chat Settings before any committed write")
 	check(record.mode==0 and record.timedFlag==1 and not record.sceneActive and not record.guiRegistered and not view.visible and changed_order==[42,43],"Off walks active and inactive constructions in original ordinal order, preserving source marker and hiding active view")
 	before=record.remaining;registry.advance_clocks(20.0);owner.frame_advance(20.0);check(record.remaining==before and not owner.is_processing() and not registry.is_processing(),"Off unregisters GUI updates and leaves no active timer/idle processing")
+	await click(stock.controls.save)
+	saved.load(render_path)
+	check(not stock.visible and saved.get_value("chat-hud",Preferences.TEXT_BUBBLE_KEY)==0 and changed_order==[42,43],"Save commits Off without reapplying the popup callback")
+	settings.open_settings();await frames()
 	check(await choose(1) and not record.sceneActive and not inactive.sceneActive,"Enabling refits all current captions but does not Activate inactive slots inside callback")
 	check(record.currentRaw==old_raw and record.remaining==SpeechRules.duration(record.currentRaw.size(),1).seconds and record.forceVisible==0 and inactive.remaining==4.0,"Mode refit uses complete raw current byte stream and exact native clamp without reviving an older caption")
 	owner.frame_advance(0.0)
@@ -133,18 +161,43 @@ func run()->void:
 	var stage:=Node3D.new();root.add_child(stage);var camera:=Camera3D.new();stage.add_child(camera);camera.position=Vector3(0,0,5);camera.look_at(Vector3.ZERO);camera.make_current()
 	var visual:=VisualRows.new();visual.entities={42:{"type":5,"eligible":true}}
 	var hud:=Hud.new();root.add_child(hud);hud.registry=visual;hud.camera=camera;hud.root=Control.new();hud.add_child(hud.root);hud.nameplate_root=Control.new();hud.root.add_child(hud.nameplate_root);hud.bind_gameplay(ui)
+	var default_delay:=render_settings.tooltip_delay_usec
+	render_settings.set_tooltip_delay_usec(5000000)
+	hud.labels([42],42)
+	check(record.writer=="hover" and record.sceneActive,"World hover publishes on admission even with the maximum GUI tooltip delay")
 	hud.labels([42],42);await frames();hud.labels([42],42)
 	check(hud.nameplates.has(42) and registry.view_for(42,"hover")==hud.nameplates[42],"Actual HUD binds hover and speech to the same exact-lifetime registry slot")
 	var hover= hud.nameplates.get(42)
 	check(is_instance_valid(hover) and await layout_ready(hover) and record.writer=="hover" and record.timedFlag==0 and record.currentRaw!=record.cachedRaw,"Actual hover writer owns current decorated tooltip raw; basic owner cache stays separate")
+	var remaining_before_delay: float=record.remaining
+	render_settings.set_tooltip_delay_usec(default_delay)
+	check(record.remaining==remaining_before_delay and record.writer=="hover","Changing the GUI tooltip delay preserves the separate world-caption clock")
 	var hover_raw: PackedByteArray=record.currentRaw.duplicate();before=record.remaining;registry.advance_clocks(0.25)
 	check(record.remaining==before-0.25 and record.timedFlag==0,"Hover zero source marker still uses the same registered GUI clock")
 	var hover_size: Vector2=hover.size;var hover_lines: Dictionary=hover.displayed_rich.duplicate(true);var hover_layouts: int=hover.layouts;before=record.remaining
 	await click(settings.fields["ui.large-font"]);await layout_ready(hover)
 	check(record.currentRaw==hover_raw and record.remaining==before and hover.size==hover_size and hover.layouts==hover_layouts and hover.displayed_rich==hover_lines,"Existing hover font-only refresh preserves exact current lines/shape/clock")
 	check(await choose(2) and record.currentRaw==hover_raw and record.timedFlag==0 and record.remaining>=4.0,"Mode change after hover refits CURRENT hover caption instead of cached name or prior speech")
-	hud.labels([]);check(record.remaining==0.0,"Actual hover leave clears remaining only for the zero source marker")
+	var mouseover_edits: Array[bool]=[]
+	render_settings.mouseover_feedback_changed.connect(func(enabled: bool):
+		mouseover_edits.append(enabled)
+		hud.mouseover_feedback_enabled=enabled)
+	settings.hide();stock.open();stock.controls.categories.current_tab=2;await frames()
+	var mouseover: CheckBox=stock.controls.mouseover_feedback
+	check(mouseover.button_pressed and hud.mouseover_feedback_enabled,"Missing mouse-over preference uses the registered default")
+	await click(mouseover)
+	hud.labels([42],42)
+	saved.load(render_path)
+	check(not hover.visible and record.remaining==0.0 and mouseover_edits==[false] and not saved.has_section_key("interface","ui.mouseover-feedback"),"Mouse-over preview ends the active caption without committing a preference")
 	registry.advance_clocks(0.01);check(record.hidden and record.timedFlag==0 and record.remaining==0.0,"Hover expires through the same strict-negative restoration/ToggleOff path")
+	await click(stock.controls.save)
+	saved.load(render_path)
+	check(saved.get_value("interface","ui.mouseover-feedback",true)==false and mouseover_edits==[false],"Save commits mouse-over Off without repeating the runtime update")
+	stock.open();stock.controls.categories.current_tab=2;await frames()
+	await click(stock.controls.mouseover_feedback_reset)
+	check(mouseover.button_pressed and hud.mouseover_feedback_enabled and mouseover_edits==[false,true],"Reset previews the shipped mouse-over On default")
+	await click(stock.controls.cancel)
+	check(not mouseover.button_pressed and not hud.mouseover_feedback_enabled and mouseover_edits==[false,true,false],"Cancel restores the last saved mouse-over value with one runtime update")
 	# No unproved CR/stats provider may resurrect old remote speech.
 	var remote: Dictionary=registry.slots[43].caption;CaptionState.write(remote,"old remote speech",Rich.parse("old remote speech"),"speech","",0.0,1,true,1);registry.track_clock(43);registry.advance_clocks(0.01)
 	check(not remote.currentRawKnown and remote.currentRaw.is_empty() and remote.timedFlag==0,"Unmapped remote CR restoration becomes explicit unavailable current raw, never old speech or guessed plain cache")
@@ -158,5 +211,28 @@ func run()->void:
 	# Preferences received before any area are retained for later construction.
 	current.generation=-1;current.areaId=-1;registry.apply_preferences({"mode":1,"largeFont":false});current.generation=7;current.areaId=91;registry.register(43,ui.text.objects[43])
 	check(registry.slots[43].caption.mode==1 and registry.slots[43].caption.font=="ttf fnt_default 14","Pre-firstarea settings retain preference without adopting scope or stale popup state")
+	settings.hide();stock.open();stock.controls.categories.current_tab=2;await frames()
+	check(await choose(1,stock_choice) and render_settings.text_bubble_mode==1,"Game Options previews Text only through the shared owner")
+	await click(stock.controls.text_bubble_mode_reset)
+	check(render_settings.text_bubble_mode==2 and stock_choice.get_selected_id()==2,"Actual Reset selects the stock Full default")
+	check(await choose(0,stock_choice) and ui.popup_settings().mode==0,"A later Off preview reaches the same live controller")
+	await click(stock.controls.cancel)
+	check(not stock.visible and render_settings.text_bubble_mode==2 and ui.popup_settings().mode==2,"Cancel restores Full in runtime and both settings panels")
+	for mode in [0,1,2]:
+		stock.open();stock.controls.categories.current_tab=2;await frames()
+		check(await choose(mode,stock_choice),"Actual Game Options selects mode "+str(mode))
+		for id in [42,43]:
+			var message:=packet(10+mode*2+int(id==43),id,"Speaker "+str(id))
+			message.nativeTextEvent.source.knownLifetime=ui.text.objects[id].clientKnownLifetime
+			owner.receive(message)
+			var caption: Dictionary=registry.caption_record(id,ui.text.objects[id])
+			check(caption.get("mode")==mode and caption.get("timedFlag")==1 and caption.get("guiRegistered")==bool(mode),"The local or remote received speech follows mode %d for speaker %d"%[mode,id])
+		await click(stock.controls.save)
+	saved.load(layout_path)
+	check(saved.get_value("chat-hud",Preferences.TEXT_BUBBLE_KEY)==1 and saved.get_value("chat-hud","history")==300,"Shared option changes preserve the legacy value and unrelated chat config")
+	var reopened:=RenderSettings.new();root.add_child(reopened);reopened.setup(render_path,layout_path)
+	check(reopened.text_bubble_mode==2,"Fresh settings owner reloads the final saved Full mode ahead of the older chat value")
+	check(not reopened.mouseover_feedback_enabled,"Fresh settings owner applies the committed mouse-over preference before new world admission")
+	reopened.queue_free();stock.queue_free();render_settings.queue_free()
 	ui.close();ui.queue_free();owner.queue_free();registry.queue_free();overlay.queue_free();resources.queue_free();fonts.close();fonts.queue_free();art.queue_free();settings.get_parent().queue_free();await frames(4)
 	var file:=FileAccess.open(report,FileAccess.WRITE);file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"Authored received rows/scopes and GUI deltas; actual embedded ChatOptions controls, Gameplay settings/cache adapters, registry/Owner/HUD, passive Bubble/Nameplate and installed dialog fonts/native popup assets with controlled raster. Current SessionWorld graph compiles. Native92 field equality has separate proof. No original-server/live actor, rendered pixels, complete CR restoration, lower native activation/font-shaping equivalence or original profile/key/GPU/OS input."})+"\n");file.close();quit(0 if failures.is_empty() else 1)

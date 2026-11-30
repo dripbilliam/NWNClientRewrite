@@ -76,9 +76,11 @@ func run() -> void:
 	var prepared:=check(chat.layout_ready and chat.failure.is_empty() and chat.jobs.is_empty() and completions==1,"Real chat asset workers finish exactly one asynchronous assembly within the owned bound")
 	if prepared:
 		check(assembled_on_completion and ui.modal_radials_bound and chat.context.modal_owner_order==ui.modal_order,"Completion binds the actual third wheel only after all chat controls exist")
+		check(chat.context.key_bindings==ui.key_bindings and ui.inventory.item_context.wheel.key_bindings==ui.key_bindings and ui.desktop.radial.key_bindings==ui.key_bindings,"Late chat context shares the live key map with the world and item wheels")
 		check(ui.modal_order.snapshot().records==before.records and ui.desktop.radial.modal_owner_ticket==world_ticket,"Late chat binding preserves an already active desktop lease and its order")
-		wheel_open(chat.context); var chat_ticket: Dictionary=chat.context.modal_owner_ticket.duplicate(true)
+		wheel_open(chat.context)
 		wheel_open(ui.desktop.radial); var active_order: Array=ui.modal_order.snapshot().records
+		var chat_ticket: Dictionary=chat.context.modal_owner_ticket.duplicate(true)
 		chat.context_prepared.emit(); ui.bind_modal_radials()
 		check(ui.modal_order.snapshot().records==active_order and chat.context.modal_owner_ticket==chat_ticket and completions==2,"Duplicate completion cannot retire, duplicate or promote either live wheel")
 		check(not ui.modal_order.deactivate_for_panel(16).deactivationRequested and ui.desktop.radial.active,"Production membership remains unavailable and does not enable server-driven close")

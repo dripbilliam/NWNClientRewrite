@@ -58,6 +58,15 @@ func run() -> void:
 	check(registry.pick(camera,screen).get("id",-1)==601 and source_geometry.builds==1,"Usable shared model builds one exact source shape and receives a real physics pick")
 	check(registry.stats.entities==1 and registry.stats.colliders==2 and registry.stats.bound_meshes==1,"Only one object picking body plus independent walkmesh remains")
 	registry.mark([601]); hud.labels([601]); hud.inspect_entity(601)
+	check(active.meshes[0].material_overlay!=null,"Default Hilite publishes the active Gob overlay")
+	registry.set_hilite_enabled(false)
+	registry.mark([601],601,true)
+	check(active.meshes[0].material_overlay==null and registry.marked.is_empty(),"Disabling Hilite clears active hover and Tab presentation")
+	check(registry.pick(camera,screen).get("id",-1)==601 and registry.eligible_ids().has(601) and hud.current_id==601,
+		"Turning off Hilite keeps interaction, Tab eligibility and selected details")
+	registry.set_hilite_enabled(true)
+	registry.mark([601],601,true)
+	check(active.meshes[0].material_overlay!=null and registry.marked.has(601),"Enabling Hilite admits the next mark on the existing owner")
 	var retained_mesh=active.meshes[0].mesh; var retained_body=registry.native_bodies[601][0]
 	usable=usable.duplicate(true); usable.name="Renamed"; world.receive_delta([usable],[],-1)
 	check(registry.entities[601].name=="Renamed" and registry.native_bodies[601][0]==retained_body,"Metadata delta updates target without rebuilding colliders")

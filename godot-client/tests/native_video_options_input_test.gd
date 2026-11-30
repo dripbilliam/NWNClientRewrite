@@ -31,7 +31,7 @@ func run() -> void:
 	var menu:=Menu.new(); surface.add_child(menu); menu.window_settings=service; menu.layout_path=output+".layout.cfg"; menu.playing_query=func():return true; menu.connection_query=func():return true
 	menu.configure_native(ui.inventory.frame_skin,ui.text,catalog,ProjectSettings.globalize_path("user://native-prepared-v2"),[1,1,55,42]); menu.observe_lobby({"connected":true,"busy":false,"phase":"playing"}); menu.open(true)
 	var video=menu.video_owner
-	check(await wait_until(func():return video.art_ready() or not video.failure.is_empty()),"Original video panel, nested scale controls, fonts and animated scrollbar prepare")
+	check(await wait_until(func():return menu.native_frame.art_ready() and video.art_ready() and not menu.native_frame.buttons.videooptionsbutton.disabled or not video.failure.is_empty()),"Original Options and video panel, nested scale controls, fonts and animated scrollbar prepare")
 	var diagnostic: Dictionary={"failure":video.failure}; var committed_scale:=Policy.f(1.2)
 	if video.layout_ready and video.failure.is_empty():
 		check(not menu.native_frame.buttons.videooptionsbutton.disabled,"Resolution menu control enables only with its actual native owner")
@@ -50,6 +50,13 @@ func run() -> void:
 		check(remembered.distance_to(start+Vector2(35,20))<1 and placement.load(menu.layout_path)==OK and placement.get_value("positions","video-options",Vector2.ZERO)==remembered,"Dragging the original video title persists its native window position")
 		await click(video.buttons.intupbutton.get_global_rect().get_center())
 		check(video.pending_scale==Policy.f(1.1) and service.applied_scale==1.0 and not FileAccess.file_exists(preferences),"Scale arrows edit pending state without applying or persisting it")
+		var arrow_point: Vector2=video.buttons.intupbutton.get_global_rect().get_center()
+		await motion(arrow_point); await mouse(arrow_point,true)
+		var first_step: float=video.pending_scale
+		var repeat_deadline:=Time.get_ticks_msec()+1400
+		while video.pending_scale==first_step and Time.get_ticks_msec()<repeat_deadline: await process_frame
+		await mouse(arrow_point,false)
+		check(first_step==Policy.f(1.2) and video.pending_scale>first_step and video.arrow==0 and not video.repeat_clock.active and service.applied_scale==1.0,"Holding the actual scale arrow repeats pending steps and release ends capture")
 		await click(video.buttons.cancelbutton.get_global_rect().get_center())
 		check(not video.visible and menu.panel.visible and service.applied_scale==1.0 and not FileAccess.file_exists(preferences),"Cancel before Apply returns to Options and discards pending scale")
 		await click(menu.native_frame.buttons.videooptionsbutton.get_global_rect().get_center()); check(video.position==remembered,"Reopening the video child retains its last dragged position"); await click(video.buttons.intupbutton.get_global_rect().get_center()); await click(video.buttons.applybutton.get_global_rect().get_center())
@@ -83,6 +90,19 @@ func run() -> void:
 		menu.open(true); await click(menu.native_frame.buttons.videooptionsbutton.get_global_rect().get_center()); await click(video.buttons.intupbutton.get_global_rect().get_center()); await click(video.buttons.applybutton.get_global_rect().get_center()); committed_scale=service.applied_scale
 		menu.dismiss(); saved.load(preferences)
 		check(not video.visible and not menu.panel.visible and is_equal_approx(float(saved.get_value("interface","ui_scale",0)),committed_scale),"Session/application dismissal commits an applied video transaction without restoring a retired parent")
+		var old_size:=root.size
+		root.size=Vector2i(1440,1000)
+		check(await wait_until(func():return root.size!=old_size and not service.resize_pending),"The real window shrinks before testing the automatic scale")
+		check(service.apply_choice(service.maximum_scale) and service.fixed_scale==0.0,"Applying the scale limit follows the original automatic scale rule")
+		menu.open(true); await click(menu.native_frame.buttons.videooptionsbutton.get_global_rect().get_center())
+		await click(video.buttons.intdownbutton.get_global_rect().get_center())
+		check(video.visible and video.pending_scale<service.applied_scale,"An arrow stages a lower scale without publishing it")
+		root.size=old_size
+		check(await wait_until(func():return root.size==old_size and not service.resize_pending),"The real window grows and refreshes the scale")
+		check(video.pending_scale==service.applied_scale and video.labels.intedit.text=="%.1f"%service.applied_scale and video.labels.currscale.text.ends_with("%.1f"%service.applied_scale),"A changed effective scale replaces the draft and both captions as in the stock refresh")
+		await key(KEY_ESCAPE); await key(KEY_ESCAPE,false); saved.load(preferences)
+		check(not video.visible and is_equal_approx(float(saved.get_value("interface","ui_scale",0)),committed_scale),"An automatic resize does not persist an unapplied dialog edit")
+		menu.dismiss()
 	menu.detach_native(); var drained: bool=video.closed and video.assets.running.is_empty() and video.assets.pending.is_empty(); menu.free(); world.free(); ui.close(); ui.free(); display.hide(); await process_frame; await process_frame
 	check(drained and not is_instance_valid(video),"Video retirement drains its original-resource workers before releasing the shared owner")
 	# Actual Window canvas scaling: physical render target and a static3D image

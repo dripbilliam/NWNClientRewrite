@@ -41,10 +41,17 @@ func run() -> void:
 	check(await wait_until(func():return skin.layout_ready or not skin.failure.is_empty()),"Original programmatic character-sheet models finish bounded preparation")
 	var diagnostic: Dictionary={"failure":skin.failure}
 	if check(skin.layout_ready and skin.failure.is_empty(),"Original model hooks activate the native character sheet without generic fallback"):
-		check(await wait_until(func():return ui.inventory.frame_skin.fonts.fonts.has("fnt_galahad14") and ui.inventory.frame_skin.fonts.fonts.has("ttf fnt_default 14") and ui.inventory.frame_skin.art.models.pending.is_empty() and not ui.inventory.frame_skin.art.models.active),"Original character frame and both original font resources publish")
+		var font_name: String=skin.detail_font
+		check(await wait_until(func():return ui.inventory.frame_skin.fonts.fonts.has("fnt_galahad14") and ui.popup_fonts.fonts.has(font_name) and ui.inventory.frame_skin.art.models.pending.is_empty() and not ui.inventory.frame_skin.art.models.active),"Original character frame and both original font resources publish")
 		check(await wait_until(func():return admitted(sheet,skin)),"The complete original character page is admitted before pointer input")
 		check(not sheet.window_column.visible and sheet.size.distance_to(Vector2(360,468))<0.001,"Original360-pixel width and resize-bar attachment bound the window")
-		check(sheet.heading.text=="Native character" and sheet.heading.get_meta("native_font_applied","")=="fnt_galahad14","Native title uses actor name and original Galahad font")
+		check(sheet.heading.text=="Character Record, Native character" and sheet.heading.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and sheet.heading.get_meta("native_font_applied","")=="fnt_galahad14","Native title uses the localized prefix, actor name, left alignment and Galahad font")
+		check(skin.labels.race.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and skin.labels.experience.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and skin.labels.nextlevel.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT,"Original race, class and XP captions are left aligned")
+		check(skin.labels.strlabel.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT and skin.labels.strscore.horizontal_alignment==HORIZONTAL_ALIGNMENT_CENTER,"Original ability names are left aligned with centered values")
+		var details: RichTextLabel=sheet.active_scrolls.details.get_child(0)
+		var font_height:=font_name.get_slice(" ",2).to_int()
+		check(details.get_theme_font("normal_font")==ui.popup_fonts.fonts[font_name] and details.get_theme_font_size("normal_font_size")==font_height,"Character details use the selected native dialog font")
+		check(details.get_theme_font("normal_font").get_height(font_height)+details.get_theme_constant("line_separation")==20 and skin.bars[0].line_step==20,"Character details and scrolling use original 20-pixel rows")
 		check(skin.labels.armorclass.text=="12" and skin.labels.hitpoints.text=="12/15" and not sheet.level_button.visible,"Native overview uses received AC/HP and hides level-up when unavailable")
 		check(not sheet.active_scrolls.details.get_child(0).get_parsed_text().contains(": :"),"Original TLK labels with trailing colon/whitespace do not acquire a duplicate separator")
 		check(sheet.image_nodes.portrait.size==Vector2(128,200) and sheet.image_nodes["ability:Str"].size==Vector2(16,16),"Portrait and ability artwork retain original aspect and pixel dimensions")

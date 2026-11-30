@@ -1,6 +1,31 @@
 extends "res://tests/native_enhanced_lighting_pixels_test.gd"
 const Focus=preload("res://systems/native_render/focus_lighting.gd")
 const Area=preload("res://systems/area_environment.gd")
+
+func check_stock_limit_pixels(world: Node3D, focus: Focus) -> void:
+	var lamps: Array[PointLight] = []
+	var properties := {"color":[0.12,0.17,0.21],"radius":5,"ambientonly":1,"fadinglight":0}
+	for index in 8:
+		var lamp := PointLight.new()
+		lamp.set_meta("native_enhanced_light",true)
+		lamp.configure(properties)
+		lamp.position = Vector3(0,0,2)
+		world.add_child(lamp)
+		lamp.force_update_transform()
+		lamps.append(lamp)
+	var state := Policy.point(properties)
+	var expected: Vector3 = state.color * Policy.attenuation(2.0,state)
+	var same_history = focus.history
+	for limit in [3,8,3]:
+		focus.set_stock_maximum(limit)
+		focus.history_frame(0.1)
+		check(focus.history == same_history and focus.history_maximum == limit,
+			"The stock menu maximum updates the existing light history immediately")
+		check(lamps.filter(func(light: PointLight): return light.visible).size() == limit,
+			"The changed maximum reaches physical lamp admission on the next frame")
+		close_color(await capture(),expected * limit,"Changing the stock maximum to %d reaches GPU illumination" % limit)
+	for lamp in lamps: lamp.free()
+
 func run() -> void:
 	var report:=""
 	for arg in OS.get_cmdline_user_args():
@@ -16,6 +41,8 @@ func run() -> void:
 	var surface:=MeshInstance3D.new(); surface.mesh=QuadMesh.new(); world.add_child(surface)
 	var material:=NativeMaterial.new(); material.configure(StandardMaterial3D.new(),[1.0,1.0,1.0],[0.0,0.0,0.0]); surface.material_override=material
 	Palette.ambient(Vector3.ZERO)
+	await check_stock_limit_pixels(world,focus)
+	focus.history_maximum=1
 	var light:=PointLight.new(); var props:={"color":[.6,.4,.2],"radius":4,"ambientonly":1,"fadinglight":1}
 	light.set_meta("native_enhanced_light",true); light.configure(props); world.add_child(light); light.position=Vector3(0,0,2); light.force_update_transform()
 	focus.history_frame(.05)
@@ -41,7 +68,8 @@ func run() -> void:
 	check(light.native_fade>kept and light.get_meta("native_model_light_properties").radius==6,"Animated publication preserves slot history and updates live fade speed")
 	state=Policy.point(light.get_meta("native_model_light_properties"),2.0,.2,1.5,light.native_fade)
 	close_color(await capture(),state.color*Policy.attenuation(2,state),"Animated lamp plus retained fade reaches the actual GPU")
-	light.free(); focus.history.dispatch(0,{"enhanced":true}); focus.set_area([.5,.4,.3],[0,0,0]); focus.history_frame(.05)
+	light.free(); focus.disable_history(); focus.enable_history(1)
+	focus.set_area([.5,.4,.3],[0,0,0]); focus.history_frame(.05)
 	var area_fade: float=focus.history_result.area_fades[0][0]
 	check(area_fade>0 and area_fade<.1,"Area GPU sample exercises a genuinely intermediate fade")
 	close_color(await capture(),Policy.linear_rgb([.5*area_fade,.4*area_fade,.3*area_fade]),"Area ambient uses its independent native fade before conversion")

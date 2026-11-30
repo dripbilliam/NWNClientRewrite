@@ -1,6 +1,7 @@
 extends "res://tests/native_enhanced_lighting_pixels_test.gd"
 const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const Original=preload("res://tests/original_standard_light_oracle.gd")
+const Focus=preload("res://systems/native_render/focus_lighting.gd")
 func inputs(texture: Vector3,diffuse: Array,ambient: Array,emission: Array,opacity: float,kind: int,color: Array,position: Vector3,state: Dictionary,reflection: Vector3=Vector3.ZERO,normal: Vector3=Vector3.FORWARD,area_ambient: Array=[0,0,0],area_diffuse: Array=[0,0,0]) -> PackedFloat32Array:
 	var result:=PackedFloat32Array([texture.x,texture.y,texture.z,opacity])
 	for value in [Policy.linear_rgb(diffuse),Policy.linear_rgb(ambient),Policy.linear_rgb(emission)]: result.append_array(PackedFloat32Array([value.x,value.y,value.z,0]))
@@ -10,10 +11,11 @@ func inputs(texture: Vector3,diffuse: Array,ambient: Array,emission: Array,opaci
 	for n in 3: result[24+n]=normal[n]; result[32+n]=Policy.linear(float(area_ambient[n])); result[36+n]=Policy.linear(float(area_diffuse[n]))
 	return result
 func run() -> void:
-	var report:=""; var install:=""
+	var report:=""; var install:=""; var curve_oracle:=""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--report="): report=arg.substr(9)
 		if arg.begins_with("--install="): install=arg.substr(10)
+		if arg.begins_with("--lighting-curve-oracle="): curve_oracle=arg.trim_prefix("--lighting-curve-oracle=")
 	if report.is_empty() or FileAccess.file_exists(report): quit(2); return
 	root.size=Vector2i(256,256)
 	var catalog:=Catalog.new(); check(catalog.mount_install(install),"Original shader catalog mounts read-only")
@@ -51,6 +53,8 @@ func run() -> void:
 			var expected:=original.execute(catalog,quality,inputs(tex,diffuse,ambient,emission,1.0,3,[0,0,0],Vector3.ZERO,{},reflection,Vector3(0,0,1),area_ambient,area_diffuse))
 			close_color(await capture(),Vector3(expected[0],expected[1],expected[2]),"Original area diffuse/ambient and indirect environment "+str([quality,reflect_raw]),.008)
 		sun.free(); Palette.ambient(Vector3.ZERO)
+	if not curve_oracle.is_empty():
+		await check_lighting_curve(world,catalog,original,tex,diffuse,ambient,emission,reflection,curve_oracle)
 	material.standard_quality=2
 	var copy:=material.duplicate(); check(copy.standard_specular and copy.standard_quality==2,"Private copies preserve native standard-light shader selection")
 	surface.material_override=copy; copy.publish_native_pose(Color(.3,.6,.9,.4),Color.BLACK,true)
@@ -68,3 +72,55 @@ func run() -> void:
 	check(Palette.active.is_empty(),"Standard-light fixture releases all palette ownership")
 	var result:={"success":failures.is_empty(),"checks":checks,"failures":failures,"samples":samples,"original_shader_sha256":original.hashes,"publicConnections":0,"scope":"GPU pixels versus runtime execution of selected retail override shader functions: ordinary unmapped fragment-lit materials, quality 1/2, area/diffuse/ambient lamps, explicit constant environment inputs and alpha. No original final fog/output-transfer, directional environment sampling, mapped/cube, quality-0 vertex or matched-room performance acceptance."}
 	var file:=FileAccess.open(report,FileAccess.WRITE); file.store_string(JSON.stringify(result,"\t")); file.close(); quit(0 if result.success else 1)
+
+func check_lighting_curve(world: Node3D,catalog: Catalog,original: Original,tex: Vector3,
+		diffuse: Array,ambient: Array,emission: Array,reflection: Vector3,oracle_path: String) -> void:
+	var evidence: Variant = JSON.parse_string(FileAccess.get_file_as_string(oracle_path))
+	if not evidence is Dictionary or evidence.get("binary_sha256") != "3b7cb1252e0edb2ce22d7971f333aade027039ae30a45b4bc64732c3e6bec73a":
+		check(false,"Lighting curve oracle identifies the expected shipped executable")
+		return
+	var focus := Focus.new()
+	world.add_child(focus)
+	focus.configure(world)
+	focus.set_process(false)
+	focus.enable_history()
+	var first: Dictionary = evidence.rows.front()
+	var properties := {"color":first.color,"radius":first.radius,"fadinglight":0}
+	var lamp := PointLight.new()
+	lamp.set_meta("native_enhanced_light",true)
+	lamp.configure(properties)
+	var point := Vector3(0,0,2)
+	lamp.position = point
+	world.add_child(lamp)
+	lamp.force_update_transform()
+	var initial_revision := lamp.native_properties_revision
+	for row: Dictionary in evidence.rows:
+		focus.set_enhanced_curve(Vector3(row.curve[0],row.curve[1],row.curve[2]))
+		focus.history_frame(0.1)
+		check(lamp.native_properties_revision == initial_revision and lamp.native_properties == properties
+			and lamp.native_admitted and lamp.native_fade == 1.0,"Curve changes preserve authored lamp and admission state")
+		check(is_equal_approx(lamp.native_state.range,row.range) and is_equal_approx(lamp.native_state.inverse,row.inverse)
+			and is_equal_approx(lamp.native_state.factor,row.factor) and is_equal_approx(lamp.omni_range,row.range),
+			"Live lamp parameters match the original renderer arithmetic for " + str(row.curve))
+		var expected := original.execute(catalog,2,inputs(tex,diffuse,ambient,emission,1.0,0,row.color,point,row,reflection))
+		if expected.size() != 4:
+			check(false,"Installed shader could not run " + original.failure)
+			break
+		close_color(await capture(),Vector3(expected[0],expected[1],expected[2]),"Stock lighting adjustment "+str(row.curve),0.008)
+	var late_lamp := PointLight.new()
+	late_lamp.set_meta("native_enhanced_light",true)
+	late_lamp.configure(properties)
+	world.add_child(late_lamp)
+	check(late_lamp.enhanced_curve == focus.enhanced_curve and late_lamp.native_state == lamp.native_state,
+		"A newly registered lamp gets the current curve on its first physical publication")
+	late_lamp.free()
+	lamp.position = Vector3(52,0,0)
+	lamp.force_update_transform()
+	focus.set_enhanced_curve(Vector3(1.0,0.2,1.5))
+	focus.history_frame(0.1)
+	check(not lamp.native_admitted,"Lower cutoff excludes a lamp outside the native collection sphere")
+	focus.set_enhanced_curve(Vector3(2.0,0.2,1.5))
+	focus.history_frame(0.1)
+	check(lamp.native_admitted,"Higher cutoff admits that same lamp without rebuilding the world")
+	lamp.free()
+	focus.free()

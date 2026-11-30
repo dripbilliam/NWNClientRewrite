@@ -50,10 +50,13 @@ class World extends VisualWorld:
 	var actor_host: Node3D
 	var log: Log
 	var bound_hook: Callable
+	var host_reads:=0
 	func _bound(entry: Dictionary) -> bool:
 		if bound_hook.is_valid(): bound_hook.call(entry)
 		return bool(bound.get(int(entry.id),true))
-	func host(_id: int,_token: int=0) -> Node3D: return actor_host
+	func host(_id: int,_token: int=0) -> Node3D:
+		host_reads+=1
+		return actor_host
 	func _begin(_entry: Dictionary) -> void: pass
 	func diagnose(code: String,_detail: String,_id: int) -> void:
 		if code=="visual.view-gate-unimplemented": log.put(["controlled"]); log.put(["viewGate1407dadb0"])
@@ -126,7 +129,14 @@ func lifecycle(indexed: bool) -> Dictionary:
 	reserve(f,1,10,0,state({"visual":400,"scope":1})); reserve(f,2,20,0,state({"visual":400,"scope":2})); reserve(f,3,10,0,state({"visual":400,"scope":2})); reserve(f,4,10,8,state({"visual":400,"scope":1})); reserve(f,5,10,0,state({"visual":400}),-1,false,true)
 	w.receive({"kind":"visual-reserve","effectId":3,"actorId":999,"privateToken":99,"visualId":400,"transient":false})
 	check(w.entries.size()==5,"Duplicate reservation does not duplicate physical membership")
+	var private_checks:=[0]
+	w.bound_hook=func(entry: Dictionary) -> void:
+		if int(entry.id)==4 and int(entry.runtime.state.phase184)==0: private_checks[0]+=1
+	w.entries[4].binding=null
 	w._process(1.0/60.0)
+	w.bound_hook=Callable()
+	check(private_checks[0]==1,"Live private binding is checked once before its phase advances")
+	check(w.host_reads==4 and w.entries[4].binding==w.actor_host and w.stats.rebound==1,"Each live effect resolves its host once, including on rebind")
 	w.receive({"kind":"visual-remove","actorId":10,"visualId":400}); check(w.entries[1].removed and not w.entries[3].removed and not w.entries[4].removed,"Removal preserves physical head and private-token boundaries")
 	w.bound[3]=false; w.select_actor(10); w.bound[3]=true
 	w.entries[1].runtime.state.finish_next=true; w._process(1.0/60.0)

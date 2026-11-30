@@ -20,3 +20,35 @@ test('removed/out-of-area actors are excluded; recycled IDs get a new lifetime',
  const lifetime=raw.frame(world,1,1).events[0].lifetime;old.replicationRemoved=true;assert.equal(raw.frame(world,1,1),null);
  registry.set(1,{id:1,areaId:13});assert.equal(raw.frame(world,1,1),null);registry.set(1,{id:1,areaId:12});assert.ok(raw.frame(world,1,1).events[0].lifetime>lifetime);
 });
+
+test('stock Whirlwind packet delivers ordered victim and source cues with independent lifetimes', async () => {
+ const {decodeServerGameMessage}=await import('../../src/network_game_messages.js');
+ // NWN:EE 26c6e573 writer 0x1404e2680, with a present, an omitted and another present record.
+ const packet=Buffer.from('5022021e0000002a000080032b0000800e00fa00022c0000800b00940306e1c3','hex');
+ const message=decodeServerGameMessage(packet);
+ const sourceId=0x8000002a, firstId=0x8000002b, lastId=0x8000002c;
+ assert.deepEqual(message,{kind:'whirlwind-attack',major:34,minor:2,sourceId,improved:false,records:[
+  {targetId:firstId,reaction:14,reactionDuration:250,result:3,weaponAttackType:2},
+  {targetId:lastId,reaction:11,reactionDuration:916,result:1,weaponAttackType:6},
+ ]});
+ for(let length=3;length<packet.length;length++) assert.throws(()=>decodeServerGameMessage(packet.subarray(0,length)));
+ assert.throws(()=>decodeServerGameMessage(Buffer.concat([packet,Buffer.from([0,0])])));
+ const raw=new RawCombatEvents(), registry=new Map(), world={areaId:12,registry};
+ for(const id of [sourceId,firstId,lastId]) registry.set(id,{id,areaId:12,objectType:5});
+ const frame=raw.whirlwind(world,2,3,message);
+ assert.deepEqual(frame.events.map(({action,id})=>[action,id]),[
+  ['whirlwind-reaction',firstId],['whirlwind-reaction',lastId],['whirlwind-cue',sourceId],
+ ]);
+ assert.equal(frame.events[0].sourceLifetime,raw.identity(registry.get(sourceId)));
+ assert.equal(frame.events[0].lifetime,raw.identity(registry.get(firstId)));
+ assert.equal(frame.events[1].lifetime,raw.identity(registry.get(lastId)));
+ frame.events[0].record.reaction=0;
+ assert.equal(message.records[0].reaction,14);
+ registry.get(sourceId).replicationRemoved=true;
+ registry.get(lastId).areaId=13;
+ const victimOnly=raw.whirlwind(world,2,3,message);
+ assert.equal(victimOnly.serial,frame.serial+1);
+ assert.equal(victimOnly.events.length,1);
+ assert.equal(victimOnly.events[0].id,firstId);
+ assert.equal(victimOnly.events[0].sourceLifetime,null);
+});

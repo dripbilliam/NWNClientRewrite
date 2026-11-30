@@ -43,5 +43,34 @@ func run() -> void:
 	text.tables.classes.orderedRows[0].PickDomains="1"
 	domain_family=rules.spellbook(actor,0,1,0,[0],true)
 	check(domain_family.family[0].domain and domain_family.family[0].binding.domainLevel==1 and domain_family.family[0].uses==1,"Spell family drag choices retain their domain preparation context")
+	check_spell_sorting(text, rules, actor)
 	var result:={"success":failures.is_empty(),"checks":checks,"failures":failures,"publicConnections":0,"scope":"Authored native UI projection contracts; original art/live gameplay checked separately"}
 	text.close(); var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify(result,"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)
+
+func check_spell_sorting(text: Text, rules: GameRules, actor: Dictionary) -> void:
+	var class_row: Dictionary = text.tables.classes.orderedRows[0]
+	class_row.MinCastingLevel = "4"
+	var character_class: Dictionary = actor.replicated.stats.classes[0]
+	character_class.domains = [0, 1]
+	text.tables.domains.orderedRows.append({"Level_1": "0"})
+	var spells: Array = text.tables.spells.orderedRows
+	spells.append({"Label":"Another spell","Wiz":"1"})
+	for id in spells.size():
+		spells[id].Name = str(17000 + id)
+		spells[id].MetaMagic = "1"
+		text.set_native_override(17000 + id, ["alpha", "œuvre", "éclair", "alpha"][id])
+	var received: Dictionary = actor.playerState.spellbooks["0"]
+	received.known = [2, 3, 1, 0]
+	var off := rules.spellbook(actor, 0, 1, 0, [0], false, false)
+	var on := rules.spellbook(actor, 0, 1, 0, [0], false)
+	check(off.known.map(func(entry): return entry.spellId) == [2, 3, 1, 0], "Sorting off preserves the restricted class's received order")
+	check(on.known.map(func(entry): return entry.spellId) == [3, 0, 1, 2], "Sorting on uses unsigned original name bytes and preserves insertion-order ties for this group")
+	check(on.memory == off.memory and on.family == off.family, "Known sorting preserves prepared slots and variant rows")
+	class_row.SpellbookRestricted = "0"
+	check(rules.spellbook(actor, 0, 1, 0).known.is_empty(), "Unrestricted list waits for stock minimum casting level")
+	character_class.level = 4
+	off = rules.spellbook(actor, 0, 1, 0, [], false, false)
+	check(off.known.map(func(entry): return entry.spellId) == [0, 1, 2, 3, 0], "Unrestricted off walks physical rows, then appends one copy of a duplicate domain slot")
+	check(not off.known[0].domain and off.known[4].domain and off.known[0].key != off.known[4].key, "Normal and domain rows keep distinct identities and action bindings")
+	var tree := rules.spellbook_tree(actor, 0, 3, 1)
+	check(tree.groups[1].entries.map(func(entry): return entry.spellId) == [0, 3, 0, 1, 2], "Sorting applies within a metamagic branch, including physical and domain rows")

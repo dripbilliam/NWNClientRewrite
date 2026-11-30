@@ -87,7 +87,18 @@ func run() -> void:
 	for malformed in ["",metadata.replace("numchars 256","numchars 257"),metadata.replace("fontheight 0.170000","fontheight NaN"),metadata.replace("baselineheight 0.140000","baselineheight INF")]:
 		var parser:=Metrics.new(); parser.parse(malformed); check(not parser.failure.is_empty(),"Malformed original font metadata fails explicitly")
 	var parser:=Metrics.new(); var broken:=parser.parse(metadata); broken.lower[65][0]=2; parser.glyphs(broken,256,256); check(not parser.failure.is_empty(),"An out-of-atlas original glyph cannot publish")
-	await RenderingServer.frame_post_draw
-	if not OS.get_cmdline_args().has("--headless"): root.get_texture().get_image().save_png(output.trim_suffix(".json")+".png")
+	Fonts.TextEncoding.legacy_codepage=1251
+	var translated:=Fonts.new(); root.add_child(translated); translated.configure(catalog,ProjectSettings.globalize_path("user://native-prepared-v2"))
+	translated.request("fnt_galahad14")
+	check(await wait_for(func():return translated.fonts.has("fnt_galahad14"),3),"A fresh font owner publishes the original bitmap under CP1251")
+	if translated.fonts.has("fnt_galahad14") and fonts.fonts.has("fnt_galahad14"):
+		var legacy: FontFile=translated.fonts.fnt_galahad14
+		var western: FontFile=fonts.fonts.fnt_galahad14
+		var cache_size:=Vector2i(17,0)
+		check(legacy.has_char(0x410) and legacy.get_glyph_uv_rect(0,cache_size,0x410)==western.get_glyph_uv_rect(0,cache_size,0xc0),"CP1251 maps byte 0xc0 to the same original bitmap slot under Cyrillic А")
+	translated.close(); translated.free(); Fonts.TextEncoding.legacy_codepage=0
+	if DisplayServer.get_name()!="headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(output.trim_suffix(".json")+".png")
 	var snapshot:=fonts.snapshot(); fonts.close(); check(fonts.assets.running.is_empty() and fonts.assets.pending.is_empty() and fonts.bindings.is_empty(),"Original font retirement drains workers and weak bindings"); fonts.free(); label.free(); background.free(); await process_frame
 	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"fonts":snapshot,"glyph_diagnostic":glyph_diagnostic,"pixel_diagnostic":pixel_diagnostic,"metadata_sha256":Cache.digest(metadata.to_ascii_buffer()),"scope":"Original bitmap font metadata, glyph shaping/metrics, native image publication and font binding. Original-client screenshot comparison, complete TTF raster parity, double-byte fonts and all UI surfaces remain open."},"\t")); file.close(); print("NATIVE_BITMAP_FONT ",checks," checks / ",failures.size()," failures"); quit(0 if failures.is_empty() else 1)

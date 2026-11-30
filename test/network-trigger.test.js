@@ -57,7 +57,10 @@ test('Godot-selected trigger approach retains its ID without importing legacy ge
  try{
   const position=[2,3,0];await session.interact({areaId:o.areaId,areaGeneration:2,targetId:o.id,action:'trigger.transition',position,run:true});
   assert.deepEqual(sent,[walkToWaypointRequest({areaId:o.areaId,position,targetId:o.id,sequence:1,run:true,clientPath:false,fractional:0})]);
-  o.replicated.isTrap=true;await assert.rejects(session.interact({areaId:o.areaId,areaGeneration:2,targetId:o.id,action:'trigger.transition',position}));assert.equal(sent.length,1);
+  actor.playerState={playerFlags:0x80};
+  await session.interact({areaId:o.areaId,areaGeneration:2,targetId:o.id,action:'trigger.transition',position,run:true});
+  assert.deepEqual(sent[1],walkToWaypointRequest({areaId:o.areaId,position,targetId:o.id,sequence:2,run:false,clientPath:false,fractional:0}));
+  o.replicated.isTrap=true;await assert.rejects(session.interact({areaId:o.areaId,areaGeneration:2,targetId:o.id,action:'trigger.transition',position}));assert.equal(sent.length,2);
  }finally{hook.deregister();await session.disconnect();}
 });
 

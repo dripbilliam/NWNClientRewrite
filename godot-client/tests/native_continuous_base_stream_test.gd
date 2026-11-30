@@ -2,6 +2,7 @@ extends SceneTree
 # Actual production World/ObjectStream/resource workers and tiny authored meshes.
 # Only an authored MDL read is gated; no readiness, worker or render-pool stubs.
 const World=preload("res://systems/native_render/live_world.gd")
+const PendingWorld=preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Catalog=preload("res://systems/native_data/resource_catalog.gd")
 const Retirement=preload("res://systems/native_render/world_retirement.gd")
 const Schedule=preload("res://systems/native_render/base_stream_schedule.gd")
@@ -34,6 +35,7 @@ var cases: Array=[]
 var worlds: Array=[]
 var gates: Array=[]
 var retirement
+var source_directory:="res://authored/base"
 func check(value: bool,label: String) -> bool:
 	checks+=1
 	if not value:failures.append(label);print("FAIL ",label)
@@ -48,7 +50,7 @@ func source(held: bool=false):
 	var value=HeldCatalog.new() if held else Catalog.new()
 	if held:
 		value.gate=Gate.new();gates.append(value.gate)
-	check(value.mount_directory(ProjectSettings.globalize_path("res://authored/base")),"Authored catalog mounted")
+	check(value.mount_directory(ProjectSettings.globalize_path(source_directory)),"Authored catalog mounted")
 	return value
 func spin(value,test: Callable,label: String,deadline_ms: int=5000) -> bool:
 	var deadline:=Time.get_ticks_msec()+deadline_ms
@@ -85,9 +87,12 @@ func schedule_case() -> void:
 func continuous_case() -> void:
 	var catalog=source(true);var value=make_world(catalog,11)
 	var rows: Array=[]
+	var replacement_admissions: Array[int]=[]
+	value.instance_ready.connect(func(id: int, row_data: Dictionary, _instance):
+		if id==64: replacement_admissions.append(int(row_data.nativeLifetime)))
 	for id in range(1,121):rows.append(row(id,1 if id==64 else 0))
 	value.receive(rows,-1);value._process(0.0)
-	check(value.continuous_base_stream and value.reuse_base_scenery_owner and value.batches.size()==1,"Explicit continuous mode owns one actual persistent base lane")
+	check(value.continuous_base_stream and value.reuse_base_scenery_owner and value.batches.size()==1,"Default continuous mode owns one actual persistent base lane")
 	var owner=value.batches[0].owner
 	if not await spin(value,func():return catalog.gate.count()==1 and value.instances.size()>64,"More than one initial reservation loads while a cold original-wave model remains held"):catalog.gate.unblock();return
 	check(value.retained_base_owner==owner and value.batches[0].owner==owner and int(value.stats.get("base_owner_creations",0))==1,"Refill preserves the actual owner rather than adding overlapping owners")
@@ -102,6 +107,8 @@ func continuous_case() -> void:
 	catalog.gate.unblock()
 	await spin(value,func():return value.batches.is_empty() and value.instances.size()==120,"All rows complete after the real held resource is released")
 	check(value.installed[64]==wanted_key and int(value.stats.stale_results)>0,"Old lifetime completion is discarded before the same-ID replacement is installed")
+	check(replacement_admissions==[2],"The old lifetime is never published and the replacement is published once")
+	check(value.retained_base_owner==owner and int(value.stats.base_owner_creations)==1,"Discarding old work preserves the reusable scenery owner")
 	check(value.failed_objects.is_empty() and value.stats.errors.is_empty() and value.retained_base_owner.wave_parked,"Complete persistent stream parks cleanly with no failed or missing entities")
 	check(value.base_stream_schedule.entries.is_empty() and owner.continuous_rows.is_empty() and owner.groups.is_empty() and owner.group_bundles.is_empty(),"Completion releases active scheduling/group packets")
 	check(value.worker_tasks().is_empty(),"All actual preparation workers are joined")
@@ -137,11 +144,55 @@ func failure_case() -> void:
 	check(value.failed_objects.is_empty() and value.installed[205]==value.desired[205].key,"Successful retry clears the old failure")
 	cases.append({"name":"failure-and-canonical-retry","success":true,"entities":value.instances.size()})
 	await dispose(value)
+func pending_model_planning_case() -> void:
+	var control:=World.new()
+	var candidate:=PendingWorld.new()
+	var rows: Array=[]
+	for id in range(1,1949):
+		var object:=row(id)
+		if id>=1947:object.objectType=10
+		rows.append(object)
+	for value in [control,candidate]:
+		root.add_child(value)
+		value.set_process(false)
+		value.area_id=1
+		value.generation=41
+		value.set_priority_origin(Vector3.ZERO)
+		value.receive(rows,-1)
+		for id in range(1,1947):value.installed[id]=value.desired[id].key
+	# The first pass lets the same pending index observe completed admissions.
+	var expected:=control.pending_continuous_plan({},false,2)
+	var actual:=candidate.pending_continuous_plan({},false,2)
+	check(expected==actual and actual.statics.map(func(object):return object.id)==[1947,1948],"Continuous planner keeps pending doors in the same order")
+	var first_enumerated:=int(candidate.pending_schedule_counts.enumerated_ids)
+	var first_calls:=int(candidate.pending_schedule_counts.enumerations)
+	var costs:=[0,0]
+	for iteration in 120:
+		var began:=Time.get_ticks_usec()
+		expected=control.pending_continuous_plan({},false,2)
+		costs[0]+=Time.get_ticks_usec()-began
+		began=Time.get_ticks_usec()
+		actual=candidate.pending_continuous_plan({},false,2)
+		costs[1]+=Time.get_ticks_usec()-began
+		check(expected==actual,"Indexed continuous planning matches the full registry result")
+	check(candidate.pending_schedule_counts.enumerations-first_calls==120 and candidate.pending_schedule_counts.enumerated_ids-first_enumerated==240,"The continuous planner enumerates only the two unresolved slots")
+	for value in [control,candidate]:
+		value.installed[1947]=value.desired[1947].key
+		var next:=row(1948,0,2)
+		next.objectType=10
+		value.receive_delta([next],[], -1)
+	check(control.pending_continuous_plan({},false,2)==candidate.pending_continuous_plan({},false,2) and candidate.pending_continuous_plan({},false,2).statics.map(func(object):return object.nativeLifetime)==[2],"Installed rows leave planning and replacement lifetimes still enter")
+	cases.append({"name":"continuous-pending-model-planning","population":1948,"iterations":120,
+		"control_rows":233760,"indexed_rows":240,"control_usec":costs[0],"indexed_usec":costs[1]})
+	for value in [control,candidate]:
+		value.close()
+		value.free()
+	await process_frame
 func retirement_case() -> void:
 	var catalog=source(true);var old=make_world(catalog,31)
 	old.receive([row(301,1),row(302)],-1);old._process(0.0)
 	if not await spin(old,func():return catalog.gate.count()==1,"Retirement fixture owns a real unfinished model job"):catalog.gate.unblock();return
-	var reference:=weakref(old);retirement.retire(old)
+	var reference: WeakRef=weakref(old);retirement.retire(old)
 	check(old.retiring and retirement.pending_workers()==1,"Retirement fences the continuous owner while its actual worker remains held")
 	var current=make_world(source(),32);current.receive([row(301,0,2),row(302,0,2)],-1)
 	await spin(current,func():return current.batches.is_empty() and current.instances.size()==2,"Next generation completes the same IDs independently")
@@ -155,8 +206,10 @@ func retirement_case() -> void:
 	await dispose(current)
 func _initialize() -> void:call_deferred("run")
 func run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--authored="): source_directory=arg.trim_prefix("--authored=")
 	retirement=Retirement.new();root.add_child(retirement)
-	schedule_case();await continuous_case();await moving_priority_case();await failure_case();await retirement_case()
+	schedule_case();await continuous_case();await moving_priority_case();await failure_case();await pending_model_planning_case();await retirement_case()
 	for gate in gates:gate.unblock()
 	for value in worlds:
 		if is_instance_valid(value):value.close();value.queue_free()
