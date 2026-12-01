@@ -478,6 +478,8 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 				s.current = {}
 				if play(id, int(s.base), float(actors[id].get("animationSpeed", 1.0)), category(int(actors[id].objectType), int(s.base)) == 1) and resume_melee:
 					_resume_deferred_attack(id,s)
+		if s.queue.entries.is_empty():
+			continue
 		if category(int(actors[id].objectType), int(s.visual)) != 1:
 			continue
 		var cue: Dictionary = s.queue.next(clock(now_ms))
