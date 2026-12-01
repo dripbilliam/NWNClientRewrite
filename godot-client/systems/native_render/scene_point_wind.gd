@@ -79,14 +79,14 @@ func grass_sampling_available() -> bool:
 	if closed or native_owner == null or not failure.is_empty(): return false
 	var sample: Variant = native_owner.call("dispatch", 10, {"position": [0.0, 0.0, 0.0], "factor": 1.0})
 	return sample is Array and sample.size() == 3
-func advance_grass_positions(positions: PackedVector3Array, mode: int, delta: float, height: float, magnitude: float) -> Dictionary:
+func advance_grass_positions(positions: PackedByteArray, vertex_count: int, mode: int, delta: float, height: float, magnitude: float) -> Dictionary:
 	if not grass_batch_available or closed or native_owner == null:
 		return {}
-	var result: Variant = native_owner.call("dispatch", 12, {"positions":positions.to_byte_array(),
+	var result: Variant = native_owner.call("dispatch", 12, {"positions":positions,
 		"mode":mode,"delta":delta,"height":height,"magnitude":magnitude})
 	if not result is Dictionary or result.has("error"):
 		return {}
-	stats.samples += int(positions.size() / 6.0)
+	stats.samples += int(vertex_count / 6.0)
 	return result
 
 func grass_ambient_magnitude() -> float:

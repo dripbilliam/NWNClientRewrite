@@ -32,6 +32,12 @@ static func _single_class_rows(object: Dictionary) -> Variant:
 	var code: Variant = entry.get("type", entry.get("id", 255))
 	return classes if code is int or (code is float and is_finite(code)) else null
 
+static func _single_class_rows_cannot_admit(rows: Variant) -> bool:
+	return rows != null and (rows.is_empty() or not State.is_monk_class(rows[0]))
+
+static func remote_without_record_is_inert(object: Dictionary) -> bool:
+	return _single_class_rows_cannot_admit(_single_class_rows(object))
+
 func observe(object: Dictionary) -> void:
 	if closed: return
 	var id:=int(object.get("id",-1))
@@ -40,7 +46,7 @@ func observe(object: Dictionary) -> void:
 	# Keep the checked class list when a single monk still needs admission.
 	if _canonical_pose_observation and id!=int(manager.world.controlled_id) and not records.has(id):
 		single_monk = _single_class_rows(object)
-		if single_monk != null and (single_monk.is_empty() or not State.is_monk_class(single_monk[0])): return
+		if _single_class_rows_cannot_admit(single_monk): return
 	var host=manager.host(id)
 	if records.has(id) and not valid(records[id]): forget(id); stats.stale+=1
 	var feats: Variant=null

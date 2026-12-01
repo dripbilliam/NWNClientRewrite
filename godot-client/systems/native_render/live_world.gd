@@ -8,6 +8,7 @@ const Pool=preload("res://systems/native_render/resource_pool.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Motion=preload("res://systems/network_motion.gd")
 const CombatMotion=preload("res://systems/native_data/combat_motion.gd")
+const SpecialAttackWorld=preload("res://systems/native_render/special_attack_world.gd")
 const Surface=preload("res://systems/native_render/terrain_surface.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const ParticleRandom=preload("res://systems/native_render/particle_random.gd")
@@ -55,6 +56,7 @@ var border_disabled: Variant=null
 var surface
 var batches: Array=[]
 var desired: Dictionary={}
+var _classify_remote_special_pose := false
 # A single full-boundary sidecar, prepared only by the native session owner.
 # Keep received references on main and release them at the boundary, rather
 # than maintaining a second canonical entity store or stale classification.
@@ -341,6 +343,7 @@ func configure_stock_model_lod(preferences: Callable) -> void:
 	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
 
 func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool=null,entry: Dictionary={}) -> void:
+	_classify_remote_special_pose = get_script().resource_path == "res://systems/native_render/live_world_pending_appearances.gd"
 	if not bool(drive_collision_configuration.valid):
 		stats.errors.append("Rejected --drive-collision: "+str(drive_collision_configuration.reason)+" (expected legacy or indexed)")
 		return
@@ -449,6 +452,14 @@ func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
 	return path if not path.is_empty() else {"blocked":true}
 func end_drive(id: int) -> void:
 	if motion.objects.has(id): motion.objects[id].driveHeld=false
+func received_desired_row(object: Dictionary,key: String) -> Dictionary:
+	var wanted := {"object":object,"key":key}
+	# The live session publishes replacement wire rows. Memoize only a
+	# stateless rejection, leaving the controller as owner of eligible rows.
+	if _classify_remote_special_pose and int(object.objectType)==5 and SpecialAttackWorld.remote_without_record_is_inert(object):
+		wanted.remote_special_pose_inert=true
+	return wanted
+
 func signature(object: Dictionary) -> String:
 	var state: Dictionary=object.get("replicated",{}); var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
 	var appearance: Variant=object.get("appearance",{})
@@ -561,7 +572,7 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 		retire_replaced_lifetime(object)
 		var id:=int(object.id)
 		var key: String=prepared.key if not prepared.is_empty() else signature(object)
-		current[id]={"object":object,"key":key}
+		current[id]=received_desired_row(object,key)
 		request_programmed_model_rebuild(id,object,key)
 		base_scenery_stamp_slot(int(object.id),current[int(object.id)])
 		base_stream_note_desired(int(object.id),current[int(object.id)])
@@ -651,7 +662,7 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		retire_replaced_lifetime(object)
 		var key:=signature(object)
 		request_programmed_model_rebuild(id,object,key)
-		base_scenery_replace_desired(id,{"object":object,"key":key}); remove.erase(id)
+		base_scenery_replace_desired(id,received_desired_row(object,key)); remove.erase(id)
 		if instances.has(id): sync_combat(id)
 		if failed_objects.has(id) and str(failed_objects[id].key)!=key: failed_objects.erase(id)
 		if int(object.objectType)==5 and not motion.objects.has(id):
@@ -823,7 +834,8 @@ func apply_poses(include_statics: bool=false) -> void:
 	for id in instances if include_statics else motion.objects: apply_pose(int(id))
 func apply_pose(id: int) -> void:
 	if not instances.has(id) or not desired.has(id): return
-	var object: Dictionary=desired[id].object; var state: Dictionary=object.get("replicated",{}); var creature: bool=int(object.objectType)==5
+	var wanted: Dictionary=desired[id]
+	var object: Dictionary=wanted.object; var state: Dictionary=object.get("replicated",{}); var creature: bool=int(object.objectType)==5
 	var movement: Dictionary={}
 	var position: Vector3
 	var rotation: float
@@ -867,7 +879,12 @@ func apply_pose(id: int) -> void:
 			movement.visualAnimation=combat.visual_animation(id,code)
 		else: instance.set_animation(code,speed)
 		if is_instance_valid(effects) and effects.casts!=null: effects.casts.observe(object,code)
-		if is_instance_valid(effects) and effects.special_attacks!=null: effects.special_attacks.observe(object)
+		if is_instance_valid(effects) and effects.special_attacks!=null:
+			var special: Variant=effects.special_attacks
+			# A preceding synchronous combat cue can create a record, even
+			# for these rows. Read record and controlled ownership live.
+			if not wanted.get("remote_special_pose_inert",false) or id==controlled_id or special.records.has(id):
+				special.observe(object)
 		if is_instance_valid(effects) and effects.equipped_attacks!=null: effects.equipped_attacks.observe(object)
 	elif int(object.objectType)==10 and instance.has_method("observe_door"):
 		instance.observe_door(state)

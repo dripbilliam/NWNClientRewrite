@@ -154,7 +154,7 @@ func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
 		instance.show()
 		rendered[key] = true
 		order.append({"material": surface.material_id, "bin": surface.bin_key, "ordinal": ordinal,
-			"alpha": surface.attenuation, "vertices": surface.native_positions.size()})
+			"alpha": surface.attenuation, "vertices": surface.vertex_count})
 		if ambient_rows != null:
 			var ambient := _ambient_row(instance, _materials[surface.material_id], ordinal)
 			if not ambient.is_empty():
@@ -197,11 +197,11 @@ func _advance_surface(surface: Bins.GrassSurface, mode: int, animate: Callable) 
 	Timing.finish("stock_grass_wind_ms", began)
 	if not advanced:
 		return
-	Timing.count("count_stock_grass_animated_vertices", surface.native_positions.size())
+	Timing.count("count_stock_grass_animated_vertices", surface.vertex_count)
 	began = Timing.begin()
 	var upload := surface.vertex_upload_bytes
 	surface.vertex_upload_bytes = PackedByteArray()
-	var vertex_count := surface.native_positions.size()
+	var vertex_count := surface.vertex_count
 	var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
 	var row: Dictionary = _draws.get(key, {})
 	var mesh: ArrayMesh
@@ -234,7 +234,7 @@ func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	instance.mesh = mesh
 	instance.material_override = _legacy_materials.get(surface.material_id, _materials[surface.material_id])
 	add_child(instance)
-	var vertex_count := surface.native_positions.size()
+	var vertex_count := surface.vertex_count
 	var vertex_stride := RenderingServer.mesh_surface_get_format_vertex_stride(
 		mesh.surface_get_format(0), vertex_count) if mesh.get_surface_count() == 1 else 0
 	return {"surface": surface, "instance": instance, "mesh": mesh, "vertex_count": vertex_count,

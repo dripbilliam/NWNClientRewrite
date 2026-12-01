@@ -315,9 +315,9 @@ func _cancel_enhanced_resume() -> void:
 func _animate(surface, mode: int, wind: Wind, delta: float, materials: Dictionary, magnitude: float) -> bool:
 	var height: float = materials[surface.material_id].height
 	if wind.grass_batch_available:
-		var advanced := wind.advance_grass_positions(surface.native_positions, mode, delta, height, magnitude)
+		var advanced := wind.advance_grass_positions(surface.packed_native_positions(), surface.vertex_count, mode, delta, height, magnitude)
 		if advanced.is_empty(): return false
-		surface.native_positions = advanced.native_positions.to_vector3_array()
+		surface.retain_advanced_positions(advanced.native_positions)
 		surface.vertex_upload_bytes = advanced.scene_positions
 		Timing.count("count_stock_grass_native_batches", 1)
 		return true

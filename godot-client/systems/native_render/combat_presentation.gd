@@ -10,7 +10,7 @@ var last_serial:=-1
 var closed:=false
 var stats:={"received":0,"delivered":0,"stale":0,"overflow":0,"model_replacements":0}
 func _ready() -> void:
-	rigs=Facade.new(); add_child(rigs); engine.configure(rigs,pivots)
+	rigs=Facade.new(); add_child(rigs); engine.configure(rigs,pivots,true)
 func sync(id: int,object: Dictionary,instance) -> void:
 	if closed or not is_instance_valid(instance) or not instance.has_meta("native_combat_actor"): return
 	var metadata: Dictionary=instance.get_meta("native_combat_actor").duplicate(true); Actor.refresh(metadata,object,engine.actors.get(id,{}))
