@@ -1,6 +1,8 @@
 extends RefCounted
 
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const NATIVE_MOTION := &"advance_world_motion"
+const NATIVE_MOTION_VALUES := &"advance_world_motion_values"
 
 # Immediate, detached logical-position batches for an explicitly bound owner.
 # Consumers must call position_change_is_current() inside the signal callback;
@@ -30,6 +32,7 @@ var _position_emission_states: Dictionary={}
 # the historical default and the motion result is identical either way.
 var collect_diagnostics:=true
 var use_native_batch:=false
+var _native_motion_method: StringName
 var native_batch_counts:=Vector2i.ZERO
 var evaluation_stats:={"updates":0,"rows":0,"stationary_settled":0,"stationary_cardinal":0,"stationary_deadband":0,"facing_steps":0,"last_rows":0,"last_stationary_settled":0,"last_facing_steps":0,"last_active":0,"last_correcting":0,"last_targeted":0}
 func evaluation_snapshot() -> Dictionary:return evaluation_stats.duplicate()
@@ -413,8 +416,10 @@ func update(seconds: float) -> void:
 	var evaluated:=0;var settled:=0;var cardinal_rows:=0;var deadband_rows:=0;var full_steps:=0;var active_rows:=0;var correcting:=0;var targeted:=0
 	var solve_began:=FrameProfile.begin()
 	if use_native_batch:
-		var step:=_advance_row.bind(dt,pending)
-		var totals: Dictionary=ClassDB.class_call_static("NwnParticleKernel","advance_world_motion",objects,step,diagnostics,dt)
+		if _native_motion_method.is_empty():
+			_native_motion_method=NATIVE_MOTION_VALUES if ClassDB.class_has_method("NwnParticleKernel", NATIVE_MOTION_VALUES) else NATIVE_MOTION
+		var step:=_advance_row_values.bind(dt,pending) if _native_motion_method==NATIVE_MOTION_VALUES else _advance_row.bind(dt,pending)
+		var totals: Dictionary=ClassDB.class_call_static("NwnParticleKernel",_native_motion_method,objects,step,diagnostics,dt)
 		if not totals.completed:
 			push_error("Native world motion batch stopped before completing")
 		if diagnostics:
@@ -430,7 +435,7 @@ func update(seconds: float) -> void:
 				if int(state.correction)!=0:correcting+=1
 			var facing_target:=int(state.get("facingTarget",0x7f000000))
 			if diagnostics and facing_target!=0x7f000000 and facing_target!=int(id):targeted+=1
-			var branch:=_advance_row(int(id),state,null,dt,pending)
+			var branch:=_advance_row_values(int(id),state,false,0,0,0.0,0.0,Vector3.ZERO,Vector3.ZERO,false,dt,pending)
 			if diagnostics:
 				if branch!=0: settled+=1
 				if branch==1: cardinal_rows+=1
@@ -455,33 +460,41 @@ func update(seconds: float) -> void:
 		_publish_positions(pending,notify_scope,notify_update)
 		FrameProfile.finish("world_motion_position_publish_inclusive_ms",publish_began)
 
-# Return the settled-facing branch for the frame counters. Active path and
-# support callbacks execute at the original row boundary in either loop.
+# Installed kernels without the typed method deliver the same row inputs as
+# a Dictionary. Only this adapter decodes that compatibility carrier.
 func _advance_row(id: int,state: Dictionary,native_path: Variant,dt: int,pending: Variant) -> int:
+	if native_path is Dictionary:
+		return _advance_row_values(id,state,true,native_path.cursor,native_path.animation,native_path.acceleration,
+			native_path.rate,native_path.position,native_path.direction,native_path.done,dt,pending)
+	return _advance_row_values(id,state,false,0,0,0.0,0.0,Vector3.ZERO,Vector3.ZERO,false,dt,pending)
+
+# Return the settled-facing branch for the frame counters. Active path and
+# support callbacks execute at the original row boundary for every ingress.
+func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor: int,animation: int,
+		acceleration: float,rate: float,position: Vector3,direction: Vector3,done: bool,dt: int,pending: Variant) -> int:
 	var facing_target:=int(state.get("facingTarget",0x7f000000))
 	state.correctionCue = null
 	var notify: bool=pending!=null
 	if state.active and not state.path.is_empty() and path_animation(int(state.animation)):
 		var prior_position: Variant=state.position if notify else null
-		var gait: Dictionary
-		var step: Dictionary
-		var position: Vector3
-		if native_path is Dictionary:
-			gait=native_path
-			step=native_path
-			if state.script==0: state.acceleration=gait.acceleration
-			if state.cursor!=step.cursor: state.cursor+=int(step.cursor)-int(state.cursor)
-			if state.animation!=step.animation: state.animation=step.animation
-			position=_resolve_path_support(state,step.position)
+		if has_native_path:
+			if state.script==0: state.acceleration=acceleration
+			if state.cursor!=cursor: state.cursor+=cursor-int(state.cursor)
+			if state.animation!=animation: state.animation=animation
+			position=_resolve_path_support(state,position)
 		else:
-			gait=distance(state,dt)
-			step=step_path(state,float(gait.distance))
+			var gait:=distance(state,dt)
+			var step:=step_path(state,float(gait.distance))
 			position=step.position
+			direction=step.direction
+			rate=gait.rate
+			acceleration=gait.acceleration
+			done=step.done
 		state.position = position
 		state.render = correct(state, position, dt)
-		state.movementDirection = step.direction
-		state.gait = {"animation": state.animation, "rate": gait.rate, "script": state.script, "factor": state.factor, "acceleration": gait.acceleration}
-		if step.done:
+		state.movementDirection = direction
+		state.gait = {"animation": state.animation, "rate": rate, "script": state.script, "factor": state.factor, "acceleration": acceleration}
+		if done:
 			state.active = false
 			state.acceleration = 0.0
 			state.script = 0
@@ -519,12 +532,12 @@ func _advance_row(id: int,state: Dictionary,native_path: Variant,dt: int,pending
 		if dot<1.0 and dot>=f(0.99) and int(state.get("visualAnimation",state.animation)) in [0,1,53,54]:
 			state.facingTurn=null
 			return 3
-	var animation:=int(state.get("visualAnimation", state.animation))
-	if animation not in [0,1,53,54]:
-		state.orientation=facing_orientation_no_request(state.orientation,target,animation,dt)
+	var visual_animation:=int(state.get("visualAnimation", state.animation))
+	if visual_animation not in [0,1,53,54]:
+		state.orientation=facing_orientation_no_request(state.orientation,target,visual_animation,dt)
 		state.facingTurn=null
 	else:
-		var facing_result := facing_step(state.orientation,target,animation,dt,{"modelType":state.modelType,"restored":state.restingBase})
+		var facing_result := facing_step(state.orientation,target,visual_animation,dt,{"modelType":state.modelType,"restored":state.restingBase})
 		state.orientation = facing_result.orientation
 		state.facingTurn = null if facing_result.requests.is_empty() else facing_result.requests[0]
 	return 0
