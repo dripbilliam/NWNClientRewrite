@@ -40,8 +40,12 @@ const standardWaterSharedHoldPatch={"file":"native/engine_patches/stock-shiny-wa
 const standardGrassRecipe='644aeab3be620607139cd938fa72d3408579b416ae5c5ac30eb069471da6c227';
 const standardGrassExecutable='d23087997bbe4ee1608b7da417018ba12899f47de5b6d80c034787025081d019';
 const standardGrassPatch={file:'native/engine_patches/stock-grass-ordered-draw.patch',sha256:'c6a790b1fe66ae129d6fb3da50743a85505065b0553eec91637b49310aa7eafe'};
+const standardWaterDepthReuseRecipe='58ee5945cc74ed57e61e7792ad4e83b06f0320b40ce8890f1ed27b52a5398952';
+const standardWaterDepthReuseExecutable='4671b701dbb1efb8361c01e2934393f84fea892d65d6215c9037485d51aefa2a';
+const standardWaterDepthReusePatch={file:'native/engine_patches/stock-shiny-water-late-depth-reuse.patch',sha256:'7f87fe051acfae609fe4af83f0992773a4076abf2c1b3fab5442888eee1b1aba'};
 async function stockJointCapabilities(project,recipe,recipeSha256,executableSha256){
- const standardGrass=recipeSha256===standardGrassRecipe&&executableSha256===standardGrassExecutable;
+ const standardWaterDepthReuse=recipeSha256===standardWaterDepthReuseRecipe&&executableSha256===standardWaterDepthReuseExecutable;
+ const standardGrass=standardWaterDepthReuse||recipeSha256===standardGrassRecipe&&executableSha256===standardGrassExecutable;
  const standardWaterSharedHold=standardGrass||recipeSha256===standardWaterSharedHoldRecipe&&executableSha256===standardWaterSharedHoldExecutable;
  const standardWaterTextureGate=standardWaterSharedHold||recipeSha256===standardWaterTextureGateRecipe&&executableSha256===standardWaterTextureGateExecutable;
  const standardAoMsaa=standardWaterTextureGate||recipeSha256===standardAoMsaaRecipe&&executableSha256===standardAoMsaaExecutable;
@@ -59,6 +63,7 @@ async function stockJointCapabilities(project,recipe,recipeSha256,executableSha2
  if(standardWaterTextureGate)patches.push(standardWaterTextureGatePatch);
  if(standardWaterSharedHold)patches.push(standardWaterSharedHoldPatch);
  if(standardGrass)patches.push(standardGrassPatch);
+ if(standardWaterDepthReuse)patches.push(standardWaterDepthReusePatch);
  if(waterAo)patches.push(waterAoPatch);
  if(compositeAo)patches.push(compositeAoPatch);
  for(const {file,sha256} of patches){
