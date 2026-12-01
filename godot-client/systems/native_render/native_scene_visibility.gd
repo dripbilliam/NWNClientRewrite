@@ -244,7 +244,8 @@ func _unindex(id: int, record: Dictionary) -> void:
 			if _buckets[key].is_empty(): _buckets.erase(key)
 	record.tiles.clear()
 
-func observe_object(source: Dictionary, native_position: Variant, instance: Node3D = null, reason: String = "position") -> Dictionary:
+func observe_object(source: Dictionary, native_position: Variant, instance: Node3D = null, reason: String = "position",
+		motion_position: bool = false) -> Dictionary:
 	if not _current(): return _issue("scope-retired")
 	if not Tiles._integer(source.get("id"),0,4294967295) or not Tiles._integer(source.get("nativeLifetime"),0,4294967295): return _issue("native-object-lifetime-unavailable")
 	var id := int(source.id)
@@ -256,14 +257,24 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	if reason not in ["create","area-entry","position","mode"]: return _issue("unproven-reveal-entry",id)
 	var token := Lifetime.token(source)
 	if not _source_current(id,token): return _issue("canonical-object-lifetime-changed",id)
-	if not native_position is Array or native_position.size() < 3: return _issue("native-client-position-unavailable",id)
-	var position: Array = []
-	for axis in 3:
-		var value: Variant = native_position[axis]
-		if not (value is int or value is float) or not is_finite(float(value)): return _issue("native-client-position-unavailable",id)
-		var component: float = PackedFloat32Array([float(value)])[0]
-		if not is_finite(component): return _issue("native-client-position-unavailable",id)
-		position.append(component)
+	var position: Array
+	if motion_position and reason == "position" and native_position is Vector3:
+		# Color stores independent binary32 channels even on a wide-real build.
+		# This keeps the original narrowing, finite check and signed-zero values.
+		var point: Vector3 = native_position
+		var coordinates := Color(point.x,point.y,point.z)
+		if not is_finite(coordinates.r) or not is_finite(coordinates.g) or not is_finite(coordinates.b):
+			return _issue("native-client-position-unavailable",id)
+		position = [coordinates.r,coordinates.g,coordinates.b]
+	else:
+		if not native_position is Array or native_position.size() < 3: return _issue("native-client-position-unavailable",id)
+		position = []
+		for axis in 3:
+			var value: Variant = native_position[axis]
+			if not (value is int or value is float) or not is_finite(float(value)): return _issue("native-client-position-unavailable",id)
+			var component: float = PackedFloat32Array([float(value)])[0]
+			if not is_finite(component): return _issue("native-client-position-unavailable",id)
+			position.append(component)
 	var keys: Variant = _keys(position)
 	if keys == null: return _issue("native-tile-center-unavailable",id)
 	if _records.has(id) and _records[id].lifetime != token: _retire(id)

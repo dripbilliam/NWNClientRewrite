@@ -3,10 +3,20 @@
 namespace scene_wind {
 struct Point {V3 position;float radius,duration,remaining,strength;};
 struct Cell {bool ready=false;float strength=0;Q4 rotation{};};
+struct GrassInputBytes {
+ alignas(8) uint8_t raw[16];
+ explicit GrassInputBytes(const Var& vertices) {
+  to[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](raw, const_cast<uint8_t*>(vertices.data));
+ }
+ ~GrassInputBytes() { ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(raw); }
+ GrassInputBytes(const GrassInputBytes&) = delete;
+ GrassInputBytes& operator=(const GrassInputBytes&) = delete;
+ const uint8_t* data() const { return packed_bytes_read(raw, 0); }
+};
 struct Owner;
 std::unordered_map<uint64_t,Owner*> owners;uint64_t next_token=0;
 struct Owner {
- uint64_t token=++next_token;bool configured=false,cache_enabled=true,retired=false;
+ uint64_t token=++next_token;bool configured=false,cache_enabled=true,retired=false,generated_noise=false;
  std::array<float,256> first{},second{};std::array<Cell,256> cells{};
  V3 wind{},step{};float deviation=130,pitch=0,timeout=.5f,elapsed=0,fraction=0;
  uint32_t seed=1;uint64_t draws=0,queries=0,cache_hits=0,cache_misses=0,refills=0;size_t capacity=0;
@@ -33,7 +43,8 @@ struct Owner {
   if(retired)throw std::runtime_error("Native scene wind token is retired");
   if(configured)throw std::runtime_error("Native scene wind already configured");
   if(has(input,"seed"))seed=static_cast<uint32_t>(get(input,"seed").integer());
-  if(has(input,"first")){noise_input(input,"first",first);noise_input(input,"second",second);}else{fill(first);fill(second);}
+  generated_noise=!has(input,"first");
+  if(generated_noise){fill(first);fill(second);}else{noise_input(input,"first",first);noise_input(input,"second",second);}
   parameters(input);if(has(input,"elapsed"))elapsed=f(input,"elapsed");if(has(input,"fraction"))fraction=f(input,"fraction");
   if(has(input,"cache"))cache_enabled=get(input,"cache").boolean();configured=true;
  }
@@ -100,18 +111,30 @@ struct Owner {
    throw std::runtime_error("Native Grass positions must form complete blades");
   }
 
-  WritableBytes native_bytes(byte_count), scene_bytes(byte_count);
-  if (byte_count != 0) {
-   alignas(8) uint8_t raw[16];
-   to[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](raw, vertices.data);
-   std::memcpy(native_bytes.data, packed_bytes_read(raw, 0), byte_count);
-   ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(raw);
+  bool compact = false;
+  if (has(input, "compact_publication")) {
+   const auto compact_input = get(input, "compact_publication");
+   compact = compact_input.type() == GDEXTENSION_VARIANT_TYPE_BOOL && compact_input.boolean();
+  }
+  const auto unchanged = []() {
+   auto out = Var::dictionary();
+   set(out, "unchanged", Var::boolean(true));
+   return out;
+  };
+  if (compact && byte_count == 0) return unchanged();
 
-   auto read = [&native_bytes](size_t offset) {
-    V3 point;
-    std::memcpy(point.data(), native_bytes.data + offset, sizeof(V3));
-    return point;
-   };
+  WritableBytes native_bytes(byte_count);
+  std::optional<WritableBytes> scene_bytes;
+  if (!compact) scene_bytes.emplace(byte_count);
+  auto read = [&native_bytes](size_t offset) {
+   V3 point;
+   std::memcpy(point.data(), native_bytes.data + offset, sizeof(V3));
+   return point;
+  };
+  if (byte_count != 0) {
+   const GrassInputBytes original(vertices);
+   const auto* original_data = original.data();
+   std::memcpy(native_bytes.data, original_data, byte_count);
    auto write = [&native_bytes](size_t offset, const V3& point) {
     std::memcpy(native_bytes.data + offset, point.data(), sizeof(V3));
    };
@@ -126,15 +149,25 @@ struct Owner {
     return ambient;
    };
 
-   // The original list always samples the first midpoint at Z=0, then
-   // Full replaces that ambient sample per blade before sampling point wind.
-   auto ambient = ambient_at(midpoint(read(0), read(point_bytes), 0.0f));
+   // In this generated, finite interpolation range, positive-zero ambient
+   // and no live point sources yield a positive-zero force in both modes.
+   // Check the current Owner each call and still run the original relaxation.
+   const bool quiet = compact && generated_noise && !std::signbit(fraction) && fraction <= 1.0f &&
+       deviation == 0.0f && pitch == 0.0f && points.empty() &&
+       std::all_of(wind.begin(), wind.end(), [](float axis) { return axis == 0.0f && !std::signbit(axis); });
+   // The original list samples the first midpoint at Z=0. Full replaces
+   // that ambient sample per blade before sampling point wind.
+   V3 ambient{};
+   if (!quiet) ambient = ambient_at(midpoint(read(0), read(point_bytes), 0.0f));
    for (size_t offset = 0; offset < byte_count; offset += 6 * point_bytes) {
     const auto bottom_left = read(offset);
     const auto bottom_right = read(offset + point_bytes);
-    const auto location = midpoint(bottom_left, bottom_right, bottom_left[2]);
-    if (mode == 2) ambient = ambient_at(location);
-    const auto point = point_vector(location);
+    V3 point{};
+    if (!quiet) {
+     const auto location = midpoint(bottom_left, bottom_right, bottom_left[2]);
+     if (mode == 2) ambient = ambient_at(location);
+     point = point_vector(location);
+    }
     auto current_left = read(offset + 5 * point_bytes);
     auto right = read(offset + 2 * point_bytes);
     auto right_repeat = read(offset + 4 * point_bytes);
@@ -150,16 +183,23 @@ struct Owner {
     write(offset + 4 * point_bytes, right_repeat);
    }
 
-   for (size_t offset = 0; offset < byte_count; offset += point_bytes) {
-    const auto point = read(offset);
-    const V3 mapped{point[0], point[2], -point[1]};
-    std::memcpy(scene_bytes.data + offset, mapped.data(), point_bytes);
+   // Compare complete words, including signed zero, before allocating the
+   // scene buffer. A later delta/source change must still run this same loop.
+   if (compact && std::memcmp(original_data, native_bytes.data, byte_count) == 0) {
+    return unchanged();
    }
+  }
+
+  if (compact) scene_bytes.emplace(byte_count);
+  for (size_t offset = 0; offset < byte_count; offset += point_bytes) {
+   const auto point = read(offset);
+   const V3 mapped{point[0], point[2], -point[1]};
+   std::memcpy(scene_bytes->data + offset, mapped.data(), point_bytes);
   }
 
   auto out = Var::dictionary();
   set(out, "native_positions", native_bytes.publish());
-  set(out, "scene_positions", scene_bytes.publish());
+  set(out, "scene_positions", scene_bytes->publish());
   return out;
  }
  float bound()const{float result=std::sqrt((wind[0]*wind[0]+wind[1]*wind[1])+wind[2]*wind[2]);for(const auto& point:points)result+=std::abs(point.strength);return result;}

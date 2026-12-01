@@ -273,7 +273,7 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 		var blob_owner := _placeable_shadows
 		var reveal_began:=MotionFrameProfile.begin()
 		if _bridge!=null and not source.is_empty():
-			_bridge.observe(source,[point.x,point.y,point.z],"position")
+			_bridge.observe(source,point,"position",true)
 			stats.position_events+=1
 		MotionFrameProfile.finish("world_motion_visibility_observe_ms",reveal_began)
 		if blob_owner != null and blob_owner == _placeable_shadows and is_instance_valid(motion) \
