@@ -84,7 +84,12 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	var compact: bool=pool.compact_static_parts and not parents.has(index) and not row.mesh.is_empty() and not row.mesh.indices.is_empty() and bool(row.mesh.render) and not row.has("emitter") and not row.has("reference") and row.get("light",{}).is_empty() and not row.features.any(func(feature):return feature in ["skin","animated-mesh","dangly"])
 	var part: Node3D=MeshInstance3D.new() if compact else Node3D.new()
 	part.name = "part_"+str(index); part.set_meta("native_part_name",row.name); part.set_meta("native_part_index",index)
-	if not row.mesh.is_empty(): part.set_meta("native_mesh_source",MeshProvenance.capture(bundle,row,index))
+	if not row.mesh.is_empty():
+		var provenance := MeshProvenance.capture(bundle,row,index)
+		var authored_shadow: Variant = row.mesh.get("shadow")
+		if authored_shadow is bool and not authored_shadow:
+			provenance[MeshProvenance.STATIC_SHADOW_OFF] = true
+		part.set_meta("native_mesh_source",provenance)
 	part.set_meta("native_part_parent",int(row.parent)); part.set_meta("native_part_area",row.mesh.get("native_area") if (int(row.flags)&0x21)==0x21 or int(row.flags)==0 and not row.mesh.is_empty() else 0.0)
 	var parent := int(row.parent)
 	if parent >= index or parent < -1: part.free(); failure = "Invalid physical native model parent"; _clear_parts(); return false

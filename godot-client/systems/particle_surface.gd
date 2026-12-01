@@ -19,6 +19,10 @@ var anisotropic_texture := false
 var draw_material: Material
 static var lighting_shaders: Dictionary = {}
 
+func _init() -> void:
+	# This instance can never participate in a caster pass, even before configure.
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 func configure(texture: Texture2D, owner_epoch: int, use_additive: bool = false, double_sided: bool = false, scene_lighting: bool = false, native_output: bool=false, anisotropic: bool=false) -> void:
 	retire()
 	retired = false

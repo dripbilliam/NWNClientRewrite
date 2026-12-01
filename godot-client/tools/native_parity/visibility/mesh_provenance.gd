@@ -1,4 +1,7 @@
 extends RefCounted
+
+# Sealed only by ModelInstance from its authored, rigid model mesh.
+const STATIC_SHADOW_OFF := &"authored_static_shadow_off"
 # Install-boundary diagnostics only. No geometry, image or Resource references.
 # These facts do not classify blockers or change drawing/admission.
 static func scalar(source: Dictionary,key: String) -> Variant:
