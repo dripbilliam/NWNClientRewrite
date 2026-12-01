@@ -9,6 +9,8 @@ class GrassSurface extends RefCounted:
 	var material_id: int
 	var _native_position_data: Variant = PackedVector3Array()
 	var vertex_count := 0
+	var position_revision := 0
+	var staged_position_revision := -1
 	var native_positions: PackedVector3Array:
 		get:
 			if _native_position_data is PackedByteArray:
@@ -17,17 +19,24 @@ class GrassSurface extends RefCounted:
 		set(value):
 			_native_position_data = value
 			vertex_count = value.size()
+			position_revision += 1
 	var vertex_upload_bytes: PackedByteArray
+	var wind_positions_unchanged := false
 	var arrays: Array
 	var attenuation: float
 
 	func packed_native_positions() -> PackedByteArray:
-		if _native_position_data is PackedByteArray:
-			return _native_position_data
-		return native_positions.to_byte_array()
+		if not _native_position_data is PackedByteArray:
+			_native_position_data = native_positions.to_byte_array()
+		return _native_position_data
 
 	func retain_advanced_positions(positions: PackedByteArray) -> void:
 		_native_position_data = positions
+		position_revision += 1
+
+	func stage_upload_positions(positions: PackedVector3Array) -> void:
+		arrays[Mesh.ARRAY_VERTEX] = positions
+		staged_position_revision = position_revision
 
 class ResidentBin extends RefCounted:
 	var surfaces: Dictionary
@@ -204,5 +213,6 @@ func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
 		surface.material_id = id
 		surface.native_positions = geometry.native_positions
 		surface.arrays = geometry.arrays
+		surface.staged_position_revision = surface.position_revision
 		result.surfaces[id] = surface
 	return result

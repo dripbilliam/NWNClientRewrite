@@ -278,13 +278,13 @@ func _tile_fog(event: Dictionary) -> bool:
 	if result!=true:_unavailable("native-tile-fog-operation-unavailable");return false
 	stats.fog_publications+=1;return true
 
-func observe(source: Dictionary,position_native: Array,reason: String) -> Dictionary:
+func observe(source: Dictionary,position_native: Variant,reason: String,motion_position: bool=false) -> Dictionary:
 	if _closed or _owner==null:return _unavailable("visibility-bridge-not-configured")
 	var id: Variant=source.get("id")
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
-	return _owner.observe_object(source,position_native,instance,reason)
+	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
 func model_ready(id: int,lifetime: Array) -> Dictionary:
 	var world:=_current()

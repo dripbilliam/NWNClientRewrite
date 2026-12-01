@@ -192,40 +192,63 @@ static func _ambient_row(instance: MeshInstance3D, expected: ShaderMaterial, ord
 	return row
 
 func _advance_surface(surface: Bins.GrassSurface, mode: int, animate: Callable) -> void:
+	var before_revision := surface.position_revision
+	surface.wind_positions_unchanged = false
 	var began := Timing.begin()
 	var advanced: bool = animate.call(surface, mode)
 	Timing.finish("stock_grass_wind_ms", began)
+	var unchanged := surface.wind_positions_unchanged and surface.position_revision == before_revision
+	var upload := surface.vertex_upload_bytes
+	surface.wind_positions_unchanged = false
+	surface.vertex_upload_bytes = PackedByteArray()
 	if not advanced:
 		return
+	if not unchanged and surface.position_revision == before_revision:
+		# The ordinary GDS wind callback mutates positions in place.
+		surface.position_revision += 1
 	Timing.count("count_stock_grass_animated_vertices", surface.vertex_count)
 	began = Timing.begin()
-	var upload := surface.vertex_upload_bytes
-	surface.vertex_upload_bytes = PackedByteArray()
 	var vertex_count := surface.vertex_count
 	var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
 	var row: Dictionary = _draws.get(key, {})
 	var mesh: ArrayMesh
 	var packed_layout := false
 	if row.get("surface") == surface:
-		mesh = row.instance.mesh
+		var instance: MeshInstance3D = row.instance
+		if is_instance_valid(instance):
+			mesh = instance.mesh as ArrayMesh
+			if mesh == null:
+				_withdraw(instance)
+		if mesh == null:
+			_draws.erase(key)
 		packed_layout = mesh != null and mesh == row.mesh and row.vertex_count == vertex_count \
 			and row.vertex_stride == FLOAT32_POSITION_BYTES
+	if unchanged and upload.is_empty() and packed_layout and row.position_revision == surface.position_revision:
+		Timing.count("count_stock_grass_uploads_avoided", 1)
+		Timing.count("count_stock_grass_upload_vertices_avoided", vertex_count)
+		Timing.finish("stock_grass_upload_ms", began)
+		return
 	if packed_layout and not upload.is_empty() and upload.size() == vertex_count * FLOAT32_POSITION_BYTES:
 		# This resident mesh owns its current render vertices. The native positions
 		# remain authoritative for the next wind step, and arrays stage new meshes.
 		mesh.surface_update_vertex_region(0, 0, upload)
+		row.position_revision = surface.position_revision
 		Timing.count("count_stock_grass_uploaded_vertices", vertex_count)
 	else:
 		var positions := Source.positions_for_upload(surface.native_positions) if upload.is_empty() else upload.to_vector3_array()
-		surface.arrays[Mesh.ARRAY_VERTEX] = positions
-		if mesh != null and (packed_layout or RenderingServer.mesh_surface_get_format_vertex_stride(
-				mesh.surface_get_format(0), positions.size()) == FLOAT32_POSITION_BYTES):
+		surface.stage_upload_positions(positions)
+		if mesh != null and (packed_layout or (mesh.get_surface_count() == 1 and mesh.surface_get_array_len(0) == positions.size()
+				and RenderingServer.mesh_surface_get_format_vertex_stride(mesh.surface_get_format(0), positions.size()) == FLOAT32_POSITION_BYTES)):
 			mesh.surface_update_vertex_region(0, 0, positions.to_byte_array() if upload.is_empty() else upload)
+			if packed_layout:
+				row.position_revision = surface.position_revision
 			Timing.count("count_stock_grass_uploaded_vertices", positions.size())
 	Timing.finish("stock_grass_upload_ms", began)
 
 func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	Timing.count("count_stock_grass_mesh_builds", 1)
+	if surface.staged_position_revision != surface.position_revision:
+		surface.stage_upload_positions(Source.positions_for_upload(surface.native_positions))
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface.arrays, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
 	var instance := MeshInstance3D.new()
@@ -238,7 +261,7 @@ func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	var vertex_stride := RenderingServer.mesh_surface_get_format_vertex_stride(
 		mesh.surface_get_format(0), vertex_count) if mesh.get_surface_count() == 1 else 0
 	return {"surface": surface, "instance": instance, "mesh": mesh, "vertex_count": vertex_count,
-		"vertex_stride": vertex_stride, "ordinal": -1, "alpha": -1.0}
+		"vertex_stride": vertex_stride, "position_revision": surface.position_revision, "ordinal": -1, "alpha": -1.0}
 
 func _withdraw(instance: MeshInstance3D) -> void:
 	instance.hide()
