@@ -399,7 +399,9 @@ func apply_native_area_light(ambient: Vector3,diffuse: Vector3) -> void:
 	# Native history supplies already converted raw-color * fade. Preserve sun
 	# direction, shadows and fog; only the two independent RGB channels change.
 	preload("res://systems/native_render/native_light_palette.gd").ambient(ambient)
-	if is_instance_valid(sunlight): sunlight.light_color=Color(diffuse.x,diffuse.y,diffuse.z).linear_to_srgb()
+	if is_instance_valid(sunlight):
+		var next_color:=Color(diffuse.x,diffuse.y,diffuse.z).linear_to_srgb()
+		if sunlight.light_color!=next_color: sunlight.light_color=next_color
 
 func set_stock_legacy_lighting_enabled(world: Node3D, enabled: bool) -> bool:
 	if not is_instance_valid(world) or lighting_world==null or lighting_world.get_ref()!=world \

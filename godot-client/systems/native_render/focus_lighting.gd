@@ -19,6 +19,10 @@ var focus:=Vector3.ZERO
 var controlled: WeakRef
 var blind_light_owner: WeakRef
 var area: Dictionary={}
+var _area_ambient_fade := NAN
+var _area_diffuse_fade := NAN
+var _area_ambient_linear := Vector3.ZERO
+var _area_diffuse_linear := Vector3.ZERO
 var requested:=false
 var closed:=false
 var value:=Vector3.ZERO
@@ -346,47 +350,58 @@ func history_frame(delta: float) -> void:
 	var selected: Dictionary={}
 	for call in history_result.calls:
 		if call.kind=="draw": selected[int(call.id)]=float(call.fade)
-	# Revisit only previous/current draws and changed/new rows. Nonselected
-	# unchanged lamps already retain their last admission in the physical owner.
-	var publication_ids: Dictionary=history_draw_ids.duplicate()
-	for id in selected: publication_ids[id]=true
-	for id in removed: history_static_ids.erase(id)
-	for row in rows:
-		var id:=int(row.id); publication_ids[id]=true
-		if int(row.dynamic)==0 and int(row.affect)==0: history_static_ids[id]=true
-		else: history_static_ids.erase(id)
-	if history_publication_owner!=only_owner:
-		for id in history_static_ids: publication_ids[id]=true
-	history_publication_owner=only_owner
-	history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
-	history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
-	var publication_order := _ordered_light_publications(publication_ids)
-	for id in publication_order:
-		var light=members[id].light.get_ref()
-		if not is_instance_valid(light): continue
-		var row: Dictionary=history_rows[id]
-		if int(row.dynamic)==0 and int(row.affect)==0:
-			# Original static-only lamps light baked vertices, outside finite
-			# dynamic slots. Keep their existing renderer contribution until that
-			# separate bake path is implemented; do not black out static scenery.
-			if only_owner!=0:
-				# Static-only lamps never enter native finite collection; native
-				# mesh baking is disabled while only-Gob lighting is active. The
-				# temporary baseline fallback must not bypass that restriction.
-				light.apply_native_admission(false,0.0)
-			else: light.apply_native_admission(true,1.0)
-		else: light.apply_native_admission(selected.has(id),float(selected.get(id,0)))
+	if rows.is_empty() and removed.is_empty() and history_publication_owner==only_owner and selected==history_draw_ids:
+		# Unregister can remove a static lamp outside the solver's change list.
+		history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
+		history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
+	else:
+		# Revisit only previous/current draws and changed/new rows. Nonselected
+		# unchanged lamps already retain their last admission in the physical owner.
+		var publication_ids: Dictionary=history_draw_ids.duplicate()
+		for id in selected: publication_ids[id]=true
+		for id in removed: history_static_ids.erase(id)
+		for row in rows:
+			var id:=int(row.id); publication_ids[id]=true
+			if int(row.dynamic)==0 and int(row.affect)==0: history_static_ids[id]=true
+			else: history_static_ids.erase(id)
+		if history_publication_owner!=only_owner:
+			for id in history_static_ids: publication_ids[id]=true
+		history_publication_owner=only_owner
+		history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
+		history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
+		var publication_order := _ordered_light_publications(publication_ids)
+		for id in publication_order:
+			var light=members[id].light.get_ref()
+			if not is_instance_valid(light): continue
+			var row: Dictionary=history_rows[id]
+			if int(row.dynamic)==0 and int(row.affect)==0:
+				# Original static-only lamps light baked vertices, outside finite
+				# dynamic slots. Keep their existing renderer contribution until that
+				# separate bake path is implemented; do not black out static scenery.
+				if only_owner!=0:
+					# Static-only lamps never enter native finite collection; native
+					# mesh baking is disabled while only-Gob lighting is active. The
+					# temporary baseline fallback must not bypass that restriction.
+					light.apply_native_admission(false,0.0)
+				else: light.apply_native_admission(true,1.0)
+			else: light.apply_native_admission(selected.has(id),float(selected.get(id,0)))
 	history_draw_ids=selected
 	var environment: Node=history_environment.get_ref() if history_environment!=null else null
 	if is_instance_valid(environment) and not area.is_empty():
-		var ambient: Array=area.ambient.color; var diffuse: Array=area.diffuse.color
-		var ambient_fade: float=history_result.area_fades[0][0]; var diffuse_fade: float=history_result.area_fades[1][0]
-		var current_ambient:=LightPolicy.linear_rgb(ambient.map(func(v):return LightPolicy.f(v*ambient_fade)))
-		var current_diffuse:=LightPolicy.linear_rgb(diffuse.map(func(v):return LightPolicy.f(v*diffuse_fade)))
-		environment.apply_native_area_light(current_ambient,current_diffuse)
+		var ambient_fade: float=history_result.area_fades[0][0]
+		var diffuse_fade: float=history_result.area_fades[1][0]
+		if ambient_fade != _area_ambient_fade:
+			var ambient: Array=area.ambient.color
+			_area_ambient_linear=LightPolicy.linear_rgb(ambient.map(func(v):return LightPolicy.f(v*ambient_fade)))
+			_area_ambient_fade=ambient_fade
+		if diffuse_fade != _area_diffuse_fade:
+			var diffuse: Array=area.diffuse.color
+			_area_diffuse_linear=LightPolicy.linear_rgb(diffuse.map(func(v):return LightPolicy.f(v*diffuse_fade)))
+			_area_diffuse_fade=diffuse_fade
+		environment.apply_native_area_light(_area_ambient_linear,_area_diffuse_linear)
 		if _stock_full_light_slots!=null:
 			var slots:=_stock_full_light_slots
-			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,current_ambient,current_diffuse)
+			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,_area_ambient_linear,_area_diffuse_linear)
 			slots.publish(scene,history_result.calls,members,history_rows,planes,enhanced_curve,not rows.is_empty() or not removed.is_empty())
 	elif _stock_full_light_slots!=null:
 		_stock_full_light_slots.clear_frame()
@@ -581,6 +596,8 @@ func only_light_owner() -> int:
 func set_area(ambient: Array,diffuse: Array) -> void:
 	if not area.is_empty() and area.ambient.color==ambient and area.diffuse.color==diffuse: return
 	area={"ambient":{"color":ambient.duplicate(),"fade":1.0},"diffuse":{"color":diffuse.duplicate(),"fade":1.0}}
+	_area_ambient_fade=NAN
+	_area_diffuse_fade=NAN
 func view_gate() -> bool:
 	if closed: return false
 	requested=true
