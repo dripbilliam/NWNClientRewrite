@@ -25,6 +25,7 @@
 
 #include "experimental/particle_pose_cache.hpp"
 #include "stock_shadow_light_selection.hpp"
+#include "grass_bsp.hpp"
 
 namespace {
 GDExtensionClassLibraryPtr library;
@@ -170,6 +171,135 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "light_history.hpp"
 #include "world_motion_batch.hpp"
 #include "visual_clock_batch.hpp"
+
+namespace grass_bsp_api {
+
+GDExtensionPtrBuiltInMethod packed_size = nullptr;
+enum Field : size_t { ROOT, ORIGIN, PLANES, RADIUS, VISIBLE, RESIDENT, AVAILABLE, REASON, FIELD_COUNT };
+std::array<const Var*, FIELD_COUNT> fields{};
+
+struct PackedInput {
+ alignas(8) uint8_t raw[16];
+ nwn_grass_bsp::Bytes view{nullptr, 0};
+
+ explicit PackedInput(GDExtensionConstVariantPtr value) {
+  if (get_type(value) != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) {
+   throw std::runtime_error("Grass BSP requires packed byte buffers");
+  }
+  to[GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY](raw, const_cast<void*>(value));
+  GDExtensionInt length = 0;
+  packed_size(raw, nullptr, &length, 0);
+  if (length > 0) {
+   view = {packed_bytes_read(raw, 0), static_cast<size_t>(length)};
+  }
+ }
+
+ ~PackedInput() { ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(raw); }
+ PackedInput(const PackedInput&) = delete;
+ PackedInput& operator=(const PackedInput&) = delete;
+};
+
+Var query_field(GDExtensionConstVariantPtr query, Field field) {
+ Var value;
+ destroy(value.data);
+ GDExtensionBool valid = false;
+ get_keyed(query, fields[field]->data, value.data, &valid);
+ if (!valid) {
+  throw std::runtime_error("Missing grass BSP query field");
+ }
+ return value;
+}
+
+void output_field(Var& output, Field field, const Var& value) {
+ GDExtensionBool valid = false;
+ set_keyed(output.data, fields[field]->data, value.data, &valid);
+ if (!valid) {
+  throw std::runtime_error("Cannot publish grass BSP field");
+ }
+}
+
+Var ordinals(const std::vector<int32_t>& values) {
+ WritableBytes bytes(values.size() * nwn_grass_bsp::ordinal_bytes);
+ for (size_t index = 0; index < values.size(); ++index) {
+  nwn_grass_bsp::write_index(bytes.data + index * nwn_grass_bsp::ordinal_bytes, values[index]);
+ }
+ return bytes.publish();
+}
+
+void call(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* args,
+  GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
+ error->error = GDEXTENSION_CALL_OK;
+ if (count != 4) {
+  error->error = count < 4 ? GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS : GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;
+  error->expected = 4;
+  new_nil(result);
+  return;
+ }
+
+ try {
+  const auto query = args[3];
+  if (get_type(query) != GDEXTENSION_VARIANT_TYPE_DICTIONARY) {
+   throw std::runtime_error("Grass BSP query must be a Dictionary");
+  }
+  const PackedInput tree(args[0]), parts(args[1]), bounds(args[2]);
+  const Var packed_origin = query_field(query, ORIGIN), packed_planes = query_field(query, PLANES);
+  const PackedInput origin(packed_origin.data), planes(packed_planes.data);
+  const Var visible = query_field(query, VISIBLE), resident = query_field(query, RESIDENT);
+  if (visible.type() != GDEXTENSION_VARIANT_TYPE_BOOL || resident.type() != GDEXTENSION_VARIANT_TYPE_BOOL) {
+   throw std::runtime_error("Grass BSP query flags must be bools");
+  }
+
+  const nwn_grass_bsp::Request request{
+   tree.view, parts.view, bounds.view, origin.view, planes.view,
+   query_field(query, ROOT).integer(), query_field(query, RADIUS).number(), visible.boolean(), resident.boolean()
+  };
+  const auto collected = nwn_grass_bsp::collect(request);
+  auto output = Var::dictionary();
+  output_field(output, AVAILABLE, Var::boolean(true));
+  output_field(output, VISIBLE, ordinals(collected.visible));
+  output_field(output, RESIDENT, ordinals(collected.resident));
+  new_copy(result, output.data);
+ } catch (const std::exception& failure) {
+  auto output = Var::dictionary();
+  output_field(output, AVAILABLE, Var::boolean(false));
+  output_field(output, REASON, Var::text(failure.what()));
+  new_copy(result, output.data);
+ }
+}
+
+template<class Property>
+void register_collector(const Name& owner, Property property) {
+ Name size_name("size");
+ packed_size = builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, size_name.data, 3173160232);
+ if (!packed_size) return;
+
+ // Intern once during scene initialization. Collection then reads stable
+ // pointers without consulting the shared Variant key map on each call.
+ fields = {&key("root"), &key("origin"), &key("planes"), &key("radius_squared"),
+   &key("visible"), &key("resident"), &key("available"), &key("reason")};
+ Name method_name("collect_grass_bsp"), empty(""), tree("tree"), parts("parts"), bounds("bounds"), query("query");
+ auto returned = property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, empty);
+ GDExtensionPropertyInfo arguments[] = {
+  property(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, tree),
+  property(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, parts),
+  property(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, bounds),
+  property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, query)
+ };
+ GDExtensionClassMethodArgumentMetadata metadata[4]{};
+ GDExtensionClassMethodInfo method{};
+ method.name = method_name.data;
+ method.call_func = call;
+ method.method_flags = GDEXTENSION_METHOD_FLAG_NORMAL | GDEXTENSION_METHOD_FLAG_STATIC;
+ method.has_return_value = true;
+ method.return_value_info = &returned;
+ method.argument_count = 4;
+ method.arguments_info = arguments;
+ method.arguments_metadata = metadata;
+ register_method(library, owner.data, &method);
+}
+
+} // namespace grass_bsp_api
+
 bool bind_pose_api(){ {Name node("Node3D"),global("get_global_transform"),ortho("orthonormalized"),quaternion("get_rotation_quaternion"),scale("get_scale"),basis("basis"),origin("origin"),x("x"),y("y"),z("z");
  node_transform=class_method(node.data,global.data,3229777777);node_tag=class_tag(node.data);basis_orthonormal=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,ortho.data,594669093);basis_quaternion=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,quaternion.data,4274879941);basis_scale=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,scale.data,1776574132);transform_basis=member_getter(GDEXTENSION_VARIANT_TYPE_TRANSFORM3D,basis.data);transform_origin=member_getter(GDEXTENSION_VARIANT_TYPE_TRANSFORM3D,origin.data);basis_columns[0]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,x.data);basis_columns[1]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,y.data);basis_columns[2]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,z.data);
  if(!node_transform||!node_tag||!basis_orthonormal||!basis_quaternion||!basis_scale||!transform_basis||!transform_origin||!basis_columns[0]||!basis_columns[1]||!basis_columns[2])return false;}return true;}
@@ -198,6 +328,7 @@ void initialize(void*,GDExtensionInitializationLevel level){
  register_scene_index(property);
  fixed_terrain_support::register_owner(property);
  animation_keys::register_validation(name,property);
+ grass_bsp_api::register_collector(name,property);
  raster_conversion::register_conversion(name,property);
  mesh_vertex_upload::register_method_info(name,property);
  model_control::register_methods(name,property);
