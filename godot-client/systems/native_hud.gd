@@ -19,6 +19,13 @@ var nameplates: Dictionary = {}
 var nameplate_signatures: Dictionary={}
 var nameplate_values: Dictionary={}
 var nameplate_shown: Dictionary={}
+var caption_source: Array=[]
+var caption_hover:=-1
+var caption_members: Array=[]
+var tab_caption_scope: Array=[]
+var tab_caption_roster: Array=[]
+var tab_pointer_id:=-1
+var tab_pointer_witness: Array=[]
 var mouseover_feedback_enabled := true
 var nameplate_ui: WeakRef
 var nameplate_source
@@ -172,18 +179,73 @@ func release_nameplate_source() -> void:
 	if nameplate_source_owned and is_instance_valid(nameplate_source): nameplate_source.close(); nameplate_source.queue_free()
 	nameplate_source=null;nameplate_source_owned=false
 func drop_nameplate(id: int) -> void:
-	if nameplates.has(id):
-		nameplates[id].close(); nameplates[id].queue_free(); nameplates.erase(id)
-	nameplate_signatures.erase(id);nameplate_values.erase(id);nameplate_shown.erase(id)
+	var plate: Control=nameplates.get(id)
+	nameplates.erase(id)
+	nameplate_signatures.erase(id); nameplate_values.erase(id); nameplate_shown.erase(id)
+	if not is_instance_valid(plate) or plate.is_queued_for_deletion():return
+	plate.close()
+	if is_instance_valid(plate) and not plate.is_queued_for_deletion():plate.queue_free()
+
+func _nameplate_is_current(id: int,plate: Control) -> bool:
+	return is_instance_valid(plate) and not plate.is_queued_for_deletion() and plate.get_parent()==nameplate_root and nameplates.get(id)==plate
 func clear_nameplates() -> void:
 	for id in nameplates.keys(): drop_nameplate(int(id))
+	caption_source=[]
+	caption_members=[]
+	tab_caption_scope=[]
+	tab_caption_roster=[]
+	tab_pointer_id=-1
+	tab_pointer_witness=[]
+
+func _caption_ids(ids: Array,hovered: int) -> Array:
+	if not mouseover_feedback_enabled:return []
+	# The live registry replaces the read-only target list on any membership
+	# or type change. Keep its ordering for popup construction and overlap.
+	if not live_mode or not ids.is_read_only():
+		return PlateState.visible_ids(ids,registry.entities,hovered)
+	if not is_same(ids,caption_source) or hovered!=caption_hover:
+		caption_members=PlateState.visible_ids(ids,registry.entities,hovered)
+		caption_source=ids
+		caption_hover=hovered
+	return caption_members
+func _caption_source(id: int,raw: Dictionary,ui) -> Dictionary:
+	var state: Dictionary=raw.get("replicated",{})
+	if state.has("name") and (int(raw.get("objectType",0))!=5 or state.has("portrait") or state.has("portraitRef")):return raw
+	return nameplate_rules.presentation_object(ui.text.objects,id,ui.desktop.state.get("players",[]))
+
+func _write_tab_caption_before_projection(id: int,raw: Dictionary,ui,popup_registry) -> void:
+	# The stock creature writer constructs/latches +0xb8 before projection.
+	# Do not construct a view while the anchor is still pending.
+	var value:=PlateState.project(_caption_source(id,raw,ui),ui.controlled_id,ui.text)
+	var state: Dictionary=ui.overhead_nameplate_state(id,raw,value)
+	if not state.get("record",{}).is_empty() and not state.get("claimed",false):
+		popup_registry.write_hover(id,raw,value,false,true)
+
+func _new_nameplate(id: int,raw: Dictionary,ui) -> Control:
+	var plate:=Plate.new(); nameplate_root.add_child(plate)
+	var constructed_popup: Dictionary=ui.overhead_popup_registry.caption_record(id,raw) if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")) and ui.overhead_popup_registry.has_method("caption_record") else {}
+	var fonts=ui.popup_fonts if is_instance_valid(ui) and is_instance_valid(ui.get("popup_fonts")) else ui.inventory.frame_skin.fonts if is_instance_valid(ui) else null
+	plate.configure(ui.desktop.art if is_instance_valid(ui) else null,fonts,nameplate_source,str(constructed_popup.get("font",Plate.FONT)))
+	if not constructed_popup.is_empty():plate.set_popup_preferences(int(constructed_popup.mode),str(constructed_popup.font));ui.overhead_popup_registry.bind_view(id,raw,"hover",plate)
+	nameplates[id]=plate
+	if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")):ui.overhead_popup_registry.register(id,raw)
+	return plate
+
 func labels(ids: Array,hovered: int=-1) -> void:
-	var prior_shown: Dictionary=nameplate_shown.duplicate();nameplate_shown.clear()
-	for id in nameplates:
-		nameplates[id].hide()
+	_labels(ids,hovered,false,false)
+
+func labels_with_tab_sweep(ids: Array,hovered: int,tab_held: bool,tab_sweep: bool) -> void:
+	_labels(ids,hovered,tab_held,tab_sweep)
+
+func _labels(ids: Array,hovered: int,tab_held: bool,tab_sweep: bool) -> void:
+	var prior_shown:=nameplate_shown
+	nameplate_shown={}
 	var ui=nameplate_ui.get_ref() if nameplate_ui!=null else null
 	if nameplate_ui!=null and (not is_instance_valid(ui) or ui.closed): clear_nameplates(); release_nameplate_source(); return
-	if is_instance_valid(ui) and not ui.presentation_enabled: return
+	if is_instance_valid(ui) and not ui.presentation_enabled:
+		for id in prior_shown:
+			if nameplates.has(id):nameplates[id].hide()
+		return
 	var viewport:=get_viewport().get_visible_rect()
 	var context: Dictionary=ui.overhead_context() if is_instance_valid(ui) else {}
 	# Only explicit absence of an admitted connection permits the inspection
@@ -192,15 +254,65 @@ func labels(ids: Array,hovered: int=-1) -> void:
 	var current:=SpeechScope.context(context.get("connection"),context.get("generation"),context.get("areaId")) if native_projection else {}
 	# The native preference gates the caption writer for both ordinary and
 	# highlight-key mouse-over events. Hit testing and speech own other paths.
-	var caption_ids := PlateState.visible_ids(ids,registry.entities,hovered) if mouseover_feedback_enabled else []
-	for id in caption_ids:
+	var scope: Array=[]
+	if native_projection and SpeechScope.current_context(current) and ui.overhead_anchor_query.is_valid():
+		scope=[current.connection,current.generation,current.areaId]
+	var caption_ids:=_caption_ids(ids,hovered) if not native_projection or not scope.is_empty() else []
+	var popup_registry=ui.get("overhead_popup_registry") if is_instance_valid(ui) else null
+	var stock_tab: bool=tab_held and not scope.is_empty() and is_instance_valid(popup_registry)
+	if not tab_caption_scope.is_empty() and tab_caption_scope==scope and is_instance_valid(popup_registry):
+		if not stock_tab:
+			for id in tab_caption_roster:
+				var discharged: Dictionary=ui.text.objects.get(id,{})
+				if int(discharged.get("objectType",0))!=5:continue
+				popup_registry.release_tab_creature(id,SpeechAnchor.witness(discharged),scope)
+				if id==hovered:prior_shown.erase(id)
+		elif tab_pointer_id>=0 and tab_pointer_id!=hovered and not popup_registry.retained_hover_slot(tab_pointer_id,tab_pointer_witness,scope).is_empty():
+			popup_registry.leave_hover(tab_pointer_id)
+			prior_shown.erase(tab_pointer_id)
+	var pointer_row: Dictionary=ui.text.objects.get(hovered,{}) if stock_tab and hovered>=0 else {}
+	var pointer_allowed: bool=not pointer_row.is_empty() and int(pointer_row.get("objectType",0)) in [5,6,9] and PlateState.permits_caption(pointer_row,false)
+	if stock_tab:
+		tab_caption_scope=scope
+		tab_caption_roster=ids
+		tab_pointer_witness=SpeechAnchor.witness(pointer_row)
+		tab_pointer_id=hovered
+	else:
+		tab_caption_scope=[]
+		tab_caption_roster=[]
+		tab_pointer_id=-1
+		tab_pointer_witness=[]
+	var swept_pointer: bool=stock_tab and tab_sweep and pointer_allowed
+	# The ordinary pointer can become available between area sweeps.
+	if stock_tab and mouseover_feedback_enabled and pointer_allowed and not caption_ids.has(hovered):
+		caption_ids=caption_ids.duplicate()
+		caption_ids.append(hovered)
+	# The separate +0x220 producer runs after the bulk +0x108 writers,
+	# including when the global ordinary mouseover setting is disabled.
+	for index in caption_ids.size()+int(swept_pointer):
+		var forced: bool=index==caption_ids.size()
+		var id:int=hovered if forced else int(caption_ids[index])
 		var raw: Dictionary=ui.text.objects.get(id,{}) if is_instance_valid(ui) else {}
 		if is_instance_valid(ui) and (raw.is_empty() or int(raw.get("areaId",-1))!=ui.area_id):continue
+		var tab_slot: Dictionary=popup_registry.retained_hover_row(id,raw,scope) if stock_tab else {}
+		var witness: Array=tab_slot.witness if not tab_slot.is_empty() else SpeechAnchor.witness(raw) if native_projection else []
+		var tab_latched: bool=not tab_slot.is_empty() and tab_slot.hover_latched
+		if stock_tab and not forced and not tab_latched:
+			var ordinary_pointer: bool=id==hovered and pointer_allowed and not tab_sweep
+			var bulk_writer: bool=tab_sweep and int(raw.get("objectType",0))==5 and PlateState.permits_caption(raw,true)
+			if not ordinary_pointer and not bulk_writer:continue
 		var screen: Vector2
 		if native_projection:
-			if not SpeechScope.current_context(current) or not ui.overhead_anchor_query.is_valid():continue
-			var anchor: Dictionary=ui.overhead_anchor(id,SpeechAnchor.witness(raw),[current.connection,current.generation,current.areaId])
-			if not anchor.get("ready",false) or not anchor.get("screen") is Vector2 or not anchor.screen.is_finite():continue
+			var anchor: Dictionary=ui.overhead_anchor(id,witness,scope)
+			if not anchor.get("ready",false) or not anchor.get("screen") is Vector2 or not anchor.screen.is_finite():
+				if stock_tab and not forced and not anchor.get("retired",false) and not witness.is_empty() and int(raw.get("objectType",0))==5:
+					if tab_sweep and not tab_latched:
+						_write_tab_caption_before_projection(id,raw,ui,popup_registry)
+					if tab_latched:
+						# Loss of projection hides a view, but does not release the writer.
+						if nameplates.has(id):nameplates[id].hide()
+						prior_shown.erase(id)
+				continue
 			screen=anchor.screen # Raw native head projection; Plate owns one truncation.
 		else:
 			# Explicit offline/debug inspection retains its older AABB, culling
@@ -210,21 +322,54 @@ func labels(ids: Array,hovered: int=-1) -> void:
 			screen=camera.unproject_position(point)
 			if not screen.is_finite() or not viewport.has_point(screen):continue
 			screen=NameplateAnchor.screen(screen)
+		var plate: Control=nameplates.get(id)
+		if not _nameplate_is_current(id,plate):
+			if nameplates.has(id):drop_nameplate(id)
+			prior_shown.erase(id)
+			plate=null
+		if tab_latched and not forced and plate!=null:
+			var retained: Dictionary=tab_slot.caption
+			if plate.get_meta("native_popup_witness",[])==witness and plate.get_meta("native_popup_scope",[])==scope:
+				nameplate_shown[id]=true
+				if int(retained.timedFlag)!=0:
+					plate.hide()
+					continue
+				if not retained.sceneActive:
+					popup_registry.project_speech(id,raw,true)
+					if not _nameplate_is_current(id,plate):continue
+				plate.presentation_active=retained.sceneActive and not retained.hidden
+				var proposed: Variant=plate.prepare_native_position(screen)
+				if proposed is Vector2 and _nameplate_is_current(id,plate) and not popup_registry.offer_retained_hover(id,tab_slot,plate,proposed):
+					plate.position=proposed
+				continue
+		if tab_latched and not forced and tab_slot.get("hover_waiting_projection",false):
+			var record: Dictionary=tab_slot.caption
+			# Expiry and speech keep their existing claim over the shared slot.
+			if record.writer!="hover" or int(record.timedFlag)!=0 or float(record.remaining)<=0.0 or record.hidden or int(record.mode)==0:continue
+			if plate==null:plate=_new_nameplate(id,raw,ui)
+			if not _nameplate_is_current(id,plate):continue
+			if popup_registry.view_for(id,"hover")!=plate:popup_registry.bind_view(id,raw,"hover",plate)
+			if not _nameplate_is_current(id,plate) or not is_same(popup_registry.retained_hover_slot(id,witness,scope),tab_slot):continue
+			tab_slot.erase("hover_waiting_projection")
+			plate.apply_popup_state(record,true,false)
+			if not _nameplate_is_current(id,plate):continue
+			if plate.get_index()!=0:
+				nameplate_root.move_child(plate,0)
+				if not _nameplate_is_current(id,plate):continue
+			nameplate_shown[id]=true
+			var proposed: Variant=plate.prepare_native_position(screen)
+			if proposed is Vector2 and _nameplate_is_current(id,plate) and not popup_registry.offer_retained_hover(id,tab_slot,plate,proposed):
+				plate.position=proposed
+			continue
 		var source: Dictionary={}; var signature: int
 		if is_instance_valid(ui):
-			var state: Dictionary=raw.get("replicated",{})
-			source=raw if state.has("name") and (int(raw.get("objectType",0))!=5 or state.has("portrait") or state.has("portraitRef")) else nameplate_rules.presentation_object(ui.text.objects,id,ui.desktop.state.get("players",[]))
+			source=_caption_source(id,raw,ui)
 			signature=PlateState.signature(source,ui.controlled_id,ui.text.revision)
 		else:
 			signature=hash([_name(id),registry.entities[id].get("type"),registry.entities[id].get("color")])
-		if not nameplates.has(id):
-			var plate:=Plate.new(); nameplate_root.add_child(plate)
-			var constructed_popup: Dictionary=ui.overhead_popup_registry.caption_record(id,ui.text.objects.get(id,{})) if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")) and ui.overhead_popup_registry.has_method("caption_record") else {}
-			var fonts=ui.popup_fonts if is_instance_valid(ui) and is_instance_valid(ui.get("popup_fonts")) else ui.inventory.frame_skin.fonts if is_instance_valid(ui) else null
-			plate.configure(ui.desktop.art if is_instance_valid(ui) else null,fonts,nameplate_source,str(constructed_popup.get("font",Plate.FONT)))
-			if not constructed_popup.is_empty():plate.set_popup_preferences(int(constructed_popup.mode),str(constructed_popup.font));ui.overhead_popup_registry.bind_view(id,ui.text.objects[id],"hover",plate)
-			nameplates[id]=plate
-			if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")):ui.overhead_popup_registry.register(id,ui.text.objects.get(id,{}))
+		if plate==null:
+			plate=_new_nameplate(id,raw,ui)
+			if not _nameplate_is_current(id,plate):continue
 		if nameplate_signatures.get(id)!=signature:
 			nameplate_signatures[id]=signature
 			var value:=PlateState.project(source,ui.controlled_id,ui.text) if is_instance_valid(ui) else {"available":true,"creature":int(registry.entities[id].get("type",0))==5,"name":Rich.parse(_name(id)),"condition":Rich.parse(""),"portrait":"","color":Color(str(registry.entities[id].get("color","#cfffff"))),"condition_color":Color("#80ff80")}
@@ -234,13 +379,21 @@ func labels(ids: Array,hovered: int=-1) -> void:
 		# popups for that visual. Expiry simply releases the speech priority.
 		if prior_shown.has(id):nameplate_shown[id]=true
 		var current_value: Dictionary=nameplate_values.get(id,{})
-		if is_instance_valid(ui) and ui.has_method("overhead_claims_nameplate") and ui.overhead_claims_nameplate(id,ui.text.objects.get(id,{}),current_value):continue
-		var popup_record: Dictionary=ui.overhead_popup_registry.caption_record(id,ui.text.objects[id]) if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")) and ui.overhead_popup_registry.has_method("caption_record") else {}
+		var popup_state: Dictionary=ui.overhead_nameplate_state(id,raw,current_value) if is_instance_valid(ui) else {}
+		if not _nameplate_is_current(id,plate):continue
+		if not forced and popup_state.get("claimed",false):
+			plate.hide()
+			continue
+		var popup_record: Dictionary=popup_state.get("record",{})
 		if not popup_record.is_empty():
-			var previous_identity: Array=nameplates[id].get_meta("native_popup_witness",[])
-			var current_identity: Array=ui.overhead_popup_registry.slots[id].witness
+			var previous_identity: Array=plate.get_meta("native_popup_witness",[])
+			var current_identity: Array=popup_registry.slots[id].witness
 			if previous_identity!=current_identity:prior_shown.erase(id);nameplate_shown.erase(id)
-			ui.overhead_popup_registry.bind_view(id,ui.text.objects[id],"hover",nameplates[id]);nameplates[id].set_popup_preferences(int(popup_record.mode),str(popup_record.font))
+			if popup_registry.view_for(id,"hover")!=plate:
+				popup_registry.bind_view(id,ui.text.objects.get(id,{}),"hover",plate)
+				if not _nameplate_is_current(id,plate):continue
+			plate.set_popup_preferences(int(popup_record.mode),str(popup_record.font))
+			if not _nameplate_is_current(id,plate):continue
 		# Speech expiry retires its timed popup even if Tab/mouse hover never
 		# left this actor. A current known hover caption is a separate writer
 		# from cached restoration (which may lack relation text). Re-admit that
@@ -248,19 +401,34 @@ func labels(ids: Array,hovered: int=-1) -> void:
 		var hover_caption: Dictionary=current_value.get("caption",current_value.get("name",{}))
 		var fresh_hover_known: bool=current_value.get("available",false) and hover_caption.get("nativeRawBytes") is PackedByteArray
 		var expired_caption: bool=not popup_record.is_empty() and popup_record.get("writer")=="cached-name" and fresh_hover_known and int(popup_record.get("timedFlag",0))==0 and not popup_record.get("guiRegistered",false)
-		if not prior_shown.has(id) or nameplates[id].get_meta("hover_signature",-1)!=signature or expired_caption:
-			nameplates[id].set_content(current_value);nameplates[id].set_meta("hover_signature",signature)
-			if not popup_record.is_empty():ui.overhead_popup_registry.write_hover(id,ui.text.objects[id],current_value)
+		var new_presentation: bool=not prior_shown.has(id) or plate.get_meta("hover_signature",-1)!=signature or expired_caption
+		if forced or new_presentation:
+			if new_presentation:
+				plate.set_content(current_value)
+				# Keep the caption stamp on the same view after content callbacks.
+				if not _nameplate_is_current(id,plate):continue
+				plate.set_meta("hover_signature",signature)
+			if not popup_record.is_empty():
+				var written: bool=popup_registry.write_hover(id,raw,current_value,forced)
+				if not _nameplate_is_current(id,plate):continue
+				if written and stock_tab and int(popup_record.mode)!=0 and plate.get_index()!=0:
+					# RenderSceneViewFirst puts the just-written view at index zero.
+					nameplate_root.move_child(plate,0)
+					if not _nameplate_is_current(id,plate):continue
 		nameplate_shown[id]=true
 		if not popup_record.is_empty():
-			ui.overhead_popup_registry.project_speech(id,ui.text.objects[id],true)
-			nameplates[id].presentation_active=popup_record.sceneActive and not popup_record.hidden
-		nameplates[id].place(screen,viewport,native_projection)
-		if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")):ui.overhead_popup_registry.offer(id,ui.text.objects.get(id,{}),nameplates[id])
+			if not popup_record.sceneActive:
+				popup_registry.project_speech(id,ui.text.objects.get(id,{}),true)
+				if not _nameplate_is_current(id,plate):continue
+			plate.presentation_active=popup_record.sceneActive and not popup_record.hidden
+		plate.place(screen,viewport,native_projection)
+		if is_instance_valid(ui) and is_instance_valid(popup_registry) and _nameplate_is_current(id,plate):popup_registry.offer(id,ui.text.objects.get(id,{}),plate)
 
-	if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")) and ui.overhead_popup_registry.has_method("leave_hover"):
-		for id in prior_shown:
-			if not nameplate_shown.has(id):ui.overhead_popup_registry.leave_hover(int(id))
+	for id in prior_shown:
+		if nameplate_shown.has(id):continue
+		if nameplates.has(id):nameplates[id].hide()
+		if is_instance_valid(popup_registry) and popup_registry.has_method("leave_hover"):
+			popup_registry.leave_hover(int(id))
 
 func _exit_tree() -> void: clear_nameplates(); release_nameplate_source()
 

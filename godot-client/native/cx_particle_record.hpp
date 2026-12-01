@@ -17,8 +17,10 @@ struct alignas(16) Record {
 };
 static_assert(sizeof(Record)==112);
 
+constexpr int64_t logical_vertices_per_quad=6;
+constexpr int64_t strip_vertices_per_quad=4;
 constexpr size_t bytes_for_vertices(int64_t count){
- return static_cast<size_t>(count/6)*sizeof(Record);
+ return static_cast<size_t>(count/logical_vertices_per_quad)*sizeof(Record);
 }
 
 V3 to_world(const V3& value){
@@ -30,8 +32,8 @@ float softness(bool splat,int64_t mode,float largest_half_extent){
  return 1.0f/(0.2f*std::min(largest_half_extent,1.0f));
 }
 
-// RenderDevice has no first-vertex argument for procedural draws. Keep the
-// affine view transform and the base corner together in 128 push bytes.
+// RenderDevice starts each procedural draw at instance zero. Keep the affine
+// view transform and the first record-index slot together in 128 push bytes.
 constexpr const char* vertex_shader=R"glsl(
 struct Particle {
  uvec4 near_color;
@@ -206,11 +208,12 @@ vec3 shade_particle(vec3 point,vec3 normal,vec3 center){
 }
 
 void main(){
- uint vertex=uint(gl_VertexIndex)+params.draw.x;
- uint corner=vertex%6u;
- Particle part=records[indices[vertex/6u]];
- bool near_end=corner==0u||corner==1u||corner==4u;
- bool right=corner==0u||corner==2u||corner==3u;
+ uint corner=uint(gl_VertexIndex);
+ Particle part=records[indices[params.draw.x+uint(gl_InstanceIndex)]];
+ // Strip corners retain the original winding and shared diagonal. Both flat
+ // outputs below are constant per particle regardless of the provoking corner.
+ bool near_end=corner<2u;
+ bool right=(corner&1u)==0u;
  uvec4 endpoint=near_end?part.near_color:part.far_color;
  precise vec3 point=uintBitsToFloat(endpoint.xyz)+(right?part.right_softness.xyz:-part.right_softness.xyz);
  point=point+(near_end?part.up_type.xyz:-part.up_type.xyz);

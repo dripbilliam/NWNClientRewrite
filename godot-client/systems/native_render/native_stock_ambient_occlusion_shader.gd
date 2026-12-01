@@ -12,6 +12,24 @@ const FRAMEBUFFER_FUNCTIONS := [
 	["float", "GetPerpendicularPixelDistance"], ["float", "GetDepth"],
 	["float", "GetViewZFromDepth"], ["vec3", "GetNormalVector"],
 ]
+const STOCK_DEPTH_DECODE := "return nearClip / (1.0 - texture2D(texFBDepth, vScreenCoords).x*fDepthToLinearModifier);"
+const LINEAR_DEPTH_FETCH := "return texture2D(texFBDepth, vScreenCoords).x;"
+const BEFORE_AO_PROBES := "SSAO.fPerpendicularPixelDistance = GetPerpendicularPixelDistance(SSAO.fDepth);"
+const STOCK_FULL_FOG := """			float fFogModifier = clamp(GetFog(SSAO.fDepth), 0.0, 1.0);
+			if(fFogModifier >= 0.99)
+			{
+				return 1.0;
+			}
+"""
+const EARLY_FULL_FOG := """float fFogModifier = 0.0;
+    if(fogEnabled!=0.0)
+    {
+        fFogModifier = clamp(GetFog(SSAO.fDepth), 0.0, 1.0);
+        if(fFogModifier >= 0.99)
+            return fSSAOModifier;
+    }
+
+    """
 const HEADER := """#version 450
 layout(set=0,binding=0) uniform sampler2D texFBColor;
 layout(set=0,binding=1) uniform sampler2D texFBDepth;
@@ -56,6 +74,24 @@ static func function_code(source: String, output: String, name: String) -> Strin
 			depth -= 1
 			if depth == 0: return source.substr(begin, index - begin + 1)
 	return ""
+
+static func optimized_source(profile: String, linear_depth: bool = true, early_full_fog: bool = true) -> String:
+	var source := profile
+	if linear_depth:
+		var depth := function_code(source, "float", "GetDepth")
+		if depth.count(STOCK_DEPTH_DECODE) != 1:
+			return ""
+		source = source.replace(depth, depth.replace(STOCK_DEPTH_DECODE, LINEAR_DEPTH_FETCH))
+	if early_full_fog:
+		var modifier := function_code(source, "float", "GetSSAOModifier")
+		if modifier.count(STOCK_FULL_FOG) != 1 or modifier.count(BEFORE_AO_PROBES) != 1:
+			return ""
+		# Fully fogged pixels are neutral even when the probes find no edge.
+		# Keep the original partial-fog mix and reuse the same clamped factor.
+		var early := modifier.replace(STOCK_FULL_FOG, "")
+		early = early.replace(BEFORE_AO_PROBES, EARLY_FULL_FOG + BEFORE_AO_PROBES)
+		source = source.replace(modifier, early)
+	return source
 
 static func clean(source: String) -> String:
 	var lines := PackedStringArray()

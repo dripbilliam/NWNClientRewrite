@@ -47,7 +47,9 @@ func observe_source(id: int,row: Dictionary,current_scope: Dictionary) -> Dictio
 	if matched.get("retired",false) or entry.sourceBound and (matched.get("mismatch",false) or row.is_empty()):return retire(id,"speaker")
 	return matched
 func update_owner_caption(id: int,witness: Array,value: Dictionary) -> void:
-	if speakers.has(id) and speakers[id].witness==witness:speakers[id].ownerCaption=value.duplicate(true)
+	var entry: Dictionary=speakers.get(id,{})
+	if not entry.is_empty() and entry.witness==witness and entry.ownerCaption!=value:
+		entry.ownerCaption=value.duplicate(true)
 func advance(delta: float) -> Array:
 	var expired: Array=[]
 	if not is_finite(delta) or delta<0:return expired

@@ -19,13 +19,41 @@ const waterAoPatch={file:'native/engine_patches/stock-vulkan-msaa-water-and-acto
 const compositeAoRecipe='acf3a2e4269894e9dab53649072fd2aa39e773b5a9e9b4e0feecfaabf7a2cb9c';
 const compositeAoExecutable='10183106dc89573ebd22a61ae0c3ad4ef210ae38847724439a5336ad3754e01a';
 const compositeAoPatch={"file":"native/engine_patches/stock-vulkan-ao-grass-water-keyhole.patch","sha256":"90433f7ff0a077b7bd9d208775c42b21069a46831386b3d5e17ba590ec80895e"};
+const standardWaterRecipe='65924935995a7abc184d99b2e3c090c024bb2956281e5395bc2b1c85cede9270';
+const standardWaterExecutable='e24167cba3e7dcf317576fe82c7add6f9617afa349af9a137475de9969070a0c';
+const standardWaterPatch={"file":"native/engine_patches/stock-shiny-water-msaa.patch","sha256":"ebea394c27ffeb0d03b9c6769bb99b8ebf3ebd6c1c1994f3cb62f67ac46206ec"};
+const standardWater8Recipe='3813480f73f7ac18c59a4440cb4a22e34bb5e931efa00fceccf3f43c765ebff2';
+const standardWater8Executable='20415ecd83bba8a44782d72298975e4683863480578908133ec975cea05c4dd1';
+const standardWater8Patch={"file":"native/engine_patches/stock-shiny-water-8x.patch","sha256":"004cca56e3524a4f457fda5639aa2c3a2b614461d76ecfe60c2baae05c23edae"};
+const standardAoRecipe='4d0520325d25fdbb0b5940ef444738c944de68a22ba3fe8888b3b96ff3e8f60a';
+const standardAoExecutable='602b93c67e8fed8326def3870701dbbe0336b18e1bf0c86c46fd3ae096ddddbb';
+const standardAoPatch={"file":"native/engine_patches/stock-ambient-occlusion.patch","sha256":"2f4aa92ec984325ab02f277346482780e3d7d7a56f16bfcb4004fc650bdcd8d1"};
+const standardAoMsaaRecipe='4419710b07f83576b1c6bae2acebcdac685561fb3d8a543e74829c1698106bdc';
+const standardAoMsaaExecutable='be480bc618ea617a5370e06e86fe7cc83a79a49f1f74761872bfbae3164965a0';
+const standardAoMsaaPatch={"file":"native/engine_patches/stock-ambient-occlusion-msaa.patch","sha256":"a8a3b29ddbc7c3af5fba26c5ed1198b5c3bcf24ba82f1bae98e746a2525d7931"};
+const standardWaterTextureGateRecipe='fca7ac4897130f05c38dca0be773741e39fcc419035d4674cafc2295e85b1bdb';
+const standardWaterTextureGateExecutable='e917fce93775027bc0c70bc52ce2ed1b11a7471f5b04f616b5b14bf8ea8a6b44';
+const standardWaterTextureGatePatch={"file":"native/engine_patches/stock-shiny-water-texture-controller-gate.patch","sha256":"ffa8e4009492f069b77e546fde662163029647996e283391bc7a47802cdb4c97"};
+const standardWaterSharedHoldRecipe='b78950e2d194f722d63dccb2ae0a3e871129d38b3f0cae6d289697c17a0cb0e2';
+const standardWaterSharedHoldExecutable='5f946b6b2da431b4e0ee117daeb636898c66ad7e94092ea31fdd9c9fedefb8ea';
+const standardWaterSharedHoldPatch={"file":"native/engine_patches/stock-shiny-water-shared-texture-hold.patch","sha256":"6fc4c33671f2bf899ac6dfc310dd7d17b5932884ed2d704181f46355f7f16ece"};
 async function stockJointCapabilities(project,recipe,recipeSha256,executableSha256){
+ const standardWaterSharedHold=recipeSha256===standardWaterSharedHoldRecipe&&executableSha256===standardWaterSharedHoldExecutable;
+ const standardWaterTextureGate=standardWaterSharedHold||recipeSha256===standardWaterTextureGateRecipe&&executableSha256===standardWaterTextureGateExecutable;
+ const standardAoMsaa=standardWaterTextureGate||recipeSha256===standardAoMsaaRecipe&&executableSha256===standardAoMsaaExecutable;
+ const standardAo=standardAoMsaa||recipeSha256===standardAoRecipe&&executableSha256===standardAoExecutable;
+ const standardWater8=standardAo||recipeSha256===standardWater8Recipe&&executableSha256===standardWater8Executable;
+ const standardWater=standardWater8||recipeSha256===standardWaterRecipe&&executableSha256===standardWaterExecutable;
  const compositeAo=recipeSha256===compositeAoRecipe&&executableSha256===compositeAoExecutable;
  const waterAo=compositeAo||(recipeSha256===waterAoRecipe&&executableSha256===waterAoExecutable);
  const scoped=waterAo||(recipeSha256===scopedAoRecipe&&executableSha256===scopedAoExecutable);
  const joint=recipeSha256===stockJointRecipe&&executableSha256===stockJointExecutable;
- if(!scoped&&!joint)return {};
- const patches=scoped?[...stockJointPatches,scopedAoPatch]:stockJointPatches;
+ if(!scoped&&!joint&&!standardWater)return {};
+ const patches=standardWater8?[standardWaterPatch,standardWater8Patch]:standardWater?[standardWaterPatch]:scoped?[...stockJointPatches,scopedAoPatch]:stockJointPatches;
+ if(standardAo)patches.push(standardAoPatch);
+ if(standardAoMsaa)patches.push(standardAoMsaaPatch);
+ if(standardWaterTextureGate)patches.push(standardWaterTextureGatePatch);
+ if(standardWaterSharedHold)patches.push(standardWaterSharedHoldPatch);
  if(waterAo)patches.push(waterAoPatch);
  if(compositeAo)patches.push(compositeAoPatch);
  for(const {file,sha256} of patches){
@@ -35,6 +63,7 @@ async function stockJointCapabilities(project,recipe,recipeSha256,executableSha2
    if(crypto.createHash('sha256').update(patch.replace(/\r\n/g,'\n')).digest('hex')!==sha256)return {};
   }catch{return {};}
  }
+ if(standardWater)return{stockWaterMsaaAbi:1,stockRendererPatchFiles:patches.map(row=>row.file)};
  return{stockSecondStoryAbi:2,stockOrderedShadowAbi:1,stockRendererPatchFiles:patches.map(row=>row.file),
   ...(scoped?{stockAoRawViewAbi:2}:{stockAoRawCompiledAbi:1}),
   ...(waterAo?{stockWaterMsaaAbi:1,stockAoOpaqueActors:true}:{}),
@@ -109,7 +138,8 @@ async function selectNativeRuntime(project,kind='editor',selection,useInstalledC
  const installed=await selectInstalledNativeRuntime(project);
  if(executableSha256!==installed.executableSha256||await digest(pack)!==info.packSha256)throw Error('Prepared release executable or pack changed');
  return{kind,executable,directory,executableSha256,pack,packSha256:info.packSha256,sourceSignature:info.sourceSignature,receipt:info.receipt,buildReceipt:installed.buildReceipt,recipeSha256:installed.recipeSha256,stockSecondStoryAbi:installed.stockSecondStoryAbi,
-  ...(installed.stockOrderedShadowAbi===1?{stockOrderedShadowAbi:1,stockRendererPatchFiles:installed.stockRendererPatchFiles}:{}),
+  ...(installed.stockOrderedShadowAbi===1?{stockOrderedShadowAbi:1}:{}),
+ ...(installed.stockRendererPatchFiles?{stockRendererPatchFiles:installed.stockRendererPatchFiles}:{}),
   ...(installed.stockAoRawCompiledAbi===1?{stockAoRawCompiledAbi:1}:{}),
   ...(installed.stockAoRawViewAbi===2?{stockAoRawViewAbi:2}:{}),
   ...(installed.stockWaterMsaaAbi===1?{stockWaterMsaaAbi:1}:{}),

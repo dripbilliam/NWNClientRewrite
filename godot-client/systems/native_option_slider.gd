@@ -25,3 +25,6 @@ func _gui_input(event: InputEvent) -> void:
 		var increment := int((event.position.x - drag_origin) / travel * (max_value - min_value) / drag_step)
 		value = clampf(drag_value + increment * drag_step, min_value, max_value)
 		accept_event()
+
+func _get_tooltip(_at_position: Vector2) -> String:
+	return "" if get_meta("native_tooltip_managed",false) else tooltip_text

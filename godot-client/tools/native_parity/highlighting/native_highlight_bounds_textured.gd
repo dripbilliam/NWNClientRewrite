@@ -30,9 +30,11 @@ func _init() -> void:
 	add_child(batch)
 func configure_texture(texture: Texture2D,sampler: Dictionary,native_surface_output: bool=true) -> bool:
 	if closed:return false
-	texture_ready=textured_material.configure(texture,sampler,native_surface_output)
+	texture_ready=textured_material.configure(texture,sampler,native_surface_output,uses_implicit_uv(),uses_procedural_geometry())
 	if not texture_ready:batch.visible=false
 	revision+=1;return texture_ready
+func uses_implicit_uv() -> bool:return false
+func uses_procedural_geometry() -> bool:return false
 func clear_texture() -> void:
 	texture_ready=false;revision+=1;batch.visible=false;textured_material.clear_texture()
 static func f32(value: float) -> float:return PackedFloat32Array([value])[0]
@@ -107,7 +109,7 @@ func set_subtree_enabled(id: int,part_id: int,value: bool) -> bool:
 			if row.enabled!=value:row.enabled=value;dirty=true;batch.visible=false;revision+=1
 			return true
 	return false
-func _rebuild() -> void:
+func _collect_members() -> void:
 	members.clear()
 	for id in selected:
 		if not entries.has(id):continue
@@ -115,16 +117,45 @@ func _rebuild() -> void:
 		if alive(entry.owner,entry.id)==null:continue
 		for row in entry.parts:
 			if row.enabled and alive(row.anchor,row.id)!=null:members.append({"entity":id,"entry":entry,"row":row})
+func _create_surface() -> void:
 	positions.resize(members.size()*18);colors.resize(positions.size());color_bytes.resize(positions.size()*4)
 	positions.fill(Vector3.ZERO);colors.fill(Color(0,0,0,0));color_bytes.fill(0)
-	uvs.resize(positions.size());attributes.resize(positions.size()*12);attributes.fill(0)
-	for at in positions.size():
-		uvs[at]=UVS[at%6];attributes.encode_float(at*12+4,uvs[at].x);attributes.encode_float(at*12+8,uvs[at].y)
+	var implicit_uv:=uses_implicit_uv()
+	if not implicit_uv:
+		uvs.resize(positions.size());attributes.resize(positions.size()*12);attributes.fill(0)
+		for at in positions.size():
+			uvs[at]=UVS[at%6];attributes.encode_float(at*12+4,uvs[at].x);attributes.encode_float(at*12+8,uvs[at].y)
 	surface=ArrayMesh.new()
 	if not positions.is_empty():
-		var arrays: Array=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=positions;arrays[Mesh.ARRAY_COLOR]=colors;arrays[Mesh.ARRAY_TEX_UV]=uvs
+		var arrays: Array=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=positions;arrays[Mesh.ARRAY_COLOR]=colors
+		if not implicit_uv:arrays[Mesh.ARRAY_TEX_UV]=uvs
+		if uses_procedural_geometry():
+			# The retained shader gives 2/3 and 1/4 identical UV, colour and
+			# world position. Reuse those corner IDs without reordering triangles.
+			var indices:=PackedInt32Array()
+			indices.resize(positions.size())
+			for at in range(0,positions.size(),6):
+				indices[at]=at
+				indices[at+1]=at+1
+				indices[at+2]=at+2
+				indices[at+3]=at+2
+				indices[at+4]=at+1
+				indices[at+5]=at+5
+			arrays[Mesh.ARRAY_INDEX]=indices
 		surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
-	batch.mesh=surface;batch.visible=texture_ready and not members.is_empty();stats.parts=members.size();stats.vertices=positions.size();stats.membership_rebuilds+=1;dirty=false
+	batch.mesh=surface
+
+func _record_membership() -> void:
+	stats.parts=members.size()
+	stats.vertices=members.size()*18
+	stats.membership_rebuilds+=1
+	dirty=false
+
+func _rebuild() -> void:
+	_collect_members()
+	_create_surface()
+	_record_membership()
+	batch.visible=texture_ready and not members.is_empty()
 static func project(bounds: Dictionary,pose: Transform3D,camera_position: Vector3,pulse_size: float,intensity: float,color: Color,gob_alpha: float) -> Dictionary:
 	if not valid_bounds(bounds) or not pose.is_finite() or not camera_position.is_finite() or not is_finite(pulse_size) or pulse_size<=0 or not is_finite(intensity) or intensity<0 or not is_finite(gob_alpha) or not finite_color(color):return {"available":false}
 	var scale:=pose.basis.x.length()

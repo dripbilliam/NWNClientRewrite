@@ -146,11 +146,12 @@ func runtime_features_snapshot() -> Dictionary:
 func native_clock_startup()->void:
 	native_clock_runtime=preload("res://systems/native_client_clock_runtime.gd").new()
 	var process_options: Dictionary = {}
-	var clock_supported := preload("res://systems/native_data/native_clock_source.gd").process_available()
-	if clock_supported and args.get("offline-replay", "") != "true":
+	if (stock_water_copy_runtime_supported() and args.get("offline-replay", "") != "true"
+		and preload("res://systems/native_data/native_clock_source.gd").process_available()):
 		var config := ConfigFile.new()
 		var preferences_path := str(args.get("render-preferences", "user://native-options.cfg"))
-		if FileAccess.file_exists(preferences_path): config.load(preferences_path)
+		if FileAccess.file_exists(preferences_path):
+			config.load(preferences_path)
 		process_options = RenderSettings.stock_process_clock_config(config)
 	native_clock_runtime.configure(self, not process_options.is_empty(), process_options)
 func bind_stock_process_clock_preferences() -> void:
@@ -436,11 +437,14 @@ func bind_stock_ambient_occlusion_option_events() -> void:
 		if stock_options.visible: refresh_stock_ambient_occlusion_availability())
 	if is_instance_valid(window_settings):
 		window_settings.changed.connect(refresh_stock_ambient_occlusion_availability)
+		window_settings.msaa_changed.connect(refresh_stock_ambient_occlusion_availability)
 	render_settings.shader_quality_changed.connect(func(_quality: int):
 		if not is_instance_valid(_stock_ao_terrain_order) and stock_ambient_occlusion_order_ready():
 			publish_stock_ambient_occlusion_order(camera, world.get_instance_id(), epoch, true))
 
 func _prepare_stock_ambient_occlusion_world() -> void:
+	if is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend():
+		return
 	if not is_instance_valid(_stock_second_story_scene) or not is_instance_valid(native_output) \
 		or not native_output.stock_ambient_occlusion_profile_verified():
 		return
@@ -462,6 +466,10 @@ func _prepare_stock_ambient_occlusion_world() -> void:
 	_stock_ao_placeable_order = placeable_order
 
 func _publish_stock_ambient_occlusion_from_scene(frame: int) -> void:
+	if is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend():
+		if is_instance_valid(world) and is_instance_valid(camera):
+			publish_stock_ambient_occlusion_order(camera, world.get_instance_id(), epoch, true)
+		return
 	if not is_instance_valid(world) or not is_instance_valid(_stock_ao_terrain_order) or _stock_ao_terrain_order.get_parent() != world:
 		return
 	var reader := Callable()
@@ -513,11 +521,19 @@ func apply_keyhole_preferences() -> void:
 	if not keyhole_policy.active(): KeyholeShader.reset()
 
 func native_gameplay_ui_ready() -> void:
+	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
+	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
 	gameplay_ui.desktop.dm_scene_capture_changed.connect(set_stock_dm_scene_capture)
 	if not render_settings.keyhole_available: return
 	gameplay_ui.key_bindings.keyhole_toggle = toggle_keyhole
 	gameplay_ui.key_bindings.highlight_changed.connect(keyhole_policy.tooltip_edge)
+
+func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
+	if not is_instance_valid(gameplay_ui): return
+	gameplay_ui.desktop.quickbar.set_quickbar_layout(banks, side_by_side, render_settings.quickbar_scale,
+		render_settings.quickbar_lock_slots, render_settings.quickbar_position_locked, render_settings.quickbar_position,
+		render_settings.quickbar_positions, render_settings.quickbar_labels_always)
 
 func set_stock_dm_scene_capture(active: bool) -> void:
 	if _stock_gob_shadow_source != null:
@@ -662,6 +678,10 @@ func _configure_native_scene_visibility() -> void:
 	})
 
 func native_scene_retiring(owner: Node3D) -> void:
+	if (is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend()
+		and native_output.world_ref != null and native_output.world_ref.get_ref() == owner):
+		native_output.clear_stock_ambient_occlusion()
+		refresh_stock_ambient_occlusion_availability()
 	if is_instance_valid(_stock_ao_terrain_order) and _stock_ao_terrain_order.get_parent() == owner:
 		_stock_ao_terrain_order.close()
 		_stock_ao_terrain_order.queue_free()
@@ -926,6 +946,10 @@ func native_hilite_glow_enabled() -> bool:
 
 func native_hilite_colors() -> Dictionary:
 	return render_settings.hilite_colors if is_instance_valid(render_settings) else super.native_hilite_colors()
+
+func native_hilite_channel_palette() -> Dictionary:
+	return render_settings.hilite_channel_palette() if is_instance_valid(render_settings) else {}
+
 func native_can_click_self() -> bool:
 	return is_instance_valid(render_settings) and render_settings.can_click_self
 func native_loadscreen_hints_in_chatlog() -> bool:
@@ -1264,6 +1288,9 @@ func run() -> void:
 		if is_instance_valid(registry): registry.set_hilite_glow(enabled))
 	render_settings.hilite_color_changed.connect(func(role, color):
 		if is_instance_valid(registry): registry.set_hilite_color(role,color))
+	render_settings.hilite_channel_colors_changed.connect(func(colors):
+		if is_instance_valid(registry):
+			registry.set_hilite_channel_colors(colors.get(Registry.HighlightPalette.HOVER), colors.get(Registry.HighlightPalette.TAB)))
 	render_settings.combat_feedback_changed.connect(func(values):
 		if is_instance_valid(gameplay_ui): gameplay_ui.apply_combat_feedback_preferences(values))
 	render_settings.creature_slots_changed.connect(func(on):
@@ -1276,6 +1303,7 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.combined_backpack=enabled)
 	render_settings.loot_placement_changed.connect(func(placement):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.loot_placement=placement)
+	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
 	render_settings.drawer_context_menu_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_context_drawer_enabled(enabled))
 	render_settings.radial_preferences_changed.connect(func(value):

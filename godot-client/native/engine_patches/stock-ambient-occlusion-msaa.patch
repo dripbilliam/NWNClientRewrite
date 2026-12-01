@@ -1,0 +1,42 @@
+diff --git a/servers/rendering/nwn_stock_ambient_occlusion.h b/servers/rendering/nwn_stock_ambient_occlusion.h
+--- a/servers/rendering/nwn_stock_ambient_occlusion.h
++++ b/servers/rendering/nwn_stock_ambient_occlusion.h
+@@ -30,7 +30,7 @@
+ 	const int64_t samples = read_int(offer, SNAME("samples"));
+ 	const Variant effect = offer.get(SNAME("effect"), Variant());
+ 	if (!offer.is_read_only() || read_int(offer, SNAME("version")) != 1 || frame < 0 ||
+-			(samples != 1 && samples != 4) || read_int(offer, SNAME("generation")) < 0 ||
++			(samples != 1 && samples != 2 && samples != 4 && samples != 8) || read_int(offer, SNAME("generation")) < 0 ||
+ 			read_int(offer, SNAME("world")) <= 0 || !reads_rid(offer, SNAME("viewport"), p_viewport) ||
+ 			!reads_rid(offer, SNAME("target"), p_target) || !reads_rid(offer, SNAME("scenario"), p_scenario) ||
+ 			!reads_rid(offer, SNAME("camera"), p_camera) || effect.get_type() != Variant::RID || !RID(effect).is_valid()) {
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -61,7 +61,7 @@
+ 	const RD *device = RD::get_singleton();
+ 	return device != nullptr && device->get_device_api_name() == "Vulkan" &&
+ 			OS::get_singleton()->get_current_rendering_method() == "forward_plus" &&
+-			(p_samples == 1 || (p_samples == 4 && stock_water_msaa_supported(p_samples)));
++			(p_samples == 1 || stock_water_msaa_supported(p_samples));
+ }
+ #endif
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -1911,10 +1911,11 @@
+ 			rb->get_scaling_3d_mode() == RSE::VIEWPORT_SCALING_3D_MODE_OFF && rb->get_internal_size() == rb->get_target_size() &&
+ 			!using_taa && !using_upscaling && rb->get_vrs_mode() == RSE::VIEWPORT_VRS_DISABLED &&
+ 			rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED &&
+-			((ao_packet->samples == 1 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED) ||
+-					(ao_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X)) &&
++			ao_packet->samples == uint32_t(texture_multisamples[rb->get_msaa_3d()]) &&
+ 			composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true).has(ao_packet->effect);
+-	const bool ao_raw_depth = ao_offered && ao_packet->samples == 4;
++	// AO reads the active attachment directly. Water's separate screen-depth
++	// copy resolves its own stock sample independently.
++	const bool ao_raw_depth = ao_offered && ao_packet->samples > 1;
+ 	const bool select_stock_depth = water_offered || ao_raw_depth;
+ 	if (rb_data.is_valid() && !select_stock_depth) {
+ 		rb->select_stock_water_depth(false);

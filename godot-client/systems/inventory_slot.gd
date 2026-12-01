@@ -46,6 +46,20 @@ static func drag_preview_visual(texture: Texture2D,extent: Vector2,grab: Vector2
 	visual.position=-grab
 	visual.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	return visual
+
+func make_drag_preview(extent: Vector2,grab: Vector2,source=null,key: String="",bundle: Dictionary={}) -> Control:
+	var preview:=scene_drag_preview(source,key,bundle,extent,grab)
+	var fallback:=drag_preview_visual(image.texture,extent,grab)
+	if preview==null:
+		preview=Control.new()
+		preview.size=extent
+		preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	else:
+		preview.get_child(0).connect("presented",func(_revision): fallback.hide(),CONNECT_ONE_SHOT)
+	preview.add_child(fallback)
+	preview.move_child(fallback,0)
+	return preview
+
 func set_icon(texture: Texture2D) -> void:
 	image.texture=texture; caption.hide(); refresh_icon()
 func refresh_icon() -> void:
@@ -97,6 +111,8 @@ func setup(owner, value: Dictionary, target_slot: int = 0) -> void:
 		if current() and is_instance_valid(inventory.item_tooltips) and row.has("entryId"): inventory.item_tooltips.enter(self))
 	mouse_exited.connect(func():
 		_set_equipment_drop_feedback(0)
+		if slot==0 and channel in ["R","C","M"] and get_parent()!=null:
+			get_parent()._clear_drop_outline()
 		if is_instance_valid(inventory) and is_instance_valid(inventory.item_tooltips): inventory.item_tooltips.leave(self))
 	refresh_row(row,inventory.view_id)
 	pressed.connect(_item_pressed)
@@ -172,36 +188,24 @@ func _get_drag_data(position_in_slot: Vector2) -> Variant:
 func _make_item_drag(position_in_slot: Vector2) -> Dictionary:
 	if not current() or not inventory.item_commands_enabled or not row.has("entryId") or disabled or inventory.examine_mode or row.get("pending",false): return {}
 	if is_instance_valid(inventory.item_tooltips): inventory.item_tooltips.cancel()
-	var repository=get_parent() if slot==0 and channel in ["R","C"] else inventory.repository
+	var repository=get_parent() if slot==0 and channel in ["R","C","M"] else inventory.repository
 	var cell: float=repository.cell_size
 	var extent:=Vector2(maxi(1,int(row.get("width",1))),maxi(1,int(row.get("height",1))))*cell
 	var grab:=extent*0.5
 	if position_in_slot.is_finite():
 		grab=position_in_slot if slot==0 else position_in_slot/size.max(Vector2.ONE)*extent
 		grab=grab.clamp(Vector2.ZERO,extent)
-	var preview: Control
-	if inventory.scene_icon_backend_selected:
-		var binding: Dictionary=inventory.scene_icon_bindings.get(int(row.entryId),{})
-		preview=scene_drag_preview(inventory.scene_icon_source,str(binding.get("key","")),binding.get("bundle",{}),extent,grab)
-	var fallback:=drag_preview_visual(image.texture,extent,grab)
-	if preview==null:
-		preview=Control.new()
-		preview.size=extent
-		preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		preview.add_child(fallback)
-	else:
-		var host:=preview.get_child(0)
-		host.connect("presented",func(_revision): fallback.hide(),CONNECT_ONE_SHOT)
-		preview.add_child(fallback)
-		preview.move_child(fallback,0)
+	var source=inventory.scene_icon_source if inventory.scene_icon_backend_selected else null
+	var binding: Dictionary=inventory.scene_icon_bindings.get(int(row.entryId),{}) if source!=null else {}
+	var preview:=make_drag_preview(extent,grab,source,str(binding.get("key","")),binding.get("bundle",{}))
 	var grab_cell:=Vector2i((grab/cell).floor()).clamp(Vector2i.ZERO,Vector2i(extent/cell)-Vector2i.ONE)
 	var data:={"kind": "native-inventory-item", "dragOwner": inventory.get_instance_id(), "viewId": inventory.view_id, "entryId": int(row.entryId), "grabCell": grab_cell}
 	return {"data":data,"preview":preview}
 
 func _can_drop_data(_position: Vector2, data: Variant) -> bool:
-	if current() and slot==0 and channel=="R" and data is Dictionary and data.get("kind","")=="native-barter-item": return is_instance_valid(inventory.barter_owner) and inventory.barter_owner.can_remove(data)
+
 	if current() and row.has("itemId") and data is Dictionary and data.get("kind","")=="native-inventory-gold": return is_instance_valid(inventory.gold_owner) and inventory.gold_owner.can_target(data,int(row.itemId))
-	if current() and slot==0 and channel in ["R","C"] and data is Dictionary and data.get("grabCell") is Vector2i:
+	if current() and slot==0 and channel in ["R","C","M"]:
 		var repository: Control=get_parent()
 		return repository._can_drop_data(repository.get_global_transform().affine_inverse()*get_global_transform()*_position,data)
 	var valid: bool=current() and inventory.can_drop(data,slot)
@@ -211,7 +215,7 @@ func _can_drop_data(_position: Vector2, data: Variant) -> bool:
 
 func _drop_data(_position: Vector2, data: Variant) -> void:
 	if current() and data is Dictionary and data.get("kind","")=="native-barter-item":
-		if _can_drop_data(_position,data): inventory.repository.drop_global(data,get_global_transform()*_position)
+		if _can_drop_data(_position,data): get_parent().drop_global(data,get_global_transform()*_position)
 		return
 	if current() and data is Dictionary and data.get("kind","")=="native-inventory-gold":
 		if _can_drop_data(_position,data): inventory.gold_owner.drop_target(data,int(row.itemId))

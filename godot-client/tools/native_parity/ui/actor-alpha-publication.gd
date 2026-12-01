@@ -40,9 +40,12 @@ static func refresh(material) -> void:
 			var sum:=Color(raw.r+addition.x,raw.g+addition.y,raw.b+addition.z)
 			if material is StandardMaterial3D:material.emission=sum.srgb_to_linear()
 			else:
-				material.emission=emission
+				# The native setter and the composed colour target the same uniform.
+				# The Godot surface still needs its separate authored emission.
+				if material.uses_godot_surface() or material.emission!=emission:
+					material.emission=emission
 				if changed(material,context,generation,local_revision):continue
-				material.set_shader_parameter("native_emission",NativeLightPolicy.linear_rgb([sum.r,sum.g,sum.b]))
+				material.set_shader_parameter("native_emission",NativeLightPolicy.linear_color(sum))
 		if changed(material,context,generation,local_revision):continue
 		material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA if blend else default_transparency
 		if changed(material,context,generation,local_revision):continue
@@ -50,6 +53,7 @@ static func refresh(material) -> void:
 		if changed(material,context,generation,local_revision):continue
 		if material.actor_alpha_endpoint!=null:material.actor_alpha_endpoint.publish(material,draw)
 		if changed(material,context,generation,local_revision):continue
+		material.actor_published_generation=generation
 		break
 	material.actor_publishing=false
 static func changed(material,context,generation: int,local_revision: int) -> bool:
@@ -57,7 +61,14 @@ static func changed(material,context,generation: int,local_revision: int) -> boo
 static func copy_storage(source: Material,target: Material) -> void:
 	# Preserve shader/TXI/render state and share immutable texture/shader inputs.
 	# The target Material is new and never enters ResourcePool.materials.
-	for property in source.get_property_list():
-		var name:=str(property.name)
-		if (int(property.usage)&PROPERTY_USAGE_STORAGE)==0 or name in ["script","resource_path","resource_name"] or name.begins_with("actor_"):continue
-		target.set(name,source.get(name))
+	var batched: bool=target.has_method("begin_actor_storage_copy") and target.begin_actor_storage_copy(source)
+	var reflected:=source.get_property_list()
+	var copied:=false
+	if batched and ClassDB.class_exists(&"NwnHighlightGeometry") and ClassDB.class_has_method(&"NwnHighlightGeometry",&"copy_actor_material_storage"):
+		copied=ClassDB.class_call_static(&"NwnHighlightGeometry",&"copy_actor_material_storage",source,target,reflected)
+	if not copied:
+		for property in reflected:
+			var name:=str(property.name)
+			if (int(property.usage)&PROPERTY_USAGE_STORAGE)==0 or name in ["script","resource_path","resource_name"] or name.begins_with("actor_"):continue
+			target.set(name,source.get(name))
+	if batched:target.finish_actor_storage_copy()

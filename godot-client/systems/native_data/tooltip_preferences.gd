@@ -12,8 +12,8 @@ static func clean(value: Variant) -> int:
 	return clampi(value,MIN_USEC,MAX_USEC) if value is int else DEFAULT_USEC
 static func apply(value: Variant) -> int:
 	delay_usec=clean(value)
-	# The native item bubble and the remaining engine tooltip consumers share
-	# this delay. Their full movement/ownership policy still needs integration.
+	# The viewport router reads the live value. The engine also seeds newly
+	# constructed viewports from this setting.
 	ProjectSettings.set_setting("gui/timers/tooltip_delay_sec",float(delay_usec)/1000000.0)
 	return delay_usec
 static func save(path: String,value: Variant) -> int:

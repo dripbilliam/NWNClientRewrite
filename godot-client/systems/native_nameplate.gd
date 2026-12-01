@@ -141,13 +141,19 @@ func font_loaded(name: String) -> void:
 	# Native SetFont recalculates display data without choosing a new bubble or
 	# rewriting wrapped lines. A later SetText still keys shaping by the new font.
 	if not closed and name==font_resource:shape_inputs.clear();display_inputs.clear();relayout()
+func prepare_native_position(anchor: Vector2) -> Variant:
+	# Native766ea0 ->6e9820 has no viewport/behind/footprint clamp. Round
+	# GUI-up exactly once, then adapt to the current Godot downwards Y.
+	var mapped: Variant
+	if not closed and presentation_mode!=0 and presentation_active and layout_ready and bool(data.get("available",false)):
+		mapped=GuiProjection.screen_point(anchor,get_viewport_rect().size.y)
+	visible=mapped is Vector2
+	return mapped-Vector2(size.x*0.5,size.y) if visible else null
+
 func place(anchor: Vector2,viewport: Rect2,native_projection: bool=false) -> void:
 	if native_projection:
-		# Native766ea0 ->6e9820 has no viewport/behind/footprint clamp. Round
-		# GUI-up exactly once, then adapt to the current Godot downwards Y.
-		var mapped:=GuiProjection.screen_down(anchor,get_viewport_rect().size.y)
-		visible=not closed and presentation_mode!=0 and presentation_active and layout_ready and bool(data.get("available",false)) and mapped.get("ready",false)
-		if visible:position=mapped.screen-Vector2(size.x*0.5,size.y)
+		var proposed: Variant=prepare_native_position(anchor)
+		if proposed is Vector2:position=proposed
 		return
 	# Existing explicit offline/debug/tooltip caller contract, not the native
 	# model-head placement path. These callers retain their inspection bounds.

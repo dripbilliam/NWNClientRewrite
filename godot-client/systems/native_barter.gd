@@ -248,14 +248,21 @@ func payload(id: int) -> Dictionary:
 	return {"kind":"native-barter-item","generation":epoch,"actorId":actor,"serial":int(state.serial),"itemId":id,"signature":own_rows[id].signature}
 func can_remove(data: Variant) -> bool:
 	return data is Dictionary and active() and not bool(state.ownLocked) and not pending.has("close") and not pending.has("lock") and data.get("kind","")=="native-barter-item" and int(data.get("generation",-1))==epoch and int(data.get("actorId",-1))==actor and int(data.get("serial",-1))==int(state.serial) and own_rows.has(int(data.get("itemId",-1))) and str(data.get("signature",""))==str(own_rows[int(data.itemId)].signature) and not pending.has("item:"+str(int(data.itemId)))
-func can_drop(data: Variant,cell: Vector2i) -> bool:
-	if not active() or bool(state.ownLocked) or pending.has("close") or pending.has("lock") or not data is Dictionary or cell.x<0 or cell.x>=3 or cell.y<0 or cell.y>=10: return false
-	if data.get("kind","")=="native-inventory-gold": return owner_ui.inventory.gold.valid(data)
-	var row: Dictionary={}
+func drop_input_ready(data: Variant) -> bool:
+	return data is Dictionary and active() and not bool(state.ownLocked) and not pending.has("close") and not pending.has("lock")
+
+func drop_item(data: Variant) -> Dictionary:
+	if not drop_input_ready(data): return {}
 	if data.get("kind","")=="native-inventory-item":
-		row=owner_ui.inventory.valid_item(data)
-		if row.get("channel","")!="R": return false
-	elif can_remove(data): row=own_rows[int(data.itemId)]
+		var row: Dictionary=owner_ui.inventory.valid_item(data)
+		return row if row.get("channel","")=="R" else {}
+	return own_rows[int(data.itemId)] if can_remove(data) else {}
+
+func can_drop(data: Variant,cell: Vector2i) -> bool:
+	if not Rect2i(0,0,3,10).has_point(cell): return false
+	if data is Dictionary and data.get("kind","")=="native-inventory-gold":
+		return drop_input_ready(data) and owner_ui.inventory.gold.valid(data)
+	var row:=drop_item(data)
 	return not row.is_empty() and cell.x+int(row.width)<=3 and cell.y+int(row.height)<=10
 func drop(data: Dictionary,cell: Vector2i) -> void:
 	if not can_drop(data,cell): stats.stale_input+=1; return

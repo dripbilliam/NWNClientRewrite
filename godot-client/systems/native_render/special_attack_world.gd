@@ -10,21 +10,44 @@ var records: Dictionary={}
 var handles: Dictionary={}
 var serial:=0
 var closed:=false
+var _canonical_pose_observation:=false
 var warm_signature: Array=[]
 var history: Array=[]
 var stats:={"events":0,"created":0,"loaded":0,"destroyed":0,"failed":0,"stale":0,"overflow":0,"equipped_events":0,"initializations":0,"eye_updates":0,"missing_clip_requests":0}
 func configure(owner) -> void:
 	manager=owner; combat=manager.world.get("combat")
+	var owner_script: Variant = owner.get_script() if owner is Object else null
+	_canonical_pose_observation = owner_script is Script and owner_script.resource_path == "res://systems/native_render/effect_world.gd"
 	if is_instance_valid(combat): combat.engine.presentation_event.connect(combat_event)
+static func _single_class_rows(object: Dictionary) -> Variant:
+	var replicated: Variant = object.get("replicated", {})
+	if not replicated is Dictionary: return null
+	var statistics: Variant = replicated.get("stats", {})
+	if not statistics is Dictionary: return null
+	var classes: Variant = statistics.get("classes", [])
+	if not classes is Array: return null
+	if classes.is_empty(): return classes
+	if classes.size() != 1 or not classes[0] is Dictionary: return null
+	var entry: Dictionary = classes[0]
+	var code: Variant = entry.get("type", entry.get("id", 255))
+	return classes if code is int or (code is float and is_finite(code)) else null
+
 func observe(object: Dictionary) -> void:
 	if closed: return
-	var id:=int(object.get("id",-1)); var host=manager.host(id)
+	var id:=int(object.get("id",-1))
+	var single_monk: Variant = null
+	# A remote untracked non-monk cannot warm resources or create a record.
+	# Keep the checked class list when a single monk still needs admission.
+	if _canonical_pose_observation and id!=int(manager.world.controlled_id) and not records.has(id):
+		single_monk = _single_class_rows(object)
+		if single_monk != null and (single_monk.is_empty() or not State.is_monk_class(single_monk[0])): return
+	var host=manager.host(id)
 	if records.has(id) and not valid(records[id]): forget(id); stats.stale+=1
 	var feats: Variant=null
 	if is_instance_valid(host) and not host.retired and manager.world.desired.has(id) and str(manager.world.installed.get(id,""))==str(manager.world.desired[id].key):
-		var classes: Array=object.get("replicated",{}).get("stats",{}).get("classes",[])
+		var classes: Array=single_monk if single_monk != null else object.get("replicated",{}).get("stats",{}).get("classes",[])
 		var existing:=records.has(id)
-		if existing or classes.any(State.is_monk_class): feats=Rules.collect_feats(object)
+		if existing or single_monk != null or classes.any(State.is_monk_class): feats=Rules.collect_feats(object)
 		if feats!=null and (existing or State.gate(classes,[feats],0)==1 or State.gate(classes,[feats],1)==1):
 			if not records.has(id): records[id]=new_record(object,host)
 			var r: Dictionary=records[id]; r.source=object

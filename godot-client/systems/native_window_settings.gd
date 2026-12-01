@@ -11,7 +11,7 @@ enum { EXCLUSIVE, BORDERLESS, WINDOWED }
 const WINDOW_MODE_DEFAULT := WINDOWED
 const VSYNC_NAMES := ["off", "on", "adaptive"]
 const VSYNC_DEFAULT := DisplayServer.VSYNC_ADAPTIVE
-const MSAA_SAMPLES := [0, 2, 4, 8, 16]
+const MSAA_SAMPLES := [0, 2, 4, 8]
 const MSAA_DEFAULT := 0
 const FRAME_LIMIT_MIN := 1
 const FRAME_LIMIT_MAX := 255
@@ -82,6 +82,9 @@ func configure(owner: Window,path: String="user://native-options.cfg",limit_cont
 	if vsync_mode<0: vsync_mode=VSYNC_DEFAULT
 	apply_vsync()
 	value=saved.get_value("graphics.video","msaa_samples",MSAA_DEFAULT)
+	# Old 16x selections rendered at 8x. Keep that effective setting.
+	if value is int and value == 16:
+		value = 8
 	msaa_samples=value if value is int and MSAA_SAMPLES.has(value) else MSAA_DEFAULT
 	apply_msaa()
 	if limit_context.is_valid(): configure_frame_limit(saved,limit_context)
@@ -103,7 +106,7 @@ func apply_msaa() -> void:
 		return
 	# Godot exposes up through 8x. Its graphics driver further caps the
 	# attachments to the sample counts supported by the device.
-	var mode := mini(MSAA_SAMPLES.find(msaa_samples), Viewport.MSAA_8X) as Viewport.MSAA
+	var mode := MSAA_SAMPLES.find(msaa_samples) as Viewport.MSAA
 	if window.msaa_3d != mode:
 		window.msaa_3d = mode
 		msaa_changed.emit()

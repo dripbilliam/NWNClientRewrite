@@ -69,6 +69,14 @@ export class NetworkWorld {
    if(cleared)target.clientSkillAdmission=cleared;
    return true;
   }
+  if(message.kind==='placeable-highlight-admission'){
+   // Original 7a70c0 resolves only a typed, existing placeable receiver.
+   const object=this.registry.get(message.objectId);
+   if(object?.objectType!==GAME_OBJECT_TYPE.placeable||typeof message.admitted!=='boolean')return false;
+   object.replicated??={};
+   object.replicated.nativeHighlightAdmission=message.admitted;
+   return true;
+  }
   if(message.kind==='inventory-window-status')return this.inventoryWindows.observe(this,message);
   if(message.kind==='gui-panel-disabled'||message.kind==='gui-panel-popup')return this.guiPanelAccess.observe(message);
   if(message.kind==='inventory-result')return applyInventoryEquipmentResult(this,message);
@@ -375,6 +383,9 @@ export class NetworkWorld {
       for(const event of creatureLoopEvents?.get(o.id)??[])event.nativeBodyPartsRevision=null;
       creatureLoopEvents?.delete(o.id);
      }
+     // Doors and hard-deleted items get a fresh +11c=1 constructor if they
+     // recur. Keep the latch on objects whose native receiver may survive D.
+     if(o.objectType===GAME_OBJECT_TYPE.door||o.objectType===GAME_OBJECT_TYPE.item&&record.remove===1)o.replicated.nativeHighlightAdmission=true;
      o.clientSkillAdmission=null;o.replicationRemoved=true;o.deletionFlag=record.remove;delete o.replicated.trapPresentation;events.push(structuredClone(record));continue;
     }
     if(record.action==='create'){
@@ -454,6 +465,10 @@ export class NetworkWorld {
       const trapPresentation=nextNetworkTrapPresentation(o,record.action,state,this.areaId);
       if(trapPresentation!==undefined)state.trapPresentation=trapPresentation;
      }
+     // The separate A/placeable, U/common, and 5/8 writers share +11c.
+     // Keep the last supplied BOOL even if a later packet omits the field.
+     const highlightAdmission=state.light?.field264??(record.action==='create'&&o.objectType===GAME_OBJECT_TYPE.placeable?state.field264:undefined);
+     if(highlightAdmission!==undefined)o.replicated.nativeHighlightAdmission=Boolean(highlightAdmission);
      Object.assign(o.replicated,state);
      // Original item primary+16c/+170 and object subobject+124/+128 are the
      // same storage. Retain the latest received value across G/A/U and24/5.

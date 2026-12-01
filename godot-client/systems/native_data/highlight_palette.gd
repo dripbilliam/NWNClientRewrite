@@ -2,6 +2,9 @@ extends RefCounted
 
 const OpaqueRgb = preload("res://systems/native_data/stock_opaque_rgb.gd")
 const PREFIX := "hilite_color_"
+const CHANNEL_PREFIX := "hilite_channel_color_"
+const HOVER := "hover"
+const TAB := "tab"
 const DEFAULTS := {
 	"self": "#ffffff",
 	"enemy": "#ff1919",

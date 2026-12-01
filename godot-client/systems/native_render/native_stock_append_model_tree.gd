@@ -247,7 +247,7 @@ static func _ordered(physical: Dictionary, children: Dictionary, root: int, coun
 	var parts: Array[WeakRef]=[]
 	var slots := {}
 	while not open.is_empty():
-		var source_index:=open.pop_back()
+		var source_index: int=open.pop_back()
 		var row: Dictionary=physical[source_index]
 		var parent: int=slots.get(row.parent,-1)
 		var index:=definitions.size()

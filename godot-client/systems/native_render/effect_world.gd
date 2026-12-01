@@ -12,7 +12,10 @@ const PresentationLifetime=preload("res://systems/native_data/entity_presentatio
 const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
+signal native_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int)
 var reuse_selection_inputs:=not OS.get_cmdline_user_args().has("--effect-inputs=reference")
+var type_scoped_phase_selection := true
+var _effect_highlight_writer:=Callable()
 var selection_owner_projections:=0
 var selection_presentation_projections:=0
 var world
@@ -64,6 +67,11 @@ func tables_ready() -> bool:
 	return ["visualeffects","progfx","appearance"].all(func(name):return tables.has(name))
 func configure(owner) -> void:
 	world=owner; client=self; world_scope={"ticket":world.generation}; process_priority=45
+	phase_admissions.clear()
+	phase_admission_cache_enabled=get_script().resource_path=="res://systems/native_render/effect_world.gd"
+	# This owner uses the canonical type reader and ordered stock selector.
+	if get_script().resource_path=="res://systems/native_render/effect_world.gd" and compiled_selection_available:
+		compiled_selection=true
 	perception_visuals=preload("res://systems/native_render/perception_visuals.gd").new();perception_visuals.configure(world,_apply_perception_visual,_remove_perception_visual)
 	assets=Assets.new(); add_child(assets); assets.configure(world.catalog); assets.cache_directory=world.cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	for name in ["visualeffects","progfx","appearance"]: jobs[assets.request(name,2017,"2da") ]={"kind":"table","name":name}
@@ -134,12 +142,42 @@ func _apply_perception_visual(id: int,lifetime: int,visual: int) -> int:
 func _remove_perception_visual(id: int,effect_id: int) -> void:
 	# The handler owns this exact instance; a server-sent visual6 is independent.
 	if entries.has(effect_id):super.receive({"kind":"visual-remove","actorId":id,"visualId":6,"effectId":effect_id})
-func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+func configure_effect_highlight_writer(writer: Callable) -> void:
+	_effect_highlight_writer=writer
+func color_highlight_command(effect_id: int,actor_id: int,token: int,value: Variant) -> Dictionary:
+	var began:=Timing.begin()
+	var result:=_effect_renderer_target(effect_id,actor_id,token)
+	if result.available:result=_write_effect_highlight(actor_id,result.instance,value)
+	Timing.finish("effect_color_highlight_publish_ms",began)
+	if not result.available:diagnose("visual.color-renderer-unavailable",str(result.reason),effect_id)
+	return result
+func _write_effect_highlight(actor_id: int,instance: Node3D,value: Variant) -> Dictionary:
+	var actor: Dictionary=world.desired[actor_id].object
+	if int(actor.get("objectType",0))!=5:return {"available":false,"reason":"Unsupported stock type 6 target object"}
+	var appearance_id:=int(actor.get("appearance",{}).get("appearance",65535))&65535
+	var targetable:=Definition.query(tables.get("appearance",{}),appearance_id,"Targetable","integer")
+	# Creature SetHilite routes Targetable models to AnimBase +0x78. The
+	# alternate +0x318/+0x31c typed item route needs its own model proof.
+	if not targetable.found or int(targetable.value)==0:
+		return {"available":false,"reason":"Stock type 6 alternate item model unavailable"}
+	if not _effect_highlight_writer.is_valid() or _effect_highlight_writer.call(actor_id,instance,value)!=true:
+		return {"available":false,"reason":"Current effect target has no admitted highlight owner"}
+	return {"available":true}
+
+func _effect_renderer_target(effect_id: int,actor_id: int,token: int) -> Dictionary:
 	if closed or not entries.has(effect_id) or not _bound(entries[effect_id]):return {"available":false,"reason":"Effect lifetime retired"}
 	var effect_entry: Dictionary=entries[effect_id]
 	if int(effect_entry.actor)!=actor_id or int(effect_entry.privateToken)!=token:return {"available":false,"reason":"Alpha target does not match owning effect"}
 	var instance:=host(actor_id,token)
 	if not is_instance_valid(instance) or token!=0 or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Current target model is not admitted"}
+	if instance.get("retired")==true:return {"available":false,"reason":"Effect renderer is retired"}
+	return {"available":true,"instance":instance,"entry":effect_entry}
+
+func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	var target:=_effect_renderer_target(effect_id,actor_id,token)
+	if not target.available:return target
+	var instance: Node3D=target.instance
+	var effect_entry: Dictionary=target.entry
 	var model_indices: Array=instance.call("renderer_alpha_model_indices") if instance.has_method("renderer_alpha_model_indices") else [0]
 	for command in commands:
 		if closed or not entries.has(effect_id) or not is_same(entries[effect_id],effect_entry) or not _bound(effect_entry) or host(actor_id,token)!=instance or instance.get("retired")==true or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Target changed during alpha publication"}
@@ -151,8 +189,17 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 				for bits in command.vector_words:vector.append(preload("res://tools/native_parity/visibility/alpha_program.gd").scalar(int(bits)))
 				accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),vector,model_indices)
 			"clear_vector_channel":accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),null,model_indices)
-			"set_visible":accepted=instance.has_method("set_presentation_draw_enabled") and instance.call("set_presentation_draw_enabled",bool(command.value),model_indices)
-			"set_blocked":instance.set_meta("native_fade_blocked",bool(command.value))
+			"set_visible":
+				# Type5 attach 9689f0 and zero-minimum stop 96f7a0/96fa90
+				# each call 765c80 after updating the fade block.
+				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
+				accepted=instance.has_method("set_presentation_draw_enabled") and instance.call("set_presentation_draw_enabled",bool(command.value),model_indices)
+				if accepted and not closed and world.instances.get(actor_id)==instance:
+					native_reveal_written.emit(actor_id,lifetime,instance,&"immediate765c80",int(bool(command.value)))
+			"set_blocked":
+				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
+				instance.set_meta("native_fade_blocked",bool(command.value))
+				native_reveal_written.emit(actor_id,lifetime,instance,&"block765760",int(bool(command.value)))
 			"refresh_visibility":pass # The mesh gate above retains root/selection membership.
 			_:accepted=false
 		if not accepted:return {"available":false,"reason":"Unsupported native alpha command: "+str(command.kind)}
@@ -282,6 +329,9 @@ func apply_actor_gore_request(request: Dictionary) -> Dictionary:
 	var lease:=GoreModel.capture(world,actor_id,model,true) if not expired_write else {}
 	if not expired_write and lease.is_empty(): return {"available":false,"reason":"Chunk target retired before its model could be captured"}
 	var impact: Array=lease.impact if not lease.is_empty() else GoreModel.impact(model,actor_id)
+	# ChunkModel 9693d0 hides its current actor before the standalone
+	# visual and before c_dummy resolution. Plain UnloadModel does not.
+	if not lease.is_empty():native_reveal_written.emit(actor_id,lease.lifetime,model,&"chunk9693d0",0)
 	var area_effect:=create_area_visual({"visualId":row,"position":impact})
 	if not expired_write: actor_chunk_requests.append({"effect":request.effect,"lease":lease})
 	if area_effect==0: return {"available":false,"reason":"The standalone chunk visual could not be admitted"}
@@ -351,7 +401,7 @@ func _bound(entry: Dictionary) -> bool:
 	if not world.desired.has(int(entry.actor)) or not records.has(int(entry.id)):return false
 	var source: Dictionary=world.desired[int(entry.actor)].object;var record: Dictionary=records[int(entry.id)]
 	if int(source.get("nativeLifetime",0))!=int(record.lifetime):return false
-	return not record.has("presentation_lifetime") or record.presentation_lifetime==preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)
+	return not record.has("presentation_lifetime") or PresentationLifetime.matches(source,record.presentation_lifetime)
 func _selection_entries(actor: int,token: int) -> Array:
 	# The canonical filter has no authored hooks. Project the shared owner's
 	# current lifetime once for this invocation, before any runtime state getter
@@ -359,7 +409,9 @@ func _selection_entries(actor: int,token: int) -> Array:
 	# Custom owners keep their imperative _bound calls and observable ordering.
 	if not reuse_selection_inputs or get_script().resource_path!="res://systems/native_render/effect_world.gd":return super._selection_entries(actor,token)
 	if token!=0 and is_instance_valid(client_dummies) and (not client_dummies.get_script() is GDScript or client_dummies.get_script().resource_path!="res://systems/native_render/client_dummies.gd"):return super._selection_entries(actor,token)
-	var members:=_member_entries(actor,token)
+	# This filter only reads sealed canonical dictionaries. The returned
+	# selected array still snapshots references before any selector callback.
+	var members:=_member_entries(actor,token,false)
 	var selected: Array=[]
 	if members.is_empty():return selected
 	selection_owner_projections+=1
@@ -372,16 +424,21 @@ func _selection_entries(actor: int,token: int) -> Array:
 		source=world.desired[actor].object;lifetime=int(source.get("nativeLifetime",0))
 	var presentation: Array=[]
 	var presentation_ready:=false
+	var singleton:=members.size()==1
 	for entry in members:
 		if entry.areaVisual or entry.actor!=actor or entry.privateToken!=token or entry.runtime==null:continue
 		if token==0:
-			if not records.has(int(entry.id)):continue
-			var record: Dictionary=records[int(entry.id)]
+			var record: Variant=records.get(int(entry.id))
+			if record==null:continue
 			if int(record.lifetime)!=lifetime:continue
 			if record.has("presentation_lifetime"):
-				if not presentation_ready:
-					presentation=PresentationLifetime.token(source);presentation_ready=true;selection_presentation_projections+=1
-				if record.presentation_lifetime!=presentation:continue
+				if singleton:
+					selection_presentation_projections+=1
+					if not PresentationLifetime.matches(source,record.presentation_lifetime):continue
+				else:
+					if not presentation_ready:
+						presentation=PresentationLifetime.token(source);presentation_ready=true;selection_presentation_projections+=1
+					if record.presentation_lifetime!=presentation:continue
 		selected.append(entry)
 	return selected
 func _competing_entries(current: Dictionary) -> Array:
@@ -410,6 +467,38 @@ func stock_selected_projection_source(world_id: int, generation: int) -> Diction
 			var source := model.stock_projection_light()
 			return {"available": true, "effect": model, "light": source.light} if source.available else source
 	return {"available": true, "effect": null, "light": null}
+
+func _type_scoped_phase_selection() -> bool:
+	# Custom presentation owners and dummy hooks keep their generic call order.
+	if not type_scoped_phase_selection or get_script().resource_path != "res://systems/native_render/effect_world.gd":
+		return false
+	if not is_instance_valid(client_dummies): return true
+	var script: Script = client_dummies.get_script()
+	return script is GDScript and script.resource_path == "res://systems/native_render/client_dummies.gd"
+
+func _phase_admission(actor: int,token: int) -> Variant:
+	if token!=0 or not indexed_membership or not reuse_selection_inputs: return null
+	var received: Variant=world.desired.get(actor)
+	if received==null:
+		phase_admissions.erase(actor)
+		return null
+	var source: Dictionary=received.object
+	var lifetime: Variant=source.get("nativeLifetime")
+	var disclosure: Variant=source.get("clientKnownLifetime",source.get("disclosureLifetime"))
+	var cached: Variant=phase_admissions.get(actor)
+	if cached!=null and is_same(cached.lifetime,lifetime) and is_same(cached.disclosure,disclosure):
+		if Timing.enabled: Timing.count("count_effect_phase_admission_reused",1)
+		return cached
+	if (lifetime!=null and not (lifetime is int or lifetime is float)) or (disclosure!=null and not (disclosure is int or disclosure is float)):
+		phase_admissions.erase(actor)
+		return null
+	# Membership and runtime assignment evict this actor before any callbacks.
+	# A cache hit still checks both received lifetime fields. The cached arrays
+	# retain physical order, and their state dictionaries remain live.
+	var selected:=_selection_entries(actor,token)
+	cached={"selected":selected,"states":_selection_states(selected),"lifetime":lifetime,"disclosure":disclosure}
+	phase_admissions[actor]=cached
+	return cached
 
 func _selection_snapshot(actor: int,token: int) -> Dictionary:
 	# This private schema has no custom bound/property providers. Subclasses
@@ -553,7 +642,7 @@ func advance(delta: float) -> void:
 			records.erase(effect_id)
 			continue
 		var row: Dictionary=records[effect_id]; var entry: Dictionary=entries[effect_id]
-		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and row.presentation_lifetime!=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[int(row.actor)].object):_forget(effect_id,"retired");continue
+		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and not PresentationLifetime.matches(world.desired[int(row.actor)].object,row.presentation_lifetime):_forget(effect_id,"retired");continue
 		if int(row.privateToken)==0 and (removed_states.get(row.actor,false) or known.has(row.actor) and int(known[row.actor])!=int(row.lifetime)): _forget(effect_id,"retired"); continue
 		if int(row.privateToken)!=0 and not client_dummies.has(int(row.actor),int(row.privateToken)): _forget(effect_id,"retired"); continue
 		if entry.runtime!=null and not row.area and host(int(row.actor),int(row.privateToken))==null: entry.runtime.detach_models()

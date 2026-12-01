@@ -360,10 +360,7 @@ func history_frame(delta: float) -> void:
 	history_publication_owner=only_owner
 	history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
 	history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
-	var publication_order: Array=publication_ids.keys().filter(func(id):return history_rows.has(id) and members.has(id))
-	# Preserve the existing physical registry's setter order, never notification
-	# or native score order. Ineligible/hidden rows retain their prior own fade.
-	publication_order.sort_custom(func(a,b):return int(members[a].publication_order)<int(members[b].publication_order))
+	var publication_order := _ordered_light_publications(publication_ids)
 	for id in publication_order:
 		var light=members[id].light.get_ref()
 		if not is_instance_valid(light): continue
@@ -395,6 +392,26 @@ func history_frame(delta: float) -> void:
 		_stock_full_light_slots.clear_frame()
 	Timing.finish("light_history_publication",publish_began)
 	var elapsed:=(Time.get_ticks_usec()-began)/1000.0; history_peak_ms=maxf(history_peak_ms,elapsed); Timing.record("callback_light_history",elapsed)
+func _ordered_light_publications(publication_ids: Dictionary) -> Array:
+	# Reuse the temporary set as a map from physical registration ordinal to ID.
+	# Resolve each ordinal once before the native signed-integer sort.
+	var incoming := publication_ids.keys()
+	publication_ids.clear()
+	for id in incoming:
+		if not history_rows.has(id) or not members.has(id):
+			continue
+		var ordinal := int(members[id].publication_order)
+		if publication_ids.has(ordinal):
+			# Preserve the original comparator and input order for tied ordinals.
+			var tied := incoming.filter(func(candidate):return history_rows.has(candidate) and members.has(candidate))
+			tied.sort_custom(func(a,b):return int(members[a].publication_order)<int(members[b].publication_order))
+			return tied
+		publication_ids[ordinal]=id
+	var ordered := publication_ids.keys()
+	ordered.sort()
+	for index in ordered.size():
+		ordered[index]=publication_ids[ordered[index]]
+	return ordered
 func _has_stock_legacy_receivers() -> bool:
 	return _stock_legacy_water_sink.is_valid() or _stock_legacy_early_sink.is_valid() or _stock_legacy_actor_sink.is_valid()
 

@@ -15,6 +15,7 @@ signal inventory_click_pickup_changed(enabled: bool)
 signal combined_backpack_changed(enabled: bool)
 signal loot_placement_changed(placement: int)
 signal drawer_context_menu_changed(enabled: bool)
+signal quickbar_layout_changed(banks: int, side_by_side: bool)
 signal gore_changed(value: int)
 signal compact_scenery_changed(value: bool)
 signal entity_inspector_requested
@@ -37,6 +38,7 @@ signal mouseover_feedback_changed(enabled: bool)
 signal hilite_enabled_changed(enabled: bool)
 signal hilite_glow_changed(enabled: bool)
 signal hilite_color_changed(role: String, color: Color)
+signal hilite_channel_colors_changed(colors: Dictionary)
 signal combat_feedback_changed(values: Dictionary)
 signal camera_mode_changed(value: int)
 signal camera_edge_turning_changed(enabled: bool)
@@ -197,6 +199,8 @@ const STOCK_CONFIG_KEYS := {
 	"hilite_color_door": ["graphics.hilite.color", "door"],
 	"hilite_color_placeable": ["graphics.hilite.color", "placeable"],
 	"hilite_color_trigger": ["graphics.hilite.color", "trigger"],
+	"hilite_channel_color_hover": ["client.highlight", "hover-color"],
+	"hilite_channel_color_tab": ["client.highlight", "tab-color"],
 	"trap_color_friendly": [TrapPalette.PREFERENCE_SECTION, "friendly"],
 	"trap_color_hostile": [TrapPalette.PREFERENCE_SECTION, "hostile"],
 	"spell_targeting_effect_enabled": ["graphics.spell-targeting-effect", "enabled"],
@@ -313,6 +317,7 @@ var stock_tracy_available := false
 var hilite_enabled := true
 var hilite_glow := true
 var hilite_colors := HighlightPalette.DEFAULTS.duplicate()
+var hilite_channel_colors := {HighlightPalette.HOVER: "", HighlightPalette.TAB: ""}
 var trap_colors := TrapPalette.DEFAULTS.duplicate()
 var spell_targeting_effect_enabled := true
 var spell_target_colors := SpellTargetPalette.DEFAULTS.duplicate()
@@ -391,6 +396,18 @@ var combined_backpack:=false
 const LootPlacement=preload("res://systems/native_data/client_options_layout.gd").LootPlacement
 var loot_placement: int=LootPlacement.DOCKED
 var drawer_context_menu:=false
+var quickbar_banks: int=1
+var quickbar_side_by_side: bool=false
+var quickbar_labels_always: bool=true
+var quickbar_scale: float=1.0
+var quickbar_lock_slots: bool=false
+var quickbar_position_locked: bool=false
+const QUICKBAR_DEFAULT_POSITION:=Vector2(-1.0,-1.0)
+var quickbar_position: Vector2=QUICKBAR_DEFAULT_POSITION
+var _quickbar_positions: Dictionary[int, Vector2]={}
+var quickbar_positions: Dictionary[int, Vector2]:
+	get: return _quickbar_positions.duplicate()
+var quickbar_position_reset: Button
 var inventory_background:=InventoryBackground.INSTALLED
 var inventory_opacity:=DEFAULT_INVENTORY_OPACITY
 var inventory_background_select: OptionButton
@@ -405,7 +422,7 @@ var particle_shadows_toggle: CheckBox
 var particle_collision_toggle: CheckBox
 var profile_toggle: CheckBox
 var performance: RichTextLabel
-var tabs: TabContainer
+var sections: VBoxContainer
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
 	stock_offline_replay=offline_replay
@@ -505,6 +522,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		var saved: Variant=config.get_value("graphics.hilite.color",role,HighlightPalette.DEFAULTS[role])
 		var code := HighlightPalette.OpaqueRgb.validate(saved) if saved is String else ""
 		hilite_colors[role]=HighlightPalette.DEFAULTS[role] if code.is_empty() else code
+	for channel: String in hilite_channel_colors:
+		var entry: Array = STOCK_CONFIG_KEYS[HighlightPalette.CHANNEL_PREFIX + channel]
+		var saved: Variant = config.get_value(entry[0], entry[1], "")
+		hilite_channel_colors[channel] = saved if saved is String and valid_hilite_channel_color(saved) else ""
 	for role: String in TrapPalette.DEFAULTS:
 		var saved: Variant = config.get_value(TrapPalette.PREFERENCE_SECTION, role, TrapPalette.DEFAULTS[role])
 		var code := TrapPalette.OpaqueRgb.validate(saved) if saved is String else ""
@@ -665,6 +686,26 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	loot_placement=value if value is int and value in LootPlacement.values() else LootPlacement.DOCKED
 	value=config.get_value("enhancements","drawer_context_menu",false)
 	drawer_context_menu=value if value is bool else false
+	value=config.get_value("enhancements","quickbar_banks",1)
+	quickbar_banks=value if value is int and value in [1,2,3] else 1
+	value=config.get_value("enhancements","quickbar_side_by_side",false)
+	quickbar_side_by_side=value if value is bool else false
+	value=config.get_value("enhancements","quickbar_labels_always",true)
+	quickbar_labels_always=value if value is bool else true
+	value=config.get_value("enhancements","quickbar_scale",1.0)
+	quickbar_scale=roundf(clampf(float(value),0.5,2.0)*100.0)/100.0 if (value is float or value is int) and is_finite(float(value)) else 1.0
+	value=config.get_value("enhancements","quickbar_lock_slots",false)
+	quickbar_lock_slots=value if value is bool else false
+	value=config.get_value("enhancements","quickbar_position_locked",false)
+	quickbar_position_locked=value if value is bool else false
+	value=config.get_value("enhancements","quickbar_position",QUICKBAR_DEFAULT_POSITION)
+	quickbar_position=value if _valid_quickbar_position(value) else QUICKBAR_DEFAULT_POSITION
+	value=config.get_value("enhancements","quickbar_positions",{})
+	_quickbar_positions.clear()
+	if value is Dictionary:
+		for bank in value:
+			if bank is int and bank>=0 and bank<=2 and _valid_quickbar_position(value[bank]):
+				_quickbar_positions[bank]=value[bank]
 	value=config.get_value("interface","inventory_background",InventoryBackground.INSTALLED)
 	inventory_background=value if value is int and value in InventoryBackground.values() else InventoryBackground.INSTALLED
 	value=config.get_value("interface","inventory_opacity",DEFAULT_INVENTORY_OPACITY)
@@ -675,9 +716,24 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	compact_scenery_enabled=value if value is bool else false
 	if static_parts_requested in ["compact","separate"]: compact_scenery_enabled=static_parts_requested=="compact"
 	configure("Client Options","native-render-settings",Vector2(220,100),layout)
-	apply_native_theme(preload("res://systems/native_client_menu_style.gd").base_theme())
+	apply_native_theme(MenuStyle.base_theme())
+	# The standalone owner scrolls this same content. Game Options moves the
+	# content into its category scroll pane when the shared window is built.
+	var editor_scroll := ScrollContainer.new()
+	editor_scroll.custom_minimum_size = Vector2(520, 424)
+	editor_scroll.follow_focus = true
+	window_column.add_child(editor_scroll)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available))
 	assert(str(built.error).is_empty(),str(built.error))
+	sections = built.nodes.sections
+	var headings: Array[Label] = []
+	sections.add_theme_constant_override("separation", 12)
+	for group in sections.get_children():
+		group.add_theme_constant_override("separation", 6)
+		headings.append(group.get_child(0))
+	MenuStyle.style_option_headings(headings)
 	for key in radial_preferences:
 		if key=="submenu_previews": continue # Migrate the former Boolean, no duplicate control.
 		if radial_preferences[key] is int:
@@ -686,7 +742,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		var toggle: CheckBox=built.nodes["radial_"+str(key)]; toggle.set_pressed_no_signal(bool(radial_preferences[key]))
 		radial_toggles[key]=toggle
 		toggle.toggled.connect(set_radial_preference.bind(key))
-	tabs=built.nodes.tabs
 	tooltip_delay_control=built.nodes.tooltip_delay_control; tooltip_delay_control.set_value_no_signal(float(tooltip_delay_usec)/1000.0)
 	tooltip_delay_control.value_changed.connect(set_tooltip_delay)
 	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
@@ -738,6 +793,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 				add_child(dialog)
 				dialog.popup_centered())
 	performance=built.nodes.performance
+	performance.fit_content = true
+	performance.scroll_active = false
 	creature_toggle=built.nodes.creature_toggle
 	var pickup_toggle: CheckBox=built.nodes.inventory_click_pickup_toggle
 	pickup_toggle.set_pressed_no_signal(inventory_click_pickup)
@@ -781,6 +838,48 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		saved.set_value("enhancements","drawer_context_menu",enabled)
 		saved.save(preference_path)
 		drawer_context_menu_changed.emit(enabled))
+	var quickbar_banks_select: OptionButton=built.nodes.quickbar_banks_select
+	var quickbar_side_toggle: CheckBox=built.nodes.quickbar_side_by_side_toggle
+	quickbar_banks_select.select(quickbar_banks_select.get_item_index(quickbar_banks))
+	quickbar_side_toggle.set_pressed_no_signal(quickbar_side_by_side)
+	quickbar_side_toggle.disabled=quickbar_banks==1
+	quickbar_banks_select.item_selected.connect(func(index: int):
+		quickbar_banks=quickbar_banks_select.get_item_id(index)
+		quickbar_side_toggle.disabled=quickbar_banks==1
+		persist("quickbar_banks",quickbar_banks,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	quickbar_side_toggle.toggled.connect(func(enabled: bool):
+		quickbar_side_by_side=enabled
+		persist("quickbar_side_by_side",enabled,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	var quickbar_labels_select: OptionButton=built.nodes.quickbar_labels_select
+	quickbar_labels_select.select(quickbar_labels_select.get_item_index(1 if quickbar_labels_always else 0))
+	quickbar_labels_select.item_selected.connect(func(index: int):
+		quickbar_labels_always=quickbar_labels_select.get_item_id(index)==1
+		persist("quickbar_labels_always",quickbar_labels_always,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	var quickbar_scale_control: SpinBox=built.nodes.quickbar_scale_control
+	quickbar_scale_control.suffix="%"
+	quickbar_scale_control.set_value_no_signal(roundf(quickbar_scale*100.0))
+	quickbar_scale_control.value_changed.connect(func(percent: float):
+		quickbar_scale=percent/100.0
+		persist("quickbar_scale",quickbar_scale,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	var quickbar_lock_slots_toggle: CheckBox=built.nodes.quickbar_lock_slots_toggle
+	quickbar_lock_slots_toggle.set_pressed_no_signal(quickbar_lock_slots)
+	quickbar_lock_slots_toggle.toggled.connect(func(enabled: bool):
+		quickbar_lock_slots=enabled
+		persist("quickbar_lock_slots",enabled,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	var quickbar_position_lock_toggle: CheckBox=built.nodes.quickbar_position_lock_toggle
+	quickbar_position_lock_toggle.set_pressed_no_signal(quickbar_position_locked)
+	quickbar_position_lock_toggle.toggled.connect(func(enabled: bool):
+		quickbar_position_locked=enabled
+		persist("quickbar_position_locked",enabled,"enhancements")
+		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
+	quickbar_position_reset=built.nodes.quickbar_position_reset
+	quickbar_position_reset.disabled=not _has_quickbar_position()
+	quickbar_position_reset.pressed.connect(_reset_quickbar_position)
 	inventory_background_select=built.nodes.inventory_background_select
 	inventory_background_select.select(inventory_background_select.get_item_index(inventory_background))
 	inventory_opacity_control=built.nodes.inventory_opacity_control
@@ -1109,6 +1208,8 @@ func stock_values() -> Dictionary:
 	values.spell_targeting_effect_enabled = spell_targeting_effect_enabled
 	for role: String in hilite_colors:
 		values[HighlightPalette.PREFIX + role]=hilite_colors[role]
+	for channel: String in hilite_channel_colors:
+		values[HighlightPalette.CHANNEL_PREFIX + channel] = hilite_channel_colors[channel]
 	for role: String in trap_colors:
 		values[TrapPalette.PREFIX + role] = trap_colors[role]
 	for role: String in spell_target_colors:
@@ -1431,6 +1532,26 @@ func set_hilite_color(value: String, role: String) -> void:
 	if HighlightPalette.OpaqueRgb.validate(value).is_empty(): return
 	hilite_colors[role]=value
 	hilite_color_changed.emit(role, HighlightPalette.color(value))
+	stock_values_changed.emit()
+
+static func valid_hilite_channel_color(value: String) -> bool:
+	return value.is_empty() or (value.length() == 7 and value.begins_with("#") and Color.html_is_valid(value))
+
+func hilite_channel_palette() -> Dictionary:
+	var colors := {}
+	for channel: String in hilite_channel_colors:
+		var code: String = hilite_channel_colors[channel]
+		if not code.is_empty():
+			colors[channel] = Color.html(code)
+	return colors
+
+func set_hilite_channel_color(value: String, channel: String) -> void:
+	var code := value.strip_edges()
+	if stock_edit_originals.is_empty() or not hilite_channel_colors.has(channel) \
+		or hilite_channel_colors[channel] == code or not valid_hilite_channel_color(code):
+		return
+	hilite_channel_colors[channel] = code
+	hilite_channel_colors_changed.emit(hilite_channel_palette())
 	stock_values_changed.emit()
 
 func set_trap_color(value: String, role: String) -> void:
@@ -1942,6 +2063,8 @@ func cancel_stock_edit() -> void:
 	set_hilite_glow(stock_edit_originals.hilite_glow)
 	for role: String in hilite_colors:
 		set_hilite_color(stock_edit_originals[HighlightPalette.PREFIX + role], role)
+	for channel: String in hilite_channel_colors:
+		set_hilite_channel_color(stock_edit_originals[HighlightPalette.CHANNEL_PREFIX + channel], channel)
 	for role: String in trap_colors:
 		set_trap_color(stock_edit_originals[TrapPalette.PREFIX + role], role)
 	set_spell_targeting_effect(stock_edit_originals.spell_targeting_effect_enabled)
@@ -2052,6 +2175,37 @@ func set_radial_preference(value: Variant,key: String) -> void:
 func persist(key: String,value: Variant,section: String="rendering") -> void:
 	if preference_path.is_empty(): return
 	var config:=ConfigFile.new(); config.load(preference_path); config.set_value(section,key,value); config.save(preference_path)
+func _valid_quickbar_position(value: Variant) -> bool:
+	return value is Vector2 and value.is_finite() and value==value.clamp(Vector2.ZERO,Vector2.ONE)
+
+func _has_quickbar_position() -> bool:
+	return quickbar_position!=QUICKBAR_DEFAULT_POSITION or not _quickbar_positions.is_empty()
+
+func set_quickbar_position(bank: int,value: Vector2) -> void:
+	if bank<0 or bank>2 or not _valid_quickbar_position(value) or _quickbar_positions.get(bank,QUICKBAR_DEFAULT_POSITION)==value:
+		return
+	_quickbar_positions[bank]=value
+	persist("quickbar_positions",_quickbar_positions,"enhancements")
+	_quickbar_position_changed()
+
+func _reset_quickbar_position() -> void:
+	if not _has_quickbar_position(): return
+	quickbar_position=QUICKBAR_DEFAULT_POSITION
+	_quickbar_positions.clear()
+	if not preference_path.is_empty():
+		var config:=ConfigFile.new()
+		config.load(preference_path)
+		for key in ["quickbar_position","quickbar_positions"]:
+			if config.has_section_key("enhancements",key):
+				config.erase_section_key("enhancements",key)
+		config.save(preference_path)
+	_quickbar_position_changed()
+
+func _quickbar_position_changed() -> void:
+	if is_instance_valid(quickbar_position_reset):
+		quickbar_position_reset.disabled=not _has_quickbar_position()
+	quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side)
+
 func update_performance(profile: Dictionary) -> void:
 	if not content.is_visible_in_tree(): return
 	var lines: Array[String]=["Particles: "+("on" if particles_enabled else "off")]

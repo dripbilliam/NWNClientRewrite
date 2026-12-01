@@ -1,0 +1,99 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h b/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h
+index be39385..8e915da 100644
+--- a/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_native_pixels.h
+@@ -10,6 +10,13 @@
+ namespace StockArturo {
+ 
+ struct Pixels {
++	struct AxisSample {
++		int low;
++		int high;
++		float weight;
++		float inverse_weight;
++	};
++
+ 	int width = 0;
+ 	int height = 0;
+ 	int columns = 0;
+@@ -22,6 +29,8 @@ struct Pixels {
+ 	std::vector<float> next;
+ 	std::vector<uint8_t> heights;
+ 	std::vector<uint8_t> original;
++	std::vector<AxisSample> horizontal;
++	std::vector<AxisSample> vertical;
+ 	std::array<std::pair<int, int>, 256> offsets;
+ 	std::array<float, 8> channel_scale{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+ 	std::array<float, 8> channel_translate{};
+@@ -86,6 +95,13 @@ struct Pixels {
+ 				offsets[value] = { offset, offset };
+ 			}
+ 		}
++		if (distort) {
++			horizontal.resize(width);
++			vertical.resize(height);
++			prepare_axis(horizontal, 0, width, columns, 1);
++			prepare_axis(vertical, 0, height / 2, rows, columns);
++			prepare_axis(vertical, height / 2, height, rows, columns);
++		}
+ 		build_next(random);
+ 		build_next(random);
+ 	}
+@@ -118,32 +134,40 @@ struct Pixels {
+ 		return uint8_t(value);
+ 	}
+ 
+-	float read_height(const std::vector<float> &field, float x, float y) const {
+-		const int left = int(as_f32(x - 0.5f));
+-		const int top = int(as_f32(y - 0.5f));
+-		const int right = (left + 1) % columns;
+-		const int lower = ((top + 1) % rows) * columns;
+-		const float horizontal = as_f32(x - float(left));
+-		const float vertical = as_f32(y - float(top));
+-		return blend(blend(field[top * columns + left], field[top * columns + right], horizontal),
+-				blend(field[lower + left], field[lower + right], horizontal), vertical);
++	static void prepare_axis(std::vector<AxisSample> &samples, int first, int stop, int cells, int stride) {
++		const float step = as_f32(float(cells) / float(samples.size()));
++		// Each band resets the first V coordinate independently. Keep the
++		// original rounded additions for all following positions.
++		float position = as_f32(float(first) * step);
++		for (int index = first; index < stop; index++) {
++			const int low = int(as_f32(position - 0.5f));
++			const float weight = as_f32(position - float(low));
++			samples[index] = { low * stride, ((low + 1) % cells) * stride, weight, as_f32(1.0f - weight) };
++			position = as_f32(position + step);
++		}
++	}
++
++	static float blend_axis(float a, float b, const AxisSample &sample) {
++		return as_f32(as_f32(sample.inverse_weight * a) + as_f32(sample.weight * b));
++	}
++
++	static float read_height(const std::vector<float> &field, const AxisSample &x, const AxisSample &y) {
++		const float upper = blend_axis(field[y.low + x.low], field[y.low + x.high], x);
++		const float lower = blend_axis(field[y.high + x.low], field[y.high + x.high], x);
++		return blend_axis(upper, lower, y);
+ 	}
+ 
+ 	void band(int phase) {
+ 		const int first = (height / 2) * phase;
+ 		const int stop = phase == 1 ? height : height / 2;
+-		const float step_x = as_f32(float(columns) / width);
+-		const float step_y = as_f32(float(rows) / height);
+-		float v = as_f32(float(first) * step_y);
+ 		for (int y = first; y < stop; y++) {
+-			float u = 0.0f;
++			const AxisSample &row = vertical[y];
+ 			for (int x = 0; x < width; x++) {
+-				const float a = read_height(previous, u, v);
+-				const float b = read_height(current, u, v);
++				const AxisSample &column = horizontal[x];
++				const float a = read_height(previous, column, row);
++				const float b = read_height(current, column, row);
+ 				heights[y * width + x] = uint8_t(int(as_f32(blend(a, b, clock.interpolation) + 127.0f)) & 255);
+-				u = as_f32(u + step_x);
+ 			}
+-			v = as_f32(v + step_y);
+ 		}
+ 	}
+ 

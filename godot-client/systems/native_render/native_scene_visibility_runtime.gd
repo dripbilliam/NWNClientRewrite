@@ -72,10 +72,10 @@ func _world_current() -> Node:
 	var client:=_live_client();var world: Node=_world.get_ref() if _world!=null else null
 	if client==null or not is_instance_valid(world) or client.get("world")!=world or world.get("closed")==true or world.get("retiring")==true or not _connection_current(_connection):return null
 	return world
-func _scope_current(scope: Dictionary) -> bool:
-	var world:=_world_current()
+func _scope_current(scope: Dictionary,world: Node=null) -> bool:
+	if world==null:world=_world_current()
 	if world==null or scope!=_scope or world.get("generation")!=scope.area_generation or world.get("area_id")!=scope.area_id or world.get("controlled_id")!=scope.controlled_id:return false
-	return Lifetime.token(_known(int(scope.controlled_id)))==scope.controlled_lifetime
+	return Lifetime.matches(_known(int(scope.controlled_id)),scope.controlled_lifetime)
 func _link(owner: Object,signal_name: String,callback: Callable) -> void:
 	if is_instance_valid(owner) and owner.has_signal(signal_name) and not owner.is_connected(signal_name,callback):
 		owner.connect(signal_name,callback);_links.append({"owner":weakref(owner),"signal":signal_name,"callback":callback})
@@ -97,7 +97,11 @@ func _retire_world() -> void:
 	var retire_shadowblob: Variant = _ports.get("shadowblob_retire")
 	if _bridge != null and retire_shadowblob is Callable and retire_shadowblob.is_valid():
 		retire_shadowblob.call(_scope.duplicate(true))
-	if _bridge!=null:_bridge.close()
+	if _bridge!=null:
+		_bridge.close()
+		var client:=_live_client()
+		if client!=null and is_instance_valid(retired_world) and client.has_method("native_tab_reveal_scope_retired"):
+			client.call("native_tab_reveal_scope_retired",retired_world)
 	if _fog!=null:_fog.close()
 	_bridge=null;_fog=null;_world=null;_scope={};_references.clear()
 	if notify_creature_scope and is_instance_valid(retired_world):
@@ -215,6 +219,19 @@ func _observe(source: Dictionary,reason: String) -> Dictionary:
 	var result: Dictionary=_bridge.observe(source,_native_position(source),reason)
 	if result.get("available")==true:_references[id]=Lifetime.token(source);stats.observations+=1
 	return result
+func _programmed_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
+	if _bridge==null or not _scope_current(_scope) or _references.get(id)!=lifetime:return
+	var world:=_world_current()
+	if world==null or world.get("instances").get(id)!=instance:return
+	_bridge.observe_programmed_reveal(id,lifetime,instance,setter,value)
+
+func _tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int) -> void:
+	var world:=_world_current()
+	if world==null or world.get("instances").get(id)!=instance or Lifetime.token(_known(id))!=lifetime:return
+	var client:=_live_client()
+	if client!=null and client.has_method("native_tab_reveal_changed"):
+		client.call("native_tab_reveal_changed",world,id,instance,phase)
+
 func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 	var world:=_world_current()
 	if world==null or _bridge==null or world.get("instances").get(id)!=instance or Lifetime.token(_known(id))!=Lifetime.token(source):return
@@ -244,10 +261,10 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 	var motion: Object=emitter.get_ref() if emitter!=null else null
 	for value in rows:
 		var world:=_world_current()
-		if world==null or not _scope_current(_scope) or not is_instance_valid(motion) or world.get("motion")!=motion:return
+		if world==null or not _scope_current(_scope,world) or not is_instance_valid(motion) or world.get("motion")!=motion:return
 		if not value is Dictionary or not LocalFields.uint(value.get("id")):continue
 		var id:=int(value.id);var source:=_known(id)
-		if not _references.has(id) or Lifetime.token(source)!=_references[id] or not world.get("desired").has(id):continue
+		if not Lifetime.matches(source,_references.get(id)) or not world.get("desired").has(id):continue
 		var point: Variant=value.get("native_position")
 		if not point is Vector3 or not point.is_finite():continue
 		# This guard belongs immediately before forwarding, inside emission.
@@ -255,7 +272,9 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 		if not motion.call("position_change_is_current",value):continue
 		var blob_owner := _placeable_shadows
 		var reveal_began:=MotionFrameProfile.begin()
-		position_changed(id,[point.x,point.y,point.z])
+		if _bridge!=null and not source.is_empty():
+			_bridge.observe(source,[point.x,point.y,point.z],"position")
+			stats.position_events+=1
 		MotionFrameProfile.finish("world_motion_visibility_observe_ms",reveal_began)
 		if blob_owner != null and blob_owner == _placeable_shadows and is_instance_valid(motion) \
 				and motion.call("position_change_is_current", value):
@@ -305,7 +324,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			_states=[];_states.resize(int(width)*int(height));_states.fill(0);_area_scope=area_scope
 		_width=int(width);_height=int(height);_flags=int(flags)
 		_bridge=Bridge.new()
-		var bridge_ports := {"scope_current":_scope_current,"tile_center":_tile_center,"stock_tile_grid":true,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
+		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
 		var placeable_shadows: bool = _ports.get("stock_placeable_shadowblobs") == true
 		var creature_shadows: bool = _ports.get("stock_creature_shadowblobs") == true
 		var late_option: Variant = _ports.get("stock_late_creature_shadowblobs")
@@ -328,6 +347,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		# collection order + DeltaT. Black tiles without a ramp are forbidden.
 		_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1")
 		_link(world,"instance_ready",_ready_signal);_link(world,"instance_state_changed",_state_signal);_link(world,"instance_removed",_removed_signal)
+		_link(world.get("effects"),"native_reveal_written",_programmed_reveal_written)
 		var motion: Variant=world.get("motion")
 		if is_instance_valid(motion) and motion.has_method("position_change_is_current"):_link(motion,"positions_changed",_motion_signal.bind(weakref(motion)))
 		var terrain: Variant=world.get("terrain")

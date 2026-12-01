@@ -5,6 +5,7 @@ const AlphaState=preload("res://tools/native_parity/ui/actor-alpha-state.gd")
 	set(value):
 		if actor_alpha_context!=null:actor_alpha_context.unregister_material(self)
 		actor_alpha_context=value
+		actor_published_generation=-1
 		if value!=null:value.register_material(self)
 @export var actor_alpha_endpoint: Resource
 @export var actor_part_color:=Color.WHITE
@@ -16,10 +17,18 @@ const AlphaState=preload("res://tools/native_parity/ui/actor-alpha-state.gd")
 var actor_revision:=0
 var actor_publishing:=false
 var actor_again:=false
+var actor_published_generation:=-1
 func publish_actor_part_pose(color_value: Color,emission_value: Color,blended: bool) -> void:
 	if garment_blend=="normal": blended=garment_authored_transparency or color_value.a<1.0
-	actor_part_color=color_value;actor_part_emission=emission_value;actor_part_emission_enabled=emission_value.r!=0 or emission_value.g!=0 or emission_value.b!=0;actor_part_blended=blended;actor_revision+=1
 	var context:=actor_alpha_context
+	# A held highlight changes the Gob inputs once. An identical authored
+	# pose cannot change the committed diffuse, self-illumination or alpha.
+	if not actor_publishing and context!=null and not context.plain and not context.closed \
+			and actor_published_generation==context.revision and actor_part_color==color_value \
+			and actor_part_emission==emission_value and actor_part_blended==blended:
+		return
+	actor_published_generation=-1
+	actor_part_color=color_value;actor_part_emission=emission_value;actor_part_emission_enabled=emission_value.r!=0 or emission_value.g!=0 or emission_value.b!=0;actor_part_blended=blended;actor_revision+=1
 	if not actor_publishing and context!=null and context.plain and not context.closed:
 		actor_publishing=true;actor_again=false
 		var generation:=context.revision;var local_revision:=actor_revision
@@ -33,4 +42,23 @@ func publish_actor_part_pose(color_value: Color,emission_value: Color,blended: b
 	refresh_actor_alpha()
 func publish_native_pose(color_value: Color,emission_value: Color,blended: bool) -> void:
 	publish_actor_part_pose(color_value,emission_value,blended)
+func begin_actor_storage_copy(source: Material) -> bool:
+	# A fully detached plain enhanced target has no published shader inputs
+	# yet. Stateful, reflected and garment programs keep their current copy.
+	if _configuring_shader or source.shader==null:
+		return false
+	if not source._stock_vertex_light.is_empty() or not source._stock_normal.is_empty() or source._stock_legacy_actor_lights!=null:
+		return false
+	if source.uses_godot_surface() or source.named_reflection():
+		return false
+	_configuring_shader=true
+	return true
+
+func finish_actor_storage_copy() -> void:
+	_configuring_shader=false
+	refresh_shader()
+
+func refresh_shader() -> void:
+	actor_published_generation=-1
+	super.refresh_shader()
 func refresh_actor_alpha() -> void:Publication.refresh(self)

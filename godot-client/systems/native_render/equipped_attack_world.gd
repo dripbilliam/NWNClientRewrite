@@ -5,12 +5,15 @@ const State=preload("res://systems/native_data/equipped_attack_visual.gd")
 var manager
 var combat
 var closed:=false
+var _canonical_pose_observation:=false
 var records: Dictionary={}
 var warm: Dictionary={}
 var history: Array=[]
 var stats:={"events":0,"created":0,"destroyed":0,"stale":0,"deferred":0,"failed":0,"colours":0,"expired_pending":0}
 func configure(owner) -> void:
 	manager=owner; combat=manager.world.get("combat")
+	var owner_script: Variant = owner.get_script() if owner is Object else null
+	_canonical_pose_observation = owner_script is Script and owner_script.resource_path == "res://systems/native_render/effect_world.gd"
 	if is_instance_valid(combat): combat.engine.presentation_event.connect(combat_event)
 func detail(object: Dictionary,host) -> Dictionary:
 	for entry in object.get("appearance",{}).get("equipment",[]):
@@ -28,7 +31,15 @@ func valid(record: Dictionary) -> bool:
 	return not next.is_empty() and not next.get("pending",false) and next.signature==record.signature
 func observe(object: Dictionary) -> void:
 	if closed: return
-	var id:=int(object.id); var host=manager.host(id)
+	var id:=int(object.id)
+	# With no equipment and no retained state, readiness cannot publish
+	# a held effect. Keep the exact path for all retained warm/active owners.
+	if _canonical_pose_observation and not records.has(id) and not warm.has(id):
+		var appearance: Variant = object.get("appearance", {})
+		if appearance is Dictionary:
+			var equipment: Variant = appearance.get("equipment", [])
+			if equipment is Array and equipment.is_empty(): return
+	var host=manager.host(id)
 	if not ready(id,object,host): return
 	var info:=detail(object,host)
 	if info.is_empty() or info.get("pending",false):

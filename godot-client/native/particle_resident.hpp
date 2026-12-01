@@ -20,11 +20,27 @@ struct EnginePose {V3 position{};Q4 quaternion{};float scale=1,maximum_scale=1;}
 #include "particle_pose_handle.hpp"
 #include "particle_scene_boundary.hpp"
 #include "particle_frustum.hpp"
+float maximum_engine_pose_scale(const std::array<float,9>& basis, const V3& scale) {
+ // Basis::get_scale() returns the original column lengths multiplied by
+ // the determinant sign. A finite nonzero x proves that sign was +/-1.
+ if (scale[0] != 0.0f && std::isfinite(scale[0]) &&
+     std::isfinite(scale[1]) && std::isfinite(scale[2])) {
+  return std::max({std::abs(scale[0]), std::abs(scale[1]), std::abs(scale[2])});
+ }
+ // Singular, underflow and nonfinite inputs still use the original rule.
+ float maximum=0;
+ for (auto getter : basis_columns) {
+  V3 column{};
+  getter(basis.data(), column.data());
+  maximum=std::max(maximum,std::sqrt((column[0]*column[0]+column[1]*column[1])+column[2]*column[2]));
+ }
+ return maximum;
+}
 EnginePose read_engine_pose(uint64_t id,particle_pose_cache::Conversion<EnginePose>* cache=nullptr,particle_pose_handle::Endpoint* endpoint=nullptr){
  const auto convert=[](const std::array<float,12>& transform){alignas(8) std::array<float,9> basis{},orthonormal{};alignas(8) V3 origin{},scale{};alignas(8) std::array<float,4> q{};
  transform_basis(transform.data(),basis.data());transform_origin(transform.data(),origin.data());basis_orthonormal(basis.data(),nullptr,orthonormal.data(),0);basis_quaternion(orthonormal.data(),nullptr,q.data(),0);basis_scale(basis.data(),nullptr,scale.data(),0);
  EnginePose result;result.position={origin[0],-origin[2],origin[1]};result.quaternion={q[3],q[0],-q[2],q[1]};result.scale=scale[0];
- float maximum=0;for(auto getter:basis_columns){V3 column{};getter(basis.data(),column.data());maximum=std::max(maximum,std::sqrt((column[0]*column[0]+column[1]*column[1])+column[2]*column[2]));}result.maximum_scale=maximum;return result;};
+ result.maximum_scale=maximum_engine_pose_scale(basis,scale);return result;};
  alignas(8) std::array<float,12> transform{};
  if (!particle_scene_boundary::pose(id,transform)){
   auto object=particle_pose_handle::pose_node(id,endpoint);
