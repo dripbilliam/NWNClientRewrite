@@ -101,9 +101,11 @@ func _current() -> bool:
 	var accepted: Variant = _callbacks.scope_current.call(scope)
 	return accepted is bool and accepted and not _closed
 
-func _source_current(id: int, lifetime: Array) -> bool:
-	if not _current(): return false
-	var world: Node = _world.get_ref()
+func _source_current(id: int, lifetime: Array, checked_motion_world: Node = null) -> bool:
+	var world := checked_motion_world
+	if world == null:
+		if not _current(): return false
+		world = _world.get_ref()
 	var desired: Variant = world.get("desired")
 	if not desired is Dictionary or not desired.has(id) or not desired[id] is Dictionary or not desired[id].get("object") is Dictionary: return false
 	var source: Dictionary = desired[id].object
@@ -245,8 +247,14 @@ func _unindex(id: int, record: Dictionary) -> void:
 	record.tiles.clear()
 
 func observe_object(source: Dictionary, native_position: Variant, instance: Node3D = null, reason: String = "position",
-		motion_position: bool = false) -> Dictionary:
-	if not _current(): return _issue("scope-retired")
+		motion_position: bool = false, checked_motion_world: Node = null) -> Dictionary:
+	var typed_motion := motion_position and reason == "position" and native_position is Vector3
+	# Bridge just checked the world, connection and controlled lifetime. Only
+	# its pure stock-grid producer can reuse that check before any callbacks.
+	if checked_motion_world != null and (not typed_motion or not _scope_current_is_pure or not _stock_tile_grid \
+			or _closed or _world == null or _world.get_ref() != checked_motion_world):
+		checked_motion_world = null
+	if checked_motion_world == null and not _current(): return _issue("scope-retired")
 	if not Tiles._integer(source.get("id"),0,4294967295) or not Tiles._integer(source.get("nativeLifetime"),0,4294967295): return _issue("native-object-lifetime-unavailable")
 	var id := int(source.id)
 	if not Tiles._integer(source.get("areaId"),0,4294967295) or int(source.areaId) != int(_scope.area_id): return _issue("object-area-mismatch",id)
@@ -256,9 +264,9 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	if kind not in [5,6,9,10]: return {"available":true,"accepted":false,"reason":"native-object-type-not-in-tile-notifications"}
 	if reason not in ["create","area-entry","position","mode"]: return _issue("unproven-reveal-entry",id)
 	var token := Lifetime.token(source)
-	if not _source_current(id,token): return _issue("canonical-object-lifetime-changed",id)
+	if not _source_current(id,token,checked_motion_world): return _issue("canonical-object-lifetime-changed",id)
 	var position: Array
-	if motion_position and reason == "position" and native_position is Vector3:
+	if typed_motion:
 		# Color stores independent binary32 channels even on a wide-real build.
 		# This keeps the original narrowing, finite check and signed-zero values.
 		var point: Vector3 = native_position
