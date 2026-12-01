@@ -284,6 +284,8 @@ func observe(source: Dictionary,position_native: Variant,reason: String,motion_p
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
+	if motion_position and world != null:
+		return _owner.observe_object(source,position_native,instance,reason,true,world)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
 func model_ready(id: int,lifetime: Array) -> Dictionary:
