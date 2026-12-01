@@ -44,10 +44,18 @@ struct Request {
  int64_t root;
  double radius_squared;
  bool want_visible, want_resident;
+ bool want_plan = false;
+};
+
+struct VisibleResident {
+ int32_t ordinal;
+ float distance_squared;
 };
 
 struct Result {
- std::vector<int32_t> visible, resident;
+ std::vector<int32_t> visible, resident, admitted_resident;
+ std::vector<VisibleResident> visible_resident;
+ bool planned = false;
 };
 
 inline uint32_t read_word(const uint8_t* source) {
@@ -67,6 +75,12 @@ inline void write_index(uint8_t* destination, int32_t index) {
  for (size_t byte = 0; byte < ordinal_bytes; ++byte) {
   destination[byte] = static_cast<uint8_t>(word >> (byte * 8));
  }
+}
+
+inline void write_float(uint8_t* destination, float value) {
+ int32_t word;
+ std::memcpy(&word, &value, sizeof(word));
+ write_index(destination, word);
 }
 
 template<size_t N>
@@ -283,6 +297,31 @@ class Collector {
   if (signed_squared < radius_squared) radius(node.child[0], depth + 1);
  }
 
+ void plan_resident_draws() {
+  // The packed sphere centers are the same Vector3 values retained by Bins.
+  // Godot's Vector3 distance uses center-eye and (x*x + y*y) + z*z.
+  std::vector<float> distances(bounds, std::numeric_limits<float>::infinity());
+  result.admitted_resident.reserve(result.resident.size());
+  for (const int32_t ordinal : result.resident) {
+   const auto index = static_cast<size_t>(ordinal);
+   if (distances[index] < radius_squared) continue;
+   const Plane center = read_floats<4>(request.bounds.data + index * plane_bytes);
+   const float dx = center[0] - eye[0];
+   const float dy = center[1] - eye[1];
+   const float dz = center[2] - eye[2];
+   const float distance = (dx * dx + dy * dy) + dz * dz;
+   if (distance >= radius_squared) continue;
+   distances[index] = distance;
+   result.admitted_resident.push_back(ordinal);
+  }
+  result.visible_resident.reserve(result.admitted_resident.size());
+  for (const int32_t ordinal : result.visible) {
+   const float distance = distances[static_cast<size_t>(ordinal)];
+   if (distance < radius_squared) result.visible_resident.push_back({ordinal, distance});
+  }
+  result.planned = true;
+ }
+
 public:
  explicit Collector(const Request& input) :
    request(input), nodes(input.tree.rows(node_bytes, max_nodes)),
@@ -315,6 +354,10 @@ public:
    visited.assign((nodes + 63) / 64, 0);
    result.resident.reserve(parts);
    radius(root, 0);
+  }
+  if (request.want_plan && request.want_visible && request.want_resident &&
+      radius_squared > 0.0f && static_cast<double>(radius_squared) == request.radius_squared) {
+   plan_resident_draws();
   }
   return std::move(result);
  }

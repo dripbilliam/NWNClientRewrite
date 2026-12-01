@@ -108,6 +108,7 @@ var _native_tree: PackedByteArray
 var _native_parts: PackedByteArray
 var _native_bounds: PackedByteArray
 var _native_root := -1
+var _native_plan_compatible := Vector3(16777217.0, 0.0, 0.0).x == 16777216.0
 
 
 func configure(bins: Dictionary, width: int, height: int) -> bool:
@@ -182,7 +183,8 @@ func _native_keys(encoded: Variant) -> Variant:
 	return ordered
 
 
-func _collect_native(position: Array, planes: Array, far_squared: float, visible: bool, resident: bool) -> Variant:
+func _collect_native(position: Array, planes: Array, far_squared: float, visible: bool, resident: bool,
+		want_plan: bool = false) -> Variant:
 	if position.size() != 3:
 		return null
 	var origin := PackedByteArray()
@@ -216,9 +218,12 @@ func _collect_native(position: Array, planes: Array, far_squared: float, visible
 				if not is_finite(component) or Bsp.f(component) != component:
 					return null
 				plane_bytes.encode_float(index * 16 + axis * 4, component)
+	var query := {"root": _native_root, "origin": origin, "planes": plane_bytes,
+		"radius_squared": radius, "visible": visible, "resident": resident}
+	if want_plan:
+		query.plan = true
 	var reply: Variant = ClassDB.class_call_static("NwnParticleKernel", NATIVE_COLLECT,
-		_native_tree, _native_parts, _native_bounds, {"root": _native_root, "origin": origin,
-		"planes": plane_bytes, "radius_squared": radius, "visible": visible, "resident": resident})
+		_native_tree, _native_parts, _native_bounds, query)
 	if not reply is Dictionary or not reply.get("available") is bool or not reply.available:
 		return null
 	var result := {}
@@ -232,10 +237,19 @@ func _collect_native(position: Array, planes: Array, far_squared: float, visible
 		if keys == null:
 			return null
 		result.resident = keys
+	if want_plan:
+		var resident_rows: Variant = reply.get("plan_resident")
+		var visible_rows: Variant = reply.get("plan_visible")
+		if (resident_rows is PackedByteArray and resident_rows.size() % 4 == 0
+				and resident_rows.size() <= result.resident.size() * 4
+				and visible_rows is PackedByteArray and visible_rows.size() % 8 == 0
+				and visible_rows.size() <= result.visible.size() * 8):
+			# These ordinals came from the same packed tree and sealed key table.
+			result.plan = {"resident": resident_rows, "visible": visible_rows, "bin_keys": _keys}
 	return result
 
 
-func collect(position: Array, planes: Array, far_squared: float) -> Dictionary:
+func collect(position: Array, planes: Array, far_squared: float, allow_plan: bool = false) -> Dictionary:
 	if not _configured:
 		return {"available": false, "reason": "native-bsp-collection-input-unavailable"}
 	# Visibility depends on the exact view. Resident admission only depends
@@ -245,7 +259,8 @@ func collect(position: Array, planes: Array, far_squared: float) -> Dictionary:
 	var native: Variant = null
 	if refresh_visible or refresh_resident:
 		if _native_root >= 0:
-			native = _collect_native(position, planes, far_squared, refresh_visible, refresh_resident)
+			var want_plan := allow_plan and _native_plan_compatible and refresh_visible and refresh_resident
+			native = _collect_native(position, planes, far_squared, refresh_visible, refresh_resident, want_plan)
 		if Timing.enabled:
 			if native != null:
 				Timing.count("count_stock_grass_bsp_native_collect", 1)
@@ -288,7 +303,10 @@ func collect(position: Array, planes: Array, far_squared: float) -> Dictionary:
 		_resident_far_squared = far_squared
 	else:
 		Timing.count("count_stock_grass_resident_reuse", 1)
-	return {"available": true, "resident_candidates": _resident_candidates, "visible": _visible}
+	var result := {"available": true, "resident_candidates": _resident_candidates, "visible": _visible}
+	if native is Dictionary and native.has("plan"):
+		result.plan = native.plan
+	return result
 
 
 static func _sphere_admitted(sphere: Vector4, planes: Array, plane_indices: PackedInt32Array) -> bool:

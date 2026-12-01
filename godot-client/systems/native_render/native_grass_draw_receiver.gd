@@ -101,7 +101,7 @@ func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode:
 		return {"available": false, "reason": "grass-view-unavailable"}
 	var position: Array = camera.position
 	began = Timing.begin()
-	var admission := _scene_bins.collect(position, projection.planes, _bins.residency_far_squared())
+	var admission := _scene_bins.collect(position, projection.planes, _bins.residency_far_squared(), true)
 	Timing.finish("stock_grass_bsp_ms", began)
 	if not admission.available:
 		_apply([])
@@ -113,7 +113,8 @@ func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode:
 	var eye := Vector3(position[0], position[1], position[2])
 	var advance := _advance_surface.bind(animate) if animate.is_valid() else Callable()
 	began = Timing.begin()
-	var surfaces := _bins.prepare_frame(admission.resident_candidates, admission.visible, eye, far_squared, mode, sort_xy, advance)
+	var surfaces := _bins.prepare_frame(admission.resident_candidates, admission.visible, eye, far_squared,
+		mode, sort_xy, advance, admission.get("plan"))
 	Timing.finish("stock_grass_bins_inclusive_ms", began)
 	Timing.count("count_stock_grass_resident_candidates", admission.resident_candidates.size())
 	Timing.count("count_stock_grass_visible_bins", admission.visible.size())

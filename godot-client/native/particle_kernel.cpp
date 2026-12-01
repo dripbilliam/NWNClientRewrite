@@ -175,7 +175,10 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 namespace grass_bsp_api {
 
 GDExtensionPtrBuiltInMethod packed_size = nullptr;
-enum Field : size_t { ROOT, ORIGIN, PLANES, RADIUS, VISIBLE, RESIDENT, AVAILABLE, REASON, FIELD_COUNT };
+enum Field : size_t {
+ ROOT, ORIGIN, PLANES, RADIUS, VISIBLE, RESIDENT, AVAILABLE, REASON,
+ WANT_PLAN, PLAN_RESIDENT, PLAN_VISIBLE, FIELD_COUNT
+};
 std::array<const Var*, FIELD_COUNT> fields{};
 
 struct PackedInput {
@@ -199,12 +202,12 @@ struct PackedInput {
  PackedInput& operator=(const PackedInput&) = delete;
 };
 
-Var query_field(GDExtensionConstVariantPtr query, Field field) {
+Var query_field(GDExtensionConstVariantPtr query, Field field, bool required = true) {
  Var value;
  destroy(value.data);
  GDExtensionBool valid = false;
  get_keyed(query, fields[field]->data, value.data, &valid);
- if (!valid) {
+ if (!valid && required) {
   throw std::runtime_error("Missing grass BSP query field");
  }
  return value;
@@ -222,6 +225,17 @@ Var ordinals(const std::vector<int32_t>& values) {
  WritableBytes bytes(values.size() * nwn_grass_bsp::ordinal_bytes);
  for (size_t index = 0; index < values.size(); ++index) {
   nwn_grass_bsp::write_index(bytes.data + index * nwn_grass_bsp::ordinal_bytes, values[index]);
+ }
+ return bytes.publish();
+}
+
+Var visible_resident_plan(const std::vector<nwn_grass_bsp::VisibleResident>& rows) {
+ constexpr size_t stride = nwn_grass_bsp::ordinal_bytes + sizeof(float);
+ WritableBytes bytes(rows.size() * stride);
+ for (size_t index = 0; index < rows.size(); ++index) {
+  auto* row = bytes.data + index * stride;
+  nwn_grass_bsp::write_index(row, rows[index].ordinal);
+  nwn_grass_bsp::write_float(row + nwn_grass_bsp::ordinal_bytes, rows[index].distance_squared);
  }
  return bytes.publish();
 }
@@ -249,15 +263,21 @@ void call(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* 
    throw std::runtime_error("Grass BSP query flags must be bools");
   }
 
+  const Var want_plan = (visible.boolean() && resident.boolean()) ? query_field(query, WANT_PLAN, false) : Var{};
   const nwn_grass_bsp::Request request{
    tree.view, parts.view, bounds.view, origin.view, planes.view,
-   query_field(query, ROOT).integer(), query_field(query, RADIUS).number(), visible.boolean(), resident.boolean()
+   query_field(query, ROOT).integer(), query_field(query, RADIUS).number(), visible.boolean(), resident.boolean(),
+   want_plan.type() == GDEXTENSION_VARIANT_TYPE_BOOL && want_plan.boolean()
   };
   const auto collected = nwn_grass_bsp::collect(request);
   auto output = Var::dictionary();
   output_field(output, AVAILABLE, Var::boolean(true));
   output_field(output, VISIBLE, ordinals(collected.visible));
   output_field(output, RESIDENT, ordinals(collected.resident));
+  if (collected.planned) {
+   output_field(output, PLAN_RESIDENT, ordinals(collected.admitted_resident));
+   output_field(output, PLAN_VISIBLE, visible_resident_plan(collected.visible_resident));
+  }
   new_copy(result, output.data);
  } catch (const std::exception& failure) {
   auto output = Var::dictionary();
@@ -276,7 +296,8 @@ void register_collector(const Name& owner, Property property) {
  // Intern once during scene initialization. Collection then reads stable
  // pointers without consulting the shared Variant key map on each call.
  fields = {&key("root"), &key("origin"), &key("planes"), &key("radius_squared"),
-   &key("visible"), &key("resident"), &key("available"), &key("reason")};
+   &key("visible"), &key("resident"), &key("available"), &key("reason"),
+   &key("plan"), &key("plan_resident"), &key("plan_visible")};
  Name method_name("collect_grass_bsp"), empty(""), tree("tree"), parts("parts"), bounds("bounds"), query("query");
  auto returned = property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, empty);
  GDExtensionPropertyInfo arguments[] = {

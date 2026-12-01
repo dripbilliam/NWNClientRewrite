@@ -59,6 +59,8 @@ var _plan_ready := false
 var _plan_wind_groups: Array[Array] = []
 var _plan_attenuations := PackedFloat32Array()
 var _plan_draw: Array[GrassSurface] = []
+var _native_residents: PackedByteArray
+var _native_residents_current := false
 
 # The caller publishes a complete authored generation. Residency belongs to
 # that generation even while the option is disabled.
@@ -74,6 +76,8 @@ func configure(bins: Dictionary, materials: Dictionary, sealed_source: bool = fa
 		var bounds: AABB = bins[key].bounds
 		_centers[key] = (bounds.position + bounds.end) * 0.5
 	_resident.clear()
+	_native_residents.clear()
+	_native_residents_current = false
 	_residency_far_squared = Geometry.DEFAULT_FAR_SQUARED
 
 func residency_far_squared() -> float:
@@ -106,10 +110,29 @@ func _replay_plan(mode: int, animate_surface: Callable) -> Array[GrassSurface]:
 	Timing.count("count_stock_grass_plan_visible_visits_avoided", _view_visible.size())
 	return _plan_draw
 
+func _apply_native_residency(plan: Dictionary) -> void:
+	var encoded: PackedByteArray = plan.resident
+	if _native_residents_current and encoded == _native_residents:
+		Timing.count("count_stock_grass_native_residency_reused", 1)
+		return
+	var keys: Array[Vector2i] = plan.bin_keys
+	var present: Dictionary = {}
+	for index in encoded.size() >> 2:
+		var key := keys[encoded.decode_s32(index << 2)]
+		present[key] = true
+		if not _resident.has(key):
+			_resident[key] = _build_bin(key, _bins[key])
+	for key in _resident.keys():
+		if not present.has(key):
+			_resident.erase(key)
+	_native_residents = encoded
+	_native_residents_current = true
+
 # These arrays follow separate stock BSP walks. The distance walk builds or
 # retires geometry. The visible walk controls which resident bins are drawn.
 func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Vector3,
-		far_squared: float, mode: int, sort_xy: bool, animate_surface: Callable = Callable()) -> Array[GrassSurface]:
+		far_squared: float, mode: int, sort_xy: bool, animate_surface: Callable = Callable(),
+		native_plan: Variant = null) -> Array[GrassSurface]:
 	var draw: Array[GrassSurface] = []
 	if mode == Geometry.DISABLED:
 		if not _view_residents.is_empty() or not _view_visible.is_empty() or _plan_ready:
@@ -137,29 +160,46 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 			_view_sorted = sort_xy
 	elif _plan_ready or not _view_residents.is_empty() or not _view_visible.is_empty():
 		_clear_plan()
+	var use_native_plan := _sealed_source and native_plan != null and not repeated
 	var distance_by_bin: Dictionary = {}
-	for key in resident_candidates:
-		if distance_by_bin.has(key) or not _bins.has(key):
-			continue
-		var distance := eye.distance_squared_to(_centers[key])
-		if distance >= _residency_far_squared:
-			continue
-		distance_by_bin[key] = distance
-		if not _resident.has(key):
-			_resident[key] = _build_bin(key, _bins[key])
-	for key in _resident.keys():
-		if not distance_by_bin.has(key):
-			_resident.erase(key)
+	var active_rows: PackedByteArray
+	var active_keys: Array[Vector2i]
+	if use_native_plan:
+		_apply_native_residency(native_plan)
+		active_rows = native_plan.visible
+		active_keys = native_plan.bin_keys
+		Timing.count("count_stock_grass_native_draw_plan", 1)
+		# All full visible entries came from this generation's authored bins.
+		if not _material_ids.is_empty() and not visible_draw_bins.is_empty():
+			_residency_far_squared = far
+	else:
+		_native_residents_current = false
+		for key in resident_candidates:
+			if distance_by_bin.has(key) or not _bins.has(key):
+				continue
+			var distance := eye.distance_squared_to(_centers[key])
+			if distance >= _residency_far_squared:
+				continue
+			distance_by_bin[key] = distance
+			if not _resident.has(key):
+				_resident[key] = _build_bin(key, _bins[key])
+		for key in _resident.keys():
+			if not distance_by_bin.has(key):
+				_resident.erase(key)
 	var visible: Array[Vector2i] = []
 	var sort_distance: Dictionary = {}
 	var draw_index: Dictionary = {}
-	for key in visible_draw_bins:
-		if not _bins.has(key):
-			continue
-		# Draw publishes the configured far distance for the next BSP walk,
-		# including an authored bin whose geometry is not resident yet.
-		if not _material_ids.is_empty():
-			_residency_far_squared = far
+	var draw_count := (active_rows.size() >> 3) if use_native_plan else visible_draw_bins.size()
+	for index in draw_count:
+		var offset := index << 3
+		var key: Vector2i = active_keys[active_rows.decode_s32(offset)] if use_native_plan else visible_draw_bins[index]
+		if not use_native_plan:
+			if not _bins.has(key):
+				continue
+			# An authored visible bin can advance the next radius even if
+			# its geometry is not resident this frame.
+			if not _material_ids.is_empty():
+				_residency_far_squared = far
 		var bin: ResidentBin = _resident.get(key)
 		if bin == null:
 			continue
@@ -167,7 +207,8 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 		if animate_surface.is_valid():
 			for surface: GrassSurface in surfaces:
 				animate_surface.call(surface, mode)
-		var attenuation := Geometry.attenuation(distance_by_bin[key], far)
+		var distance: float = active_rows.decode_float(offset + 4) if use_native_plan else distance_by_bin[key]
+		var attenuation := Geometry.attenuation(distance, far)
 		if repeated:
 			_plan_wind_groups.append(surfaces)
 			_plan_attenuations.append(attenuation)
