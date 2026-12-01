@@ -53,7 +53,8 @@ func _support_scope() -> bool:
 	return not closed and not retiring and is_inside_tree() and not is_queued_for_deletion()
 
 func _support_witness() -> Dictionary:
-	if not _support_scope() or _support_writer_depth>0 or not is_instance_valid(surface) or not surface.ready() or not is_instance_valid(terrain):
+	# SupportScene has already checked this world scope before requesting its witness.
+	if _support_writer_depth>0 or not is_instance_valid(surface) or not surface.ready() or not is_instance_valid(terrain):
 		return {"available":false,"reason":"Published terrain/scene scope is unavailable"}
 	# Terrain owns its collision publication index. Observe its retained serial,
 	# never count or scan the desired world to guess whether geometry is final.
