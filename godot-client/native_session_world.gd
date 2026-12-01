@@ -158,8 +158,9 @@ func bind_stock_process_clock_preferences() -> void:
 	var available: bool = native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source.process_owned
 	render_settings.bind_stock_process_clock(native_clock_runtime.configure_process_clock if available else Callable())
 func native_clock_prefix()->void:
-	poll_snapshot_preparation()
+	# Snapshot preparation can drain queued clock messages through the live dispatcher.
 	if native_clock_runtime!=null:native_clock_runtime.prefix(Engine.get_process_frames())
+	poll_snapshot_preparation()
 func native_material_policy_ready() -> void:
 	KeyholeShader.reset()
 	_prepare_stock_second_story_scene()
@@ -673,6 +674,7 @@ func _configure_native_scene_visibility() -> void:
 	native_visibility_runtime = preload("res://systems/native_render/native_scene_visibility_runtime.gd").new()
 	# Parent startup fills args after this owner is configured.
 	native_visibility_runtime.configure(self, {
+		"scope_current_is_pure": true, # Connection and lifetime getters only read admitted state.
 		"stock_late_creature_shadowblobs": func() -> bool: return StockShadowSessionView.renderer_supported(args),
 		"stock_creature_shadow_scope_changed": _stock_creature_shadow_scope_changed,
 	})

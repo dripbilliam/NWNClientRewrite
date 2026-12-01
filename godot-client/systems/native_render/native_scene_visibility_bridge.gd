@@ -39,7 +39,7 @@ func configure(world: Node,scope: Dictionary,area: Dictionary,ports: Dictionary)
 	_owner=Reveal.new()
 	var reveal_listener: Variant=_ports.get("tab_reveal_phase_changed")
 	if reveal_listener is Callable and reveal_listener.is_valid():_owner.tab_reveal_phase_changed.connect(reveal_listener)
-	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"scope_current_reads_only":true,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
+	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
 	if not result.available:
 		_owner.close();_owner=null;_world=null;_scope={};_ports={};_closed=true
 	return result

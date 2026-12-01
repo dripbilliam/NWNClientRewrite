@@ -37,8 +37,12 @@ const standardWaterTextureGatePatch={"file":"native/engine_patches/stock-shiny-w
 const standardWaterSharedHoldRecipe='b78950e2d194f722d63dccb2ae0a3e871129d38b3f0cae6d289697c17a0cb0e2';
 const standardWaterSharedHoldExecutable='5f946b6b2da431b4e0ee117daeb636898c66ad7e94092ea31fdd9c9fedefb8ea';
 const standardWaterSharedHoldPatch={"file":"native/engine_patches/stock-shiny-water-shared-texture-hold.patch","sha256":"6fc4c33671f2bf899ac6dfc310dd7d17b5932884ed2d704181f46355f7f16ece"};
+const standardGrassRecipe='644aeab3be620607139cd938fa72d3408579b416ae5c5ac30eb069471da6c227';
+const standardGrassExecutable='d23087997bbe4ee1608b7da417018ba12899f47de5b6d80c034787025081d019';
+const standardGrassPatch={file:'native/engine_patches/stock-grass-ordered-draw.patch',sha256:'c6a790b1fe66ae129d6fb3da50743a85505065b0553eec91637b49310aa7eafe'};
 async function stockJointCapabilities(project,recipe,recipeSha256,executableSha256){
- const standardWaterSharedHold=recipeSha256===standardWaterSharedHoldRecipe&&executableSha256===standardWaterSharedHoldExecutable;
+ const standardGrass=recipeSha256===standardGrassRecipe&&executableSha256===standardGrassExecutable;
+ const standardWaterSharedHold=standardGrass||recipeSha256===standardWaterSharedHoldRecipe&&executableSha256===standardWaterSharedHoldExecutable;
  const standardWaterTextureGate=standardWaterSharedHold||recipeSha256===standardWaterTextureGateRecipe&&executableSha256===standardWaterTextureGateExecutable;
  const standardAoMsaa=standardWaterTextureGate||recipeSha256===standardAoMsaaRecipe&&executableSha256===standardAoMsaaExecutable;
  const standardAo=standardAoMsaa||recipeSha256===standardAoRecipe&&executableSha256===standardAoExecutable;
@@ -54,6 +58,7 @@ async function stockJointCapabilities(project,recipe,recipeSha256,executableSha2
  if(standardAoMsaa)patches.push(standardAoMsaaPatch);
  if(standardWaterTextureGate)patches.push(standardWaterTextureGatePatch);
  if(standardWaterSharedHold)patches.push(standardWaterSharedHoldPatch);
+ if(standardGrass)patches.push(standardGrassPatch);
  if(waterAo)patches.push(waterAoPatch);
  if(compositeAo)patches.push(compositeAoPatch);
  for(const {file,sha256} of patches){

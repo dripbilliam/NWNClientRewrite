@@ -12,6 +12,7 @@ var _world: WeakRef
 var _scope: Dictionary = {}
 var _callbacks: Dictionary = {}
 var _scope_current_reads_only := false
+var _scope_current_is_pure := false
 var _tiles: Array = [] # Aliases Root's existing canonical tile state.
 var _width := 0
 var _height := 0
@@ -86,6 +87,7 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 	_tiles = area.states
 	_callbacks = callbacks.duplicate()
 	_scope_current_reads_only = callbacks.get("scope_current_reads_only") == true
+	_scope_current_is_pure = callbacks.get("scope_current_is_pure") == true
 	_serial = -1
 	_order = 0
 	_closed = false
@@ -265,12 +267,17 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	var keys: Variant = _keys(position)
 	if keys == null: return _issue("native-tile-center-unavailable",id)
 	if _records.has(id) and _records[id].lifetime != token: _retire(id)
-	if not _records.has(id):
+	var retained := _records.has(id)
+	if not retained:
 		if _records.size() >= MAX_ENTITIES: return _issue("presentation-member-bound",id)
 		_order += 1
 		_records[id] = {"lifetime":token,"kind":kind,"order":_order,"position":position,"tiles":[],"instance":null,"prior_query230":1,"field104":0,"field108":0,"revision":0,"opacity_pending":null,"fade":{"status":1,"desired":1,"opacity_word":Alpha.ONE_WORD,"expiry_enabled":0,"expiry_ms":0,"start_day":0,"start_ms":0}}
 	var record: Dictionary = _records[id]
-	if not _record_current(id,record): return _issue("canonical-object-lifetime-changed",id)
+	# _source_current already checked this lifetime. The stock grid and the
+	# retained position/index writes run without external callbacks. Leave
+	# generic scope/tile providers and all event-bearing paths fully fenced.
+	var recheck := not (_scope_current_is_pure and _stock_tile_grid and retained and reason == "position")
+	if recheck and not _record_current(id,record): return _issue("canonical-object-lifetime-changed",id)
 	if record.tiles != keys:
 		_unindex(id,record)
 		record.tiles = keys
@@ -289,6 +296,7 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		var next := int(query.revealed)
 		var prior: int = record.prior_query230
 		if prior != next:
+			recheck = true
 			_immediate(id,record,prior != 1)
 			_set_target(id,record,prior != 1)
 			if _record_current(id,record): record.prior_query230 = next
@@ -297,7 +305,7 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		var revealed: bool = query.revealed and position != [0.0,0.0,0.0]
 		_immediate(id,record,revealed and kind == 6)
 		_set_target(id,record,revealed)
-	if not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
+	if recheck and not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
 	return {"available":true,"accepted":true,"id":id,"query":query,"reason":"native-existing-entry-boundary"}
 
 func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:

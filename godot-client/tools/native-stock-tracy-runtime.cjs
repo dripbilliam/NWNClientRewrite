@@ -97,6 +97,15 @@ const MATCHED_BUILDS = [
     version: '0.13.0',
     protocol: 76,
   },
+  {
+    baseRecipe: '644aeab3be620607139cd938fa72d3408579b416ae5c5ac30eb069471da6c227',
+    baseExecutable: 'd23087997bbe4ee1608b7da417018ba12899f47de5b6d80c034787025081d019',
+    receipt: 'e6406aa2551205fe128924ce9db81b6a51d887a1d570a4ff2a9413117c0540d6',
+    executable: '53614277c6e0e55fef152be071e2b87d5e87d9979fedd589b692c47254621cc5',
+    bytes: 92345344,
+    version: '0.13.0',
+    protocol: 76,
+  },
 ];
 
 function validPort(port) {

@@ -24,13 +24,13 @@ var _stats:={"queries":0,"available":0,"unavailable":0,"scope_checks":0,"tile_qu
 static func main_thread() -> bool:
 	return OS.get_thread_caller_id()==OS.get_main_thread_id()
 
-func configure(owner: Node,scope_guard: Callable,scene_ready: Callable) -> bool:
+func configure(owner: Node,scope_guard: Callable,scene_ready: Callable,published_tile_reads_only: bool=false) -> bool:
 	if not main_thread() or _configured or _retired: return false
 	if not is_instance_valid(owner) or not scope_guard.is_valid() or not scene_ready.is_valid(): return false
 	if not owner.get("generation") is int or not owner.get("area_id") is int: return false
 	_world=weakref(owner); _world_id=owner.get_instance_id()
 	_generation=int(owner.get("generation")); _area_id=int(owner.get("area_id"))
-	_reuse_tile_witness=OS.get_cmdline_user_args().has("--client-support-reuse-tile-witness")
+	_reuse_tile_witness=published_tile_reads_only or OS.get_cmdline_user_args().has("--client-support-reuse-tile-witness")
 	_project_providers={"available":true,"area_present":true,"scene_present":true,"tile":_tile,"trace":_trace}
 	_project_providers.make_read_only()
 	_scope_guard=scope_guard; _scene_ready=scene_ready; _configured=true; _reason=""

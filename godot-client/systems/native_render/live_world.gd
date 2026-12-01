@@ -761,13 +761,16 @@ func _animate_creature_wind() -> void:
 		var local := instance.position
 		var position := Vector3(local.x, -local.z, local.y)
 		var emits := false
-		if _creature_wind_mode != CreatureWind.OFF and client_mode != 2 and gob.source.has_displacement(scene_step, position):
+		var eligible := _creature_wind_mode == CreatureWind.VISIBLE_CREATURES \
+			or (_creature_wind_mode == CreatureWind.PLAYER and id == controlled_id)
+		if eligible and client_mode != 2 and gob.source.has_displacement(scene_step, position):
 			var received: Dictionary = desired.get(id, {}).get("object", {})
-			if received.get("areaId", -1) == area_id and not received.get("replicationRemoved", false) and EntityLifetime.token(received) == gob.lifetime:
+			if received.get("areaId", -1) == area_id and not received.get("replicationRemoved", false) and EntityLifetime.matches(received, gob.lifetime):
 				var visibility_phase := -1
 				if _creature_wind_mode == CreatureWind.VISIBLE_CREATURES and _creature_wind_visibility.is_valid():
 					visibility_phase = int(_creature_wind_visibility.call(id, instance))
 				emits = CreatureWind.enabled(_creature_wind_mode, id == controlled_id, visibility_phase, client_mode)
+		# Even a disabled source retains its pose for the next scene step.
 		gob.source.animate(scene_step, position, emits, add_point)
 
 func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bool:

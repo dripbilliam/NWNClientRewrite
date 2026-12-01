@@ -10,7 +10,9 @@ const GrassMaterial := preload("res://systems/native_render/native_grass_materia
 const Legacy := preload("res://systems/native_render/native_stock_legacy_grass_light.gd")
 const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
 const ORDER_METHOD := &"instance_geometry_set_stock_transparent_order"
+const GRASS_ORDER_METHOD := &"nwn_stock_grass_set_order"
 const GRASS_PHASE := 1
+const FLOAT32_POSITION_BYTES := 12
 
 var _terrain: WeakRef
 var _generation := -1
@@ -23,9 +25,10 @@ var _legacy_lights: Legacy.Early
 var _legacy_uncolored := false
 var _draws: Dictionary
 var _lighting: Dictionary
+var _uses_grass_order_api := false
 
 static func renderer_available() -> bool:
-	return RenderingServer.get_rendering_device() != null and RenderingServer.has_method(ORDER_METHOD) \
+	return RenderingServer.get_rendering_device() != null and (RenderingServer.has_method(GRASS_ORDER_METHOD) or RenderingServer.has_method(ORDER_METHOD)) \
 		and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 func bind(terrain: AreaStream, atlases: Dictionary, baked: bool) -> bool:
@@ -43,6 +46,7 @@ func bind(terrain: AreaStream, atlases: Dictionary, baked: bool) -> bool:
 	var scene_bins := SceneBins.new()
 	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height):
 		return false
+	_uses_grass_order_api = RenderingServer.has_method(GRASS_ORDER_METHOD)
 	_terrain = weakref(terrain)
 	_generation = source.generation
 	_scene_bins = scene_bins
@@ -139,7 +143,10 @@ func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
 			_draws[key] = row
 		var instance: MeshInstance3D = row.instance
 		if row.ordinal != ordinal:
-			RenderingServer.call(ORDER_METHOD, instance.get_instance(), GRASS_PHASE, ordinal)
+			if _uses_grass_order_api:
+				RenderingServer.call(GRASS_ORDER_METHOD, instance.get_instance(), ordinal)
+			else:
+				RenderingServer.call(ORDER_METHOD, instance.get_instance(), GRASS_PHASE, ordinal)
 			row.ordinal = ordinal
 		if row.alpha != surface.attenuation:
 			instance.set_instance_shader_parameter(&"distance_alpha", surface.attenuation)
@@ -194,14 +201,25 @@ func _advance_surface(surface: Bins.GrassSurface, mode: int, animate: Callable) 
 	began = Timing.begin()
 	var upload := surface.vertex_upload_bytes
 	surface.vertex_upload_bytes = PackedByteArray()
-	var positions := Source.positions_for_upload(surface.native_positions) if upload.is_empty() else upload.to_vector3_array()
-	surface.arrays[Mesh.ARRAY_VERTEX] = positions
+	var vertex_count := surface.native_positions.size()
 	var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
 	var row: Dictionary = _draws.get(key, {})
+	var mesh: ArrayMesh
+	var packed_layout := false
 	if row.get("surface") == surface:
-		var mesh: ArrayMesh = row.instance.mesh
-		var format := mesh.surface_get_format(0)
-		if RenderingServer.mesh_surface_get_format_vertex_stride(format, positions.size()) == 12:
+		mesh = row.instance.mesh
+		packed_layout = mesh != null and mesh == row.mesh and row.vertex_count == vertex_count \
+			and row.vertex_stride == FLOAT32_POSITION_BYTES
+	if packed_layout and not upload.is_empty() and upload.size() == vertex_count * FLOAT32_POSITION_BYTES:
+		# This resident mesh owns its current render vertices. The native positions
+		# remain authoritative for the next wind step, and arrays stage new meshes.
+		mesh.surface_update_vertex_region(0, 0, upload)
+		Timing.count("count_stock_grass_uploaded_vertices", vertex_count)
+	else:
+		var positions := Source.positions_for_upload(surface.native_positions) if upload.is_empty() else upload.to_vector3_array()
+		surface.arrays[Mesh.ARRAY_VERTEX] = positions
+		if mesh != null and (packed_layout or RenderingServer.mesh_surface_get_format_vertex_stride(
+				mesh.surface_get_format(0), positions.size()) == FLOAT32_POSITION_BYTES):
 			mesh.surface_update_vertex_region(0, 0, positions.to_byte_array() if upload.is_empty() else upload)
 			Timing.count("count_stock_grass_uploaded_vertices", positions.size())
 	Timing.finish("stock_grass_upload_ms", began)
@@ -216,7 +234,11 @@ func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	instance.mesh = mesh
 	instance.material_override = _legacy_materials.get(surface.material_id, _materials[surface.material_id])
 	add_child(instance)
-	return {"surface": surface, "instance": instance, "ordinal": -1, "alpha": -1.0}
+	var vertex_count := surface.native_positions.size()
+	var vertex_stride := RenderingServer.mesh_surface_get_format_vertex_stride(
+		mesh.surface_get_format(0), vertex_count) if mesh.get_surface_count() == 1 else 0
+	return {"surface": surface, "instance": instance, "mesh": mesh, "vertex_count": vertex_count,
+		"vertex_stride": vertex_stride, "ordinal": -1, "alpha": -1.0}
 
 func _withdraw(instance: MeshInstance3D) -> void:
 	instance.hide()
