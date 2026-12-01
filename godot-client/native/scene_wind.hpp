@@ -13,6 +13,85 @@ struct GrassInputBytes {
  GrassInputBytes& operator=(const GrassInputBytes&) = delete;
  const uint8_t* data() const { return packed_bytes_read(raw, 0); }
 };
+constexpr size_t GRASS_POINT_BYTES = 3 * sizeof(float);
+constexpr size_t GRASS_BLADE_BYTES = 6 * GRASS_POINT_BYTES;
+constexpr float GRASS_MAX_INTERVAL = 0.10000000149011612f;
+
+struct GrassQuietProof {
+ // Holding the actual PackedByteArray keeps its COW backing alive and prevents
+ // future writes through aliases from modifying it in place.
+ GrassInputBytes backing;
+ size_t bytes;
+ float height;
+ float interval;
+
+ GrassQuietProof(const Var& positions, size_t byte_count, float blade_height, float upper)
+     : backing(positions), bytes(byte_count), height(blade_height), interval(upper) {}
+};
+
+struct GrassQuietCache {
+ static constexpr size_t max_entries = 256;
+ static constexpr size_t max_bytes = 2 * 1024 * 1024;
+ std::unordered_map<const uint8_t*, GrassQuietProof> proofs;
+ std::array<const uint8_t*, max_entries> order{};
+ size_t first = 0;
+ size_t retained_bytes = 0;
+ uint64_t skipped = 0;
+
+ const GrassQuietProof* find(const uint8_t* data) const {
+  const auto found = proofs.find(data);
+  return found == proofs.end() ? nullptr : &found->second;
+ }
+
+ void remember(const Var& positions, const uint8_t* data, size_t bytes, float height, float interval) {
+  if (auto found = proofs.find(data); found != proofs.end()) {
+   found->second.height = height;
+   found->second.interval = interval;
+   return;
+  }
+  while (proofs.size() == max_entries || bytes > max_bytes - retained_bytes) {
+   const auto oldest = proofs.find(order[first]);
+   retained_bytes -= oldest->second.bytes;
+   proofs.erase(oldest);
+   first = (first + 1) % max_entries;
+  }
+  const size_t last = (first + proofs.size()) % max_entries;
+  proofs.try_emplace(data, positions, bytes, height, interval);
+  order[last] = data;
+  retained_bytes += bytes;
+ }
+
+ // The caller proved the upper endpoint by comparing the full solved payload.
+ // Here ensure the +0 endpoint is exact and the intervening operations are
+ // monotone. Fixed left positions also fix the independently derived corners.
+ static bool proves_interval(const uint8_t* data, size_t bytes) {
+  for (size_t offset = 0; offset < bytes; offset += GRASS_BLADE_BYTES) {
+   for (size_t axis = 0; axis < 2; ++axis) {
+    const size_t base = offset + axis * sizeof(float);
+    float bottom, top;
+    std::memcpy(&bottom, data + base, sizeof(float));
+    std::memcpy(&top, data + base + 5 * GRASS_POINT_BYTES, sizeof(float));
+    if (!std::isnormal(top) || !std::isfinite(bottom - top)) return false;
+   }
+  }
+  return true;
+ }
+
+ void clear() {
+  proofs.clear();
+  first = 0;
+  retained_bytes = 0;
+ }
+
+ Var diagnostics() const {
+  auto out = Var::dictionary();
+  set(out, "skips", Var::integer(static_cast<int64_t>(skipped)));
+  set(out, "entries", Var::integer(static_cast<int64_t>(proofs.size())));
+  set(out, "bytes", Var::integer(static_cast<int64_t>(retained_bytes)));
+  return out;
+ }
+};
+
 struct Owner;
 std::unordered_map<uint64_t,Owner*> owners;uint64_t next_token=0;
 struct Owner {
@@ -21,6 +100,7 @@ struct Owner {
  V3 wind{},step{};float deviation=130,pitch=0,timeout=.5f,elapsed=0,fraction=0;
  uint32_t seed=1;uint64_t draws=0,queries=0,cache_hits=0,cache_misses=0,refills=0;size_t capacity=0;
  std::vector<Point> points;
+ GrassQuietCache grass_quiet;
  Owner(){owners[token]=this;}~Owner(){owners.erase(token);}Owner(const Owner&)=delete;
  void invalidate(){for(auto& cell:cells)cell.ready=false;}
  int random(){seed=seed*0x343fdU+0x269ec3U;++draws;return static_cast<int>((seed>>16)&0x7fffU);}
@@ -105,9 +185,9 @@ struct Owner {
   if (vertices.type() != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) {
    throw std::runtime_error("Native Grass positions must be packed bytes");
   }
-  constexpr size_t point_bytes = 3 * sizeof(float);
+  constexpr size_t point_bytes = GRASS_POINT_BYTES;
   const auto byte_count = static_cast<size_t>(size(vertices));
-  if (byte_count % (6 * point_bytes) != 0) {
+  if (byte_count % GRASS_BLADE_BYTES != 0) {
    throw std::runtime_error("Native Grass positions must form complete blades");
   }
 
@@ -123,6 +203,22 @@ struct Owner {
   };
   if (compact && byte_count == 0) return unchanged();
 
+  const GrassInputBytes original(vertices);
+  const auto* original_data = byte_count == 0 ? nullptr : original.data();
+  const float interval = std::min(GRASS_MAX_INTERVAL, delta);
+  // Generated finite interpolation with positive-zero ambient wind and no
+  // point sources produces positive-zero force in both animation modes.
+  const bool quiet = compact && generated_noise && !std::signbit(fraction) && fraction <= 1.0f &&
+      deviation == 0.0f && pitch == 0.0f && points.empty() &&
+      std::all_of(wind.begin(), wind.end(), [](float axis) { return axis == 0.0f && !std::signbit(axis); });
+  const bool eligible = quiet && !std::signbit(interval) && byte_count <= GrassQuietCache::max_bytes;
+  const auto* proof = eligible ? grass_quiet.find(original_data) : nullptr;
+  if (proof && proof->bytes == byte_count && std::memcmp(&proof->height, &height, sizeof(height)) == 0 &&
+      interval <= proof->interval) {
+   ++grass_quiet.skipped;
+   return unchanged();
+  }
+
   WritableBytes native_bytes(byte_count);
   std::optional<WritableBytes> scene_bytes;
   if (!compact) scene_bytes.emplace(byte_count);
@@ -132,8 +228,6 @@ struct Owner {
    return point;
   };
   if (byte_count != 0) {
-   const GrassInputBytes original(vertices);
-   const auto* original_data = original.data();
    std::memcpy(native_bytes.data, original_data, byte_count);
    auto write = [&native_bytes](size_t offset, const V3& point) {
     std::memcpy(native_bytes.data + offset, point.data(), sizeof(V3));
@@ -142,19 +236,12 @@ struct Owner {
     return V3{(left[0] + right[0]) * 0.5f, (left[1] + right[1]) * 0.5f, z};
    };
    const float ambient_scale = magnitude > 5.0f ? 5.0f / magnitude : 1.0f;
-   const float interval = std::min(0.10000000149011612f, delta);
    auto ambient_at = [this, ambient_scale](const V3& position) {
     auto ambient = sample(position, 1.0f, false);
     for (auto& axis : ambient) axis *= ambient_scale;
     return ambient;
    };
 
-   // In this generated, finite interpolation range, positive-zero ambient
-   // and no live point sources yield a positive-zero force in both modes.
-   // Check the current Owner each call and still run the original relaxation.
-   const bool quiet = compact && generated_noise && !std::signbit(fraction) && fraction <= 1.0f &&
-       deviation == 0.0f && pitch == 0.0f && points.empty() &&
-       std::all_of(wind.begin(), wind.end(), [](float axis) { return axis == 0.0f && !std::signbit(axis); });
    // The original list samples the first midpoint at Z=0. Full replaces
    // that ambient sample per blade before sampling point wind.
    V3 ambient{};
@@ -183,9 +270,15 @@ struct Owner {
     write(offset + 4 * point_bytes, right_repeat);
    }
 
-   // Compare complete words, including signed zero, before allocating the
-   // scene buffer. A later delta/source change must still run this same loop.
+   // Test the proof only on an unchanged result. Changed/blown geometry
+   // does not need a second vertex scan.
    if (compact && std::memcmp(original_data, native_bytes.data, byte_count) == 0) {
+    if (eligible && interval > 0.0f && (!proof || proof->interval >= 0.0f)) {
+     // A negative sentinel means these immutable bytes failed the zero
+     // endpoint check, independent of material height or interval.
+     const float bound = GrassQuietCache::proves_interval(original_data, byte_count) ? interval : -1.0f;
+     grass_quiet.remember(vertices, original_data, byte_count, height, bound);
+    }
     return unchanged();
    }
   }
@@ -203,7 +296,7 @@ struct Owner {
   return out;
  }
  float bound()const{float result=std::sqrt((wind[0]*wind[0]+wind[1]*wind[1])+wind[2]*wind[2]);for(const auto& point:points)result+=std::abs(point.strength);return result;}
- void retire(){owners.erase(token);configured=false;retired=true;points.clear();capacity=0;}
+ void retire(){owners.erase(token);configured=false;retired=true;points.clear();capacity=0;grass_quiet.clear();}
  Var summary()const{auto out=Var::dictionary();set(out,"seed",Var::integer(seed));set(out,"draws",Var::integer(static_cast<int64_t>(draws)));set(out,"refills",Var::integer(static_cast<int64_t>(refills)));set(out,"points",Var::integer(static_cast<int64_t>(points.size())));set(out,"queries",Var::integer(static_cast<int64_t>(queries)));set(out,"cache_hits",Var::integer(static_cast<int64_t>(cache_hits)));set(out,"cache_misses",Var::integer(static_cast<int64_t>(cache_misses)));return out;}
  Var snapshot()const{
   auto out=summary();set(out,"wind",array(wind));set(out,"step",array(step));set(out,"elapsed",Var::number(elapsed));set(out,"fraction",Var::number(fraction));set(out,"timeout",Var::number(timeout));set(out,"deviation",Var::number(deviation));set(out,"pitch",Var::number(pitch));set(out,"capacity",Var::integer(static_cast<int64_t>(capacity)));
@@ -247,7 +340,11 @@ void scene_wind_call(void*,GDExtensionClassInstancePtr instance,const GDExtensio
  case 9:owner.retire();break;
  case 10:out=array(owner.sample(values<3>(get(input,"position")),f(input,"factor"),false));break;
  case 11:out=owner.stock_render_points();break;
- case 12:out=has(input,"positions")?owner.advance_grass(input):Var::integer(1);break;
+ case 12:
+  if (has(input, "positions")) out = owner.advance_grass(input);
+  else if (has(input, "quiet_diagnostics")) out = owner.grass_quiet.diagnostics();
+  else out = Var::integer(1);
+  break;
  default:throw std::runtime_error("Unknown native scene wind operation");}new_copy(result,out.data);
  }catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
