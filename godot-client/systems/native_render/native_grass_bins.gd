@@ -7,10 +7,27 @@ const Timing := preload("res://systems/native_render/frame_profile.gd")
 class GrassSurface extends RefCounted:
 	var bin_key: Vector2i
 	var material_id: int
-	var native_positions: PackedVector3Array
+	var _native_position_data: Variant = PackedVector3Array()
+	var vertex_count := 0
+	var native_positions: PackedVector3Array:
+		get:
+			if _native_position_data is PackedByteArray:
+				_native_position_data = _native_position_data.to_vector3_array()
+			return _native_position_data
+		set(value):
+			_native_position_data = value
+			vertex_count = value.size()
 	var vertex_upload_bytes: PackedByteArray
 	var arrays: Array
 	var attenuation: float
+
+	func packed_native_positions() -> PackedByteArray:
+		if _native_position_data is PackedByteArray:
+			return _native_position_data
+		return native_positions.to_byte_array()
+
+	func retain_advanced_positions(positions: PackedByteArray) -> void:
+		_native_position_data = positions
 
 class ResidentBin extends RefCounted:
 	var surfaces: Dictionary

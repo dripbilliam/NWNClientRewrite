@@ -17,9 +17,12 @@ var closed := false
 var beam_signature: Array = []
 var color_first := Vector3.ZERO
 var color_second := Vector3.ZERO
+var _ordinary_phase_host_read := false
 
 func configure(owner, id: int, data: Dictionary) -> bool:
 	manager = owner
+	var owner_script: Script = owner.get_script()
+	_ordinary_phase_host_read = owner_script != null and owner_script.resource_path == "res://systems/native_render/effect_world.gd" and owner.client == owner
 	effect_id = id
 	definition = data
 	state = data.state.duplicate(true)
@@ -257,10 +260,45 @@ func _publish_program_color(value: Variant) -> void:
 	var token := int(definition.get("hosts", {}).get(str(target), {}).get("privateToken", 0))
 	manager.color_highlight_command(effect_id, target, token, value)
 
+func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
+	# A zero period republishes the existing alpha without changing the clock.
+	var parameters: Variant = program.get("integer")
+	if not parameters is Dictionary:
+		return false
+	var period: Variant = parameters.get("param5")
+	if not period is Dictionary or not period.get("found") is bool or not period.found:
+		return false
+	var value: Variant = period.get("value")
+	if not (value is int or value is float) or value != 0:
+		return false
+	var alpha: Variant = state.field100
+	var minimum: Variant = state.field104
+	var counter: Variant = state.programRemainingCc
+	var phase_value: Variant = state.get("alphaPhaseFb")
+	if not alpha is float or not minimum is float or not counter is int or not phase_value is int:
+		return false
+	if delta_ms < 0 or delta_ms > 0xffffffff or counter < 0 or counter > 0xffffffff or phase_value < 0 or phase_value > 255:
+		return false
+	# The old state copy round-trips these fields through f32. Keep it when
+	# either value would change or cannot be compared.
+	var canonical := Color(alpha, minimum, 0.0, 0.0)
+	if alpha != canonical.r or minimum != canonical.g:
+		return false
+	var target := int(state.target54)
+	var binding: Dictionary = definition.get("hosts", {}).get(str(target), {})
+	if int(binding.get("privateToken", 0)) != 0:
+		return false
+	if manager.host(target, 0) != null:
+		_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
+			"alpha_word": AlphaProgram.word(alpha)}]})
+	return true
+
 func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
 	var type := _type(id)
 	if type == 5:
-		_alpha_apply(AlphaProgram.update(_alpha_state(),_program(id),delta_ms,_phase_host_available(int(state.target54))))
+		var program := _program(id)
+		if not _ordinary_phase_host_read or not _constant_alpha_update(program, delta_ms):
+			_alpha_apply(AlphaProgram.update(_alpha_state(),program,delta_ms,_phase_host_available(int(state.target54))))
 	elif type == 6 and _phase_host_available(int(state.target54)):
 		# The stock update reads Param7 from the duration row, even when
 		# the current phase selected type 6 through its impact/stop row.
