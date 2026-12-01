@@ -120,10 +120,24 @@ static func walkable(table: Dictionary,material: int) -> bool:
 static func edge(a: Array,b: Array,x: float,y: float) -> float: return f(f(f(y-a[1])*f(b[0]-a[0]))+f(f(a[1]-b[1])*f(x-a[0])))
 static func height(mesh: Dictionary,table: Dictionary,point: Array) -> float:
 	var x:=f(point[0]); var y:=f(point[1])
+	var faces: Array=mesh.faces
+	var materials: Array=mesh.materials
+	var vertices: Array=mesh.vertices
+	var walk_by_material: Dictionary={}
+	var last_material: Variant=null
+	var can_walk: bool
 	for allowed in [true,false]:
-		for index in mesh.faces.size():
-			if walkable(table,int(mesh.materials[index]))!=allowed: continue
-			var face: Array=mesh.faces[index]; var a: Array=mesh.vertices[face[0]]; var b: Array=mesh.vertices[face[1]]; var c: Array=mesh.vertices[face[2]]
+		for index in faces.size():
+			var material:=int(materials[index])
+			if material!=last_material:
+				last_material=material
+				var known: Variant=walk_by_material.get(material)
+				if known==null:
+					known=walkable(table,material)
+					walk_by_material[material]=known
+				can_walk=known
+			if can_walk!=allowed: continue
+			var face: Array=faces[index]; var a: Array=vertices[face[0]]; var b: Array=vertices[face[1]]; var c: Array=vertices[face[2]]
 			if edge(a,b,x,y)>=0 and edge(b,c,x,y)>=0 and edge(c,a,x,y)>=0:
 				var n: Array=mesh.normals[index]
 				return 0.0 if n[2]==0 else f(-f(f(f(n[1]*y)+f(f(n[0]*x)+f(mesh.constants[index]))))/n[2])
