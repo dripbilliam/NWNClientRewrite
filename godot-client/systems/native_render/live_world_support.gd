@@ -42,7 +42,9 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 func _bind_client_support() -> bool:
 	if closed or retiring:return false
 	client_support_scene=SupportScene.new()
-	if client_support_scene.configure(self,_support_scope,_support_witness):
+	# The published tile definition is a direct, read-only field lookup.
+	# Keep fresh revision checks at both sides of physical traces and on return.
+	if client_support_scene.configure(self,_support_scope,_support_witness,true):
 		motion.support_query=client_support_scene.query
 		return true
 	return false

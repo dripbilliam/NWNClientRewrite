@@ -324,7 +324,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			_states=[];_states.resize(int(width)*int(height));_states.fill(0);_area_scope=area_scope
 		_width=int(width);_height=int(height);_flags=int(flags)
 		_bridge=Bridge.new()
-		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
+		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
 		var placeable_shadows: bool = _ports.get("stock_placeable_shadowblobs") == true
 		var creature_shadows: bool = _ports.get("stock_creature_shadowblobs") == true
 		var late_option: Variant = _ports.get("stock_late_creature_shadowblobs")

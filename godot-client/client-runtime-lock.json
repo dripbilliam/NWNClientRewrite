@@ -1,5 +1,5 @@
 {
-  "id": "godot-4.7.2-rig-2-scene-pack-font-atlas-snapshot-stock-texture-animations-draw-reuse-shiny-water-msaa-8x-ambient-occlusion-msaa-water-texture-gate-water-shared-texture",
+  "id": "godot-4.7.2-rig-2-scene-pack-font-atlas-snapshot-stock-texture-animations-draw-reuse-shiny-water-msaa-8x-ambient-occlusion-msaa-water-texture-gate-water-shared-texture-grass-ordered-draw",
   "source": {
     "file": "godot-source.tar.gz",
     "url": "https://codeload.github.com/godotengine/godot/tar.gz/ed1daf0bf001b61586d9930840f2f1394092c079",
@@ -80,6 +80,10 @@
     {
       "file": "native/engine_patches/stock-shiny-water-shared-texture-hold.patch",
       "sha256": "6fc4c33671f2bf899ac6dfc310dd7d17b5932884ed2d704181f46355f7f16ece"
+    },
+    {
+      "file": "native/engine_patches/stock-grass-ordered-draw.patch",
+      "sha256": "c6a790b1fe66ae129d6fb3da50743a85505065b0553eec91637b49310aa7eafe"
     }
   ],
   "buildArguments": [
