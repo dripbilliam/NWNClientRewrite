@@ -2,6 +2,7 @@ extends Node
 const Timing=preload("res://systems/native_data/tooltip_timing.gd")
 const Preferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const Managed=preload("res://systems/native_tooltip_control.gd")
+const StockSlider=preload("res://systems/native_option_slider.gd")
 const META="native_tooltip_router"
 var policy:=Timing.new()
 var controllers: Dictionary={}
@@ -13,6 +14,11 @@ var last_tick:=0
 var started:=0
 var captured_delay:=Preferences.DEFAULT_USEC
 var closed:=false
+var plain_enabled:=false
+var plain_pointer_down:=false
+var plain_claims: Array[Control]=[]
+var plain_panel: PanelContainer
+var plain_label: Label
 static func acquire(viewport: Viewport):
 	if viewport.has_meta(META):
 		var existing: Object=viewport.get_meta(META).get_ref()
@@ -44,16 +50,89 @@ func unregister_control(controller,control: Control) -> void:
 		apply_events(policy.remove(owner_id(displayed)),{}); hide_displayed()
 	if controller.target!=null and controller.target.get_ref()==control: controller.clear_observation()
 	controller.controls.erase(control.get_instance_id()); control.remove_meta("native_tooltip_controller"); control.remove_meta("native_tooltip_managed")
+func enable_plain_tooltips() -> void:
+	plain_enabled=true
+
 func resolve() -> Dictionary:
 	var control: Control=get_viewport().gui_get_hovered_control()
+	var fallback_path:=plain_enabled
+	var claims: Array[Control]=[]
+	var managed: Dictionary={}
+	var plain_owner: Control
 	while is_instance_valid(control):
 		if control.has_meta("native_tooltip_controller"):
-			var controller: Object=control.get_meta("native_tooltip_controller").get_ref()
-			if is_instance_valid(controller) and not controller.closed:
-				var info: Dictionary=controller.content(control)
-				if not info.is_empty(): return info
+			if managed.is_empty():
+				var controller: Object=control.get_meta("native_tooltip_controller").get_ref()
+				if is_instance_valid(controller) and not controller.closed:
+					managed=controller.content(control)
+		elif fallback_path:
+			var script: Script=control.get_script()
+			var text:=control.tooltip_text.strip_edges()
+			var cell_tooltip:=control is Tree or control is ItemList or control is TabBar
+			var plain: bool=not cell_tooltip and (script==null or script==Managed or script==StockSlider)
+			if plain:
+				if not text.is_empty():
+					if not is_instance_valid(plain_owner): plain_owner=control
+					claims.append(control)
+			elif not text.is_empty() or cell_tooltip or control.has_method("_get_tooltip") or control.has_method("_make_custom_tooltip"):
+				# Leave custom and native per-cell tooltip owners on their own presentation path.
+				claims.clear()
+				plain_owner=null
+				fallback_path=false
+		if fallback_path and (control.get_mouse_filter_with_override()==Control.MOUSE_FILTER_STOP or control.top_level):
+			fallback_path=false
+		if not fallback_path and not managed.is_empty(): break
 		control=control.get_parent() as Control
-	return {}
+	if plain_enabled: set_plain_claims(claims)
+	if not managed.is_empty(): return managed
+	if not is_instance_valid(plain_owner) or plain_pointer_down: return {}
+	var text:=plain_owner.tooltip_text.strip_edges()
+	var id:=plain_owner.get_instance_id()
+	return {"controller":self,"control":plain_owner,"owner":id,"identity":[id,text],"text":text}
+
+func set_plain_claims(controls: Array[Control]) -> void:
+	if controls==plain_claims: return
+	for control in plain_claims:
+		if is_instance_valid(control) and not controls.has(control) and not control.has_meta("native_tooltip_controller"):
+			control.remove_meta("native_tooltip_managed")
+	for control in controls:
+		if control.get_script()==null: control.set_script(Managed)
+		control.set_meta("native_tooltip_managed",true)
+	plain_claims=controls
+
+func show_content(info: Dictionary, point: Vector2) -> void:
+	var control: Control=info.control
+	if not is_instance_valid(control) or not control.is_visible_in_tree(): return
+	if not is_instance_valid(plain_panel):
+		var layer:=CanvasLayer.new()
+		layer.layer=99
+		add_child(layer)
+		plain_panel=PanelContainer.new()
+		plain_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		layer.add_child(plain_panel)
+		plain_label=Label.new()
+		plain_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		plain_label.theme_type_variation=&"TooltipLabel"
+		plain_panel.add_child(plain_label)
+	plain_panel.add_theme_stylebox_override("panel",control.get_theme_stylebox("panel","TooltipPanel"))
+	plain_label.add_theme_font_override("font",control.get_theme_font("font","TooltipLabel"))
+	plain_label.add_theme_font_size_override("font_size",control.get_theme_font_size("font_size","TooltipLabel"))
+	plain_label.add_theme_color_override("font_color",control.get_theme_color("font_color","TooltipLabel"))
+	plain_label.auto_translate_mode=control.tooltip_auto_translate_mode
+	plain_label.text=info.text
+	var area:=get_viewport().get_visible_rect()
+	var offset: Vector2=ProjectSettings.get_setting("display/mouse_cursor/tooltip_position_offset",Vector2(10,10))
+	var extent:=plain_panel.get_combined_minimum_size()
+	var start:=point+offset
+	if start.x+extent.x>area.end.x: start.x=point.x-offset.x-extent.x
+	if start.y+extent.y>area.end.y: start.y=point.y-offset.y-extent.y
+	plain_panel.position=start.clamp(area.position,(area.end-extent).max(area.position))
+	plain_panel.size=extent
+	plain_panel.show()
+
+func hide_bubble() -> void:
+	if is_instance_valid(plain_panel): plain_panel.hide()
+
 func owner_id(info: Dictionary) -> int: return int(info.get("owner",0))
 func apply_events(event: Dictionary,info: Dictionary) -> void:
 	if int(event.finish)!=0: hide_displayed()
@@ -75,7 +154,7 @@ func remove_controller(controller) -> void:
 		if is_instance_valid(control) and control.has_meta("native_tooltip_controller") and control.get_meta("native_tooltip_controller").get_ref()==controller:
 			control.remove_meta("native_tooltip_controller"); control.remove_meta("native_tooltip_managed")
 	controller.controls.clear()
-	if controllers.is_empty():
+	if controllers.is_empty() and not plain_enabled:
 		closed=true; hide_displayed()
 		if get_viewport().has_meta(META) and get_viewport().get_meta(META).get_ref()==self: get_viewport().remove_meta(META)
 		queue_free()
@@ -84,6 +163,13 @@ func _input(event: InputEvent) -> void:
 		# CGuiMan saves the integer coordinates supplied by HandleMouseMove.
 		# Sampling a later transformed cursor can drift a pixel at scaled edges.
 		pointer=Vector2i(event.position); moved=true
+		plain_pointer_down=event.button_mask!=0
+	elif plain_enabled and event is InputEventMouseButton:
+		plain_pointer_down=event.button_mask!=0
+		if event.pressed and current.get("controller")==self:
+			apply_events(policy.remove(owner_id(current)),{})
+			hide_displayed()
+			current={}
 func note_entry() -> void: moved=true
 func _process(_delta: float) -> void:
 	if closed: return
@@ -110,3 +196,6 @@ func instant_mode(enabled: bool) -> void:
 	var info:=resolve(); apply_events(policy.instant(enabled,not displayed.is_empty(),owner_id(info),true,int(info.get("flags",0))),info)
 func trigger_tooltip() -> void:
 	var info:=resolve(); apply_events(policy.trigger(not displayed.is_empty(),owner_id(info),true,int(info.get("flags",0))),info)
+
+func _exit_tree() -> void:
+	set_plain_claims([])

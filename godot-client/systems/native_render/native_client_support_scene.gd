@@ -11,6 +11,7 @@ var _generation:=-1
 var _area_id:=-1
 var _scope_guard: Callable
 var _scene_ready: Callable
+var _project_providers: Dictionary
 var _configured:=false
 var _retired:=false
 var _busy:=false
@@ -30,6 +31,8 @@ func configure(owner: Node,scope_guard: Callable,scene_ready: Callable) -> bool:
 	_world=weakref(owner); _world_id=owner.get_instance_id()
 	_generation=int(owner.get("generation")); _area_id=int(owner.get("area_id"))
 	_reuse_tile_witness=OS.get_cmdline_user_args().has("--client-support-reuse-tile-witness")
+	_project_providers={"available":true,"area_present":true,"scene_present":true,"tile":_tile,"trace":_trace}
+	_project_providers.make_read_only()
 	_scope_guard=scope_guard; _scene_ready=scene_ready; _configured=true; _reason=""
 	return true
 
@@ -129,7 +132,7 @@ func query(candidate: Vector3,previous: float) -> Dictionary:
 	# or all desired entities. Missing owners are not a native null scene.
 	if not is_instance_valid(owner.get("terrain")) or not is_instance_valid(owner.get("surface")):
 		return _finish(Support.unavailable(candidate,previous,"Client support scene owners unavailable"))
-	var result: Dictionary=Support.project(candidate,previous,{"available":true,"area_present":true,"scene_present":true,"tile":_tile,"trace":_trace})
+	var result: Dictionary=Support.project(candidate,previous,_project_providers)
 	if _checked_world(_query_revision)==null: result=Support.unavailable(candidate,previous,_reason)
 	return _finish(result)
 
@@ -144,6 +147,7 @@ func _finish(result: Dictionary) -> Dictionary:
 func retire() -> bool:
 	if not main_thread(): return false
 	_retired=true; _world=null; _scope_guard=Callable(); _scene_ready=Callable()
+	_project_providers={}
 	_reason="Client support binding retired"
 	return true
 

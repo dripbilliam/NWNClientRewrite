@@ -77,6 +77,44 @@ class Placement:
 	var limitations: Array=[]
 	var static_draw_proof: Dictionary={}
 	var renderer_alpha
+	var _highlight_clip_certificate: Dictionary={}
+	func renderer_highlight_clip_certificate(rows: Array) -> Dictionary:
+		if retired or reference_graph!=null or rows.is_empty():return {}
+		if not _highlight_clip_certificate.is_empty():return _highlight_clip_certificate
+		# Plain placements publish authored Part transforms once. Animated
+		# placeables and doors install through a rig owner, and referenced
+		# placements can reparent Parts through their graph.
+		var envelope:=AABB()
+		var have_box:=false
+		var dependencies: Dictionary={}
+		for row in rows:
+			var part: Variant=row.anchor.get_ref()
+			if not part is Node3D or part.is_queued_for_deletion() or not parts.has(part):return {}
+			var pose:=Transform3D.IDENTITY
+			var ancestor: Node3D=part
+			while ancestor!=null and ancestor!=self:
+				if ancestor.top_level or not ancestor.transform.is_finite():return {}
+				pose=ancestor.transform*pose
+				dependencies[ancestor.get_instance_id()]=true
+				ancestor=ancestor.get_parent() as Node3D
+			if ancestor!=self:return {}
+			var lo: Array=row.bounds.min
+			var hi: Array=row.bounds.max
+			var minimum:=Vector3(lo[0],lo[2],-hi[1])
+			var maximum:=Vector3(hi[0],hi[2],-lo[1])
+			var center:=(minimum+maximum)*0.5
+			var half:=(maximum-minimum)*1.5
+			if not pose.is_finite() or not center.is_finite() or not half.is_finite():return {}
+			var box:=pose*AABB(center-half,half*2.0)
+			var margin:=0.003+(box.position.abs().length()+box.size.length())*0.0001
+			if not box.is_finite() or not is_finite(margin):return {}
+			box=box.grow(margin)
+			envelope=envelope.merge(box) if have_box else box
+			have_box=true
+		_highlight_clip_certificate={"bounds":envelope,"dependencies":dependencies.keys()}
+		return _highlight_clip_certificate
+	func invalidate_renderer_highlight_clip_certificate() -> void:
+		_highlight_clip_certificate.clear()
 	func _ensure_renderer_alpha() -> bool:
 		if retired:return false
 		if renderer_alpha!=null:return true
@@ -108,12 +146,14 @@ class Placement:
 			random_part_model=preload("res://systems/native_data/model_random_part.gd").graph(rows)
 		return random_part_model
 	func reattach_references(target: Node3D) -> bool:
+		invalidate_renderer_highlight_clip_certificate()
 		StaticDrawInvalidation.withdraw(self,"reference-reattachment")
 		return not retired and (reference_graph==null or reference_graph.reattach(target))
 	func retire() -> void:
 		if retired: return
 		StaticDrawInvalidation.withdraw(self,"placement-retirement")
 		retired=true
+		invalidate_renderer_highlight_clip_certificate()
 		if renderer_alpha!=null:renderer_alpha.close();renderer_alpha=null
 		for child in get_children(): child.free()
 		parts.clear(); meshes.clear(); pick_surfaces.clear(); reference_graph=null; random_part_model.clear(); queue_free()

@@ -188,8 +188,10 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.whirlwind_feedback.connect(receive_whirlwind_feedback)
 			world.instance_state_changed.connect(func(id,source):instance_ready(id,source,world.instances[id]))
 			world.instance_removed.connect(func(id):
+				registry.clear_tab_reveal(id)
 				if registry.forget_entity(id):hud.queue_refresh_entities())
 			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
+			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
 			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
 			var budget:=Lights.new();world.add_child(budget);budget.camera=camera;budget.maximum=int(args.get("native-shadow-lights",1));budget.focus_query=world.shadow_focus;world.set_meta("native_point_shadow_budget",weakref(budget))
@@ -563,9 +565,11 @@ func receive(message: Dictionary) -> void:
 				world.whirlwind_feedback.connect(receive_whirlwind_feedback)
 				world.instance_state_changed.connect(func(id,source): instance_ready(id,source,world.instances[id]))
 				world.instance_removed.connect(func(id):
+					registry.clear_tab_reveal(id)
 					if registry.forget_entity(id): hud.queue_refresh_entities())
 				creation_trace("snapshot:input-after-keyboard-before")
 				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
+				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
 				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
 				var budget:=Lights.new(); world.add_child(budget); budget.camera=camera; budget.maximum=int(args.get("native-shadow-lights",1))
@@ -646,7 +650,7 @@ func receive(message: Dictionary) -> void:
 			if preload("res://systems/native_data/overhead_speech_scope.gd").integer(value,0,2): set_camera_mode(int(value))
 		"raw-camera-cutscene":
 			var enabled: Variant=message.get("enabled")
-			if enabled is bool: camera_cutscene=enabled
+			if enabled is bool: set_camera_cutscene(enabled)
 		"raw-camera-constraints":
 			if message.get("command") is Dictionary: receive_camera_constraint(message.command)
 		"movement":
@@ -814,11 +818,17 @@ func flush_camera_constraints() -> void:
 	if pending_camera_constraints.is_empty() or not is_instance_valid(controller) or controller.follow_state==null: return
 	for command in pending_camera_constraints: controller.follow_state.apply_command(command)
 	pending_camera_constraints.clear()
+func set_camera_cutscene(enabled: bool) -> void:
+	if camera_cutscene==enabled:return
+	# Original 51/1 -> 786450 -> 6df430 stores the +630 Tab enable gate.
+	camera_cutscene=enabled
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
+		gameplay_ui.key_bindings.set_highlight_suppressed(enabled)
 func clear_camera_constraints() -> void:
 	pending_camera_constraints.clear()
 	# Stock clears the client cutscene setting on connection teardown. An area
 	# replacement clears the conversation camera but keeps this connection state.
-	camera_cutscene=false
+	set_camera_cutscene(false)
 	if is_instance_valid(controller):
 		controller.clear_dialog_camera()
 		controller.follow_state=null
@@ -942,7 +952,7 @@ func _profile_tick() -> void:
 		phase_began=FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
 		FrameProfile.finish("root_stats",phase_began)
-		label.text="%.1f FPS · Native Godot · %s · %s\n%d/%d entities · %d/%d tiles · %d pending batches\n%d meshes · %d textures	\nMiddle drag: orbit · wheel: zoom · Tab: highlights" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
+		label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
 		if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
 	creation_runtime_phase("frame:stats-after")
@@ -1077,14 +1087,53 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
 	var row:={"eligible":false}
 	if not instance.has_meta("native_selection_scope"):
-		instance.set_meta("native_selection_scope",[world.get_instance_id(),world.generation,world.area_id,id,preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)])
-	if Interaction.eligible(source,world.area_id):
+		var lifetime:=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)
+		var selection_scope: Array=[world.get_instance_id(),world.generation,world.area_id,id,lifetime]
+		instance.set_meta("native_selection_scope",selection_scope)
+		# The live renderer retires these physical owners through the registry
+		# and their model alpha states before any Parts are disposed.
+		const ActorVisual=preload("res://systems/native_render/actor_instance.gd")
+		const Template=preload("res://systems/native_render/model_template.gd")
+		var owned: bool=world.instances.get(id)==instance and instance.get_parent()==world
+		var valid_scene: bool=instance.is_inside_tree() and not instance.is_queued_for_deletion() and not world.closed and not world.retiring
+		var valid_scope: bool=int(source.get("areaId",-1))==world.area_id and lifetime[0][1] and lifetime[1][1]
+		if (instance is ActorVisual or instance is Template.Placement) and owned and valid_scene and valid_scope and not instance.retired:
+			instance.set_meta("native_selection_managed_scope",selection_scope.duplicate(true))
+	var pointer_eligible:=Interaction.eligible(source,world.area_id)
+	var tab_admitted:=_native_tab_admission(source) if pointer_eligible or (int(source.objectType)==9 and not source.get("staticState") is Dictionary) else true
+	if pointer_eligible or _native_tab_only_placeable(id,source,instance,tab_admitted):
 		var role:=Registry.HighlightPalette.role(source,-1)
-		row={"id":id,"name":object_name(source),"type":int(source.objectType),"eligible":true,
-			"hilite_role":role,"hilite_pointer_role":Registry.HighlightPalette.pointer_role(source,role),
+		row={"id":id,"name":object_name(source),"type":int(source.objectType),"eligible":pointer_eligible,
+			"tab_only":not pointer_eligible,"tab_admitted":tab_admitted,"hilite_role":role,"hilite_pointer_role":Registry.HighlightPalette.pointer_role(source,role),
 			"hilite_override":Registry.HighlightPalette.received_override(source),
 			"color":"#66ff99" if int(source.objectType)==5 else "#55ddff"}
 	if registry.register_native(id,row,instance): hud.queue_refresh_entities()
+func native_tab_reveal_changed(owner: Node3D,id: int,instance: Node3D,phase: int) -> void:
+	if owner==world and is_instance_valid(registry):registry.set_tab_reveal_phase(id,instance,phase)
+func native_tab_reveal_scope_retired(owner: Node3D) -> void:
+	if owner==world and is_instance_valid(registry):registry.clear_tab_reveal_scope()
+
+func _native_tab_only_placeable(id: int,source: Dictionary,instance: Node3D,admitted: bool) -> bool:
+	if int(source.get("objectType",0))!=9 or int(source.get("areaId",-1))!=world.area_id:
+		return false
+	if source.get("staticState") is Dictionary or source.get("replicationRemoved",false) or source.get("destroyed",false):
+		return false
+	# 5/8 or a common U can enable a placeable initially rejected by A.
+	# It gets a Tab owner without changing existing pointer eligibility.
+	var received: Dictionary=source.get("replicated",{})
+	return admitted and received.has("nativeHighlightAdmission") or registry.tab_latched(id,instance)
+
+func _native_tab_admission(source: Dictionary) -> bool:
+	if int(source.objectType) not in [5,6,9,10]:return true
+	var received: Dictionary=source.get("replicated",{})
+	if received.has("nativeHighlightAdmission"):
+		return bool(received.nativeHighlightAdmission)
+	# Older captures store the original BOOL under its wire field name.
+	var common: Dictionary=received.get("light",{})
+	if common.has("field264"):
+		return bool(common.field264)
+	return bool(received.get("field264",true)) if int(source.objectType)==9 else true
+
 func native_text_connection() -> Variant:
 	# Offline/base entry has no admitted connection. The session entry supplies
 	# its accepted owner; a received text event can never choose this value.
@@ -1095,9 +1144,11 @@ func native_mouseover_feedback_enabled() -> bool:return true
 func native_hilite_enabled() -> bool:return true
 func native_hilite_glow_enabled() -> bool:return true
 func native_hilite_colors() -> Dictionary:return Registry.HighlightPalette.DEFAULTS
+func native_hilite_channel_palette() -> Dictionary:return {}
 func configure_world_highlights() -> void:
 	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
-		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors())
+		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
+	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
 func native_can_click_self() -> bool:return true
 func native_loadscreen_hints_in_chatlog() -> bool:return true
 func native_hide_quick_chat_log() -> bool:return false
@@ -1115,8 +1166,11 @@ func native_combat_feedback_preferences() -> Dictionary:
 	return {"floatingFeedback": true, "damageTotalsOnly": false}
 func native_text_anchor(id: int,witness: Array,scope: Array) -> Dictionary:
 	if closing or not is_instance_valid(world) or world.closed or world.retiring or not is_instance_valid(gameplay_ui):return {"ready":false,"retired":true}
+	var connection: Variant=native_text_connection()
+	if not connection is int or connection<0 or connection>9007199254740991 or epoch<0 or epoch>9007199254740991 or world.area_id<0 or world.area_id>4294967295 or scope!=[connection,epoch,world.area_id]:
+		return {"ready":false,"retired":true}
 	var source: Dictionary=world.desired.get(id,{}).get("object",{})
-	return preload("res://systems/native_data/overhead_speech_anchor.gd").project(world.instances.get(id),source,witness,scope,preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id),camera)
+	return preload("res://systems/native_data/overhead_speech_anchor.gd").project_in_scope(world.instances.get(id),source,witness,scope,camera)
 func native_script_floating_anchor(id: int,witness: Array,scope: Array,height: float) -> Dictionary:
 	if closing or not is_instance_valid(world) or world.closed or world.retiring:return {"ready":false,"retired":true}
 	var source: Dictionary=world.desired.get(id,{}).get("object",{})

@@ -20,12 +20,17 @@ var gui_delta_reader:=Callable()
 var scope: Array=[]
 var slots: Dictionary={}
 var offers: Dictionary={}
+var offer_frame:=-1
 var next_ordinal:=0
 var closed:=false
 var automatic:=true
 var clocks: Dictionary={}
 var preference:={"mode":2,"largeFont":true}
 var diagnostics: Array=[]
+var layout_inputs:=PackedFloat32Array()
+var layout_identity:=PackedInt64Array()
+var layout_positions:=PackedVector2Array()
+var layout_mode:=-1
 func configure(current: Callable,sources: Callable,settings: Callable=Callable(),names: Callable=Callable(),restore: Callable=Callable()) -> void:
 	context_reader=current;source_reader=sources;settings_reader=settings;name_cache_reader=names;restoration_reader=restore;process_priority=110
 	if settings_reader.is_valid():
@@ -48,7 +53,7 @@ func register(id: int,row: Dictionary) -> bool:
 	if identity.is_empty():return false
 	if slots.has(id) and slots[id].witness!=identity:retire(id)
 	if not slots.has(id):
-		slots[id]={"witness":identity,"ordinal":next_ordinal,"caption":CaptionState.create(int(preference.mode),bool(preference.largeFont)),"views":{}};next_ordinal+=1
+		slots[id]={"witness":identity,"ordinal":next_ordinal,"caption":CaptionState.create(int(preference.mode),bool(preference.largeFont)),"views":{},"hover_latched":false};next_ordinal+=1
 		cache_name(id)
 	return true
 func cache_name(id: int)->void:
@@ -57,6 +62,16 @@ func cache_name(id: int)->void:
 	if value is Dictionary and value.get("ready",false):
 		var record: Dictionary=slots[id].caption
 		if CaptionState.cache_name(record,value.get("rawBytes"),value.get("rich",{})).get("ready",false):record.cacheOwnerId=value.get("ownerId",record.cacheOwnerId)
+func retained_hover_slot(id: int,witness: Array,caption_scope: Array) -> Dictionary:
+	if closed or scope!=caption_scope or witness.is_empty():return {}
+	var slot: Dictionary=slots.get(id,{})
+	return slot if not slot.is_empty() and slot.witness==witness else {}
+
+func retained_hover_row(id: int,row: Dictionary,caption_scope: Array) -> Dictionary:
+	if closed or scope!=caption_scope:return {}
+	var slot: Dictionary=slots.get(id,{})
+	return slot if not slot.is_empty() and Anchor.matches_witness(row,slot.witness) else {}
+
 func caption_record(id: int,row: Dictionary)->Dictionary:
 	return slots[id].caption if register(id,row) else {}
 func adopt_speech(id: int,row: Dictionary,record: Dictionary)->bool:
@@ -110,16 +125,41 @@ func apply_preferences(value: Dictionary)->void:
 	update_processing()
 func hover_blocked(id: int,row: Dictionary)->bool:
 	return register(id,row) and int(slots[id].caption.timedFlag)!=0
-func write_hover(id: int,row: Dictionary,value: Dictionary)->bool:
-	if not register(id,row) or int(slots[id].caption.timedFlag)!=0:return false
+func write_hover(id: int,row: Dictionary,value: Dictionary,swept_pointer: bool=false,pending_projection: bool=false)->bool:
+	if not register(id,row):return false
+	var slot: Dictionary=slots[id]
+	var record: Dictionary=slot.caption
+	var timed: bool=int(record.timedFlag)!=0
+	if timed and not swept_pointer:return false
 	var rich: Dictionary=value.get("caption",value.get("name",{}));var raw: Variant=rich.get("nativeRawBytes")
-	var result:=CaptionState.write(slots[id].caption,raw,rich,"hover",str(value.get("portrait","")),4.0,0,true,1)
+	var result:=CaptionState.write(record,raw,rich,"hover",str(value.get("portrait","")),4.0,0,true,1)
 	if not result.get("ready",false):return false
+	slot.hover_latched=true
+	if pending_projection and not is_instance_valid(view_for(id,"hover")):slot.hover_waiting_projection=true
+	else:slot.erase("hover_waiting_projection")
 	# Same native byte clamp as a direct SetText writer, including markup.
-	var record: Dictionary=slots[id].caption;record.remaining=maxf(F.f(4.0),minf(F.f(12.0),F.f(F.f(float(record.currentRaw.size()))*F.f(0.15))))
-	track_clock(id);notify_views(id,true,false);return true
+	record.remaining=maxf(F.f(4.0),minf(F.f(12.0),F.f(F.f(float(record.currentRaw.size()))*F.f(0.15))))
+	track_clock(id)
+	if timed:
+		# Tab's extra pointer call reaches +0x220 directly. That writer
+		# replaces the one shared bubble and clears its timed speech flag.
+		popup_expired.emit(id,slot.witness.duplicate(),record)
+	if not closed and is_same(slots.get(id),slot):notify_views(id,true,false)
+	return true
 func leave_hover(id: int)->void:
-	if slots.has(id) and int(slots[id].caption.timedFlag)==0:slots[id].caption.remaining=0.0
+	if not slots.has(id):return
+	var slot: Dictionary=slots[id]
+	slot.hover_latched=false
+	slot.erase("hover_waiting_projection")
+	if int(slot.caption.timedFlag)==0:slot.caption.remaining=0.0
+func release_tab_creature(id: int,witness: Array,caption_scope: Array) -> void:
+	var slot:=retained_hover_slot(id,witness,caption_scope)
+	if slot.is_empty():return
+	slot.hover_latched=false
+	slot.erase("hover_waiting_projection")
+	# 0x1407db715 -> 0x14080ac40 always sets this creature bubble's
+	# remaining time to zero. The GUI clock still owns actual expiry.
+	slot.caption.remaining=0.0
 func project_speech(id: int,row: Dictionary,eligible: bool)->void:
 	if not register(id,row):return
 	CaptionState.project_active(slots[id].caption,eligible,NATIVE_TOGGLE_OFF_DEFAULT);track_clock(id)
@@ -132,8 +172,8 @@ func advance_clocks(delta: float)->void:
 		# Delayed text can publish after Owner100 accounted this GUI frame in
 		# request.elapsed. This is one clock, with that delta consumed once.
 		if int(record.get("accountedGuiFrame",-1))==Engine.get_process_frames():record.accountedGuiFrame=-1;continue
-		var witness: Array=slots[id].witness.duplicate()
 		if CaptionState.advance(record,delta,NATIVE_TOGGLE_OFF_DEFAULT):
+			var witness: Array=slots[id].witness.duplicate()
 			if restoration_reader.is_valid():
 				var restored: Variant=restoration_reader.call(id,record)
 				if restored is Dictionary and restored.get("ready",false):record.currentRaw=restored.rawBytes.duplicate();record.currentRawKnown=true;record.currentRich=restored.rich.duplicate(true)
@@ -141,13 +181,41 @@ func advance_clocks(delta: float)->void:
 					record.currentRawKnown=false;record.currentRaw=PackedByteArray();record.currentRich={"text":"","spans":[]}
 			notify_views(id,false,false)
 			if not closed and slots.has(id) and slots[id].witness==witness:popup_expired.emit(id,witness,record)
-		track_clock(id)
-func update_processing()->void:set_process(automatic and not closed and (not clocks.is_empty() or not offers.is_empty()))
+			track_clock(id)
+		elif not record.guiRegistered:
+			clocks.erase(id)
+	update_processing()
+func update_processing()->void:
+	var needed:=automatic and not closed and (not clocks.is_empty() or not offers.is_empty())
+	if is_processing()!=needed:set_process(needed)
 func offer(id: int,row: Dictionary,view: Control,mode: int=1) -> void:
 	if not is_instance_valid(view) or not register(id,row):return
+	_offer_registered(id,view,mode,view.position)
+func offer_retained_hover(id: int,slot: Dictionary,view: Control,proposed: Vector2) -> bool:
+	if closed or not is_instance_valid(view) or not is_same(slots.get(id),slot):return false
+	_offer_registered(id,view,1,proposed)
+	return true
+func _offer_registered(id: int,view: Control,mode: int,proposed: Vector2) -> void:
 	# Position is already rounded by its native view. Never call place() again
 	# after overlap: negative offscreen coordinates must not round twice.
-	offers[id]={"view":weakref(view),"witness":slots[id].witness.duplicate(),"mode":mode,"position":view.position,"size":view.size,"frame":Engine.get_process_frames()}
+	# The slot owns the record across render frames with no new physics offer.
+	# Only this frame's explicit offers enter the ordered layout queue.
+	var slot: Dictionary=slots[id]
+	var view_id:=view.get_instance_id()
+	var entry: Variant=slot.get("layout_offer")
+	if entry==null or int(entry.view_id)!=view_id:
+		entry={"view":weakref(view),"witness":slot.witness,"ordinal":slot.ordinal,"view_id":view_id}
+		slot.layout_offer=entry
+	var frame:=Engine.get_process_frames()
+	if frame!=offer_frame:
+		# Offers from a different frame can never enter this layout.
+		offers.clear()
+		offer_frame=frame
+	offers[id]=entry
+	entry.mode=mode
+	entry.position=proposed
+	entry.size=view.size
+	entry.frame=frame
 	update_processing()
 func observe_snapshot() -> void:
 	observe(slots.keys())
@@ -167,27 +235,84 @@ func retire(id: int) -> void:
 			var view=view_for(id,str(kind))
 			if is_instance_valid(view):view.hide();view.remove_meta("native_popup_witness");view.remove_meta("native_popup_scope")
 	slots.erase(id);offers.erase(id);clocks.erase(id);update_processing()
+func solve_positions(packed: PackedFloat32Array,mode: int) -> PackedVector2Array:
+	var row_count:=int(packed.size()/5.0)
+	if ClassDB.class_exists("NwnHighlightGeometry") and ClassDB.class_has_method("NwnHighlightGeometry","solve_popup_overlap"):
+		var output: Dictionary=ClassDB.class_call_static("NwnHighlightGeometry","solve_popup_overlap",packed,mode,true,false)
+		var bytes: Variant=output.get("positions")
+		if bytes is PackedByteArray and bytes.size()==row_count*8:
+			var values: PackedFloat32Array=bytes.to_float32_array()
+			var native_positions:=PackedVector2Array()
+			native_positions.resize(row_count)
+			for index in row_count:
+				native_positions[index]=Vector2(values[index*2],-values[index*2+1])
+			return native_positions
+	var rows: Array=[]
+	for index in row_count:
+		var at:=index*5
+		rows.append({"active":int(packed[at+4]),"x":packed[at],"y":packed[at+1],"width":packed[at+2],"height":packed[at+3]})
+	var arranged:=Layout.arrange(rows,mode)
+	var positions:=PackedVector2Array()
+	if arranged.get("ready",false):
+		positions.resize(row_count)
+		for index in row_count:
+			var row: Dictionary=arranged.rows[index]
+			positions[index]=Vector2(row.x,-float(row.y))
+	return positions
+
 func frame_layout() -> void:
 	if not synchronize_scope():return
-	var active: Array=[];var frame:=Engine.get_process_frames()
+	if offer_frame!=Engine.get_process_frames():
+		# A render-only frame has no current offers. Retain the last layout.
+		offers.clear()
+		update_processing()
+		return
+	var active: Array=[]
 	for id in offers.keys():
 		var entry: Dictionary=offers[id];var view=entry.view.get_ref()
-		if not is_instance_valid(view) or not view.is_visible_in_tree() or int(entry.frame)!=frame or not slots.has(id) or slots[id].witness!=entry.witness:
+		if not is_instance_valid(view) or not view.is_visible_in_tree() or not slots.has(id) or slots[id].witness!=entry.witness:
 			offers.erase(id);continue
-		active.append({"id":id,"ordinal":slots[id].ordinal,"view":view,"entry":entry})
+		active.append(entry)
+	if active.is_empty():
+		# A render frame without a physics offer retains the solved layout.
+		update_processing()
+		return
 	active.sort_custom(func(a,b):return int(a.ordinal)<int(b.ordinal))
-	var rows: Array=[];var mode:=1
+	var mode:=1
 	if settings_reader.is_valid():
 		var settings: Variant=settings_reader.call()
 		if settings is Dictionary and Scope.integer(settings.get("mode"),0,2):mode=int(settings.mode)
-	for value in active:
-		var entry: Dictionary=value.entry;var dimensions: Vector2=entry.size;var position: Vector2=entry.position
-		rows.append({"active":1,"x":position.x+dimensions.x*0.5,"y":-(position.y+dimensions.y),"width":dimensions.x,"height":dimensions.y,"z":-5.0})
-	var arranged:=Layout.arrange(rows,mode)
-	if arranged.get("ready",false):
-		for index in active.size():
-			var result: Dictionary=arranged.rows[index];var view: Control=active[index].view
-			view.position=Vector2(float(result.x)-view.size.x*0.5,-float(result.y)-view.size.y)
+	var keys:=PackedInt64Array()
+	var rows:=PackedFloat32Array()
+	keys.resize(active.size()*2)
+	rows.resize(active.size()*5)
+	for index in active.size():
+		var entry: Dictionary=active[index]
+		var dimensions: Vector2=entry.size;var position: Vector2=entry.position
+		var at:=index*5
+		rows[at]=position.x+dimensions.x*0.5
+		rows[at+1]=-(position.y+dimensions.y)
+		rows[at+2]=dimensions.x
+		rows[at+3]=dimensions.y
+		rows[at+4]=1.0
+		keys[index*2]=int(entry.ordinal)
+		keys[index*2+1]=int(entry.view_id)
+	# A new lifetime receives a new ordinal, and a speech/hover swap has
+	# a different view ID. Layout inputs already use the native binary32 ABI.
+	if mode!=layout_mode or keys!=layout_identity or rows!=layout_inputs:
+		var positions:=solve_positions(rows,mode)
+		if positions.size()!=active.size():
+			update_processing()
+			return
+		layout_mode=mode
+		layout_identity=keys
+		layout_inputs=rows
+		layout_positions=positions
+	for index in active.size():
+		var entry: Dictionary=active[index]
+		var view: Control=entry.view.get_ref()
+		var position:=layout_positions[index]-Vector2(view.size.x*0.5,view.size.y)
+		if view.position!=position:view.position=position
 	update_processing()
 func _process(delta: float) -> void:
 	var began:=Timing.begin();var elapsed:=preload("res://systems/native_data/gui_clock_delta.gd").read(gui_delta_reader,delta)
@@ -195,7 +320,8 @@ func _process(delta: float) -> void:
 	frame_layout();Timing.finish("callback_overhead_layout",began)
 func reset() -> void:
 	for id in slots.keys():retire(int(id))
-	slots.clear();offers.clear();clocks.clear();next_ordinal=0;scope=[];set_process(false)
+	layout_inputs.clear();layout_identity.clear();layout_positions.clear();layout_mode=-1
+	slots.clear();offers.clear();offer_frame=-1;clocks.clear();next_ordinal=0;scope=[];set_process(false)
 func close() -> void:
 	if closed:return
 	reset();closed=true;context_reader=Callable();source_reader=Callable();settings_reader=Callable();name_cache_reader=Callable();restoration_reader=Callable();gui_delta_reader=Callable()

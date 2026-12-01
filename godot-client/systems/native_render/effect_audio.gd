@@ -1,6 +1,12 @@
 extends "res://systems/world_audio.gd"
 # Native catalog bytes feed the retained listener/source owner directly.
 # Other NWN audio encodings remain explicit diagnostics, never JS preparation.
+# Phase start/stop and voice ownership use the ordinary sound provider. Its
+# per-tick input is a Godot-space position captured before phase callbacks.
+func move_visual_clock(id: int, point: Vector3) -> void:
+	if voices.has(id):
+		voices[id].position = [State.f(point.x), State.f(-point.z), State.f(State.f(point.y) + 0.0)]
+
 func resource_ready(id: int,result: Dictionary) -> void:
 	if closed or not resources.has(id): return
 	var row: Dictionary=resources[id]; var bytes: PackedByteArray=result.get("bytes",PackedByteArray()); var data: Dictionary=result.get("value",{})

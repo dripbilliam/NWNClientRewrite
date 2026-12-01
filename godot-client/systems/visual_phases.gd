@@ -6,6 +6,8 @@ extends RefCounted
 var state: Dictionary
 var providers: Dictionary
 var disposed := false
+var clock_host_position: Callable
+var clock_sound_position: Callable
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
 
 func _init(value: Dictionary, services: Dictionary) -> void:
@@ -168,10 +170,10 @@ func update_milliseconds(delta: int) -> void:
 	assert(delta >= 0 and delta <= 0xffffffff, "Visual phase delta must be a DWORD")
 	if disposed:
 		return
-	var object: Variant = _call("clientObject", [state.target54])
-	if object == null:
-		return
-	var render: Variant = _call("renderObject", [object])
+	# A native effect owns its sound endpoint. Capture the same pre-callback
+	# pose without constructing the attachment view for every clock update.
+	var direct_sound_position := clock_host_position.is_valid() and clock_sound_position.is_valid()
+	var render: Variant = clock_host_position.call(state.target54) if direct_sound_position else _render()
 	if render == null:
 		return
 	var phase := int(state.programPhaseFa) & 255
@@ -224,7 +226,10 @@ func update_milliseconds(delta: int) -> void:
 			state.finishedF4 = 1
 			state.retiringE8 = 1
 	if state.sound118 != null:
-		_call("updateSound", [state.sound118, render.position38.map(func(value): return f32(float(value))), 0])
+		if direct_sound_position:
+			clock_sound_position.call(int(state.sound118), render)
+		else:
+			_call("updateSound", [state.sound118, render.position38.map(func(value): return f32(float(value))), 0])
 	if state.retiringE8:
 		for index in 3:
 			if not state.retiredDc[index]:
@@ -235,7 +240,7 @@ func update_milliseconds(delta: int) -> void:
 					state.retireRemainingC0[index] = (remaining - delta) & 0xffffffff
 
 func is_retired() -> bool:
-	return disposed or (state.retiredDc.all(func(value): return value != 0) and state.finishedF4 != 0 and (int(state.programPhaseFa) & 255) == 0)
+	return disposed or (state.finishedF4 != 0 and (int(state.programPhaseFa) & 255) == 0 and state.retiredDc.all(func(value): return value != 0))
 
 func has_cessation() -> bool:
 	for index in 3:

@@ -1,16 +1,17 @@
 param(
     [ValidateSet('Start','Status','Stop')][string]$Action = 'Status',
     [switch]$Showcase,
-    [switch]$SettingsHub
+    [switch]$SettingsHub,
+    [switch]$NWSyncLab
 )
 $ErrorActionPreference = 'Stop'
-if ($Showcase -and $SettingsHub) { throw 'Choose one Dense Performance module.' }
+if (($Showcase -and $SettingsHub) -or ($NWSyncLab -and ($Showcase -or $SettingsHub))) { throw 'Choose one Dense Performance module.' }
 $denseRoot = Split-Path $PSScriptRoot -Parent
-$useLaunchReceipt = $Showcase -or $SettingsHub
-$denseProfile = if ($SettingsHub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
-$denseModule = if ($SettingsHub) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
-$densePort = if ($SettingsHub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
-$denseName = if ($SettingsHub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
+$useLaunchReceipt = $Showcase -or $SettingsHub -or $NWSyncLab
+$denseProfile = if ($NWSyncLab) { 'dense-performance-nwsync-lab-server' } elseif ($SettingsHub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
+$denseModule = if ($SettingsHub -or $NWSyncLab) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
+$densePort = if ($NWSyncLab) { 5136 } elseif ($SettingsHub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
+$denseName = if ($NWSyncLab) { 'Private DensePerf NWSync Lab' } elseif ($SettingsHub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
 $denseHome = [IO.Path]::GetFullPath((Join-Path $denseRoot "runtime-logs/$denseProfile"))
 $denseExecutable = [IO.Path]::GetFullPath((Join-Path $denseRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
 $denseReceipt = Join-Path $denseHome 'launch.json'
@@ -56,14 +57,21 @@ accept-relayed-connections = false
 [server.login.player-dm]
 enabled = false
 "@
-    if ($SettingsHub) {
+    if ($SettingsHub -or $NWSyncLab) {
         $denseSettings += "`n[masterserver.key-authentication]`nmode = `"if-reachable`""
+    }
+    $denseArguments = @('-userdirectory', ('"' + $denseHome + '"'), '-port', "$densePort", '-publicserver', '0', '-servername', ('"' + $denseName + '"'), '-maxclients', '2', '-servervault', '0', '-autosaveinterval', '0', '-module', $denseModule)
+    if ($NWSyncLab) {
+        $lab = Get-Content -LiteralPath (Join-Path $denseHome 'nwsync-lab.json') -Raw | ConvertFrom-Json
+        if ($lab.manifest -notmatch '^[a-f0-9]{40}$') { throw 'The NWSync lab has no verified local manifest.' }
+        # The fixture uses the installed manifest. A cache miss cannot reach a public content server.
+        $denseArguments += @('-nwsyncurl', 'http://127.0.0.1:9/', '-nwsynchash', $lab.manifest, '-reloadwhenempty', '0')
     }
     $denseSettings | Set-Content -LiteralPath (Join-Path $denseHome 'settings.tml') -Encoding utf8
     $densePreviousNat = [Environment]::GetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', 'Process')
     try {
         [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', '1', 'Process')
-        $denseProcess = Start-Process -FilePath $denseExecutable -WorkingDirectory (Split-Path $denseExecutable) -ArgumentList @('-userdirectory', ('"' + $denseHome + '"'), '-port', "$densePort", '-publicserver', '0', '-servername', ('"' + $denseName + '"'), '-maxclients', '2', '-servervault', '0', '-autosaveinterval', '0', '-module', $denseModule) -WindowStyle Hidden -PassThru
+        $denseProcess = Start-Process -FilePath $denseExecutable -WorkingDirectory (Split-Path $denseExecutable) -ArgumentList $denseArguments -WindowStyle Hidden -PassThru
     } finally { [Environment]::SetEnvironmentVariable('NWN_DO_NOT_NAT_PUNCH', $densePreviousNat, 'Process') }
     if ($useLaunchReceipt) {
         @{ processId = $denseProcess.Id; startedUtcTicks = [string]$denseProcess.StartTime.ToUniversalTime().Ticks } |

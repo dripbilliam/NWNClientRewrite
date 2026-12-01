@@ -1,0 +1,115 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+--- a/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+@@ -163,6 +163,7 @@
+ 		RD::get_singleton()->free_rid(revision.linear);
+ 		released_revisions++;
+ 	}
++	StockCycleNormal::water_texture_holds.erase(texture);
+ 	owners.erase(texture);
+ }
+ 
+@@ -187,7 +188,31 @@
+ 	return value;
+ }
+ 
++inline void apply_water_texture_hold(RID p_texture, int64_t p_owner_id, bool p_held) {
++	auto &holds = StockCycleNormal::water_texture_holds;
++	if (p_held) {
++		if (owners.has(p_texture) || StockCycleNormal::owners.has(p_texture)) {
++			holds[p_texture].insert(p_owner_id);
++		}
++		return;
++	}
++	if (HashSet<int64_t> *holders = holds.getptr(p_texture)) {
++		holders->erase(p_owner_id);
++		if (holders->is_empty()) {
++			holds.erase(p_texture);
++		}
++	}
++}
++
++inline void set_water_texture_hold(RID p_texture, int64_t p_owner_id, bool p_held) {
++	if (!p_texture.is_valid() || p_owner_id == 0) {
++		return;
++	}
++	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&apply_water_texture_hold).bind(p_texture, p_owner_id, p_held));
++}
++
+ inline void bind_api() {
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_set_texture_hold", "texture", "owner_id", "held"), &set_water_texture_hold);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_version"), &StockCycleNormal::version);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_register", "texture", "spec", "generation"), &register_source);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_arturo_retire", "texture", "generation"), &retire_source);
+@@ -352,6 +377,10 @@
+ 	}
+ 	Owner *owner = owners.getptr(slot->texture);
+ 	const uint64_t frame = RD::get_singleton()->get_frames_drawn();
++	if (StockCycleNormal::is_water_texture_held(slot->texture)) {
++		const RID current = sample_revision(*slot, *owner, frame);
++		return { current, current, count };
++	}
+ 	RID before;
+ 	RID after;
+ 	RID sampled;
+diff --git a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+--- a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
++++ b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+@@ -6,6 +6,7 @@
+ #include "core/object/callable_mp.h"
+ #include "core/object/class_db.h"
+ #include "core/templates/hash_map.h"
++#include "core/templates/hash_set.h"
+ #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+ #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+ #include "servers/rendering/rendering_server.h"
+@@ -37,6 +38,13 @@
+ inline HashMap<uint64_t, MaterialUse> materials;
+ inline bool global_enabled = true;
+ 
++// A WaterView holds the logical texture, including its ordinary material aliases.
++inline HashMap<RID, HashSet<int64_t>> water_texture_holds;
++
++inline bool is_water_texture_held(RID p_texture) {
++	return !water_texture_holds.is_empty() && water_texture_holds.has(p_texture);
++}
++
+ inline int version() {
+ 	RenderingServer *server = RenderingServer::get_singleton();
+ 	return server && server->get_rendering_device() && server->get_current_rendering_method() == "forward_plus" &&
+@@ -73,6 +81,7 @@
+ inline void retire(RID proxy, int64_t generation) {
+ 	const Owner *owner = owners.getptr(proxy);
+ 	if (owner && owner->generation == generation) {
++		water_texture_holds.erase(proxy);
+ 		owners.erase(proxy);
+ 	}
+ }
+@@ -209,7 +218,7 @@
+ 		return { ordinary_set, ordinary_set };
+ 	}
+ 	RenderingDevice *device = RD::get_singleton();
+-	if (!global_enabled || !p_should_advance(use->slot)) {
++	if (!global_enabled || is_water_texture_held(use->proxy) || !p_should_advance(use->slot)) {
+ 		const RID frozen = use->sets[owner->clock.tid];
+ 		return device->uniform_set_is_valid(frozen) ? DrawSets{ frozen, frozen } : DrawSets{ ordinary_set, ordinary_set };
+ 	}
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -773,8 +773,13 @@
+ 				continue;
+ 			}
+ 			const StockArturo::Slot *arturo = StockArturo::find_slot(surface->material);
+-			if (arturo && (!stock_shiny_water_primary_sampler(surface->owner, *arturo->layout, arturo->index) ||
+-								  StockArturo::owners.getptr(arturo->texture)->active >= 0)) {
++			if (arturo == nullptr) {
++				continue;
++			}
++			const bool held = StockCycleNormal::is_water_texture_held(arturo->texture) ||
++					stock_shiny_water_primary_sampler(surface->owner, *arturo->layout, arturo->index);
++			// A held source that has never produced a revision uses its existing base set.
++			if (!held || StockArturo::owners.getptr(arturo->texture)->active >= 0) {
+ 				const StockArturo::PendingList pending{ p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region };
+ 				const StockArturo::PendingScope scoped(pending);
+ 				StockArturo::prepared_lists++;

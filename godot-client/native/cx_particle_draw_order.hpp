@@ -1,3 +1,5 @@
+#include "cx_particle_view_cull.hpp"
+
 namespace cx_particle {
 using particle_presentation::Material;
 using particle_presentation::Range;
@@ -21,6 +23,8 @@ struct DrawOrder {
  int64_t generation=-1;
  V3 eye{};
  size_t sorted_groups=0;
+ ViewCull::Matrices view_matrices{};
+ int64_t culled_ranges=0,culled_vertices=0;
 
  static size_t blend_class(const Material& material){
   return material.punch_through?0:material.additive?2:1;
@@ -36,6 +40,7 @@ struct DrawOrder {
   group.last=slot;
  }
  void append_draw(const Group& group,const uint8_t* records,bool sort_depth){
+  if(group.first==no_span)return;
   const auto first=indices.size();
   for(auto next=group.first;next!=no_span;next=spans[next].next){
    const auto& span=spans[next];
@@ -59,8 +64,30 @@ struct DrawOrder {
   }
   draws.push_back({0,static_cast<int64_t>(first*6),static_cast<int64_t>(count*6),0,{},{},false,group.material});
  }
- void build(const particle_presentation::Packet& frame,const V3& current_eye,bool batch){
+ static bool supported_range(const Range& range,const uint8_t* records){
+  // A NaN on one endpoint can be masked by the AABB's min/max reductions.
+  // Inspect the inputs only for a range whose existing bounds would reject.
+  constexpr std::array<size_t,4> offsets{
+   offsetof(Record,near_center),offsetof(Record,far_center),offsetof(Record,right),offsetof(Record,up)
+  };
+  const auto first=range.first/logical_vertices_per_quad;
+  const auto end=first+range.count/logical_vertices_per_quad;
+  for(auto index=first;index<end;++index){
+   const auto* source=records+static_cast<size_t>(index)*sizeof(Record);
+   for(auto offset:offsets){
+    V3 point;
+    std::memcpy(point.data(),source+offset,3*sizeof(float));
+    if(!std::all_of(point.begin(),point.end(),ViewCull::supported))return false;
+   }
+  }
+  return true;
+ }
+
+ void build(const particle_presentation::Packet& frame,const V3& current_eye,bool batch,const ViewCull::Matrices& matrices){
   generation=frame.generation;eye=current_eye;sorted_groups=0;
+  view_matrices=matrices;
+  culled_ranges=0;culled_vertices=0;
+  const ViewCull cull(matrices);
   for(auto& list:groups)list.clear();
   for(auto& lookup:commutative_materials)lookup.clear();
   spans.clear();indices.clear();draws.clear();
@@ -75,28 +102,35 @@ struct DrawOrder {
     throw std::runtime_error("CX particle range lies outside its record packet");
    const auto& material=*range.material;
    const auto cls=blend_class(material);
+   const bool rejected=cull.outside_lateral(range.minimum,range.maximum)&&supported_range(range,record_data);
+   if(rejected){
+    ++culled_ranges;
+    culled_vertices+=range.count;
+   }
    if(!batch){
+    if(rejected)continue;
     Group group{range.material};
     append_span(group,range);
     append_draw(group,record_data,cls==1);
     continue;
    }
+   // Even empty groups preserve material order and separate alpha runs.
    auto& list=groups[cls];
    if(cls==1){
     if(!last_alpha||!same_material(*list.back().material,material))list.push_back({range.material});
-    append_span(list.back(),range);
+    if(!rejected)append_span(list.back(),range);
    }else{
     const auto cache=(cls==0?0:4)+(material.two_sided?1:0)+(material.anisotropic_texture?2:0);
     auto [entry,inserted]=commutative_materials[cache].try_emplace(material.rid,list.size());
     if(inserted)list.push_back({range.material});
-    append_span(list[entry->second],range);
+    if(!rejected)append_span(list[entry->second],range);
    }
    last_alpha=cls==1;
   }
   for(size_t cls=0;cls<groups.size();++cls)
    for(const auto& group:groups[cls])append_draw(group,record_data,cls==1);
-  if(indices.size()*6!=static_cast<size_t>(frame.visible_vertices))
-   throw std::runtime_error("CX particle order did not cover every visible record");
+  if(static_cast<int64_t>(indices.size())*logical_vertices_per_quad+culled_vertices!=frame.visible_vertices)
+   throw std::runtime_error("CX particle order did not account for every visible record");
  }
 };
 } // namespace cx_particle

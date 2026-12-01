@@ -657,11 +657,16 @@ func floating_text_data_changed() -> void:
 	actor_names.data_changed(text,actor_name_context())
 	drain_speech_logs()
 	drain_quick_chat()
-func overhead_claims_nameplate(id: int,row: Dictionary,caption: Dictionary={}) -> bool:
-	if not is_instance_valid(overhead):return false
-	if not caption.is_empty():overhead.update_owner_caption(id,preload("res://systems/native_data/overhead_speech_anchor.gd").witness(row),caption)
-	if is_instance_valid(overhead_popup_registry) and overhead_popup_registry.has_method("hover_blocked"):return overhead_popup_registry.hover_blocked(id,row)
-	return overhead.has_popup(id,row)
+func overhead_nameplate_state(id: int,row: Dictionary,caption: Dictionary) -> Dictionary:
+	var has_speech:=is_instance_valid(overhead)
+	if has_speech and not caption.is_empty():
+		overhead.update_owner_caption(id,preload("res://systems/native_data/overhead_speech_anchor.gd").witness(row),caption)
+	if is_instance_valid(overhead_popup_registry):
+		# One registration supplies both the speech-priority check and the
+		# caption's existing preferences and lifetime for the hover view.
+		var record: Dictionary=overhead_popup_registry.caption_record(id,row)
+		return {"claimed":has_speech and int(record.get("timedFlag",0))!=0,"record":record}
+	return {"claimed":has_speech and overhead.has_popup(id,row),"record":{}}
 func native_female_absent(recorded: bool,key: String,path: String)->bool:
 	if not path.is_empty():return not FileAccess.file_exists(path)
 	if not recorded:return true # Explicitly no file path and no resource candidate.

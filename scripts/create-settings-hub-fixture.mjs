@@ -5,20 +5,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { openServerResourceContext } from '../electron/server_resource_context.mjs';
+import { buildLiveLoadRoom, liveLoadRoom } from './create-live-load-fixture.mjs';
+import { buildNwsyncLoadRoom, syncLoadRoom, writeNwsyncServerInputs } from './create-nwsync-load-fixture.mjs';
 import { OracleScript, writeMod } from './native-oracle-data.mjs';
-import { loadAreaWalkmesh, parse2da } from '../src/area.js';
+import { loadAreaWalkmesh, parse2da, parseTileset } from '../src/area.js';
 import { parseGff } from '../src/gff.js';
 import { gffField as field, gffRecord, typedGff, writeGff } from '../src/gff_writer.js';
 import { NCS_OP, parseNcs, parseScriptApi } from '../src/ncs.js';
 import { NwScriptVm } from '../src/nwscript_vm.js';
 import { parseModel } from '../src/model_parser.js';
-import { decodeResourceText, parseErf } from '../src/resource_archive.js';
+import { decodeResourceText, parseErf, RESOURCE_TYPE } from '../src/resource_archive.js';
 
 const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [destination, extra] = process.argv.slice(2);
-if (extra !== undefined || !destination?.startsWith('--output=') || destination.length <= '--output='.length)
-  throw new Error('Usage: node scripts/create-settings-hub-fixture.mjs --output=<path-to-DensePerfHub.mod>');
-const output = path.resolve(workspace, destination.slice('--output='.length));
+const args = Object.fromEntries(process.argv.slice(2).map(arg => /^--([\w-]+)=(.+)$/.exec(arg)?.slice(1) ?? ['invalid', arg]));
+if (!args.output || Object.keys(args).some(key => !['output','capture','nwsync-directory'].includes(key)) ||
+  Boolean(args.capture) !== Boolean(args['nwsync-directory']))
+  throw new Error('Usage: create-settings-hub-fixture.mjs --output=<DensePerfHub.mod> [--capture=<directory> --nwsync-directory=<directory>]');
+const output = path.resolve(workspace, args.output);
 assert.equal(path.basename(output).toLowerCase(), 'denseperfhub.mod', 'Select an explicit path named DensePerfHub.mod');
 const manifest = output + '.manifest.json';
 const input = path.join(workspace, 'runtime-logs/dense-performance-cx-server/modules/DensePerfCx.mod');
@@ -64,6 +67,8 @@ const programMap = new Map();
 const modelProof = new Map();
 const gates = [];
 const layouts = new Map();
+const syncLoad = args.capture ? await buildNwsyncLoadRoom({capture:path.resolve(args.capture),
+  directory:path.resolve(args['nwsync-directory']), baseline, api, stock:catalog}) : null;
 
 // Same zero-local STORESTATE and continuation used by the existing Showcase.
 class HubScript extends OracleScript {
@@ -117,12 +122,51 @@ const specs = [
   {key: 'sh_aa', name: 'Anti-aliasing', entry: 'sh_aa_in',
     intro: 'Stand at the marked viewpoint, keep the camera fixed and compare narrow rails and diagonals at different AA settings.'},
   {key: 'sh_light', name: 'Light and Shadow', entry: 'sh_light_in',
-    intro: 'Compare the bench, opaque prop, and floor with the light on and off. Reset restores an illuminated brazier and the entry position.'},
+    intro: 'For ambient occlusion, keep the camera and brazier fixed. In Graphics > Frame-Buffer Effects, switch Enable Ambient Occlusion Off and On. Watch the crate base, bench feet, and corner seam. Use Light On and Light Off to test the brazier separately.',
+    start: [24.5, 23.5, 0], sign: [26.5, 21.5, 0], reset: [29, 22, 0],
+    facing: [-Math.SQRT1_2, Math.SQRT1_2]},
   {key: 'sh_particle', name: 'Particles', entry: 'sh_particle_in',
     intro: 'Compare flame and smoke, trails, ribbons, and fountain spray. Rain and clear controls keep the examples fixed.'},
   {key: 'sh_feedback', name: 'Feedback', entry: 'sh_feedback_in',
     intro: 'The switches exercise ordinary weapon hits, a nonlethal damage event, healing, and independent scripted text.'},
+  {key: 'sh_tex', name: 'Texture Animations', entry: 'sh_tex_in',
+    intro: 'Face the waterfall south of the stone bank. Toggle Enable Texture Animations in Graphics and watch the water while the nearby bench stays still. The side portal leads to lava.',
+    start: [22.5, 30.5, 5], exit: [28, 34.5, 5], sign: [19.5, 35, 5], reset: [17.5, 39, 5],
+    facing: [0, -1]},
+  {key: 'sh_lava', name: 'Texture Animations - Lava', entry: 'sh_lava_in',
+    intro: 'Face north from the marked bank. The red lava swirls with Texture Animations enabled. The floor and bench stay still. The return gate leads back to the waterfall.',
+    start: [25, 27, 0], exit: [25, 20, 0], sign: [21.5, 26, 0], reset: [30.5, 24, 0],
+    facing: [0, 1], returnTo: 'sh_tex_in'},
+  {key: 'sh_water', name: 'Shiny Water', entry: 'sh_water_in',
+    intro: 'Look east toward the raised pool between the bench and crate. Compare Graphics > Enable Shiny Water Off and On without moving the camera. Reset returns to the same bank.',
+    start: [17.5, 25, 10], exit: [14.5, 17, 10], sign: [14, 24, 10], reset: [14.5, 29, 10],
+    facing: [1, 0]},
 ];
+
+const textureLayouts = {
+  sh_tex: {
+    tileset: 'trs02',
+    tile: (col, row) => row === 2 ? [col === 2 ? 473 : 154, 0, 0] : [6, 0, row < 2 ? 1 : 0],
+    witness: {tileId: 473, index: 12, model: 'trs02_a82_03', texture: 'trs02_wtfall01', procedure: 'cycle'},
+  },
+  sh_lava: {
+    tileset: 'tde01',
+    tile: (_col, row) => row === 4 ? [49, 0, 0] : row === 3 ? [17, 3, 0] : [4, 0, 0],
+    witness: {tileId: 17, index: 17, model: 'tde01_c02_01', texture: 'tde01_lava01', procedure: 'arturo'},
+  },
+};
+
+const shinyWaterLayout = {
+  tileset: 'tcm02',
+  tile: (col, row) => col === 2 ? [row === 2 ? 410 : 0, 0, 0] : [34, 0, col < 2 ? 1 : 0],
+  witness: {tileId: 410, index: 12, model: 'tcm02_a01_15', part: 'water17', texture: 'tcm02_water01'},
+};
+const ambientOcclusionLayout = {
+  tileset: 'tds01',
+  tile: (col, row) => [col === 2 && row === 2 ? 3 : 4, 0, 0],
+  witness: {tileId: 3, index: 12, model: 'tds01_a04_01', texture: 'tds01_wall01'},
+};
+const installedTerrain = {...textureLayouts, sh_water:shinyWaterLayout, sh_light:ambientOcclusionLayout};
 
 const byKey = new Map(specs.map(room => [room.key, room]));
 const roomState = key => layouts.get(key);
@@ -131,12 +175,12 @@ const assets = {
   chest: [7, 'plc_a08'], chest2: [8, 'plc_a09'], chest3: [9, 'plc_a10'],
   corpse: [109, 'plc_o01'], bloodstain: [146, 'plc_t01'],
   fence: [324, 'plc_x0_fr1'], grate: [300, 'plc_x0_grw'], rack: [105, 'plc_n03'],
-  bench: [629, 'tnp_benc_a01'], wood: [18, 'plc_b09'], bag: [13, 'plc_b04'],
+  bench: [629, 'tnp_benc_a01'], wood: [18, 'plc_b09'], bag: [13, 'plc_b04'], crate: [461, 'px2_f01'],
   brazier: [57, 'plc_i05'], flame: [149, 'plc_t04'], trail: [159, 'plc_u04'],
   mist: [791, 'tnp_gmist'], fountain: [64, 'plc_j02'],
 };
 
-function place(layout, kind, tag, label, x, y, {use = '', description = '', bearing = 0} = {}) {
+function place(layout, kind, tag, label, x, y, {use = '', description = '', bearing = 0, z = 0} = {}) {
   const [appearance, model] = assets[kind];
   const row = ruleTables.placeables.rows[appearance];
   assert.equal(row?.ModelName.toLowerCase(), model);
@@ -144,31 +188,34 @@ function place(layout, kind, tag, label, x, y, {use = '', description = '', bear
   layout.props.push({tag, label, appearance, model, x, y, use: scriptKey(use)});
   layout.git.fields['Placeable List'].value.push(gffRecord({
     Tag: S(tag), LocName: T(label), Description: T(description), TemplateResRef: R(''),
-    Appearance: D(appearance), X: F(x), Y: F(y), Z: F(0), Bearing: F(bearing),
+    Appearance: D(appearance), X: F(x), Y: F(y), Z: F(z), Bearing: F(bearing),
     Static: B(use ? 0 : 1), Useable: B(use ? 1 : 0), HasInventory: B(0), Plot: B(1),
     HP: H(20), CurrentHP: H(20), Hardness: B(5), Faction: D(2), AnimationState: B(0),
     InventoryList: L([]), OnUsed: R(scriptKey(use)),
   }, 9));
 }
 
-function gate(layout, tag, label, destination, x, y) {
+function gate(layout, tag, label, destination, x, y, z = 0) {
   const use = 's_' + tag;
   onUse(use, code => travel(code, user, destination));
-  place(layout, 'portal', tag, label, x, y, {use, description: 'Travel to ' + label + '.'});
+  place(layout, 'portal', tag, label, x, y, {use, z, description: 'Travel to ' + label + '.'});
   layout.git.fields.TriggerList.value.push(gffRecord({
     Tag: S(tag + '_walk'), TemplateResRef: R(''), LocalizedName: T(label), Type: I(1), Faction: D(2),
     Cursor: B(1), HighlightHeight: F(0), LinkedTo: S(destination), LinkedToFlags: B(2),
-    LoadScreenID: W(0), TrapFlag: B(0), XPosition: F(x), YPosition: F(y), ZPosition: F(0),
+    LoadScreenID: W(0), TrapFlag: B(0), XPosition: F(x), YPosition: F(y), ZPosition: F(z),
     XOrientation: F(0), YOrientation: F(0), ZOrientation: F(0),
     Geometry: L([[-1.3,-1.3],[1.3,-1.3],[1.3,1.3],[-1.3,1.3]]
       .map(([dx,dy]) => gffRecord({PointX:F(dx), PointY:F(dy), PointZ:F(0)}, 3))),
   }, 1));
-  gates.push({area: layout.key, tag, script: scriptKey(use), destination, x, y});
+  gates.push({area: layout.key, tag, script: scriptKey(use), destination, x, y, z});
 }
 
-function waypoint(layout, tag, label, x, y) {
+function waypoint(layout, tag, label, x, y, z = 0, facing) {
   const original = clone('dense_move_lab:2023').fields.WaypointList.value[0];
-  Object.assign(original.fields, {Tag:S(tag), LocalizedName:T(label), XPosition:F(x), YPosition:F(y), ZPosition:F(0)});
+  Object.assign(original.fields, {Tag:S(tag), LocalizedName:T(label), XPosition:F(x), YPosition:F(y), ZPosition:F(z)});
+  if (facing) {
+    Object.assign(original.fields, {XOrientation:F(facing[0]), YOrientation:F(facing[1])});
+  }
   layout.git.fields.WaypointList.value.push(original);
 }
 
@@ -183,6 +230,9 @@ function creature(layout, tag, label, x, y) {
 
 const dense = {key:'dense_a', git:clone('dense_a:2023'), props:[]};
 gate(dense, 'sh_dense_link', 'Settings Test Hub', 'sh_hub_in', 61.5, 39.6);
+gate(dense, 'sh_live_link', 'Live Load Leyline', liveLoadRoom.entry, 54.5, 39.8);
+waypoint(dense, 'sh_live_back', 'Live Load Leyline return', 54.5, 36.5);
+if (syncLoad) gate(dense, 'sh_sync_link', 'NWSync Load Leyline', syncLoadRoom.entry, 47.5, 39.5);
 for (const room of specs) {
   const area = clone('dense_move_lab:2012');
   const git = clone('dense_move_lab:2023');
@@ -194,10 +244,24 @@ for (const room of specs) {
     Tag:S(room.key), ResRef:R(room.key), Name:T(room.name), OnEnter:R(scriptKey(room.key + '_enter')),
     Comments:S('Authored private settings fixture. Installed assets are referenced by name.'),
   });
-  waypoint(layout, room.entry, room.name + ' entry', standing.x, standing.y);
-  gate(layout, room.key + '_out', room.key === 'sh_hub' ? 'Dense Performance' : 'Settings Test Hub',
-    room.key === 'sh_hub' ? 'entry_a' : 'sh_hub_in', exit.x, exit.y);
-  place(layout, 'sign', room.key + '_sign', room.name, 25, 11, {description:room.intro});
+  const terrain = installedTerrain[room.key];
+  if (terrain) {
+    area.fields.Tileset = R(terrain.tileset);
+    for (const [index, tile] of area.fields.Tile_List.value.entries()) {
+      const width = area.fields.Width.value;
+      const [id, orientation, height] = terrain.tile(index % width, Math.floor(index / width));
+      tile.fields.Tile_ID.value = id;
+      tile.fields.Tile_Orientation.value = orientation;
+      tile.fields.Tile_Height.value = height;
+    }
+  }
+  const [startX, startY, startZ] = room.start ?? [standing.x, standing.y, 0];
+  waypoint(layout, room.entry, room.name + ' entry', startX, startY, startZ, room.facing);
+  const destination = room.returnTo ?? (room.key === 'sh_hub' ? 'entry_a' : 'sh_hub_in');
+  const exitLabel = room.returnTo ? 'Return to the waterfall' : room.key === 'sh_hub' ? 'Dense Performance' : 'Settings Test Hub';
+  gate(layout, room.key + '_out', exitLabel, destination, ...(room.exit ?? [exit.x, exit.y]));
+  const [signX, signY, signZ] = room.sign ?? [25, 11, 0];
+  place(layout, 'sign', room.key + '_sign', room.name, signX, signY, {z:signZ, description:room.intro});
   script(room.key + '_enter', entering, code => {
     if (room.key === 'sh_light') code.statement(call('SetPlaceableIllumination', object('sh_key_light'), 1));
     code.statement(call('SendMessageToPC', entering, room.intro));
@@ -205,10 +269,22 @@ for (const room of specs) {
 }
 
 const hub = roomState('sh_hub');
-const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18]];
-for (const [index, room] of specs.slice(1).entries()) {
+const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18], [25,20], [32.5,17.5]];
+for (const [index, room] of specs.slice(1).filter(room => !room.returnTo).entries()) {
   gate(hub, room.key + '_link', room.name, room.entry, ...links[index]);
 }
+const waterfall = roomState('sh_tex');
+gate(waterfall, 'sh_tex_to_lava', 'Lava bank', 'sh_lava_in', 17.5, 32, 5);
+place(waterfall, 'bench', 'sh_tex_control', 'Still bench | Texture control', 25, 33,
+  {z:5, description:'The bench is a static comparison next to the waterfall.'});
+place(roomState('sh_lava'), 'bench', 'sh_lava_control', 'Still bench | Texture control', 29, 27,
+  {description:'The bench is a static comparison next to the lava.'});
+
+const shinyWater = roomState('sh_water');
+place(shinyWater, 'bench', 'sh_water_north', 'North bank | Bench', 18, 28.5,
+  {z:10, description:'Frame the raised water just east, between the bench and the crate.'});
+place(shinyWater, 'wood', 'sh_water_south', 'South bank | Crate', 18, 21.5,
+  {z:10, description:'The crate and the bench are stationary references for the water comparison.'});
 
 const gore = roomState('sh_gore');
 place(gore, 'corpse', 'sh_gore_corpse', 'Arrow corpse | Low Gore witness', 15, 20,
@@ -224,6 +300,10 @@ place(aa, 'rack', 'sh_aa_rack', 'Thin weapon rack edges', 32, 28, {bearing:0.25}
 place(aa, 'wood', 'sh_aa_bg', 'Opaque contrast prop', 26, 29);
 
 const light = roomState('sh_light');
+place(light, 'bench', 'sh_ao_bench', 'AO contact bench', 23.35, 26.65,
+  {description:'Watch the bench feet and floor directly beneath them with Ambient Occlusion Off and On.'});
+place(light, 'crate', 'sh_ao_crate', 'AO contact crate', 21.65, 26.9,
+  {description:'Watch the shadow below the crate and the nearby corner seam. Keep the brazier state fixed.'});
 place(light, 'bench', 'sh_light_bench', 'Bench shadow | Visible and hidden caster Parts', 24, 24);
 place(light, 'wood', 'sh_light_wood', 'Opaque prop and floor shadow', 28, 26);
 place(light, 'bag', 'sh_light_bag', 'Opaque geometric shadow control', 17, 23);
@@ -281,7 +361,20 @@ for (const room of specs) {
     travel(code, user, room.key === 'sh_aa' ? 'sh_aa_view' : room.entry);
     code.statement(call('SendMessageToPC', user, 'Station reset.'));
   });
-  place(roomState(room.key), 'chest3', name, 'Reset ' + room.name, 35, 11, {use:name});
+  const [x, y, z] = room.reset ?? [35, 11, 0];
+  place(roomState(room.key), 'chest3', name, 'Reset ' + room.name, x, y, {use:name, z});
+}
+
+const liveLoad = await buildLiveLoadRoom(baseline, catalog);
+const liveLayout = {...liveLoadRoom, area:liveLoad.area, git:liveLoad.git, props:[]};
+gate(liveLayout, 'sh_live_return', 'Return to Dense Performance', 'sh_live_back', 40, 18);
+layouts.set(liveLoadRoom.key, liveLayout);
+for (const [name, type, bytes] of liveLoad.scripts) add(name, type, bytes);
+if (syncLoad) {
+  const layout = {...syncLoadRoom, area:syncLoad.area, git:syncLoad.git, props:[]};
+  gate(layout, 'sh_sync_return', 'Return to Dense Performance', 'entry_a', 40, 18);
+  layouts.set(syncLoadRoom.key, layout);
+  for (const [name, type, bytes] of syncLoad.scripts) add(name, type, bytes);
 }
 
 for (const {key, area, git} of layouts.values()) {
@@ -290,7 +383,9 @@ for (const {key, area, git} of layouts.values()) {
 }
 resources.set('dense_a:2023', writeGff('GIT ', dense.git));
 const ifo = clone('module:2014');
-for (const room of specs) ifo.fields.Mod_Area_list.value.push(gffRecord({Area_Name:R(room.key)}, 6));
+const allRooms = [...specs, liveLoadRoom];
+if (syncLoad) allRooms.push(syncLoadRoom);
+for (const room of allRooms) ifo.fields.Mod_Area_list.value.push(gffRecord({Area_Name:R(room.key)}, 6));
 resources.set('module:2014', writeGff('IFO ', ifo));
 
 const packed = writeMod([...resources].map(([key, bytes]) => {
@@ -302,12 +397,19 @@ assert.deepEqual([...decoded.keys()], [...resources.keys()]);
 for (const [key, bytes] of baseline) if (!changed.includes(key)) assert.deepEqual(decoded.get(key), bytes, key);
 const originalDense = parseGff(baseline.get('dense_a:2023')).root;
 const newDense = parseGff(decoded.get('dense_a:2023')).root;
+if (syncLoad) {
+  assert.equal(newDense.TriggerList.pop().Tag, 'sh_sync_link_walk');
+  assert.equal(newDense['Placeable List'].pop().Tag, 'sh_sync_link');
+}
+assert.equal(newDense.WaypointList.pop().Tag, 'sh_live_back');
+assert.equal(newDense.TriggerList.pop().Tag, 'sh_live_link_walk');
+assert.equal(newDense['Placeable List'].pop().Tag, 'sh_live_link');
 assert.equal(newDense.TriggerList.pop().Tag, 'sh_dense_link_walk');
 assert.equal(newDense['Placeable List'].pop().Tag, 'sh_dense_link');
 assert.deepEqual(newDense, originalDense);
 const originalIfo = parseGff(baseline.get('module:2014')).root;
 const newIfo = parseGff(decoded.get('module:2014')).root;
-assert.deepEqual(newIfo.Mod_Area_list.splice(originalIfo.Mod_Area_list.length).map(area => ({...area})), specs.map(room => ({Area_Name:room.key})));
+assert.deepEqual(newIfo.Mod_Area_list.splice(originalIfo.Mod_Area_list.length).map(area => ({...area})), allRooms.map(room => ({Area_Name:room.key})));
 assert.deepEqual(newIfo, originalIfo);
 
 const allWaypoints = new Map();
@@ -315,7 +417,8 @@ for (const key of [...layouts.keys(), 'dense_a']) {
   const area = parseGff(decoded.get(key + ':2012')).root;
   const git = parseGff(decoded.get(key + ':2023')).root;
   assert.equal(area.Tile_List.length, area.Width * area.Height);
-  if (key !== 'dense_a') assert(area.Tile_List.every(tile => tile.Tile_ID === 246 && tile.Tile_Orientation === 0));
+  if (key !== 'dense_a' && !installedTerrain[key])
+    assert(area.Tile_List.every(tile => tile.Tile_ID === 246 && tile.Tile_Orientation === 0));
   for (const q of git.WaypointList) {
     assert(!allWaypoints.has(q.Tag));
     allWaypoints.set(q.Tag, {area:key, x:q.XPosition, y:q.YPosition, z:q.ZPosition});
@@ -324,11 +427,24 @@ for (const key of [...layouts.keys(), 'dense_a']) {
     assert(prop.X >= 0 && prop.X < area.Width * 10 && prop.Y >= 0 && prop.Y < area.Height * 10);
     if (prop.OnUsed) assert(decoded.has(prop.OnUsed + ':2010'), prop.OnUsed + ' missing');
   }
+  if (key === liveLoadRoom.key) {
+    assert.equal(git['Placeable List'].length, 891);
+    assert.equal(git['Creature List'].length, liveLoad.actors);
+    assert(git['Creature List'].every(actor => decoded.has(actor.ScriptSpawn + ':2010')));
+  }
+  if (key === syncLoadRoom.key) {
+    assert.equal(git['Placeable List'].length, syncLoad.report.props + syncLoad.report.walls + 1);
+    assert.equal(git['Placeable List'].filter(prop => prop.Tag.startsWith('sync_p_') && prop.Useable && !prop.Static).length,
+      syncLoad.report.highlightableProps);
+    assert.equal(git['Creature List'].length, syncLoad.report.actors);
+    assert(git['Creature List'].every(actor => decoded.has(actor.ScriptSpawn + ':2010') && decoded.has(actor.ScriptHeartbeat + ':2010')));
+    assert(decoded.has(area.OnEnter + ':2010'));
+  }
   for (const {tag, destination} of gates.filter(gate => gate.area === key)) {
     assert.equal(git.TriggerList.find(row => row.Tag === tag + '_walk').LinkedTo, destination);
   }
 }
-assert.equal(gates.length, 12);
+assert.equal(gates.length, syncLoad ? 22 : 20);
 for (const gate of gates) assert(allWaypoints.has(gate.destination), gate.destination + ' missing');
 
 const denseTiles = parseGff(baseline.get('dense_a:2012')).root.Tile_List;
@@ -341,15 +457,98 @@ function inside([x,z], [a,b,c]) {
   const d = [cross(a,b),cross(b,c),cross(c,a)];
   return d.every(n => n >= -1e-5) || d.every(n => n <= 1e-5);
 }
-const sourceGate = gates[0];
-for (const [dx,dy] of [[0,0],[-1.3,-1.3],[1.3,-1.3],[-1.3,1.3],[1.3,1.3]]) {
-  assert(walk.triangles.some(({vertices}) => inside([sourceGate.x+dx,-sourceGate.y-dy],vertices)));
+for (const sourceGate of gates.filter(gate => gate.area === 'dense_a')) {
+  for (const [dx,dy] of [[0,0],[-1.3,-1.3],[1.3,-1.3],[-1.3,1.3],[1.3,1.3]]) {
+    assert(walk.triangles.some(({vertices}) => inside([sourceGate.x+dx,-sourceGate.y-dy],vertices)), sourceGate.tag);
+  }
 }
+const returnPoint = allWaypoints.get('sh_live_back');
+assert(walk.triangles.some(({vertices}) => inside([returnPoint.x,-returnPoint.y],vertices)));
 const grass = await loadAreaWalkmesh({resRef:'sh_hub', width:1, tileHeight:5,
   tiles:[{model:'tall_b01_01', orientation:0, height:0}]}, catalog);
 assert.equal(grass.missing.length, 0);
 assert.equal(grass.triangles.length, 2);
 assert(grass.triangles.every(face => face.vertices.every(p => p[1] === 0)));
+
+async function verifyTerrainWitness(key, {tileset, witness}, includeDescriptor = true) {
+  const area = parseGff(decoded.get(key + ':2012')).root;
+  const git = parseGff(decoded.get(key + ':2023')).root;
+  assert.equal(area.Tileset, tileset);
+  const set = parseTileset(decodeResourceText(await catalog.getResource(tileset, RESOURCE_TYPE.SET)));
+  assert.equal(area.Tile_List[witness.index].Tile_ID, witness.tileId);
+  assert.equal(set.tiles[witness.tileId].model, witness.model);
+  const mesh = await loadAreaWalkmesh({resRef:key, width:area.Width, tileHeight:set.transition,
+    tiles:area.Tile_List.map(tile => ({model:set.tiles[tile.Tile_ID].model, orientation:tile.Tile_Orientation, height:tile.Tile_Height}))}, catalog);
+  assert.deepEqual(mesh.missing, []);
+  const onWalkmesh = (x, y, z) => mesh.triangles.some(({vertices}) =>
+    vertices.every(vertex => vertex[1] === z) && inside([x,-y], vertices));
+  for (const marker of git.WaypointList) assert(onWalkmesh(marker.XPosition, marker.YPosition, marker.ZPosition), marker.Tag);
+  for (const prop of git['Placeable List']) assert(onWalkmesh(prop.X, prop.Y, prop.Z), prop.Tag);
+  for (const trigger of git.TriggerList) for (const point of trigger.Geometry)
+    assert(onWalkmesh(trigger.XPosition + point.PointX, trigger.YPosition + point.PointY, trigger.ZPosition), trigger.Tag);
+  const model = await catalog.getResource(witness.model, RESOURCE_TYPE.MDL);
+  const parts = parseModel(model).nodes.filter(node =>
+    node.render && node.faces.length && node.bitmap.toLowerCase() === witness.texture);
+  assert(parts.length > 0, witness.texture + ' is not on rendered geometry');
+  if (!includeDescriptor) return {parts, modelSha256:hash(model), walkableTriangles:mesh.triangles.length};
+  const txi = await catalog.getResource(witness.texture, RESOURCE_TYPE.TXI);
+  return {parts, descriptor:decodeResourceText(txi), modelSha256:hash(model), txiSha256:hash(txi),
+    walkableTriangles:mesh.triangles.length};
+}
+
+const textureProof = {};
+for (const [key, layout] of Object.entries(textureLayouts)) {
+  const {tileset, witness} = layout;
+  const {parts, descriptor, ...proof} = await verifyTerrainWitness(key, layout);
+  assert.match(descriptor, new RegExp('^proceduretype\\s+' + witness.procedure + '$', 'im'));
+  assert.doesNotMatch(descriptor, /^bumpyshinytexture\s+/im);
+  const raster = Buffer.from(await catalog.getResource(witness.texture, RESOURCE_TYPE.TGA));
+  const width = raster.readUInt16LE(12), height = raster.readUInt16LE(14);
+  assert(width > 0 && height > 0);
+  let atlasCells = 1;
+  let uniqueCells = 1;
+  if (witness.procedure === 'cycle') {
+    assert.match(descriptor, /^numx\s+1$/im);
+    assert.match(descriptor, /^numy\s+8$/im);
+    assert.match(descriptor, /^fps\s+12$/im);
+    assert.equal(raster[2], 2);
+    assert.equal(height % 8, 0);
+    const stride = width * (height / 8) * (raster[16] / 8);
+    const pixels = raster.subarray(18 + raster[0]);
+    assert.equal(pixels.length, stride * 8);
+    atlasCells = 8;
+    uniqueCells = new Set(Array.from({length:8}, (_, index) => hash(pixels.subarray(index * stride, (index + 1) * stride)))).size;
+    assert(uniqueCells > 1);
+  } else assert.match(descriptor, /^distort\s+1$/im);
+  textureProof[key] = {...witness, tileset, parts:parts.map(node => node.name), width, height, atlasCells, distinctRasterCells:uniqueCells,
+    ...proof, textureSha256:hash(raster)};
+}
+
+const {witness:waterWitness, tileset:waterTileset} = shinyWaterLayout;
+const {parts:waterParts, descriptor:waterDescriptor, ...waterProof} = await verifyTerrainWitness('sh_water', shinyWaterLayout);
+assert(waterParts.some(node=>node.name.toLowerCase()===waterWitness.part && node.faces.length===3));
+const environmentMap = waterDescriptor.match(/^bumpyshinytexture\s+(\w+)$/im)?.[1];
+const bumpMap = waterDescriptor.match(/^bumpmaptexture\s+(\w+)$/im)?.[1];
+assert.equal(environmentMap,'ttr01__env');
+assert.equal(bumpMap,'shinywater');
+const cubeDescriptor = decodeResourceText(await catalog.getResource(environmentMap, RESOURCE_TYPE.TXI));
+assert.match(cubeDescriptor, /^cube\s+1$/im);
+assert.match(cubeDescriptor, /^filerange\s+6$/im);
+const cubeFaceSize = 16;
+for (let index = 0; index < 6; index++) {
+  const face = Buffer.from(await catalog.getResource(environmentMap + index, RESOURCE_TYPE.TGA));
+  assert.equal(face.readUInt16LE(12), cubeFaceSize);
+  assert.equal(face.readUInt16LE(14), cubeFaceSize);
+}
+assert(await catalog.getTextureResource(bumpMap));
+const waterRaster = await catalog.getResource(waterWitness.texture, RESOURCE_TYPE.TGA);
+
+const {parts:aoWallParts, ...aoProof} = await verifyTerrainWitness('sh_light', ambientOcclusionLayout, false);
+assert(aoWallParts.some(node => node.alpha === 1));
+const aoFloorModel = 'tds01_a09_01';
+const aoFloor = await catalog.getResource(aoFloorModel, RESOURCE_TYPE.MDL);
+assert(parseModel(aoFloor).nodes.some(node =>
+  node.render && node.faces.length && node.alpha === 1 && node.bitmap.toLowerCase() === 'tds01_floor01'));
 
 for (const [appearance, low] of [[109,'plc_o04'],[146,'plc_w02']]) {
   const row = ruleTables.placeables.rows[appearance];
@@ -454,9 +653,17 @@ const result = {
   baseline:{sha256:stockSha, resources:baseline.size, onlyChanged:changed, identicalPayloads:baseline.size-changed.length},
   installed:{nwscriptSha256:hash(nwscript), ruleTableSha256:Object.fromEntries(Object.entries(ruleTables).map(([name,row]) => [name,row.sha])), models:Object.fromEntries(modelProof)},
   rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry), stations:roomState(room.key).props})),
+  textureAnimations:textureProof,
+  shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},
+  ambientOcclusion:{...ambientOcclusionLayout.witness, ...aoProof, tileset:ambientOcclusionLayout.tileset,
+    floorModel:aoFloorModel, floorSha256:hash(aoFloor), view:allWaypoints.get('sh_light_in'),
+    facing:byKey.get('sh_light').facing, contacts:['sh_ao_bench','sh_ao_crate']},
+  liveLoad:{...liveLoadRoom, tiles:48, playerArrival:allWaypoints.get(liveLoadRoom.entry),
+    props:liveLoad.census, propEmitters:liveLoad.propEmitters, actors:liveLoad.actors, attachedEffectRequests:liveLoad.attachedEffectRequests},
+  ...(syncLoad ? {syncLoad:syncLoad.report} : {}),
   gates:gates.map(gate => ({...gate, landsAt:allWaypoints.get(gate.destination)})),
   resetScripts:resets,
-  verified:{parseAreaLists:6, travelScripts:gates.length, resetScripts:resets.length, playerGuardScripts:programMap.size,
+  verified:{parseAreaLists:layouts.size + 1, travelScripts:gates.length, resetScripts:resets.length, playerGuardScripts:programMap.size,
     endpointAndSettingsOwnedBySeparateRuntimeHarness:true, duplicateBuildsExpectedByteIdentical:true, noServerLaunched:true},
 };
 assert.equal(hash(await readFile(input)),stockSha);
@@ -466,8 +673,9 @@ await assertOutputAvailable(manifest, manifestBytes);
 await mkdir(path.dirname(output), {recursive:true});
 await outputExact(output, packed);
 await outputExact(manifest, manifestBytes);
+if (syncLoad) await writeNwsyncServerInputs(path.dirname(path.dirname(output)), syncLoad);
 console.log(JSON.stringify({output, sha256:result.archive.sha256, bytes:packed.length,
-  rooms:specs.map(room => room.key), gates:gates.length, scripts:programMap.size, originalPayloads:result.baseline.identicalPayloads}));
+  rooms:allRooms.map(room => room.key), gates:gates.length, scripts:programMap.size, originalPayloads:result.baseline.identicalPayloads}));
 
 async function outputExact(filename, bytes) {
   try {

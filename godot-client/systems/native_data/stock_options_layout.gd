@@ -7,6 +7,10 @@ const ChatPreferences = preload("res://systems/native_data/chat_preferences.gd")
 const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const DamageTotalsColor = preload("res://systems/native_data/damage_totals_color.gd")
 const HighlightPalette = preload("res://systems/native_data/highlight_palette.gd")
+const HIGHLIGHT_CHANNEL_CAPTIONS := {
+	HighlightPalette.HOVER: "Mouse-over highlight color",
+	HighlightPalette.TAB: "Tab highlight color",
+}
 const TrapPalette = preload("res://systems/native_data/trap_palette.gd")
 const SpellTargetPalette = preload("res://systems/native_data/spell_targeting_palette.gd")
 const SoundOptions = preload("res://systems/native_data/sound_options.gd")
@@ -160,7 +164,8 @@ static func pages() -> Array:
 	var language := edit_row("Language", choice("language_override", GameLanguage.OPTIONS,
 		{"tooltip_text": "Applies when the client restarts."}))
 	language.children[0].id = "language_caption"
-	var anti_aliasing := edit_row("Anti Aliasing", choice("msaa_samples", [["0", 0], ["2", 2], ["4", 4], ["8", 8], ["16", 16]]))
+	var anti_aliasing := edit_row("Anti Aliasing", choice("msaa_samples",
+		WindowSettings.MSAA_SAMPLES.map(func(samples: int): return [str(samples), samples])))
 	anti_aliasing.children[0].id = "msaa_caption"
 	return [
 		page("Game", [
@@ -263,11 +268,7 @@ static func pages() -> Array:
 			label("Graphics"),
 			control("row", "graphics_presets", {}, GraphicsPresets.IDS.map(func(preset: int):
 				return button("graphics_preset_%d" % preset, GRAPHICS_PRESET_CAPTIONS[preset], true))),
-			setting("graphics.video.anti-aliasing.mode", control("column", "", {}, [
-				anti_aliasing,
-				control("label", "msaa_fallback", {"text": "16 requested. The renderer supports up to 8 samples.",
-					"autowrap_mode": TextServer.AUTOWRAP_WORD_SMART})
-			]), "Anti Aliasing"),
+			setting("graphics.video.anti-aliasing.mode", anti_aliasing, "Anti Aliasing"),
 			setting("graphics.video.anisotropic-filtering.mode", edit_row("Video Anisotropic Filtering Mode",
 				choice("anisotropy", Anisotropy.LEVELS.map(func(value: int): return [str(value), value]))),
 				"Video Anisotropic Filtering Mode", "Graphics"),
@@ -606,6 +607,14 @@ static func accessibility_rows() -> Array:
 		check("advanced_accessibility", "Advanced")
 	]
 	var colors: Array=[]
+	for channel: String in HIGHLIGHT_CHANNEL_CAPTIONS:
+		var caption: String = HIGHLIGHT_CHANNEL_CAPTIONS[channel]
+		var editor := control("edit", HighlightPalette.CHANNEL_PREFIX + channel, {
+			"custom_minimum_size": Vector2(132, 0),
+			"tooltip_text": "Enter #RRGGBB for this highlight mode. Clear the field or use Reset for the default colors.",
+		})
+		colors.append(setting("client.highlight." + channel + "-color",
+			edit_row(caption, editor), caption, "Accessibility"))
 	for field: String in KEYHOLE_ROWS:
 		if field != "keyhole_enabled": colors.append(keyhole_row(field))
 	for role: String in HighlightPalette.DEFAULTS:
@@ -654,16 +663,40 @@ static func host_integer(key: String, caption: String, id: String, initial: int,
 	}), search_caption)
 
 static func definition(category_pages: Array) -> Array:
+	var category_controls: Array = []
+	for index in category_pages.size():
+		category_controls.append(control("button", "category_%d" % index, {
+			"text": category_pages[index].properties.name, "focus_mode": Control.FOCUS_ALL
+		}))
 	return [
-		control("edit", "search", {"tooltip_text": "Type and press Enter to search."}),
-		control("tabs", "categories", {"custom_minimum_size": Vector2(600, 330)}, category_pages),
-		control("label", "no_matches", {"text": "No matching stock options."}),
+		control("row", "options_body", {
+			"size_flags_horizontal": Control.SIZE_EXPAND_FILL, "size_flags_vertical": Control.SIZE_EXPAND_FILL
+		}, [
+			control("column", "category_sidebar", {"custom_minimum_size": Vector2(140, 0)}, [
+				control("edit", "search", {"tooltip_text": "Type and press Enter to search."}),
+				control("scroll", "category_scroll", {
+					"size_flags_vertical": Control.SIZE_EXPAND_FILL,
+					"horizontal_scroll_mode": ScrollContainer.SCROLL_MODE_DISABLED
+				}, [
+					control("column", "category_list", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL}, category_controls)
+				]),
+				button("licences", "Licences")
+			]),
+			control("control", "options_pane", {
+				"custom_minimum_size": Vector2(360, 232),
+				"size_flags_horizontal": Control.SIZE_EXPAND_FILL, "size_flags_vertical": Control.SIZE_EXPAND_FILL
+			}, [
+				control("tabs", "categories", {}, category_pages),
+				control("label", "no_category", {"text": "Select a category."}),
+				control("label", "no_matches", {"text": "No matching stock options."})
+			])
+		]),
 		control("label", "save_error", {"autowrap_mode": TextServer.AUTOWRAP_WORD_SMART}),
-		control("row", "", {}, [
-			button("licences", "Licences"),
+		control("row", "options_footer", {}, [
 			control("control", "", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
-			button("save", "Save"),
-			button("cancel", "Cancel")
+			control("button", "save", {"text": "Save", "custom_minimum_size": Vector2(112, 0)}),
+			control("button", "cancel", {"text": "Cancel", "custom_minimum_size": Vector2(112, 0)}),
+			control("control", "", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL})
 		])
 	]
 

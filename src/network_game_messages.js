@@ -192,6 +192,15 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  }
  const playerList=major===10&&[1,2,3].includes(minor);
  const objectUpdates=major===5&&minor===1;
+ if(major===5&&minor===8){
+  // Original 7a70c0 reads a client object ID and one BOOL. It accepts
+  // unread trailing data but rejects an overflow before reaching the setter.
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw new Error('Invalid native placeable highlight streams');
+  const objectId=reader.readObjectIdClient(),admitted=reader.readBool()!==0;
+  if(reader.messageReadOverflow()||errors.length)throw new Error('Invalid native placeable highlight fields');
+  return{kind:'placeable-highlight-admission',major,minor,objectId,admitted};
+ }
  const dialog=major===20&&[1,2,4,5].includes(minor);
  const inventoryResult=major===12&&(minor>=1&&minor<=10||minor===14);
  if(major===27&&minor>=2&&minor<=6){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw new Error('Invalid native examination streams');const value=readNetworkExamine(r,minor,incomingBuild);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw new Error('Invalid native examination fields');return{...value,major,minor};}

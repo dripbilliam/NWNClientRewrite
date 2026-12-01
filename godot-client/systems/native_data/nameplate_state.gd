@@ -72,6 +72,17 @@ static func project(object: Dictionary,controlled: int,text) -> Dictionary:
 	# Door/trigger vtable+220 is the original no-op766a60. Selection/highlight
 	# remains available; those classes do not publish this world-name caption.
 	return {"id":id,"available":type in [5,6,9] and not object.is_empty() and not object.get("replicationRemoved",false) and not object.get("destroyed",false) and not str(caption.text).is_empty(),"creature":creature,"name":name,"condition":condition,"caption":caption,"caption_color":Color.WHITE,"override_mode":mode,"portrait":portrait,"color":color,"condition_color":injury_color(level),"damage_level":level}
+static func permits_caption(row: Dictionary,tab: bool) -> bool:
+	# Stock Object+0x120 starts at 0xf (0x1407619d1). Generic update
+	# 0x140782901 writes the first received DWORD, retained as field26c.
+	var received: Dictionary=row.get("replicated",{}).get("light",{})
+	# The same block's BOOL feeds Object+0x11c; stock initializes it to 1.
+	if received.get("field264",true)!=true:return false
+	var flags: Variant=received.get("field26c",15)
+	var mask:=8 if tab else 4
+	if flags is int:return (flags&mask)!=0
+	return flags is float and is_finite(flags) and floor(flags)==flags and flags>=-2147483648.0 and flags<=4294967295.0 and (int(flags)&mask)!=0
+
 static func visible_ids(ids: Array,rows: Dictionary,hovered: int=-1) -> Array:
 	var output: Array=[]
 	for raw_id in ids:

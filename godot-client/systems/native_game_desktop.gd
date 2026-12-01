@@ -799,6 +799,16 @@ func assign(index: int,binding: Dictionary) -> void:
 	if index<0 or index>=36: return
 	var button: Dictionary=item_binding(binding) if int(binding.get("type",0))==1 else FeatRadial.binding(int(binding.intParam),int(binding.get("auxiliary",(int(binding.intParam)>>16)&65535))) if int(binding.get("type",0))==4 else binding
 	command({"kind":"native-quickbar-assign","index":index,"button":button})
+func swap_quickbar_slots(source: int, target: int) -> void:
+	if quickbar.quickbar_lock_slots or source == target or source < 0 or target < 0:
+		return
+	if source >= quick_bindings.size() or target >= quick_bindings.size() or source >= 36 or target >= 36:
+		return
+	var source_binding: Dictionary = quick_bindings[source]
+	var target_binding: Dictionary = quick_bindings[target]
+	assign(target, source_binding)
+	assign(source, target_binding)
+
 func activate(binding: Dictionary,source_index: int=-1) -> void:
 	if source_index>=0 and (source_index>=quick_bindings.size() or quick_bindings[source_index]!=binding):return
 	var shortcut_index:=source_index if source_index>=0 else quick_bindings.find(binding)
@@ -1085,7 +1095,8 @@ func input_request(message: Dictionary) -> void:
 		"quickbar-clear":
 			if int(message.quickbarId)==quickbar.quickbar_id: assign(int(message.index),{"type":0})
 		"quickbar-move":
-			if int(message.quickbarId)==quickbar.quickbar_id and int(message.sourceIndex)>=0 and int(message.sourceIndex)<quick_bindings.size() and int(message.sourceIndex)!=int(message.index): assign(int(message.index),quick_bindings[int(message.sourceIndex)]); assign(int(message.sourceIndex),{"type":0})
+			if int(message.quickbarId) == quickbar.quickbar_id:
+				swap_quickbar_slots(int(message.sourceIndex), int(message.index))
 		"quickbar-assign":
 			if int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)) and book.rows[int(message.entryId)].canDrag: assign(int(message.index),book.rows[int(message.entryId)].binding)
 		"sheet-assign":
@@ -1648,8 +1659,9 @@ func radial_select(message: Dictionary) -> void:
 			"rest": request_rest()
 			"examine":
 				var selected_object: Dictionary=objects.get(radial_target,{})
+				var selected_type: Variant=selected_object.get("objectType")
 				if (selected_object.get("id") == radial_target and selected_object.get("areaId") == area_id
-						and selected_object.get("objectType") in [5,6,7,9,10]
+						and CreatureRadial.integer(selected_type,10) and int(selected_type) in [5,6,7,9,10]
 						and not selected_object.get("replicationRemoved",false) and not selected_object.get("destroyed",false)):
 					command({"kind":"examine","targetId":radial_target})
 			"interact": command({"kind":"interact","targetId":radial_target,"action":item.interaction})
@@ -1700,7 +1712,8 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or radial.blocks_pointer(point): return true
-	for view in [quickbar,sheet,book,journal,area_map,players,level_up]:
+	if quickbar.blocks_pointer(point): return true
+	for view in [sheet,book,journal,area_map,players,level_up]:
 		if view.visible and view.get_global_rect().has_point(point): return true
 	return false
 func _unhandled_key_input(event: InputEvent) -> void:

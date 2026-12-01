@@ -5,13 +5,30 @@ const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
 static func definition(combined_backpack_available: bool=false) -> Array:
-	var enhancements: Array=[]
+	var enhancements: Array=[label("Enhancements")]
 	if combined_backpack_available:
 		enhancements.append(check("combined_backpack_toggle","Show all backpack pages in one window"))
 		enhancements.append(control("row","",{},[label("Container and corpse loot"),choice("loot_placement",["Docked","Floating","Inline beside equipment"],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]))
 	enhancements.append(check("drawer_context_menu_toggle","Use drawer-style context menus"))
-	return [control("tabs","tabs",{"custom_minimum_size":Vector2(550,480)},[
-		control("scroll","graphics",{"name":"Graphics","horizontal_scroll_mode":ScrollContainer.SCROLL_MODE_DISABLED},[control("column","",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL},[
+	enhancements.append(control("row","",{},[
+		label("Visible quickbar banks"),
+		choice("quickbar_banks_select",[["One",1],["Two",2],["Three",3]],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})
+	]))
+	enhancements.append(check("quickbar_side_by_side_toggle","Arrange quickbar banks side by side"))
+	enhancements.append(control("row","",{},[
+		label("Quickbar key labels"),
+		choice("quickbar_labels_select",[["Always show",1],["Occupied slots only",0]],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})
+	]))
+	enhancements.append(control("row","",{},[
+		label("Quickbar scale"),
+		control("number","quickbar_scale_control",{"min_value":50.0,"max_value":200.0,"step":1.0,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})
+	]))
+	enhancements.append(check("quickbar_lock_slots_toggle","Lock quickbar slots"))
+	enhancements.append(check("quickbar_position_lock_toggle","Lock quickbar position"))
+	enhancements.append(control("button","quickbar_position_reset",{"text":"Reset quickbar positions","size_flags_horizontal":Control.SIZE_SHRINK_BEGIN}))
+	return [control("column","sections",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"size_flags_vertical":Control.SIZE_EXPAND_FILL},[
+		control("column","graphics",{"name":"Graphics"},[
+			label("Graphics"),
 			control("row","fov_row",{},[label("Vertical field of view"),control("label","fov_value",{"custom_minimum_size":Vector2(45,0)}),button("fov_reset","Original")]),
 			label("Creature shadows"),choice("creature_shadow_select",[["All creatures",2],["Controlled creature",1],["Off",0]]),
 			control("row","",{},[label("Gamma (2.2 is neutral)"),control("number","gamma_control",{"min_value":GammaPreference.MINIMUM,"max_value":GammaPreference.MAXIMUM,"step":GammaPreference.STEP,"value":GammaPreference.DEFAULT,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
@@ -25,8 +42,9 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 			label("When off, particles pass through scenery."),label("Blood effects"),
 			choice("gore_select",VIOLENCE_LABELS),
 			check("compact_scenery_toggle","Compact scenery (experimental)"),
-			label("Uses fewer scene nodes.\nApplies when the next area loads.")])]),
+			label("Uses fewer scene nodes.\nApplies when the next area loads.")]),
 		control("column","diagnostics",{"name":"Performance"},[
+			label("Performance"),
 			check("profile_toggle","Detailed frame profiling"),
 			label("Profiling has overhead. Timings are saved to the session log.\nCPU spans and asynchronous GPU timings overlap."),
 			check("show_blockers_toggle","Show invisible blockers (diagnostic)"),
@@ -34,8 +52,9 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 				["Full scan",0],["5 NWN units",5],["10 NWN units",10],["20 NWN units",20],["40 NWN units",40]],
 				{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL,"tooltip_text":"Grid size for finding collision candidates during movement prediction. Collision distances stay the same."})]),
 			button("entity_inspector_button","Entity inspector…"),
-			control("rich","performance",{"custom_minimum_size":Vector2(520,360),"size_flags_vertical":Control.SIZE_EXPAND_FILL})]),
-		control("scroll","interface",{"name":"Interface","horizontal_scroll_mode":ScrollContainer.SCROLL_MODE_DISABLED},[control("column","",{},[
+			control("rich","performance")]),
+		control("column","interface",{"name":"Interface"},[
+			label("Interface"),
 			check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
 			check("inventory_click_pickup_toggle","Click to pick up and place inventory items"),
 			control("row","",{},[label("Inventory background"),choice("inventory_background_select",["Installed artwork","Adjustable","Classic opaque"],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),
@@ -46,5 +65,5 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 			label("Radial submenu previews"),choice("radial_submenu_mode",["Off","Hovered branch","All branches"]),
 			label("Radial action text"),choice("radial_text_mode",["Off","Hovered action","All actions"]),
 			check("radial_hide_icons","Hide radial icons"),check("radial_text_in_center","Radial text in center"),check("radial_center_align_text","Center-align radial text"),
-			check("radial_screen_center","Open radial at screen center"),check("radial_left_mirror","Left button mirrors right in radial menus")])]),
+			check("radial_screen_center","Open radial at screen center"),check("radial_left_mirror","Left button mirrors right in radial menus")]),
 		control("column","enhancements",{"name":"Enhancements"},enhancements)])]

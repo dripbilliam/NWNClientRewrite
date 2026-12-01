@@ -45,14 +45,14 @@ var _stock_normal: Dictionary={}
 	set(value):
 		albedo_color=value
 		if uses_godot_surface(): set_shader_parameter("native_godot_color",value)
-		else: set_shader_parameter("native_diffuse",Policy.linear_rgb([value.r,value.g,value.b]))
+		else: set_shader_parameter("native_diffuse",Policy.linear_color(value))
 		set_shader_parameter("native_alpha",value.a)
 @export var emission:=Color.BLACK:
 	set(value):
 		emission=value
 		var raw:=value.linear_to_srgb()
 		if uses_godot_surface(): set_shader_parameter("native_godot_emission",raw)
-		else: set_shader_parameter("native_emission",Policy.linear_rgb([raw.r,raw.g,raw.b]))
+		else: set_shader_parameter("native_emission",Policy.linear_color(raw))
 @export var emission_enabled:=false:
 	set(value): emission_enabled=value; set_shader_parameter("native_emission_enabled",value)
 @export var transparency:=BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -157,9 +157,9 @@ func _bind_stock_vertex_parameters() -> void:
 	var live_scene:=_stock_vertex_light.has("scene_texture")
 	var gamma: bool=live_scene or _stock_vertex_light.scene.gamma
 	set_shader_parameter("stock_vertex_material_ambient",ambient_color if gamma else _stock_vertex_light.raw_ambient)
-	set_shader_parameter("stock_vertex_material_diffuse",Policy.linear_rgb([albedo_color.r,albedo_color.g,albedo_color.b]) if gamma else Vector3(albedo_color.r,albedo_color.g,albedo_color.b))
+	set_shader_parameter("stock_vertex_material_diffuse",Policy.linear_color(albedo_color) if gamma else Vector3(albedo_color.r,albedo_color.g,albedo_color.b))
 	var raw: Vector3=_stock_vertex_light.raw_emission
-	set_shader_parameter("stock_vertex_material_emission",Policy.linear_rgb([raw.x,raw.y,raw.z]) if gamma else raw)
+	set_shader_parameter("stock_vertex_material_emission",Policy.linear_vector(raw) if gamma else raw)
 	set_shader_parameter("stock_vertex_static",part.static_lighting)
 	set_shader_parameter("stock_vertex_uv_basis",part.uv_basis)
 	set_shader_parameter("stock_vertex_discard",float(part.discard))

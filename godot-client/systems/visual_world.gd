@@ -28,6 +28,8 @@ var reused_selection_calls:=0
 var selection_context_peak:=0
 var selection_contexts: Array=[]
 var selection_ports: Dictionary={}
+var phase_admission_cache_enabled:=false
+var phase_admissions: Dictionary={}
 var competing_ports: Dictionary={}
 var compiled_snapshot:=OS.get_cmdline_user_args().has("--visual-snapshot=compiled") or OS.get_environment("NWN_VISUAL_SNAPSHOT")=="compiled"
 var compiled_snapshot_available:=ClassDB.class_exists("NwnParticleKernel") and ClassDB.class_has_method("NwnParticleKernel","visual_snapshot")
@@ -122,6 +124,7 @@ func _begin(entry: Dictionary) -> void:
 	var runtime := Runtime.new()
 	add_child(runtime)
 	entry.runtime = runtime
+	if int(entry.privateToken)==0: phase_admissions.erase(int(entry.actor))
 	entry.binding = host(entry.actor,entry.privateToken)
 	runtime.configure(self, entry.id, entry.definition)
 	runtime.begin()
@@ -135,8 +138,10 @@ func _index_effect(entry: Dictionary) -> void:
 	var tokens: Dictionary=actor_effects[actor]
 	if not tokens.has(token): tokens[token]=[]
 	tokens[token].append(entry)
+	if token==0: phase_admissions.erase(actor)
 func _unindex_effect(entry: Dictionary) -> void:
 	var actor:=int(entry.actor); var token:=int(entry.privateToken)
+	if token==0: phase_admissions.erase(actor)
 	if not actor_effects.has(actor): return
 	var tokens: Dictionary=actor_effects[actor]
 	if not tokens.has(token): return
@@ -145,18 +150,20 @@ func _unindex_effect(entry: Dictionary) -> void:
 		if is_same(members[index],entry): members.remove_at(index); break
 	if members.is_empty(): tokens.erase(token)
 	if tokens.is_empty(): actor_effects.erase(actor)
-func _member_entries(actor: int,token: int) -> Array:
+func _member_entries(actor: int,token: int,snapshot: bool=true) -> Array:
 	if not indexed_membership: return entries.values()
 	if not actor_effects.has(actor): return []
 	# Snapshot entry references before callbacks. This preserves physical list
 	# order and old filter behavior when selection causes reentrant retirement.
 	var members: Array=actor_effects[actor].get(token,[])
-	return members.duplicate()
+	return members.duplicate() if snapshot else members
 func select_actor(actor: int,token: int = 0) -> void:
 	var began:=SelectionTiming.begin(); _select_actor(actor,token); SelectionTiming.finish("effect_selection_total",began)
-func _select_actor(actor: int,token: int) -> void:
+func _select_actor(actor: int,token: int,program_type: int = -1) -> void:
 	var setup:=SelectionTiming.begin()
 	var snapshot: Variant=_selection_snapshot(actor,token) if compiled_snapshot else null
+	if program_type>=0 and phase_admission_cache_enabled and (snapshot==null or snapshot.is_empty()):
+		snapshot=_phase_admission(actor,token)
 	if snapshot!=null and snapshot.has("error"):
 		compiled_snapshot_failures+=1;push_error("Native visual snapshot failed: "+str(snapshot.error));SelectionTiming.finish("effect_selection_setup",setup);return
 	var prepared: bool=snapshot!=null and not snapshot.is_empty()
@@ -185,11 +192,13 @@ func _select_actor(actor: int,token: int) -> void:
 			"start": func(state): runtime_for.call(state).clock.start(),
 			"stop": func(state, requested): runtime_for.call(state).clock.stop(requested)}
 	var types: Variant
-	if prepared: types=snapshot.types
+	if program_type >= 0: types=[program_type]
+	elif prepared: types=snapshot.types
 	else:
 		types={}
 		for state in states: types[int(state.programType10d) & 255] = true
 	SelectionTiming.finish("effect_selection_setup",setup)
+	if SelectionTiming.enabled: SelectionTiming.count("count_effect_selection_type_dispatches",types.size())
 	for type in types:
 		var began:=SelectionTiming.begin()
 		if compiled_selection and compiled_selection_available:
@@ -201,6 +210,9 @@ func _select_actor(actor: int,token: int) -> void:
 			Selection.select({"id": actor, "suppressed108": 0, "visuals80": states}, type, p)
 		SelectionTiming.finish("effect_selection_core",began)
 	if reused_selection_setup: selection_contexts.pop_back()
+
+func _phase_admission(_actor: int,_token: int) -> Variant:
+	return null
 
 func _selection_snapshot(_actor: int,_token: int) -> Dictionary:
 	# Custom owners/bound callbacks retain the general imperative setup path.
@@ -282,10 +294,14 @@ func detach_competing(current: Dictionary) -> void:
 	SelectionTiming.finish("effect_competing_selection",began)
 	if reused_selection_setup: selection_contexts.pop_back()
 
+func _type_scoped_phase_selection() -> bool:
+	return false
+
 func _process(delta: float) -> void:
 	if closed:
 		return
 	var profiling := SelectionTiming.enabled
+	var type_scoped := _type_scoped_phase_selection()
 	# Match the retained local presenter: active entries first, retiring entries
 	# second; select after each individual phase update, preserving list order.
 	for retiring in [false, true]:
@@ -331,7 +347,15 @@ func _process(delta: float) -> void:
 			if profiling:
 				SelectionTiming.finish("effect_visual_clock_ms", phase_started)
 				if runtime.clock.last_native_quiet: SelectionTiming.count("count_effect_native_quiet_clocks",1)
-			select_actor(entry.actor,entry.privateToken)
+			# Stock 767240 selects the current entry's type after its clock.
+			# If the clock replaced or retired this entry, keep the existing
+			# owner refresh and do not read state from the displaced runtime.
+			if type_scoped and is_instance_valid(runtime) and is_same(entries.get(id),entry) and is_same(entry.runtime,runtime):
+				var selection_started := SelectionTiming.begin()
+				_select_actor(entry.actor,entry.privateToken,_selection_type(runtime.state))
+				SelectionTiming.finish("effect_selection_total",selection_started)
+			else:
+				select_actor(entry.actor,entry.privateToken)
 			if profiling: phase_started = SelectionTiming.begin()
 			_status(entry, "phase")
 			if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
@@ -408,6 +432,7 @@ func close() -> void:
 	set_process(false)
 	for id in entries.keys(): _forget(id, "retired")
 	actor_effects.clear()
+	phase_admissions.clear()
 	for row in models.values().duplicate(): release_model(row.model)
 	models.clear()
 	cache.clear()

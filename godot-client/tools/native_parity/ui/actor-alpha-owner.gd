@@ -74,14 +74,14 @@ func snapshot() -> Dictionary:
 	var states: Dictionary={}
 	for index in models:states[index]=models[index].snapshot()
 	return {"enabled":true,"closed":closed,"models":states,"endpoints":endpoints.size(),"failure":failure,"attachment_propagation":"explicit model list; native child flag mapping pending","generic_static_support":false}
-func set_vector(channel: int,value: Variant,model_indices: Array=[0]) -> bool:
+func set_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:
 	if closed or channel<0 or channel>=5 or value!=null and State.vector_input(value)==null:return false
 	var selected: Array=[]
 	for index in model_indices:
 		if not index is int or not models.has(index):return false
 		selected.append(models[index])
 	for state in selected:
-		if closed or not state.set_vector(channel,value):return false
+		if closed or not state.set_vector(channel,value,request_glow):return false
 	return true
 func set_presentation_draw_enabled(value: bool,model_indices: Array=[0]) -> bool:
 	if closed:return false

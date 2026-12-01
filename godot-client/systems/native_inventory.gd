@@ -117,7 +117,7 @@ func update_inventory(raw: Dictionary) -> void:
 	var old_container:=int(containers.get("C",INVALID)); var old_inventories:=inventories; inventories={}; containers={}; store=raw.get("store",{}) if raw.get("store") is Dictionary else {}
 	for row in raw.get("inventories",[]):
 		var channel:=str(row[0])
-		if window_role=="primary" and channel in ["I","R","C","M"]:inventories[channel]=row[1]
+		if window_role=="primary" and channel in ["I","R","C","M","A","B"]:inventories[channel]=row[1]
 		elif window_role=="alternate" and channel in ["i","r","c"]:inventories[channel.to_upper()]=row[1]
 	for row in raw.get("containers",[]):
 		if str(row[0])==("C" if window_role=="primary" else "c"):containers["C"]=int(row[1])
@@ -173,6 +173,15 @@ func store_command(message: Dictionary) -> void:
 	if operation in ["buy","sell","identify"]:
 		var row:=valid_item(message)
 		if row.is_empty() or row.pending or pending.has(int(row.itemId)) or int(row.get("price",-1))<0: return
+		if not (row.channel=="M" if operation=="buy" else row.channel in ["R","I"]): return
+		if message.has("destination") or message.has("x") or message.has("y"):
+			var x: Variant=message.get("x")
+			var y: Variant=message.get("y")
+			if operation!="buy" or window_role!="primary" or displayed_owner()!=controlled_id or message.get("destination")!="backpack": return
+			if not x is int or not y is int or not ui.store_panel.purchase_fits(row,Vector2i(x,y),page): return
+			# Store Buy resolves the default recipient to the current player on the server.
+			value.x=x
+			value.y=y
 		value.itemId=int(row.itemId)
 		pending[value.itemId]={"at":Time.get_ticks_msec(),"operation":"store-"+operation}; signature=""
 	elif operation=="page": value.page=int(message.page)

@@ -3,6 +3,7 @@ const NativeSurface=preload("res://systems/native_data/tile_surface.gd")
 const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
 const TransitionTargets=preload("res://systems/native_render/transition_targets.gd")
 const HighlightPalette=preload("res://systems/native_data/highlight_palette.gd")
+const SelectionHighlight=preload("res://systems/native_render/selection_highlight.gd")
 const WALK_LAYER:=1
 const TARGET_LAYER:=2
 
@@ -16,32 +17,54 @@ var legacy_marked: Dictionary={}
 var whole_character_highlight_enabled:=OS.get_cmdline_user_args().has("--highlight=whole-character")
 var native_highlight_enabled:=whole_character_highlight_enabled or OS.get_cmdline_user_args().has("--highlight=native-bounds")
 var native_highlight
+var _retained_gpu_highlight_default:=false
 var highlight_camera: Camera3D
 var hilite_enabled:=true
 var hilite_glow:=true
 var hilite_palette: Dictionary={}
+var _hover_hilite_color: Variant
+var _tab_hilite_color: Variant
 var hilite_controlled_id:=-1
+var _live_targets:=false
+var _eligible_dirty:=true
+var _eligible_targets: Array=[]
+var _tab_discovery_targets: Array=[]
+var _overlay_targets: Array=[]
+var _tab_blocked_targets: Dictionary={}
+var _tab_only_targets: Dictionary={}
+var _tab_hidden_targets: Dictionary={}
+var _tab_candidates: Array=[]
+var _tab_candidate_source: Array=[]
+var _tab_candidates_dirty:=true
+var _tab_retained_placeable:=false
 
 func set_hilite_enabled(enabled: bool) -> void:
 	if not enabled and hilite_enabled:
 		# Clear the current Gob pass before closing admission. Discovery,
 		# picking and the separately published trigger surface stay active.
 		mark([], -1, false)
+		if native_highlight!=null:native_highlight.clear_effect_highlights()
 	hilite_enabled=enabled
 func set_hilite_glow(enabled: bool) -> void:
 	hilite_glow=enabled
 	if native_highlight!=null:native_highlight.set_glow_enabled(enabled)
-func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bool,glow: bool,colors: Dictionary=HighlightPalette.DEFAULTS) -> void:
+func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bool,glow: bool,colors: Dictionary=HighlightPalette.DEFAULTS,channel_colors: Dictionary={}) -> void:
+	_live_targets=true
+	_eligible_dirty=true
 	if not native_highlight_enabled:
-		# Live sessions use the selected whole-body presentation. The diagnostic
-		# flags still choose their specific renderer before an owner is created.
-		whole_character_highlight_enabled=true
+		_retained_gpu_highlight_default=SelectionHighlight.retained_gpu_available()
+		whole_character_highlight_enabled=not _retained_gpu_highlight_default
 		native_highlight_enabled=true
 	set_hilite_enabled(enabled)
 	set_hilite_glow(glow)
 	for role: String in colors:
 		hilite_palette[role]=HighlightPalette.color(colors[role])
 	configure_highlight_assets(assets,catalog,pool)
+	set_hilite_channel_colors(channel_colors.get(HighlightPalette.HOVER),channel_colors.get(HighlightPalette.TAB))
+
+func set_effect_highlight(id: int,instance: Node3D,value: Variant) -> bool:
+	if not is_instance_valid(instance) or native_owners.get(id)!=instance or native_highlight==null:return false
+	return native_highlight.set_effect_highlight(id,instance,value if hilite_enabled else null)
 
 func set_hilite_color(role: String, color: Color) -> void:
 	if hilite_palette.get(role)==color: return
@@ -51,6 +74,16 @@ func set_hilite_color(role: String, color: Color) -> void:
 		var target_role:=_highlight_role(id,row)
 		if target_role==role or _highlight_pointer_role(target_role,row)==role:
 			_register_highlight(id,row,native_owners.get(id))
+
+func set_hilite_channel_colors(hover: Variant, tab: Variant) -> void:
+	var next_hover: Variant=hover if hover is Color else null
+	var next_tab: Variant=tab if tab is Color else null
+	if _hover_hilite_color==next_hover and _tab_hilite_color==next_tab: return
+	_hover_hilite_color=next_hover
+	_tab_hilite_color=next_tab
+	# Keep the current owners and presentation membership on preference changes.
+	for id: int in native_owners.keys():
+		_register_highlight(id,entities.get(id,{}),native_owners.get(id))
 
 func set_hilite_controlled_id(id: int) -> void:
 	if hilite_controlled_id==id: return
@@ -77,20 +110,25 @@ func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
 	_ensure_native_highlight();native_highlight.configure_assets(assets,catalog,pool)
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
-	native_highlight=(preload("res://tools/native_parity/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else preload("res://systems/native_render/selection_highlight.gd").new());add_child(native_highlight)
+	native_highlight=(preload("res://tools/native_parity/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default));add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
 	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
+	if instance is TransitionTargets.Target:
+		instance.set_highlight_color(_hover_hilite_color)
+		return
 	if not native_highlight_enabled:return
 	_ensure_native_highlight()
 	var role:=_highlight_role(id,row)
+	var tab_color: Variant
+	var hover_color: Variant
 	if hilite_palette.has(role):
 		var override: Variant=row.get("hilite_override")
-		var tab_color: Color=override if override is Color else hilite_palette[role]
-		var hover_color: Color=override if override is Color else hilite_palette[_highlight_pointer_role(role,row)]
-		native_highlight.register_entity(id,row,instance,tab_color,hover_color)
-	else:
-		native_highlight.register_entity(id,row,instance)
+		tab_color=override if override is Color else hilite_palette[role]
+		hover_color=override if override is Color else hilite_palette.get(_highlight_pointer_role(role,row),tab_color)
+	elif _tab_hilite_color!=null and _hover_hilite_color==null:
+		hover_color=Color.from_string(str(row.get("color","#55ddff")),Color.CYAN)
+	native_highlight.register_entity(id,row,instance,_tab_hilite_color if _tab_hilite_color!=null else tab_color,_hover_hilite_color if _hover_hilite_color!=null else hover_color)
 var overlays: Dictionary = {}
 var original_overlays: Dictionary = {}
 var cpu_faces: Dictionary = {}
@@ -100,6 +138,7 @@ var native_bodies: Dictionary={}
 var stats := {"entities": 0, "bound_meshes": 0, "particle_materials": 0, "colliders": 0, "target_colliders":0,"walkmesh_colliders":0,"native_shape_builds":0,"native_shape_hits":0,"missing_bindings": 0, "particle_errors": 0, "importer_geometries": 0, "runtime_geometry_reads": 0, "preparation_ms": 0.0}
 
 func configure(room: Node, metadata: Dictionary, state: GLTFState = null) -> void:
+	_eligible_dirty=true
 	var began := Time.get_ticks_usec()
 	_index(room)
 	if state != null:
@@ -140,6 +179,9 @@ func configure(room: Node, metadata: Dictionary, state: GLTFState = null) -> voi
 func forget_entity(id: int) -> bool:
 	if native_highlight!=null:native_highlight.forget(id)
 	if not entities.has(id): return false
+	_eligible_dirty=true
+	_set_tab_blocked(id,false)
+	_set_tab_only(id,false)
 	var was_native:=native_owners.has(id)
 	if was_native:
 		stats.bound_meshes-=parts.get(id,[]).size()
@@ -161,6 +203,7 @@ func forget_entity(id: int) -> bool:
 	return true
 
 func adopt_entities(source, ids: Array) -> void:
+	_eligible_dirty=true
 	for id in ids:
 		entities[id] = source.entities[id]
 		parts[id] = source.parts[id]
@@ -271,7 +314,85 @@ func _collision(mesh: MeshInstance3D, id: int,layer: int=WALK_LAYER) -> void:
 	stats.colliders += 1
 
 func eligible_ids() -> Array:
-	return entities.keys().filter(func(id): return entities[id].get("eligible", false) and bounds.has(id))
+	# Live ownership changes enter through register_native and forget_entity.
+	# Playback inspection can edit eligibility directly and remains uncached.
+	if not _live_targets:
+		return entities.keys().filter(func(id): return entities[id].get("eligible", false) and bounds.has(id))
+	if _eligible_dirty:
+		var next: Array=[]
+		var tab_targets: Array=[]
+		for id in entities:
+			if not bounds.has(id):continue
+			var row: Dictionary=entities[id]
+			var selectable: bool=row.get("eligible",false)
+			if selectable:next.append(id)
+			# 7db2f0 only registers object Gobs. Type7 regions are activated
+			# separately by pointer-hit 6f2830 and DM Show Triggers 847b60.
+			if int(row.get("type",0)) in [5,6,9,10] and (selectable or _tab_only_targets.has(id)):
+				tab_targets.append(id)
+		next.make_read_only()
+		tab_targets.make_read_only()
+		_eligible_targets=next
+		_tab_discovery_targets=tab_targets
+		_eligible_dirty=false
+	return _eligible_targets
+
+func _set_tab_only(id: int,tab_only: bool) -> void:
+	if _tab_only_targets.has(id)==tab_only:return
+	if tab_only:_tab_only_targets[id]=true
+	else:_tab_only_targets.erase(id)
+	_eligible_dirty=true
+
+func _set_tab_blocked(id: int,blocked: bool) -> void:
+	if _tab_blocked_targets.has(id)==blocked:return
+	if blocked:_tab_blocked_targets[id]=true
+	else:_tab_blocked_targets.erase(id)
+	_tab_candidates_dirty=true
+
+func set_tab_reveal_phase(id: int,instance: Node3D,phase: int) -> void:
+	if not is_instance_valid(instance):return
+	if phase!=0:
+		clear_tab_reveal(id)
+		return
+	var owner_id:=instance.get_instance_id()
+	if _tab_hidden_targets.get(id,-1)==owner_id:return
+	_tab_hidden_targets[id]=owner_id
+	_tab_candidates_dirty=true
+
+func clear_tab_reveal(id: int) -> void:
+	if _tab_hidden_targets.erase(id):_tab_candidates_dirty=true
+
+func clear_tab_reveal_scope() -> void:
+	if _tab_hidden_targets.is_empty():return
+	_tab_hidden_targets.clear()
+	_tab_candidates_dirty=true
+
+func tab_latched(id: int,instance: Node3D) -> bool:
+	return native_owners.get(id)==instance and native_highlight!=null and native_highlight.tab_latched(id)
+
+func tab_eligible_ids() -> Array:
+	var candidates:=eligible_ids()
+	if _live_targets:candidates=_tab_discovery_targets
+	if _tab_blocked_targets.is_empty() and _tab_hidden_targets.is_empty():return candidates
+	if not _tab_candidates_dirty and is_same(candidates,_tab_candidate_source):return _tab_candidates
+	var current: Array=[]
+	_tab_retained_placeable=false
+	for id in candidates:
+		if _tab_hidden_targets.has(id):
+			var instance: Node3D=native_owners.get(id)
+			if is_instance_valid(instance) and _tab_hidden_targets[id]==instance.get_instance_id():continue
+		if not _tab_blocked_targets.has(id):
+			current.append(id)
+		elif native_highlight!=null and int(entities[id].get("type",0))==9 and native_highlight.tab_latched(id):
+			# Stock area walker 7db2f0 leaves an already set placeable
+			# shade alone when its admission BOOL clears during a hold.
+			current.append(id)
+			_tab_retained_placeable=true
+	current.make_read_only()
+	_tab_candidates=current
+	_tab_candidate_source=candidates
+	_tab_candidates_dirty=false
+	return current
 
 func label_position(id: int) -> Vector3:
 	if native_owners.has(id) and is_instance_valid(native_owners[id]): bounds[id]=native_owners[id].global_transform*native_bounds[id]
@@ -287,12 +408,26 @@ func nameplate_position(id: int,camera_position: Vector3) -> Vector3:
 func register_native(id: int,row: Dictionary,instance) -> bool:
 	# Master replication/render state stays in live_world. This native registry
 	# owns only current selection targets; scenery gets no per-mesh bodies/maps.
-	if id<0 or not row.get("eligible",false): return forget_entity(id) if id>=0 else false
+	if id<0 or not (row.get("eligible",false) or row.get("tab_only",false)): return forget_entity(id) if id>=0 else false
 	if native_owners.get(id)==instance:
-		var changed: bool=entities[id]!=row; entities[id]=row
-		if changed:_register_highlight(id,row,instance)
+		var prior: Dictionary=entities[id]
+		var changed:=prior!=row
+		if prior.get("type")!=row.get("type"):
+			_eligible_dirty=true
+		if prior.get("eligible",false)!=row.get("eligible",false):
+			_eligible_dirty=true
+			for body in native_bodies.get(id,[]):
+				if is_instance_valid(body):body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0
+		entities[id]=row
+		_set_tab_blocked(id,not row.get("tab_admitted",true))
+		_set_tab_only(id,row.get("tab_only",false))
+		if changed:
+			_overlay_targets=[]
+			_register_highlight(id,row,instance)
 		return changed
 	forget_entity(id); entities[id]=row; parts[id]=[]; entity_nodes[id]=[]; native_owners[id]=instance; native_bodies[id]=[]
+	_set_tab_blocked(id,not row.get("tab_admitted",true))
+	_set_tab_only(id,row.get("tab_only",false))
 	var local_box:=AABB(); var has_box:=false
 	var surfaces: Array=instance.meshes.duplicate(); var hidden: Variant=instance.get("pick_surfaces")
 	if hidden is Array: surfaces.append_array(hidden)
@@ -312,7 +447,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		elif mesh!=null: local_bounds=mesh.get_aabb()
 		if shape==null: continue
 		var anchor: Node3D=surface.get_meta("native_pick_anchor",surface)
-		var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER; body.collision_mask=0; body.set_meta("entity_id",id)
+		var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
 		var collider:=CollisionShape3D.new(); collider.shape=shape; body.add_child(collider); anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
 		if mesh!=null:
 			mesh.set_meta("entity_id",id); mesh.set_meta("collision_body",body)
@@ -321,6 +456,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		var box: AABB=instance.global_transform.affine_inverse()*anchor.global_transform*surface.get_meta("native_pick_bounds",local_bounds)
 		local_box=local_box.merge(box) if has_box else box; has_box=true
 	if id>=0 and has_box: native_bounds[id]=local_box; bounds[id]=instance.global_transform*local_box
+	_eligible_dirty=true
 	stats.entities=entities.size()
 	_register_highlight(id,row,instance)
 	return true
@@ -345,20 +481,33 @@ func register_walkmesh(surface) -> void:
 		var collider:=CollisionShape3D.new(); collider.shape=shapes[model]; body.add_child(collider); add_child(body)
 		body.position=tile.position; body.rotation.y=float(tile.get("rotation_y",int(tile.orientation)*PI/2)); stats.colliders+=1; stats.walkmesh_colliders+=1
 
+func note_highlight_edge(held: bool) -> void:
+	if native_highlight!=null:native_highlight.note_tab_edge(held)
+
+func mark_tab_hover(hovered: int) -> void:
+	if hilite_enabled and native_highlight!=null:
+		native_highlight.mark_hover(hovered)
+
 func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
+	if not tab_active and _tab_retained_placeable:
+		_tab_retained_placeable=false
+		_tab_candidates_dirty=true
 	if not hilite_enabled:return
 	if not native_highlight_enabled:
 		_mark_mesh_overlays(ids);marked=legacy_marked;return
 	_ensure_native_highlight()
-	native_highlight.mark(ids,hovered,tab_active)
+	native_highlight.mark(ids,hovered,tab_active,_tab_hidden_targets)
+	if _live_targets and is_same(ids,_overlay_targets):return
 	# Model-less trigger surfaces retain their separate region-presentation
 	# path. Native actor/door failures never fall back to coincident mesh replay.
 	var legacy: Array=[];var desired: Dictionary={}
 	for id in ids:
-		if not entities.has(id) or not entities[id].get("eligible",false):continue
+		var row: Dictionary=entities.get(id,{})
+		if not row.get("eligible",false) and not (tab_active and row.get("tab_only",false)):continue
 		desired[id]=true
 		if not native_owners.has(id) or int(entities[id].get("type",-1))==7:legacy.append(id)
 	_mark_mesh_overlays(legacy);marked=desired
+	_overlay_targets=ids if _live_targets and ids.is_read_only() else []
 func _mark_mesh_overlays(ids: Array) -> void:
 	var desired: Dictionary = {}
 	for id in ids:

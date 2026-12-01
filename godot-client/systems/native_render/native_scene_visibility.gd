@@ -7,9 +7,11 @@ const Fade = preload("res://tools/native_parity/visibility/reveal_fade.gd")
 const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const MAX_ENTITIES := 8192
+signal tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int)
 var _world: WeakRef
 var _scope: Dictionary = {}
 var _callbacks: Dictionary = {}
+var _scope_current_reads_only := false
 var _tiles: Array = [] # Aliases Root's existing canonical tile state.
 var _width := 0
 var _height := 0
@@ -25,7 +27,7 @@ var _closed := true
 var _issues: Array = []
 var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"publications":0,"publication_failures":0,"unavailable":0,"retired":0}
 
-static func scope_value(value: Variant) -> Dictionary:
+static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 	if not value is Dictionary: return {}
 	var connection: Variant = value.get("connection_epoch")
 	if not (connection is String and not connection.is_empty()) and not Tiles._integer(connection,0,4294967295): return {}
@@ -48,6 +50,11 @@ static func scope_value(value: Variant) -> Dictionary:
 	# Missing native identity is unavailable, never an invented lifetime0.
 	if not normalized[0][1]: return {}
 	result.controlled_lifetime = normalized
+	if read_only:
+		for row: Array in normalized:
+			row.make_read_only()
+		normalized.make_read_only()
+		result.make_read_only()
 	return result
 
 static func wire_scope(frame: Variant) -> Dictionary:
@@ -61,7 +68,7 @@ func _issue(reason: String, id: int = -1) -> Dictionary:
 
 func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Dictionary) -> Dictionary:
 	if not _closed: return _issue("visibility-owner-already-configured")
-	var normalized := scope_value(scope)
+	var normalized := scope_value(scope,true)
 	if not is_instance_valid(world) or normalized.is_empty(): return _issue("world-scope-unavailable")
 	if not Tiles._integer(area.get("width"),1,Tiles.MAX_TILES) or not Tiles._integer(area.get("height"),1,Tiles.MAX_TILES) or area.width * area.height > Tiles.MAX_TILES or not Tiles._integer(area.get("flags"),-2147483648,4294967295): return _issue("native-area-fields-unavailable")
 	if not area.get("states") is Array or area.states.size() != int(area.width) * int(area.height): return _issue("canonical-tiles-unavailable")
@@ -78,6 +85,7 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 	_stock_tile_grid = callbacks.get("stock_tile_grid") == true
 	_tiles = area.states
 	_callbacks = callbacks.duplicate()
+	_scope_current_reads_only = callbacks.get("scope_current_reads_only") == true
 	_serial = -1
 	_order = 0
 	_closed = false
@@ -86,7 +94,9 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 func _current() -> bool:
 	var world: Node = _world.get_ref() if _world != null else null
 	if _closed or not is_instance_valid(world): return false
-	var accepted: Variant = _callbacks.scope_current.call(_scope.duplicate(true))
+	# The owning bridge only compares the private, immutable scope.
+	var scope := _scope if _scope_current_reads_only else _scope.duplicate(true)
+	var accepted: Variant = _callbacks.scope_current.call(scope)
 	return accepted is bool and accepted and not _closed
 
 func _source_current(id: int, lifetime: Array) -> bool:
@@ -95,7 +105,7 @@ func _source_current(id: int, lifetime: Array) -> bool:
 	var desired: Variant = world.get("desired")
 	if not desired is Dictionary or not desired.has(id) or not desired[id] is Dictionary or not desired[id].get("object") is Dictionary: return false
 	var source: Dictionary = desired[id].object
-	return not source.get("replicationRemoved",false) and Tiles._integer(source.get("id"),0,4294967295) and int(source.id) == id and Tiles._integer(source.get("areaId"),0,4294967295) and int(source.areaId) == int(_scope.area_id) and Lifetime.token(source) == lifetime
+	return not source.get("replicationRemoved",false) and Tiles._integer(source.get("id"),0,4294967295) and int(source.id) == id and Tiles._integer(source.get("areaId"),0,4294967295) and int(source.areaId) == int(_scope.area_id) and Lifetime.matches(source,lifetime)
 
 func _record_current(id: int, record: Dictionary) -> bool:
 	return _records.has(id) and is_same(_records[id],record) and _source_current(id,record.lifetime)
@@ -125,11 +135,33 @@ func _update_active(id: int, record: Dictionary) -> void:
 	if record.opacity_pending != null or record.fade.status != record.fade.desired: _active[id] = true
 	else: _active.erase(id)
 
-func _immediate(id: int, record: Dictionary, revealed: bool) -> void:
+func _notify_tab_reveal_phase(id: int,record: Dictionary) -> void:
+	var instance:=_instance(record)
+	if instance!=null:tab_reveal_phase_changed.emit(id,record.lifetime,instance,int(record.fade.status))
+
+func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
+	var record: Dictionary=_records.get(id,{})
+	if record.is_empty() or record.lifetime!=lifetime or not _record_current(id,record):return
+	if value not in [0,1] or _instance(record)!=instance:return
+	match setter:
+		&"block765760":
+			record.revision+=1
+			record.field108=value
+		&"immediate765c80":
+			_immediate(id,record,value==1,false)
+		&"chunk9693d0":
+			_immediate(id,record,false,false)
+			_set_target(id,record,false,false)
+
+func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: bool=true) -> void:
 	if record.field104 == 1: return
+	var was_hidden: bool=record.fade.status==0
 	record.revision += 1
 	record.fade.status = int(revealed)
-	_publish(id,record,{"kind":"native_reveal_hooks","setter":"immediate765c80","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
+	# The effect/gore owner already publishes its draw commands. It shares the
+	# same A8/A9/B0 stores with the tile owner without another render publication.
+	if publish_render:
+		_publish(id,record,{"kind":"native_reveal_hooks","setter":"immediate765c80","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
 	if not _record_current(id,record): return
 	# Native stores A8 first, calls its existing scene/link hooks, then stores A9.
 	record.fade.desired = int(revealed)
@@ -138,21 +170,24 @@ func _immediate(id: int, record: Dictionary, revealed: bool) -> void:
 	if not _record_current(id,record) or record.revision != target_revision: return
 	if alpha == null:
 		record.opacity_pending = int(revealed)
+		record.opacity_pending_publish = publish_render
 		record.fade.opacity_word = null
 		_issue("immediate-target-alpha-unavailable",id)
 	else:
 		record.opacity_pending = null
 		record.fade.opacity_word = alpha
-		if _instance(record) != null: _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":alpha})
+		if publish_render and _instance(record) != null: _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":alpha})
 	_update_active(id,record)
+	if _record_current(id,record) and was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
 
-func _set_target(id: int, record: Dictionary, revealed: bool) -> void:
+func _set_target(id: int, record: Dictionary, revealed: bool, publish_render: bool=true) -> void:
 	if not _record_current(id,record) or record.field104 == 1 or record.field108 != 0: return
 	record.revision += 1
 	record.fade.desired = int(revealed)
 	record.fade.expiry_enabled = 0
 	record.fade.expiry_ms = 0
-	_publish(id,record,{"kind":"native_reveal_hooks","setter":"target765920","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
+	if publish_render:
+		_publish(id,record,{"kind":"native_reveal_hooks","setter":"target765920","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
 	if _record_current(id,record): _update_active(id,record)
 
 func _center(index: int, x: int, y: int) -> Variant:
@@ -243,7 +278,10 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 			if not _buckets.has(key): _buckets[key] = {}
 			_buckets[key][id] = true
 	record.position = position
-	if is_instance_valid(instance): record.instance = weakref(instance)
+	if is_instance_valid(instance):
+		var previous: Variant = record.instance
+		if not previous is WeakRef or previous.get_ref() != instance:
+			record.instance = weakref(instance)
 	stats.position_updates += 1
 	var query := Query.read(_flags,_width,_height,_tiles,position)
 	if not query.available: return _issue("native-area-query-unavailable",id)
@@ -269,6 +307,7 @@ func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
 	record.instance = weakref(instance)
 	if Tiles._integer(record.fade.opacity_word,0,4294967295): _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":record.fade.opacity_word})
 	if not _record_current(id,record): return _issue("instance-retired-during-publication",id)
+	_notify_tab_reveal_phase(id,record)
 	return {"available":true,"accepted":true}
 
 func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
@@ -359,7 +398,8 @@ func advance(existing_timing: Dictionary) -> void:
 			if pending == null or record.revision != pending_revision: continue
 			record.fade.opacity_word = pending
 			record.opacity_pending = null
-			if _instance(record) != null: _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":pending})
+			if record.get("opacity_pending_publish",true) and _instance(record) != null:
+				_publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":pending})
 			if not _record_current(id,record): continue
 		var present := _instance(record) != null
 		var targets: Array = []
@@ -377,10 +417,13 @@ func advance(existing_timing: Dictionary) -> void:
 			output = Fade.update(record.fade,existing_timing,targets,present)
 		if not output.available: _issue(str(output.reason),id); continue
 		if not _record_current(id,record): continue
+		var was_hidden: bool=record.fade.status==0
 		record.fade = output.state
 		for command in output.commands:
 			if not _publish(id,record,command): break
-		if _record_current(id,record): _update_active(id,record)
+		if _record_current(id,record):
+			_update_active(id,record)
+			if was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
 		stats.fade_steps += 1
 
 func _retire(id: int) -> void:

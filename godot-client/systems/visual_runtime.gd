@@ -2,8 +2,10 @@ extends Node
 
 const Phases = preload("res://systems/visual_phases.gd")
 const Clock = preload("res://systems/visual_clock.gd")
+const NativeEffectAudio = preload("res://systems/native_render/effect_audio.gd")
 const Beam = preload("res://systems/visual_beam.gd")
 const AlphaProgram=preload("res://tools/native_parity/visibility/alpha_program.gd")
+const ColorProgram=preload("res://systems/native_data/visual_color_program.gd")
 var manager
 var effect_id := 0
 var definition: Dictionary
@@ -13,6 +15,8 @@ var clock
 var models: Dictionary = {}
 var closed := false
 var beam_signature: Array = []
+var color_first := Vector3.ZERO
+var color_second := Vector3.ZERO
 
 func configure(owner, id: int, data: Dictionary) -> bool:
 	manager = owner
@@ -62,6 +66,10 @@ func configure(owner, id: int, data: Dictionary) -> bool:
 		"updateSound": func(sound, position, _flags): manager.client.world_audio.move(sound,position),
 	}
 	phase = Phases.new(state, p)
+	var audio = manager.client.world_audio
+	if is_instance_valid(audio) and audio.get_script() == NativeEffectAudio:
+		phase.clock_host_position = _phase_host_position
+		phase.clock_sound_position = audio.move_visual_clock
 	clock = Clock.new()
 	add_child(clock)
 	clock.configure(phase)
@@ -104,6 +112,11 @@ func _view(id: int) -> Variant:
 	if pivot == null: return null
 	var position: Vector3 = pivot.global_position
 	return {"id": id, "privateToken":token, "type": int(row.get("type", 5)), "prefix": str(row.get("prefix", "")), "position38": [position.x, -position.z, position.y]}
+
+func _phase_host_position(id: int) -> Variant:
+	var row: Dictionary = definition.get("hosts", {}).get(str(id), {})
+	var pivot: Node3D = manager.host(id, int(row.get("privateToken", 0)))
+	return pivot.global_position if pivot != null else null
 
 func _phase_host_available(id: int) -> bool:
 	var row: Dictionary = definition.get("hosts", {}).get(str(id), {})
@@ -174,7 +187,11 @@ func attach_models() -> void:
 		_alpha_apply(AlphaProgram.attach(_alpha_state(),_program(current_program()),_view(int(state.target54))!=null))
 	elif type == 1:
 		_publish_actor_program(current_program(),type,true)
-	elif type in [2, 3, 6]:
+	elif type == 6:
+		# Stock 0x14096f655 republishes the last sample on model rebind.
+		var rgb: Array = state.vector18
+		_publish_program_color(Vector3(float(rgb[0]), float(rgb[1]), float(rgb[2])))
+	elif type in [2, 3]:
 		_diagnose("visual.program-attach-unimplemented", str(type))
 	elif is_instance_valid(state.proceduralB8):
 		_attach(state.proceduralB8, view, str(state.targetAnchor38), 0)
@@ -232,9 +249,26 @@ func _alpha_apply(result: Dictionary) -> void:
 		var completed:=AlphaProgram.complete_update(_alpha_state(),result.counter_delta_after_publish)
 		if not completed.is_empty():_alpha_store(completed)
 
+func _publish_program_color(value: Variant) -> void:
+	if not manager.has_method("color_highlight_command"):
+		_diagnose("visual.color-renderer-unavailable", "Missing native color endpoint")
+		return
+	var target := int(state.target54)
+	var token := int(definition.get("hosts", {}).get(str(target), {}).get("privateToken", 0))
+	manager.color_highlight_command(effect_id, target, token, value)
+
 func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
-	if _type(id)==5:_alpha_apply(AlphaProgram.update(_alpha_state(),_program(id),delta_ms,_view(int(state.target54))!=null))
-	elif _type(id)==6:_diagnose("visual.program-update-unimplemented","6")
+	var type := _type(id)
+	if type == 5:
+		_alpha_apply(AlphaProgram.update(_alpha_state(),_program(id),delta_ms,_phase_host_available(int(state.target54))))
+	elif type == 6 and _phase_host_available(int(state.target54)):
+		# The stock update reads Param7 from the duration row, even when
+		# the current phase selected type 6 through its impact/stop row.
+		var period := int(_query(int(state.programsD0[1]), "integer", "param7"))
+		var rgb := ColorProgram.sample(state, color_first, color_second, period)
+		_publish_program_color(rgb)
+		# The model callback can reenter before the DWORD ADD at 0x1409722df.
+		state.programRemainingCc = (int(state.programRemainingCc) + delta_ms) & 0xffffffff
 
 func _clear_program(_effect: Dictionary) -> void:
 	beam_signature.clear()
@@ -289,6 +323,17 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 		beam_signature = _beam_signature()
 	elif type == 5:
 		_alpha_apply(AlphaProgram.attach(_alpha_state(),_program(id),_view(int(state.target54))!=null))
+	elif type == 6:
+		# Stock 0x14096b200 loads endpoints without resetting the accumulator,
+		# direction or last published sample.
+		color_first = Vector3(
+			Phases.f32(float(_query(id, "float", "param1"))),
+			Phases.f32(float(_query(id, "float", "param2"))),
+			Phases.f32(float(_query(id, "float", "param3"))))
+		color_second = Vector3(
+			Phases.f32(float(_query(id, "float", "param4"))),
+			Phases.f32(float(_query(id, "float", "param5"))),
+			Phases.f32(float(_query(id, "float", "param6"))))
 	elif type in [1,8,9]:
 		_publish_actor_program(id,type,true)
 	elif type >= 1 and type <= 13:
@@ -313,6 +358,8 @@ func _stop_program(_effect: Dictionary, id: int) -> void:
 		_unscene(state.proceduralB8)
 	elif _type(id) == 5:
 		_alpha_apply(AlphaProgram.stop(_program(id),bool(state.updateProgramD8),_view(int(state.target54))!=null))
+	elif _type(id) == 6:
+		_publish_program_color(null)
 	elif _type(id) == 1:
 		_publish_actor_program(id,1,false)
 	elif _type(id) in [8,9]:
@@ -347,7 +394,7 @@ func _attach_beam() -> void:
 	Beam.attach(state,_beam_providers());beam_signature = _beam_signature()
 
 func refresh_bindings() -> void:
-	if not state.attached114 or _type(current_program()) != 7 or not is_instance_valid(state.proceduralB8):return
+	if not state.attached114 or not is_instance_valid(state.proceduralB8) or _type(current_program()) != 7:return
 	var signature := _beam_signature()
 	if signature.is_empty():
 		state.proceduralB8.detach();state.proceduralB8.visible = false;beam_signature.clear();return

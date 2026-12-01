@@ -1,0 +1,298 @@
+diff --git a/servers/rendering/nwn_stock_ambient_occlusion.h b/servers/rendering/nwn_stock_ambient_occlusion.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/nwn_stock_ambient_occlusion.h
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include "servers/rendering/nwn_stock_water_copy.h"
++
++namespace NwnStockAmbientOcclusion {
++
++struct Packet {
++	const Object *buffers = nullptr;
++	RID effect;
++	uint64_t frame = 0;
++	uint32_t samples = 0;
++};
++
++inline thread_local const Packet *active = nullptr;
++
++struct ScopedPacket {
++	const Packet *previous;
++	explicit ScopedPacket(const Packet *p_packet) : previous(active) { active = p_packet; }
++	~ScopedPacket() { active = previous; }
++};
++
++inline bool decode(const Variant &p_value, const Object *p_buffers, RID p_viewport, RID p_target, RID p_scenario, RID p_camera, Packet &r_packet) {
++	using NwnStockWaterCopy::read_int;
++	using NwnStockWaterCopy::reads_rid;
++	if (p_value.get_type() != Variant::DICTIONARY) {
++		return false;
++	}
++	const Dictionary offer = p_value;
++	const int64_t frame = read_int(offer, SNAME("frame"));
++	const int64_t samples = read_int(offer, SNAME("samples"));
++	const Variant effect = offer.get(SNAME("effect"), Variant());
++	if (!offer.is_read_only() || read_int(offer, SNAME("version")) != 1 || frame < 0 ||
++			(samples != 1 && samples != 4) || read_int(offer, SNAME("generation")) < 0 ||
++			read_int(offer, SNAME("world")) <= 0 || !reads_rid(offer, SNAME("viewport"), p_viewport) ||
++			!reads_rid(offer, SNAME("target"), p_target) || !reads_rid(offer, SNAME("scenario"), p_scenario) ||
++			!reads_rid(offer, SNAME("camera"), p_camera) || effect.get_type() != Variant::RID || !RID(effect).is_valid()) {
++		return false;
++	}
++	r_packet = { p_buffers, RID(effect), uint64_t(frame), uint32_t(samples) };
++	return true;
++}
++
++} // namespace NwnStockAmbientOcclusion
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include "render_forward_clustered.h"
+ #include "arturo_normal_registry.h"
++#include "servers/rendering/nwn_stock_ambient_occlusion.h"
+ #include "servers/rendering/nwn_stock_water_copy.h"
+ 
+ 
+@@ -1905,7 +1906,17 @@
+ 					(water_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X) ||
+ 					(water_packet->samples == 8 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_8X)) &&
+ 			composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true).has(water_packet->effect);
+-	if (rb_data.is_valid() && !water_offered) {
++	const auto *ao_packet = NwnStockAmbientOcclusion::active;
++	const bool ao_offered = stock_pre_water && ao_packet != nullptr && ao_packet->buffers == rb.ptr() &&
++			rb->get_scaling_3d_mode() == RSE::VIEWPORT_SCALING_3D_MODE_OFF && rb->get_internal_size() == rb->get_target_size() &&
++			!using_taa && !using_upscaling && rb->get_vrs_mode() == RSE::VIEWPORT_VRS_DISABLED &&
++			rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED &&
++			((ao_packet->samples == 1 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED) ||
++					(ao_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X)) &&
++			composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true).has(ao_packet->effect);
++	const bool ao_raw_depth = ao_offered && ao_packet->samples == 4;
++	const bool select_stock_depth = water_offered || ao_raw_depth;
++	if (rb_data.is_valid() && !select_stock_depth) {
+ 		rb->select_stock_water_depth(false);
+ 	}
+ 
+@@ -1980,7 +1991,7 @@
+ 			global_pipeline_data_required.use_multiview = true;
+ 		}
+ 
+-		if (!water_offered) {
++		if (!select_stock_depth) {
+ 			color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+ 			color_only_framebuffer = rb_data->get_color_only_fb();
+ 		}
+@@ -2002,41 +2013,6 @@
+ 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
+ 	render_list[RENDER_LIST_MOTION].sort_by_key();
+ 	RenderList &alpha_list = render_list[RENDER_LIST_ALPHA];
+-	uint32_t early_alpha_count = alpha_list.elements.size();
+-	if (stock_pre_water && !NwnStockWaterCopy::geometry_order.is_empty()) {
+-		// Keep Godot's original comparator for ordinary alpha. Resolve ordering into
+-		// a single partition, then sort only the typically short Water/additive tail.
+-		LocalVector<GeometryInstanceSurfaceDataCache *> late;
+-		early_alpha_count = 0;
+-		for (GeometryInstanceSurfaceDataCache *surface : alpha_list.elements) {
+-			if (NwnStockWaterCopy::phase(surface->owner) < NwnStockWaterCopy::WATER) {
+-				alpha_list.elements[early_alpha_count++] = surface;
+-			} else {
+-				late.push_back(surface);
+-			}
+-		}
+-		struct WaterOrder {
+-			bool operator()(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b) const {
+-				const uint64_t a = NwnStockWaterCopy::order(p_a->owner);
+-				const uint64_t b = NwnStockWaterCopy::order(p_b->owner);
+-				if (a != b) {
+-					return a < b;
+-				}
+-				return RenderList::SortByReverseDepthAndPriority()(p_a, p_b);
+-			}
+-		};
+-		SortArray<GeometryInstanceSurfaceDataCache *, RenderList::SortByReverseDepthAndPriority> early_sort;
+-		early_sort.sort(alpha_list.elements.ptr(), early_alpha_count);
+-		if (!late.is_empty()) {
+-			SortArray<GeometryInstanceSurfaceDataCache *, WaterOrder> late_sort;
+-			late_sort.sort(late.ptr(), late.size());
+-			for (uint32_t i = 0; i < late.size(); ++i) {
+-				alpha_list.elements[early_alpha_count + i] = late[i];
+-			}
+-		}
+-	} else {
+-		alpha_list.sort_by_reverse_depth_and_priority();
+-	}
+ 
+ 	HashSet<const GeometryInstanceSurfaceDataCache *> water_surfaces;
+ 	bool water_inputs_valid = true;
+@@ -2055,10 +2031,66 @@
+ 					(surface->flags & inputs) == inputs;
+ 			water_surfaces.insert(surface);
+ 		}
+-		water_depth_admitted = rb->select_stock_water_depth(!water_surfaces.is_empty() && water_inputs_valid);
++	}
++	const bool water_needs_depth = !water_surfaces.is_empty() && water_inputs_valid;
++	bool ao_ready = ao_offered;
++	if (select_stock_depth) {
++		const bool tagged = rb->select_stock_water_depth(water_needs_depth || ao_raw_depth);
++		water_depth_admitted = water_needs_depth && tagged;
++		if (ao_raw_depth) {
++			ao_ready = tagged;
++		}
+ 		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+ 		color_only_framebuffer = rb_data->get_color_only_fb();
+ 	}
++
++	uint32_t early_alpha_count = alpha_list.elements.size();
++	if (stock_pre_water && (ao_ready || !NwnStockWaterCopy::geometry_order.is_empty())) {
++		// Preserve ordinary alpha order. Only the Water/additive tail crosses the AO boundary.
++		struct StockAlphaOrder {
++			bool classify_additive = false;
++
++			uint64_t order(const GeometryInstanceSurfaceDataCache *p_surface) const {
++				const uint64_t tagged = NwnStockWaterCopy::order(p_surface->owner);
++				if (tagged == 0 && classify_additive && p_surface->shader->blend_mode == SceneShaderForwardClustered::ShaderData::BLEND_MODE_ADD) {
++					return NwnStockWaterCopy::order_key(NwnStockWaterCopy::ADDITIVE, 0);
++				}
++				return tagged;
++			}
++
++			bool operator()(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b) const {
++				const uint64_t a = order(p_a);
++				const uint64_t b = order(p_b);
++				if (a != b) {
++					return a < b;
++				}
++				return RenderList::SortByReverseDepthAndPriority()(p_a, p_b);
++			}
++		};
++		const StockAlphaOrder order{ ao_ready };
++		LocalVector<GeometryInstanceSurfaceDataCache *> late;
++		early_alpha_count = 0;
++		for (GeometryInstanceSurfaceDataCache *surface : alpha_list.elements) {
++			if (order.order(surface) == 0) {
++				alpha_list.elements[early_alpha_count++] = surface;
++			} else {
++				late.push_back(surface);
++			}
++		}
++		SortArray<GeometryInstanceSurfaceDataCache *, RenderList::SortByReverseDepthAndPriority> early_sort;
++		early_sort.sort(alpha_list.elements.ptr(), early_alpha_count);
++		if (!late.is_empty()) {
++			SortArray<GeometryInstanceSurfaceDataCache *, StockAlphaOrder> late_sort;
++			late_sort.compare = order;
++			late_sort.sort(late.ptr(), late.size());
++			for (uint32_t i = 0; i < late.size(); ++i) {
++				alpha_list.elements[early_alpha_count + i] = late[i];
++			}
++		}
++	} else {
++		alpha_list.sort_by_reverse_depth_and_priority();
++	}
++
+ 	if (rb_data.is_valid() && !water_depth_admitted && rb->has_texture(water_depth_scope, RB_TEX_BACK_DEPTH)) {
+ 		rb->clear_context(water_depth_scope);
+ 	}
+@@ -2612,7 +2644,7 @@
+ 			for (uint32_t i = early_count; i < count && (late_inputs & (color_input | depth_input)) != (color_input | depth_input); ++i) {
+ 				late_inputs |= begin[i]->flags;
+ 			}
+-			if (use_msaa && (late_inputs & color_input)) {
++			if (use_msaa && !ao_ready && (late_inputs & color_input)) {
+ 				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
+ 			}
+ 			if (use_msaa && (late_inputs & depth_input)) {
+@@ -2642,8 +2674,35 @@
+ 				receipt.make_read_only();
+ 				rb->set_meta(SNAME("nwn_stock_water_copy_receipt_v1"), receipt);
+ 			}
+-			_process_compositor_effects(stock_water_phase, p_render_data);
++			const RID ao_depth = ao_ready ? (ao_raw_depth ? rb->get_depth_msaa(0) : rb->get_depth_texture(0)) : RID();
++			if (ao_depth.is_valid()) {
++				const StringName ack_key = SNAME("nwn_stock_raw_ao_draw_ack_v1");
++				const Array callback_args = { stock_water_phase, p_render_data };
++				for (const RID effect : composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true)) {
++					const bool current_ao = effect == ao_packet->effect;
++					if (current_ao) {
++						Dictionary ack;
++						ack["version"] = int64_t(1);
++						ack["frame"] = int64_t(ao_packet->frame);
++						ack["samples"] = int64_t(ao_packet->samples);
++						ack["effect"] = effect;
++						ack["target"] = rb->get_render_target();
++						ack["depth"] = ao_depth;
++						ack.make_read_only();
++						rb->set_meta(ack_key, ack);
++					}
++					composition->compositor_effect_get_callback(effect).callv(callback_args);
++					if (current_ao) {
++						rb->remove_meta(ack_key);
++					}
++				}
++			} else {
++				_process_compositor_effects(stock_water_phase, p_render_data);
++			}
+ 			if (late_inputs & color_input) {
++				if (use_msaa && ao_ready) {
++					RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++				}
+ 				_render_buffers_copy_screen_texture(p_render_data);
+ 			}
+ 			if (late_inputs & depth_input) {
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -40,6 +40,7 @@
+ #include "servers/rendering/rendering_server_default.h"
+ 
+ #ifdef RD_ENABLED
++#include "servers/rendering/nwn_stock_ambient_occlusion.h"
+ #include "servers/rendering/nwn_stock_water_copy.h"
+ #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+ #endif
+@@ -2849,6 +2850,18 @@
+ 		}
+ 	}
+ 	NwnStockWaterCopy::ScopedPacket water_scope(admitted_water);
++
++	NwnStockAmbientOcclusion::Packet ao_packet;
++	const StringName ao_key = SNAME("nwn_stock_ambient_occlusion_v1");
++	if (water_buffers.is_valid() && water_buffers->has_meta(ao_key)) {
++		const Variant offer = water_buffers->get_meta(ao_key);
++		water_buffers->remove_meta(ao_key);
++		if (p_xr_interface.is_null() && camera->type == Camera::PERSPECTIVE) {
++			NwnStockAmbientOcclusion::decode(offer, water_buffers.ptr(), p_viewport, water_buffers->get_render_target(),
++					p_scenario, p_camera, ao_packet);
++		}
++	}
++	NwnStockAmbientOcclusion::ScopedPacket ao_scope(ao_packet.buffers != nullptr ? &ao_packet : nullptr);
+ #endif
+ 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+ #endif
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -55,6 +55,13 @@
+ 			p_samples == 4 ? RDD::STOCK_WATER_4X_ATTACHMENT_BIT : RDD::STOCK_WATER_2X_ATTACHMENT_BIT;
+ 	return device->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D24_UNORM_S8_UINT,
+ 			RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | profile);
++}
++
++static bool stock_ambient_occlusion_supported(int32_t p_samples) {
++	const RD *device = RD::get_singleton();
++	return device != nullptr && device->get_device_api_name() == "Vulkan" &&
++			OS::get_singleton()->get_current_rendering_method() == "forward_plus" &&
++			(p_samples == 1 || (p_samples == 4 && stock_water_msaa_supported(p_samples)));
+ }
+ #endif
+ 
+@@ -3241,6 +3248,7 @@
+ #ifdef RD_ENABLED
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_set_order", "instance", "draw_pass", "ordinal"), &RendererSceneCull::queue_stock_water_order);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_msaa_supported", "samples"), &stock_water_msaa_supported);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_ambient_occlusion_supported", "samples"), &stock_ambient_occlusion_supported);
+ #endif
+ 
+ 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);

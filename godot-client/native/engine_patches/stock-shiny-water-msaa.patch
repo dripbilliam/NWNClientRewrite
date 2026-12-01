@@ -1,0 +1,1131 @@
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -34,6 +34,7 @@
+ #include "core/config/project_settings.h"
+ #include "core/os/os.h"
+ #include "core/templates/fixed_vector.h"
++#include "drivers/vulkan/stock_scene_sample_locations.h"
+ #include "drivers/vulkan/vulkan_hooks.h"
+ 
+ #include <thirdparty/misc/smolv.h>
+@@ -586,6 +587,13 @@
+ 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
+ 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
++	if (VulkanHooks::get_singleton() == nullptr) {
++		VkPhysicalDeviceProperties properties = {};
++		vkGetPhysicalDeviceProperties(physical_device, &properties);
++		if (StockSceneSampleLocations::matches_original_driver(properties)) {
++			_register_requested_device_extension(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME, false);
++		}
++	}
+ 
+ 	// We don't actually use this extension, but some runtime components on some platforms
+ 	// can and will fill the validation layers with useless info otherwise if not enabled.
+@@ -1845,6 +1853,36 @@
+ 
+ 	_get_device_properties();
+ 
++	// Only the hardware/driver pair with a measured original GL resolve may use this private profile.
++	const auto &context_functions = context_driver->functions_get();
++	if (enabled_device_extension_names.has(VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME) &&
++			context_functions.GetPhysicalDeviceProperties2 != nullptr &&
++			StockSceneSampleLocations::matches_original_driver(physical_device_properties)) {
++		VkPhysicalDeviceSampleLocationsPropertiesEXT sample_properties = {};
++		sample_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLE_LOCATIONS_PROPERTIES_EXT;
++		VkPhysicalDeviceProperties2KHR properties = {};
++		properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR;
++		properties.pNext = &sample_properties;
++		context_functions.GetPhysicalDeviceProperties2(physical_device, &properties);
++		VkImageFormatProperties image_properties = {};
++		const VkResult format_result = vkGetPhysicalDeviceImageFormatProperties(physical_device,
++				VK_FORMAT_D24_UNORM_S8_UINT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
++				StockSceneSampleLocations::depth_usage, StockSceneSampleLocations::depth_flag, &image_properties);
++		if (format_result == VK_SUCCESS) {
++			stock_scene_4x_supported = StockSceneSampleLocations::supports(sample_properties) &&
++					(image_properties.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0;
++			const auto get_multisample_properties = PFN_vkGetPhysicalDeviceMultisamplePropertiesEXT(
++					vkGetInstanceProcAddr(context_driver->instance_get(), "vkGetPhysicalDeviceMultisamplePropertiesEXT"));
++			if (get_multisample_properties != nullptr &&
++					StockWaterSamples::available(StockWaterSamples::profile_2x, physical_device_properties, sample_properties, image_properties)) {
++				VkMultisamplePropertiesEXT grid{};
++				grid.sType = VK_STRUCTURE_TYPE_MULTISAMPLE_PROPERTIES_EXT;
++				get_multisample_properties(physical_device, VK_SAMPLE_COUNT_2_BIT, &grid);
++				stock_scene_2x_supported = grid.maxSampleLocationGridSize.width >= 1 && grid.maxSampleLocationGridSize.height >= 1;
++			}
++		}
++	}
++
+ 	err = _check_device_features();
+ 	ERR_FAIL_COND_V_MSG(err != OK, err, "Couldn't initialize Vulkan device features. This may be caused by an incompatible or outdated graphics driver.");
+ 
+@@ -2322,6 +2360,17 @@
+ 
+ 	create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+ 	create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++	const uint64_t stock_water_flags = uint64_t(p_format.usage_bits) & STOCK_WATER_ATTACHMENT_MASK;
++	if (stock_water_flags != 0) {
++		const bool sample_profile = (stock_scene_4x_supported && stock_water_flags == STOCK_WATER_4X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_4_BIT) ||
++				(stock_scene_2x_supported && stock_water_flags == STOCK_WATER_2X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_2_BIT);
++		ERR_FAIL_COND_V_MSG(!sample_profile || create_info.format != VK_FORMAT_D24_UNORM_S8_UINT ||
++						create_info.usage != StockSceneSampleLocations::depth_usage || create_info.flags != 0 ||
++						create_info.imageType != VK_IMAGE_TYPE_2D || create_info.mipLevels != 1 ||
++						create_info.arrayLayers != 1 || create_info.tiling != VK_IMAGE_TILING_OPTIMAL,
++				TextureID(), "Unproved stock multisampled camera depth image format.");
++		create_info.flags |= StockSceneSampleLocations::depth_flag;
++	}
+ 
+ 	// Allocate memory.
+ 
+@@ -2710,6 +2759,13 @@
+ 
+ 	// Everything supported by default makes an all-or-nothing check easier for the caller.
+ 	BitField<RDD::TextureUsageBits> supported = INT64_MAX;
++	const bool stock_water_format = !p_cpu_readable && p_format == DATA_FORMAT_D24_UNORM_S8_UINT;
++	if (!stock_water_format || !stock_scene_2x_supported) {
++		supported.clear_flag(static_cast<RDD::TextureUsageBits>(STOCK_WATER_2X_ATTACHMENT_BIT));
++	}
++	if (!stock_water_format || !stock_scene_4x_supported) {
++		supported.clear_flag(static_cast<RDD::TextureUsageBits>(STOCK_WATER_4X_ATTACHMENT_BIT));
++	}
+ 
+ 	if (!(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+ 		supported.clear_flag(TEXTURE_USAGE_SAMPLING_BIT);
+@@ -2947,6 +3003,10 @@
+ 		vk_image_barriers[i].subresourceRange.levelCount = p_texture_barriers[i].subresources.mipmap_count;
+ 		vk_image_barriers[i].subresourceRange.baseArrayLayer = p_texture_barriers[i].subresources.base_layer;
+ 		vk_image_barriers[i].subresourceRange.layerCount = p_texture_barriers[i].subresources.layer_count;
++		if ((tex_info->vk_create_info.flags & StockSceneSampleLocations::depth_flag) &&
++				StockSceneSampleLocations::needs_preserving_transition(vk_image_barriers[i])) {
++			vk_image_barriers[i].pNext = &StockSceneSampleLocations::for_samples(tex_info->vk_create_info.samples);
++		}
+ 	}
+ 
+ 	VkPipelineStageFlags src_stage_flags = _rd_to_vk_pipeline_stages(p_src_stages);
+@@ -4183,6 +4243,10 @@
+ 	VkImageView *vk_img_views = ALLOCA_ARRAY(VkImageView, p_attachments.size());
+ 	for (uint32_t i = 0; i < p_attachments.size(); i++) {
+ 		const TextureInfo *texture = (const TextureInfo *)p_attachments[i].id;
++		const bool tagged = (texture->vk_create_info.flags & StockSceneSampleLocations::depth_flag) != 0;
++		ERR_FAIL_COND_V_MSG(tagged != (int32_t(i) == render_pass->stock_scene_depth_index) ||
++				(tagged && texture->vk_create_info.samples != render_pass->stock_scene_depth_samples),
++				FramebufferID(), "Stock multisampled depth image and render pass identity do not match.");
+ 		vk_img_views[i] = texture->vk_view;
+ 	}
+ 
+@@ -5396,8 +5460,22 @@
+ 	const uint32_t view_mask = (1 << p_view_count) - 1;
+ 	const uint32_t correlation_mask = (1 << p_view_count) - 1;
+ 
++	int32_t stock_scene_depth_index = -1;
++	VkSampleCountFlagBits stock_scene_depth_samples = VK_SAMPLE_COUNT_1_BIT;
+ 	VkAttachmentDescription2KHR *vk_attachments = ALLOCA_ARRAY(VkAttachmentDescription2KHR, p_attachments.size());
+ 	for (uint32_t i = 0; i < p_attachments.size(); i++) {
++		if (p_attachments[i].stock_water_depth) {
++			const auto count = p_attachments[i].samples;
++			const bool sample_profile = (stock_scene_4x_supported && count == TEXTURE_SAMPLES_4) ||
++					(stock_scene_2x_supported && count == TEXTURE_SAMPLES_2);
++			ERR_FAIL_COND_V_MSG(!sample_profile || stock_scene_depth_index >= 0 || p_view_count != 1 ||
++							p_subpasses.size() != 1 || p_subpasses[0].depth_stencil_reference.attachment != i ||
++							p_subpasses[0].depth_resolve_reference.attachment != AttachmentReference::UNUSED ||
++							p_attachments[i].format != DATA_FORMAT_D24_UNORM_S8_UINT,
++					RenderPassID(), "Unproved stock multisampled depth attachment or subpass scope.");
++			stock_scene_depth_index = int32_t(i);
++			stock_scene_depth_samples = count == TEXTURE_SAMPLES_2 ? VK_SAMPLE_COUNT_2_BIT : VK_SAMPLE_COUNT_4_BIT;
++		}
+ 		vk_attachments[i] = {};
+ 		vk_attachments[i].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2_KHR;
+ 		vk_attachments[i].format = RD_TO_VK_FORMAT[p_attachments[i].format];
+@@ -5548,6 +5626,8 @@
+ 	RenderPassInfo *render_pass = VersatileResource::allocate<RenderPassInfo>(resources_allocator);
+ 	render_pass->vk_render_pass = vk_render_pass;
+ 	render_pass->uses_fragment_density_map = uses_fragment_density_map;
++	render_pass->stock_scene_depth_index = stock_scene_depth_index;
++	render_pass->stock_scene_depth_samples = stock_scene_depth_samples;
+ 	return RenderPassID(render_pass);
+ }
+ 
+@@ -5592,6 +5672,14 @@
+ 
+ 	render_pass_begin.clearValueCount = p_clear_values.size();
+ 	render_pass_begin.pClearValues = (const VkClearValue *)p_clear_values.ptr();
++
++	VkAttachmentSampleLocationsEXT initial_locations;
++	VkRenderPassSampleLocationsBeginInfoEXT sample_location_begin;
++	if (render_pass->stock_scene_depth_index >= 0) {
++		initial_locations = { uint32_t(render_pass->stock_scene_depth_index), StockSceneSampleLocations::for_samples(render_pass->stock_scene_depth_samples) };
++		sample_location_begin = StockSceneSampleLocations::begin_for_attachment(initial_locations);
++		render_pass_begin.pNext = &sample_location_begin;
++	}
+ 
+ 	VkSubpassContents vk_subpass_contents = p_cmd_buffer_type == COMMAND_BUFFER_TYPE_PRIMARY ? VK_SUBPASS_CONTENTS_INLINE : VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS;
+ 	vkCmdBeginRenderPass(command_buffer->vk_command_buffer, &render_pass_begin, vk_subpass_contents);
+@@ -6208,6 +6296,11 @@
+ 	}
+ 
+ 	const RenderPassInfo *render_pass = (const RenderPassInfo *)(p_render_pass.id);
++	if (render_pass->stock_scene_depth_index >= 0) {
++		ERR_FAIL_COND_V_MSG(multisample_state_create_info.rasterizationSamples != render_pass->stock_scene_depth_samples || p_render_subpass != 0,
++				PipelineID(), "Stock pipeline sample count or subpass changed.");
++		multisample_state_create_info.pNext = &StockSceneSampleLocations::pipeline_for(render_pass->stock_scene_depth_samples);
++	}
+ 	pipeline_create_info.pStages = vk_pipeline_stages;
+ 	pipeline_create_info.pVertexInputState = vertex_input_state_create_info;
+ 	pipeline_create_info.pInputAssemblyState = &input_assembly_create_info;
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
+--- a/drivers/vulkan/rendering_device_driver_vulkan.h
++++ b/drivers/vulkan/rendering_device_driver_vulkan.h
+@@ -168,6 +168,8 @@
+ 	bool pipeline_cache_control_support = false;
+ 	bool device_fault_support = false;
+ 	bool framebuffer_depth_resolve = false;
++	bool stock_scene_4x_supported = false;
++	bool stock_scene_2x_supported = false;
+ #if defined(VK_TRACK_DEVICE_MEMORY)
+ 	bool device_memory_report_support = false;
+ #endif
+@@ -627,6 +629,8 @@
+ 
+ 	struct RenderPassInfo {
+ 		VkRenderPass vk_render_pass = VK_NULL_HANDLE;
++		int32_t stock_scene_depth_index = -1;
++		VkSampleCountFlagBits stock_scene_depth_samples = VK_SAMPLE_COUNT_1_BIT;
+ 		bool uses_fragment_density_map = false;
+ 	};
+ 
+diff --git a/drivers/vulkan/stock_scene_sample_locations.h b/drivers/vulkan/stock_scene_sample_locations.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/vulkan/stock_scene_sample_locations.h
+@@ -0,0 +1,72 @@
++#pragma once
++
++#include <vulkan/vulkan_core.h>
++#include "drivers/vulkan/stock_water_sample_profile.h"
++
++namespace StockSceneSampleLocations {
++inline constexpr VkSampleLocationEXT stock_pattern[] = {
++	{ 0.375f, 0.875f },
++	{ 0.875f, 0.625f },
++	{ 0.125f, 0.375f },
++	{ 0.625f, 0.125f },
++};
++
++inline constexpr VkImageCreateFlagBits depth_flag = VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT;
++inline constexpr VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
++		VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++
++inline constexpr VkSampleLocationsInfoEXT locations = {
++	VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT,
++	nullptr,
++	VK_SAMPLE_COUNT_4_BIT,
++	{ 1, 1 },
++	4,
++	stock_pattern,
++};
++
++inline constexpr VkPipelineSampleLocationsStateCreateInfoEXT pipeline = {
++	VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
++	nullptr,
++	VK_TRUE,
++	locations,
++};
++
++inline constexpr VkPipelineSampleLocationsStateCreateInfoEXT pipeline_2x = {
++	VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
++	nullptr,
++	VK_TRUE,
++	StockWaterSamples::profile_2x.placement,
++};
++
++inline constexpr VkSubpassSampleLocationsEXT post_subpass = { 0, locations };
++inline constexpr VkSubpassSampleLocationsEXT post_subpass_2x = { 0, StockWaterSamples::profile_2x.placement };
++
++constexpr const VkSampleLocationsInfoEXT &for_samples(VkSampleCountFlagBits samples) {
++	return samples == VK_SAMPLE_COUNT_2_BIT ? StockWaterSamples::profile_2x.placement : locations;
++}
++
++constexpr const VkPipelineSampleLocationsStateCreateInfoEXT &pipeline_for(VkSampleCountFlagBits samples) {
++	return samples == VK_SAMPLE_COUNT_2_BIT ? pipeline_2x : pipeline;
++}
++
++constexpr bool matches_original_driver(const VkPhysicalDeviceProperties &properties) {
++	return properties.vendorID == 0x10deu && properties.deviceID == 0x2c05u && properties.driverVersion == 2496905216u;
++}
++
++constexpr bool supports(const VkPhysicalDeviceSampleLocationsPropertiesEXT &props) {
++	return (props.sampleLocationSampleCounts & VK_SAMPLE_COUNT_4_BIT) &&
++			props.maxSampleLocationGridSize.width >= 1 && props.maxSampleLocationGridSize.height >= 1 &&
++			props.sampleLocationSubPixelBits >= 3 &&
++			props.sampleLocationCoordinateRange[0] <= 0.125f && props.sampleLocationCoordinateRange[1] >= 0.875f;
++}
++
++constexpr bool needs_preserving_transition(const VkImageMemoryBarrier &barrier) {
++	return barrier.oldLayout != VK_IMAGE_LAYOUT_UNDEFINED && barrier.oldLayout != barrier.newLayout &&
++			(barrier.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT);
++}
++
++inline VkRenderPassSampleLocationsBeginInfoEXT begin_for_attachment(const VkAttachmentSampleLocationsEXT &initial) {
++	const auto &post = initial.sampleLocationsInfo.sampleLocationsPerPixel == VK_SAMPLE_COUNT_2_BIT ? post_subpass_2x : post_subpass;
++	return { VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT, nullptr, 1, &initial, 1, &post };
++}
++} // namespace StockSceneSampleLocations
+diff --git a/drivers/vulkan/stock_water_sample_profile.h b/drivers/vulkan/stock_water_sample_profile.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/vulkan/stock_water_sample_profile.h
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include <vulkan/vulkan_core.h>
++
++namespace StockWaterSamples {
++
++// Actual GL sample positions reflected to the Vulkan top-left framebuffer.
++inline constexpr VkSampleLocationEXT pattern_2x[] = {
++	{ 0.75f, 0.25f },
++	{ 0.25f, 0.75f },
++};
++inline constexpr VkSampleLocationEXT pattern_4x[] = {
++	{ 0.375f, 0.875f },
++	{ 0.875f, 0.625f },
++	{ 0.125f, 0.375f },
++	{ 0.625f, 0.125f },
++};
++
++struct Profile {
++	VkSampleLocationsInfoEXT placement;
++	uint32_t depth_sample;
++};
++
++inline constexpr Profile profile_2x = {
++	{ VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, nullptr, VK_SAMPLE_COUNT_2_BIT, { 1, 1 }, 2, pattern_2x },
++	1,
++};
++inline constexpr Profile profile_4x = {
++	{ VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, nullptr, VK_SAMPLE_COUNT_4_BIT, { 1, 1 }, 4, pattern_4x },
++	0,
++};
++
++constexpr const Profile *find(VkSampleCountFlagBits samples) {
++	switch (samples) {
++		case VK_SAMPLE_COUNT_2_BIT: return &profile_2x;
++		case VK_SAMPLE_COUNT_4_BIT: return &profile_4x;
++		default: return nullptr;
++	}
++}
++
++constexpr bool available(const Profile &profile, const VkPhysicalDeviceProperties &properties,
++		const VkPhysicalDeviceSampleLocationsPropertiesEXT &locations, const VkImageFormatProperties &image) {
++	// The actual resolve sample choice is from this paired GL driver and GPU.
++	if (properties.vendorID != 0x10deu || properties.deviceID != 0x2c05u || properties.driverVersion != 2496905216u) {
++		return false;
++	}
++	const auto &placement = profile.placement;
++	if ((locations.sampleLocationSampleCounts & placement.sampleLocationsPerPixel) == 0 ||
++		(image.sampleCounts & placement.sampleLocationsPerPixel) == 0 ||
++		locations.maxSampleLocationGridSize.width < placement.sampleLocationGridSize.width ||
++		locations.maxSampleLocationGridSize.height < placement.sampleLocationGridSize.height ||
++		locations.sampleLocationSubPixelBits < (placement.sampleLocationsCount == 2 ? 2u : 3u)) {
++		return false;
++	}
++	for (uint32_t index = 0; index < placement.sampleLocationsCount; ++index) {
++		const auto &point = placement.pSampleLocations[index];
++		if (point.x < locations.sampleLocationCoordinateRange[0] || point.y < locations.sampleLocationCoordinateRange[0] ||
++			point.x > locations.sampleLocationCoordinateRange[1] || point.y > locations.sampleLocationCoordinateRange[1]) {
++			return false;
++		}
++	}
++	return true;
++}
++
++} // namespace StockWaterSamples
+diff --git a/scene/resources/compositor.cpp b/scene/resources/compositor.cpp
+--- a/scene/resources/compositor.cpp
++++ b/scene/resources/compositor.cpp
+@@ -43,7 +43,7 @@
+ 
+ 	ClassDB::bind_method(D_METHOD("set_effect_callback_type", "effect_callback_type"), &CompositorEffect::set_effect_callback_type);
+ 	ClassDB::bind_method(D_METHOD("get_effect_callback_type"), &CompositorEffect::get_effect_callback_type);
+-	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent"), "set_effect_callback_type", "get_effect_callback_type");
++	ADD_PROPERTY(PropertyInfo(Variant::INT, "effect_callback_type", PROPERTY_HINT_ENUM, "Pre Opaque,Post Opaque,Post Sky,Pre Transparent,Post Transparent,Stock Pre Water"), "set_effect_callback_type", "get_effect_callback_type");
+ 
+ 	ClassDB::bind_method(D_METHOD("set_access_resolved_color", "enable"), &CompositorEffect::set_access_resolved_color);
+ 	ClassDB::bind_method(D_METHOD("get_access_resolved_color"), &CompositorEffect::get_access_resolved_color);
+@@ -70,6 +70,7 @@
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_SKY)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_POST_TRANSPARENT)
++	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER)
+ 	BIND_ENUM_CONSTANT(EFFECT_CALLBACK_TYPE_MAX)
+ 
+ 	GDVIRTUAL_BIND(_render_callback, "effect_callback_type", "render_data");
+diff --git a/scene/resources/compositor.h b/scene/resources/compositor.h
+--- a/scene/resources/compositor.h
++++ b/scene/resources/compositor.h
+@@ -46,6 +46,7 @@
+ 		EFFECT_CALLBACK_TYPE_POST_SKY,
+ 		EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 		EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++		EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 		EFFECT_CALLBACK_TYPE_MAX
+ 	};
+ 
+diff --git a/servers/rendering/nwn_stock_water_copy.h b/servers/rendering/nwn_stock_water_copy.h
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/nwn_stock_water_copy.h
+@@ -0,0 +1,119 @@
++#pragma once
++
++#include "core/templates/hash_map.h"
++#include "core/variant/dictionary.h"
++#include "core/variant/array.h"
++#include "servers/rendering/renderer_geometry_instance.h"
++
++namespace NwnStockWaterCopy {
++
++constexpr int64_t VERSION = 1;
++constexpr int64_t MAX_PARTS = 1024;
++
++struct Part {
++	RID material;
++	RID ordinary_material;
++	uint32_t ordinal = 0;
++};
++
++struct Packet {
++	const Object *buffers = nullptr;
++	RID effect;
++	uint64_t frame = 0;
++	uint32_t samples = 0;
++	HashMap<RenderGeometryInstance *, Part> parts;
++};
++
++inline thread_local const Packet *active = nullptr;
++
++struct ScopedPacket {
++	const Packet *previous;
++	explicit ScopedPacket(const Packet *p_packet) : previous(active) { active = p_packet; }
++	~ScopedPacket() { active = previous; }
++};
++
++// Render-thread registry. Untagged cameras never consult the registry when sorting.
++extern thread_local HashMap<RID, uint64_t> instance_order;
++extern thread_local HashMap<const RenderGeometryInstance *, uint64_t> geometry_order;
++
++constexpr int32_t WATER = 4;
++constexpr int32_t ADDITIVE = 5;
++
++inline uint64_t order_key(int32_t phase, int32_t ordinal) {
++	return phase == 0 ? 0 : (uint64_t(phase) << 32) | uint32_t(ordinal);
++}
++
++inline uint64_t order(const RenderGeometryInstance *p_geometry) {
++	const uint64_t *key = geometry_order.getptr(p_geometry);
++	return key != nullptr ? *key : 0;
++}
++
++inline uint32_t phase(const RenderGeometryInstance *p_geometry) {
++	return uint32_t(order(p_geometry) >> 32);
++}
++
++inline bool reads_rid(const Dictionary &data, const StringName &key, RID wanted) {
++	const Variant value = data.get(key, Variant());
++	return wanted.is_valid() && value.get_type() == Variant::RID && RID(value) == wanted;
++}
++
++inline int64_t read_int(const Dictionary &data, const StringName &key) {
++	const Variant value = data.get(key, Variant());
++	return value.get_type() == Variant::INT ? int64_t(value) : -1;
++}
++
++template <class Resolve>
++bool decode(const Variant &raw, const Object *buffers, RID viewport, RID target, RID scenario, RID camera,
++		Resolve resolve_part, Packet &out) {
++	if (raw.get_type() != Variant::DICTIONARY || buffers == nullptr) {
++		return false;
++	}
++	const Dictionary offer = raw;
++	const int64_t frame = read_int(offer, SNAME("frame"));
++	const int64_t samples = read_int(offer, SNAME("samples"));
++	const Variant effect = offer.get("effect", Variant());
++	const Variant rows = offer.get("parts", Variant());
++	if (!offer.is_read_only() || read_int(offer, SNAME("version")) != VERSION || frame < 0 ||
++			(samples != 2 && samples != 4) || read_int(offer, SNAME("generation")) < 0 ||
++			read_int(offer, SNAME("world")) <= 0 || !reads_rid(offer, SNAME("viewport"), viewport) ||
++			!reads_rid(offer, SNAME("target"), target) || !reads_rid(offer, SNAME("scenario"), scenario) ||
++			!reads_rid(offer, SNAME("camera"), camera) || effect.get_type() != Variant::RID || !RID(effect).is_valid() ||
++			rows.get_type() != Variant::ARRAY) {
++		return false;
++	}
++	const Array parts = rows;
++	if (!parts.is_read_only() || parts.is_empty() || parts.size() > MAX_PARTS) {
++		return false;
++	}
++	Packet parsed;
++	for (int64_t i = 0; i < parts.size(); ++i) {
++		if (parts[i].get_type() != Variant::DICTIONARY) {
++			return false;
++		}
++		const Dictionary row = parts[i];
++		const Variant id = row.get("object", Variant());
++		const Variant instance = row.get("instance", Variant());
++		const Variant material = row.get("material", Variant());
++		const Variant ordinary = row.get("ordinary", Variant());
++		const int64_t ordinal = read_int(row, SNAME("ordinal"));
++		if (!row.is_read_only() || id.get_type() != Variant::INT || !ObjectID(int64_t(id)).is_valid() ||
++				instance.get_type() != Variant::RID || !RID(instance).is_valid() || material.get_type() != Variant::RID ||
++				!RID(material).is_valid() || ordinary.get_type() != Variant::RID || !RID(ordinary).is_valid() ||
++				material == ordinary || ordinal < 0 || ordinal > INT32_MAX) {
++			return false;
++		}
++		RenderGeometryInstance *geometry = resolve_part(RID(instance), uint64_t(int64_t(id)));
++		if (geometry == nullptr || parsed.parts.has(geometry)) {
++			return false;
++		}
++		parsed.parts.insert(geometry, { RID(material), RID(ordinary), uint32_t(ordinal) });
++	}
++	parsed.buffers = buffers;
++	parsed.effect = RID(effect);
++	parsed.frame = uint64_t(frame);
++	parsed.samples = uint32_t(samples);
++	out = std::move(parsed);
++	return true;
++}
++
++} // namespace NwnStockWaterCopy
+diff --git a/servers/rendering/renderer_rd/effects/resolve.cpp b/servers/rendering/renderer_rd/effects/resolve.cpp
+--- a/servers/rendering/renderer_rd/effects/resolve.cpp
++++ b/servers/rendering/renderer_rd/effects/resolve.cpp
+@@ -62,6 +62,9 @@
+ }
+ 
+ Resolve::~Resolve() {
++	if (stock_water_shader_version.is_valid()) {
++		stock_water_shader.version_free(stock_water_shader_version);
++	}
+ 	if (prefer_raster_effects) {
+ 		resolve_raster.shader.version_free(resolve_raster.shader_version);
+ 	} else {
+@@ -148,6 +151,45 @@
+ 	RD::get_singleton()->compute_list_end();
+ }
+ 
++bool Resolve::resolve_stock_water_depth(RID source, RID target, Vector2i size, uint32_t sample) {
++	if (prefer_raster_effects || !source.is_valid() || !target.is_valid() || size.x <= 0 || size.y <= 0 || sample > 1) {
++		return false;
++	}
++	RD *rd = RD::get_singleton();
++	if (!stock_water_shader_version.is_valid()) {
++		Vector<String> variants;
++		variants.push_back("\n#define MODE_RESOLVE_STOCK_WATER_DEPTH\n");
++		stock_water_shader.initialize(variants);
++		stock_water_shader_version = stock_water_shader.version_create();
++		const RID shader = stock_water_shader.version_get_shader(stock_water_shader_version, 0);
++		if (shader.is_valid()) {
++			stock_water_pipeline = rd->compute_pipeline_create(shader);
++		}
++	}
++	if (!stock_water_pipeline.is_valid()) {
++		return false;
++	}
++	const RID shader = stock_water_shader.version_get_shader(stock_water_shader_version, 0);
++	const RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
++	const RD::Uniform input(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
++	const RD::Uniform output(RD::UNIFORM_TYPE_IMAGE, 0, target);
++	UniformSetCacheRD *uniforms = UniformSetCacheRD::get_singleton();
++	const RID input_set = uniforms->get_cache(shader, 0, input);
++	const RID output_set = uniforms->get_cache(shader, 1, output);
++	if (!input_set.is_valid() || !output_set.is_valid()) {
++		return false;
++	}
++	const ResolvePushConstant words = { { size.x, size.y }, int32_t(sample), 0 };
++	const RD::ComputeListID list = rd->compute_list_begin();
++	rd->compute_list_bind_compute_pipeline(list, stock_water_pipeline);
++	rd->compute_list_bind_uniform_set(list, input_set, 0);
++	rd->compute_list_bind_uniform_set(list, output_set, 1);
++	rd->compute_list_set_push_constant(list, &words, sizeof(words));
++	rd->compute_list_dispatch_threads(list, size.x, size.y, 1);
++	rd->compute_list_end();
++	return true;
++}
++
+ void Resolve::resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples) {
+ 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+ 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+diff --git a/servers/rendering/renderer_rd/effects/resolve.h b/servers/rendering/renderer_rd/effects/resolve.h
+--- a/servers/rendering/renderer_rd/effects/resolve.h
++++ b/servers/rendering/renderer_rd/effects/resolve.h
+@@ -59,6 +59,9 @@
+ 		RID shader_version;
+ 		RID pipelines[RESOLVE_MODE_MAX]; //3 quality levels
+ 	} resolve;
++	ResolveShaderRD stock_water_shader;
++	RID stock_water_shader_version;
++	RID stock_water_pipeline;
+ 
+ 	struct ResolveRasterShader {
+ 		ResolvePushConstant push_constant;
+@@ -73,6 +76,7 @@
+ 
+ 	void resolve_gi(RID p_source_depth, RID p_source_normal_roughness, RID p_source_voxel_gi, RID p_dest_depth, RID p_dest_normal_roughness, RID p_dest_voxel_gi, Vector2i p_screen_size, int p_samples);
+ 	void resolve_depth(RID p_source_depth, RID p_dest_depth, Vector2i p_screen_size, int p_samples);
++	bool resolve_stock_water_depth(RID source, RID target, Vector2i size, uint32_t sample);
+ 	void resolve_depth_raster(RID p_source_rd_texture, RID p_dest_framebuffer, int p_samples);
+ };
+ 
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "render_forward_clustered.h"
+ #include "arturo_normal_registry.h"
++#include "servers/rendering/nwn_stock_water_copy.h"
++
+ 
+ #include "core/config/project_settings.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+@@ -1892,6 +1894,20 @@
+ 	p_render_data->scene_data->opaque_prepass_threshold = 0.99f;
+ 
+ 	Size2i screen_size;
++	const auto stock_water_phase = RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER;
++	const bool stock_pre_water = rb_data.is_valid() && !is_reflection_probe && rb->get_view_count() == 1 &&
++			(p_render_data->render_region == Rect2i() || p_render_data->render_region == Rect2i(Point2i(), rb->get_internal_size())) &&
++			_has_compositor_effect(stock_water_phase, p_render_data);
++	const auto *water_packet = NwnStockWaterCopy::active;
++	const auto *composition = RendererCompositorStorage::get_singleton();
++	const bool water_offered = stock_pre_water && water_packet != nullptr && water_packet->buffers == rb.ptr() &&
++			((water_packet->samples == 2 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_2X) ||
++					(water_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X)) &&
++			composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true).has(water_packet->effect);
++	if (rb_data.is_valid() && !water_offered) {
++		rb->select_stock_water_depth(false);
++	}
++
+ 	RID color_framebuffer;
+ 	RID color_only_framebuffer;
+ 	RID depth_framebuffer;
+@@ -1963,8 +1979,10 @@
+ 			global_pipeline_data_required.use_multiview = true;
+ 		}
+ 
+-		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+-		color_only_framebuffer = rb_data->get_color_only_fb();
++		if (!water_offered) {
++			color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
++			color_only_framebuffer = rb_data->get_color_only_fb();
++		}
+ 		samplers = rb->get_samplers();
+ 	}
+ 
+@@ -1982,7 +2000,67 @@
+ 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
+ 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
+ 	render_list[RENDER_LIST_MOTION].sort_by_key();
+-	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
++	RenderList &alpha_list = render_list[RENDER_LIST_ALPHA];
++	uint32_t early_alpha_count = alpha_list.elements.size();
++	if (stock_pre_water && !NwnStockWaterCopy::geometry_order.is_empty()) {
++		// Keep Godot's original comparator for ordinary alpha. Resolve ordering into
++		// a single partition, then sort only the typically short Water/additive tail.
++		LocalVector<GeometryInstanceSurfaceDataCache *> late;
++		early_alpha_count = 0;
++		for (GeometryInstanceSurfaceDataCache *surface : alpha_list.elements) {
++			if (NwnStockWaterCopy::phase(surface->owner) < NwnStockWaterCopy::WATER) {
++				alpha_list.elements[early_alpha_count++] = surface;
++			} else {
++				late.push_back(surface);
++			}
++		}
++		struct WaterOrder {
++			bool operator()(const GeometryInstanceSurfaceDataCache *p_a, const GeometryInstanceSurfaceDataCache *p_b) const {
++				const uint64_t a = NwnStockWaterCopy::order(p_a->owner);
++				const uint64_t b = NwnStockWaterCopy::order(p_b->owner);
++				if (a != b) {
++					return a < b;
++				}
++				return RenderList::SortByReverseDepthAndPriority()(p_a, p_b);
++			}
++		};
++		SortArray<GeometryInstanceSurfaceDataCache *, RenderList::SortByReverseDepthAndPriority> early_sort;
++		early_sort.sort(alpha_list.elements.ptr(), early_alpha_count);
++		if (!late.is_empty()) {
++			SortArray<GeometryInstanceSurfaceDataCache *, WaterOrder> late_sort;
++			late_sort.sort(late.ptr(), late.size());
++			for (uint32_t i = 0; i < late.size(); ++i) {
++				alpha_list.elements[early_alpha_count + i] = late[i];
++			}
++		}
++	} else {
++		alpha_list.sort_by_reverse_depth_and_priority();
++	}
++
++	HashSet<const GeometryInstanceSurfaceDataCache *> water_surfaces;
++	bool water_inputs_valid = true;
++	const StringName water_depth_scope = SNAME("nwn_stock_water_depth");
++	bool water_depth_admitted = false;
++	if (water_offered) {
++		auto *materials = RendererRD::MaterialStorage::get_singleton();
++		for (const GeometryInstanceSurfaceDataCache *surface : alpha_list.elements) {
++			const auto *part = water_packet->parts.getptr(surface->owner);
++			if (part == nullptr || surface->material != materials->material_get_data(part->material, RendererRD::MaterialStorage::SHADER_TYPE_3D)) {
++				continue;
++			}
++			constexpr uint32_t inputs = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE;
++			water_inputs_valid = water_inputs_valid &&
++					NwnStockWaterCopy::order(surface->owner) == NwnStockWaterCopy::order_key(NwnStockWaterCopy::WATER, part->ordinal) &&
++					(surface->flags & inputs) == inputs;
++			water_surfaces.insert(surface);
++		}
++		water_depth_admitted = rb->select_stock_water_depth(!water_surfaces.is_empty() && water_inputs_valid);
++		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
++		color_only_framebuffer = rb_data->get_color_only_fb();
++	}
++	if (rb_data.is_valid() && !water_depth_admitted && rb->has_texture(water_depth_scope, RB_TEX_BACK_DEPTH)) {
++		rb->clear_context(water_depth_scope);
++	}
+ 
+ 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
+ 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
+@@ -2492,7 +2570,103 @@
+ 
+ 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+-		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		if (!stock_pre_water) {
++			_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++		} else {
++			const uint32_t count = render_list_params.element_count;
++			const auto begin = render_list_params.elements;
++			const uint32_t early_count = early_alpha_count;
++			const auto draw_range = [&](uint32_t p_start, uint32_t p_count, RID p_uniform = RID()) {
++				if (p_count == 0) {
++					return;
++				}
++				RenderListParameters lane = render_list_params;
++				lane.elements += p_start;
++				lane.element_info += p_start;
++				lane.element_offset += p_start;
++				lane.element_count = p_count;
++				if (p_uniform.is_valid()) {
++					lane.render_pass_uniform_set = p_uniform;
++				}
++				// A draw list batch can cross a compositor or uniform-set boundary.
++				LocalVector<RenderElementInfo> clipped;
++				const uint32_t remaining = lane.element_info[p_count - 1].repeat;
++				if (remaining > 1) {
++					clipped.resize(p_count);
++					for (uint32_t i = 0; i < p_count; ++i) {
++						clipped[i] = lane.element_info[i];
++						if (clipped[i].repeat > p_count - i) {
++							clipped[i].repeat = p_count - i;
++						}
++					}
++					lane.element_info = clipped.ptr();
++				}
++				_render_list_with_draw_list(&lane, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
++			};
++			draw_range(0, early_count);
++
++			const uint32_t color_input = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
++			const uint32_t depth_input = GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE;
++			uint32_t late_inputs = 0;
++			for (uint32_t i = early_count; i < count && (late_inputs & (color_input | depth_input)) != (color_input | depth_input); ++i) {
++				late_inputs |= begin[i]->flags;
++			}
++			if (use_msaa && (late_inputs & color_input)) {
++				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
++			}
++			if (use_msaa && (late_inputs & depth_input)) {
++				// Preserve the ordinary average in the public depth copy.
++				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
++			}
++
++			RID water_depth;
++			if (water_depth_admitted) {
++				const RID depth = rb->create_texture(water_depth_scope, RB_TEX_BACK_DEPTH, RD::DATA_FORMAT_R32_SFLOAT,
++						RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
++				const uint32_t sample = water_packet->samples == 2 ? 1 : 0;
++				if (resolve_effects->resolve_stock_water_depth(rb->get_depth_msaa(0), depth, rb->get_internal_size(), sample)) {
++					water_depth = depth;
++				}
++			}
++			const RID water_set = water_depth.is_valid() ?
++					_setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true, water_depth) : RID();
++			if (water_offered) {
++				Dictionary receipt;
++				receipt["frame"] = int64_t(water_packet->frame);
++				receipt["samples"] = int64_t(water_packet->samples);
++				receipt["effect"] = water_packet->effect;
++				receipt["target"] = rb->get_render_target();
++				receipt["water_surfaces"] = int64_t(water_surfaces.size());
++				receipt["ready"] = water_surfaces.is_empty() || water_set.is_valid();
++				receipt.make_read_only();
++				rb->set_meta(SNAME("nwn_stock_water_copy_receipt_v1"), receipt);
++			}
++			_process_compositor_effects(stock_water_phase, p_render_data);
++			if (late_inputs & color_input) {
++				_render_buffers_copy_screen_texture(p_render_data);
++			}
++			if (late_inputs & depth_input) {
++				_render_buffers_copy_depth_texture(p_render_data);
++			}
++
++			if (water_surfaces.is_empty()) {
++				draw_range(early_count, count - early_count);
++			} else {
++				uint32_t first = early_count;
++				while (first < count) {
++					const bool stock = water_surfaces.has(begin[first]);
++					uint32_t end = first + 1;
++					while (end < count && stock == water_surfaces.has(begin[end])) {
++						++end;
++					}
++					// A claimed surface cannot sample the ordinary averaged depth.
++					if (!stock || water_set.is_valid()) {
++						draw_range(first, end - first, stock ? water_set : RID());
++					}
++					first = end;
++				}
++			}
++		}
+ 	}
+ 
+ 	RD::get_singleton()->draw_command_end_label();
+@@ -3447,7 +3621,7 @@
+ 	}
+ }
+ 
+-RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas) {
++RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas, RID p_stock_water_depth) {
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+ 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+ 
+@@ -3676,7 +3850,9 @@
+ 		u.binding = 24;
+ 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+ 		RID texture;
+-		if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
++		if (p_stock_water_depth.is_valid()) {
++			texture = p_stock_water_depth;
++		} else if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
+ 			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
+ 		} else {
+ 			texture = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ -176,7 +176,7 @@
+ 
+ 	void _update_render_base_uniform_set();
+ 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
+-	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false);
++	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false, RID p_stock_water_depth = RID());
+ 
+ 	struct BestFitNormal {
+ 		BestFitNormalShaderRD shader;
+diff --git a/servers/rendering/renderer_rd/shaders/effects/resolve.glsl b/servers/rendering/renderer_rd/shaders/effects/resolve.glsl
+--- a/servers/rendering/renderer_rd/shaders/effects/resolve.glsl
++++ b/servers/rendering/renderer_rd/shaders/effects/resolve.glsl
+@@ -6,7 +6,7 @@
+ 
+ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+ 
+-#ifdef MODE_RESOLVE_DEPTH
++#if defined(MODE_RESOLVE_DEPTH) || defined(MODE_RESOLVE_STOCK_WATER_DEPTH)
+ layout(set = 0, binding = 0) uniform sampler2DMS source_depth;
+ layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth;
+ #endif
+@@ -38,6 +38,10 @@
+ 	if (any(greaterThanEqual(pos, params.screen_size))) { //too large, do nothing
+ 		return;
+ 	}
++
++#ifdef MODE_RESOLVE_STOCK_WATER_DEPTH
++	imageStore(dest_depth, pos, vec4(texelFetch(source_depth, pos, params.sample_count).r));
++#endif
+ 
+ #ifdef MODE_RESOLVE_DEPTH
+ 
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+@@ -152,6 +152,49 @@
+ #endif
+ }
+ 
++bool RenderSceneBuffersRD::select_stock_water_depth(bool p_admitted) {
++	const NTKey active(RB_SCOPE_BUFFERS, RB_TEX_DEPTH_MSAA);
++	const StringName parked_name = SNAME("stock_water_ordinary_depth_msaa");
++	const NTKey parked(RB_SCOPE_BUFFERS, parked_name);
++	const bool stock_depth_active = named_textures.has(parked);
++	if (!p_admitted && !stock_depth_active) {
++		return false;
++	}
++	if (!p_admitted) {
++		// Allocation-free fallback. The original texture and its framebuffer dependencies
++		// have remained valid throughout the borrowed stock attachment's lifetime.
++		ERR_FAIL_COND_V(!named_textures.has(active) || !named_textures.has(parked), false);
++		SWAP(named_textures[active], named_textures[parked]);
++		free_named_texture(named_textures[parked]);
++		named_textures.erase(parked);
++		return false;
++	}
++	if (stock_depth_active) {
++		return true;
++	}
++
++	RD *rd = RD::get_singleton();
++	if (!can_be_storage || (texture_samples != RD::TEXTURE_SAMPLES_4 && texture_samples != RD::TEXTURE_SAMPLES_2) || view_count != 1 ||
++			scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || screen_space_aa != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED ||
++			use_taa || vrs_mode != RSE::VIEWPORT_VRS_DISABLED || rd->get_device_api_name() != "Vulkan" ||
++			!named_textures.has(active) || !named_textures[active].texture.is_valid()) {
++		return false;
++	}
++	RD::TextureFormat format = named_textures[active].format;
++	format.format = RD::DATA_FORMAT_D24_UNORM_S8_UINT;
++	format.usage_bits |= texture_samples == RD::TEXTURE_SAMPLES_2 ? RDD::STOCK_WATER_2X_ATTACHMENT_BIT : RDD::STOCK_WATER_4X_ATTACHMENT_BIT;
++	if (!rd->texture_is_format_supported_for_usage(format.format, format.usage_bits)) {
++		return false;
++	}
++	ERR_FAIL_COND_V(named_textures.has(parked), false);
++	if (!create_texture_from_format(RB_SCOPE_BUFFERS, parked_name, format, RD::TextureView(), true).is_valid()) {
++		named_textures.erase(parked);
++		return false;
++	}
++	SWAP(named_textures[active], named_textures[parked]);
++	return true;
++}
++
+ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_config) {
+ 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+ 
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h
+@@ -198,6 +198,7 @@
+ 	RSE::ViewportVRSMode get_vrs_mode() { return vrs_mode; }
+ 
+ 	void cleanup();
++	bool select_stock_water_depth(bool p_admitted);
+ 	virtual void configure(const RenderSceneBuffersConfiguration *p_config) override;
+ 	void configure_for_reflections(const Size2i p_reflection_size);
+ 	virtual void set_fsr_sharpness(float p_fsr_sharpness) override;
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -39,6 +39,11 @@
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/rendering_server_default.h"
+ 
++#ifdef RD_ENABLED
++#include "servers/rendering/nwn_stock_water_copy.h"
++#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
++#endif
++
+ #ifndef XR_DISABLED
+ #include "servers/xr/xr_interface.h"
+ #include "servers/xr/xr_server.h"
+@@ -602,6 +607,11 @@
+ 			case RSE::INSTANCE_MULTIMESH:
+ 			case RSE::INSTANCE_PARTICLES: {
+ 				InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
++#ifdef RD_ENABLED
++				if (!NwnStockWaterCopy::geometry_order.is_empty()) {
++					NwnStockWaterCopy::geometry_order.erase(geom->geometry_instance);
++				}
++#endif
+ 				scene_render->geometry_instance_free(geom->geometry_instance);
+ 			} break;
+ 			case RSE::INSTANCE_LIGHT: {
+@@ -722,6 +732,14 @@
+ 				InstanceGeometryData *geom = memnew(InstanceGeometryData);
+ 				instance->base_data = geom;
+ 				geom->geometry_instance = scene_render->geometry_instance_create(p_base);
++#ifdef RD_ENABLED
++				if (!NwnStockWaterCopy::instance_order.is_empty()) {
++					const uint64_t *key = NwnStockWaterCopy::instance_order.getptr(instance->self);
++					if (key != nullptr) {
++						NwnStockWaterCopy::geometry_order.insert(geom->geometry_instance, *key);
++					}
++				}
++#endif
+ 
+ 				ERR_FAIL_NULL(geom->geometry_instance);
+ 
+@@ -1004,6 +1022,36 @@
+ 	instance->transform = p_transform;
+ 	_instance_queue_update(instance, true);
+ }
++
++#ifdef RD_ENABLED
++thread_local HashMap<RID, uint64_t> NwnStockWaterCopy::instance_order;
++thread_local HashMap<const RenderGeometryInstance *, uint64_t> NwnStockWaterCopy::geometry_order;
++
++void RendererSceneCull::queue_stock_water_order(RID p_instance, int32_t p_phase, int32_t p_ordinal) {
++	using namespace NwnStockWaterCopy;
++	ERR_FAIL_COND(p_ordinal < 0 || (p_phase != 0 && p_phase != WATER && p_phase != ADDITIVE));
++	RS::get_singleton()->call_on_render_thread(callable_mp_static(+[](RID p_rid, int64_t p_key) {
++		auto *scene = static_cast<RendererSceneCull *>(RSG::scene);
++		Instance *instance = scene != nullptr ? scene->instance_owner.get_or_null(p_rid) : nullptr;
++		if (instance == nullptr) {
++			return;
++		}
++		if (p_key == 0) {
++			instance_order.erase(p_rid);
++		} else {
++			instance_order.insert(p_rid, uint64_t(p_key));
++		}
++		if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) != 0 && instance->base_data != nullptr) {
++			auto *part = static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance;
++			if (p_key == 0) {
++				geometry_order.erase(part);
++			} else {
++				geometry_order.insert(part, uint64_t(p_key));
++			}
++		}
++	}).bind(p_instance, int64_t(order_key(p_phase, p_ordinal))));
++}
++#endif
+ 
+ void RendererSceneCull::instance_attach_object_instance_id(RID p_instance, ObjectID p_id) {
+ 	Instance *instance = instance_owner.get_or_null(p_instance);
+@@ -2780,6 +2828,28 @@
+ 	// For now just cull on the first camera
+ 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+ 
++#ifdef RD_ENABLED
++	NwnStockWaterCopy::Packet water_packet;
++	const NwnStockWaterCopy::Packet *admitted_water = nullptr;
++	Ref<RenderSceneBuffersRD> water_buffers = p_render_buffers;
++	if (water_buffers.is_valid() && water_buffers->has_meta(SNAME("nwn_stock_water_copy_v1"))) {
++		const Variant offer = water_buffers->get_meta(SNAME("nwn_stock_water_copy_v1"), Variant());
++		water_buffers->remove_meta(SNAME("nwn_stock_water_copy_v1"));
++		const auto resolve_part = [&](RID p_instance, uint64_t p_object_id) -> RenderGeometryInstance * {
++			Instance *instance = instance_owner.get_or_null(p_instance);
++			if (instance == nullptr || instance->scenario == nullptr || instance->scenario->self != p_scenario ||
++					uint64_t(instance->object_id) != p_object_id || instance->base_type != RSE::INSTANCE_MESH || instance->base_data == nullptr) {
++				return nullptr;
++			}
++			return static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance;
++		};
++		if (p_xr_interface.is_null() && NwnStockWaterCopy::decode(offer, water_buffers.ptr(), p_viewport,
++					water_buffers->get_render_target(), p_scenario, p_camera, resolve_part, water_packet)) {
++			admitted_water = &water_packet;
++		}
++	}
++	NwnStockWaterCopy::ScopedPacket water_scope(admitted_water);
++#endif
+ 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+ #endif
+ }
+@@ -4425,6 +4495,11 @@
+ 		instance->instance_uniforms.free(instance->self);
+ 		update_dirty_instances(); //in case something changed this
+ 
++#ifdef RD_ENABLED
++		if (!NwnStockWaterCopy::instance_order.is_empty()) {
++			NwnStockWaterCopy::instance_order.erase(p_rid);
++		}
++#endif
+ 		instance_owner.free(p_rid);
+ 	} else {
+ 		return false;
+diff --git a/servers/rendering/renderer_scene_cull.h b/servers/rendering/renderer_scene_cull.h
+--- a/servers/rendering/renderer_scene_cull.h
++++ b/servers/rendering/renderer_scene_cull.h
+@@ -1417,6 +1417,7 @@
+ 		bool interpolation_enabled = false;
+ 	} _interpolation_data;
+ 
++	static void queue_stock_water_order(RID p_instance, int32_t p_phase, int32_t p_ordinal);
+ 	RendererSceneCull();
+ 	virtual ~RendererSceneCull();
+ };
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -3191,6 +3191,7 @@
+ 		RDD::Attachment description;
+ 		description.format = p_attachments[i].format;
+ 		description.samples = p_attachments[i].samples;
++		description.stock_water_depth = (uint64_t(p_attachments[i].usage_flags) & RDD::STOCK_WATER_ATTACHMENT_MASK) != 0;
+ 
+ 		// We can setup a framebuffer where we write to our VRS texture to set it up.
+ 		// We make the assumption here that if our texture is actually used as our VRS attachment.
+diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
+--- a/servers/rendering/rendering_device_driver.h
++++ b/servers/rendering/rendering_device_driver.h
+@@ -243,6 +243,9 @@
+ 	enum TextureUsageMethod {
+ 		TEXTURE_USAGE_VRS_FRAGMENT_SHADING_RATE_BIT = TEXTURE_USAGE_MAX_BIT << 1,
+ 		TEXTURE_USAGE_VRS_FRAGMENT_DENSITY_MAP_BIT = TEXTURE_USAGE_MAX_BIT << 2,
++		STOCK_WATER_2X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 3,
++		STOCK_WATER_4X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 4,
++		STOCK_WATER_ATTACHMENT_MASK = STOCK_WATER_2X_ATTACHMENT_BIT | STOCK_WATER_4X_ATTACHMENT_BIT,
+ 	};
+ 
+ 	enum TextureAspectBits {
+@@ -628,6 +631,7 @@
+ 		AttachmentStoreOp stencil_store_op = ATTACHMENT_STORE_OP_DONT_CARE;
+ 		TextureLayout initial_layout = TEXTURE_LAYOUT_UNDEFINED;
+ 		TextureLayout final_layout = TEXTURE_LAYOUT_UNDEFINED;
++		bool stock_water_depth = false;
+ 	};
+ 
+ 	struct AttachmentReference {
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -37,9 +37,25 @@
+ #include "core/os/os.h"
+ #include "core/variant/typed_array.h"
+ #include "servers/rendering/rendering_device.h"
++
++#ifdef RD_ENABLED
++#include "servers/rendering/renderer_scene_cull.h"
++#endif
+ #include "servers/rendering/rendering_server_types.h"
+ #include "servers/rendering/shader_language.h"
+ #include "servers/rendering/shader_warnings.h"
++
++#ifdef RD_ENABLED
++static bool stock_water_msaa_supported(int32_t p_samples) {
++	const RD *device = RD::get_singleton();
++	if (device == nullptr || device->get_device_api_name() != "Vulkan" || (p_samples != 2 && p_samples != 4)) {
++		return false;
++	}
++	const uint32_t profile = p_samples == 2 ? RDD::STOCK_WATER_2X_ATTACHMENT_BIT : RDD::STOCK_WATER_4X_ATTACHMENT_BIT;
++	return device->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D24_UNORM_S8_UINT,
++			RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | profile);
++}
++#endif
+ 
+ RenderingServer *RenderingServer::singleton = nullptr;
+ RenderingServer *(*RenderingServer::create_func)() = nullptr;
+@@ -3221,6 +3237,10 @@
+ 	ClassDB::bind_method(D_METHOD("instance_set_surface_override_material", "instance", "surface", "material"), &RenderingServer::instance_set_surface_override_material);
+ 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
+ 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
++#ifdef RD_ENABLED
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_set_order", "instance", "draw_pass", "ordinal"), &RendererSceneCull::queue_stock_water_order);
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_msaa_supported", "samples"), &stock_water_msaa_supported);
++#endif
+ 
+ 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
+ 
+diff --git a/servers/rendering/rendering_server_enums.h b/servers/rendering/rendering_server_enums.h
+--- a/servers/rendering/rendering_server_enums.h
++++ b/servers/rendering/rendering_server_enums.h
+@@ -631,6 +631,7 @@
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT,
++	COMPOSITOR_EFFECT_CALLBACK_TYPE_STOCK_PRE_WATER,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_MAX,
+ 	COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY = -1,
+ };

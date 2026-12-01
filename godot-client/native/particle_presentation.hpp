@@ -7,6 +7,7 @@ using NativeOwner=resident::Owner;
 using Clock=std::chrono::steady_clock;
 #include "particle_frame_sampler.hpp"
 bool registered=false;
+GDExtensionMethodBindPtr get_node_parent=nullptr;
 struct Material {EngineVar texture;uint64_t rid=0;bool additive=false,two_sided=false,lighting=false,punch_through=false,anisotropic_texture=false;};
 struct Owner;
 std::mutex registry_mutex;std::unordered_map<GDExtensionObjectPtr,Owner*> registry;
@@ -107,6 +108,15 @@ struct Step {
  }
  void geometry(::ParticleStreams::DirectRange& target,const V3& tint=V3{1,1,1}){
   if(!prepared||culled)throw std::runtime_error("Native presentation geometry requires an admitted update");
+  if(target.cx_records&&!target.vertices&&!owner->compact_state.chunk&&!vertices()){
+   // Preserve the empty range and staging reset without entering the quad builder.
+   // Read the current owner again after any preceding chunk callbacks.
+   ::ParticleStreams::DirectScope range(owner->staging,target);
+   ::ParticleStreams::PacketScope packet_scope{&owner->staging};
+   owner->staging.begin(0,0);
+   target.written=0;
+   return;
+  }
   resident::FieldKeyScope fields(owner->field_keys);resident::Context ctx;context(ctx);resident::ContextScope scope(ctx);const auto began=controls.profile?Clock::now():Clock::time_point{};
   if(owner->compact_state.chunk){resident::compact_particle::Bridge bridge(owner->state,owner->compact_extras);resident::compact_particle::render_chunks(owner->compact_state,owner->compact_pool,bridge);}
   else{
@@ -126,9 +136,32 @@ struct Entry {
  bool enabled=true,source_animating=false,use_world_collision=true;double elapsed=0,clip_length=0;std::string static_clip;uint64_t source_key=0;int16_t node_order=0;float distance=0;
  // -1 uses live scene queries for callers without Node3D notifications.
  int8_t scene_status=-1;
+ bool source_liveness_from_scene=false;
  bool controls_dirty=true;
  int64_t frames=0,culling_checks=0,culled_frames=0,culling_fallbacks=0,peak_active=0,published_vertices=0,direct_queries=0,direct_hits=0;
 };
+// A registered production emitter retires when its physical source leaves the
+// tree. Its scene status is revoked even while the frame is running.
+bool source_lifetime_bound(const EngineVar& config,const Entry& entry){
+ if(!get_node_parent||!particle_frame_group::inside_tree||entry.id<=0||!::has(config,"scene_source_id"))return false;
+ const auto witness=::get(config,"scene_source_id");
+ if(witness.type()!=GDEXTENSION_VARIANT_TYPE_INT||static_cast<uint64_t>(witness.integer())!=entry.owner->source_id)return false;
+ const auto emitter=instance_from_id(static_cast<uint64_t>(entry.id));
+ const auto source=instance_from_id(entry.owner->source_id);
+ const auto pose=instance_from_id(entry.owner->pose_id);
+ if(!emitter||!source||!pose||!cast_object(emitter,node_tag)||!cast_object(source,node_tag)||!cast_object(pose,node_tag))return false;
+ GDExtensionBool inside=false;
+ ptrcall(particle_frame_group::inside_tree,emitter,nullptr,&inside);
+ if(!inside)return false;
+ GDExtensionObjectPtr parent=nullptr;
+ ptrcall(get_node_parent,emitter,nullptr,&parent);
+ if(parent!=pose)return false;
+ for(auto ancestor=parent;ancestor;){
+  if(ancestor==source)return true;
+  ptrcall(get_node_parent,ancestor,nullptr,&ancestor);
+ }
+ return false;
+}
 struct GeometryJob {
  Entry* entry=nullptr;::ParticleStreams::DirectRange target{};V3 tint{1,1,1};
  int64_t scene=-1,range=-1;
@@ -206,6 +239,7 @@ struct Owner {
    const auto status=::get(config,"scene_status").integer();
    if(status<0||status>scene_eligible)throw std::runtime_error("CX particle scene status is invalid");
    entry->scene_status=static_cast<int8_t>(status);
+   entry->source_liveness_from_scene=source_lifetime_bound(config,*entry);
   }
   if(entry->owner->cx_target_motion){
    if(!cx_records||!::has(config,"target"))throw std::runtime_error("CX target-linked presentation requires a reference binding");
@@ -275,6 +309,7 @@ struct Owner {
   bool direct_scene=false;uint64_t terrain=0,statics=0;if(::has(common,"scene_indices")){auto ids=::get(common,"scene_indices");if(::size(ids)!=2)throw std::runtime_error("Native particle scene requires two group identities");terrain=static_cast<uint64_t>(::at(ids,0).integer());statics=static_cast<uint64_t>(::at(ids,1).integer());direct_scene=true;}
   sparse_phase(0);
   std::array<double,3> boundary_ms{};int64_t early_culled=0;
+  int64_t source_checks=0,source_scene_proven=0;
   std::array<double,7> phases{};const auto loop_begin=profile?Clock::now():Clock::time_point{};
   // The caller may promise that its frame-local dictionary cannot be changed
   // by an emitter callback. Keep the live per-entry read for all other callers.
@@ -290,16 +325,21 @@ struct Owner {
    const bool fused=!published_status&&!profile&&entry.enabled&&entry.owner&&particle_scene_boundary::eligible_source(id,entry.owner->source_id,direct_eligible,direct_source_exists,bypass_boundary);
    const bool eligible=entry.enabled&&(published_status?entry.scene_status==scene_eligible:(fused?direct_eligible:particle_frame_group::eligible(id,!bypass_boundary)));
    if(time_eligibility)boundary_ms[0]+=std::chrono::duration<double,std::milli>(Clock::now()-eligibility_begin).count();
-   if(!eligible)continue;
+   if(!eligible){entry.published_vertices=0;continue;}
    if(!entry.owner){if(sampler.coarse_phases&&sampling_context)++sampling_context->fallbacks;::method(entry.fallback,"call",{EngineVar::number(delta)});++fallbacks;continue;}
-   const auto source_begin=profile?Clock::now():Clock::time_point{};
-   const bool source_exists=fused?direct_source_exists:entry.owner->source_exists();
-   if(profile)boundary_ms[1]+=std::chrono::duration<double,std::milli>(Clock::now()-source_begin).count();
-   if(!source_exists)continue;
+   if(!entry.source_liveness_from_scene){
+    const auto source_begin=profile?Clock::now():Clock::time_point{};
+    const bool source_exists=fused?direct_source_exists:entry.owner->source_exists();
+    if(profile){
+     boundary_ms[1]+=std::chrono::duration<double,std::milli>(Clock::now()-source_begin).count();
+     ++source_checks;
+    }
+    if(!source_exists){entry.published_vertices=0;continue;}
+   }else if(profile)++source_scene_proven;
    // Chunk templates arrive asynchronously. Match the established early
    // return (no time/RNG/physics advance), then discard this cold probe once
    // ready. Ready effects have no per-emitter script readiness callback.
-   if(!entry.readiness.nil()){if(sampler.coarse_phases&&sampling_context)++sampling_context->readiness;if(!::method(entry.readiness,"call").boolean())continue;entry.readiness=EngineVar();}
+   if(!entry.readiness.nil()){if(sampler.coarse_phases&&sampling_context)++sampling_context->readiness;if(!::method(entry.readiness,"call").boolean()){entry.published_vertices=0;continue;}entry.readiness=EngineVar();}
    entry.elapsed+=delta;
    auto& next=entry.step.controls;
    if(!cx_records||entry.controls_dirty){
@@ -328,7 +368,7 @@ struct Owner {
    if(profile){phases[1]+=entry.step.controls_ms;phases[2]+=entry.step.pose_ms;phases[3]+=entry.step.admission_ms;phases[4]+=entry.step.simulation_ms;}
    entry.direct_queries+=static_cast<int64_t>(entry.step.direct_queries);entry.direct_hits+=static_cast<int64_t>(entry.step.direct_hits);
    if(entry.step.checked)++entry.culling_checks;else if(next.culling)++entry.culling_fallbacks;
-   if(entry.step.culled){++entry.culled_frames;++culled;early_culled+=entry.step.early_culled;continue;}++entry.frames;entry.published_vertices=entry.step.vertices();
+   if(entry.step.culled){++entry.culled_frames;++culled;early_culled+=entry.step.early_culled;entry.published_vertices=0;continue;}++entry.frames;entry.published_vertices=entry.step.vertices();
    active+=static_cast<int64_t>(entry.owner->compact_pool.active.size());entry.peak_active=std::max(entry.peak_active,static_cast<int64_t>(entry.owner->compact_pool.active.size()));
    if(!entry.owner->compact_pool.active.empty()){const auto& point=entry.source_key?entry.owner->compact_state.source.position:entry.step.pose.position;const auto d=subtract(camera->position,point);entry.distance=(d[0]*d[0]+d[1]*d[1])+d[2]*d[2];drawing.push_back(&entry);}
   }
@@ -432,6 +472,8 @@ struct Owner {
    if(geometry_worker_used)::set(measured,"particle_native_geometry_cpu_ms",EngineVar::number(geometry_worker_cpu_ms));
    ::set(measured,"particle_native_eligibility_checks_ms",EngineVar::number(boundary_ms[0]));
    ::set(measured,"particle_native_source_checks_ms",EngineVar::number(boundary_ms[1]));
+   ::set(result,"source_checks",EngineVar::integer(source_checks));
+   ::set(result,"source_scene_proven",EngineVar::integer(source_scene_proven));
    ::set(measured,"particle_native_clock_boundary_ms",EngineVar::number(boundary_ms[2]));
    ::set(measured,"particle_native_other_loop_ms",EngineVar::number(phases[0]-boundary_ms[0]-boundary_ms[1]-boundary_ms[2]));
    ::set(measured,"particle_native_counters_summary_ms",EngineVar::number(std::chrono::duration<double,std::milli>(Clock::now()-counters_begin).count()));::set(result,"phases",measured);
@@ -508,6 +550,7 @@ struct Owner {
  EngineVar entry_info(int64_t id)const{
   auto out=EngineVar::dictionary();auto found=entries.find(id);if(found==entries.end())return out;const auto& e=*found->second;::set(out,"fast",EngineVar::boolean(e.owner!=nullptr));if(!e.owner)return out;
   if(cx_records){
+   ::set(out,"source_liveness_from_scene",EngineVar::boolean(e.source_liveness_from_scene));
    ::set(out,"cx_rng_state",EngineVar::integer(e.random.state));
    ::set(out,"cx_rng_draws",EngineVar::integer(static_cast<int64_t>(e.random.draws)));
   }
@@ -605,6 +648,8 @@ void scene_status_call(void*,GDExtensionClassInstancePtr instance,const GDExtens
 }
 template<typename Property>void register_owner(const Property& property){
  setup_clock_route::bind();
+ Name node("Node"),get_parent("get_parent");
+ get_node_parent=class_method(node.data,get_parent.data,3160264692);
  Name name("NwnParticlePresentation"),base("RefCounted"),method_name("dispatch"),empty(""),operation("operation"),input("input");GDExtensionClassCreationInfo6 info{};info.is_exposed=true;info.is_runtime=true;info.create_instance_func=create;info.free_instance_func=free;register_class(library,name.data,base.data,&info);registered=true;
  auto ret=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,empty);GDExtensionPropertyInfo args[]={property(GDEXTENSION_VARIANT_TYPE_INT,operation),property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)};GDExtensionClassMethodArgumentMetadata metadata[2]{};GDExtensionClassMethodInfo method{};method.name=method_name.data;method.call_func=call;method.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;method.has_return_value=true;method.return_value_info=&ret;method.argument_count=2;method.arguments_info=args;method.arguments_metadata=metadata;register_method(library,name.data,&method);
  Name scene_method("update_scene_status"),emitter_id("emitter_id"),status("status");

@@ -12,6 +12,7 @@ const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
 var _world: WeakRef
 var _scope: Dictionary={}
 var _ports: Dictionary={}
+var _scope_current_reads_only := false
 var _owner
 var _shadow_models: Dictionary={} # Weak visual endpoints/Part baselines only.
 var _reveal_shadow: Dictionary={} # Native F4 hook state, scoped by lifetime.
@@ -29,13 +30,16 @@ func _unavailable(reason: String,id: int=-1) -> Dictionary:
 
 func configure(world: Node,scope: Dictionary,area: Dictionary,ports: Dictionary) -> Dictionary:
 	if not _closed or _owner!=null:return _unavailable("bridge-already-configured")
-	var normalized:=Reveal.scope_value(scope)
+	var normalized:=Reveal.scope_value(scope,true)
 	if not is_instance_valid(world) or normalized.is_empty():return _unavailable("world-scope-unavailable")
 	for key in ["scope_current","tile_center"]:
 		if not ports.get(key) is Callable or not ports[key].is_valid():return _unavailable("required-owner-port-unavailable/"+key)
 	_world=weakref(world);_scope=normalized;_ports=ports.duplicate();_closed=false
+	_scope_current_reads_only = ports.get("scope_current_reads_only") == true
 	_owner=Reveal.new()
-	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
+	var reveal_listener: Variant=_ports.get("tab_reveal_phase_changed")
+	if reveal_listener is Callable and reveal_listener.is_valid():_owner.tab_reveal_phase_changed.connect(reveal_listener)
+	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"scope_current_reads_only":true,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
 	if not result.available:
 		_owner.close();_owner=null;_world=null;_scope={};_ports={};_closed=true
 	return result
@@ -46,8 +50,10 @@ func _current() -> Node:
 	if world.get("generation")!=_scope.area_generation or world.get("area_id")!=_scope.area_id or world.get("controlled_id")!=_scope.controlled_id:return null
 	var desired: Variant=world.get("desired")
 	if not desired is Dictionary or not desired.get(_scope.controlled_id) is Dictionary or not desired[_scope.controlled_id].get("object") is Dictionary:return null
-	if Lifetime.token(desired[_scope.controlled_id].object)!=_scope.controlled_lifetime:return null
-	var accepted: Variant=_ports.scope_current.call(_scope.duplicate(true))
+	if not Lifetime.matches(desired[_scope.controlled_id].object,_scope.controlled_lifetime):return null
+	# Only the runtime-owned check borrows the immutable scope.
+	var scope := _scope if _scope_current_reads_only else _scope.duplicate(true)
+	var accepted: Variant=_ports.scope_current.call(scope)
 	return world if accepted==true and not _closed and _world!=null and _world.get_ref()==world else null
 
 func _scope_current(scope: Dictionary) -> bool:
@@ -300,6 +306,9 @@ func receive_wire(frame: Dictionary) -> Dictionary:
 
 func set_native_gates(id: int,lifetime: Array,temporary104: Variant,blocked108: Variant) -> Dictionary:
 	return _owner.set_native_gates(id,lifetime,temporary104,blocked108) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
+
+func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
+	if _owner!=null and not _closed:_owner.observe_programmed_reveal(id,lifetime,instance,setter,value)
 
 func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
 	return _owner.creature_wind_phase(id, lifetime, instance) if _owner != null and not _closed else -1

@@ -81,9 +81,10 @@ func _ordinary_world_box(part: Dictionary,source: Dictionary,pose: Transform3D) 
 	return world_box
 
 func model_hit(instance,start: Array,end: Array) -> Dictionary:
+	return _model_hit_engine(instance,start,end,Query.engine(start),Query.engine(end))
+
+func _model_hit_engine(instance,start: Array,end: Array,world_start: Vector3,world_limit: Vector3) -> Dictionary:
 	stats.models+=1
-	var world_start: Vector3=Query.engine(start)
-	var world_limit: Vector3=Query.engine(end)
 	var root_pose:=Transform3D.IDENTITY
 	if instance.has_meta("native_scene_bounds"):
 		root_pose=instance.global_transform
@@ -95,7 +96,6 @@ func model_hit(instance,start: Array,end: Array) -> Dictionary:
 		var grid:=_candidate_grid(instance,parts,root_pose)
 		if grid!=null:
 			var column:=CandidateGrid.cell(world_start)
-			var selected: Array=grid.columns.get(column,grid.fallback)
 			stats.retained_grid_queries+=1
 			if _use_native_fixed_support and grid.native_batch!=null:
 				var mask: int=grid.native_masks.get(column,grid.native_fallback_mask)
@@ -112,6 +112,7 @@ func model_hit(instance,start: Array,end: Array) -> Dictionary:
 					return {"available":true,"hit":batch_result.hit,"position":batch_result.get("position"),"normal":batch_result.get("normal",[])}
 				stats.native_fixed_tile_fallbacks+=1
 				return _parts_hit(parts,world_start,world_limit)
+			var selected: Array=grid.columns.get(column,grid.fallback)
 			var result:=_parts_hit(selected,world_start,world_limit,column,grid)
 			if not result.has("resume_after"):
 				stats.retained_grid_parts_avoided+=parts.size()-selected.size()
@@ -209,25 +210,37 @@ func trace(world,start: Array,end: Array) -> Dictionary:
 	stats.rays+=1
 	var best: Variant=null;var normal: Array=[];var limit: Array=M.values(end)
 	var terrain=world.get("terrain")
-	if is_instance_valid(terrain):
+	var has_terrain:=is_instance_valid(terrain)
+	var world_start: Vector3
+	var world_limit: Vector3
+	if has_terrain:
 		if is_instance_valid(terrain.batcher) and not terrain.batcher.owners.is_empty():return unavailable("Support Part policy for batched terrain unavailable")
 		if not terrain.has_method("collision_candidates"):return unavailable("Published terrain query index unavailable")
+		world_start=Query.engine(start)
+		world_limit=Query.engine(limit)
 		var terrain_began:=FrameProfile.begin()
-		var terrain_candidates: Array=terrain.collision_candidates(Query.engine(start),Query.engine(limit))
+		var terrain_candidates: Array=terrain.collision_candidates(world_start,world_limit)
 		FrameProfile.finish("world_motion_support_terrain_index_ms",terrain_began)
 		if terrain_began>0:FrameProfile.count("count_motion_support_terrain_candidates",terrain_candidates.size())
 		for instance in terrain_candidates:
-			var hit:=model_hit(instance,start,limit)
+			var hit:=_model_hit_engine(instance,start,limit,world_start,world_limit)
 			if not hit.available:return hit
-			if hit.hit:best=hit.position;limit=best;normal=hit.normal
+			if hit.hit:
+				best=hit.position;limit=best;normal=hit.normal
+				world_limit=Query.engine(limit)
 	var statics=world.get("static_collision_index")
 	if statics==null:return unavailable("Published static query index unavailable")
+	if not has_terrain:
+		world_start=Query.engine(start)
+		world_limit=Query.engine(limit)
 	var statics_began:=FrameProfile.begin()
-	var static_candidates: Array=statics.query(Query.engine(start),Query.engine(limit))
+	var static_candidates: Array=statics.query(world_start,world_limit)
 	FrameProfile.finish("world_motion_support_static_index_ms",statics_began)
 	if statics_began>0:FrameProfile.count("count_motion_support_static_candidates",static_candidates.size())
 	for instance in static_candidates:
-		var hit:=model_hit(instance,start,limit)
+		var hit:=_model_hit_engine(instance,start,limit,world_start,world_limit)
 		if not hit.available:return hit
-		if hit.hit:best=hit.position;limit=best;normal=hit.normal
+		if hit.hit:
+			best=hit.position;limit=best;normal=hit.normal
+			world_limit=Query.engine(limit)
 	return {"available":true,"hit":best!=null,"position":best,"normal":normal}

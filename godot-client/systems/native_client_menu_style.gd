@@ -82,6 +82,11 @@ static func for_tree(tree: SceneTree) -> Theme:
 	return tree.get_meta("native_client_menu_theme") if tree!=null and tree.has_meta("native_client_menu_theme") else base_theme()
 static func flat(fill: Color,border: Color=Color.TRANSPARENT,padding: float=0) -> StyleBoxFlat:
 	var style:=StyleBoxFlat.new(); style.bg_color=fill; style.border_color=border; style.set_border_width_all(1 if border.a>0 else 0); style.set_content_margin_all(padding); return style
+static func style_option_headings(headings: Array[Label]) -> void:
+	var header_style := flat(Color("1a1b16"), Color("565043"), 6)
+	for heading in headings:
+		heading.add_theme_stylebox_override("normal", header_style)
+		heading.add_theme_color_override("font_color", Color("e4c890"))
 static func base_theme() -> Theme:
 	var result:=Theme.new(); result.default_font_size=14
 	for kind in ["Button","OptionButton","CheckBox","CheckButton","Label","LineEdit","TextEdit","PopupMenu","Tree","TabBar","TabContainer","RichTextLabel","ProgressBar","TooltipLabel"]:

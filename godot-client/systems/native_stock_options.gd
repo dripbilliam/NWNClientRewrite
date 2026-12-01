@@ -7,12 +7,15 @@ const ClientOptions = preload("res://systems/native_render_settings.gd")
 const PlayerProfile = preload("res://systems/native_data/player_profile.gd")
 const Licences = preload("res://systems/native_licences.gd")
 const OpaqueRgb = preload("res://systems/native_data/stock_opaque_rgb.gd")
+const MAX_WINDOW_SIZE := Vector2(1056, 720)
+const VIEWPORT_MARGIN := Vector2(32, 32)
 const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging", "advanced_scripts", "advanced_sqlite_tracing", "advanced_system",
 	"advanced_graphics", "advanced_input", "advanced_accessibility", "advanced_ui", "advanced_camera", "advanced_framebuffer",
 	"advanced_lighting", "advanced_multiplayer", "advanced_vault"]
 
 var preferences: ClientOptions
 var controls: Dictionary
+var category_buttons: Array[Button] = []
 var searchable_pages: Array[Array] = []
 var search_active := false
 var identity_request: Callable
@@ -29,8 +32,10 @@ var text_fields: Array[String]=[]
 
 func setup(owner: ClientOptions, layout_path: String) -> void:
 	preferences = owner
+	preload("res://systems/native_tooltip_router.gd").acquire(get_viewport()).enable_plain_tooltips()
 	defaults=Layout.DEFAULTS.duplicate()
-	var initial := ((get_viewport_rect().size - Vector2(632, 424)) * 0.5).max(Vector2.ZERO)
+	var viewport_size := get_viewport_rect().size
+	var initial := (viewport_size - fitted_size(viewport_size)) * 0.5
 	configure("Game Options", "native-stock-options", initial, layout_path)
 	var pages := Layout.pages()
 	var built := MenuBuilder.build(content, Layout.definition(pages))
@@ -45,12 +50,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var search: LineEdit = controls.search
 	search.placeholder_text = "Search …"
 	search.text_submitted.connect(submit_search)
-	controls.no_matches.hide()
-	var categories: TabContainer = controls.categories
-	categories.tab_changed.connect(func(index: int):
-		if index >= 0:
-			categories.set_deselect_enabled(false)
-			refresh_values())
+	setup_category_navigation()
 	close_hides = false
 	close_requested.connect(request_cancel)
 	var setters := {
@@ -165,6 +165,11 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		var field: String=Layout.HighlightPalette.PREFIX + role
 		defaults[field]=Layout.HighlightPalette.DEFAULTS[role]
 		setters[field]=preferences.set_hilite_color.bind(role)
+	for channel: String in Layout.HIGHLIGHT_CHANNEL_CAPTIONS:
+		var field := Layout.HighlightPalette.CHANNEL_PREFIX + channel
+		defaults[field] = ""
+		controls[field].placeholder_text = "Default colors"
+		setters[field] = preferences.set_hilite_channel_color.bind(channel)
 	for role: String in Layout.TrapPalette.DEFAULTS:
 		var field: String = Layout.TrapPalette.PREFIX + role
 		defaults[field] = Layout.TrapPalette.DEFAULTS[role]
@@ -230,6 +235,80 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 			refresh_player_name("")
 			preferences.cancel_stock_edit())
 	hide()
+
+func setup_category_navigation() -> void:
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 8)
+	controls.options_body.add_theme_constant_override("separation", 12)
+	controls.category_sidebar.add_theme_constant_override("separation", 6)
+	controls.category_list.add_theme_constant_override("separation", 5)
+	controls.category_scroll.follow_focus = true
+	var categories: TabContainer = controls.categories
+	categories.tabs_visible = false
+	categories.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for hint: Label in [controls.no_category, controls.no_matches]:
+		hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var normal := MenuStyle.flat(Color("10120f"), Color("565043"), 8)
+	var hover := MenuStyle.flat(Color("211f17"), Color("ac824a"), 8)
+	var selected := MenuStyle.flat(Color("30291c"), Color("d8b676"), 8)
+	var headings: Array[Label] = []
+	for index in categories.get_tab_count():
+		var button: Button = controls["category_%d" % index]
+		button.toggle_mode = true
+		button.add_theme_stylebox_override("normal", normal)
+		button.add_theme_stylebox_override("hover", hover)
+		button.add_theme_stylebox_override("pressed", selected)
+		button.add_theme_stylebox_override("hover_pressed", selected)
+		button.pressed.connect(select_category.bind(index))
+		category_buttons.append(button)
+
+		var page := categories.get_tab_control(index) as ScrollContainer
+		page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		var sections := page.get_child(0) as VBoxContainer
+		if sections == controls.client_options:
+			page.follow_focus = true
+			continue
+		sections.add_theme_constant_override("separation", 6)
+		for child in sections.get_children():
+			if child is Label: headings.append(child)
+
+	MenuStyle.style_option_headings(headings)
+	categories.tab_changed.connect(category_changed)
+	sync_category_navigation()
+
+func select_category(index: int) -> void:
+	var categories: TabContainer = controls.categories
+	if categories.current_tab == index:
+		category_buttons[index].set_pressed_no_signal(true)
+	else:
+		categories.current_tab = index
+
+func category_changed(index: int) -> void:
+	if index >= 0:
+		controls.categories.set_deselect_enabled(false)
+		refresh_values()
+	sync_category_navigation()
+
+func sync_category_navigation() -> void:
+	var categories: TabContainer = controls.categories
+	var active := categories.current_tab
+	for index in category_buttons.size():
+		category_buttons[index].visible = not categories.is_tab_hidden(index)
+		category_buttons[index].set_pressed_no_signal(index == active)
+	controls.no_category.visible = active == -1 and not search_active
+	controls.no_matches.visible = active == -1 and search_active
+
+func fitted_size(viewport_size: Vector2) -> Vector2:
+	return (viewport_size - VIEWPORT_MARGIN).clamp(Vector2.ZERO, MAX_WINDOW_SIZE)
+
+func _clamp() -> void:
+	if not controls.is_empty():
+		size = fitted_size(get_viewport_rect().size).max(get_combined_minimum_size())
+	super._clamp()
 
 func window_mode_pending() -> bool:
 	return is_instance_valid(preferences.window_settings) and preferences.window_settings.mode_change_pending()
@@ -521,7 +600,8 @@ func refresh_values() -> void:
 	controls.stock_shiny_water_reset.disabled = not water_available
 	var water_help := ""
 	if not water_available:
-		water_help = "Requires the managed native water renderer and packaged scene clock."
+		water_help = ("Shiny Water at 8× MSAA is unavailable with the current renderer and graphics adapter." if values.msaa_samples == 8
+			else "Requires the managed native water renderer and packaged scene clock.")
 	elif not preferences.stock_shiny_water_receiver_ready:
 		water_help = "Applies when the active area has compatible water rendering."
 	controls.stock_shiny_water.tooltip_text = water_help
@@ -547,7 +627,6 @@ func refresh_values() -> void:
 		controls[field + "_slider"].editable = available
 		controls[field + "_reset"].disabled = not available
 		controls[field].tooltip_text = "" if available else "Requires the enhanced lighting renderer."
-	controls.msaa_fallback.visible = not controls.msaa_samples.disabled and values.msaa_samples == 16
 	for field: String in Layout.KEYHOLE_ROWS:
 		var editor: Control = controls[field]
 		var available := preferences.keyhole_available
@@ -645,14 +724,32 @@ func reflect_color_editor(field: String, value: String) -> void:
 
 func update_color_draft(value: String, field: String) -> void:
 	var editor: LineEdit = controls[field]
-	var code := Layout.SpellTargetPalette.validate(value) if field.begins_with("spell_target_color_") else OpaqueRgb.validate(value)
-	if code.is_empty():
+	var valid: bool
+	if field.begins_with(Layout.HighlightPalette.CHANNEL_PREFIX):
+		valid = ClientOptions.valid_hilite_channel_color(value.strip_edges())
+	elif field.begins_with("spell_target_color_"):
+		valid = not Layout.SpellTargetPalette.validate(value).is_empty()
+	else:
+		valid = not OpaqueRgb.validate(value).is_empty()
+	if not valid:
 		editor.add_theme_color_override("font_color", Color.RED)
 	else:
 		editor.remove_theme_color_override("font_color")
 
 func save_and_close() -> void:
 	if identity_saving or window_mode_pending() or cancel_waiting: return
+	var highlight_drafts := {}
+	for channel: String in Layout.HIGHLIGHT_CHANNEL_CAPTIONS:
+		var editor: LineEdit = controls[Layout.HighlightPalette.CHANNEL_PREFIX + channel]
+		var code := editor.text.strip_edges()
+		if not ClientOptions.valid_hilite_channel_color(code):
+			controls.save_error.text = "%s needs a #RRGGBB color or an empty field." % Layout.HIGHLIGHT_CHANNEL_CAPTIONS[channel]
+			controls.save_error.show()
+			return
+		highlight_drafts[channel] = code
+	for channel: String in highlight_drafts:
+		preferences.set_hilite_channel_color(highlight_drafts[channel], channel)
+	controls.save_error.hide()
 	if identity_ready and controls.player_name.text != saved_player_name:
 		set_player_name_draft(controls.player_name.text)
 		if controls.player_name.text != saved_player_name:
@@ -734,13 +831,13 @@ func submit_search(text: String) -> void:
 		if found and first_match == -1:
 			first_match = index
 		categories.set_tab_hidden(index, search_active and not found)
-	controls.no_matches.visible = search_active and first_match == -1
 	if not search_active or first_match == -1:
 		# The stock search callback deselects when no category has a match.
 		categories.set_deselect_enabled(true)
 		categories.current_tab = -1
 	elif current == -1 or categories.is_tab_hidden(current):
 		categories.current_tab = first_match
+	sync_category_navigation()
 	update_advanced_visibility()
 
 func update_advanced_visibility() -> void:

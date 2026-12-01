@@ -32,6 +32,8 @@ var _stock_ao_generation := -1
 var _stock_ao_order_camera: Camera3D
 var _stock_ao_raw_target := RID()
 var _stock_ao_raw_abi := 0
+var _stock_ao_managed_samples := 0
+var _stock_ao_managed_viewport := RID()
 var _stock_ao_frame_reader := Callable()
 var _stock_ao_receiver_abi := 0
 var _stock_ao_device_id := 0
@@ -91,10 +93,8 @@ func publish_stock_water_frame(world_id: int, generation: int, clock: Dictionary
 	return _stock_water.receive_frame(world_id, generation, clock, wind, requested, active_camera)
 
 func set_stock_water_preview(enabled: bool) -> void:
-	# Off can restore the exact ordinary Part immediately. On waits for the
-	# current scoped clock/light packet before another material is installed.
-	if not enabled and _stock_water != null:
-		_stock_water.set_requested(false)
+	if _stock_water != null:
+		_stock_water.set_preview_requested(enabled)
 
 func update_stock_water_materials(apply: Callable) -> void:
 	if _stock_water != null:
@@ -157,13 +157,20 @@ func stock_ambient_occlusion_raw_effect(world_id: int, generation: int, camera: 
 	return _stock_ao_effect
 
 func stock_ambient_occlusion_editable(viewport: Viewport, surface_enabled: bool, raw_abi: int = 0) -> bool:
+	if StockAmbientOcclusion.managed_backend():
+		return surface_enabled and not _stock_ao_profile.is_empty() and StockAmbientOcclusion.managed_view_samples(viewport) > 0
 	return surface_enabled and not _stock_ao_profile.is_empty() and (StockAmbientOcclusion.supported(viewport) \
 		or StockAmbientOcclusion.verified_4x_render_target(viewport,raw_abi).is_valid())
 
 func stock_ambient_occlusion_scope_certified(world_id: int, generation: int, camera: Camera3D) -> bool:
-	return is_instance_valid(camera) and _stock_ao_order_camera == camera \
-		and _stock_ao_world_id == world_id and _stock_ao_generation == generation \
-		and (not _stock_ao_raw_target.is_valid() or _stock_ao_raw_target == StockAmbientOcclusion.verified_4x_render_target(camera.get_viewport(),_stock_ao_raw_abi))
+	if not is_instance_valid(camera) or _stock_ao_order_camera != camera \
+		or _stock_ao_world_id != world_id or _stock_ao_generation != generation:
+		return false
+	var viewport := camera.get_viewport()
+	if _stock_ao_managed_samples > 0:
+		return is_instance_valid(viewport) and viewport.get_viewport_rid() == _stock_ao_managed_viewport \
+			and _stock_ao_managed_samples == StockAmbientOcclusion.managed_view_samples(viewport)
+	return not _stock_ao_raw_target.is_valid() or _stock_ao_raw_target == StockAmbientOcclusion.verified_4x_render_target(viewport,_stock_ao_raw_abi)
 
 func set_stock_ambient_occlusion_requested(value: bool) -> void:
 	_stock_ao_requested = value
@@ -180,7 +187,11 @@ func publish_stock_ambient_occlusion_frame(world_id: int, generation: int, camer
 	if is_instance_valid(gamma) and gamma.camera != camera:
 		return false
 	var viewport := camera.get_viewport() if is_instance_valid(camera) else null
-	var raw_target := StockAmbientOcclusion.verified_4x_render_target(viewport,raw_abi)
+	var managed_samples := StockAmbientOcclusion.managed_view_samples(viewport)
+	# A viewport keeps its render target RID across resizes and AA changes. Bind reads it
+	# once. The renderer still matches the physical target against each submitted packet.
+	var managed_viewport := viewport.get_viewport_rid() if managed_samples > 0 else RID()
+	var raw_target := StockAmbientOcclusion.verified_4x_render_target(viewport,raw_abi) if managed_samples == 0 else RID()
 	if not ordered or quality < 0 or quality > 2 or world.closed or world.retiring or not is_instance_valid(gamma) or not is_instance_valid(camera) \
 		or camera.projection != Camera3D.PROJECTION_PERSPECTIVE \
 		or (raw_target.is_valid() and not frame_reader.is_valid()) \
@@ -188,20 +199,28 @@ func publish_stock_ambient_occlusion_frame(world_id: int, generation: int, camer
 		or not SurfaceState.authoritative(world):
 		clear_stock_ambient_occlusion()
 		return false
-	if _stock_ao_order_camera != camera or _stock_ao_raw_target != raw_target or _stock_ao_frame_reader != frame_reader:
+	if (_stock_ao_order_camera != camera or _stock_ao_raw_target != raw_target or _stock_ao_frame_reader != frame_reader
+		or _stock_ao_managed_samples != managed_samples or _stock_ao_managed_viewport != managed_viewport):
 		clear_stock_ambient_occlusion()
 	_stock_ao_world_id = world_id
 	_stock_ao_generation = generation
 	_stock_ao_order_camera = camera
 	_stock_ao_raw_target = raw_target
 	_stock_ao_raw_abi = raw_abi
+	_stock_ao_managed_samples = managed_samples
+	_stock_ao_managed_viewport = managed_viewport
 	_stock_ao_frame_reader = frame_reader
-	if _stock_ao_effect == null and not _stock_ao_requested:
+	if not _stock_ao_requested and (managed_samples > 0 or _stock_ao_effect == null):
 		return true
 	if _stock_ao_effect == null:
 		var effect := StockAmbientOcclusion.new()
-		var bound := effect.bind_verified_stock_4x(viewport, camera, world_id, generation, _stock_ao_profile,raw_abi,frame_reader) \
-			if raw_target.is_valid() else effect.bind(world_id, generation, _stock_ao_profile, frame_reader)
+		var bound: bool
+		if managed_samples > 0:
+			bound = effect.bind_managed_view(world, generation, camera, _stock_ao_profile)
+		elif raw_target.is_valid():
+			bound = effect.bind_verified_stock_4x(viewport, camera, world_id, generation, _stock_ao_profile,raw_abi,frame_reader)
+		else:
+			bound = effect.bind(world_id, generation, _stock_ao_profile, frame_reader)
 		if not bound:
 			clear_stock_ambient_occlusion()
 			return false
@@ -220,6 +239,8 @@ func clear_stock_ambient_occlusion() -> void:
 	_stock_ao_order_camera = null
 	_stock_ao_raw_target = RID()
 	_stock_ao_raw_abi = 0
+	_stock_ao_managed_samples = 0
+	_stock_ao_managed_viewport = RID()
 	_stock_ao_frame_reader = Callable()
 	_stock_ao_world_id = 0
 	_stock_ao_generation = -1
@@ -361,4 +382,5 @@ static func coverage(world: Node3D) -> Dictionary:
 	return result
 func snapshot() -> Dictionary:
 	var world=world_ref.get_ref() if world_ref!=null else null
-	return {"requested":selected.duplicate(true),"configured":configured,"failed":failed,"error":error,"waiting_frames":waiting_frames,"coverage":coverage(world) if is_instance_valid(world) else {},"hdr_bloom":stock_hdr_bloom_snapshot(),"ambient_occlusion":stock_ambient_occlusion_snapshot(),"full_parity":false}
+	return {"requested":selected.duplicate(true),"configured":configured,"failed":failed,"error":error,"waiting_frames":waiting_frames,"coverage":coverage(world) if is_instance_valid(world) else {},"hdr_bloom":stock_hdr_bloom_snapshot(),"ambient_occlusion":stock_ambient_occlusion_snapshot(),
+		"shiny_water":_stock_water.snapshot() if _stock_water != null else {},"full_parity":false}

@@ -153,8 +153,8 @@ func _capture(actor: Node3D, pieces: Array) -> void:
 	actor.rigs.stock_gob_bounds_after_pose=_after_pose.bind(weakref(actor))
 	_registered[actor.get_instance_id()]=weakref(actor)
 	if fixed_effect:
-		var owner_ref := weakref(self)
-		var actor_ref := weakref(actor)
+		var owner_ref: WeakRef = weakref(self)
+		var actor_ref: WeakRef = weakref(actor)
 		for shape: Dictionary in gob.shapes:
 			var mesh: MeshInstance3D = shape.mesh.get_ref()
 			# A real area effect starts its native animation after Part install.

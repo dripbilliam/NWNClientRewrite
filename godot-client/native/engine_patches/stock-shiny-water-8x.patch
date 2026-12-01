@@ -1,0 +1,284 @@
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -1873,13 +1873,18 @@
+ 					(image_properties.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0;
+ 			const auto get_multisample_properties = PFN_vkGetPhysicalDeviceMultisamplePropertiesEXT(
+ 					vkGetInstanceProcAddr(context_driver->instance_get(), "vkGetPhysicalDeviceMultisamplePropertiesEXT"));
+-			if (get_multisample_properties != nullptr &&
+-					StockWaterSamples::available(StockWaterSamples::profile_2x, physical_device_properties, sample_properties, image_properties)) {
++			const auto supports_water_pattern = [&](const StockWaterSamples::Profile &p_profile) {
++				if (get_multisample_properties == nullptr || !StockWaterSamples::available(p_profile, physical_device_properties, sample_properties, image_properties)) {
++					return false;
++				}
+ 				VkMultisamplePropertiesEXT grid{};
+ 				grid.sType = VK_STRUCTURE_TYPE_MULTISAMPLE_PROPERTIES_EXT;
+-				get_multisample_properties(physical_device, VK_SAMPLE_COUNT_2_BIT, &grid);
+-				stock_scene_2x_supported = grid.maxSampleLocationGridSize.width >= 1 && grid.maxSampleLocationGridSize.height >= 1;
+-			}
++				get_multisample_properties(physical_device, p_profile.placement.sampleLocationsPerPixel, &grid);
++				return grid.maxSampleLocationGridSize.width >= p_profile.placement.sampleLocationGridSize.width &&
++						grid.maxSampleLocationGridSize.height >= p_profile.placement.sampleLocationGridSize.height;
++			};
++			stock_scene_2x_supported = supports_water_pattern(StockWaterSamples::profile_2x);
++			stock_scene_8x_supported = supports_water_pattern(StockWaterSamples::profile_8x);
+ 		}
+ 	}
+ 
+@@ -2363,7 +2368,8 @@
+ 	const uint64_t stock_water_flags = uint64_t(p_format.usage_bits) & STOCK_WATER_ATTACHMENT_MASK;
+ 	if (stock_water_flags != 0) {
+ 		const bool sample_profile = (stock_scene_4x_supported && stock_water_flags == STOCK_WATER_4X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_4_BIT) ||
+-				(stock_scene_2x_supported && stock_water_flags == STOCK_WATER_2X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_2_BIT);
++				(stock_scene_2x_supported && stock_water_flags == STOCK_WATER_2X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_2_BIT) ||
++				(stock_scene_8x_supported && stock_water_flags == STOCK_WATER_8X_ATTACHMENT_BIT && create_info.samples == VK_SAMPLE_COUNT_8_BIT);
+ 		ERR_FAIL_COND_V_MSG(!sample_profile || create_info.format != VK_FORMAT_D24_UNORM_S8_UINT ||
+ 						create_info.usage != StockSceneSampleLocations::depth_usage || create_info.flags != 0 ||
+ 						create_info.imageType != VK_IMAGE_TYPE_2D || create_info.mipLevels != 1 ||
+@@ -2765,6 +2771,9 @@
+ 	}
+ 	if (!stock_water_format || !stock_scene_4x_supported) {
+ 		supported.clear_flag(static_cast<RDD::TextureUsageBits>(STOCK_WATER_4X_ATTACHMENT_BIT));
++	}
++	if (!stock_water_format || !stock_scene_8x_supported) {
++		supported.clear_flag(static_cast<RDD::TextureUsageBits>(STOCK_WATER_8X_ATTACHMENT_BIT));
+ 	}
+ 
+ 	if (!(flags & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+@@ -5467,14 +5476,15 @@
+ 		if (p_attachments[i].stock_water_depth) {
+ 			const auto count = p_attachments[i].samples;
+ 			const bool sample_profile = (stock_scene_4x_supported && count == TEXTURE_SAMPLES_4) ||
+-					(stock_scene_2x_supported && count == TEXTURE_SAMPLES_2);
++					(stock_scene_2x_supported && count == TEXTURE_SAMPLES_2) ||
++					(stock_scene_8x_supported && count == TEXTURE_SAMPLES_8);
+ 			ERR_FAIL_COND_V_MSG(!sample_profile || stock_scene_depth_index >= 0 || p_view_count != 1 ||
+ 							p_subpasses.size() != 1 || p_subpasses[0].depth_stencil_reference.attachment != i ||
+ 							p_subpasses[0].depth_resolve_reference.attachment != AttachmentReference::UNUSED ||
+ 							p_attachments[i].format != DATA_FORMAT_D24_UNORM_S8_UINT,
+ 					RenderPassID(), "Unproved stock multisampled depth attachment or subpass scope.");
+ 			stock_scene_depth_index = int32_t(i);
+-			stock_scene_depth_samples = count == TEXTURE_SAMPLES_2 ? VK_SAMPLE_COUNT_2_BIT : VK_SAMPLE_COUNT_4_BIT;
++			stock_scene_depth_samples = _ensure_supported_sample_count(count);
+ 		}
+ 		vk_attachments[i] = {};
+ 		vk_attachments[i].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2_KHR;
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
+--- a/drivers/vulkan/rendering_device_driver_vulkan.h
++++ b/drivers/vulkan/rendering_device_driver_vulkan.h
+@@ -170,6 +170,7 @@
+ 	bool framebuffer_depth_resolve = false;
+ 	bool stock_scene_4x_supported = false;
+ 	bool stock_scene_2x_supported = false;
++	bool stock_scene_8x_supported = false;
+ #if defined(VK_TRACK_DEVICE_MEMORY)
+ 	bool device_memory_report_support = false;
+ #endif
+diff --git a/drivers/vulkan/stock_scene_sample_locations.h b/drivers/vulkan/stock_scene_sample_locations.h
+--- a/drivers/vulkan/stock_scene_sample_locations.h
++++ b/drivers/vulkan/stock_scene_sample_locations.h
+@@ -38,15 +38,31 @@
+ 	StockWaterSamples::profile_2x.placement,
+ };
+ 
++inline constexpr VkPipelineSampleLocationsStateCreateInfoEXT pipeline_8x = {
++	VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
++	nullptr,
++	VK_TRUE,
++	StockWaterSamples::profile_8x.placement,
++};
++
+ inline constexpr VkSubpassSampleLocationsEXT post_subpass = { 0, locations };
+ inline constexpr VkSubpassSampleLocationsEXT post_subpass_2x = { 0, StockWaterSamples::profile_2x.placement };
++inline constexpr VkSubpassSampleLocationsEXT post_subpass_8x = { 0, StockWaterSamples::profile_8x.placement };
+ 
+ constexpr const VkSampleLocationsInfoEXT &for_samples(VkSampleCountFlagBits samples) {
+-	return samples == VK_SAMPLE_COUNT_2_BIT ? StockWaterSamples::profile_2x.placement : locations;
++	switch (samples) {
++		case VK_SAMPLE_COUNT_2_BIT: return StockWaterSamples::profile_2x.placement;
++		case VK_SAMPLE_COUNT_8_BIT: return StockWaterSamples::profile_8x.placement;
++		default: return locations;
++	}
+ }
+ 
+ constexpr const VkPipelineSampleLocationsStateCreateInfoEXT &pipeline_for(VkSampleCountFlagBits samples) {
+-	return samples == VK_SAMPLE_COUNT_2_BIT ? pipeline_2x : pipeline;
++	switch (samples) {
++		case VK_SAMPLE_COUNT_2_BIT: return pipeline_2x;
++		case VK_SAMPLE_COUNT_8_BIT: return pipeline_8x;
++		default: return pipeline;
++	}
+ }
+ 
+ constexpr bool matches_original_driver(const VkPhysicalDeviceProperties &properties) {
+@@ -66,7 +82,13 @@
+ }
+ 
+ inline VkRenderPassSampleLocationsBeginInfoEXT begin_for_attachment(const VkAttachmentSampleLocationsEXT &initial) {
+-	const auto &post = initial.sampleLocationsInfo.sampleLocationsPerPixel == VK_SAMPLE_COUNT_2_BIT ? post_subpass_2x : post_subpass;
+-	return { VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT, nullptr, 1, &initial, 1, &post };
++	const auto samples = initial.sampleLocationsInfo.sampleLocationsPerPixel;
++	const VkSubpassSampleLocationsEXT *post = &post_subpass;
++	if (samples == VK_SAMPLE_COUNT_2_BIT) {
++		post = &post_subpass_2x;
++	} else if (samples == VK_SAMPLE_COUNT_8_BIT) {
++		post = &post_subpass_8x;
++	}
++	return { VK_STRUCTURE_TYPE_RENDER_PASS_SAMPLE_LOCATIONS_BEGIN_INFO_EXT, nullptr, 1, &initial, 1, post };
+ }
+ } // namespace StockSceneSampleLocations
+diff --git a/drivers/vulkan/stock_water_sample_profile.h b/drivers/vulkan/stock_water_sample_profile.h
+--- a/drivers/vulkan/stock_water_sample_profile.h
++++ b/drivers/vulkan/stock_water_sample_profile.h
+@@ -16,24 +16,44 @@
+ 	{ 0.625f, 0.125f },
+ };
+ 
++inline constexpr VkSampleLocationEXT pattern_8x[] = {
++	{ 9.0f / 16.0f, 11.0f / 16.0f },
++	{ 7.0f / 16.0f, 5.0f / 16.0f },
++	{ 13.0f / 16.0f, 7.0f / 16.0f },
++	{ 5.0f / 16.0f, 13.0f / 16.0f },
++	{ 3.0f / 16.0f, 3.0f / 16.0f },
++	{ 1.0f / 16.0f, 9.0f / 16.0f },
++	{ 11.0f / 16.0f, 1.0f / 16.0f },
++	{ 15.0f / 16.0f, 15.0f / 16.0f },
++};
++
+ struct Profile {
+ 	VkSampleLocationsInfoEXT placement;
+ 	uint32_t depth_sample;
++	uint32_t subpixel_bits;
+ };
+ 
+ inline constexpr Profile profile_2x = {
+ 	{ VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, nullptr, VK_SAMPLE_COUNT_2_BIT, { 1, 1 }, 2, pattern_2x },
+ 	1,
++	2,
+ };
+ inline constexpr Profile profile_4x = {
+ 	{ VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, nullptr, VK_SAMPLE_COUNT_4_BIT, { 1, 1 }, 4, pattern_4x },
+ 	0,
++	3,
++};
++inline constexpr Profile profile_8x = {
++	{ VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, nullptr, VK_SAMPLE_COUNT_8_BIT, { 1, 1 }, 8, pattern_8x },
++	3,
++	4,
+ };
+ 
+ constexpr const Profile *find(VkSampleCountFlagBits samples) {
+ 	switch (samples) {
+ 		case VK_SAMPLE_COUNT_2_BIT: return &profile_2x;
+ 		case VK_SAMPLE_COUNT_4_BIT: return &profile_4x;
++		case VK_SAMPLE_COUNT_8_BIT: return &profile_8x;
+ 		default: return nullptr;
+ 	}
+ }
+@@ -49,7 +69,7 @@
+ 		(image.sampleCounts & placement.sampleLocationsPerPixel) == 0 ||
+ 		locations.maxSampleLocationGridSize.width < placement.sampleLocationGridSize.width ||
+ 		locations.maxSampleLocationGridSize.height < placement.sampleLocationGridSize.height ||
+-		locations.sampleLocationSubPixelBits < (placement.sampleLocationsCount == 2 ? 2u : 3u)) {
++		locations.sampleLocationSubPixelBits < profile.subpixel_bits) {
+ 		return false;
+ 	}
+ 	for (uint32_t index = 0; index < placement.sampleLocationsCount; ++index) {
+diff --git a/servers/rendering/nwn_stock_water_copy.h b/servers/rendering/nwn_stock_water_copy.h
+--- a/servers/rendering/nwn_stock_water_copy.h
++++ b/servers/rendering/nwn_stock_water_copy.h
+@@ -74,7 +74,7 @@
+ 	const Variant effect = offer.get("effect", Variant());
+ 	const Variant rows = offer.get("parts", Variant());
+ 	if (!offer.is_read_only() || read_int(offer, SNAME("version")) != VERSION || frame < 0 ||
+-			(samples != 2 && samples != 4) || read_int(offer, SNAME("generation")) < 0 ||
++			(samples != 2 && samples != 4 && samples != 8) || read_int(offer, SNAME("generation")) < 0 ||
+ 			read_int(offer, SNAME("world")) <= 0 || !reads_rid(offer, SNAME("viewport"), viewport) ||
+ 			!reads_rid(offer, SNAME("target"), target) || !reads_rid(offer, SNAME("scenario"), scenario) ||
+ 			!reads_rid(offer, SNAME("camera"), camera) || effect.get_type() != Variant::RID || !RID(effect).is_valid() ||
+diff --git a/servers/rendering/renderer_rd/effects/resolve.cpp b/servers/rendering/renderer_rd/effects/resolve.cpp
+--- a/servers/rendering/renderer_rd/effects/resolve.cpp
++++ b/servers/rendering/renderer_rd/effects/resolve.cpp
+@@ -152,7 +152,7 @@
+ }
+ 
+ bool Resolve::resolve_stock_water_depth(RID source, RID target, Vector2i size, uint32_t sample) {
+-	if (prefer_raster_effects || !source.is_valid() || !target.is_valid() || size.x <= 0 || size.y <= 0 || sample > 1) {
++	if (prefer_raster_effects || !source.is_valid() || !target.is_valid() || size.x <= 0 || size.y <= 0 || (sample != 0 && sample != 1 && sample != 3)) {
+ 		return false;
+ 	}
+ 	RD *rd = RD::get_singleton();
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -1902,7 +1902,8 @@
+ 	const auto *composition = RendererCompositorStorage::get_singleton();
+ 	const bool water_offered = stock_pre_water && water_packet != nullptr && water_packet->buffers == rb.ptr() &&
+ 			((water_packet->samples == 2 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_2X) ||
+-					(water_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X)) &&
++					(water_packet->samples == 4 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_4X) ||
++					(water_packet->samples == 8 && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_8X)) &&
+ 			composition->compositor_get_compositor_effects(p_render_data->compositor, stock_water_phase, true).has(water_packet->effect);
+ 	if (rb_data.is_valid() && !water_offered) {
+ 		rb->select_stock_water_depth(false);
+@@ -2623,7 +2624,7 @@
+ 			if (water_depth_admitted) {
+ 				const RID depth = rb->create_texture(water_depth_scope, RB_TEX_BACK_DEPTH, RD::DATA_FORMAT_R32_SFLOAT,
+ 						RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
+-				const uint32_t sample = water_packet->samples == 2 ? 1 : 0;
++				const uint32_t sample = water_packet->samples == 8 ? 3 : water_packet->samples == 2 ? 1 : 0;
+ 				if (resolve_effects->resolve_stock_water_depth(rb->get_depth_msaa(0), depth, rb->get_internal_size(), sample)) {
+ 					water_depth = depth;
+ 				}
+diff --git a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.cpp
+@@ -174,7 +174,7 @@
+ 	}
+ 
+ 	RD *rd = RD::get_singleton();
+-	if (!can_be_storage || (texture_samples != RD::TEXTURE_SAMPLES_4 && texture_samples != RD::TEXTURE_SAMPLES_2) || view_count != 1 ||
++	if (!can_be_storage || (texture_samples != RD::TEXTURE_SAMPLES_8 && texture_samples != RD::TEXTURE_SAMPLES_4 && texture_samples != RD::TEXTURE_SAMPLES_2) || view_count != 1 ||
+ 			scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_OFF || screen_space_aa != RSE::VIEWPORT_SCREEN_SPACE_AA_DISABLED ||
+ 			use_taa || vrs_mode != RSE::VIEWPORT_VRS_DISABLED || rd->get_device_api_name() != "Vulkan" ||
+ 			!named_textures.has(active) || !named_textures[active].texture.is_valid()) {
+@@ -182,7 +182,8 @@
+ 	}
+ 	RD::TextureFormat format = named_textures[active].format;
+ 	format.format = RD::DATA_FORMAT_D24_UNORM_S8_UINT;
+-	format.usage_bits |= texture_samples == RD::TEXTURE_SAMPLES_2 ? RDD::STOCK_WATER_2X_ATTACHMENT_BIT : RDD::STOCK_WATER_4X_ATTACHMENT_BIT;
++	format.usage_bits |= texture_samples == RD::TEXTURE_SAMPLES_8 ? RDD::STOCK_WATER_8X_ATTACHMENT_BIT :
++			texture_samples == RD::TEXTURE_SAMPLES_4 ? RDD::STOCK_WATER_4X_ATTACHMENT_BIT : RDD::STOCK_WATER_2X_ATTACHMENT_BIT;
+ 	if (!rd->texture_is_format_supported_for_usage(format.format, format.usage_bits)) {
+ 		return false;
+ 	}
+diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
+--- a/servers/rendering/rendering_device_driver.h
++++ b/servers/rendering/rendering_device_driver.h
+@@ -245,7 +245,8 @@
+ 		TEXTURE_USAGE_VRS_FRAGMENT_DENSITY_MAP_BIT = TEXTURE_USAGE_MAX_BIT << 2,
+ 		STOCK_WATER_2X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 3,
+ 		STOCK_WATER_4X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 4,
+-		STOCK_WATER_ATTACHMENT_MASK = STOCK_WATER_2X_ATTACHMENT_BIT | STOCK_WATER_4X_ATTACHMENT_BIT,
++		STOCK_WATER_8X_ATTACHMENT_BIT = TEXTURE_USAGE_MAX_BIT << 5,
++		STOCK_WATER_ATTACHMENT_MASK = STOCK_WATER_2X_ATTACHMENT_BIT | STOCK_WATER_4X_ATTACHMENT_BIT | STOCK_WATER_8X_ATTACHMENT_BIT,
+ 	};
+ 
+ 	enum TextureAspectBits {
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -48,10 +48,11 @@
+ #ifdef RD_ENABLED
+ static bool stock_water_msaa_supported(int32_t p_samples) {
+ 	const RD *device = RD::get_singleton();
+-	if (device == nullptr || device->get_device_api_name() != "Vulkan" || (p_samples != 2 && p_samples != 4)) {
++	if (device == nullptr || device->get_device_api_name() != "Vulkan" || (p_samples != 2 && p_samples != 4 && p_samples != 8)) {
+ 		return false;
+ 	}
+-	const uint32_t profile = p_samples == 2 ? RDD::STOCK_WATER_2X_ATTACHMENT_BIT : RDD::STOCK_WATER_4X_ATTACHMENT_BIT;
++	const uint32_t profile = p_samples == 8 ? RDD::STOCK_WATER_8X_ATTACHMENT_BIT :
++			p_samples == 4 ? RDD::STOCK_WATER_4X_ATTACHMENT_BIT : RDD::STOCK_WATER_2X_ATTACHMENT_BIT;
+ 	return device->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D24_UNORM_S8_UINT,
+ 			RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | profile);
+ }

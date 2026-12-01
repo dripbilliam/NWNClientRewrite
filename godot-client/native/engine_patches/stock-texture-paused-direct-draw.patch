@@ -1,0 +1,153 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+--- a/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
++++ b/servers/rendering/renderer_rd/forward_clustered/arturo_normal_registry.h
+@@ -54,6 +54,7 @@
+ 	uint32_t set_index = 0;
+ 	const Vector<ShaderCompiler::GeneratedCode::Texture> *layout = nullptr;
+ 	Vector<RID> textures;
++	RID paused_set;
+ };
+ 
+ struct Groups {
+@@ -215,9 +216,31 @@
+ 	materials.insert(key, slot);
+ }
+ 
++inline void cache_paused_set(Slot &slot) {
++	slot.paused_set = RID();
++	const Owner *owner = owners.getptr(slot.texture);
++	if (!owner || owner->generation != slot.generation || owner->active < 0 || !slot.layout ||
++			!RD::get_singleton()->uniform_set_is_valid(slot.ordinary)) {
++		return;
++	}
++	const Revision &revision = owner->revisions[owner->active];
++	const RID view = slot.srgb ? revision.srgb : revision.linear;
++	slot.paused_set = StockCycleNormal::make_slot_set(*slot.layout, slot.textures, slot.buffer,
++			slot.shader, slot.set_index, slot.index, view);
++}
++
++inline void cache_paused_sets() {
++	for (KeyValue<uint64_t, Slot> &item : materials) {
++		if (!StockCycleNormal::materials.has(item.key)) {
++			cache_paused_set(item.value);
++		}
++	}
++}
++
+ inline void prepare_sets(const void *material, const Vector<ShaderCompiler::GeneratedCode::Texture> &layout,
+ 		const Vector<RID> &values, RID buffer, RID ordinary, RID shader, uint32_t set_index) {
+-	Slot *slot = materials.getptr(reinterpret_cast<uintptr_t>(material));
++	const uint64_t key = reinterpret_cast<uintptr_t>(material);
++	Slot *slot = materials.getptr(key);
+ 	if (!slot || slot->index < 0 || slot->index >= values.size() || !ordinary.is_valid()) {
+ 		return;
+ 	}
+@@ -227,6 +250,9 @@
+ 	slot->set_index = set_index;
+ 	slot->layout = &layout;
+ 	slot->textures = values;
++	if (!StockCycleNormal::global_enabled && !StockCycleNormal::materials.has(key)) {
++		cache_paused_set(*slot);
++	}
+ }
+ 
+ inline const Slot *find_slot(const void *material) {
+@@ -304,6 +330,19 @@
+ 	const RID view = slot.srgb ? revision.srgb : revision.linear;
+ 	const RID set = StockCycleNormal::make_slot_set(*slot.layout, slot.textures, slot.buffer, slot.shader, slot.set_index, slot.index, view);
+ 	return set.is_valid() ? set : slot.ordinary;
++}
++
++inline RID sample_paused(const void *material, RID ordinary) {
++	const Slot *slot = find_slot(material);
++	RD *device = RD::get_singleton();
++	if (!slot || slot->ordinary != ordinary || !device->uniform_set_is_valid(slot->paused_set)) {
++		return ordinary;
++	}
++	Owner *owner = owners.getptr(slot->texture);
++	// The active revision cannot change while paused, but the recorded draw
++	// still reads it. Keep the existing GPU reuse boundary on resume.
++	owner->revisions.write[owner->active].last_used = device->get_frames_drawn();
++	return slot->paused_set;
+ }
+ 
+ inline Groups plan_draws(const void *material, RID ordinary, uint64_t renderer_frame, float elapsed, uint32_t count) {
+diff --git a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+--- a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
++++ b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+@@ -11,6 +11,10 @@
+ #include "servers/rendering/rendering_server.h"
+ #include "servers/rendering/shader_compiler.h"
+ 
++namespace StockArturo {
++inline void cache_paused_sets();
++}
++
+ namespace StockCycleNormal {
+ 
+ struct Owner {
+@@ -93,7 +97,13 @@
+ }
+ 
+ inline void apply_enabled(bool enabled) {
++	if (global_enabled == enabled) {
++		return;
++	}
+ 	global_enabled = enabled;
++	if (!enabled) {
++		StockArturo::cache_paused_sets();
++	}
+ }
+ 
+ inline void set_enabled(bool enabled) {
+@@ -197,9 +207,13 @@
+ 	if (!owner || owner->generation != use->generation || use->sets.size() != owner->frames.size()) {
+ 		return { ordinary_set, ordinary_set };
+ 	}
++	RenderingDevice *device = RD::get_singleton();
++	if (!global_enabled) {
++		const RID frozen = use->sets[owner->clock.tid];
++		return device->uniform_set_is_valid(frozen) ? DrawSets{ frozen, frozen } : DrawSets{ ordinary_set, ordinary_set };
++	}
+ 	StockCycleProbeClock clock = owner->clock;
+-	const auto chosen = clock.select_draw(frame, elapsed, owner->frequency, global_enabled, -1, repeat, owner->frames.size());
+-	RenderingDevice *device = RD::get_singleton();
++	const auto chosen = clock.select_draw(frame, elapsed, owner->frequency, true, -1, repeat, owner->frames.size());
+ 	const RID first = use->sets[chosen.first];
+ 	const RID repeated = use->sets[chosen.repeated];
+ 	if (!device->uniform_set_is_valid(first) || !device->uniform_set_is_valid(repeated)) {
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -637,10 +637,17 @@
+ 					(surf->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0;
+ 			if (eligible && pending && StockArturo::find_slot(surf->material)) {
+ 				draw = StockArturo::plan_draws(surf->material, material_uniform_set, RSG::rasterizer->get_frame_number(), float(time_step), count);
+-			} else if (eligible && !StockCycleNormal::owners.is_empty()) {
+-				const auto sets = StockCycleNormal::draw_sets(static_cast<const RendererRD::MaterialStorage::MaterialData *>(surf->material), material_uniform_set,
+-						RSG::rasterizer->get_frame_number(), float(time_step), element_info.repeat);
+-				draw = { sets.first, sets.repeated, sets.first != sets.repeated && count > 1 ? 1u : count };
++			} else if (eligible) {
++				// Frozen Arturo bindings were prepared before entering a draw list.
++				if (!StockCycleNormal::global_enabled && !StockArturo::owners.is_empty()) {
++					const RID frozen = StockArturo::sample_paused(surf->material, material_uniform_set);
++					draw = { frozen, frozen, count };
++				}
++				if (draw.before == material_uniform_set && !StockCycleNormal::owners.is_empty()) {
++					const auto sets = StockCycleNormal::draw_sets(static_cast<const RendererRD::MaterialStorage::MaterialData *>(surf->material), material_uniform_set,
++							RSG::rasterizer->get_frame_number(), float(time_step), element_info.repeat);
++					draw = { sets.first, sets.repeated, sets.first != sets.repeated && count > 1 ? 1u : count };
++				}
+ 			}
+ 			PreparedDraw command{ vertex_array_rd, index_array_rd, pipeline_rd, xforms_uniform_set, draw.before, draw.after, indirect_buffer,
+ 				push_constant, push_constant_size, count, draw.first_count, indirect_offset,
+@@ -730,7 +737,8 @@
+ 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
+ 	p_params->framebuffer_format = fb_format;
+ 
+-	if (!StockArturo::owners.is_empty() && p_params->pass_mode == PASS_MODE_COLOR && (p_params->color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0) {
++	if (StockCycleNormal::global_enabled && !StockArturo::owners.is_empty() && p_params->pass_mode == PASS_MODE_COLOR &&
++			(p_params->color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0) {
+ 		for (int index = 0; index < p_params->element_count; index++) {
+ 			const GeometryInstanceSurfaceDataCache *surface = p_params->elements[index];
+ 			if (surface->owner->instance_count == 1 && (surface->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0 &&

@@ -133,8 +133,8 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 						if child.has_meta(STOCK_HANDOFF):
 							var handoff: Callable = child.get_meta(STOCK_HANDOFF)
 							child.remove_meta(STOCK_HANDOFF)
-							var pose_ref:=weakref(self)
-							var part_ref:=weakref(object)
+							var pose_ref: WeakRef=weakref(self)
+							var part_ref: WeakRef=weakref(object)
 							handoff.call(previous,unique,func() -> Variant:
 								var pose: RefCounted=pose_ref.get_ref()
 								return pose._fixed_gob_shadow_alpha(index,part_ref) if pose!=null else null)

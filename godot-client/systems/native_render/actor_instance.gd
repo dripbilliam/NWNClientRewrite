@@ -595,8 +595,10 @@ func set_renderer_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=f
 	return not retired and actor_alpha!=null and actor_alpha.set_alpha(value,model_indices,gob_flag18,colour_shift)
 func renderer_alpha_model_indices() -> Array[int]:
 	return renderer_alpha_primary_models.duplicate() if not retired else []
-func set_renderer_vector(channel: int,value: Variant,model_indices: Array=[0]) -> bool:
-	return not retired and actor_alpha!=null and actor_alpha.set_vector(channel,value,model_indices)
+func set_renderer_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:
+	return not retired and actor_alpha!=null and actor_alpha.set_vector(channel,value,model_indices,request_glow)
+func set_renderer_effect_highlight(value: Variant,model_indices: Array) -> bool:
+	return set_renderer_vector(3,value,model_indices,true)
 func set_presentation_draw_enabled(value: bool,model_indices: Array=[0]) -> bool:
 	return not retired and actor_alpha!=null and actor_alpha.set_presentation_draw_enabled(value,model_indices)
 func snapshot() -> Dictionary:
