@@ -7,6 +7,7 @@ const Timing := preload("res://systems/native_render/frame_profile.gd")
 class GrassSurface extends RefCounted:
 	var bin_key: Vector2i
 	var material_id: int
+	var material_slot: int
 	var _native_position_data: Variant = PackedVector3Array()
 	var vertex_count := 0
 	var position_revision := 0
@@ -40,10 +41,13 @@ class GrassSurface extends RefCounted:
 
 class ResidentBin extends RefCounted:
 	var surfaces: Dictionary
+	var grid_center: Vector2
+	var wind_surfaces: Array[GrassSurface] = []
 
 var _bins: Dictionary
 var _materials: Dictionary
 var _material_ids: Array[int]
+var _material_slots: Dictionary
 var _centers: Dictionary
 var _resident: Dictionary
 var _residency_far_squared := Geometry.DEFAULT_FAR_SQUARED
@@ -71,6 +75,9 @@ func configure(bins: Dictionary, materials: Dictionary, sealed_source: bool = fa
 	_materials = materials
 	_material_ids.assign(materials.keys())
 	_material_ids.sort()
+	_material_slots.clear()
+	for slot in _material_ids.size():
+		_material_slots[_material_ids[slot]] = slot
 	_centers.clear()
 	for key in bins:
 		var bounds: AABB = bins[key].bounds
@@ -104,7 +111,8 @@ func _replay_plan(mode: int, animate_surface: Callable) -> Array[GrassSurface]:
 		var attenuation := _plan_attenuations[index]
 		if attenuation != 0.0:
 			for surface: GrassSurface in surfaces:
-				surface.attenuation = attenuation
+				if surface.attenuation != attenuation:
+					surface.attenuation = attenuation
 	Timing.count("count_stock_grass_draw_plan_reused", 1)
 	Timing.count("count_stock_grass_plan_resident_visits_avoided", _view_residents.size())
 	Timing.count("count_stock_grass_plan_visible_visits_avoided", _view_visible.size())
@@ -187,7 +195,9 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 			if not distance_by_bin.has(key):
 				_resident.erase(key)
 	var visible: Array[Vector2i] = []
-	var sort_distance: Dictionary = {}
+	var sort_distances := PackedFloat64Array()
+	var draw_order: Array[int] = []
+	var eye_xy := Vector2(eye.x, eye.y)
 	var draw_index: Dictionary = {}
 	var draw_count := (active_rows.size() >> 3) if use_native_plan else visible_draw_bins.size()
 	for index in draw_count:
@@ -203,7 +213,7 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 		var bin: ResidentBin = _resident.get(key)
 		if bin == null:
 			continue
-		var surfaces := bin.surfaces.values()
+		var surfaces := bin.wind_surfaces
 		if animate_surface.is_valid():
 			for surface: GrassSurface in surfaces:
 				animate_surface.call(surface, mode)
@@ -216,22 +226,32 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 			continue
 		if sort_xy:
 			draw_index[key] = visible.size()
-			var grid_center := (Vector2(key) + Vector2(0.5, 0.5)) * Source.BIN_SIZE
-			sort_distance[key] = grid_center.distance_squared_to(Vector2(eye.x, eye.y))
+			draw_order.append(visible.size())
+			sort_distances.append(bin.grid_center.distance_squared_to(eye_xy))
 		for surface: GrassSurface in surfaces:
 			surface.attenuation = attenuation
 		visible.append(key)
 	if sort_xy:
-		visible.sort_custom(func(left, right):
-			if sort_distance[left] == sort_distance[right]:
-				return draw_index[left] < draw_index[right]
-			return sort_distance[left] > sort_distance[right])
-	for id in _material_ids:
-		for key in visible:
-			var bin: ResidentBin = _resident[key]
-			var surface: GrassSurface = bin.surfaces.get(id)
-			if surface != null:
-				draw.append(surface)
+		draw_order.sort_custom(func(left: int, right: int) -> bool:
+			var left_distance := sort_distances[left]
+			var right_distance := sort_distances[right]
+			if left_distance == right_distance:
+				return draw_index[visible[left]] < draw_index[visible[right]]
+			return left_distance > right_distance)
+	if _material_ids.size() == 1:
+		for index in visible.size():
+			var bin: ResidentBin = _resident[visible[draw_order[index] if sort_xy else index]]
+			draw.append_array(bin.wind_surfaces)
+	elif not _material_ids.is_empty():
+		var by_material: Array[Array] = []
+		for id in _material_ids:
+			by_material.append([])
+		for index in visible.size():
+			var bin: ResidentBin = _resident[visible[draw_order[index] if sort_xy else index]]
+			for surface: GrassSurface in bin.wind_surfaces:
+				by_material[surface.material_slot].append(surface)
+		for surfaces in by_material:
+			draw.append_array(surfaces)
 	if repeated:
 		if _residency_far_squared == _view_radius:
 			draw.make_read_only()
@@ -243,6 +263,7 @@ func prepare_frame(resident_candidates: Array, visible_draw_bins: Array, eye: Ve
 
 func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
 	var result := ResidentBin.new()
+	result.grid_center = (Vector2(key) + Vector2(0.5, 0.5)) * Source.BIN_SIZE
 	for id in bin.materials:
 		if not _materials.has(id):
 			continue
@@ -252,8 +273,13 @@ func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
 		var surface := GrassSurface.new()
 		surface.bin_key = key
 		surface.material_id = id
+		surface.material_slot = _material_slots[id]
 		surface.native_positions = geometry.native_positions
 		surface.arrays = geometry.arrays
 		surface.staged_position_revision = surface.position_revision
 		result.surfaces[id] = surface
+		result.wind_surfaces.append(surface)
+	# Geometry replacement retires the whole bin. Keep the authored order
+	# for wind but allow each retained surface to advance independently.
+	result.wind_surfaces.make_read_only()
 	return result

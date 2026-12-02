@@ -4,6 +4,10 @@ import {NetworkWorld} from '../src/network_world.js';
 import {NativeMessageWriter} from '../src/native_message.js';
 import {decodeServerGameMessage} from '../src/network_game_messages.js';
 import ingressModule from '../godot-client/tools/native-clock-ingress.cjs';
+import rawCombatModule from '../godot-client/tools/raw-combat-events.cjs';
+import deltaModule from '../godot-client/tools/raw-world-deltas.cjs';
+import motionModule from '../godot-client/tools/raw-world-motion.cjs';
+import fs from 'node:fs';
 
 const {NativeClockIngress}=ingressModule;
 const ID=0x80000042,OTHER=ID+1,THIRD=ID+2;
@@ -179,4 +183,199 @@ test('actual incomplete World fact taints ingress coverage and a later valid pau
  assert.equal(a.frames.find(frame=>frame.event.type==='accepted-lifecycle').history.complete,false);
  a.ingress.observe(w,3,pause());assert.equal(a.frames.at(-1).event.type,'module-pause-state');assert.equal(a.frames.at(-1).history.complete,false);
  assert.equal(a.ingress.snapshot().history.reason,'incomplete-records');
+});
+
+function wireObjects(records){
+ const writer=new NativeMessageWriter(1);writer.create(512,0xffffffff,1);
+ writer.setPrefix(Uint8Array.of(80,5,1));
+ for(const record of records){
+  writer.writeByte(record.tag.charCodeAt(0));
+  writer.writeByte(record.type??5);
+  writer.writeObjectIdClient(record.id??ID);
+  if(record.tag==='D')writer.writeBool(record.bit??0);
+  else if(record.tag==='A'){
+   for(const value of [1,2,3,1,0,0])writer.writeFloat(value);
+   writer.writeWord(0);
+   writer.writeInt(0);writer.writeInt(0);
+  }else if(record.tag==='U'){
+   const mask=record.mask??(record.area===undefined?0:0x40000);
+   writer.writeDword(mask);
+   if(mask&1){writer.writeFloat(record.x??11,100,16);writer.writeFloat(22,100,16);writer.writeFloat(0,1,18);}
+   if(mask&4){writer.writeFloat(1);writer.writeWord(0);writer.writeByte(1);writer.writeWord(0);}
+   if(mask&0x40000)writer.writeObjectIdClient(record.area);
+   if(mask&0x400)for(const value of [80,0,0,99])writer.writeWord(value);
+  }
+ }
+ return decodeServerGameMessage(Uint8Array.from(writer.getWriteMessage().data),{clientBuild:{number:8193,revision:37,postfix:17}});
+}
+
+test('decoded complete 5/1 D/A preserves the physical owner while disclosure rotates and reaches the renderer bridge',()=>{
+ for(const bit of [0,1]){
+  const {w}=world(),a=adapter(w),first=wireObjects([{tag:'A'}]);
+  w.apply(first);a.deliver(first.records);
+  const canonical=w.registry.get(ID),previousOwner=w.nativeClockOwnerTransport(canonical);
+  const rawCombat=new rawCombatModule.RawCombatEvents(),deltas=new deltaModule.RawWorldDeltas();
+  const project=()=>w.entityDisclosures.transportRow(canonical,{...rawCombat.object(canonical),nativeClockOwner:w.nativeClockOwnerTransport(canonical)});
+  const input=(serial,object)=>({connection:3,generation:7,serial,data:{area:{id:91},controlledId:OTHER,objects:[object]}});
+  const before=deltas.plan(input(1,project())).objects[0];
+  assert.equal(deltas.acknowledge({connection:3,generation:7,serial:1}),true);
+  const rescue=wireObjects([{tag:'D',bit},{tag:'D',bit:1-bit},{tag:'U'},{tag:'A'},{tag:'A'}]);
+  assert.equal(rescue.complete,true);w.apply(rescue);a.deliver(rescue.records);
+  const reasons=facts(w,rescue.records);
+  assert.deepEqual(reasons.map(row=>row.fact.recordIndex),[0,1,3,4]);
+  assert.ok(reasons.every(row=>row.fact.ownership==='retained'&&row.fact.physicalToken===previousOwner.physicalToken&&row.constructionHistoryComplete));
+  assert.ok(reasons.every(row=>!row.fact.constructionCertified&&!row.fact.aiRegistrationCertified));
+  const early=motionModule.creatureReentryFrame(w,7,3,rescue,rawCombat);
+  assert.deepEqual(early,{kind:'raw-creature-reentry',connection:3,generation:7,areaId:91,serial:reasons[0].transaction,receipts:[{
+   objectId:ID,nativeLifetime:before.nativeLifetime,previousKnownLifetime:before.clientKnownLifetime,
+   knownLifetime:w.entityDisclosures.existingToken(canonical),physicalToken:previousOwner.physicalToken,
+   lifecycleEpoch:previousOwner.epoch,transaction:reasons[0].transaction,removalRecordIndex:0,createRecordIndex:3,
+  }]});
+  assert.equal(motionModule.creatureReentryFrame(w,7,3,rescue,rawCombat),null,'A committed packet can publish one receipt');
+  const after=deltas.plan(input(2,project())).objects[0];
+  assert.equal(after.clientKnownLifetime,early.receipts[0].knownLifetime);
+  assert.equal(w.registry.get(ID),canonical);
+  assert.equal(after.replicationRemoved,false);
+  assert.notEqual(after.clientKnownLifetime,before.clientKnownLifetime);
+  assert.equal(after.nativeLifetime,before.nativeLifetime);
+  assert.deepEqual(after.nativeClockOwner,previousOwner);
+  assert.equal(a.frames.at(-1).event.physicalToken,previousOwner.physicalToken);
+  assert.equal(a.frames.at(-1).event.ownership,'retained');
+ }
+});
+
+test('decoded 5/1 rescue remains conservative across packets, area mutation, copied provenance and replay',()=>{
+ const {w}=world(),first=wireObjects([{tag:'A'}]);w.apply(first);
+ const packet=wireObjects([{tag:'D'},{tag:'A'}]);
+ w.apply(packet);assert.equal(state(w).physicalCurrent,true);
+ w.apply(packet);assert.equal(state(w).physicalCurrent,false);
+ assert.equal(facts(w,packet.records).at(-1).fact.physicalToken,null);
+ for(const kind of ['separate','area','copy','gap']){
+  const {w}=world(),first=wireObjects([{tag:'A'}]);w.apply(first);
+  let rescue;
+  if(kind==='separate'){
+   w.apply(wireObjects([{tag:'D'}]));
+   assert.equal(w.nativeClockOwnerTransport(w.registry.get(ID)).physicalToken,null);
+   rescue=wireObjects([{tag:'A'}]);
+  }else if(kind==='area')rescue=wireObjects([{tag:'D'},{tag:'U',area:0x80000022},{tag:'U',area:91},{tag:'A'}]);
+  else if(kind==='copy')rescue=structuredClone(wireObjects([{tag:'D'},{tag:'A'}]));
+  else{apply(w,[],false);rescue=wireObjects([{tag:'D'},{tag:'A'}]);}
+  w.apply(rescue);assert.equal(facts(w,rescue.records).at(-1).fact.ownership,'unknown',kind);
+  assert.equal(w.nativeClockOwnerTransport(w.registry.get(ID)).physicalToken,null,kind);
+ }
+});
+
+test('a conflicting record after admitted 5/1 D/A rolls back the packet and its rescue proof',()=>{
+ const {w}=world(),first=wireObjects([{tag:'A'}]);w.apply(first);
+ const canonical=w.registry.get(ID),before=structuredClone(canonical),owner=w.nativeClockOwnerTransport(canonical);
+ const disclosure=w.entityDisclosures.token(canonical);
+ const broken=wireObjects([{tag:'D'},{tag:'A'},{tag:'U',type:9}]);
+ assert.equal(broken.complete,true);
+ assert.throws(()=>w.apply(broken),/Conflicting replicated object type/);
+ assert.equal(w.registry.get(ID),canonical);assert.deepEqual(canonical,before);
+ assert.equal(w.entityDisclosures.token(canonical),disclosure);
+ assert.equal(w.nativeClockLifecycleBoundaries(broken.records),null);
+ assert.equal(w.takeCreatureReentries(broken.records),null);
+ assert.equal(state(w).physicalToken,owner.physicalToken);
+ assert.equal(w.nativeClockOwnerTransport(canonical).physicalToken,null);
+ w.reset();w.areaId=91;w.bindNativeClockConnection(4);
+ const next=wireObjects([{tag:'A'}]);w.apply(next);
+ assert.notEqual(w.nativeClockOwnerTransport(w.registry.get(ID)).physicalToken,owner.physicalToken);
+});
+
+test('prior and final live disclosures alone receive the early reentry message across multiple D/A records',()=>{
+ const {w}=world(),rawCombat=new rawCombatModule.RawCombatEvents();
+ const initial=wireObjects([{tag:'A'},{tag:'D'},{tag:'A'}]);
+ w.apply(initial);
+ assert.equal(w.takeCreatureReentries(initial.records),null,'Newly constructed actors have no previous visual disclosure');
+ const canonical=w.registry.get(ID),before=w.entityDisclosures.token(canonical);
+ const rescued=wireObjects([{tag:'D'},{tag:'A'},{tag:'D'},{tag:'A'}]);w.apply(rescued);
+ const frame=motionModule.creatureReentryFrame(w,7,3,rescued,rawCombat);
+ assert.equal(frame.receipts.length,1);
+ assert.deepEqual([frame.receipts[0].previousKnownLifetime,frame.receipts[0].removalRecordIndex,frame.receipts[0].createRecordIndex],[before,0,3]);
+ const withdrawn=wireObjects([{tag:'D'},{tag:'A'},{tag:'D'}]);w.apply(withdrawn);
+ assert.equal(motionModule.creatureReentryFrame(w,7,3,withdrawn,rawCombat),null);
+ assert.equal(w.nativeClockOwnerTransport(canonical).physicalCurrent,false);
+ const returned=wireObjects([{tag:'A'}]);w.apply(returned);
+ assert.equal(motionModule.creatureReentryFrame(w,7,3,returned,rawCombat),null);
+});
+
+test('a stale or unpaired owner cannot publish a positive reentry receipt',()=>{
+ for(const scenario of ['ordinary-D','no-previous-disclosure','later-D','later-scope','return-then-travel','record-array-copy']){
+  const {w}=world(),rawCombat=new rawCombatModule.RawCombatEvents(),initial=wireObjects([{tag:'A'}]);w.apply(initial);
+  const canonical=w.registry.get(ID);
+  if(scenario!=='no-previous-disclosure')w.entityDisclosures.token(canonical);
+  const sequence=scenario==='ordinary-D'?[{tag:'D'}]:[{tag:'D'},{tag:'A'}];
+  if(scenario==='return-then-travel')sequence.push({tag:'U',area:0x80000022},{tag:'U',area:91});
+  const returning=wireObjects(sequence);w.apply(returning);
+  if(scenario==='later-D')w.apply(wireObjects([{tag:'D'}]));
+  if(scenario==='later-scope')w.areaId=0x80000022;
+  const message=scenario==='record-array-copy'?structuredClone(returning):returning;
+  assert.equal(motionModule.creatureReentryFrame(w,7,3,message,rawCombat),null,scenario);
+ }
+});
+
+test('normal host dispatch sends the early receipt before dependent visual, combat and movement traffic',()=>{
+ const source=fs.readFileSync(new URL('../godot-client/tools/native-session-host.cjs',import.meta.url),'utf8');
+ const listener=source.slice(source.indexOf("current.on('message',({message,areaGeneration,nuiLayoutSerial})"));
+ const dispatch=listener.indexOf('if(creatureReentry)send(creatureReentry)');
+ assert.ok(dispatch>0);
+ for(const owner of ['rawVisual.frame','rawCombat.frame',"send({kind:'movement'"]){
+  assert.ok(listener.indexOf(owner)>dispatch,owner);
+ }
+ assert.match(listener,/const record=\{id:event\.id,revision:\+\+revision,created:Boolean\(event\.created\),changes,initial\};\s*if\(reentering\?\.has\(event\.id\)\)record\.reentrySerial=creatureReentry\.serial/);
+});
+
+test('the first proven positionless U consumes the retained pose latch in wire order',()=>{
+ const {w}=world(),rawCombat=new rawCombatModule.RawCombatEvents();
+ const initial=wireObjects([{tag:'A'},{tag:'A',id:OTHER}]);w.apply(initial);
+ const actor=w.registry.get(ID),old=w.entityDisclosures.token(actor);
+ const packet=wireObjects([{tag:'D'},{tag:'A'},{tag:'U',mask:0x400},{tag:'U',id:OTHER,mask:1},{tag:'U',mask:1}]);
+ assert.equal(packet.complete,true);
+ w.apply(packet);
+ const events=w.presentationChanges.filter(event=>event.action==='movement');
+ assert.deepEqual(events.map(event=>[event.id,event.created,event.retainedPositionOnly??false]),
+  [[ID,true,false],[ID,false,true],[OTHER,false,false],[ID,false,false]]);
+ const receipt=motionModule.creatureReentryFrame(w,7,3,packet,rawCombat).receipts[0];
+ assert.equal(receipt.previousKnownLifetime,old);
+ assert.deepEqual(events[1].changes,{});
+ assert.deepEqual(w.retainedPositionMark(events[1]),{receiptSerial:receipt.transaction,transaction:receipt.transaction,recordIndex:2,
+  knownLifetime:receipt.knownLifetime,physicalToken:receipt.physicalToken,lifecycleEpoch:receipt.lifecycleEpoch});
+ assert.equal(w.retainedPositionMark(events[3]),null);
+ assert.deepEqual(events[3].changes.position,[11,22,-20]);
+ assert.equal(w.retainedPositionMark({...events[1]}),null);
+});
+
+test('a later framed position U consumes the exact retained disclosure once without altering its motion fields',()=>{
+ const {w}=world(),rawCombat=new rawCombatModule.RawCombatEvents();
+ w.apply(wireObjects([{tag:'A'}]));
+ w.entityDisclosures.token(w.registry.get(ID));
+ const retained=wireObjects([{tag:'D'},{tag:'A'},{tag:'A'}]);
+ w.apply(retained);
+ const receipt=motionModule.creatureReentryFrame(w,7,3,retained,rawCombat).receipts[0];
+ const next=wireObjects([{tag:'U',id:OTHER},{tag:'U',mask:1},{tag:'U',mask:1,x:44}]);
+ w.apply(next);
+ const events=w.presentationChanges.filter(event=>event.action==='movement');
+ assert.equal(events.length,2);
+ assert.deepEqual(events.map(event=>event.changes.position),[[11,22,-20],[44,22,-20]]);
+ assert.deepEqual(w.retainedPositionMark(events[0]),{receiptSerial:receipt.transaction,transaction:receipt.transaction+1,recordIndex:1,
+  knownLifetime:receipt.knownLifetime,physicalToken:receipt.physicalToken,lifecycleEpoch:receipt.lifecycleEpoch});
+ assert.equal(w.retainedPositionMark(events[1]),null);
+});
+
+test('an uncertain earlier U, removal, module change or unproven stream cannot transfer the latch',()=>{
+ for(const condition of ['unmapped-animation','ordinary-D','module','incomplete','copy','rollback']){
+  const {w}=world();w.apply(wireObjects([{tag:'A'}]));
+  w.entityDisclosures.token(w.registry.get(ID));
+  w.apply(wireObjects([{tag:'D'},{tag:'A'}]));
+  if(condition==='unmapped-animation')w.apply(wireObjects([{tag:'U',mask:4}]));
+  if(condition==='ordinary-D')w.apply(wireObjects([{tag:'D'}]));
+  if(condition==='module')w.apply({kind:'module-info',module:{}});
+  if(condition==='incomplete')apply(w,[],false);
+  if(condition==='copy')w.apply(structuredClone(wireObjects([{tag:'U'}])));
+  if(condition==='rollback')assert.throws(()=>w.apply(wireObjects([{tag:'U',mask:1},{tag:'U',type:9}])),/Conflicting replicated object type/);
+  assert.ok(w.presentationChanges.every(event=>w.retainedPositionMark(event)===null),condition);
+  w.apply(wireObjects([{tag:'U',mask:1}]));
+  assert.ok(w.presentationChanges.every(event=>w.retainedPositionMark(event)===null),condition);
+ }
 });

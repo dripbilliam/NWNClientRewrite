@@ -165,6 +165,9 @@ func _profile_process(_delta: float) -> void:
 		CameraCollision.remember_hidden_reference(reference,model,entry.bundle,get_parent())
 		if environment_shadow_casters!=null:
 			environment_shadow_casters.track_published_reference(reference,model,entry.bundle.value)
+		var world:=get_parent()
+		if world!=null and world.has_method("publish_stock_support_reference"):
+			world.publish_stock_support_reference(reference,model,entry.bundle)
 		published_count+=1; stats.published+=1; published.emit(reference,model)
 		if pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 		Profile.finish("native_reference_publication",phase)

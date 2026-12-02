@@ -1296,6 +1296,7 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 	if decoder=="raster" and type==2033: identity=Cache.key(identity,Raster.DDS_ALPHA_REVISION)
 	if mesh_preparation_enabled and decoder.begins_with("mdl-"): identity=Cache.key(identity,mesh_revision())
 	if decoder=="tile-surface-v1": identity=Cache.key(source_sha,decoder+":"+str(type)+":vertical-bounds-1")
+	if decoder in ["tile-surface-v1","pwk-surface-v1","dwk-surface-v1"]: identity=Cache.key(identity,"stock-collision-transform-2")
 	var timings := {"identity_ms":(Time.get_ticks_usec()-began)/1000.0,"cache_read_ms":0.0,"decode_ms":0.0,"cache_write_ms":0.0}
 	if decoder=="2da": timings.cache_policy="original-bytes-and-session-decoding"
 	if cache_ok and decoder != "bytes":

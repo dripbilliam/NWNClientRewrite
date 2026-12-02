@@ -21,6 +21,7 @@ const TileLodPublication = preload("res://systems/native_render/native_tile_mode
 const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const StockWaterView = preload("res://systems/native_render/native_stock_water_view.gd")
 const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
+const StockSceneBsp = preload("res://tools/native_parity/visibility/bsp_collector.gd")
 var environment_shadow_casters: EnvironmentShadowCasters
 var stock_tile_lod_preferences: Callable
 var stock_shader_quality_pilot:=false
@@ -117,6 +118,8 @@ var definition_wait := {}
 var definition_result := {}
 var definition_mutex := Mutex.new()
 var definition := {}
+var _stock_scene_bsp: StockSceneBsp
+var _stock_bsp_definition: Dictionary
 var requests := {}
 var waiting: Array = []
 var bundles := {}
@@ -170,7 +173,8 @@ func start_definition() -> void:
 func load_definition(job: Dictionary) -> void:
 	var begin := Time.get_ticks_usec(); var parser := Definition.new()
 	var value: Dictionary=parser.load_original(job.catalog,job.name) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area)
-	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0}
+	var bsp := _prepare_stock_scene_bsp(value)
+	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0,"stock_scene_bsp":bsp}
 	definition_mutex.lock(); definition_result=result; definition_mutex.unlock()
 func poll_definition() -> void:
 	if definition_task==-1 or not WorkerThreadPool.is_task_completed(definition_task): return
@@ -182,10 +186,27 @@ func poll_definition() -> void:
 			failure=result.error; diagnostics.errors.append(failure); complete()
 		else:
 			definition=result.value; waiting=definition.models.keys(); diagnostics.unique_models=waiting.size(); priority_dirty=true
+			_stock_scene_bsp=result.get("stock_scene_bsp")
+			_stock_bsp_definition=definition if result.has("stock_scene_bsp") else {}
 			if stock_grass_source_requested:
 				_stock_grass_source = StockGrassAreaSource.new(generation, definition)
 			definition_ready.emit(definition)
 	start_definition()
+static func _prepare_stock_scene_bsp(area_definition: Dictionary) -> StockSceneBsp:
+	if area_definition.is_empty():
+		return null
+	var bsp := StockSceneBsp.new()
+	return bsp if bsp.build(area_definition.get("width"),area_definition.get("height"),5,10.0).available else null
+
+func stock_scene_bsp() -> StockSceneBsp:
+	if closed or definition.is_empty():
+		return null
+	# Synchronous fixtures and imported definitions initialize the same owner.
+	if not is_same(_stock_bsp_definition,definition):
+		_stock_scene_bsp=_prepare_stock_scene_bsp(definition)
+		_stock_bsp_definition=definition
+	return _stock_scene_bsp
+
 func model_prepared(id: int, result: Dictionary) -> void:
 	if not closed and id==light_table_job:
 		light_table_job=-1
@@ -448,6 +469,8 @@ func invalidate_static_scenery_tile(index: int,reason: String="authored-tile-dra
 	if is_instance_valid(static_scenery_batches) and instances.get(index) is Node3D:static_scenery_batches.withdraw_model(instances[index],reason)
 func retire_scope() -> void:
 	_cancel_staged_publication()
+	_stock_scene_bsp=null
+	_stock_bsp_definition={}
 	if _stock_grass_source != null:
 		_stock_grass_source.close()
 		_stock_grass_source = null
@@ -477,5 +500,7 @@ func detach_prepared_data() -> Dictionary:
 	_cancel_staged_publication()
 	var payload:={"bundles":bundles,"definition":definition,"definition_result":definition_result,"light_table":light_table}
 	bundles={}; definition={}; definition_result={}; light_table={}
+	_stock_scene_bsp=null
+	_stock_bsp_definition={}
 	return payload
 func _exit_tree() -> void: close()

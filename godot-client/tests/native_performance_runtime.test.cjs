@@ -15,19 +15,56 @@ test('missing or changed executable rejects without fallback or package use',asy
  // Remove only exact files/directories this fixture created, never an arbitrary tree.
  await fs.unlink(file);let directory=path.dirname(file);while(directory!==root){await fs.rmdir(directory);directory=path.dirname(directory);}await fs.rmdir(root);
 });
-test('reviewed existing executable selects current scripts with explicit capabilities',async()=>{
- const project=path.resolve(__dirname,'..'),r=await selectPerformanceRuntime(project,'verified-native');
- assert.equal(r.kind,'verified-native');assert.equal(r.executableSha256,'753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b');assert.equal(r.requiresProjectPath,true);assert.equal(r.directory,path.dirname(project));assert.equal(r.pack,undefined);assert.equal(r.sourceSignature,undefined);
- assert.ok(r.expectedCapabilities.some(c=>c.class==='NwnBuiltinLightInputRegistry'&&c.operations.join(',')==='0,1,2,3,4,6,8,9'));assert.equal(r.selectionEvidence.pathOverridesEnabled,true);
- assert.equal(r.selectionEvidence.revision,'verified-native-normal-bundle-e');
- const descriptor=JSON.parse(await fs.readFile(path.join(project,'.tools/native-core/accepted-core-e.json'),'utf8'));
- assert.deepEqual(acceptedRenderCore().flags,descriptor.fullFunctionalFlags);assert.equal(acceptedRenderCore().flags.length,16);
+const project=path.resolve(__dirname,'..');
+const runtimeProof='tools/accepted-core-e-movement.json';
+const coreEngineSha256='753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b';
+const movementKernelSha256='c240dda3648bcb3f51d955fe0e48eeee4d15a1cc2a8245556f9a4de80b507885';
+
+test('tracked Core E movement pairing matches the ordinary render and standard override policies',async()=>{
+ const descriptor=JSON.parse(await fs.readFile(path.join(project,runtimeProof),'utf8'));
+ assert.equal(descriptor.engineSha256,coreEngineSha256);
+ assert.equal(descriptor.nativeKernelSha256,movementKernelSha256);
+ assert.equal(acceptedRenderCore().nativeKernelSha256,movementKernelSha256);
+ assert.equal(descriptor.originalGameAssetsPacked,false);
+ const expectedFlags=require('../systems/native_data/client_feature_registry.json').normalGameplayDefaults.acceptedNativeBundle.flags;
+ assert.deepEqual(acceptedRenderCore().flags,expectedFlags);
+ assert.equal(acceptedRenderCore().flags.length,16);
  const flags=require('../tools/native-client-flags.cjs'),normal=flags.resolvePerformanceOptions([],{env:{}});
- assert.equal(normal.runtime,'verified-native');assert.equal(normal.renderCore.engineSha256,r.executableSha256);assert.deepEqual(normal.renderCore.flags,descriptor.fullFunctionalFlags);
- const conservative=flags.resolvePerformanceOptions(['--performance-runtime=standard'],{env:{}});assert.equal(conservative.renderCore.enabled,false);assert.equal(conservative.requested['light-input-registry'].value,'script');
- assert.deepEqual(r.requiredProjectFiles.map(row=>row.relative),['project.godot','.godot/global_script_class_cache.cfg']);assert.ok(r.requiredProjectFiles.every(row=>/^[a-f0-9]{64}$/.test(row.sha256)));
- r.expectedCapabilities[0].methods.length=0;r.selectionEvidence.engineVersion.major=0;
- const second=await selectPerformanceRuntime(project,'verified-native');assert.equal(second.expectedCapabilities[0].methods.length,1);assert.equal(second.selectionEvidence.engineVersion.major,4);
- // Selection remains separate from the existing ordinary/release package owner.
- const source=await fs.readFile(path.join(project,'tools/native-performance-runtime.cjs'),'utf8');assert.doesNotMatch(source,/spawn\(|exec\(|BrowserWindow|selectNativeRuntime\(/);
+ assert.equal(normal.runtime,'verified-native');
+ assert.equal(normal.renderCore.engineSha256,coreEngineSha256);
+ assert.deepEqual(normal.renderCore.flags,expectedFlags);
+ const conservative=flags.resolvePerformanceOptions(['--performance-runtime=standard'],{env:{}});
+ assert.equal(conservative.renderCore.enabled,false);
+ assert.equal(conservative.requested['light-input-registry'].value,'script');
+ const source=await fs.readFile(path.join(project,'tools/native-performance-runtime.cjs'),'utf8');
+ assert.doesNotMatch(source,/spawn\(|exec\(|BrowserWindow|selectNativeRuntime\(/);
+});
+
+test('installed Core E and current movement DLL verify with explicit capabilities',async t=>{
+ const artifacts=['.tools/native-core/Godot_native_core_e_win64.exe','.cache/native-kernel/nwn-particle-kernel.dll','.godot/global_script_class_cache.cfg'];
+ for(const relative of artifacts){
+  try{await fs.access(path.join(project,relative));}catch(error){
+   if(error.code!=='ENOENT')throw error;
+   t.skip('Installed runtime artifact is unavailable: '+relative);
+   return;
+  }
+ }
+ const result=await selectPerformanceRuntime(project,'verified-native');
+ assert.equal(result.kind,'verified-native');
+ assert.equal(result.executableSha256,coreEngineSha256);
+ assert.equal(result.requiresProjectPath,true);
+ assert.equal(result.directory,path.dirname(project));
+ assert.equal(result.pack,undefined);
+ assert.equal(result.sourceSignature,undefined);
+ assert.ok(result.expectedCapabilities.some(c=>c.class==='NwnBuiltinLightInputRegistry'&&c.operations.join(',')==='0,1,2,3,4,6,8,9'));
+ assert.equal(result.selectionEvidence.pathOverridesEnabled,true);
+ assert.equal(result.selectionEvidence.revision,'verified-native-normal-bundle-e');
+ assert.equal(result.selectionEvidence.referenceEngineDescriptor.relative,runtimeProof);
+ assert.deepEqual(result.requiredProjectFiles.map(row=>row.relative),['project.godot','.godot/global_script_class_cache.cfg']);
+ assert.ok(result.requiredProjectFiles.every(row=>/^[a-f0-9]{64}$/.test(row.sha256)));
+ result.expectedCapabilities[0].methods.length=0;
+ result.selectionEvidence.engineVersion.major=0;
+ const second=await selectPerformanceRuntime(project,'verified-native');
+ assert.equal(second.expectedCapabilities[0].methods.length,1);
+ assert.equal(second.selectionEvidence.engineVersion.major,4);
 });

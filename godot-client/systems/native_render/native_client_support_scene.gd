@@ -84,14 +84,15 @@ func _tile(point: Vector3) -> Variant:
 	var definition: Dictionary=surface.get("definition")
 	if not definition.get("width") is int or not definition.get("height") is int or not definition.get("tiles") is Array:
 		_reason="Malformed client support tile definition"; return _unavailable()
-	var x:=floori(point.x/10.0); var y:=floori(point.y/10.0)
-	# Current GetTile bounds are the prepared area's own grid. The original
-	# global coordinate-slot limit still requires its independent native gate;
-	# unsupported >32 layouts remain explicit rather than guessed.
-	if int(definition.width)>32 or int(definition.height)>32:
-		_reason="Client support original coordinate-slot coverage unverified"; return _unavailable()
-	if x<0 or y<0 or x>=int(definition.width) or y>=int(definition.height): return false
-	var index:=y*int(definition.width)+x
+	var width: int=definition.width
+	var height: int=definition.height
+	if width<=0 or height<=0 or point.x<0.0 or point.y<0.0 or point.x>width*10 or point.y>height*10:
+		return false
+	# Stock GetTile (0x1407db200) selects the first inclusive interval.
+	# The input is already Vector3 float32 and supported tile edges are exact.
+	var x:=maxi(0,ceili(point.x/10.0)-1)
+	var y:=maxi(0,ceili(point.y/10.0)-1)
+	var index:=y*width+x
 	if index<0 or index>=definition.tiles.size() or not definition.tiles[index] is Dictionary:
 		_reason="Client support tile slot not prepared"; return _unavailable()
 	return true

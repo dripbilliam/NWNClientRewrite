@@ -27,7 +27,7 @@ async function main() {
  ok(() => new vm.Script(helperSource)); ok(() => new vm.Script(host));
  rejected(() => one('none', 'missing', 'new')); rejected(() => one('xx', 'x', 'new'));
  rejected(() => hostSource(hostOriginal.replace('const performanceOptions=', 'const changedOptions='), config));
- ok(() => assert(host.includes('const runtimeSelection=await privateTracyRuntime.selectPerformanceRuntime(' + JSON.stringify(config.view))));
+ ok(() => assert(host.includes('const ordinaryRuntime=await privateTracyRuntime.selectPerformanceRuntime(' + JSON.stringify(config.view))));
  ok(() => assert(!host.includes("const runtimeSelection=(await require('./native-performance-runtime.cjs')")));
  ok(() => assert(host.includes("...(runtimeUsesProject?['--path'," + JSON.stringify(config.view))));
  ok(() => assert(host.includes('featureManifest.createStartupManifest({run,project:' + JSON.stringify(config.view))));

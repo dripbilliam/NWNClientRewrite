@@ -6,6 +6,7 @@ const Query = preload("res://systems/native_data/native_tile_query.gd")
 const Fade = preload("res://tools/native_parity/visibility/reveal_fade.gd")
 const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const MAX_ENTITIES := 8192
 signal tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int)
 var _world: WeakRef
@@ -22,11 +23,19 @@ var _stock_axis_bounds := {}
 var _records: Dictionary = {}
 var _buckets: Dictionary = {}
 var _active: Dictionary = {}
+var _active_order: Array = []
+var _active_order_dirty := false
+var _profiling_advance := false
+var _fade_batch_available := false
+var _publish_alpha: Callable
+var _resolve_alpha: Callable
+var _resolve_alpha_facts: Callable
+var _resolve_effect_word: Callable
 var _serial := -1
 var _order := 0
 var _closed := true
 var _issues: Array = []
-var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"publications":0,"publication_failures":0,"unavailable":0,"retired":0}
+var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"fade_order_rebuilds":0,"fade_native_batches":0,"fade_native_steps":0,"fade_native_targets":0,"fade_native_target_refreshes":0,"fade_native_terminal_reads":0,"publications":0,"publication_failures":0,"unavailable":0,"retired":0}
 
 static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 	if not value is Dictionary: return {}
@@ -88,6 +97,21 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 	_callbacks = callbacks.duplicate()
 	_scope_current_reads_only = callbacks.get("scope_current_reads_only") == true
 	_scope_current_is_pure = callbacks.get("scope_current_is_pure") == true
+	var resolve_alpha: Variant = callbacks.get("target_alpha_word")
+	if _scope_current_is_pure and resolve_alpha is Callable and resolve_alpha.is_valid():
+		_resolve_alpha = resolve_alpha
+		var facts: Variant = callbacks.get("target_alpha_facts")
+		var effect: Variant = callbacks.get("target_effect_word")
+		if facts is Callable and facts.is_valid() and effect is Callable and effect.is_valid() \
+				and ClassDB.class_exists(&"NwnParticleKernel") \
+				and ClassDB.class_has_method(&"NwnParticleKernel",&"scene_fade_resolve_batch") \
+				and ClassDB.class_has_method(&"NwnParticleKernel",&"scene_fade_resolve_target"):
+			_resolve_alpha_facts = facts
+			_resolve_effect_word = effect
+	var publish_alpha: Variant = callbacks.get("publish_alpha_word")
+	if _scope_current_is_pure and publish_alpha is Callable and publish_alpha.is_valid():
+		_publish_alpha = publish_alpha
+	_fade_batch_available = _scope_current_is_pure and ClassDB.class_exists(&"NwnParticleKernel") and ClassDB.class_has_method(&"NwnParticleKernel", &"scene_fade_step_batch")
 	_serial = -1
 	_order = 0
 	_closed = false
@@ -128,16 +152,39 @@ func _publish(id: int, record: Dictionary, command: Dictionary) -> bool:
 		return false
 	return _record_current(id,record)
 
+func _publish_alpha_word(id: int, record: Dictionary, word: int) -> bool:
+	if not _publish_alpha.is_valid():
+		return _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":word})
+	if not _record_current(id,record): return false
+	# The private typed bridge only reads the retained lifetime.
+	var accepted: Variant = _publish_alpha.call(id,record.lifetime,word)
+	stats.publications += 1
+	if accepted != true:
+		stats.publication_failures += 1
+		_issue("native-visibility-command-unavailable/set_alpha",id)
+		return false
+	return _record_current(id,record)
+
 func _target(id: int, record: Dictionary, revealed: int) -> Variant:
 	var revision: int = record.revision
+	if _resolve_alpha.is_valid():
+		var word: Variant = _resolve_alpha.call(id,record.lifetime,revealed)
+		if not _record_current(id,record) or record.revision != revision: return null
+		return word if word is int and word >= 0 and word <= Alpha.UINT32_MAX else null
 	var result: Variant = _callbacks.target_alpha.call(id,record.lifetime.duplicate(true),revealed)
 	if not _record_current(id,record) or record.revision != revision: return null
 	if not result is Dictionary or result.get("available") != true or not Tiles._integer(result.get("alpha_word"),0,4294967295): return null
 	return int(result.alpha_word)
 
 func _update_active(id: int, record: Dictionary) -> void:
-	if record.opacity_pending != null or record.fade.status != record.fade.desired: _active[id] = true
-	else: _active.erase(id)
+	# A synchronous opacity callback can retire or replace the record.
+	if not is_same(_records.get(id),record): return
+	if record.opacity_pending != null or record.fade.status != record.fade.desired:
+		if not _active.has(id):
+			_active[id] = true
+			_active_order_dirty = true
+	elif _active.erase(id):
+		_active_order_dirty = true
 
 func _notify_tab_reveal_phase(id: int,record: Dictionary) -> void:
 	var instance:=_instance(record)
@@ -180,7 +227,7 @@ func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: boo
 	else:
 		record.opacity_pending = null
 		record.fade.opacity_word = alpha
-		if publish_render and _instance(record) != null: _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":alpha})
+		if publish_render and _instance(record) != null: _publish_alpha_word(id,record,alpha)
 	_update_active(id,record)
 	if _record_current(id,record) and was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
 
@@ -327,12 +374,27 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	if recheck and not _record_current(id,record): return _issue("object-retired-during-native-entry",id)
 	return {"available":true,"accepted":true,"id":id,"query":query,"reason":"native-existing-entry-boundary"}
 
+func stable_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
+	var record: Dictionary = _records.get(id,{})
+	if record.is_empty() or record.kind != 5 or record.lifetime != lifetime or _instance(record) != instance:
+		return false
+	return record.field104 == 0 and record.field108 == 0 and record.opacity_pending == null \
+		and record.prior_query230 == 1 and record.fade.status == 1 and record.fade.desired == 1 \
+		and record.fade.opacity_word == Alpha.ONE_WORD and record.fade.expiry_enabled == 0
+
+func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, instance: Node3D) -> bool:
+	if not stable_actor_shell(id,old_lifetime,instance) or not _source_current(id,new_lifetime): return false
+	var record: Dictionary = _records[id]
+	record.lifetime = new_lifetime.duplicate(true)
+	record.revision += 1
+	return true
+
 func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
 	if not _records.has(id) or _records[id].lifetime != lifetime or not is_instance_valid(instance): return _issue("instance-lifetime-unavailable",id)
 	var record: Dictionary = _records[id]
 	if not _record_current(id,record): return _issue("instance-scope-retired",id)
 	record.instance = weakref(instance)
-	if Tiles._integer(record.fade.opacity_word,0,4294967295): _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":record.fade.opacity_word})
+	if Tiles._integer(record.fade.opacity_word,0,4294967295): _publish_alpha_word(id,record,int(record.fade.opacity_word))
 	if not _record_current(id,record): return _issue("instance-retired-during-publication",id)
 	_notify_tab_reveal_phase(id,record)
 	return {"available":true,"accepted":true}
@@ -411,53 +473,245 @@ func receive_wire(frame: Dictionary) -> Dictionary:
 	if scope.is_empty(): return _issue("wire-scope-or-native-lifetime-unavailable")
 	return receive({"scope":scope,"serial":frame.get("serial"),"change":frame.get("change")})
 
+func _fade_batch_input(record: Dictionary) -> int:
+	if record.is_empty() or record.opacity_pending != null: return -1
+	var fade: Dictionary = record.fade
+	var desired: int = fade.desired
+	if fade.expiry_enabled != 0 or fade.status == desired or fade.status > 3 or (desired != 0 and desired != 1): return -1
+	var word: Variant = fade.opacity_word
+	# The usual [0,1] f32 words sort as integers. Preserve exceptional words
+	# and pending or terminal work in the scalar transition owner.
+	if not word is int or word < 0 or word > Alpha.ONE_WORD: return -1
+	return word | (desired << 32)
+
 func advance(existing_timing: Dictionary) -> void:
 	if not _current(): return
-	var ids: Array = _active.keys()
-	ids.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
-	for id in ids:
+	if _active_order_dirty:
+		var ordered := _active.keys()
+		ordered.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
+		ordered.make_read_only()
+		_active_order = ordered
+		_active_order_dirty = false
+		stats.fade_order_rebuilds += 1
+	# A nested advance may replace the cache. This pass retains its starting
+	# IDs and resolves each record again after any earlier callbacks.
+	var ids := _active_order
+	if ids.is_empty(): return
+	# Nested work is already charged to the callback that reentered advance.
+	var profile := FrameProfile.enabled and not ids.is_empty() and not _profiling_advance
+	var began := 0
+	var target_usec := 0
+	var calculation_usec := 0
+	var publication_usec := 0
+	var target_requests := 0
+	var calculations := 0
+	var publication_attempts := 0
+	var alpha_write_attempts := 0
+	if profile: _profiling_advance = true
+	var batch_inputs := PackedInt64Array()
+	var batch_steps := PackedInt64Array()
+	var batch_clock: Variant = existing_timing.get("snapshot_us")
+	var native_steps := 0
+	var native_targets := 0
+	var plan_targets := _resolve_alpha_facts.is_valid()
+	var stride := 2 if plan_targets else 1
+	if _fade_batch_available and ids.size() > 1 and batch_clock is int and batch_clock >= 0:
+		if profile: began = Time.get_ticks_usec()
+		batch_inputs.resize(ids.size() * stride)
+		var eligible := 0
+		for index in ids.size():
+			var record: Dictionary = _records.get(ids[index], {})
+			var input := _fade_batch_input(record)
+			var offset := index * stride
+			batch_inputs[offset] = input
+			if plan_targets:
+				var facts: int = record.get("fade_target_facts",-1)
+				batch_inputs[offset + 1] = facts
+				if input >= 0 and facts >= 0: eligible += 1
+			elif input >= 0: eligible += 1
+		if eligible > 1:
+			var method := &"scene_fade_resolve_batch" if plan_targets else &"scene_fade_step_batch"
+			var result: Variant = ClassDB.class_call_static(&"NwnParticleKernel", method, batch_inputs, batch_clock)
+			if result is PackedInt64Array and result.size() == batch_inputs.size():
+				batch_steps = result
+				stats.fade_native_batches += 1
+		if profile: calculation_usec += Time.get_ticks_usec() - began
+	for index in ids.size():
+		var id: int = ids[index]
 		if not _records.has(id): continue
 		var record: Dictionary = _records[id]
 		if not _record_current(id,record): _retire(id); continue
 		if record.opacity_pending != null:
 			var pending_revision: int = record.revision
+			if profile:
+				target_requests += 1
+				began = Time.get_ticks_usec()
 			var pending: Variant = _target(id,record,int(record.opacity_pending))
+			if profile: target_usec += Time.get_ticks_usec() - began
 			if pending == null or record.revision != pending_revision: continue
 			record.fade.opacity_word = pending
 			record.opacity_pending = null
 			if record.get("opacity_pending_publish",true) and _instance(record) != null:
-				_publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":pending})
+				if profile:
+					publication_attempts += 1
+					alpha_write_attempts += 1
+					began = Time.get_ticks_usec()
+				_publish_alpha_word(id,record,pending)
+				if profile: publication_usec += Time.get_ticks_usec() - began
 			if not _record_current(id,record): continue
 		var present := _instance(record) != null
-		var targets: Array = []
 		var target_revision: int = record.revision
+		var first: Variant = null
+		var planned_word := -1
+		var native_terminal := false
 		if record.fade.status != record.fade.desired:
-			var first: Variant = _target(id,record,int(record.fade.desired))
-			if not _record_current(id,record) or record.revision != target_revision: continue
+			if profile:
+				target_requests += 1
+				began = Time.get_ticks_usec()
+			var attempted_facts := false
+			var input := _fade_batch_input(record) if plan_targets else -1
+			if input >= 0:
+				var facts: Variant = _resolve_alpha_facts.call(id,record.lifetime,int(record.fade.desired))
+				if not _record_current(id,record) or record.revision != target_revision: continue
+				record.fade_target_facts = -1
+				if facts is int and facts >= 0:
+					var offset := index * stride
+					# Re-read after preceding publications. Changed perception,
+					# effects, placement or clock invalidate the prior plan.
+					var step := -1
+					var current_input := _fade_batch_input(record)
+					var current_clock: Variant = existing_timing.get("snapshot_us")
+					if not batch_steps.is_empty() and batch_steps[offset] >= 0 \
+							and batch_inputs[offset+1] == facts and batch_inputs[offset] == current_input \
+							and current_clock == batch_clock:
+						first = batch_steps[offset]
+						step = batch_steps[offset+1]
+						native_targets += 1
+					else:
+						# A lone, cold or changed row can still advance with
+						# the same native target and clock arithmetic.
+						var resolved: Variant
+						if current_input >= 0 and current_clock is int and current_clock >= 0:
+							resolved = ClassDB.class_call_static(&"NwnParticleKernel",&"scene_fade_resolve_batch",
+								PackedInt64Array([current_input, facts]),current_clock)
+						if resolved is PackedInt64Array and resolved.size() == 2:
+							first = resolved[0]
+							step = resolved[1]
+						else:
+							first = ClassDB.class_call_static(&"NwnParticleKernel",&"scene_fade_resolve_target",facts)
+						if first is int and first >= 0:
+							stats.fade_native_target_refreshes += 1
+						else:
+							# Keep the live effect read at its original row.
+							first = null
+							var effect: Variant = _resolve_effect_word.call(id,record.lifetime)
+							if not _record_current(id,record) or record.revision != target_revision: continue
+							if effect is int and effect >= 0 and effect <= Alpha.UINT32_MAX: first = effect
+							attempted_facts = true
+					if not attempted_facts and first != null:
+						record.fade_target_facts = facts
+						if step >= 0: planned_word = step & Alpha.UINT32_MAX
+						native_terminal = step == -2
+			if first == null and not attempted_facts: first = _target(id,record,int(record.fade.desired))
+			if profile: target_usec += Time.get_ticks_usec() - began
+			# A successful typed target already checked this exact revision.
+			if (first == null or not _resolve_alpha.is_valid()) and (not _record_current(id,record) or record.revision != target_revision): continue
 			if first == null: _issue("fade-target-alpha-unavailable",id); continue
-			targets.append(first)
-		var output := Fade.update(record.fade,existing_timing,targets,present)
-		if not output.available and output.reason == "second_target_unavailable":
-			var second: Variant = _target(id,record,int(record.fade.desired))
-			if second == null or not _record_current(id,record) or record.revision != target_revision: continue
-			targets.append(second)
-			output = Fade.update(record.fade,existing_timing,targets,present)
-		if not output.available: _issue(str(output.reason),id); continue
+		if profile and not native_terminal:
+			calculations += 1
+			began = Time.get_ticks_usec()
+		var native_word := planned_word
+		if not plan_targets and not batch_steps.is_empty() and batch_steps[index] >= 0 and first != null and first <= Alpha.ONE_WORD:
+			# Earlier synchronous callbacks may have changed the record, clock,
+			# or target. The native result has no side effects until this check.
+			var input := batch_inputs[index]
+			var current_clock: Variant = existing_timing.get("snapshot_us")
+			if current_clock is int and current_clock == batch_clock and input == _fade_batch_input(record):
+				var rising := (input >> 32) == 1
+				var opacity := input & Alpha.UINT32_MAX
+				if (rising and opacity < first) or (not rising and first < opacity):
+					native_word = batch_steps[index]
+		var output: Dictionary
+		if native_word < 0:
+			var targets: Array = [] if first == null else [first]
+			if not native_terminal:
+				output = Fade.update(record.fade,existing_timing,targets,present)
+				if profile: calculation_usec += Time.get_ticks_usec() - began
+			else:
+				stats.fade_native_terminal_reads += 1
+			if native_terminal or (not output.available and output.reason == "second_target_unavailable"):
+				if profile:
+					target_requests += 1
+					began = Time.get_ticks_usec()
+				var second: Variant = _target(id,record,int(record.fade.desired))
+				if profile: target_usec += Time.get_ticks_usec() - began
+				if second == null: continue
+				if not _resolve_alpha.is_valid() and (not _record_current(id,record) or record.revision != target_revision): continue
+				targets.append(second)
+				if profile:
+					calculations += 1
+					began = Time.get_ticks_usec()
+				output = Fade.update(record.fade,existing_timing,targets,present)
+				if profile: calculation_usec += Time.get_ticks_usec() - began
+			if not output.available: _issue(str(output.reason),id); continue
+		elif profile:
+			calculation_usec += Time.get_ticks_usec() - began
 		if not _record_current(id,record): continue
 		var was_hidden: bool=record.fade.status==0
-		record.fade = output.state
-		for command in output.commands:
-			if not _publish(id,record,command): break
-		if _record_current(id,record):
+		var bookkeeping_current := false
+		if native_word >= 0:
+			# There is no callback here before publication. A successful
+			# publisher already checked the record after its last callback.
+			bookkeeping_current = _scope_current_is_pure
+			record.fade.status = 2 if record.fade.desired == 1 else 3
+			record.fade.opacity_word = native_word
+			if present:
+				if profile:
+					publication_attempts += 1
+					alpha_write_attempts += 1
+					began = Time.get_ticks_usec()
+				bookkeeping_current = _publish_alpha_word(id,record,native_word) and bookkeeping_current
+				if profile: publication_usec += Time.get_ticks_usec() - began
+			native_steps += 1
+		else:
+			record.fade = output.state
+			var commands: Array = output.commands
+			if profile and not commands.is_empty(): began = Time.get_ticks_usec()
+			for command in commands:
+				var is_alpha: bool = command.kind == "set_alpha"
+				if profile:
+					publication_attempts += 1
+					if is_alpha: alpha_write_attempts += 1
+				var accepted := _publish_alpha_word(id,record,int(command.alpha_word)) if is_alpha else _publish(id,record,command)
+				if not accepted: break
+			if profile and not commands.is_empty(): publication_usec += Time.get_ticks_usec() - began
+		if bookkeeping_current or _record_current(id,record):
 			_update_active(id,record)
 			if was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
 		stats.fade_steps += 1
+	stats.fade_native_steps += native_steps
+	stats.fade_native_targets += native_targets
+	if profile:
+		_profiling_advance = false
+		FrameProfile.count("count_visibility_fade_active_rows",ids.size())
+		if target_requests > 0:
+			FrameProfile.record("visibility_fade_target_lookup_ms",target_usec / 1000.0)
+			FrameProfile.count("count_visibility_fade_target_requests",target_requests)
+		if calculations > 0:
+			FrameProfile.record("visibility_fade_calculation_ms",calculation_usec / 1000.0)
+			FrameProfile.count("count_visibility_fade_calculations",calculations)
+		if native_steps > 0: FrameProfile.count("count_visibility_fade_native_steps", native_steps)
+		if native_targets > 0: FrameProfile.count("count_visibility_fade_native_targets", native_targets)
+		if publication_attempts > 0:
+			FrameProfile.record("visibility_fade_publication_ms",publication_usec / 1000.0)
+			FrameProfile.count("count_visibility_fade_publication_attempts",publication_attempts)
+			FrameProfile.count("count_visibility_fade_alpha_write_attempts",alpha_write_attempts)
 
 func _retire(id: int) -> void:
 	if not _records.has(id): return
 	_unindex(id,_records[id])
 	_records.erase(id)
-	_active.erase(id)
+	if _active.erase(id): _active_order_dirty = true
 	stats.retired += 1
 
 func remove(id: int, lifetime: Array) -> Dictionary:
@@ -480,6 +734,12 @@ func close() -> void:
 	_buckets.clear()
 	_stock_axis_bounds.clear()
 	_active.clear()
+	_active_order = []
+	_active_order_dirty = false
 	_callbacks.clear()
+	_publish_alpha = Callable()
+	_resolve_alpha = Callable()
+	_resolve_alpha_facts = Callable()
+	_resolve_effect_word = Callable()
 	_tiles = [] # Do not clear the caller's canonical Array.
 	_world = null

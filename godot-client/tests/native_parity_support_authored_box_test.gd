@@ -8,10 +8,20 @@ const Kernel=preload("res://systems/native_render/particle_kernel.gd")
 const Polygon=preload("res://systems/native_data/polygon_hit.gd")
 const SupportCandidates=preload("res://systems/native_render/native_support_part_candidates.gd")
 const Trace=preload("res://systems/native_render/native_support_part_trace_box.gd")
+const StockBsp=preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const GrassBins=preload("res://systems/native_render/native_grass_scene_bins.gd")
+const Motion=preload("res://systems/network_motion.gd")
+const BinaryModel=preload("res://systems/native_data/binary_model.gd")
+const AsciiModel=preload("res://systems/native_data/ascii_model.gd")
+const Triangle=preload("res://systems/native_data/native_support_triangle.gd")
+const AabbTree=preload("res://systems/native_data/native_support_aabb_tree.gd")
 var checks:=0
 var failures: Array=[]
 var output:=""
 var require_compiled:=false
+var require_compiled_tree:=false
+var installed_models: PackedStringArray
+var installed_model_results: Array
 
 class PoisonWok extends Node:
 	var definition:={"width":1,"height":1,"tiles":[{"model":"authored_bridge"}]}
@@ -19,6 +29,26 @@ class PoisonWok extends Node:
 	func ready() -> bool:return true
 	func vertical_candidates(_point: Array) -> Array:calls+=1;return []
 	func height(_point: Vector3,_previous: float) -> float:calls+=1;return 999.0
+
+class ReferencePlacement extends Node3D:
+	var meshes: Array=[]
+	var pick_surfaces: Array=[]
+	var parts: Array=[]
+	var reference_graph:=RefCounted.new()
+
+class ReferenceRig extends RefCounted:
+	var entities: Dictionary
+	var node: Node3D
+	func node_at(_id: int,_index: int) -> Node3D:
+		return node
+
+class ReferenceModel extends Node3D:
+	var rigs:=ReferenceRig.new()
+
+class ReferenceGeometryPool extends RefCounted:
+	var data: Resource
+	func hidden_geometry(_sha: String,_index: int,_mesh: Dictionary) -> Resource:
+		return data
 
 func _initialize() -> void:call_deferred("run")
 func check(value: bool,context: String) -> void:
@@ -40,6 +70,107 @@ func model(owner: Node3D,z: float,data: Resource,source: Dictionary):
 	part.set_meta("native_pick_geometry",resource);part.set_meta("native_mesh_source",source);value.pick_surfaces.append(part)
 	value.set_meta("native_scene_bounds",AABB(Vector3(-0.01,-0.01,-10.01),Vector3(10.02,0.02,10.02)))
 	return value
+
+func stock_scene_support() -> void:
+	var world:=Fixtures.WorldStub.new()
+	root.add_child(world)
+	world.surface=PoisonWok.new()
+	world.add_child(world.surface)
+	world.surface.definition={"width":2,"height":1,"tiles":[{},{}]}
+	world.terrain=Fixtures.TerrainStub.new()
+	world.add_child(world.terrain)
+	var layout:=StockBsp.new()
+	check(layout.build(2,1,5,10.0).available,"shared original InitBSP fixture")
+	var grass:=GrassBins.new()
+	check(grass.configure({},2,1,layout),"grass binds shared scene topology")
+	check(is_same(grass._bsp._nodes,layout._nodes),"grass consumes resident node storage without rebuilding")
+	var binding:=Adapter.new()
+	var witness:=func():return {"available":true,"scope":"published-static-scene","revision":1}
+	check(binding.configure(world,func():return true,witness) and binding.begin_stock_scene(layout),"stock support binds same scene topology")
+	check(binding._part_trace._stock_bsp._topology==layout,"ground support uses the canonical scene BSP object")
+	var data:=Geometry.new()
+	data.configure({
+		"vertices":PackedFloat32Array([-10,-10,0,10,-10,0,10,10,0,-10,10,0]),
+		"indices":PackedInt32Array([0,1,2,0,2,3]),
+		"native_surface_types":PackedInt32Array([0,0])})
+	var aabb:={"node_is_aabb":true,"native_tilefade_available":true,"native_tilefade":0}
+	var left=model(world.terrain,3,data,aabb)
+	left.position=Vector3(5,3,-5)
+	var right=model(world.terrain,7,data,aabb)
+	right.position=Vector3(15,7,-5)
+	var ordinary=model(world.terrain,8,data,facts([-10.0,-10.0,-0.1],[10.0,10.0,0.1]))
+	ordinary.position=Vector3(5,8,-5)
+	for member: Node3D in [left,right,ordinary]:
+		check(binding.admit_stock_placement(member),"published authored model admits regular stock support")
+	var bsp: RefCounted=binding._part_trace._stock_bsp
+	var tests_before: int=bsp.slot_tests
+	var result:=binding.query(Vector3(10,5,0),3.0)
+	check(result.available and result.position.z==3.0 and result.normal.z>0.99,"exact split visits the negative node AABB")
+	check(bsp.slot_tests-tests_before==1,"split ground ray visits one physical AABB and no ordinary meshes")
+	result=binding.query(Vector3(10.000000953674316,5,0),7.0)
+	check(result.available and result.position.z==7.0,"one float above split selects the positive AABB")
+	result=binding.query(Vector3(9,5,0),8.0)
+	check(result.available and absf(result.position.z-3.0)<0.00002 and result.rays==2,"default stock support skips ordinary TriMesh over the floor")
+	var motion:=Motion.new()
+	motion.support_query = binding.query
+	motion.use_native_batch = require_compiled
+	motion.ensure(990,{"position":[8.0,5.0,3.0],"orientation":[1.0,0.0,0.0],"walkRate":2500})
+	motion.preview(990,{"animation":2,"factor":1.0,"facing":[1.0,0.0,0.0]},[9.0,5.0,3.0])
+	var held_queries: int = motion.support_stats.queries
+	motion.update(0.125)
+	var walking: Vector3 = motion.objects[990].position
+	check(motion.support_stats.queries>held_queries and walking.x>8.0 and walking.z==3.0,"held keyboard prediction grounds against the stock slot")
+	motion.observe(990,{"animation":0,"path":[]})
+	var stopped_queries: int = motion.support_stats.queries
+	motion.update(0.125)
+	check(motion.support_stats.queries==stopped_queries and motion.objects[990].position==walking,"settled movement does no further ground query")
+	var reference_root:=ReferencePlacement.new()
+	world.add_child(reference_root)
+	var anchor:=Node3D.new()
+	anchor.set_meta(&"native_part_index",0)
+	anchor.set_meta(&"native_part_parent",-1)
+	reference_root.add_child(anchor)
+	reference_root.parts.append(anchor)
+	var reference:=Node3D.new()
+	anchor.add_child(reference)
+	var reference_model:=ReferenceModel.new()
+	reference.add_child(reference_model)
+	var hidden_part:=Node3D.new()
+	hidden_part.set_meta(&"native_mesh_source",aabb)
+	reference_model.add_child(hidden_part)
+	hidden_part.global_position=Vector3(5,5,-5)
+	reference_model.rigs.node=hidden_part
+	reference_model.rigs.entities={0:{"model_parts":[[0]]}}
+	var hidden_data:=ArrayMesh.new()
+	hidden_data.set_meta(&"native_scene_geometry",data)
+	var reference_pool:=ReferenceGeometryPool.new()
+	reference_pool.data=hidden_data
+	var reference_bundle:={"sha256":"synthetic","value":{"nodes":[{"parent":-1,"features":["aabb"],"mesh":{
+		"collision_indices":PackedInt32Array([0,1,2]),"native_tilefade_available":true,"native_tilefade":0}}]}}
+	check(binding.admit_stock_placement(reference_root),"root reserves its order before asynchronous reference completion")
+	var later=model(world.terrain,1,data,aabb)
+	later.position=Vector3(5,1,-5)
+	check(binding.admit_stock_placement(later),"later AABB publishes into the same native slot")
+	result=binding.query(Vector3(9,5,0),1.0)
+	check(result.available and result.position.z==1.0,"last AABB stored into a node wins")
+	check(binding.admit_stock_reference(reference,reference_model,reference_bundle,reference_pool),"late reference brings its original hidden physical geometry")
+	result=binding.query(Vector3(9,5,0),1.0)
+	check(result.available and result.position.z==1.0,"late reference stays in its earlier SpawnTile order")
+	later.free()
+	result=binding.query(Vector3(9,5,0),1.0)
+	check(result.available and result.position.z==9.0 and result.branch=="no_hit","retiring overwritten slot does not revive the older AABB")
+	hidden_part.global_position=Vector3(15,5,-5)
+	check(binding.admit_stock_reference(reference,reference_model,reference_bundle,reference_pool),"reference can publish into another selected BSP leaf")
+	result=binding.query(Vector3(18,5,0),5.0)
+	check(result.available and result.position.z==5.0,"unrendered referenced AABB receives stock ground rays")
+	reference.free()
+	result=binding.query(Vector3(18,5,0),5.0)
+	check(result.available and result.position.z==9.0,"reference retirement removes only the assigned slot")
+	var retired_layout:=StockBsp.new()
+	retired_layout.build(2,1,5,10.0)
+	binding.retire()
+	check(not binding.begin_stock_scene(retired_layout) and not binding.admit_stock_placement(reference_root),"retired scope cannot bind or enroll a late scene")
+	world.free()
 
 func retained_candidates(data: Resource) -> void:
 	var world := Fixtures.WorldStub.new()
@@ -103,10 +234,159 @@ func retained_candidates(data: Resource) -> void:
 	check(not retained.trace(world,high,low).get("hit",false),"retention does not keep retired tiles in the scene")
 	world.free()
 
+func retained_static_parts(data: Resource) -> void:
+	var world := Fixtures.WorldStub.new()
+	root.add_child(world)
+	var index = world.static_collision_index
+	var empty := []
+	for i in 28:
+		var visual := Fixtures.ModelStub.new()
+		world.add_child(visual)
+		visual.set_meta(&"native_scene_parts",[])
+		empty.append(visual)
+		index.put(visual)
+	var first = model(world,0.0,data,facts())
+	var second = model(world,0.0,data,{"node_is_aabb":true,"native_tilefade_available":true,"native_tilefade":0})
+	var supported := Geometry.new()
+	supported.configure({"vertices":PackedFloat32Array([0,0,0,10,0,0,10,10,0,0,10,0]),"indices":PackedInt32Array([0,1,2,0,2,3]),"native_surface_types":PackedInt32Array([0,0])})
+	second.pick_surfaces[0].get_meta("native_pick_geometry").set_meta("native_scene_geometry",supported)
+	for stand in [first,second]:
+		stand.set_meta(&"native_scene_bounds",AABB(Vector3(-0.01,-2,-10.01),Vector3(10.02,4,10.02)))
+		index.put(stand)
+	index.put(first)
+	var retained := Trace.new()
+	var exact := Trace.new()
+	retained._retain_part_candidates=true
+	exact._retain_part_candidates=false
+	retained._world_part_box=false
+	exact._world_part_box=false
+	var high := [5.0,5.0,2.0]
+	var low := [5.0,5.0,-2.0]
+	for i in 12:
+		var expected := exact.trace(world,high,low)
+		var actual := retained.trace(world,high,low)
+		check(expected.hit and expected.normal[2]>0.99 and actual==expected,"indexed static support retains original equal-hit order")
+	check(retained.stats.models==24 and exact.stats.models==360,"published empty physical Parts bypass 336 model visits")
+	check(index.stats.support_empty_models_skipped==336 and retained.stats.retained_model_box_reuses==24,"published exact bounds reused for both physical roots")
+
+	second.position.y=0.75
+	var direct := retained.trace(world,high,low)
+	check(direct==exact.trace(world,high,low) and direct.hit and direct.position[2]==0.75,"live root pose change bypasses retained root bounds")
+	check(retained.stats.retained_model_box_changes==1,"same-frame root transform invalidates exact-box reuse")
+	index.put(second)
+	second.set_meta(&"native_scene_bounds",AABB(Vector3(20,0,-10),Vector3(1,1,10)))
+	direct=retained.trace(world,high,low)
+	check(direct==exact.trace(world,high,low) and direct.hit and direct.position[2]==0.0,"live authored root bounds change bypasses retained box")
+
+	var model_withdrawn: Node3D=empty[0]
+	model_withdrawn.remove_meta(&"native_scene_parts")
+	var part := Node3D.new()
+	model_withdrawn.add_child(part)
+	part.position.y=1.5
+	part.set_meta("native_pick_geometry",first.pick_surfaces[0].get_meta("native_pick_geometry"))
+	part.set_meta("native_mesh_source",facts())
+	model_withdrawn.pick_surfaces.append(part)
+	direct=retained.trace(world,high,low)
+	check(direct==exact.trace(world,high,low) and direct.hit and direct.position[2]==1.5,"withdrawing the empty Part list admits newly published geometry")
+	part.free()
+	check(not retained.trace(world,high,low).available and not exact.trace(world,high,low).available,"retired indexed physical Part keeps unavailable result")
+	model_withdrawn.queue_free()
+	direct=retained.trace(world,high,low)
+	check(direct==exact.trace(world,high,low) and direct.hit and direct.position[2]==0.0,"queued root is omitted before deferred free in both paths")
+	index.clear()
+	check(not retained.trace(world,high,low).hit and index.entries.is_empty(),"retirement clears support membership with the scene index")
+	world.free()
+
+
+func serialized_stock_aabb() -> void:
+	var ascii:=AsciiModel.new()
+	var text:="""newmodel ordered
+classification tile
+beginmodelgeom ordered
+node aabb ordered
+  parent NULL
+  verts 6
+    -2 -2 0
+    2 -2 0
+    0 2 0
+    -2 -2 -2
+    2 -2 2
+    0 2 0
+  faces 2
+    0 1 2 1 0 0 0 0
+    3 4 5 1 0 0 0 0
+  aabb -2 -2 -2 2 2 2 -1 4
+    -2 -2 0 2 2 0 0
+    -2 -2 -2 2 2 2 1
+endnode
+endmodelgeom ordered
+donemodel ordered
+"""
+	var parsed:=ascii.parse(text)
+	check(not parsed.is_empty(),"ASCII AABB import parses explicit root and two children")
+	if parsed.is_empty():
+		return
+	var source: Dictionary=parsed.nodes[0].mesh
+	var tree: Dictionary=source.native_aabb_tree
+	check(not tree.is_empty() and tree.nodes==PackedInt32Array([1,2,-1,4,-1,-1,0,0,-1,-1,1,0]),"ASCII child links and explicit split flags survive decoding")
+	var data:=Geometry.new()
+	data.configure(source)
+	var semantic:={"node_is_aabb":true}
+	var start:=[0.0,0.0,1.0]
+	var limit:=[0.0,0.0,-1.0]
+	var result:=Triangle.nearest(data,start,limit,semantic)
+	check(result.hit and result.position[2]==0.0 and result.normal==[0.0,0.0,1.0] and result.triangle_tests==2,"authored tree visits right inclined then left flat at the equal endpoint")
+	var source_order: Variant=data.nearest(start,limit,true)
+	check(source_order!=null and float(source_order.normal[0]) < -0.7,"generic unmodified face query exposes why tree order matters")
+	var masked:=Triangle.nearest(data,start,limit,semantic,0)
+	check(masked.available and not masked.hit and masked.triangle_tests==0,"authored support leaf filtering honors the CHitInfo material mask")
+	if require_compiled_tree:
+		check(result.route=="compiled-aabb-tree" and data.native_aabb_compiled,"actual private authored AABB native dispatch selected")
+	var masked_source:=source.duplicate()
+	masked_source.native_surface_types=PackedInt32Array([30,0])
+	data.configure(masked_source)
+	masked=Triangle.nearest(data,start,limit,semantic)
+	check(masked.hit and masked.position[2]==0.0 and masked.normal[0]<-0.7 and masked.triangle_tests==1,"default stock mask skips the left face and retains the earlier right incline")
+	var installed: Array=[]
+	for filename: String in installed_models:
+		var decoder:=BinaryModel.new()
+		var model_data:=decoder.parse(FileAccess.get_file_as_bytes(filename))
+		check(not model_data.is_empty(),"installed tile parses without dropping render data")
+		if model_data.is_empty():
+			continue
+		var authored: Array=model_data.nodes.filter(func(row: Dictionary)->bool:return row.features.has("aabb"))
+		check(not authored.is_empty(),"installed tile has a real authored AABB")
+		for row: Dictionary in authored:
+			var mesh: Dictionary=row.mesh
+			var installed_geometry:=Geometry.new()
+			installed_geometry.configure(mesh)
+			check(installed_geometry.native_aabb_authored and not installed_geometry.native_aabb_tree.is_empty(),"installed binary model decodes its own AABB-record offsets")
+			if installed_geometry.native_aabb_tree.is_empty():
+				continue
+			var hits:=0
+			var tests:=0
+			for x: float in [-4.5,-2.5,0.0,2.5,4.5]:
+				for y: float in [-4.5,-2.5,0.0,2.5,4.5]:
+					var head:=[x,y,90.0]
+					var tail:=[x,y,-9.0]
+					var expected:=AabbTree.hit(installed_geometry,head,tail,Triangle.DEFAULT_AABB_MASK)
+					var actual:=Triangle.nearest(installed_geometry,head,tail,semantic)
+					check(actual.available and actual.hit==expected.hit and actual.get("position")==expected.position and actual.get("normal",[])==expected.normal and actual.triangle_tests==expected.triangle_tests,"installed tile support result and visited-face count agree across exact authored lanes")
+					if actual.hit:
+						hits+=1
+					tests+=actual.triangle_tests
+			check(hits>0,"installed authored tree has positive physical world support")
+			if require_compiled_tree:
+				check(installed_geometry.native_aabb_compiled,"installed binary model uses actual compiled authored-tree geometry")
+			installed.append({"model":model_data.name,"total_faces":installed_geometry.indices.size()/3,"tree_nodes":installed_geometry.native_aabb_tree.nodes.size()/4,"queries":25,"hits":hits,"leaf_polygon_tests":tests})
+	installed_model_results=installed
+
 func run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--report="):output=arg.substr(9)
 		if arg=="--require-compiled-scene":require_compiled=true
+		if arg=="--require-compiled-aabb-tree":require_compiled_tree=true
+		if arg.begins_with("--installed-mdl="):installed_models.append(arg.substr(16))
 	if output.is_empty() or FileAccess.file_exists(output):quit(2);return
 	var source:=facts([0.0,0.0,0.0],[10.0,10.0,10.0])
 	for endpoints: Array in [
@@ -157,6 +437,28 @@ func run() -> void:
 	var at:=Vector3(5,5,0);var result: Dictionary=binding.query(at,11.0)
 	check(result.available and result.position.z==11.0,"authored ordinary bridge surface hits with material30")
 	check(result.normal==Vector3.ZERO,"ordinary polygon branch returns native zero normal instead of plane normal")
+	var original_tiles: Dictionary=world.surface.definition
+	for edge: Vector3 in [Vector3(10,5,0),Vector3(5,10,0)]:
+		var edge_hit:=binding.query(edge,11.0)
+		check(edge_hit.available and edge_hit.rays==1 and edge_hit.position.z==11.0,"native inclusive area edge reaches actual bridge geometry")
+	for outside: Vector3 in [Vector3(10.000000953674316,5,0),Vector3(5,10.000000953674316,0)]:
+		var edge_miss:=binding.query(outside,11.0)
+		check(edge_miss.available and edge_miss.branch=="missing_tile" and edge_miss.rays==0,"one float above the area edge misses before ray tests")
+	world.surface.definition={"width":2,"height":2,"tiles":[{"model":"authored_bridge"},null,null,null]}
+	var lower_slot:=binding.query(Vector3(10,10,0),11.0)
+	check(lower_slot.available and lower_slot.rays>0,"internal seam prefers the first inclusive row and column")
+	var higher_slot:=binding.query(Vector3(10.000000953674316,10,0),11.0)
+	check(not higher_slot.available and higher_slot.reason=="Client support tile slot not prepared","one float above an internal seam checks the following slot")
+	var wide_slots: Array=[]
+	wide_slots.resize(33)
+	wide_slots[32]={"model":"authored_bridge"}
+	world.surface.definition={"width":33,"height":1,"tiles":wide_slots}
+	var wide_edge:=binding.query(Vector3(330,10,0),11.0)
+	check(wide_edge.available and wide_edge.rays>0,"native lookup admits the inclusive edge of the 33rd column")
+	world.surface.definition={"width":1,"height":33,"tiles":wide_slots}
+	var tall_edge:=binding.query(Vector3(10,330,0),11.0)
+	check(tall_edge.available and tall_edge.rays>0,"native lookup admits the inclusive edge of the 33rd row")
+	world.surface.definition=original_tiles
 	var first_cache: Dictionary=binding.snapshot().part_trace
 	result=binding.query(at,11.0)
 	var repeated_cache: Dictionary=binding.snapshot().part_trace
@@ -197,7 +499,10 @@ func run() -> void:
 	binding.retire();check(not binding.query(at,11.0).available,"retired support binding cannot reuse authored answer")
 	world.terrain.collision_index.clear();world.static_collision_index.clear();world.free()
 	retained_candidates(data)
+	retained_static_parts(data)
+	stock_scene_support()
+	serialized_stock_aabb()
 	var file:=FileAccess.open(output,FileAccess.WRITE)
 	if file==null:quit(3);return
-	file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"native_scene_index":native_index,"compiled_required":require_compiled,"policy":snapshot,"scope":"Ordinary native authored-box admission and zero-normal successor; AABB policy retained; original BSP ordering/transforms/full bridge gameplay remain unaccepted"},"  "));file.close()
+	file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"native_scene_index":native_index,"compiled_required":require_compiled,"installed_aabb_models":installed_model_results,"policy":snapshot,"scope":"Ordinary native authored-box admission and zero-normal successor; AABB policy retained; original BSP ordering/transforms/full bridge gameplay remain unaccepted"},"  "));file.close()
 	quit(0 if failures.is_empty() else 1)

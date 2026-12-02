@@ -177,11 +177,18 @@ struct Owner {
   const float delta = f(input, "delta");
   const float height = f(input, "height");
   const float magnitude = f(input, "magnitude");
+  const auto compact_flag = has(input, "compact_publication") ? get(input, "compact_publication") : Var();
+  const bool compact = compact_flag.type() == GDEXTENSION_VARIANT_TYPE_BOOL && compact_flag.boolean();
+  return advance_grass_positions(get(input, "positions"), mode, delta, height, magnitude, compact, false);
+ }
+
+ Var advance_grass_positions(Var vertices, int64_t mode, float delta, float height, float magnitude,
+                            bool compact, bool typed_reply) {
+  if (!configured || retired) throw std::runtime_error("Native Grass wind source is unavailable");
   if ((mode != 1 && mode != 2) || !std::isfinite(delta) || !std::isfinite(height) || !std::isfinite(magnitude)) {
    throw std::runtime_error("Native Grass wind parameters are invalid");
   }
 
-  auto vertices = get(input, "positions");
   if (vertices.type() != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) {
    throw std::runtime_error("Native Grass positions must be packed bytes");
   }
@@ -191,12 +198,8 @@ struct Owner {
    throw std::runtime_error("Native Grass positions must form complete blades");
   }
 
-  bool compact = false;
-  if (has(input, "compact_publication")) {
-   const auto compact_input = get(input, "compact_publication");
-   compact = compact_input.type() == GDEXTENSION_VARIANT_TYPE_BOOL && compact_input.boolean();
-  }
-  const auto unchanged = []() {
+  const auto unchanged = [typed_reply]() {
+   if (typed_reply) return Var::boolean(true);
    auto out = Var::dictionary();
    set(out, "unchanged", Var::boolean(true));
    return out;
@@ -348,4 +351,67 @@ void scene_wind_call(void*,GDExtensionClassInstancePtr instance,const GDExtensio
  default:throw std::runtime_error("Unknown native scene wind operation");}new_copy(result,out.data);
  }catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
-template<typename Property>void register_scene_wind(const Property& property){Name name("NwnWindManager"),base("RefCounted"),method_name("dispatch"),empty(""),operation("operation"),input("input");GDExtensionClassCreationInfo6 info{};info.is_exposed=true;info.is_runtime=true;info.create_instance_func=scene_wind_create;info.free_instance_func=scene_wind_free;register_class(library,name.data,base.data,&info);auto ret=property(GDEXTENSION_VARIANT_TYPE_NIL,empty);ret.usage|=131072;GDExtensionPropertyInfo args[]={property(GDEXTENSION_VARIANT_TYPE_INT,operation),property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)};GDExtensionClassMethodArgumentMetadata metadata[2]{};GDExtensionClassMethodInfo m{};m.name=method_name.data;m.call_func=scene_wind_call;m.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;m.has_return_value=true;m.return_value_info=&ret;m.argument_count=2;m.arguments_info=args;m.arguments_metadata=metadata;register_method(library,name.data,&m);}
+void call_grass_surface(void*, GDExtensionClassInstancePtr instance, const GDExtensionConstVariantPtr* args,
+                        GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
+ error->error = GDEXTENSION_CALL_OK;
+ if (count != 5) {
+  error->error = count < 5 ? GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS : GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;
+  error->expected = 5;
+  new_nil(result);
+  return;
+ }
+ try {
+  auto& owner = *static_cast<scene_wind::Owner*>(instance);
+  const auto out = owner.advance_grass_positions(
+      Var(args[0]), Var(args[1]).integer(), static_cast<float>(Var(args[2]).number()),
+      static_cast<float>(Var(args[3]).number()), static_cast<float>(Var(args[4]).number()), true, true);
+  new_copy(result, out.data);
+ } catch (const std::exception&) {
+  new_nil(result);
+ }
+}
+
+template<typename Property>
+void register_scene_wind(const Property& property) {
+ Name name("NwnWindManager"), base("RefCounted"), dispatch("dispatch"), empty(""), operation("operation"), input("input");
+ GDExtensionClassCreationInfo6 info{};
+ info.is_exposed = true;
+ info.is_runtime = true;
+ info.create_instance_func = scene_wind_create;
+ info.free_instance_func = scene_wind_free;
+ register_class(library, name.data, base.data, &info);
+
+ auto ret = property(GDEXTENSION_VARIANT_TYPE_NIL, empty);
+ ret.usage |= 131072;
+ GDExtensionPropertyInfo dispatch_args[] = {
+     property(GDEXTENSION_VARIANT_TYPE_INT, operation),
+     property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, input)
+ };
+ GDExtensionClassMethodArgumentMetadata dispatch_metadata[2]{};
+ GDExtensionClassMethodInfo method{};
+ method.name = dispatch.data;
+ method.call_func = scene_wind_call;
+ method.method_flags = GDEXTENSION_METHOD_FLAG_NORMAL;
+ method.has_return_value = true;
+ method.return_value_info = &ret;
+ method.argument_count = 2;
+ method.arguments_info = dispatch_args;
+ method.arguments_metadata = dispatch_metadata;
+ register_method(library, name.data, &method);
+
+ Name grass("advance_grass_surface"), positions("positions"), mode("mode"), delta("delta"), height("height"), magnitude("magnitude");
+ GDExtensionPropertyInfo grass_args[] = {
+     property(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, positions),
+     property(GDEXTENSION_VARIANT_TYPE_INT, mode),
+     property(GDEXTENSION_VARIANT_TYPE_FLOAT, delta),
+     property(GDEXTENSION_VARIANT_TYPE_FLOAT, height),
+     property(GDEXTENSION_VARIANT_TYPE_FLOAT, magnitude)
+ };
+ GDExtensionClassMethodArgumentMetadata grass_metadata[5]{};
+ method.name = grass.data;
+ method.call_func = call_grass_surface;
+ method.argument_count = 5;
+ method.arguments_info = grass_args;
+ method.arguments_metadata = grass_metadata;
+ register_method(library, name.data, &method);
+}

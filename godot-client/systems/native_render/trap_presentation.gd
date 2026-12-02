@@ -1,6 +1,7 @@
 extends Node3D
 
 const Highlight = preload("res://systems/native_render/transition_surface_highlight.gdshader")
+const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Palette = preload("res://systems/native_data/trap_palette.gd")
 const Surface = preload("res://systems/native_data/transition_surface.gd")
@@ -108,7 +109,10 @@ func _bind_attached(id: int, token: Array, owner) -> void:
 		entry.owner = weakref(owner)
 
 func _instance_ready(id: int, row: Dictionary, owner) -> void:
-	if not retired and entries.has(id): _bind_attached(id, Lifetime.token(row), owner)
+	if retired or not entries.has(id):return
+	var began:=FrameProfile.begin()
+	_bind_attached(id, Lifetime.token(row), owner)
+	FrameProfile.finish("instance_ready_trap_ms",began)
 
 func _instance_removed(id: int) -> void:
 	if entries.has(id) and entries[id].kind != 7: _unbind_attached(entries[id])

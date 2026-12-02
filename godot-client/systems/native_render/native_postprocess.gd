@@ -47,12 +47,17 @@ static func capture(world: Node3D,area: Node,camera: Camera3D,with_contrast: boo
 	var direction: Vector3=view.basis*area.sunlight.global_basis.z if is_instance_valid(area.sunlight) and area.sunlight.light_energy!=0 else Vector3.ZERO
 	row(data,2,Vector4(direction.x,direction.y,direction.z,0))
 	for n in 4:row(data,5+n,projection[n])
+	var sources: Array[WeakRef]=[]
+	if focus.has_method("admitted_render_light_sources"):
+		sources=focus.admitted_render_light_sources()
+	else:
+		for call in focus.history_result.calls:
+			if call.kind!="draw": continue
+			var id:=int(call.id)
+			if focus.members.has(id): sources.append(focus.members[id].light)
 	var count:=0
-	for call in focus.history_result.calls:
-		if call.kind!="draw":continue
-		var id:=int(call.id)
-		if not focus.members.has(id):continue
-		var light=focus.members[id].light.get_ref()
+	for source in sources:
+		var light=source.get_ref()
 		# Expired sources can retire after history selection but before this late
 		# snapshot. They no longer render; never retain their old packet colors.
 		if not is_instance_valid(light) or not light.is_inside_tree() or not light.is_visible_in_tree() or not light.native_admitted:continue

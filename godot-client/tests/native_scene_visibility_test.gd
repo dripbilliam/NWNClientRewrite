@@ -1,8 +1,10 @@
 extends SceneTree
 const SceneVisibility = preload("res://systems/native_render/native_scene_visibility.gd")
+const Fade = preload("res://tools/native_parity/visibility/reveal_fade.gd")
 const Query = preload("res://systems/native_data/native_tile_query.gd")
 const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 class TestWorld extends Node:
 	var desired: Dictionary = {}
 class TestActor extends Node3D:
@@ -19,6 +21,129 @@ func entry(snapshot: Dictionary, id: int) -> Dictionary:
 	for row in snapshot.members:
 		if row.id == id: return row
 	return {}
+func verify_active_fade_order(use_native: bool = false) -> void:
+	var world := TestWorld.new()
+	var visual := TestActor.new()
+	root.add_child(world)
+	world.add_child(visual)
+	var owner := SceneVisibility.new()
+	var state := {"phase":"setup","trace":[],"mutate_advance":false,"replace_immediate":false}
+	var admit := func(id: int, lifetime: int) -> Dictionary:
+		var actor := source(id,9,lifetime)
+		world.desired[id] = {"object":actor}
+		return owner.observe_object(actor,[5,5,1],visual,"create")
+	var callbacks := {
+		"scope_current":func(_scope: Dictionary) -> bool:return true,
+		"scope_current_is_pure":use_native,
+		"tile_center":func(_index: int,_x: int,_y: int) -> Array:return [5.0,5.0],
+		"target_alpha":func(id: int,_lifetime: Array,revealed: int) -> Dictionary:
+			if state.phase != "setup": state.trace.append([state.phase,id])
+			return {"available":true,"alpha_word":Alpha.ONE_WORD if revealed != 0 else 0},
+		"publish":func(id: int,lifetime: Array,command: Dictionary) -> bool:
+			if command.kind != "set_alpha": return true
+			if id == 30 and state.mutate_advance:
+				state.mutate_advance = false
+				state.phase = "setup"
+				owner.remove(20,Lifetime.token(world.desired[20].object))
+				admit.call(20,2)
+				admit.call(40,1)
+				state.phase = "inner"
+				owner.advance({"snapshot_us":0})
+				state.phase = "outer"
+			elif id == 50 and state.replace_immediate:
+				state.replace_immediate = false
+				owner.remove(id,lifetime)
+				admit.call(id,2)
+			return true,
+	}
+	var scope := {"connection_epoch":1,"area_generation":3,"area_id":7,"controlled_id":99,"controlled_lifetime":Lifetime.token(source(99,5,2))}
+	check(owner.configure(world,scope,{"width":1,"height":1,"flags":0,"states":[1]},callbacks).available,"Fade cache configures")
+	for id in [30,20,10]: admit.call(id,1)
+	state.phase = "first"
+	owner.advance({"snapshot_us":200000})
+	check(owner.stats.fade_native_batches == int(use_native)
+		and owner.stats.fade_native_steps == (3 if use_native else 0),
+		"Native body advances all three rows in one call only on the certified route")
+	var cached: Array = owner._active_order
+	check(not FrameProfile.phases.has("visibility_fade_target_lookup_ms"), "Disabled profiling skips the fade span")
+	check(state.trace == [["first",30],["first",20],["first",10]] and owner.stats.fade_order_rebuilds == 1,
+		"Active fade order follows original admission order")
+	state.trace = []
+	state.phase = "steady"
+	FrameProfile.enabled = true
+	owner.advance({"snapshot_us":200000})
+	FrameProfile.enabled = false
+	var profile: Dictionary = FrameProfile.phases
+	check(profile.get("count_visibility_fade_active_rows") == 3
+		and profile.get("count_visibility_fade_target_requests") == 3
+		and profile.get("count_visibility_fade_calculations") == 3
+		and profile.get("count_visibility_fade_publication_attempts") == 3
+		and profile.get("count_visibility_fade_alpha_write_attempts") == 3,
+		"Detailed profiling counts all three steps and describes publication attempts")
+	check(profile.has("visibility_fade_target_lookup_ms")
+		and profile.has("visibility_fade_calculation_ms")
+		and profile.has("visibility_fade_publication_ms"), "Detailed profiling emits each inclusive fade span")
+	FrameProfile.phases = {}
+	check(state.trace == [["steady",30],["steady",20],["steady",10]] and is_same(owner._active_order,cached)
+		and owner.stats.fade_order_rebuilds == 1,"Stable active membership reuses its ordered snapshot")
+	state.trace = []
+	state.phase = "outer"
+	state.mutate_advance = true
+	owner.advance({"snapshot_us":200000})
+	check(state.trace == [["outer",30],["inner",30],["inner",10],["inner",20],["inner",40],["outer",20],["outer",10]],
+		"Nested advance sees revised admission order while outer pass keeps starting IDs")
+	check(entry(owner.snapshot(),20).fade.opacity_word == Alpha.word(0.1),
+		"A same-ID replacement cannot consume the old precomputed opacity word")
+	check(owner.stats.fade_order_rebuilds == 2 and not is_same(owner._active_order,cached) and cached == [30,20,10]
+		and Alpha.scalar(entry(owner.snapshot(),40).fade.opacity_word) == 0.0,
+		"Cache replacement preserves the old list and defers a new ID from the outer pass")
+	state.phase = "setup"
+	state.replace_immediate = true
+	var superseded: Dictionary = admit.call(50,1)
+	check(not superseded.available and entry(owner.snapshot(),50).lifetime == Lifetime.token(source(50,9,2)),
+		"An immediate alpha callback can replace its own source")
+	state.trace = []
+	state.phase = "replacement"
+	owner.advance({"snapshot_us":200000})
+	check(state.trace.has(["replacement",50]) and Alpha.scalar(entry(owner.snapshot(),50).fade.opacity_word) > 0.0,
+		"Retired immediate publication cannot deactivate its replacement fade")
+	owner.advance({"snapshot_us":2000000})
+	state.trace = []
+	state.phase = "terminal"
+	var native_before: int = owner.stats.fade_native_steps
+	owner.advance({"snapshot_us":200000})
+	var terminal_reads: Array = []
+	for id in [30,10,20,40,50]:
+		terminal_reads.append(["terminal",id])
+		terminal_reads.append(["terminal",id])
+	check(state.trace == terminal_reads and owner.stats.fade_native_steps == native_before
+		and owner.snapshot().active_fades == 0,
+		"Terminal rows keep both synchronous target reads in order")
+	owner.close()
+	check(owner._active_order.is_empty() and owner.snapshot().active_fades == 0,"Closing detaches the ordered fade cache")
+	world.free()
+
+func verify_native_fade_words() -> void:
+	var words := PackedInt64Array([
+		1 << 32, (1 << 32) | 1, (1 << 32) | Alpha.word(0.375), (1 << 32) | 0x3f7fffff,
+		1, Alpha.word(0.5), Alpha.ONE_WORD,
+		-1, 0x3f800001, 0x80000000, 0x7fc00042, 2 << 32,
+	])
+	for usec in [0, 999, 1000, 16667, 200000, 2000001, 4294967419000, 9223372036854775807]:
+		var result: Variant = ClassDB.class_call_static(&"NwnParticleKernel", &"scene_fade_step_batch", words, usec)
+		check(result is PackedInt64Array and result.size() == words.size(), "Exact native batch shape")
+		if not result is PackedInt64Array or result.size() != words.size(): continue
+		for index in words.size():
+			if index >= 7:
+				check(result[index] == -1, "Exceptional words stay on the scalar route")
+				continue
+			var desired := words[index] >> 32
+			var alpha := words[index] & Alpha.UINT32_MAX
+			var fade := {"status":1 - desired,"desired":desired,"opacity_word":alpha,"expiry_enabled":0,"expiry_ms":0,"start_day":0,"start_ms":0}
+			var expected := Fade.update(fade,{"snapshot_us":usec},[Alpha.ONE_WORD if desired == 1 else 0],true)
+			check(expected.available and result[index] == expected.state.opacity_word,
+				"Native f32 fade word matches scalar oracle at time %s, row %s" % [usec,index])
+
 func run() -> void:
 	var report_path := ""
 	for argument in OS.get_cmdline_user_args():
@@ -160,7 +285,13 @@ func run() -> void:
 	owner.configure(world,scope,{"width":2,"height":2,"flags":1,"states":states},close_callbacks)
 	check(not owner.observe_object(replacement,[5,5,2],null,"create").available and owner.snapshot().members.is_empty(),"target callback closing scope cannot republish or resurrect old member")
 	world.free()
-	var report := {"checks":checks,"failures":failures,"scope":"Boundary-driven Godot scene visibility integration with fake canonical owner/publication callbacks; pure native query, no game assets/server/GPU or actual renderer lifecycle claim"}
+	verify_active_fade_order()
+	var native_batch := ClassDB.class_exists(&"NwnParticleKernel") and ClassDB.class_has_method(&"NwnParticleKernel", &"scene_fade_step_batch")
+	if "--require-native-batch" in OS.get_cmdline_user_args(): check(native_batch,"Native fade batch registered")
+	if native_batch:
+		verify_native_fade_words()
+		verify_active_fade_order(true)
+	var report := {"checks":checks,"failures":failures,"native_batch":native_batch,"scope":"Boundary-driven Godot scene visibility integration with fake canonical owner/publication callbacks; pure native query, no game assets/server/GPU or actual renderer lifecycle claim"}
 	FileAccess.open(report_path,FileAccess.WRITE).store_string(JSON.stringify(report,"\t"))
 	print(JSON.stringify(report))
 	quit(0 if failures.is_empty() else 1)

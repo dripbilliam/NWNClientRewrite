@@ -739,6 +739,9 @@ if(scene_fog.rain_haze.x>0.0){
   draws.fetch_add(frame_draws);drawn_vertices.fetch_add(frame_vertices);last_draws.store(frame_draws);last_vertices.store(frame_vertices);
   submitted_vertices.fetch_add(frame_submitted_vertices);last_submitted_vertices.store(frame_submitted_vertices);generation.store(frame->generation);
  }
+ bool has_error() const {
+  return error.load(std::memory_order_acquire) != 0;
+ }
  EngineVar stats(){
   auto out=EngineVar::dictionary();
   ::set(out,"alive",EngineVar::boolean(alive.load()));::set(out,"error",EngineVar::integer(error.load()));
@@ -769,6 +772,11 @@ if(scene_fog.rain_haze.x>0.0){
 GDExtensionObjectPtr create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnParticleStreamRender");auto object=construct_object(base.data);auto owner=new Owner();owner->object=object;set_instance(object,name.data,owner);if(notify){EngineVar value;destroy(value.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](value.data,&object);::method(value,"notification",{EngineVar::integer(0)});}return object;}
 void free(void*,GDExtensionClassInstancePtr instance){delete static_cast<Owner*>(instance);}
 void dispatch(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{EngineVar op(args[0]),input(args[1]);auto out=EngineVar::dictionary();switch(op.integer()){case 0:owner.configure(input);break;case 1:owner.submit();break;case 2:out=owner.stats();break;case 3:owner.cancel();break;default:throw std::runtime_error("Unknown particle stream render operation");}new_copy(result,out.data);}catch(const std::exception& err){auto out=EngineVar::dictionary();::set(out,"error",EngineVar::text(err.what()));new_copy(result,out.data);}}
+void has_error(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
+ if(!particle_upload::count_ok(count,0,result,error))return;
+ auto value=EngineVar::boolean(static_cast<Owner*>(instance)->has_error());
+ new_copy(result,value.data);
+}
 void accept(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{EngineVar sequence(args[1]);owner.accept(sequence.integer());}catch(const std::exception& err){owner.fail(err.what());}new_nil(result);}
 void release(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{owner.release();}catch(const std::exception& err){owner.fail(err.what());}new_nil(result);}
 void draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
@@ -797,6 +805,7 @@ template<typename Property>void register_owner(const Property& p){
  const auto method=[&](const char* label,GDExtensionClassMethodCall call,std::vector<GDExtensionPropertyInfo> args,bool returns,GDExtensionVariantType type=GDEXTENSION_VARIANT_TYPE_DICTIONARY){Name method_name(label);auto ret=p(type,empty);GDExtensionClassMethodArgumentMetadata metadata[8]{};GDExtensionClassMethodInfo m{};m.name=method_name.data;m.call_func=call;m.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;m.argument_count=static_cast<uint32_t>(args.size());m.arguments_info=args.data();m.arguments_metadata=metadata;m.has_return_value=returns;m.return_value_info=returns?&ret:nullptr;register_method(library,name.data,&m);};
  Name operation("operation"),input("input"),self("keepalive"),sequence("sequence"),rd("device"),framebuffer("framebuffer"),matrix("matrix"),samples("samples"),depth("depth"),haze("rain_haze"),haze_terms("rain_haze_terms"),sun("sun_shadow");
  method("dispatch",dispatch,{p(GDEXTENSION_VARIANT_TYPE_INT,operation),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)},true);
+ method("has_error",has_error,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  const std::vector<GDExtensionPropertyInfo> callback{p(GDEXTENSION_VARIANT_TYPE_OBJECT,self),p(GDEXTENSION_VARIANT_TYPE_INT,sequence)};method("accept",accept,callback,false);method("release",release,callback,false);
  method("draw",draw,{p(GDEXTENSION_VARIANT_TYPE_OBJECT,rd),p(GDEXTENSION_VARIANT_TYPE_RID,framebuffer),p(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY,matrix),p(GDEXTENSION_VARIANT_TYPE_INT,samples),p(GDEXTENSION_VARIANT_TYPE_RID,depth),p(GDEXTENSION_VARIANT_TYPE_RID,haze),p(GDEXTENSION_VARIANT_TYPE_VECTOR4,haze_terms),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,sun)},false);
  method("has_soft_draw",has_soft_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);

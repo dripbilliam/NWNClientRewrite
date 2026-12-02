@@ -46,6 +46,7 @@ var fallback_reasons: Dictionary={}
 func suppressed_fallback_tick(_delta: float) -> void: pass
 var visibility_dirty:=false
 var visibility_publications:=0
+var renderer_error_poll:=false
 func _enter_tree() -> void: process_priority=20
 func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	cx_records=use_cx_records
@@ -54,6 +55,8 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	var metrics=root_node.get_meta("native_particle_metrics",null)
 	if metrics==null or metrics.native_counters==null: failure="Shared particle world requires native diagnostic counters"; return false
 	scope_root=root_node; native_surface_output=root_node.get_meta("native_surface_output",false); native=ClassDB.instantiate("NwnParticlePresentation"); renderer=ClassDB.instantiate("NwnParticleStreamRender")
+	# Older pinned kernels expose failure through the original diagnostics method.
+	renderer_error_poll = renderer.has_method("has_error")
 	# The original draw samples the admitted light list after scene/camera
 	# preparation. Retain the existing order for the ordinary renderer.
 	if native_surface_output: process_priority=110
@@ -298,9 +301,11 @@ func step(delta: float) -> void:
 	Profile.finish("particle_frame_renderer_submit_ms",phase)
 	if submitted.has("error"): failure=str(submitted.error); close(); return
 	phase=Profile.begin()
-	var state: Dictionary=renderer.call("dispatch",2,{})
+	var state: Variant = null
+	if not renderer_error_poll or renderer.call("has_error"):
+		state = renderer.call("dispatch",2,{})
 	Profile.finish("particle_frame_renderer_status_ms",phase)
-	if int(state.error)!=0: failure=str(state.failure); close(); return
+	if state != null and int(state.error) != 0: failure=str(state.failure); close(); return
 	if close_requested: close()
 func _process(delta: float) -> void:
 	var began:=Profile.begin(); step(delta); Profile.finish("callback_particles",began)

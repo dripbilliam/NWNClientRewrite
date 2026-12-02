@@ -3,32 +3,6 @@
 namespace fixed_terrain_support {
 using scene_model::Matrix;
 
-int outside(const V3& point, const V3& low, const V3& high) {
- int mask = 0;
- for (size_t axis = 0; axis < 3; ++axis) {
-  mask |= (point[axis] < low[axis] ? 2 : (point[axis] > high[axis] ? 1 : 0)) << ((2 - axis) * 2);
- }
- return mask;
-}
-
-bool authored_box_hit(const V3& start, const V3& end, const V3& low, const V3& high) {
- const int first = outside(start, low, high);
- if (first == 0) return true;
- if (first & outside(end, low, high)) return false;
- // The original finite BoxIntersect tries X, Y, then Z, with f32 arithmetic.
- for (size_t axis = 0; axis < 3; ++axis) {
-  const int bits = (first >> ((2 - axis) * 2)) & 3;
-  if (!bits) continue;
-  const float plane = bits & 2 ? low[axis] : high[axis];
-  const float fraction = (plane - start[axis]) / (end[axis] - start[axis]);
-  const size_t u = (axis + 1) % 3, v = (axis + 2) % 3;
-  const float x = (1.0f - fraction) * start[u] + end[u] * fraction;
-  const float y = (1.0f - fraction) * start[v] + end[v] * fraction;
-  if (x >= low[u] && x <= high[u] && y >= low[v] && y <= high[v]) return true;
- }
- return false;
-}
-
 bool finite(const V3& point) {
  return std::all_of(point.begin(), point.end(), [](float n) { return std::isfinite(n); });
 }
@@ -133,7 +107,7 @@ struct Owner {
    const auto local_start = scene_model::native(scene_model::transformed(part.inverse, a));
    auto local_end = scene_model::native(scene_model::transformed(part.inverse, limit));
    if (!finite(local_start) || !finite(local_end)) return Var();
-   if (!part.aabb && !authored_box_hit(local_start, local_end, part.authored_low, part.authored_high)) continue;
+   if (!part.aabb && !scene_geometry::authored_box_hit(local_start, local_end, part.authored_low, part.authored_high)) continue;
    if (!overlaps(local_start, local_end, part.local_low, part.local_high)) continue;
    const auto geometry = scene_geometry::geometry_owners.find(part.geometry);
    if (geometry == scene_geometry::geometry_owners.end() || !geometry->second->configured) return Var();

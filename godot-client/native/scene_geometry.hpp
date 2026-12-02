@@ -2,7 +2,37 @@
 // face, not Scene membership or the original BSP. Physical face order and the
 // polyhit231810 FLOAT operation order are retained; /fp:strict forbids fusion.
 namespace scene_geometry {
-struct Face { std::array<V3,3> vertices; V3 normal; float constant; bool excluded; };
+int outside(const V3& point, const V3& low, const V3& high) {
+ int mask = 0;
+ for (size_t axis = 0; axis < 3; ++axis) {
+  mask |= (point[axis] < low[axis] ? 2 : (point[axis] > high[axis] ? 1 : 0)) << ((2 - axis) * 2);
+ }
+ return mask;
+}
+
+bool authored_box_hit(const V3& start, const V3& end, const V3& low, const V3& high) {
+ const int first = outside(start, low, high);
+ if (first == 0) return true;
+ if (first & outside(end, low, high)) return false;
+ // The original finite BoxIntersect tries X, Y, then Z, with f32 arithmetic.
+ for (size_t axis = 0; axis < 3; ++axis) {
+  const int bits = (first >> ((2 - axis) * 2)) & 3;
+  if (!bits) continue;
+  const float plane = bits & 2 ? low[axis] : high[axis];
+  const float fraction = (plane - start[axis]) / (end[axis] - start[axis]);
+  const size_t u = (axis + 1) % 3, v = (axis + 2) % 3;
+  const float x = (1.0f - fraction) * start[u] + end[u] * fraction;
+  const float y = (1.0f - fraction) * start[v] + end[v] * fraction;
+  if (x >= low[u] && x <= high[u] && y >= low[v] && y <= high[v]) return true;
+ }
+ return false;
+}
+
+struct Face { std::array<V3,3> vertices; V3 normal; float constant; uint8_t material; bool excluded; };
+struct AabbNode {
+ V3 low, high;
+ int32_t left, right, face;
+};
 struct Owner;
 std::unordered_map<uint64_t,Owner*> geometry_owners;
 uint64_t geometry_serial=0;
@@ -13,12 +43,13 @@ double element(const Var& sequence,int64_t index){
 struct Owner {
  uint64_t token=++geometry_serial;
  std::vector<Face> faces;
+ std::vector<AabbNode> aabb_tree;
  bool configured=false;
  Owner(){geometry_owners[token]=this;}
  ~Owner(){geometry_owners.erase(token);}
  Owner(const Owner&)=delete;
  void configure(const Var& input){
-  configured=false;faces.clear();auto vertices=get(input,"vertices"),indices=get(input,"indices"),planes=get(input,"planes"),types=get(input,"types");
+  configured=false;faces.clear();aabb_tree.clear();auto vertices=get(input,"vertices"),indices=get(input,"indices"),planes=get(input,"planes"),types=get(input,"types");
   const auto vertex_count=size(vertices),index_count=size(indices),plane_count=size(planes),type_count=size(types);
   if(vertex_count%3||index_count%3||plane_count!=index_count/3*4)throw std::runtime_error("Native collision array dimensions invalid");
   std::vector<Face> next;next.reserve(static_cast<size_t>(index_count/3));
@@ -27,9 +58,72 @@ struct Owner {
    for(int64_t corner=0;corner<3;++corner){const auto raw=element(indices,at+corner);if(!std::isfinite(raw)||raw<0||raw>=static_cast<double>(vertex_count/3)||std::trunc(raw)!=raw)throw std::runtime_error("Native collision vertex index invalid");const auto offset=static_cast<int64_t>(raw)*3;
     for(int64_t axis=0;axis<3;++axis)face.vertices[static_cast<size_t>(corner)][static_cast<size_t>(axis)]=static_cast<float>(element(vertices,offset+axis));}
    for(int64_t axis=0;axis<3;++axis)face.normal[static_cast<size_t>(axis)]=static_cast<float>(element(planes,index*4+axis));
-   face.constant=static_cast<float>(element(planes,index*4+3));face.excluded=index<type_count&&(static_cast<int64_t>(element(types,index))&63)==30;next.push_back(face);
+   face.constant=static_cast<float>(element(planes,index*4+3));face.material=index<type_count?static_cast<uint8_t>(static_cast<int64_t>(element(types,index))&63):0;
+   face.excluded=face.material==30;next.push_back(face);
   }
-  faces.swap(next);configured=true;
+  faces.swap(next);
+  if (has(input,"aabb_nodes")) configure_aabb(input);
+  configured=true;
+ }
+ void configure_aabb(const Var& input) {
+  auto nodes=get(input,"aabb_nodes"), bounds=get(input,"aabb_bounds");
+  const auto count=size(nodes)/4;
+  if (count<=0||size(nodes)!=count*4||size(bounds)!=count*6||count>2000000)
+   throw std::runtime_error("Native authored AABB dimensions invalid");
+  std::vector<AabbNode> tree;
+  tree.reserve(static_cast<size_t>(count));
+  for(int64_t i=0;i<count;++i){
+   AabbNode row{};
+   for(int64_t axis=0;axis<3;++axis){
+    const auto k=static_cast<size_t>(axis);
+    row.low[k]=static_cast<float>(element(bounds,i*6+axis));
+    row.high[k]=static_cast<float>(element(bounds,i*6+axis+3));
+    if(!std::isfinite(row.low[k])||!std::isfinite(row.high[k])||row.low[k]>row.high[k])
+     throw std::runtime_error("Native authored AABB bounds invalid");
+   }
+   row.left=static_cast<int32_t>(element(nodes,i*4));
+   row.right=static_cast<int32_t>(element(nodes,i*4+1));
+   row.face=static_cast<int32_t>(element(nodes,i*4+2));
+   if(row.face==-1){
+    if(row.left<=i||row.right<=i||row.left>=count||row.right>=count)
+     throw std::runtime_error("Native authored AABB child invalid");
+   }else if(row.face<0||static_cast<size_t>(row.face)>=faces.size()){
+    throw std::runtime_error("Native authored AABB face invalid");
+   }
+   tree.push_back(row);
+  }
+  aabb_tree.swap(tree);
+ }
+ bool aabb_hit(int32_t i,const V3& start,V3& end,V3& normal,uint64_t mask,size_t& tested) const {
+  const auto& row=aabb_tree[static_cast<size_t>(i)];
+  if(!authored_box_hit(start,end,row.low,row.high))return false;
+  if(row.face==-1){
+   // HitCheckAABBnode 0x140090170 consumes +0x20 before +0x18.
+   // The second test must receive the endpoint written by the first.
+   const bool right=aabb_hit(row.right,start,end,normal,mask,tested);
+   const bool left=aabb_hit(row.left,start,end,normal,mask,tested);
+   return right||left;
+  }
+  const auto& face=faces[static_cast<size_t>(row.face)];
+  if((mask&(uint64_t{1}<<face.material))==0)return false;
+  ++tested;
+  V3 point{};
+  if(!hit(face,start,end,point))return false;
+  end=point;normal=face.normal;
+  return true;
+ }
+ Var nearest_aabb(const Var& input) const {
+  if(!configured||aabb_tree.empty())throw std::runtime_error("Native authored AABB tree unavailable");
+  const auto start=values<3>(get(input,"start"));
+  auto end=values<3>(get(input,"end"));
+  V3 normal{};
+  size_t tested=0;
+  const bool found=aabb_hit(0,start,end,normal,static_cast<uint64_t>(get(input,"mask").integer()),tested);
+  auto out=Var::dictionary();
+  set(out,"hit",Var::boolean(found));
+  set(out,"triangle_tests",Var::integer(static_cast<int64_t>(tested)));
+  if(found){set(out,"position",array(end));set(out,"normal",array(normal));}
+  return out;
  }
  // Every intermediate is a FLOAT, including the distinct distance_start/distance_end dot orders.
  static bool hit(const Face& f,const V3& start,const V3& end,V3& point){
@@ -61,7 +155,7 @@ GDExtensionObjectPtr scene_geometry_create(void*,GDExtensionBool notify){
 void scene_geometry_free(void*,GDExtensionClassInstancePtr instance){delete static_cast<scene_geometry::Owner*>(instance);}
 void scene_geometry_call(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
  error->error=GDEXTENSION_CALL_OK;if(count!=2){error->error=count<2?GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;error->expected=2;new_nil(result);return;}
- try{auto& owner=*static_cast<scene_geometry::Owner*>(instance);Var operation(args[0]),input(args[1]),out;switch(operation.integer()){case 0:owner.configure(input);break;case 1:out=owner.nearest(input);break;case 2:if(!owner.configured)throw std::runtime_error("Native collision identity before configuration");out=Var::integer(static_cast<int64_t>(owner.token));break;default:throw std::runtime_error("Unknown native collision operation");}new_copy(result,out.data);}
+ try{auto& owner=*static_cast<scene_geometry::Owner*>(instance);Var operation(args[0]),input(args[1]),out;switch(operation.integer()){case 0:owner.configure(input);out=Var::boolean(!owner.aabb_tree.empty());break;case 3:out=owner.nearest_aabb(input);break;case 1:out=owner.nearest(input);break;case 2:if(!owner.configured)throw std::runtime_error("Native collision identity before configuration");out=Var::integer(static_cast<int64_t>(owner.token));break;default:throw std::runtime_error("Unknown native collision operation");}new_copy(result,out.data);}
  catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
 template<typename Property>void register_scene_geometry(const Property& property){

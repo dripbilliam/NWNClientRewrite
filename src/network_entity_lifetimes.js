@@ -14,6 +14,9 @@ export class EntityDisclosureLifetimes {
   if(this.serial>=this.maximumSerial){this.note('exhausted');return null;}
   const token=++this.serial;this.identities.set(object,token);return token;
  }
+ existingToken(object){
+  return object&&!object.replicationRemoved?this.identities.get(object)??null:null;
+ }
  transportRow(object,row){return {...row,clientKnownLifetime:this.token(object)};}
  observeAccepted(records,registry){
   // Invoke only after the canonical transaction succeeded. A repeated A alone

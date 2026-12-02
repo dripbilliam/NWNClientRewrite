@@ -41,9 +41,13 @@ var _stock_normal: Dictionary={}
 	set(value):
 		standard_quality=clampi(value,1 if _stock_vertex_light.is_empty() and _stock_normal.is_empty() else 0,2)
 		refresh_shader()
-@export var albedo_color:=Color.WHITE:
+var _albedo_color := Color.WHITE
+var albedo_revision := 0
+@export var albedo_color := Color.WHITE:
+	get: return _albedo_color
 	set(value):
-		albedo_color=value
+		_albedo_color = value
+		albedo_revision += 1
 		if uses_godot_surface(): set_shader_parameter("native_godot_color",value)
 		else: set_shader_parameter("native_diffuse",Policy.linear_color(value))
 		set_shader_parameter("native_alpha",value.a)
@@ -597,6 +601,12 @@ void light(){
 		set_shader_parameter("native_godot_emission",emission.linear_to_srgb())
 	Timing.finish("publication_material_shader_parameters_ms",parameter_began)
 	Timing.finish("publication_material_shader_bind_ms",bind_began)
+func publish_native_opacity(value: float) -> void:
+	# Only a certified local shader alpha change calls this setter. Keep
+	# the exported Color current for consumers and material duplication.
+	_albedo_color.a = value
+	set_shader_parameter(&"native_alpha", value)
+
 func publish_native_pose(color_value: Color,emission_value: Color,blended: bool) -> void:
 	albedo_color=color_value; emission=emission_value; emission_enabled=emission_value.r!=0 or emission_value.g!=0 or emission_value.b!=0
 	if garment_blend=="normal": blended=garment_authored_transparency or color_value.a<1.0

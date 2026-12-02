@@ -28,7 +28,7 @@ static func _normalized(value: Variant) -> Variant:
 static func changed(previous: Dictionary,current: Dictionary) -> bool:
 	# Acquiring an explicit scope after a legacy/unscoped row also retires the
 	# presentation. A missing delta must not fabricate another lifetime.
-	var before:=token(previous);var after:=token(current)
-	for index in after.size():
-		if after[index][1] and (not before[index][1] or before[index][2]!=after[index][2]):return true
-	return false
+	var native_current: Variant=_normalized(current.get("nativeLifetime"))
+	if native_current!=null and native_current!=_normalized(previous.get("nativeLifetime")):return true
+	var known_current: Variant=_normalized(current.get("clientKnownLifetime",current.get("disclosureLifetime")))
+	return known_current!=null and known_current!=_normalized(previous.get("clientKnownLifetime",previous.get("disclosureLifetime")))

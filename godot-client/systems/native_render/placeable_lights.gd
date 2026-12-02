@@ -62,7 +62,9 @@ func receive(values: Array,deleted: Array=[],full: bool=false) -> void:
 			dirty=true
 		elif objects.erase(id):dirty=true
 func instance_ready(id: int,_source: Dictionary,_instance) -> void:
+	var began:=Timing.begin()
 	if objects.has(id):dirty=true
+	Timing.finish("instance_ready_placeable_lights_ms",began)
 func instance_removed(id: int) -> void:
 	if instances.has(id):
 		instances[id].detach()

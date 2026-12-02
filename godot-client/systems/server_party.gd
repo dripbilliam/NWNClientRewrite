@@ -3,6 +3,7 @@ signal request(message: Dictionary)
 signal panel_requested(id: String)
 signal portrait_selected(entry_id: int, point: Vector2)
 signal portrait_menu(entry_id: int, point: Vector2)
+var group_selection: Callable
 const Images = preload("res://systems/runtime_image.gd")
 var view_id := -1
 var actor_id := -1
@@ -111,7 +112,10 @@ func make_card(row: Dictionary) -> PanelContainer:
 	var button := Button.new(); button.name = "Portrait"; button.custom_minimum_size = Vector2(64, 100 if row.self else 64); button.focus_mode = Control.FOCUS_NONE; button.text = "?"; box.add_child(button)
 	var image := TextureRect.new(); image.name = "Image"; image.mouse_filter = Control.MOUSE_FILTER_IGNORE; image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; button.add_child(image); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var index := int(row.entryId)
-	button.pressed.connect(func(): if cards.get(index)==card and index < rows.size() and rows[index].available: portrait_selected.emit(index, button.get_global_rect().get_center()))
+	button.pressed.connect(func():
+		if cards.get(index) != card or index >= rows.size() or not rows[index].available: return
+		if Input.is_key_pressed(KEY_CTRL) and group_selection.is_valid() and group_selection.call(int(rows[index].id)): return
+		portrait_selected.emit(index,button.get_global_rect().get_center()))
 	button.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			if cards.get(index)==card and index < rows.size() and rows[index].available: portrait_menu.emit(index, button.get_global_transform_with_canvas()*event.position)

@@ -141,7 +141,7 @@ func _pointer_step(delta: float) -> void:
 			hovered = -1
 		if pending_button != 0:
 			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid() and not hit.is_empty():
-				action.call(hit.merged({"shift_pressed": pending_shift, "double_click": pending_double_click}, true))
+				action.call(hit.merged({"shift_pressed":pending_shift,"ctrl_pressed":pending_ctrl,"double_click":pending_double_click},true))
 			selected = hovered
 			hud.current_id = selected
 			if pending_button == MOUSE_BUTTON_RIGHT:

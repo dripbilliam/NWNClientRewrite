@@ -4,6 +4,7 @@ extends RefCounted
 # the original subtype from draw visibility, opacity, texture or node name.
 const Polygon=preload("res://systems/native_data/polygon_hit.gd")
 const Kernel=preload("res://systems/native_render/particle_kernel.gd")
+const AabbTree=preload("res://systems/native_data/native_support_aabb_tree.gd")
 const DEFAULT_AABB_MASK := ~(1 << 30)
 
 static func unavailable(reason: String) -> Dictionary:
@@ -23,6 +24,18 @@ static func nearest(geometry,start: Array,end: Array,source: Dictionary,mask: in
 	if indices.size()%3!=0 or planes.size()!=indices.size()/3*4: return unavailable("Malformed original support face planes")
 	var aabb: bool=source.node_is_aabb
 	if aabb and types.size()!=indices.size()/3: return unavailable("Native AABB material provenance unavailable")
+	if aabb and geometry.get("native_aabb_authored")==true:
+		if geometry.native_aabb_tree.is_empty():
+			return unavailable("Authored AABB tree unavailable")
+		var native_owner: RefCounted=geometry.prepare_native()
+		if native_owner!=null and geometry.native_aabb_compiled:
+			var result: Dictionary=native_owner.call("dispatch",3,{"start":start,"end":end,"mask":mask})
+			if result.has("error"):
+				return unavailable(str(result.error))
+			result.available=true
+			result.route="compiled-aabb-tree"
+			return result
+		return AabbTree.hit(geometry,start,end,mask)
 	var low:=Vector3(minf(start[0],end[0]),minf(start[1],end[1]),minf(start[2],end[2]))
 	var high:=Vector3(maxf(start[0],end[0]),maxf(start[1],end[1]),maxf(start[2],end[2]))
 	var bounds: AABB=geometry.bounds

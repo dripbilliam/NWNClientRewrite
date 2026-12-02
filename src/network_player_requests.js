@@ -5,18 +5,35 @@ const uint=value=>Number.isInteger(value)&&value>=0&&value<=0xffffffff;
 // Original sender1407c0970; receiver140455860; envelope dispatcher458b90.
 // Preserve the native client namespace on the wire. No path, movement, action
 // queue, animation or combat state is resolved by this encoder.
-export function walkToWaypointRequest({areaId,position,sequence,run,clientPath=false,fractional=0,targetId=OBJECT_INVALID}){
+function writeWaypoint(size,{areaId,position,sequence,run,clientPath=false,fractional=0,targetId=OBJECT_INVALID},group=false){
  if(!uint(areaId)||!uint(targetId)||!Array.isArray(position)||position.length!==3||!position.every(v=>Number.isFinite(v)&&Number.isFinite(Math.fround(v)))||!Number.isInteger(sequence)||sequence<0||sequence>255||![true,false,0,1].includes(run)||![true,false,0,1].includes(clientPath)||!Number.isInteger(fractional)||fractional<0||fractional>255)throw new Error('Invalid native waypoint request');
- const writer=new NativeMessageWriter(1);writer.create(0x12,0xffffffff,1);writer.writeObjectIdClient(areaId);
+ const writer=new NativeMessageWriter(1);writer.create(size,0xffffffff,1);writer.writeObjectIdClient(areaId);
  for(const value of position)writer.writeFloat(value,1,32);
- writer.writeByte(sequence);writer.writeBool(Number(run));writer.writeBool(Number(clientPath));writer.writeByte(fractional);writer.writeObjectIdClient(targetId);writer.setPrefix(Uint8Array.of(112,6,1));
+ writer.writeByte(group?Number(sequence!==0):sequence);writer.writeBool(Number(run));writer.writeBool(Number(clientPath));writer.writeByte(fractional);writer.writeObjectIdClient(targetId);
+ return writer;
+}
+export function walkToWaypointRequest(request){
+ const writer=writeWaypoint(0x12,request);writer.setPrefix(Uint8Array.of(112,6,1));
+ return Uint8Array.from(writer.getWriteMessage().data);
+}
+// Stock click1406f0cc8 uses the generator's nonzero bit as a byte and the
+// ordered recipient list from14084dd00. A filtered empty list is valid.
+export function groupWaypointRequest({recipients,...request}){
+ if(!Array.isArray(recipients)||!recipients.every(id=>uint(id)&&id!==OBJECT_INVALID))throw new Error('Invalid native waypoint recipients');
+ const writer=writeWaypoint(0x16+4*recipients.length,{...request,clientPath:false},true);
+ writer.writeDword(recipients.length);
+ for(const id of recipients)writer.writeObjectIdClient(id);
+ writer.setPrefix(Uint8Array.of(112,0x26,1));
  return Uint8Array.from(writer.getWriteMessage().data);
 }
 
 // Original keyboard drive7bf980 ->6/29 ->452ec0. Position is native XY,
 // heading is tenths of a degree (12 bits), flags are the native drive mask.
-export function driveControlRequest({areaId,position,heading,sequence,flags}){
+export function validateDriveControlRequest({areaId,position,heading,sequence,flags}){
  if(!uint(areaId)||!Array.isArray(position)||position.length!==2||!position.every(v=>Number.isFinite(v)&&Number.isFinite(Math.fround(v)))||!Number.isInteger(heading)||heading<0||heading>3599||!Number.isInteger(sequence)||sequence<0||sequence>255||!Number.isInteger(flags)||flags<1||flags>63)throw new Error('Invalid native drive request');
+}
+export function driveControlRequest({areaId,position,heading,sequence,flags}){
+ validateDriveControlRequest({areaId,position,heading,sequence,flags});
  const w=new NativeMessageWriter(1);w.create(11,0xffffffff,1);for(const v of position)w.writeFloat(v,1,32);w.writeObjectIdClient(areaId);w.writeWord(heading,12);w.writeByte(sequence);w.writeByte(flags);w.setPrefix(Uint8Array.of(112,6,29));return Uint8Array.from(w.getWriteMessage().data);
 }
 // Abort7bf040 has no body;452ba0 stops only the head drive action, not a

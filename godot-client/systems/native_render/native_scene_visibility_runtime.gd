@@ -185,6 +185,18 @@ func _player_info() -> Dictionary:
 	var visibility: Variant=state.get("visibility")
 	if not visibility is Dictionary:return {"available":false,"reason":"received-perception-list-unavailable"}
 	return {"available":true,"present":true,"visibility":visibility}
+# Only the runtime supplies these direct readers. Snapshot rows and the
+# local creature field owner are current at the call, including re-entry.
+func _fade_perception() -> Variant:
+	if _scope.is_empty(): return null
+	var state: Variant = _known(int(_scope.controlled_id)).get("playerState")
+	return state.get("visibility") if state is Dictionary else null
+
+func _fade_creature_state(id: int, lifetime: Array) -> int:
+	var source := _known(id)
+	if _fields == null or not Lifetime.matches(source,lifetime): return -1
+	return _fields.fade_state(source,lifetime)
+
 func _creature_fields(id: int,lifetime: Array) -> Dictionary:
 	var source:=_known(id)
 	if _fields==null or Lifetime.token(source)!=lifetime:return {"available":false}
@@ -234,15 +246,31 @@ func _tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: i
 
 func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 	var world:=_world_current()
-	if world==null or _bridge==null or world.get("instances").get(id)!=instance or Lifetime.token(_known(id))!=Lifetime.token(source):return
+	if world==null or _bridge==null or world.get("instances").get(id)!=instance:return
+	var lifetime := Lifetime.token(source)
+	if not Lifetime.matches(_known(id),lifetime):return
+	var bridge = _bridge
+	var began:=MotionFrameProfile.begin()
 	var blob_owner := _placeable_shadows != null and _placeable_shadows.accepts(source)
-	if blob_owner:
-		_bridge.capture_shadow_model(id, Lifetime.token(source))
+	# An unobserved model may publish a reveal hook before model_ready. An
+	# already observed stock model has no such intervening publication, so
+	# model_ready alone can verify or capture its authored shadow baseline.
+	if blob_owner and (_ports.get("scope_current_is_pure") != true or _references.get(id) != lifetime):
+		bridge.capture_shadow_model(id,lifetime)
+	MotionFrameProfile.finish("instance_ready_visibility_shadow_capture_ms",began)
+	began=MotionFrameProfile.begin()
 	if not _references.has(id):_observe(source,"area-entry")
-	var result: Dictionary=_bridge.model_ready(id,Lifetime.token(source))
+	MotionFrameProfile.finish("instance_ready_visibility_observe_ms",began)
+	# The reveal hook can replace or retire world ownership synchronously.
+	if bridge != _bridge or not Lifetime.matches(source,lifetime):return
+	began=MotionFrameProfile.begin()
+	var result: Dictionary=bridge.model_ready(id,lifetime)
 	if result.get("available")==true:stats.model_publications+=1
-	if blob_owner and result.get("shadow_available") == true:
-		_placeable_shadows.model_ready(id, Lifetime.token(source))
+	MotionFrameProfile.finish("instance_ready_visibility_model_ms",began)
+	if blob_owner and _placeable_shadows != null and bridge == _bridge and result.get("shadow_available") == true:
+		began=MotionFrameProfile.begin()
+		_placeable_shadows.model_ready(id,lifetime)
+		MotionFrameProfile.finish("instance_ready_visibility_shadow_ms",began)
 func _state_signal(_id: int,source: Dictionary) -> void:
 	if _bridge!=null and _scope_current(_scope):_observe(source,"position")
 func _removed_signal(id: int) -> void:
@@ -282,6 +310,19 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 			blob_owner.support_updated(id)
 			MotionFrameProfile.finish("world_motion_visibility_blob_support_ms",shadow_began)
 			if shadow_began>0:MotionFrameProfile.count("count_motion_visibility_blob_support",1)
+func can_rebind_actor_shell(id: int, proof: Dictionary, instance: Node3D) -> bool:
+	return _bridge != null and _scope_current(_scope) and _references.get(id) == proof.old_lifetime \
+		and _bridge.can_rebind_actor_shell(id,proof.old_lifetime,instance)
+
+func rebind_actor_shell(lease: Dictionary) -> bool:
+	if _bridge == null or not _scope_current(_scope): return false
+	var id: int = lease.id
+	var proof: Dictionary = lease.proof
+	if _references.get(id) != proof.old_lifetime or not Lifetime.matches(_known(id),proof.new_lifetime): return false
+	if not _bridge.rebind_actor_shell(id,proof.old_lifetime,proof.new_lifetime,lease.instance): return false
+	_references[id] = proof.new_lifetime.duplicate(true)
+	return true
+
 func accepted_world(data: Dictionary) -> Dictionary:
 	if not _ensure_connection():return _issue("accepted-world-connection-unavailable")
 	# Connection16 is a connection initialization fact. An unavailable area,
@@ -325,6 +366,9 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		_width=int(width);_height=int(height);_flags=int(flags)
 		_bridge=Bridge.new()
 		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
+		if bridge_ports.scope_current_is_pure:
+			bridge_ports.fade_perception = _fade_perception
+			bridge_ports.fade_creature_state = _fade_creature_state
 		var placeable_shadows: bool = _ports.get("stock_placeable_shadowblobs") == true
 		var creature_shadows: bool = _ports.get("stock_creature_shadowblobs") == true
 		var late_option: Variant = _ports.get("stock_late_creature_shadowblobs")

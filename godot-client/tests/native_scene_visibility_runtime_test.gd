@@ -65,7 +65,7 @@ func run() -> void:
 		if arg.begins_with("--report="):report=arg.substr(9)
 	if report.is_empty() or FileAccess.file_exists(report):quit(2);return
 	var client:=Client.new();root.add_child(client)
-	var runtime:=Runtime.new();check(runtime.configure(client).available and runtime.snapshot().scope.is_empty(),"Startup configures lazily before world/UI/settings exist")
+	var runtime:=Runtime.new();check(runtime.configure(client,{"scope_current_is_pure":true}).available and runtime.snapshot().scope.is_empty(),"Startup configures lazily before world/UI/settings exist")
 	var initializer: Dictionary=JSON.parse_string(JSON.stringify({"ui":{"gameMasterPermission":{"source":"native_connection_start_16","permission":0,"field114":null,"parameter":null}}}))
 	check(not runtime.accepted_world(initializer).available and runtime.snapshot().fields.permission==false,"Real JSON connection16 initialization precedes unavailable area/UI/world and never waits for map history")
 	client.gameplay_ui=Ui.new();client.add_child(client.gameplay_ui);client.render_settings=Settings.new();client.add_child(client.render_settings)
@@ -90,6 +90,15 @@ func run() -> void:
 	check(first.instance_ready.is_connected(runtime._ready_signal) and first.terrain.tile_published.is_connected(runtime._tile_signal),"Runtime binds actual existing World and AreaStream publication signals")
 	var physical:=actor(client,2);first.instance_ready.emit(2,remote,physical)
 	check(member(runtime.snapshot(),2).instance_present and runtime.snapshot().stats.model_publications==1,"Actual ActorInstance adopts retained native opacity at its existing ready signal")
+	var reveal_lifetime := Lifetime.token(remote)
+	check(runtime._bridge._owner._resolve_alpha.is_valid() and runtime._bridge.target_alpha_word(2,reveal_lifetime,0) == 0,
+		"Production runtime routes through the admitted local fade inputs")
+	controlled.playerState.visibility["2"]=[true,false,false]
+	check(runtime._bridge.target_alpha_word(2,reveal_lifetime,0) == 0x3f000000,
+		"Production target follows an in-place PlayerInfo visibility change")
+	controlled.playerState.visibility.clear()
+	check(runtime._bridge.target_alpha_word(2,reveal_lifetime,0) == 0,
+		"Removing a detected perception flag restores the native local-field target")
 	var scans: int=runtime.snapshot().stats.world_scans
 	var queries: int=client.native_clock_runtime.queries
 	check(runtime.advance().available and client.native_clock_runtime.queries==queries+1 and runtime.snapshot().stats.world_scans==scans,"Frame advance reads supplied existing clock only and never scans world entities")

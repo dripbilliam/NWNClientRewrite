@@ -1,6 +1,7 @@
 extends Node3D
 
 const Reference = preload("res://systems/native_render/model_reference.gd")
+const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Appearance = preload("res://systems/native_data/visual_definition.gd")
 
@@ -172,7 +173,9 @@ func _rebuild() -> void:
 		_publish(world, table)
 
 func _instance_ready(id: int, _object: Dictionary, _instance) -> void:
+	var began:=FrameProfile.begin()
 	_instance_changed(id, _object)
+	FrameProfile.finish("instance_ready_targeting_feedback_ms",began)
 
 func _resources_published(_job: int, _result: Dictionary) -> void:
 	if not appearance_ready: observe()

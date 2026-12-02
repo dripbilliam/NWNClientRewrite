@@ -242,6 +242,43 @@ func math_preserved() -> void:
 	dispose(quiet)
 	dispose(observed)
 
+func displayed_change_batches() -> void:
+	var motion = Motion.new()
+	motion.track_display_changes = true
+	var idle: Dictionary = motion.ensure(1, {"position": Vector3.ZERO, "animation": 0})
+	var corrected: Dictionary = motion.ensure(2, {"position": Vector3(4, 7, 2), "animation": 0})
+	var vertical: Dictionary = motion.ensure(3, {"position": Vector3(2, 3, 4), "animation": 0})
+	corrected.render = Vector3(3, 7, 2)
+	corrected.correction = 512
+	vertical.render = Vector3(2, 3, 3)
+	vertical.correction = 512
+	motion.update(0.1)
+	check(corrected.position == Vector3(4, 7, 2), "correction leaves logical position")
+	check(motion.take_display_xy_changes() == PackedInt64Array([2]), "collision batch includes only changed display XY")
+	var dirty: Dictionary = motion.take_display_pose_changes()
+	check(dirty.size() == 2 and dirty.has_all([2, 3]), "pose batch includes horizontal and vertical display correction")
+	check(motion.take_display_xy_changes().is_empty() and motion.take_display_pose_changes().is_empty(), "display batches drain once")
+	corrected.correction = 0
+	vertical.correction = 0
+	motion.update(0.1)
+	check(motion.take_display_xy_changes().is_empty() and motion.take_display_pose_changes().is_empty(), "unchanged actors leave both display batches empty")
+
+	# A cardinal settle can change bearing without invoking the per-row callback
+	# on the native kernel. Verify both that path and the script fallback.
+	for native in [false, ClassDB.class_has_method("NwnParticleKernel", Motion.NATIVE_MOTION_VALUES)]:
+		motion.use_native_batch = native
+		idle.orientation = Vector3(1, 0.25, 0)
+		idle.targetOrientation = Vector3(1, 0, 0)
+		motion.update(0.1)
+		var changes: Dictionary = motion.take_display_pose_changes()
+		check(idle.orientation == Vector3(1, 0, 0), "published bearing is unchanged by dirty capture")
+		check(motion.take_display_xy_changes().is_empty(), "facing changes never enter collision XY batch")
+		if motion.has_complete_display_changes:
+			check(changes.size() == 1 and changes.has(1), "settled bearing-only change reaches pose batch")
+		motion.update(0.1)
+		check(motion.take_display_pose_changes().is_empty(), "unchanged settled bearing is quiet")
+	dispose(motion)
+
 func _initialize() -> void:
 	var output:=""
 	for arg in OS.get_cmdline_user_args():
@@ -257,6 +294,7 @@ func _initialize() -> void:
 	callbacks_before_emission()
 	detached_rows()
 	math_preserved()
+	displayed_change_batches()
 	var report:={"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"Immediate local native-position boundary, exact physical lifetime/epoch/revision and callback reentrancy; no Runtime, assets, server, GPU or FPS acceptance"}
 	var file:=FileAccess.open(output,FileAccess.WRITE)
 	file.store_string(JSON.stringify(report,"  "))

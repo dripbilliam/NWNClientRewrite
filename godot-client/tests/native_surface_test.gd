@@ -45,6 +45,13 @@ func run() -> void:
 		if mesh.node_rotation: rotated+=1
 		check(geometry(mesh,table,true)==sample.walkableGeometrySha256,"Exact f32 walkable geometry/planes/material order "+str(sample.name))
 		check(geometry(mesh,table,false)==sample.deniedGeometrySha256,"Exact f32 denied geometry/planes/material order "+str(sample.name))
+		if sample.has("stockAdjacencySha256"):
+			var stock_plan := Surface.stock_walkable_mesh(mesh,table)
+			var neighbours := PackedInt32Array()
+			for row: Array in stock_plan.adjacency: neighbours.append_array(PackedInt32Array(row))
+			check(stock_plan.faces.size() == int(sample.walkable)
+				and Cache.digest(neighbours.to_byte_array()) == sample.stockAdjacencySha256,
+				"Exact stock walkable adjacency and face order "+str(sample.name))
 		for query in sample.queries:
 			var actual:=Surface.height(mesh,table,query.point); var error:=absf(actual-float(query.height)); maximum_height_error=maxf(maximum_height_error,error)
 			check(error<0.00001,"Original WOK height "+str(sample.name)+" "+str(query.point))
@@ -65,6 +72,28 @@ func run() -> void:
 	# sloped collision plane and a placement with a nonzero area elevation.
 	var slope:=overlapping.duplicate(true); slope.vertices=[[0.0,0.0,0.0],[10.0,0.0,2.0],[10.0,10.0,2.0]]; slope.faces=[[0,1,2]]; slope.normals=[Surface.normal(slope.vertices[0],slope.vertices[1],slope.vertices[2])]; slope.constants=[0.0]; slope.materials=[1]
 	var floor_owner:=Terrain.new(); floor_owner.done=true; floor_owner.table={"orderedRows":[{"Walk":"0"},{"Walk":"1"}]}; floor_owner.meshes={"slope":slope}; floor_owner.definition={"width":1,"height":1,"tiles":[{"model":"slope","orientation":0,"position":Vector3(5,7,-5)}]}
+	var fixture_mesh := {"vertices":[[0.0,1.0,0.0],[0.0,9.0,0.0],[2.0,2.0,0.0],[3.0,3.0,0.0],[4.0,4.0,0.0],[5.0,1.0,0.0]],
+		"faces":[[0,1,2],[1,0,3],[2,5,3],[2,5,4],[5,2,1],[2,5,0]],"materials":[1,1,1,1,1,0],
+		"normals":[[0,0,1],[0,0,1],[0,0,1],[0,0,1],[0,0,1],[0,0,1]],"constants":[0,0,1,2,3,4]}
+	floor_owner.meshes["adjacency"] = fixture_mesh
+	var prepared := floor_owner.stock_walkable_mesh("adjacency")
+	check(prepared.faces == fixture_mesh.faces.slice(0,5) and prepared.constants == [0,0,1,2,3],
+		"Stock WOK plan preserves physical walkable face and plane order")
+	check(prepared.adjacency[0][0] == -2 and prepared.adjacency[1][0] == -2,
+		"Stock boundary edges precede vertex-matched neighbour faces")
+	check(prepared.adjacency[2][0] == 4 and prepared.adjacency[3][0] == 2 and prepared.adjacency[4][0] == 2,
+		"Stock non-manifold adjacency keeps the last later match and ignores the denied triangle")
+	check(is_same(prepared,floor_owner.stock_walkable_mesh("adjacency")) and prepared.adjacency.is_read_only(),
+		"Tile placements borrow the same retained collision plan")
+	floor_owner.requests[17] = "adjacency"
+	floor_owner.prepared(17,{"worker_ms":0,"error":"","cache_hit":false,"value":slope})
+	check(not is_same(prepared,floor_owner.stock_walkable_mesh("adjacency")) and floor_owner.stock_walkable_mesh("adjacency").faces.size()==1,
+		"Replacing a WOK invalidates its retained collision plan")
+	floor_owner.requests[18] = "@surfacemat"
+	var previous_plan := floor_owner.stock_walkable_mesh("slope")
+	floor_owner.prepared(18,{"worker_ms":0,"error":"","cache_hit":false,"value":floor_owner.table.duplicate(true)})
+	check(not is_same(previous_plan,floor_owner.stock_walkable_mesh("slope")),
+		"Replacing the surface table invalidates classified plans")
 	var mover:=Motion.new(); mover.height_query=floor_owner.height
 	mover.observe(1,{"position":[2.0,1.0,7.4],"orientation":[1.0,0.0,0.0],"animation":4,"runRate":1000.0,"path":[[2.0,1.0],[5.0,1.0]],"field8F4":1,"field8EC":1.0},true)
 	for frame in 120:
@@ -77,11 +106,13 @@ func run() -> void:
 	var worker_runs: Array=[]
 	for pass_index in 2:
 		var owner:=Terrain.new(); root.add_child(owner); owner.configure(catalog,definition,cache_path)
+		var reuse := [0]
+		owner.assets.completed.connect(func(_id,result): reuse[0] += int(result.cache_hit or result.get("memory_decode_hit",false)))
 		var began:=Time.get_ticks_msec()
 		while not owner.done and Time.get_ticks_msec()-began<30000: await process_frame
 		check(owner.ready(),"Native bounded original WOK workers complete %d: %s"%[pass_index,str(owner.stats.errors)])
 		check(owner.stats.models==definition.models.size(),"One prepared WOK per original model %d"%pass_index)
-		check(owner.stats.cache_hits==(0 if pass_index==0 else definition.models.size()+1),"Cold/warm persistent native WOK/table reuse %d"%pass_index)
+		check(reuse[0]==(0 if pass_index==0 else definition.models.size()+1),"Cold/warm disk or resident decoded WOK/table reuse %d"%pass_index)
 		if owner.ready():
 			var tile: Dictionary=definition.tiles[0]; var point:=Vector3(5,5,999); var expected:=Surface.f(Surface.height(owner.meshes[tile.model],owner.table,Surface.canonical([5.0,5.0],int(tile.orientation)))+Surface.f(tile.position.y))
 			check(owner.height(point,999)==expected,"Live native tile placement queries original WOK")
@@ -90,5 +121,5 @@ func run() -> void:
 		check(owner.assets.running.is_empty() and owner.assets.pending.is_empty(),"Surface worker scope drains %d"%pass_index)
 		owner.queue_free(); await process_frame
 	var file:=FileAccess.open(args.report,FileAccess.WRITE)
-	file.store_string(JSON.stringify({"success":failures.is_empty(),"passed":failures.is_empty(),"checks":checks,"failures":failures,"native_only":true,"samples":oracle.samples.size(),"faces":faces,"nonzero_node_rotations":rotated,"height_queries":oracle.samples.size()*441,"maximum_height_error":maximum_height_error,"worker_runs":worker_runs,"cache_path":cache_path,"scope":"Native original Prelude WOK decode/height/cache/worker integration against offline existing native-method oracle; no GPU/server, adjacency/line collision or WASD acceptance"},"\t")); file.close()
+	file.store_string(JSON.stringify({"success":failures.is_empty(),"passed":failures.is_empty(),"checks":checks,"failures":failures,"native_only":true,"samples":oracle.samples.size(),"faces":faces,"nonzero_node_rotations":rotated,"height_queries":oracle.samples.size()*441,"maximum_height_error":maximum_height_error,"worker_runs":worker_runs,"cache_path":cache_path,"scope":"Original Prelude WOK decode, height, adjacency and worker reuse against pinned native-method evidence"},"\t")); file.close()
 	print(JSON.stringify({"checks":checks,"failures":failures,"samples":oracle.samples.size(),"maximum_height_error":maximum_height_error})); quit(0 if failures.is_empty() else 1)

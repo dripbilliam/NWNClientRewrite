@@ -107,6 +107,17 @@ func build(width: Variant,height: Variant,margin: Variant,cell: Variant) -> Dict
 	while int(_nodes[tail].negative)>=0:tail=int(_nodes[tail].negative)
 	_nodes[tail].negative=_grid(low,high,padded_x,padded_y)
 	return {"available":true,"cached":false,"nodes":_nodes.size(),"cells":padded_x*padded_y}
+func borrow_topology(source: RefCounted) -> bool:
+	if source==null or source._root<0 or _root>=0:
+		return false
+	# Render consumers own only their membership. These are aliases of the
+	# area owner's node array and build key, not a regenerated spatial tree.
+	_nodes=source._nodes
+	_root=source._root
+	_cell=source._cell
+	_key=source._key
+	return true
+
 func _fit(p: Array,radius: float) -> int:
 	var index:=_root
 	while index>=0 and _nodes[index].leaf==0:

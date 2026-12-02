@@ -213,7 +213,7 @@ struct MotionFields {
  const Var& turn = key("facingTurn");
 };
 
-Settled settle(Var& row, const MotionFields& fields, const Var& empty) {
+Settled settle(Var& row, const MotionFields& fields, const Var& empty, bool& display_facing_changed) {
  const auto old_value = lookup(row, fields.old), target_value = lookup(row, fields.target);
  if (old_value.type() != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
      target_value.type() != GDEXTENSION_VARIANT_TYPE_VECTOR3) return Full;
@@ -242,6 +242,9 @@ Settled settle(Var& row, const MotionFields& fields, const Var& empty) {
  if (branch != Full) {
   GDExtensionBool valid = false;
   if (branch != Deadband) {
+   // Yaw uses only the horizontal components. Keep signed-zero changes
+   // observable because atan2 distinguishes the signs at its branch cut.
+   display_facing_changed = std::memcmp(old.data(), facing.data(), sizeof(float) * 2) != 0;
    const auto direction = vector_variant(facing);
    set_keyed(row.data, fields.old.data, direction.data, &valid);
   }
@@ -269,6 +272,28 @@ bool visit_rows(const Var& objects, const Visit& visit) {
  return valid != 0;
 }
 
+Var pack_facing_changes(const std::vector<int64_t>& ids) {
+ constexpr auto type = GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY;
+ alignas(8) uint8_t raw[16];
+ ptr_constructor(type, 0)(raw, nullptr);
+ struct Guard {
+  void* raw;
+  ~Guard() { ptr_destructor(type)(raw); }
+ } guard{raw};
+ if (!ids.empty()) {
+  const auto count = static_cast<int64_t>(ids.size());
+  int64_t result = -1;
+  const GDExtensionConstTypePtr args[] = {&count};
+  particle_counters::packed_resize(raw, args, &result, 1);
+  if (result != 0) throw std::runtime_error("Native display-facing list allocation failed");
+  std::copy(ids.begin(), ids.end(), particle_counters::packed_write(raw, 0));
+ }
+ Var out;
+ destroy(out.data);
+ from[type](out.data, raw);
+ return out;
+}
+
 template<bool TypedPath>
 void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* arguments,
              GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
@@ -284,6 +309,7 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
  int64_t rows = 0, active_rows = 0, correcting = 0, targeted = 0;
  int64_t settled = 0, cardinal = 0, deadband = 0, full = 0, native_settled = 0, native_paths = 0;
  const bool diagnostics = profile.boolean();
+ std::vector<int64_t> display_facing_changed;
  const bool completed = visit_rows(objects, [&](const Var& id, Var& row) {
   const auto active = lookup(row, fields.active);
   const auto correction = lookup(row, fields.correction);
@@ -291,7 +317,9 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
   const bool is_active = !active.nil() && active.boolean();
   const bool is_correcting = integer(correction, 0) != 0;
   const bool is_targeted = target != invalid_target && target != integer(id, invalid_target);
-  auto branch = !is_active && !is_correcting && !is_targeted ? settle(row, fields, empty) : Full;
+  bool facing_changed = false;
+  auto branch = !is_active && !is_correcting && !is_targeted ? settle(row, fields, empty, facing_changed) : Full;
+  if (facing_changed) display_facing_changed.push_back(integer(id, invalid_target));
   if (diagnostics && branch != Full) ++native_settled;
   if (branch == Full) {
    GDExtensionCallError callback_error{};
@@ -329,6 +357,7 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
  });
  auto totals = Var::dictionary();
  set(totals, "completed", Var::boolean(completed));
+ set(totals, "display_facing_changes", pack_facing_changes(display_facing_changed));
  if (diagnostics) {
   set(totals, "rows", Var::integer(rows));
   set(totals, "active", Var::integer(active_rows));

@@ -1,9 +1,13 @@
 extends Resource
+const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
+const OPACITY_KERNEL := &"NwnParticleKernel"
+const OPACITY_PUBLISH := &"actor_opacity_publish_run"
+const ENHANCED_ALPHA_PATH := "res://tools/native_parity/ui/actor-alpha-enhanced.gd"
 # One model/Gob's renderer alpha. No server state or animation clock is owned.
 signal highlight_state_changed
 signal scene_glow_membership_changed
 var alpha:=1.0
-var alpha_word:=PackedFloat32Array([1.0])
+var alpha_word := 0x3f800000
 var gob_flag18:=false
 var colour_shift_active:=true
 var multiplications: int:
@@ -21,17 +25,82 @@ var _selected_slot:=-1
 var selected_emission:=Vector3.ZERO
 var plain:=true
 var materials: Dictionary={}
+var native_opacity_batches := 0
+var _opacity_run := OpacityRun.new()
+static var _enhanced_alpha_script: WeakRef
+static var _native_opacity_available := false
+class OpacityRun:
+	var ids := PackedInt64Array()
+	var parts := PackedFloat32Array()
+	var materials: Array[Material] = []
+
+	func collect(model: Resource, material_script: Script, previous: int, generation: int) -> bool:
+		# Collection borrows the exact model and material owners. The admitted
+		# reads below cannot run observers or change this model's inputs.
+		if model.revision != generation or model.selected_emission != Vector3.ZERO: return false
+		var enrolled: Dictionary = model.materials
+		var desired_draw: bool = model.presentation_draw_enabled
+		var start := materials.size()
+		var count := start + enrolled.size()
+		if ids.size() < count:
+			ids.resize(count)
+			parts.resize(count)
+		var index := start
+		for id in enrolled:
+			var material: Material = enrolled[id].get_ref()
+			var part := -1.0
+			if is_instance_valid(material) and material.get_script() == material_script:
+				part = material.prepare_actor_opacity_run(model, previous, desired_draw)
+			if part < 0.0:
+				materials.resize(start)
+				return false
+			materials.append(material)
+			ids[index] = id
+			parts[index] = part
+			index += 1
+		return index > start
+
+	func submit(value: float, multiplier_count: int) -> PackedFloat32Array:
+		var count := materials.size()
+		if count < 2: return PackedFloat32Array()
+		if ids.size() != count:
+			ids.resize(count)
+			parts.resize(count)
+		# The pinned ShaderMaterial setter has no synchronous script/resource
+		# callbacks. No collected row performs a mesh visibility change.
+		var result: Variant = ClassDB.class_call_static(OPACITY_KERNEL, OPACITY_PUBLISH, ids, parts, value, multiplier_count)
+		return result if result is PackedFloat32Array and result.size() == count else PackedFloat32Array()
+
+static func opacity_material_script() -> Script:
+	if not _native_opacity_available:
+		if not ClassDB.class_exists(OPACITY_KERNEL) or not ClassDB.class_has_method(OPACITY_KERNEL, OPACITY_PUBLISH): return null
+		_native_opacity_available = true
+	var material_script: Script = _enhanced_alpha_script.get_ref() if _enhanced_alpha_script != null else null
+	if material_script == null:
+		material_script = load(ENHANCED_ALPHA_PATH)
+		_enhanced_alpha_script = weakref(material_script)
+	return material_script
+
 func register_material(value: Material) -> void:
 	if not closed:materials[value.get_instance_id()]=weakref(value)
 func unregister_material(value: Material) -> void:
 	materials.erase(value.get_instance_id())
 func set_alpha(value: float,flag18: bool=false,colour_shift: bool=true) -> bool:
 	if closed or not is_finite(value):return false
-	var word:=PackedFloat32Array([value])
-	if not is_finite(word[0]):return false
-	if word.to_byte_array()==alpha_word.to_byte_array() and gob_flag18==flag18 and colour_shift_active==colour_shift:return true
-	alpha_word=word;alpha=word[0];gob_flag18=flag18;colour_shift_active=colour_shift;revision+=1
-	return publish()
+	var word := Alpha.word(value)
+	return apply_alpha_word(word, Alpha.scalar(word), flag18, colour_shift)
+
+func apply_alpha_word(word: int, value: float, flag18: bool = false, colour_shift: bool = true) -> bool:
+	if closed or not is_finite(value): return false
+	if word == alpha_word and gob_flag18 == flag18 and colour_shift_active == colour_shift: return true
+	var previous_generation := revision if alpha > 0.0 and alpha < 1.0 and value > 0.0 and value < 1.0 \
+			and gob_flag18 == flag18 and colour_shift_active == colour_shift else -1
+	alpha_word = word
+	alpha = value
+	gob_flag18 = flag18
+	colour_shift_active = colour_shift
+	revision += 1
+	return publish(previous_generation)
 static func vector_input(value: Variant) -> Variant:
 	if value is Vector3:return value if value.is_finite() else null
 	if not value is Array or value.size()!=3:return null
@@ -91,14 +160,46 @@ func set_presentation_draw_enabled(value: bool) -> bool:
 	if closed:return false
 	if presentation_draw_enabled==value:return true
 	presentation_draw_enabled=value;revision+=1;return publish()
-func publish() -> bool:
+func can_stage_visibility_opacity(word: int) -> bool:
+	return not closed and alpha > 0.0 and alpha < 1.0 and alpha_word != word \
+		and not gob_flag18 and colour_shift_active and not materials.is_empty() \
+		and not has_connections(&"highlight_state_changed")
+
+func commit_unobserved_visibility_opacity(word: int, value: float) -> void:
+	alpha_word = word
+	alpha = value
+	plain = false
+	revision += 1
+	native_opacity_batches += 1
+
+func _publish_native_opacity(previous_generation: int) -> bool:
+	# Below this bound an admitted material product could still round to zero.
+	if previous_generation < 0 or alpha < 0.000001 or materials.size() < 2: return false
+	var material_script := opacity_material_script()
+	if material_script == null or not _opacity_run.collect(self, material_script, previous_generation, revision): return false
+	var values := _opacity_run.submit(alpha, multiplications)
+	if values.is_empty(): return false
+	for at in values.size():
+		_opacity_run.materials[at].commit_actor_opacity_run(values[at],revision)
+	native_opacity_batches += 1
+	return true
+
+func publish(previous_generation: int = -1) -> bool:
 	plain=alpha==1.0 and presentation_draw_enabled and not vector_active.has(1)
+	var published := _publish_native_opacity(previous_generation)
+	_opacity_run.materials.clear()
+	if published:
+		highlight_state_changed.emit()
+		return not closed
 	# Changes are sparse and explicit; no per-frame scene/world scan. A strong
 	# local retains each Resource through synchronous setter callbacks.
 	for id in materials.keys():
 		var material=materials.get(id).get_ref() if materials.has(id) else null
 		if not is_instance_valid(material) or material.get_instance_id()!=id:materials.erase(id);continue
-		material.refresh_actor_alpha()
+		if previous_generation >= 0 and material.has_method(&"refresh_actor_opacity"):
+			material.refresh_actor_opacity(previous_generation)
+		else:
+			material.refresh_actor_alpha()
 		if closed:break
 	if not closed:highlight_state_changed.emit()
 	return not closed
