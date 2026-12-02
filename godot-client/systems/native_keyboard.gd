@@ -4,12 +4,17 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 # objects are never changed; preview geometry is supplied by the live world.
 const Driver=preload("res://systems/keyboard_drive.gd")
 const Motion=preload("res://systems/network_motion.gd")
+const DrivePreview=preload("res://systems/native_data/drive_preview.gd")
+const INVALID_OBJECT:=0x7f000000
 # Walk and Run have independent held bits in the stock client.
 const DRIVE_ACTIONS:=[87,88,89,90,91,92,93]
 const DRIVE_KEYS:={87:KEY_Q,88:KEY_E,89:KEY_UP,90:KEY_W,91:KEY_S,92:KEY_A,93:KEY_D}
 const TRANSLATION_KEYS:=[KEY_Q,KEY_E,KEY_UP,KEY_W,KEY_S]
 var context_query: Callable
 var transmit: Callable
+var reserve_stock_sequence: Callable
+var ready_waypoint_ground: Callable
+var ready_waypoint_target: Callable
 var predict: Callable
 var end_prediction: Callable
 var held: Dictionary={}
@@ -36,6 +41,7 @@ var _last_input_flush_frame:=-1
 var _stop_generation:=0
 var _preview_request_at:=-INF
 var _completed_preview_serial:=-1
+var _forward_ready_at_us:=-1
 func preview_token(flags: int=-1) -> Dictionary:
 	# Captured only during predict.call after the request serial is assigned.
 	var current:=context()
@@ -81,7 +87,7 @@ func flush_input_frame(frame: int=-1,now_ms: float=-1)->void:
 	stats.admission_coalesced_events+=maxi(0,events-1)
 	stats.admission_peak_events=maxi(stats.admission_peak_events,events)
 	if dirty:input_pending=true
-	update_input(now_ms)
+	_update_input_scoped(current,now_ms)
 	# A synchronous callback can admit another event. It belongs to the next
 	# boundary, even if update_input consumed this boundary's old dirty bit.
 	if _admitted_dirty:input_pending=true
@@ -117,7 +123,7 @@ func set_key_bindings(value) -> void:
 func binding_changed() -> void: stop()
 func binding_capture(active: bool) -> void:
 	if active: stop()
-var stats:={"drive":0,"stop":0,"turn":0,"stale_scopes":0,"previews":0,"preview_ticks":0,"acks":0,"stale_acks":0,"admission_events":0,"admission_flushes":0,"admission_flush_events":0,"admission_coalesced_events":0,"admission_cancelled_events":0,"admission_frame_guard":0,"admission_stale_scopes":0,"admission_peak_events":0}
+var stats:={"drive":0,"ready_waypoints":0,"stop":0,"turn":0,"stale_scopes":0,"previews":0,"preview_ticks":0,"acks":0,"stale_acks":0,"admission_events":0,"admission_flushes":0,"admission_flush_events":0,"admission_coalesced_events":0,"admission_cancelled_events":0,"admission_frame_guard":0,"admission_stale_scopes":0,"admission_peak_events":0}
 func context() -> Dictionary:
 	return context_query.call() if context_query.is_valid() else {}
 func enabled() -> bool:
@@ -131,6 +137,7 @@ func stop(send_stop: bool=true) -> void:
 		request(current,{"operation":"stop"}); stats.stop+=1
 	stats.admission_cancelled_events+=_admitted_events;_admitted_identity="";_admitted_events=0;_admitted_dirty=false
 	held.clear(); physical_held.clear(); walking=false; moving=false; last_flags=0; last_sent=-INF; preview_at=-INF; input_pending=false; owner_identity=""; accepted_serial=-1
+	_forward_ready_at_us=-1
 func request(current: Dictionary,value: Dictionary) -> void:
 	value.merge({"kind":"drive","actorId":current.id})
 	request_serial+=1; value.requestId=request_serial; value.lifetime=int(current.state.get("lifetime",0))
@@ -165,11 +172,15 @@ func key(code: int,pressed: bool,modifiers: bool=false,admit_only: bool=false) -
 	if code not in [KEY_W,KEY_S,KEY_A,KEY_D,KEY_Q,KEY_E,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]: return false
 	if not pressed:
 		if not held.has(code): return false
-		held.erase(code); _update_from_event(admit_only); return true
+		held.erase(code)
+		if code==KEY_W or code==KEY_UP: _forward_ready_at_us=-1
+		_update_from_event(admit_only); return true
 	if modifiers or context().is_empty() or not enabled(): return false
 	var focus:=get_viewport().gui_get_focus_owner()
 	if code in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT] and (focus is BaseButton or focus is Range or focus is ItemList or focus is Tree or focus is TabBar): return false
-	held[code]=true; input_pending=true; _update_from_event(admit_only)
+	held[code]=true
+	if code==KEY_W or code==KEY_UP: _forward_ready_at_us=Time.get_ticks_usec()
+	input_pending=true; _update_from_event(admit_only)
 	return true
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey: return
@@ -187,7 +198,9 @@ func mapped_input(event: InputEventKey,admit_only: bool=false) -> bool:
 		var released: int=physical_held[code]
 		physical_held.erase(code); held.clear()
 		for canonical in physical_held.values(): held[int(canonical)]=true
+		if released==KEY_UP: _forward_ready_at_us=-1
 		if released in TRANSLATION_KEYS: abort_mapped_translation(current)
+		if released==KEY_W: _forward_ready_at_us=-1
 		input_pending=true; _update_from_event(admit_only); return true
 	if key_bindings.blocked() or not enabled(): return false
 	if not event.pressed or context().is_empty(): return false
@@ -197,11 +210,42 @@ func mapped_input(event: InputEventKey,admit_only: bool=false) -> bool:
 	var focus:=get_viewport().gui_get_focus_owner()
 	if code in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT] and (focus is BaseButton or focus is Range or focus is ItemList or focus is Tree or focus is TabBar): return false
 	physical_held[code]=canonical; held[canonical]=true
+	if canonical==KEY_W or canonical==KEY_UP: _forward_ready_at_us=Time.get_ticks_usec()
 	input_pending=true; _update_from_event(admit_only); return true
 func update_input(now_ms: float=-1) -> void:
 	var current:=context()
 	if current.is_empty() or not enabled(): stop(); return
 	if not owner_identity.is_empty() and owner_identity!=str(current.identity): stats.stale_scopes+=1; stop(false); return
+	_update_input_scoped(current,now_ms)
+
+func _stock_ready_waypoint(current: Dictionary,flags: int,now_us: int) -> Variant:
+	if current.get("ready_waypoint_mode",0)!=2 or not ready_waypoint_ground.is_valid(): return null
+	var position: Vector3=current.state.position
+	var facing: Vector3=current.state.orientation
+	var offset: Vector3
+	if flags&1:
+		var elapsed:=now_us-_forward_ready_at_us
+		if _forward_ready_at_us<0 or elapsed<0 or elapsed>=50: return null
+		# Stock normalizes the negated forward vector before subtracting half.
+		offset=-DrivePreview.native_normalized(-facing)*0.5
+	elif flags&2:
+		var target_id: int=current.get("ready_waypoint_target_id",INVALID_OBJECT)
+		if target_id==INVALID_OBJECT or not ready_waypoint_target.is_valid(): return null
+		var target: Variant=ready_waypoint_target.call(int(current.id),target_id)
+		if not target is Vector3 or not target.is_finite() or Motion.length32(target-position)>2.0: return null
+		offset=-DrivePreview.native_normalized(facing)*0.5
+	elif flags&4:
+		offset=DrivePreview.native_normalized(Vector3(-facing.y,facing.x,facing.z))*0.5
+	elif flags&8:
+		offset=DrivePreview.native_normalized(Vector3(facing.y,-facing.x,facing.z))*0.5
+	else:
+		return null
+	var grounded: Variant=ready_waypoint_ground.call(int(current.id),position+offset,position.z)
+	return grounded if grounded is Vector3 and grounded.is_finite() else null
+
+func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
+	# Both entry points validate the live input owner before scheduling.
+	# The calls after transmit/preview still verify synchronous changes.
 	if owner_identity.is_empty(): minimum_serial=request_serial+1
 	owner_identity=str(current.identity)
 	if not physical_held.is_empty() and not current.get("drive_allowed",true):
@@ -229,15 +273,38 @@ func update_input(now_ms: float=-1) -> void:
 				request(current,{"operation":"stop"}); stats.stop+=1
 				if not _input_scope_continues(current,stop_generation):return
 			moving=false
-			var turned:=preload("res://systems/native_data/drive_preview.gd").turn(forward,flags)
+			var turned:=DrivePreview.turn(forward,flags)
 			request(current,{"operation":"turn","position":[turned.x,turned.y]}); stats.turn+=1
 			if not _input_scope_continues(current,stop_generation):return
 			if predict.is_valid(): predict.call(int(current.id),flags,-1)
 	else:
 		var heading:=int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
 		var position: Vector3=state.position
-		request(current,{"operation":"drive","position":[position.x,position.y],"heading":heading,"flags":flags,"transmit":send_due})
-		if not _input_scope_continues(current,stop_generation):return
+		var sequence := -1
+		if reserve_stock_sequence.is_valid():
+			sequence = int(reserve_stock_sequence.call(int(current.id)))
+			if sequence < 0: return
+			if not _input_scope_continues(current,stop_generation): return
+		var waypoint: Variant
+		if sequence >= 0 and current.get("ready_waypoint_mode",0)==2:
+			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)))
+			if not _input_scope_continues(current,stop_generation): return
+		if waypoint is Vector3:
+			request(current,{"operation":"ready-waypoint","position":[waypoint.x,waypoint.y,waypoint.z],"sequence":sequence})
+			if not _input_scope_continues(current,stop_generation): return
+			state.driveSequence=sequence
+			moving=true
+			stats.ready_waypoints+=1
+			last_flags=flags; input_pending=false; preview_at=now
+			return
+		if send_due or sequence < 0:
+			var command := {"operation":"drive","position":[position.x,position.y],"heading":heading,"flags":flags,"transmit":send_due}
+			if sequence >= 0: command.sequence = sequence
+			request(current,command)
+			if not _input_scope_continues(current,stop_generation): return
+		else:
+			# A local-only preview still supersedes its predecessor's worker.
+			request_serial += 1
 		if send_due: stats.drive+=1
 		stats.preview_ticks+=1; moving=true
 		if predict.is_valid():
@@ -247,6 +314,9 @@ func update_input(now_ms: float=-1) -> void:
 			if not result.is_empty() and not result.get("deferred",false):
 				stats.previews+=1
 				if result.has("resendFraction"): last_sent=now-(500000-int(Motion.f(float(result.resendFraction))*500000))/1000.0
+		if sequence >= 0:
+			# The caller stores +2d3 after the local prediction call.
+			state.driveSequence = sequence
 	if not _input_scope_continues(current,stop_generation):return
 	last_flags=flags; input_pending=false
 	preview_at=now
@@ -255,9 +325,11 @@ func result(message: Dictionary) -> void:
 	if current.is_empty() or not moving or owner_identity!=str(current.identity) or int(message.get("actorId",-1))!=int(current.id) or int(message.get("lifetime",-1))!=int(current.state.get("lifetime",0)) or int(message.get("requestId",-1))<maxi(accepted_serial,minimum_serial):
 		stats.stale_acks+=1; return
 	if message.has("sequence"):
-		current.state.driveSequence=int(message.sequence); accepted_serial=int(message.requestId); stats.acks+=1
-		# Preview-only requests reserve the original local sequence as well. They
-		# cannot change which sequence the server actually received on the wire.
+		if not reserve_stock_sequence.is_valid():
+			current.state.driveSequence = int(message.sequence)
+		accepted_serial=int(message.requestId); stats.acks+=1
+		# Wire acceptance cannot replace the locally published prediction byte.
+		# It still establishes the released terminal correction's sent byte.
 		if message.get("sent") is bool and message.sent:
 			current.state.driveSentSequence=int(message.sequence)
 			current.state.driveSentRequestId=int(message.requestId)

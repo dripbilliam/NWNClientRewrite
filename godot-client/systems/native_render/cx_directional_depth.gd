@@ -106,6 +106,7 @@ func configure(owner: Node3D,fit_radii: PackedFloat32Array,fit_slacks: PackedFlo
 		_instance_ready(id,row,world.instances[id])
 
 func _instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
+	var began:=Profile.begin()
 	var placement: bool=BaseScenery.classify(source,world.area_id).base
 	var animated:=false
 	if shadows_only and placement:
@@ -121,6 +122,7 @@ func _instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
 			moving_roots[id]=weakref(instance)
 			moving_root_ids[instance.get_instance_id()]=id
 			moving_root_changes[id]=true
+	Profile.finish("instance_ready_directional_depth_ms",began)
 
 func _instance_state_changed(id: int,source: Dictionary) -> void:
 	if int(source.get("objectType",0))!=9 or not world.instances.has(id): return

@@ -4,6 +4,7 @@ const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
 const TransitionTargets=preload("res://systems/native_render/transition_targets.gd")
 const HighlightPalette=preload("res://systems/native_data/highlight_palette.gd")
 const SelectionHighlight=preload("res://systems/native_render/selection_highlight.gd")
+const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const WALK_LAYER:=1
 const TARGET_LAYER:=2
 
@@ -135,7 +136,7 @@ var cpu_faces: Dictionary = {}
 var native_owners: Dictionary = {}
 var native_bounds: Dictionary = {}
 var native_bodies: Dictionary={}
-var stats := {"entities": 0, "bound_meshes": 0, "particle_materials": 0, "colliders": 0, "target_colliders":0,"walkmesh_colliders":0,"native_shape_builds":0,"native_shape_hits":0,"missing_bindings": 0, "particle_errors": 0, "importer_geometries": 0, "runtime_geometry_reads": 0, "preparation_ms": 0.0}
+var stats := {"entities": 0, "bound_meshes": 0, "particle_materials": 0, "colliders": 0, "target_colliders":0,"walkmesh_colliders":0,"native_shape_builds":0,"native_shape_hits":0,"native_bound_inverse_builds":0,"missing_bindings": 0, "particle_errors": 0, "importer_geometries": 0, "runtime_geometry_reads": 0, "preparation_ms": 0.0}
 
 func configure(room: Node, metadata: Dictionary, state: GLTFState = null) -> void:
 	_eligible_dirty=true
@@ -193,7 +194,7 @@ func forget_entity(id: int) -> bool:
 		if mesh is MeshInstance3D:
 			if original_overlays.has(mesh): mesh.material_overlay=original_overlays[mesh]
 			if was_native: mesh.remove_meta("collision_body")
-			meshes_by_name.erase(str(mesh.get_meta("native_registry_key",mesh.name)))
+			else: meshes_by_name.erase(str(mesh.name))
 			original_overlays.erase(mesh)
 	for collection in [entities, parts, entity_nodes, bounds, marked, legacy_marked, overlays]:
 		collection.erase(id)
@@ -425,17 +426,29 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 			_overlay_targets=[]
 			_register_highlight(id,row,instance)
 		return changed
-	forget_entity(id); entities[id]=row; parts[id]=[]; entity_nodes[id]=[]; native_owners[id]=instance; native_bodies[id]=[]
+	var began:=FrameProfile.begin()
+	forget_entity(id)
+	entities[id]=row
+	# The native registry exposes the same visible picking meshes to both
+	# readers. Imported scenes also index lights and use separate lists.
+	var target_meshes: Array=[]
+	parts[id]=target_meshes
+	entity_nodes[id]=target_meshes
+	native_owners[id]=instance
+	native_bodies[id]=[]
 	_set_tab_blocked(id,not row.get("tab_admitted",true))
 	_set_tab_only(id,row.get("tab_only",false))
 	var local_box:=AABB(); var has_box:=false
+	var root_pose: Transform3D
+	var world_to_root: Transform3D
+	var inverse_builds:=0
 	var surfaces: Array=instance.meshes.duplicate(); var hidden: Variant=instance.get("pick_surfaces")
 	if hidden is Array: surfaces.append_array(hidden)
 	for surface in surfaces:
 		var mesh:=surface as MeshInstance3D
 		if mesh!=null and not mesh.visible: continue
 		var geometry: Resource=surface.get_meta("native_pick_geometry") if surface.has_meta("native_pick_geometry") else null
-		var shape: Shape3D=surface.get_meta("native_pick_shape") if surface.has_meta("native_pick_shape") else null
+		var shape: Shape3D
 		var local_bounds:=AABB()
 		if geometry!=null:
 			var before: int=geometry.builds
@@ -444,21 +457,37 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 				if int(geometry.builds)>before: stats.native_shape_builds+=1
 				else: stats.native_shape_hits+=1
 			else: stats.missing_bindings+=1; push_warning(geometry.failure)
-		elif mesh!=null: local_bounds=mesh.get_aabb()
+		elif surface.has_meta("native_pick_shape"):
+			shape=surface.get_meta("native_pick_shape")
+			if mesh!=null and shape!=null: local_bounds=mesh.get_aabb()
 		if shape==null: continue
 		var anchor: Node3D=surface.get_meta("native_pick_anchor",surface)
 		var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
-		var collider:=CollisionShape3D.new(); collider.shape=shape; body.add_child(collider); anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
+		# The target shape is fixed in its body's local space. Attach it
+		# directly and keep the existing one-body-per-surface pick order.
+		body.shape_owner_add_shape(body.create_shape_owner(body),shape)
+		anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
 		if mesh!=null:
 			mesh.set_meta("entity_id",id); mesh.set_meta("collision_body",body)
-			var key:="native_"+str(id)+"_"+str(mesh.get_instance_id()); mesh.set_meta("native_registry_key",key)
-			parts[id].append(mesh); entity_nodes[id].append(mesh); meshes_by_name[key]=mesh; stats.bound_meshes+=1
-		var box: AABB=instance.global_transform.affine_inverse()*anchor.global_transform*surface.get_meta("native_pick_bounds",local_bounds)
+			target_meshes.append(mesh); stats.bound_meshes+=1
+		# An attachment can synchronously move its owner. Read the live pose
+		# here as before and only repeat the inverse if that pose changed.
+		var current_pose: Transform3D=instance.global_transform
+		if not has_box or root_pose!=current_pose:
+			root_pose=current_pose
+			world_to_root=root_pose.affine_inverse()
+			inverse_builds+=1
+		var box: AABB=world_to_root*anchor.global_transform*surface.get_meta("native_pick_bounds",local_bounds)
 		local_box=local_box.merge(box) if has_box else box; has_box=true
 	if id>=0 and has_box: native_bounds[id]=local_box; bounds[id]=instance.global_transform*local_box
 	_eligible_dirty=true
 	stats.entities=entities.size()
+	stats.native_bound_inverse_builds+=inverse_builds
+	if began>0: FrameProfile.count("count_instance_ready_selection_inverse_builds",inverse_builds)
+	FrameProfile.finish("instance_ready_selection_new_binding_ms",began)
+	began=FrameProfile.begin()
 	_register_highlight(id,row,instance)
+	FrameProfile.finish("instance_ready_selection_highlight_ms",began)
 	return true
 
 func register_walkmesh(surface) -> void:

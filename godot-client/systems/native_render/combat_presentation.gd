@@ -19,6 +19,13 @@ func sync(id: int,object: Dictionary,instance) -> void:
 		engine.states.erase(id); rigs.attach(id,instance.rigs)
 	if engine.actors.has(id) and int(engine.actors[id].lifetime)!=int(metadata.lifetime): engine.states.erase(id)
 	pivots[id]=instance; engine.actors[id]=metadata
+func sync_motion_fields(id: int, state: Dictionary) -> void:
+	if closed or not engine.actors.has(id): return
+	var actor: Dictionary = engine.actors[id]
+	actor.facingTarget = state.get("facingTarget", 0x7f000000)
+	actor.animationSpeed = state.get("animationSpeed", 1.0)
+	actor.base = state.get("animation", 0)
+
 func forget(id: int,removed: bool=false) -> void:
 	if is_instance_valid(rigs): rigs.forget(id)
 	pivots.erase(id); engine.actors.erase(id); engine.states.erase(id)

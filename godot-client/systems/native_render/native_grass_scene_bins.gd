@@ -111,7 +111,7 @@ var _native_root := -1
 var _native_plan_compatible := Vector3(16777217.0, 0.0, 0.0).x == 16777216.0
 
 
-func configure(bins: Dictionary, width: int, height: int) -> bool:
+func configure(bins: Dictionary, width: int, height: int, shared_topology: Bsp=null) -> bool:
 	_configured = false
 	_native_root = -1
 	_native_tree.clear()
@@ -121,7 +121,10 @@ func configure(bins: Dictionary, width: int, height: int) -> bool:
 	_visible_planes.clear()
 	_resident_position.clear()
 	_bsp = GrassBsp.new()
-	if not _bsp.build(width, height, 5, 10.0).available:
+	if shared_topology != null:
+		if not _bsp.borrow_topology(shared_topology):
+			return false
+	elif not _bsp.build(width, height, 5, 10.0).available:
 		return false
 	_bounds.clear()
 	_keys.assign(bins.keys())

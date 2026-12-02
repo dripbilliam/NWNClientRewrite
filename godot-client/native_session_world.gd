@@ -61,6 +61,12 @@ var loading_announced:=false
 var raw_world: Dictionary={}
 var raw_serial:=-1
 var accepted_raw_serial:=-1
+const ReentryLifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const ReentryWire = preload("res://systems/native_render/native_creature_visibility_fields.gd")
+var _actor_reentry_scope: Array = []
+var _actor_reentry_serial := 0
+var _actor_reentries: Dictionary = {}
+var _actor_reentry_positions: Dictionary = {}
 var accepted_raw_area: Dictionary={}
 var accepted_facelift: Dictionary = {}
 var cancelled_connection:=-1
@@ -134,14 +140,18 @@ func movement_window_probe_snapshot() -> Dictionary:
 func runtime_features_snapshot() -> Dictionary:
 	var value: Dictionary=super.runtime_features_snapshot()
 	value.raw_world_area_reuse=true
+	value.raw_world_motion_receipts=true
+	value.snapshot_preparation={"enabled":snapshot_preparation_enabled,"requested":snapshot_preparation_choice(),"diagnostic":snapshot_preparation_diagnostic()}
+	return value
+func presentation_snapshot() -> Dictionary:
+	var value:=super.presentation_snapshot()
 	# Report saved-setting owners separately from replay/command-line overrides.
 	# This runs only at protocol/report boundaries, never as a per-frame scan.
 	if is_instance_valid(render_settings):
-		value.presentation.settings={"preference_path":render_settings.preference_path,"menu_layout_path":render_settings.settings_path,"gamma":render_settings.gamma_value,"particles_enabled":render_settings.particles_enabled,"particle_collision_enabled":render_settings.particle_collision_enabled,"compact_scenery_enabled":render_settings.compact_scenery_enabled,"fov_degrees":render_settings.fov_degrees}
-	if is_instance_valid(gamma_controller): value.presentation.gamma=gamma_controller.snapshot()
-	if is_instance_valid(particle_visibility): value.presentation.particle_visibility=particle_visibility.snapshot()
-	value.presentation.replay_fov_policy=str(args.get("replay-fov-policy","recorded")) if args.get("offline-replay","")=="true" else "live-preferences"
-	value.snapshot_preparation={"enabled":snapshot_preparation_enabled,"requested":snapshot_preparation_choice(),"diagnostic":snapshot_preparation_diagnostic()}
+		value.settings={"preference_path":render_settings.preference_path,"menu_layout_path":render_settings.settings_path,"gamma":render_settings.gamma_value,"particles_enabled":render_settings.particles_enabled,"particle_collision_enabled":render_settings.particle_collision_enabled,"compact_scenery_enabled":render_settings.compact_scenery_enabled,"fov_degrees":render_settings.fov_degrees}
+	if is_instance_valid(gamma_controller): value.gamma=gamma_controller.snapshot()
+	if is_instance_valid(particle_visibility): value.particle_visibility=particle_visibility.snapshot()
+	value.replay_fov_policy=str(args.get("replay-fov-policy","recorded")) if args.get("offline-replay","")=="true" else "live-preferences"
 	return value
 func native_clock_startup()->void:
 	native_clock_runtime=preload("res://systems/native_client_clock_runtime.gd").new()
@@ -804,7 +814,7 @@ func _publish_stock_world_draw_order() -> int:
 		var submission: Dictionary = world.stock_grass_world.present(camera, controller, native_clock_runtime,
 			_stock_second_story_projection, render_settings.stock_grass_mode, render_settings.stock_grass_distance,
 			render_settings.stock_grass_sorted, not bool(area_audio_pause_flags & 2),_stock_legacy_lighting,
-			grass_order_frame if args.get("stock-ao-grass-depth") == "1" else -1)
+			grass_order_frame if args.get("stock-ao-grass-depth") == "1" else -1, false)
 		FrameProfile.finish("stock_grass_present_ms", grass_began)
 		grass_available = submission.get("available", false)
 		_stock_ao_grass = submission.get("stock_ambient_grass",{})
@@ -914,9 +924,15 @@ func fail(reason: String) -> void:
 	super.fail(reason)
 func native_clock_post_receive()->void:
 	if closing:return
+	var phase_began := FrameProfile.begin()
 	var snapshot_ready := not snapshot_transition_waiting()
 	if native_clock_runtime!=null:native_clock_runtime.post_receive(snapshot_ready)
-	if snapshot_ready and native_visibility_runtime!=null:native_visibility_runtime.advance()
+	FrameProfile.finish("root_post_receive_clock_ms", phase_began)
+	if snapshot_ready and native_visibility_runtime!=null:
+		phase_began = FrameProfile.begin()
+		native_visibility_runtime.advance()
+		FrameProfile.finish("root_post_receive_visibility_ms", phase_began)
+	phase_began = FrameProfile.begin()
 	var water_available := false
 	if (epoch >= 0 and _stock_water_generation == epoch and is_instance_valid(world)
 		and not world.closed and not world.retiring and native_clock_runtime != null):
@@ -930,6 +946,126 @@ func native_clock_post_receive()->void:
 			admitted and stock_water_profile_requested)
 	if is_instance_valid(render_settings) and render_settings.stock_shiny_water_receiver_ready != water_available:
 		set_stock_water_receiver_ready(water_available)
+	FrameProfile.finish("root_post_receive_water_ms", phase_began)
+func _current_actor_reentry_scope() -> Array:
+	if not initialized or not is_instance_valid(world) or world.closed or world.retiring or snapshot_transition_waiting(): return []
+	return [session_connection,epoch,world.area_id]
+
+func _receive_actor_reentry(message: Dictionary) -> void:
+	var scope := _current_actor_reentry_scope()
+	if scope.is_empty() or message.get("connection") != scope[0] or message.get("generation") != scope[1] or message.get("areaId") != scope[2]:
+		return
+	if _actor_reentry_scope != scope:
+		_actor_reentries.clear()
+		_actor_reentry_positions.clear()
+		_actor_reentry_scope = scope
+		_actor_reentry_serial = 0
+	const MAX_SERIAL := 9007199254740991
+	var serial: Variant = message.get("serial")
+	var rows: Variant = message.get("receipts")
+	if not ReentryWire.uint(serial,MAX_SERIAL) or serial <= _actor_reentry_serial or not rows is Array: return
+	_actor_reentry_serial = int(serial)
+	for row in rows:
+		if not row is Dictionary or not ReentryWire.uint(row.get("objectId")): continue
+		var id := int(row.objectId)
+		_actor_reentries.erase(id)
+		_actor_reentry_positions.erase(id)
+		if not ReentryWire.uint(row.get("nativeLifetime"),MAX_SERIAL) or not ReentryWire.uint(row.get("previousKnownLifetime"),MAX_SERIAL) \
+				or not ReentryWire.uint(row.get("knownLifetime"),MAX_SERIAL) or row.knownLifetime <= row.previousKnownLifetime \
+				or not ReentryWire.uint(row.get("lifecycleEpoch"),MAX_SERIAL) or row.lifecycleEpoch == 0 or row.get("transaction") != serial \
+				or not ReentryWire.uint(row.get("removalRecordIndex"),MAX_SERIAL) or not ReentryWire.uint(row.get("createRecordIndex"),MAX_SERIAL) \
+				or row.createRecordIndex <= row.removalRecordIndex or not row.get("physicalToken") is String or row.physicalToken.is_empty():
+			continue
+		var proof := {
+			"old_lifetime":ReentryLifetime.token({"nativeLifetime":row.nativeLifetime,"clientKnownLifetime":row.previousKnownLifetime}),
+			"new_lifetime":ReentryLifetime.token({"nativeLifetime":row.nativeLifetime,"clientKnownLifetime":row.knownLifetime}),
+			"physical_token":row.physicalToken, "lifecycle_epoch":int(row.lifecycleEpoch), "serial":int(serial),
+			"connection":scope[0], "generation":scope[1], "area_id":scope[2], "motion_unchanged":false,
+		}
+		if world.can_stage_same_packet_actor_shell(id,proof) and native_visibility_runtime != null \
+				and native_visibility_runtime.can_rebind_actor_shell(id,proof,world.instances.get(id)):
+			_actor_reentries[id] = proof
+
+func _apply_actor_reentry_position(id: int, row: Dictionary) -> void:
+	var proof: Dictionary = _actor_reentry_positions.get(id,{})
+	if proof.is_empty() or not ReentryWire.uint(row.get("revision"),9007199254740991) or row.revision <= int(world.motion_revisions.get(id,-1)):return
+	# The host gives a one-use receipt for the first certified U reaching
+	# the stock direct-position arm, including a U with no position.
+	_actor_reentry_positions.erase(id)
+	var update: Variant = row.get("retainedPosition")
+	if not update is Dictionary or row.get("created",false) or update.get("receiptSerial") != proof.serial \
+			or update.get("physicalToken") != proof.physical_token or update.get("lifecycleEpoch") != proof.lifecycle_epoch:
+		return
+	var source: Dictionary = world.desired.get(id,{}).get("object",{})
+	if not ReentryLifetime.matches(source,proof.new_lifetime) or update.get("nativeLifetime") != proof.new_lifetime[0][2] \
+			or update.get("knownLifetime") != proof.new_lifetime[1][2]:
+		return
+	if not ReentryWire.uint(update.get("transaction"),9007199254740991) or update.transaction < proof.serial \
+			or not ReentryWire.uint(update.get("recordIndex"),9007199254740991): return
+	var clock_owner: Variant = source.get("nativeClockOwner")
+	if not clock_owner is Dictionary or clock_owner.get("physicalCurrent") != true \
+			or clock_owner.get("physicalToken") != proof.physical_token or clock_owner.get("epoch") != proof.lifecycle_epoch:
+		return
+	var changes: Variant = row.get("changes")
+	if changes is Dictionary and changes.has("position"):
+		world.motion.receive_retained_position(id,changes.position)
+
+func _apply_actor_reentry_movement(message: Dictionary) -> Dictionary:
+	if (_actor_reentries.is_empty() and _actor_reentry_positions.is_empty()) or message.get("connection") != _actor_reentry_scope[0] \
+			or message.get("generation") != _actor_reentry_scope[1] or message.get("areaId") != _actor_reentry_scope[2] \
+			or _current_actor_reentry_scope() != _actor_reentry_scope:
+		return message
+	var records: Array = message.get("records",[])
+	var kept: Array = []
+	for row in records:
+		var id := int(row.get("id",-1))
+		_apply_actor_reentry_position(id,row)
+		var proof: Dictionary = _actor_reentries.get(id,{})
+		if not proof.is_empty():
+			if row.get("reentrySerial") == proof.serial and world.retain_same_packet_actor_motion(row,proof):
+				proof.motion_unchanged = true
+				continue
+			_actor_reentries.erase(id)
+		kept.append(row)
+	if kept.size() == records.size(): return message
+	var filtered := message.duplicate()
+	filtered.records = kept
+	return filtered
+
+func _invalidate_actor_reentry_effects(message: Dictionary) -> void:
+	if _actor_reentries.is_empty() or message.get("connection") != _actor_reentry_scope[0] \
+			or message.get("generation") != _actor_reentry_scope[1] or message.get("areaId") != _actor_reentry_scope[2]: return
+	for event in message.get("events",[]):
+		_actor_reentries.erase(int(event.get("id",-1)))
+		var payload: Dictionary = event.get("message",{})
+		_actor_reentries.erase(int(event.get("sourceId",payload.get("sourceId",payload.get("header",{}).get("sourceId",-1)))))
+
+func _stage_actor_reentry(presentation: Dictionary, generation: int) -> void:
+	if _actor_reentries.is_empty() and _actor_reentry_positions.is_empty(): return
+	if _current_actor_reentry_scope() != _actor_reentry_scope or generation != epoch \
+			or presentation.get("area",{}).get("id") != _actor_reentry_scope[2] or presentation.get("bridgeMode") != "delta":
+		_actor_reentries.clear()
+		_actor_reentry_positions.clear()
+		return
+	for removed in presentation.get("removedObjectIds",[]):
+		_actor_reentries.erase(int(removed))
+		_actor_reentry_positions.erase(int(removed))
+	var proofs: Dictionary = {}
+	var objects: Array = presentation.get("objects",[])
+	for source in objects:
+		var id := int(source.get("id",-1))
+		var existing_position: Dictionary = _actor_reentry_positions.get(id,{})
+		if not existing_position.is_empty() and not ReentryLifetime.matches(source,existing_position.new_lifetime):
+			_actor_reentry_positions.erase(id)
+		var proof: Dictionary = _actor_reentries.get(id,{})
+		if proof.is_empty() or ReentryLifetime.matches(source,proof.old_lifetime): continue
+		_actor_reentries.erase(id)
+		if proof.motion_unchanged and ReentryLifetime.matches(source,proof.new_lifetime) \
+				and world.can_stage_same_packet_actor_shell(id,proof) and native_visibility_runtime != null \
+				and native_visibility_runtime.can_rebind_actor_shell(id,proof,world.instances.get(id)):
+			proofs[id] = proof
+	if not proofs.is_empty(): world.stage_same_packet_actor_shells(objects,proofs)
+
 func native_visibility_lifecycle(event: Dictionary) -> void:
 	if not closing and native_visibility_runtime!=null:native_visibility_runtime.accepted_lifecycle(event)
 func native_text_connection() -> Variant:
@@ -1099,15 +1235,30 @@ func send(value: Dictionary) -> void:
 		scoped.guiScalePercent=scale
 		last_ui_scale_report=[session_connection,scale]
 	if str(scoped.get("kind",""))=="observed":
+		var enrichment_began := FrameProfile.begin()
 		scoped.nativeProcessId=OS.get_process_id()
 		if FrameProfile.enabled:
-			scoped.profile_presentation=runtime_features_snapshot().presentation
-			scoped.native_ticks_ms=Time.get_ticks_msec()
-		if is_instance_valid(particle_visibility): scoped.particle_visibility=particle_visibility.snapshot()
+			var presentation := presentation_snapshot()
+			scoped.profile_presentation = presentation
+			scoped.native_ticks_ms = Time.get_ticks_msec()
+			if presentation.has("particle_visibility"): scoped.particle_visibility = presentation.particle_visibility
+		elif is_instance_valid(particle_visibility):
+			scoped.particle_visibility = particle_visibility.snapshot()
 		if is_instance_valid(environment): scoped.area_lighting=environment.lighting_diagnostic()
+		FrameProfile.finish("root_observation_enrichment_ms", enrichment_began)
 	if str(scoped.get("kind","")) in ["observed","catalog-ready"] and args.get("recording","")=="true":
 		scoped.nativeView=CameraObservation.capture_view(camera,controller,{"connection":session_connection,"position":[0,0,0],"quaternion":[0,0,0,1],"pose_valid":false,"pose_space":"unavailable","size":[root.size.x,root.size.y],"particles":render_settings.particles_enabled,"particle_collision":render_settings.particle_collision_enabled,"gore":render_settings.gore})
 	super.send(scoped)
+func flush_protocol_output() -> void:
+	if authenticated and not closing and session_connection != cancelled_connection and accepted_raw_serial > 0 \
+		and is_instance_valid(world) and world.has_raw_motion_receipts() and world.generation == epoch \
+		and world.area_id == int(accepted_raw_area.get("id", -1)):
+		var receipts: Array = world.take_raw_motion_receipts()
+		for first in range(0, receipts.size(), 128):
+			send({"kind":"raw-world-motion-accepted", "generation":epoch, "areaId":world.area_id,
+				"rawWorldMotionReceipts":receipts.slice(first, first + 128)})
+	super.flush_protocol_output()
+
 func start_stock_general_work() -> void:
 	if args.get("offline-replay","")=="true" or not GeneralWorkQueue.available(): return
 	var maximum: int = render_settings.stock_general_work_max_size
@@ -1470,6 +1621,7 @@ func set_profiling(value: bool) -> void:
 	if is_instance_valid(frame_profile): frame_profile.set_enabled(value)
 func _profile_tick() -> void:
 	super._profile_tick()
+	var session_began := FrameProfile.begin()
 	# Connection/chooser/loading owners already present their own statuses.
 	# Keep the diagnostic overlay opt-in and out of pregame screens.
 	if is_instance_valid(label): label.visible=is_instance_valid(world) and FrameProfile.enabled
@@ -1497,8 +1649,11 @@ func _profile_tick() -> void:
 			if is_instance_valid(character_preview_probe) and not character_preview_probe.running and (character_preview_probe.identity!=identity or character_preview_probe.owner_id!=character_lobby.native_chooser.get_instance_id()): character_preview_probe=null
 			if not is_instance_valid(character_preview_probe):
 				character_preview_probe=preload("res://systems/lobby_record_probe.gd").new(); character_preview_probe.run(self)
+				FrameProfile.finish("root_session_post_tick_ms", session_began)
 				return
-			if character_preview_probe.running: return
+			if character_preview_probe.running:
+				FrameProfile.finish("root_session_post_tick_ms", session_began)
+				return
 			character_preview_receipt=receipt
 			var title: String=gameplay_ui.text.name({"firstName":preview.get("firstName",{}),"lastName":preview.get("lastName",{})},-1)
 			var record_caption: String=gameplay_ui.text.raw({"strRef":0xf182})+", "+title
@@ -1522,6 +1677,7 @@ func _profile_tick() -> void:
 		settings_at=Time.get_ticks_msec(); var began:=FrameProfile.begin()
 		render_settings.update_performance(frame_profile.snapshot() if is_instance_valid(frame_profile) else {})
 		FrameProfile.finish("settings_update",began)
+	FrameProfile.finish("root_session_post_tick_ms", session_began)
 func expose_local_fixture(chooser,connection: int) -> void:
 	# Owned-local automation only: original installed fixtures are pregenerated.
 	# Use the real checkbox rather than bypassing the default-off source filter.
@@ -1601,6 +1757,17 @@ func receive_profiled(message: Dictionary) -> void:
 		if authenticated: stock_general_work_bridge.receive(message,session_connection)
 		return
 	if not accept_connection(message): return
+	if message.get("kind") == "raw-stock-group-selection":
+		var generation: Variant = message.get("generation")
+		var area_id: Variant = message.get("areaId")
+		var ids: Variant = message.get("objectIds")
+		if not generation is int and not generation is float: return
+		if not area_id is int and not area_id is float: return
+		if not is_finite(generation) or not is_finite(area_id) or floor(generation) != generation or floor(area_id) != area_id: return
+		if generation < epoch or generation > StockMovementSequence.MAX_SAFE_INTEGER or area_id < 0 or area_id > 0xffffffff or not ids is Array: return
+		if stock_group_selection.sync_scope(session_connection,int(generation),int(area_id)):
+			stock_group_selection.apply(str(message.get("operation","")),ids)
+		return
 	if message.get("kind") in ["browser-open","main-menu-open"] and message.has("nuiObserverVersion"):
 		var version: Variant=message.nuiObserverVersion
 		render_settings.set_log_debug_nui_available(preload("res://systems/native_nui.gd").supports_debug_logging(version))
@@ -1614,6 +1781,14 @@ func receive_profiled(message: Dictionary) -> void:
 			if preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_generation,0,4294967295) and preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_area,0,4294967295) and next_generation>=epoch:native_visibility_lifecycle(event)
 		if native_clock_runtime!=null:native_clock_runtime.receive(message)
 		return
+	if message.get("kind") == "raw-creature-reentry":
+		_receive_actor_reentry(message)
+		return
+	if message.get("kind") == "movement":
+		super.receive(_apply_actor_reentry_movement(message))
+		return
+	if message.get("kind") in ["raw-visual-events","raw-combat-events"]:
+		_invalidate_actor_reentry_effects(message)
 	if message.get("kind") in ["raw-tile-visibility","raw-creature-visibility-permission"]:
 		if native_visibility_runtime!=null:native_visibility_runtime.receive(message)
 		return
@@ -1989,6 +2164,10 @@ func clear_server_audio() -> void:
 		server_audio_streams.queue_free()
 		server_audio_streams=null
 func reset_session() -> void:
+	_actor_reentries.clear()
+	_actor_reentry_positions.clear()
+	_actor_reentry_scope = []
+	_actor_reentry_serial = 0
 	KeyholeShader.reset()
 	close_stock_legacy_lighting_world()
 	_stock_legacy_lighting_catalog_supported=_stock_legacy_lighting_installed
@@ -2336,6 +2515,7 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	var before_context:=raw_snapshot_context()
 	creation_trace("raw-world:super-before")
 	var entry_began:=FrameProfile.begin()
+	_stage_actor_reentry(presentation,int(snapshot.generation))
 	super.receive({"kind":"snapshot","generation":snapshot.generation,"data":presentation})
 	var context:=raw_snapshot_context()
 	if received==received_before:
@@ -2350,8 +2530,20 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	# Ordered wire reveal operations publish only after their matching
 	# accepted native state, never against the previous actor/position.
 	entry_began=FrameProfile.begin()
-	if received==received_before+1 and native_visibility_runtime!=null:native_visibility_runtime.accepted_world(snapshot.data)
+	var reentries: Array = world.take_same_packet_actor_shells() if received == received_before + 1 else []
+	if received==received_before+1 and native_visibility_runtime!=null:
+		for lease in reentries:
+			if not raw_snapshot_current(snapshot,context):return
+			if not native_visibility_runtime.rebind_actor_shell(lease):
+				world.discard_same_packet_actor_shell(lease)
+		native_visibility_runtime.accepted_world(snapshot.data)
 	if not raw_snapshot_current(snapshot,context):return
+	for lease in reentries:
+		if not raw_snapshot_current(snapshot,context):return
+		if world.publish_same_packet_actor_shell(lease):
+			if raw_snapshot_current(snapshot,context):_actor_reentry_positions[lease.id] = lease.proof
+		else:
+			world.discard_same_packet_actor_shell(lease)
 	FrameProfile.finish("entry_visibility_commit_ms",entry_began);entry_began=FrameProfile.begin()
 	# Apply the saved vertical FOV when the gameplay camera is first bound.
 	# Later snapshots must not overwrite a script/replay camera adjustment.

@@ -1,6 +1,7 @@
 extends Node
 
 const Base := preload("res://systems/native_render/base_world_scenery.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const Tile := preload("res://systems/native_render/native_tile_model_lod_admission.gd")
 const ModelMaterial := preload("res://systems/native_render/native_model_material.gd")
@@ -126,6 +127,11 @@ static func stage(world: Node3D, placement: Node3D, bundle: Dictionary) -> void:
 func _accept(id: int, source: Dictionary, placement: Node3D) -> void:
 	if not is_instance_valid(placement) or not placement.has_meta(STAGED):
 		return
+	var began:=FrameProfile.begin()
+	_accept_staged(id,source,placement)
+	FrameProfile.finish("instance_ready_stock_ao_ms",began)
+
+func _accept_staged(id: int, source: Dictionary, placement: Node3D) -> void:
 	var result: Dictionary = placement.get_meta(STAGED)
 	placement.remove_meta(STAGED)
 	var world := _active_world()

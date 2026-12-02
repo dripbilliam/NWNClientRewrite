@@ -125,6 +125,10 @@ class Placement:
 		for mesh in meshes:
 			if not owner.enroll(mesh,0):owner.close();return false
 		renderer_alpha=owner;return true
+	func set_renderer_visibility_fade_word(word: int) -> bool:
+		StaticDrawInvalidation.withdraw(self, "renderer-alpha")
+		return _ensure_renderer_alpha() and renderer_alpha.set_visibility_fade_word(word)
+
 	func renderer_alpha_model_indices() -> Array[int]:return [0] if not retired else []
 	func set_renderer_alpha(value: float,indices: Array=[0]) -> bool:
 		StaticDrawInvalidation.withdraw(self,"renderer-alpha");return _ensure_renderer_alpha() and renderer_alpha.set_alpha(value,indices)

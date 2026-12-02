@@ -257,6 +257,8 @@ func _remove_leaf(leaf: int)->void:
 	if grand>=0:_refit(grand)
 static func _public_row(row: Dictionary)->Dictionary:
 	return {"id":row.id,"witness":row.witness.duplicate(),"revision":row.revision,"kind":row.kind,"bounds":row.bounds.duplicate(),"order":row.order,"sequence":row.sequence}
+func published_row(ticket: Dictionary,id: int)->Dictionary:
+	return _public_row(_rows[id]) if _current(ticket) and _rows.has(id) else {}
 func query_flat_control(ticket: Dictionary,from: Vector3,to: Vector3,radius: float,exclude_id: int=-1,include_creatures: bool=true)->Dictionary:
 	# Diagnostic retained-bounds control, deliberately linear. No received-world,
 	# descriptors, model demand, transforms or precise triangles are read here.
@@ -273,7 +275,7 @@ func query_flat_control(ticket: Dictionary,from: Vector3,to: Vector3,radius: flo
 		return int(a.order)<int(b.order) if int(a.order)!=int(b.order) else int(a.sequence)<int(b.sequence))
 	for row in result.rows:result.ids.append(int(row.id))
 	result.ready=true;return result
-func query(ticket: Dictionary,from: Vector3,to: Vector3,radius: float,exclude_id: int=-1,include_creatures: bool=true,vertical: Variant=null)->Dictionary:
+func query(ticket: Dictionary,from: Vector3,to: Vector3,radius: float,exclude_id: int=-1,include_creatures: bool=true,vertical: Variant=null,ordered: bool=true)->Dictionary:
 	var result: Dictionary={"ready":false,"reason":"scope","ids":[],"rows":[],"visited_nodes":0,"tested_leaves":0}
 	if not _current(ticket):return result
 	if _batch_depth>0:result.reason="publishing";return result
@@ -305,9 +307,10 @@ func query(ticket: Dictionary,from: Vector3,to: Vector3,radius: float,exclude_id
 			if not (pending_bounds.min_x<=segment_max_x and pending_bounds.max_x>=segment_min_x and pending_bounds.min_y<=segment_max_y and pending_bounds.max_y>=segment_min_y):continue
 		if vertical!=null and row.kind in SHAPES and (float(row.bounds.max_z)<vertical.x or float(row.bounds.min_z)>vertical.y):continue
 		found.append(_public_row(row))
-	found.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
-		return int(a.order)<int(b.order) if int(a.order)!=int(b.order) else int(a.sequence)<int(b.sequence))
-	for row in found:result.ids.append(int(row.id))
+	if ordered:
+		found.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
+			return int(a.order)<int(b.order) if int(a.order)!=int(b.order) else int(a.sequence)<int(b.sequence))
+		for row in found:result.ids.append(int(row.id))
 	result.rows=found;result.ready=true;result.reason=""
 	_last_query={"visited_nodes":result.visited_nodes,"tested_leaves":result.tested_leaves,"matched_rows":found.size()}
 	return result

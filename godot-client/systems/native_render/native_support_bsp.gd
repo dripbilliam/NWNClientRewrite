@@ -1,0 +1,263 @@
+extends RefCounted
+# Support uses the area's stock render BSP topology and owns only its AABB
+# slots. The ordinary stock movement query leaves TriMesh and triggers off.
+const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const SceneHit := preload("res://systems/native_render/projectile_scene.gd")
+const MISS := {"available":true,"hit":false,"position":null,"normal":[]}
+
+var _topology: Bsp
+var _slots: Dictionary
+var _placements: Dictionary
+var _placement_order: Dictionary
+var _slot_order: Dictionary
+var _references: Dictionary
+var _next_placement := 0
+var visited_nodes := 0
+var slot_tests := 0
+
+func bind(topology: Bsp) -> bool:
+	clear()
+	_topology = topology
+	return _topology != null
+
+func clear() -> void:
+	_topology = null
+	_slots.clear()
+	_placements.clear()
+	_placement_order.clear()
+	_slot_order.clear()
+	_references.clear()
+	_next_placement = 0
+
+func erase(placement: int) -> void:
+	_erase_slots(placement)
+	_placement_order.erase(placement)
+	_references.erase(placement)
+
+func _erase_slots(placement: int) -> void:
+	for index: int in _placements.get(placement,[]):
+		var slot: Dictionary = _slots.get(index,{})
+		if slot.get("placement") == placement:
+			_slots.erase(index)
+	_placements.erase(placement)
+
+func erase_reference(placement: int, reference: int) -> void:
+	var owners: Dictionary = _references.get(placement,{})
+	var records: Array = owners.get(reference,[])
+	owners.erase(reference)
+	if owners.is_empty():
+		_references.erase(placement)
+	for index: int in _placements.get(placement,[]):
+		var slot: Dictionary = _slots.get(index,{})
+		if slot.get("placement")!=placement:
+			continue
+		for row: Dictionary in records:
+			if is_same(slot.parts[0],row.part):
+				_slots.erase(index)
+				break
+
+func _marker(instance: Node3D, nodes: Array) -> String:
+	var model_name := str(instance.get_meta(&"native_stock_support_model_name",instance.get_meta(&"native_model_name","")))
+	if model_name.is_empty():
+		return ""
+	var marker := model_name.left(62)+"a"
+	for node: Node3D in nodes:
+		if str(node.get_meta(&"native_part_name","")) == marker:
+			return marker.to_lower()
+	return ""
+
+func _part_order(nodes: Array, index: int, marker: String) -> Array:
+	var order: Array = []
+	while index >= 0 and index < nodes.size():
+		var node: Node3D = nodes[index]
+		if not marker.is_empty() and str(node.get_meta(&"native_part_name","")).to_lower()==marker:
+			return []
+		order.push_front(index)
+		var parent := int(node.get_meta(&"native_part_parent",-1))
+		if parent >= index:
+			return []
+		index = parent
+	return order
+
+static func _before_in_flat_tree(a: Dictionary,b: Dictionary) -> bool:
+	var first: Array = a.order
+	var second: Array = b.order
+	if first.size() != second.size():
+		return first.size() < second.size()
+	for index in first.size():
+		if first[index] != second[index]:
+			return first[index] < second[index]
+	return false
+
+func prepare_placement(instance: Node3D) -> Dictionary:
+	if not instance.has_meta(&"native_scene_parts"):
+		SceneHit.prepare_parts(instance)
+	var physical: Array = instance.get_meta(&"native_scene_parts")
+	var aabbs: Array = []
+	for part: Dictionary in physical:
+		var source: Variant = part.node.get_meta(&"native_mesh_source",false)
+		if source is Dictionary and source.get("node_is_aabb")==true:
+			if source.get("native_tilefade_available")!=true:
+				return {"available":false,"reason":"Stock AABB tilefade unavailable"}
+			if int(source.native_tilefade) not in [2,4]:
+				aabbs.append(part)
+	var references: Dictionary = _references.get(instance.get_instance_id(),{})
+	if aabbs.is_empty() and references.is_empty():
+		return {"available":true,"parts":aabbs}
+	# CollapsePartTree walks the expanded physical Part tree breadth-first.
+	# Its original parent indices survive renderer reparenting.
+	var nodes: Variant = instance.get("parts")
+	var marker := _marker(instance,nodes) if nodes is Array else ""
+	var ordered: Array = []
+	for part: Dictionary in aabbs:
+		var source: Dictionary = part.node.get_meta(&"native_mesh_source")
+		var index := int(source.get("part_index",-1))
+		var order := _part_order(nodes,index,marker) if nodes is Array and index>=0 else [index]
+		if not order.is_empty():
+			ordered.append({"order":order,"part":part})
+	for rows: Array in references.values():
+		ordered.append_array(rows)
+	ordered.sort_custom(_before_in_flat_tree)
+	aabbs.clear()
+	for row: Dictionary in ordered:
+		if is_instance_valid(row.part.node) and not row.part.node.is_queued_for_deletion():
+			aabbs.append(row.part)
+	return {"available":true,"parts":aabbs}
+
+func add_reference(instance: Node3D, reference: Node3D, model: Node3D, bundle: Dictionary, pool) -> bool:
+	var id := instance.get_instance_id()
+	if not _placement_order.has(id) or instance.is_queued_for_deletion() or not instance.is_ancestor_of(reference):
+		return false
+	var anchor: Node3D = reference.get_parent()
+	var prefix: Array = anchor.get_meta(&"native_stock_support_order",[])
+	if prefix.is_empty():
+		var nodes: Variant = instance.get("parts")
+		if not nodes is Array:
+			return false
+		prefix = _part_order(nodes,int(anchor.get_meta(&"native_part_index",-1)),_marker(instance,nodes))
+		if prefix.is_empty():
+			return false
+	# ExpandReferenceParts appends the referenced root after the reference
+	# node's authored children, before CollapsePartTree consumes the list.
+	prefix = prefix.duplicate()
+	prefix.append(2147483647)
+	var rows: Array = bundle.value.nodes
+	var rig: Variant = model.rigs
+	var model_parts: Array = rig.entities.get(0,{}).get("model_parts",[])
+	if model_parts.is_empty() or model_parts[0].size()!=rows.size():
+		return false
+	var paths: Array = []
+	var candidates: Array = []
+	for index in rows.size():
+		var source: Dictionary = rows[index]
+		var parent := int(source.parent)
+		if parent >= index or parent < -1:
+			return false
+		var path: Array = paths[parent].duplicate() if parent>=0 else prefix
+		if parent >= 0:
+			path.append(index)
+		paths.append(path)
+		var is_aabb: bool = source.features.has("aabb")
+		if not is_aabb and not source.has("reference"):
+			continue
+		var part: Node3D = rig.node_at(0,model_parts[0][index])
+		if not is_instance_valid(part):
+			return false
+		if source.has("reference"):
+			part.set_meta(&"native_stock_support_order",path)
+		if not is_aabb:
+			continue
+		var mesh: Dictionary = source.mesh
+		if mesh.is_empty() or mesh.get("collision_indices",[]).is_empty():
+			continue
+		if mesh.get("native_tilefade_available")!=true:
+			return false
+		if int(mesh.native_tilefade) in [2,4]:
+			continue
+		var geometry: Resource = pool.hidden_geometry(str(bundle.sha256),index,mesh)
+		if geometry == null:
+			return false
+		candidates.append({"order":path,"part":{"node":part,"data":geometry.get_meta(&"native_scene_geometry")}})
+	if not candidates.is_empty():
+		if not _references.has(id):
+			_references[id] = {}
+		_references[id][reference.get_instance_id()] = candidates
+	return true
+
+func publish(placement: int, parts: Array) -> bool:
+	if _topology == null:
+		return false
+	# Validate the whole placement before replacing any existing ownership.
+	var fitted: Dictionary
+	for part: Dictionary in parts:
+		var node: Node3D = part.node
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			return false
+		# SceneBSPAddTileData fits AABB parts by their point, not their box.
+		var index := _topology.fit_sphere(SceneHit.native(node.global_position),0.0)
+		if index < 0:
+			return false
+		fitted[index] = part
+	# Asynchronous reference completion keeps its SpawnTile position in the
+	# ordered placement stream. A later slot can never be replaced by an
+	# earlier placement merely because its reference or pose arrived late.
+	if not _placement_order.has(placement):
+		_next_placement += 1
+		_placement_order[placement] = _next_placement
+	var order: int = _placement_order[placement]
+	_erase_slots(placement)
+	for index: int in fitted:
+		if int(_slot_order.get(index,0)) > order:
+			continue
+		_slot_order[index] = order
+		_slots[index] = {"placement":placement,"parts":[fitted[index]]}
+	if not fitted.is_empty():
+		_placements[placement] = fitted.keys()
+	return true
+
+func trace(start: Array, limit: Array, hit_part: Callable) -> Dictionary:
+	if _topology == null:
+		return {"available":false,"reason":"Stock scene BSP unavailable"}
+	var origin := Vector3(start[0],start[1],start[2])
+	var endpoint := Vector3(limit[0],limit[1],limit[2])
+	return _walk(_topology._root,origin,endpoint,hit_part)
+
+func _walk(index: int, origin: Vector3, endpoint: Vector3, hit_part: Callable) -> Dictionary:
+	var winner := MISS
+	while index >= 0:
+		visited_nodes += 1
+		var node: Dictionary = _topology._nodes[index]
+		var slot: Variant = _slots.get(index)
+		if slot != null:
+			slot_tests += 1
+			var result: Dictionary = hit_part.call(slot.parts,Vector3(origin.x,origin.z,-origin.y),Vector3(endpoint.x,endpoint.z,-endpoint.y))
+			if not result.available:
+				return result
+			if result.hit:
+				winner = result
+				var point: Array = result.position
+				endpoint = Vector3(point[0],point[1],point[2])
+		if node.leaf != 0:
+			break
+		# InitBSP builds only unit axis planes. Comparing the coordinate to
+		# the plane preserves the exact positive/zero side classification.
+		var plane: Array = node.plane
+		var axis := 0 if plane[0]!=0.0 else (1 if plane[1]!=0.0 else 2)
+		var direction: float = plane[axis]
+		var divider: float = -direction*float(plane[3])
+		var start_positive := origin[axis]>divider if direction>0.0 else origin[axis]<divider
+		var end_positive := endpoint[axis]>divider if direction>0.0 else endpoint[axis]<divider
+		var near_child: int = node.positive if start_positive else node.negative
+		if start_positive != end_positive:
+			var delta := endpoint-origin
+			var distance := Bsp.f(direction*origin[axis]+float(plane[3]))
+			var parameter := Bsp.f(-distance/(direction*delta[axis]))
+			var crossing := origin+delta*parameter
+			var near := _walk(near_child,origin,crossing,hit_part)
+			if not near.available or near.hit:
+				return near
+			index = node.negative if start_positive else node.positive
+			origin = crossing
+		else:
+			index = near_child
+	return winner

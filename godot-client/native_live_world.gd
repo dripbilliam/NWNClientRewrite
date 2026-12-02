@@ -44,6 +44,13 @@ var transition_targets
 var hud
 var world_input
 var gameplay_ui
+const StockMovementSequence = preload("res://systems/native_data/stock_movement_sequence.gd")
+const MovementMotion = preload("res://systems/network_motion.gd")
+const MovementPreview = preload("res://systems/native_data/drive_preview.gd")
+const StockClickRegion = preload("res://systems/native_data/stock_click_region.gd")
+const StockGroupSelection = preload("res://systems/native_data/stock_group_selection.gd")
+var stock_group_selection := StockGroupSelection.new()
+var stock_click_region := StockClickRegion.new()
 var keyboard
 var walkmesh_registered:=false
 var interactive:=false
@@ -191,6 +198,9 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 				registry.clear_tab_reveal(id)
 				if registry.forget_entity(id):hud.queue_refresh_entities())
 			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
+			if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
+			keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
+			keyboard.ready_waypoint_target = stock_ready_waypoint_target
 			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
 			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
@@ -258,12 +268,44 @@ var area_audio_paused:=false
 var snapshot_metadata_objects: Array=[]
 var snapshot_metadata: Dictionary={}
 func native_clock_startup() -> void: pass
-func steady_observation_due(now: int, scope: Array, ready: bool) -> bool:
-	if ready and scope == steady_observed_scope and now - steady_observed_at < 2000:
-		return false
+enum ObservationMode { SKIP, FULL, STEADY }
+
+func steady_observation_mode(now: int, scope: Array, ready: bool) -> int:
+	var settled_scope := ready and scope == steady_observed_scope
+	if settled_scope and now - steady_observed_at < 2000:
+		return ObservationMode.SKIP
 	steady_observed_scope = scope
 	steady_observed_at = now
-	return true
+	return ObservationMode.STEADY if settled_scope else ObservationMode.FULL
+
+func steady_world_observation(ready: bool) -> Dictionary:
+	# The host writes these live gauges to its performance log. Preserve the
+	# feature-selection witness in case its first ready observation was coalesced.
+	const Template = preload("res://systems/native_render/model_template.gd")
+	const DrawCache = preload("res://systems/native_render/native_draw_cache_runtime.gd")
+	var state := {
+		"area_id": world.area_id, "generation": world.generation, "controlled_id": world.controlled_id,
+		"ready": ready, "admission_ready": world.ready_for_admission(),
+		"entities": world.instances.size(), "desired": world.desired.size(), "hidden": world.hidden.size(),
+		"pending_batches": world.batches.size(), "object_visuals_complete": world.object_visuals_complete(),
+		"terrain": {"rendered_tiles": world.terrain.completed_tiles},
+		"native_particles": world.particle_metrics.snapshot(),
+		"drive_collision_configuration": world.drive_collision_selection_snapshot(),
+		"pool": {"template_construction": Template.construction_totals()}
+	}
+	if DrawCache.enabled():
+		state.pool.native_draw_cache = DrawCache.snapshot()
+	if is_instance_valid(world.particle_stream_group):
+		var particles: Dictionary = world.particle_stream_group.snapshot()
+		if bool(particles.get("geometry_worker", false)):
+			particles.suppressed_unregistered = maxi(0, int(state.native_particles.emitters) - int(particles.get("members", 0)))
+		state.native_particle_stream = particles
+	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
+	var shadow_reference: WeakRef = world.get_meta(&"native_point_shadow_budget") if world.has_meta(&"native_point_shadow_budget") else null
+	var shadow_owner: Node = shadow_reference.get_ref() if shadow_reference != null else null
+	state.point_shadows = shadow_owner.snapshot() if is_instance_valid(shadow_owner) else {}
+	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}
+	return state
 func observed_camera_snapshot() -> Dictionary:
 	if not is_instance_valid(camera): return {}
 	var value:=CameraObservation.pose(camera)
@@ -285,9 +327,12 @@ func observed_camera_snapshot() -> Dictionary:
 	return value
 func runtime_features_snapshot() -> Dictionary:
 	var value:=runtime_feature_report.snapshot()
-	value.presentation={"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"maximum_fps":Engine.max_fps,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else null,"screen":root.current_screen if DisplayServer.get_name()!="headless" else null,"primary_screen":DisplayServer.get_primary_screen() if DisplayServer.get_name()!="headless" else null,"unfocusable":root.unfocusable,"focused":root.has_focus(),"mouse_mode":Input.mouse_mode}
-	value.presentation.camera=observed_camera_snapshot()
+	value.presentation=presentation_snapshot()
 	return value
+func presentation_snapshot() -> Dictionary:
+	var presentation:={"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"maximum_fps":Engine.max_fps,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else null,"screen":root.current_screen if DisplayServer.get_name()!="headless" else null,"primary_screen":DisplayServer.get_primary_screen() if DisplayServer.get_name()!="headless" else null,"unfocusable":root.unfocusable,"focused":root.has_focus(),"mouse_mode":Input.mouse_mode}
+	presentation.camera=observed_camera_snapshot()
+	return presentation
 func native_clock_prefix() -> void: pass
 func native_clock_post_receive() -> void: pass
 func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -> void:
@@ -371,14 +416,16 @@ func activate_window_from_click(event: InputEvent) -> void:
 func send(value: Dictionary) -> void:
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED: _send_profiled(value)
 func _send_profiled(value: Dictionary) -> void:
+	var kind: Variant = value.get("kind", "")
 	var began:=FrameProfile.begin()
 	var encoded:=(JSON.stringify(value)+"\n").to_utf8_buffer()
-	FrameProfile.finish("protocol_encode",began); began=FrameProfile.begin()
-	var write_error: int=protocol_output.enqueue(encoded,"observed" if value.get("kind","")=="observed" else ""); FrameProfile.finish("protocol_enqueue",began)
+	if began > 0: FrameProfile.finish_protocol_encode(str(kind), began, encoded.size())
+	began = FrameProfile.begin()
+	var write_error: int=protocol_output.enqueue(encoded,"observed" if kind=="observed" else ""); FrameProfile.finish("protocol_enqueue",began)
 	if write_error!=OK:
 		report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
-	elif value.get("kind","")=="examine" and is_instance_valid(gameplay_ui):
+	elif kind=="examine" and is_instance_valid(gameplay_ui):
 		gameplay_ui.begin_examine_request(int(value.get("targetId",-1)))
 func flush_protocol_output() -> void:
 	if peer.get_status()!=StreamPeerTCP.STATUS_CONNECTED: return
@@ -465,6 +512,7 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.apply_combat_feedback_preferences(native_combat_feedback_preferences())
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
 			gameplay_ui.native_connection_query=native_text_connection;gameplay_ui.overhead_anchor_query=native_text_anchor
+			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
 			gameplay_ui.script_floating_anchor_query=native_script_floating_anchor;gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
 			gameplay_ui.set_gameplay_visible(false)
@@ -479,6 +527,10 @@ func receive(message: Dictionary) -> void:
 					send(value)
 				elif is_instance_valid(world) and world.ready_for_control():
 					var command: Dictionary=value.duplicate(); command.generation=epoch; command.areaId=world.area_id
+					if kind == "walk" and command.get("position",[]) is Array and command.position.size() == 3:
+						command.run = MovementMotion.length32(MovementMotion.vector(command.position) - world.motion.objects.get(world.controlled_id,{}).get("render",MovementMotion.vector(command.position))) > 5.0
+						dispatch_ground_waypoint(command)
+						return
 					send(command)
 					if kind=="native-emote" and native_log_emotes() and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
 						gameplay_ui.log_local_emote(int(command.animation),int(command.voice)))
@@ -569,6 +621,9 @@ func receive(message: Dictionary) -> void:
 					if registry.forget_entity(id): hud.queue_refresh_entities())
 				creation_trace("snapshot:input-after-keyboard-before")
 				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
+				if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
+				keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
+				keyboard.ready_waypoint_target = stock_ready_waypoint_target
 				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
 				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
@@ -654,7 +709,10 @@ func receive(message: Dictionary) -> void:
 		"raw-camera-constraints":
 			if message.get("command") is Dictionary: receive_camera_constraint(message.command)
 		"movement":
-			if is_instance_valid(world) and int(message.get("generation",-1))==epoch and int(message.get("areaId",-1))==world.area_id: world.observe_movement(message.records)
+			if is_instance_valid(world) and int(message.get("generation",-1))==epoch and int(message.get("areaId",-1))==world.area_id:
+				var mirrored: Array = world.observe_movement(message.records)
+				if not mirrored.is_empty() and is_instance_valid(gameplay_ui):
+					gameplay_ui.mirror_world_movement(epoch, world.area_id, mirrored)
 		"drive-ack":
 			if is_instance_valid(keyboard) and int(message.get("generation",-1))==epoch and is_instance_valid(world) and int(message.get("areaId",-1))==world.area_id: keyboard.result(message)
 		"probe-walk": probe_walk(message)
@@ -910,10 +968,12 @@ func frame_hitch_context() -> Dictionary:
 	}
 func _profile_tick() -> void:
 	if closing: return
+	var phase_began := FrameProfile.begin()
 	native_clock_prefix()
+	FrameProfile.finish("root_clock_prefix_ms", phase_began)
 	if closing:return
 	if creation_runtime.enabled:creation_runtime.begin_frame(creation_runtime_values())
-	var phase_began:=FrameProfile.begin()
+	phase_began = FrameProfile.begin()
 	var poll_error:=peer.poll()
 	creation_runtime_phase("frame:poll-after")
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
@@ -940,8 +1000,11 @@ func _profile_tick() -> void:
 	flush_protocol_output()
 	creation_runtime_phase("frame:protocol-after")
 	FrameProfile.finish("root_protocol",phase_began)
+	phase_began = FrameProfile.begin()
 	native_clock_post_receive()
+	FrameProfile.finish("root_post_receive_ms", phase_began)
 	if closing or not is_instance_valid(world) or native_snapshot_transition_waiting(): return
+	phase_began = FrameProfile.begin()
 	var now:=Time.get_ticks_usec()
 	if previous>0:
 		samples.append((now-previous)/1000.0)
@@ -949,14 +1012,15 @@ func _profile_tick() -> void:
 	previous=now
 	if presentation_stats.is_empty() or now-stats_at>100000:
 		creation_runtime_phase("frame:stats-before")
-		phase_began=FrameProfile.begin()
+		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
-		FrameProfile.finish("root_stats",phase_began)
+		FrameProfile.finish("root_stats", stats_began)
 		label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
 		if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
 	creation_runtime_phase("frame:stats-after")
 	if not walkmesh_registered and is_instance_valid(world.surface) and world.surface.ready(): registry.register_walkmesh(world.surface); walkmesh_registered=true
+	FrameProfile.finish("root_bookkeeping_ms", phase_began)
 	phase_began=FrameProfile.begin()
 	var camera_stage_began := FrameProfile.begin()
 	if initial_controlled==null and not entry_camera.anchored:
@@ -985,6 +1049,7 @@ func _profile_tick() -> void:
 		maximum_distance=maxf(maximum_distance,position.distance_to(initial_controlled))
 	FrameProfile.finish("root_camera",phase_began)
 	creation_runtime_phase("frame:camera-after")
+	phase_began = FrameProfile.begin()
 	var load_errors: Array=[]
 	for failure in state.errors: load_errors.append(str(failure))
 	for failure in world.terrain.diagnostics.get("errors",[]): load_errors.append(str(failure))
@@ -996,17 +1061,44 @@ func _profile_tick() -> void:
 	creation_runtime_phase("frame:loading-after")
 	if not load_errors.is_empty(): report.area_loading_error=load_errors
 	if state.admission_ready and acknowledged!=epoch: acknowledged=epoch; send({"kind":"area-ready","generation":epoch,"areaId":world.area_id})
+	FrameProfile.finish("root_gameplay_presentation_ms", phase_began)
 	var observation_now:=Time.get_ticks_msec()
 	if observation_now-observed_at>500:
 		observed_at=observation_now
-		var compact: bool=args.get("steady-observation-ms","")=="2000"
-		if not compact or steady_observation_due(observation_now,[world.get_instance_id(),epoch,world.area_id,state.ready,FrameProfile.enabled],state.ready):
-			send({"kind":"observed","generation":epoch,"areaId":world.area_id,"state":world.snapshot(false),"ui_startup":gameplay_ui.startup_snapshot() if is_instance_valid(gameplay_ui) else {},"protocol_output":protocol_output.snapshot(),"record_selection":gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {},"controlledDistance":maximum_distance,"fps":Engine.get_frames_per_second(),"frame_profile":frame_profile.snapshot() if is_instance_valid(frame_profile) else {}})
+		var observation_mode := ObservationMode.FULL
+		var ready: bool = state.ready
+		if args.get("steady-observation-ms", "") == "2000":
+			ready = world.ready_for_control()
+			observation_mode = steady_observation_mode(observation_now, [world.get_instance_id(), epoch, world.area_id, ready, FrameProfile.enabled], ready)
+		if observation_mode != ObservationMode.SKIP:
+			var observation := {"kind": "observed", "generation": epoch, "areaId": world.area_id}
+			phase_began = FrameProfile.begin()
+			if observation_mode == ObservationMode.STEADY:
+				observation.state_schema = "steady-profile-v1"
+				observation.state = steady_world_observation(ready)
+			else:
+				observation.state = world.snapshot(false)
+			FrameProfile.finish("root_observation_world_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			observation.ui_startup = gameplay_ui.startup_snapshot() if is_instance_valid(gameplay_ui) else {}
+			observation.protocol_output = protocol_output.snapshot()
+			observation.record_selection = gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {}
+			observation.controlledDistance = maximum_distance
+			observation.fps = Engine.get_frames_per_second()
+			FrameProfile.finish("root_observation_metadata_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			observation.frame_profile = frame_profile.snapshot() if is_instance_valid(frame_profile) else {}
+			FrameProfile.finish("root_observation_summary_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			send(observation)
+			FrameProfile.finish("root_observation_send_ms", phase_began)
 			if interactive and str(args.get("capture-preview","false"))=="true" and DisplayServer.get_name()!="headless" and state.ready and state.pending_batches==0 and not preview_captured:
 				preview_captured=true; capture_preview.call_deferred()
 		elif is_instance_valid(frame_profile) and FrameProfile.enabled:
 			# Keep the rolling summary up to date between full observations.
+			phase_began = FrameProfile.begin()
 			frame_profile.snapshot()
+			FrameProfile.finish("root_observation_summary_ms", phase_began)
 	creation_runtime_phase("frame:end")
 func gameplay_presentation_allowed() -> bool:
 	# Readiness gates the first reveal. Later appearance/reference preparation
@@ -1061,11 +1153,54 @@ func keyboard_context() -> Dictionary:
 	# Stock held drive tests the replicated creature drive bit and player
 	# control flag before interpreting a direction.
 	var drive_allowed:=bool(int(replicated.get("field8D4",0))&2) and bool(player_flags&0x800)
-	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80)}
+	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
+var stock_movement_sequence := StockMovementSequence.new()
+
+func stock_ready_waypoint_ground(actor_id: int, point: Vector3, previous_z: float) -> Variant:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return null
+	if not world.motion.support_query.is_valid(): return null
+	var support: Variant = world.motion.support_query.call(point,previous_z)
+	if support is Dictionary and support.get("available",false) and support.get("position") is Vector3 and support.position.is_finite():
+		return support.position
+	return null
+
+func stock_ready_waypoint_target(actor_id: int, target_id: int) -> Variant:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return null
+	var target: Dictionary = world.desired.get(target_id,{}).get("object",{})
+	if int(target.get("objectType",0)) != 5 or int(target.get("areaId",-1)) != world.area_id \
+		or target.get("replicationRemoved",false) or not world.motion.objects.has(target_id):
+		return null
+	var point: Vector3 = world.motion.objects[target_id].render
+	return point if point.is_finite() else null
+
+func reserve_stock_move_sequence(actor_id: int) -> int:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return -1
+	var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
+	return stock_movement_sequence.reserve(native_text_connection(),source)
+
+func stamp_stock_movement(value: Dictionary) -> bool:
+	var kind: String = value.get("kind","")
+	var drive: bool = kind == "drive" and value.get("operation") in ["drive","ready-waypoint"]
+	var waypoint: bool = kind in ["walk","walk-group"] or kind == "interact" and value.get("action") == "trigger.transition"
+	var connection: Variant = native_text_connection()
+	if connection == null or not (drive or waypoint): return true
+	var controlled: int = world.controlled_id
+	if drive and int(value.get("actorId",-1)) != controlled: return false
+	var source: Dictionary = world.desired.get(controlled,{}).get("object",{})
+	var witness := StockMovementSequence.witness(connection,source)
+	if witness.is_empty(): return false
+	var sequence := int(value.get("sequence",-1))
+	if sequence < 0 and waypoint: sequence = stock_movement_sequence.reserve(connection,source)
+	if sequence < 0 or sequence > 255: return false
+	value.sequence = sequence
+	value.sequenceOwner = witness
+	return true
+
 func player_command(value: Dictionary) -> void:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
-	if not is_instance_valid(world) or not world.ready_for_control(): return
+	if not is_instance_valid(world) or not world.ready_for_control() or not stamp_stock_movement(value): return
 	value.generation=epoch; value.areaId=world.area_id; send(value)
+
 func object_name(source: Dictionary) -> String:
 	var name_data: Variant=source.get("item",{}).get("name",source.get("replicated",{}).get("name",source.get("appearance",{}).get("name",source.get("staticState",{}).get("name",{}))))
 	if name_data is Dictionary:
@@ -1076,6 +1211,7 @@ func object_name(source: Dictionary) -> String:
 func instance_ready(id: int,source: Dictionary,instance) -> void:
 	var began:=FrameProfile.begin(); _profile_instance_ready(id,source,instance); FrameProfile.finish("selection_registration_ms",began)
 func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
+	var phase_began:=FrameProfile.begin()
 	# All visual sources, including non-interactable scenery, get only a small
 	# provenance stamp. Selection registry eligibility remains unchanged.
 	var text_context:=preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id)
@@ -1085,6 +1221,8 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 	# no world scan or new raw entity update is needed when a model finishes.
 	if text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
 		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
+	FrameProfile.finish("instance_ready_selection_speech_ms",phase_began)
+	phase_began=FrameProfile.begin()
 	var row:={"eligible":false}
 	if not instance.has_meta("native_selection_scope"):
 		var lifetime:=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)
@@ -1107,7 +1245,10 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 			"tab_only":not pointer_eligible,"tab_admitted":tab_admitted,"hilite_role":role,"hilite_pointer_role":Registry.HighlightPalette.pointer_role(source,role),
 			"hilite_override":Registry.HighlightPalette.received_override(source),
 			"color":"#66ff99" if int(source.objectType)==5 else "#55ddff"}
+	FrameProfile.finish("instance_ready_selection_identity_ms",phase_began)
+	phase_began=FrameProfile.begin()
 	if registry.register_native(id,row,instance): hud.queue_refresh_entities()
+	FrameProfile.finish("instance_ready_selection_registry_ms",phase_began)
 func native_tab_reveal_changed(owner: Node3D,id: int,instance: Node3D,phase: int) -> void:
 	if owner==world and is_instance_valid(registry):registry.set_tab_reveal_phase(id,instance,phase)
 func native_tab_reveal_scope_retired(owner: Node3D) -> void:
@@ -1185,6 +1326,81 @@ func native_script_floating_object_delta(id: int,witness: Array,scope: Array) ->
 	# This is the established nominal native movement clock. Special original
 	# timer-selection/time-stop state is not inferred from GUI frame seconds.
 	return world.motion.last_delta_ms if world.motion.last_delta_frame==Engine.get_process_frames() else null
+var last_ground_click_xy := Vector2.ZERO
+var last_ground_click_ms := -1
+
+func ground_click_ticks_ms() -> int:
+	return Time.get_ticks_msec()
+
+func duplicate_ground_click(point: Vector2, now_ms: int) -> bool:
+	if last_ground_click_ms < 0: return false
+	var elapsed := (now_ms - last_ground_click_ms) & 0xffffffff
+	if elapsed >= 0x80000000: elapsed -= 0x100000000
+	if elapsed > 1000: return false
+	# Stock click gate rounds each subtract, multiply and sum to binary32.
+	const Motion = preload("res://systems/network_motion.gd")
+	var x := Motion.f(last_ground_click_xy.x - point.x)
+	var y := Motion.f(last_ground_click_xy.y - point.y)
+	return Motion.f(Motion.f(x * x) + Motion.f(y * y)) < Motion.f(0.01)
+
+func sync_stock_group_selection() -> bool:
+	return is_instance_valid(world) and stock_group_selection.sync_scope(native_text_connection(),epoch,world.area_id)
+
+func toggle_stock_group_member(id: int) -> bool:
+	return sync_stock_group_selection() and stock_group_selection.toggle(id)
+
+func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> void:
+	if hit.get("shift_pressed",false) and sync_stock_group_selection() and stock_group_selection.has_members():
+		command.kind = "walk-group"
+		command.selectionIds = stock_group_selection.raw_ids()
+		command.run = bool(hit.get("double_click",false))
+		command.fractional = 0
+		if not stamp_stock_movement(command): return
+		report.pointer_commands = int(report.get("pointer_commands",0)) + 1
+		send(command)
+		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+		return
+	dispatch_ground_waypoint(command)
+
+func dispatch_ground_waypoint(command: Dictionary) -> void:
+	var point: Vector3 = MovementMotion.vector(command.position)
+	if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+	if duplicate_ground_click(Vector2(point.x,point.y),ground_click_ticks_ms()): return
+
+	var actor_id: int = world.controlled_id
+	var state: Dictionary = world.motion.objects.get(actor_id,{}) if world is World else {}
+	var collision = world.drive_collision if world is World else null
+	var local_collision: bool = is_instance_valid(collision) and collision.has_method("stock_click_clearance") and not state.is_empty()
+	if local_collision and collision.stock_click_clearance(actor_id,state.render,point) == 0:
+		var region := stock_click_region.check(world.surface,state.render,point)
+		if region.available and not region.reachable:
+			if is_instance_valid(gameplay_ui): gameplay_ui.gui_sound_requested.emit("gui_nowalk")
+			return
+
+	if not stamp_stock_movement(command): return
+	if is_instance_valid(keyboard): keyboard.stop()
+	if local_collision:
+		var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
+		var received_state: Dictionary = source.get("replicated",{})
+		if int(source.get("playerState",{}).get("playerFlags",0)) & 0x80: command.run = false
+		var attempt: bool = (int(received_state.get("field8D4",0)) & 2) != 0
+		var target_id := int(received_state.get("field8D8",-1))
+		var target: Dictionary = world.desired.get(target_id,{}).get("object",{})
+		if int(received_state.get("field8D6",0)) == 2 and int(target.get("objectType",0)) == 5 and not target.get("replicationRemoved",false):
+			attempt = attempt and MovementMotion.length32(point - state.render) >= MovementMotion.f(1.5)
+		if attempt and not MovementPreview.blocked(int(state.animation)):
+			var clear := func(start: Vector3, end: Vector3) -> bool: return collision.stock_click_clearance(actor_id,start,end) == 1
+			var path := MovementPreview.path(state.position,point,state.render,clear,0)
+			if not path.is_empty():
+				world.motion.preview(actor_id,{"animation":4 if command.run else 2},path.target,0)
+				command.clientPath = true
+
+	report.pointer_commands = int(report.get("pointer_commands",0)) + 1
+	send(command)
+	last_ground_click_xy = Vector2(point.x,point.y)
+	last_ground_click_ms = ground_click_ticks_ms()
+	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
+
 func world_action(hit: Dictionary) -> void:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
@@ -1194,6 +1410,7 @@ func world_action(hit: Dictionary) -> void:
 	var selected_object: Dictionary=world.desired.get(id,{}).get("object",{})
 	if selected_object.is_empty() and is_instance_valid(transition_targets): selected_object=transition_targets.objects.get(id,{})
 	if id>=0 and not Interaction.eligible(selected_object,world.area_id): return
+	if kind == 5 and hit.get("ctrl_pressed",false) and toggle_stock_group_member(id): return
 	if id==world.controlled_id: return
 	if id>=0 and kind in [5,9,10]:
 		var action:="object.use"
@@ -1221,8 +1438,12 @@ func world_action(hit: Dictionary) -> void:
 		var position: Vector3=hit.position
 		var destination := [position.x,-position.z,position.y]
 		base.merge({"kind":"walk","position":destination,"run":click_runs(hit)})
-		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(destination)
+		dispatch_pointer_waypoint(base,hit)
+		return
 	else: return
+	if base.get("action","") == "trigger.transition":
+		dispatch_pointer_waypoint(base,hit)
+		return
 	if is_instance_valid(keyboard): keyboard.stop()
 	report.pointer_commands=int(report.get("pointer_commands",0))+1; send(base)
 func click_runs(hit: Dictionary) -> bool:

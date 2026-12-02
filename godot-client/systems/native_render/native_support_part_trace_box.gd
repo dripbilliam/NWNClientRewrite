@@ -3,8 +3,11 @@ extends "res://systems/native_render/native_support_part_trace.gd"
 # output normal. Existing WOK/AABB material semantics and query grids remain.
 const AuthoredBox=preload("res://systems/native_data/native_support_authored_box.gd")
 const CandidateGrid=preload("res://systems/native_render/native_support_part_candidates.gd")
+const SceneIndex=preload("res://systems/native_render/scene_query_index.gd")
 const KernelPolicy=preload("res://systems/native_render/particle_kernel.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const StockBsp=preload("res://systems/native_render/native_support_bsp.gd")
+var _stock_bsp: StockBsp
 var _world_part_box:=OS.get_cmdline_user_args().has("--client-support-world-part-box")
 var _retain_part_candidates:=not OS.get_cmdline_user_args().has("--client-support-part-candidates=exact")
 var _use_native_fixed_support:=not OS.get_cmdline_user_args().has("--scene-geometry=gd") and KernelPolicy.enabled()
@@ -15,6 +18,8 @@ func _init() -> void:
 	for key in ["authored_box_queries","authored_box_misses","authored_box_unavailable","aabb_box_retained","tilefade_excluded","inverse_builds","inverse_reuses","world_box_builds","world_box_reuses","world_box_misses","world_box_fallbacks","retained_grid_builds","retained_grid_build_us","retained_grid_build_max_us","retained_grid_queries","retained_grid_parts_avoided","retained_grid_segment_changes","retained_grid_box_misses"]:stats[key]=0
 	stats.native_fixed_tile_queries=0
 	stats.native_fixed_tile_fallbacks=0
+	stats.retained_model_box_reuses=0
+	stats.retained_model_box_changes=0
 
 func _candidate_grid(instance: Node3D, parts: Array, pose: Transform3D) -> CandidateGrid:
 	if not instance.get_meta("native_support_fixed_parts",false):
@@ -83,15 +88,25 @@ func _ordinary_world_box(part: Dictionary,source: Dictionary,pose: Transform3D) 
 func model_hit(instance,start: Array,end: Array) -> Dictionary:
 	return _model_hit_engine(instance,start,end,Query.engine(start),Query.engine(end))
 
-func _model_hit_engine(instance,start: Array,end: Array,world_start: Vector3,world_limit: Vector3) -> Dictionary:
+func _model_hit_engine(instance,start: Array,end: Array,world_start: Vector3,world_limit: Vector3,index_entry: Dictionary={}) -> Dictionary:
 	stats.models+=1
 	var root_pose:=Transform3D.IDENTITY
-	if instance.has_meta("native_scene_bounds"):
+	var local_bounds: Variant=instance.get_meta(&"native_scene_bounds",false)
+	if local_bounds is AABB:
 		root_pose=instance.global_transform
-		var box: AABB=root_pose*instance.get_meta("native_scene_bounds")
+		var box: AABB
+		if index_entry.has("exact_bounds") and index_entry.pose==root_pose and index_entry.local_bounds==local_bounds:
+			box=index_entry.exact_bounds
+			stats.retained_model_box_reuses+=1
+		else:
+			box=root_pose*local_bounds
+			if not index_entry.is_empty():stats.retained_model_box_changes+=1
 		if box.intersects_segment(world_start,world_limit)==null:return {"available":true,"hit":false}
-	Query.prepare_parts(instance)
-	var parts: Array=instance.get_meta("native_scene_parts")
+	var prepared_parts: Variant=instance.get_meta(&"native_scene_parts",false)
+	if not prepared_parts is Array:
+		Query.prepare_parts(instance)
+		prepared_parts=instance.get_meta(&"native_scene_parts")
+	var parts: Array=prepared_parts
 	if _retain_part_candidates and not _world_part_box and world_start.x==world_limit.x and world_start.z==world_limit.z and CandidateGrid.supported_point(world_start) and world_limit.is_finite():
 		var grid:=_candidate_grid(instance,parts,root_pose)
 		if grid!=null:
@@ -186,9 +201,9 @@ func _parts_hit(parts: Array,world_start: Vector3,world_limit: Vector3,column: V
 		stats.triangle_tests+=int(hit.get("triangle_tests",0))
 		if not hit.available:return unavailable(str(hit.reason))
 		match str(hit.route):
-			"compiled-raw":stats.compiled_queries+=1
+			"compiled-raw","compiled-aabb-tree":stats.compiled_queries+=1
 			"gd-unmasked-trimesh":stats.gd_unmasked_queries+=1
-			"gd-aabb-mask":stats.gd_aabb_queries+=1
+			"gd-aabb-mask","gd-aabb-tree":stats.gd_aabb_queries+=1
 		if hit.hit:
 			best=M.values(Query.native(transform*Query.engine(hit.position)))
 			world_limit=Query.engine(best)
@@ -203,7 +218,55 @@ func _parts_hit(parts: Array,world_start: Vector3,world_limit: Vector3,column: V
 				ray_max=world_start.max(world_limit)
 	return {"available":true,"hit":best!=null,"position":best,"normal":normal}
 
+func begin_stock_scene(topology: RefCounted) -> bool:
+	if _stock_bsp==null:
+		_stock_bsp=StockBsp.new()
+	return _stock_bsp.bind(topology)
+
+func withdraw_stock_placement(id: int) -> void:
+	if _stock_bsp!=null:
+		_stock_bsp.erase(id)
+
+func admit_stock_placement(instance: Node3D) -> bool:
+	if _stock_bsp==null or not is_instance_valid(instance):
+		return false
+	var prepared := _stock_bsp.prepare_placement(instance)
+	if not prepared.available:
+		return false
+	var id := instance.get_instance_id()
+	if prepared.parts.is_empty() and instance.get("reference_graph")==null and not _stock_bsp._placement_order.has(id):
+		return true
+	if not _stock_bsp.publish(id,prepared.parts):
+		return false
+	var cleanup:=withdraw_stock_placement.bind(id)
+	if not instance.tree_exiting.is_connected(cleanup):
+		instance.tree_exiting.connect(cleanup,CONNECT_ONE_SHOT)
+	return true
+
+func admit_stock_reference(reference: Node3D, model: Node3D, bundle: Dictionary, pool) -> bool:
+	if _stock_bsp==null:
+		return false
+	var instance:=reference.get_parent()
+	while instance!=null:
+		var id:=instance.get_instance_id()
+		if _stock_bsp._placement_order.has(id):
+			if not _stock_bsp.add_reference(instance,reference,model,bundle,pool):
+				return false
+			var cleanup:=_stock_bsp.erase_reference.bind(id,reference.get_instance_id())
+			if not reference.tree_exiting.is_connected(cleanup):
+				reference.tree_exiting.connect(cleanup,CONNECT_ONE_SHOT)
+			return admit_stock_placement(instance)
+		instance=instance.get_parent()
+	return false
+
+func clear_stock_scene() -> void:
+	if _stock_bsp!=null:
+		_stock_bsp.clear()
+
 func trace(world,start: Array,end: Array) -> Dictionary:
+	if _stock_bsp!=null:
+		stats.rays+=1
+		return _stock_bsp.trace(start,end,_parts_hit)
 	# Native support mode1 visits the instantiated scene's static Part buckets.
 	# Standalone .wok/navigation height is a different owner; querying it here
 	# would add an unproved duplicate floor and change native scene tie order.
@@ -234,11 +297,13 @@ func trace(world,start: Array,end: Array) -> Dictionary:
 		world_start=Query.engine(start)
 		world_limit=Query.engine(limit)
 	var statics_began:=FrameProfile.begin()
-	var static_candidates: Array=statics.query(world_start,world_limit)
+	var retained_statics:=_retain_part_candidates and statics is SceneIndex
+	var static_candidates: Array=statics.support_candidates(world_start,world_limit) if retained_statics else statics.query(world_start,world_limit)
 	FrameProfile.finish("world_motion_support_static_index_ms",statics_began)
 	if statics_began>0:FrameProfile.count("count_motion_support_static_candidates",static_candidates.size())
 	for instance in static_candidates:
-		var hit:=_model_hit_engine(instance,start,limit,world_start,world_limit)
+		var index_entry: Dictionary=statics.entries.get(instance.get_instance_id(),{}) if retained_statics else {}
+		var hit:=_model_hit_engine(instance,start,limit,world_start,world_limit,index_entry)
 		if not hit.available:return hit
 		if hit.hit:
 			best=hit.position;limit=best;normal=hit.normal

@@ -1184,10 +1184,15 @@ func refresh_map(force: bool=false) -> void:
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
 		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins}); prepare_map_level(map_frame.level)
-	var pose: Array=actor().get("replicated",{}).get("position",[])
-	if pose.size()==3:
-		var board=area_map.board; board.point=map_point(pose,area)
-		var direction: Vector3=preload("res://systems/network_motion.gd").facing(actor().get("replicated",{}).get("orientation",[0,1,0]))
+	refresh_map_marker()
+
+func refresh_map_marker() -> void:
+	var received: Dictionary = actor().get("replicated", {})
+	var pose: Array = received.get("position", [])
+	if pose.size() == 3:
+		var board = area_map.board
+		board.point = map_point(pose, state.get("area", {}))
+		var direction: Vector3=preload("res://systems/network_motion.gd").facing(received.get("orientation",[0,1,0]))
 		board.heading=rad_to_deg(atan2(-direction.x,direction.y))
 		board.queue_redraw()
 func map_point(position: Array,area: Dictionary) -> Array:

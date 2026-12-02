@@ -4,6 +4,7 @@ const Polygon=preload("res://systems/native_data/polygon_hit.gd")
 const Kernel=preload("res://systems/native_render/particle_kernel.gd")
 var native_geometry: RefCounted
 var native_attempted:=false
+var native_aabb_compiled:=false
 # Support-only immutable view. Never replace the canonical masked owner.
 var native_support_geometry: RefCounted
 var native_support_attempted:=false
@@ -14,8 +15,13 @@ var native_support_reason:=""
 @export var planes:=PackedFloat32Array()
 @export var surface_types:=PackedInt32Array()
 @export var bounds:=AABB()
+@export var native_aabb_tree: Dictionary={}
+@export var native_aabb_authored:=false
 func configure(data: Dictionary,prepared: Dictionary={}) -> void:
 	native_geometry=null; native_attempted=false; bounds=AABB()
+	native_aabb_compiled=false
+	native_aabb_authored=data.has("native_aabb_tree")
+	native_aabb_tree=data.get("native_aabb_tree",{})
 	native_support_geometry=null; native_support_attempted=false
 	native_support_preparations=0; native_support_reason=""
 	vertices=data.vertices; indices=data.get("collision_indices",data.indices); planes=data.get("native_planes",PackedFloat32Array()); surface_types=data.get("native_surface_types",PackedInt32Array())
@@ -39,7 +45,12 @@ func prepare_native() -> RefCounted:
 		native_attempted=true
 		if Kernel.enabled() and not OS.get_cmdline_user_args().has("--scene-geometry=gd") and Kernel.available():
 			native_geometry=ClassDB.instantiate("NwnSceneGeometry")
-			var setup: Variant=native_geometry.call("dispatch",0,{"vertices":vertices,"indices":indices,"planes":planes,"types":surface_types})
+			var input := {"vertices":vertices,"indices":indices,"planes":planes,"types":surface_types}
+			if not native_aabb_tree.is_empty():
+				input.aabb_nodes=native_aabb_tree.nodes
+				input.aabb_bounds=native_aabb_tree.bounds
+			var setup: Variant=native_geometry.call("dispatch",0,input)
+			native_aabb_compiled=setup is bool and setup
 			if setup is Dictionary and setup.has("error"): push_error(str(setup.error)); native_geometry=null
 	return native_geometry
 func prepare_native_unmasked_support() -> RefCounted:

@@ -43,8 +43,11 @@ func bind(terrain: AreaStream, atlases: Dictionary, baked: bool) -> bool:
 		if not atlas is Texture2D:
 			return false
 		materials[id] = GrassMaterial.create(atlas, source.materials[id], baked)
+	var topology := terrain.stock_scene_bsp()
+	if topology == null:
+		return false
 	var scene_bins := SceneBins.new()
-	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height):
+	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height, topology):
 		return false
 	_uses_grass_order_api = RenderingServer.has_method(GRASS_ORDER_METHOD)
 	_terrain = weakref(terrain)
@@ -82,12 +85,15 @@ func set_legacy_lighting(program: Shader, lights: Legacy.Early) -> bool:
 	return true
 
 func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode: int, sort_xy: bool,
-		animate: Callable = Callable(), capture_ambient: bool = false) -> Dictionary:
+		animate: Callable = Callable(), capture_ambient: bool = false, capture_draw_rows: bool = true) -> Dictionary:
 	if not _current():
 		close()
 		return {"available": false, "reason": "area-retired"}
 	if mode == Geometry.DISABLED:
-		var result := {"available": true, "draws": _apply([])}
+		var draws := _apply([], null, capture_draw_rows)
+		var result := {"available": true, "draw_count": 0}
+		if capture_draw_rows:
+			result.draws = draws
 		if capture_ambient and _legacy_program == null:
 			var rows: Array = []
 			rows.make_read_only()
@@ -121,16 +127,19 @@ func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode:
 	Timing.count("count_stock_grass_draw_surfaces", surfaces.size())
 	var ambient_rows: Variant = [] if capture_ambient and _legacy_program == null else null
 	began = Timing.begin()
-	var draws := _apply(surfaces, ambient_rows)
+	var draws := _apply(surfaces, ambient_rows, capture_draw_rows)
 	Timing.finish("stock_grass_apply_ms", began)
-	var result := {"available": true, "draws": draws, "resident_candidates": admission.resident_candidates.size(),
+	var draw_count := surfaces.size()
+	var result := {"available": true, "draw_count": draw_count, "resident_candidates": admission.resident_candidates.size(),
 		"visible_bins": admission.visible.size()}
-	if ambient_rows != null and ambient_rows.size() == draws.size():
+	if capture_draw_rows:
+		result.draws = draws
+	if ambient_rows != null and ambient_rows.size() == draw_count:
 		ambient_rows.make_read_only()
 		result.ambient_rows = ambient_rows
 	return result
 
-func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
+func _apply(surfaces: Array, ambient_rows: Variant = null, capture_draw_rows: bool = true) -> Array:
 	var rendered := {}
 	var order := []
 	for ordinal in surfaces.size():
@@ -152,10 +161,14 @@ func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
 		if row.alpha != surface.attenuation:
 			instance.set_instance_shader_parameter(&"distance_alpha", surface.attenuation)
 			row.alpha = surface.attenuation
-		instance.show()
+		# Keep the mesh's own visibility separate from an ancestor's draw gate.
+		if not row.get("local_visible", false):
+			row.local_visible = true
+			instance.show()
 		rendered[key] = true
-		order.append({"material": surface.material_id, "bin": surface.bin_key, "ordinal": ordinal,
-			"alpha": surface.attenuation, "vertices": surface.vertex_count})
+		if capture_draw_rows:
+			order.append({"material": surface.material_id, "bin": surface.bin_key, "ordinal": ordinal,
+				"alpha": surface.attenuation, "vertices": surface.vertex_count})
 		if ambient_rows != null:
 			var ambient := _ambient_row(instance, _materials[surface.material_id], ordinal)
 			if not ambient.is_empty():
@@ -165,7 +178,9 @@ func _apply(surfaces: Array, ambient_rows: Variant = null) -> Array:
 			continue
 		var row: Dictionary = _draws[key]
 		if _bins.surface_resident(row.surface):
-			row.instance.hide()
+			if row.get("local_visible", true):
+				row.local_visible = false
+				row.instance.hide()
 		else:
 			_withdraw(row.instance)
 			_draws.erase(key)
@@ -211,10 +226,10 @@ func _advance_surface(surface: Bins.GrassSurface, mode: int, animate: Callable) 
 	began = Timing.begin()
 	var vertex_count := surface.vertex_count
 	var key := Vector3i(surface.bin_key.x, surface.bin_key.y, surface.material_id)
-	var row: Dictionary = _draws.get(key, {})
+	var row: Variant = _draws.get(key)
 	var mesh: ArrayMesh
 	var packed_layout := false
-	if row.get("surface") == surface:
+	if row != null and row.get("surface") == surface:
 		var instance: MeshInstance3D = row.instance
 		if is_instance_valid(instance):
 			mesh = instance.mesh as ArrayMesh
@@ -262,7 +277,8 @@ func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	var vertex_stride := RenderingServer.mesh_surface_get_format_vertex_stride(
 		mesh.surface_get_format(0), vertex_count) if mesh.get_surface_count() == 1 else 0
 	return {"surface": surface, "instance": instance, "mesh": mesh, "vertex_count": vertex_count,
-		"vertex_stride": vertex_stride, "position_revision": surface.position_revision, "ordinal": -1, "alpha": -1.0}
+		"vertex_stride": vertex_stride, "position_revision": surface.position_revision, "ordinal": -1, "alpha": -1.0,
+		"local_visible": false}
 
 func _withdraw(instance: MeshInstance3D) -> void:
 	instance.hide()

@@ -2,6 +2,7 @@ extends RefCounted
 # Collision-only original ASCII PWK/DWK. Physical transforms carry between
 # trimeshes as in the original readers; decorative empty resources are valid.
 const Tile=preload("res://systems/native_data/tile_surface.gd")
+const Trig = preload("res://systems/native_data/stock_collision_trig.gd")
 var failure:=""
 func reject(reason: String) -> Dictionary: failure=reason; return {}
 func parse(bytes: PackedByteArray,door: bool=false) -> Dictionary:
@@ -28,8 +29,16 @@ func parse(bytes: PackedByteArray,door: bool=false) -> Dictionary:
 			offset=Vector3(float(tokens[1]),float(tokens[2]),float(tokens[3]))
 		elif tokens[0]=="orientation":
 			if tokens.size()<5: return reject("Truncated walkmesh orientation")
-			var axis:=Vector3(float(tokens[1]),float(tokens[2]),float(tokens[3])); var angle:=float(tokens[4]); var half:=Tile.f(angle*Tile.f(0.5)); var unit:=axis.normalized()*Tile.f(sin(half))
-			q=[Tile.f(cos(half)),unit.x,unit.y,unit.z] if axis.length_squared()>0 else [1.0,0.0,0.0,0.0]
+			var axis_tokens: Array = [Tile.f(float(tokens[1])),Tile.f(float(tokens[2])),Tile.f(float(tokens[3]))]
+			var angle := Tile.f(float(tokens[4]))
+			if not Vector3(axis_tokens[0],axis_tokens[1],axis_tokens[2]).is_finite() or not is_finite(angle) or absf(angle) >= 1000000:
+				return reject("Original object walkmesh orientation is invalid")
+			q = [1.0,0.0,0.0,0.0]
+			if axis_tokens != [0.0,0.0,0.0]:
+				var axis := Tile.normalize(axis_tokens)
+				var half := Tile.f(angle * 0.5)
+				var sine := Trig.sin32(half)
+				q = [Trig.cos32(half),Tile.f(axis[0]*sine),Tile.f(axis[1]*sine),Tile.f(axis[2]*sine)]
 		elif tokens[0] in ["verts","vertices","faces"]:
 			if tokens.size()!=2 or not tokens[1].is_valid_int() or int(tokens[1])<0 or int(tokens[1])>2000000: return reject("Invalid object walkmesh section count")
 			var faces:=tokens[0]=="faces"

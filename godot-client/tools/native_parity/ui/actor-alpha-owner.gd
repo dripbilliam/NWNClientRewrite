@@ -10,6 +10,15 @@ var models: Dictionary={}
 var endpoints: Array=[]
 var closed:=false
 var failure:=""
+const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
+var _visibility_models: Array = []
+var _visibility_models_dirty := false
+var _visibility_opacity_run := State.OpacityRun.new()
+var _visibility_opacity_models: Array[State] = []
+var _visibility_opacity_ends := PackedInt32Array()
+var visibility_opacity_calls := 0
+var visibility_opacity_writes := 0
+
 static func primary_model_indices(pieces: Array) -> Array[int]:
 	var result: Array[int]=[]
 	for index in pieces.size():
@@ -25,7 +34,9 @@ static func primary_model_indices(pieces: Array) -> Array[int]:
 	return result
 func begin_model(model_index: int) -> bool:
 	if closed or model_index<0:return false
-	if not models.has(model_index):models[model_index]=State.new()
+	if not models.has(model_index):
+		models[model_index]=State.new()
+		_visibility_models_dirty = true
 	return true
 func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
 	if closed or not is_instance_valid(mesh) or model_index<0:return false
@@ -67,13 +78,72 @@ func set_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colo
 	for index in model_indices:
 		if not index is int or not models.has(index):return false
 		selected.append(models[index])
-	for state in selected:
-		if closed or not state.set_alpha(value,gob_flag18,colour_shift):return false
+	if selected.is_empty(): return true
+	var word := Alpha.word(value)
+	return _apply_alpha_word(selected, word, Alpha.scalar(word), gob_flag18, colour_shift)
+
+func set_visibility_fade_word(word: int) -> bool:
+	if closed or models.is_empty() or word < 0 or word > Alpha.UINT32_MAX: return false
+	if _visibility_models_dirty:
+		_visibility_models = models.values()
+		_visibility_models_dirty = false
+	# One reveal word drives the whole installed entity. If a callback enrolls
+	# another model, the next publication takes a fresh ordered roster.
+	var value := Alpha.scalar(word)
+	if not is_finite(value): return false
+	var material_script: Script
+	if value >= 0.000001 and value < 1.0 and _visibility_models.size() > 1:
+		material_script = State.opacity_material_script()
+	if material_script == null:
+		return _apply_alpha_word(_visibility_models,word,value,false,true)
+	for state: State in _visibility_models:
+		if state.can_stage_visibility_opacity(word) \
+				and _visibility_opacity_run.collect(state, material_script, state.revision, state.revision):
+			_visibility_opacity_models.append(state)
+			_visibility_opacity_ends.append(_visibility_opacity_run.materials.size())
+			continue
+		# Do not prepare anything past a Gob that can invoke observers.
+		# Its callbacks can change the next Gob's materials or whole actor.
+		if not _flush_visibility_opacity(word, value) or closed or not state.apply_alpha_word(word,value):
+			return false
+	return _flush_visibility_opacity(word, value)
+
+func _flush_visibility_opacity(word: int, value: float) -> bool:
+	if _visibility_opacity_models.is_empty(): return true
+	var values := _visibility_opacity_run.submit(value, 1)
+	if values.is_empty():
+		# Discard scratch before entering the ordinary owner. A synchronous
+		# callback can publish a replacement roster on the same actor.
+		var retry := _visibility_opacity_models
+		_visibility_opacity_models = []
+		_visibility_opacity_ends.clear()
+		_visibility_opacity_run.materials.clear()
+		return _apply_alpha_word(retry,word,value,false,true)
+	var first := 0
+	for at in _visibility_opacity_models.size():
+		var state := _visibility_opacity_models[at]
+		state.commit_unobserved_visibility_opacity(word,value)
+		var end := _visibility_opacity_ends[at]
+		for index in range(first,end):
+			_visibility_opacity_run.materials[index].commit_actor_opacity_run(values[index],state.revision)
+		first = end
+	visibility_opacity_calls += 1
+	visibility_opacity_writes += values.size()
+	_visibility_opacity_models.clear()
+	_visibility_opacity_ends.clear()
+	_visibility_opacity_run.materials.clear()
 	return true
+
+func _apply_alpha_word(selected: Array, word: int, value: float, gob_flag18: bool, colour_shift: bool) -> bool:
+	if not is_finite(value): return false
+	for state in selected:
+		if closed or not state.apply_alpha_word(word, value, gob_flag18, colour_shift): return false
+	return true
+
 func snapshot() -> Dictionary:
 	var states: Dictionary={}
 	for index in models:states[index]=models[index].snapshot()
-	return {"enabled":true,"closed":closed,"models":states,"endpoints":endpoints.size(),"failure":failure,"attachment_propagation":"explicit model list; native child flag mapping pending","generic_static_support":false}
+	return {"enabled":true,"closed":closed,"models":states,"endpoints":endpoints.size(),"failure":failure,"visibility_opacity_calls":visibility_opacity_calls,"visibility_opacity_writes":visibility_opacity_writes,"attachment_propagation":"explicit model list; native child flag mapping pending","generic_static_support":false}
 func set_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:
 	if closed or channel<0 or channel>=5 or value!=null and State.vector_input(value)==null:return false
 	var selected: Array=[]
@@ -98,3 +168,5 @@ func close() -> void:
 	for endpoint in endpoints:endpoint.close()
 	for state in models.values():state.close()
 	endpoints.clear();models.clear()
+	_visibility_models = []
+	_visibility_models_dirty = false

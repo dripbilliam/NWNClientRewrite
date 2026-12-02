@@ -35,6 +35,6 @@ test('repeated create alone and a rejected transaction do not retire a retained 
 });
 test('actual host uses the same production disclosure tagger tested by the pipeline',()=>{
  const host=fs.readFileSync(new URL('../godot-client/tools/native-session-host.cjs',import.meta.url),'utf8');
- assert.match(host,/objects:\[\.\.\.session\.world\.registry\.objects\.values\(\)\]\.map\(object=>session\.world\.entityDisclosures\.transportRow\(object,\{\.\.\.rawCombat\.object\(object\),nativeActorNameState:session\.world\.nativeActorNameTransport\(object\)\}\)\)/);
+ assert.match(host,/project:object=>world\.entityDisclosures\.transportRow\(object,\{\.\.\.rawCombat\.object\(object\),nativeActorNameState:world\.nativeActorNameTransport\(object\),nativeClockOwner:world\.nativeClockOwnerTransport\(object\)/);
  assert.match(host,/actorNameHistory:session\.world\.nativeActorNameHistory\(\)/);
 });

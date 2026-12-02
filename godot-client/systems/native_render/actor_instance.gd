@@ -593,6 +593,9 @@ func set_animation(code: int,speed: float=1.0,loop: Variant=null) -> void:
 	if is_instance_valid(rigs): rigs.set_playback(object_id,code,speed,loop)
 func set_renderer_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colour_shift: bool=true) -> bool:
 	return not retired and actor_alpha!=null and actor_alpha.set_alpha(value,model_indices,gob_flag18,colour_shift)
+func set_renderer_visibility_fade_word(word: int) -> bool:
+	return not retired and actor_alpha != null and actor_alpha.set_visibility_fade_word(word)
+
 func renderer_alpha_model_indices() -> Array[int]:
 	return renderer_alpha_primary_models.duplicate() if not retired else []
 func set_renderer_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:

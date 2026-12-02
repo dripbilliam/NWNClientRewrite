@@ -47,9 +47,9 @@ import {mapPinClickRequest,mapNoteRequest} from '../src/network_map_input.js';
 import {partyRequest,playerListGuiRequest} from '../src/network_party_input.js';
 import {scriptTargetSelectionRequest,scriptTargetAllowed} from '../src/network_script_targeting.js';
 import {satisfiesNativeBuild} from '../src/network_build.js';
-import {driveControlRequest,abortDriveRequest,driveOrientationRequest} from '../src/network_player_requests.js';
+import {driveControlRequest,validateDriveControlRequest,abortDriveRequest,driveOrientationRequest} from '../src/network_player_requests.js';
 import {examineRequest,cancelActionRequest} from '../src/network_player_requests.js';
-import {walkToWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
+import {walkToWaypointRequest,groupWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
 
 // Application admission/presentation owner, distinct from the reliable peer.
 // Area-ready is acknowledged by the renderer after loading, never by a timer.
@@ -65,12 +65,12 @@ export class NetworkGameSession extends EventEmitter {
  #dmObjectDebug = null;
  #ordinaryConnection = false;
 
- constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits}){
+ constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits,stockMovementSequence=false}){
   super();loginWaypointResponse(loginWaypoint);this.loginWaypoint=loginWaypoint;this.deviceEchoReplies=0;this.loginWaypointRequests=0;this.tlkOverrideMessages=0;Object.assign(this,{peer,identity,build,resources,language,openModule,onDiagnostic,decodeMessage,loadRules});
   this.devicePropertyDelivery=Promise.resolve();
   this.uiScaleDevice={encode:uiScaleDeviceProperty};
   this.chatSwearFilterDevice={encode:chatSwearFilterDeviceProperty};
-  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d),onDebugAssert:site=>this.#publishDebugAssert(site),gameObjectCacheBits});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
+  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d),onDebugAssert:site=>this.#publishDebugAssert(site),gameObjectCacheBits});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.stockMovementSequence=stockMovementSequence===true;this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
   resources.setProgress?.(progress=>{if(!this.closed){this.resourceProgress=progress;this.publish();}});
   this.serverInfo=serverInfo;this.localVaultAllowed=localVaultAllowed;this.serverCharacters=[];this.characterListGeneration=0;
   this.portalTransfer=new NetworkPortalTransfer(this,{prepare:preparePortal,timeout:portalTimeoutMs});
@@ -921,7 +921,18 @@ export class NetworkGameSession extends EventEmitter {
   // slot fit, ownership transfer, stack split, equip or drop is performed.
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
- async interact({areaId,areaGeneration,targetId,action,run=true,position=null}){
+ movementSequenceFor(actor,provided,owner){
+  if(!this.stockMovementSequence)return ((this.movementSequences.get(actor.id)??0)+1)&255;
+  const current=this.world.nativeClockOwnerTransport(actor);
+  if(!Number.isInteger(provided)||provided<0||provided>255||!owner||current?.physicalCurrent!==true||
+   owner.connection!==current.connection||owner.epoch!==current.epoch||owner.physicalToken!==current.physicalToken)
+   throw new Error('Movement sequence belongs to an old controlled creature');
+  return provided;
+ }
+ rememberMovementSequence(actor,sequence){
+  if(!this.stockMovementSequence)this.movementSequences.set(actor.id,sequence);
+ }
+ async interact({areaId,areaGeneration,targetId,action,run=true,position=null,sequence:providedSequence,sequenceOwner,clientPath=false,fractional=0}){
   const actor=this.controlledActor(areaId,areaGeneration);
   const target=this.world.registry.get(targetId),ownedItem=action==='object.use'&&target?.objectType===6&&target.inventoryLocation?.ownerId===actor.id;
   if(!target||!ownedItem&&target.areaId!==areaId||target.replicationRemoved)throw new Error('Native interaction target is unavailable');
@@ -938,9 +949,10 @@ export class NetworkGameSession extends EventEmitter {
    // passes it at1406f0cf3 to ground input1406f3650, and its waypoint sender
    //1407c0970 retains that target. Walking into the polygon without this ID
    // does not request the server's transition action.
-   const sequence=((this.movementSequences.get(actor.id)??0)+1)&255;
-   this.movementSequences.set(actor.id,sequence);
-   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
+   const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   if(this.stockMovementSequence&&typeof clientPath!=='boolean')throw new Error('Invalid native waypoint request');
+   this.rememberMovementSequence(actor,sequence);
+   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run:waypointRuns(actor,run),clientPath:this.stockMovementSequence&&clientPath,fractional:this.stockMovementSequence?fractional:0});
   }else if(action==='door.open'||action==='door.close'){
    if(target.objectType!==10)throw new Error('Native door target is unavailable');
    packet=doorActionRequest({targetId,action:action==='door.open'?21:22});
@@ -957,28 +969,53 @@ export class NetworkGameSession extends EventEmitter {
   else throw new Error('Native interaction request is not implemented');
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
- async walkTo({areaId,areaGeneration,position,run=true}){
-  const actor=this.controlledActor(areaId,areaGeneration),{id}=actor;
-  // Client initializer1407fb4b2 zeroes sequence2d2/last-sent2d3. Ground
-  // input1406f3650 increments the BYTE before calling the packet sender.
-  const sequence=((this.movementSequences.get(id)??0)+1)&255;
-  const packet=walkToWaypointRequest({areaId,position,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
-  // No client-computed path is advertised: authoritative updates own motion.
-  // Sequence is presentation/request state, never a new object identity.
-  this.movementSequences.set(id,sequence);await this.peer.sendGameMessage(packet);return{sequence};
+ async walkTo({areaId,areaGeneration,position,run=true,sequence:providedSequence,sequenceOwner,clientPath=false,fractional=0}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+  if(this.stockMovementSequence&&typeof clientPath!=='boolean')throw new Error('Invalid native waypoint request');
+  const packet=walkToWaypointRequest({areaId,position,sequence,run:waypointRuns(actor,run),clientPath:this.stockMovementSequence&&clientPath,fractional:this.stockMovementSequence?fractional:0});
+  this.rememberMovementSequence(actor,sequence);
+  await this.peer.sendGameMessage(packet);return{sequence};
  }
- async keyboardMove({areaId,areaGeneration,actorId,operation,position,heading,flags,transmit=true}){
+ async walkGroup({areaId,areaGeneration,position,run=false,selectionIds,sequence:providedSequence,sequenceOwner,fractional=0,targetId=OBJECT_INVALID}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(!this.stockMovementSequence||!Array.isArray(selectionIds)||!selectionIds.length||
+   !selectionIds.every(id=>Number.isInteger(id)&&id>=0&&id<=0xffffffff))
+   throw new Error('Native group movement requires current selected objects');
+  const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+  const dm=this.world.gameMasterPermission?.permission===1&&this.#hasAdmittedDmRole();
+  const recipients=selectionIds.filter(id=>{
+   const target=this.world.registry.get(id);
+   if(target?.objectType!==5||target.areaId!==areaId||target.replicationRemoved||target.destroyed)return false;
+   const takesCommands=target.replicated?.takesCommands;
+   return takesCommands===true||takesCommands===undefined&&dm;
+  });
+  const packet=groupWaypointRequest({areaId,position,run,sequence,fractional,targetId,recipients});
+  await this.peer.sendGameMessage(packet);return{sent:true,sequence};
+ }
+ async keyboardMove({areaId,areaGeneration,actorId,operation,position,heading,flags,transmit=true,sequence:providedSequence,sequenceOwner}){
   const actor=this.controlledActor(areaId,areaGeneration);
   if(actor.id!==actorId)throw new Error('Keyboard input belongs to an old controlled creature');
   let packet,sequence;
   if(operation==='drive'){
    if(typeof transmit!=='boolean')throw new Error('Invalid native drive transmission flag');
-   sequence=((this.movementSequences.get(actor.id)??0)+1)&255;
-   packet=driveControlRequest({areaId,position,heading,flags,sequence});this.movementSequences.set(actor.id,sequence);
+   if(this.stockMovementSequence&&!transmit)throw new Error('Native local drive previews reserve movement without transport');
+   sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   const request={areaId,position,heading,flags,sequence};
+   if(!transmit){
+    validateDriveControlRequest(request);
+    this.rememberMovementSequence(actor,sequence);
+    return{sent:false,sequence};
+   }
+   packet=driveControlRequest(request);
+   this.rememberMovementSequence(actor,sequence);
+  }else if(operation==='ready-waypoint'&&this.stockMovementSequence){
+   sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   packet=walkToWaypointRequest({areaId,position,sequence,run:false});
   }else if(operation==='stop')packet=abortDriveRequest();
   else if(operation==='turn')packet=driveOrientationRequest({orientation:position});
   else throw new Error('Invalid native keyboard operation');
-  if(operation!=='drive'||transmit)await this.peer.sendGameMessage(packet);return{sent:operation!=='drive'||transmit,...(sequence===undefined?{}:{sequence})};
+  await this.peer.sendGameMessage(packet);return{sent:true,...(sequence===undefined?{}:{sequence})};
  }
  exportCharacter(){
   if(this.closed||!['playing','area-loading'].includes(this.phase)||!this.characterConfirmed||!this.persistCharacter)throw new Error('Native character export is unavailable');

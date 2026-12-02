@@ -508,6 +508,24 @@ func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory
 	if is_instance_valid(gui_panel_access): gui_panel_access.observe_header(header.get("ui",{}).get("guiPanelAccess"))
 	barter.set_world(epoch,area,controlled,text.objects,header.get("ui",{}).get("barter",{}))
 	examine_skin.sync()
+func mirror_world_movement(epoch: int, area: int, rows: Array) -> void:
+	if epoch != generation or area != area_id: return
+	var controlled_pose_changed := false
+	for row in rows:
+		var id := int(row.id)
+		var known: Dictionary = text.objects.get(id, {})
+		if known.is_empty() or known.get("clientKnownLifetime") != row.clientKnownLifetime: continue
+		if id == controlled_id:
+			var before: Dictionary = known.get("replicated", {})
+			var after: Dictionary = row.replicated
+			controlled_pose_changed = controlled_pose_changed or before.get("position") != after.get("position") \
+				or before.get("orientation") != after.get("orientation")
+		text.objects[id] = row
+		if is_instance_valid(inventory) and is_same(inventory.objects.get(id), known):
+			inventory.objects[id] = row
+	if controlled_pose_changed and is_instance_valid(desktop) and desktop.area_map.wanted:
+		desktop.refresh_map_marker()
+
 func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	if epoch!=generation or area!=area_id: return
 	if inventory_revealed() and controlled_id!=controlled:

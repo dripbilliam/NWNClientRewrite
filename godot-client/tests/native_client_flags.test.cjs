@@ -2,40 +2,66 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawnSync}=require('node:child_process');
 const flags=require('../tools/native-client-flags.cjs'),proof=require('../tools/native-feature-manifest.cjs');
 const project=path.resolve(__dirname,'..');
-test('ordinary preserves engine and native selection; loading is independent',()=>{
+const optimizedFlags=require('../systems/native_data/client_feature_registry.json').normalGameplayDefaults.acceptedNativeBundle.flags;
+const standard='--performance-runtime=standard';
+
+test('ordinary gameplay selects optimized rendering independently of loading options',()=>{
  const ordinary=flags.resolvePerformanceOptions([]),streamed=flags.resolvePerformanceOptions(['--loading-pipeline=merged','--native-draw-cache=prepared']);
- assert.equal(ordinary.runtime,'standard');assert.equal(ordinary.renderThread,'default');assert.deepEqual(ordinary.engineArguments,[]);assert.deepEqual(ordinary.nativeArguments,[]);assert.deepEqual(ordinary.requested['drive-collision'],{value:'indexed',explicit:false});
- assert.deepEqual(flags.resolvePerformanceOptions(['--drive-collision=legacy']).nativeArguments,['--drive-collision=legacy']);assert.deepEqual(flags.resolvePerformanceOptions(['--drive-collision=legacy']).requested['drive-collision'],{value:'legacy',explicit:true});
- assert.deepEqual(streamed.requested,ordinary.requested);assert.deepEqual(streamed.engineArguments,[]);
+ assert.equal(ordinary.runtime,'verified-native');
+ assert.equal(ordinary.renderThread,'separate');
+ assert.deepEqual(ordinary.engineArguments,['--render-thread','separate']);
+ assert.deepEqual(ordinary.nativeArguments,['--light-input-registry=builtin','--profile=false',...optimizedFlags]);
+ assert.equal(ordinary.renderCore.enabled,true);
+ assert.deepEqual(ordinary.requested['drive-collision'],{value:'indexed',explicit:false});
+ const legacy=flags.resolvePerformanceOptions([standard,'--drive-collision=legacy']);
+ assert.deepEqual(legacy.nativeArguments,['--drive-collision=legacy']);
+ assert.deepEqual(legacy.requested['drive-collision'],{value:'legacy',explicit:true});
+ assert.deepEqual(streamed.requested,ordinary.requested);
+ assert.deepEqual(streamed.nativeArguments,ordinary.nativeArguments);
+ assert.deepEqual(streamed.engineArguments,ordinary.engineArguments);
 });
+
 test('explicit runtime/thread/owners reach distinct engine and native arguments',()=>{
  const result=flags.resolvePerformanceOptions(['--performance-runtime=verified-native','--render-thread=separate','--drive-collision=indexed','--light-input-registry=builtin']);
- assert.equal(result.runtime,'verified-native');assert.deepEqual(result.engineArguments,['--render-thread','separate']);assert.deepEqual(result.nativeArguments,['--drive-collision=indexed','--light-input-registry=builtin']);
- assert(Object.values(result.requested).filter(row=>row.explicit).length===4);
+ assert.equal(result.runtime,'verified-native');
+ assert.deepEqual(result.engineArguments,['--render-thread','separate']);
+ assert.deepEqual(result.nativeArguments,['--drive-collision=indexed','--light-input-registry=builtin','--profile=false',...optimizedFlags]);
+ assert.equal(Object.values(result.requested).filter(row=>row.explicit).length,4);
+ const conservative=flags.resolvePerformanceOptions([standard]);
+ assert.equal(conservative.runtime,'standard');
+ assert.equal(conservative.renderCore.enabled,false);
+ assert.deepEqual(conservative.nativeArguments,[]);
 });
+
 test('profile policy can explicitly override saved preferences without changing other settings',()=>{
- assert.deepEqual(flags.resolvePerformanceOptions(['--detailed-profiling=off']).nativeArguments,['--profile=false']);
- assert.deepEqual(flags.resolvePerformanceOptions(['--detailed-profiling=on']).nativeArguments,['--profile=true']);
+ assert.deepEqual(flags.resolvePerformanceOptions([standard,'--detailed-profiling=off']).nativeArguments,['--profile=false']);
+ assert.deepEqual(flags.resolvePerformanceOptions([standard,'--detailed-profiling=on']).nativeArguments,['--profile=true']);
+ const ordinary=flags.resolvePerformanceOptions(['--detailed-profiling=on']);
+ assert.deepEqual(ordinary.nativeArguments,['--light-input-registry=builtin','--profile=true',...optimizedFlags]);
  assert.throws(()=>flags.resolvePerformanceOptions(['--native-profile','--detailed-profiling=off']));
 });
+
 test('world snapshot preparation is a managed normal-launch selector with explicit script rollback',()=>{
  const ordinary=flags.resolvePerformanceOptions([]);
  assert.deepEqual(ordinary.requested['world-snapshot-preparation'],{value:'script',explicit:false});
- assert.deepEqual(ordinary.nativeArguments,[]);
+ assert(!ordinary.nativeArguments.some(value=>value.startsWith('--world-snapshot-preparation=')));
  const definition=flags.catalogue().features.find(row=>row.name==='world-snapshot-preparation');
  assert.equal(definition.target,'native');assert.equal(definition.default,'script');assert.deepEqual(definition.choices,['script','workers']);assert.equal(definition.forwarder,'performance');assert.equal(definition.powershell,'WorldSnapshotPreparation');
  for(const value of ['script','workers']){
   const args=['--world-snapshot-preparation='+value],result=flags.resolvePerformanceOptions(args);
-  assert.deepEqual(result.nativeArguments,args);assert.deepEqual(result.requested['world-snapshot-preparation'],{value,explicit:true});
+  assert.deepEqual(result.nativeArguments,['--light-input-registry=builtin',...args,'--profile=false',...optimizedFlags]);
+  assert.deepEqual(result.requested['world-snapshot-preparation'],{value,explicit:true});
   assert.equal(flags.validateHostOptions(args).values['world-snapshot-preparation'],value);
   assert.equal(flags.parseManagedOptions(args,{native:true}).values['world-snapshot-preparation'],value);
-  assert.deepEqual(result.engineArguments,[]);assert.equal(result.runtime,'standard');
+  assert.deepEqual(result.engineArguments,ordinary.engineArguments);
+  assert.equal(result.runtime,ordinary.runtime);
  }
  for(const args of [['--world-snapshot-preparation'],['--world-snapshot-preparation=worker'],['--world-snapshot-preparation=true'],['--world-snapshot-preparation=workers','--world-snapshot-preparation=script'],['--world-snapshop-preparation=workers']])assert.throws(()=>flags.validateHostOptions(args),args.join(' '));
- const combined=flags.resolvePerformanceOptions(['--world-snapshot-preparation=workers','--drive-collision=legacy','--light-input-registry=builtin','--detailed-profiling=off']);
+ const combined=flags.resolvePerformanceOptions([standard,'--world-snapshot-preparation=workers','--drive-collision=legacy','--light-input-registry=builtin','--detailed-profiling=off']);
  assert.deepEqual(combined.nativeArguments,['--drive-collision=legacy','--light-input-registry=builtin','--world-snapshot-preparation=workers','--profile=false']);
  assert.equal(flags.catalogue().features.filter(row=>row.name==='world-snapshot-preparation').length,1);
 });
+
 test('entry commit can explicitly select the synchronous comparison and rollback route',()=>{
  const ordinary=flags.resolvePerformanceOptions([]);
  assert.deepEqual(ordinary.requested['entry-commit'],{value:'staged',explicit:false});

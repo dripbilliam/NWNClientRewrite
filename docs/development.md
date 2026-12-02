@@ -12,6 +12,8 @@ npm install
 .\godot-client\join-native.ps1
 ```
 
+Normal gameplay selects the verified Core E executable and movement DLL. The native binaries are local build artifacts. A development checkout without that exact pair can launch with `.\godot-client\join-native.ps1 -PerformanceRuntime standard`.
+
 The normal client opens Main Menu without joining a server. For the existing owned-local development profile, use `.\godot-client\join-local.ps1`. Its install/profile assumptions are workspace-specific; this is not a standalone release package.
 
 `npm start` builds/opens the preserved Electron reference client. It is not the primary frontend.

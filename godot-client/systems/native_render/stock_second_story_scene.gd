@@ -141,12 +141,10 @@ func _admit(index: int, placement_id: int, candidates: Dictionary) -> void:
 	if world == null or world.terrain.instances.get(index) == null or world.terrain.instances[index].get_instance_id() != placement_id:
 		return
 	if _bsp == null:
-		var area: Dictionary = world.terrain.definition
-		var candidate_bsp := Bsp.new()
-		if not candidate_bsp.build(area.get("width"), area.get("height"), 5, 10.0).available:
+		_bsp = world.terrain.stock_scene_bsp()
+		if _bsp == null:
 			_blocked[index] = placement_id
 			return
-		_bsp = candidate_bsp
 	var fitted := {}
 	for part_id: int in candidates:
 		var bounds: PackedVector3Array = candidates[part_id]

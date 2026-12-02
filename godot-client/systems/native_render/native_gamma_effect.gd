@@ -137,6 +137,8 @@ var midpoint_output: RID
 var midpoint_passes:=0
 var midpoint_uploads:=0
 var uploaded_frame:=PackedByteArray()
+# Render-thread validity for the current uploaded bytes and midpoint resources.
+var midpoint_result_mask:=-1
 var cpu_midpoint_enabled:=OS.get_environment("NWN71_CPU_MIDPOINT")=="1"
 var cpu_tone_bytes:=PackedByteArray()
 var prewarm_enabled:=OS.get_environment("NWN71_GAMMA_PREWARM")=="1"
@@ -321,6 +323,8 @@ func prepare_tone() -> bool:
 
 func prepare_midpoint() -> bool:
 	if midpoint_output.is_valid():return cpu_midpoint_enabled or midpoint_binding.is_valid()
+	uploaded_frame=PackedByteArray()
+	midpoint_result_mask=-1
 	if cpu_midpoint_enabled:
 		midpoint_output=rd.storage_buffer_create(16)
 		if not midpoint_output.is_valid():fail("Native CPU midpoint output storage creation failed");return false
@@ -465,7 +469,6 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	if ldr and transfer_only:return
 	if not prepare(tonal,ldr):return
 	if tonal and buffers.get_view_count()!=1:fail("Native postprocess scene inputs require one camera view");return
-	var changed:=false
 	var spatial := tonal and (with_dof or uses_spatial_buffers(options)) and (ldr_failure.is_empty() if ldr else spatial_failure.is_empty())
 	if spatial and not prepare_spatial(with_dof,ldr):
 		if ldr:record_ldr_failure("Native LDR spatial postprocess pipeline creation failed")
@@ -474,10 +477,11 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	if tonal:
 		var bytes:=tone_bytes if cpu_midpoint_enabled else frame.to_byte_array()
 		if cpu_midpoint_enabled and bytes.size()!=16:fail("Native CPU midpoint packet is missing");return
-		changed=bytes!=uploaded_frame
-		if changed:
+		if bytes!=uploaded_frame:
 			rd.buffer_update(midpoint_output if cpu_midpoint_enabled else midpoint_input,0,bytes.size(),bytes)
-			uploaded_frame=bytes;state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
+			uploaded_frame=bytes
+			midpoint_result_mask=-1
+			state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
 	var push:=PackedFloat32Array([value,1.0 if retail else 0.0,float(mask),1.0 if transfer_only else 0.0]).to_byte_array()
 	var program_kind:="tone" if tonal else "gamma"
 	var program: RID=ldr_programs[program_kind].shader if ldr else (tone_shader if tonal else shader)
@@ -522,8 +526,10 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			rd.compute_list_bind_uniform_set(list, spatial_binding.copy, 0)
 			rd.compute_list_dispatch(list, groups.x, groups.y, 1)
 			rd.compute_list_add_barrier(list)
-		if tonal and not cpu_midpoint_enabled and (mask&4 or changed):
+		# The 1x1 shader reads only the input buffer and the effective feature mask.
+		if tonal and not cpu_midpoint_enabled and midpoint_result_mask!=mask:
 			rd.compute_list_bind_compute_pipeline(list,midpoint_pipeline);rd.compute_list_bind_uniform_set(list,midpoint_binding,0);rd.compute_list_set_push_constant(list,push,push.size());rd.compute_list_dispatch(list,1,1,1);rd.compute_list_add_barrier(list)
+			midpoint_result_mask=mask
 			state_lock.lock();midpoint_passes+=1;state_lock.unlock()
 		var draw_pipeline: RID
 		if ldr:
@@ -565,7 +571,9 @@ func _release(_held: RefCounted) -> void:
 	if shader.is_valid(): rd.free_rid(shader); shader=RID()
 	for resource in [midpoint_binding,tone_pipeline,midpoint_pipeline,tone_shader,midpoint_shader,midpoint_input,midpoint_output,spatial_pipeline,copy_pipeline,spatial_shader,copy_shader,depth_sampler,dof_pipeline,dof_shader,dof_sampler]:
 		if resource.is_valid():rd.free_rid(resource)
-	midpoint_binding=RID();tone_pipeline=RID();midpoint_pipeline=RID();tone_shader=RID();midpoint_shader=RID();midpoint_input=RID();midpoint_output=RID();uploaded_frame=PackedByteArray()
+	midpoint_binding=RID();tone_pipeline=RID();midpoint_pipeline=RID();tone_shader=RID();midpoint_shader=RID();midpoint_input=RID();midpoint_output=RID()
+	uploaded_frame=PackedByteArray()
+	midpoint_result_mask=-1
 func close() -> void:
 	state_lock.lock(); var was_closed:=closed; closed=true; state_lock.unlock()
 	if was_closed: return

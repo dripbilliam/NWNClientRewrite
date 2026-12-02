@@ -2,6 +2,7 @@ extends RefCounted
 # Original finite-vector input plan6ea9e0 and mode2 path search7fdeb0.
 # Callers supply native collision; this class never changes server state.
 const Motion=preload("res://systems/network_motion.gd")
+const Trig = preload("res://systems/native_data/stock_collision_trig.gd")
 static func native_normalized(v: Vector3) -> Vector3:
 	var square:=Motion.f(Motion.f(Motion.f(v.x*v.x)+Motion.f(v.y*v.y))+Motion.f(v.z*v.z))
 	if square>=Motion.f(0.99999) and square<=Motion.f(1.00001): return v
@@ -12,7 +13,7 @@ static func dot(a: Vector3,b: Vector3) -> float:
 static func turn(vector: Vector3,flags: int) -> Vector3:
 	if (flags&48)==0: return vector
 	var angle:=Motion.f(Motion.f(30.0 if flags&16 else -30.0)*Motion.f(0.017453292))
-	var c:=Motion.f(cos(angle)); var s:=Motion.f(sin(angle))
+	var c:=Trig.cos32(angle); var s:=Trig.sin32(angle)
 	return Motion.normalized32(Vector3(Motion.f(Motion.f(vector.x*c)-Motion.f(vector.y*s)),Motion.f(Motion.f(vector.x*s)+Motion.f(vector.y*c)),0))
 static func wire_facing(heading: int) -> Vector3:
 	var angle:=(heading/10.0)*0.01745329238474369
@@ -30,8 +31,9 @@ static func plan(position: Vector3,orientation: Vector3,walk_rate: float,run_rat
 	var facing:=turn(orientation,flags)
 	if flags&48: vector=turn(vector,flags)
 	return {"target":position+Motion.normalized32(vector)*distance,"facing":facing,"animation":animation,"factor":1.0}
-static func path(from: Vector3,target: Vector3,render: Vector3,clear: Callable) -> Dictionary:
+static func path(from: Vector3,target: Vector3,render: Vector3,clear: Callable,mode: int=2) -> Dictionary:
 	if clear.call(from,target): return {"target":target,"factor":1.0}
+	if mode == 0: return {}
 	var fraction:=Motion.f(0.5); var step:=Motion.f(0.25); var best: Variant=null
 	while true:
 		var point:=from+(target-from)*fraction

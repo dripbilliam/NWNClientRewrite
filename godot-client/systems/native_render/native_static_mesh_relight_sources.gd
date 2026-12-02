@@ -1,6 +1,7 @@
 extends Node
 
 const Relight := preload("res://systems/native_render/native_static_mesh_relight.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
 const Publication := preload("res://systems/native_render/native_static_mesh_relight_publication.gd")
 const StockVector := preload("res://systems/native_data/native_model_lod_sphere.gd")
 const LightPolicy := preload("res://systems/native_render/native_light_policy.gd")
@@ -47,7 +48,9 @@ func _accept_object(id: int, source: Dictionary, instance: Node3D) -> void:
 	var world = world_ref.get_ref()
 	if not is_instance_valid(world) or world.closed or world.retiring or world.instances.get(id) != instance: return
 	if int(source.objectType) != 9: return
+	var began:=FrameProfile.begin()
 	accept(instance,bundle,world.catalog,instance.has_method("snapshot_placeable"))
+	FrameProfile.finish("instance_ready_static_relight_ms",began)
 
 func accept(instance: Node3D, bundle: Dictionary, catalog, rigged: bool, terrain: bool = false) -> void:
 	var id := instance.get_instance_id()

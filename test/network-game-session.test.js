@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {EventEmitter} from 'node:events';
 import {NetworkGameSession} from '../electron/network_game_session.mjs';
-import {cancelActionRequest,useObjectRequest} from '../src/network_player_requests.js';
+import {cancelActionRequest,groupWaypointRequest,useObjectRequest} from '../src/network_player_requests.js';
 import {writeGff,gffRecord} from '../src/gff_writer.js';
 import {RESOURCE_TYPE} from '../src/resource_archive.js';
 import {spellCastRequest,spellLikeCastRequest,spellPreparationRequest,spellPreparationClearRequest} from '../src/network_spell_input.js';
@@ -12,12 +12,38 @@ import {associateCommandRequest,quickChatRequest} from '../src/network_associate
 import {itemUseRequest} from '../src/network_item_input.js';
 import {restRequest,characterSheetRequest,journalWindowRequest,playerAttitudeRequest,effectIconGuiRequest,chatFocusGuiRequest,chatReplyGuiRequest,skillDescriptionGuiRequest} from '../src/network_hud_input.js';
 import {chatRequest} from '../src/network_chat_input.js';
-import {NativeMessageReader} from '../src/native_message.js';
+import {NativeMessageReader,NativeMessageWriter} from '../src/native_message.js';
+import {readObjectUpdates} from '../src/network_object_updates.js';
 
 const capture=JSON.parse(fs.readFileSync(new URL('../backups/animations/local-network-peer-v2.json',import.meta.url)));
 const wireMessage=kind=>structuredClone(capture.transport.messages.find(m=>m.kind===kind));
 const bic=()=>writeGff('BIC ',gffRecord({}));
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
+test('stock group waypoints admit a commandable creature from real object-update bytes',async()=>{
+ const {session, sent}=harness({stockMovementSequence:true});
+ const actorId=0x80000011,associateId=0x80000012,otherId=0x80000013,areaId=0x80000010,areaGeneration=2;
+ const scope={areaId,areaGeneration};
+ session.phase='playing';session.areaReadySent=true;session.areaGeneration=areaGeneration;
+ session.world.areaId=areaId;session.world.localObjectId=actorId;session.world.bindNativeClockConnection(3);
+ session.world.apply({kind:'object-updates',complete:true,records:[actorId,associateId,otherId].map(id=>({action:'create',objectType:5,id,state:{areaId}}))});
+ const update=(id,commandable)=>{
+  const writer=new NativeMessageWriter(1);writer.create(64,0xffffffff,1);
+  writer.writeType(4);writer.raw(85,1);writer.writeByte(5);writer.writeObjectIdClient(id);writer.writeDword(0x2000);
+  writer.writeObjectIdClient(actorId);writer.writeWord(1);writer.writeBool(false);writer.writeBool(false);writer.writeBool(commandable);
+  const bytes=writer.getWriteMessage().data.subarray(3),reader=new NativeMessageReader(1);
+  assert.equal(reader.setReadMessage(bytes,bytes.length,0xffffffff,1),1);
+  return readObjectUpdates(reader,{clientBuild:{number:8193,revision:37,postfix:17}});
+ };
+ const yes=update(associateId,true),no=update(otherId,false);
+ assert.equal(yes.complete,true);assert.equal(no.complete,true);
+ assert.equal(yes.records[0].state.takesCommands,true);assert.equal(no.records[0].state.takesCommands,false);
+ session.world.apply({kind:'object-updates',complete:true,records:[...yes.records,...no.records]});
+ const actor=session.world.registry.get(actorId),sequenceOwner=session.world.nativeClockOwnerTransport(actor),position=[7,8,0],sequence=5;
+ assert.equal(sequenceOwner.physicalCurrent,true);
+ assert.deepEqual(await session.walkGroup({...scope,position,sequence,sequenceOwner,selectionIds:[associateId,otherId]}),{sent:true,sequence});
+ assert.deepEqual(sent,[Array.from(groupWaypointRequest({areaId,position,sequence,run:false,recipients:[associateId]}))]);
+ await session.disconnect();
+});
 test('direct native NUI defers JUI reads while retaining wire serials and arriving bindings',async()=>{
  const h=harness(),s=h.session;let reads=0;s.resolver={getResource:async()=>{reads++;throw Error('JS must not prepare native JUI');}};s.deferNuiResources=true;
  await s.receive({kind:'nui-create',token:73,id:'native-jui',format:0,resref:'authored_jui'});
