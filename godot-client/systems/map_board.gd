@@ -29,7 +29,14 @@ func _ready() -> void:
 	mouse_exited.connect(func(): hovered = -1; pressed_pin = -1; queue_redraw())
 
 func reset() -> void:
-	columns = 0; rows = 0; cells.clear(); explored.clear(); pins.clear(); controls.clear(); art.clear(); tile_banks.clear(); point.clear(); hovered = -1; pressed_pin = -1; tooltip_text = ""; moved=false; panning=false; queue_redraw()
+	columns = 0; rows = 0; cells.clear(); explored.clear(); pins.clear(); controls.clear(); art.clear(); tile_banks.clear(); point.clear(); reset_pointer(); queue_redraw()
+
+func reset_pointer() -> void:
+	hovered = -1
+	pressed_pin = -1
+	tooltip_text = ""
+	moved = false
+	panning = false
 
 func configure(message: Dictionary) -> void:
 	reset(); columns = int(message.width); rows = int(message.height); cells = message.cells.duplicate(); controls = message.controls.duplicate(); zoom = 16; resize_map()

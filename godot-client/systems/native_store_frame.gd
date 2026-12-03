@@ -54,6 +54,7 @@ func attach(target) -> void:
 	if not layout_ready or is_instance_valid(stage): return
 	panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=definition.size; panel.size=definition.size
 	stage=Control.new(); stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; panel.add_child(stage); stage.size=definition.size
+	frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.size))
 	frame.image(definition.resource,Rect2(Vector2.ZERO,definition.size),stage)
 	var entries: Dictionary=definition.entries
 	frame.label(panel.heading,entries.title,stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
@@ -70,6 +71,7 @@ func attach(target) -> void:
 	frame.label(panel.gold,entries.iteminfo,stage); panel.gold.text=""
 	panel.selection.reparent(panel.get_parent(),false); panel.selection.mouse_filter=Control.MOUSE_FILTER_STOP
 	modal=Control.new(); panel.selection.add_child(modal); modal.mouse_filter=Control.MOUSE_FILTER_IGNORE; modal.custom_minimum_size=definition.confirm.size
+	frame.add_menu_backdrop(modal, Rect2(Vector2.ZERO, definition.confirm.size))
 	frame.image(definition.confirm.resource,Rect2(Vector2.ZERO,definition.confirm.size),modal)
 	var controls: Dictionary=definition.confirm.entries
 	if controls.itemdesc.model.drawn: frame.image(controls.itemdesc.resource,controls.itemdesc.rect,modal)

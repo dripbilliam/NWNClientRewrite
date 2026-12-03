@@ -515,7 +515,7 @@ func panel(id: String) -> void:
 			if sheet.wanted: sheet.close_sheet()
 			else: sheet.open()
 		"spells":
-			if book.wanted: book.close_requested.emit(); book.hide()
+			if book.main_window_wanted(): book.request_window_close()
 			else: book.open()
 		"map":
 			if area_map.wanted: area_map.close_map()
@@ -1168,10 +1168,11 @@ func refresh_players() -> void:
 	serial+=1; var rows: Array=[]
 	rows=players_frame.rows()
 	players.receive({"kind":"players-view","viewId":serial,"rows":rows})
-func refresh_map(force: bool=false) -> void:
+func refresh_map(reopening: bool=false) -> void:
 	var area: Dictionary=state.get("area",{}); var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	var area_changed:=changed("map-area",[area_id,area.get("width",0),area.get("height",0),area.get("tileset",""),area.get("tiles",[])])
-	if force or area_changed:
+	var rebuild: bool=area_changed or area_map.view_id<0
+	if rebuild:
 		map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_set_job=-1; map_definition.clear()
 		serial+=1; map_view=serial; map_cells=[]
 		for tile in area.get("tiles",[]): map_cells.append(map_cells.size())
@@ -1179,11 +1180,17 @@ func refresh_map(force: bool=false) -> void:
 		area_map.receive({"kind":"map-view","viewId":map_view,"width":int(area.get("width",0)),"height":int(area.get("height",0)),"cells":map_cells,"controls":controls})
 		for definition in [["pin","CTL_MAP_PIN","up"],["hilite","CTL_MAP_PIN","hilite"],["down","CTL_MAP_PIN","down"],["player","CTL_MAP_XMARKER","up"]]:
 			map_queue.append({"index":controls[definition[0]],"model":definition[1],"clip":definition[2],"overrides":{},"turn":0})
-		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 		signatures.erase("map-exploration")
+	elif reopening:
+		# A fresh input lifetime leaves the area's prepared tiles and layout intact.
+		serial+=1; map_view=serial; area_map.view_id=map_view
+	if (rebuild or reopening) and map_set_job<0 and map_definition.is_empty():
+		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
-		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins}); prepare_map_level(map_frame.level)
+		var exploration_changed: bool=area_map.board.explored!=exploration
+		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins})
+		if exploration_changed: prepare_map_level(map_frame.level)
 	refresh_map_marker()
 
 func refresh_map_marker() -> void:
@@ -1216,13 +1223,13 @@ func map_pins(area: Dictionary,explored: Array) -> Array:
 		result.append({"key":key,"type":entry.type,"reference":entry.reference,"viewId":map_view,"scope":[generation,area_id,actor_id],"position":position.duplicate(),"text":owner_ui.text.raw(source),"visible":visible,"point":map_point(position,area),"rich":owner_ui.text.rich(source,actor_id)})
 	return map_frame.apply_overlays(result) if is_instance_valid(map_frame) else result
 func map_prepared(id: int,result: Dictionary) -> void:
-	if closed or id!=map_set_job or not area_map.wanted or area_map.view_id!=map_view: return
+	if closed or id!=map_set_job or area_map.view_id!=map_view: return
 	map_set_job=-1
 	if not str(result.error).is_empty(): area_map.note.text="Map artwork unavailable: "+str(result.error); return
 	map_definition=preload("res://systems/native_data/area_definition.gd").new().parse_set(result.bytes.get_string_from_utf8())
 	prepare_map_level(map_frame.level)
 func prepare_map_level(level: int) -> void:
-	if map_definition.is_empty() or not area_map.wanted or level<0 or level>2: return
+	if map_definition.is_empty() or area_map.view_id!=map_view or level<0 or level>2: return
 	var area: Dictionary=state.get("area",{}); var tiles: Array=map_definition.get("tiles",[])
 	var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	for index in area.get("tiles",[]).size():
@@ -1240,18 +1247,18 @@ func pump_map_art() -> void:
 		var job: Dictionary=map_queue.pop_front(); var key: String=art.request_model(str(job.model),str(job.clip),job.overrides,int(job.turn))
 		if key.is_empty(): area_map.note.text="Some installed map artwork could not be loaded."; continue
 		if not map_jobs.has(key): map_jobs[key]=[]
-		map_jobs[key].append({"view":map_view,"index":job.index,"bank":int(job.get("bank",-1))})
+		map_jobs[key].append({"index":job.index,"bank":int(job.get("bank",-1))})
 		if art.textures.has(key): map_art_ready(key,art.textures[key],art.bounds.get(key,{}))
 func map_art_ready(key: String,texture: Texture2D,bounds: Dictionary) -> void:
-	if closed or not map_jobs.has(key) or bounds.is_empty(): return
+	if closed or area_map.view_id!=map_view or not map_jobs.has(key) or bounds.is_empty(): return
+	# Jobs belong to the area's tile data. A fresh input lifetime can reuse them.
 	for job in map_jobs[key]:
-		if area_map.wanted and int(job.view)==area_map.view_id:
-			var image: Dictionary={"texture":texture,"min":bounds.min,"max":bounds.max}; var bank:=int(job.get("bank",-1))
-			if bank>=0:
-				var pixels: int=preload("res://systems/native_data/area_map_layout.gd").PIXELS[bank]
-				if not area_map.board.tile_banks.has(pixels): area_map.board.tile_banks[pixels]={}
-				area_map.board.tile_banks[pixels][int(job.index)]=image
-			if bank in [-1,1]: area_map.board.art[int(job.index)]=image
+		var image: Dictionary={"texture":texture,"min":bounds.min,"max":bounds.max}; var bank:=int(job.get("bank",-1))
+		if bank>=0:
+			var pixels: int=preload("res://systems/native_data/area_map_layout.gd").PIXELS[bank]
+			if not area_map.board.tile_banks.has(pixels): area_map.board.tile_banks[pixels]={}
+			area_map.board.tile_banks[pixels][int(job.index)]=image
+		if bank in [-1,1]: area_map.board.art[int(job.index)]=image
 	map_jobs.erase(key); area_map.board.queue_redraw()
 func entry(slot: int,label: String,action: String,icon: String="",extra: Dictionary={}) -> Dictionary:
 	var value:={"slot":slot,"label":label,"action":action,"icon":icon,"submenu":extra.has("children") or extra.has("menu"),"disabled":false,"canDrag":extra.has("binding"),"uses":null}; value.merge(extra,true); return value

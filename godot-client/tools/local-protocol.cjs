@@ -89,6 +89,13 @@ function validateCommand(message,current){
  const serial=value=>Number.isSafeInteger(value)&&value>=0;
  const entry=()=>{if(!serial(message.viewId)||!serial(message.entryId))throw Error('Invalid native spellbook entry');};
  const shortcut=()=>{if(!Number.isInteger(message.index)||message.index<0||message.index>=36)throw Error('Invalid native shortcut slot');};
+ if(message.retainBackpackPage!==undefined&&(message.kind!=='inventory-open'||message.retainBackpackPage!==true||
+    message.windowOnly!==undefined||message.allBackpackPages!==undefined&&message.allBackpackPages!==false||
+    message.inventoryRole!==undefined&&message.inventoryRole!=='primary'||message.windowSerial!==undefined||
+    message.inventoryReceipt!==undefined||message.ownerId!==undefined&&!id(message.ownerId)||
+    !serial(message.requestId)||!Number.isInteger(message.page)||message.page<0||message.page>5)){
+  throw Error('Invalid native backpack reopen');
+ }
  if(['world-audio-resource','world-audio-observed'].includes(message.kind)){
   if(!serial(message.transferId))throw Error('Invalid native audio world ticket');
   if(message.kind==='world-audio-resource'&&(!serial(message.resourceId)||message.resourceId<1||typeof message.name!=='string'||message.name.length<1||message.name.length>16||/[\\/:\0]/.test(message.name)))throw Error('Invalid private native audio resource');

@@ -57,6 +57,7 @@ import {walkToWaypointRequest,groupWaypointRequest,doorActionRequest,talkToReque
 const clientFailureText=value=>typeof value==='string'?value.replace(/\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){6}\b/gi,'[protected key]').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,384):'';
 // Stock client 0x1407b6481 and 0x1406f3942: the replicated walk-only flag takes precedence over click gait.
 const waypointRuns=(actor,run)=>(run===true||run===1)&&(actor.playerState?.playerFlags&0x80)?false:run;
+const BACKPACK_PAGE_DISCLOSURE_MS=750;
 export class NetworkGameSession extends EventEmitter {
  #debugAssertObserver = null;
  #peerAdmitted = false;
@@ -264,6 +265,7 @@ export class NetworkGameSession extends EventEmitter {
    message.minor===5&&message.kind==='nui-layout')&&this.nativeNuiLayoutRecovery?.()===true;
   if(nativeNuiLayout&&message.kind==='nui-create')this.world.nui.admitNativeInlineCreate(message);
   else this.world.apply(message);
+  if(message.kind==='object-control'&&this.primaryInventoryPageScope?.actorId!==this.world.localObjectId)this.primaryInventoryPageScope=null;
   if(message.kind==='module-info'||message.kind==='game-master-permission'&&message.permission===0)this.#dmChooserAreas=null;
   const nuiLayoutSerial=nativeNuiLayout?this.world.nui.windows.get(message.token)?.serial??null:undefined;
   if(message.kind==='object-updates')this.completeLevelUpBegin();
@@ -450,9 +452,10 @@ export class NetworkGameSession extends EventEmitter {
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token){this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);if(!open)this.world.inventoryWindows.closeAlternate(this.world,current,token);}
   if(rejected){if(this.world.inventoryWindows.rejected!==rejected)throw Error('Native inventory rejection reply changed');this.world.inventoryWindows.rejected=null;}
+  if(inventoryRole==='primary')this.primaryInventoryOpen=open;
   return{sent:true};
  }
- async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false}){
+ async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,repositoryReopen=null}){
   const actor=this.controlledActor(areaId,areaGeneration),alternate=inventoryRole==='alternate';
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
@@ -461,7 +464,13 @@ export class NetworkGameSession extends EventEmitter {
   const packets=panels.map(page=>inventoryPanelRequest({panel:page,self:!alternate}));
   // Combined views retain known absolute positions and apply each server
   // disclosure as it arrives. Ordinary page views still start fresh.
-  if(!allBackpackPages)this.world.clearRepositoryView(!alternate);
+  if(repositoryReopen){
+   if(alternate||allBackpackPages||repositoryReopen.panel!==panel||!this.primaryInventoryReopenCurrent(repositoryReopen)){
+    throw Error('Native inventory reopen scope retired');
+   }
+   const view=this.world.inventories.get('R');
+   if(view)view.entries=view.entries.filter(row=>Math.floor(row.y/6)===panel);
+  }else if(!allBackpackPages)this.world.clearRepositoryView(!alternate);
   for(const [index,packet] of packets.entries()){
    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
    if(allBackpackPages)await this.requestBackpackPage(packet,panels[index],areaGeneration);
@@ -469,8 +478,62 @@ export class NetworkGameSession extends EventEmitter {
   }
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token)this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);
-  else this.primaryInventoryPanel=panels.at(-1);
+  else{
+   this.primaryInventoryPanel=panels.at(-1);
+   this.primaryInventoryPageScope={areaId,areaGeneration,actorId:actor.id,ordinary:!allBackpackPages};
+  }
   return{sent:true};
+ }
+ primaryInventoryReopenCurrent({areaId,areaGeneration,actorId,panel,deadline}){
+  const actor=this.world.registry.get(actorId);
+  return !this.closed&&this.phase==='playing'&&this.areaReadySent&&this.world.areaId===areaId&&
+   this.areaGeneration===areaGeneration&&this.world.localObjectId===actorId&&actor?.areaId===areaId&&
+   !actor.replicationRemoved&&(!Number.isFinite(deadline)||this.primaryInventoryPanel===panel);
+ }
+ ordinaryPrimaryInventoryContext(){
+  const container=this.world.containers.get('C');
+  return (container===undefined||container===OBJECT_INVALID)&&!this.world.store?.open&&!this.world.barter?.open;
+ }
+ preparePrimaryInventoryReopen({areaId,areaGeneration,panel,ownerId=this.world.localObjectId},previous=null){
+  const actor=this.controlledActor(areaId,areaGeneration),scope={areaId,areaGeneration,actorId:actor.id,panel};
+  if(ownerId!==actor.id||!Number.isInteger(panel)||panel<0||panel>5)throw Error('Native inventory reopen owner or page is unavailable');
+  const last=this.primaryInventoryPageScope,ordinary=this.ordinaryPrimaryInventoryContext();
+  const samePage=ordinary&&this.primaryInventoryOpen===false&&this.primaryInventoryPanel===panel&&
+   last?.ordinary===true&&last.areaId===areaId&&last.areaGeneration===areaGeneration&&last.actorId===actor.id;
+  const rows=this.world.inventories.get('R')?.entries??[];
+  const sameRetainedPage=previous?.areaId===areaId&&previous.areaGeneration===areaGeneration&&
+   previous.actorId===actor.id&&previous.panel===panel;
+  const visualIds=sameRetainedPage?previous.expected:rows.filter(row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel).map(row=>row.id);
+  const expected=new Set(visualIds);
+  return {...scope,samePage,ordinary,expected,remaining:new Set(expected),observed:false,deadline:Infinity};
+ }
+ async sendPrimaryInventoryReopen(refresh){
+  if(!this.primaryInventoryReopenCurrent(refresh)||Number.isFinite(refresh.deadline))throw Error('Native inventory reopen scope retired');
+  // Stock close clears the server's last-update list without changing its
+  // selected page. Clear before sending so a fast disclosure survives.
+  this.world.clearRepositoryView();
+  await this.inventoryWindow({...refresh,open:true,ownerId:refresh.actorId});
+  if(!refresh.samePage)await this.inventoryPanel({...refresh,ownerId:refresh.actorId,repositoryReopen:refresh});
+  if(!this.primaryInventoryReopenCurrent(refresh))throw Error('Native inventory reopen scope retired');
+  refresh.deadline=performance.now()+BACKPACK_PAGE_DISCLOSURE_MS;
+ }
+ primaryInventoryReopenReady(refresh,now=performance.now()){
+  if(!Number.isFinite(refresh.deadline))return false;
+  // A newly opened transaction replaces the ordinary backpack presentation.
+  // Its committed raw state can supersede the cached display immediately.
+  if(refresh.ordinary&&!this.ordinaryPrimaryInventoryContext())return true;
+  return refresh.observed&&refresh.remaining.size===0||now>=refresh.deadline;
+ }
+ observePrimaryInventoryReopen(refresh,message,areaGeneration){
+  if(message.kind!=='object-updates'||message.complete!==true||refresh.areaGeneration!==areaGeneration||!this.primaryInventoryReopenCurrent(refresh))return;
+  for(const record of message.records){
+   if(record.action!=='inventory'||record.channel!=='R')continue;
+   const placed=(record.operation==='A'||record.operation==='M')&&Number.isInteger(record.y);
+   const onPage=placed&&Math.floor(record.y/6)===refresh.panel;
+   // A same-page move cannot add a row to a newly cleared repository.
+   const accounted=record.operation==='D'||placed&&(!onPage||record.operation==='A');
+   if(accounted&&refresh.remaining.delete(record.id)||onPage&&record.operation==='A')refresh.observed=true;
+  }
  }
  async requestBackpackPage(packet,panel,areaGeneration){
   // Sending a packet only queues it on the reliable transport. The server
@@ -486,7 +549,7 @@ export class NetworkGameSession extends EventEmitter {
   this.on('message',onMessage);
   try{
    await this.peer.sendGameMessage(packet);
-   await Promise.race([response,new Promise(resolve=>{timer=setTimeout(resolve,750);})]);
+   await Promise.race([response,new Promise(resolve=>{timer=setTimeout(resolve,BACKPACK_PAGE_DISCLOSURE_MS);})]);
   }finally{
    clearTimeout(timer);
    this.off('message',onMessage);
@@ -902,6 +965,7 @@ export class NetworkGameSession extends EventEmitter {
    else throw new Error('Native item action is unavailable');
   }
   const backpackMove=allBackpackPages&&operation==='move'&&location?.channel==='R'&&destinationId===actor.id;
+  if(operation==='move')this.primaryInventoryPageScope=null;
   if(backpackMove){
    // The server selects the moved item's page and publishes its new
    // coordinates. Its next selection is unknown until the move runs.

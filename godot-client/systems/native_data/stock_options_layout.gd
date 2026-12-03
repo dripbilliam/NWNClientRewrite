@@ -50,6 +50,10 @@ const KEYHOLE_ROWS := {
 	"keyhole_disables_camera_collisions": ["disables-camera-collisions", "Keyholing Disables Camera Collisions"],
 }
 const HOST_REQUIRED := "Requires hosting a game."
+const SINGLEPLAYER_REQUIRED := "Single-player only"
+const UNIMPLEMENTED_ROWS := {
+	"graphics.hilite.color.trigger": "Trigger highlighting does not use this color yet.",
+}
 const DEFAULTS := {
 	"gore": 1,
 	"legacy_codepage": 0,
@@ -177,8 +181,8 @@ static func pages() -> Array:
 				check("show_pregenerated", "")), "Show Pregenerated Characters"),
 			setting("game.auto-pause.on-focus-loss.enabled", control("column", "", {}, [
 				control("check", "focus_loss", {"text": "Auto Pause on Focus Loss", "disabled": true}),
-				control("label", "focus_loss_reason", {"text": "Single-player only"})
-			])),
+				control("label", "focus_loss_reason", {"text": SINGLEPLAYER_REQUIRED})
+			]), "Auto Pause on Focus Loss", "", "singleplayer_only"),
 			check("advanced_game", "Advanced"),
 			control("column", "advanced_game_controls", {}, [
 				setting("game.language.codepage", edit_row("Codepage Override", choice("legacy_codepage",
@@ -654,7 +658,7 @@ static func host_setting(key: String, caption: String, widget: Dictionary, searc
 	return setting(key, control("row", "", {}, [
 		control("label", "", {"text": caption, "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
 		widget
-	]), caption, search_caption)
+	]), caption, search_caption, "host_only")
 
 static func host_integer(key: String, caption: String, id: String, initial: int, minimum: int, maximum: int, search_caption: String = "") -> Dictionary:
 	return host_setting(key, caption, control("number", id, {
@@ -701,9 +705,15 @@ static func definition(category_pages: Array) -> Array:
 	]
 
 # ConfigWindow uses the key, optional caption override, and translated caption.
-static func setting(key: String, widget: Dictionary, caption: String = "", caption_override: String = "") -> Dictionary:
+static func setting(key: String, widget: Dictionary, caption: String = "", caption_override: String = "", applicability: String = "client") -> Dictionary:
 	widget.id = key
 	widget.search_fields = [key, caption_override, caption]
+	widget.applicability = applicability
+	match applicability:
+		"host_only": widget.applicability_reason = HOST_REQUIRED
+		"singleplayer_only": widget.applicability_reason = SINGLEPLAYER_REQUIRED
+	if UNIMPLEMENTED_ROWS.has(key):
+		widget.unimplemented_reason = UNIMPLEMENTED_ROWS[key]
 	return widget
 
 static func page(title: String, rows: Array) -> Dictionary:

@@ -1,6 +1,7 @@
 extends "res://systems/native_gui_painter.gd"
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Layout=preload("res://systems/native_data/inventory_frame_layout.gd")
+const WindowLayers=preload("res://systems/native_window_layers.gd")
 var inventory
 var text_owner
 var equipment
@@ -14,6 +15,7 @@ var failure:=""
 var stage: Control
 var backdrop: ColorRect
 var backdrop_opacity:=0.0
+var menu_backdrops: Array[ColorRect] = []
 var container_stage: Control
 var container_drag: Control
 var full: TextureRect
@@ -68,15 +70,17 @@ func activate() -> void:
 	if layout_ready or closed or definition.is_empty() or not equipment.layout_ready: return
 	layout_ready=true; inventory.window_column.hide(); inventory.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
 	stage=Control.new(); stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; inventory.add_child(stage)
-	backdrop=ColorRect.new()
-	backdrop.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	backdrop.size=definition.size
-	stage.add_child(backdrop)
-	set_backdrop_opacity(backdrop_opacity)
+	backdrop = add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.size))
 	full=image(str(definition.resource),Rect2(Vector2.ZERO,definition.size),stage)
+	brighten_dividers(full)
 	gap=ColorRect.new(); gap.color=Color.BLACK; gap.mouse_filter=Control.MOUSE_FILTER_IGNORE; stage.add_child(gap)
 	top=TextureRect.new(); bottom=TextureRect.new()
-	for control in [top,bottom]: control.mouse_filter=Control.MOUSE_FILTER_IGNORE; control.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; stage.add_child(control); control.hide()
+	for control in [top,bottom]:
+		control.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		control.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		stage.add_child(control)
+		brighten_dividers(control)
+		control.hide()
 	var title: Dictionary=equipment.definition.labels.get("tguilabel",{})
 	if not title.is_empty():
 		var rect: Rect2=title.rect; rect.position+=definition.equipment; label(inventory.heading,{"rect":rect,"caption":title.caption},stage)
@@ -85,7 +89,9 @@ func activate() -> void:
 	button(inventory.close_button,definition.entries.xbutton,stage); inventory.close_button.tooltip_text="Close inventory"
 	button(inventory.item_controls.examine,definition.entries.inspectbutton,stage); inventory.item_controls.examine.toggle_mode=true; inventory.item_controls.examine.tooltip_text="Examine an item"
 	gold_button=Button.new(); stage.add_child(gold_button); button(gold_button,definition.entries.goldbutton,stage)
-	gold_button.tooltip_text="Transfer gold"; gold_button.pressed.connect(func(): inventory.gold_owner.open())
+	gold_button.tooltip_text="Transfer gold"
+	gold_button.pressed.connect(func():
+		if not inventory.backpack_reopen_pending and is_instance_valid(inventory.gold_owner): inventory.gold_owner.open())
 	for name in ["gplabel","weightlabel","maxweightlabel","tguilabel"]:
 		if not definition.entries.has(name): continue
 		var control:=Label.new(); stage.add_child(control); label(control,definition.entries[name],stage); labels[name]=control
@@ -95,6 +101,7 @@ func activate() -> void:
 		button(inventory.pages[index],{"resource":"ctl_inv_btn_tab","rect":definition.tabs[index]},stage); inventory.pages[index].tooltip_text="Backpack page "+str(index+1)
 	inventory.equipment.reparent(stage,false); inventory.equipment.custom_minimum_size.x=0
 	repository_image=image("inv_box_10x6",definition.repository.art,stage)
+	brighten_dividers(repository_image)
 	configure_repository(inventory.repository,definition.repository,stage)
 	container_stage=Control.new(); container_stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; stage.add_child(container_stage)
 	image(str(definition.container.resource),definition.container.rect,container_stage)
@@ -117,11 +124,34 @@ func activate() -> void:
 	# the transparent retained scene, as bitmap icons inside slots already are.
 	if is_instance_valid(inventory.scene_host): inventory.scene_host.move_to_front()
 
+func brighten_dividers(target: TextureRect, divider_only: bool = false) -> void:
+	# The sheet uses divider-only artwork, including much dimmer grays.
+	WindowLayers.brighten_divider_art(target, 0.004 if divider_only else 0.05)
+
+func add_menu_backdrop(parent: Control, bounds: Rect2) -> ColorRect:
+	var fill := ColorRect.new()
+	fill.name = "MenuBackdrop"
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.position = bounds.position
+	fill.size = bounds.size
+	fill.color = Color(0.045, 0.035, 0.025, backdrop_opacity)
+	fill.visible = backdrop_opacity > 0.0
+	parent.add_child(fill)
+	parent.move_child(fill, 0)
+	menu_backdrops.append(fill)
+	return fill
+
 func set_backdrop_opacity(opacity: float) -> void:
-	backdrop_opacity=clampf(opacity,0.0,1.0)
-	if not is_instance_valid(backdrop): return
-	backdrop.color=Color(0.045,0.035,0.025,backdrop_opacity)
-	backdrop.visible=backdrop_opacity>0.0
+	backdrop_opacity = clampf(opacity, 0.0, 1.0)
+	var fill_color := Color(0.045, 0.035, 0.025, backdrop_opacity)
+	# Docking can move a live window between parents. Only retire freed fills.
+	for index in range(menu_backdrops.size() - 1, -1, -1):
+		var fill := menu_backdrops[index]
+		if not is_instance_valid(fill):
+			menu_backdrops.remove_at(index)
+			continue
+		fill.color = fill_color
+		fill.visible = backdrop_opacity > 0.0
 
 func configure_repository(repository,data: Dictionary,parent: Control) -> void:
 	relocate(repository,parent,data.rect); repository.cell_size=Layout.CELL; repository.bottom_origin=true; repository.native_art=true; repository.clip_contents=true; repository.queue_redraw()
@@ -138,7 +168,10 @@ func refresh() -> void:
 	var opened:=int(inventory.state.get("container",{}).get("ownerId",2130706432))!=2130706432
 	extra=80.0 if inventory.creature_slots and not opened else 0.0
 	var size: Vector2=definition.size+Vector2(0,extra); stage.custom_minimum_size=size; inventory.custom_minimum_size=size; inventory.size=size
-	backdrop.size=size
+	var backdrop_bounds := Rect2(Vector2.ZERO, size)
+	if opened: backdrop_bounds = backdrop_bounds.merge(definition.container.rect)
+	backdrop.position = backdrop_bounds.position
+	backdrop.size = backdrop_bounds.size
 	inventory.equipment.position=definition.equipment-equipment.origin(); inventory.equipment.size=equipment.definition.bounds.size+Vector2(0,extra); inventory.equipment.visible=not opened
 	inventory.heading.visible=not opened; inventory.container_box.hide(); container_stage.visible=opened
 	var rect:=shift(definition.repository.rect); inventory.repository.position=rect.position; inventory.repository.size=rect.size

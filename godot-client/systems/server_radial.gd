@@ -43,6 +43,7 @@ var menu_art_pending:=false
 var menu_art_failure:=""
 var queued_keyboard_action := -1
 var center_resource:=""
+var center_portrait:=false
 var modal_owner_order
 var modal_owner_ticket: Dictionary={}
 var modal_owner_retire: Callable
@@ -223,6 +224,9 @@ func layout_prepared(id: int,result: Dictionary) -> void:
 
 func art_ready(key: String,_texture: Texture2D,bounds: Dictionary) -> void:
 	if key==GuiIcons.model_key("gui_ra_more",""): apply_arrow_bounds(bounds)
+	if center_portrait and key==center_resource:
+		# NativeUiArt assigns waiting TextureRects after emitting loaded.
+		update_center_presentation.call_deferred()
 	for background in text_backgrounds.values():
 		if key==GuiIcons.model_key(str(background.get_meta("native_bubble_model","")),""): apply_text_bounds(background,bounds)
 	for button in buttons.values(): button.queue_redraw()
@@ -242,15 +246,20 @@ func layout_controls() -> void:
 
 func set_center(resource: String,portrait: bool=false) -> void:
 	if drawer_style: return
-	center_resource=art.portrait_resource(resource) if portrait and not resource.is_empty() and is_instance_valid(art) else resource.to_lower()
+	center_portrait=portrait
+	center_resource=(art.portrait_resource(resource) if portrait and not resource.is_empty() and is_instance_valid(art) else resource).to_lower()
 	center_image.texture=null; center_image.flip_v=false
-	center.size=Vector2(64,100) if portrait else Vector2(56,56)
-	center_image.position=Vector2.ZERO if portrait else Vector2(12,12); center_image.size=Vector2(64,100) if portrait else Vector2(32,32)
-	center_frame.visible=not portrait; center.text="" if portrait else ("↩" if depth else "×"); layout_controls()
-	if not is_instance_valid(art): return
-	art.bind(center_image,"")
-	if portrait and not resource.is_empty(): art.bind_portrait(center_image,resource)
-	else: art.bind(center_image,resource)
+	if is_instance_valid(art): art.bind(center_image,center_resource,"texture",false,"up",portrait)
+	update_center_presentation()
+
+func update_center_presentation() -> void:
+	var show_portrait:=center_portrait and center_image.texture!=null
+	center.size=Vector2(64,100) if show_portrait else Vector2(56,56)
+	center_image.position=Vector2.ZERO if show_portrait else Vector2(12,12)
+	center_image.size=Vector2(64,100) if show_portrait else Vector2(32,32)
+	center_frame.visible=not show_portrait
+	center.text="" if show_portrait else ("↩" if depth else "×")
+	layout_controls()
 
 func skin_snapshot() -> Dictionary:
 	return {"native_only":true,"layout_ready":layout_ready,"frame_ready":center_frame.texture!=null,"selection_ready":selection.texture!=null,"arrow_bounds":arrow_bounds.duplicate(true),"errors":skin_errors.duplicate(),"menu_art":menu_art_snapshot(),"menu_art_failure":menu_art_failure,"left_mirrors_right":left_mirrors_right,"scope":"Original GUI hooks/art, native bubble-root edge alignment and mirrored left/right navigation; complete font wrapping, DPI and DM parity remain separate"}
@@ -272,7 +281,9 @@ func menu_art_snapshot() -> Dictionary:
 		if pair[0].texture!=null and art.textures.has(key):result.images_ready+=1
 		elif art.failed.has(key):result.failures.append("Radial frame "+key+": original artwork failed")
 		else:result.pending.append("image:"+key)
-	if not center_resource.is_empty() and not center_resource.replace("*","").is_empty():
+	# The portrait is an optional overlay. Missing or slow portrait art never
+	# delays the current page's action buttons or its mouse capture.
+	if not center_portrait and not center_resource.is_empty() and not center_resource.replace("*","").is_empty():
 		result.images_expected+=1
 		if center_image.texture!=null and art.textures.has(center_resource):result.images_ready+=1
 		elif art.failed.has(center_resource):result.failures.append("Radial center "+center_resource+": original artwork failed")
@@ -330,7 +341,7 @@ func reset() -> void:
 	request_id += 1
 	active = false
 	pending = false
-	menu_art_pending=false;menu_art_failure="";center_resource=""
+	menu_art_pending=false;menu_art_failure="";center_resource="";center_portrait=false
 	queued_keyboard_action=-1
 	menu_id = -1
 	entries.clear()
@@ -354,7 +365,7 @@ func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request
 	request_id += 1
 	active = true
 	pending = true
-	menu_art_pending=false;menu_art_failure="";center_resource=""
+	menu_art_pending=false;menu_art_failure="";center_resource="";center_portrait=false
 	queued_keyboard_action=-1
 	menu_id = -1
 	selected = -1
@@ -370,9 +381,9 @@ func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request
 	stage.position = origin-Vector2(155,155)
 	title.text = "Loading actions…"
 	hint.text = "Esc: close · movement keys remain available"
-	center.text = "×"
 	center_image.texture=null
 	if is_instance_valid(art): art.bind(center_image,"")
+	update_center_presentation()
 	selection.hide(); hint.hide()
 	for button in buttons.values():
 		button.hide()
@@ -461,14 +472,14 @@ func receive(message: Dictionary) -> void:
 				publish_pointer_capture()
 				return
 			menu_art_pending=true;menu_art_failure="";stage.hide()
-			center_resource="";center_image.texture=null
+			center_resource="";center_portrait=false;center_image.texture=null
 			if is_instance_valid(art):art.bind(center_image,"")
 			# Reset owns this Array header. Never clear the caller's retained
 			# menu/page when backing out or reopening a wheel.
 			entries = message.entries.duplicate()
 			selected=-1; selection.hide(); hint.hide(); clear_preview(); hover_slot=-1; hover_menu=-1
 			title.text = str(message.title)
-			center.text = ("↩" if depth else "×") if center_frame.visible else ""
+			update_center_presentation()
 			center.tooltip_text=("Back — " if depth else "Close — ")+str(message.title)
 			hint.text = "Click to use · Drag a power to a shortcut · Esc" if entries.any(func(entry): return entry.get("canDrag", false)) else "Click an action · center: back · Esc"
 			for slot in buttons:

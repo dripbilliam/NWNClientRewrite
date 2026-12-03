@@ -538,6 +538,8 @@ func apply_keyhole_preferences() -> void:
 	if not keyhole_policy.active(): KeyholeShader.reset()
 
 func native_gameplay_ui_ready() -> void:
+	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
+	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
@@ -1373,7 +1375,7 @@ func run() -> void:
 	render_settings.mouse_scale_changed.connect(set_mouse_scale_override)
 	var chat_options=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),render_settings.settings_path)
 	chat_options.bind_stock_preferences(render_settings)
-	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context)
+	window_settings=WindowSettings.new(); host.add_child(window_settings); window_settings.configure(root,render_settings.preference_path,stock_frame_limit_context,sound_profile)
 	window_settings.changed.connect(publish_ui_scale)
 	window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
@@ -1425,7 +1427,6 @@ func run() -> void:
 	render_settings.creature_shadow_detail_changed.connect(func(value):
 		if native_visibility_runtime!=null:native_visibility_runtime.shadow_detail_changed(value))
 	render_settings.particle_collision_changed.connect(particle_visibility.set_collision_enabled)
-	render_settings.drive_group_cell_size_changed.connect(set_drive_group_cell_size)
 	host.set_meta("native_gore",render_settings.gore)
 	render_settings.gore_changed.connect(func(value):host.set_meta("native_gore",value))
 	render_pool.set_creature_environment_mapping(render_settings.creature_environment_mapping)
@@ -1456,10 +1457,16 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.creature_slots=on; gameplay_ui.inventory.signature="")
 	render_settings.inventory_backdrop_changed.connect(func(opacity):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_inventory_backdrop_opacity(opacity))
+	render_settings.native_window_placement_changed.connect(func(enabled):
+		if is_instance_valid(gameplay_ui): gameplay_ui.set_native_window_placement(enabled))
+	render_settings.manual_minimap_placement_changed.connect(func(enabled):
+		if is_instance_valid(gameplay_ui): gameplay_ui.set_manual_minimap_placement(enabled))
 	render_settings.inventory_click_pickup_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.click_pickup=enabled)
 	render_settings.combined_backpack_changed.connect(func(enabled):
-		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.combined_backpack=enabled)
+		if is_instance_valid(gameplay_ui):
+			gameplay_ui.inventory.ui.combined_backpack=enabled
+			gameplay_ui.stock_window_slots.request_refresh())
 	render_settings.loot_placement_changed.connect(func(placement):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.loot_placement=placement)
 	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
@@ -1837,10 +1844,10 @@ func receive_profiled(message: Dictionary) -> void:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
 				gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
-				var update_dialog_shadow: Callable=gameplay_ui.conversation_skin.set_text_shadow_enabled
+				var update_dialog_shadow: Callable=gameplay_ui.conversation_skin.set_text_shadow
 				if not render_settings.dialog_text_shadow_changed.is_connected(update_dialog_shadow):
 					render_settings.dialog_text_shadow_changed.connect(update_dialog_shadow)
-				update_dialog_shadow.call(render_settings.dialog_text_shadow)
+				update_dialog_shadow.call(render_settings.dialog_text_shadow, render_settings.dialog_text_shadow_thickness)
 				for command in pending_server_audio: play_server_audio(command)
 				pending_server_audio.clear()
 		"audio-stream":

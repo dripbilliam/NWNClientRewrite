@@ -11,6 +11,7 @@ const IconPlan=preload("res://systems/native_data/item_icon.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Tooltip=preload("res://systems/native_data/item_tooltip.gd")
 const INVALID:=2130706432
+const PRESENTATION_HISTORY_LIMIT := 32
 const EQUIPMENT=[
 	[16,0,0,80,240,"Right hand"],[2,80,0,100,160,"Chest"],[32,180,0,80,160,"Left hand"],[1,260,0,80,80,"Head"],[512,260,80,80,80,"Neck"],[64,340,0,80,160,"Cloak"],
 	[8,180,160,80,80,"Arms"],[128,260,160,40,40,"Right ring"],[256,260,200,40,40,"Left ring"],[1024,300,160,40,80,"Belt"],[4,340,160,80,80,"Boots"],
@@ -45,6 +46,7 @@ var container_page:=0
 var container_serial:=0
 var view_serial:=0
 var request_serial:=0
+var retained_reopen_request := -1
 var views: Dictionary={}
 var pending: Dictionary={}
 var signature:=""
@@ -62,12 +64,14 @@ var detailed_timings:=false
 var timing_rows: Array=[]
 var waiting_icon_signature:=""
 var waiting_icon_keys: Dictionary={}
+var presentation_history: Array[Dictionary] = []
 var data_received_us:=0
 var data_received_wall_ms:=0.0
 var stats:={"views":0,"commands":0,"icons_bound":0,"rejected_results":0,"stale_input":0,"errors":[],"native_only":true}
 func configure(parent: Control,catalog,cache_path: String,text,layout_storage: String="user://native-menu-layout.cfg",role: String="primary") -> void:
 	window_role=role; text_owner=text; ui=Inventory.new(); parent.add_child(ui); ui.item_commands_enabled=role=="primary";ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory"); ui.request.connect(input_request)
 	ui.native_icon_gate=true
+	ui.retain_backpack_on_close = role == "primary" and retained_item_icons
 	equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
 	frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
 	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
@@ -86,16 +90,45 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	else:
 		icons.keep_item_textures_on_gpu=true
 		icons.completed.connect(icon_ready)
+	ui.presentation_status.connect(func(phase):
+		if phase == &"server-close": retained_reopen_request = -1
+		record_presentation(phase))
+	ui.visibility_changed.connect(func(): record_presentation(&"shown" if ui.is_visible_in_tree() else &"hidden"))
+
+func record_presentation(phase: StringName) -> void:
+	if closed or not is_instance_valid(ui): return
+	if not presentation_history.is_empty() and presentation_history.back().phase == phase: return
+	if presentation_history.size() == PRESENTATION_HISTORY_LIMIT: presentation_history.pop_front()
+	var host = ui.scene_host
+	var has_host := is_instance_valid(host)
+	presentation_history.append({
+		"phase": phase,
+		"ticks_ms": Time.get_ticks_msec(),
+		"wanted": ui.wanted,
+		"visible": ui.is_visible_in_tree(),
+		"view": view_serial,
+		"sealed": ui.scene_icon_sealed,
+		"icon_jobs": icons.pending.size(),
+		"icon_slots": host.slots.size() if has_host else 0,
+		"draw_requested": host.revision if has_host else 0,
+		"draw_presented": host.presented_revision if has_host else 0,
+	})
+
+func record_open_wait(phase: StringName) -> void:
+	if ui is Control and not ui.visible: record_presentation(phase)
+
 func displayed_owner() -> int:return controlled_id if display_owner_id<0 else display_owner_id
 func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	window_serial=serial;window_receipt=receipt
 	if display_owner_id==id:return
 	var was_wanted: bool=ui.wanted
 	display_owner_id=id;signature="";views.clear();pending.clear();icon_bindings.clear();page=0;container_page=0;prewarm_dirty=true
+	retained_reopen_request = -1
 	item_context.cancel();stack_dialog.cancel();gold.cancel();ui.reset()
 	if was_wanted:ui.present_received(true)
 func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionary) -> void:
-	if generation!=epoch or controlled_id!=controlled:
+	if generation!=epoch or area_id!=area or controlled_id!=controlled:
+		retained_reopen_request = -1
 		gold.cancel()
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	generation=epoch; area_id=area; controlled_id=controlled; objects={}; prewarm_dirty=true
@@ -104,6 +137,7 @@ func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionar
 func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Array,raw: Dictionary) -> void:
 	if generation!=epoch or area_id!=area: return
 	if controlled_id!=controlled:
+		retained_reopen_request = -1
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	if controlled_id!=controlled: prewarm_dirty=true
 	controlled_id=controlled
@@ -122,6 +156,9 @@ func update_inventory(raw: Dictionary) -> void:
 	for row in raw.get("containers",[]):
 		if str(row[0])==("C" if window_role=="primary" else "c"):containers["C"]=int(row[1])
 	if window_role=="alternate":store={}
+	# A new shop or container replaces the waiting backpack view immediately.
+	if retained_reopen_request >= 0 and (store.get("open", false) or int(containers.get("C", INVALID)) != INVALID):
+		retained_reopen_request = -1
 	if old_inventories!=inventories: prewarm_dirty=true
 	if store.get("open",false) and int(store.get("generation",-1))>ui.blocked_store_generation and not ui.wanted: ui.open()
 	if int(containers.get("C",INVALID))!=old_container:
@@ -204,11 +241,15 @@ func _process(_delta: float) -> void:
 	_profile_process(_delta)
 	Timing.finish("callback_inventory",began)
 func _profile_process(_delta: float) -> void:
-	if closed or not rules_ready() or not objects.has(controlled_id): return
+	if closed: return
+	if not rules_ready() or not objects.has(controlled_id):
+		if ui.wanted: record_open_wait(&"waiting-for-inventory-data")
+		return
 	if retained_item_icons and frame_skin.layout_ready and not scene_layout_ready_seen:
 		scene_layout_ready_seen=true
 		if ui.wanted: ui.sync_scene_icon_host()
 	if not ui.wanted:
+		retained_reopen_request = -1
 		asked_for_all_backpack_pages=false
 		# Item updates can prepare their original GUI_ICON model/texture bundle
 		# before the inventory panel is opened. The retained backend keeps that
@@ -243,7 +284,7 @@ func use_combined_backpack() -> bool:
 	return window_role=="primary" and ui.combined_backpack and not store.get("open",false)
 
 func cycle_backpack_tab(direction: int) -> void:
-	if window_role!="primary" or not ui.wanted or not ui.is_visible_in_tree() or ui.view_id!=view_serial or use_combined_backpack(): return
+	if window_role!="primary" or not ui.wanted or ui.backpack_reopen_pending or not ui.is_visible_in_tree() or ui.view_id!=view_serial or use_combined_backpack(): return
 	input_request({"kind":"inventory-page","viewId":ui.view_id,"page":posmod(page+direction,6)})
 
 func active_container_id() -> int:
@@ -256,19 +297,27 @@ func activate_open_container(id: int) -> void:
 	send_command({"kind":"inventory-container","operation":"use","viewId":view_serial,"targetId":id})
 
 func refresh_open_window() -> void:
-	if window_role!="primary" or closed or controlled_id<0 or not ui.wanted: return
+	if window_role!="primary" or closed or controlled_id<0 or not ui.wanted or retained_reopen_request >= 0: return
 	# Restore the panel without clearing the live backpack page.
 	send_command({"kind":"inventory-open","windowOnly":true})
 
-func request_backpack(kind: String, combined: bool) -> void:
+func request_backpack(kind: String, combined: bool, warm_reopen: bool = false) -> void:
 	asked_for_all_backpack_pages=combined
 	var message:={"kind":kind,"page":page}
 	if combined: message.allBackpackPages=true
+	if warm_reopen: message.retainBackpackPage = true
 	send_command(message)
 
 func refresh() -> void:
 	var owner_id := displayed_owner()
-	if closed or not ui.wanted or not rules_ready() or ui.native_icon_gate and not icon_tables_ready() or not objects.has(owner_id): return
+	if closed or not ui.wanted: return
+	if retained_reopen_request >= 0: return
+	if not rules_ready() or not objects.has(owner_id):
+		record_open_wait(&"waiting-for-inventory-data")
+		return
+	if ui.native_icon_gate and not icon_tables_ready():
+		record_open_wait(&"waiting-for-icon-tables")
+		return
 	var combined:=use_combined_backpack()
 	if combined!=asked_for_all_backpack_pages:
 		ui.cancel_item_drag()
@@ -338,14 +387,21 @@ func refresh() -> void:
 	var container_page_count: Variant = inventories.get("C", {}).get("pageCount", 1)
 	var store_page_count := int(inventories.get("M", {}).get("pageCount", 1)) if store.get("open", false) else 0
 	var scene_source: Variant=[icons.binding_scope(),icons.catalog.source_store.get_instance_id()] if retained_item_icons else null
+	var inventory_ui := ui as Inventory
+	var equipment_access: Array = []
+	if retained_item_icons and inventory_ui != null:
+		equipment_access = [inventory_ui.creature_slots, inventory_ui.native_equipment != null and inventory_ui.native_equipment.layout_ready]
 	var icon_context := [scene_source,text_owner.revision,gender]
 	var reuse_icons: bool=combined and ui.has_combined_view() and combined_icon_context==icon_context
 	var next := Cache.digest(var_to_bytes([generation, controlled_id, owner_id, page, combined, container_page, container_serial, sources,
 		actor.get("inventoryStats", {}), actor.get("playerState", {}).get("combat", {}), actor.get("playerState", {}).get("abilities", {}),
 		pending.keys(), store, store_page_count, scene_source, text_owner.revision, text_owner.named_ready, _text_context_key(),
-		gender, title_source, container_id, container_title, container_page_count, carried_drag_row.get("entryId",-1)]))
+		gender, title_source, container_id, container_title, container_page_count, carried_drag_row.get("entryId",-1), equipment_access]))
 	var signature_ready_us: int=Time.get_ticks_usec() if detailed_timings else 0
 	if next==signature and (not retained_item_icons or ui.scene_icon_sealed):
+		if ui is Inventory and ui.backpack_reopen_pending:
+			ui.retained_backpack = false
+			ui.try_admit_scene_icons()
 		if combined and not combined_icon_retries.is_empty(): retry_combined_icons(gender)
 		return
 	# Keep the current complete view while its replacement is waiting on known
@@ -353,6 +409,7 @@ func refresh() -> void:
 	if next==waiting_icon_signature:
 		for key in waiting_icon_keys:
 			if icons.pending.has(key):
+				record_open_wait(&"waiting-for-icon-assets")
 				if detailed_timings: stats.icon_wait_skips=int(stats.get("icon_wait_skips",0))+1
 				return
 	waiting_icon_signature=""
@@ -369,11 +426,26 @@ func refresh() -> void:
 	var rows_built_us: int = Time.get_ticks_usec() if detailed_timings else 0
 	var rows_us := sources_ready_us - refresh_started + rows_built_us - signature_ready_us
 	var ready_icons: Dictionary={}
+	var layout_rows := layout()
+	var displayed_slots: Dictionary = {}
+	if not equipment_access.is_empty():
+		for entry: Dictionary in inventory_ui.equipment_layout(layout_rows):
+			displayed_slots[int(entry.slot)] = true
 	var waiting:=false
 	var retry_entries: Array[int]=[]
 	var attempted_icons:=0
 	for row in rows:
 		var id:=int(row.itemId)
+		# Retain authority rows even when their layout has no item control.
+		# One equipment control displays only the first occupant of its slot.
+		if not equipment_access.is_empty():
+			match str(row.channel):
+				"I":
+					if not displayed_slots.erase(int(row.slot)): continue
+				"C":
+					if container_id == INVALID: continue
+				"M":
+					if not store_open: continue
 		var item: Dictionary=objects[id].item
 		var key: String=""
 		if reuse_icons:
@@ -400,6 +472,7 @@ func refresh() -> void:
 		ready_icons[id]=key
 	var requests_done_us: int=Time.get_ticks_usec() if detailed_timings else 0
 	if waiting and not combined:
+		record_open_wait(&"waiting-for-icon-assets")
 		if retry_entries.is_empty() and not waiting_icon_keys.is_empty(): waiting_icon_signature=next
 		if detailed_timings and timing_rows.size()<512:
 			timing_rows.append({"phase":"native-icon-wait","mono_us":requests_done_us,"page":page,"view":view_serial,"rows":rows.size(),"attempted_icons":attempted_icons,"ready_icons":ready_icons.size(),"asset_pending":icons.assets.pending.size(),"asset_running":icons.assets.running.size(),"icon_pending":icons.pending.size(),"rows_us":rows_us,"signature_us":signature_ready_us-sources_ready_us,"requests_us":requests_done_us-rows_built_us,"refresh_us":requests_done_us-refresh_started})
@@ -411,7 +484,7 @@ func refresh() -> void:
 		views[id]={"object":objects[int(row.itemId)].duplicate(true),"row":row.duplicate(true),"icon_key":ready_icons.get(id,"")}
 	if not carried_drag_row.is_empty(): views[drag_entry]=previous_drag
 	if retained_item_icons and is_instance_valid(ui.scene_host): ui.scene_host.begin_batch()
-	ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout(),"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
+	ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout_rows,"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
 	var scene_hosts: Array=ui.scene_icon_hosts() if retained_item_icons else []
 	for host in scene_hosts:
 		if host!=ui.scene_host: host.begin_batch()
@@ -427,13 +500,15 @@ func refresh() -> void:
 	if combined or not loot_icon_priority.is_empty(): update_loot_icon_priority(combined)
 	var expected_scene_icons:=0
 	for row in rows:
-		if combined and not ui.buttons.has(int(row.entryId)): continue
+		if (combined or retained_item_icons and inventory_ui != null) and not ui.buttons.has(int(row.entryId)): continue
 		var key: String=str(ready_icons.get(int(row.entryId),""))
 		if retained_item_icons and (not combined or icons.bundles.has(key)): expected_scene_icons+=1
 		bind_item_icon(int(row.entryId),key)
 	if retained_item_icons:
 		ui.seal_scene_icon_view(expected_scene_icons)
 		for host in scene_hosts: host.end_batch()
+		if ui is Control and not ui.visible and is_instance_valid(ui.scene_host) and not ui.scene_host.presentation_ready():
+			record_presentation(&"icon-draw-queued")
 	if detailed_timings and timing_rows.size()<512:
 		timing_rows.append({"phase":"native-icon-bindings-committed","mono_us":Time.get_ticks_usec(),"page":page,"view":view_serial,"bound_icons":expected_scene_icons if retained_item_icons else ready_icons.size(),"host_revision":ui.scene_host.revision if retained_item_icons and is_instance_valid(ui.scene_host) else null})
 
@@ -495,29 +570,41 @@ func send_command(value: Dictionary) -> void:
 	request_serial+=1; value.requestId=request_serial; stats.commands+=1; request.emit(value)
 func valid_item(message: Dictionary) -> Dictionary:
 	var id:=int(message.get("entryId",-1))
-	if not ui.wanted or int(message.get("viewId",-1))!=view_serial or not views.has(id) or not objects.has(id): stats.stale_input+=1; return {}
+	if not ui.wanted or ui is Inventory and ui.backpack_reopen_pending or int(message.get("viewId",-1))!=view_serial or not views.has(id) or not objects.has(id): stats.stale_input+=1; return {}
 	var previous: Dictionary=views[id].object; var current: Dictionary=objects[id]
 	if current.get("replicationRemoved",false) or previous.get("item")!=current.get("item") or previous.get("inventoryLocation")!=current.get("inventoryLocation"): stats.stale_input+=1; return {}
 	return views[id].row
 func input_request(message: Dictionary) -> void:
 	if closed or controlled_id<0: return
+	if ui is Inventory and ui.backpack_reopen_pending and str(message.kind) not in ["inventory-open", "inventory-close"]: return
 	if window_role=="alternate" and str(message.kind) not in ["inventory-open","inventory-close","inventory-page"]:
 		stats["unported_alternate_commands"]=int(stats.get("unported_alternate_commands",0))+1;return
 	match str(message.kind):
 		"inventory-open":
 			var combined:=use_combined_backpack()
+			retained_reopen_request = -1
 			if combined and ui.has_combined_view():
 				ui.show(); ui.move_to_front()
 				if is_instance_valid(ui.loot_window) and ui.loot_window.floating: signature=""
-			else: signature=""
-			request_backpack("inventory-open",combined)
+			else:
+				if not combined and window_role == "primary" and not store.get("open", false) \
+					and int(containers.get("C", INVALID)) == INVALID and int(ui.state.get("page", -1)) == page \
+					and ui.show_retained_backpack():
+					retained_reopen_request = request_serial + 1
+				else:
+					signature = ""
+					ui.discard_retained_backpack()
+			request_backpack("inventory-open", combined, retained_reopen_request >= 0)
 		"inventory-close":
+			retained_reopen_request = -1
 			asked_for_all_backpack_pages=false
 			gold.cancel()
 			if store.get("open",false): send_command({"kind":"native-store","operation":"close","storeGeneration":int(store.generation)})
 			item_context.cancel(); stack_dialog.cancel()
 			if not ui.has_combined_view():
-				views.clear(); pending.clear(); icon_bindings.clear()
+				pending.clear()
+				if not ui.retained_backpack:
+					views.clear(); icon_bindings.clear()
 			send_command({"kind":"inventory-close"})
 		"inventory-page":
 			if int(message.viewId)!=view_serial or int(message.page)<0 or int(message.page)>5: stats.stale_input+=1; return
@@ -580,6 +667,13 @@ func item_menu(id: int,point: Vector2) -> void:
 func blocks_pointer(point: Vector2) -> bool:
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
+	if message.kind == "inventory-command-result" and retained_reopen_request >= 0 \
+		and int(message.get("requestId", -1)) == retained_reopen_request:
+		retained_reopen_request = -1
+		if bool(message.get("accepted", false)):
+			refresh()
+			return
+		ui.present_received(false)
 	if message.kind=="inventory-ack" and message.get("operation","")=="learn":
 		if not bool(message.get("alternate",false)):
 			if pending.get(int(message.itemId),{}).get("operation","")=="learn": pending.erase(int(message.itemId)); signature=""
@@ -598,12 +692,26 @@ func receive(message: Dictionary) -> void:
 		pending.erase(int(message.itemId)); signature=""
 		if not bool(message.success): stats.rejected_results+=1; notice_text="The server rejected that item action."; ui.notice.text=notice_text
 	elif message.kind=="inventory-command-result" and not bool(message.accepted):
+		record_presentation(&"request-rejected")
 		pending.clear(); signature=""; notice_text=str(message.get("reason","Inventory request was rejected.")); ui.notice.text=notice_text; stats.rejected_results+=1
 func snapshot() -> Dictionary:
 	stats.item_context=item_context.snapshot(); stats.stack_dialog=stack_dialog.snapshot()
 	if detailed_timings:stats.timings=timing_rows.duplicate(true)
 	var icon_state: Dictionary={"backend":"retained","prepared":icons.bundles.size(),"pending":icons.pending.size(),"failed":icons.failed.size(),"host_slots":ui.scene_host.slots.size() if is_instance_valid(ui.scene_host) else 0,"host_ready":ui.scene_host.presentation_ready() if is_instance_valid(ui.scene_host) else false,"host_failure":str(ui.scene_icon_failure)} if retained_item_icons else icons.snapshot()
-	var state:=stats.duplicate(true); state.merge({"wanted":ui.wanted,"view":view_serial,"items":views.size(),"pending":pending.size(),"icons":icon_state,"equipment_skin":equipment_skin.snapshot(),"frame_skin":frame_skin.snapshot(),"store_skin":store_skin.snapshot(),"gold":gold.snapshot(),"scope":"Native inventory/equipment/container presentation and server-owned item requests. Store presentation and item powers route through the native gameplay desktop; full UI migration remains incomplete."}); return state
+	var state:=stats.duplicate(true)
+	state.merge({"wanted":ui.wanted,"view":view_serial,"items":views.size(),"pending":pending.size(),"icons":icon_state,"equipment_skin":equipment_skin.snapshot(),"frame_skin":frame_skin.snapshot(),"store_skin":store_skin.snapshot(),"gold":gold.snapshot(),"scope":"Native inventory/equipment/container presentation and server-owned item requests. Store presentation and item powers route through the native gameplay desktop; full UI migration remains incomplete."})
+	state.presentation = {
+		"visible": ui.visible,
+		"visible_in_tree": ui.is_visible_in_tree(),
+		"viewport_rect": str(ui.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, ui.size)),
+		"stock_positioned": ui.stock_window_position,
+		"combined": ui.has_combined_view(),
+		"icon_view_sealed": ui.scene_icon_sealed,
+		"retained_backpack": ui.retained_backpack,
+		"reopening": ui.backpack_reopen_pending,
+		"history": presentation_history.duplicate(true),
+	}
+	return state
 func close() -> void:
 	if closed: return
 	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear()
