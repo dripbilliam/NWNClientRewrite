@@ -7,6 +7,11 @@ const Emitter=preload("res://systems/native_render/particle_emitter.gd")
 var world
 var registry
 var hud
+
+class PickingOwner extends Node3D:
+	var meshes: Array=[]
+	var pick_surfaces: Array=[]
+
 func object_row(id: int,kind: int,usable: bool,x: float) -> Dictionary:
 	return {"id":id,"objectType":kind,"areaId":42,"replicated":{"appearance":0,"position":[x,0.0,0.0],"orientation":[0.0,1.0],"field264":int(usable)}}
 func sync(id: int,object: Dictionary,instance) -> void:
@@ -25,6 +30,51 @@ func test_policy() -> void:
 	var fallback:=object_row(9,9,true,0); fallback.replicated.field264=null; fallback.usable=true; cases.append([fallback,true])
 	var transition:=object_row(7,7,false,0); transition.replicated.hasTransition=true; cases.append([transition.duplicate(true),true]); transition.replicated.isTrap=true; cases.append([transition,false])
 	for index in cases.size(): check(Policy.eligible(cases[index][0],42)==bool(cases[index][1]),"Received interaction eligibility case "+str(index))
+func test_native_registration_bounds() -> void:
+	for changes_pose in [false,true]:
+		var owner:=PickingOwner.new()
+		world.add_child(owner)
+		owner.transform=Transform3D(Basis.from_euler(Vector3(0.2,0.4,-0.1)).scaled(Vector3(1.2,0.8,1.5)),Vector3(8,12,-9))
+		var source_box:=AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE)
+		var state:={"merged":AABB(),"count":0}
+		var arrival:=func(child: Node, anchor: Node3D) -> void:
+			if not child is StaticBody3D:return
+			if changes_pose and state.count==1: owner.rotate_y(0.37)
+			var box: AABB=owner.global_transform.affine_inverse()*anchor.global_transform*source_box
+			state.merged=state.merged.merge(box) if state.count>0 else box
+			state.count+=1
+		for index in 3:
+			var anchor:=Node3D.new()
+			owner.add_child(anchor)
+			anchor.position=Vector3(index,-0.2*index,index*1.3)
+			var surface: Node3D
+			if index==2:
+				surface=Node3D.new()
+				owner.pick_surfaces.append(surface)
+			else:
+				var mesh:=MeshInstance3D.new()
+				mesh.mesh=BoxMesh.new()
+				mesh.mesh.size=Vector3.ONE
+				surface=mesh
+				owner.meshes.append(mesh)
+			anchor.add_child(surface)
+			surface.set_meta("native_pick_anchor",anchor)
+			surface.set_meta("native_pick_shape",BoxShape3D.new())
+			surface.set_meta("native_pick_bounds",source_box)
+			anchor.child_entered_tree.connect(arrival.bind(anchor))
+		var before: int=registry.stats.native_bound_inverse_builds
+		check(registry.register_native(605,{"id":605,"eligible":true},owner), "Native registration admits the picking surfaces")
+		check(state.count==3 and registry.native_bodies[605].size()==3 and registry.native_bounds[605]==state.merged,
+			"Exact bound projection retains body order and the live root pose at each attachment")
+		check(registry.stats.native_bound_inverse_builds-before==(2 if changes_pose else 1),
+			"Three surfaces share the root inverse until a synchronous pose change")
+		check(is_same(registry.parts[605],registry.entity_nodes[605]) and registry.parts[605]==owner.meshes and registry.meshes_by_name.is_empty(),
+			"Native readers share their visible mesh list without synthetic import names")
+		registry.forget_entity(605)
+		check(not registry.parts.has(605) and not registry.entity_nodes.has(605) and registry.meshes_by_name.is_empty(),
+			"Retirement drops native reader bindings without needing an import-name index")
+		owner.queue_free()
+
 func run() -> void:
 	var args: Dictionary={}
 	for arg in OS.get_cmdline_user_args():
@@ -57,6 +107,12 @@ func run() -> void:
 	var screen:=camera.unproject_position(Vector3(0.2,0.2,0))
 	check(registry.pick(camera,screen).get("id",-1)==601 and source_geometry.builds==1,"Usable shared model builds one exact source shape and receives a real physics pick")
 	check(registry.stats.entities==1 and registry.stats.colliders==2 and registry.stats.bound_meshes==1,"Only one object picking body plus independent walkmesh remains")
+	var target_body: StaticBody3D=registry.native_bodies[601][0]
+	var target_owners:=target_body.get_shape_owners()
+	check(target_body.get_child_count()==0 and target_owners.size()==1
+		and target_body.shape_owner_get_transform(target_owners[0])==Transform3D.IDENTITY
+		and target_body.shape_owner_get_shape(target_owners[0],0)==source_geometry.cached_shape,
+		"Target body submits the exact shared shape directly without a scene node")
 	registry.mark([601]); hud.labels([601]); hud.inspect_entity(601)
 	check(active.meshes[0].material_overlay!=null,"Default Hilite publishes the active Gob overlay")
 	registry.set_hilite_enabled(false)
@@ -88,6 +144,7 @@ func run() -> void:
 	registry.register_native(604,{"id":604,"eligible":true},portal); camera.position=Vector3(-1.8,2,3); camera.look_at(Vector3(-1.8,0.2,0)); await physics_frame; await physics_frame
 	check(registry.pick(camera,camera.unproject_position(Vector3(-1.8,0.2,0))).get("id",-1)==604 and hidden_source.builds==1,"Invisible portal hit mesh remains selectable using original triangles")
 	registry.forget_entity(604); portal.retire()
+	test_native_registration_bounds()
 	if args.has("install"): await original_portal(shared,str(args.install),camera)
 	var metrics: Dictionary=registry.stats.duplicate(); world.close(); world.queue_free(); await process_frame; await process_frame; shared.clear()
 	var file:=FileAccess.open(args.report,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"scenery_objects":600,"metrics":metrics,"publicConnections":0,"scope":"Actual native shared models, lazy shape creation, physics picking, world delta eligibility/metadata/removal, highlight/HUD retirement, independent WOK ground and hidden portal source triangles; original portal check when install supplied"},"\t")); file.close(); print("NATIVE_INTERACTION_REGISTRY ",checks," checks, ",failures.size()," failures"); quit(0 if failures.is_empty() else 1)

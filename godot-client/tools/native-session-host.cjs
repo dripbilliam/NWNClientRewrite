@@ -636,6 +636,11 @@ async function finish(reason){
    if(message.kind==='cutscene-mode')send({kind:'raw-camera-cutscene',enabled:message.enabled});
    if(message.kind==='camera-limits'||message.kind==='camera-lock')send({kind:'raw-camera-constraints',command:message});
    if(message.kind==='audio-stream'&&current.resourceResult?.ready)send(message);
+   if(message.kind==='resource-override'){
+    sendForConnection(connection,message);
+    const records=report.resourceOverrides??=[];
+    if(records.length<64)records.push({connection,phase:current.phase,areaGeneration,operation:message.operation,resourceType:message.resourceType,source:message.source,replacement:message.replacement});
+   }
    if(['object-updates','object-visual','area-visual','safe-projectile'].includes(message.kind)){const frame=rawVisual.frame(current.world,areaGeneration,connection,message);if(frame){send(frame);report.rawVisualEvents=(report.rawVisualEvents??0)+frame.events.length;}}
    if(message.kind==='gui-panel-disabled'||message.kind==='gui-panel-popup'){const event=guiPanelEventForHost(current.world,message,areaGeneration);if(event)send({kind:'ui-protocol',generation:areaGeneration,message:{kind:'gui-panel-access-event',event}});}
    if(message.kind==='inventory-window-status')send({kind:'ui-protocol',generation:areaGeneration,message:{...message,windows:current.world.inventoryWindows.snapshot()}});

@@ -116,8 +116,11 @@ func run() -> void:
 	var expected:=["Graphics","Performance","Interface","Enhancements"]
 	for options in [a,b]:
 		var titles: Array=[]
-		for index in options.tabs.get_tab_count(): titles.append(options.tabs.get_tab_title(index))
-		check(titles==expected,"Client Options contains only the four supported tabs")
+		for section in options.sections.get_children():
+			var heading:=section.get_child(0) as Label
+			if section is VBoxContainer and heading != null and str(section.name)==heading.text:
+				titles.append(heading.text)
+		check(titles==expected,"Client Options contains four matching section headings in order")
 	check(a.particles_toggle!=b.particles_toggle,"Constructed menus never share mutable widget instances")
 	check(not a.particles_enabled and not b.particles_enabled and not a.creature_slots,"Definition construction preserves default-off gameplay preferences")
 	var actions: Array=[]
@@ -153,9 +156,17 @@ func run() -> void:
 	stock.open()
 	await process_frame
 	var categories: TabContainer=stock.controls.categories
+	var sidebar: Control=stock.controls.category_sidebar
+	var pane: Control=stock.controls.options_pane
+	var category_buttons: Array[Button]=[]
 	var category_titles: Array[String]=[]
-	for index in categories.get_tab_count(): category_titles.append(categories.get_tab_title(index))
-	check(category_titles==["Game","Graphics","UI","Sound","Input","Multiplayer","Client Options"],"The shared Game Options window keeps the stock category order and adds Client Options last")
+	for index in categories.get_tab_count():
+		var button: Button=stock.controls["category_%d"%index]
+		category_buttons.append(button)
+		category_titles.append(button.text)
+	check(category_titles==["Game","Graphics","UI","Sound","Input","Multiplayer","Client Options"],"The sidebar keeps the stock category order and adds Client Options last")
+	check(not categories.tabs_visible and pane.is_ancestor_of(categories) and category_buttons.all(func(button):return sidebar.is_ancestor_of(button)) and sidebar.get_global_rect().end.x<=pane.get_global_rect().position.x,"The category sidebar sits to the left of a single options pane")
+	check(categories.current_tab==0 and category_buttons[0].button_pressed and not stock.controls.no_category.visible,"The sidebar starts with Game selected")
 	check(not stock.controls.has("graphics.experimental.gl-finish-before-fbo")
 		and not stock.controls.has("graphics.experimental.orphan-buffers-before-write"),
 		"The Vulkan Game Options menu leaves OpenGL-specific controls unavailable")
@@ -180,19 +191,45 @@ func run() -> void:
 	stock.open(); await process_frame
 	before_click=FileAccess.get_file_as_string(a.preference_path)
 	check(not stock.controls.advanced_input_controls.visible,"Advanced settings start collapsed")
-	categories.current_tab=4
+	await click(category_buttons[4].get_global_rect().get_center())
+	check(categories.current_tab==4 and category_buttons[4].button_pressed and not category_buttons[0].button_pressed,"Clicking Input changes the active sidebar button")
 	stock.controls.advanced_input.button_pressed=true
 	check(stock.controls.advanced_input_controls.is_visible_in_tree(),"Advanced settings can be expanded in their category")
 	stock.controls.tooltip_doubletap.value=330
 	check(a.tooltip_doubletap_ms==330 and a.tooltip_doubletap_control.value==330,"The stock input row previews through the existing preference and its client control")
 	check(FileAccess.get_file_as_string(output+".a.cfg")==before_click,"An in-window preview leaves committed preferences unchanged")
-	var category_bar:=categories.get_tab_bar()
-	await click(category_bar.global_position+category_bar.get_tab_rect(6).get_center())
-	check(categories.current_tab==6,"The Client Options category can be opened with a click")
-	check(a.tabs.is_visible_in_tree() and a.tabs.get_tab_count()==4 and not a.visible,"The original four client tabs run inside Game Options with a single window frame")
-	a.tabs.current_tab=1
+	await click(category_buttons[6].get_global_rect().get_center())
+	check(categories.current_tab==6 and category_buttons[6].button_pressed and not category_buttons[4].button_pressed,"The Client Options sidebar button becomes the only active category")
+	var client_scroll:=stock.controls.client_options.get_parent() as ScrollContainer
+	check(client_scroll!=null and pane.is_ancestor_of(client_scroll) and client_scroll.is_ancestor_of(a.sections) and a.sections.is_visible_in_tree() and not a.visible,"All client sections use the same options pane and scroll owner")
+	var nested_scrollers:=a.sections.find_children("*","ScrollContainer",true,false)
+	check(not nested_scrollers.any(func(scroller):return scroller.get_window()==root) and not a.performance.scroll_active,"Client Options has no nested scrolling within its page")
 	a.update_performance({})
-	check(a.performance.text.contains("Detailed profiling is off."),"The existing profiler presents its summary inside the nested tab")
+	check(a.performance.text.contains("Detailed profiling is off."),"The existing profiler presents its summary inside Performance")
+	var drawer: CheckBox
+	for toggle in a.sections.get_node("Enhancements").find_children("*","CheckBox",true,false):
+		if toggle.text=="Use drawer-style context menus":
+			drawer=toggle
+			break
+	check(drawer!=null and not a.drawer_context_menu,"Enhancements exposes the drawer control with its default value")
+	if drawer!=null:
+		var scroll_rect:=client_scroll.get_global_rect()
+		check(not scroll_rect.has_point(drawer.get_global_rect().get_center()),"Enhancements initially starts below the page viewport")
+		for attempt in 80:
+			if scroll_rect.has_point(drawer.get_global_rect().get_center()): break
+			for pressed in [true,false]:
+				var wheel:=InputEventMouseButton.new()
+				wheel.position=scroll_rect.position+Vector2(3,scroll_rect.size.y*0.5)
+				wheel.global_position=wheel.position
+				wheel.button_index=MOUSE_BUTTON_WHEEL_DOWN
+				wheel.factor=2.0
+				wheel.pressed=pressed
+				root.push_input(wheel,true)
+			await process_frame
+		check(client_scroll.scroll_vertical>0 and scroll_rect.has_point(drawer.get_global_rect().get_center()),"Mouse wheel reaches Enhancements through the shared page")
+		await click(drawer.get_global_rect().get_center())
+		check(drawer.button_pressed and a.drawer_context_menu,"The scrolled Enhancements checkbox changes the live client setting")
+		await click(drawer.get_global_rect().get_center())
 	a.gore_select.item_selected.emit(2)
 	a.gamma_control.value=3.5
 	categories.current_tab=0
@@ -235,8 +272,8 @@ func run() -> void:
 			check(shown.has("Electron") and shown.has("Chromium and bundled dependencies"),"Electron launch exposes both installed development notices")
 		else:
 			check(not shown.has("Electron") and not shown.has("Chromium and bundled dependencies"),"Node-only launch does not list Electron or Chromium")
-		await click(categories.get_tab_bar().global_position+categories.get_tab_bar().get_tab_rect(3).get_center())
-		check(categories.current_tab==tab_before,"Clicks behind the notice panel cannot change Options")
+		await click(category_buttons[3].get_global_rect().get_center())
+		check(categories.current_tab==tab_before and not category_buttons[3].button_pressed,"Clicks behind the notice panel cannot change the active sidebar category")
 		await click(licences.close_button.get_global_rect().get_center())
 		check(not licences.visible and stock.visible and categories.current_tab==tab_before,"Close returns to the same Options category")
 		await click(stock.controls.licences.get_global_rect().get_center())
@@ -254,22 +291,21 @@ func run() -> void:
 	await process_frame
 	check(categories.current_tab==0 and not categories.is_tab_hidden(0),"Editing the search field does not apply a filter")
 	await submit_option_search(search,"GAMMA")
-	check(categories.current_tab==1 and categories.is_tab_hidden(0) and categories.is_tab_hidden(6),"Enter finds the Gamma key case-insensitively and selects its category")
+	check(categories.current_tab==1 and category_buttons[1].button_pressed and not category_buttons[0].visible and not category_buttons[6].visible,"Enter selects Graphics and hides sidebar categories without Gamma matches")
 	await submit_option_search(search,"tool tip")
 	check(categories.current_tab==2 and categories.is_tab_hidden(4),"Search includes the stock translated caption")
 	await submit_option_search(search,"tooltip")
-	check(categories.current_tab==2 and not categories.is_tab_hidden(4),"Search keeps the current category when multiple categories match")
-	categories.current_tab=4
-	await process_frame
+	check(categories.current_tab==2 and category_buttons[2].button_pressed and category_buttons[4].visible,"Search keeps the current category when multiple categories match")
+	await click(category_buttons[4].get_global_rect().get_center())
 	check(stock.controls.tooltip_doubletap.is_visible_in_tree() and not stock.controls.advanced_input.visible,"Search reveals a matching advanced row")
 	await submit_option_search(search,"gore")
 	check(categories.current_tab==0 and stock.controls.gore.is_visible_in_tree() and not focus_loss.is_visible_in_tree(),"Search filters individual rows within a matching category")
 	await submit_option_search(search," tool tip ")
-	check(categories.current_tab==-1 and stock.controls.no_matches.visible,"A query with no exact substring match has no selected category")
+	check(categories.current_tab==-1 and stock.controls.no_matches.is_visible_in_tree() and category_buttons.all(func(button):return not button.visible and not button.button_pressed),"No search match hides all category buttons and displays the no-results message")
 	await submit_option_search(search,"")
-	check(not stock.controls.no_matches.visible and not categories.is_tab_hidden(4) and not categories.is_tab_hidden(6),"Submitting an empty query restores every category")
-	categories.current_tab=4
-	await process_frame
+	check(not stock.controls.no_matches.visible and stock.controls.no_category.is_visible_in_tree() and category_buttons.all(func(button):return button.visible and not button.button_pressed),"Clearing search restores every sidebar category and prompts for a selection")
+	await click(category_buttons[4].get_global_rect().get_center())
+	check(not stock.controls.no_category.visible and category_buttons[4].button_pressed,"Choosing Input clears the category prompt inside the options pane")
 	check(stock.controls.advanced_input.visible and stock.controls.advanced_input.button_pressed and stock.controls.tooltip_doubletap.is_visible_in_tree(),"Clearing search restores the previous advanced disclosure")
 	check(FileAccess.get_file_as_string(output+".a.cfg")==before_search,"Navigation and searching leave saved values intact")
 	check(a.gore==0 and a.gamma_value==3.5 and a.tooltip_doubletap_ms==330 and stock.controls.gore_status.text=="*•","Searching preserves pending values and their pending markers")
@@ -277,7 +313,7 @@ func run() -> void:
 	var save: Button=stock.controls.save
 	await click(save.get_global_rect().get_center())
 	saved.load(output+".a.cfg")
-	check(not stock.visible and not a.tabs.is_visible_in_tree() and a.stock_edit_originals.is_empty(),"Save commits and closes the options window")
+	check(not stock.visible and not a.sections.is_visible_in_tree() and a.stock_edit_originals.is_empty(),"Save commits and closes the options window")
 	check(saved.get_value("rendering","gore",-1)==0 and saved.get_value("rendering","gamma",-1)==3.5 and saved.get_value("interface","tooltip_doubletap_ms",-1)==330,"Save persists every changed stock value")
 	check(not saved.get_value("rendering","particles_enabled",true),"Saving stock changes preserves other preferences written while the menu was open")
 	var committed := FileAccess.get_file_as_string(output+".a.cfg")
@@ -1046,6 +1082,7 @@ func run() -> void:
 	await check_hilite_preference(stock,a,search,save,cancel)
 	await check_hilite_glow_preference(stock,a,search,save,cancel)
 	await check_hilite_palette(stock,a,search,save,cancel)
+	await check_hilite_channel_colors(stock,a,search,save,cancel)
 	await check_class_sorting(stock,a,search,save,cancel)
 	await check_spell_sorting(stock,a,search,save,cancel)
 	stock.open()
@@ -2508,3 +2545,81 @@ func check_hilite_palette(stock: StockOptions, preferences: Options, search: Lin
 	check(fresh.hilite_enabled and fresh.hilite_glow,"Saving the palette preserves the independent selection gates")
 	fresh.free()
 	registry.free()
+
+func check_hilite_channel_colors(stock: StockOptions, preferences: Options, search: LineEdit, save: Button, cancel: Button) -> void:
+	var hover: LineEdit = stock.controls.hilite_channel_color_hover
+	var tab: LineEdit = stock.controls.hilite_channel_color_tab
+	var role_colors := preferences.hilite_colors.duplicate()
+	var before := FileAccess.get_sha256(preferences.preference_path)
+	var applied := {}
+	var preview := func(colors: Dictionary):
+		applied.clear()
+		applied.merge(colors)
+	preferences.hilite_channel_colors_changed.connect(preview)
+	stock.open()
+
+	await submit_option_search(search, "mouse-over highlight color")
+	var categories: TabContainer = stock.controls.categories
+	check(hover.is_visible_in_tree() and hover.text.is_empty() and hover.placeholder_text == "Default colors"
+		and categories.get_tab_title(categories.current_tab) == "UI",
+		"Mouse-over highlight color is searchable under UI and defaults to role colors")
+	await click(hover.get_global_rect().get_center())
+	hover.text = "#214365"
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_ENTER
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+	check(applied == {"hover": Color("#214365")} and preferences.hilite_colors == role_colors
+		and FileAccess.get_sha256(preferences.preference_path) == before,
+		"Enter previews only the mouse-over override without editing role colors or writing settings")
+
+	await submit_option_search(search, "client.highlight.tab-color")
+	check(tab.is_visible_in_tree() and tab.text.is_empty() and tab.placeholder_text == "Default colors", "Tab highlight color has its own searchable control and default")
+	await click(tab.get_global_rect().get_center())
+	tab.text = "#11335577"
+	tab.text_changed.emit(tab.text)
+	check(tab.has_theme_color_override("font_color"), "Tab highlight color marks a draft with alpha invalid")
+	await click(save.get_global_rect().get_center())
+	check(stock.visible and stock.controls.save_error.visible and applied == {"hover": Color("#214365")}
+		and FileAccess.get_sha256(preferences.preference_path) == before,
+		"An invalid Tab draft blocks Save without changing the live palette or stored preferences")
+	await click(tab.get_global_rect().get_center())
+	tab.text = "#402060"
+	await click(save.get_global_rect().get_center())
+	var both := {"hover": Color("#214365"), "tab": Color("#402060")}
+	var saved := ConfigFile.new()
+	check(not stock.visible and applied == both and saved.load(preferences.preference_path) == OK
+		and saved.get_value("client.highlight", "hover-color", "") == "#214365"
+		and saved.get_value("client.highlight", "tab-color", "") == "#402060",
+		"Save applies a valid Tab draft without Enter and persists both colors independently")
+	var reloaded := Options.new()
+	root.add_child(reloaded)
+	reloaded.setup(preferences.preference_path, "")
+	check(reloaded.hilite_channel_palette() == both and reloaded.hilite_colors == role_colors,
+		"Reload restores both overrides without changing role colors")
+	reloaded.free()
+
+	var committed := FileAccess.get_sha256(preferences.preference_path)
+	stock.open()
+	await submit_option_search(search, "client.highlight.hover-color")
+	await click(stock.controls.hilite_channel_color_hover_reset.get_global_rect().get_center())
+	check(hover.text.is_empty() and applied == {"tab": Color("#402060")},
+		"Mouse-over Reset immediately restores role colors for just the hovered channel")
+	await click(cancel.get_global_rect().get_center())
+	check(not stock.visible and applied == both and FileAccess.get_sha256(preferences.preference_path) == committed,
+		"Cancel restores the saved mouse-over override without changing the file")
+
+	stock.open()
+	await submit_option_search(search, "client.highlight.tab-color")
+	await click(stock.controls.hilite_channel_color_tab_reset.get_global_rect().get_center())
+	await click(save.get_global_rect().get_center())
+	reloaded = Options.new()
+	root.add_child(reloaded)
+	reloaded.setup(preferences.preference_path, "")
+	check(not stock.visible and applied == {"hover": Color("#214365")}
+		and reloaded.hilite_channel_palette() == applied and reloaded.hilite_colors == role_colors,
+		"Saving Tab Reset leaves mouse-over customized and Tab using role colors across reload")
+	reloaded.free()
+	preferences.hilite_channel_colors_changed.disconnect(preview)

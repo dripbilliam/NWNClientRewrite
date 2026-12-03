@@ -88,8 +88,16 @@ func run() -> void:
 		art.configure(catalog,output.get_base_dir().path_join("art-cache"))
 		wheel.configure_art(art)
 	settings.drawer_context_menu_changed.connect(wheel.set_drawer_style)
-	var tab:=settings.tabs.get_node("Enhancements")
-	var drawer_toggle: CheckBox=tab.get_child(1)
+	var enhancements := settings.sections.get_node("Enhancements")
+	var drawer_toggle: CheckBox
+	for toggle in enhancements.find_children("*", "CheckBox", true, false):
+		if toggle.text == "Use drawer-style context menus":
+			drawer_toggle = toggle
+			break
+	if not is_instance_valid(drawer_toggle):
+		push_error("Enhancements has no drawer-style context menu toggle")
+		quit(1)
+		return
 	check(not drawer_toggle.button_pressed and not wheel.drawer_style,"The Enhancement starts with the radial default")
 	drawer_toggle.button_pressed=true
 	var reloaded:=Settings.new()

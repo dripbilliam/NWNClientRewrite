@@ -806,6 +806,36 @@ func erase_order_probe(driver: Driver,emitters: Array) -> void:
 		emitter.retire()
 		emitter.get_parent().free()
 
+func check_cx_view_culling(driver: Driver,world: Node3D,texture: Texture2D) -> void:
+	var camera := driver.camera
+	var original_transform := camera.global_transform
+	var original_projection := camera.projection
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	var emitter := register_order_probe(driver,world,texture,0.0,false,[1.0,0.0,0.0])
+	var target := Vector3(25.0,0.0,0.0)
+	emitter.get_parent().position = target
+	await settle(8)
+	driver.set_process(false)
+	await settle(2)
+	var retained: Dictionary = driver.presentation.call("dispatch",10,{"id":emitter.get_instance_id()})
+	var outside: Dictionary = driver.renderer.call("dispatch",2,{})
+	check(retained.vertices==6 and not retained.culled and outside.last_draws==0
+		and outside.get("last_view_culled_ranges",0)==1 and outside.get("last_view_culled_vertices",0)==6,
+		"CX drops a wholly clipped range from the draw while retaining the emitter packet")
+	camera.look_at(target)
+	await settle(4)
+	var inside: Dictionary = driver.renderer.call("dispatch",2,{})
+	var after: Dictionary = driver.presentation.call("dispatch",10,{"id":emitter.get_instance_id()})
+	check(camera.global_position==original_transform.origin and inside.last_draws==1
+		and inside.get("last_view_culled_ranges",-1)==0 and inside.last_submitted_vertices==4
+		and after.frames==retained.frames and after.cx_rng_draws==retained.cx_rng_draws,
+		"Rotating at the same eye admits the retained range without a new simulation step")
+	camera.global_transform = original_transform
+	camera.projection = original_projection
+	erase_order_probe(driver,[emitter])
+	driver.set_process(true)
+	await settle(4)
+
 func check_cx_fog(driver: Driver,world: Node3D,wall: Node3D,texture: Texture2D) -> void:
 	wall.show()
 	wall.position.z=-2.0
@@ -1014,6 +1044,8 @@ func check_cx_order(driver: Driver,world: Node3D,wall: Node3D,texture: Texture2D
 	var combined: Dictionary=driver.renderer.call("dispatch",2,{})
 	check(combined.last_draws==2 and combined.last_vertices==18 and combined.last_sorted_groups==0,
 		"Nonadjacent additive emitters gather by texture without sorting")
+	check(combined.get("last_submitted_vertices",-1)==12,
+		"Three CX quads submit four vertices each across both draws")
 	erase_order_probe(driver,emitters)
 	await settle(4)
 
@@ -1086,6 +1118,7 @@ func run() -> void:
 		await settle(4)
 		var away: Dictionary=presentation.call("dispatch",10,{"id":emitter.get_instance_id()})
 		check(driver.last.get("early_culled")==1 and away.culled and away.frames==before.frames and away.active==before.active,"Early rejection preserves the frozen emitter state")
+		check(before.vertices==6 and away.vertices==0,"Culled emitters report zero published vertices while retaining their live state")
 		camera.position.x=0
 		wall.position.z=-0.6
 		await settle(4)
@@ -1120,6 +1153,7 @@ func run() -> void:
 			emitter.retire()
 			emitter.get_parent().free()
 		await settle(4)
+		await check_cx_view_culling(driver,world,texture)
 		await check_cx_order(driver,world,wall,texture)
 		await check_cx_lighting(driver,world,wall,texture)
 		await check_cx_fog(driver,world,wall,texture)

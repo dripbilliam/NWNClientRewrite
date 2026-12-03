@@ -111,6 +111,19 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  // clientBuild remains the explicit format supplied by offline writer fixtures.
  const incomingBuild=serverBuild??clientBuild;
  const envelope=readGameEnvelope(bytes),{major,minor,body}=envelope;
+ if(major===52&&minor===1){
+  // Stock 7ac0a4 reads signed CHAR and SHORT, then one fixed CResRef.
+  // The S arm reads a second CResRef. Both arms reject overflow before lookup.
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native resource override streams');
+  const action=reader.readChar(),resourceType=reader.readShort()&0xffff,source=ref(reader).toLowerCase();
+  const replacement=action===83?ref(reader).toLowerCase():null;
+  if(reader.messageReadOverflow()||errors.length)throw Error('Invalid native resource override fields');
+  if(action!==83&&action!==67)return{kind:'unsupported',major,minor,length:bytes.length};
+  const validResRef=name=>name.length>0&&!/[\u0000-\u001f\u007f\\/:]/.test(name);
+  if(!validResRef(source)||replacement!==null&&!validResRef(replacement))throw Error('Invalid native resource override reference');
+  return{kind:'resource-override',major,minor,operation:action===83?'set':'clear',resourceType,source,replacement};
+ }
  if(major===51&&minor===1){
   // Stock 0x140786450 accepts two BOOLs before updating the client cutscene owner.
   const errors=[],reader=serverMessageReader(errors,onDebugAssert);

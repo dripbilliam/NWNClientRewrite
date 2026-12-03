@@ -209,6 +209,18 @@ func run() -> void:
 	check(sent.back().index==12,"Unmodified F keys preserve the original selected-page alias")
 	await push(KEY_F1,true,Bindings.CTRL|Bindings.SHIFT); check(sent.back().index==24,"Unchanged F defaults preserve native Ctrl precedence over Shift")
 	bar.page=0; bar.render(0)
+	var before_modifiers:=sent.size()
+	await push(KEY_SHIFT)
+	check(bar.shown_page==1,"Windows Shift keydown without its own modifier flag shows the Shift bar")
+	var physical_ctrl:=event(KEY_CTRL,true,Bindings.SHIFT)
+	physical_ctrl.keycode=0
+	surface.push_input(physical_ctrl,true)
+	await process_frame
+	check(bar.shown_page==2,"Physical Ctrl keydown takes precedence when Shift is held")
+	await push(KEY_CTRL,false,Bindings.SHIFT)
+	check(bar.shown_page==1,"Releasing Ctrl restores the held Shift bar")
+	await push(KEY_SHIFT,false)
+	check(bar.shown_page==0 and sent.size()==before_modifiers,"Releasing Shift restores the selected bar without firing a slot")
 	await push(KEY_W); check(not drive.is_empty() and drive.back().operation=="drive" and drive.back().flags==3,"Source W mapping reaches original-compatible run flags")
 	await push(KEY_S); check(drive.back().flags==3 and keyboard.physical_held.size()==2,"Stock Forward beats Backward while both keys remain held")
 	await push(KEY_S,false); check(drive[-2].operation=="stop" and drive.back().operation=="drive","Releasing Backward aborts before resuming Forward")

@@ -227,9 +227,14 @@ func _observe(source: Dictionary,reason: String) -> Dictionary:
 	if _bridge==null or not LocalFields.uint(source.get("id")):return _issue("native-observation-owner-unavailable")
 	var id:=int(source.id);var world:=_world_current()
 	if world==null or not world.get("desired").has(id):return {"available":true,"accepted":false}
-	if source.get("objectType")==5:_fields.bind(source)
+	var lifetime := Lifetime.token(source)
+	if source.get("objectType")==5:
+		_fields.bind(source)
+		# A state signal can precede accepted-world-end on initial disclosure.
+		# A new lifetime is a new reveal, regardless of which boundary saw it.
+		if reason == "position" and _references.get(id) != lifetime: reason = "create"
 	var result: Dictionary=_bridge.observe(source,_native_position(source),reason)
-	if result.get("available")==true:_references[id]=Lifetime.token(source);stats.observations+=1
+	if result.get("available")==true:_references[id]=lifetime;stats.observations+=1
 	return result
 func _programmed_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
 	if _bridge==null or not _scope_current(_scope) or _references.get(id)!=lifetime:return
@@ -259,7 +264,8 @@ func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 		bridge.capture_shadow_model(id,lifetime)
 	MotionFrameProfile.finish("instance_ready_visibility_shadow_capture_ms",began)
 	began=MotionFrameProfile.begin()
-	if not _references.has(id):_observe(source,"area-entry")
+	if _references.get(id) != lifetime:
+		_observe(source,"create" if source.get("objectType")==5 else "area-entry")
 	MotionFrameProfile.finish("instance_ready_visibility_observe_ms",began)
 	# The reveal hook can replace or retire world ownership synchronously.
 	if bridge != _bridge or not Lifetime.matches(source,lifetime):return

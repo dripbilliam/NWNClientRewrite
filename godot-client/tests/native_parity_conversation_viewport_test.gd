@@ -2,6 +2,8 @@ extends SceneTree
 # Deferred focused native UI/state fixture, no server/assets/native library.
 # SOURCE ONLY: Root/user has not approved running tests yet.
 const Fit=preload("res://tools/native_parity/ui/conversation_viewport.gd")
+const Plan=preload("res://systems/native_data/conversation_layout.gd")
+const Settings=preload("res://systems/native_render_settings.gd")
 const Conversation=preload("res://systems/server_conversation.gd")
 class Art extends RefCounted:
 	var textures: Dictionary={}
@@ -45,6 +47,14 @@ func run() -> void:
 	check(Fit.reply_width(331)=={"total":331.0,"indent":20.0,"text":311.0,"number":16.0},"Native number/text column widths remain unchanged")
 	check(Fit.reply_width(150).text==130 and Fit.reply_width(150).total==150,"Wrapped labels use actual reply viewport width")
 	check(Fit.space(Rect2(Vector2.ZERO,Vector2.ZERO),Transform2D.IDENTITY).is_empty(),"Unavailable viewport cannot publish invalid geometry")
+	var stock_portrait:=Rect2(8,0,64,100)
+	var enlarged_portrait:=Rect2(8,0,96,150)
+	var authored_replies:=Rect2(90,115,280,80)
+	var safe_replies:=Plan.clear_reply_portrait(authored_replies,enlarged_portrait)
+	check(safe_replies.position.x==108 and safe_replies.end.x==authored_replies.end.x and safe_replies.position.y==authored_replies.position.y,"Tall portrait clears the number and text column while retaining the right edge")
+	check(Plan.clear_reply_portrait(authored_replies,stock_portrait)==authored_replies,"Replies below a portrait retain their authored layout")
+	check(Plan.clear_reply_portrait(authored_replies,Rect2())==authored_replies,"Portraitless replies retain their authored layout")
+	check(Plan.clear_reply_portrait(authored_replies,Rect2(390,0,60,150))==authored_replies,"An unrelated portrait beside the right edge cannot displace replies")
 	root.size=Vector2i(1200,900)
 	var canvas:=Control.new();root.add_child(canvas);canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var dialog:=Conversation.new();canvas.add_child(dialog);dialog.setup("");dialog.request.connect(func(message):sent.append(message.duplicate(true)))
@@ -63,6 +73,23 @@ func run() -> void:
 	dialog.position=Vector2(60,70);canvas.scale=Vector2.ONE*1.25;skin._process(0)
 	check(not skin.measured.is_empty() and skin.measured[2]<700,"Scaled frame measures logical clearance instead of physical900px")
 	check(skin.portrait.stretch_mode==TextureRect.STRETCH_KEEP_ASPECT_CENTERED,"Speaker portrait keeps its aspect convention")
+	var path:=OS.get_environment("TEMP").path_join("nwn-dialog-shadow-%d-%d.cfg"%[OS.get_process_id(),Time.get_ticks_usec()])
+	var settings:=Settings.new();root.add_child(settings);settings.setup(path,"")
+	settings.dialog_text_shadow_changed.connect(skin.set_text_shadow_enabled)
+	settings.begin_stock_edit()
+	settings.dialog_text_shadow_toggle.button_pressed=true
+	check(skin.name_label.get_theme_color("font_shadow_color")==Color.BLACK and skin.name_label.get_theme_constant("shadow_offset_x")==2,"Dialog checkbox previews a dark speaker shadow")
+	check(dialog.body.get_theme_color("font_shadow_color")==Color.BLACK and label.get_theme_color("font_shadow_color")==Color.BLACK and button.get_meta("native_dialog_number").get_theme_color("font_shadow_color")==Color.BLACK,"Dialog body, reply and number participate in text shadowing")
+	skin.name_label.add_theme_color_override("font_shadow_color",Color.TRANSPARENT)
+	skin.font_loaded("fnt_galahad14")
+	check(skin.name_label.get_theme_color("font_shadow_color")==Color.BLACK,"An asynchronous native bitmap font does not erase the enabled shadow")
+	settings.cancel_stock_edit()
+	check(not settings.dialog_text_shadow_toggle.button_pressed and skin.name_label.get_theme_color("font_shadow_color")==Color.TRANSPARENT and not FileAccess.file_exists(path),"Cancel restores the original shadow state without saving")
+	settings.begin_stock_edit();settings.dialog_text_shadow_toggle.button_pressed=true
+	check(settings.commit_stock_edit()==OK,"Saving the staged dialogue shadow succeeds")
+	var reopened:=Settings.new();root.add_child(reopened);reopened.setup(path,"")
+	check(reopened.dialog_text_shadow and reopened.dialog_text_shadow_toggle.button_pressed,"Enabled dialogue shadow survives reloading the settings owner")
+	reopened.free();settings.free();DirAccess.remove_absolute(path)
 	var before:=sent.size();dialog.replies.get_child(1).pressed.emit();check(sent.size()==before,"Disabled reply remains nonselectable")
 	dialog.replies.get_child(0).pressed.emit();check(sent.size()==before+1 and sent.back()=={"kind":"reply","entryId":17,"replyId":44,"abort":false},"Layout preserves authoritative reply IDs and pending behavior")
 	dialog.present({"kind":"dialog-entry","speakerId":3,"rich":{"text":"Replacement entry"}})

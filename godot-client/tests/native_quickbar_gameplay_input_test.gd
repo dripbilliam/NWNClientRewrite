@@ -14,6 +14,13 @@ class TestInventory extends RefCounted:
 class QuickbarPainter extends RefCounted:
 	var art: HeadlessArt
 	var fonts: HeadlessFonts
+	func button(target: Button,entry: Dictionary,parent: Control,_models: Dictionary,_focus: bool) -> void:
+		if target.get_parent()!=parent: target.reparent(parent,false)
+		target.text=""
+		target.focus_mode=Control.FOCUS_NONE
+		var rect: Rect2=entry.rect
+		target.position=rect.position
+		target.size=rect.size
 var sent: Array=[]
 var chat_sent: Array=[]
 var timeline: Array=[]
@@ -129,6 +136,34 @@ func exercise_deferred_quickbar_artwork() -> Array:
 			await key_event(modifier,false)
 			check(bar.buttons.has(0),"A visible modifier release still restores the base bank")
 
+	bar.set_quickbar_layout(2,false,1.0,false,false,Vector2(-1,-1))
+	check(bar.visible_banks==[1,0] and bar.buttons.size()==24,"Two banks display the Shift and plain slots in a stack")
+	# The retained icon presenter hides the panel after rebuilding visible slots.
+	bar.rendered.connect(func():bar.hide(),CONNECT_ONE_SHOT)
+	await key_event(KEY_CTRL,true)
+	check(not bar.visible and bar.visible_banks==[1,2] and bar.buttons.has(24) and not bar.buttons.has(0),"Ctrl swaps the plain bank during same-view artwork rebuild")
+	activations.clear()
+	await key(KEY_F5,false,true)
+	check(activations==[{"kind":"quickbar-activate","quickbarId":view,"index":28}],"An already-admitted view accepts the next Ctrl shortcut while its slots redraw")
+	await key_event(KEY_CTRL,false)
+	check(bar.visible_banks==[1,0],"Ctrl release restores the plain bank")
+	skin.try_admit()
+
+	bar.set_quickbar_layout(3,true,1.0,false,false,Vector2(-1,-1))
+	check(bar.visible_banks==[0,1,2] and bar.buttons.size()==36 and bar.cells.columns==36,"Three horizontal banks display all 36 slots")
+	var plain_button: Button=bar.buttons.get(0)
+	var ctrl_button: Button=bar.buttons.get(24)
+	activations.clear()
+	await key_event(KEY_SHIFT,true)
+	await key(KEY_F1,true)
+	await key_event(KEY_SHIFT,false)
+	await key_event(KEY_CTRL,true)
+	await key(KEY_F1,false,true)
+	await key_event(KEY_CTRL,false)
+	check(is_instance_valid(plain_button) and is_instance_valid(ctrl_button) and bar.buttons.get(0)==plain_button and bar.buttons.get(24)==ctrl_button and bar.shown_page==0,"Modifiers leave all three visible banks in place without rebuilding slot controls")
+	check(activations==[{"kind":"quickbar-activate","quickbarId":view,"index":12},{"kind":"quickbar-activate","quickbarId":view,"index":24}],"Three-bank input uses absolute Shift and Ctrl slots")
+	bar.set_quickbar_layout(1,false,1.0,false,false,Vector2(-1,-1))
+
 	var editor:=LineEdit.new()
 	panel.add_child(editor); editor.grab_focus()
 	await frames()
@@ -139,6 +174,108 @@ func exercise_deferred_quickbar_artwork() -> Array:
 	check(editor.has_focus() and bar.shown_page==0 and activations.is_empty(),"Focused text edit still blocks quickbar bank changes and activation")
 	panel.free()
 	return observations
+func point_mouse(point: Vector2,button: bool,pressed: bool) -> void:
+	var event: InputEventMouse
+	if button:
+		var edge:=InputEventMouseButton.new()
+		edge.button_index=MOUSE_BUTTON_LEFT
+		edge.pressed=pressed
+		event=edge
+	else:
+		event=InputEventMouseMotion.new()
+	event.position=point
+	event.global_position=point
+	event.button_mask=MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	surface.push_input(event,true)
+	await process_frame
+func drag_quickbar_grip(grip: Control,delta: Vector2,moves: Array) -> int:
+	var start:=grip.get_global_transform_with_canvas()*Vector2(8,6)
+	await point_mouse(start,false,false)
+	await point_mouse(start,true,true)
+	await point_mouse(start+delta,false,true)
+	var moves_before_release:=moves.size()
+	await point_mouse(start+delta,true,false)
+	await frames()
+	return moves_before_release
+func exercise_positioned_quickbars(text_owner) -> void:
+	var host:=Control.new()
+	host.size=Vector2(surface.size)
+	host.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	surface.add_child(host)
+	var bar:=Quickbar.new()
+	host.add_child(bar)
+	bar.setup()
+	var skin:=QuickbarFrame.new()
+	host.add_child(skin)
+	skin.set_process(false)
+	skin.panel=bar
+	bar.native_skin=skin
+	skin.frame=QuickbarPainter.new()
+	skin.frame.art=HeadlessArt.new()
+	skin.add_child(skin.frame.art)
+	skin.dialog_fonts=HeadlessFonts.new()
+	skin.add_child(skin.dialog_fonts)
+	skin.text_owner=text_owner
+	skin.retained_item_icons=true
+	skin.item_icon_pool=RefCounted.new()
+	var geometry:=Rect2(0,0,576,48)
+	var slots: Array=[]
+	var rows: Array=[]
+	for index in 12:
+		var offset:=Vector2(index*48,0)
+		var hooks:={"icon":Vector2(24,24),"text":Vector2(6,24),"count0":Vector2(24,0),"count1":Vector2(47,18)}
+		slots.append({"rect":Rect2(offset,Vector2(48,48)),"offset":offset,"model":{"hooks":hooks}})
+	for index in 36:
+		rows.append({"empty":index%12==1,"label":"Shortcut %d"%index,"enabled":true,"uses":null})
+	skin.definition={"width":geometry.size.x,"bounds":geometry,"origin":Vector2.ZERO,"models":{"pnl_quick_bar":{"bounds":geometry},"gui_qbar_ends":{"bounds":geometry}},"slots":slots}
+	bar.rendered.connect(skin.render)
+	skin.activate()
+	var positions:={0:Vector2(0.1,0.12),1:Vector2(0.5,0.45),2:Vector2(0.85,0.75)}
+	bar.set_quickbar_layout(3,false,1.0,false,false,Vector2(-1,-1),positions,true)
+	bar.receive({"kind":"quickbar-view","quickbarId":301,"rows":rows})
+	await frames()
+	check(skin.keys[0].is_visible_in_tree() and skin.keys[1].is_visible_in_tree() and skin.keys[13].is_visible_in_tree(),"Always mode displays primary and secondary labels for empty slots")
+	bar.set_quickbar_layout(3,false,1.0,false,false,Vector2(-1,-1),positions,false)
+	await frames()
+	check(skin.keys[0].is_visible_in_tree() and skin.keys[12].is_visible_in_tree() and not skin.keys[1].is_visible_in_tree() and not skin.keys[13].is_visible_in_tree(),"Occupied mode hides empty-slot key labels across independently placed banks")
+
+	var moves: Array=[]
+	bar.quickbar_position_changed.connect(func(bank,value):moves.append([bank,value]))
+	var primary: Control=skin.bank_surfaces[0].root
+	var shift: Control=skin.bank_surfaces[1].root
+	var ctrl: Control=skin.bank_surfaces[2].root
+	var icon_size:=Vector2i(geometry.size+Vector2.ONE*(QuickbarFrame.BANK_INSET*2.0))
+	var icon_viewports: Array[SubViewport]=[]
+	for bank in 3: icon_viewports.append(skin.bank_surfaces[bank].icon_host.viewport)
+	check(icon_viewports.all(func(view):return view.size==icon_size),"Retained item icons allocate one slot-row-sized viewport per bank")
+	var primary_before:=primary.position
+	var shift_before:=shift.position
+	var ctrl_before:=ctrl.position
+	var before_primary_release:=await drag_quickbar_grip(skin.bank_surfaces[0].grip,Vector2(88,44),moves)
+	check(before_primary_release==0 and moves.size()==1 and moves[0][0]==0 and moves[0][1]==bar.quickbar_positions[0] and primary.position!=primary_before and shift.position==shift_before and ctrl.position==ctrl_before,"Dragging primary through viewport input persists only its bank")
+	var moved_primary:=primary.position
+	var before_shift_release:=await drag_quickbar_grip(skin.bank_surfaces[1].grip,Vector2(-74,37),moves)
+	check(before_shift_release==1 and moves.size()==2 and moves[1][0]==1 and moves[1][1]==bar.quickbar_positions[1] and shift.position!=shift_before and primary.position==moved_primary and ctrl.position==ctrl_before,"Dragging Shift preserves the moved primary and untouched Ctrl bank")
+
+	check(icon_viewports.all(func(view):return view.size==icon_size),"Dragging independent quickbars never grows their retained icon viewports")
+	var activations: Array=[]
+	bar.request.connect(func(message):activations.append(message))
+	await click(bar.buttons[12])
+	var gap:=Vector2(surface.size.x*0.5, (primary.get_global_rect().end.y+shift.get_global_rect().position.y)*0.5)
+	await point_mouse(gap,false,false)
+	var gap_control:=surface.gui_get_hovered_control()
+	await point_mouse(gap,true,true)
+	await point_mouse(gap,true,false)
+	check(activations==[{"kind":"quickbar-activate","quickbarId":301,"index":12}],"The moved bank stays clickable and the inter-bank gap emits no shortcut")
+	check(gap_control==null or (gap_control!=bar and not bar.is_ancestor_of(gap_control)),"The space between moved banks has no quickbar hit target")
+
+	var saved:=bar.quickbar_positions.duplicate()
+	bar.set_quickbar_layout(2,false,1.0,false,false,Vector2(-1,-1),saved,false)
+	await key_event(KEY_CTRL,true)
+	check(bar.visible_banks==[1,2] and bar.quickbar_positions==saved,"The temporary Ctrl swap preserves each bank's saved position")
+	await key_event(KEY_CTRL,false)
+	check(bar.visible_banks==[1,0] and bar.quickbar_positions==saved,"Releasing Ctrl restores primary without replacing any saved position")
+	host.free()
 func type_command(value: String) -> void:
 	for character in value:
 		var unicode:=character.unicode_at(0);var physical: int=unicode-32 if unicode>=97 and unicode<=122 else unicode
@@ -193,6 +330,7 @@ func run() -> void:
 		check(owner.scope.is_empty() and not owner.edit.wanted and chat_sent.is_empty() and ui.chat.entry.text=="UNSUBMITTED_CHAT" and not ui.chat.entry.has_focus(),"Typed-command final Enter closes only its source dialog and preserves unrelated chat")
 	var bank_resets:=await exercise_quickbar_reset()
 	var deferred_banks:=await exercise_deferred_quickbar_artwork()
+	await exercise_positioned_quickbars(ui.text)
 	ui.close();check(ui.inventory.closed and painter.closed and owner.closed,"Actual Gameplay close retires desktop dialogs, dummy inventory ownership and source painter normally")
 	ui.free();painter.free();surface.queue_free();await frames(6)
 	var file:=FileAccess.open(args.report,FileAccess.WRITE);file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"timeline":timeline,"sent":sent,"chatSent":chat_sent,"bankResets":bank_resets,"deferredBanks":deferred_banks,"sourceArtworkDouble":true,"graphical":false,"scope":"Actual NativeGameplayUi unhandled-key owner, server chat LineEdit, original UTIL_EDITPOPUP, two-stage macro controller and quickbar reset/artwork admission input; controlled raster/fonts, no server/GPU/pixel acceptance."},"\t"));file.close();quit(0 if failures.is_empty() else 1)

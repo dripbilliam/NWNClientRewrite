@@ -65,14 +65,17 @@ func adjustments(frame,chat,surface,art,args) -> void:
 	check(frame.preferences==Preferences.DEFAULTS and frame.heights==[134.0,134.0] and not frame.panes[1].container.visible and frame.panes[0].container.position==Vector2(0,666),"Original-style preset restores authored sizing, font, anchoring, channel visibility and combined mode")
 	await key(surface,KEY_ESCAPE); await key(surface,KEY_ESCAPE,false)
 	check(not window.visible,"Escape dismisses chat settings without sending speech")
-	var settings:=Settings.new(); surface.add_child(settings); settings.setup(str(args.report)+".options.cfg",""); settings.show(); settings.tabs.current_tab=2; await frames(4)
+	var settings:=Settings.new(); surface.add_child(settings); settings.setup(str(args.report)+".options.cfg",""); settings.show(); await frames(4)
 	settings.chat_settings_requested.connect(func():window.open_settings())
-	var chat_button: Button=settings.tabs.get_child(2).find_child("chat_settings_button",true,false)
-	# The common builder IDs are metadata-free, so find by its translated caption.
-	if chat_button==null:
-		for child in settings.find_children("*","Button",true,false):
-			if child.text=="Chat settings…": chat_button=child; break
+	var chat_button: Button
+	var interface := settings.sections.get_node("Interface")
+	for child in interface.find_children("*","Button",true,false):
+		if child.text=="Chat settings…": chat_button=child; break
 	check(chat_button!=null,"Client Options Interface contains the shared Chat settings action")
-	if chat_button!=null: await button(surface,chat_button); check(window.visible,"Actual Client Options button opens the shared chat preferences")
+	if chat_button!=null:
+		(settings.content.get_parent() as ScrollContainer).ensure_control_visible(chat_button)
+		await frames(2)
+		await button(surface,chat_button)
+		check(window.visible,"Actual Client Options button opens the shared chat preferences")
 	window.hide(); settings.queue_free(); await frames()
 	window.change("width",640); window.change("font_size",16); window.change("x",30)

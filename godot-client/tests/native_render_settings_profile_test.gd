@@ -17,6 +17,10 @@ func click(point: Vector2) -> void:
 	var motion:=InputEventMouseMotion.new(); motion.position=point; motion.global_position=point; root.push_input(motion,true); await process_frame
 	for pressed in [true,false]:
 		var event:=InputEventMouseButton.new(); event.button_index=MOUSE_BUTTON_LEFT; event.pressed=pressed; event.position=point; event.global_position=point; root.push_input(event,true); await process_frame
+func click_setting(settings: Settings, control: Control) -> void:
+	(settings.content.get_parent() as ScrollContainer).ensure_control_visible(control)
+	await process_frame
+	await click(control.get_global_rect().get_center())
 func emitter(parent: Node3D) -> Node3D:
 	var instance:=Emitter.new(); instance.source_path=NodePath(".."); instance.source_model_flags=0
 	instance.original_properties={"update":"Fountain","render":"Normal","blend":"Normal","birthrate":16,"lifeexp":1,"sizestart":0.1,"sizeend":0.1,"alphastart":1,"alphaend":1}
@@ -42,9 +46,9 @@ func run() -> void:
 	menu.choose("options"); settings.move_to_front(); await process_frame; await process_frame
 	check(settings.visible,"Main Menu Options opens the native settings panel")
 	check(settings.gore==1 and settings.gore_select.selected==1,"Blood setting defaults to original Normal level")
-	check(not settings.compact_scenery_enabled and not settings.compact_scenery_toggle.button_pressed,"Compact scenery defaults off in the Graphics tab")
+	check(not settings.compact_scenery_enabled and not settings.compact_scenery_toggle.button_pressed,"Compact scenery defaults off in the Graphics section")
 	var compact_signals: Array=[]; settings.compact_scenery_changed.connect(func(on):compact_signals.append(on))
-	await click(settings.compact_scenery_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.compact_scenery_toggle)
 	check(settings.compact_scenery_enabled and compact_signals==[true],"Actual Graphics checkbox enables the experimental scenery option")
 	var saved_compact:=Settings.new(); layer.add_child(saved_compact); saved_compact.setup(report_path+".cfg","")
 	check(saved_compact.compact_scenery_enabled and saved_compact.compact_scenery_toggle.button_pressed,"Scenery preference survives reconstructing the menu")
@@ -53,7 +57,7 @@ func run() -> void:
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(report_path+".graphics.png")
-	await click(settings.compact_scenery_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.compact_scenery_toggle)
 	var compact_off:=Settings.new(); layer.add_child(compact_off); compact_off.setup(report_path+".cfg","")
 	check(not settings.compact_scenery_enabled and not compact_off.compact_scenery_enabled and compact_signals==[true,false],"Disabling scenery compaction also persists and emits the requested policy")
 	var explicit_compact:=Settings.new(); layer.add_child(explicit_compact); explicit_compact.setup(report_path+".cfg","",false,"compact")
@@ -61,13 +65,13 @@ func run() -> void:
 	settings.gore_select.select(2); settings.gore_select.item_selected.emit(2)
 	var saved_gore:=Settings.new(); layer.add_child(saved_gore); saved_gore.setup(report_path+".cfg","")
 	check(saved_gore.gore==2,"Full blood preference persists independently of particle visibility")
-	await click(settings.particle_collision_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.particle_collision_toggle)
 	check(not settings.particle_collision_enabled and not switch.collision_enabled and not switch.enabled,"Collision checkbox works while particles are disabled")
-	await click(settings.particles_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.particles_toggle)
 	var first=emitter(scene); first.set_process(false); first.tick(0.2)
 	check(not first.collision_enabled,"New emitter inherits collision preference before its first tick")
 	check(first.failure.is_empty() and first.frames>0 and first.active_count()>0 and first.surface.vertex_count>0,"Actual native emitter simulates and draws before the toggle")
-	await click(settings.particles_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.particles_toggle)
 	var frozen: int=first.frames
 	check(not settings.particles_enabled and not switch.enabled and not first.is_processing() and not first.is_visible_in_tree(),"Actual checkbox click stops simulation callbacks and hides particle drawing")
 	first.tick(0.2); await process_frame; await process_frame
@@ -77,18 +81,17 @@ func run() -> void:
 	var restored:=Settings.new(); layer.add_child(restored); restored.setup(report_path+".cfg","")
 	check(not restored.particles_enabled and not restored.particles_toggle.button_pressed,"Particle preference survives reconstructing the settings menu")
 	check(not restored.particle_collision_enabled and not restored.particle_collision_toggle.button_pressed,"Collision preference persists independently of particle visibility")
-	await click(settings.particle_collision_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.particle_collision_toggle)
 	check(first.collision_enabled and second.collision_enabled and not switch.enabled,"Collision can be restored on existing paused emitters")
-	await click(settings.particles_toggle.get_global_rect().get_center()); await process_frame
+	await click_setting(settings, settings.particles_toggle); await process_frame
 	check(switch.enabled and first.is_processing() and second.is_processing() and first.is_visible_in_tree() and second.frames>second_frames,"Re-enabling resumes both existing and later emitters without reloading models")
 	var profile:=Profile.new(); scene.add_child(profile); profile.configure(root)
 	settings.profiling_changed.connect(profile.set_enabled)
-	settings.tabs.current_tab=1; await process_frame
 	var inspector_requests: Array=[]; settings.entity_inspector_requested.connect(func():inspector_requests.append(true))
-	await click(settings.entity_inspector_button.get_global_rect().get_center()); await process_frame
-	check(inspector_requests==[true],"Actual Performance-tab inspector button emits one local inspection request")
-	await click(settings.profile_toggle.get_global_rect().get_center()); await process_frame
-	check(profile.enabled and settings.profiling_enabled,"Performance tab enables detailed profiling from the UI")
+	await click_setting(settings, settings.entity_inspector_button); await process_frame
+	check(inspector_requests==[true],"Actual Performance inspector button emits one local inspection request")
+	await click_setting(settings, settings.profile_toggle); await process_frame
+	check(profile.enabled and settings.profiling_enabled,"Performance section enables detailed profiling from the UI")
 	var forced_off:=Settings.new(); layer.add_child(forced_off); forced_off.setup(report_path+".cfg","",false,"","false")
 	var persisted_on:=Settings.new(); layer.add_child(persisted_on); persisted_on.setup(report_path+".cfg","")
 	check(not forced_off.profiling_enabled and not forced_off.profile_toggle.button_pressed and persisted_on.profiling_enabled,"Explicit clean-benchmark profiling override does not erase the saved on preference")
@@ -110,13 +113,12 @@ func run() -> void:
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(report_path+".png")
-	await click(settings.profile_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.profile_toggle)
 	check(not profile.enabled and profile.snapshot()=={"enabled":false},"Profiling can be stopped without restarting or continuing detailed measurements")
 	var restored_profile:=Settings.new(); layer.add_child(restored_profile); restored_profile.setup(report_path+".cfg","")
 	check(not restored_profile.profiling_enabled,"Profiling preference persists independently of particle visibility")
-	settings.tabs.current_tab=2; await process_frame
 	check(not settings.creature_slots and not settings.creature_toggle.button_pressed,"Creature slots default off and are configured in Options Interface")
-	await click(settings.creature_toggle.get_global_rect().get_center())
+	await click_setting(settings, settings.creature_toggle)
 	var restored_interface:=Settings.new(); layer.add_child(restored_interface); restored_interface.setup(report_path+".cfg","")
 	check(settings.creature_slots and restored_interface.creature_slots,"The Options creature-slot preference persists independently")
 	var count: int=switch.snapshot().registered

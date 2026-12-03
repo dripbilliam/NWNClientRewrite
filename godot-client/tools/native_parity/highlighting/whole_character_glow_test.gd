@@ -82,14 +82,63 @@ func run() -> void:
 	glow.mark([7,7]);check(tick(),"Selected entity updates one whole-character glow")
 	check(glow.stats.quads==1 and glow.stats.vertices==6 and glow.stats.source_parts==2 and glow.stats.source_corners==16,"Exactly one quad/six vertices despite multiple Parts and duplicate membership")
 	check(alpha_calls==1 and color_calls==1 and draw_calls==1 and query_models==[0,0,0],"Primary alpha/color/draw queried once for model0; no Part alpha multiply")
+	var live:=Glow.new();viewport.add_child(live)
+	var control: Dictionary={"owner_id":body.get_instance_id(),"lifetime":[1],"layer":weakref(body.actor_alpha)}
+	body.actor_alpha.models[0].set_vector(2,color)
+	body.actor_alpha.models[0].set_alpha(alpha)
+	check(live.configure_texture(texture,{"filter":true,"mipmap":true,"clamp":3},true) and live.register_entity(7,body,[1],[],Color.GREEN,primary,target) and live.bind_primary_entry(7,control),"Live controller binds its current renderer state")
+	live.mark([7])
+	check(live.tick(camera,2.65625,.3) and live.positions==glow.positions and live.attributes==glow.attributes,"Live binding matches callback-driven fit and tint exactly")
+	check(live.stats.revalidations==0 and alpha_calls==1 and color_calls==1 and draw_calls==1,"Live binding reads plain data without callbacks or a second parts walk")
+	check(live.tick(camera,2.65625,.3) and live.batch.visible and live.stats.visibility_writes==0,"Steady live highlight leaves batch visibility untouched")
+	body.actor_alpha.models[0].set_presentation_draw_enabled(false)
+	check(live.tick(camera,2.65625,.3) and not live.batch.visible,"Live binding observes primary draw suppression at once")
+	body.actor_alpha.models[0].set_presentation_draw_enabled(true)
+	check(live.tick(camera,2.65625,.3) and live.positions==glow.positions,"Live binding restores unchanged fit after suppression")
+	var original_part: Node3D=body.parts[0]
+	original_part.position.y+=.75
+	check(live.tick(camera,2.65625,.3) and live.stats.physical_rebuilds==0 and live.stats.point_builds==0 and live.stats.parts_transformed==1,"Animating one part transforms only its own corners")
+	check(tick() and live.positions==glow.positions,"Incremental pose produces the exact full-fit position buffer")
+	var original_parent:=original_part.get_parent()
+	var branch:=Node3D.new();body.add_child(branch)
+	original_part.reparent(branch,true)
+	check(live.tick(camera,2.65625,.3) and live.stats.physical_rebuilds==1,"Reparenting within the same owner invalidates retained topology")
+	branch.set_meta("native_highlight_subtree_enabled",false)
+	check(live.tick(camera,2.65625,.3) and live.stats.source_parts==1,"Live hierarchy overrides invalidate retained geometry")
+	original_part.reparent(original_parent,true);branch.free();original_part.position.y-=.75
+	check(live.tick(camera,2.65625,.3) and tick() and live.positions==glow.positions,"Restoring hierarchy and pose matches a fresh fit")
+	original_part.free()
+	body.parts[0]=part(body,Vector3(-2,0,0))
+	check(live.tick(camera,2.65625,.3) and live.stats.part_index_reloads==1 and live.stats.parts_transformed==2,"A new part on the same owner replaces retired cached geometry")
+	original_part=body.parts[0]
+	original_part.queue_free()
+	check(not live.tick(camera,2.65625,.3) and not live.batch.visible,"A queued part never publishes old corners")
+	original_part.free()
+	body.parts[0]=part(body,Vector3(-1,0,0))
+	check(register() and tick() and live.tick(camera,2.65625,.3) and live.positions==glow.positions,"A published successor receives a fresh exact fit")
+	control.layer=null
+	check(not live.tick(camera,2.65625,.3) and not live.batch.visible,"Live binding observes controller layer retirement")
+	live.close();live.free()
 	var fit: Dictionary=glow.diagnostic(7);var original_positions: PackedVector3Array=glow.positions.duplicate();var surface_id: int=glow.surface.get_instance_id();var material_id: int=glow.textured_material.get_instance_id()
 	check(fit.available and fit.scale==1.12,"Explicit modest new halo policy")
 	check((fit.halo_screen_max-fit.halo_screen_min).is_equal_approx((fit.body_screen_max-fit.body_screen_min)*1.12),"Fit scales tight projected overall Part bounds by1.12")
+	var initial_vertices: int=glow.stats.vertex_uploads
+	var initial_attributes: int=glow.stats.attribute_uploads
 	check(tick(200) and glow.positions==original_positions,"Old per-Part pulse2.65 or200 cannot inflate whole-body halo")
+	check(glow.stats.physical_rebuilds==0 and glow.stats.point_builds==0 and glow.stats.fit_builds==0 and glow.stats.fit_reuses==1,"Settled selection reuses bounds, world points and projected corners")
+	check(glow.stats.vertex_uploads==initial_vertices and glow.stats.attribute_uploads==initial_attributes,"Settled geometry and tint skip both buffer uploads")
 	check(glow.surface.get_instance_id()==surface_id and glow.textured_material.get_instance_id()==material_id,"Held selection reuses mesh/material/texture identities")
 	for corner in fit.corners:
 		var screen: Vector2=camera.unproject_position(corner)
 		check(screen.x>=fit.halo_screen_min.x-.001 and screen.x<=fit.halo_screen_max.x+.001 and screen.y>=fit.halo_screen_min.y-.001 and screen.y<=fit.halo_screen_max.y+.001,"Billboard exactly reprojects into selected entity halo rectangle")
+	camera.position.x+=.5
+	check(tick() and glow.stats.fit_builds==1 and glow.stats.point_builds==0 and glow.positions!=original_positions,"Moving camera reprojects cached world points")
+	camera.position.x-=.5
+	check(tick() and glow.positions==original_positions,"Returning camera restores identical corners")
+	viewport.size*=2
+	check(tick() and glow.stats.fit_builds==1 and glow.stats.point_builds==0,"Same-aspect viewport resize still refits the screen box")
+	viewport.size/=2
+	check(tick() and glow.positions==original_positions,"Restoring viewport restores identical corners")
 	body.parts[0].scale=Vector3(-2,1,.5);body.parts[0].rotation.y=.4
 	check(tick() and glow.positions!=original_positions,"Current rotated negative/nonuniform Part transform changes overall extent")
 	var before: PackedVector3Array=glow.positions.duplicate();body.parts[1].get_meta("native_mesh_source").native_bounds.max[2]=3.0
@@ -97,7 +146,11 @@ func run() -> void:
 	body.parts[1].set_meta("native_highlight_subtree_enabled",false)
 	check(tick() and glow.stats.source_parts==1,"Disabled subtree excluded without scanning world")
 	body.parts[1].set_meta("native_highlight_subtree_enabled",true)
+	check(tick(),"Reenabled subtree settles geometry before tint-only comparison")
+	var vertices_before_tint: int=glow.stats.vertex_uploads
+	var attributes_before_tint: int=glow.stats.attribute_uploads
 	color=Vector3(1,.2,0);check(tick() and glow.attributes[0]==255 and glow.attributes[1]==51,"Target color remains data-driven")
+	check(glow.stats.fit_builds==0 and glow.stats.vertex_uploads==vertices_before_tint and glow.stats.attribute_uploads==attributes_before_tint+1,"Tint-only change uploads attributes and reuses projection")
 	alpha=.2;check(tick() and glow.attributes[0]==127,"Existing primary Gob attenuation below.4 retained")
 	alpha=0;check(tick() and not glow.batch.visible,"Zero primary alpha leaves no visible halo")
 	alpha=1;body.actor_alpha.models[0].set_presentation_draw_enabled(false)

@@ -439,6 +439,14 @@ func observe(source: Dictionary,position_native: Variant,reason: String,motion_p
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
+	if instance != null and reason == "create" and source.get("objectType") == 5:
+		# A replaced model may still occupy the instance slot while the new
+		# disclosure is prepared. Only the installed key can start the ramp.
+		var installed: Variant = world.get("installed")
+		var desired: Dictionary = world.get("desired")
+		var object_id := int(id)
+		if not installed is Dictionary or not installed.has(object_id) or str(installed[object_id]) != str(desired.get(object_id,{}).get("key","")):
+			instance = null
 	if motion_position and world != null:
 		return _owner.observe_object(source,position_native,instance,reason,true,world)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)

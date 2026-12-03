@@ -16,6 +16,60 @@ func configure(base: int=0) -> void:
 	engine.configure(rigs,pivots); engine.receive({"kind":"combat-actors","actors":actors}); engine.base_frame(1,base); engine.base_frame(2,0)
 func motion(value: Variant) -> void:
 	if engine.has_method("motion_frame"): engine.call("motion_frame",1,value)
+func check_combat_mode(attack: Dictionary) -> void:
+	configure()
+	engine.base_frame(2,1,1.0,false,true)
+	check(int(engine.states[2].visual)==1,"Remote ready pose stays eligible before the mode byte arrives")
+	engine.actors[2].facingTarget=1
+	engine.base_frame(2,1,1.0,false,true,0.0)
+	check(int(engine.states[2].base)==0 and int(engine.states[2].visual)==0 and int(engine.actors[2].facingTarget)==1,
+		"Neutral remote mode restores idle without playerState while a live facing lock remains")
+	for mode in [2,3.0,14]:
+		configure()
+		engine.base_frame(2,0,1.0,false,true,mode)
+		check(int(engine.states[2].base)==1 and int(engine.states[2].visual)==1,"Remote combat mode %s selects ready even with a retained idle pose"%mode)
+		engine.base_frame(2,0,1.0,false,true,0)
+		check(int(engine.states[2].base)==0 and int(engine.states[2].visual)==0,"Mode-only transition from %s returns to idle"%mode)
+	for mode in [1,4,15,255.0]:
+		configure()
+		engine.base_frame(2,1,1.0,false,true,mode)
+		check(int(engine.states[2].base)==0 and int(engine.states[2].visual)==0,"Remote mode %s is outside the ready set"%mode)
+	for mode in [null,true,false,-1,256,2.25,"2",{},NAN,INF]:
+		configure()
+		engine.base_frame(2,1,1.0,false,true,mode)
+		check(int(engine.states[2].base)==1 and int(engine.states[2].visual)==1,"Missing or invalid mode %s retains the remote ready pose"%str(mode))
+	for remaining in [null,true]:
+		configure()
+		engine.base_frame(2,1,1.0,remaining,true,0)
+		check(int(engine.states[2].visual)==1,"Active or unknown path does not convert ready to idle")
+		engine.base_frame(2,0,1.0,remaining,true,2)
+		check(int(engine.states[2].visual)==0,"Active or unknown path does not convert idle to ready")
+	configure()
+	engine.base_frame(2,4,1.0,true,true,3)
+	check(int(engine.states[2].visual)==4,"Ready mode does not replace a remote gait")
+	var remote_attack:=attack.duplicate(true)
+	remote_attack.sourceId=2
+	remote_attack.targetId=1
+	engine.receive({"kind":"combat-events","events":[{"id":2,"lifetime":2,"action":"attack-animation","records":[remote_attack],"ageMs":0}]})
+	engine.update()
+	check(int(engine.states[2].visual)==4 and engine.states[2].pending!=null,"Received remote melee defers while the gait owns playback")
+	engine.base_frame(2,1,1.0,false,true,0)
+	engine.update()
+	var visual:=int(engine.states[2].visual)
+	check(visual in [200,201,202] and engine.states[2].pending==null and not engine.states[2].current.is_empty(),
+		"Received deferred remote swing starts when the path exhausts in neutral mode")
+	engine.base_frame(2,1,1.0,false,true,0)
+	check(int(engine.states[2].visual)==visual and not engine.states[2].current.is_empty(),"Neutral mode leaves a committed remote swing playing")
+	fake_ms+=int(remote_attack.duration)+1
+	engine.update()
+	engine.base_frame(2,1,1.0,false,true,0)
+	check(int(engine.states[2].base)==0 and int(engine.states[2].visual)==0 and int(engine.stats.attacks)==1,"Remote swing returns to idle without a second attack")
+	configure()
+	engine.insert(2,{"animation":200,"duration":250,"speed":1.0,"record":null,"delay":0})
+	engine.base_frame(2,1,1.0,false,true,0)
+	check(not engine.states[2].queue.entries.is_empty(),"Neutral mode retains a queued remote attack cue")
+	engine.update()
+	check(int(engine.states[2].visual)==200,"Retained remote attack cue plays")
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var args: Dictionary={}
@@ -61,40 +115,7 @@ func run() -> void:
 		engine.base_frame(1,0)
 		engine.update()
 		check(int(engine.stats.attacks)==1,"Repeating the base observation does not replay the attack after turn %s"%turn)
-	var cleared := {"replicated":{"animation":1.0,"field700":0.0,"field8D6":0.0,"facingTarget":float(Combat.INVALID_TARGET),"path":[]},"playerState":{"actionQueue":[]}}
-	configure()
-	engine.base_frame(1,1,1.0,false,true,cleared)
-	check(int(engine.states[1].base)==0 and int(engine.states[1].visual)==0 and int(engine.stats.attacks)==0,"A fresh controlled actor with the retained ready code and explicit cleared combat joins in ordinary idle")
-	var neutral_facing:=cleared.duplicate(true)
-	neutral_facing.replicated.facingTarget=2.0
-	configure()
-	engine.actors[1].facingTarget=2
-	engine.base_frame(1,1,1.0,false,true,neutral_facing)
-	check(int(engine.states[1].base)==0 and int(engine.states[1].visual)==0 and engine.actors.has(2) and int(engine.actors[1].facingTarget)==2,"Neutral combat mode restores idle while a live facing lock remains")
-	for retained in [{"field700":1.0},{"field700":true},{"field700":null},{"field8D6":null},{"field8D6":2.0,"facingTarget":2.0},{"field8D6":3.0},{"field8D6":14.0},{"path":[Vector3.ZERO]}]:
-		var active:=cleared.duplicate(true)
-		active.replicated.merge(retained,true)
-		configure()
-		engine.base_frame(1,1,1.0,false,true,active)
-		check(int(engine.states[1].visual)==1,"Ready stays eligible when authority reports or does not rule out an active state %s"%str(retained))
-	var local_action:=cleared.duplicate(true)
-	local_action.playerState.actionQueue=[{"type":3}]
-	configure()
-	engine.base_frame(1,1,1.0,false,true,local_action)
-	check(int(engine.states[1].visual)==1,"An authoritative queued attack retains the ready base")
-	for path_state in [null,true]:
-		configure()
-		engine.base_frame(1,1,1.0,path_state,true,cleared)
-		check(int(engine.states[1].visual)==1,"An active or unknown presentation path cannot infer idle")
-	configure()
-	engine.base_frame(1,1,1.0,false,true)
-	check(int(engine.states[1].visual)==1,"A noncontrolled actor retains its received ready animation")
-	configure()
-	engine.insert(1,{"animation":200,"duration":250,"speed":1.0,"record":null,"delay":0})
-	engine.base_frame(1,1,1.0,false,true,cleared)
-	check(int(engine.states[1].base)==1 and not engine.states[1].queue.entries.is_empty(),"Local queued attack presentation retains its base and animation cue")
-	engine.update()
-	check(int(engine.states[1].visual)==200,"Queued attack animation plays despite the cleared base snapshot")
+	check_combat_mode(attack)
 	configure(); engine.base_frame(1,4); motion(true); engine.update()
 	check(int(engine.states[1].visual)==4,"A known remaining path retains its locomotion visual")
 	motion(false); motion(null); engine.update(); check(int(engine.states[1].visual)==4,"Unavailable path context retires prior false without stopping a gait")
@@ -111,4 +132,4 @@ func run() -> void:
 		check(typeof(actual)==typeof(expected) and actual==expected,"Known/unknown native remaining-path contract %s"%str(row[0]))
 	for pivot in pivots.values(): pivot.free()
 	rigs.free(); await process_frame
-	var file:=FileAccess.open(args.report,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"gaitOriginalCases":gait.cases.size(),"modelUpdateOriginalCases":boundary.cases.size(),"scope":"Actual scheduler vs36 original gait/base and18 no-path model-update cases; authored attack/path-availability/lifetime boundaries, captured playback. No LiveWorld hook, game server or pixel acceptance."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)
+	var file:=FileAccess.open(args.report,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"gaitOriginalCases":gait.cases.size(),"modelUpdateOriginalCases":boundary.cases.size(),"scope":"Actual scheduler vs36 original gait/base and18 no-path model-update cases; authored attack, remote combat mode, path-availability and lifetime boundaries, captured playback. No LiveWorld hook, game server or pixel acceptance."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)

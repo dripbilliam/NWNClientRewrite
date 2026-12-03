@@ -21,6 +21,73 @@ func entry(snapshot: Dictionary, id: int) -> Dictionary:
 	for row in snapshot.members:
 		if row.id == id: return row
 	return {}
+func verify_creature_disclosure() -> void:
+	var world := TestWorld.new()
+	root.add_child(world)
+	var visual := TestActor.new()
+	world.add_child(visual)
+	var owner := SceneVisibility.new()
+	var scope := {"connection_epoch":1,"area_generation":3,"area_id":7,"controlled_id":99,"controlled_lifetime":Lifetime.token(source(99,5))}
+	var writes: Array = []
+	var hooks: Array = []
+	var phase_changes: Array = []
+	owner.tab_reveal_phase_changed.connect(func(id: int,_life: Array,_instance: Node3D,phase: int) -> void:
+		phase_changes.append([id,phase]))
+	owner.configure(world,scope,{"width":2,"height":2,"flags":0,"states":[1,1,1,1]}, {
+		"scope_current":func(_scope: Dictionary) -> bool:return true,
+		"tile_center":func(_i: int,x: int,y: int) -> Array:return [float(x*10+5),float(y*10+5)],
+		"target_alpha":func(id: int,_life: Array,revealed: int) -> Dictionary:
+			var word := Alpha.word(0.5) if id == 22 else (Alpha.ONE_WORD if revealed == 1 and id != 24 else 0)
+			return {"available":true,"alpha_word":word},
+		"publish":func(id: int,_life: Array,command: Dictionary) -> bool:
+			if command.kind == "set_alpha": writes.append([id,command.alpha_word])
+			else: hooks.append([id,command.setter])
+			return true,
+	})
+	for id in [21,22,23,24,99]:
+		var actor := source(id,5)
+		world.desired[id] = {"object":actor}
+		owner.observe_object(actor,[5,5,0],null,"area-entry" if id == 23 else "create")
+	owner.advance({"snapshot_us":3000000})
+	check(owner.snapshot().active_fades == 0 and writes.is_empty() and hooks.is_empty(),
+		"Unloaded creature disclosures do not consume their fades or publish before model adoption")
+	check(owner.bind_instance(23,Lifetime.token(world.desired[23].object),visual).available
+		and writes[-1] == [23,Alpha.ONE_WORD],"Cold area hydration retains the current baseline")
+	check(owner.bind_instance(99,Lifetime.token(world.desired[99].object),visual).available
+		and writes[-1] == [99,Alpha.ONE_WORD],"The controlled actor skips ordinary disclosure fade")
+	for id in [21,22,24]:
+		check(owner.bind_instance(id,Lifetime.token(world.desired[id].object),visual).available
+			and writes[-1] == [id,0],"New model starts at zero, even for a detected silhouette")
+	check(hooks == [[21,"immediate765c80"],[21,"target765920"],[22,"immediate765c80"],[22,"target765920"],
+		[24,"immediate765c80"],[24,"target765920"]],"Physical adoption keeps stock hide then target scene hook order")
+	check(phase_changes.count([21,0]) == 1 and phase_changes.count([22,0]) == 1,
+		"A newly hidden visual publishes its actual picking phase once")
+	owner.advance({"snapshot_us":500000})
+	check(entry(owner.snapshot(),21).fade.opacity_word == Alpha.word(0.25)
+		and entry(owner.snapshot(),22).fade.opacity_word == Alpha.word(0.25),
+		"Both ordinary and detected creatures advance through intermediate opacity on stock time")
+	check(entry(owner.snapshot(),24).fade.opacity_word == 0,"Native effect-owned invisible target stays hidden")
+	var retained: Dictionary = owner.snapshot().members[0].fade
+	var actor: Dictionary = world.desired[21].object
+	owner.observe_object(actor,[5,5,0],visual,"position")
+	check(entry(owner.snapshot(),21).fade == retained,"An unchanged position cannot restart the disclosure")
+	for i in 4: owner.advance({"snapshot_us":500000})
+	check(entry(owner.snapshot(),21).fade.opacity_word == Alpha.ONE_WORD and entry(owner.snapshot(),22).fade.opacity_word == Alpha.word(0.5),
+		"Ordinary and silhouette fades settle at their existing native targets")
+	var prior_steps: int = owner.stats.fade_steps
+	owner.advance({"snapshot_us":500000})
+	check(owner.snapshot().active_fades == 0 and owner.stats.fade_steps == prior_steps,"Settled creatures no longer participate in fade ticks")
+	var old_life := Lifetime.token(actor)
+	var replacement := source(21,5,2)
+	world.desired[21] = {"object":replacement}
+	owner.observe_object(replacement,[5,5,0],null,"create")
+	check(not owner.bind_instance(21,old_life,visual).available and owner.snapshot().active_fades == 0,
+		"Stale model completion cannot start a successor fade")
+	check(owner.bind_instance(21,Lifetime.token(replacement),visual).available and writes[-1] == [21,0],
+		"A genuinely new disclosure of the same ID gets its own reveal")
+	owner.close()
+	world.free()
+
 func verify_active_fade_order(use_native: bool = false) -> void:
 	var world := TestWorld.new()
 	var visual := TestActor.new()
@@ -286,6 +353,7 @@ func run() -> void:
 	check(not owner.observe_object(replacement,[5,5,2],null,"create").available and owner.snapshot().members.is_empty(),"target callback closing scope cannot republish or resurrect old member")
 	world.free()
 	verify_active_fade_order()
+	verify_creature_disclosure()
 	var native_batch := ClassDB.class_exists(&"NwnParticleKernel") and ClassDB.class_has_method(&"NwnParticleKernel", &"scene_fade_step_batch")
 	if "--require-native-batch" in OS.get_cmdline_user_args(): check(native_batch,"Native fade batch registered")
 	if native_batch:

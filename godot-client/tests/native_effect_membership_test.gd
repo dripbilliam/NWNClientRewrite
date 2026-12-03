@@ -1,5 +1,18 @@
 extends SceneTree
 const VisualWorld=preload("res://systems/visual_world.gd")
+const NativeEffects=preload("res://systems/native_render/effect_world.gd")
+const NativeRuntime=preload("res://systems/visual_runtime.gd")
+const Actor=preload("res://systems/native_render/actor_instance.gd")
+const ActorAlpha=preload("res://tools/native_parity/ui/actor-alpha-owner.gd")
+const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
+class ActorWorld extends Node:
+	var desired: Dictionary={}
+	var installed: Dictionary={}
+	var instances: Dictionary={}
+	var closed:=false
+	var retiring:=false
+class CustomEffects extends NativeEffects:
+	pass
 const Selection=preload("res://systems/visual_selection.gd")
 class Log extends RefCounted:
 	var events: Array=[]
@@ -149,6 +162,93 @@ func lifecycle(indexed: bool) -> Dictionary:
 	var result:={"events":f.log.events.duplicate(true),"remaining":w.entries.values().map(func(e):return [e.id,e.actor,e.privateToken,e.removed])}
 	f.log.enabled=false; w.close(); check(w.entries.is_empty() and w.actor_effects.is_empty(),"Close clears entries, owner buckets and retained references")
 	dispose(f); return result
+func reveal_effect_absence() -> void:
+	var effects:=NativeEffects.new()
+	effects.client=effects
+	effects.indexed_membership=true
+	check(effects.stock_reveal_effect_absent(10),"An empty indexed public membership certifies the default target")
+	effects.receive({"kind":"visual-reserve","effectId":1,"actorId":10,"privateToken":7,"visualId":45,"transient":false})
+	effects.receive({"kind":"visual-reserve","effectId":2,"actorId":20,"visualId":45,"transient":false})
+	check(effects.stock_reveal_effect_absent(10) and not effects.stock_reveal_effect_absent(20),"Private and unrelated effects do not invalidate this actor")
+	effects.receive({"kind":"visual-reserve","effectId":3,"actorId":10,"visualId":45,"transient":false})
+	check(not effects.stock_reveal_effect_absent(10),"Pending public effects invalidate a cached default target before resource load")
+	var runtime:=NativeRuntime.new()
+	effects.add_child(runtime)
+	effects.entries[3].runtime=runtime
+	runtime.state={"programType10d":4,"attached114":0,"field100":1.0,"finishedF4":0,"scope10c":12}
+	check(not effects.stock_reveal_effect_absent(10),"An admitted non-Type5 program may transition into an alpha program")
+	runtime.state.programType10d=5
+	runtime.state.attached114=1
+	runtime.state.field100=0.25
+	check(not effects.stock_reveal_effect_absent(10),"In-place program and alpha changes still require the live selector")
+	runtime.state.finishedF4=1
+	check(not effects.stock_reveal_effect_absent(10),"A retiring effect can continue or restart before index removal")
+	effects.receive({"kind":"visual-cancel","effectId":3})
+	check(effects.stock_reveal_effect_absent(10),"Removing the public effect restores the certificate")
+	effects.receive({"kind":"visual-reserve","effectId":3,"actorId":10,"visualId":45,"transient":false})
+	check(not effects.stock_reveal_effect_absent(10),"A new effect with a reused ID withdraws the certificate")
+	effects.indexed_membership=false
+	check(not effects.stock_reveal_effect_absent(99),"Scan mode cannot prove absence from the index")
+	effects.indexed_membership=true
+	effects.close()
+	check(not effects.stock_reveal_effect_absent(99),"A closed owner cannot prove absence")
+	effects.free()
+	var custom:=CustomEffects.new()
+	custom.indexed_membership=true
+	check(not custom.stock_reveal_effect_absent(10),"A subclass cannot certify the exact stock membership owner")
+	custom.free()
+
+func retain_clean_actor_shell() -> void:
+	var world:=ActorWorld.new()
+	var effects:=NativeEffects.new()
+	world.add_child(effects)
+	effects.world=world
+	effects.client=effects
+	effects.indexed_membership=true
+	var actor:=Actor.new()
+	world.add_child(actor)
+	actor.actor_alpha=ActorAlpha.new()
+	actor.actor_alpha.begin_model(0)
+	actor.renderer_alpha_primary_models.assign([0])
+	var source:={"id":10,"objectType":5,"nativeLifetime":4,"clientKnownLifetime":1}
+	var original_lifetime:=Lifetime.token(source)
+	world.instances[10]=actor
+	world.desired[10]={"object":source,"key":"model/1"}
+	world.installed[10]="model/1"
+	check(effects.can_retain_actor_shell(10,actor,original_lifetime),"Clean actor with exact current old disclosure is reusable")
+	source.clientKnownLifetime=2
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Retired old disclosure cannot certify reuse against the new one")
+	source.clientKnownLifetime=1
+	world.installed[10]="other-model"
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Disclosure does not certify an older installed model")
+	world.installed[10]="model/1"
+	effects.reserve(10,4,{"visualId":45,"sourceId":0x7f000000},false)
+	var id: int=effects.next_effect
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Pending owned visual blocks retention before it can write")
+	effects.receive({"kind":"visual-cancel","effectId":id})
+	check(effects.can_retain_actor_shell(10,actor,original_lifetime),"Canceling an unprepared effect leaves the original shell reusable")
+	effects.reserve(20,4,{"visualId":45,"sourceId":10},false)
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Other actor's effect can reference the original source Parts")
+	effects.receive({"kind":"visual-cancel","effectId":effects.next_effect})
+	effects.queue=[{"id":20,"kind":"loop","changes":[{"target":10}]}]
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Pending raw visual references block reuse before the effect is admitted")
+	effects.queue[0].changes[0].target=30
+	check(effects.can_retain_actor_shell(10,actor,original_lifetime),"Unrelated queued visuals do not block this actor")
+	effects.queue=[{"id":20,"kind":"instant","message":{"targetId":20,"sourceId":10}}]
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Deferred instant visual still owns its old source")
+	effects.queue.clear()
+	effects.reserve(10,4,{"visualId":45,"sourceId":0x7f000000},false)
+	id=effects.next_effect
+	var published:=effects.alpha_commands(id,10,0,[{"kind":"set_alpha","alpha_word":0x3e800000}])
+	check(published.available and actor.actor_alpha.models[0].alpha==0.25,"Current Type5 effect publishes a real native model opacity")
+	effects.receive({"kind":"visual-cancel","effectId":id})
+	check(effects.stock_reveal_effect_absent(10) and actor.actor_alpha.models[0].alpha==0.25,"Effect retirement removes list membership while resident opacity survives")
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"Retired Type5 residue fences the old physical model")
+	world.retiring=true
+	check(not effects.can_retain_actor_shell(10,actor,original_lifetime),"A retiring world cannot certify actor reuse")
+	effects.close()
+	world.free()
+
 func _initialize() -> void: call_deferred("run")
 func run() -> void:
 	var path:=""
@@ -156,8 +256,10 @@ func run() -> void:
 		if arg.begins_with("--report="): path=arg.substr(9)
 	if path.is_empty() or FileAccess.file_exists(path): quit(2); return
 	var corpus:=native_corpus(); var a:=lifecycle(false); var b:=lifecycle(true)
+	reveal_effect_absence()
+	retain_clean_actor_shell()
 	check(equal(a,b),"Full phase/removal/reentrancy trace and final membership match scan mode")
 	await process_frame; await process_frame
 	var extra:=extra_evidence()
-	var report:={"success":failures.is_empty(),"checks":checks,"failures":failures,"corpus":corpus,"network_connections":0,"scope":"Actual visual-world membership/filter integration against scan mode and representable immutable original instruction observations, plus phase order, head removal, private tokens, pending effects, ID reuse, reentrant close and cleanup. Not a complete scene/FPS or native view-gate parity claim."}
+	var report:={"success":failures.is_empty(),"checks":checks,"failures":failures,"corpus":corpus,"network_connections":0,"scope":"Actual visual-world membership/filter integration against scan mode and representable immutable original instruction observations, plus phase order, head removal, private tokens, pending effects, fade input absence, actor shell eligibility, ID reuse, reentrant close and cleanup. Not a complete scene/FPS or native view-gate parity claim."}
 	report.merge(extra);var file:=FileAccess.open(path,FileAccess.WRITE);file.store_string(JSON.stringify(report,"\t"));file.close();quit(0 if failures.is_empty() else 1)

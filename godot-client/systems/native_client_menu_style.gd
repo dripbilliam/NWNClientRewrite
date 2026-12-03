@@ -16,12 +16,13 @@ var images: Dictionary={}
 var presentation_ready:=false
 var closed:=false
 var current: Theme
+var _refresh_queued := false
 var entry_publication_active:=false
 var entry_publication_dirty:=false
 var entry_publication_building:=false
 var entry_publication_windows: Array=[]
 var entry_publication_index:=0
-var entry_publication_touched: Array=[]
+var _pending_theme_windows: Array = []
 var entry_publication_visible_count:=0
 var entry_publication_deferred_count:=0
 var entry_publication_restarts:=0
@@ -33,16 +34,29 @@ static func refresh_base_theme() -> Theme:
 	if _refresh_base_template==null:_refresh_base_template=base_theme()
 	return _refresh_base_template.duplicate(true)
 func begin_entry_publication() -> void:
-	_discard_pending_entry_themes()
+	_discard_pending_themes()
 	entry_publication_active=true;entry_publication_dirty=true
 	entry_publication_windows.clear();entry_publication_index=0
 	entry_publication_visible_count=0;entry_publication_deferred_count=0;entry_publication_restarts=0
-func _discard_pending_entry_themes() -> void:
-	for window in entry_publication_touched:
-		if is_instance_valid(window) and window.has_method("discard_pending_native_theme"):window.discard_pending_native_theme(get_instance_id())
-	entry_publication_touched.clear()
+func _discard_pending_themes() -> void:
+	for window in _pending_theme_windows:
+		if is_instance_valid(window) and window.has_method("discard_pending_native_theme"):
+			window.discard_pending_native_theme(get_instance_id())
+	_pending_theme_windows.clear()
+
+func _publish_window_theme(window) -> bool:
+	if not window.has_method("stage_native_theme"):
+		window.apply_native_theme(current)
+		return false
+	if window.stage_native_theme(current, get_instance_id()):
+		if not _pending_theme_windows.has(window):
+			_pending_theme_windows.append(window)
+		return true
+	_pending_theme_windows.erase(window)
+	return false
+
 func entry_publication_receipt() -> Dictionary:
-	return {"visible_applies":entry_publication_visible_count,"hidden_deferrals":entry_publication_deferred_count,"restarts":entry_publication_restarts,"pending_hidden":entry_publication_touched.filter(func(window):return is_instance_valid(window) and window.pending_native_theme_source==get_instance_id()).size()}
+	return {"visible_applies":entry_publication_visible_count,"hidden_deferrals":entry_publication_deferred_count,"restarts":entry_publication_restarts,"pending_hidden":_pending_theme_windows.filter(func(window):return is_instance_valid(window) and window.pending_native_theme_source==get_instance_id()).size()}
 func entry_publication_step() -> Dictionary:
 	if closed or not entry_publication_active or not is_inside_tree():return {"done":true,"accepted":false}
 	if entry_publication_dirty:
@@ -57,12 +71,10 @@ func entry_publication_step() -> Dictionary:
 		var window=entry_publication_windows[entry_publication_index]
 		entry_publication_index+=1
 		if is_instance_valid(window) and not window.is_queued_for_deletion():
-			if window.has_method("stage_native_theme"):
-				if window.stage_native_theme(current,get_instance_id()):
-					entry_publication_deferred_count+=1
-					if not entry_publication_touched.has(window):entry_publication_touched.append(window)
-				else:entry_publication_visible_count+=1
-			else:window.apply_native_theme(current);entry_publication_visible_count+=1
+			if _publish_window_theme(window):
+				entry_publication_deferred_count += 1
+			else:
+				entry_publication_visible_count += 1
 		return {"done":false}
 	# A window can join or leave during a yielded entry. Reapply the final
 	# theme in tree order if that changes the publication set.
@@ -139,13 +151,32 @@ func configure(painter) -> void:
 	refresh()
 func art_loaded(key: String,texture: Texture2D,_bounds: Dictionary) -> void:
 	if closed or not keys.has(key): return
-	images[keys[key]]=texture; refresh()
+	images[keys[key]] = texture
+	_queue_refresh()
+
 func font_loaded(name: String) -> void:
-	if not closed and name==FONT: refresh()
+	if not closed and name == FONT:
+		_queue_refresh()
+
+func _queue_refresh() -> void:
+	if entry_publication_active:
+		entry_publication_dirty = true
+		return
+	if _refresh_queued:
+		return
+	_refresh_queued = true
+	_flush_refresh.call_deferred()
+
+func _flush_refresh() -> void:
+	if _refresh_queued:
+		refresh()
 func picture(name: String) -> Texture2D: return images.get(name)
 func button_style(name: String) -> StyleBoxTexture:
 	var result:=StyleBoxTexture.new(); result.texture=picture(name); result.set_texture_margin_all(4); result.set_content_margin_all(8); return result
 func refresh() -> void:
+	_refresh_queued = false
+	if closed:
+		return
 	if entry_publication_active and not entry_publication_building:
 		entry_publication_dirty=true
 		return
@@ -173,13 +204,21 @@ func refresh() -> void:
 				for suffix in ["","_highlight","_pressed"]: current.set_icon(str(pair[0])+suffix,kind,picture(pair[1]))
 	presentation_ready=images.size()==11 and frame.fonts.fonts.has(FONT)
 	if is_inside_tree() and not entry_publication_active:
-		get_tree().set_meta("native_client_menu_theme",current)
-		get_tree().call_group("native_client_windows","apply_native_theme",current)
-	if not entry_publication_active:changed.emit(current)
+		var tree := get_tree()
+		tree.set_meta("native_client_menu_theme", current)
+		_pending_theme_windows = _pending_theme_windows.filter(func(window): return is_instance_valid(window))
+		for window in tree.get_nodes_in_group("native_client_windows"):
+			if closed:
+				return
+			if is_instance_valid(window) and not window.is_queued_for_deletion():
+				_publish_window_theme(window)
+	if not closed and not entry_publication_active:
+		changed.emit(current)
 func close() -> void:
 	if closed: return
-	closed=true
-	_discard_pending_entry_themes()
+	closed = true
+	_refresh_queued = false
+	_discard_pending_themes()
 	entry_publication_active=false;entry_publication_windows.clear()
 	if is_inside_tree() and current!=null and get_tree().has_meta("native_client_menu_theme") and get_tree().get_meta("native_client_menu_theme")==current: get_tree().remove_meta("native_client_menu_theme")
 	if is_instance_valid(frame) and is_instance_valid(frame.art) and frame.art.loaded.is_connected(art_loaded): frame.art.loaded.disconnect(art_loaded)

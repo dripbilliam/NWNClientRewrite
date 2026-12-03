@@ -32,6 +32,7 @@ signal sqlite_trace_changed
 signal game_object_cache_bits_changed(bits: int)
 signal text_bubble_mode_changed(value: int)
 signal large_dialog_font_changed(enabled: bool)
+signal dialog_text_shadow_changed(enabled: bool)
 signal second_story_mode_changed(mode: int)
 signal keyhole_preferences_changed
 signal mouseover_feedback_changed(enabled: bool)
@@ -114,6 +115,7 @@ const STOCK_CONFIG_KEYS := {
 	"gamma": ["rendering", "gamma"],
 	"tooltip_delay": ["interface", "tooltip_delay_usec"],
 	"tooltip_doubletap": ["interface", "tooltip_doubletap_ms"],
+	"dialog_text_shadow": ["interface", "dialog_text_shadow"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
 	"window_mode": ["graphics.window", "mode"],
 	"vsync_mode": ["graphics.video", "vsync_mode"],
@@ -350,6 +352,8 @@ var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
 var tooltip_doubletap_control: SpinBox
 var text_bubble_mode: int = ChatPreferences.DEFAULTS[ChatPreferences.TEXT_BUBBLE_KEY]
 var large_dialog_font := LargeDialogFont.DEFAULT
+var dialog_text_shadow := false
+var dialog_text_shadow_toggle: CheckBox
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
 var mouseover_feedback_enabled := true
@@ -646,6 +650,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	SoundOptions.apply_volume(SoundOptions.STREAMS_BUS, sound_streams_volume)
 	tooltip_delay_usec=TooltipPreferences.apply(config.get_value("interface","tooltip_delay_usec",TooltipPreferences.DEFAULT_USEC))
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(config.get_value("interface","tooltip_doubletap_ms",TooltipPreferences.Highlight.DEFAULT_MS))
+	var saved_dialog_shadow: Variant = config.get_value("interface", "dialog_text_shadow", false)
+	dialog_text_shadow = saved_dialog_shadow is bool and saved_dialog_shadow
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
@@ -746,6 +752,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	tooltip_delay_control.value_changed.connect(set_tooltip_delay)
 	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	tooltip_doubletap_control.value_changed.connect(set_tooltip_doubletap)
+	dialog_text_shadow_toggle = built.nodes.dialog_text_shadow_toggle
+	dialog_text_shadow_toggle.set_pressed_no_signal(dialog_text_shadow)
+	dialog_text_shadow_toggle.toggled.connect(set_dialog_text_shadow)
 	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
 	gamma_control.value_changed.connect(set_gamma)
 	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
@@ -959,6 +968,14 @@ func set_large_dialog_font(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("large-font", enabled, "ui")
 	large_dialog_font_changed.emit(enabled)
 	stock_values_changed.emit()
+func set_dialog_text_shadow(enabled: bool) -> void:
+	if dialog_text_shadow == enabled: return
+	dialog_text_shadow = enabled
+	dialog_text_shadow_toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty(): persist("dialog_text_shadow", enabled, "interface")
+	dialog_text_shadow_changed.emit(enabled)
+	stock_values_changed.emit()
+
 func set_keyhole_preference(value: Variant, key: String) -> void:
 	if stock_edit_originals.is_empty() or not keyhole_available: return
 	var accepted: Variant = KeyholePolicy.normalized(key, value)
@@ -1115,6 +1132,7 @@ func stock_values() -> Dictionary:
 		"gamma": gamma_value,
 		"tooltip_delay": tooltip_delay_usec,
 		"tooltip_doubletap": tooltip_doubletap_ms,
+		"dialog_text_shadow": dialog_text_shadow,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
 		"window_mode": window_settings.preferred_window_mode if is_instance_valid(window_settings) else WindowSettings.WINDOW_MODE_DEFAULT,
 		"vsync_mode": window_settings.vsync_mode if is_instance_valid(window_settings) else WindowSettings.VSYNC_DEFAULT,
@@ -2048,6 +2066,7 @@ func cancel_stock_edit() -> void:
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
 	set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
+	set_dialog_text_shadow(stock_edit_originals.dialog_text_shadow)
 	var restore_keyhole := false
 	for field: String in KEYHOLE_KEYS:
 		var key: String = KEYHOLE_KEYS[field]
