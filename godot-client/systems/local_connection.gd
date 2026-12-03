@@ -303,6 +303,13 @@ func _process(delta: float) -> void:
 	_update_transforms(delta)
 	_keyboard(delta)
 
+func _new_optional_live_probe(path: String) -> Variant:
+	var script := load(path) as GDScript if ResourceLoader.exists(path) else null
+	if script == null or not script.can_instantiate():
+		push_warning("Local test probe unavailable: " + path)
+		return null
+	return script.new()
+
 func receive(message: Dictionary) -> void:
 	if shutting_down: return
 	if message.get("kind") == "lobby":
@@ -338,13 +345,19 @@ func receive(message: Dictionary) -> void:
 	if int(message.get("connection", -1)) != connection:
 		return
 	if message.get("kind") == "sync-handoff-watch":
-		sync_handoff_watch = preload("res://tests/sync_handoff_watch.gd").new(); sync_handoff_watch.start(self,message); return
+		sync_handoff_watch = _new_optional_live_probe("res://tests/sync_handoff_watch.gd")
+		if sync_handoff_watch != null: sync_handoff_watch.start(self,message)
+		return
 	if message.get("kind") == "vault-handoff-selection":
 		lobby.preferred_auto_key = str(message.key); return
 	if message.get("kind") == "portal-recovery-test":
-		portal_recovery_probe = preload("res://tests/portal_recovery_probe.gd").new(); portal_recovery_probe.run(self,message); return
+		portal_recovery_probe = _new_optional_live_probe("res://tests/portal_recovery_probe.gd")
+		if portal_recovery_probe != null: portal_recovery_probe.run(self,message)
+		return
 	if message.get("kind") == "nui-handoff-test":
-		interface_probe = preload("res://tests/nui_handoff_probe.gd").new(); interface_probe.run(self,message); return
+		interface_probe = _new_optional_live_probe("res://tests/nui_handoff_probe.gd")
+		if interface_probe != null: interface_probe.run(self,message)
+		return
 	if message.get("kind") == "portal-recovery-retry" and portal_recovery_probe != null:
 		portal_recovery_probe.retry(); return
 	if message.get("kind") == "feedback-options":
@@ -376,7 +389,9 @@ func receive(message: Dictionary) -> void:
 	if message.get("kind") == "setup-live-test":
 		interface_probe = preload("res://systems/settings_probe.gd").new(); interface_probe.run(self, message); return
 	if message.get("kind") == "nwsync-test-begin":
-		nwsync_probe = preload("res://tests/nwsync_probe.gd").new(); nwsync_probe.start(self,message); return
+		nwsync_probe = _new_optional_live_probe("res://tests/nwsync_probe.gd")
+		if nwsync_probe != null: nwsync_probe.start(self,message)
+		return
 	if message.get("kind") == "nwsync-live-test" and nwsync_probe != null:
 		nwsync_probe.finish(message); return
 	if str(message.get("kind", "")).begins_with("buff-"):
@@ -550,28 +565,28 @@ func receive(message: Dictionary) -> void:
 				inventory_probe.run(self, message)
 		"shortcut-reconnect-test":
 			if generation >= 0 and _text_scope(message):
-				inventory_probe = preload("res://tests/shortcut_reconnect_probe.gd").new()
-				inventory_probe.run(self, message)
+				inventory_probe = _new_optional_live_probe("res://tests/shortcut_reconnect_probe.gd")
+				if inventory_probe != null: inventory_probe.run(self, message)
 		"feedback-live-test":
 			if generation >= 0 and _text_scope(message):
-				inventory_probe = preload("res://tests/feedback_options_probe.gd").new()
-				inventory_probe.run(self, message)
+				inventory_probe = _new_optional_live_probe("res://tests/feedback_options_probe.gd")
+				if inventory_probe != null: inventory_probe.run(self, message)
 		"camera-live-test":
 			if generation >= 0 and _text_scope(message):
-				interface_probe = preload("res://tests/camera_mode_probe.gd").new()
-				interface_probe.run(self,message)
+				interface_probe = _new_optional_live_probe("res://tests/camera_mode_probe.gd")
+				if interface_probe != null: interface_probe.run(self,message)
 		"portal-region-live-test":
 			if generation >= 0 and _text_scope(message):
-				interface_probe = preload("res://tests/portal_region_probe.gd").new()
-				interface_probe.run(self,message)
+				interface_probe = _new_optional_live_probe("res://tests/portal_region_probe.gd")
+				if interface_probe != null: interface_probe.run(self,message)
 		"camera-command-live-test":
 			if generation >= 0 and _text_scope(message):
-				interface_probe = preload("res://tests/camera_command_probe.gd").new()
-				interface_probe.run(self,message)
+				interface_probe = _new_optional_live_probe("res://tests/camera_command_probe.gd")
+				if interface_probe != null: interface_probe.run(self,message)
 		"weather-live-test":
 			if generation >= 0 and _text_scope(message):
-				interface_probe = preload("res://tests/weather_probe.gd").new()
-				interface_probe.run(self,message)
+				interface_probe = _new_optional_live_probe("res://tests/weather_probe.gd")
+				if interface_probe != null: interface_probe.run(self,message)
 		"container-live-test":
 			if generation >= 0 and _text_scope(message):
 				inventory_probe = preload("res://systems/container_probe.gd").new()
@@ -660,8 +675,8 @@ func receive(message: Dictionary) -> void:
 				command({"kind": "walk", "position": [destination.x, destination.y, destination.z]})
 		"gameplay-test-begin":
 			if world_scope.admitted and world_scope.matches(message) and gameplay_probe == null:
-				gameplay_probe = preload("res://tests/gameplay_live_probe.gd").new()
-				gameplay_probe.run(self, message)
+				gameplay_probe = _new_optional_live_probe("res://tests/gameplay_live_probe.gd")
+				if gameplay_probe != null: gameplay_probe.run(self, message)
 		"spell-observed":
 			if _text_scope(message) and gameplay_probe != null:
 				gameplay_probe.note(message)

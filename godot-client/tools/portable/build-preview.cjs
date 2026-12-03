@@ -58,7 +58,7 @@ async function build() {
   const contents = fs.readFileSync(source, 'utf8');
   for (const match of contents.matchAll(resourcePaths)) {
    const child = match[1];
-   if (/^(?:systems\/|tools\/|tests\/|data\/|[\w-]+\.)/.test(child) &&
+   if (/^(?:systems\/|tools\/|data\/|[\w-]+\.)/.test(child) &&
        /\.(?:gd|gdshader|gdshaderinc|tscn|tres|json)$/.test(child) && fs.existsSync(path.join(project, child))) godotFile(child);
   }
   if (relative.endsWith('.gd')) {

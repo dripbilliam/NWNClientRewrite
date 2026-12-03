@@ -8,7 +8,6 @@ From the repository root, with compatible Node.js:
 
 ```powershell
 npm ci --prefix wiki --ignore-scripts
-npm test --prefix wiki
 npm run build --prefix wiki
 npm run check --prefix wiki
 npm run serve --prefix wiki

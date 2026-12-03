@@ -22,12 +22,12 @@ The normal client opens Main Menu without joining a server. For the existing own
 
 | Change | Appropriate validation |
 | --- | --- |
-| JavaScript/protocol | Relevant existing Node tests; `npm test` is the broad regression suite |
+| JavaScript/protocol | Run available local Node tests explicitly with `node --test <file>`. The full suite is local-only. |
 | Native data or controls | Feature-specific copied-source/headless harness |
 | Rendering or presentation | Actual graphical fixture with matching source/runtime/settings and visual review |
 | Multiplayer behavior | Unchanged owned original server, real controls, received results and independent exports where applicable |
 | Interoperability | Original and replacement clients together on the same owned server |
-| Wiki/docs | `npm test --prefix wiki`, build, then check |
+| Wiki/docs | `npm run build --prefix wiki`, then `npm run check --prefix wiki` |
 
 Use fresh run names. Inspect each harness before running it: a filename containing “test” does not imply socket-free or GPU-free execution. Source, engine, extension and settings pins must match the actual run. Do not patch old pins to make changed sources pass.
 
