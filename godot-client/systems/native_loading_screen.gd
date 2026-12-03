@@ -56,7 +56,7 @@ func _ready() -> void:
 	loading_hint.custom_minimum_size.x=520
 	loading_hint.hide()
 	column.add_child(loading_hint)
-	var hint:=Label.new(); hint.text="Ctrl+Shift+L · Show the world early"; column.add_child(hint)
+	var hint:=Label.new(); hint.text=""; column.add_child(hint)
 	back=Button.new(); back.text="Back to server selection"; back.focus_mode=Control.FOCUS_NONE; back.pressed.connect(func():back_requested.emit()); column.add_child(back)
 	veil.hide()
 func configure(owner) -> void:

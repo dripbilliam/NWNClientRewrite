@@ -128,7 +128,8 @@ func _item_pressed() -> void:
 	inventory.select_item(entry)
 
 func current() -> bool:
-	return is_instance_valid(inventory) and inventory.wanted and inventory.view_id == bound_view
+	return is_instance_valid(inventory) and inventory.wanted and inventory.view_id == bound_view \
+		and not bool(inventory.get("backpack_reopen_pending"))
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_DRAG_END: _set_equipment_drop_feedback(0)

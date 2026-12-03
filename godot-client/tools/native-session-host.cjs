@@ -543,6 +543,20 @@ async function finish(reason){
  const creationSelectionCodec=creationCheck?await import('../../src/network_character_selection.js'):null;
  const sessionConfigs=new WeakMap(),sessionPersistence=new WeakMap();
  let uiScalePercent,chatSwearFilterEnabled,gameObjectCacheBits;
+ let inventoryReopen=null,interruptedInventoryReopen=null;
+ const clearInventoryReopen=(keepExpected=false)=>{
+  if(!keepExpected||inventoryReopen)interruptedInventoryReopen=keepExpected?inventoryReopen:null;
+  inventoryReopen=null;
+ };
+ const currentInventoryReopen=refresh=>refresh?.owner===session&&refresh.connection===lobby.connection&&session.primaryInventoryReopenCurrent(refresh.scope);
+ const finishInventoryReopen=refresh=>{
+  if(!refresh||inventoryReopen!==refresh)return;
+  inventoryReopen=null;
+  if(currentInventoryReopen(refresh)){
+   sendForConnection(refresh.connection,{kind:'ui-protocol',generation:refresh.scope.areaGeneration,message:
+    {kind:'inventory-command-result',requestId:refresh.requestId,inventoryRole:'primary',accepted:true}});
+  }
+ };
  const validUiScalePercent=value=>Number.isInteger(value)&&value>=0&&value<=1600;
  const setGameObjectCacheBits=value=>{
   if(value===undefined)return;
@@ -554,7 +568,7 @@ async function finish(reason){
   if(current){networkApplicationJournal.retire(current);debugAssertJournal.retire(current);}
   if(current&&nativeClockOwner===current){nativeClockBridge.retire(current,nativeClockConnection);nativeClockOwner=null;nativeClockConnection=-1;}
   if(session!==current)return;
-  session=null;setupSession=null;catalogReady=false;rawPending=null;worldDeltas.reset();rawWorldMotion.reset();snapshotGeneration=-1;sendForConnection(connection,{kind:'session-reset'});
+  session=null;setupSession=null;catalogReady=false;rawPending=null;clearInventoryReopen();worldDeltas.reset();rawWorldMotion.reset();snapshotGeneration=-1;sendForConnection(connection,{kind:'session-reset'});
  };
  const attach=(current,connection)=>{
   const send=value=>sendForConnection(connection,value);
@@ -563,7 +577,7 @@ async function finish(reason){
   if(usesNuiObserver(privateNuiLayoutRecovery))current.nativeNuiLayoutRecovery=()=>ownsPrivateNui(usesNuiObserver(privateNuiLayoutRecovery));
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
   if(directHandoffCheck)current.on('portal-ready',next=>{try{directHandoffHarness.ready({previous:current,next});}catch(error){directHandoffHarness.fail(error.message);}});
-  session=current;setupSession=null;catalogReady=false;snapshotGeneration=-1;rawPending=null;worldDeltas.reset();rawWorldMotion.reset();send({kind:'session-reset'});
+  session=current;setupSession=null;catalogReady=false;snapshotGeneration=-1;rawPending=null;clearInventoryReopen();worldDeltas.reset();rawWorldMotion.reset();send({kind:'session-reset'});
   // The dedicated clock listener binds before the later UI listener below,
   // and before Session.connect can deliver its first accepted packet.
   nativeClockOwner=current;nativeClockConnection=connection;report.nativeClockAttach=nativeClockBridge.attach(current,connection);
@@ -596,6 +610,7 @@ async function finish(reason){
   }
   current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
+   if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
    if(actionQuickbarCheck&&message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory'&&['r','i'].includes(row.channel))){quickbarInventoryRevision++;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-inventory-message',at:Date.now(),revision:quickbarInventoryRevision});}
    if(actionQuickbarCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='inventory'&&['r','i'].includes(row.channel)){report.quickbarAssociateInventory??=[];if(report.quickbarAssociateInventory.length<64)report.quickbarAssociateInventory.push({at:Date.now(),id:row.id,operation:row.operation,channel:row.channel,slot:row.slot,x:row.x,y:row.y,panel:row.panel,pageCount:row.pageCount,ownerId:current.world.inventories.get(row.channel)?.ownerId,entries:current.world.inventories.get(row.channel)?.entries?.length});}
@@ -978,7 +993,18 @@ async function finish(reason){
   }
   if(message.kind==='catalog-ready'){if(!ownsConnection(message)){rejectRetired(message);return;}catalogReady=true;report.catalogReady=true;return;}
   if(message.kind==='raw-world-motion-accepted'){receiveRawWorldMotion(message);return;}
-  if(message.kind==='raw-world-accepted'){if(creationApplyDiagnostic)creationApplyDiagnostic.accepted(message);if(!ownsConnection(message)){rejectRetired(message);return;}if(rawPending?.serial===message.serial&&rawPending.generation===message.generation&&worldDeltas.acknowledge(message)){receiveRawWorldMotion(message);if(actionQuickbarCheck&&rawPending.inventoryRevision>0){report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-ack',at:Date.now(),serial:rawPending.serial,revision:rawPending.inventoryRevision});}rawPending=null;}return;}
+  if(message.kind==='raw-world-accepted'){
+   if(creationApplyDiagnostic)creationApplyDiagnostic.accepted(message);
+   if(!ownsConnection(message)){rejectRetired(message);return;}
+   if(rawPending?.serial===message.serial&&rawPending.generation===message.generation&&worldDeltas.acknowledge(message)){
+    receiveRawWorldMotion(message);
+    if(actionQuickbarCheck&&rawPending.inventoryRevision>0){report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-ack',at:Date.now(),serial:rawPending.serial,revision:rawPending.inventoryRevision});}
+    const committedReopen=rawPending.inventoryReopen;
+    rawPending=null;
+    finishInventoryReopen(committedReopen);
+   }
+   return;
+  }
   if(message.kind==='finished'){if(message.connection!==lobby.connection){rejectRetired(message);return;}if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','finished:received',{connection:message.connection,success:message.success===true,ending});combatCheckLifecycle?.mark('finished',message.connection,message.success===true);associateRecordLifecycle?.mark('finished',message.connection,message.success===true);npcCombatLifecycle?.mark('finished',message.connection,message.success===true);send({kind:'finish-ack'});combatCheckLifecycle?.mark('ack-sent',message.connection);associateRecordLifecycle?.mark('ack-sent',message.connection);npcCombatLifecycle?.mark('ack-sent',message.connection);report.success=menuCheck?Boolean(message.success&&(menuExitCheck?report.startupMainMenu?.ready:report.browserReady)&&report.publicConnections===0):Boolean(message.success);return;}
   if(message.kind==='level-source-progress'){if(!levelSourceCheck||!ownsConnection(message)||message.generation!==session.areaGeneration||message.areaId!==session.world.areaId||message.actorId!==session.world.localObjectId)throw Error('Source level-up progress scope retired');if(!Number.isSafeInteger(message.checks)||message.checks<0||message.checks>1024||typeof message.phase!=='string'||message.phase.length>160||typeof message.success!=='boolean')throw Error('Source level-up progress exceeds schema');report.levelUpSourceProgress={at:Date.now(),checks:message.checks,phase:message.phase,success:message.success};await fs.writeFile(output.replace(/\.json$/,'.level-source-progress.json'),JSON.stringify(report.levelUpSourceProgress));return;}
   if(['ordinary-speech-visual-ready','ordinary-speech-visual-sample','ordinary-speech-visual-finished'].includes(message.kind)){
@@ -1148,6 +1174,11 @@ async function finish(reason){
    if(!barterPeer)throw Error('Owned barter peer is not ready');await barterPeer.perform(message.operation,message.value);return;
   }
   const scope={areaId:message.areaId,areaGeneration:message.generation};if(session.phase!=='playing')throw Error('Native world is not playing');
+  if(message.retainBackpackPage!==undefined)require('./local-protocol.cjs').validateCommand(message,{connection:lobby.connection,areaId:session.world.areaId,generation:session.areaGeneration});
+  if((message.inventoryRole??'primary')==='primary'){
+   if(message.kind==='inventory-close')clearInventoryReopen(true);
+   else if(message.kind==='inventory-page')clearInventoryReopen();
+  }
   if (message.kind === 'native-dm-jump-to-point') {
    await session.requestDmJumpToPoint({...message, ...scope});
    return;
@@ -1231,6 +1262,20 @@ async function finish(reason){
   }
   else if(message.kind==='inventory-open'){
    const view=Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]));
+   const previous=inventoryReopen??interruptedInventoryReopen;
+   if((message.inventoryRole??'primary')==='primary'&&message.windowOnly!==true)clearInventoryReopen();
+   if(message.retainBackpackPage===true){
+    const owner=session,connection=lobby.connection;
+    const previousScope=previous?.owner===owner&&previous.connection===connection?previous.scope:null;
+    const refresh={owner,connection,requestId:message.requestId,
+     scope:owner.preparePrimaryInventoryReopen({...scope,ownerId:message.ownerId,panel:message.page},previousScope)};
+    inventoryReopen=refresh;
+    try{await owner.sendPrimaryInventoryReopen(refresh.scope);}
+    catch(error){if(inventoryReopen===refresh)inventoryReopen=null;throw error;}
+    // Release the read-only display only once the normal raw-world bridge
+    // has committed fresh rows (or the bounded no-row fallback).
+    return;
+   }
    await session.inventoryWindow({...scope,...view,open:true});
    if(!message.windowOnly)await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true});
   }
@@ -1424,6 +1469,9 @@ async function finish(reason){
    if(session.resourceResult?.ready&&setupSession!==session){send({kind:'setup',interactive:directHandoffCheck||!localCheck||recordLoading||scriptFloatingVisual,install,moduleName:session.serverInfo?.moduleName??'Multiplayer',serverLabel:`${lobby.endpoint.host}:${lobby.endpoint.port}`,resourceSources:sourceDescriptor(session),nuiObserverVersion});setupSession=session;}
    if(!catalogReady)return;const area=session.world.registry.get(session.world.areaId)?.state;if(!area?.tiles)return;
    if(rawPending)return;
+   if(inventoryReopen&&!currentInventoryReopen(inventoryReopen))clearInventoryReopen();
+   if(interruptedInventoryReopen&&!currentInventoryReopen(interruptedInventoryReopen))interruptedInventoryReopen=null;
+   const sampledReopen=inventoryReopen&&session.primaryInventoryReopenReady(inventoryReopen.scope)?inventoryReopen:null;
    const serial=++rawSerial,generation=session.areaGeneration,data={area,controlledId:session.world.localObjectId,actorNameHistory:session.world.nativeActorNameHistory(),entry:session.world.entry,time:session.world.time,module:session.world.module,inventory:{inventories:[...session.world.inventories],containers:[...session.world.containers],store:session.world.store,windows:session.world.inventoryWindows.snapshot()},ui:{...playerRosterHeader(session.world),guiPanelAccess:guiPanelHeaderForHost(session.world,generation),scriptTargeting:session.world.scriptTargeting,scriptTargetingData:session.world.scriptTargetingData,party:session.world.party,quickbar:session.world.quickbar,journal:{entries:[...session.world.journal.entries],worldEntries:[...session.world.journal.worldEntries],loaded:session.world.journal.loaded},barter:session.world.barter,mapPins:[...session.world.mapPins]}};
    data.ui.partyInviteNotice=session.world.partyInviteNotice;
    data.ui.playerAttitudes=[...session.world.playerAttitudes];
@@ -1454,7 +1502,7 @@ async function finish(reason){
    }
    rawWorldBridgeWork.upserts+=work.upserts;
    rawWorldBridgeWork.removed+=work.removed;
-   if(!changed)return;
+   if(!changed){finishInventoryReopen(sampledReopen);return;}
    report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
    if(changed.bridgeReuseArea)report.rawWorldUpdates.areasReused=(report.rawWorldUpdates.areasReused??0)+1;
    let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection});
@@ -1467,7 +1515,7 @@ async function finish(reason){
     socket.write(frame);
     if(clock)rawWorldBridgeTiming.socketEnqueueMs+=clock()-writeStart;
     if(directHandoffCheck){const kind=/^\{"kind":"raw-world-(begin|chunk|end)"/.exec(frame.slice(0,48))?.[1];if(kind==='begin')directRawWire.rawFrameHeaderCount++;else if(kind==='chunk')directRawWire.rawFrameChunkCount++;else if(kind==='end')directRawWire.rawFrameEndCount++;directRawWire.rawFrameTotalBytes+=Buffer.byteLength(frame);directRawWire.rawFrameNewlinePresent=directRawWire.rawFrameNewlinePresent&&frame.endsWith('\n');}if(loadingRecording)loadingRecording.frame(JSON.parse(frame),frame);}
-   rawPending={serial,generation};snapshotGeneration=generation;
+   rawPending={serial,generation,inventoryReopen:sampledReopen};snapshotGeneration=generation;
    if(actionQuickbarCheck&&quickbarInventoryRevision>0){rawPending.inventoryRevision=quickbarInventoryRevision;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-send',at:Date.now(),serial,revision:quickbarInventoryRevision,rows:[...session.world.inventories].filter(([channel])=>['r','i'].includes(channel)).map(([channel,view])=>({channel,ids:view.entries.map(row=>row.id)}))});}
   }catch(error){send({kind:'failure',reason:error.message});void finish(error.message);}
  },200);

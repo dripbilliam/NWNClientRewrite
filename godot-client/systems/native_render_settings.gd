@@ -8,7 +8,6 @@ signal fov_changed(value: float)
 signal creature_shadow_detail_changed(value: int)
 signal particle_collision_changed(value: bool)
 signal profiling_changed(value: bool)
-signal drive_group_cell_size_changed(value: int)
 signal creature_slots_changed(value: bool)
 signal inventory_backdrop_changed(opacity: float)
 signal inventory_click_pickup_changed(enabled: bool)
@@ -32,7 +31,10 @@ signal sqlite_trace_changed
 signal game_object_cache_bits_changed(bits: int)
 signal text_bubble_mode_changed(value: int)
 signal large_dialog_font_changed(enabled: bool)
-signal dialog_text_shadow_changed(enabled: bool)
+signal dialog_text_shadow_changed(enabled: bool, thickness: int)
+signal option_applicability_filter_changed(enabled: bool)
+signal native_window_placement_changed(enabled: bool)
+signal manual_minimap_placement_changed(enabled: bool)
 signal second_story_mode_changed(mode: int)
 signal keyhole_preferences_changed
 signal mouseover_feedback_changed(enabled: bool)
@@ -116,7 +118,14 @@ const STOCK_CONFIG_KEYS := {
 	"tooltip_delay": ["interface", "tooltip_delay_usec"],
 	"tooltip_doubletap": ["interface", "tooltip_doubletap_ms"],
 	"dialog_text_shadow": ["interface", "dialog_text_shadow"],
+	"dialog_text_shadow_thickness": ["interface", "dialog_text_shadow_thickness"],
+	"hide_host_and_single_player_options": ["interface", "hide_host_and_single_player_options"],
+	"native_window_placement": ["interface", "native_window_placement"],
+	"manual_minimap_placement": ["interface", "manual_minimap_placement"],
+	"inventory_background": ["interface", "inventory_background"],
+	"inventory_opacity": ["interface", "inventory_opacity"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
+	"client_ui_scale": ["interface", "ui_scale"],
 	"window_mode": ["graphics.window", "mode"],
 	"vsync_mode": ["graphics.video", "vsync_mode"],
 	"msaa_samples": ["graphics.video", "msaa_samples"],
@@ -235,7 +244,15 @@ const STOCK_CONFIG_KEYS := {
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 var stock_edit_originals: Dictionary = {}
 var character_preferences: CharacterPreferences
-var window_settings: WindowSettings
+var window_settings: WindowSettings:
+	set(owner):
+		if window_settings == owner: return
+		if is_instance_valid(window_settings) and window_settings.changed.is_connected(refresh_client_ui_scale):
+			window_settings.changed.disconnect(refresh_client_ui_scale)
+		window_settings = owner
+		if is_instance_valid(owner): owner.changed.connect(refresh_client_ui_scale)
+		refresh_client_ui_scale()
+var client_ui_scale_select: OptionButton
 var sky_boxes_enabled := true
 var postprocess_preferences: Dictionary = {}
 var postprocess_preference_fields := PackedStringArray()
@@ -353,7 +370,15 @@ var tooltip_doubletap_control: SpinBox
 var text_bubble_mode: int = ChatPreferences.DEFAULTS[ChatPreferences.TEXT_BUBBLE_KEY]
 var large_dialog_font := LargeDialogFont.DEFAULT
 var dialog_text_shadow := false
+var dialog_text_shadow_thickness := 1
 var dialog_text_shadow_toggle: CheckBox
+var dialog_text_shadow_thickness_select: OptionButton
+var hide_host_and_single_player_options := true
+var hide_host_and_single_player_options_toggle: CheckBox
+var native_window_placement := true
+var native_window_placement_toggle: CheckBox
+var manual_minimap_placement := false
+var manual_minimap_placement_toggle: CheckBox
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
 var mouseover_feedback_enabled := true
@@ -393,7 +418,6 @@ var gamma_control: SpinBox
 var particle_collision_enabled:=true
 var profiling_enabled:=false
 var drive_group_cell_size:=0
-var drive_group_cell_size_select: OptionButton
 var creature_slots:=false
 var inventory_click_pickup:=false
 var combined_backpack:=false
@@ -427,6 +451,7 @@ var particle_collision_toggle: CheckBox
 var profile_toggle: CheckBox
 var performance: RichTextLabel
 var sections: VBoxContainer
+var client_option_nodes: Dictionary
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
 	stock_offline_replay=offline_replay
@@ -652,6 +677,14 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	tooltip_doubletap_ms=TooltipPreferences.apply_doubletap(config.get_value("interface","tooltip_doubletap_ms",TooltipPreferences.Highlight.DEFAULT_MS))
 	var saved_dialog_shadow: Variant = config.get_value("interface", "dialog_text_shadow", false)
 	dialog_text_shadow = saved_dialog_shadow is bool and saved_dialog_shadow
+	var saved_shadow_thickness: Variant = config.get_value("interface", "dialog_text_shadow_thickness", 1)
+	dialog_text_shadow_thickness = saved_shadow_thickness if saved_shadow_thickness is int and saved_shadow_thickness in [1, 2, 3] else 1
+	var saved_applicability_filter: Variant = config.get_value("interface", "hide_host_and_single_player_options", true)
+	hide_host_and_single_player_options = saved_applicability_filter if saved_applicability_filter is bool else true
+	var saved_window_placement: Variant = config.get_value("interface", "native_window_placement", true)
+	native_window_placement = saved_window_placement if saved_window_placement is bool else true
+	var saved_minimap_placement: Variant = config.get_value("interface", "manual_minimap_placement", false)
+	manual_minimap_placement = saved_minimap_placement is bool and saved_minimap_placement
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
@@ -733,6 +766,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available))
 	assert(str(built.error).is_empty(),str(built.error))
+	client_option_nodes = built.nodes
 	sections = built.nodes.sections
 	var headings: Array[Label] = []
 	sections.add_theme_constant_override("separation", 12)
@@ -752,9 +786,27 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	tooltip_delay_control.value_changed.connect(set_tooltip_delay)
 	tooltip_doubletap_control=built.nodes.tooltip_doubletap_control; tooltip_doubletap_control.set_value_no_signal(tooltip_doubletap_ms)
 	tooltip_doubletap_control.value_changed.connect(set_tooltip_doubletap)
+	hide_host_and_single_player_options_toggle = built.nodes.hide_host_and_single_player_options_toggle
+	hide_host_and_single_player_options_toggle.set_pressed_no_signal(hide_host_and_single_player_options)
+	hide_host_and_single_player_options_toggle.toggled.connect(set_hide_host_and_single_player_options)
+	native_window_placement_toggle = built.nodes.native_window_placement_toggle
+	native_window_placement_toggle.set_pressed_no_signal(native_window_placement)
+	native_window_placement_toggle.toggled.connect(set_native_window_placement)
+	manual_minimap_placement_toggle = built.nodes.manual_minimap_placement_toggle
+	manual_minimap_placement_toggle.set_pressed_no_signal(manual_minimap_placement)
+	manual_minimap_placement_toggle.disabled = not native_window_placement
+	manual_minimap_placement_toggle.toggled.connect(set_manual_minimap_placement)
+	client_ui_scale_select = built.nodes.client_ui_scale_select
+	client_ui_scale_select.item_selected.connect(func(index: int): set_client_ui_scale(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
+	refresh_client_ui_scale()
 	dialog_text_shadow_toggle = built.nodes.dialog_text_shadow_toggle
 	dialog_text_shadow_toggle.set_pressed_no_signal(dialog_text_shadow)
-	dialog_text_shadow_toggle.toggled.connect(set_dialog_text_shadow)
+	dialog_text_shadow_thickness_select = built.nodes.dialog_text_shadow_thickness_select
+	dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(dialog_text_shadow_thickness))
+	dialog_text_shadow_thickness_select.disabled = not dialog_text_shadow
+	dialog_text_shadow_toggle.toggled.connect(func(enabled: bool): set_dialog_text_shadows(enabled, dialog_text_shadow_thickness))
+	dialog_text_shadow_thickness_select.item_selected.connect(func(index: int):
+		set_dialog_text_shadows(dialog_text_shadow, dialog_text_shadow_thickness_select.get_item_id(index)))
 	gamma_control=built.nodes.gamma_control; gamma_control.set_value_no_signal(gamma_value)
 	gamma_control.value_changed.connect(set_gamma)
 	fov_value=built.nodes.fov_value;fov_reset=built.nodes.fov_reset
@@ -775,14 +827,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	gore_select=built.nodes.gore_select
 	compact_scenery_toggle=built.nodes.compact_scenery_toggle
 	profile_toggle=built.nodes.profile_toggle
-	drive_group_cell_size_select=built.nodes.drive_group_cell_size_select
-	drive_group_cell_size_select.select(drive_group_cell_size_select.get_item_index(drive_group_cell_size))
-	drive_group_cell_size_select.item_selected.connect(func(index):
-		var cell_size:=drive_group_cell_size_select.get_item_id(index)
-		if cell_size==drive_group_cell_size: return
-		drive_group_cell_size=cell_size
-		persist("drive_group_cell_size",cell_size)
-		drive_group_cell_size_changed.emit(cell_size))
 	entity_inspector_button=built.nodes.entity_inspector_button
 	built.nodes.login_profiles_button.pressed.connect(func():login_profiles_requested.emit())
 	built.nodes.chat_settings_button.pressed.connect(func():chat_settings_requested.emit())
@@ -895,13 +939,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	inventory_opacity_control.set_value_no_signal(inventory_opacity)
 	inventory_opacity_control.editable=inventory_background==InventoryBackground.ADJUSTABLE
 	inventory_background_select.item_selected.connect(func(index: int):
-		inventory_background=inventory_background_select.get_item_id(index)
-		inventory_opacity_control.editable=inventory_background==InventoryBackground.ADJUSTABLE
-		save_inventory_background())
+		set_menu_background(inventory_background_select.get_item_id(index), inventory_opacity))
 	inventory_opacity_control.value_changed.connect(func(amount: float):
 		if inventory_background!=InventoryBackground.ADJUSTABLE: return
-		inventory_opacity=roundi(amount)
-		save_inventory_background())
+		set_menu_background(inventory_background, roundi(amount)))
 	particles_toggle.set_pressed_no_signal(particles_enabled)
 	particle_shadows_toggle.set_pressed_no_signal(particle_shadows_enabled)
 	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
@@ -968,13 +1009,43 @@ func set_large_dialog_font(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("large-font", enabled, "ui")
 	large_dialog_font_changed.emit(enabled)
 	stock_values_changed.emit()
-func set_dialog_text_shadow(enabled: bool) -> void:
-	if dialog_text_shadow == enabled: return
+func set_dialog_text_shadows(enabled: bool, thickness: int) -> void:
+	if thickness not in [1, 2, 3]: return
+	var enabled_changed := dialog_text_shadow != enabled
+	var thickness_changed := dialog_text_shadow_thickness != thickness
+	if not enabled_changed and not thickness_changed: return
 	dialog_text_shadow = enabled
+	dialog_text_shadow_thickness = thickness
 	dialog_text_shadow_toggle.set_pressed_no_signal(enabled)
-	if stock_edit_originals.is_empty(): persist("dialog_text_shadow", enabled, "interface")
-	dialog_text_shadow_changed.emit(enabled)
+	dialog_text_shadow_thickness_select.select(dialog_text_shadow_thickness_select.get_item_index(thickness))
+	dialog_text_shadow_thickness_select.disabled = not enabled
+	if stock_edit_originals.is_empty():
+		if enabled_changed: persist("dialog_text_shadow", enabled, "interface")
+		if thickness_changed: persist("dialog_text_shadow_thickness", thickness, "interface")
+	dialog_text_shadow_changed.emit(enabled, thickness)
 	stock_values_changed.emit()
+
+func set_hide_host_and_single_player_options(enabled: bool) -> void:
+	if hide_host_and_single_player_options == enabled: return
+	hide_host_and_single_player_options = enabled
+	hide_host_and_single_player_options_toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty(): persist("hide_host_and_single_player_options", enabled, "interface")
+	option_applicability_filter_changed.emit(enabled)
+
+func set_native_window_placement(enabled: bool) -> void:
+	if native_window_placement == enabled: return
+	native_window_placement = enabled
+	native_window_placement_toggle.set_pressed_no_signal(enabled)
+	manual_minimap_placement_toggle.disabled = not enabled
+	if stock_edit_originals.is_empty(): persist("native_window_placement", enabled, "interface")
+	native_window_placement_changed.emit(enabled)
+
+func set_manual_minimap_placement(enabled: bool) -> void:
+	if manual_minimap_placement == enabled: return
+	manual_minimap_placement = enabled
+	manual_minimap_placement_toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
+	manual_minimap_placement_changed.emit(enabled)
 
 func set_keyhole_preference(value: Variant, key: String) -> void:
 	if stock_edit_originals.is_empty() or not keyhole_available: return
@@ -1133,7 +1204,15 @@ func stock_values() -> Dictionary:
 		"tooltip_delay": tooltip_delay_usec,
 		"tooltip_doubletap": tooltip_doubletap_ms,
 		"dialog_text_shadow": dialog_text_shadow,
+		"dialog_text_shadow_thickness": dialog_text_shadow_thickness,
+		"hide_host_and_single_player_options": hide_host_and_single_player_options,
+		"native_window_placement": native_window_placement,
+		"manual_minimap_placement": manual_minimap_placement,
+		"inventory_background": inventory_background,
+		"inventory_opacity": inventory_opacity,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
+		"client_ui_scale": window_settings.written_scale if is_instance_valid(window_settings) else 1.0,
+		"client_ui_fixed_scale": window_settings.fixed_scale if is_instance_valid(window_settings) else 1.0,
 		"window_mode": window_settings.preferred_window_mode if is_instance_valid(window_settings) else WindowSettings.WINDOW_MODE_DEFAULT,
 		"vsync_mode": window_settings.vsync_mode if is_instance_valid(window_settings) else WindowSettings.VSYNC_DEFAULT,
 		"msaa_samples": window_settings.msaa_samples if is_instance_valid(window_settings) else WindowSettings.MSAA_DEFAULT,
@@ -1270,6 +1349,29 @@ func set_ui_scale_unconstrained(enabled: bool) -> void:
 	# The original key has no resize callback. Its draft is read on the
 	# next scale calculation and uses the same rollback as other options.
 	window_settings.unconstrained=enabled
+	refresh_client_ui_scale()
+	stock_values_changed.emit()
+
+func refresh_client_ui_scale() -> void:
+	if not is_instance_valid(client_ui_scale_select): return
+	client_ui_scale_select.disabled = not is_instance_valid(window_settings) or not is_instance_valid(window_settings.window)
+	client_ui_scale_select.clear()
+	if client_ui_scale_select.disabled: return
+	var requested := window_settings.written_scale
+	var active := window_settings.applied_scale
+	var dimensions := window_settings.window.size
+	var maximum := WindowSettings.Policy.desired_scale(dimensions.x, dimensions.y, window_settings.unconstrained)
+	for percent in range(100, roundi(maximum * 100.0) + 1, 10):
+		client_ui_scale_select.add_item("%d%%" % percent, percent * 10)
+	var id := roundi(requested * 1000.0)
+	if client_ui_scale_select.get_item_index(id) < 0:
+		client_ui_scale_select.add_item("%.1f%%" % (float(id) / 10.0), id)
+	client_ui_scale_select.select(client_ui_scale_select.get_item_index(id))
+	client_ui_scale_select.tooltip_text = "Current scale is %d%%. The window size limits available scales." % roundi(active * 100.0)
+
+func set_client_ui_scale(value: float) -> void:
+	if not is_instance_valid(window_settings) or not window_settings.set_requested_ui_scale(value): return
+	if stock_edit_originals.is_empty(): persist("ui_scale", window_settings.written_scale, "interface")
 	stock_values_changed.emit()
 
 func set_vsync_mode(mode: int) -> void:
@@ -2007,6 +2109,8 @@ func cancel_stock_edit() -> void:
 	set_tooltip_delay_usec(stock_edit_originals.tooltip_delay)
 	set_tooltip_doubletap(stock_edit_originals.tooltip_doubletap)
 	set_ui_scale_unconstrained(stock_edit_originals.ui_scale_unconstrained)
+	if is_instance_valid(window_settings):
+		window_settings.restore_ui_scale(stock_edit_originals.client_ui_scale, stock_edit_originals.client_ui_fixed_scale)
 	set_vsync_mode(stock_edit_originals.vsync_mode)
 	set_msaa_samples(stock_edit_originals.msaa_samples)
 	set_anisotropy(stock_edit_originals.anisotropy, true)
@@ -2066,7 +2170,11 @@ func cancel_stock_edit() -> void:
 	_apply_stock_second_story_mode(stock_edit_originals.second_story_mode)
 	set_text_bubble_mode(stock_edit_originals.text_bubble_mode)
 	set_large_dialog_font(stock_edit_originals.large_dialog_font)
-	set_dialog_text_shadow(stock_edit_originals.dialog_text_shadow)
+	set_dialog_text_shadows(stock_edit_originals.dialog_text_shadow, stock_edit_originals.dialog_text_shadow_thickness)
+	set_menu_background(stock_edit_originals.inventory_background, stock_edit_originals.inventory_opacity)
+	set_hide_host_and_single_player_options(stock_edit_originals.hide_host_and_single_player_options)
+	set_native_window_placement(stock_edit_originals.native_window_placement)
+	set_manual_minimap_placement(stock_edit_originals.manual_minimap_placement)
 	var restore_keyhole := false
 	for field: String in KEYHOLE_KEYS:
 		var key: String = KEYHOLE_KEYS[field]
@@ -2169,12 +2277,21 @@ func inventory_backdrop_opacity() -> float:
 		InventoryBackground.CLASSIC: return 1.0
 		_: return 0.0
 
-func save_inventory_background() -> void:
-	var config:=ConfigFile.new()
-	config.load(preference_path)
-	config.set_value("interface","inventory_background",int(inventory_background))
-	config.set_value("interface","inventory_opacity",inventory_opacity)
-	config.save(preference_path)
+func set_menu_background(mode: int, opacity: int) -> void:
+	if mode not in InventoryBackground.values(): return
+	opacity = clampi(opacity, 0, 100)
+	if inventory_background == mode and inventory_opacity == opacity: return
+	inventory_background = mode
+	inventory_opacity = opacity
+	inventory_background_select.select(inventory_background_select.get_item_index(mode))
+	inventory_opacity_control.set_value_no_signal(opacity)
+	inventory_opacity_control.editable = mode == InventoryBackground.ADJUSTABLE
+	if stock_edit_originals.is_empty() and not preference_path.is_empty():
+		var config := ConfigFile.new()
+		config.load(preference_path)
+		config.set_value("interface", "inventory_background", mode)
+		config.set_value("interface", "inventory_opacity", opacity)
+		config.save(preference_path)
 	inventory_backdrop_changed.emit(inventory_backdrop_opacity())
 
 func set_radial_preference(value: Variant,key: String) -> void:

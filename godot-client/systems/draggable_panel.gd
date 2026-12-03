@@ -18,6 +18,9 @@ var title_bar: HBoxContainer
 var visual_extent := Vector2.ZERO
 var pending_native_theme: Theme
 var pending_native_theme_source:=0
+var stock_window_position := false
+var _stock_window_drag_locked := false
+var _manual_window_position := Vector2.ZERO
 
 func set_caption(caption: String) -> void:
 	title = caption
@@ -48,10 +51,7 @@ func configure(caption: String, key: String, initial: Vector2, storage: String =
 	close_button=close
 	close.text = "×"
 	close.focus_mode = Control.FOCUS_NONE
-	close.pressed.connect(func():
-		close_requested.emit()
-		if close_hides:
-			hide())
+	close.pressed.connect(request_window_close)
 	bar.add_child(close)
 	content = VBoxContainer.new()
 	column.add_child(content)
@@ -95,10 +95,10 @@ func _apply_pending_native_theme() -> void:
 
 func _title_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		dragging = event.pressed
+		dragging = event.pressed and not stock_window_position and not _stock_window_drag_locked
+		if event.pressed: move_to_front()
 		if dragging:
 			drag_offset = event.global_position - global_position
-			move_to_front()
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and dragging:
@@ -111,8 +111,33 @@ func _input(event: InputEvent) -> void:
 func _clamp() -> void:
 	position = position.clamp(Vector2.ZERO, (get_viewport_rect().size - size.max(visual_extent)).max(Vector2.ZERO))
 
+func request_window_close() -> void:
+	close_requested.emit()
+	if close_hides: hide()
+
+func manual_window_position() -> Vector2:
+	return _manual_window_position if stock_window_position else position
+
+func set_stock_window_drag_locked(value: bool) -> void:
+	_stock_window_drag_locked = value
+	if value: dragging = false
+
+func apply_stock_window_position(value: Vector2) -> void:
+	if not stock_window_position:
+		_manual_window_position = position
+		stock_window_position = true
+		dragging = false
+	if position != value: position = value
+
+func restore_manual_window_position() -> void:
+	if not stock_window_position: return
+	stock_window_position = false
+	dragging = false
+	position = _manual_window_position
+	_clamp()
+
 func _save() -> void:
-	if settings_path.is_empty():
+	if stock_window_position or _stock_window_drag_locked or settings_path.is_empty():
 		return
 	var config := ConfigFile.new()
 	config.load(settings_path)

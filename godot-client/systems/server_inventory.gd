@@ -2,6 +2,7 @@ extends "res://systems/draggable_panel.gd"
 
 signal request(message: Dictionary)
 signal menu_requested(entry_id: int, point: Vector2)
+signal presentation_status(phase: StringName)
 const Slot = preload("res://systems/inventory_slot.gd")
 const DialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const Repository = preload("res://systems/inventory_repository.gd")
@@ -23,6 +24,9 @@ var scene_icon_sealed:=false
 var scene_icon_failure:=""
 var view_id := -1
 var wanted := false
+var retain_backpack_on_close := false
+var retained_backpack := false
+var backpack_reopen_pending := false
 var window_host: Node
 var changing_visibility_parent := false
 var native_icon_gate := false
@@ -147,6 +151,7 @@ func setup(storage: String = "user://native-menu-layout.cfg",window_key: String=
 		button.text = entry[0]
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func():
+			if backpack_reopen_pending: return
 			if entry[1]=="examine" and native_frame!=null and native_frame.layout_ready:
 				examine_mode=not examine_mode; button.set_pressed_no_signal(examine_mode); return
 			if selected >= 0: operation(selected, entry[1]))
@@ -198,6 +203,23 @@ func wipe(node: Node) -> void:
 func has_combined_view() -> bool:
 	return combined_backpack and view_id>=0 and state.get("combinedBackpack",false)
 
+func can_retain_backpack() -> bool:
+	return retain_backpack_on_close and visible and view_id >= 0 and scene_icon_sealed \
+		and not state.get("combinedBackpack", false) and not state.get("store", {}).get("open", false) \
+		and int(state.get("container", {}).get("ownerId", 2130706432)) == 2130706432 \
+		and (native_frame == null or native_frame.layout_ready) \
+		and scene_icon_failure.is_empty() and is_instance_valid(scene_host) and scene_host.presentation_ready()
+
+func show_retained_backpack() -> bool:
+	if not retained_backpack or not is_instance_valid(scene_host) or not scene_host.presentation_ready(): return false
+	backpack_reopen_pending = true
+	show()
+	move_to_front()
+	return true
+
+func discard_retained_backpack() -> void:
+	if retained_backpack: retire_scene_icons()
+
 func set_visibility_parent(parent: Control) -> void:
 	if parent == get_parent(): return
 	# A GUI reveal changes presentation without ending the inventory lifetime.
@@ -207,30 +229,45 @@ func set_visibility_parent(parent: Control) -> void:
 
 func open() -> void:
 	wanted = true
+	presentation_status.emit(&"open")
 	if not native_icon_gate: show(); move_to_front()
-	if not has_combined_view(): notice.text = "Waiting for server inventory…"
+	if not has_combined_view() and not retained_backpack: notice.text = "Waiting for server inventory…"
 	request.emit({"kind": "inventory-open"})
 
 func present_received(opened: bool) -> void:
 	# Server13/1 is a visibility instruction, not a user input to echo back.
-	wanted=opened
-	if opened and not native_icon_gate:show();move_to_front()
-	else:
-		if not opened:
-			cancel_item_drag()
-			retire_scene_icons()
-			if is_instance_valid(loot_window): loot_window.hide()
-		examine_mode=false;hide()
+	var changed := wanted != opened
+	wanted = opened
+	if changed: presentation_status.emit(&"server-open" if opened else &"server-close")
+	if opened:
+		if changed: discard_retained_backpack()
+		# A server refresh can arrive while a complete view is already on screen.
+		# Preserve that view while any replacement waits for its icon bindings.
+		if not native_icon_gate:
+			show()
+			move_to_front()
+		elif not visible:
+			try_admit_scene_icons()
+		return
+	cancel_item_drag()
+	retire_scene_icons()
+	if is_instance_valid(loot_window): loot_window.hide()
+	examine_mode = false
+	hide()
 
 func close_inventory() -> void:
+	presentation_status.emit(&"close")
 	cancel_item_drag()
 	examine_mode=false
 	blocked_container_serial = int(state.get("container", {}).get("serial", -1))
 	blocked_store_generation = int(state.get("store", {}).get("generation", -1))
 	if is_instance_valid(store_panel): store_panel.hide()
 	if is_instance_valid(loot_window) and loot_window.floating: loot_window.hide()
+	retained_backpack = can_retain_backpack()
+	if retained_backpack: item_controls.examine.set_pressed_no_signal(false)
+	backpack_reopen_pending = false
 	wanted = false
-	if not has_combined_view(): retire_scene_icons()
+	if not has_combined_view() and not retained_backpack: retire_scene_icons()
 	hide()
 	request.emit({"kind": "inventory-close"})
 
@@ -253,6 +290,7 @@ func receive(message: Dictionary) -> void:
 				wanted = true
 				if not native_icon_gate: show(); move_to_front()
 			var drag:=active_item_drag()
+			retained_backpack = false
 			var retain_drag: bool=not drag.is_empty() and int(drag.viewId)==view_id and int(drag.entryId)==int(message.get("dragEntry",-1))
 			if not drag.is_empty() and not retain_drag: cancel_item_drag()
 			var selected_item: int = int(items[selected].itemId) if items.has(selected) else -1
@@ -321,11 +359,16 @@ func _set_overview(active: bool) -> void:
 			window_column.show()
 			size=custom_minimum_size
 
+func equipment_layout(fallback: Array) -> Array:
+	var rows: Array = native_equipment.rows(creature_slots) if native_equipment != null and native_equipment.layout_ready else fallback
+	if creature_slots: return rows
+	return rows.filter(func(row: Dictionary) -> bool: return int(row.slot) < 16384)
+
 func render() -> void:
 	if state.is_empty(): return
 	var show_overview: bool=state.get("combinedBackpack",false)
 	_set_overview(show_overview)
-	var layouts: Array=native_equipment.rows(creature_slots) if native_equipment!=null and native_equipment.layout_ready else state.layout
+	var layouts := equipment_layout(state.layout)
 	# Backpack page changes replace repository slots below; equipment and frame
 	# controls retain the same structure and need no full-panel rebuild.
 	var container: Dictionary = state.get("container", {})
@@ -354,7 +397,6 @@ func render() -> void:
 	container_page.text = "%s / %s" % [int(container.get("page", 0)) + 1, int(container.get("pageCount", 1))]
 	for key in ["previous", "next"]: container_controls[key].disabled = int(container.get("pageCount", 1)) <= 1
 	for layout in layouts:
-		if int(layout.slot) >= 16384 and not creature_slots: continue
 		var item := {}
 		for value in items.values():
 			if value.channel == "I" and int(value.slot) == int(layout.slot): item = value; break
@@ -519,6 +561,8 @@ func scene_icon_host_for(entry: int):
 func retire_scene_icons() -> void:
 	for host in scene_icon_hosts(): host.clear()
 	scene_icon_bindings.clear(); scene_icon_sealed=false; scene_icon_failure=""
+	retained_backpack = false
+	backpack_reopen_pending = false
 
 func sync_scene_icon_host() -> void:
 	for host in scene_icon_hosts():
@@ -566,20 +610,27 @@ func seal_scene_icon_view(expected: int) -> void:
 	scene_icon_sealed=true; try_admit_scene_icons()
 
 func try_admit_scene_icons() -> void:
-	if not scene_icon_sealed or not is_instance_valid(scene_host) or not wanted or view_id<0 or not scene_icon_failure.is_empty(): return
+	if retained_backpack or not scene_icon_sealed or not wanted or view_id<0: return
+	if not is_instance_valid(scene_host) or not scene_icon_failure.is_empty():
+		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
+		return
 	for id in scene_icon_bindings:
-		if _overview_equipment_hidden(id): continue
+		if not buttons.has(id) or _overview_equipment_hidden(id): continue
 		var host=scene_icon_host_for(id)
-		if not is_instance_valid(host) or not host.binding_ready(str(id)): return
+		if not is_instance_valid(host) or not host.binding_ready(str(id)):
+			if not visible: presentation_status.emit(&"waiting-for-icon-draw")
+			return
 	# The frame art is a later sibling of the host. Put the transparent icon
 	# image above it so its dark overlay cannot tint the models or cover hover.
 	for host in scene_icon_hosts(): host.move_to_front()
+	backpack_reopen_pending = false
 	if not has_combined_view(): show(); move_to_front()
 
 func _overview_equipment_hidden(entry: int) -> bool:
 	return is_instance_valid(overview) and overview.visible and not overview.equipment_toggle.button_pressed and buttons.has(entry) and buttons[entry].slot>0
 
 func select_item(id: int) -> void:
+	if backpack_reopen_pending: return
 	if examine_mode and items.has(id):
 		examine_mode=false; item_controls.examine.set_pressed_no_signal(false)
 		if is_instance_valid(overview): overview.examine.set_pressed_no_signal(false)
@@ -589,7 +640,7 @@ func select_item(id: int) -> void:
 	if is_instance_valid(store_panel) and state.get("store", {}).get("open", false): store_panel.select_item(id)
 
 func operation(id: int, action: String, fields: Dictionary = {}) -> void:
-	if not item_commands_enabled:return
+	if not item_commands_enabled or backpack_reopen_pending: return
 	if not wanted or view_id < 0 or not items.has(id): return
 	if state.get("store", {}).get("open", false) and action != "examine": select_item(id); return
 	var message := {"kind": "inventory-activate" if action == "activate" else "inventory-action", "viewId": view_id, "entryId": id, "operation": action}
@@ -597,12 +648,12 @@ func operation(id: int, action: String, fields: Dictionary = {}) -> void:
 	request.emit(message)
 
 func item_menu(id: int, point: Vector2) -> void:
-	if not item_commands_enabled:return
+	if not item_commands_enabled or backpack_reopen_pending: return
 	select_item(id)
 	menu_requested.emit(id, point)
 
 func can_drop(data: Variant, slot: int) -> bool:
-	if not wanted or not item_commands_enabled:return false
+	if not wanted or not item_commands_enabled or backpack_reopen_pending: return false
 	if not data is Dictionary or data.get("kind") != "native-inventory-item" or int(data.get("viewId", -1)) != view_id or not items.has(int(data.get("entryId", -1))): return false
 	if int(data.get("dragOwner",get_instance_id()))!=get_instance_id(): return false
 	var item: Dictionary = items[int(data.entryId)]
@@ -652,6 +703,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _request_page(page: int) -> void:
+	if backpack_reopen_pending: return
 	request.emit({"kind":"inventory-page","viewId":view_id,"page":page})
 
 func cancel_item_drag() -> void:

@@ -6,6 +6,7 @@ signal request(message: Dictionary)
 signal options_requested
 signal gui_sound_requested(resource: String)
 const Desktop=preload("res://systems/native_game_desktop.gd")
+const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
 var desktop
 var gui_panel_access
 var modal_order
@@ -91,6 +92,7 @@ var assets
 var catalog
 var layer: CanvasLayer
 var controls: Control
+var stock_window_slots: StockWindowSlots
 var window_layers
 var key_bindings
 var chat
@@ -233,9 +235,68 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 	nui=preload("res://systems/native_nui.gd").new(); add_child(nui); nui.configure(self,nui_observer_version); nui.request.connect(request.emit)
 	creator=preload("res://systems/native_creation.gd").new(); add_child(creator); creator.configure(self); creator.request.connect(request.emit)
 	window_layers=preload("res://systems/native_window_layers.gd").new(); add_child(window_layers); window_layers.configure(controls)
+	configure_stock_window_slots()
+
+func configure_stock_window_slots() -> void:
+	stock_window_slots = StockWindowSlots.new()
+	add_child(stock_window_slots)
+	stock_window_slots.configure(controls, stock_window_eviction_ready)
+	stock_window_slots.watch(inventory.ui, StockWindowSlots.REGULAR_PRIORITY,
+		func() -> bool: return inventory.ui.wanted and not inventory.use_combined_backpack(), close_stock_inventory)
+	var alternate = inventory_windows.alternate
+	stock_window_slots.watch(alternate.ui, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return alternate.ui.wanted)
+	stock_window_slots.watch(desktop.sheet, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.sheet.wanted)
+	stock_window_slots.watch(desktop.book, StockWindowSlots.REGULAR_PRIORITY, desktop.book.main_window_wanted, desktop.book.close_main_slot)
+	stock_window_slots.watch(desktop.area_map, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.area_map.wanted)
+	stock_window_slots.watch(desktop.journal, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.journal.wanted)
+	stock_window_slots.watch(desktop.players, StockWindowSlots.REGULAR_PRIORITY, func() -> bool: return desktop.players.wanted)
+	stock_window_slots.watch(conversation, StockWindowSlots.DIALOGUE_PRIORITY, func() -> bool: return conversation.opened)
+	stock_window_slots.watch(barter.view, StockWindowSlots.REGULAR_PRIORITY, barter.active, Callable(), null,
+		func() -> int: return int(barter.state.get("serial", -1)))
+	stock_window_slots.set_map(desktop.area_map, desktop.area_map.open)
+	stock_window_slots.set_dialogue(conversation, inventory.ui, desktop.sheet)
+	desktop.book_frame.native_slot_windows_changed.connect(watch_stock_memorization, CONNECT_DEFERRED)
+	watch_stock_memorization()
+	controls.child_entered_tree.connect(func(child: Node):
+		if child == inventory.ui.store_panel: watch_stock_store.call_deferred(child))
+	stock_window_slots.set_enabled(true)
+
+func watch_stock_memorization() -> void:
+	if closed or not is_instance_valid(desktop.book_frame.memory): return
+	stock_window_slots.watch(desktop.book_frame.memory, StockWindowSlots.MEMORIZATION_PRIORITY,
+		desktop.book_frame.memory_slot_wanted, desktop.book_frame.close_memory_slot, desktop.book)
+	stock_window_slots.request_refresh()
+
+func watch_stock_store(child: Node) -> void:
+	if closed or not is_instance_valid(child) or child != inventory.ui.store_panel: return
+	stock_window_slots.set_shop(child, inventory.ui)
+	stock_window_slots.watch(child)
+
+func set_native_window_placement(enabled: bool) -> void:
+	if is_instance_valid(stock_window_slots): stock_window_slots.set_enabled(enabled)
+
+func set_manual_minimap_placement(enabled: bool) -> void:
+	if is_instance_valid(stock_window_slots): stock_window_slots.set_manual_minimap(enabled)
+
+func stock_window_eviction_ready() -> bool:
+	if closed or not presentation_admitted or playing_options_active or get_viewport().gui_is_dragging(): return false
+	var store = inventory.ui.store_panel
+	if is_instance_valid(store) and store.selection.visible: return false
+	for amount in [inventory.gold, inventory.stack_dialog, inventory_windows.alternate.gold, inventory_windows.alternate.stack_dialog]:
+		if is_instance_valid(amount.modal) and amount.modal.visible: return false
+	return barter.pending.is_empty() and inventory.pending.is_empty() and inventory_windows.alternate.pending.is_empty() \
+		and inventory.ui.active_item_drag().is_empty() and inventory_windows.alternate.ui.active_item_drag().is_empty() \
+		and not desktop.book.carries_spell()
+
+func close_stock_inventory() -> void:
+	if inventory.active_container_id() != InventoryOwner.INVALID:
+		inventory.ui.request.emit({"kind": "inventory-container", "operation": "close", "viewId": inventory.ui.view_id})
+	inventory.ui.request_window_close()
+
 func set_gameplay_visible(value: bool) -> void:
 	if closed or value==presentation_admitted: return
 	presentation_admitted=value
+	if not value and is_instance_valid(stock_window_slots): stock_window_slots.end_gameplay_scope()
 	apply_gameplay_visibility()
 	if is_instance_valid(desktop): desktop.refresh_dm_scene_capture()
 func set_gui_suspended(value: bool) -> void:
@@ -268,6 +329,7 @@ func apply_gameplay_visibility() -> void:
 	if value or playing_options_active or not presentation_admitted:
 		restore_inventory_parent()
 	project_inventory_visibility()
+	if is_instance_valid(stock_window_slots): stock_window_slots.request_refresh()
 	# These input owners are siblings of the hidden canvas. Their preparation
 	# and received-state callbacks continue, but hidden menus cannot take keys.
 	set_process_unhandled_key_input(presentation_admitted)
@@ -485,6 +547,8 @@ func show_dm_object_debug(message: Dictionary) -> void:
 
 func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	var began:=Timing.begin()
+	if generation != epoch or area_id != area or controlled_id != controlled:
+		stock_window_slots.end_gameplay_scope()
 	if inventory_revealed() and [generation,area_id,controlled_id]!=[epoch,area,controlled]:
 		restore_inventory_parent()
 		project_inventory_visibility()
@@ -584,10 +648,14 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		if is_instance_valid(gui_panel_access): gui_panel_access.receive_event(message.get("event"))
 		return # Connection-scoped; outer session admission rejects old connections.
 	if message.get("kind")=="inventory-window-status":
-		if epoch==generation and is_instance_valid(inventory_windows): inventory_windows.observe(message.get("windows",{}))
+		if epoch==generation and is_instance_valid(inventory_windows):
+			inventory_windows.observe(message.get("windows",{}))
+			stock_window_slots.resume_pending_placement()
 		return
 	if str(message.kind).begins_with("barter-"):
-		if epoch==generation: barter.receive(message)
+		if epoch==generation:
+			barter.receive(message)
+			stock_window_slots.request_refresh()
 		if message.kind!="barter-reject": return
 	if str(message.kind).begins_with("nui-"): nui.receive(message); return
 	if message.kind=="native-action-result":
@@ -599,13 +667,15 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 			barter.receive(message)
 			desktop.receive(message); inventory.receive(message)
 			examine_skin.receive(message)
+			stock_window_slots.resume_pending_placement()
 		return
 	if message.kind in ["inventory-result","inventory-ack","inventory-command-result","store-transaction","store-close"]:
 		if epoch==generation:
 			if message.get("inventoryRole","")=="alternate" or bool(message.get("alternate",false)):
 				if is_instance_valid(inventory_windows): inventory_windows.receive(message)
 			else: inventory.receive(message)
-		if epoch==generation: examine_skin.receive(message)
+			stock_window_slots.resume_pending_placement()
+			examine_skin.receive(message)
 		return
 	if message.kind=="custom-token":
 		if int(message.id)>=0: text.custom_tokens[int(message.id)]=str(message.text)

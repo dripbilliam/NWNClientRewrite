@@ -41,6 +41,8 @@ var rendered_serial:=-1
 var dialog_font:=Plan.FONT
 var dialog_font_pinned:=false
 var text_shadow_enabled:=false
+var text_shadow_thickness := 1
+var bitmap_shadow_fonts: Dictionary = {}
 func configure(owner,catalog,cache_path: String) -> void:
 	ui=owner; view=ui.conversation; view.native_skin=self; frame=ui.inventory.frame_skin
 	view.modal_order=ui.modal_order
@@ -123,9 +125,10 @@ func changed(kind: String) -> void:
 	rendered_serial=view.serial
 	refresh_speaker()
 	view.present_if_ready()
-func set_text_shadow_enabled(enabled: bool) -> void:
-	if text_shadow_enabled==enabled: return
-	text_shadow_enabled=enabled
+func set_text_shadow(enabled: bool, thickness: int) -> void:
+	if text_shadow_enabled == enabled and text_shadow_thickness == thickness: return
+	text_shadow_enabled = enabled
+	text_shadow_thickness = thickness
 	apply_text_shadows()
 
 func style_text_shadow(label: Control) -> void:
@@ -133,6 +136,62 @@ func style_text_shadow(label: Control) -> void:
 	label.add_theme_color_override("font_shadow_color",Color.BLACK if text_shadow_enabled else Color.TRANSPARENT)
 	label.add_theme_constant_override("shadow_offset_x",2 if text_shadow_enabled else 0)
 	label.add_theme_constant_override("shadow_offset_y",2 if text_shadow_enabled else 0)
+	var radius := text_shadow_thickness if text_shadow_enabled else 1
+	if radius > 1:
+		label.add_theme_constant_override("shadow_outline_size", radius)
+	else:
+		label.remove_theme_constant_override("shadow_outline_size")
+	if not label.has_meta("native_bitmap_style"): return
+	var original: FontFile = frame.fonts.fonts.get(label.get_meta("native_font_applied"))
+	if original == null: return
+	var font: FontFile = original
+	if radius > 1:
+		var key := [original, radius]
+		if not bitmap_shadow_fonts.has(key):
+			bitmap_shadow_fonts[key] = make_bitmap_shadow_font(original, radius)
+		font = bitmap_shadow_fonts[key]
+	var font_keys := ["normal_font", "bold_font", "italics_font", "bold_italics_font", "mono_font"] if label is RichTextLabel else ["font"]
+	for key in font_keys:
+		if label.get_theme_font(key) != font: label.add_theme_font_override(key, font)
+
+static func make_bitmap_shadow_font(original: FontFile, radius: int) -> FontFile:
+	var base_size := Vector2i(original.fixed_size, 0)
+	var source := original.get_texture_image(0, base_size, 0)
+	if source == null or source.is_empty(): return original
+	var glyphs: Dictionary = {}
+	var cell := Vector2i.ZERO
+	for code in original.get_glyph_list(0, base_size):
+		var uv := original.get_glyph_uv_rect(0, base_size, code)
+		var start := Vector2i(uv.position.round())
+		var rect := Rect2i(start, Vector2i(uv.end.round()) - start)
+		if not rect.has_area(): continue
+		glyphs[code] = rect
+		cell = cell.max(rect.size)
+	if glyphs.is_empty(): return original
+	var padding := Vector2i.ONE * radius
+	cell += padding * 2
+	var columns := mini(16, glyphs.size())
+	var atlas_size := cell * Vector2i(columns, ceili(float(glyphs.size()) / columns))
+	if atlas_size.x > 4096 or atlas_size.y > 4096: return original
+	var atlas := Image.create_empty(atlas_size.x, atlas_size.y, false, source.get_format())
+	var font := original.duplicate() as FontFile
+	# Fixed-size bitmap fonts use one outline cache per font. Keep each expanded
+	# atlas on a dialogue-only copy so other controls still use the original.
+	var outline_size := Vector2i(base_size.x, 1)
+	var index := 0
+	for code in glyphs:
+		var rect: Rect2i = glyphs[code]
+		var position := cell * Vector2i(index % columns, floori(float(index) / columns))
+		for y in radius * 2 + 1:
+			for x in radius * 2 + 1:
+				atlas.blend_rect(source, rect, position + Vector2i(x, y))
+		font.set_glyph_offset(0, outline_size, code, original.get_glyph_offset(0, base_size, code) - Vector2(padding))
+		font.set_glyph_size(0, outline_size, code, original.get_glyph_size(0, base_size, code) + Vector2(padding * 2))
+		font.set_glyph_uv_rect(0, outline_size, code, Rect2(Rect2i(position, rect.size + padding * 2)))
+		font.set_glyph_texture_idx(0, outline_size, code, 0)
+		index += 1
+	font.set_texture_image(0, outline_size, 0, atlas)
+	return font
 
 func apply_text_shadows() -> void:
 	if not layout_ready: return
