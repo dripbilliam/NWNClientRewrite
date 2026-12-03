@@ -43,6 +43,7 @@ var closed:=false
 var failure:=""
 var keys: Dictionary={}
 var art_keys: Array=[]
+var _slot_geometry_art: Dictionary = {}
 var art_prewarm_sealed:=false
 var resident_icons: Dictionary={}
 var current_icons: Dictionary={}
@@ -102,6 +103,8 @@ func prewarm_frame_art() -> void:
 			var key: String=frame.art.request_model(name,pose)
 			if key.is_empty(): failure="Original quickbar slot pose unavailable: "+name+"/"+pose; return
 			art_keys.append(key)
+			if pose == "up":
+				_slot_geometry_art[key] = name
 	dialog_fonts.request(pending_dialog_font)
 	art_prewarm_sealed=true
 	try_activate()
@@ -385,6 +388,7 @@ func render() -> void:
 		var key:=Label.new(); button.add_child(key); keys[slot]=key; key.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		if not prefixes.has(bank_index):
 			prefixes[bank_index] = text_owner.raw({"strRef": Plan.PREFIX_REFS[bank_index]})
+		key.add_theme_color_override("font_color", Color.WHITE)
 		key.text=prefixes[bank_index]+"F%d"%(slot%SLOTS_PER_BANK+1); key.add_theme_color_override("font_shadow_color",Color.BLACK); key.add_theme_constant_override("shadow_offset_x",1); key.add_theme_constant_override("shadow_offset_y",1)
 		if slot < active_keys.size() and active_keys[slot] != default_keys[slot]:
 			key.text=local_bindings.caption(active_keys[slot],func(ref):return text_owner.raw({"strRef":ref})); key.clip_text=true
@@ -433,18 +437,24 @@ func layout_key(index: int) -> void:
 	var ascent := key.get_theme_font("font").get_ascent(height)
 	key.position=anchor-Vector2(0,ascent)
 	key.size=Vector2(60,height)
-	key.add_theme_color_override("font_color",Color.WHITE)
-func art_loaded(_key: String,_texture: Texture2D,_bounds: Dictionary) -> void:
+func art_loaded(key: String,_texture: Texture2D,_bounds: Dictionary) -> void:
 	if closed: return
+	var already_laid_out := layout_ready
 	try_activate()
-	if layout_ready:
-		for index in keys: layout_children(int(index))
+	var resource: String = _slot_geometry_art.get(key, "")
+	# Only a slot model's normal pose can change its authored geometry.
+	# Item icons and other windows' artwork have their own texture bindings.
+	if already_laid_out and not resource.is_empty():
+		for index in keys:
+			if definition.slots[int(index) % SLOTS_PER_BANK].resource == resource:
+				layout_children(int(index))
 	try_admit()
 func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"admitted":panel.visible,"failure":failure,"requested":requested,"pending":jobs.size(),"frame_art":art_keys.size(),"resident_icons":resident_icons.size(),"current_icons":current_icons.size(),"keys":keys.size(),"native_only":true,"full_quickbar_parity":false}
 func close() -> void:
 	if closed: return
 	closed=true; keys.clear(); jobs.clear(); models.clear(); art_keys.clear(); current_icons.clear(); resident_icons.clear()
+	_slot_geometry_art.clear()
 	for bank: BankSurface in bank_surfaces.values():
 		if is_instance_valid(bank.icon_host): bank.icon_host.clear()
 	if is_instance_valid(frame) and is_instance_valid(frame.art) and frame.art.loaded.is_connected(art_loaded): frame.art.loaded.disconnect(art_loaded)

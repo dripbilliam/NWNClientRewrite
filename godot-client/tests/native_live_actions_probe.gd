@@ -305,7 +305,7 @@ func entry_menu_check() -> bool:
 	var options=session.stock_options
 	if not check(options.visible and not menu.panel.visible,"Live Game Options opens the categorized child settings page"): return false
 	options.controls.categories.current_tab=6
-	if not check(session.render_settings.tabs.is_visible_in_tree(),"The Client Options category contains the live settings controls"): return false
+	if not check(session.render_settings.sections.is_visible_in_tree(),"The Client Options category contains the four live settings sections"): return false
 	options.close_button.pressed.emit()
 	if not check(menu.panel.visible and not options.visible,"Closing the categorized settings page restores the original Options parent"): return false
 	if not await video_menu_check(menu): return false

@@ -35,6 +35,12 @@ func press_key(surface: Viewport,code: int,down: bool) -> void:
 	surface.push_input(event,true)
 	await process_frame
 func enter_value(surface: Viewport,control: SpinBox,value: String) -> void:
+	var ancestor := control.get_parent()
+	while is_instance_valid(ancestor) and not ancestor is ScrollContainer:
+		ancestor = ancestor.get_parent()
+	if ancestor is ScrollContainer:
+		ancestor.ensure_control_visible(control)
+		await frames()
 	var point:=control.get_line_edit().get_global_rect().get_center()
 	var motion:=InputEventMouseMotion.new(); motion.position=point; motion.global_position=point; surface.push_input(motion,true); await frames()
 	for down in [true,false]:
@@ -93,6 +99,46 @@ func shared_tooltip_checks(surface: SubViewport,parent: Control,options: Setting
 	check(not bindings.highlighted and not world.tab and bindings.highlight_policy.held==0,"Text focus retires the latch and keeps key input out of gameplay")
 	bindings.close(); controller.close()
 	world.queue_free(); bindings.queue_free(); controller.queue_free(); target.queue_free(); edit.queue_free()
+
+func plain_tooltip_checks(surface: SubViewport,parent: Control) -> void:
+	var router=preload("res://systems/native_tooltip_router.gd").acquire(surface)
+	var previous:=Preferences.delay_usec
+	var button:=Button.new()
+	button.position=Vector2(20,20)
+	button.size=Vector2(180,34)
+	button.tooltip_text="Plain button help"
+	parent.add_child(button)
+	surface.notify_mouse_entered()
+	Preferences.apply(300000)
+	await point_at(surface,button.get_global_rect().get_center())
+	check(router.current.get("control")==button and router.captured_delay==300000 and router.displayed.is_empty(),"Plain Control hover captures the live delay")
+	check(button.get_tooltip(Vector2.ZERO).is_empty() and button.tooltip_text=="Plain button help","The shared owner suppresses only the duplicate Godot popup")
+	Preferences.apply(900000)
+	await create_timer(0.35).timeout
+	check(router.displayed.get("control")==button and router.plain_panel.visible and router.plain_label.text==button.tooltip_text,"Changing the setting preserves the plain hover already in progress")
+	await point_at(surface,Vector2(400,160))
+	check(router.displayed.is_empty() and button.get_tooltip(Vector2.ZERO)==button.tooltip_text,"Leaving the Control hides its popup and releases the tooltip claim")
+	await point_at(surface,button.get_global_rect().get_center())
+	check(router.current.get("control")==button and router.captured_delay==900000 and router.displayed.is_empty(),"The next plain Control hover uses the changed delay")
+	var covering_modal:=Panel.new()
+	covering_modal.position=button.position
+	covering_modal.size=button.size
+	parent.add_child(covering_modal)
+	await point_at(surface,button.get_global_rect().get_center())
+	check(router.current.is_empty() and not router.plain_panel.visible,"An overlapping panel retires an underlying plain hover")
+	covering_modal.queue_free()
+	button.queue_free()
+	await frames()
+	var slider:=preload("res://systems/native_option_slider.gd").new()
+	slider.position=Vector2(20,80)
+	slider.size=Vector2(180,34)
+	slider.tooltip_text="Slider help"
+	parent.add_child(slider)
+	await point_at(surface,slider.get_global_rect().get_center())
+	check(router.current.get("control")==slider and slider.get_tooltip(Vector2.ZERO).is_empty(),"The real stock slider routes its help through the same owner")
+	slider.queue_free()
+	await frames()
+	Preferences.apply(previous)
 
 func installed_inventory_checks(surface: SubViewport,parent: Control,options: Settings,install: String,cache: String) -> void:
 	var catalog:=Catalog.new()
@@ -188,7 +234,7 @@ func run() -> void:
 	var config:=ConfigFile.new(); config.set_value("unrelated","keep",42); config.set_value("interface","tooltip_delay_usec","bad"); config.set_value("interface","tooltip_doubletap_ms","bad"); config.save(path)
 	var surface:=SubViewport.new(); surface.size=Vector2i(1024,800); root.add_child(surface)
 	var parent:=Control.new(); parent.size=Vector2(1024,800); surface.add_child(parent)
-	var options:=Settings.new(); parent.add_child(options); options.setup(path,layout); options.show(); options.tabs.current_tab=2; await frames(); await frames()
+	var options:=Settings.new(); parent.add_child(options); options.setup(path,layout); options.show(); await frames(); await frames()
 	check(options.tooltip_delay_usec==100000 and options.tooltip_delay_control.value==100 and is_equal_approx(float(ProjectSettings.get_setting("gui/timers/tooltip_delay_sec")),0.1),"Actual Client Options startup applies the original100ms default to the shared tooltip setting")
 	check(options.tooltip_doubletap_ms==200 and options.tooltip_doubletap_control.value==200 and Preferences.doubletap_ms==200,"Actual Client Options startup applies the original200ms double-tap default")
 	await enter_value(surface,options.tooltip_delay_control,"275")
@@ -253,11 +299,11 @@ func run() -> void:
 	await enter_value(surface,threshold,"0")
 	stock.controls.save.pressed.emit(); config.load(path)
 	check(not stock.visible and config.get_value("interface","tooltip_delay_usec")==275123 and config.get_value("interface","tooltip_doubletap_ms")==0 and config.get_value("unrelated","keep")==42,"One Save retains the exact raw delay and disabled latch while preserving existing preferences")
+	await plain_tooltip_checks(surface,parent)
 	stock.queue_free(); options.queue_free(); await frames()
 	options=Settings.new(); parent.add_child(options); options.setup(path,layout)
 	check(Preferences.delay_usec==275123 and is_equal_approx(options.tooltip_delay_control.value,275.123) and Preferences.doubletap_ms==0,"A fresh settings owner immediately applies both saved stock values at full precision")
 	if not install.is_empty():
-		surface.notify_mouse_entered()
 		await shared_tooltip_checks(surface,parent,options,install)
 		await installed_inventory_checks(surface,parent,options,install,output.get_base_dir().path_join("tooltip-inventory-assets"))
 	options.queue_free(); parent.queue_free(); surface.queue_free(); await frames()

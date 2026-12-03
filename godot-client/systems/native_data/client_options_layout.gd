@@ -56,6 +56,7 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 		control("column","interface",{"name":"Interface"},[
 			label("Interface"),
 			check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
+			check("dialog_text_shadow_toggle","Dialogue text shadows"),
 			check("inventory_click_pickup_toggle","Click to pick up and place inventory items"),
 			control("row","",{},[label("Inventory background"),choice("inventory_background_select",["Installed artwork","Adjustable","Classic opaque"],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),
 			control("row","",{},[label("Inventory backdrop opacity (%)"),control("number","inventory_opacity_control",{"min_value":0,"max_value":100,"step":1,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),

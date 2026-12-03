@@ -194,6 +194,8 @@ func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: 
 	var record: Dictionary=_records.get(id,{})
 	if record.is_empty() or record.lifetime!=lifetime or not _record_current(id,record):return
 	if value not in [0,1] or _instance(record)!=instance:return
+	if setter in [&"block765760",&"immediate765c80",&"chunk9693d0"]:
+		record.erase("disclosure_fade_pending")
 	match setter:
 		&"block765760":
 			record.revision+=1
@@ -204,20 +206,20 @@ func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: 
 			_immediate(id,record,false,false)
 			_set_target(id,record,false,false)
 
-func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: bool=true) -> void:
+func _immediate(id: int, record: Dictionary, revealed: bool, publish_render: bool=true, initial_opacity: Variant = null) -> void:
 	if record.field104 == 1: return
 	var was_hidden: bool=record.fade.status==0
 	record.revision += 1
+	var target_revision: int = record.revision
 	record.fade.status = int(revealed)
 	# The effect/gore owner already publishes its draw commands. It shares the
 	# same A8/A9/B0 stores with the tile owner without another render publication.
 	if publish_render:
 		_publish(id,record,{"kind":"native_reveal_hooks","setter":"immediate765c80","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
-	if not _record_current(id,record): return
+	if not _record_current(id,record) or record.revision != target_revision: return
 	# Native stores A8 first, calls its existing scene/link hooks, then stores A9.
 	record.fade.desired = int(revealed)
-	var target_revision: int = record.revision
-	var alpha: Variant = _target(id,record,int(revealed))
+	var alpha: Variant = initial_opacity if initial_opacity != null else _target(id,record,int(revealed))
 	if not _record_current(id,record) or record.revision != target_revision: return
 	if alpha == null:
 		record.opacity_pending = int(revealed)
@@ -240,6 +242,21 @@ func _set_target(id: int, record: Dictionary, revealed: bool, publish_render: bo
 	if publish_render:
 		_publish(id,record,{"kind":"native_reveal_hooks","setter":"target765920","revealed":revealed,"render_owner_present":_instance(record) != null,"native_field108":record.field108})
 	if _record_current(id,record): _update_active(id,record)
+
+func _begin_creature_disclosure(id: int, record: Dictionary) -> bool:
+	if not record.erase("disclosure_fade_pending") or record.field104 == 1 or record.field108 != 0:
+		return false
+	var query := Query.read(_flags,_width,_height,_tiles,record.position)
+	if not query.available: return false
+	record.prior_query230 = int(query.revealed)
+	var revision: int = record.revision
+	# Stock creature Add calls immediate hidden, then queues the reveal at
+	# 0x14077fc89/0x14077fc99. Seed the newly adopted visual at zero so a
+	# currently detected silhouette also ramps to its native half-opacity.
+	_immediate(id,record,false,true,0)
+	if query.revealed and _record_current(id,record) and record.revision == revision + 1:
+		_set_target(id,record,true)
+	return true
 
 func _center(index: int, x: int, y: int) -> Variant:
 	if not _current(): return null
@@ -367,6 +384,11 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 			_set_target(id,record,prior != 1)
 			if _record_current(id,record): record.prior_query230 = next
 			stats.query_transitions += 1
+		if not retained and reason == "create" and id != _scope.controlled_id and next == 1:
+			record.disclosure_fade_pending = true
+			# An unloaded model cannot spend its on-screen fade while still being
+			# prepared. The ready owner starts the same ramp once it can publish.
+			if _instance(record) != null: _begin_creature_disclosure(id,record)
 	elif reason in ["create","area-entry","mode"]:
 		var revealed: bool = query.revealed and position != [0.0,0.0,0.0]
 		_immediate(id,record,revealed and kind == 6)
@@ -394,9 +416,12 @@ func bind_instance(id: int, lifetime: Array, instance: Node3D) -> Dictionary:
 	var record: Dictionary = _records[id]
 	if not _record_current(id,record): return _issue("instance-scope-retired",id)
 	record.instance = weakref(instance)
-	if Tiles._integer(record.fade.opacity_word,0,4294967295): _publish_alpha_word(id,record,int(record.fade.opacity_word))
+	var was_hidden: bool = record.fade.status == 0
+	var started := _begin_creature_disclosure(id,record)
+	if not started and Tiles._integer(record.fade.opacity_word,0,4294967295):
+		_publish_alpha_word(id,record,int(record.fade.opacity_word))
 	if not _record_current(id,record): return _issue("instance-retired-during-publication",id)
-	_notify_tab_reveal_phase(id,record)
+	if not started or was_hidden: _notify_tab_reveal_phase(id,record)
 	return {"available":true,"accepted":true}
 
 func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:

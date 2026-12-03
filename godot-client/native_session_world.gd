@@ -35,6 +35,8 @@ var render_menu
 var server_audio_streams: Node
 var stock_debug_selector
 var pending_server_audio: Array[Dictionary]=[]
+var pending_resource_overrides: Array[Dictionary] = []
+var resource_override_catalog_ready := false
 var login_profiles
 var login_profiles_layer
 var window_settings
@@ -370,6 +372,10 @@ func configure_spell_targeting_profile(source) -> void:
 		render_settings.stock_values_changed.emit()
 
 func native_world_catalog_ready() -> void:
+	resource_override_catalog_ready = true
+	for override in pending_resource_overrides:
+		apply_server_resource_override(override)
+	pending_resource_overrides.clear()
 	configure_spell_targeting_profile(catalog)
 	configure_stock_legacy_lighting_profile(catalog)
 	configure_keyhole_profile(catalog)
@@ -1751,12 +1757,35 @@ func receive(message: Dictionary) -> void:
 	if message.get("kind")=="movement" and native_visibility_runtime!=null:native_visibility_runtime.receive_movement(message)
 	FrameProfile.finish("protocol_message_"+kind+"_ms",began)
 	FrameProfile.count("count_protocol_message_"+kind,1)
+func apply_server_resource_override(message: Dictionary) -> void:
+	var action := "S" if message.operation == "set" else "C"
+	var source := str(message.source)
+	var type := int(message.resourceType)
+	if not catalog.apply_resource_alias(action, type, source, str(message.replacement) if action == "S" else ""):
+		return
+	if type == 0x7d1 and is_instance_valid(world) and is_instance_valid(world.terrain):
+		world.terrain.refresh_server_texture(source)
+
 func receive_profiled(message: Dictionary) -> void:
 	if closing and message.get("kind")!="finish-ack": return
 	if message.get("kind") in GeneralWorkBridge.KINDS:
 		if authenticated: stock_general_work_bridge.receive(message,session_connection)
 		return
 	if not accept_connection(message): return
+	if message.get("kind") == "resource-override":
+		if message.get("operation") not in ["set", "clear"] or not message.get("source") is String:
+			return
+		var resource_type: Variant = message.get("resourceType")
+		if not (resource_type is int or resource_type is float) or not is_finite(resource_type) \
+				or resource_type != floor(resource_type) or resource_type < 0 or resource_type > 65535:
+			return
+		if message.operation == "set" and not message.get("replacement") is String:
+			return
+		if resource_override_catalog_ready:
+			apply_server_resource_override(message)
+		elif pending_resource_overrides.size() < 4096:
+			pending_resource_overrides.append(message)
+		return
 	if message.get("kind") == "raw-stock-group-selection":
 		var generation: Variant = message.get("generation")
 		var area_id: Variant = message.get("areaId")
@@ -1799,6 +1828,10 @@ func receive_profiled(message: Dictionary) -> void:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
 				gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
+				var update_dialog_shadow: Callable=gameplay_ui.conversation_skin.set_text_shadow_enabled
+				if not render_settings.dialog_text_shadow_changed.is_connected(update_dialog_shadow):
+					render_settings.dialog_text_shadow_changed.connect(update_dialog_shadow)
+				update_dialog_shadow.call(render_settings.dialog_text_shadow)
 				for command in pending_server_audio: play_server_audio(command)
 				pending_server_audio.clear()
 		"audio-stream":
@@ -2194,6 +2227,8 @@ func reset_session() -> void:
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
 	pending_area_audio.clear(); area_audio_pause_flags=0; area_audio_paused=false
 	pending_area_shadow_directions.clear()
+	pending_resource_overrides.clear()
+	resource_override_catalog_ready = false
 	_stock_shadow_projection_history = null
 	pending_creator.clear()
 	loading_announced=false

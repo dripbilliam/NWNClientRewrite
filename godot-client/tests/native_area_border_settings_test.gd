@@ -50,7 +50,8 @@ func run() -> void:
 	host.hide()
 	var config:=ConfigFile.new();config.set_value("unrelated","sentinel","preserve-this-value");config.set_value("rendering","gamma",3.0);check(config.save(path)==OK,"Private config seeded without user preference writes")
 	defaults.show();defaults.move_to_front();await process_frame;await process_frame
-	check(defaults.tabs.current_tab==0 and defaults.tabs.get_tab_title(0)=="Graphics" and defaults.tile_borders_toggle.is_visible_in_tree(),"Actual Graphics pane exposes the border toggle")
+	var graphics := defaults.sections.get_node("Graphics")
+	check(graphics.get_index()==0 and graphics.is_ancestor_of(defaults.tile_borders_toggle) and defaults.tile_borders_toggle.is_visible_in_tree(),"The first Graphics section exposes the border toggle")
 	await click(defaults.tile_borders_toggle)
 	var saved:=preferences(path)
 	check(not defaults.tile_borders_enabled and not defaults.tile_borders_toggle.button_pressed and signals==[false],"Real pointer click disables border option and emits exactly one false")

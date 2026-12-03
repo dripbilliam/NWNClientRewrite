@@ -8,9 +8,11 @@ var failures: Array=[]
 var fake_ms:=1000
 class Body extends Node3D:
 	var rigs
+	func sync_creature_visual_scale(_transform: Variant) -> void: pass
 	func retire() -> void: queue_free()
 class AudioFixture extends Node:
 	var world_audio: Audio
+	var casts: Node
 func check(ok: bool,label: String) -> void:
 	checks+=1
 	if not ok: failures.append(label)
@@ -66,6 +68,48 @@ func whirlwind_checks(world: World) -> void:
 		"The independently admitted victim still plays its unmodified reaction")
 	world.effects=null
 	fixture.free()
+
+func remote_stance_checks(world: World, source: Dictionary) -> void:
+	var id:=int(source.id)
+	var remote:=source.duplicate(true)
+	remote.replicated.merge({"animation":1,"field8D6":0,"field700":false,"path":[]},true)
+	world.receive_delta([remote.duplicate(true)],[],1)
+	world.observe_movement([{"id":id,"revision":1,"created":false,"initial":remote.replicated,"changes":{"animation":1,"path":[]}}])
+	world.apply_pose(id)
+	var state: Dictionary=world.combat.engine.states[id]
+	check(state.visual==0 and state.base==0 and not remote.has("playerState"),"Remote ready code with cleared combat mode displays idle without a player action queue")
+	for mode in [2,3,14]:
+		remote.replicated.field8D6=mode
+		world.receive_delta([remote.duplicate(true)],[],1)
+		check(state.visual==1 and state.base==1,"Remote mode-only delta %d selects ready immediately"%mode)
+		remote.replicated.field8D6=0
+		world.receive_delta([remote.duplicate(true)],[],1)
+		check(state.visual==0 and state.base==0,"Remote mode-only clear after mode %d restores idle immediately"%mode)
+	check(int(world.motion.objects[id].animation)==1 and remote.replicated.animation==1,"Remote stance changes preserve the received and motion animation codes")
+
+	var attack:={"type":1,"sourceId":id,"targetId":1,"duration":1000,"result":1,"reaction":14,"reactionDuration":500,"reactionDelay":0,"attackType":0,"ranged":0,"weaponAttackType":1,"killingBlow":0,"damage":1}
+	var clips: Array=world.instances[id].rigs.played
+	var serial:=4
+	for wire_code in [1,9]:
+		remote.replicated.field8D6=2
+		remote.replicated.animation=wire_code
+		world.receive_delta([remote.duplicate(true)],[],1)
+		world.observe_movement([{"id":id,"revision":serial,"created":false,"initial":remote.replicated,"changes":{"animation":wire_code,"path":[]}}])
+		world.apply_pose(id)
+		var first_clip:=clips.size()
+		world.receive_combat({"generation":7,"areaId":42,"serial":serial,"events":[{"id":id,"lifetime":20,"action":"attack-animation","records":[attack],"ageMs":0}]})
+		remote.replicated.field8D6=0
+		world.receive_delta([remote.duplicate(true)],[],1)
+		check(state.visual==1 and world.combat.pending.size()==1,"Remote wire code %d preserves the ready pose before pending attack delivery"%wire_code)
+		advance(world,2)
+		check(int(state.visual) in [200,201,202] and state.base==0,"Remote wire code %d preserves the final swing and acquires the cleared idle base"%wire_code)
+		fake_ms+=1500
+		advance(world,3)
+		check(state.visual==0 and state.base==0,"Remote final swing finishes idle with wire code %d retained"%wire_code)
+		check(world.desired[id].object.replicated.animation==wire_code and world.motion.objects[id].animation==wire_code,"Remote mode clear leaves wire and motion code %d unchanged"%wire_code)
+		var swings:=clips.slice(first_clip).filter(func(clip): return int(clip.animation) in [200,201,202])
+		check(swings.size()==1,"Remote mode clear never replays the swing with wire code %d retained"%wire_code)
+		serial+=1
 
 func run() -> void:
 	var output:=""
@@ -124,11 +168,15 @@ func run() -> void:
 	world.receive_delta([idle],[],1)
 	world.observe_movement([{"id":1,"revision":5,"created":false,"initial":idle.replicated,"changes":{"animation":0,"facingTarget":2130706432}}])
 	world._process(1.0/60.0)
-	world.receive_delta([resting],[],1)
-	world.observe_movement([{"id":1,"revision":6,"created":false,"initial":resting.replicated,"changes":{"animation":1}}])
+	var ready_without_mode: Dictionary=resting.duplicate(true)
+	ready_without_mode.replicated.erase("field8D6")
+	world.receive_delta([ready_without_mode],[],1)
+	world.observe_movement([{"id":1,"revision":6,"created":false,"initial":ready_without_mode.replicated,"changes":{"animation":1}}])
 	advance(world,120)
-	check(int(state.visual)==1,"A standalone ready pose after an explicit neutral update remains valid")
+	check(int(state.visual)==1,"A standalone ready pose remains valid when combat mode is unknown")
 	whirlwind_checks(world)
+	advance(world,30)
+	remote_stance_checks(world,sources[1])
 	world.close(); check(world.combat.engine.states.is_empty() and world.motion.objects.is_empty(),"World close releases presentation and native path owners")
 	world.free(); await process_frame; await process_frame
 	var file:=FileAccess.open(output,FileAccess.WRITE); file.store_string(JSON.stringify({"success":failures.is_empty(),"checks":checks,"failures":failures,"scope":"LiveWorld movement and combat observations through native motion, retained-base scheduling and captured playback."},"  ")+"\n"); file.close(); quit(0 if failures.is_empty() else 1)

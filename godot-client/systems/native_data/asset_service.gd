@@ -48,6 +48,7 @@ const EnvironmentMapping=preload("res://systems/native_data/creature_environment
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
+const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
 var prework_write:=false # Only the explicit preparation action publishes bundles.
 var prework_read:=true
 var status_only:=false # Preparation jobs keep/dispose large model graphs on workers.
@@ -72,6 +73,7 @@ var closed := false
 var cache_directory := ""
 var pending: Array = []
 var running: Dictionary = {}
+var _alias_jobs: Dictionary = {}
 var results: Dictionary = {}
 var mutex := Mutex.new()
 var completion_budget_us:=1500
@@ -107,6 +109,23 @@ func configure(source) -> void:
 	_bind_completion_pool()
 	if CacheWrites.configured_enabled() and not prepared_write_lease: CacheWrites.acquire(); prepared_write_lease=true
 	if NativeDrawCache.enabled() and not native_draw_cache_lease:NativeDrawCache.acquire();native_draw_cache_lease=true
+func _bind_job_resource_aliases(job: Dictionary) -> void:
+	job.catalog = catalog.fork()
+	if not catalog.has_method("resource_alias_identity"): return
+	job.resource_alias_revision = catalog.resource_alias_revision
+	var identity: String = catalog.resource_alias_identity()
+	if not identity.is_empty(): job.options[RESOURCE_ALIAS_IDENTITY] = identity
+	else: job.options.erase(RESOURCE_ALIAS_IDENTITY)
+
+func _refresh_job_resource_aliases(job: Dictionary) -> bool:
+	if not job.has("resource_alias_revision") or int(job.resource_alias_revision) == catalog.resource_alias_revision: return false
+	_bind_job_resource_aliases(job)
+	var store = catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
+	job.memory_store = store
+	job.memory_epoch = store.generation() if store!=null else -1
+	job.decoder_store = decoded_store(catalog)
+	return true
+
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
@@ -122,6 +141,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	owned_options.erase("gui_palette_output_revision")
 	owned_options.erase("stock_texture_cycle_publication")
 	owned_options.erase("stock_texture_arturo_publication")
+	owned_options.erase(RESOURCE_ALIAS_IDENTITY)
 	if decoder in ["actor-model","static-model"] and not owned_options.has("gui_texture_info") and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("stock_texture_cycle_publication_version"):
 		var cycle_version: int = completion_pool.stock_texture_cycle_publication_version()
 		if cycle_version == 1:
@@ -143,7 +163,9 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 		var layers: Variant = owned_options.get("icon_layers",[])
 		if decoder!="gui-icon-v1" or (layers is Array and layers.any(func(layer):return layer is Dictionary and int(layer.get("type",-1))==6)):
 			owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
-	pending.append({"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "catalog": catalog.fork(), "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)})
+	var job: Dictionary = {"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)}
+	_bind_job_resource_aliases(job)
+	pending.append(job)
 	pump()
 	return serial
 func request_environment_image(identity: String,source: Dictionary,enabled: bool,generation: int) -> int:
@@ -166,6 +188,8 @@ func pump() -> void:
 		if not WorkerThreadPool.is_task_completed(int(task)):active+=1
 	while not closed and not pending.is_empty() and active<worker_limit and running.size()<worker_limit*2:
 		var job: Dictionary = pending.pop_front()
+		_refresh_job_resource_aliases(job)
+		if job.has("resource_alias_revision"): _alias_jobs[job.id] = job
 		if job.decoder in ["actor-model","static-model"] and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("needs_initial_creature_environment_images"):
 			job.initial_creature_environment_images=completion_pool.needs_initial_creature_environment_images()
 		job.dispatched_us=Time.get_ticks_usec()
@@ -519,6 +543,8 @@ func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) 
 	var bindings=job.memory_store if job.catalog.has_method("has_installed_archive_binding") and job.catalog.recording==null else null
 	var decoded=job.decoder_store
 	var named_key:="model-raster:"+name.to_lower()
+	var alias_identity: String = job.options.get(RESOURCE_ALIAS_IDENTITY,"")
+	if not alias_identity.is_empty(): named_key += ":"+alias_identity
 	var generation:=int(job.memory_epoch)
 	if bindings!=null and decoded!=null:
 		var binding: Dictionary=bindings.load_data(named_key,generation)
@@ -1405,13 +1431,21 @@ func _profile_process(_delta: float) -> void:
 		Timing.finish("asset_completion_worker_join_ms",phase_began); phase_began=Timing.begin()
 		if completion_diagnose:diagnostic_phases.join_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		running.erase(id)
+		var alias_job: Dictionary = _alias_jobs.get(id,{})
+		_alias_jobs.erase(id)
 		mutex.lock(); var result: Dictionary = results.get(id, {}); results.erase(id); mutex.unlock()
 		Timing.finish("asset_completion_result_take_ms",phase_began)
 		if completion_diagnose:diagnostic_phases.result_take_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		var diagnostic_sha: String=str(result.get("sha256","")) if completion_diagnose else ""
 		var diagnostic_request: Variant=null
 		if completion_diagnose:diagnostic_request=completion_diagnostic_requests.get(id,{})
-		if not closed and int(result.get("epoch", -1)) == epoch:
+		var current_request := not closed and int(result.get("epoch", -1)) == epoch
+		var retry_alias := current_request and _refresh_job_resource_aliases(alias_job)
+		if retry_alias:
+			# Keep the consumer’s request and scope. Discard the old result and
+			# upload sidecars before reissuing against the current catalog view.
+			pending.push_front(alias_job)
+		elif current_request:
 			phase_began=Timing.begin()
 			var upload_sidecar: Variant=result.get("_raster_upload_sidecar")
 			result.erase("_raster_upload_sidecar") # Never expose ready pixels to caller key/serialization/template code.
@@ -1442,7 +1476,7 @@ func _profile_process(_delta: float) -> void:
 		completion_stats.max_callback_us=maxi(int(completion_stats.max_callback_us),callback_us)
 		if completion_diagnose:
 			diagnostic_phases.scope_end_us=Time.get_ticks_usec()-diagnostic_began
-			_record_completion_diagnostic(int(id),diagnostic_request,diagnostic_sha,callback_us,diagnostic_phases)
+			if not retry_alias: _record_completion_diagnostic(int(id),diagnostic_request,diagnostic_sha,callback_us,diagnostic_phases)
 		consumed+=1
 	_consuming_completions=false;completion_stats.passes+=1;completion_stats.max_pass_us=maxi(int(completion_stats.max_pass_us),Time.get_ticks_usec()-began)
 	phase_began=Timing.begin()
@@ -1467,7 +1501,7 @@ func retire_scope() -> void:
 		completion_diagnostic_peaks.clear();completion_diagnostic_reported_max_us=0;completion_diagnostic_logged=0
 	if environment_mapping_bound:
 		completion_pool.retire_creature_environment_service(self)
-	epoch += 1;pending.clear();completion_pool=null;palette_publication_pool=null
+	epoch += 1;pending.clear();_alias_jobs.clear();completion_pool=null;palette_publication_pool=null
 	if completion_diagnose:completion_diagnostic_requests.clear()
 	# Stale workers still need to finish and release their results, without
 	# delivering completion into the replacement scope.
