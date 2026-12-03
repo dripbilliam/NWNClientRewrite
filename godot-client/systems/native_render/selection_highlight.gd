@@ -1,9 +1,9 @@
 extends Node
 # Sparse native selection presentation: existing skin/base passes receive the
 # original colour channel; ordinary Parts use one retained authored-box batch.
-const Bounds=preload("res://tools/native_parity/highlighting/native_highlight_bounds_kernel.gd")
+const Bounds=preload("res://systems/native_render/highlighting/native_highlight_bounds_kernel.gd")
 const Source=preload("res://systems/native_render/selection_highlight_source.gd")
-const PrimaryState=preload("res://tools/native_parity/ui/actor-alpha-state.gd")
+const PrimaryState=preload("res://systems/native_render/actor_alpha/actor-alpha-state.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 var bounds
 var texture_source

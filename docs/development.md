@@ -2,21 +2,18 @@
 
 ## Setup and launch
 
-The development route is Windows/PowerShell with compatible Node.js/npm, MSVC x64 and Windows SDK tools. Godot identity is pinned in `godot-client/runtime-lock.json`. A user-owned NWN:EE installation, required content and credentials are external inputs.
+The Windows development route uses PowerShell 7 (`pwsh` on PATH), Node.js/npm, Git for Windows, MSVC x64, and the Windows SDK. Your NWN:EE installation, content, and credentials are external inputs. Some native helpers require separately obtained source checkouts in the ignored `references/` directory.
 
-From the repository root:
+From the repository root, run the setup once for a fresh checkout:
 
 ```powershell
-npm install
+npm ci
 .\godot-client\tools\setup.ps1
-.\godot-client\join-native.ps1
 ```
 
-Normal gameplay selects the verified Core E executable and movement DLL. The native binaries are local build artifacts. A development checkout without that exact pair can launch with `.\godot-client\join-native.ps1 -PerformanceRuntime standard`.
+Start the client with `.\godot-client\join-native.ps1`. Normal gameplay selects the verified Core E executable and movement DLL, which are local build artifacts. If the verified pair is unavailable, use the prepared standard runtime with `.\godot-client\join-native.ps1 -PerformanceRuntime standard`. [Accepted Core E movement pin](../godot-client/tools/accepted-core-e-movement.json) · [Standard engine build recipe](../godot-client/client-runtime-lock.json)
 
-The normal client opens Main Menu without joining a server. For the existing owned-local development profile, use `.\godot-client\join-local.ps1`. Its install/profile assumptions are workspace-specific; this is not a standalone release package.
-
-`npm start` builds/opens the preserved Electron reference client. It is not the primary frontend.
+The client opens the main menu and leaves server selection to the player. For owned localhost work, use the [private-server launch commands](../godot-client/README.md#private-denseperf-server). For the legacy Electron/Three.js viewer, use `npm start`. Its development server and build are `npm run dev` and `npm run build`. The [portable preview](../PORTABLE-WINDOWS.md#runnable-windows-preview) has a separate build and launcher.
 
 ## Checks
 
@@ -40,6 +37,10 @@ Preserve existing dirty/staged work, accepted artifacts, failed receipts, unrela
 Automated server tests use owned localhost fixtures. Public-server login, chat and gameplay remain user-controlled unless explicitly authorized for the particular task. Preserve foreground focus and pointer; graphical fixtures should launch unfocused on a discovered secondary monitor when available. Do not run competing GPU workloads during the user's game or manual comparison.
 
 The original executable and analysis databases are read-only inputs. Do not patch or inject into the game.
+
+## Tooling layout
+
+Godot runtime owners live under `godot-client/systems/`. Historical comparison harnesses live under `godot-client/tools/native_parity/` and `godot-client/tools/native-render-gap/`. Local generated evidence archives live under `backups/repo-evidence/` with repository-relative paths and SHA-256 manifests.
 
 ## Historical tools
 

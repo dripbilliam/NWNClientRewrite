@@ -3,7 +3,7 @@ extends RefCounted
 const RasterOwner := preload("stock_shadow_view_runtime.gd")
 const ShadowBsp := preload("stock_shadow_bsp_admission.gd")
 const AreaLight := preload("res://systems/native_render/stock_shadow_area_light.gd")
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 
 var _world: WeakRef
 var _generation := -1

@@ -2,7 +2,7 @@ extends RefCounted
 # Ordinary PartTriMesh::HitCheckGeom905b0 first calls BoxIntersect22b400
 # with its authored model bounds. This finite gate is separate from the
 # existing geometry's conservative vertex bounds and from AABB tree policy.
-const Box=preload("res://tools/native_parity/doors/native_box_hit.gd")
+const Box=preload("res://systems/native_data/native_box_hit.gd")
 
 static func unavailable(reason: String) -> Dictionary:
 	return {"available":false,"reason":reason}

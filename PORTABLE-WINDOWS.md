@@ -115,7 +115,15 @@ Public-server acceptance is outside this audit. All runtime gates above can begi
 
 ## Runnable Windows preview
 
-Run `node godot-client/tools/portable/build-preview.cjs` on the prepared build machine. It stages an allowlisted runtime and creates a ZIP under `godot-client/.cache/portable-preview/`. The ZIP opens through `NWNAnalog.exe`, uses a private Node host with Windows profile protection, and runs the bundled Godot engine with staged project files. The player selects the supported original install and its Documents folder on first launch.
+From the repository root on the prepared Windows build machine, run:
+
+```powershell
+node godot-client/tools/portable/build-preview.cjs
+```
+
+The builder stages an allowlisted runtime and creates a ZIP under `godot-client/.cache/portable-preview/`. Extract the full ZIP and launch `NWNAnalog.exe`. It uses the bundled Godot engine and a private Node host with Windows profile protection. The player selects the supported original install and its Documents folder on first launch.
+
+For gameplay from the development checkout, use the [normal client launcher](godot-client/README.md).
 
 First-run setup offers to copy NWN Documents into `Data/Backups`. Client Options → Interface → Back up NWN Documents opens the same backup tool later. Holding Shift during launch also opens launcher Settings. One Windows background worker copies data with an adjustable 1–64 MiB/s limit, defaulting to 8 MiB/s. The window shows overall and current-file progress and offers Pause, Resume and Cancel. The copy log lists the individual files.
 

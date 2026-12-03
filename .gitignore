@@ -72,3 +72,18 @@ spec[._-]*
 
 # Release launcher dependency with a historical filename.
 !/godot-client/tools/prepare-release-test.ps1
+
+# Historical captures and generated research reports.
+/godot-client/tools/nwn62/drive-reindex-*.json
+/godot-client/tools/native_parity/visibility/evidence/*.json
+!/godot-client/tools/native_parity/visibility/evidence/bsp-kernel-abi-ownership-audit-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-box-fourarg-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-highlight-trimesh-instance-recovery-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-immediate-reveal-admission-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-tile-fog-gettile-v1.json
+/godot-client/native-*-v[0-9]*-*.png
+/godot-client/native-*-v[0-9]*-*.png.import
+/godot-client/point-visual-*-v[0-9]*-*.png
+/godot-client/point-visual-*-v[0-9]*-*.png.import
+/godot-client/world-audio-*-v[0-9]*-*.png
+/godot-client/world-audio-*-v[0-9]*-*.png.import

@@ -189,11 +189,11 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 		match str(command.kind):
 			"set_alpha":
 				_mark_actor_program_touched(instance)
-				accepted=instance.has_method("set_renderer_alpha") and instance.call("set_renderer_alpha",preload("res://tools/native_parity/visibility/alpha_program.gd").scalar(int(command.alpha_word)),model_indices)
+				accepted=instance.has_method("set_renderer_alpha") and instance.call("set_renderer_alpha",preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(command.alpha_word)),model_indices)
 			"set_vector_channel":
 				_mark_actor_program_touched(instance)
 				var vector: Array=[]
-				for bits in command.vector_words:vector.append(preload("res://tools/native_parity/visibility/alpha_program.gd").scalar(int(bits)))
+				for bits in command.vector_words:vector.append(preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(bits)))
 				accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),vector,model_indices)
 			"clear_vector_channel":
 				_mark_actor_program_touched(instance)

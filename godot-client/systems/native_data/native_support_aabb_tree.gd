@@ -1,7 +1,7 @@
 extends RefCounted
 # MdlNodeAABB retains the authored CPU tree. A quad stores left, right,
 # face index and split flags. Bounds are packed min xyz / max xyz per quad.
-const Box := preload("res://tools/native_parity/doors/native_box_hit.gd")
+const Box := preload("res://systems/native_data/native_box_hit.gd")
 const Polygon := preload("res://systems/native_data/polygon_hit.gd")
 const MAX_NODES := 2000000
 

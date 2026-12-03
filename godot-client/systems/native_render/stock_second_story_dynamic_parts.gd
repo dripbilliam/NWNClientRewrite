@@ -2,8 +2,8 @@ extends RefCounted
 
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
-const StandardAlpha := preload("res://tools/native_parity/ui/actor-alpha-standard.gd")
-const EnhancedAlpha := preload("res://tools/native_parity/ui/actor-alpha-enhanced.gd")
+const StandardAlpha := preload("res://systems/native_render/actor_alpha/actor-alpha-standard.gd")
+const EnhancedAlpha := preload("res://systems/native_render/actor_alpha/actor-alpha-enhanced.gd")
 const Word := preload("res://systems/native_render/particle_math.gd")
 const Held := preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const LegacyActor := preload("res://systems/native_render/native_stock_legacy_actor_material.gd")

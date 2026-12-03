@@ -1,7 +1,7 @@
 extends "res://systems/draggable_panel.gd"
 const Snapshot=preload("res://systems/native_entity_snapshot.gd")
-const VisibilityTrace=preload("res://tools/native_parity/visibility/entity_visibility_trace.gd")
-const SceneryTrace=preload("res://tools/native_parity/visibility/terrain_pointer_trace.gd")
+const VisibilityTrace=preload("res://systems/native_render/visibility/entity_visibility_trace.gd")
+const SceneryTrace=preload("res://systems/native_render/visibility/terrain_pointer_trace.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 var context_provider: Callable
 var name_provider: Callable

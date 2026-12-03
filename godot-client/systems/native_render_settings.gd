@@ -334,7 +334,7 @@ var radial_preferences: Dictionary={"group_abilities":false,"group_spells":false
 var radial_toggles: Dictionary={}
 var radial_choices: Dictionary={}
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
-const CameraFov=preload("res://tools/native_parity/ui/camera_fov_projection.gd")
+const CameraFov=preload("res://systems/native_render/camera_fov_projection.gd")
 enum InventoryBackground { INSTALLED, ADJUSTABLE, CLASSIC }
 const DEFAULT_INVENTORY_OPACITY:=70
 var fov_degrees:=CameraFov.DEFAULT_DEGREES

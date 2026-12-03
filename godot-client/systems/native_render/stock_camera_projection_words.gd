@@ -1,4 +1,4 @@
-extends "res://tools/native_parity/visibility/camera_tangent_words.gd"
+extends "res://systems/native_render/visibility/camera_tangent_words.gd"
 
 # The live settings slider writes integer vertical FOVs from 20 through 120.
 # Every word matches the executed stock SSE oracle and the FMA arm evaluated

@@ -1,7 +1,7 @@
 extends RefCounted
 # Isolated final-collection composition. Existing owners retain camera, clock,
 # tree/membership and TileData C4/C8. No World hook, clock or shader write here.
-const Math=preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Math=preload("res://systems/native_render/visibility/bsp_collector.gd")
 const PHASE:="final-main-world-collection"
 const MAX_COLLECTIONS:=1024
 const MAX_CALLBACKS:=600000
@@ -41,7 +41,7 @@ func _admitted(revision: int,frame: int,collection: int) -> Array:
 func configure(scope: Dictionary,fog_scope: Array,camera_boundary: RefCounted,resolver: RefCounted,fog: RefCounted,source_guard: Callable) -> Dictionary:
 	if _configured or scope.is_empty() or fog_scope.is_empty() or not source_guard.is_valid():return _unavailable("physical-collection-configuration-unavailable")
 	var owners: Array=[camera_boundary,resolver,fog]
-	var paths: Array=["res://tools/native_parity/visibility/camera_boundary.gd","res://tools/native_parity/visibility/tile_data_fog_setter.gd","res://tools/native_parity/visibility/physical_tile_fog.gd"]
+	var paths: Array=["res://systems/native_render/visibility/camera_boundary.gd","res://tools/native_parity/visibility/tile_data_fog_setter.gd","res://tools/native_parity/visibility/physical_tile_fog.gd"]
 	for index in owners.size():
 		if not is_instance_valid(owners[index]) or owners[index].get_script()==null or owners[index].get_script().resource_path!=paths[index]:return _unavailable("physical-collection-owner-type-unavailable")
 	_scope=scope.duplicate(true);_fog_scope=fog_scope.duplicate(true);_guard=source_guard

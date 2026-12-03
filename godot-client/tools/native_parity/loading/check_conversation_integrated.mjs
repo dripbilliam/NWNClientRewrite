@@ -16,7 +16,7 @@ const parent=JSON.parse(fs.readFileSync(parentFile));
 const hash=raw=>crypto.createHash('sha256').update(raw).digest('hex');
 if(hash(fs.readFileSync(parentFile))!=='c82135844d8e779d8dc930f89a9eb626317844b0e65d921633f1461169f8b59b')throw Error('Active capsule parent changed');
 const test=pixelFixture?'tests/native_parity_conversation_pixels_test.gd':'tests/native_parity_conversation_integrated_test.gd',frame='systems/native_conversation_frame.gd';
-const currentFiles=new Set([frame,'systems/native_data/conversation_layout.gd','tools/native_parity/ui/conversation_viewport.gd']);
+const currentFiles=new Set([frame,'systems/native_data/conversation_layout.gd','systems/native_data/conversation_viewport.gd']);
 if(phase==='stage'){
  if(fs.existsSync(folder))throw Error('Existing evidence preserved');fs.mkdirSync(project,{recursive:true});
  const pins=[],seen=new Set(),queue=[test,...(pixelFixture?['systems/native_data/feedback_descriptors.json']:[])];let bytes=0;

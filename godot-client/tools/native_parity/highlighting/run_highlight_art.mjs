@@ -21,12 +21,12 @@ const pins=[],seen=new Set(),omittedNativeDescriptors=[];async function stage(re
  if(relative.startsWith('native/')&&relative.endsWith('.gdextension')){omittedNativeDescriptors.push(relative);return;}
  if(relative.includes('..')||path.isAbsolute(relative)||!['.gd','.gdshader','.json'].includes(path.extname(relative)))throw Error('Unexpected source closure: '+relative);
  let bytes=await fs.readFile(path.join(project,relative));const sourceSha256=hash(bytes);let variantSource=null;
- if(boundsVariant!==null&&boundsVariant!=='kernel'&&relative==='tools/native_parity/highlighting/native_highlight_bounds_textured.gd'){
+ if(boundsVariant!==null&&boundsVariant!=='kernel'&&relative==='systems/native_render/highlighting/native_highlight_bounds_textured.gd'){
   if(sourceSha256!=='7bbcbf8d0ac6c9ee3196e68f0e1664d729fa61c21dec1b82e9bac80438b344f9')throw Error('Frozen textured parent differs');
   variantSource=path.join(project,'tools/native_parity/highlighting/candidates/bounds_'+boundsVariant+'.gd');bytes=await fs.readFile(variantSource);
  }
  if(boundsVariant==='kernel'&&relative==='systems/native_render/selection_highlight.gd'){
-  const before='const Bounds=preload("res://tools/native_parity/highlighting/native_highlight_bounds_textured.gd")',after='const Bounds=preload("res://tools/native_parity/highlighting/native_highlight_bounds_kernel.gd")';
+  const before='const Bounds=preload("res://systems/native_render/highlighting/native_highlight_bounds_textured.gd")',after='const Bounds=preload("res://systems/native_render/highlighting/native_highlight_bounds_kernel.gd")';
   const code=bytes.toString('utf8');if(code.split(before).length!==2)throw Error('Actual selection binding differs');bytes=Buffer.from(code.replace(before,after));
  }
  const text=bytes.toString('utf8'),dest=path.join(copy,relative);await fs.mkdir(path.dirname(dest),{recursive:true});await fs.writeFile(dest,bytes,{flag:'wx'});pins.push({relative,sourceSha256,variantSource,sha256:hash(bytes),bytes:bytes.length});

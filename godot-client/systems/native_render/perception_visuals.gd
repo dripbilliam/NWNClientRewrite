@@ -1,7 +1,7 @@
 extends RefCounted
 # Observer-specific presentation latch. Canonical entity/PlayerInfo data stays
 # in World. Only one small latch and owned visual ID per observed lifetime.
-const Controller=preload("res://tools/native_parity/visibility/perception_controller.gd")
+const Controller=preload("res://systems/native_render/visibility/perception_controller.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 var _world: WeakRef
 var _apply: Callable

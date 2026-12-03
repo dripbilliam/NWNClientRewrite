@@ -3,9 +3,9 @@ extends RefCounted
 # actor-alpha owners. This is not an entity store, timer, generic hide policy or
 # a guessed replacement for native scene virtuals/tile fog.
 const Reveal=preload("res://systems/native_render/native_scene_visibility.gd")
-const Fade=preload("res://tools/native_parity/visibility/reveal_fade.gd")
-const Perception=preload("res://tools/native_parity/visibility/perception_latch.gd")
-const Alpha=preload("res://tools/native_parity/visibility/alpha_program.gd")
+const Fade=preload("res://systems/native_render/visibility/reveal_fade.gd")
+const Perception=preload("res://systems/native_render/visibility/perception_latch.gd")
+const Alpha=preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ShadowHooks=preload("res://systems/native_render/native_scene_shadow_hooks.gd")
 const Template=preload("res://systems/native_render/model_template.gd")

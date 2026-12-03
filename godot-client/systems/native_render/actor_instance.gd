@@ -16,11 +16,11 @@ const SkeletalRigs=preload("res://systems/native_render/skeletal_rigs.gd")
 const PointLight=preload("res://systems/native_render/model_point_light.gd")
 const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
-const MeshProvenance=preload("res://tools/native_parity/visibility/mesh_provenance.gd")
+const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const StockDynamicParts=preload("res://systems/native_render/stock_second_story_dynamic_parts.gd")
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
-const ActorAlpha=preload("res://tools/native_parity/ui/actor-alpha-owner.gd")
+const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
 # Explicit world-owner enrollment only. GUI/preview and ordinary actors retain
 # their existing materials until the caller opts in before install().
 var actor_alpha_enabled:=false
