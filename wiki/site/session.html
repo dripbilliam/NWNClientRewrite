@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How NWNAnalog gets from the launcher to a playable, server-authoritative world.">
+  <title>Session, loading, and movement · NWNAnalog Wiki</title>
+  <link rel="stylesheet" href="assets/wiki.css">
+  <script defer src="assets/wiki.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">N</span><span>NWNAnalog <span class="brand-subtitle">Wiki</span></span></a>
+      <nav class="topics" aria-label="Topics">
+        <a href="index.html">Overview</a>
+        <a href="session.html" aria-current="page">Session & world</a>
+        <a href="rendering.html">Rendering</a>
+        <a href="interface.html">Interface</a>
+      </nav>
+      <div class="search" role="search" id="site-search" hidden>
+        <label class="visually-hidden" for="search-query">Search wiki topics</label>
+        <input type="search" id="search-query" placeholder="Search topics" autocomplete="off" aria-controls="search-results">
+        <kbd aria-hidden="true">/</kbd>
+        <div class="search-panel" id="search-panel" hidden>
+          <p id="search-status" role="status"></p>
+          <ul id="search-results"></ul>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <main id="main" tabindex="-1">
+      <article>
+        <header class="page-intro">
+          <h1>Session, loading, and movement</h1>
+          <p>How NWNAnalog gets from the launcher to a playable, server-authoritative world.</p>
+        </header>
+
+        <section id="session">
+          <h2>Session boundary</h2>
+          <p>The normal launcher verifies the accepted Core E engine and movement DLL. A hidden Electron bootstrap opens Windows-protected settings. The Node host owns transport, admission, canonical replication, and content downloads. This keeps the established multiplayer protocol in place while Godot consumes admitted state and sends typed requests.</p>
+          <p>Full and delta frames are ordered. Connection, area generation, catalog, and actor lifetime fence asynchronous work across travel and reconnect. The server decides action outcomes, inventory, and progression.</p>
+          <p class="source">Source <code>godot-client/join-native.ps1</code> · <code>godot-client/tools/accepted-core-e-movement.json</code> · <code>electron/network_peer.mjs</code> · <code>electron/network_game_session.mjs</code> · <code>godot-client/systems/bridge_frames.gd</code></p>
+        </section>
+
+        <section id="resources">
+          <h2>Resource resolution</h2>
+          <p>A session catalog combines installed archives, loose and Workshop content, and admitted NWSync resources with explicit precedence. Decode and preparation use the winning resource name and type. The NWSync store validates manifest and blob identities. A resident installed manifest index can be reused while its source identity and generation still match, saving another export and decode on entry.</p>
+          <div class="evidence">
+            <h3>Stock evidence</h3>
+            <p>Resource registration <code>0x1401947b0</code>, insertion <code>0x14018e330</code>, and lookup <code>0x14018ffb0</code> show a shared resource-manager boundary. NWNAnalog precomputes winner bindings in its catalog to amortize the ordered source lookup.</p>
+          </div>
+          <p class="source">Source <code>godot-client/systems/native_data/session_catalog.gd</code> · <code>godot-client/systems/native_data/nwsync_store.gd</code> · Stock map <code>docs/resources.md</code></p>
+        </section>
+
+        <section id="streaming">
+          <h2>World publication</h2>
+          <p>Terrain, objects, and creatures have separate streams. Workers prepare original assets and the scene thread publishes the prepared pieces. Player-ready admission and background completion are separate, so distant work can finish after entry. The pending appearance schedule updates on receive and removal and sorts by proximity when inputs change. This avoids rescanning every entity whenever publication needs another batch.</p>
+          <p class="source">Source <code>godot-client/systems/native_render/area_stream.gd</code> · <code>object_stream.gd</code> · <code>creature_stream.gd</code> · <code>base_stream_schedule.gd</code></p>
+        </section>
+
+        <section id="movement">
+          <h2>Movement prediction</h2>
+          <p>Held input previews movement against resident walkmesh and indexed collision candidates. The broad phase limits geometry checks to the relevant path. Clearance, path playback, and reconciliation remain separate so local responsiveness can coexist with authoritative server correction.</p>
+          <div class="evidence">
+            <h3>Stock evidence</h3>
+            <p>The stock held-input tick <code>0x1406f1e40</code>, local planner <code>0x1406ea9e0</code>, and path installer <code>0x14080b0d0</code> are distinct stages. The client follows that split. Exact timing and collision behavior require route-specific comparison.</p>
+          </div>
+          <p class="source">Source <code>godot-client/systems/keyboard_drive.gd</code> · <code>godot-client/systems/native_render/drive_collision_indexed.gd</code> · <code>stock_world_drive.gd</code> · Stock notes <code>stock-multiplayer-movement/client-input-and-prediction.md</code></p>
+        </section>
+      </article>
+    </main>
+    <aside class="page-outline">
+      <nav aria-label="On this page">
+        <p>On this page</p>
+        <a href="#session">Session boundary</a>
+        <a href="#resources">Resource resolution</a>
+        <a href="#streaming">World publication</a>
+        <a href="#movement">Movement prediction</a>
+      </nav>
+    </aside>
+  </div>
+  <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
+</body>
+</html>

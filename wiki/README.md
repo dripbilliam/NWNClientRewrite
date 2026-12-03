@@ -1,36 +1,21 @@
-# Static documentation wiki
+# NWNAnalog technical wiki
 
-The wiki builds a static, searchable website from the current repository guides and retained operational references. Historical Markdown is compressed in the [documentation archive](../docs/archive.md), rather than crawled as hundreds of competing status pages.
+The complete site lives in `wiki/site/`. Edit the HTML or shared CSS and JavaScript there. Keep links and assets relative to the page so the same files work from disk and from a GitHub Pages project URL.
 
-## Build and preview
+## Preview and validate
 
-From the repository root, with compatible Node.js:
+Open `wiki/site/index.html` directly, or run these commands from the repository root with Node.js 22.
 
 ```powershell
-npm ci --prefix wiki --ignore-scripts
 npm run build --prefix wiki
 npm run check --prefix wiki
 npm run serve --prefix wiki
 ```
 
-Open `http://127.0.0.1:4174/`. Generated output is `wiki/_site/`; dependencies and output stay ignored. HTTP serving is required for search modules. The wiki build does not build or launch the game.
+Open `http://127.0.0.1:4174/` for the served preview. Set `WIKI_BASE` to the repository path, such as `/NWNClientRewrite`, to check a subpath. The build copies only `wiki/site/` into `wiki/_site/`. The check validates local HTML links, anchor targets, assets and JavaScript syntax.
 
-For a repository subpath, set `$env:WIKI_BASE = '/NWNClientRewrite'` before serving. Remove it to return to a root preview.
+## Publish
 
-## Sources and links
+[Open the GitHub Pages wiki](https://dripbilliam.github.io/NWNClientRewrite/).
 
-`wiki/config.mjs` selects `docs/`, native operational references, scripts, evidence and upstream references. It excludes archives, caches, backups, reports, runtime logs and dependencies. The historical ZIP and raw evidence are not published or copied by the wiki.
-
-Normal relative Markdown links resolve to published pages when the destination is included. Links to code, archives or nonpublished artifacts are labeled source references. Wiki-style aliases are supported; ambiguous aliases and missing headings appear in the cross-reference audit.
-
-The builder provides full-text search, topic indexes, source paths, outgoing links and reciprocal backlinks. Generated `catalog.json`, `search-index.json` and `link-report.json` record that graph. `npm run check --prefix wiki` validates generated local links, assets, heading targets, search coverage and backlinks.
-
-## Publishing
-
-The existing `.github/workflows/wiki-pages.yml` validates pull requests and can publish `wiki/_site/` through GitHub Pages on configured main/master pushes or manual workflow dispatch. Repository access and Pages visibility are controlled in GitHub.
-
-This cleanup neither enables Pages nor triggers a deployment. Review documentation for its intended audience before publishing; archive history and local/private evidence remain repository-side references.
-
-## Maintenance
-
-Edit an existing [topic guide](../docs/README.md), then rebuild. Do not create a new checkpoint or handoff document for every run. New durable API/operational references should have a clear owner and a link from the documentation index.
+The [GitHub Pages workflow](../.github/workflows/wiki-pages.yml) builds and checks the wiki on pull requests. Changes to the wiki on `main` or `master` and manual dispatches can publish `wiki/_site/`. Set the repository's Pages source to **GitHub Actions**. Link to repository sources and evidence from the articles. Keep local captures, credentials and private archives outside `wiki/site/`.

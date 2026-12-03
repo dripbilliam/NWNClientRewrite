@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A technical guide to the replacement multiplayer client, its design decisions, and the original-client evidence behind them.">
+  <title>NWNAnalog architecture · NWNAnalog Wiki</title>
+  <link rel="stylesheet" href="assets/wiki.css">
+  <script defer src="assets/wiki.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">N</span><span>NWNAnalog <span class="brand-subtitle">Wiki</span></span></a>
+      <nav class="topics" aria-label="Topics">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="session.html">Session & world</a>
+        <a href="rendering.html">Rendering</a>
+        <a href="interface.html">Interface</a>
+      </nav>
+      <div class="search" role="search" id="site-search" hidden>
+        <label class="visually-hidden" for="search-query">Search wiki topics</label>
+        <input type="search" id="search-query" placeholder="Search topics" autocomplete="off" aria-controls="search-results">
+        <kbd aria-hidden="true">/</kbd>
+        <div class="search-panel" id="search-panel" hidden>
+          <p id="search-status" role="status"></p>
+          <ul id="search-results"></ul>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <main id="main" tabindex="-1">
+      <article>
+        <header class="page-intro">
+          <h1>NWNAnalog architecture</h1>
+          <p>A technical guide to the replacement multiplayer client, its design decisions, and the original-client evidence behind them.</p>
+        </header>
+
+        <section id="runtime">
+          <h2>Runtime</h2>
+          <p>NWNAnalog reconstructs the world in desktop Godot from an owned NWN:EE installation and server content. The session host retains the working protocol and Windows-protected settings boundary while Godot owns presentation, local input, and native resource preparation.</p>
+          <ol class="pipeline" aria-label="Client data flow">
+            <li><strong>Launch</strong><span>PowerShell verifies the runtime.</span></li>
+            <li><strong>Session</strong><span>The host admits the connection and receives updates.</span></li>
+            <li><strong>Preparation</strong><span>Workers resolve and decode resources.</span></li>
+            <li><strong>Presentation</strong><span>Godot publishes the world and UI.</span></li>
+          </ol>
+          <p>Run the normal client from the repository root after development setup. It opens the main menu and leaves server selection to the player.</p>
+          <pre aria-label="PowerShell launch command"><code>.\godot-client\join-native.ps1</code></pre>
+          <p class="source">Source <code>godot-client/README.md</code> · <code>docs/architecture.md</code></p>
+        </section>
+
+        <section id="ownership">
+          <h2>Subsystems</h2>
+          <div class="topic-cards">
+            <a href="session.html"><strong>Session &amp; world</strong><span>Protocol ownership, NWSync, staged loading, and movement prediction.</span></a>
+            <a href="rendering.html"><strong>Rendering</strong><span>Reusable models, rigs, visibility, lighting, and particle work.</span></a>
+            <a href="interface.html"><strong>Interface</strong><span>Original UI assets, input routing, inventory icons, and server NUI.</span></a>
+          </div>
+        </section>
+
+        <section id="evidence">
+          <h2>Evidence and scope</h2>
+          <p>Stock addresses on these pages refer to the pinned NWN:EE x64 build <strong>89.8193.37-17</strong>. Implementation notes describe the committed client. Stock observations identify specific code paths. They establish the cited behavior for that path and build.</p>
+          <p>Headless fixtures cover specific contracts. For visual or performance claims, use matched runs on the owned DensePerf server and report the build, scene, settings, and workload. Local decompilation databases and raw captures stay outside the published wiki.</p>
+          <p class="source">Pin and method <code>docs/research.md</code> · Verification <code>docs/performance.md</code> · Archived evidence <code>backups/repo-evidence/</code></p>
+        </section>
+      </article>
+    </main>
+    <aside class="page-outline">
+      <nav aria-label="On this page">
+        <p>On this page</p>
+        <a href="#runtime">Runtime</a>
+        <a href="#ownership">Subsystems</a>
+        <a href="#evidence">Evidence and scope</a>
+      </nav>
+    </aside>
+  </div>
+  <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
+</body>
+</html>
