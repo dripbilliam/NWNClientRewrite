@@ -1766,6 +1766,15 @@ func apply_server_resource_override(message: Dictionary) -> void:
 	if type == 0x7d1 and is_instance_valid(world) and is_instance_valid(world.terrain):
 		world.terrain.refresh_server_texture(source)
 
+func run_optional_live_probe(path: String) -> void:
+	var script := load(path) as GDScript if ResourceLoader.exists(path) else null
+	if script == null or not script.can_instantiate():
+		push_warning("Local test probe unavailable: " + path)
+		return
+	var probe = script.new()
+	host.add_child(probe)
+	probe.run(self)
+
 func receive_profiled(message: Dictionary) -> void:
 	if closing and message.get("kind")!="finish-ack": return
 	if message.get("kind") in GeneralWorkBridge.KINDS:
@@ -1905,15 +1914,15 @@ func receive_profiled(message: Dictionary) -> void:
 			send(receipt)
 		"probe-native-creation":
 			if args.get("settings-check","")!="true": return
-			var probe=preload("res://tests/native_creation_live_probe.gd").new(); host.add_child(probe); probe.run(self)
+			run_optional_live_probe("res://tests/native_creation_live_probe.gd")
 		"native-creation-result":
 			if is_instance_valid(gameplay_ui): gameplay_ui.creator.result(message)
 		"probe-level-source":
 			if args.get("level-source-check","")!="true":return
-			var probe=preload("res://tests/native_live_level_up_source_probe.gd").new();host.add_child(probe);probe.run(self)
+			run_optional_live_probe("res://tests/native_live_level_up_source_probe.gd")
 		"probe-live-actions":
 			if args.get("actions-check","")!="true": return
-			var probe=preload("res://tests/native_live_actions_probe.gd").new(); host.add_child(probe); probe.run(self)
+			run_optional_live_probe("res://tests/native_live_actions_probe.gd")
 		"probe-native-desktop":
 			if args.get("settings-check","")!="true": return
 			probe_native_desktop()

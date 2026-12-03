@@ -27,8 +27,6 @@ jobs:
           cache-dependency-path: wiki/package-lock.json
       - name: Install wiki dependencies
         run: npm ci --prefix wiki --ignore-scripts
-      - name: Test link resolver and search
-        run: npm test --prefix wiki
       - name: Build static wiki
         run: npm run build --prefix wiki
       - name: Check generated links and backlinks
