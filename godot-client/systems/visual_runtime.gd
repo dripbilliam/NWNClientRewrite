@@ -4,7 +4,7 @@ const Phases = preload("res://systems/visual_phases.gd")
 const Clock = preload("res://systems/visual_clock.gd")
 const NativeEffectAudio = preload("res://systems/native_render/effect_audio.gd")
 const Beam = preload("res://systems/visual_beam.gd")
-const AlphaProgram=preload("res://tools/native_parity/visibility/alpha_program.gd")
+const AlphaProgram=preload("res://systems/native_render/visibility/alpha_program.gd")
 const ColorProgram=preload("res://systems/native_data/visual_color_program.gd")
 var manager
 var effect_id := 0

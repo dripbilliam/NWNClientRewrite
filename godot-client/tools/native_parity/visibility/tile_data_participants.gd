@@ -1,7 +1,7 @@
 extends RefCounted
 # Isolated cold native SpawnTile/GetTileData projection. No fog state, shader
 # writes, World store, movement sampling, render cull policy or timer.
-const Math=preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Math=preload("res://systems/native_render/visibility/bsp_collector.gd")
 const Kernel=preload("res://tools/native_parity/visibility/bsp_collector_kernel.gd")
 const MAX_PLACEMENTS:=131072
 var _kernel

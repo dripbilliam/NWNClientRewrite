@@ -1,44 +1,39 @@
 # Native client launch guide
 
-The normal client is native desktop Godot. It opens Main Menu; the user chooses Multiplayer and selects a server. No public-server connection happens merely by starting the normal launcher.
-
-From the repository root:
+From the repository root in PowerShell 7, start the normal client:
 
 ```powershell
-npm install
-.\godot-client\tools\setup.ps1
 .\godot-client\join-native.ps1
 ```
 
-Setup builds and verifies the Windows client engine, including the rig pose
-optimization and render-thread shutdown fix, from pinned sources. The first
-build takes several minutes. Ordinary launches and prepared release packs use
-that engine automatically. Godot's official editor remains available for
-development.
+The PowerShell launcher opens the Godot main menu through the hidden Electron settings broker. Choose Multiplayer to browse servers or enter an address. Launching the client does not join a server.
 
-Setup requires PowerShell 7 and Git for Windows. Running the client also requires
-a compatible Node.js installation, MSVC x64/Windows SDK tools, and an owned
-NWN:EE installation. The engine inputs are in `client-runtime-lock.json` and
-the editor version is in `runtime-lock.json`.
+Run the [development setup](../docs/development.md#setup-and-launch) before the first launch from a fresh checkout. Setup builds the standard Windows engine and can refresh the NWSync reader when its SQLite and Zstandard source trees are present. The default launch verifies the installed Core E executable and movement DLL. If that pair is unavailable, use `.\godot-client\join-native.ps1 -PerformanceRuntime standard` to select the engine built by setup. [Core E pin](tools/accepted-core-e-movement.json) · [Standard engine recipe](client-runtime-lock.json) · [Official editor pin](runtime-lock.json)
 
-Setup also refreshes the installed NWSync reader when the SQLite and Zstandard
-source trees used by `scripts/build-content-reader.ps1` are available. The
-reader then validates and reuses an already-resident installed manifest.
-
-## Launch routes
+## Other launch routes
 
 | Route | Purpose |
 | --- | --- |
-| `join-native.ps1` | Main Menu and normal native multiplayer flow |
-| `join-local.ps1` | Existing owned-local development profile |
-| `run.ps1` | Historical captured/offline viewer; not normal multiplayer acceptance |
-| Root `npm start` | Preserved Electron/Three.js reference frontend |
+| `.\godot-client\join-native.ps1 -LocalOnly` | Normal client restricted to owned localhost |
+| `.\godot-client\join-local.ps1` | Local Prelude smoke harness on UDP 5121 with the saved local test guard |
+| `npm start` | Legacy Electron/Three.js reference viewer |
+| `.\godot-client\run.ps1` | Historical capture viewer using a prepared local replay |
+| [Portable Windows preview](../PORTABLE-WINDOWS.md#runnable-windows-preview) | Build the ZIP and open the extracted `NWNAnalog.exe` |
 
-The owned-local route assumes the install/server under `../FullDecomp/NwnRootInstall` and a local profile on UDP 5121. Inspect its current options before using it; existing servers and user sessions must be preserved.
+## Private DensePerf server
+
+The [DensePerf launcher](../scripts/dense-performance-server.ps1) uses the pinned owned installation under `../FullDecomp/NwnRootInstall` and keeps its data in `runtime-logs/`. If the base module is missing, run `node scripts/create-dense-server-fixture.mjs` from the repository root to generate it. Then start the server and open the localhost client:
+
+```powershell
+.\scripts\dense-performance-server.ps1 -Action Start
+.\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123
+```
+
+In the client's Multiplayer menu, connect to `127.0.0.1:5123`. Use the server script's `-Action Status` and `-Action Stop` to inspect or stop its owned instance. Select one of `-Showcase` (5133), `-SettingsHub` (5134), or `-NWSyncLab` (5136) for a prepared variant and use the same switch for its status and stop commands. [Fixture builders and server configuration](../scripts/dense-performance-server.ps1)
 
 ## Configuration and preparation
 
-[CLIENT-FLAGS](CLIENT-FLAGS.md) documents supported controls. Inspect the actual startup manifest and effective owners; engine/thread/light/collision/loading choices are independent.
+Use `.\godot-client\join-native.ps1 -ListFlags` to list launch parameters without starting the client or building native outputs. [CLIENT-FLAGS](CLIENT-FLAGS.md) documents supported controls. The startup manifest records actual engine, thread, light, collision, and loading selections.
 
 Normal gameplay rendering uses the integrated profile. `-RenderProfile legacy` remains a diagnostic rollback. Retain the user's preferences, including particle settings; do not count effects-off results as full-effect acceptance.
 

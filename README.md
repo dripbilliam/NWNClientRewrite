@@ -42,22 +42,19 @@ These are examples of the intended modding direction, not a promise that every c
 
 ## Run
 
-I will note at this time, this project is not *built* for use outside the dev enviroment. It is here right now just to show what there currently is. In the future a proper download and executable will be provided. 
-
-
-Windows/PowerShell development setup, from the repository root:
+From the repository root in PowerShell 7, start the normal Godot client:
 
 ```powershell
-npm install
-.\godot-client\tools\setup.ps1
 .\godot-client\join-native.ps1
 ```
 
-Main Menu opens without automatically joining a server. Supply your own NWN:EE installation, valid CD key and required server content. This project does not distribute the base game or bypass the requirement to own it.
+On a fresh development checkout, first run `npm ci` and `.\godot-client\tools\setup.ps1`. The default launch uses the verified Core E engine and movement DLL from the prepared workspace. The setup guide explains the standard runtime route for a checkout without that pair. [Development setup](docs/development.md#setup-and-launch)
 
-See the [native launch guide](godot-client/README.md) for the owned-local route, runtime flags and reference client.
+The main menu opens without joining a server. The server browser is available when you choose Multiplayer. Supply your own NWN:EE installation, valid CD key, and required server content.
 
-Some development builds also use separately obtained third-party source checkouts for native helpers. The local `references/` directory is ignored by Git and is not included with this repository; a fresh checkout must obtain any such build inputs separately.
+- For owned private-server runs and launch flags, see the [native launch guide](godot-client/README.md).
+- To open the legacy Electron/Three.js reference viewer, use `npm start`.
+- To build or run the Windows preview ZIP, see [Portable Windows](PORTABLE-WINDOWS.md#runnable-windows-preview).
 
 ## Project map
 
@@ -65,8 +62,8 @@ Some development builds also use separately obtained third-party source checkout
 | --- | --- |
 | Documentation | [Topic guides](docs/README.md) |
 | Remaining work | [Playable parity and Linear issues](docs/parity.md) |
-| Public development board | [GitHub Kanban](https://github.com/users/dripbilliam/projects/3) · [Sync setup](scripts/linear-project-sync/README.md) |
-| Public tickets | [GitHub Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) · Mirrored from Linear every five minutes |
+| Public development board | [GitHub Kanban](https://github.com/users/dripbilliam/projects/3) · [Manual sync tool](scripts/linear-project-sync/README.md) |
+| Public tickets | [GitHub Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) |
 | Runtime ownership | [Architecture](docs/architecture.md) |
 | Setup and checks | [Development](docs/development.md) |
 | Native frontend | `godot-client/` |

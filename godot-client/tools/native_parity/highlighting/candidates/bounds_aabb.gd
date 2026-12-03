@@ -1,7 +1,7 @@
 extends Node3D
 # Registry owns admission/lifetime. This owner retains only immutable authored
 # bounds, weak full-ID physical anchors, selected membership and draw buffers.
-const TexturedMaterial=preload("res://tools/native_parity/highlighting/native_highlight_material.gd")
+const TexturedMaterial=preload("res://systems/native_render/highlighting/native_highlight_material.gd")
 const ORDER=[0,1,3,3,1,2]
 const UVS=[Vector2(0,0),Vector2(1,0),Vector2(0,1),Vector2(0,1),Vector2(1,0),Vector2(1,1)]
 # Actual CNWCArea loader constants supersede the image's initial globals.

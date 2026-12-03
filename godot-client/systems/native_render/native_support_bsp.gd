@@ -1,7 +1,7 @@
 extends RefCounted
 # Support uses the area's stock render BSP topology and owns only its AABB
 # slots. The ordinary stock movement query leaves TriMesh and triggers off.
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const SceneHit := preload("res://systems/native_render/projectile_scene.gd")
 const MISS := {"available":true,"hit":false,"position":null,"normal":[]}
 

@@ -17,7 +17,7 @@ const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const json=file=>JSON.parse(fs.readFileSync(file));
 const write=(file,value)=>fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
 const surfaceRecovery=process.argv.includes('--surface-recovery');
-const overlays=['systems/native_render/selection_highlight.gd','systems/entity_registry.gd','tools/native_parity/highlighting/whole_character_selection.gd','tools/native_parity/highlighting/whole_character_glow.gd',...(surfaceRecovery?['systems/native_render/native_model_material.gd','systems/native_render/native_surface_transfer.gd']:[])];
+const overlays=['systems/native_render/selection_highlight.gd','systems/entity_registry.gd','systems/native_render/highlighting/whole_character_selection.gd','systems/native_render/highlighting/whole_character_glow.gd',...(surfaceRecovery?['systems/native_render/native_model_material.gd','systems/native_render/native_surface_transfer.gd']:[])];
 const baseFile=path.join(source,'.cache/native-presentation-parity/loading-agent/parity-launch-seven-fixes-v6/manifest.json');
 const baseBytes=fs.readFileSync(baseFile),base=json(baseFile);
 if(sha(baseBytes)!=='8dc208537d602078c588f49e59dd4a81aed9b90c38b2a02a2326b1515db3f3e7')throw Error('Frozen V6 manifest changed');

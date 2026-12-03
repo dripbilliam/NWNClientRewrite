@@ -3,8 +3,8 @@ extends RefCounted
 # Root supplies canonical tiles, desired entities, actual instances and clock.
 const Tiles = preload("res://systems/native_data/native_tile_visibility.gd")
 const Query = preload("res://systems/native_data/native_tile_query.gd")
-const Fade = preload("res://tools/native_parity/visibility/reveal_fade.gd")
-const Alpha = preload("res://tools/native_parity/visibility/alpha_program.gd")
+const Fade = preload("res://systems/native_render/visibility/reveal_fade.gd")
+const Alpha = preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const MAX_ENTITIES := 8192

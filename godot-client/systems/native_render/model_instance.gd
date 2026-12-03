@@ -3,7 +3,7 @@ const ModelPointLight=preload("res://systems/native_render/model_point_light.gd"
 const ParticleEmitter=preload("res://systems/native_render/particle_emitter.gd")
 const ModelReference=preload("res://systems/native_render/model_reference.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
-const MeshProvenance=preload("res://tools/native_parity/visibility/mesh_provenance.gd")
+const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 static var _completion_diagnostics:=OS.get_cmdline_user_args().has("--publication-completion-diagnose")
 # Direct original-data scene assembly. Physical parts/instances stay private;
 # immutable mesh/texture/material resources are shared by the native pool.

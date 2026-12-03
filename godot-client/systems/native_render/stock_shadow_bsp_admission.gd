@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const RetainedSource := preload("res://systems/native_render/stock_retained_shadow_source.gd")
 const AreaLight := preload("res://systems/native_render/stock_shadow_area_light.gd")
 

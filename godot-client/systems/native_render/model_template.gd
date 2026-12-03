@@ -121,7 +121,7 @@ class Placement:
 		StaticDrawInvalidation.withdraw(self,"alpha-owner-enrollment")
 		# Nonanimated template clones have private MeshInstances and no native
 		# pose owner caching their materials. Enroll only on first alpha command.
-		var owner:=preload("res://tools/native_parity/ui/actor-alpha-owner.gd").new();owner.begin_model(0)
+		var owner:=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd").new();owner.begin_model(0)
 		for mesh in meshes:
 			if not owner.enroll(mesh,0):owner.close();return false
 		renderer_alpha=owner;return true

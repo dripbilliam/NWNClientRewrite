@@ -2,7 +2,7 @@ extends "res://systems/native_render/actor_instance.gd"
 # Private animated physical Parts for received door state. No optimistic open
 # state or local rule result is written back into the authoritative object.
 const Names=preload("res://systems/native_data/object_animation.gd")
-var _door_regions=preload("res://tools/native_parity/doors/door_pick_regions.gd").new()
+var _door_regions=preload("res://systems/native_render/door_pick_regions.gd").new()
 var received_state:=-1
 var received_animation:=-1
 var pending_rest:=-1

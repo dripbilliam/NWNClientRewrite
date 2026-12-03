@@ -23,7 +23,7 @@ const TileLodPublication = preload("res://systems/native_render/native_tile_mode
 const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const StockWaterView = preload("res://systems/native_render/native_stock_water_view.gd")
 const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
-const StockSceneBsp = preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 var environment_shadow_casters: EnvironmentShadowCasters
 var stock_tile_lod_preferences: Callable
 var stock_shader_quality_pilot:=false

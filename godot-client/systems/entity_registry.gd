@@ -111,7 +111,7 @@ func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
 	_ensure_native_highlight();native_highlight.configure_assets(assets,catalog,pool)
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
-	native_highlight=(preload("res://tools/native_parity/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default));add_child(native_highlight)
+	native_highlight=(preload("res://systems/native_render/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default));add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
 	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
 func _register_highlight(id: int,row: Dictionary,instance) -> void:

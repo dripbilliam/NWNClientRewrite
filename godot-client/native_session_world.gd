@@ -28,7 +28,7 @@ var sqlite_trace_directory:=""
 var render_settings
 var stock_options: StockOptions
 var pregame_pointer
-var camera_fov_binding=preload("res://tools/native_parity/ui/camera_fov_binding.gd").new()
+var camera_fov_binding=preload("res://systems/native_render/camera_fov_binding.gd").new()
 var keyhole_policy := RenderSettings.KeyholePolicy.new()
 var entity_inspector
 var render_menu

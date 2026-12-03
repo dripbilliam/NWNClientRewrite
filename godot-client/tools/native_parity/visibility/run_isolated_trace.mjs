@@ -10,7 +10,7 @@ const descriptor=JSON.parse(fs.readFileSync(descriptorPath,'utf8'));
 const engine=descriptor.engines.candidate;
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 if(!engine.sha256.startsWith('ce2d')||hash(engine.path)!==engine.sha256)throw Error('Engine pin mismatch');
-const scripts=['tools/native_parity/visibility/mesh_provenance.gd','tools/native_parity/visibility/entity_visibility_trace.gd','tools/native_parity/visibility/terrain_pointer_trace.gd','tests/native_parity_visibility_trace_test.gd'];
+const scripts=['systems/native_render/visibility/mesh_provenance.gd','systems/native_render/visibility/entity_visibility_trace.gd','systems/native_render/visibility/terrain_pointer_trace.gd','tests/native_parity_visibility_trace_test.gd'];
 const project=path.join(run,'project'),pins=[];
 for(const relative of scripts){const source=path.join(root,'godot-client',relative),dest=path.join(project,relative);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(source,dest);pins.push({relative,sha256:hash(source)});}
 fs.mkdirSync(path.join(project,'.godot'),{recursive:true});

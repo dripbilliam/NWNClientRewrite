@@ -5,7 +5,7 @@ const Plan=preload("res://systems/native_data/conversation_layout.gd")
 const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const Text=preload("res://systems/server_text.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
-const ViewportFit=preload("res://tools/native_parity/ui/conversation_viewport.gd")
+const ViewportFit=preload("res://systems/native_data/conversation_viewport.gd")
 const FALLBACK_PORTRAIT:="po_hu_m_99_m"
 var ui
 var view

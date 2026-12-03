@@ -4,7 +4,7 @@ const Binding := preload("res://systems/native_render/stock_shadow_world_binding
 const Runtime := preload("res://systems/native_render/stock_shadow_view_runtime.gd")
 const Clock := preload("res://systems/native_render/stock_shadow_area_clock.gd")
 const AreaLight := preload("res://systems/native_render/stock_shadow_area_light.gd")
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const STOCK_SHADOW_ALPHA := 0.5
 
 var _binding := Binding.new()

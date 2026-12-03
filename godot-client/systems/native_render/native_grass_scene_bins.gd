@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const Timing := preload("res://systems/native_render/frame_profile.gd")
 const NATIVE_COLLECT := &"collect_grass_bsp"
 

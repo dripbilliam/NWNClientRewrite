@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Box := preload("res://tools/native_parity/doors/native_box_hit.gd")
+const Box := preload("res://systems/native_data/native_box_hit.gd")
 const AuthoredBounds := preload("res://systems/native_data/native_support_authored_box.gd")
 const Triangle := preload("res://systems/native_data/native_support_triangle.gd")
 const CameraScene := preload("res://systems/native_render/native_camera_scene_query.gd")

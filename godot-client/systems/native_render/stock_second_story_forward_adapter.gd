@@ -2,7 +2,7 @@ extends RefCounted
 
 const Collection := preload("res://systems/native_render/stock_second_story_draw_collection.gd")
 const DynamicParts := preload("res://systems/native_render/stock_second_story_dynamic_parts.gd")
-const CameraBoundary := preload("res://tools/native_parity/visibility/camera_boundary.gd")
+const CameraBoundary := preload("res://systems/native_render/visibility/camera_boundary.gd")
 
 enum Operation { PRESENT, ORDINARY, RETIRE }
 
