@@ -8,13 +8,19 @@ The project exists to make client-side presentation and controls easier to chang
 
 ## Current state
 
-Reviewed against the repository and issue tracker on **December 4, 2026**.
+# Development
 
-The native client is mostly playable, with working paths for server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel. Those paths have different levels of validation; they do not establish complete compatibility with every server or content pack.
+This initially started out as something I hand made using Node and Electron. To which, I managed to actually get working, but Three.js was not able to quickly enough deal with unpacking resources, transforming them into a format that it could use and render the world withoug dropping below 30 fps. Due to this, a good portion of the dev process *after* this fact was handed over to AI, much more so when it came to the field of optimizing that code translated into Godot, C++ and Godots engine patching
 
-Recent work includes the verified Core E movement runtime as the normal default, native options with search and save/cancel behavior, browser/vault edge-case completion, dialogue and creature-reveal corrections, armour rendering fixes, and a Windows portable preview with setup, settings import, and Documents backup.
+Due to my lack of fluency with Gadot, there is a good chance anything that needs to be concerned with CPU frametime issues is not written or even drafted conceptually by me. However, while alot of the code I written has been bastardized by the AI, it does frankly run 10000000% faster and better.
 
-The main remaining areas are connection/world-entry reliability, complete gameplay and interface edge cases, visibility and effects, audio coverage, and consistent loading/frame times in dense scenes. See the [parity guide](docs/parity.md) for implemented features, acceptance gaps, and historical findings.
+At this time I use a Linear board, but as those cannot be publicly shared, ticket work and progress can be seen here:
+https://github.com/dripbilliam/NWNClientRewrite/issues
+
+# Playability
+The native client is mostly playable, with working paths for server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel.
+
+The main remaining areas are interface edge cases, visibility and (Stacking) effects, audio coverage, and consistent loading/frame times in dense scenes. See the [parity guide](docs/parity.md) for implemented features, acceptance gaps, and historical findings.
 
 **Multiplayer is the current scope.** Native offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling are later work. Joining a campaign hosted by the original game is a multiplayer session; it does not provide offline campaign support in NWNAnalog.
 
