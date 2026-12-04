@@ -1,29 +1,45 @@
 # Gameplay and world behavior
 
-The server owns simulation and results in multiplayer. The replacement submits original requests and renders received movement, combat and effects. Full native offline rules, VM/scheduler and save/load are later work.
+The server owns multiplayer simulation and results. Native controls send original requests and present received movement, combat, inventory, dialogue, and effects. Offline simulation, script VM/scheduler, and campaign saves are later work.
 
-## Movement and travel
+Reviewed on **December 4, 2026**.
 
-Click movement, keyboard drive, prediction/collision, gait, camera controls and several original-server door/return routes work. Indexed collision is now the ordinary default; legacy remains a diagnostic path.
+## Movement and reconciliation
 
-Use active movement categories and server rules. Ordinary stock PC running at 4 m/s is not a universal maximum. Keep received coordinates, prediction and displayed support height separate. Bridge entry/deck/exit fixture evidence does not prove every actual placement, BSP tie or idle-height projection.
+Click movement and held-key drive have separate control paths. [keyboard_drive.gd](../godot-client/systems/keyboard_drive.gd) feeds held input into local preview/planning; [drive_collision_indexed.gd](../godot-client/systems/native_render/drive_collision_indexed.gd) provides the ordinary indexed collision route. Legacy collision remains a diagnostic selection.
 
-Complete latency corrections, transformed/overlapping surfaces, shape/remote movement, physical devices and exact targeting. Open-door picking has real action evidence; it does not accept all portal, trigger, teleport or zone-edge travel.
+Prediction improves local responsiveness while received paths and corrections remain authoritative. Keep received coordinates, predicted position, and displayed support height distinct. Walkmesh ordering, transformed/overlapping surfaces, door state, clearance, gait, and movement category can all affect the result.
 
-## Combat and effects
+Stock PC running at 4 m/s is not a universal maximum. Use received categories and active rules. Bridge entry/deck/exit fixtures establish scoped support behavior, not every actual placement, tie, idle projection, or latency correction.
 
-Native attack/cast selection, queues, original clips, hit events and private model lifetimes are connected. Player cast-base and resting-path handoffs have real original-server evidence. Bow/sling flight, selected Deflect Arrows, blood, parry and shield impacts have scoped passes.
+Recent work moves repeated terrain/support/packing operations across native or retained-data boundaries. It does not eliminate [NWN-41](https://linear.app/nwnanalog/issue/NWN-41)'s broader collision/latency/device acceptance.
 
-Broad NPC, shape, multi-attack, interruption, blending and prolonged encounters remain open. A private constructor's animation predicate must not fabricate canonical NPC classes or other undisclosed state. The retained NPC encounter failed before combat stimulus on IPC; it proved no NPC action outcome.
+## Targeting, interaction, and travel
 
-Special attacks include working first-action cases, but intermittent missing Stunning Fist and the Stun→cancel→Quivering Palm chain remain unresolved. Equipped-weapon/eye-effect components do not substitute for actual server/pixel acceptance. Preserve literal native animation events; do not blanket-deduplicate repeated entries.
+World picking and context/radial choices need a current target and action eligibility. Hover art is presentation; the server still decides whether a door, item, creature, skill, or spell action succeeds. Retiring a selected owner must clear stale hover/gestures.
 
-Death/reaction, corpse, death-options/respawn, resurrection and full rest/recovery workflows still require implementation/acceptance. A rest request sender alone does not close recovery.
+Doors, conversation, inventory/equipment, containers, merchants, item powers, quickbars, and player barter have working paths. Complete quantities/stacks, nested containers, refusals, paired equipment, role/range changes, and mixed-original-client outcomes remain broader scopes.
 
-## Interactions
+An open-door action is not acceptance of every portal, trigger, teleport, or zone edge. Travel creates a new area/catalog scope, retires pending presentation work, and preserves only valid connection-level state. [Networking](networking.md) covers cross-server continuity and recovery; [NWN-42](https://linear.app/nwnanalog/issue/NWN-42) tracks travel coverage.
 
-Inventory, equipment, containers, merchants, item powers, conversations, quickbars and player barter have working original-server paths. Complete refusals, quantities/stacks, nested containers, paired equipment, range/control changes and mixed-client results.
+## Combat and casting
 
-Associate inventory currently permits open/close/page but restricts item/gold/context/container operations. Complete only the actions allowed for that associate/control role, with server results and stale-owner guards.
+[combat_animation.gd](../godot-client/systems/combat_animation.gd) connects received action/animation state with private model playback. Selection, queues, clips, cue events, attachment/effect origins, and interruption are related but distinct stages. Preserve literal event intervals; blanket deduplication can erase legitimate repeated events.
 
-The [interface guide](interface.md) covers menus and gestures. The [parity ledger](parity.md) maps these scopes to NWN-22–30 and NWN-41–46. Use independent inventory/character/export witnesses rather than trusting a button click or successful packet send.
+Scoped original-server evidence covers attack/cast paths, player cast-base/rest handoffs, bow/sling flight, selected deflection/parry/blood/shield effects, and first special-attack cases. Broad NPC/shape/multi-attack/blending/prolonged encounters remain under [NWN-43](https://linear.app/nwnanalog/issue/NWN-43).
+
+Retained Stunning Fist and Stun→cancel→Quivering Palm failures belong to [NWN-44](https://linear.app/nwnanalog/issue/NWN-44). A component animation/weapon effect does not establish actual server and pixel outcome. A historical NPC test failing before stimulus proves no NPC combat result.
+
+## Party, associates, and recovery
+
+Associate inventories can display/open/close/page, but the full permitted item/currency/context/container surface is still restricted. Enable actions according to the actual associate/control role, then verify server results and stale-owner guards.
+
+Player identity and currently controlled object can differ during possession. Do not infer one from the other. Party/associate/possession UI and authority remain under [NWN-30](https://linear.app/nwnanalog/issue/NWN-30).
+
+Death/reaction, corpses, respawn, resurrection, and rest/recovery require complete workflow acceptance under [NWN-45](https://linear.app/nwnanalog/issue/NWN-45). Sending a rest/respawn request alone does not complete recovery.
+
+## Verify behavior
+
+Exercise the normal entry with current active content, real input, received results, and independent inventory/character/export witnesses where available. Include cancellation/rejection, repeated actions, travel, reconnect, and another original client when evaluating interoperability.
+
+[Interface](interface.md) covers controls/gestures; [rendering](rendering.md) covers presentation; [parity](parity.md) maps remaining scopes. A packet sender, authored snapshot, or screenshot establishes only its own narrower boundary.

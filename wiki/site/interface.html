@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How original UI resources, server state, and Godot input cooperate.">
+  <meta name="description" content="How installed art and text, native controls, server state, and saved preferences cooperate.">
   <title>Interface and presentation · NWNAnalog Wiki</title>
   <link rel="stylesheet" href="assets/wiki.css">
   <script defer src="assets/wiki.js"></script>
@@ -17,6 +17,7 @@
         <a href="index.html">Overview</a>
         <a href="session.html">Session & world</a>
         <a href="rendering.html">Rendering</a>
+        <a href="storage.html">Storage &amp; caches</a>
         <a href="interface.html" aria-current="page">Interface</a>
       </nav>
       <div class="search" role="search" id="site-search" hidden>
@@ -33,56 +34,42 @@
   <div class="layout">
     <main id="main" tabindex="-1">
       <article>
-        <header class="page-intro">
-          <h1>Interface and presentation</h1>
-          <p>How original UI resources, server state, and Godot input cooperate.</p>
-        </header>
-
-        <section id="windows">
-          <h2>Classic windows and input</h2>
-          <p>Original GUI art, model hooks, resource text, and fonts supply the window layout. Godot controls display the received state and route typed actions. Modal ownership and per-panel pointer coverage make gameplay shortcuts yield to focused controls while leaving uncovered clicks available to the world. A front panel masks lower UI so its transparent areas reveal the scene.</p>
-          <p class="source">Source <code>godot-client/systems/native_gameplay_ui.gd</code> · <code>native_game_desktop.gd</code> · <code>native_window_layers.gd</code></p>
-        </section>
-
-        <section id="settings">
-          <h2>Settings</h2>
-          <p>The options shell groups and searches stock controls and keeps edits in a draft. Save validates and commits. Cancel discards pending changes, including pending display settings. Client-specific options use their own controls in the same shell, so preferences can reach their existing renderer or input owner.</p>
-          <p class="source">Source <code>godot-client/systems/native_stock_options.gd</code> · <code>native_render_settings.gd</code> · <code>docs/interface.md</code></p>
-        </section>
-
-        <section id="inventory">
-          <h2>Inventory icons</h2>
-          <p>Item descriptors and <code>baseitems.2da</code> determine grid dimensions and icon inputs, including model layers and palette overrides. The retained icon scene prepares known item bundles and batches changed bindings in a shared viewport. This avoids rasterizing a new image for each item whenever the inventory opens. Server receipts still own item placement and actions.</p>
-          <div class="evidence">
-            <h3>Stock evidence</h3>
-            <p><code>CNWItem::UpdateIcons</code> <code>0x14083f6f0</code> feeds grid refresh <code>0x14087f640</code> and cached <code>CGuiIcon::GetIconModel</code> <code>0x1401e4310</code>. Stock model reuse is observed. Prewarming known bundles is a client latency choice.</p>
-          </div>
-          <p class="source">Source <code>godot-client/systems/native_data/item_icon.gd</code> · <code>godot-client/systems/native_item_icon_scene_service.gd</code> · <code>godot-client/tools/nwn84/native-inventory-icon-latency.md</code></p>
-        </section>
-
-        <section id="nui">
-          <h2>Server NUI</h2>
-          <p>Window messages carry a layout and bind updates. The NUI owner projects inline or resource-backed JUI into Godot controls. Resource completions check the window token and serial so a reopened or reused window cannot receive stale art. User interactions return as typed protocol events.</p>
-          <p class="source">Source <code>godot-client/systems/native_nui.gd</code> · <code>godot-client/systems/native_data/nui_state.gd</code> · <code>nui_projector.gd</code></p>
-        </section>
-
-        <section id="audio">
-          <h2>Audio</h2>
-          <p>Area music and ambience resolve through installed tables and follow area day/night and fade state. Server-script audio commands use connection-scoped stream slots, so their playback and gain transitions can survive area travel.</p>
-          <p class="source">Source <code>godot-client/systems/native_render/area_audio.gd</code> · <code>godot-client/systems/native_server_audio_streams.gd</code></p>
-        </section>
-      </article>
+<header class="page-intro"><h1>Interface and presentation</h1><p>How installed art and text, native controls, server state, and saved preferences cooperate.</p><p>Reviewed December 4, 2026.</p></header>
+<section id="windows"><h2>Classic windows and input</h2>
+<p>Original GUI art, model hooks, fonts, and text supply the native presentation. Godot controls show received state and send typed actions. Focus/modal ownership makes gameplay shortcuts yield to focused controls, while pointer coverage prevents front-panel gestures reaching lower windows and preserves unclaimed world clicks.</p>
+<p>Transparent art, hit geometry, and modal membership are different. Validate mouse/keyboard, scroll/drag, focus loss, selected/disabled/pending/error, Escape/cancel, resize/scale, stacking, and reopen/travel. A button reaching a sender does not establish an authoritative result.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_game_desktop.gd">desktop</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_window_layers.gd">window layers</a></p>
+</section>
+<section id="settings"><h2>Options and persistence</h2>
+<p>The options shell groups stock/client controls by category and searches across them. Opening establishes an edit baseline. Edits and presets stage values; Save validates/commits, while Cancel discards drafts and restores previewed display state where needed. Pending display or identity requests can delay completion, and failures remain visible.</p>
+<p>Graphics presets, resolution/refresh, UI scale, key actions, licenses, and download storage controls have implemented paths. Unavailable/role-inapplicable controls are disabled with reasons. A visible host-rule or campaign row does not grant server authority or implement offline play.</p>
+<p>Many component tickets are complete, but whole options acceptance still needs effective renderer/input/audio, persistence, failure, OS, and device coverage. <a href="storage.html#paths">Storage paths</a> distinguish host settings from native Godot preferences.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_stock_options.gd">options transaction</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/interface.md">interface guide</a></p>
+</section>
+<section id="inventory"><h2>Items, icons, and barter</h2>
+<p>Received item descriptors and active <code>baseitems.2da</code> determine dimensions, icon/model layers, and palettes. The retained icon service reuses compatible scenes and batches changed viewport bindings, avoiding a full new icon build on every inventory open.</p>
+<p>Server receipts own placement/equipment/quantities/trade. Drag state carries owner/item/container identity; replacing a container retires an old held gesture. Pickup cursor policy must survive accept/reject/barter-close/cancel. Recent changes correct those scoped cursor/gesture cases; mixed-original-client and nested-container acceptance remain broader work.</p>
+<div class="evidence"><h3>Stock icon path</h3><p><code>UpdateIcons</code> <code>0x14083f6f0</code>, grid refresh <code>0x14087f640</code>, and <code>GetIconModel</code> <code>0x1401e4310</code> show original cached model reuse. Prewarming known bundles is a replacement latency choice.</p></div>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_item_icon_scene_service.gd">icon service</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/gameplay.md">actions and authority</a></p>
+</section>
+<section id="text"><h2>Characters, text, and dialogue</h2>
+<p>Character creation/progression use private proposals and current server/base rules. Preview is presentation; received/exported fields establish the saved outcome. Existing-character Customize remains separate from the creator's appearance flow.</p>
+<p>Chat, overhead speech, dialogue, and localized tokens use receipt-time context. Missing player/class/race/world information stays unavailable. Recent dialogue work fixes scoped clipping and long-text layout; full cinematic/voice/skip/keyboard/scaling and original glyph pixels retain separate acceptance.</p>
+<p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/characters.md">character workflows</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/interface.md">text and input</a></p>
+</section>
+<section id="nui"><h2>Server NUI</h2>
+<p>Server window messages carry inline/resource-backed JUI and bind updates. Native projection creates controls and returns typed events. Resource completions check window token/serial so a reopened window cannot receive stale art.</p>
+<p>Classic-modal input, styles/popups, pending-resource failure/recovery, and travel belong to full NUI acceptance. A CanvasLayer or a working authored window alone does not establish complete membership/capture behavior.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_nui.gd">NUI owner</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_data/nui_state.gd">state</a></p>
+</section>
+<section id="audio"><h2>Audio</h2>
+<p>Area music/ambience resolves through installed tables and area day/night/fade state. Server-script audio uses connection-scoped stream slots, allowing eligible playback/gain state to survive area travel. Original installed and loose fallback resource paths remain distinct.</p>
+<p>These implementations supersede old blanket claims that area audio is absent. Full placed/animation sounds, mixer priority/stealing, pause, codec/device, and preference acceptance remain open. Verify actual listening/device behavior rather than inheriting it from headless tests.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/area_audio.gd">area audio</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_server_audio_streams.gd">server streams</a> · <a href="storage.html">resource/storage identity</a></p>
+</section>
+</article>
     </main>
-    <aside class="page-outline">
-      <nav aria-label="On this page">
-        <p>On this page</p>
-        <a href="#windows">Classic windows and input</a>
-        <a href="#settings">Settings</a>
-        <a href="#inventory">Inventory icons</a>
-        <a href="#nui">Server NUI</a>
-        <a href="#audio">Audio</a>
-      </nav>
-    </aside>
+    <aside class="page-outline"><nav aria-label="On this page"><p>On this page</p><a href="#windows">Classic windows and input</a><a href="#settings">Options and persistence</a><a href="#inventory">Items, icons, and barter</a><a href="#text">Characters, text, and dialogue</a><a href="#nui">Server NUI</a><a href="#audio">Audio</a></nav></aside>
   </div>
   <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
 </body>

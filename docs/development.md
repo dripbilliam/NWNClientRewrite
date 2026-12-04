@@ -1,49 +1,88 @@
 # Development and validation
 
+The supported development workflow is Windows x64 with PowerShell 7. The active application is Godot; npm frontend commands still operate the earlier Electron/Three.js viewer. Commands run from the repository root unless stated otherwise. Reviewed against build/launch scripts on **December 4, 2026**.
+
+## Prerequisites
+
+| Input | Purpose |
+| --- | --- |
+| PowerShell 7 (`pwsh`), Git for Windows, Node.js/npm | Launch/build orchestration and protocol host. Node 22 is the documented tooling baseline. |
+| MSVC x64 tools and Windows SDK | Extensions, display/profile helpers, crypto helper, and content reader. Builders discover Visual Studio through `vswhere.exe`. |
+| Network access during setup | Pinned Godot/engine-build downloads and npm dependencies |
+| Owned supported NWN:EE installation and key | Resources, network build identity, authentication |
+| NWN Documents/profile and required server content | Local HAK/TLK/content and optional installed NWSync reuse |
+| Local `references/` sources where required | Separately built helpers below; these sources are ignored by Git |
+
+Development currently derives the installation from `../FullDecomp/NwnRootInstall` relative to the repository root. The bootstrap probes Windows Documents for `Neverwinter Nights.0` and `Neverwinter Nights`. These are workspace assumptions. The [portable launcher](../PORTABLE-WINDOWS.md) provides explicit game/profile/data selection.
+
 ## Setup and launch
-
-The Windows development route uses PowerShell 7 (`pwsh` on PATH), Node.js/npm, Git for Windows, MSVC x64, and the Windows SDK. Your NWN:EE installation, content, and credentials are external inputs. Some native helpers require separately obtained source checkouts in the ignored `references/` directory.
-
-From the repository root, run the setup once for a fresh checkout:
 
 ```powershell
 npm ci
 .\godot-client\tools\setup.ps1
 ```
 
-Start the client with `.\godot-client\join-native.ps1`. Normal gameplay selects the verified Core E executable and movement DLL, which are local build artifacts. If the verified pair is unavailable, use the prepared standard runtime with `.\godot-client\join-native.ps1 -PerformanceRuntime standard`. [Accepted Core E movement pin](../godot-client/tools/accepted-core-e-movement.json) · [Standard engine build recipe](../godot-client/client-runtime-lock.json)
+Setup verifies/downloads the pinned official Godot executables, prepares the patched **Standard** runtime, and builds the Windows profile helper. It refreshes the NWSync reader when both expected SQLite/Zstandard source trees exist. The Standard recipe downloads its own compiler/Python/SCons inputs, separately from MSVC helper builds.
 
-The client opens the main menu and leaves server selection to the player. For owned localhost work, use the [private-server launch commands](../godot-client/README.md#private-denseperf-server). For the legacy Electron/Three.js viewer, use `npm start`. Its development server and build are `npm run dev` and `npm run build`. The [portable preview](../PORTABLE-WINDOWS.md#runnable-windows-preview) has a separate build and launcher.
+Setup does not reconstruct every ignored local artifact. Prepare relevant inputs before multiplayer:
 
-## Checks
+| Component | Entry | Input/output |
+| --- | --- | --- |
+| Standard engine | [ensure-client-runtime.ps1](../godot-client/tools/ensure-client-runtime.ps1) | `client-runtime-lock.json`; output `.tools/client-runtime/` under Godot |
+| Particle/native kernel | [ensure-particle-kernel.ps1](../godot-client/tools/ensure-particle-kernel.ps1) | Verified engine API and MSVC; `.cache/native-kernel/` |
+| Resource index | [ensure-resource-index.ps1](../godot-client/tools/ensure-resource-index.ps1) | Verified engine API and MSVC; `.cache/native-resource-index/` |
+| Display/profile helpers | [build-window-modes.ps1](../godot-client/tools/build-window-modes.ps1) | MSVC/SDK; Godot cache/tools roots |
+| Network crypto | [build-network-crypto.ps1](../scripts/build-network-crypto.ps1) | Clean `references/libhydrogen` at the builder's enforced revision; `tooling/native/` |
+| NWSync reader | [build-content-reader.ps1](../scripts/build-content-reader.ps1) | SQLite in `references/nwnxee-unified/NWNXLib/External/sqlite3`, Zstandard in `references/neverwinter.nim/neverwinter/private/zstd/lib`; `tooling/native/content-reader/` |
+
+The launcher checks/builds display, particle, and resource-index components. Crypto/content-reader preparation is separate. See [native builds](../godot-client/native/README.md) for ABI/manifest contracts.
+
+On a prepared workspace:
+
+```powershell
+.\godot-client\join-native.ps1
+```
+
+Ordinary gameplay verifies the exact accepted **Core E engine and movement DLL**. These local artifacts are pinned by [accepted-core-e-movement.json](../godot-client/tools/accepted-core-e-movement.json); setup does not recreate the pair. If unavailable, choose Standard explicitly:
+
+```powershell
+.\godot-client\join-native.ps1 -PerformanceRuntime standard
+```
+
+The menu opens without joining. [The launch guide](../godot-client/README.md) covers localhost fixtures and flag discovery. [Portable Windows](../PORTABLE-WINDOWS.md#runnable-windows-preview) covers preview packaging.
+
+## Troubleshooting
+
+| Symptom | Inspect next |
+| --- | --- |
+| Verified executable/DLL mismatch | Selected pair and accepted pin. Rebuilding a shared DLL can invalidate Core E. Prepare a compatible bundle or explicitly select Standard; do not edit a pin to suppress verification. |
+| Missing official engine/API | Setup output, `runtime-lock.json`, engine expected by the builder |
+| MSVC/SDK unavailable | C++ build tools, `vswhere.exe`, SDK headers/libraries |
+| Missing crypto/NWSync helper | External source tree and corresponding builder above |
+| Unsupported game build/missing archives | Installation's `bin/win32/nwmain.exe`, `build.txt`, base data; [research baseline](research.md#original-target) |
+| Menu works, entry stalls | Run identifier, host/native reports, content/admission stage; [networking](networking.md). A retry does not diagnose the stall owner. |
+| Portable startup failure | Data folder's `logs/startup-error.txt` and `portable-*.host.log`; [portable troubleshooting](../PORTABLE-WINDOWS.md#troubleshooting) |
+
+Issue reports should include the run name, runtime, stage, and sanitized error. Keep keys, protected credential records, tokens, and private server data out of reports.
+
+## Validation by change type
+
+Local tests, fixtures, captures, and generated reports are ignored and were removed from version control. `npm test` invokes Node test discovery; a fresh clone does not contain the historical full suite. Use available harnesses deliberately and report unavailable fixtures.
 
 | Change | Appropriate validation |
 | --- | --- |
-| JavaScript/protocol | Run available local Node tests explicitly with `node --test <file>`. The full suite is local-only. |
-| Native data or controls | Feature-specific copied-source/headless harness |
-| Rendering or presentation | Actual graphical fixture with matching source/runtime/settings and visual review |
-| Multiplayer behavior | Unchanged owned original server, real controls, received results and independent exports where applicable |
+| JavaScript/protocol | Relevant local tests with `node --test <file>`; inspect side effects first |
+| Native data/rules/controls | Feature-specific headless/copied-source harness with current pins |
+| Rendering/UI/audio | Graphical/device fixture with matching settings and visual/listening review |
+| Multiplayer | Unchanged owned server, real controls, received results, independent exports where applicable |
 | Interoperability | Original and replacement clients together on the same owned server |
-| Wiki/docs | `npm run build --prefix wiki`, then `npm run check --prefix wiki` |
+| Wiki | `npm run build --prefix wiki`, then `npm run check --prefix wiki` |
+| Markdown | Relative links, heading anchors, command paths, generated-flag consistency |
 
-Use fresh run names. Inspect each harness before running it: a filename containing “test” does not imply socket-free or GPU-free execution. Source, engine, extension and settings pins must match the actual run. Do not patch old pins to make changed sources pass.
+Use fresh names and retain failed receipts. “Test” in a filename does not mean socket-free/GPU-free. Headless timings do not establish playable FPS; a sent packet does not establish server success. See [performance](performance.md).
 
-Keep cold/warm loading, input periods, quiet periods, profiling and menu caps separate. Headless timings, fixture counts and screenshots alone do not establish playable performance.
+## Workspace and historical evidence
 
-## Workspace constraints
+Preserve dirty/staged work, profiles, unrelated processes, and accepted artifacts. Do not rebuild shared DLLs or replace a runtime during a retained session. Public-server login/chat/gameplay remain user-controlled unless authorized for the task. Preserve focus/pointer; use unfocused secondary-monitor fixtures when available and avoid competing GPU work during manual play.
 
-Preserve existing dirty/staged work, accepted artifacts, failed receipts, unrelated processes and saved profiles. Do not rebuild shared native outputs during a retained session or replace a running client automatically.
-
-Automated server tests use owned localhost fixtures. Public-server login, chat and gameplay remain user-controlled unless explicitly authorized for the particular task. Preserve foreground focus and pointer; graphical fixtures should launch unfocused on a discovered secondary monitor when available. Do not run competing GPU workloads during the user's game or manual comparison.
-
-The original executable and analysis databases are read-only inputs. Do not patch or inject into the game.
-
-## Tooling layout
-
-Godot runtime owners live under `godot-client/systems/`. Historical comparison harnesses live under `godot-client/tools/native_parity/` and `godot-client/tools/native-render-gap/`. Local generated evidence archives live under `backups/repo-evidence/` with repository-relative paths and SHA-256 manifests.
-
-## Historical tools
-
-The [documentation archive](archive.md) preserves the exact original paths and bytes. Older seal/checkpoint scripts may intentionally require those original Markdown inputs. Restore the needed notes into an isolated historical source tree when reproducing a checkpoint; do not recreate hundreds of live notes or rewrite a receipt's historical hashes.
-
-Operational test-input notes remain beside their harnesses. Their presence is a reproducibility exception, not a pattern for new documentation.
+Original executables/analysis databases are read-only inputs. Keep generated evidence local with source paths and SHA-256 manifests. Older reports may live under `backups/repo-evidence/`; consult [the archive guide](archive.md). Reproduce old checkpoints in an isolated historical tree with their pinned sources/fixtures. Do not restore old notes over current guides or rewrite receipt hashes for later code.

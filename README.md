@@ -1,102 +1,93 @@
 # NWNAnalog
 
-An independent, multiplayer only Neverwinter Nights: Enhanced Edition client built with native desktop Godot. Its purpose is to make fair client side modding possible while playing alongside unmodified original clients on unchanged original servers. 
+NWNAnalog is an independent multiplayer client for **Neverwinter Nights: Enhanced Edition**. It rebuilds the world and interface in desktop Godot, reads resources from your own installation, and connects to unchanged original servers. The server remains authoritative over gameplay.
 
-**This is not a piracy project. No NWN:EE base game files are included. You need your own legitimate game installation and a valid multiplayer CD key.** NWNAnalog reads the base game resources you already have; it does not supply a copy of the game.
+The project exists to make client-side presentation and controls easier to change: camera tools for screenshots, clearer buff timers, alternative dialogue layouts, and other customization that respects server rules and the information a player is allowed to receive. These are directions for the project; availability varies by feature.
 
-**Multiplayer only for the foreseeable future.** Single-player campaigns (unless you multiplayer host them to just yourself and join with this client) and offline play are not supported and are outside the current development scope.
+**You need a legitimate NWN:EE installation and a valid multiplayer CD key.** This repository supplies client code and tooling. It does not include the original game, base archives, modules, models, textures, audio, or working keys. Server and Workshop content must come from their respective providers.
 
+## Current state
 
-## Development
+Reviewed against the repository and issue tracker on **December 4, 2026**.
 
-This initially started out as something I hand made using Node and Electron. To which, I managed to actually get working, but Three.js was not able to quickly enough deal with unpacking resources, transforming them into a format that it could use and render the world withoug dropping below 30 fps. Due to this, a good portion of the dev process *after* this fact was handed over to AI, much more so when it came to the field of optimizing that code translated into Gadot. 
+The native client is mostly playable, with working paths for server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel. Those paths have different levels of validation; they do not establish complete compatibility with every server or content pack.
 
-Due to my lack of fluency with Gadot, there is a good chance anything that needs to be concerned with CPU frametime issues is not written or even drafted conceptually by me. However, while alot of the code I written has been bastardized by the AI, it does frankly run 10000000% faster and better.
+Recent work includes the verified Core E movement runtime as the normal default, native options with search and save/cancel behavior, browser/vault edge-case completion, dialogue and creature-reveal corrections, armour rendering fixes, and a Windows portable preview with setup, settings import, and Documents backup.
 
-Also, a large portion of the workload here was reverse engineering the ENTIRE rendering flow. From request, to load, to transform, to overlay into finally rendering order and onto the screen. At such a time I feel it proper, I may release a Ghidra debugger file that annotates alot of the static decompiled code for others to potentially bunny hop off of.
+The main remaining areas are connection/world-entry reliability, complete gameplay and interface edge cases, visibility and effects, audio coverage, and consistent loading/frame times in dense scenes. See the [parity guide](docs/parity.md) for implemented features, acceptance gaps, and historical findings.
 
-At this time I use a Linear board, but as those cannot be publicly shared, ticket work and progress can be seen here:
-https://github.com/dripbilliam/NWNClientRewrite/issues
+**Multiplayer is the current scope.** Native offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling are later work. Joining a campaign hosted by the original game is a multiplayer session; it does not provide offline campaign support in NWNAnalog.
 
-## Why this client exists
+## Start the client
 
-The goal is to let players change how their client presents and controls the game, while respecting server rules. Examples of the customization we want to enable include:
+### From a development checkout
 
-- Free cam and noclip detached camera movement, to setup amazing photos.
-- (re)Shaders perhaps?
-- Buff Timer Icons for important things like making sure short term buffs have an obvious and explicit (second) timer for you to watch.
-- ~~Different inventory and bag layouts, organization and interaction, while preserving server authority.~~ (Could not figure out a way to make it pretty without shrinking it to impossible sizes)
-- Alternative dialogue presentation, text layouts and input workflows.
-
-These are examples of the intended modding direction, not a promise that every customization is available today. Fair client side modding must respect server rules and the information the client is allowed to receive. The original server remains authoritative over gameplay outcomes.
-
-## Requirements and game ownership
-
-- Your own legitimate NWN:EE installation containing the base game resources.
-- A valid multiplayer CD key for authentication with original servers.
-- The Windows development tools described below and in the [development guide](docs/development.md).
-
-**No base game files or valid CD keys are provided by this project.** NWNAnalog can read the base game files from the installation you supply. Cloning this repository does not give you a playable copy of NWN:EE or replace game ownership. Server content downloads are separate from the base game and come from the relevant server or content provider.
-
-
-
-## Run
-
-From the repository root in PowerShell 7, start the normal Godot client:
+Use PowerShell 7 from the repository root. The [development guide](docs/development.md#setup-and-launch) explains Windows compiler requirements, native helpers, and the expected game-install layout.
 
 ```powershell
+npm ci
+.\godot-client\tools\setup.ps1
 .\godot-client\join-native.ps1
 ```
 
-On a fresh development checkout, first run `npm ci` and `.\godot-client\tools\setup.ps1`. The default launch uses the verified Core E engine and movement DLL from the prepared workspace. The setup guide explains the standard runtime route for a checkout without that pair. [Development setup](docs/development.md#setup-and-launch)
+The launcher opens the main menu. Choose **Multiplayer** to browse or connect; starting the application does not join a server.
 
-The main menu opens without joining a server. The server browser is available when you choose Multiplayer. Supply your own NWN:EE installation, valid CD key, and required server content.
+Normal gameplay verifies an exact Core E engine and movement DLL from the prepared workspace. Setup builds the separate Standard engine; it does not recreate that accepted Core E pair. If the pair is unavailable, explicitly launch Standard:
 
-- For owned private-server runs and launch flags, see the [native launch guide](godot-client/README.md).
-- To open the legacy Electron/Three.js reference viewer, use `npm start`.
-- To build or run the Windows preview ZIP, see [Portable Windows](PORTABLE-WINDOWS.md#runnable-windows-preview).
+```powershell
+.\godot-client\join-native.ps1 -PerformanceRuntime standard
+```
 
-## Project map
+Native helpers and external build dependencies may still need preparation on a fresh checkout. Follow the [setup checklist and troubleshooting](docs/development.md), rather than treating `npm ci` as a complete installation.
 
-| Area | Entry point |
+### From a portable preview
+
+Extract the entire Windows x64 preview ZIP, open `NWNAnalog.exe`, and use **Settings** to select the supported game installation, its NWN Documents folder, and a writable application data folder. Enter your own key through Login Profiles. The preview bundles its runtime; players do not need Node, Godot, or a checkout.
+
+The [Windows preview guide](PORTABLE-WINDOWS.md#runnable-windows-preview) covers building the ZIP, storage, importing preferences, backup/restore, and remaining release checks. Preview tooling does not establish clean-machine release certification.
+
+## Find your way around
+
+| If you want to… | Read |
 | --- | --- |
-| Documentation | [Topic guides](docs/README.md) |
-| Remaining work | [Playable parity and Linear issues](docs/parity.md) |
-| Public development board | [GitHub Kanban](https://github.com/users/dripbilliam/projects/3) · [Manual sync tool](scripts/linear-project-sync/README.md) |
-| Public tickets | [GitHub Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) |
-| Runtime ownership | [Architecture](docs/architecture.md) |
-| Setup and checks | [Development](docs/development.md) |
-| Native frontend | `godot-client/` |
-| Transitional protocol/services | `electron/`, `src/network_*.js` |
-| Reference Electron/Three.js client | `src/`, `electron/` |
-| Native extensions | [Build reference](godot-client/native/README.md) |
-| Entity inspection API | [Entity API](godot-client/ENTITY-API.md) |
-| Original binary and methods | [Research](docs/research.md) |
-| Static wiki | [Build and preview](wiki/README.md) |
+| Launch locally, choose a runtime, or use an owned test server | [Native launch guide](godot-client/README.md) |
+| Prepare a checkout or diagnose startup | [Development](docs/development.md) |
+| Understand which process owns which behavior | [Architecture](docs/architecture.md) |
+| Find a feature, limitation, or source owner | [Topic guides](docs/README.md) |
+| Review remaining compatibility work | [Playable parity](docs/parity.md) |
+| Understand performance settings and measurement | [Performance](docs/performance.md) · [Generated flags](godot-client/CLIENT-FLAGS.md) |
+| Inspect client-known entities | [Read-only Entity API](godot-client/ENTITY-API.md) |
+| Build native components | [Native build reference](godot-client/native/README.md) |
+| Read the public technical overview | [Wiki](https://dripbilliam.github.io/NWNClientRewrite/) · [Wiki source and preview](wiki/README.md) |
 
-## Current capability and limits
+Public work is visible in [GitHub Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) and the [GitHub project board](https://github.com/users/dripbilliam/projects/3). The [manual Linear sync tool](scripts/linear-project-sync/README.md) explains board maintenance.
 
-**It is at this time mostly playable** 
+## Repository layout
 
-Scoped original server evidence covers server entry, character creation/selection, movement, combat/casting, inventory/equipment, merchants, player trade, chat/dialogue, native menus, server NUI and area/server travel.
+| Directory | Purpose |
+| --- | --- |
+| `godot-client/` | Active Godot application, resource pipeline, UI, rendering, and launch tools |
+| `godot-client/native/` | GDExtensions, helper sources, and engine patches |
+| `electron/` | Multiplayer transport/session services, settings, vault, content integration, and the legacy shell |
+| `src/` | Shared format/protocol modules and the retained Three.js reference client |
+| `scripts/`, `tooling/` | Build, owned-server, research, and maintenance tools |
+| `docs/` | Detailed guides and preserved research history |
+| `wiki/site/` | Static technical wiki published through GitHub Pages |
 
-Remaining work includes visibility/effects/audio, dense scene loading/frame consistency. 
+`npm start` builds and opens the **legacy Electron/Three.js reference viewer**. `npm run dev` and `npm run build` also belong to that frontend. Use `join-native.ps1` for the current client.
 
+## Development background
 
-## What this repository provides
+The project began as a hand-built Node/Electron client. It reached working multiplayer and rendering, but preparing resources and drawing complex worlds through Three.js exposed substantial loading and frame-time limits. The active frontend moved to Godot while retaining the established protocol and content services.
 
-NWNAnalog provides client code, development tools, documentation and research/test evidence. Screenshots and reports may show output from an owned game installation; they do not supply the original game files needed to run it.
-
-**This is not a piracy project or a distribution of NWN:EE.** Original game executables, game archives, modules, models, textures and audio must come from your own installation. You still need to own the game and use a valid multiplayer CD key.
+AI assistance has played a large role in the Godot migration, optimization, and reverse-engineering workflow. Research follows the original pipeline from resource lookup and decoding through animation, UI composition, and draw ordering. The [research guide](docs/research.md) explains the pinned original binary, evidence standards, and limits of decompiled observations.
 
 ## Credits and research references
 
-These projects were used as research/reference material. Thank you to their authors, maintainers and contributors for their work on Neverwinter Nights tooling, engine knowledge and file formats:
+Thank you to the authors, maintainers, and contributors of these projects, which provided research and reference material:
 
-- [Neverwinter.nim](https://github.com/niv/neverwinter.nim), by Bernhard Stoeckner (niv) and contributors: Nim libraries and tools for NWN:EE data files and NWSync. [Upstream MIT license and copyright notice](https://github.com/niv/neverwinter.nim/blob/master/LICENCE).
-- [NWNX:EE Unified](https://github.com/nwnxee/unified), by the NWNX:EE maintainers and contributors: the Neverwinter Nights Extender: Enhanced Edition framework and its engine interfaces. [Upstream GPLv3 license](https://github.com/nwnxee/unified/blob/master/LICENSE).
-- [xoreos](https://github.com/xoreos/xoreos), by the xoreos team and contributors: an open-source reimplementation of BioWare's Aurora engine and its derivatives. [Upstream GPLv3-or-later license](https://github.com/xoreos/xoreos/blob/master/COPYING) and [authors and notices](https://github.com/xoreos/xoreos/blob/master/AUTHORS).
+- [Neverwinter.nim](https://github.com/niv/neverwinter.nim), by Bernhard Stoeckner (niv) and contributors: NWN:EE data formats and NWSync tooling. [MIT license and notices](https://github.com/niv/neverwinter.nim/blob/master/LICENCE).
+- [NWNX:EE Unified](https://github.com/nwnxee/unified): engine interfaces and the NWN Extender framework. [GPLv3 license](https://github.com/nwnxee/unified/blob/master/LICENSE).
+- [xoreos](https://github.com/xoreos/xoreos): an open-source reimplementation of BioWare's Aurora engine and derivatives. [GPLv3-or-later license](https://github.com/xoreos/xoreos/blob/master/COPYING) · [Authors and notices](https://github.com/xoreos/xoreos/blob/master/AUTHORS).
 
-The license links describe the upstream reference projects and preserve a route to their original notices.
-
-
+Those links describe the upstream projects and their notices. Original NWN:EE content remains external and must come from your own installation.

@@ -2,6 +2,8 @@
 
 The replacement reconstructs observable behavior. Decompiled pseudocode does not recover all original types, names, comments or source distinctions.
 
+Reviewed for documentation on **December 4, 2026**. Binary addresses below belong to the pinned research build; they are not portable addresses for every NWN:EE executable.
+
 ## Original target
 
 | Field | Baseline |
@@ -28,4 +30,12 @@ A parser test is not a player action. A sent request is not a server acknowledgm
 
 The [archive manifest](archive/manifest.json) indexes all 990 original Markdown files by original path, title, size, SHA and canonical guide. The [archive reader](archive.md) displays an original note without restoring the file sprawl.
 
-Existing raw JSON reports, original-instruction corpora, source manifests and failed receipts remain in place. The [November parity audit](../evidence/playable-parity-audit-2026-11-09.json) preserves detailed issue evidence and pre-cleanup hashes. A deleted Markdown path in that historical audit is resolved through the archive; its original hash must not be rewritten as if a new summary were the same evidence.
+Generated JSON reports, instruction corpora, source manifests, captures, and failed receipts are local evidence; many were archived under `backups/repo-evidence/` or removed from version control. The November audit was recorded at `evidence/playable-parity-audit-2026-11-09.json`; it is historical input and is not distributed in every checkout. Resolve its old Markdown paths through the archive and preserve their original hashes.
+
+## Follow a behavior through the implementation
+
+Start with a concrete trigger: resource lookup, model load, animation interval, window action, or received message. Identify its caller, initialization inputs, state writes, downstream consumers, and retirement path. A leaf function can explain arithmetic without proving when the normal client calls it.
+
+The [rendering guide](rendering.md) follows native resource preparation through live publication and draw consumers. [Resources and storage](resources.md) follows winning lookup, content identity, cache reuse, and invalidation. The [rig dossier](rig-pipeline/README.md) provides a deeper original/replacement stage comparison. Its measured priorities retain their original source/runtime/workload scope.
+
+For each conclusion, say whether it is observed original behavior, an inference connecting observations, implemented replacement behavior, or an open comparison. Keep original and replacement evidence separate until an actual matched test joins them. A familiar semantic name, matching screenshot, or successful parser does not establish all callers, lifecycle, or multiplayer authority.
