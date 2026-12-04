@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -76,6 +77,10 @@ internal sealed class DocumentsBackup
 
     private readonly BackupControl control;
     private readonly IProgress<BackupProgress> progress;
+    private readonly bool includeNWSync;
+    private readonly bool windowsCopy;
+    private readonly bool showWindowsProgress;
+    private readonly IntPtr owner;
     private readonly byte[] buffer = new byte[ChunkSize];
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly List<DirectoryInfo> directories = new List<DirectoryInfo>();
@@ -85,16 +90,50 @@ internal sealed class DocumentsBackup
     private long totalBytes;
     private int filesCopied;
     private int skippedLinks;
-    private string sourceRoot, excludedBundle, pending;
+    private bool excludedNWSync;
+    private string sourceRoot, excludedBundle, excludedData, pending;
     private StreamWriter log;
 
-    private DocumentsBackup(BackupControl control, IProgress<BackupProgress> progress)
+    private DocumentsBackup(BackupControl control, IProgress<BackupProgress> progress,
+        bool includeNWSync, bool windowsCopy, IntPtr owner, bool showWindowsProgress)
     {
         this.control = control;
         this.progress = progress;
+        this.includeNWSync = includeNWSync;
+        this.windowsCopy = windowsCopy;
+        this.owner = owner;
+        this.showWindowsProgress = showWindowsProgress;
     }
 
-    internal static string Copy(string profile, BackupControl control, IProgress<BackupProgress> progress = null)
+    internal static string Copy(string profile, BackupControl control, IProgress<BackupProgress> progress = null,
+        bool includeNWSync = true, string dataDirectory = null)
+    {
+        return new DocumentsBackup(control, progress, includeNWSync, false, IntPtr.Zero, false)
+            .RunLocked(profile, dataDirectory);
+    }
+
+    internal static string CopyWithWindows(string profile, BackupControl control, IProgress<BackupProgress> progress,
+        bool includeNWSync, IntPtr owner, bool showProgress = true, string dataDirectory = null)
+    {
+        string result = null;
+        Exception failure = null;
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                result = new DocumentsBackup(control, progress, includeNWSync, true, owner, showProgress).RunLocked(profile, dataDirectory);
+            }
+            catch (Exception error) { failure = error; }
+        });
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.IsBackground = true;
+        worker.Start();
+        worker.Join();
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+        return result;
+    }
+
+    private string RunLocked(string profile, string dataDirectory)
     {
         using (var gate = new Mutex(false, @"Local\NWNAnalog.DocumentsBackup"))
         {
@@ -104,8 +143,8 @@ internal sealed class DocumentsBackup
             }
             catch (AbandonedMutexException) { /* The previous launcher stopped and this thread now owns the mutex. */ }
             var thread = GetCurrentThread();
-            bool background = SetThreadPriority(thread, BackgroundBegin);
-            try { return new DocumentsBackup(control, progress).Run(profile); }
+            bool background = !windowsCopy && SetThreadPriority(thread, BackgroundBegin);
+            try { return Run(profile, dataDirectory); }
             finally
             {
                 if (background) SetThreadPriority(thread, BackgroundEnd);
@@ -114,7 +153,7 @@ internal sealed class DocumentsBackup
         }
     }
 
-    private string Run(string profile)
+    private string Run(string profile, string dataDirectory)
     {
         control.Check();
         var selected = Launcher.FullFolder(profile);
@@ -125,11 +164,13 @@ internal sealed class DocumentsBackup
         if (SamePath(source, Path.GetPathRoot(source)) || SamePath(source, bundle))
             throw new IOException("Choose the NWN Documents folder itself.");
 
-        var data = Path.Combine(bundle, "Data");
+        var selectedData = Launcher.FullFolder(dataDirectory ?? Path.Combine(bundle, "Data"));
+        if (Directory.Exists(ExtendedPath(selectedData)) && IsLink(File.GetAttributes(ExtendedPath(selectedData))))
+            throw new IOException("Use a regular Data folder for backups.");
+        var data = ResolveProspectiveDirectory(selectedData);
+        if (SamePath(source, data) || Beneath(source, data))
+            throw new IOException("The app Data folder cannot contain the NWN Documents folder.");
         var backupRoot = Path.Combine(data, "Backups");
-        if (SamePath(source, backupRoot) || Beneath(source, backupRoot) ||
-            (Beneath(backupRoot, source) && !Beneath(bundle, source)))
-            throw new IOException("Choose a Documents folder outside the package's backup folders.");
         foreach (var directory in new[] { data, backupRoot })
         {
             var path = ExtendedPath(directory);
@@ -138,6 +179,7 @@ internal sealed class DocumentsBackup
                 throw new IOException("Use a regular Data\\Backups folder for backups.");
         }
         if (Beneath(bundle, source)) excludedBundle = ExtendedPath(bundle);
+        if (Beneath(data, source)) excludedData = ExtendedPath(data);
 
         var name = "NWN-Documents-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
             + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -151,12 +193,16 @@ internal sealed class DocumentsBackup
             try
             {
                 Scan(new DirectoryInfo(sourceRoot));
-                WriteFiles();
+                CreateDirectories();
+                if (windowsCopy) CopyWindowsFiles();
+                else CopyThrottledFiles();
+                PreserveDirectoryMetadata();
                 control.Check();
                 RecordStatus("Copied");
                 log.Flush();
                 Directory.Move(pending, ExtendedPath(complete));
-                return complete + (skippedLinks == 0 ? "" : "\nSkipped " + skippedLinks + " linked or cloud entries.");
+                return complete + (skippedLinks == 0 ? "" : "\nSkipped " + skippedLinks + " linked or cloud entries.")
+                    + (excludedNWSync ? "\nNWSync cache excluded." : "");
             }
             catch (OperationCanceledException)
             {
@@ -176,10 +222,16 @@ internal sealed class DocumentsBackup
         directories.Add(source);
         foreach (var entry in source.EnumerateFileSystemInfos())
         {
-            // Pace directory work too, so many small files cannot bypass the byte limit.
-            control.Pace(EntryDelayMs);
+            CheckEntry();
             var attributes = entry.Attributes;
-            if (SamePath(ExtendedPath(entry.FullName), excludedBundle)) continue;
+            var entryPath = ExtendedPath(entry.FullName);
+            if (SamePath(entryPath, excludedBundle) || SamePath(entryPath, excludedData)) continue;
+            if (!includeNWSync && (attributes & FileAttributes.Directory) != 0 && SamePath(Relative(entry), "nwsync"))
+            {
+                excludedNWSync = true;
+                log.WriteLine("Excluded " + Relative(entry) + " by backup selection.");
+                continue;
+            }
             if (IsLink(attributes) || (attributes & FileAttributes.Offline) != 0)
             {
                 skippedLinks++;
@@ -200,13 +252,66 @@ internal sealed class DocumentsBackup
         }
     }
 
-    private void WriteFiles()
+    private void CheckEntry()
+    {
+        // Pace directory work too, so many small files cannot bypass the byte limit.
+        if (windowsCopy) control.Check();
+        else control.Pace(EntryDelayMs);
+    }
+
+    private void CreateDirectories()
     {
         foreach (var directory in directories)
         {
-            control.Pace(EntryDelayMs);
+            CheckEntry();
+            VerifyDirectory(directory);
             Directory.CreateDirectory(Path.Combine(pending, Relative(directory)));
         }
+    }
+
+    private void CopyWindowsFiles()
+    {
+        DocumentsShellBackup.Copy(files, file => Path.Combine(pending, Relative(file)),
+            file =>
+            {
+                VerifyDirectory(file.Directory);
+                var attributes = File.GetAttributes(ExtendedPath(file.FullName));
+                var current = new FileInfo(ExtendedPath(file.FullName));
+                if (IsLink(attributes) || (attributes & (FileAttributes.Offline | FileAttributes.Directory)) != 0
+                    || current.Length != file.Length || current.LastWriteTimeUtc != file.LastWriteTimeUtc)
+                    throw new IOException("A source file changed while preparing the backup. Close the original game and try again.\n" + Relative(file));
+                log.WriteLine("Copying " + Relative(file));
+                ReportProgress(Relative(file), 0, file.Length, true);
+            },
+            file =>
+            {
+                var target = Path.Combine(pending, Relative(file));
+                var current = new FileInfo(ExtendedPath(file.FullName));
+                if (current.Length != file.Length || current.LastWriteTimeUtc != file.LastWriteTimeUtc)
+                    throw new IOException("A source file changed during the backup. Close the original game and try again.\n" + Relative(file));
+                CopyMetadata(file, target);
+                bytesCopied += file.Length;
+                filesCopied++;
+                ReportProgress(Relative(file), file.Length, file.Length, true);
+            }, control, owner, showWindowsProgress);
+    }
+
+    private void VerifyDirectory(DirectoryInfo directory)
+    {
+        // Explorer receives only scanned loose files. Do not let a changed
+        // ancestor turn an approved loose path into access through a link.
+        var path = ExtendedPath(directory.FullName);
+        while (!SamePath(path, sourceRoot))
+        {
+            var attributes = File.GetAttributes(path);
+            if (IsLink(attributes) || (attributes & FileAttributes.Offline) != 0 || (attributes & FileAttributes.Directory) == 0)
+                throw new IOException("A source directory changed while preparing the backup.\n" + Relative(directory));
+            path = Path.GetDirectoryName(path);
+        }
+    }
+
+    private void CopyThrottledFiles()
+    {
         foreach (var file in files)
         {
             control.Pace(EntryDelayMs);
@@ -237,9 +342,13 @@ internal sealed class DocumentsBackup
             filesCopied++;
             ReportProgress(relative, copied, file.Length, true);
         }
+    }
+
+    private void PreserveDirectoryMetadata()
+    {
         for (int index = directories.Count - 1; index >= 0; --index)
         {
-            control.Pace(EntryDelayMs);
+            CheckEntry();
             var directory = directories[index];
             CopyMetadata(directory, Path.Combine(pending, Relative(directory)));
         }
@@ -308,6 +417,18 @@ internal sealed class DocumentsBackup
     {
         if (absolute.StartsWith(@"\\?\")) return absolute;
         return absolute.StartsWith(@"\\") ? @"\\?\UNC\" + absolute.Substring(2) : @"\\?\" + absolute;
+    }
+
+    // A new Data directory can be under an existing directory alias. Resolve
+    // its existing parent before testing source containment or creating anything.
+    private static string ResolveProspectiveDirectory(string directory)
+    {
+        if (Directory.Exists(ExtendedPath(directory))) return ResolveDirectory(directory);
+        if (File.Exists(ExtendedPath(directory))) throw new IOException("The app Data path is an existing file.");
+        string parent = Path.GetDirectoryName(directory);
+        if (string.IsNullOrEmpty(parent) || SamePath(parent, directory))
+            throw new IOException("The app Data drive is unavailable.");
+        return Path.Combine(ResolveProspectiveDirectory(parent), Path.GetFileName(directory));
     }
 
     // Resolve directory aliases before testing containment so junctions cannot put the copy inside itself.

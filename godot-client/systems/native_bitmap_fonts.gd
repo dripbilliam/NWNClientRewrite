@@ -7,6 +7,7 @@ const Metrics=preload("res://systems/native_data/bitmap_font.gd")
 const Binary=preload("res://systems/native_data/binary_data.gd")
 const TextEncoding=preload("res://systems/native_data/native_text_encoding.gd")
 const TtfHeight=preload("res://systems/native_data/ttf_pixel_height.gd")
+const BITMAP_FILTER_GROUP := &"native_bitmap_font_controls"
 var assets
 var catalog
 var ttf_pixel_height_enabled:=false # Read once by configure; ordinary owners keep the existing method.
@@ -105,6 +106,25 @@ func publish(name: String) -> void:
 		else: stats.stale+=1
 		bindings.erase(id)
 	loaded.emit(name)
+static func bitmap_filter_for_scale(scale: float) -> CanvasItem.TextureFilter:
+	# Keep the authored glyph texels crisp at whole-pixel scales. When the
+	# window scales the canvas fractionally, nearest produces stepped strokes.
+	if is_finite(scale) and not is_equal_approx(scale, roundf(scale)):
+		return CanvasItem.TEXTURE_FILTER_LINEAR
+	return CanvasItem.TEXTURE_FILTER_NEAREST
+
+static func refresh_bitmap_control(control: Control) -> void:
+	if not is_instance_valid(control) or not control.has_meta("native_bitmap_style"): return
+	var window: Window = control.get_window() if control.is_inside_tree() else null
+	control.texture_filter = bitmap_filter_for_scale(window.content_scale_factor if is_instance_valid(window) else 1.0)
+
+static func refresh_bitmap_window(window: Window) -> void:
+	if not is_instance_valid(window) or not window.is_inside_tree(): return
+	var filter := bitmap_filter_for_scale(window.content_scale_factor)
+	for node in window.get_tree().get_nodes_in_group(BITMAP_FILTER_GROUP):
+		if node is Control and not node.is_queued_for_deletion() and node.has_meta("native_bitmap_style") and node.get_window() == window:
+			node.texture_filter = filter
+
 func apply(control: Control,name: String) -> void:
 	var font: FontFile=fonts[name]; var height:=maxi(1,roundi(float(metrics[name].height)))
 	control.set_meta("native_font_applied",name)
@@ -114,13 +134,20 @@ func apply(control: Control,name: String) -> void:
 	else: control.add_theme_font_override("font",font); control.add_theme_font_size_override("font_size",height)
 	if metrics[name].mode=="bitmap":
 		if not control.has_meta("native_bitmap_style"):
-			control.set_meta("native_bitmap_style",{"filter":control.texture_filter,"outline":control.get_theme_constant("outline_size") if control.has_theme_constant("outline_size") else 0,"shadow_x":control.get_theme_constant("shadow_offset_x") if control.has_theme_constant("shadow_offset_x") else 0,"shadow_y":control.get_theme_constant("shadow_offset_y") if control.has_theme_constant("shadow_offset_y") else 0,"shadow_color":control.get_theme_color("font_shadow_color") if control.has_theme_color("font_shadow_color") else Color.TRANSPARENT})
-		control.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+			var refresh_on_enter := refresh_bitmap_control.bind(control)
+			control.set_meta("native_bitmap_style",{"filter":control.texture_filter,"outline":control.get_theme_constant("outline_size") if control.has_theme_constant("outline_size") else 0,"shadow_x":control.get_theme_constant("shadow_offset_x") if control.has_theme_constant("shadow_offset_x") else 0,"shadow_y":control.get_theme_constant("shadow_offset_y") if control.has_theme_constant("shadow_offset_y") else 0,"shadow_color":control.get_theme_color("font_shadow_color") if control.has_theme_color("font_shadow_color") else Color.TRANSPARENT,"refresh_on_enter":refresh_on_enter})
+			control.add_to_group(BITMAP_FILTER_GROUP)
+			control.tree_entered.connect(refresh_on_enter)
+		refresh_bitmap_control(control)
 		control.add_theme_constant_override("outline_size",0); control.add_theme_constant_override("shadow_offset_x",0); control.add_theme_constant_override("shadow_offset_y",0); control.add_theme_color_override("font_shadow_color",Color.TRANSPARENT)
 	else: restore_bitmap_style(control)
 func restore_bitmap_style(control: Control) -> void:
 	if not control.has_meta("native_bitmap_style"): return
 	var original: Dictionary=control.get_meta("native_bitmap_style"); control.remove_meta("native_bitmap_style")
+	control.remove_from_group(BITMAP_FILTER_GROUP)
+	var refresh_on_enter: Callable = original.refresh_on_enter
+	if control.tree_entered.is_connected(refresh_on_enter):
+		control.tree_entered.disconnect(refresh_on_enter)
 	control.texture_filter=int(original.filter); control.add_theme_constant_override("outline_size",int(original.outline)); control.add_theme_constant_override("shadow_offset_x",int(original.shadow_x)); control.add_theme_constant_override("shadow_offset_y",int(original.shadow_y)); control.add_theme_color_override("font_shadow_color",original.shadow_color)
 func fail(name: String,reason: String) -> void:
 	failed[name]=reason; pending.erase(name)

@@ -4,6 +4,39 @@ const KINDS=["raw-world-begin","raw-world-chunk","raw-world-end","ui-protocol","
 static func message_kind(kind: String) -> String:
 	return kind if kind in KINDS else "other"
 
+const SpeechScope=preload("res://systems/native_data/overhead_speech_scope.gd")
+
+static func ui_message_kind(message: Dictionary) -> String:
+	var kind: Variant = message.get("kind")
+	match kind:
+		"server-speech":
+			var channel: Variant = message.get("channel")
+			return "server-speech-system" if SpeechScope.integer(channel, 5, 15) and int(channel) in [5, 15] else "server-speech-other"
+		"combat-feedback":
+			return "script-floating" if SpeechScope.integer(message.get("type"), 93, 94) else "combat-feedback"
+		"spell-feedback", "skill-feedback", "counterspell-feedback", "damage-feedback", "attack-feedback", "initiative-feedback", "inventory-result", "examine", "native-action-result":
+			return kind
+		"dialog-entry", "dialog-replies", "dialog-selected", "dialog-close", "dialog-error":
+			return "dialog"
+		"nui-create", "nui-destroy", "nui-binds", "nui-layout":
+			return "nui"
+		"barter-start", "barter-close", "barter-lock", "barter-accept", "barter-reject":
+			return "barter"
+		"inventory-ack", "inventory-command-result", "inventory-window-status":
+			return "inventory-follow-up"
+		"store-open", "store-close", "store-transaction":
+			return "store"
+		"custom-token", "tlk-overrides":
+			return "text-overrides"
+		"gui-panel-access-event":
+			return "panel-access"
+		"level-up-classes", "level-up-available", "level-up-result":
+			return "level-up"
+		"dm-area-debug-info":
+			return "dm-debug"
+		_:
+			return "other"
+
 const OUTGOING_ENCODE_LABELS := {
 	"observed": ["protocol_encode_observed_ms", "count_protocol_encode_observed", "protocol_encoded_observed_bytes"],
 	"drive": ["protocol_encode_drive_ms", "count_protocol_encode_drive", "protocol_encoded_drive_bytes"],

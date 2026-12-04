@@ -92,9 +92,11 @@ func build() -> void:
 		# active Sound button. Direct original-window comparison remains open.
 		if entry.get("model_deleted_after_init",false): continue
 		var button: Button=frame.create_button(entry,stage,models); buttons[tag]=button
-		if kind=="options_main" and tag in ["loadbutton","savebutton"]:
-			button.tooltip_text="Available only when the client hosts the game."
 		var caption: Label=frame.button_caption(button,caption_text(entry)); captions[tag]=caption
+		if authority_only(tag):
+			button.focus_mode = Control.FOCUS_NONE
+			button.tooltip_text = entry.applicability_reason
+			continue
 		button_capture.bind(button,button_admitted.bind(tag))
 		button.button_down.connect(button_down.bind(tag))
 		button.pressed.connect(func():invoke(tag))
@@ -122,10 +124,15 @@ func set_context(value: Array,availability: Dictionary,caption_colors: Dictionar
 	if scope==value and enabled==availability and colors==caption_colors: return
 	if scope!=value: revision+=1; cancel_confirmation()
 	scope=value.duplicate(); enabled=availability.duplicate(); colors=caption_colors.duplicate(); refresh()
+func authority_only(tag: String) -> bool:
+	return definition.entries[tag].get("applicability", "") in ["host_only", "singleplayer_only"]
+
 func refresh() -> void:
 	if not layout_ready or closed: return
 	for tag in buttons:
-		var button: Button=buttons[tag]; button.disabled=not bool(enabled.get(tag,false))
+		var button: Button=buttons[tag]
+		# Esc keeps its fixed stock slots for disabled host actions.
+		button.disabled = authority_only(tag) or not bool(enabled.get(tag, false))
 		captions[tag].add_theme_color_override("font_color",colors.get(tag,Color(0.5,0.5,0.5,1) if button.disabled else Color.WHITE))
 func button_admitted(tag: String) -> bool:
 	return not closed and layout_ready and is_visible_in_tree() and menu_admitted() and buttons.has(tag) and not buttons[tag].disabled

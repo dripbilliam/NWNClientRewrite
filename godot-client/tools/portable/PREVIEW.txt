@@ -1,36 +1,40 @@
 NWNAnalog portable preview for Windows x64
+Game runtime: @PORTABLE_RUNTIME@
 
-Extract the entire folder and double-click NWNAnalog.exe. The first-run
-window asks for the supported Neverwinter Nights installation and its
-Documents folder. The original game must already be installed. The ZIP
-contains no original game assets or saved login credentials.
+Extract the full folder and double-click NWNAnalog.exe. The launcher offers
+Play, Settings, Back Up, and Exit. Settings detects the supported Neverwinter
+Nights installation and its Documents folder when possible. Browse to choose
+either one and set a separate writable Data folder if needed. The software
+uses your existing game installation and your own multiplayer CD key.
 
-Select "Back up NWN Documents before starting" to make a first-run copy.
-Close the original game first so its files are consistent. Find completed
-copies in Data\Backups. Copies run in the background at 8 MiB/s by default.
-Adjust the speed before or during a backup. The window shows overall and
-current-file progress, with Pause, Resume and Cancel controls. Each source
-filename is recorded in the adjacent backup log. A .partial folder marks
-an incomplete or canceled attempt.
-The backup includes hidden files and empty folders. Linked and offline
-cloud entries are skipped and reported in the backup log.
-If this package is inside NWN Documents, the complete package folder
-is excluded from the backup.
+Back Up copies the selected NWN Documents folder into Backups in the configured
+Data folder. Close the original game first so its files are consistent.
+File Explorer copy is selected by default and shows the Windows copy progress.
+Choose Quiet Copy to cap disk throughput (1–64 MiB/s, starting at 8 MiB/s)
+and use the launcher's Pause, Resume, and Cancel controls. Quiet Copy lists the
+current file and writes the files copied to its backup log.
 
-Run a new copy from Client Options > Interface > Back up NWN Documents,
-or hold Shift while starting NWNAnalog.exe to open launcher Settings.
-Use a folder with enough free disk space for the full profile and caches.
-To restore, exit both clients and copy the files you need from a finished
-backup using Explorer.
+Include NWSync cache is off by default. Turn it on for a backup that also
+copies the installed server-content cache. Completed copies have a final
+folder name. An incomplete or canceled copy retains its .partial suffix.
+Backups exclude the package and the selected Data folder when nested inside
+NWN Documents, and skip linked and offline cloud files.
 
-The preview starts with a fresh profile and keeps its data in Data.
-Enter the CD key through Login Profiles if you need multiplayer access.
-Moving the folder to a different Windows account can require key re-entry.
-If the original installation moved, hold Shift to choose its new folder.
-This build needs a writable extracted folder, .NET Framework 4.6.2 or newer and
-a Vulkan driver. Startup and host errors are logged under Data\logs.
+Open the same backup panel later from the launcher or from Client Options >
+Interface > Back up NWN Documents. For a restore, exit both clients and copy
+the files you need from a completed backup using File Explorer.
 
-This example uses the existing gameplay client and a bundled Node host.
-Its Godot project is staged as runtime files. It needs no checkout,
-Electron install, or system Node. This is a preview for local evaluation.
-Native and third-party component versions are recorded in manifest.json.
+If you already use NWNAnalog on this PC, open Settings and choose Import
+Existing NWNAnalog Settings. Pick game preferences and saved logins separately.
+Each category is imported once per Data folder. The importer backs up replaced
+portable preferences and retains existing portable logins. Compatible CD keys
+stay Windows-protected for the same account. Legacy keys require re-entry.
+
+Enter your CD key through Login Profiles. A different Windows account can
+require key re-entry. Use Settings again if you move the original game or
+Documents folder. The client logs startup errors under logs in the selected
+Data folder. A supported Vulkan driver and .NET Framework 4.6.2 or newer
+are required. The bundled Node runtime runs the multiplayer host.
+
+Launcher background by David Diliberto.
+https://dribbble.com/shots/3788063-graphic-design-is-my-passion

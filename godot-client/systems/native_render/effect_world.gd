@@ -13,6 +13,7 @@ const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd"
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
 const ACTOR_PROGRAM_TOUCHED := &"native_actor_program_touched"
+const TYPE5_STOP_RECEIPT := &"native_type5_stop_receipt"
 signal native_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int)
 var reuse_selection_inputs:=not OS.get_cmdline_user_args().has("--effect-inputs=reference")
 var type_scoped_phase_selection := true
@@ -168,23 +169,80 @@ func _write_effect_highlight(actor_id: int,instance: Node3D,value: Variant) -> D
 		return {"available":false,"reason":"Current effect target has no admitted highlight owner"}
 	return {"available":true}
 
-func _effect_renderer_target(effect_id: int,actor_id: int,token: int) -> Dictionary:
+func _effect_renderer_target(effect_id: int,actor_id: int,token: int,allow_predecessor: bool=false) -> Dictionary:
 	if closed or not entries.has(effect_id) or not _bound(entries[effect_id]):return {"available":false,"reason":"Effect lifetime retired"}
 	var effect_entry: Dictionary=entries[effect_id]
 	if int(effect_entry.actor)!=actor_id or int(effect_entry.privateToken)!=token:return {"available":false,"reason":"Alpha target does not match owning effect"}
 	var instance:=host(actor_id,token)
-	if not is_instance_valid(instance) or token!=0 or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Current target model is not admitted"}
+	if not is_instance_valid(instance) or token!=0 or not world.desired.has(actor_id):return {"available":false,"reason":"Current target model is not admitted"}
+	var installed_key:=str(world.installed.get(actor_id,""))
+	var desired_key:=str(world.desired[actor_id].key)
+	var predecessor:=installed_key!=desired_key
+	if predecessor and (not allow_predecessor or not _alpha_predecessor(effect_entry,instance,installed_key)):return {"available":false,"reason":"Current target model is not admitted"}
 	if instance.get("retired")==true:return {"available":false,"reason":"Effect renderer is retired"}
-	return {"available":true,"instance":instance,"entry":effect_entry}
+	return {"available":true,"instance":instance,"entry":effect_entry,"installed_key":installed_key,"desired_key":desired_key,"predecessor":predecessor,"alpha_lease":effect_entry.get("alpha_lease")}
+
+func _alpha_predecessor(entry: Dictionary,instance: Node3D,installed_key: String) -> bool:
+	# An existing program can keep publishing to its proven body while the
+	# desired costume waits. Starting or rebinding still needs current art.
+	var lease: Variant=entry.get("alpha_lease")
+	return lease!=null and not installed_key.is_empty() and not instance.is_queued_for_deletion() \
+		and entry.get("binding")==instance and lease.model==instance \
+		and lease.key==installed_key and records[int(entry.id)].has("presentation_lifetime")
+
+func _alpha_target_current(effect_id: int,actor_id: int,token: int,target: Dictionary) -> bool:
+	var instance: Node3D=target.instance
+	var entry: Dictionary=target.entry
+	if closed or not is_instance_valid(instance) or not is_same(entries.get(effect_id),entry) or not _bound(entry) or host(actor_id,token)!=instance or instance.get("retired")==true or not world.desired.has(actor_id):
+		return false
+	var installed_key:=str(world.installed.get(actor_id,""))
+	return installed_key==target.installed_key and str(world.desired[actor_id].key)==target.desired_key \
+		and (not target.predecessor or (is_same(entry.get("alpha_lease"),target.alpha_lease) and _alpha_predecessor(entry,instance,installed_key)))
 
 func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
-	var target:=_effect_renderer_target(effect_id,actor_id,token)
+	return _publish_alpha_commands(effect_id,actor_id,token,commands,false)
+
+func update_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	return _publish_alpha_commands(effect_id,actor_id,token,commands,false,true)
+
+func stop_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	var entry: Variant=entries.get(effect_id)
+	var lease: Variant=entry.get("alpha_lease") if entry is Dictionary else null
+	var result:=_publish_alpha_commands(effect_id,actor_id,token,commands,true)
+	# A later phase must earn its own lease through ordinary publication.
+	# A reentrant replacement can already have received a different lease.
+	if lease!=null and int(entry.actor)==actor_id and int(entry.privateToken)==token and is_same(entries.get(effect_id),entry) and is_same(entry.get("alpha_lease"),lease):
+		_record_type5_stop_receipt(entry,lease,result)
+		entry.erase("alpha_lease")
+	return result
+
+func _record_type5_stop_receipt(entry: Dictionary,lease: Dictionary,result: Dictionary) -> void:
+	if closed or not is_instance_valid(world) or world.get("closed")==true or world.get("retiring")==true or int(entry.privateToken)!=0:
+		return
+	var actor_id:=int(entry.actor)
+	var instance: Variant=lease.model
+	# A failed stop can still explain opacity on this exact incumbent.
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired")==true or host(actor_id)!=instance:
+		return
+	var wanted: Dictionary=world.desired.get(actor_id,{})
+	var lifetime: Variant=records.get(int(entry.id),{}).get("presentation_lifetime")
+	if not PresentationLifetime.matches(wanted.get("object",{}),lifetime) or (not lifetime[0][1] and not lifetime[1][1]):
+		return
+	instance.set_meta(TYPE5_STOP_RECEIPT,{
+		"effect_id":int(entry.id),"visual_id":int(entry.visual),"target_id":actor_id,
+		"outcome":"published" if result.available else "rejected","reason":str(result.get("reason","")),
+		"installed_matches_desired":world.installed.has(actor_id) and world.installed[actor_id]==wanted.get("key"),
+		"presentation_lifetime":lifetime.duplicate(true)
+	})
+
+func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array,stopping: bool,updating: bool=false) -> Dictionary:
+	var target:=_effect_renderer_target(effect_id,actor_id,token,stopping or updating)
 	if not target.available:return target
 	var instance: Node3D=target.instance
 	var effect_entry: Dictionary=target.entry
 	var model_indices: Array=instance.call("renderer_alpha_model_indices") if instance.has_method("renderer_alpha_model_indices") else [0]
 	for command in commands:
-		if closed or not entries.has(effect_id) or not is_same(entries[effect_id],effect_entry) or not _bound(effect_entry) or host(actor_id,token)!=instance or instance.get("retired")==true or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Target changed during alpha publication"}
+		if not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
 		var accepted:=true
 		match str(command.kind):
 			"set_alpha":
@@ -204,7 +262,7 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 				# each call 765c80 after updating the fade block.
 				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
 				accepted=instance.has_method("set_presentation_draw_enabled") and instance.call("set_presentation_draw_enabled",bool(command.value),model_indices)
-				if accepted and not closed and world.instances.get(actor_id)==instance:
+				if accepted and _alpha_target_current(effect_id,actor_id,token,target):
 					native_reveal_written.emit(actor_id,lifetime,instance,&"immediate765c80",int(bool(command.value)))
 			"set_blocked":
 				_mark_actor_program_touched(instance)
@@ -214,6 +272,12 @@ func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> 
 			"refresh_visibility":pass # The mesh gate above retains root/selection membership.
 			_:accepted=false
 		if not accepted:return {"available":false,"reason":"Unsupported native alpha command: "+str(command.kind)}
+		var lease: Variant=effect_entry.get("alpha_lease")
+		var binding_changed: bool=not stopping and not target.predecessor and command.kind!="refresh_visibility" \
+			and (lease==null or lease.model!=instance or lease.key!=target.installed_key)
+		if (stopping or target.predecessor or binding_changed) and not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
+		if binding_changed:
+			effect_entry.alpha_lease={"model":instance,"key":target.installed_key}
 	return {"available":true,"attachment_scope":"base model; child propagation remains explicit","scene_detach_parity":false}
 func retire_actor_gore_profile(actor_id: int) -> void:
 	if not actor_gore_profiles.has(actor_id): return

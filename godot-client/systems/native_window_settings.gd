@@ -6,6 +6,7 @@ signal msaa_changed
 signal video_applied(accepted: bool)
 const Policy=preload("res://systems/native_data/video_options_layout.gd")
 const DisplayBackend=preload("res://systems/native_data/window_display_backend.gd")
+const BitmapFonts=preload("res://systems/native_bitmap_fonts.gd")
 const WINDOW_MODE_NAMES := ["exclusive", "borderless", "windowed"]
 enum { EXCLUSIVE, BORDERLESS, WINDOWED }
 const WINDOW_MODE_DEFAULT := WINDOWED
@@ -376,7 +377,11 @@ func apply_scale(value: float,persist: bool=false) -> bool:
 	# scale. Canvas Items keeps the 3D target at the physical window resolution.
 	if window.content_scale_mode!=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS: window.content_scale_mode=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	if window.content_scale_size!=window.size: window.content_scale_size=window.size
-	if window.content_scale_factor!=applied_scale: window.content_scale_factor=applied_scale
+	if window.content_scale_factor != applied_scale:
+		var old_filter := BitmapFonts.bitmap_filter_for_scale(window.content_scale_factor)
+		window.content_scale_factor = applied_scale
+		if old_filter != BitmapFonts.bitmap_filter_for_scale(window.content_scale_factor):
+			BitmapFonts.refresh_bitmap_window(window)
 	if persist: commit()
 	applies+=1; changed.emit(); return true
 func window_resized() -> void:
