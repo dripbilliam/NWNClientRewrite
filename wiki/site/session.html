@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How NWNAnalog gets from the launcher to a playable, server-authoritative world.">
+  <meta name="description" content="From browser selection and server admission to canonical state, native publication, and responsive movement.">
   <title>Session, loading, and movement · NWNAnalog Wiki</title>
   <link rel="stylesheet" href="assets/wiki.css">
   <script defer src="assets/wiki.js"></script>
@@ -17,6 +17,7 @@
         <a href="index.html">Overview</a>
         <a href="session.html" aria-current="page">Session & world</a>
         <a href="rendering.html">Rendering</a>
+        <a href="storage.html">Storage &amp; caches</a>
         <a href="interface.html">Interface</a>
       </nav>
       <div class="search" role="search" id="site-search" hidden>
@@ -33,54 +34,38 @@
   <div class="layout">
     <main id="main" tabindex="-1">
       <article>
-        <header class="page-intro">
-          <h1>Session, loading, and movement</h1>
-          <p>How NWNAnalog gets from the launcher to a playable, server-authoritative world.</p>
-        </header>
-
-        <section id="session">
-          <h2>Session boundary</h2>
-          <p>The normal launcher verifies the accepted Core E engine and movement DLL. A hidden Electron bootstrap opens Windows-protected settings. The Node host owns transport, admission, canonical replication, and content downloads. This keeps the established multiplayer protocol in place while Godot consumes admitted state and sends typed requests.</p>
-          <p>Full and delta frames are ordered. Connection, area generation, catalog, and actor lifetime fence asynchronous work across travel and reconnect. The server decides action outcomes, inventory, and progression.</p>
-          <p class="source">Source <code>godot-client/join-native.ps1</code> · <code>godot-client/tools/accepted-core-e-movement.json</code> · <code>electron/network_peer.mjs</code> · <code>electron/network_game_session.mjs</code> · <code>godot-client/systems/bridge_frames.gd</code></p>
-        </section>
-
-        <section id="resources">
-          <h2>Resource resolution</h2>
-          <p>A session catalog combines installed archives, loose and Workshop content, and admitted NWSync resources with explicit precedence. Decode and preparation use the winning resource name and type. The NWSync store validates manifest and blob identities. A resident installed manifest index can be reused while its source identity and generation still match, saving another export and decode on entry.</p>
-          <div class="evidence">
-            <h3>Stock evidence</h3>
-            <p>Resource registration <code>0x1401947b0</code>, insertion <code>0x14018e330</code>, and lookup <code>0x14018ffb0</code> show a shared resource-manager boundary. NWNAnalog precomputes winner bindings in its catalog to amortize the ordered source lookup.</p>
-          </div>
-          <p class="source">Source <code>godot-client/systems/native_data/session_catalog.gd</code> · <code>godot-client/systems/native_data/nwsync_store.gd</code> · Stock map <code>docs/resources.md</code></p>
-        </section>
-
-        <section id="streaming">
-          <h2>World publication</h2>
-          <p>Terrain, objects, and creatures have separate streams. Workers prepare original assets and the scene thread publishes the prepared pieces. Player-ready admission and background completion are separate, so distant work can finish after entry. The pending appearance schedule updates on receive and removal and sorts by proximity when inputs change. This avoids rescanning every entity whenever publication needs another batch.</p>
-          <p class="source">Source <code>godot-client/systems/native_render/area_stream.gd</code> · <code>object_stream.gd</code> · <code>creature_stream.gd</code> · <code>base_stream_schedule.gd</code></p>
-        </section>
-
-        <section id="movement">
-          <h2>Movement prediction</h2>
-          <p>Held input previews movement against resident walkmesh and indexed collision candidates. The broad phase limits geometry checks to the relevant path. Clearance, path playback, and reconciliation remain separate so local responsiveness can coexist with authoritative server correction.</p>
-          <div class="evidence">
-            <h3>Stock evidence</h3>
-            <p>The stock held-input tick <code>0x1406f1e40</code>, local planner <code>0x1406ea9e0</code>, and path installer <code>0x14080b0d0</code> are distinct stages. The client follows that split. Exact timing and collision behavior require route-specific comparison.</p>
-          </div>
-          <p class="source">Source <code>godot-client/systems/keyboard_drive.gd</code> · <code>godot-client/systems/native_render/drive_collision_indexed.gd</code> · <code>stock_world_drive.gd</code> · Stock notes <code>stock-multiplayer-movement/client-input-and-prediction.md</code></p>
-        </section>
-      </article>
+<header class="page-intro"><h1>Session, loading, and movement</h1><p>From browser selection and server admission to canonical state, native publication, and responsive movement.</p><p>Reviewed December 4, 2026.</p></header>
+<section id="session"><h2>Session boundary</h2>
+<p>The launcher resolves the runtime and opens the main menu. Multiplayer selects an address/server, authenticates, applies password/key and vault policy, admits required content, and selects or creates a character. A successful request send is not server acknowledgment.</p>
+<p>Node owns the original-server peer/session and canonical state. An authenticated loopback bridge connects the host to Godot. Development's hidden Electron process brokers settings, while portable uses its private Node bootstrap and DPAPI helper. Rendering and resource preparation remain native in both.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/electron/network_peer.mjs">peer</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/electron/network_game_session.mjs">session</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/tools/native-session-host.cjs">host</a></p>
+</section>
+<section id="vault"><h2>Browser, characters, and recovery</h2>
+<p>The supported player browser/vault edge-case scope is complete: game-type/advanced filtering, details/password/status, row activation, local/server/Workshop rules, bounded changed-file handling, permitted deletion, rejection, content failure, and reconnect have scoped evidence.</p>
+<p>Preview and Play stay tied to the displayed file or saved revision. Server-vault policy rejects inappropriate local choices. Retired callbacks cannot replace a newer selection/rejection. Existing-character Customize, creator class coverage, DM tools, and general connection reliability remain separate.</p>
+<p>Intermittent entry disconnects/stalls still need diagnosis. A later successful retry does not explain the original close owner. The expanded handoff-proof capture failure from November was fixed; it should not remain listed as a current blocker.</p>
+<p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/evidence/nwn-40-completion.md">browser/vault completion</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/characters.md">characters</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/networking.md">reliability and transfer scope</a></p>
+</section>
+<section id="resources"><h2>Resource resolution</h2>
+<p>A catalog combines installed archives, active session content, enabled Workshop inputs, loose directories, and admitted NWSync. Numeric priority and type-restricted rules select the winner. Process/disk caches reuse valid bytes/data after that decision; they cannot select another server's copy by name alone.</p>
+<p>Installed SQLite NWSync stays a separate read-only source. App downloads, verified raw bytes, decoded memory, prework, and uploaded resources have different identities/lifetimes. <a href="storage.html">The storage article</a> follows each tier and its invalidation.</p>
+<div class="evidence"><h3>Stock resource boundary</h3><p>Registration <code>0x1401947b0</code>, insertion <code>0x14018e330</code>, and lookup <code>0x14018ffb0</code> describe the shared original resource-manager boundary in the pinned build.</p></div>
+</section>
+<section id="streaming"><h2>World publication and travel</h2>
+<p>Full/delta frames and ACKs are ordered. Reset requires a fresh full frame before dependent deltas. Connection, area generation, catalog, and actor/disclosure identity fence both received work and asynchronous preparation.</p>
+<p>Terrain, objects, and creatures prepare through separate streams. Workers decode; scene owners publish incrementally. Player-ready admission differs from complete scenery. Cooperative budgets do not preempt indivisible mesh/material/shader work.</p>
+<p>Travel retires old staged work and instances, accepts a new catalog/world scope, and retains only valid connection-level state. Direct A→B→A evidence does not automatically cover cancellation, unavailable destinations, retry, or every continuity field.</p>
+<p class="source">Read <a href="rendering.html#publication">publication details</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/networking.md">replication and travel</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/ENTITY-API.md">read-only accepted state</a></p>
+</section>
+<section id="movement"><h2>Movement prediction</h2>
+<p>Held input previews movement against resident walkmesh and indexed collision candidates. Broad-phase selection narrows geometry work; clearance, planning/path installation, playback, and received corrections remain separate. Click movement has a different control route.</p>
+<p>Keep server coordinates, predicted position, and displayed support height distinct. Transformed/overlapping surfaces, door state, movement category, and latency all matter. A bridge fixture or fast preview is not full original-server movement acceptance.</p>
+<div class="evidence"><h3>Stock stages</h3><p>Held-input tick <code>0x1406f1e40</code>, local planner <code>0x1406ea9e0</code>, and path installer <code>0x14080b0d0</code> are distinct original stages. Route-specific comparison establishes timing/collision equivalence.</p></div>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/keyboard_drive.gd">keyboard drive</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/drive_collision_indexed.gd">indexed collision</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/gameplay.md">gameplay guide</a></p>
+</section>
+</article>
     </main>
-    <aside class="page-outline">
-      <nav aria-label="On this page">
-        <p>On this page</p>
-        <a href="#session">Session boundary</a>
-        <a href="#resources">Resource resolution</a>
-        <a href="#streaming">World publication</a>
-        <a href="#movement">Movement prediction</a>
-      </nav>
-    </aside>
+    <aside class="page-outline"><nav aria-label="On this page"><p>On this page</p><a href="#session">Session boundary</a><a href="#vault">Browser, characters, and recovery</a><a href="#resources">Resource resolution</a><a href="#streaming">World publication and travel</a><a href="#movement">Movement prediction</a></nav></aside>
   </div>
   <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
 </body>

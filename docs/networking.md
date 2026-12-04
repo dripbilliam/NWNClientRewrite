@@ -1,29 +1,47 @@
 # Networking and multiplayer
 
-Original-client interoperability on unchanged original servers is the acceptance target. Protocol services remain transitional JavaScript; native Godot owns presentation and UI.
+The target is interoperability with unchanged original NWN:EE servers. JavaScript retains transport/authentication, admission, canonical replication, and downloads. Godot owns presentation, controls, and preparation. Reviewed on **December 4, 2026**.
 
-## Main owners
+## Menu to admission
 
-`electron/network_peer.mjs` owns the peer and reliable/encrypted transport. `electron/network_game_session.mjs` owns admission, requests and canonical state. `src/network_game_messages.js` decodes server messages. The native session host forwards scoped data into `native_session_world.gd`.
+Launching opens the menu without joining. Multiplayer handles browser/address selection, password/key policy, content, local/server vaults, characters, and world admission.
 
-A sent request is not an acknowledgment. Preserve original message order, build-specific fields, bounds and failure behavior. Unsupported-message diagnostics require classification against an actual player scenario; not every protocol number is necessarily required.
+| Owner | Responsibility |
+| --- | --- |
+| [network_peer.mjs](../electron/network_peer.mjs) | Authentication, encrypted peer transport, reliability |
+| [network_game_session.mjs](../electron/network_game_session.mjs) | Session, requests, canonical received state |
+| [network_game_messages.js](../src/network_game_messages.js) | Server-message decoding |
+| [native-session-host.cjs](../godot-client/tools/native-session-host.cjs) | Browser/lobby/services, processes, native bridge |
+| [native_session_world.gd](../godot-client/native_session_world.gd) | Native frames, menus, entry/travel/retirement |
 
-World delivery includes full/delta ordering, ACKs and actor/disclosure lifetimes. Reject deltas after reset until a full snapshot has been accepted. Retired connections, catalogs and raw frames must not affect the current session.
+A successful send is not acknowledgment. Preserve message order, widths, bounds, rejection, and correlation. Content failures must remain visible/cancellable.
 
-## What is established
+## Browser and vault completion
 
-Encrypted original-server admission, character selection, replicated worlds and many actual action outcomes have scoped owned-server evidence. Direct-route A→B→A transfer has accepted original character downloads/uploads, arrival waypoints, fresh catalogs and native retirement. Those results do not establish every transfer or failure path.
+[NWN-40](https://linear.app/nwnanalog/issue/NWN-40) is **Done** for the supported player workflow. The [completion record](../evidence/nwn-40-completion.md) covers game-type/advanced filters, details/password/status, activation, local/server/Workshop policy, unusual entries, permitted deletion, rejection, resource failure, and reconnect.
 
-Earlier bridge-based NUI/NWSync/recovery checks have their own scope. Do not use them as automatic acceptance of a later direct-native entry.
+Preview/Play stays tied to displayed file identity or saved revision, including replacement while loading. Server-vault policy hides/rejects local choices. Retired sessions cannot replace current rejection/selection state.
 
-## Current blockers
+Customize, general reliability, DM/admin tools, LAN/hosting, and all public-server content are outside that completion.
 
-- [NWN-14](https://linear.app/nwnanalog/issue/NWN-14): intermittent entry/reconnect disconnects and stalled world delivery. NPC, Cleric and first-snapshot failures are retained symptoms; a shared timeout owner is not proven.
-- [NWN-15](https://linear.app/nwnanalog/issue/NWN-15): composed handoff semantic validation rejects the expanded character proof before comparison. The audit reproduced a 70,321-character proof against a 32,768 capture limit. This is a harness integration defect, not evidence of production character corruption.
-- [NWN-16](https://linear.app/nwnanalog/issue/NWN-16): cancellation, failed destination, retry and character continuity across all direct-route transfer stages.
-- [NWN-17](https://linear.app/nwnanalog/issue/NWN-17): remaining pending-work retirement and retained native fault/stall signatures.
-- [NWN-55](https://linear.app/nwnanalog/issue/NWN-55): required gameplay-message coverage.
+## State and publication
 
-Two replacement clients do not prove compatibility with an unmodified original client. Pair both clients and compare what each sees, authoritative state, item/spell consumption, party changes and travel.
+Full/delta frames and ACKs are ordered. Reset requires a fresh full world before dependent deltas. Connection, area generation, catalog, and actor/disclosure lifetime fence queued work. Reused IDs do not revive old references.
 
-Use the normal entry, real control actions and current source pins. Preserve failed attempts; a successful retry does not explain an earlier reset. The [local parity audit](../evidence/playable-parity-audit-2026-11-09.json) has paths, exact findings and the original test commands.
+Rendering can lag reception during preparation. Player-ready and complete population differ. The [Entity API](../godot-client/ENTITY-API.md) publishes accepted client-known state independently of visual admission and preserves unavailable information.
+
+## Content and travel
+
+NWSync download/admission and native lookup are separate. App-owned downloads and installed SQLite reuse remain different stores. New catalogs preserve active precedence and retire old preparation; see [storage](resources.md).
+
+Direct A→B→A routes have scoped character transfer/arrival/catalog/retirement evidence. Broader cancel, failed destination, retry, and continuity remain under [NWN-16](https://linear.app/nwnanalog/issue/NWN-16).
+
+The expanded proof-capture fix [NWN-15](https://linear.app/nwnanalog/issue/NWN-15) is **Done**. November's 70,321-character proof against a 32,768 capture boundary is historical validation failure, not a current blocker or production corruption evidence.
+
+## Remaining reliability
+
+[NWN-14](https://linear.app/nwnanalog/issue/NWN-14) tracks intermittent disconnects/stalled entry. Later success does not explain an earlier failure or prove a shared timeout cause. [NWN-17](https://linear.app/nwnanalog/issue/NWN-17) tracks crash/shutdown lifetimes; [NWN-55](https://linear.app/nwnanalog/issue/NWN-55) covers required messages.
+
+Pair original/replacement clients on the same owned server and compare both views plus authoritative inventory, consumption, party changes, and travel. Two replacement clients do not establish original-client interoperability.
+
+Use current pins, fresh run names, real controls, and received/exported witnesses. Preserve failures and identify transport, admission, content, bridge, or publication stage before interpreting a retry.

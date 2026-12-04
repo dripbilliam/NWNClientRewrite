@@ -3,6 +3,16 @@
 
   // Keep the topic index within the folder so search also works from file://.
   const entries = [
+    ["Browser and characters","Session & world","session.html#vault","vault profiles selection filtering rejection reconnect characters"],
+    ["Workers and publication","Rendering","rendering.html#publication","stream staging player ready loading complete budget"],
+    ["Retirement and acceptance","Rendering","rendering.html#lifecycle","cancellation lifetime generation validation cleanup"],
+    ["Resource precedence","Storage & caches","storage.html#resolution","archives key bif hak workshop override portrait winning resource"],
+    ["Memory residency","Storage & caches","storage.html#memory","ram payload fraction budget coalescing decoded eviction"],
+    ["Disk caches","Storage & caches","storage.html#disk","raw prepared checksum sha256 sha1 queue temporary cache corruption"],
+    ["NWSync and prework","Storage & caches","storage.html#nwsync","download installed sqlite reader prework manifests lease delete reclaim"],
+    ["Data paths","Storage & caches","storage.html#paths","portable data godot config folders preferences logs vault"],
+    ["Durable data and backups","Storage & caches","storage.html#durable","dpapi login credentials import documents backup restore partial"],
+    ["Text and characters","Interface","interface.html#text","dialogue creation progression token localization clipping"],
     ["Launch and runtime", "Overview", "index.html#runtime", "powerShell join-native core e bootstrap multiplayer"],
     ["Evidence and scope", "Overview", "index.html#evidence", "stock build decomp ghidra pinned denseperf profiling"],
     ["Session boundary", "Session & world", "session.html#session", "admission replication protocol host electron node transport reconnect"],
