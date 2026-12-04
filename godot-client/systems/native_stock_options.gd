@@ -40,6 +40,13 @@ var licences: Licences
 var defaults: Dictionary
 var text_fields: Array[String]=[]
 
+func apply_native_theme(value: Theme) -> void:
+	if value.has_meta(MenuStyle.STOCK_OPTIONS_THEME):
+		super(value.get_meta(MenuStyle.STOCK_OPTIONS_THEME) as Theme)
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	else:
+		super(value)
+
 func setup(owner: ClientOptions, layout_path: String) -> void:
 	preferences = owner
 	preload("res://systems/native_tooltip_router.gd").acquire(get_viewport()).enable_plain_tooltips()

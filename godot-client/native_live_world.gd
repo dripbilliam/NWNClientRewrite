@@ -15,6 +15,7 @@ const InputOwner=preload("res://systems/world_input.gd")
 const GameplayUi=preload("res://systems/native_gameplay_ui.gd")
 const Keyboard=preload("res://systems/native_keyboard.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const ProtocolProfileLabels=preload("res://systems/native_render/protocol_profile_labels.gd")
 const CameraObservation=preload("res://systems/native_render/camera_observation.gd")
 const WorldRetirement=preload("res://systems/native_render/world_retirement.gd")
 const RenderPool=preload("res://systems/native_render/resource_pool.gd")
@@ -90,8 +91,16 @@ func complete_native_entry_loading(load_errors: Array) -> void:
 	var milestones: Dictionary=loading_screen.milestones
 	if not milestones.get("terrain",false) or not milestones.get("player",false) or not milestones.get("camera",false):return
 	world.set_meta("native_entry_loading",false)
+	var owner: Array=world.get_meta("native_entry_playable_receipt",[])
+	if owner.is_empty():return
+	world.remove_meta("native_entry_playable_receipt")
+	if owner[0]!=native_text_connection():return
 	for entry in report.get("entry_commit_entries",[]):
-		if int(entry.generation)==epoch and int(entry.area_id)==world.area_id:entry.first_playable_ms=(Time.get_ticks_usec()-int(entry.started_us))/1000.0
+		if int(entry.generation)!=epoch or int(entry.area_id)!=world.area_id or not is_same(entry.get("renderer"),owner[1]):continue
+		if not entry.has("first_playable_ms"):
+			entry.connection=owner[0]
+			entry.first_playable_ms=(Time.get_ticks_usec()-int(entry.started_us))/1000.0
+		return
 func complete_native_publication_loading(load_errors: Array) -> void:
 	if not is_instance_valid(world) or not world.get_meta("native_publication_loading",false):return
 	if world.closed or world.retiring or world.generation!=epoch or not load_errors.is_empty():
@@ -158,6 +167,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			if not native_entry_snapshot_current(state):return
 			world=World.new();state.new_world=world;state.previous_mode=world.process_mode;world.process_mode=Node.PROCESS_MODE_DISABLED
 			world.set_meta("native_entry_loading",true);world.set_meta("native_entry_commit_pending",true)
+			state.playable_connection=native_text_connection()
 			if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
 			world.tile_borders_enabled=native_tile_borders_enabled();world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
 			world.render_cloaks_query=native_render_cloaks_enabled
@@ -226,7 +236,11 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			var result: Dictionary=world.advance_received_snapshot(deadline_usec)
 			state.renderer_receipt=result
 			if result.get("cancelled",false):cancel_native_entry_snapshot();return
-			if result.get("done",false):state.renderer_done=true;_native_entry_next(state,"ui")
+			if result.get("done",false) and native_entry_snapshot_current(state):
+				# The session report embeds this exact renderer receipt in the
+				# serial-bearing entry row. Generations can repeat on reconnect.
+				world.set_meta("native_entry_playable_receipt",[state.playable_connection,result])
+				state.renderer_done=true;_native_entry_next(state,"ui")
 		"ui":
 			gameplay_ui.set_world(epoch,world.area_id,int(data.controlledId),data.objects,data.get("inventory",{}),data)
 			_native_entry_next(state,"wind_voice")
@@ -538,14 +552,14 @@ func receive(message: Dictionary) -> void:
 			creation_trace("setup:configured")
 			initialized=true; send({"kind":"catalog-ready","layers":catalog.layers.size()})
 		"ui-protocol":
-			# SessionWorld has already admitted this outer connection. The base
-			# entry has no accepted connection and retains its legacy UI route.
-			if message.message.get("kind")=="dm-area-debug-info":
-				if is_instance_valid(world) and is_instance_valid(world.terrain) and is_instance_valid(gameplay_ui) and int(message.generation)==world.generation and int(message.generation)==gameplay_ui.generation:
-					gameplay_ui.show_dm_area_debug(message.message, world.terrain.definition)
-				return
-			if not message.get("dialogResynchronization",false): receive_camera_dialog(message.message,int(message.generation))
-			if is_instance_valid(gameplay_ui): gameplay_ui.receive(message.message,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+			var began := FrameProfile.begin()
+			receive_ui_protocol(message)
+			if began > 0:
+				# Synchronous receipt only. This span is part of the existing
+				# ui-protocol total and excludes later gameplay UI callbacks.
+				var kind := ProtocolProfileLabels.ui_message_kind(message.message)
+				FrameProfile.finish("protocol_message_ui-protocol_" + kind + "_ms", began)
+				FrameProfile.count("count_protocol_message_ui-protocol_" + kind, 1)
 		"snapshot":
 			creation_trace("snapshot:received")
 			if not initialized or int(message.generation)<epoch: return
@@ -724,6 +738,16 @@ func receive(message: Dictionary) -> void:
 			if creation_runtime.enabled:creation_runtime.event("finish:received",creation_runtime_values())
 			shutdown()
 		"failure": fail(str(message.get("reason","Local protocol session failed")))
+func receive_ui_protocol(message: Dictionary) -> void:
+	# SessionWorld has already admitted this outer connection. The base
+	# entry has no accepted connection and retains its legacy UI route.
+	if message.message.get("kind")=="dm-area-debug-info":
+		if is_instance_valid(world) and is_instance_valid(world.terrain) and is_instance_valid(gameplay_ui) and int(message.generation)==world.generation and int(message.generation)==gameplay_ui.generation:
+			gameplay_ui.show_dm_area_debug(message.message, world.terrain.definition)
+		return
+	if not message.get("dialogResynchronization",false): receive_camera_dialog(message.message,int(message.generation))
+	if is_instance_valid(gameplay_ui): gameplay_ui.receive(message.message,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+
 func configure_area_environment() -> void:
 	environment=AreaEnvironment.new()
 	host.add_child(environment)

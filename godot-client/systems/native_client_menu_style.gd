@@ -4,6 +4,12 @@ extends Node
 # checkbox and arrow artwork and Galahad font for flexible client settings.
 signal changed(value: Theme)
 const FONT:="fnt_galahad14"
+const STOCK_OPTIONS_FONT := "ttf fnt_maintext 17"
+const STOCK_OPTIONS_FONT_SIZE := 17
+const STOCK_OPTIONS_THEME := &"stock_options_theme"
+const STANDARD_FONT_CONTROLS := ["Label", "Button", "CheckBox", "OptionButton", "LineEdit", "Tree",
+	"PopupMenu", "TabContainer", "TabBar", "TextEdit", "ProgressBar", "TooltipLabel"]
+const RICH_FONT_NAMES := ["normal_font", "bold_font", "italics_font", "bold_italics_font", "mono_font"]
 const SPECS={"button":"ctl_btn_pre_176","check":"ctl_chk_pre","up":"pb_scrl_up","down":"pb_scrl_down","close":"ctl_btn_x"}
 const WHITE:=Color("eee6d2")
 const GOLD:=Color("ac824a")
@@ -142,6 +148,7 @@ static func picker_theme() -> Theme:
 func configure(painter) -> void:
 	frame=painter; frame.art.loaded.connect(art_loaded); frame.fonts.loaded.connect(font_loaded)
 	frame.fonts.request(FONT)
+	frame.fonts.request(STOCK_OPTIONS_FONT)
 	for clip in ["up","hilite","down"]: keys[frame.art.request_model(SPECS.button,clip)]="button:"+clip
 	for clip in ["up","hilite","down"]: keys[frame.art.request_model(SPECS.close,clip)]="close:"+clip
 	for clip in ["uncheckedup","checkedup","disabled"]: keys[frame.art.request_model(SPECS.check,clip)]="check:"+clip
@@ -155,7 +162,7 @@ func art_loaded(key: String,texture: Texture2D,_bounds: Dictionary) -> void:
 	_queue_refresh()
 
 func font_loaded(name: String) -> void:
-	if not closed and name == FONT:
+	if not closed and name in [FONT, STOCK_OPTIONS_FONT]:
 		_queue_refresh()
 
 func _queue_refresh() -> void:
@@ -173,6 +180,15 @@ func _flush_refresh() -> void:
 func picture(name: String) -> Texture2D: return images.get(name)
 func button_style(name: String) -> StyleBoxTexture:
 	var result:=StyleBoxTexture.new(); result.texture=picture(name); result.set_texture_margin_all(4); result.set_content_margin_all(8); return result
+static func apply_default_font(target: Theme, font: Font, font_size: int) -> void:
+	target.default_font = font
+	target.default_font_size = font_size
+	for kind in STANDARD_FONT_CONTROLS:
+		target.set_font("font", kind, font)
+		target.set_font_size("font_size", kind, font_size)
+	for name in RICH_FONT_NAMES:
+		target.set_font(name, "RichTextLabel", font)
+
 func refresh() -> void:
 	_refresh_queued = false
 	if closed:
@@ -182,10 +198,7 @@ func refresh() -> void:
 		return
 	current=refresh_base_theme()
 	if frame.fonts.fonts.has(FONT):
-		current.default_font=frame.fonts.fonts[FONT]; current.default_font_size=roundi(float(frame.fonts.metrics[FONT].height))
-		for kind in ["Label","Button","CheckBox","OptionButton","LineEdit","Tree","PopupMenu","TabContainer","TabBar","TextEdit","ProgressBar","TooltipLabel"]:
-			current.set_font("font",kind,current.default_font); current.set_font_size("font_size",kind,current.default_font_size)
-		for name in ["normal_font","bold_font","italics_font","bold_italics_font","mono_font"]: current.set_font(name,"RichTextLabel",current.default_font)
+		apply_default_font(current, frame.fonts.fonts[FONT], roundi(float(frame.fonts.metrics[FONT].height)))
 	for kind in ["Button","OptionButton"]:
 		for pair in [["normal","up"],["hover","hilite"],["pressed","down"],["disabled","down"],["focus","hilite"]]:
 			if picture("button:"+str(pair[1]))!=null: current.set_stylebox(pair[0],kind,button_style("button:"+str(pair[1])))
@@ -202,6 +215,11 @@ func refresh() -> void:
 		for pair in [["decrement","up"],["increment","down"]]:
 			if picture(pair[1])!=null:
 				for suffix in ["","_highlight","_pressed"]: current.set_icon(str(pair[0])+suffix,kind,picture(pair[1]))
+	if frame.fonts.fonts.has(STOCK_OPTIONS_FONT):
+		# Stock's ConfigWindow uses the NUI default. Share artwork with the main theme.
+		var options_theme := current.duplicate() as Theme
+		apply_default_font(options_theme, frame.fonts.fonts[STOCK_OPTIONS_FONT], STOCK_OPTIONS_FONT_SIZE)
+		current.set_meta(STOCK_OPTIONS_THEME, options_theme)
 	presentation_ready=images.size()==11 and frame.fonts.fonts.has(FONT)
 	if is_inside_tree() and not entry_publication_active:
 		var tree := get_tree()

@@ -6,6 +6,8 @@ const NativeEffectAudio = preload("res://systems/native_render/effect_audio.gd")
 const Beam = preload("res://systems/visual_beam.gd")
 const AlphaProgram=preload("res://systems/native_render/visibility/alpha_program.gd")
 const ColorProgram=preload("res://systems/native_data/visual_color_program.gd")
+enum AlphaPublication { ATTACH, UPDATE, STOP }
+
 var manager
 var effect_id := 0
 var definition: Dictionary
@@ -237,13 +239,21 @@ func _alpha_store(value: Dictionary) -> void:
 	state.field100=AlphaProgram.scalar(int(value.alpha_word));state.field104=AlphaProgram.scalar(int(value.minimum_word))
 	state.programRemainingCc=int(value.counter_ms);state.alphaPhaseFb=int(value.phase)
 
-func _alpha_apply(result: Dictionary) -> void:
+func _alpha_apply(result: Dictionary, publication: AlphaPublication = AlphaPublication.ATTACH) -> void:
 	if not result.get("available",false):
 		_diagnose("visual.alpha-state-unavailable",str(result.get("reason","unknown")));return
 	if result.get("state") is Dictionary and not result.state.is_empty():_alpha_store(result.state)
 	if not result.get("commands",[]).is_empty():
 		if manager.has_method("alpha_commands"):
-			var published: Dictionary=manager.alpha_commands(effect_id,int(state.target54),int(definition.get("hosts",{}).get(str(state.target54),{}).get("privateToken",0)),result.commands)
+			var target := int(state.target54)
+			var token := int(definition.get("hosts",{}).get(str(target),{}).get("privateToken",0))
+			var published: Dictionary
+			if publication==AlphaPublication.STOP and manager.has_method("stop_alpha_commands"):
+				published = manager.stop_alpha_commands(effect_id,target,token,result.commands)
+			elif publication==AlphaPublication.UPDATE and manager.has_method("update_alpha_commands"):
+				published = manager.update_alpha_commands(effect_id,target,token,result.commands)
+			else:
+				published = manager.alpha_commands(effect_id,target,token,result.commands)
 			if not published.get("available",false):_diagnose("visual.alpha-renderer-unavailable",str(published.get("reason","unknown")))
 		else:_diagnose("visual.alpha-renderer-unavailable","This visual manager has no native alpha endpoint")
 	# Publication can reenter and alter the live counter. Add the existing
@@ -290,7 +300,7 @@ func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
 		return false
 	if manager.host(target, 0) != null:
 		_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
-			"alpha_word": AlphaProgram.word(alpha)}]})
+			"alpha_word": AlphaProgram.word(alpha)}]},AlphaPublication.UPDATE)
 	return true
 
 func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
@@ -298,7 +308,7 @@ func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
 	if type == 5:
 		var program := _program(id)
 		if not _ordinary_phase_host_read or not _constant_alpha_update(program, delta_ms):
-			_alpha_apply(AlphaProgram.update(_alpha_state(),program,delta_ms,_phase_host_available(int(state.target54))))
+			_alpha_apply(AlphaProgram.update(_alpha_state(),program,delta_ms,_phase_host_available(int(state.target54))),AlphaPublication.UPDATE)
 	elif type == 6 and _phase_host_available(int(state.target54)):
 		# The stock update reads Param7 from the duration row, even when
 		# the current phase selected type 6 through its impact/stop row.
@@ -395,7 +405,7 @@ func _stop_program(_effect: Dictionary, id: int) -> void:
 		_unparent(state.proceduralB8)
 		_unscene(state.proceduralB8)
 	elif _type(id) == 5:
-		_alpha_apply(AlphaProgram.stop(_program(id),bool(state.updateProgramD8),_view(int(state.target54))!=null))
+		_alpha_apply(AlphaProgram.stop(_program(id),bool(state.updateProgramD8),_view(int(state.target54))!=null),AlphaPublication.STOP)
 	elif _type(id) == 6:
 		_publish_program_color(null)
 	elif _type(id) == 1:

@@ -14,6 +14,7 @@ const Categories=preload("res://systems/native_data/chat_categories.gd")
 const Reply=preload("res://systems/native_data/chat_reply.gd")
 const ReplyLayout=preload("res://systems/native_data/chat_reply_layout.gd")
 const ReplyButton=preload("res://systems/native_chat_reply_button.gd")
+const BOTH_HISTORY_PANES := 0b11
 var owner_ui
 var panel
 var frame
@@ -340,31 +341,39 @@ func place() -> void:
 		pane.bar.visible=heights[index]>67
 	prompt_background.modulate.a=float(preferences.opacity)
 	if reflow: render_history()
-func render_history() -> void:
+func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 	if not layout_ready or closed or rendering_history: return
+	var retained: Dictionary = {}
+	for row in panel.rows: retained[int(row.chat_sequence)] = true
+	var trimmed_panes := 0
+	for index in admitted.size():
+		var accepted: Dictionary = admitted[index]
+		for serial in accepted.keys():
+			if retained.has(serial): continue
+			accepted.erase(serial)
+			var pane_bit := 1 << index
+			trimmed_panes |= pane_bit
+			if panes[index].row_starts.has(serial): affected_panes |= pane_bit
+
+	if affected_panes == 0: return
 	var activation_history_started:=Time.get_ticks_usec() if chat_activation_probe and activation_probe_active else 0
 	rendering_history=true
 	# Capture before the first rebuild of a burst, while the previous label
 	# still describes the history the reader can see.
 	var capture_scroll:=scroll_restore.is_empty()
 	if not split: panes[1].follow_end=true
-	for pane in panes:
+	for index in panes.size():
+		var pane: Dictionary = panes[index]
 		if capture_scroll: scroll_restore.append(scroll_snapshot(pane))
+		if trimmed_panes & (1 << index): scroll_restore[index].trimmed = true
+		if not affected_panes & (1 << index): continue
 		pane.label.clear()
 		pane.wanted_replies={}
 		pane.row_starts={}
-	var retained: Dictionary={}
-	for row in panel.rows: retained[int(row.chat_sequence)]=true
-	for index in admitted.size():
-		var accepted: Dictionary=admitted[index]
-		for serial in accepted.keys():
-			if not retained.has(serial):
-				accepted.erase(serial)
-				scroll_restore[index].trimmed=true
 	for row in panel.rows:
 		if not Preferences.visible(row,preferences): continue
 		for index in (2 if split else 1):
-			if not admitted[index].has(int(row.chat_sequence)): continue
+			if not affected_panes & (1 << index) or not admitted[index].has(int(row.chat_sequence)): continue
 			var pane: Dictionary=panes[index]
 			var label: RichTextLabel=pane.label; var name: Dictionary=row.get("name",{})
 			var first_character:=label.get_total_character_count(); var first_line:=maxi(0,label.get_line_count()-1)
@@ -389,6 +398,7 @@ func render_history() -> void:
 				pane.replies[serial].character=first_character
 	rendering_history=false
 	for index in 2:
+		if not affected_panes & (1 << index): continue
 		var pane: Dictionary=panes[index]
 		for serial in pane.replies.keys():
 			if not pane.wanted_replies.has(serial): pane.replies[serial].button.close(); pane.replies[serial].button.queue_free(); pane.replies.erase(serial)
@@ -425,15 +435,24 @@ func reply_clicked(index: int,serial: int,owned_epoch: int) -> void:
 	if player.is_empty(): return
 	panel.request.emit({"kind":"native-panel","panel":"chat-reply","open":true,"playerId":id,"targetId":int(player.get("objectId",Reply.INVALID))})
 	prime_player(str(player.get("name","")))
-func admit(row: Dictionary) -> void:
+func admit(row: Dictionary) -> int:
+	var category := Categories.bits(row)
+	var admitted_panes := 0
 	for index in 2:
-		if Categories.bits(row)&Categories.mask(preferences,index): admitted[index][int(row.chat_sequence)]=true
+		if category & Categories.mask(preferences,index):
+			admitted[index][int(row.chat_sequence)]=true
+			admitted_panes |= 1 << index
+	return admitted_panes
 func rebuild_admission() -> void:
 	admitted=[{},{}]
 	for row in panel.rows: admit(row)
 func receive_row(row: Dictionary) -> void:
 	if closed or not layout_ready: return
-	admit(row); render_history()
+	var admitted_panes := admit(row)
+	# Full preference and layout changes rebuild both panes. A received row
+	# can change only its visible panes and any panes that lost a retained row.
+	var visible_panes := BOTH_HISTORY_PANES if split else 1
+	render_history(admitted_panes & visible_panes if Preferences.visible(row,preferences) else 0)
 func pane_input(event: InputEvent,index: int) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
 		open_context(index,event.global_position); panes[index].scroll.accept_event()

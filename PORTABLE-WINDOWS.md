@@ -121,15 +121,15 @@ From the repository root on the prepared Windows build machine, run:
 node godot-client/tools/portable/build-preview.cjs
 ```
 
-The builder stages an allowlisted runtime and creates a ZIP under `godot-client/.cache/portable-preview/`. Extract the full ZIP and launch `NWNAnalog.exe`. It uses the bundled Godot engine and a private Node host with Windows profile protection. The player selects the supported original install and its Documents folder on first launch.
+The builder verifies and packages the exact accepted Core E engine and movement DLL. It writes the ZIP to `godot-client/.cache/portable-preview/`. Use `--runtime=standard` for a separately labeled Standard preview, or pass `--output=<directory>` to write the result elsewhere. The package records the selected runtime in its manifest, and the launcher uses it for Play and the headless menu smoke check.
 
-For gameplay from the development checkout, use the [normal client launcher](godot-client/README.md).
+Extract the full ZIP and open `NWNAnalog.exe` for Play, Settings, Back Up, and Exit. Settings offers detection and manual selection for the supported original game installation and its Documents folder, plus a separate writable application data folder. The selected data root holds settings, logs, downloads, and backups. The bundled private Node host and Windows profile protection support the existing multiplayer client. For gameplay from the development checkout, use the [normal client launcher](godot-client/README.md).
 
-First-run setup offers to copy NWN Documents into `Data/Backups`. Client Options → Interface → Back up NWN Documents opens the same backup tool later. Holding Shift during launch also opens launcher Settings. One Windows background worker copies data with an adjustable 1–64 MiB/s limit, defaulting to 8 MiB/s. The window shows overall and current-file progress and offers Pause, Resume and Cancel. The copy log lists the individual files.
+First-run setup can offer a Documents backup. Back Up is also available from the launcher or Client Options → Interface → Back up NWN Documents. File Explorer copy uses Windows' copy dialog by default. Quiet Copy uses one rate-limited worker (1–64 MiB/s, starting at 8 MiB/s) with overall and current-file progress, file logging, Pause, Resume, and Cancel. Include NWSync cache is an explicit opt-in.
 
-Backups keep ordinary files, hidden files and empty directories. They exclude the portable package if nested inside the source and report skipped linked or offline cloud entries. Incomplete or canceled copies retain their `.partial` suffix. A finished copy gets the final folder name.
+Backups keep ordinary files, hidden files, and empty directories, and skip linked and offline cloud entries. The package and selected data folder are excluded when nested in the source. Incomplete or canceled copies retain their `.partial` suffix. Completed copies receive their final folder name.
 
-The extracted ZIP reached a logical main menu and shut down cleanly in an offline smoke test from a Unicode path with an unrelated working directory and system Node absent from PATH. The compiled launcher copied a disposable Documents folder containing hidden files and excluded the nested package and a junction. All 1,917 payload hashes matched the archive manifest. Clean-machine and full gameplay acceptance are separate release gates.
+An earlier Standard preview reached its logical menu and shut down cleanly in an offline smoke test from a Unicode path with an unrelated working directory and system Node absent from PATH. That test verified 1,917 payload hashes and a disposable Documents backup. [Clean-machine acceptance](#clean-machine-acceptance) remains the release gate.
 
 ## Evidence from the existing test package
 
