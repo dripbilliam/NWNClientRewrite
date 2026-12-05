@@ -62,6 +62,9 @@ func finish_actor_storage_copy() -> void:
 	_configuring_shader=false
 	refresh_shader()
 
+func writes_actor_translucent_depth() -> bool:
+	return true
+
 func refresh_shader() -> void:
 	actor_published_generation=-1
 	super.refresh_shader()
