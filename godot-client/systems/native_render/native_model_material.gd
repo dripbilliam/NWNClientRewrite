@@ -443,6 +443,9 @@ func _refresh_stock_legacy_actor_shader() -> bool:
 	if reflective: set_shader_parameter("native_reflection_map",_stock_legacy_actor_reflection)
 	return true
 
+func writes_actor_translucent_depth() -> bool:
+	return false
+
 func refresh_shader() -> void:
 	if _configuring_shader:return
 	if _stock_legacy_actor_lights!=null and _refresh_stock_legacy_actor_shader(): return
@@ -452,8 +455,11 @@ func refresh_shader() -> void:
 	if native_surface_output: preload("res://systems/native_render/native_surface_state.gd").ensure()
 	var additive:=garment_blend=="additive"
 	var blended:=additive or (garment_blend!="punchthrough" and transparency==BaseMaterial3D.TRANSPARENCY_ALPHA)
+	# Stock draws normal translucent actor parts before emitters and writes depth
+	# for fragments that pass its alpha test. Additive parts keep depth read-only.
+	var stock_actor_mix := blended and garment_blend.is_empty() and writes_actor_translucent_depth()
 	var draw_modes:=""
-	if blended: draw_modes=",depth_draw_always" if garment_blend=="normal" else ",depth_draw_never"
+	if blended: draw_modes=",depth_draw_always" if garment_blend=="normal" or stock_actor_mix else ",depth_draw_never"
 	if additive: draw_modes+=",blend_add"
 	var filtering:=filtering_name(filter_mode)
 	var godot_surface:=uses_godot_surface()
@@ -463,6 +469,7 @@ func refresh_shader() -> void:
 	var keyhole:=stock_keyhole_terrain and Keyhole.loaded() and not godot_surface
 	var stock_uv_matrix: bool=not _stock_vertex_light.is_empty() and _stock_vertex_light.part.uv_basis!=Vector4(1,0,0,1)
 	var key:=shader_variant_key()
+	if stock_actor_mix: key+="|stock-actor-alpha-depth"
 	if stock_uv_matrix: key+="|stock-uv-matrix"
 	var stock_normal:=not _stock_normal.is_empty()
 	var combined_reflection:=stock_normal and _stock_normal.has("reflection")
@@ -485,7 +492,7 @@ func refresh_shader() -> void:
 		if blended:
 			var opacity_expression:="native_alpha" if reflection_alpha else "texel.a*native_alpha"
 			alpha_code="ALPHA=nwn_effective_alpha;" if standard_specular and not uses_godot_surface() else "ALPHA="+opacity_expression+";"
-		if additive or garment_blend=="punchthrough" or (garment_blend=="normal" and blended):
+		if additive or garment_blend=="punchthrough" or (garment_blend=="normal" and blended) or stock_actor_mix:
 			# Stock's transparent buckets test effective alpha against 0.2.
 			# Source replacement is an opaque write after the same rejection.
 			var effective:="clamp(native_alpha,0.0,1.0)"
