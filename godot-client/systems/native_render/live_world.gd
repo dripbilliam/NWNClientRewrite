@@ -55,7 +55,7 @@ var render_cloaks_query: Callable
 var border_disabled: Variant=null
 var surface
 var batches: Array=[]
-const ENTRY_NPC_PREP_WORKERS:=4
+const ENTRY_NPC_PREP_WORKERS:=Creatures.DEFAULT_ASSET_WORKERS
 var _entry_npc_prep
 var _entry_npc_started:=false
 var _entry_npc_scan_revision:=-1
@@ -153,12 +153,12 @@ var targeting_feedback: Node3D
 var trap_presentation: Node3D
 var maximum_actor_batch:=32
 var maximum_static_batch:=64
-var maximum_base_static_batch:=64 # Separate continuing base lane; not the legacy one-shot prefetch cap.
+var maximum_base_static_batch:=128 # Separate continuing base lane; not the legacy one-shot prefetch cap.
 var maximum_stream_wave:=64
 var entry_prefetch_enabled:=true # Allow bounded base preparation before control; player request stays first.
 var entry_prefetch_limit:=8
-var entry_base_workers:=1
-var base_scenery_workers:=8 if OS.get_cmdline_user_args().has("--base-scenery-workers=8") else 4
+var entry_base_workers:=Objects.DEFAULT_ASSET_WORKERS
+var base_scenery_workers:=8 if OS.get_cmdline_user_args().has("--base-scenery-workers=8") else Objects.DEFAULT_ASSET_WORKERS
 var continuous_base_stream:=not OS.get_cmdline_user_args().has("--base-scenery-stream=waves")
 var base_stream_schedule=preload("res://systems/native_render/base_stream_schedule.gd").new()
 var reuse_base_scenery_owner:=OS.get_cmdline_user_args().has("--base-scenery-owner=retained") or continuous_base_stream
@@ -199,7 +199,9 @@ func set_priority_origin(value: Vector3) -> void:
 	for batch in batches:
 		if is_instance_valid(batch.owner): batch.owner.set_priority_origin(value)
 var adoption_budget_ms:=3.0
-var maximum_adoptions_per_frame:=8
+const ORDINARY_ADOPTIONS_PER_FRAME:=8
+const ORDINARY_BASE_STATIC_BATCH:=64
+var maximum_adoptions_per_frame:=32
 var adoption_callback_budget_stops:=0
 var adoption_pool_stops:=0
 var adoption_count_stops:=0
@@ -1301,6 +1303,7 @@ func _profile_process(delta: float) -> void:
 		stats.terrain_admission_ms=(Time.get_ticks_usec()-opened_at)/1000.0
 	phase_began=FrameProfile.begin()
 	var adoption_began:=Time.get_ticks_usec();var adoption_attempts:=0;var adopted:=0;var base_adopted:=0
+	var adoption_limit: int=pool.publication_capacity_limit(ORDINARY_ADOPTIONS_PER_FRAME,maximum_adoptions_per_frame)
 	var candidates: Array=[]
 	for batch in batches:
 		var owner=batch.owner; var actors: bool=batch.actors
@@ -1341,7 +1344,7 @@ func _profile_process(delta: float) -> void:
 			adoption_pool_stops+=1
 			break
 		var current_base_admission:=base_admission_allowance and extra_base_admission_allowed(candidate,base_adopted)
-		if adopted>=maximum_adoptions_per_frame and not current_base_admission:
+		if adopted>=adoption_limit and not current_base_admission:
 			adoption_count_stops+=1
 			break
 		var batch: Dictionary=candidate.batch; var id:=int(candidate.id); var owner=batch.owner
@@ -1369,7 +1372,7 @@ func _profile_process(delta: float) -> void:
 		if current_base_admission:
 			base_adopted+=1
 			# Scalar World-lifetime counters only at successful current-base install.
-			if adopted>maximum_adoptions_per_frame:stats.base_admission_extra_successes=int(stats.get("base_admission_extra_successes",0))+1
+			if adopted>adoption_limit:stats.base_admission_extra_successes=int(stats.get("base_admission_extra_successes",0))+1
 			stats.base_admission_max_base_adoptions=maxi(int(stats.get("base_admission_max_base_adoptions",0)),base_adopted)
 		adoption_timing("install",install_began)
 		if batch.actors and int(desired[id].object.objectType)==5:
@@ -1536,13 +1539,17 @@ func extra_base_admission_allowed(candidate: Dictionary,base_adopted: int) -> bo
 	# The batch tag alone cannot accelerate an object whose live usability,
 	# provenance, area or classification changed without a new model key.
 	return bool(BaseScenery.classify(desired[id].object,area_id).base)
+func base_scenery_reservation_limit() -> int:
+	return maxi(0,pool.publication_capacity_limit(ORDINARY_BASE_STATIC_BATCH,maximum_base_static_batch))
 func base_scenery_stream(objects: Array,before_control: bool):
+	var reservation_limit:=base_scenery_reservation_limit()
 	if reuse_base_scenery_owner and is_instance_valid(retained_base_owner):
 		if retained_base_owner.get_parent()!=self or retained_base_owner.admission_parent!=self:
 			stats.errors.append("Retained base scenery owner belongs to another World");return null
 		if not retained_base_owner.wave_parked:
 			stats.errors.append("Retained base scenery owner still has an active wave");return null
 		if retained_base_generation==generation and retained_base_owner.can_resume_wave(catalog,pool,objects,area_id,cache_path):
+			retained_base_owner.maximum_continuous_rows=reservation_limit
 			retained_base_owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers
 			if retained_base_owner.resume_wave(catalog,pool,objects,area_id,cache_path):
 				stats.base_owner_reuses=int(stats.get("base_owner_reuses",0))+1;return retained_base_owner
@@ -1551,6 +1558,7 @@ func base_scenery_stream(objects: Array,before_control: bool):
 	var owner:=Objects.new()
 	owner.environment_shadow_casters = _environment_shadow_casters
 	owner.continuous_base_stream=continuous_base_stream
+	owner.maximum_continuous_rows=reservation_limit
 	owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers
 	owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
 	owner.admission_parent=self;add_child(owner);owner.configure(catalog,pool,objects,area_id,cache_path)
@@ -1680,7 +1688,7 @@ func pending_plan(inflight: Dictionary) -> Dictionary:
 	# One continuing base owner prevents bursty worker/owner growth. This lane
 	# is not capped to one initial wave and has no permanent distance cutoff.
 	if not base_owner_active and not base_candidates.is_empty():
-		var base_limit:=mini(maximum_static_batch,maximum_base_static_batch)
+		var base_limit:=base_scenery_reservation_limit()
 		for entry in base_candidates.slice(0,maxi(0,base_limit)):plan.base_statics.append(entry.object)
 		if not plan.base_statics.is_empty():owner_slots-=1
 	if before_control or owner_slots<=0:return plan
@@ -1706,8 +1714,9 @@ func pending_continuous_plan(inflight: Dictionary,before_control: bool,owner_slo
 	# metadata for every tiny movement despite that existing throttle.
 	var origin: Vector3=priority_origin if has_priority_origin else instances[controlled_id].position
 	base_stream_schedule.set_origin(origin)
-	var capacity:=maxi(0,mini(64,mini(maximum_static_batch,maximum_base_static_batch)))
+	var capacity:=base_scenery_reservation_limit()
 	if not active.is_empty():
+		active.owner.maximum_continuous_rows=capacity
 		active.owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers
 		active.owner.assets.maximum_workers=maxi(1,active.owner.maximum_asset_workers)
 		capacity=maxi(0,capacity-active.keys.size())
@@ -1970,9 +1979,10 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.base_admission.pool_stops=adoption_pool_stops
 	state.base_admission.count_stops=adoption_count_stops
 	state.base_admission.max_adoptions_per_callback=adoption_peak_per_callback
+	state.base_admission.effective_adoption_limit=pool.publication_capacity_limit(ORDINARY_ADOPTIONS_PER_FRAME,maximum_adoptions_per_frame)
 	state.base_admission.scenery_workers_after_control=base_scenery_workers
 	state.base_draw_merge=base_draw_merge.snapshot() if is_instance_valid(base_draw_merge) else {"enabled":false,"mode":"individual"}
-	state.continuous_base_stream={"enabled":continuous_base_stream,"mode":"continuous" if continuous_base_stream else "waves","reservation_limit":mini(64,mini(maximum_static_batch,maximum_base_static_batch)),"refills":int(stats.get("base_stream_refills",0)),"schedule":base_stream_schedule.snapshot()}
+	state.continuous_base_stream={"enabled":continuous_base_stream,"mode":"continuous" if continuous_base_stream else "waves","reservation_limit":maxi(0,maximum_base_static_batch),"effective_reservation_limit":base_scenery_reservation_limit(),"refills":int(stats.get("base_stream_refills",0)),"schedule":base_stream_schedule.snapshot()}
 	for field in stats:
 		if field=="base_scenery_progress":continue # Internal cached counts; state.base_scenery is the sole current view.
 		if not details and field in ["batches","admissions","object_errors"]: continue
@@ -2021,7 +2031,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.drive_collision_route=str(state.drive_collision_configuration.effective)
 	state.native_references=references.snapshot() if is_instance_valid(references) else {}
 	state.failed_objects=failed_objects.duplicate(true)
-	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"wave_limit":maximum_stream_wave,"base_scenery_wave_limit":mini(maximum_static_batch,maximum_base_static_batch),"entry_prefetch":{"enabled":entry_prefetch_enabled,"limit":entry_prefetch_limit,"radius":entry_prefetch_radius},"policy":"controlled actor first, then nearest ready placements across model groups"}
+	state.streaming_priority={"player_centered":has_priority_origin,"origin":[priority_origin.x,priority_origin.y,priority_origin.z],"wave_limit":maximum_stream_wave,"base_scenery_wave_limit":maxi(0,maximum_base_static_batch),"entry_prefetch":{"enabled":entry_prefetch_enabled,"limit":entry_prefetch_limit,"radius":entry_prefetch_radius},"policy":"controlled actor first, then nearest ready placements across model groups"}
 	state.object_visuals_complete=object_visuals_complete()
 	state.surface=surface.snapshot() if is_instance_valid(surface) else {}
 	FrameProfile.finish("snapshot_scene_metadata",snapshot_began); snapshot_began=FrameProfile.begin()

@@ -1309,7 +1309,9 @@ func decode(bytes: PackedByteArray, type: int, decoder: String, cache_path: Stri
 		var saved: Dictionary=private_model_source(shared) if immutable_model and str(shared.get("error","")).is_empty() else (shared.duplicate() if borrowed else shared)
 		saved.memory_decode_hit=true; saved.timings={"memory_decode_ms":(Time.get_ticks_usec()-began)/1000.0,"coalesced_wait_ms":int(lease.wait_us)/1000.0}
 		return saved
-	var decoded:=decode_uncached(bytes,type,decoder,cache_path,source_sha,prepared_write_lease and decoder.begins_with("mdl-"))
+	# Publish collision data ahead of its optional prepared cache write.
+	var defer_write:=prepared_write_lease and (decoder.begins_with("mdl-") or decoder in ["pwk-surface-v1","dwk-surface-v1"])
+	var decoded:=decode_uncached(bytes,type,decoder,cache_path,source_sha,defer_write)
 	var deferred_write: Dictionary=decoded.get("deferred_cache_write",{}); decoded.erase("deferred_cache_write")
 	decoded.memory_decode_hit=false
 	var value:={"result":decoded}

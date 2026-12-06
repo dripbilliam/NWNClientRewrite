@@ -87,10 +87,12 @@ var _native_entry_snapshot: Dictionary={}
 
 func native_entry_snapshot_allowed(_message: Dictionary) -> bool:return true
 func complete_native_entry_loading(load_errors: Array) -> void:
-	if not is_instance_valid(world) or world.closed or world.retiring or not world.get_meta("native_entry_loading",false) or world.generation!=epoch or not is_instance_valid(loading_screen) or loading_screen.epoch!=epoch or loading_screen.active or not load_errors.is_empty():return
-	var milestones: Dictionary=loading_screen.milestones
-	if not milestones.get("terrain",false) or not milestones.get("player",false) or not milestones.get("camera",false):return
-	world.set_meta("native_entry_loading",false)
+	if not is_instance_valid(world) or world.closed or world.retiring or world.generation!=epoch or not is_instance_valid(loading_screen) or loading_screen.epoch!=epoch or not load_errors.is_empty():return
+	var entry_loading: bool=world.get_meta("native_entry_loading",false)
+	if not entry_loading and not world.has_meta("native_entry_playable_receipt"):return
+	if not loading_screen.world_ready():return
+	if entry_loading:world.set_meta("native_entry_loading",false)
+	if loading_screen.blocks_input():return
 	var owner: Array=world.get_meta("native_entry_playable_receipt",[])
 	if owner.is_empty():return
 	world.remove_meta("native_entry_playable_receipt")
@@ -101,16 +103,28 @@ func complete_native_entry_loading(load_errors: Array) -> void:
 			entry.connection=owner[0]
 			entry.first_playable_ms=(Time.get_ticks_usec()-int(entry.started_us))/1000.0
 		return
-func complete_native_publication_loading(load_errors: Array) -> void:
+func entry_entities_complete() -> bool:
+	if not world.base_scenery_population_known or world.base_scenery_progress_dirty or not world.object_visuals_complete():return false
+	# Counts match before a replacement necessarily installs its new key.
+	for id in world.desired:
+		if world.installed.get(id)!=world.desired[id].key:return false
+	return true
+func update_native_publication_loading(load_errors: Array) -> void:
 	if not is_instance_valid(world) or not world.get_meta("native_publication_loading",false):return
 	if world.closed or world.retiring or world.generation!=epoch or not load_errors.is_empty():
 		world.set_meta("native_publication_loading",false);return
-	# The loading screen clears at first playable, while known scenery may
-	# continue publishing for several seconds. End the private allowance only
-	# when the current known static population is fully resolved. Later server
-	# population changes use the ordinary budget; no mark is reactivated.
-	if world.base_scenery_population_known and not world.base_scenery_progress_dirty and world.base_scenery_known_complete_since_ms!=null:
-		world.set_meta("native_publication_loading",false)
+	if world.get_meta("native_entry_loading",false) or not world.base_scenery_population_known or world.base_scenery_progress_dirty:return
+	# These counters are maintained at receive and publication boundaries.
+	# Once the remaining scenery drains, ordinary arrivals use the normal budget.
+	var progress: Dictionary=world.base_scenery_progress_counts
+	var pending:=int(progress.expected)-int(progress.resolved)-int(progress.failed)-int(progress.unresolved_static)
+	if pending<=0:
+		world.set_meta("native_publication_loading",false);return
+	if world.get_meta("native_publication_pending",0)!=pending:
+		world.set_meta("native_publication_pending",pending)
+	var budget:=render_pool.scenery_budget_for_pending(pending)
+	if world.get_meta("native_publication_scenery_budget_us",0)!=budget:
+		world.set_meta("native_publication_scenery_budget_us",budget)
 func native_entry_snapshot_current(state: Dictionary) -> bool:
 	return not closing and initialized and is_same(_native_entry_snapshot,state) and native_entry_snapshot_allowed(state.message)
 func begin_native_entry_snapshot(message: Dictionary) -> bool:
@@ -1078,9 +1092,12 @@ func _profile_tick() -> void:
 	for failure in state.errors: load_errors.append(str(failure))
 	for failure in world.terrain.diagnostics.get("errors",[]): load_errors.append(str(failure))
 	var anchored: bool=initial_controlled!=null and world.instances.has(world.controlled_id) and controller.follow_valid(world.instances[world.controlled_id].position)
-	loading_screen.advance(epoch,{"terrain":world.ready_for_admission(),"player":world.ready_for_control(),"camera":anchored,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
+	var terrain_ready: bool=world.ready_for_admission()
+	var player_ready: bool=world.ready_for_control()
+	var entities_ready: bool=loading_screen.blocks_input() and load_errors.is_empty() and terrain_ready and player_ready and anchored and not loading_screen.minimum_visible_time_met() and entry_entities_complete()
+	loading_screen.advance(epoch,{"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
 	complete_native_entry_loading(load_errors)
-	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:complete_native_publication_loading(load_errors)
+	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:update_native_publication_loading(load_errors)
 	gameplay_ui.set_gameplay_visible(gameplay_presentation_allowed())
 	creation_runtime_phase("frame:loading-after")
 	if not load_errors.is_empty(): report.area_loading_error=load_errors

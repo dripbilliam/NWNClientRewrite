@@ -439,14 +439,8 @@ func observe(source: Dictionary,position_native: Variant,reason: String,motion_p
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
-	if instance != null and reason == "create" and source.get("objectType") == 5:
-		# A replaced model may still occupy the instance slot while the new
-		# disclosure is prepared. Only the installed key can start the ramp.
-		var installed: Variant = world.get("installed")
-		var desired: Dictionary = world.get("desired")
-		var object_id := int(id)
-		if not installed is Dictionary or not installed.has(object_id) or str(installed[object_id]) != str(desired.get(object_id,{}).get("key","")):
-			instance = null
+	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,9,10]:
+		if not _installed_visual_current(world,int(id),instance): instance = null
 	if motion_position and world != null:
 		return _owner.observe_object(source,position_native,instance,reason,true,world)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)
@@ -469,20 +463,26 @@ func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, insta
 	_perception_inputs.erase(id)
 	return true
 
-func model_ready(id: int,lifetime: Array) -> Dictionary:
+func _installed_visual_current(world: Node,id: int,instance: Node3D) -> bool:
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired")==true:
+		return false
+	var installed: Variant=world.get("installed")
+	var desired: Dictionary=world.get("desired")
+	return installed is Dictionary and installed.has(id) and installed[id]==desired.get(id,{}).get("key")
+
+func model_ready(id: int,lifetime: Array,expected: Node3D=null) -> Dictionary:
 	var world:=_current()
 	if world==null or _owner==null or _source(id,lifetime,world if _scope_current_is_pure else null).is_empty():return _unavailable("model-scope-retired",id)
 	var instances: Variant=world.get("instances")
 	if not instances is Dictionary or not instances.get(id) is Node3D:return _unavailable("model-instance-unavailable",id)
 	var instance: Node3D = instances[id]
+	if (expected != null and instance != expected) or not _installed_visual_current(world,id,instance):
+		return _unavailable("model-key-or-instance-stale",id)
 	var captured: Dictionary = _shadow_models.get(id,{})
-	var installed: Variant = world.get("installed")
 	# The existing ready listener may capture authored flags before its reveal
 	# hook. Reuse only that exact live baseline after rechecking installation.
 	var prior_shadow: bool = _scope_current_is_pure and not captured.is_empty() \
-		and captured.lifetime == lifetime and captured.instance.get_ref() == instance \
-		and instance.get("retired") != true and installed is Dictionary and installed.has(id) \
-		and str(installed[id]) == str(world.get("desired")[id].get("key",""))
+		and captured.lifetime == lifetime and captured.instance.get_ref() == instance
 	var shadows: Dictionary
 	if prior_shadow:
 		shadows={"available":true,"reason":"existing-cold-shadow-baseline"}
@@ -495,7 +495,9 @@ func model_ready(id: int,lifetime: Array) -> Dictionary:
 	# Shadow ownership is independent of the real model/alpha adoption. An
 	# unsupported secondary or missing authored baseline must stay partial
 	# without blocking the retained opacity's existing physical endpoint.
-	var adopted: Dictionary=_owner.bind_instance(id,lifetime,instances[id])
+	if _owner==null or instances.get(id)!=instance or not _installed_visual_current(world,id,instance):
+		return _unavailable("model-changed-during-ready",id)
+	var adopted: Dictionary=_owner.bind_instance(id,lifetime,instance)
 	adopted.shadow_available=shadows.available
 	adopted.shadow_reason=shadows.get("reason")
 	adopted.partial=shadows.available!=true
@@ -508,7 +510,10 @@ func set_native_gates(id: int,lifetime: Array,temporary104: Variant,blocked108: 
 	return _owner.set_native_gates(id,lifetime,temporary104,blocked108) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
 
 func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
-	if _owner!=null and not _closed:_owner.observe_programmed_reveal(id,lifetime,instance,setter,value)
+	if _owner==null or _closed:return
+	var world:=_current()
+	var installed_current: bool = world!=null and world.get("instances").get(id)==instance and _installed_visual_current(world,id,instance)
+	_owner.observe_programmed_reveal(id,lifetime,instance,setter,value,installed_current)
 
 func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
 	return _owner.creature_wind_phase(id, lifetime, instance) if _owner != null and not _closed else -1

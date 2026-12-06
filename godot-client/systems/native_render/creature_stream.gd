@@ -4,6 +4,7 @@ const StockAppendTree=preload("res://systems/native_render/native_stock_append_m
 const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
+const DEFAULT_ASSET_WORKERS:=32
 const Appearance=preload("res://systems/native_data/creature_appearance.gd")
 const Items=preload("res://systems/native_data/item_appearance.gd")
 const Lookup=preload("res://systems/native_data/animation_lookup.gd")
@@ -147,8 +148,8 @@ func configure(source,shared_pool,snapshot: Array,area_id: int,cache_path: Strin
 			if int(object.id)==priority_id: objects.push_front(object)
 			else: objects.append(object)
 	assets=Assets.new(); add_child(assets);assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
-	_ordinary_asset_worker_limit=assets.maximum_workers
-	if initial_asset_worker_limit>=0:assets.maximum_workers=initial_asset_worker_limit
+	_ordinary_asset_worker_limit=DEFAULT_ASSET_WORKERS
+	assets.maximum_workers=initial_asset_worker_limit if initial_asset_worker_limit>=0 else _ordinary_asset_worker_limit
 	assets.high_priority=objects.any(func(object):return int(object.id)==controlled_priority)
 	_actor_rules_scope=current_actor_rules_scope()
 	if not _actor_rules_scope.is_empty():

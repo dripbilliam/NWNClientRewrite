@@ -4,6 +4,7 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 # equipment, animated door state and visual-transform consumers follow separately.
 signal finished(state: Dictionary)
 const Assets=preload("res://systems/native_data/asset_service.gd")
+const DEFAULT_ASSET_WORKERS:=32
 const Template=preload("res://systems/native_render/model_template.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Placeable=preload("res://systems/native_render/placeable_instance.gd")
@@ -136,7 +137,7 @@ func refresh_priority() -> void:
 		return da<db or (da==db and int(a.placement.id)<int(b.placement.id)))
 var assets
 var pool
-var maximum_asset_workers:=4
+var maximum_asset_workers:=DEFAULT_ASSET_WORKERS
 var tables: Dictionary={}
 var table_requests: Dictionary={}
 var initial_static_tables_only:=false

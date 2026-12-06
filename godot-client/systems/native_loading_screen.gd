@@ -4,6 +4,7 @@ extends CanvasLayer
 signal back_requested
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
+const MINIMUM_VISIBLE_MS:=3000
 var veil: Control
 var image: TextureRect
 var heading: Label
@@ -34,6 +35,7 @@ var art_key:=""
 var art_error:=""
 var table_error:=""
 var started:=0
+var visible_started:=-1
 var milestones: Dictionary={}
 var history: Array=[]
 var stats:={"shown":0,"completed":0,"early_dismissals":0,"errors":0,"art_loaded":0}
@@ -150,7 +152,20 @@ func select_art() -> void:
 func replace_image() -> void:
 	if is_instance_valid(image): veil.remove_child(image); image.queue_free()
 	image=TextureRect.new(); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; image.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(image); veil.move_child(image,1)
+func note_first_visible_frame() -> void:
+	if blocks_input() and veil.is_visible_in_tree():visible_started=Time.get_ticks_msec()
+func stop_visible_frame_wait() -> void:
+	if RenderingServer.frame_post_draw.is_connected(note_first_visible_frame):
+		RenderingServer.frame_post_draw.disconnect(note_first_visible_frame)
+func visible_elapsed_ms() -> int:
+	return Time.get_ticks_msec()-visible_started if visible_started>=0 else 0
+func minimum_visible_time_met() -> bool:
+	return visible_elapsed_ms()>=MINIMUM_VISIBLE_MS
+func world_ready() -> bool:
+	return milestones.get("terrain",false) and milestones.get("player",false) and milestones.get("camera",false)
 func begin(generation: int,area: String,entry: Dictionary={},official_campaign: int=0) -> void:
+	# The lobby announces entry before the actual area snapshot arrives.
+	var continue_visible:=blocks_input() and epoch==-2 and generation>=0 and veil.visible
 	# Clear a held press from the old area even when the loading veil stays visible.
 	if active and epoch>=0 and generation>=0 and generation!=epoch and not back.disabled:
 		back.disabled=true
@@ -165,25 +180,39 @@ func begin(generation: int,area: String,entry: Dictionary={},official_campaign: 
 	screen_id=int(entry.get("loadingScreen",-1)); heading.text="Loading "+area; status.text="Preparing terrain…"; details.text=""; progress.value=0; veil.show(); select_art()
 	publish_loading_hint()
 	modal_lease.activate([epoch])
+	if not continue_visible:
+		stop_visible_frame_wait()
+		visible_started=-1
+		if DisplayServer.get_name()=="headless":visible_started=Time.get_ticks_msec()
+		else:RenderingServer.frame_post_draw.connect(note_first_visible_frame,CONNECT_ONE_SHOT)
 func advance(generation: int,values: Dictionary) -> void:
-	if generation!=epoch or not active: return
-	if milestones==values: return
-	milestones=values.duplicate(true)
+	if generation!=epoch or not active:return
 	var errors: Array=values.get("errors",[])
-	if not errors.is_empty():
-		if error.is_empty(): stats.errors+=1
-		error="\n".join(errors); status.text="Unable to finish loading this area"; details.text=error; veil.visible=not dismissed; return
 	var terrain:=bool(values.get("terrain",false)); var player:=bool(values.get("player",false)); var camera:=bool(values.get("camera",false))
-	var tiles:=int(values.get("tiles",0)); var total:=int(values.get("total_tiles",0))
-	progress.value=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
-	status.text="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…"
-	details.text="Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"]
-	if terrain and player and camera:
-		stats.completed+=1
-		if history.size()<32: history.append({"generation":epoch,"elapsed_ms":Time.get_ticks_msec()-started,"dismissed_early":dismissed,"milestones":milestones.duplicate(true)})
-		modal_lease.retire();active=false; hint_ref=-1; veil.hide()
+	var can_reveal:=terrain and player and camera and errors.is_empty() and (dismissed or bool(values.get("entities",false)) or minimum_visible_time_met())
+	if milestones!=values:
+		milestones=values.duplicate(true)
+		if not errors.is_empty():
+			if error.is_empty():stats.errors+=1
+			error="\n".join(errors); status.text="Unable to finish loading this area"; details.text=error; veil.visible=not dismissed
+		else:
+			error=""
+			var tiles:=int(values.get("tiles",0)); var total:=int(values.get("total_tiles",0))
+			progress.value=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
+			status.text="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…" if not camera else "Loading area objects…"
+			details.text="Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"]
+	if not can_reveal:return
+	stats.completed+=1
+	if history.size()<32:
+		var receipt:={"generation":epoch,"elapsed_ms":Time.get_ticks_msec()-started,"dismissed_early":dismissed,"milestones":milestones.duplicate(true)}
+		if not dismissed:receipt.visible_ms=visible_elapsed_ms()
+		history.append(receipt)
+	stop_visible_frame_wait()
+	modal_lease.retire();active=false; hint_ref=-1; veil.hide()
 func dismiss_early() -> void:
-	if active and not dismissed: modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
+	if active and not dismissed:
+		stop_visible_frame_wait()
+		modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
 func blocks_input() -> bool: return active and not dismissed
 func clear_loading_hint() -> void:
 	hint_ref=-1
@@ -191,6 +220,8 @@ func clear_loading_hint() -> void:
 	loading_hint.text=""
 	loading_hint.hide()
 func reset() -> void:
+	stop_visible_frame_wait()
+	visible_started=-1
 	modal_lease.retire()
 	clear_loading_hint()
 	hint_job=-1
@@ -201,4 +232,6 @@ func snapshot() -> Dictionary:
 func _input(event: InputEvent) -> void:
 	if active and modal_lease.admits() and event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.shift_pressed and event.keycode==KEY_L:
 		dismiss_early(); get_viewport().set_input_as_handled()
-func _exit_tree() -> void:modal_lease.close()
+func _exit_tree() -> void:
+	stop_visible_frame_wait()
+	modal_lease.close()

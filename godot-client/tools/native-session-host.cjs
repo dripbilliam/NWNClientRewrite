@@ -146,6 +146,7 @@ let settingsBroker,loginProfiles;
 let localPlaying=false,localWork=null,localWalk=false,localWalkAt=0,localWalkProof=null;
 let localWalkOrigin=null,localWalkGeneration=-1,authoritativeDistance=0;
 let rawSerial=0,rawPending=null;
+let firstWorldSnapshotWake=null;
 let quickbarInventoryRevision=0;
 let localCycleEnding=false,localJoinPending=false,localDisconnectedAt=0,staleProbeConnection=-1,lastRetiredConnection=-1;
 const {rawWorldFrames}=require('./raw-world-frames.cjs');
@@ -632,6 +633,7 @@ async function finish(reason){
    }
    if(actionRadialCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='player-state'&&row.state?.playerFlags!==undefined){report.radialActivityFlags??=[];if(report.radialActivityFlags.length<64)report.radialActivityFlags.push({id:row.id,flags:row.state.playerFlags});}
    if(current!==session||connection!==lobby.connection||ending)return;
+   if(message.kind==='client-area')wakeFirstWorldSnapshot(current,connection,areaGeneration);
    // The clock bridge has already published D/A in record order. Give scene
    // owners the new disclosure before any dependent data from this packet.
    const creatureReentry=creatureReentryFrame(current.world,areaGeneration,connection,message,rawCombat);
@@ -991,7 +993,13 @@ async function finish(reason){
     send({...creationReply,accepted:true});
    }catch(error){send({...creationReply,accepted:false,text:error.message});}return;
   }
-  if(message.kind==='catalog-ready'){if(!ownsConnection(message)){rejectRetired(message);return;}catalogReady=true;report.catalogReady=true;return;}
+  if(message.kind==='catalog-ready'){
+   if(!ownsConnection(message)){rejectRetired(message);return;}
+   catalogReady=true;
+   report.catalogReady=true;
+   wakeFirstWorldSnapshot(session,lobby.connection,session.areaGeneration);
+   return;
+  }
   if(message.kind==='raw-world-motion-accepted'){receiveRawWorldMotion(message);return;}
   if(message.kind==='raw-world-accepted'){
    if(creationApplyDiagnostic)creationApplyDiagnostic.accepted(message);
@@ -1002,6 +1010,7 @@ async function finish(reason){
     const committedReopen=rawPending.inventoryReopen;
     rawPending=null;
     finishInventoryReopen(committedReopen);
+    wakeFirstWorldSnapshot(session,lobby.connection,session.areaGeneration);
    }
    return;
   }
@@ -1439,6 +1448,83 @@ async function finish(reason){
    report.creationCpuDelta=require('./native-creation-apply-diagnostic.cjs').cpuDelta(report.creationCpuBefore,report.creationOwnedStack);
   })();
  };
+ function firstWorldSnapshotReady(owner,connection,generation){
+  return !ending&&authenticated&&owner!=null&&owner===session&&!owner.closed&&lobby.connection===connection
+   &&owner.phase==='area-loading'&&owner.areaGeneration===generation&&snapshotGeneration!==generation&&setupSession===owner
+   &&catalogReady&&!rawPending&&socket?.writable&&!socket.destroyed
+   &&Boolean(owner.world.registry.get(owner.world.areaId)?.state?.tiles);
+ }
+ function wakeFirstWorldSnapshot(owner,connection,generation){
+  if(!firstWorldSnapshotReady(owner,connection,generation))return;
+  const scope={owner,connection,generation};
+  if(firstWorldSnapshotWake!==null){
+   firstWorldSnapshotWake=scope;
+   return;
+  }
+  // Let synchronous packet and ACK listeners finish before taking the world state.
+  firstWorldSnapshotWake=scope;
+  setImmediate(()=>{
+   const next=firstWorldSnapshotWake;
+   firstWorldSnapshotWake=null;
+   if(!firstWorldSnapshotReady(next.owner,next.connection,next.generation))return;
+   try{
+    nativeClockBridge.flush(next.owner,next.connection);
+    publishRawWorldSnapshot();
+   }catch(error){send({kind:'failure',reason:error.message});void finish(error.message);}
+  });
+ }
+ function publishRawWorldSnapshot(){
+  if(!catalogReady)return;const area=session.world.registry.get(session.world.areaId)?.state;if(!area?.tiles)return;
+  if(rawPending)return;
+  if(inventoryReopen&&!currentInventoryReopen(inventoryReopen))clearInventoryReopen();
+  if(interruptedInventoryReopen&&!currentInventoryReopen(interruptedInventoryReopen))interruptedInventoryReopen=null;
+  const sampledReopen=inventoryReopen&&session.primaryInventoryReopenReady(inventoryReopen.scope)?inventoryReopen:null;
+  const serial=++rawSerial,generation=session.areaGeneration,data={area,controlledId:session.world.localObjectId,actorNameHistory:session.world.nativeActorNameHistory(),entry:session.world.entry,time:session.world.time,module:session.world.module,inventory:{inventories:[...session.world.inventories],containers:[...session.world.containers],store:session.world.store,windows:session.world.inventoryWindows.snapshot()},ui:{...playerRosterHeader(session.world),guiPanelAccess:guiPanelHeaderForHost(session.world,generation),scriptTargeting:session.world.scriptTargeting,scriptTargetingData:session.world.scriptTargetingData,party:session.world.party,quickbar:session.world.quickbar,journal:{entries:[...session.world.journal.entries],worldEntries:[...session.world.journal.worldEntries],loaded:session.world.journal.loaded},barter:session.world.barter,mapPins:[...session.world.mapPins]}};
+  data.ui.partyInviteNotice=session.world.partyInviteNotice;
+  data.ui.playerAttitudes=[...session.world.playerAttitudes];
+  data.ui.partyListRevision=session.world.partyListRevision;
+  data.ui.spellTargetingOverrides=Object.fromEntries(session.world.spellTargetingOverrides);
+  const world=session.world;
+  if(report.rawWorldMotionReceipts)rawWorldMotion.bind(lobby.connection,generation,world.areaId);
+  const source={
+   objects:world.registry.objects,
+   changed:world.takeRawWorldObjectChanges(),
+   project:object=>world.entityDisclosures.transportRow(object,{...rawCombat.object(object),nativeActorNameState:world.nativeActorNameTransport(object),nativeClockOwner:world.nativeClockOwnerTransport(object)}),
+   acceptedMotion:report.rawWorldMotionReceipts?(row,encoded,previous)=>rawWorldMotion.annotate(row,encoded,previous,lobby.connection,generation,world.areaId):null
+  };
+  const clock=hostDelayEnabled?rawBridgeClock:null;
+  const changed=worldDeltas.plan({serial,generation,data,source,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse,clock,reuseFullObjectJson:true});
+  const work=worldDeltas.lastPlan;
+  if(work.sparse)rawWorldBridgeWork.sparsePlans++;else rawWorldBridgeWork.censusPlans++;
+  rawWorldBridgeWork.scannedRows+=work.scannedRows;
+  rawWorldBridgeWork.reconciledRows+=work.reconciledRows;
+  rawWorldBridgeWork.projectedRows+=work.projectedRows;
+  rawWorldBridgeWork.encodedRows+=work.encodedRows;
+  if(work.timing){
+   rawWorldBridgeTiming.profiledPlans++;
+   rawWorldBridgeTiming.projectMs+=work.timing.projectMs;
+   rawWorldBridgeTiming.encodeRowsMs+=work.timing.encodeRowsMs;
+   rawWorldBridgeTiming.motionCompareMs+=work.timing.motionCompareMs;
+   rawWorldBridgeTiming.encodeHeaderMs+=work.timing.encodeHeaderMs;
+  }
+  rawWorldBridgeWork.upserts+=work.upserts;
+  rawWorldBridgeWork.removed+=work.removed;
+  if(!changed){finishInventoryReopen(sampledReopen);return;}
+  report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
+  if(changed.bridgeReuseArea)report.rawWorldUpdates.areasReused=(report.rawWorldUpdates.areasReused??0)+1;
+  let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection});
+  if(clock)frames=profileRawWorldFrames(frames);
+  if(worldRadialCapture&&!worldRadialCapture.work){frames=[...frames];void worldRadialCapture.captureFrames(frames).catch(()=>finish('Owned first native snapshot capture failed'));}
+  if(creationApplyDiagnostic&&!creationApplyDiagnostic.snapshot){frames=[...frames];creationApplyDiagnostic.rawFrames(frames,{connection:lobby.connection,generation,serial,areaId:session.world.areaId});observeCreationCpu();}
+  if(directHandoffCheck)directRawWire={rawFrameConnection:lobby.connection,rawFrameGeneration:generation,rawFrameSerial:serial,rawFrameHeaderCount:0,rawFrameChunkCount:0,rawFrameEndCount:0,rawFrameTotalBytes:0,rawFrameNewlinePresent:true};
+  for(const frame of frames){
+   const writeStart=clock?clock():0;
+   socket.write(frame);
+   if(clock)rawWorldBridgeTiming.socketEnqueueMs+=clock()-writeStart;
+   if(directHandoffCheck){const kind=/^\{"kind":"raw-world-(begin|chunk|end)"/.exec(frame.slice(0,48))?.[1];if(kind==='begin')directRawWire.rawFrameHeaderCount++;else if(kind==='chunk')directRawWire.rawFrameChunkCount++;else if(kind==='end')directRawWire.rawFrameEndCount++;directRawWire.rawFrameTotalBytes+=Buffer.byteLength(frame);directRawWire.rawFrameNewlinePresent=directRawWire.rawFrameNewlinePresent&&frame.endsWith('\n');}if(loadingRecording)loadingRecording.frame(JSON.parse(frame),frame);}
+  rawPending={serial,generation,inventoryReopen:sampledReopen};snapshotGeneration=generation;
+  if(actionQuickbarCheck&&quickbarInventoryRevision>0){rawPending.inventoryRevision=quickbarInventoryRevision;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-send',at:Date.now(),serial,revision:quickbarInventoryRevision,rows:[...session.world.inventories].filter(([channel])=>['r','i'].includes(channel)).map(([channel,view])=>({channel,ids:view.entries.map(row=>row.id)}))});}
+ }
  timer=setInterval(()=>{
   try{if(ending||!authenticated)return;
    directHandoffHarness?.tick();
@@ -1467,56 +1553,7 @@ async function finish(reason){
    }
    nativeClockBridge.flush(session,lobby.connection);
    if(session.resourceResult?.ready&&setupSession!==session){send({kind:'setup',interactive:directHandoffCheck||!localCheck||recordLoading||scriptFloatingVisual,install,moduleName:session.serverInfo?.moduleName??'Multiplayer',serverLabel:`${lobby.endpoint.host}:${lobby.endpoint.port}`,resourceSources:sourceDescriptor(session),nuiObserverVersion});setupSession=session;}
-   if(!catalogReady)return;const area=session.world.registry.get(session.world.areaId)?.state;if(!area?.tiles)return;
-   if(rawPending)return;
-   if(inventoryReopen&&!currentInventoryReopen(inventoryReopen))clearInventoryReopen();
-   if(interruptedInventoryReopen&&!currentInventoryReopen(interruptedInventoryReopen))interruptedInventoryReopen=null;
-   const sampledReopen=inventoryReopen&&session.primaryInventoryReopenReady(inventoryReopen.scope)?inventoryReopen:null;
-   const serial=++rawSerial,generation=session.areaGeneration,data={area,controlledId:session.world.localObjectId,actorNameHistory:session.world.nativeActorNameHistory(),entry:session.world.entry,time:session.world.time,module:session.world.module,inventory:{inventories:[...session.world.inventories],containers:[...session.world.containers],store:session.world.store,windows:session.world.inventoryWindows.snapshot()},ui:{...playerRosterHeader(session.world),guiPanelAccess:guiPanelHeaderForHost(session.world,generation),scriptTargeting:session.world.scriptTargeting,scriptTargetingData:session.world.scriptTargetingData,party:session.world.party,quickbar:session.world.quickbar,journal:{entries:[...session.world.journal.entries],worldEntries:[...session.world.journal.worldEntries],loaded:session.world.journal.loaded},barter:session.world.barter,mapPins:[...session.world.mapPins]}};
-   data.ui.partyInviteNotice=session.world.partyInviteNotice;
-   data.ui.playerAttitudes=[...session.world.playerAttitudes];
-   data.ui.partyListRevision=session.world.partyListRevision;
-   data.ui.spellTargetingOverrides=Object.fromEntries(session.world.spellTargetingOverrides);
-   const world=session.world;
-   if(report.rawWorldMotionReceipts)rawWorldMotion.bind(lobby.connection,generation,world.areaId);
-   const source={
-    objects:world.registry.objects,
-    changed:world.takeRawWorldObjectChanges(),
-    project:object=>world.entityDisclosures.transportRow(object,{...rawCombat.object(object),nativeActorNameState:world.nativeActorNameTransport(object),nativeClockOwner:world.nativeClockOwnerTransport(object)}),
-    acceptedMotion:report.rawWorldMotionReceipts?(row,encoded,previous)=>rawWorldMotion.annotate(row,encoded,previous,lobby.connection,generation,world.areaId):null
-   };
-   const clock=hostDelayEnabled?rawBridgeClock:null;
-   const changed=worldDeltas.plan({serial,generation,data,source,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse,clock,reuseFullObjectJson:true});
-   const work=worldDeltas.lastPlan;
-   if(work.sparse)rawWorldBridgeWork.sparsePlans++;else rawWorldBridgeWork.censusPlans++;
-   rawWorldBridgeWork.scannedRows+=work.scannedRows;
-   rawWorldBridgeWork.reconciledRows+=work.reconciledRows;
-   rawWorldBridgeWork.projectedRows+=work.projectedRows;
-   rawWorldBridgeWork.encodedRows+=work.encodedRows;
-   if(work.timing){
-    rawWorldBridgeTiming.profiledPlans++;
-    rawWorldBridgeTiming.projectMs+=work.timing.projectMs;
-    rawWorldBridgeTiming.encodeRowsMs+=work.timing.encodeRowsMs;
-    rawWorldBridgeTiming.motionCompareMs+=work.timing.motionCompareMs;
-    rawWorldBridgeTiming.encodeHeaderMs+=work.timing.encodeHeaderMs;
-   }
-   rawWorldBridgeWork.upserts+=work.upserts;
-   rawWorldBridgeWork.removed+=work.removed;
-   if(!changed){finishInventoryReopen(sampledReopen);return;}
-   report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
-   if(changed.bridgeReuseArea)report.rawWorldUpdates.areasReused=(report.rawWorldUpdates.areasReused??0)+1;
-   let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection});
-   if(clock)frames=profileRawWorldFrames(frames);
-   if(worldRadialCapture&&!worldRadialCapture.work){frames=[...frames];void worldRadialCapture.captureFrames(frames).catch(()=>finish('Owned first native snapshot capture failed'));}
-   if(creationApplyDiagnostic&&!creationApplyDiagnostic.snapshot){frames=[...frames];creationApplyDiagnostic.rawFrames(frames,{connection:lobby.connection,generation,serial,areaId:session.world.areaId});observeCreationCpu();}
-   if(directHandoffCheck)directRawWire={rawFrameConnection:lobby.connection,rawFrameGeneration:generation,rawFrameSerial:serial,rawFrameHeaderCount:0,rawFrameChunkCount:0,rawFrameEndCount:0,rawFrameTotalBytes:0,rawFrameNewlinePresent:true};
-   for(const frame of frames){
-    const writeStart=clock?clock():0;
-    socket.write(frame);
-    if(clock)rawWorldBridgeTiming.socketEnqueueMs+=clock()-writeStart;
-    if(directHandoffCheck){const kind=/^\{"kind":"raw-world-(begin|chunk|end)"/.exec(frame.slice(0,48))?.[1];if(kind==='begin')directRawWire.rawFrameHeaderCount++;else if(kind==='chunk')directRawWire.rawFrameChunkCount++;else if(kind==='end')directRawWire.rawFrameEndCount++;directRawWire.rawFrameTotalBytes+=Buffer.byteLength(frame);directRawWire.rawFrameNewlinePresent=directRawWire.rawFrameNewlinePresent&&frame.endsWith('\n');}if(loadingRecording)loadingRecording.frame(JSON.parse(frame),frame);}
-   rawPending={serial,generation,inventoryReopen:sampledReopen};snapshotGeneration=generation;
-   if(actionQuickbarCheck&&quickbarInventoryRevision>0){rawPending.inventoryRevision=quickbarInventoryRevision;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-send',at:Date.now(),serial,revision:quickbarInventoryRevision,rows:[...session.world.inventories].filter(([channel])=>['r','i'].includes(channel)).map(([channel,view])=>({channel,ids:view.entries.map(row=>row.id)}))});}
+   publishRawWorldSnapshot();
   }catch(error){send({kind:'failure',reason:error.message});void finish(error.message);}
  },200);
  console.log('DIRECT NATIVE GODOT · protocol-only host · no automatic server connection');

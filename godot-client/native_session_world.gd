@@ -80,6 +80,7 @@ var test_barter_peer: Dictionary={}
 var export_receipt_serial:=0
 var entity_api_binding: RefCounted
 var native_clock_runtime: RefCounted
+var _visibility_only_clock := false
 var _stock_shadow_projection_history: StockShadowAreaClock.ProjectionHistory
 const StockSecondStoryScene := preload("res://systems/native_render/stock_second_story_scene.gd")
 const StockSecondStoryProjection := preload("res://systems/native_render/stock_camera_projection_words.gd")
@@ -157,15 +158,20 @@ func presentation_snapshot() -> Dictionary:
 	return value
 func native_clock_startup()->void:
 	native_clock_runtime=preload("res://systems/native_client_clock_runtime.gd").new()
+	const ClockSource := preload("res://systems/native_data/native_clock_source.gd")
+	var live: bool = args.get("offline-replay", "") != "true"
 	var process_options: Dictionary = {}
-	if (stock_water_copy_runtime_supported() and args.get("offline-replay", "") != "true"
-		and preload("res://systems/native_data/native_clock_source.gd").process_available()):
+	if stock_water_copy_runtime_supported() and live and ClockSource.process_available():
 		var config := ConfigFile.new()
 		var preferences_path := str(args.get("render-preferences", "user://native-options.cfg"))
 		if FileAccess.file_exists(preferences_path):
 			config.load(preferences_path)
 		process_options = RenderSettings.stock_process_clock_config(config)
-	native_clock_runtime.configure(self, not process_options.is_empty(), process_options)
+	# Visibility needs the same admitted world snapshot on the ordinary engine.
+	# Its direct packaged clock does not admit the optional renderer features.
+	_visibility_only_clock = (live and process_options.is_empty()
+		and args.get("native-overhead-clocks", "") != "true" and ClockSource.packaged_available())
+	native_clock_runtime.configure(self, _visibility_only_clock or not process_options.is_empty(), process_options)
 func bind_stock_process_clock_preferences() -> void:
 	var available: bool = native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source.process_owned
 	render_settings.bind_stock_process_clock(native_clock_runtime.configure_process_clock if available else Callable())
@@ -185,7 +191,10 @@ func native_material_policy_ready() -> void:
 		set_drive_group_cell_size(render_settings.drive_group_cell_size)
 		set_high_quality_visuals(render_settings.high_quality_visuals)
 		if render_settings.creature_wind_available and is_instance_valid(world):
-			world.configure_creature_wind(render_settings.creature_wind_mode, native_visibility_runtime.creature_wind_phase,
+			var visibility_phase := Callable()
+			if not _visibility_only_clock:
+				visibility_phase = native_visibility_runtime.creature_wind_phase
+			world.configure_creature_wind(render_settings.creature_wind_mode, visibility_phase,
 				func(): return area_audio_pause_flags & 2)
 		if is_instance_valid(world) and not is_instance_valid(world.targeting_feedback):
 			var marker_owner := preload("res://systems/native_render/targeting_feedback.gd").new()
@@ -222,7 +231,7 @@ func configure_stock_shader_quality_world(opening: Node3D) -> void:
 	opening.stock_grass_source_requested = (render_pool.native_surface_output and StockGrassDraw.renderer_available()
 		and native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source.process_owned
 		and ClassDB.class_exists("NwnWindManager"))
-	if ((stock_water_profile_factory.is_valid() or _stock_water_factory != null) and render_pool.native_surface_output
+	if (not _visibility_only_clock and (stock_water_profile_factory.is_valid() or _stock_water_factory != null) and render_pool.native_surface_output
 		and native_clock_runtime != null and native_clock_runtime.enabled):
 		opening.set_meta(StockWaterView.PREPARE_COMPANIONS, true)
 
@@ -247,7 +256,7 @@ func configure_area_environment() -> void:
 		_stock_water_generation = epoch
 
 func stock_shadow_calendar_snapshot(area_owner: WeakRef, world_owner: WeakRef, generation: int) -> Dictionary:
-	if (closing or generation != epoch or not is_instance_valid(environment) or area_owner.get_ref() != environment
+	if (_visibility_only_clock or closing or generation != epoch or not is_instance_valid(environment) or area_owner.get_ref() != environment
 			or not is_instance_valid(world) or world_owner.get_ref() != world or world.closed or world.retiring
 			or world.generation != generation or snapshot_transition_waiting() or native_clock_runtime == null
 			or not native_clock_runtime.ready or native_clock_runtime.current_frame != Engine.get_process_frames()
@@ -306,7 +315,7 @@ func stock_water_copy_runtime_supported() -> bool:
 	return args.get("stock-water-msaa-copy") == "1"
 
 func stock_water_profile_supported() -> bool:
-	return (is_instance_valid(render_settings) and render_pool.native_surface_output and
+	return (not _visibility_only_clock and is_instance_valid(render_settings) and render_pool.native_surface_output and
 		StockWaterView.renderer_supported() and stock_shader_quality_profile_supported() and
 		native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source != null and
 		native_clock_runtime.source.packaged)
@@ -693,7 +702,7 @@ func _configure_native_scene_visibility() -> void:
 	# Parent startup fills args after this owner is configured.
 	native_visibility_runtime.configure(self, {
 		"scope_current_is_pure": true, # Connection and lifetime getters only read admitted state.
-		"stock_late_creature_shadowblobs": func() -> bool: return StockShadowSessionView.renderer_supported(args),
+		"stock_late_creature_shadowblobs": func() -> bool: return not _visibility_only_clock and StockShadowSessionView.renderer_supported(args),
 		"stock_creature_shadow_scope_changed": _stock_creature_shadow_scope_changed,
 	})
 
@@ -1385,7 +1394,8 @@ func run() -> void:
 	graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
 	render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
 	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
-	render_settings.visible_creature_wind_available = render_settings.creature_wind_available and native_clock_runtime != null and native_clock_runtime.ready
+	render_settings.visible_creature_wind_available = (not _visibility_only_clock and render_settings.creature_wind_available
+		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):
 		if is_instance_valid(world): world.set_creature_wind_mode(mode))
 	stock_options=StockOptions.new(); render_settings_layer.add_child(stock_options)
@@ -1520,7 +1530,8 @@ func run() -> void:
 		if is_instance_valid(entity_inspector) and entity_inspector.visible: entity_inspector.hide(); return true
 		if stock_options.visible: return stock_options.escape()
 		if is_instance_valid(server_browser) and server_browser.wanted: return server_browser.escape()
-		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced): cancel_loading(); return true
+		var holding_loading_screen: bool=is_instance_valid(loading_screen) and loading_screen.blocks_input() and loading_screen.world_ready()
+		if is_instance_valid(character_lobby) and (character_lobby.state.get("canCancelJoin",false) or loading_announced or holding_loading_screen): cancel_loading(); return true
 		return false
 	render_menu.options_requested.connect(open_render_settings)
 	stock_options.visibility_changed.connect(func():
@@ -1729,7 +1740,7 @@ func stock_debug_dm_scope() -> Dictionary:
 func stock_frame_limit_context() -> int:
 	# Stock releases its own cap while the loading screen or movie owns playback.
 	if loading_screen is LoadingScreen and loading_screen.active and loading_screen.error.is_empty():
-		return WindowSettings.FrameLimitContext.BYPASS
+		return WindowSettings.FrameLimitContext.INTERACTIVE if loading_screen.world_ready() else WindowSettings.FrameLimitContext.BYPASS
 	if render_menu is MainMenu and is_instance_valid(render_menu.pregame):
 		var movie=render_menu.pregame.startup_movies
 		if is_instance_valid(movie) and movie.active:
@@ -1844,10 +1855,15 @@ func receive_profiled(message: Dictionary) -> void:
 				gameplay_ui.creator.sort_classes_query=func() -> bool: return render_settings.sort_creation_classes
 				gameplay_ui.desktop.sort_spells_query=func() -> bool: return render_settings.sort_spellbook_spells
 				gameplay_ui.desktop.players_frame.popup.bind_preferences(render_settings)
-				var update_dialog_shadow: Callable=gameplay_ui.conversation_skin.set_text_shadow
-				if not render_settings.dialog_text_shadow_changed.is_connected(update_dialog_shadow):
-					render_settings.dialog_text_shadow_changed.connect(update_dialog_shadow)
-				update_dialog_shadow.call(render_settings.dialog_text_shadow, render_settings.dialog_text_shadow_thickness)
+				var shadow_updates: Array[Callable] = [
+					gameplay_ui.conversation_skin.set_text_shadow,
+					gameplay_ui.inventory.frame_skin.fonts.set_item_count_shadow,
+					gameplay_ui.inventory_windows.alternate.frame_skin.fonts.set_item_count_shadow,
+				]
+				for update_shadow in shadow_updates:
+					if not render_settings.dialog_text_shadow_changed.is_connected(update_shadow):
+						render_settings.dialog_text_shadow_changed.connect(update_shadow)
+					update_shadow.call(render_settings.dialog_text_shadow, render_settings.dialog_text_shadow_thickness)
 				for command in pending_server_audio: play_server_audio(command)
 				pending_server_audio.clear()
 		"audio-stream":

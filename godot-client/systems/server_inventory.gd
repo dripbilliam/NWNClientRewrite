@@ -72,10 +72,11 @@ var item_count_font_options
 func bind_item_count_font(label: Label) -> void:
 	if not is_instance_valid(native_frame) or not is_instance_valid(item_count_font_options): return
 	var high_resolution := bool(item_count_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT))
+	native_frame.fonts.track_item_count(label)
 	native_frame.fonts.bind(label,DialogFont.font_name(high_resolution))
 
 func unbind_item_count_font(label: Label) -> void:
-	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.unbind(label)
+	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.untrack_item_count(label)
 var gold_owner
 var barter_owner
 var item_tooltips

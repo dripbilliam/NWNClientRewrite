@@ -56,18 +56,24 @@ var ready_raster_bytes:=0
 var raster_upload_counts:={"worker_jobs":0,"worker_rows":0,"worker_declined":0,"accepted":0,"consumed":0,"fallbacks":0,"cached_skips":0,"evictions":0,"invalid_sidecars":0,"invalid_packets":0,"peak_ready_bytes":0}
 var raster_upload_threads: Array[int]=[]
 const MAX_READY_RASTER_BYTES:=16*1024*1024
-var publication_budget_us:=3000
+const DEFAULT_PUBLICATION_BUDGET_US:=3000
+const MAX_LOADING_PUBLICATION_BUDGET_US:=15000
+# Keep full publication throughput until the last batch of known props.
+const SCENERY_PUBLICATION_RAMP_OBJECTS:=32
+const ORDINARY_PUBLICATIONS_PER_FRAME:=16
+const ORDINARY_COMPLETIONS_PER_FRAME:=64
+var publication_budget_us:=DEFAULT_PUBLICATION_BUDGET_US
 static func configured_scenery_publication_budget() -> int:
-	# Private loading-only experiment. The normal shared budget stays at 3 ms.
-	var value: Variant=ProjectSettings.get_setting("nwn/private/publication_scenery_budget_us",0)
-	return clampi(int(value),3000,8000) if value is int and int(value)>3000 else 0
+	# Known scenery can still be loading after the player gains control.
+	var value: Variant=ProjectSettings.get_setting("nwn/private/publication_scenery_budget_us",MAX_LOADING_PUBLICATION_BUDGET_US)
+	return clampi(int(value),DEFAULT_PUBLICATION_BUDGET_US,MAX_LOADING_PUBLICATION_BUDGET_US) if value is int and int(value)>DEFAULT_PUBLICATION_BUDGET_US else 0
 var scenery_publication_budget_us:=configured_scenery_publication_budget()
 static func configured_entry_publication_budget() -> int:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--publication-entry-budget-us="):
 			var value:=argument.trim_prefix("--publication-entry-budget-us=")
-			return clampi(int(value),3000,12000) if value.is_valid_int() else 0
-	return 0
+			return clampi(int(value),DEFAULT_PUBLICATION_BUDGET_US,MAX_LOADING_PUBLICATION_BUDGET_US) if value.is_valid_int() else 0
+	return MAX_LOADING_PUBLICATION_BUDGET_US
 var entry_publication_budget_us:=configured_entry_publication_budget()
 var publication_world: WeakRef
 var _scenery_budget_active:=false
@@ -80,11 +86,16 @@ func _observe_scenery_budget(active: bool) -> void:
 	else:_scenery_budget_clears+=1
 func bind_publication_world(world: Node) -> void:
 	publication_world=weakref(world) if is_instance_valid(world) else null
+	_publication_capacity_fraction=_current_publication_capacity_fraction()
 	if not _stock_legacy_mapped.is_empty() and _stock_legacy_mapped.owner.get_ref()!=world: _stock_legacy_mapped.clear()
 	if _stock_live_vertex_scene!=null:
 		if not is_instance_valid(world) or _stock_live_vertex_scene.world_id!=world.get_instance_id() or _stock_live_vertex_scene.generation!=world.get("generation"):
 			_stock_live_vertex_scene.bind(0,-1)
 			_sync_stock_shader_quality()
+func _scenery_loading_fraction(pending: int) -> float:
+	return float(clampi(pending,0,SCENERY_PUBLICATION_RAMP_OBJECTS))/SCENERY_PUBLICATION_RAMP_OBJECTS
+func scenery_budget_for_pending(pending: int) -> int:
+	return roundi(lerpf(publication_budget_us,maxi(publication_budget_us,scenery_publication_budget_us),_scenery_loading_fraction(pending)))
 func publication_budget_limit_us() -> int:
 	# The ordinary policy has no world-dependent allowance to resolve.
 	if entry_publication_budget_us<=publication_budget_us and scenery_publication_budget_us<=publication_budget_us:return publication_budget_us
@@ -100,28 +111,40 @@ func publication_budget_limit_us() -> int:
 	if scenery_publication_budget_us>publication_budget_us:
 		var scenery_active: bool=world.get_meta("native_publication_loading",false)
 		_observe_scenery_budget(scenery_active)
-		if scenery_active:effective=maxi(effective,scenery_publication_budget_us)
+		if scenery_active:effective=maxi(effective,int(world.get_meta("native_publication_scenery_budget_us",publication_budget_us)))
 	return effective
 func publication_callback_budget_us(ordinary_limit: int=3000) -> int:
-	var effective:=publication_budget_limit_us()
-	return maxi(ordinary_limit,effective) if effective>publication_budget_us else ordinary_limit
-var maximum_publications_per_frame:=16
+	return maxi(ordinary_limit,publication_budget_limit_us())
+var maximum_publications_per_frame:=64
 var publication_frame:=-1
+var _publication_capacity_fraction:=0.0
 var publication_us:=0
 var publications:=0
 var construction_steps:=0
 var priority_publications:=0
 var completion_units:=0
-var maximum_completion_units_per_frame:=64
+var maximum_completion_units_per_frame:=128
 var completion_us:=0
 var _completion_depth:=0
 var _completion_began:=0
 var _completion_priority:=false
 var cooperative_templates:=false
+func _current_publication_capacity_fraction() -> float:
+	var world: Node=publication_world.get_ref() if publication_world!=null else null
+	if not is_instance_valid(world) or world.is_queued_for_deletion() or world.get("closed")==true or world.get("retiring")==true:return 0.0
+	if world.get_meta("native_entry_loading",false):return 1.0
+	if not world.get_meta("native_publication_loading",false):return 0.0
+	return _scenery_loading_fraction(int(world.get_meta("native_publication_pending",0)))
+func _taper_publication_capacity(ordinary: int,expanded: int) -> int:
+	return roundi(lerpf(mini(ordinary,expanded),expanded,_publication_capacity_fraction))
+func publication_capacity_limit(ordinary: int,expanded: int) -> int:
+	_publication_frame()
+	return _taper_publication_capacity(ordinary,expanded)
 func _publication_frame() -> void:
 	var frame:=int(Engine.get_process_frames())
 	if publication_frame!=frame:
 		publication_frame=frame;publication_us=0;publications=0;construction_steps=0;priority_publications=0;completion_units=0;completion_us=0
+		_publication_capacity_fraction=_current_publication_capacity_fraction()
 func cooperative_publication() -> bool:return cooperative_templates
 func remaining_publication_us() -> int:
 	_publication_frame()
@@ -129,7 +152,7 @@ func remaining_publication_us() -> int:
 func can_consume_completion(priority: bool=false) -> bool:
 	_publication_frame()
 	var elapsed:=publication_us+(Time.get_ticks_usec()-_completion_began if _completion_depth>0 else 0)
-	return completion_units+_completion_depth<maximum_completion_units_per_frame and ((priority and priority_publications==0 and not _completion_priority) or _completion_depth==0 and completion_units==0 and publications==0 and construction_steps==0 or elapsed<publication_budget_limit_us())
+	return completion_units+_completion_depth<_taper_publication_capacity(ORDINARY_COMPLETIONS_PER_FRAME,maximum_completion_units_per_frame) and ((priority and priority_publications==0 and not _completion_priority) or _completion_depth==0 and completion_units==0 and publications==0 and construction_steps==0 or elapsed<publication_budget_limit_us())
 func begin_completion_scope() -> void:
 	_publication_frame()
 	if _completion_depth==0:_completion_began=Time.get_ticks_usec();_completion_priority=false
@@ -147,7 +170,7 @@ func end_completion_scope() -> void:
 func can_publish(priority: bool=false) -> bool:
 	_publication_frame()
 	var elapsed:=publication_us+(Time.get_ticks_usec()-_completion_began if _completion_depth>0 else 0)
-	return (priority and priority_publications==0) or publications==0 and construction_steps==0 and completion_units==0 or elapsed<publication_budget_limit_us() and publications<maximum_publications_per_frame
+	return (priority and priority_publications==0) or publications==0 and construction_steps==0 and completion_units==0 or elapsed<publication_budget_limit_us() and publications<_taper_publication_capacity(ORDINARY_PUBLICATIONS_PER_FRAME,maximum_publications_per_frame)
 func construction_finished(began: int) -> void:
 	_publication_frame()
 	if _completion_depth==0:publication_us+=Time.get_ticks_usec()-began
@@ -1116,6 +1139,9 @@ func snapshot() -> Dictionary:
 	state.mesh_preparation={"enabled":use_prepared_geometry,"revision":MeshPreparation.REVISION,"policy":"Immutable worker upload data; main-thread ArrayMesh/scene publication with legacy fallback"}
 	var publication_owner: Node=publication_world.get_ref() if publication_world!=null else null
 	state.publication_budget={"frame":publication_frame,"used_us":publication_us,"units":publications,"completion_units":completion_units,"completion_us":completion_us,"budget_us":publication_budget_us,"effective_budget_us":publication_budget_limit_us(),"entry_budget_configured_us":entry_publication_budget_us,"scenery_budget_configured_us":scenery_publication_budget_us,"scenery_loading_active":is_instance_valid(publication_owner) and publication_owner.get_meta("native_publication_loading",false),"maximum_units":maximum_publications_per_frame,"cooperative_templates":cooperative_templates,"scope":"Shared completion callback and scene/GPU submission CPU budget with nested accounting; asynchronous GPU work and indivisible API calls remain separate"}
+	state.publication_budget.effective_maximum_units=_taper_publication_capacity(ORDINARY_PUBLICATIONS_PER_FRAME,maximum_publications_per_frame)
+	state.publication_budget.maximum_completion_units=maximum_completion_units_per_frame
+	state.publication_budget.effective_maximum_completion_units=_taper_publication_capacity(ORDINARY_COMPLETIONS_PER_FRAME,maximum_completion_units_per_frame)
 	state.publication_budget.scenery_transitions={"activations":_scenery_budget_activations,"clears":_scenery_budget_clears,"active":_scenery_budget_active}
 	state.raster_upload_preparation={"enabled":use_raster_upload_preparation,"counts":raster_upload_counts.duplicate(),"threads":raster_upload_threads.duplicate(),"ready_entries":ready_raster_uploads.size(),"ready_bytes":ready_raster_bytes,"maximum_ready_bytes":MAX_READY_RASTER_BYTES,"memo":RasterUpload.snapshot()}
 	if use_worker_texture_creation:state.worker_texture_creation={"enabled":true,"ready_entries":ready_worker_textures.size(),"memo":RasterUpload.worker_texture_snapshot()}

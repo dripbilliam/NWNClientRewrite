@@ -146,14 +146,16 @@ func _draw() -> void:
 func refresh_row(value: Dictionary,view: int) -> void:
 	row=value; channel=str(row.get("channel","")); bound_view=view
 	update_tooltip(); disabled=bool(row.get("pending",false))
+	refresh_count()
+	caption.text=str(row.get("name","")).left(8)
+	add_theme_font_size_override("font_size",11)
+func refresh_count() -> void:
 	var new_count := str(int(row.get("stack",1))) if int(row.get("stack",1))>1 else ""
 	if count.text.is_empty() and not new_count.is_empty() and inventory.has_method("bind_item_count_font"):
 		inventory.bind_item_count_font(count)
 	elif new_count.is_empty() and not count.text.is_empty() and inventory.has_method("unbind_item_count_font"):
 		inventory.unbind_item_count_font(count)
 	count.text=new_count
-	caption.text=str(row.get("name","")).left(8)
-	add_theme_font_size_override("font_size",11)
 func update_tooltip() -> void:
 	tooltip_text="" if is_instance_valid(inventory.item_tooltips) and row.has("entryId") else str(row.get("name",""))
 	if is_instance_valid(inventory.item_tooltips): inventory.item_tooltips.register_control(self)

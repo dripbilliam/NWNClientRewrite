@@ -6,6 +6,7 @@ const Provenance=preload("res://systems/native_render/visibility/mesh_provenance
 const HARD_ENTRIES:=4096
 const HARD_CANDIDATES:=64
 const HARD_PARTS:=512
+const MAX_RAY_LENGTH_SQUARED:=40000.0
 static func native(value: Vector3) -> Array: return [value.x,-value.z,value.y]
 static func engine(value: Array) -> Vector3: return Vector3(value[0],value[2],-value[1])
 static func capture(world: Node,camera: Camera3D,request: Dictionary) -> Dictionary:
@@ -18,7 +19,10 @@ static func capture(world: Node,camera: Camera3D,request: Dictionary) -> Diction
 	var a:=Trace.point(request.get("start"),"godot_world");var b:=Trace.point(request.get("end"),"godot_world")
 	if not a.available or not b.available:result.errors.append("finite_explicit_world_ray_required");return result
 	var start:=Vector3(a.value[0],a.value[1],a.value[2]);var end:=Vector3(b.value[0],b.value[1],b.value[2])
-	if start==end or start.distance_squared_to(end)>40000.0:result.errors.append("ray_length_must_be_positive_at_most_200");return result
+	var length_squared:=start.distance_squared_to(end)
+	# Camera projection and world endpoints round separately before this calculation.
+	if not is_finite(length_squared) or length_squared<=0.0 or (length_squared>MAX_RAY_LENGTH_SQUARED and not is_equal_approx(length_squared,MAX_RAY_LENGTH_SQUARED)):
+		result.errors.append("ray_length_must_be_positive_at_most_200");return result
 	var maximum:=clampi(int(request.get("max_candidates",32)),1,HARD_CANDIDATES);var part_maximum:=clampi(int(request.get("max_parts",128)),1,HARD_PARTS)
 	var terrain: Variant=Trace.property(world,"terrain")
 	var indexes: Array=[Trace.property(terrain,"collision_index") if terrain is Object else null,Trace.property(world,"static_collision_index")]

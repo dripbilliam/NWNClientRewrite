@@ -230,9 +230,9 @@ func _observe(source: Dictionary,reason: String) -> Dictionary:
 	var lifetime := Lifetime.token(source)
 	if source.get("objectType")==5:
 		_fields.bind(source)
-		# A state signal can precede accepted-world-end on initial disclosure.
-		# A new lifetime is a new reveal, regardless of which boundary saw it.
-		if reason == "position" and _references.get(id) != lifetime: reason = "create"
+	# A state signal can precede accepted-world-end on initial disclosure.
+	if source.get("objectType") in [5,9,10] and reason == "position" and _references.get(id) != lifetime:
+		reason = "create"
 	var result: Dictionary=_bridge.observe(source,_native_position(source),reason)
 	if result.get("available")==true:_references[id]=lifetime;stats.observations+=1
 	return result
@@ -270,7 +270,7 @@ func _ready_signal(id: int,source: Dictionary,instance: Variant) -> void:
 	# The reveal hook can replace or retire world ownership synchronously.
 	if bridge != _bridge or not Lifetime.matches(source,lifetime):return
 	began=MotionFrameProfile.begin()
-	var result: Dictionary=bridge.model_ready(id,lifetime)
+	var result: Dictionary=bridge.model_ready(id,lifetime,instance)
 	if result.get("available")==true:stats.model_publications+=1
 	MotionFrameProfile.finish("instance_ready_visibility_model_ms",began)
 	if blob_owner and _placeable_shadows != null and bridge == _bridge and result.get("shadow_available") == true:
@@ -362,7 +362,8 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			var frame: Dictionary=item.frame
 			if frame.kind=="raw-tile-visibility" and Scope.wire_scope(frame)==scope:fresh_tiles=true;break
 	if not fresh_tiles:return _issue("fresh-native-map-history-unavailable/reveal-not-applied")
-	var rebound: bool=_scope!=scope or _world==null or _world.get_ref()!=world
+	var fresh_world: bool=_world==null or _world.get_ref()!=world
+	var rebound: bool=_scope!=scope or fresh_world
 	if rebound:
 		_retire_world();_world=weakref(world);_scope=scope
 		if _area_scope!=area_scope:
@@ -409,8 +410,9 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		# One cold scope bind visits the canonical World subset (including
 		# unloaded actors), never a full-world scan on ordinary frames.
 		stats.world_scans+=1
+		var entry_reason := "area-entry" if fresh_world else "mode"
 		for wanted in world.get("desired").values():
-			if wanted is Dictionary and wanted.get("object") is Dictionary:_observe(wanted.object,"area-entry")
+			if wanted is Dictionary and wanted.get("object") is Dictionary:_observe(wanted.object,entry_reason)
 	else:
 		if int(flags)!=_flags:_flags=int(flags);_bridge.set_area_flags(_flags)
 		for source in objects:

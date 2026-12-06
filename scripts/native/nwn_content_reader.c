@@ -21,6 +21,7 @@ static HashLocation *locations;
 static unsigned *hash_order;
 static unsigned location_count;
 static int index_state;
+static int single_shard_lookup;
 static HANDLE cache_change=INVALID_HANDLE_VALUE;
 static uint64_t meta_generation=1;
 static sqlite3_int64 meta_data_version=-1;
@@ -109,7 +110,7 @@ static void release_hash_index(void){
 static void release_databases(void){
  release_hash_index();
  for(unsigned i=0;i<shard_count;i++){sqlite3_close(shards[i].db);shards[i].db=NULL;}
- shard_count=0;
+ shard_count=0;single_shard_lookup=0;
  sqlite3_close(meta);meta=NULL;
 }
 static void refresh_changed_cache(void){
@@ -368,10 +369,36 @@ static int read_blob(unsigned shard,const unsigned char *hash){
  sqlite3_finalize(q);
  return result;
 }
+static int has_single_shard_lookup(void){
+ if(single_shard_lookup)return single_shard_lookup>0;
+ sqlite3 *db=shard_database(0);
+ sqlite3_stmt *q=NULL;
+ if(!db||sqlite3_prepare_v2(db,"pragma table_info(resrefs)",-1,&q,NULL)!=SQLITE_OK)return 0;
+ const char *operation=trace_operation;
+ if(trace_log)trace_operation="shard schema";
+ int indexed_hash=0,has_data=0,rc;
+ while((rc=sqlite3_step(q))==SQLITE_ROW){
+  const unsigned char *name=sqlite3_column_text(q,1);
+  if(!name)continue;
+  if(sqlite3_stricmp((const char*)name,"sha1")==0&&sqlite3_column_int(q,5)==1)indexed_hash=1;
+  if(sqlite3_stricmp((const char*)name,"data")==0)has_data=1;
+ }
+ sqlite3_finalize(q);
+ trace_operation=operation;
+ // The stock shard uses a leading SHA1 primary key. Retain the generic
+ // routing path for unindexed and incomplete external shard schemas.
+ single_shard_lookup=rc==SQLITE_DONE&&indexed_hash&&has_data?1:-1;
+ return single_shard_lookup>0;
+}
 static int blob(const unsigned char *hash,unsigned n){
  if(!hash_ok(hash,n))return response(2,NULL,0);
  int state=ensure_shards();
  if(state<1)return response(state==0?1:2,NULL,0);
+ // A single shard already has the exact SQLite lookup; no routing index is needed.
+ if(shard_count==1&&cache_change!=INVALID_HANDLE_VALUE&&has_single_shard_lookup()){
+  int result=read_blob(0,hash);
+  return result<0?response(1,NULL,0):result;
+ }
  if(cache_change!=INVALID_HANDLE_VALUE&&(index_state==1||(!index_state&&build_hash_index()))){
   int shard=indexed_shard(hash);
   if(shard<0)return response(1,NULL,0);

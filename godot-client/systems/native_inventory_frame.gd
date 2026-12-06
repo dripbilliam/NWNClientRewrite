@@ -106,7 +106,7 @@ func activate() -> void:
 	container_stage=Control.new(); container_stage.mouse_filter=Control.MOUSE_FILTER_IGNORE; stage.add_child(container_stage)
 	image(str(definition.container.resource),definition.container.rect,container_stage)
 	var controls: Dictionary=definition.container.entries
-	image(str(controls.itemgrid.resource),controls.itemgrid.rect,container_stage)
+	brighten_dividers(image(str(controls.itemgrid.resource),controls.itemgrid.rect,container_stage))
 	image(str(controls.label.resource),controls.label.rect,container_stage)
 	configure_repository(inventory.container_repository,definition.container.grid,container_stage)
 	label(inventory.container_title,controls.title,container_stage); label(inventory.container_page,controls.label,container_stage)
