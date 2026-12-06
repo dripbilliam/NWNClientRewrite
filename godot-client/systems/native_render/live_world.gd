@@ -55,6 +55,10 @@ var render_cloaks_query: Callable
 var border_disabled: Variant=null
 var surface
 var batches: Array=[]
+const ENTRY_NPC_PREP_WORKERS:=4
+var _entry_npc_prep
+var _entry_npc_started:=false
+var _entry_npc_scan_revision:=-1
 var desired: Dictionary={}
 var _classify_remote_special_pose := false
 # A single full-boundary sidecar, prepared only by the native session owner.
@@ -365,6 +369,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	set_meta("native_publication_pool",pool)
 	catalog=source; area_id=int(area.id); generation=epoch; cache_path=cache_directory
 	entry_terrain_published=false; entry_player_placed=false
+	_entry_npc_started=false; _entry_npc_scan_revision=-1
 	if base_draw_merge_enabled:
 		base_draw_merge=preload("res://systems/native_render/base_static_draw_merge.gd").new();add_child(base_draw_merge)
 		var context: Variant=get_meta("native_static_draw_context_provider",Callable())
@@ -1327,6 +1332,7 @@ func _profile_process(delta: float) -> void:
 	for index in candidates.size():
 		if int(candidates[index].id)==controlled_id: candidates.push_front(candidates.pop_at(index)); break
 	for candidate in candidates:
+		if _entry_npc_prep!=null and candidate.batch.owner==_entry_npc_prep and not _entry_npc_player_ready():continue
 		if not can_publish_entry_object(int(candidate.id)):continue
 		if adoption_attempts>0 and Time.get_ticks_usec()-adoption_began>=pool.publication_callback_budget_us(int(adoption_budget_ms*1000)):
 			adoption_callback_budget_stops+=1
@@ -1356,6 +1362,10 @@ func _profile_process(delta: float) -> void:
 		instances[id]=instance; installed[id]=batch.keys[id]; stats.replacements+=1
 		combat.sync(id,desired[id].object,instance)
 		adopted+=1
+		if owner==_entry_npc_prep:
+			var prep_stats: Dictionary=stats.entry_npc_prep
+			prep_stats.overlap_adoptions=int(prep_stats.get("overlap_adoptions",0))+1
+			prep_stats.overlap_last_adopted_ms=(Time.get_ticks_usec()-opened_at)/1000.0
 		if current_base_admission:
 			base_adopted+=1
 			# Scalar World-lifetime counters only at successful current-base install.
@@ -1431,7 +1441,10 @@ func _profile_process(delta: float) -> void:
 	FrameProfile.finish("world_readiness_and_borders_ms",readiness_began)
 	# New actors need not wait for an unrelated older batch. Bound independent
 	# owners and skip exact in-flight appearance keys to avoid duplicate work.
-	if catalog==null or batches.size()>=3 and not continuous_base_stream:return
+	if catalog==null:return
+	_update_entry_npc_prep()
+	var ordinary_batch_count:=batches.size()-int(is_instance_valid(_entry_npc_prep))
+	if ordinary_batch_count>=3 and not continuous_base_stream:return
 	var inflight_began:=FrameProfile.begin()
 	var inflight: Dictionary={}
 	for batch in batches:
@@ -1441,9 +1454,10 @@ func _profile_process(delta: float) -> void:
 	var plan_began:=FrameProfile.begin()
 	var plan:=pending_plan(inflight)
 	FrameProfile.finish("world_pending_plan_ms",plan_began)
-	if batches.size()>=3:
+	if ordinary_batch_count>=3:
 		plan.actors.clear();plan.statics.clear()
-	var actor_objects: Array=plan.actors; var static_objects: Array=plan.statics; var base_objects: Array=plan.base_statics; var actor_keys: Dictionary={}; var static_keys: Dictionary={}; var base_keys: Dictionary={}
+	var npc_prep: Array=_plan_entry_npc_prep(inflight) if plan.actors.is_empty() and ordinary_batch_count<3 else []
+	var actor_objects: Array=npc_prep if not npc_prep.is_empty() else plan.actors; var static_objects: Array=plan.statics; var base_objects: Array=plan.base_statics; var actor_keys: Dictionary={}; var static_keys: Dictionary={}; var base_keys: Dictionary={}
 	for object in actor_objects: actor_keys[int(object.id)]=desired[int(object.id)].key
 	for object in static_objects: static_keys[int(object.id)]=desired[int(object.id)].key
 	for object in base_objects: base_keys[int(object.id)]=desired[int(object.id)].key
@@ -1453,6 +1467,13 @@ func _profile_process(delta: float) -> void:
 		owner.publication_keys=actor_keys;owner.use_skeleton=use_skeleton;owner.admission_parent=self
 		owner.render_cloaks_query=render_cloaks_query
 		owner.entry_publication_allowed=can_publish_entry_object
+		if not npc_prep.is_empty():
+			owner.entry_publication_allowed=_entry_npc_publication_allowed
+			owner.entry_resume_publication_allowed=_entry_npc_publication_allowed
+			owner.initial_asset_worker_limit=ENTRY_NPC_PREP_WORKERS
+			_entry_npc_prep=owner
+			_entry_npc_started=true
+			stats.entry_npc_prep={"started_ms":(Time.get_ticks_usec()-opened_at)/1000.0,"actors":npc_prep.size(),"workers":ENTRY_NPC_PREP_WORKERS}
 		add_child(owner);owner.configure(catalog,pool,actor_objects,area_id,cache_path,controlled_id);batches.append({"owner":owner,"actors":true,"keys":actor_keys})
 		if has_priority_origin: owner.set_priority_origin(priority_origin)
 		FrameProfile.finish("world_actor_owner_setup_ms",owner_began)
@@ -1538,6 +1559,7 @@ func base_scenery_stream(objects: Array,before_control: bool):
 	return owner
 func finish_stream_owner(batch: Dictionary) -> void:
 	var owner=batch.owner;var close_began:=Time.get_ticks_usec()
+	if owner==_entry_npc_prep:_entry_npc_prep=null
 	var parked:=false
 	if reuse_base_scenery_owner and batch.get("base_scenery",false) and owner==retained_base_owner:
 		var payload: Dictionary=owner.park_wave();parked=owner.wave_parked
@@ -1552,6 +1574,55 @@ func close_retained_base_owner() -> void:
 	retained_base_owner=null;retained_base_generation=-1
 func planning_source_ids() -> Dictionary:
 	return desired
+func _plan_entry_npc_prep(inflight: Dictionary) -> Array:
+	if closed or retiring or not entry_prefetch_enabled or _entry_npc_started or not stats.errors.is_empty() or batches.size()!=2:return []
+	if _entry_npc_scan_revision==base_live_revision or not ready_for_control():return []
+	if not desired.has(controlled_id) or str(installed.get(controlled_id,""))!=str(desired[controlled_id].key):return []
+	var base_owners:=0
+	for batch in batches:
+		if batch.actors:return []
+		base_owners+=int(batch.get("base_scenery",false))
+	if base_owners!=1:return []
+	_entry_npc_scan_revision=base_live_revision
+	var origin: Vector3=priority_origin if has_priority_origin else instances[controlled_id].position
+	var candidates: Array=[]
+	for id in planning_source_ids():
+		var wanted: Dictionary=desired[id]
+		var object: Dictionary=wanted.object
+		if int(object.objectType)!=5 or id==controlled_id or inflight.has(id):continue
+		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false):continue
+		if str(installed.get(id,""))==str(wanted.key):continue
+		if failed_objects.has(id) and str(failed_objects[id].key)==str(wanted.key):continue
+		var pose:=object_pose(wanted.object)
+		if not pose.is_empty():candidates.append({"id":id,"object":wanted.object,"position":pose.position})
+	Priority.sort_rows(candidates,origin)
+	var objects: Array=[]
+	for candidate in candidates.slice(0,mini(maximum_actor_batch,maximum_stream_wave)):objects.append(candidate.object)
+	return objects
+func _update_entry_npc_prep() -> void:
+	if not is_instance_valid(_entry_npc_prep):return
+	var prop_owner_active:=false
+	for batch in batches:
+		if batch.owner==_entry_npc_prep and batch.keys.has(controlled_id):
+			# A possession change can promote an NPC to controlled while it is
+			# preparing. Invalidate that reservation so normal player priority wins.
+			batch.keys[controlled_id]=""
+		elif not batch.actors and not batch.get("base_scenery",false):
+			prop_owner_active=true
+	var player_ready:=_entry_npc_player_ready()
+	_entry_npc_prep.assets.maximum_workers=ENTRY_NPC_PREP_WORKERS if player_ready else 0
+	if prop_owner_active or not player_ready:return
+	# Give this same batch the ordinary live slot when the prop owner retires.
+	# A temporary gap between base waves does not release that reservation.
+	_entry_npc_prep.restore_asset_worker_limit()
+	_entry_npc_prep.entry_publication_allowed=can_publish_entry_object
+	_entry_npc_prep.entry_resume_publication_allowed=Callable()
+	_entry_npc_prep=null
+	stats.entry_npc_prep.promoted_ms=(Time.get_ticks_usec()-opened_at)/1000.0
+func _entry_npc_player_ready() -> bool:
+	return ready_for_control() and desired.has(controlled_id) and str(installed.get(controlled_id,""))==str(desired[controlled_id].key)
+func _entry_npc_publication_allowed(id: int) -> bool:
+	return id!=controlled_id and _entry_npc_player_ready() and can_publish_entry_object(id)
 func pending_plan(inflight: Dictionary) -> Dictionary:
 	var plan:={"actors":[],"statics":[],"base_statics":[]}
 	if closed or retiring or not stats.errors.is_empty():return plan
@@ -1562,7 +1633,8 @@ func pending_plan(inflight: Dictionary) -> Dictionary:
 	var background_owners:=0;var base_owner_active:=false
 	for batch in batches:
 		if batch.get("base_scenery",false):base_owner_active=true
-		if not (batch.get("actors",false) and batch.get("keys",{}).has(controlled_id)):background_owners+=1
+		if _entry_npc_prep!=null and batch.get("owner")==_entry_npc_prep:continue
+		if not (batch.get("actors",false) and not str(batch.get("keys",{}).get(controlled_id,"")).is_empty()):background_owners+=1
 	var owner_slots:=2-background_owners
 	if continuous_base_stream:
 		return pending_continuous_plan(inflight,before_control,owner_slots)

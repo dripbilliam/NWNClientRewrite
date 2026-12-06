@@ -127,6 +127,10 @@ var map_set_job:=-1
 var map_view:=-1
 var map_tile_queued: Dictionary={}
 var closed:=false
+var spellbook_warmup_released_world := -1
+const SPELLBOOK_ENTRY_ICON_LIMIT := 32
+var spellbook_prime_generation := -1
+var spellbook_prime_actor := -1
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path); art.assets.completed.connect(map_prepared); art.loaded.connect(map_art_ready)
@@ -154,7 +158,11 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont))
 	book=preload("res://systems/server_spellbook.gd").new(); ui.controls.add_child(book); book.setup(layout); book.request.connect(input_request)
 	book.rendered.connect(bind_book_art)
-	book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame); book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book)
+	book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame)
+	var entry_icon_gate := Callable()
+	if get_tree().has_method("retain_world_diagnostics"):
+		entry_icon_gate=entry_spellbook_warmup_allowed
+	book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book,entry_icon_gate)
 	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout); journal.request.connect(input_request)
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
@@ -215,12 +223,48 @@ func request_rest() -> void:
 		owner_ui.chat.append_message({"system":true,"text":owner_ui.text.raw({"strRef":feedback_ref})})
 	else:
 		command({"kind":"native-rest"})
+func entry_spellbook_warmup_allowed() -> bool:
+	# The live SceneTree owns the currently admitted scene and its world epoch.
+	var client := get_tree()
+	if client==null or not client.has_method("retain_world_diagnostics"): return true
+	var current: Variant=client.get("world")
+	if not current is Node3D or not is_instance_valid(current) or current.get("generation")!=client.get("epoch"): return false
+	var world_id: int=current.get_instance_id()
+	if spellbook_warmup_released_world==world_id: return true
+	# An exhausted or unusable world stream should not strand optional UI work.
+	# Neither readiness path scans desired objects.
+	var terrain: Variant=current.get("terrain")
+	var terrain_failed: bool=is_instance_valid(terrain) and not terrain.diagnostics.get("errors",[]).is_empty()
+	var hard_failure: bool=terrain_failed or not current.stats.errors.is_empty() or current.failed_objects.has(current.controlled_id)
+	var soft_failure: bool=not current.failed_objects.is_empty() or current.base_scenery_unaddressable_omitted \
+		or not current.base_scenery_omitted.is_empty()
+	var control_ready: bool=current.ready_for_control()
+	# A soft failure can appear between disclosures. A drained queue then
+	# proves neither that control is ready nor that initial scene work ended.
+	if (hard_failure or (control_ready and soft_failure)) and current.batches.is_empty() \
+		or control_ready and current.object_visuals_complete():
+		spellbook_warmup_released_world=world_id
+		return true
+	return false
+
+func prime_entry_spellbook_icons() -> void:
+	if closed or generation<0 or actor_id<0 or (spellbook_prime_generation==generation and spellbook_prime_actor==actor_id): return
+	if not is_instance_valid(book_frame) or not book_frame.background_icons_allowed.is_valid() or book.wanted: return
+	var current:=actor()
+	if int(current.get("objectType",0))!=5 or current.get("replicationRemoved",false): return
+	var names: Variant=rules.entry_spellbook_icons(current,book_class,book_level,SPELLBOOK_ENTRY_ICON_LIMIT)
+	if names==null: return
+	spellbook_prime_generation=generation
+	spellbook_prime_actor=actor_id
+	book_frame.prime_entry_icons(names)
+
 func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,header: Dictionary) -> void:
 	var began:=Timing.begin()
 	if epoch!=generation or controlled!=actor_id: rules.party_indicators.reset()
 	retain_replaced_raw_state(raw_objects)
 	Timing.finish("snapshot_ui_desktop_retain_ms",began); began=Timing.begin()
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
+		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
 		sheet_context.clear()
@@ -229,6 +273,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		signatures.clear(); family_path.clear(); family_domain=false; radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target(false)
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
+	prime_entry_spellbook_icons()
 	if is_instance_valid(quick_chat) and not objects.has(actor_id): quick_chat.dismiss()
 	if preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()): signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
@@ -1458,6 +1503,7 @@ func ensure_ability_tables() -> bool:
 	return ability_tables_pending.is_empty()
 func ability_table_ready() -> void:
 	dirty=true
+	prime_entry_spellbook_icons()
 	if radial.active and not radial_stack.is_empty() and (str(radial_stack[-1].get("kind","")).begins_with("spell-") or str(radial_stack[-1].get("kind","")) in ["abilities","class-abilities","ability-classes"]):
 		show_radial(radial_stack[-1])
 func class_ability_entry(descriptor: Dictionary,slot: int) -> Dictionary:

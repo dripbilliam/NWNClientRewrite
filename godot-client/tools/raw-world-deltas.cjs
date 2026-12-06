@@ -1,9 +1,9 @@
 // Private bridge transport state only. Server fields remain opaque.
-const stringify=value=>JSON.stringify(value,(_key,v)=>typeof v==='bigint'?{native64:String(v)}:v);
+const {rawWorldObjectJson,stringify}=require('./raw-world-frames.cjs');
 class RawWorldDeltas{
  constructor(){this.reset();}
  reset(){this.base=null;this.pending=null;this.lastPlan=null;}
- plan({connection,generation,serial,data,reuseArea=false,source=null,clock=null}){
+ plan({connection,generation,serial,data,reuseArea=false,source=null,clock=null,reuseFullObjectJson=false}){
   if(this.pending)throw Error('Raw world update is awaiting acknowledgement');
   const {objects,...header}=data??{};
   const registry=source?.objects??null;
@@ -22,6 +22,7 @@ class RawWorldDeltas{
   const order=sparse?this.base.order:new Map();
   const patch=sparse?new Map():null;
   const upserts=[];
+  const frameJson=full&&source&&reuseFullObjectJson?[]:null;
   const rows=sparse?[...source.changed].sort((a,b)=>order.get(a)-order.get(b)).map(id=>registry.get(id)):source?registry.values():objects;
   const timing=clock?{projectMs:0,encodeRowsMs:0,motionCompareMs:0,encodeHeaderMs:0}:null;
   let encodedRows=0;
@@ -53,7 +54,10 @@ class RawWorldDeltas{
    }else{
     order.set(id,records.size);
     records.set(id,encoded);
-    if(full||this.base.records.get(id)!==encoded)upserts.push(object);
+    if(full||this.base.records.get(id)!==encoded){
+     upserts.push(object);
+     frameJson?.push(encoded);
+    }
    }
   }
   const removed=full||sparse?[]:[...this.base.records.keys()].filter(id=>!records.has(id));
@@ -84,6 +88,7 @@ class RawWorldDeltas{
    delete update.area;
    update.bridgeReuseArea=true;
   }
+  if(frameJson)Object.defineProperty(update,rawWorldObjectJson,{value:frameJson});
   return update;
  }
  acknowledge({connection,generation,serial}){

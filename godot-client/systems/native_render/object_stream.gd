@@ -168,6 +168,8 @@ var base_template_probes: Dictionary={}
 # Only the world's base-scenery stream retains rows between refills.
 var continuous_base_stream:=false
 var continuous_rows: Dictionary={}
+var _indexed_base_retirement := true
+var _base_placement_groups: Dictionary = {}
 var discarded_base_rows: Array[int]=[]
 var group_bundles: Dictionary={}
 var maximum_continuous_rows:=64
@@ -228,7 +230,7 @@ func park_wave() -> Dictionary:
 	_cancel_staged_publication()
 	var payload:={"queue":queue,"groups":groups,"objects":snapshot_objects,"group_bundles":group_bundles}
 	queue=[];groups={};snapshot_objects=[];templates.clear();model_requests.clear();waiting.clear();invisible_ids.clear();base_template_probes.clear();initial_static_tables_only=false
-	group_bundles={};continuous_rows.clear()
+	group_bundles={};continuous_rows.clear();_base_placement_groups.clear()
 	stats=_fresh_wave_stats();wave_parked=true;set_process(false);assets.set_process(false)
 	return payload
 func can_resume_wave(source,shared_pool,objects: Array,target_area: int,cache_path: String) -> bool:
@@ -305,6 +307,10 @@ func plan_object_rows(objects: Array) -> Array:
 		placement.merge({"id":int(object.id),"object":object,"model":group}); stats.planned+=1
 		if not groups.has(group): groups[group]=[]
 		groups[group].append(placement)
+		if _indexed_base_retirement and continuous_base_stream:
+			var previous: Variant = _base_placement_groups.get(placement.id, group)
+			# A duplicate ID spanning groups keeps the ordinary all-group cleanup.
+			_base_placement_groups[placement.id] = group if previous == group else null
 		planned.append(placement)
 	priority_dirty=true
 	return planned
@@ -338,7 +344,14 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 func retire_base_row(id: int) -> void:
 	if not continuous_base_stream or not continuous_rows.erase(id):return
 	snapshot_objects=snapshot_objects.filter(func(row):return int(row.id)!=id)
-	for name in groups.keys():
+	var group: Variant = null
+	if _indexed_base_retirement:
+		group = _base_placement_groups.get(id, "")
+		_base_placement_groups.erase(id)
+	var names: Array = groups.keys() if group == null else ([group] if groups.has(group) else [])
+	stats["base_retirement_rows"] = int(stats.get("base_retirement_rows", 0)) + 1
+	stats["base_retirement_group_filters"] = int(stats.get("base_retirement_group_filters", 0)) + names.size()
+	for name in names:
 		groups[name]=groups[name].filter(func(row):return int(row.id)!=id)
 		if groups[name].is_empty():
 			groups.erase(name);templates.erase(name);group_bundles.erase(name);base_template_probes.erase(name)
@@ -619,7 +632,7 @@ func detach_prepared_data() -> Dictionary:
 	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	var payload:={"queue":queue,"groups":groups,"objects":snapshot_objects,"tables":tables,"base_retry_requests":base_retry_requests,"base_template_probes":base_template_probes,"group_bundles":group_bundles}
 	queue=[]; groups={}; snapshot_objects=[]; tables={};base_retry_requests={};base_template_probes={}
-	group_bundles={};continuous_rows.clear()
+	group_bundles={};continuous_rows.clear();_base_placement_groups.clear()
 	return payload
 func close() -> void:
 	if closed: return
@@ -633,5 +646,5 @@ func close() -> void:
 	for instance in instances.values():
 		if is_instance_valid(instance): instance.retire()
 	instances.clear(); templates.clear(); queue.clear(); model_requests.clear(); base_retry_requests.clear(); base_template_probes.clear(); waiting.clear(); groups.clear(); snapshot_objects.clear(); tables.clear()
-	group_bundles.clear();continuous_rows.clear()
+	group_bundles.clear();continuous_rows.clear();_base_placement_groups.clear()
 func _exit_tree() -> void: close()

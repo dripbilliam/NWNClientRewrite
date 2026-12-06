@@ -10,6 +10,8 @@ const SessionUiAssets=preload("res://systems/native_data/session_ui_asset_owner.
 const LookupLog=preload("res://systems/native_data/resource_lookup_log.gd")
 const ItemIconSources=preload("res://systems/native_data/item_icon_sources.gd")
 const SpellbookIconSources=preload("res://systems/native_data/spellbook_icon_sources.gd")
+const RASTER_STORAGE_ORDER: Array[int] = [2, 5, 3, 1]
+const RASTER_FORMAT_ORDER: Array[int] = [2073, 2033, 2059, 3]
 const VISUAL_ALIAS_TYPE := 2001
 const VISUAL_ALIAS_TYPES := [3,2033,2073,6,1,2072,2022]
 class BifStore:
@@ -253,14 +255,23 @@ func resource_names(type: int) -> Array:
 			if str(key).ends_with(suffix): names[str(key).trim_suffix(suffix)]=true
 	return names.keys()
 func raster_location(name: String) -> Dictionary:
-	# Format ties use original storage classes, not priorities across formats.
-	for storage_class in [2,5,3,1]:
-		for type in [2073,2033,2059,3]:
-			var found := location(name,type)
-			if found.is_empty(): continue
-			var actual: int = found.layer.get("storage_class",1 if found.layer.kind == "key" else 3)
-			if actual == storage_class: return {"name":name.to_lower(),"type":type}
-	return {}
+	# Resolve each typed alias and winning layer once. Storage rank decides
+	# across formats. Earlier formats retain priority on equal storage ranks.
+	var selected_type := 0
+	var best_rank := RASTER_STORAGE_ORDER.size()
+	for type in RASTER_FORMAT_ORDER:
+		var found := location(name, type)
+		if found.is_empty():
+			continue
+		var storage: int = found.layer.get("storage_class", 1 if found.layer.kind == "key" else 3)
+		var rank := RASTER_STORAGE_ORDER.find(storage)
+		if rank < 0 or rank >= best_rank:
+			continue
+		selected_type = type
+		best_rank = rank
+		if rank == 0:
+			break
+	return {"name":name.to_lower(), "type":selected_type} if selected_type != 0 else {}
 func recorded_texture_miss(name: String) -> bool:
 	# This catalog is complete for the selected live session. An absent bitmap
 	# is an authoritative lookup miss, unlike an unrecorded capture dependency.

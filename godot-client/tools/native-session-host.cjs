@@ -1486,7 +1486,7 @@ async function finish(reason){
     acceptedMotion:report.rawWorldMotionReceipts?(row,encoded,previous)=>rawWorldMotion.annotate(row,encoded,previous,lobby.connection,generation,world.areaId):null
    };
    const clock=hostDelayEnabled?rawBridgeClock:null;
-   const changed=worldDeltas.plan({serial,generation,data,source,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse,clock});
+   const changed=worldDeltas.plan({serial,generation,data,source,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse,clock,reuseFullObjectJson:true});
    const work=worldDeltas.lastPlan;
    if(work.sparse)rawWorldBridgeWork.sparsePlans++;else rawWorldBridgeWork.censusPlans++;
    rawWorldBridgeWork.scannedRows+=work.scannedRows;

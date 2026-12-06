@@ -22,6 +22,7 @@ const AsciiModel = preload("res://systems/native_data/ascii_model.gd")
 const Raster = preload("res://systems/native_data/texture_data.gd")
 const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
+const InstalledCatalog=preload("res://systems/native_data/resource_catalog.gd")
 const Palette = preload("res://systems/native_data/palette_texture.gd")
 const GuiPalette=preload("res://systems/native_data/gui_palette_texture.gd")
 const ActorModel = preload("res://systems/native_data/actor_model.gd")
@@ -61,6 +62,7 @@ var serial := 0
 var maximum_workers := 4
 var maximum_pending := 128
 var high_priority:=false
+var compact_inherited_controller_storage:=true
 var ancestor_preparation_enabled:=Ancestors.configured_enabled() # --ancestor-preparation=false retains the measured reference.
 var mesh_preparation_enabled:=MeshPreparation.configured_enabled() # Immutable after requests start.
 var compiled_mesh_vertices:=not OS.get_cmdline_user_args().has("--mesh-vertex-upload=script") \
@@ -237,6 +239,7 @@ func _work(job: Dictionary) -> void:
 	var named_key:=""
 	var neutral_named_key:=""
 	var named_bundle: Dictionary={}
+	var compact_inherited:=_compact_inherited_clip_request(job)
 	# A mounted KEY binding has a catalog lifetime. A named alias shares the
 	# existing bundle's allocation and is detached with the catalog generation.
 	if job.memory_store!=null and not job.status_only and job.type==2002 and job.decoder in ["static-model","actor-model"] \
@@ -244,6 +247,7 @@ func _work(job: Dictionary) -> void:
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
 		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION]
 		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
+		if compact_inherited: named_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
 		named_bundle=job.memory_store.load_data(named_key,int(job.memory_epoch))
 		if check_neutral and named_bundle.is_empty():
@@ -279,6 +283,7 @@ func _work(job: Dictionary) -> void:
 		if stock_static_ascii: preparation_policy.append(GOB_SHADOW_STATIC_ASCII_DECODER)
 		if stock_static_dangly: preparation_policy.append(GOB_SHADOW_STATIC_DANGLY_REVISION)
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
+		if compact_inherited: preparation_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,source_sha,preparation_policy)
 		if check_neutral and not job.options.has("icon_descriptor"):
 			neutral_prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),neutral_options,source_sha,preparation_policy)
@@ -303,6 +308,7 @@ func _work(job: Dictionary) -> void:
 			if job.options.get("garment_material_txi",false):preparation_revision+=":"+Prework.GARMENT_MATERIAL_REVISION
 			if not stock_quality_revision.is_empty():preparation_revision+=":"+stock_quality_revision
 			if shared_animation_preparation_enabled: preparation_revision+=":"+SharedAnimation.REVISION
+			if compact_inherited: preparation_revision+=":"+ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION
 			memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,job.options,mesh_preparation_enabled,skin_preparation_enabled]))
 			if check_neutral:
 				neutral_memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,neutral_options,mesh_preparation_enabled,skin_preparation_enabled]))
@@ -349,7 +355,7 @@ func _work(job: Dictionary) -> void:
 		if decoder=="2da" and job.type==2017 and job.name=="spells" and job.options.has(StockSpellColumns.DETACH_COLUMNS):
 			decoded=_decode_stock_spell_projection(bytes,source_sha,job)
 		else:
-			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false)) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
+			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false),compact_inherited) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
 		# Placeable/tile emitters can be driven by original pause/loop clips.
 		# Retain those channels on the static-world route too, without expanding
 		# inherited actor animation data for every non-animated static model.
@@ -364,6 +370,8 @@ func _work(job: Dictionary) -> void:
 		phases.model_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 		phases.model_sources=decoded.get("preparation_sources",[])
 		if decoded.has("ancestor_preparation"): phases.ancestor_preparation=decoded.ancestor_preparation
+		if decoded.has("compacted_inherited_controller_nodes"):
+			phases.compacted_inherited_controller_nodes=decoded.compacted_inherited_controller_nodes
 		if decoded.has("shared_animation_preparation"): phases.shared_animation_preparation=decoded.shared_animation_preparation
 		result.merge(decoded,true)
 		if job.decoder=="gui-icon-v1" and str(result.error).is_empty():
@@ -1132,17 +1140,27 @@ func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,gen
 		for name in part.mesh.get("textures",[]):
 			if str(name) not in ["","null"] and not textures.has(str(name).to_lower()): return {"error":"Original GUI icon has an unmatched replacement texture: "+str(name)}
 	return {"textures":textures,"dependencies":dependencies}
-func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
+func _compact_inherited_clip_request(job: Dictionary) -> bool:
+	if not compact_inherited_controller_storage or job.type!=2002 or job.decoder!="actor-model" or job.status_only:
+		return false
+	if not job.options.get("relevant_tracks",false) or not job.catalog is InstalledCatalog:
+		return false
+	var mounted: InstalledCatalog=job.catalog
+	if mounted.recording!=null: return false
+	var binding: Dictionary=mounted.location(str(job.name),2002)
+	return not binding.is_empty() and binding.layer.kind in ["key","nwsync"]
+
+func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false) -> Dictionary:
 	# Only the required/high-priority actor can start helpers. Other sources may
 	# reuse its immutable decoded work, without spawning competing helper waves.
 	var prefetch: Dictionary={}
 	if ancestors.is_empty() and high_priority and ancestor_preparation_enabled: prefetch=Ancestors.start(reader,name,bytes,cache_path,decode)
-	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology)
+	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology,compact_inherited)
 	# Join on every normal/error return before the asset owner can retire. Child
 	# results affect caching/timings only; authoritative parsing owns correctness.
 	if not prefetch.is_empty(): result.ancestor_preparation=Ancestors.finish(prefetch)
 	return result
-func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
+func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false) -> Dictionary:
 	if ancestors.size()>=16 or ancestors.has(name.to_lower()): return {"error":"Original actor supermodel inheritance cycle/depth"}
 	var decoder:=ActorModel.SOURCE_DECODER
 	if retain_shadow_topology:
@@ -1193,10 +1211,19 @@ func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path:
 	# parsed MDLs. Preserve the original composition; only rig data is admitted
 	# selectively to its own small derived partition after actual repeated use.
 	if shared_animation_preparation_enabled: decoded.animation_view_identity=SharedAnimation.view_identity(decoded.animation_sources,selected)
-	model.animations.append_array(inherited_clips(model,parent.value,parent_name).clips)
+	var compact_binary:=compact_inherited and ancestors.is_empty() and bytes.size()>=4 and bytes.decode_u32(0)==0
+	var inherited:=_compose_inherited_clips(model,parent.value,parent_name,true) if compact_binary else inherited_clips(model,parent.value,parent_name)
+	model.animations.append_array(inherited.clips)
+	if compact_binary: decoded.compacted_inherited_controller_nodes=inherited.removed_controller_nodes
 	return decoded
+
 func inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String) -> Dictionary:
+	var inherited:=_compose_inherited_clips(model,parent,parent_name,false)
+	return {"clips":inherited.clips}
+
+func _compose_inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String,compact_storage: bool) -> Dictionary:
 	var inherited: Array=[]
+	var removed_controller_nodes:=0
 	var own: Dictionary={}
 	for clip in model.animations: own[clip.name]=true
 	var scale_value:=float(model.get("animation_scale",1.0))
@@ -1221,8 +1248,9 @@ func inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String) -
 						if frame.has(field): frame[field]=frame[field].map(func(value): return float(value)*scale_value)
 					track.frames.append(frame)
 			clip.tracks.append(track)
+		if compact_storage: removed_controller_nodes+=ActorModel.compact_inherited_controller_storage(clip)
 		inherited.append(clip)
-	return {"clips":inherited}
+	return {"clips":inherited,"removed_controller_nodes":removed_controller_nodes}
 func shared_rig_data(model: Dictionary,sources: Array,cache_path: String,store,view_identity: String,seed: Dictionary={}) -> Dictionary:
 	# Source-chain bytes plus selected node names distinguish filtered skeleton
 	# views. In particular, a filtered derivative must never satisfy a full rig.

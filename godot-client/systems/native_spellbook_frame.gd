@@ -56,26 +56,54 @@ var icon_seen: Dictionary={}
 var icon_inflight: Dictionary={}
 var icon_failures: Dictionary={}
 var icon_catalog
-func configure(target,catalog,cache_path: String,text,painter,refresh: Callable) -> void:
+var background_icons_allowed: Callable
+var original_icons_queued := false
+var urgent_icons: Dictionary = {}
+var entry_icons: Dictionary = {}
+const ENTRY_ICON_INFLIGHT_LIMIT := 4
+
+func configure(target,catalog,cache_path: String,text,painter,refresh: Callable,allow_background: Callable=Callable()) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text; refresh_owner=refresh
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(owner_visibility); frame.art.loaded.connect(art_loaded)
 	icon_catalog=catalog
-	queue_original_icons()
-func queue_icon(resource: String,urgent: bool=false) -> void:
+	background_icons_allowed=allow_background
+	if not background_icons_allowed.is_valid(): queue_original_icons()
+func queue_icon(resource: String,urgent: bool=false,entry_prime: bool=false) -> void:
 	var key:=resource.to_lower()
 	if key.is_empty() or key.replace("*","").is_empty(): return
 	if icon_seen.has(key):
-		if urgent:
+		if urgent and not (entry_prime and urgent_icons.has(key)):
 			var queued:=icon_queue.find(key)
-			if queued>=0: icon_queue.remove_at(queued); icon_queue.push_front(key)
+			if queued>=0:
+				icon_queue.remove_at(queued); icon_queue.push_front(key)
+				if background_icons_allowed.is_valid(): urgent_icons[key]=true
+				if entry_prime: entry_icons[key]=true
+				else: entry_icons.erase(key)
 		return
 	icon_seen[key]=true
 	if icon_catalog.raster_location(key).is_empty(): icon_failures[key]="Original raster missing"; return
-	if urgent: icon_queue.push_front(key)
+	if urgent:
+		icon_queue.push_front(key)
+		if background_icons_allowed.is_valid(): urgent_icons[key]=true
+		if entry_prime: entry_icons[key]=true
 	else: icon_queue.append(key)
 	set_process(true)
+func prime_entry_icons(names: Array[String]) -> void:
+	# Reuse the same raster admission with current-view order. Explicit view
+	# requests can move ahead of these queued speculative icons at any time.
+	for index in range(names.size()-1,-1,-1):
+		queue_icon(names[index],true,true)
+func retire_entry_icons() -> void:
+	# Queued art from the old view can still populate the shared catalog.
+	# Demote it so the incoming actor or an explicit open gets priority.
+	for key in entry_icons:
+		urgent_icons.erase(key)
+		icon_queue.erase(key)
+		icon_queue.append(key)
+	entry_icons.clear()
 func queue_original_icons() -> void:
+	original_icons_queued=true
 	# These are the installed rules tables used by spellbook, quickbar actions,
 	# and spell/feat/skill selections. Keep the decoded textures in the UI owner.
 	for table_name in ["spells","classes","actions","feat","skills"]:
@@ -110,8 +138,16 @@ func pump_icons() -> void:
 		if frame.art.textures.has(key) or frame.art.failed.has(key):
 			if frame.art.failed.has(key): icon_failures[key]="Original raster decode failed"
 			icon_inflight[key].queue_free(); icon_inflight.erase(key)
+	var gated := background_icons_allowed.is_valid()
+	var allow_bulk: bool = not gated or panel.wanted or background_icons_allowed.call() == true
+	# Explicit view icons already at the front can start before bulk discovery.
+	if allow_bulk and not original_icons_queued and urgent_icons.is_empty(): queue_original_icons()
 	while icon_inflight.size()<16 and not icon_queue.is_empty():
-		var key: String=icon_queue.pop_front()
+		var key: String=icon_queue.front()
+		var urgent := urgent_icons.has(key)
+		if not allow_bulk and not urgent: break
+		if not allow_bulk and entry_icons.has(key) and icon_inflight.size()>=ENTRY_ICON_INFLIGHT_LIMIT: break
+		icon_queue.pop_front(); urgent_icons.erase(key); entry_icons.erase(key)
 		if frame.art.textures.has(key) or icon_failures.has(key): continue
 		var target:=TextureRect.new(); add_child(target); target.hide()
 		icon_inflight[key]=target; frame.art.bind(target,key)
@@ -120,7 +156,7 @@ func _process(_delta: float) -> void:
 	if closed: return
 	pump_icons()
 	if requested:
-		if icon_queue.is_empty() and icon_inflight.is_empty(): set_process(false)
+		if original_icons_queued and icon_queue.is_empty() and icon_inflight.is_empty(): set_process(false)
 		return
 	requested=true
 	for name in Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down","ctl_chrsht_lvlup"]:
@@ -346,7 +382,8 @@ func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"failure":failure,"pending":jobs.size(),"class_tabs":class_tabs.size(),"level_tabs":level_tabs.size(),"roots":roots.size(),"visible_entries":leaves.size(),"memory_visible":is_instance_valid(memory) and memory.visible,"native_only":true,"full_spellbook_parity":false}
 func close() -> void:
 	if closed: return
-	closed=true; jobs.clear(); models.clear(); icon_queue.clear(); icon_seen.clear(); icon_failures.clear()
+	closed=true; jobs.clear(); models.clear(); icon_queue.clear(); icon_seen.clear(); icon_failures.clear(); entry_icons.clear()
+	urgent_icons.clear(); background_icons_allowed=Callable()
 	for target in icon_inflight.values():
 		if is_instance_valid(target): target.queue_free()
 	icon_inflight.clear(); icon_catalog=null
