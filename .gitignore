@@ -32,3 +32,8 @@ scripts/inspect-movement-video.cjs
 # Generated static research wiki and its local npm cache.
 wiki/_site/
 wiki/.npm-cache/
+
+# Machine-local research evidence and REA tooling.
+/evidence/
+/tooling/rea/
+/NWNee-Research.code-workspace
