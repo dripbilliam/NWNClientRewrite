@@ -147,6 +147,8 @@ let localPlaying=false,localWork=null,localWalk=false,localWalkAt=0,localWalkPro
 let localWalkOrigin=null,localWalkGeneration=-1,authoritativeDistance=0;
 let rawSerial=0,rawPending=null;
 let firstWorldSnapshotWake=null;
+let controlledSnapshotRequest=null,controlledSnapshotCallbackPending=false;
+const controlledSnapshotWakeWork={enabled:true,requests:0,coalesced:0,scheduled:0,blocked:0,stale:0,flushed:0,normalPump:0,noChange:0,deliveries:[]};
 let quickbarInventoryRevision=0;
 let localCycleEnding=false,localJoinPending=false,localDisconnectedAt=0,staleProbeConnection=-1,lastRetiredConnection=-1;
 const {rawWorldFrames}=require('./raw-world-frames.cjs');
@@ -183,7 +185,11 @@ const nativeClockBridge=new (require('./native-clock-bridge.cjs').NativeClockBri
  isCurrent:(current,connection)=>!ending&&current===session&&connection===lobby?.connection
 });
 let nativeClockOwner=null,nativeClockConnection=-1;
+const entryPlayerArrivals=require('./native-entry-player-arrivals.cjs').createEntryPlayerArrivals();
+const entryPlayerArrivalSessions=new WeakMap();
 const report={rawWorldBridgeWork,rawWorldBridgeTiming,rawWorldMotionWork:rawWorldMotion.counts,success:false,protocolOnly:true,renderingPrepared:false,publicConnections:0,states:[],areas:[],diagnostics:[],scope:'Direct native world entry; gameplay/effects/UI migration incomplete'};
+report.entryPlayerArrivals=entryPlayerArrivals.receipts;
+report.controlledSnapshotWake=controlledSnapshotWakeWork;
 const sessionFailureJournal=require('./native-session-failure-journal.cjs').createSessionFailureJournal({report,append:line=>fs.appendFile(output.replace(/\.json$/,'.connection.jsonl'),line)});
 const networkApplicationJournal=require('./native-network-application-journal.cjs').createNetworkApplicationJournal({output,report,
  isPreferenceScope:connection=>authenticated&&!ending&&connection===lobby.connection,
@@ -569,15 +575,24 @@ async function finish(reason){
   if(current){networkApplicationJournal.retire(current);debugAssertJournal.retire(current);}
   if(current&&nativeClockOwner===current){nativeClockBridge.retire(current,nativeClockConnection);nativeClockOwner=null;nativeClockConnection=-1;}
   if(session!==current)return;
+  controlledSnapshotRequest=null;
   session=null;setupSession=null;catalogReady=false;rawPending=null;clearInventoryReopen();worldDeltas.reset();rawWorldMotion.reset();snapshotGeneration=-1;sendForConnection(connection,{kind:'session-reset'});
  };
  const attach=(current,connection)=>{
   const send=value=>sendForConnection(connection,value);
+  const entryPlayerArrival=entryPlayerArrivals.attach(connection);
+  entryPlayerArrivalSessions.set(current,entryPlayerArrival);
+  current.nativeEntryArrivalIngress=entryPlayerArrival.peerIngress;
+  current.nativeEntryArrivalDelivery=(owner,message,ingress)=>{
+   if(!ending&&owner===session&&lobby.connection===connection)entryPlayerArrival.delivery(owner,message,ingress);
+  };
+  current.nativeEntryArrivalAreaReady=entryPlayerArrival.areaReadyPeerObserver;
   const ownsPrivateNui=enabled=>nuiInboundNumbers.current({enabled,authenticated,ending,session,lobby,owner:current,connection});
   if(usesNuiObserver(privateNuiInboundNumbers))current.preserveNuiInboundNumbers=()=>ownsPrivateNui(usesNuiObserver(privateNuiInboundNumbers));
   if(usesNuiObserver(privateNuiLayoutRecovery))current.nativeNuiLayoutRecovery=()=>ownsPrivateNui(usesNuiObserver(privateNuiLayoutRecovery));
   current.characterPreviewEncoder=bytes=>characterPreviewStore.encode(bytes);
   if(directHandoffCheck)current.on('portal-ready',next=>{try{directHandoffHarness.ready({previous:current,next});}catch(error){directHandoffHarness.fail(error.message);}});
+  controlledSnapshotRequest=null;
   session=current;setupSession=null;catalogReady=false;snapshotGeneration=-1;rawPending=null;clearInventoryReopen();worldDeltas.reset();rawWorldMotion.reset();send({kind:'session-reset'});
   // The dedicated clock listener binds before the later UI listener below,
   // and before Session.connect can deliver its first accepted packet.
@@ -609,7 +624,8 @@ async function finish(reason){
    const originalSend=current.peer.sendGameMessage.bind(current.peer);report.associateRecordWireSent=[];
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&(bytes[1]===21&&bytes[2]===1||bytes[1]===53&&bytes[2]===1)&&report.associateRecordWireSent.length<96)report.associateRecordWireSent.push({at:Date.now(),major:bytes[1],minor:bytes[2],controlledId:current.world.localObjectId,bytes:[...bytes]});return originalSend(bytes,...options);};
   }
-  current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});});
+  current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;
+   if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
@@ -634,6 +650,10 @@ async function finish(reason){
    if(actionRadialCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='player-state'&&row.state?.playerFlags!==undefined){report.radialActivityFlags??=[];if(report.radialActivityFlags.length<64)report.radialActivityFlags.push({id:row.id,flags:row.state.playerFlags});}
    if(current!==session||connection!==lobby.connection||ending)return;
    if(message.kind==='client-area')wakeFirstWorldSnapshot(current,connection,areaGeneration);
+   if(message.kind==='client-area')controlledSnapshotRequest=null;
+   else if(message.kind==='object-control'&&message.major===5&&message.minor===2){
+    observeControlledSnapshotAssignment(current,connection,areaGeneration,message.objectId);
+   }else if(controlledSnapshotRequest&&message.kind==='object-updates')retryControlledSnapshotWake();
    // The clock bridge has already published D/A in record order. Give scene
    // owners the new disclosure before any dependent data from this packet.
    const creatureReentry=creatureReentryFrame(current.world,areaGeneration,connection,message,rawCombat);
@@ -998,6 +1018,7 @@ async function finish(reason){
    catalogReady=true;
    report.catalogReady=true;
    wakeFirstWorldSnapshot(session,lobby.connection,session.areaGeneration);
+   retryControlledSnapshotWake();
    return;
   }
   if(message.kind==='raw-world-motion-accepted'){receiveRawWorldMotion(message);return;}
@@ -1011,6 +1032,7 @@ async function finish(reason){
     rawPending=null;
     finishInventoryReopen(committedReopen);
     wakeFirstWorldSnapshot(session,lobby.connection,session.areaGeneration);
+    retryControlledSnapshotWake();
    }
    return;
   }
@@ -1170,6 +1192,7 @@ async function finish(reason){
    return;
   }
   if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId)throw Error('Native input belongs to a retired world');
+  if(message.kind==='area-ready')entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
   if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});return;}
   if(message.kind==='test-barter-peer'){
    if(!actionCheck||!actionBarterCheck||!ownsConnection(message))return;
@@ -1473,9 +1496,77 @@ async function finish(reason){
    }catch(error){send({kind:'failure',reason:error.message});void finish(error.message);}
   });
  }
- function publishRawWorldSnapshot(){
+ function controlledSnapshotCurrent(scope){
+  const {owner,connection,generation,areaId,id}=scope;
+  return !ending&&authenticated&&owner===session&&owner===lobby.session&&!owner.closed
+   &&lobby.connection===connection&&owner.areaGeneration===generation
+   &&owner.world.areaId===areaId&&owner.world.localObjectId===id;
+ }
+ function controlledSnapshotReady(scope){
+  if(!scope||!controlledSnapshotCurrent(scope)||scope.owner.phase!=='playing'||setupSession!==scope.owner||!catalogReady
+    ||rawPending||worldDeltas.pending||!socket?.writable||socket.destroyed||snapshotGeneration!==scope.generation
+    ||worldDeltas.base?.connection!==scope.connection||worldDeltas.base.generation!==scope.generation)return false;
+  if(!scope.owner.world.registry.get(scope.areaId)?.state?.tiles)return false;
+  const actor=scope.owner.world.registry.get(scope.id);
+  const position=actor?.replicated?.position;
+  return actor?.id===scope.id&&actor.objectType===5&&actor.areaId===scope.areaId&&!actor.replicationRemoved
+   &&Number.isInteger(actor.appearance?.appearance)&&Array.isArray(position)&&position.length>=3
+   &&Number.isFinite(position[0])&&Number.isFinite(position[1])&&Number.isFinite(position[2]);
+ }
+ function observeControlledSnapshotAssignment(owner,connection,generation,id){
+  if(!Number.isSafeInteger(id)||id<0||generation<1)return;
+  const scope={owner,connection,generation,areaId:owner.world.areaId,id,usec:Number(process.hrtime.bigint()/1000n)};
+  if(!controlledSnapshotCurrent(scope))return;
+  controlledSnapshotWakeWork.requests++;
+  const prior=controlledSnapshotRequest;
+  if(prior&&prior.owner===owner&&prior.connection===connection&&prior.generation===generation&&prior.areaId===scope.areaId&&prior.id===id){
+   controlledSnapshotWakeWork.coalesced++;
+  }else controlledSnapshotRequest=scope;
+  retryControlledSnapshotWake();
+ }
+ function retryControlledSnapshotWake(){
+  const scope=controlledSnapshotRequest;
+  if(!scope)return;
+  if(!controlledSnapshotCurrent(scope)){
+   controlledSnapshotRequest=null;controlledSnapshotWakeWork.stale++;return;
+  }
+  if(controlledSnapshotCallbackPending)return;
+  if(!controlledSnapshotReady(scope)){
+   controlledSnapshotWakeWork.blocked++;return;
+  }
+  controlledSnapshotCallbackPending=true;controlledSnapshotWakeWork.scheduled++;
+  // All synchronous listeners for the authoritative packet publish first.
+  setImmediate(()=>{
+   controlledSnapshotCallbackPending=false;
+   const next=controlledSnapshotRequest;
+   if(!next)return;
+   if(!controlledSnapshotCurrent(next)){
+    controlledSnapshotRequest=null;controlledSnapshotWakeWork.stale++;return;
+   }
+   if(!controlledSnapshotReady(next)){
+    controlledSnapshotWakeWork.blocked++;return;
+   }
+   try{
+    nativeClockBridge.flush(next.owner,next.connection);
+    publishRawWorldSnapshot(next);
+   }catch(error){send({kind:'failure',reason:error.message});void finish(error.message);}
+  });
+ }
+ function settleControlledSnapshotWake(scope,serial,bridgeMode,cause){
+  if(!scope||controlledSnapshotRequest!==scope)return;
+  controlledSnapshotRequest=null;
+  if(serial===null){controlledSnapshotWakeWork.noChange++;return;}
+  if(cause===scope)controlledSnapshotWakeWork.flushed++;
+  else controlledSnapshotWakeWork.normalPump++;
+  const rows=controlledSnapshotWakeWork.deliveries;
+  if(rows.length===16)rows.shift();
+  rows.push({connection:scope.connection,generation:scope.generation,areaId:scope.areaId,controlledId:scope.id,
+   assignmentUsec:scope.usec,serial,bridgeMode,cause:cause===scope?'control-wake':'ordinary-pump'});
+ }
+ function publishRawWorldSnapshot(controlWake=null){
   if(!catalogReady)return;const area=session.world.registry.get(session.world.areaId)?.state;if(!area?.tiles)return;
   if(rawPending)return;
+  const controlDelivery=controlledSnapshotReady(controlledSnapshotRequest)?controlledSnapshotRequest:null;
   if(inventoryReopen&&!currentInventoryReopen(inventoryReopen))clearInventoryReopen();
   if(interruptedInventoryReopen&&!currentInventoryReopen(interruptedInventoryReopen))interruptedInventoryReopen=null;
   const sampledReopen=inventoryReopen&&session.primaryInventoryReopenReady(inventoryReopen.scope)?inventoryReopen:null;
@@ -1509,9 +1600,11 @@ async function finish(reason){
   }
   rawWorldBridgeWork.upserts+=work.upserts;
   rawWorldBridgeWork.removed+=work.removed;
-  if(!changed){finishInventoryReopen(sampledReopen);return;}
+  if(!changed){settleControlledSnapshotWake(controlDelivery,null,null,controlWake);finishInventoryReopen(sampledReopen);return;}
   report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
   if(changed.bridgeReuseArea)report.rawWorldUpdates.areasReused=(report.rawWorldUpdates.areasReused??0)+1;
+  const arrival=entryPlayerArrivalSessions.get(session);
+  const controlledBridge=arrival?.bridgeCandidate(session,changed.objects,serial);
   let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection});
   if(clock)frames=profileRawWorldFrames(frames);
   if(worldRadialCapture&&!worldRadialCapture.work){frames=[...frames];void worldRadialCapture.captureFrames(frames).catch(()=>finish('Owned first native snapshot capture failed'));}
@@ -1522,7 +1615,9 @@ async function finish(reason){
    socket.write(frame);
    if(clock)rawWorldBridgeTiming.socketEnqueueMs+=clock()-writeStart;
    if(directHandoffCheck){const kind=/^\{"kind":"raw-world-(begin|chunk|end)"/.exec(frame.slice(0,48))?.[1];if(kind==='begin')directRawWire.rawFrameHeaderCount++;else if(kind==='chunk')directRawWire.rawFrameChunkCount++;else if(kind==='end')directRawWire.rawFrameEndCount++;directRawWire.rawFrameTotalBytes+=Buffer.byteLength(frame);directRawWire.rawFrameNewlinePresent=directRawWire.rawFrameNewlinePresent&&frame.endsWith('\n');}if(loadingRecording)loadingRecording.frame(JSON.parse(frame),frame);}
+  arrival?.bridgeEnqueued(controlledBridge);
   rawPending={serial,generation,inventoryReopen:sampledReopen};snapshotGeneration=generation;
+  settleControlledSnapshotWake(controlDelivery,serial,changed.bridgeMode,controlWake);
   if(actionQuickbarCheck&&quickbarInventoryRevision>0){rawPending.inventoryRevision=quickbarInventoryRevision;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'raw-world-send',at:Date.now(),serial,revision:quickbarInventoryRevision,rows:[...session.world.inventories].filter(([channel])=>['r','i'].includes(channel)).map(([channel,view])=>({channel,ids:view.entries.map(row=>row.id)}))});}
  }
  timer=setInterval(()=>{

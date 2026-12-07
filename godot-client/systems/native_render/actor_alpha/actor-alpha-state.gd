@@ -15,6 +15,7 @@ var multiplications: int:
 var revision:=0
 var closed:=false
 var presentation_draw_enabled:=true
+var disclosure_opacity := 1.0
 var vector_active:=PackedByteArray([0,0,0,0,0])
 var vectors:=PackedVector3Array([Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE,Vector3.ONE])
 var selected_vector:=Vector3.ONE
@@ -156,6 +157,14 @@ func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 		highlight_state_changed.emit()
 	if not closed and old_member!=scene_glow_member:scene_glow_membership_changed.emit()
 	return not closed
+func set_disclosure_opacity(value: float) -> bool:
+	if closed: return false
+	if disclosure_opacity == value: return true
+	var previous_generation := revision if disclosure_opacity > 0.0 and disclosure_opacity < 1.0 and value > 0.0 and value < 1.0 else -1
+	disclosure_opacity = value
+	revision += 1
+	return publish(previous_generation)
+
 func set_presentation_draw_enabled(value: bool) -> bool:
 	if closed:return false
 	if presentation_draw_enabled==value:return true
@@ -174,7 +183,7 @@ func commit_unobserved_visibility_opacity(word: int, value: float) -> void:
 
 func _publish_native_opacity(previous_generation: int) -> bool:
 	# Below this bound an admitted material product could still round to zero.
-	if previous_generation < 0 or alpha < 0.000001 or materials.size() < 2: return false
+	if previous_generation < 0 or alpha < 0.000001 or materials.size() < 2 or disclosure_opacity != 1.0: return false
 	var material_script := opacity_material_script()
 	if material_script == null or not _opacity_run.collect(self, material_script, previous_generation, revision): return false
 	var values := _opacity_run.submit(alpha, multiplications)
@@ -185,7 +194,7 @@ func _publish_native_opacity(previous_generation: int) -> bool:
 	return true
 
 func publish(previous_generation: int = -1) -> bool:
-	plain=alpha==1.0 and presentation_draw_enabled and not vector_active.has(1)
+	plain=alpha==1.0 and presentation_draw_enabled and disclosure_opacity==1.0 and not vector_active.has(1)
 	var published := _publish_native_opacity(previous_generation)
 	_opacity_run.materials.clear()
 	if published:
@@ -204,7 +213,7 @@ func publish(previous_generation: int = -1) -> bool:
 	if not closed:highlight_state_changed.emit()
 	return not closed
 func snapshot() -> Dictionary:
-	return {"alpha":alpha,"gob_flag18":gob_flag18,"colour_shift_active":colour_shift_active,"multiplications":multiplications,"revision":revision,"closed":closed,"registered_materials":materials.size(),"presentation_draw_enabled":presentation_draw_enabled,"vector_active":Array(vector_active),"vectors":Array(vectors),"selected_vector":selected_vector,"selected_emission":selected_emission,"scene_glow_member":scene_glow_member,"scene_glow_rgb":scene_glow_rgb,"scene_glow_slots":Array(_vector_glow)}
+	return {"alpha":alpha,"gob_flag18":gob_flag18,"colour_shift_active":colour_shift_active,"multiplications":multiplications,"disclosure_opacity":disclosure_opacity,"revision":revision,"closed":closed,"registered_materials":materials.size(),"presentation_draw_enabled":presentation_draw_enabled,"vector_active":Array(vector_active),"vectors":Array(vectors),"selected_vector":selected_vector,"selected_emission":selected_emission,"scene_glow_member":scene_glow_member,"scene_glow_rgb":scene_glow_rgb,"scene_glow_slots":Array(_vector_glow)}
 func close() -> void:
 	if closed:return
 	closed=true;plain=false;revision+=1;materials.clear()

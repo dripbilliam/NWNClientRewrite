@@ -22,6 +22,7 @@ const SceneHit=preload("res://systems/native_render/projectile_scene.gd")
 const Priority=preload("res://systems/native_render/stream_priority.gd")
 const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
 const EntityLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const EntryPropUpgrade=preload("res://systems/native_render/native_placeable_visual_upgrade.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const VerifiedSnapshot=preload("res://systems/native_data/world_snapshot_verified_packet.gd")
 signal instance_ready(id: int,source: Dictionary,instance)
@@ -56,6 +57,11 @@ var border_disabled: Variant=null
 var surface
 var batches: Array=[]
 const ENTRY_NPC_PREP_WORKERS:=Creatures.DEFAULT_ASSET_WORKERS
+const ENTRY_NPC_HEADSTART_WORKERS := 2
+const EntryRaster = preload("res://systems/native_data/raster_upload_preparation.gd")
+var entry_npc_precontrol_enabled: bool = ProjectSettings.get_setting("nwn/private/npc_precontrol_prepare",true) == true
+var entry_npc_plan_ahead_enabled: bool = ProjectSettings.get_setting("nwn/private/npc_entry_plan_ahead", true) == true
+var _entry_npc_early_player: Array = []
 var _entry_npc_prep
 var _entry_npc_started:=false
 var _entry_npc_scan_revision:=-1
@@ -80,6 +86,9 @@ static func configured_verified_packet() -> bool:
 var received_metadata_stats:={"prepared_boundaries":0,"prepared_rows":0,"verified_staged":0,"full_staged":0,"rejected":0}
 var installed: Dictionary={}
 var instances: Dictionary={}
+var _departing_creature_visuals: Dictionary = {}
+var _creature_departure_fades := 0
+var _creature_disclosure_handoffs := 0
 var static_collision_index=preload("res://systems/native_render/scene_query_index.gd").new()
 var direct_particle_collision_enabled:=true # Diagnostic callback-boundary A/B.
 var animations: Dictionary={}
@@ -372,6 +381,13 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	catalog=source; area_id=int(area.id); generation=epoch; cache_path=cache_directory
 	entry_terrain_published=false; entry_player_placed=false
 	_entry_npc_started=false; _entry_npc_scan_revision=-1
+	_entry_npc_early_player.clear()
+	_entry_prop_collecting = true
+	_entry_prop_pending.clear()
+	_entry_prop_refill_pending.clear()
+	_entry_prop_priority_pending.clear()
+	_entry_prop_grants = 0
+	stats.erase("placeable_visual_upgrades")
 	if base_draw_merge_enabled:
 		base_draw_merge=preload("res://systems/native_render/base_static_draw_merge.gd").new();add_child(base_draw_merge)
 		var context: Variant=get_meta("native_static_draw_context_provider",Callable())
@@ -476,8 +492,98 @@ func preview_drive(id: int,flags: int,heading: int) -> Dictionary:
 	return path if not path.is_empty() else {"blocked":true}
 func end_drive(id: int) -> void:
 	if motion.objects.has(id): motion.objects[id].driveHeld=false
-func received_desired_row(object: Dictionary,key: String) -> Dictionary:
+var entry_prop_upgrade_priority: bool = ProjectSettings.get_setting("nwn/private/placeable_upgrade_priority", true) == true
+var entry_prop_slot_priority: bool = entry_prop_upgrade_priority and ProjectSettings.get_setting("nwn/private/placeable_entry_slot_priority", true) == true
+const LIVE_ENTRY_PROP_REFILL_LIMIT := 4
+const LIVE_ENTRY_PROP_REFILL_PENDING_LIMIT := 16
+var _entry_prop_refill_pending: Dictionary = {}
+var entry_live_prop_refill: bool = ProjectSettings.get_setting("nwn/private/live_entry_prop_refill", true) == true
+var entry_prop_upgrade_trace: bool = entry_prop_upgrade_priority or ProjectSettings.get_setting("nwn/private/placeable_upgrade_trace", false) == true
+var entry_prop_upgrade_serial := -1
+var _entry_prop_grants := 0
+var _entry_prop_pending: Dictionary = {}
+var _entry_prop_priority_pending: Dictionary = {}
+var _entry_prop_collecting := true
+
+func _entry_prop_entering() -> bool:
+	return not stats.has("playable_ms") or get_meta("native_entry_loading", false) or get_meta("native_publication_loading", false)
+
+func _forget_entry_prop_upgrade(id: int) -> bool:
+	_entry_prop_priority_pending.erase(id)
+	_entry_prop_refill_pending.erase(id)
+	return _entry_prop_pending.erase(id)
+
+func _track_entry_prop_upgrade(wanted: Dictionary,late_delta_candidate: bool) -> void:
+	var object: Dictionary = wanted.object
+	var id := int(object.id)
+	var previous: Dictionary = desired.get(id, {})
+	if previous.is_empty() and not late_delta_candidate:
+		return
+	var existing: Dictionary = previous.get("entry_prop_upgrade", {})
+	if not existing.is_empty() and wanted.key == previous.key and EntityLifetime.matches(object, existing.lifetime) \
+			and EntryPropUpgrade.has_replicated_model_position(object):
+		if _entry_prop_pending.has(id):
+			wanted.entry_prop_upgrade = existing
+		return
+	_forget_entry_prop_upgrade(id)
+	var receipts: Array = stats.get("placeable_visual_upgrades", [])
+	var trace := _entry_prop_collecting and _entry_prop_entering() and receipts.size() < EntryPropUpgrade.TRACE_LIMIT
+	var can_track_refill := _entry_live_prop_refill_open() and _entry_prop_refill_pending.size() < LIVE_ENTRY_PROP_REFILL_PENDING_LIMIT
+	if not trace and not can_track_refill: return
+	var from_light := not previous.is_empty() and EntryPropUpgrade.matched_light_to_model(previous.object, object, area_id)
+	var late_model: bool = trace and late_delta_candidate and previous.is_empty() and not object.has("staticState") 		and not bool(object.get("destroyed", false)) and EntryPropUpgrade.has_replicated_model_position(object)
+	if not from_light and not late_model:
+		return
+	var lifetime := EntityLifetime.token(object)
+	if not lifetime[0][1] or not lifetime[1][1]:
+		return
+	var position: Vector3 = object_pose(object).position
+	var origin := priority_origin if has_priority_origin else Vector3.INF
+	if not has_priority_origin and desired.has(controlled_id):
+		origin = object_pose(desired[controlled_id].object).get("position", Vector3.INF)
+	var nearby := EntryPropUpgrade.nearby(position, origin)
+	var installed_current: bool = installed.get(id) == wanted.key
+	if late_model and (not nearby or installed_current or _entry_prop_grants >= EntryPropUpgrade.PRIORITY_LIMIT):
+		return
+	var track_refill := can_track_refill and from_light and nearby and not installed_current
+	if not trace and not track_refill: return
+	var upgrade: Dictionary = {"id":id, "key":wanted.key, "lifetime":lifetime,
+		"serial":entry_prop_upgrade_serial, "received_usec":Time.get_ticks_usec(),
+		"appearance":int(object.replicated.appearance), "nearby":nearby, "already_current":installed_current,
+		"disclosure":"complete-delta" if late_model else "light-to-model",
+		"same_key_as_light":from_light and wanted.key == previous.key, "prioritized":false}
+	upgrade.model_node_installed = installed_current and is_instance_valid(instances.get(id))
+	if trace and entry_prop_upgrade_priority and nearby and not installed_current and _entry_prop_grants < EntryPropUpgrade.PRIORITY_LIMIT:
+		upgrade.prioritized = true
+		_entry_prop_priority_pending[id] = true
+		_entry_prop_grants += 1
+	if not installed_current:
+		_entry_prop_pending[id] = wanted.key
+	if trace:
+		receipts.append(upgrade)
+		stats.placeable_visual_upgrades = receipts
+	if track_refill:
+		_entry_prop_refill_pending[id] = wanted.key
+		stats["entry_live_prop_refill_tracked"] = int(stats.get("entry_live_prop_refill_tracked",0)) + 1
+		stats["entry_live_prop_refill_pending_peak"] = maxi(int(stats.get("entry_live_prop_refill_pending_peak",0)),_entry_prop_refill_pending.size())
+	wanted.entry_prop_upgrade = upgrade
+	if installed_current:
+		return
+	for batch in batches:
+		if not batch.actors and batch.keys.get(id) == wanted.key:
+			upgrade.already_inflight = true
+			batch.owner.note_entry_prop_upgrade(id, upgrade)
+			break
+
+func _entry_prop_precedes(a: Dictionary, b: Dictionary) -> bool:
+	if a.upgrade != b.upgrade:
+		return a.upgrade
+	return a.distance < b.distance or (a.distance == b.distance and int(a.object.id) < int(b.object.id))
+
+func received_desired_row(object: Dictionary,key: String,late_delta_candidate: bool=false) -> Dictionary:
 	var wanted := {"object":object,"key":key}
+	if int(object.objectType) == 9 and ((entry_prop_upgrade_trace and _entry_prop_collecting) or not _entry_prop_pending.is_empty() or _entry_live_prop_refill_open()):
+		_track_entry_prop_upgrade(wanted,late_delta_candidate)
 	# The live session publishes replacement wire rows. Memoize only a
 	# stateless rejection, leaving the controller as owner of eligible rows.
 	if _classify_remote_special_pose and int(object.objectType)==5 and SpecialAttackWorld.remote_without_record_is_inert(object):
@@ -722,6 +828,7 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 	if continuous_base_stream:base_stream_schedule.clear()
 	if is_instance_valid(placeable_lights): placeable_lights.receive(objects,[],true)
 	controlled_id=controlled; var current: Dictionary={}
+	var departures: Dictionary = {}
 	var prior_omitted: Dictionary=base_scenery_omitted;var prior_unaddressable:=base_scenery_unaddressable_omitted
 	base_scenery_omitted={};base_scenery_unaddressable_omitted=false
 	var rows_began:=FrameProfile.begin();var row_index:=0
@@ -732,6 +839,9 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 		base_scenery_forget_omitted(int(object.get("id",-1)))
 		invalidate_static_draw(int(object.get("id",-1)),"received-full-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10]:
+			if object.get("replicationRemoved",false):
+				var source := _creature_departure_source(object)
+				if not source.is_empty(): departures[int(object.id)] = source
 			note_omitted_base_scenery(object);continue
 		if (prepared.pose if not prepared.is_empty() else object_pose(object)).is_empty():
 			note_omitted_base_scenery(object);continue
@@ -750,7 +860,9 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 		observe_facing_target(object)
 	FrameProfile.finish("world_receive_rows_ms",rows_began);rows_began=FrameProfile.begin()
 	for id in desired:
-		if not current.has(id): combat.forget(int(id),true)
+		if not current.has(id):
+			combat.forget(int(id),true)
+			_forget_entry_prop_upgrade(id)
 		base_scenery_note_population_change(desired[id],current.get(id,{}))
 	for id in current:
 		if not desired.has(id):base_scenery_note_population_change({},current[id])
@@ -774,7 +886,7 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 	for id in motion.objects.keys():
 		if not desired.has(id): forget_motion_source(id)
 	for id in instances.keys():
-		if not desired.has(id): remove_instance(id); stats.removed+=1
+		if not desired.has(id): remove_instance(id, departures.get(id, {})); stats.removed+=1
 	for id in hidden.keys():
 		if not desired.has(id): installed.erase(id); hidden.erase(id); stats.removed+=1
 	apply_poses(true)
@@ -972,13 +1084,14 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 	if is_instance_valid(drive_collision) and not drive_collision.has_method("sync_delta") and (not removed.is_empty() or objects.any(func(object):return int(object.get("objectType",0)) in [9,10])):drive_collision.warm_dirty=true
 	var remove: Dictionary={}
 	for id in removed:
-		remove[int(id)]=true;base_scenery_forget_omitted(int(id))
+		remove[int(id)]={};base_scenery_forget_omitted(int(id))
 	for object in objects:
 		var id:=int(object.id)
 		base_scenery_forget_omitted(id)
 		invalidate_static_draw(id,"received-delta-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] or object_pose(object).is_empty():
-			note_omitted_base_scenery(object);remove[id]=true;continue
+			remove[id] = _creature_departure_source(object) if object.get("replicationRemoved",false) else {}
+			note_omitted_base_scenery(object);continue
 		var key:=signature(object)
 		var shell: Dictionary={}
 		if proofs.has(id) and not remove.has(id):
@@ -986,7 +1099,8 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 			if shell.get("displaced",false):continue
 		if shell.is_empty():retire_replaced_lifetime(object)
 		request_programmed_model_rebuild(id,object,key)
-		base_scenery_replace_desired(id,received_desired_row(object,key)); remove.erase(id)
+		var late_prop_candidate := entry_prop_slot_priority and base_scenery_population_known and not remove.has(id)
+		base_scenery_replace_desired(id,received_desired_row(object,key,late_prop_candidate)); remove.erase(id)
 		if not shell.is_empty():
 			installed[id]=key
 			if _creature_wind_gobs.get(id,{}).get("instance") is WeakRef and _creature_wind_gobs[id].instance.get_ref()==shell.instance:
@@ -1009,9 +1123,10 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		apply_pose(id, publish_transform)
 		if instances.has(id) and shell.is_empty(): instance_state_changed.emit(id,object);admit_static_draw(id)
 	for id in remove:
+		_forget_entry_prop_upgrade(id)
 		combat.forget(int(id),true)
 		base_scenery_forget_desired(int(id)); failed_objects.erase(id); forget_motion_source(int(id))
-		if instances.has(id) or hidden.has(id): remove_instance(int(id)); stats.removed+=1
+		if instances.has(id) or hidden.has(id): remove_instance(int(id), remove[id]); stats.removed+=1
 	if is_instance_valid(drive_collision) and drive_collision.has_method("sync_delta"):
 		var drive_publish_began:=FrameProfile.begin()
 		drive_collision.sync_delta(objects,remove.keys())
@@ -1032,9 +1147,9 @@ func sync_combat(id: int) -> void:
 	if str(installed.get(id,""))!=str(desired[id].key):
 		combat.forget(id); return
 	combat.sync(id,desired[id].object,instances[id])
-func remove_instance(id: int) -> void:
+func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	base_scenery_begin_boundary(false)
-	_remove_instance_base_scenery_boundary(id)
+	_remove_instance_base_scenery_boundary(id, departure)
 	base_scenery_end_boundary()
 
 func configure_creature_wind(mode: int, visibility_phase: Callable, client_mode: Callable) -> void:
@@ -1153,7 +1268,63 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bo
 	replacement.show()
 	_emit_instance_ready(id,desired[id].object,replacement)
 	return true
-func _remove_instance_base_scenery_boundary(id: int) -> void:
+func _creature_departure_source(removal: Dictionary) -> Dictionary:
+	var id := int(removal.id)
+	if id == controlled_id or int(removal.get("areaId",-1)) != area_id or int(removal.get("objectType",0)) != 5:
+		return {}
+	# Only a received creature D can retain a departing visual. The host
+	# clears the disclosure token on D, but retains the registry identity.
+	var lifetime: Variant = removal.get("nativeLifetime")
+	# The bridge decodes JSON numbers as floats. Accept only exact wire bits.
+	var deletion_flag: Variant = removal.get("deletionFlag")
+	if lifetime == null or not (deletion_flag is int or deletion_flag is float) or (deletion_flag != 0 and deletion_flag != 1): return {}
+	var current: Dictionary = desired.get(id,{}).get("object",{})
+	if current.get("objectType") != 5 or current.get("nativeLifetime") != lifetime: return {}
+	return current
+
+func _retire_instance_visual(instance: Node3D) -> void:
+	if not is_instance_valid(instance): return
+	var decoded: Dictionary = instance.retain_decoded_data() if instance.has_method("retain_decoded_data") else {}
+	instance.retire()
+	if is_instance_valid(data_retirement): data_retirement.defer_release(decoded)
+
+func _finish_departing_creature(id: int, instance: Node3D) -> void:
+	if _departing_creature_visuals.get(id,{}).get("instance") != instance: return
+	_departing_creature_visuals.erase(id)
+	_retire_instance_visual(instance)
+
+func _clear_departing_creatures() -> void:
+	for id in _departing_creature_visuals.keys():
+		_finish_departing_creature(id, _departing_creature_visuals[id].instance)
+
+func _start_departing_creature(id: int, instance: Node3D, source: Dictionary) -> bool:
+	if source.is_empty() or not instance.is_visible_in_tree() or instance.get_meta("native_fade_blocked",false): return false
+	if not instance.has_method("start_renderer_disclosure_fade"): return false
+	var fade: Tween = instance.start_renderer_disclosure_fade(0.0)
+	if fade == null: return false
+	if _departing_creature_visuals.has(id):
+		_finish_departing_creature(id, _departing_creature_visuals[id].instance)
+	_departing_creature_visuals[id] = {"instance":instance, "source":source}
+	fade.finished.connect(_finish_departing_creature.bind(id, instance), CONNECT_ONE_SHOT)
+	_creature_departure_fades += 1
+	return true
+
+func _handoff_departing_creature(id: int, instance: Node3D, source: Dictionary) -> void:
+	if not _departing_creature_visuals.has(id): return
+	var departing: Dictionary = _departing_creature_visuals[id]
+	var old: Node3D = departing.instance
+	var previous: Dictionary = departing.source
+	var same_model: bool = previous.get("appearance") == source.get("appearance") \
+		and previous.get("replicated",{}).get("appearance") == source.get("replicated",{}).get("appearance") \
+		and previous.get("item") == source.get("item")
+	if is_instance_valid(old) and source.get("objectType") == 5 \
+			and source.get("nativeLifetime") == previous.get("nativeLifetime") \
+			and same_model and old.position.distance_squared_to(instance.position) <= 0.0625:
+		instance.set_meta("native_disclosure_handoff_opacity", old.renderer_disclosure_opacity())
+		_creature_disclosure_handoffs += 1
+	_finish_departing_creature(id, old)
+
+func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {}) -> void:
 	var had_instance:=instances.has(id) or hidden.has(id)
 	if desired.has(id) and not BaseScenery.classify(desired[id].object,area_id).base:base_live_revision+=1
 	var removal_began:=FrameProfile.begin()
@@ -1162,10 +1333,12 @@ func _remove_instance_base_scenery_boundary(id: int) -> void:
 	_remove_creature_wind(id)
 	if instances.has(id): instance_removed.emit(id)
 	if instances.has(id) and is_instance_valid(instances[id]):
-		var instance=instances[id]
-		var decoded: Dictionary=instance.retain_decoded_data() if instance.has_method("retain_decoded_data") else {}
-		static_collision_index.erase(instance.get_instance_id()); instance.retire()
-		if is_instance_valid(data_retirement): data_retirement.defer_release(decoded)
+		var instance: Node3D = instances[id]
+		static_collision_index.erase(instance.get_instance_id())
+		# Registry listeners have already retired targeting, effects and lights.
+		# The old body may draw until the renderer-only transition completes.
+		if not _start_departing_creature(id, instance, departure):
+			_retire_instance_visual(instance)
 	instances.erase(id); installed.erase(id); animations.erase(id); hidden.erase(id)
 	base_scenery_refresh_slot(id)
 	if had_instance and desired.has(id):base_stream_note_desired(id,desired[id])
@@ -1330,6 +1503,16 @@ func _profile_process(delta: float) -> void:
 			if desired.has(id): point=object_pose(desired[id].object).position
 			candidates.append({"id":id,"batch":batch,"position":point})
 	Priority.sort_rows(candidates,priority_origin)
+	if not _entry_prop_priority_pending.is_empty():
+		var prioritized := 0
+		for index in candidates.size():
+			var id := int(candidates[index].id)
+			if not _entry_prop_priority_pending.has(id):
+				continue
+			var upgrade: Dictionary = desired.get(id, {}).get("entry_prop_upgrade", {})
+			if upgrade.get("prioritized", false):
+				candidates.insert(prioritized, candidates.pop_at(index))
+				prioritized += 1
 	# Changed player appearance still wins even if the old player is far from
 	# the new received pose. All other completed owners share one distance order.
 	for index in candidates.size():
@@ -1352,10 +1535,15 @@ func _profile_process(delta: float) -> void:
 		var install_began:=Time.get_ticks_usec()
 		adoption_attempts+=1
 		var instance: Node3D=prepared[id]
-		if not desired.has(id) or str(desired[id].key)!=str(batch.keys.get(id,"")):
+		if not desired.has(id) or str(desired[id].key)!=str(batch.keys.get(id,"")) \
+				or (entry_live_prop_refill and not batch.actors and not owner.live_entry_refill_current(id)):
 			stats.stale_results+=1;prepared.erase(id);instance.retire();release_base_reservation(batch,id)
 			if pool.has_method("publication_finished"):pool.publication_finished(install_began)
 			continue
+		var previous: Node3D = instances.get(id)
+		var disclosure_opacity := 1.0
+		if is_instance_valid(previous) and previous.has_method("renderer_disclosure_opacity"):
+			disclosure_opacity = previous.renderer_disclosure_opacity()
 		remove_instance(id)
 		# Live streams attach directly to the final parent. Reparenting an
 		# already-active model invokes _exit_tree and retires its effects.
@@ -1363,6 +1551,9 @@ func _profile_process(delta: float) -> void:
 		prepared.erase(id)
 		failed_objects.erase(id)
 		instances[id]=instance; installed[id]=batch.keys[id]; stats.replacements+=1
+		if _forget_entry_prop_upgrade(id):
+			desired[id].entry_prop_upgrade.adopted_usec = Time.get_ticks_usec()
+			desired[id].erase("entry_prop_upgrade")
 		combat.sync(id,desired[id].object,instance)
 		adopted+=1
 		if owner==_entry_npc_prep:
@@ -1381,11 +1572,16 @@ func _profile_process(delta: float) -> void:
 		# The snapshot may have moved an object while its model was preparing.
 		var pose_began:=Time.get_ticks_usec(); apply_pose(id); adoption_timing("pose",pose_began)
 		if instance.has_method("set_show_blockers"):instance.set_show_blockers(show_blockers_enabled)
+		_handoff_departing_creature(id, instance, desired[id].object)
+		if disclosure_opacity < 1.0 and instance.has_method("start_renderer_disclosure_fade"):
+			instance.start_renderer_disclosure_fade(1.0, disclosure_opacity)
 		instance.show()
 		_register_creature_wind(id,instance)
 		if id==controlled_id:entry_player_placed=true
 		note_base_scenery_publication(id)
 		var registration_began:=Time.get_ticks_usec(); _emit_instance_ready(id,desired[id].object,instance); adoption_timing("registration",registration_began)
+		if is_instance_valid(instance) and instance.has_meta("native_disclosure_handoff_opacity"):
+			instance.remove_meta("native_disclosure_handoff_opacity")
 		admit_static_draw(id)
 		if stats.admissions.size()<512: stats.admissions.append({"id":id,"kind":int(desired[id].object.objectType),"elapsed_ms":(Time.get_ticks_usec()-opened_at)/1000.0})
 		release_base_reservation(batch,id)
@@ -1440,12 +1636,14 @@ func _profile_process(delta: float) -> void:
 		stats.playable_ms=(Time.get_ticks_usec()-opened_at)/1000.0
 		stats.playable_pending_entities=desired.size()-installed.size()
 		stats.playable_pending_batches=batches.size()
+	if _entry_prop_collecting and not _entry_prop_entering():_entry_prop_collecting = false
 	if not borders_started and ready_for_control():start_area_border()
 	FrameProfile.finish("world_readiness_and_borders_ms",readiness_began)
 	# New actors need not wait for an unrelated older batch. Bound independent
 	# owners and skip exact in-flight appearance keys to avoid duplicate work.
 	if catalog==null:return
 	_update_entry_npc_prep()
+	if not _entry_prop_refill_pending.is_empty(): _refill_live_entry_props()
 	var ordinary_batch_count:=batches.size()-int(is_instance_valid(_entry_npc_prep))
 	if ordinary_batch_count>=3 and not continuous_base_stream:return
 	var inflight_began:=FrameProfile.begin()
@@ -1473,10 +1671,16 @@ func _profile_process(delta: float) -> void:
 		if not npc_prep.is_empty():
 			owner.entry_publication_allowed=_entry_npc_publication_allowed
 			owner.entry_resume_publication_allowed=_entry_npc_publication_allowed
-			owner.initial_asset_worker_limit=ENTRY_NPC_PREP_WORKERS
+			var player_ready := _entry_npc_player_ready()
+			owner.initial_asset_worker_limit = _entry_npc_worker_limit(player_ready)
+			owner.entry_resident_plan_only = not player_ready and owner.initial_asset_worker_limit == 0
+			if not player_ready:
+				_entry_npc_early_player = [controlled_id, desired[controlled_id].key]
 			_entry_npc_prep=owner
 			_entry_npc_started=true
-			stats.entry_npc_prep={"started_ms":(Time.get_ticks_usec()-opened_at)/1000.0,"actors":npc_prep.size(),"workers":ENTRY_NPC_PREP_WORKERS}
+			stats.entry_npc_prep={"started_ms":(Time.get_ticks_usec()-opened_at)/1000.0,"actors":npc_prep.size(),
+				"workers":owner.initial_asset_worker_limit,"started_before_control":not player_ready}
+			if owner.entry_resident_plan_only: stats.entry_npc_prep.started_plan_only = true
 		add_child(owner);owner.configure(catalog,pool,actor_objects,area_id,cache_path,controlled_id);batches.append({"owner":owner,"actors":true,"keys":actor_keys})
 		if has_priority_origin: owner.set_priority_origin(priority_origin)
 		FrameProfile.finish("world_actor_owner_setup_ms",owner_began)
@@ -1514,12 +1718,62 @@ func _profile_process(delta: float) -> void:
 		var owner:=Objects.new();owner.publication_keys=static_keys;owner.admission_parent=self
 		owner.environment_shadow_casters = _environment_shadow_casters
 		owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
-		add_child(owner);owner.configure(catalog,pool,static_objects,area_id,cache_path);batches.append({"owner":owner,"actors":false,"keys":static_keys})
+		if entry_prop_upgrade_trace:
+			for object in static_objects:
+				var id := int(object.id)
+				if desired[id].has("entry_prop_upgrade"):
+					owner.note_entry_prop_upgrade(id, desired[id].entry_prop_upgrade)
+		add_child(owner);owner.configure(catalog,pool,static_objects,area_id,cache_path,entry_live_prop_refill);batches.append({"owner":owner,"actors":false,"keys":static_keys})
 		if has_priority_origin: owner.set_priority_origin(priority_origin)
 		FrameProfile.finish("world_static_owner_setup_ms",static_owner_began)
+func _entry_live_prop_refill_open() -> bool:
+	return entry_live_prop_refill and int(stats.get("entry_live_prop_refills",0)) < LIVE_ENTRY_PROP_REFILL_LIMIT
+
+func _refill_live_entry_props() -> void:
+	if not _entry_live_prop_refill_open() or not ready_for_control():
+		return
+	var owners: Array[Objects] = []
+	for batch in batches:
+		if batch.actors or batch.get("base_scenery",false): continue
+		var owner := batch.owner as Objects
+		if owner != null and is_same(owner.publication_keys,batch.keys) and owner.live_entry_refill_available(catalog,pool,area_id,cache_path):
+			owners.append(owner)
+	if owners.is_empty(): return
+	for id in _entry_prop_refill_pending.keys():
+		var wanted: Dictionary = desired.get(id,{})
+		var receipt: Dictionary = wanted.get("entry_prop_upgrade",{})
+		var key: String = wanted.get("key","")
+		if receipt.is_empty() or _entry_prop_refill_pending[id] != key or installed.get(id) == key or failed_objects.get(id,{}).get("key") == key:
+			_entry_prop_refill_pending.erase(id)
+			continue
+		var source: Dictionary = wanted.object
+		if not EntityLifetime.matches(source,receipt.lifetime) or not EntryPropUpgrade.has_replicated_model_position(source):
+			_entry_prop_refill_pending.erase(id)
+			continue
+		# A light-only predecessor can already be reserved under this exact key.
+		if batches.any(func(batch): return batch.keys.get(id) == key):
+			_entry_prop_refill_pending.erase(id)
+			continue
+		for owner in owners:
+			if not owner.refill_live_entry_prop(catalog,pool,source,key,receipt,area_id,cache_path): continue
+			_entry_prop_refill_pending.erase(id)
+			var admissions: Array = stats.get("entry_live_prop_refill_admissions",[])
+			admissions.append(receipt)
+			stats["entry_live_prop_refill_admissions"] = admissions
+			stats["entry_live_prop_refills"] = admissions.size()
+			if not get_meta("native_entry_loading",false):
+				stats["entry_live_prop_refills_after_veil"] = int(stats.get("entry_live_prop_refills_after_veil",0)) + 1
+			break
+		if not _entry_live_prop_refill_open():
+			_entry_prop_refill_pending.clear()
+			break
+
 func consume_stream_failure(batch: Dictionary,id: int,error: Dictionary) -> void:
-	if not desired.has(id) or str(desired[id].key)!=str(batch.keys.get(id,"")):
+	if (not desired.has(id) or str(desired[id].key)!=str(batch.keys.get(id,""))
+			or (entry_live_prop_refill and not batch.actors and not batch.owner.live_entry_refill_current(id))):
 		stats.stale_results+=1;return
+	_forget_entry_prop_upgrade(id)
+	desired[id].erase("entry_prop_upgrade")
 	var detached:=error.duplicate(true)
 	failed_objects[id]={"key":batch.keys[id],"error":detached};stats.failed_admissions+=1;note_base_scenery_state(id)
 	if stats.object_errors.size()<512:stats.object_errors.append(detached)
@@ -1567,6 +1821,8 @@ func base_scenery_stream(objects: Array,before_control: bool):
 	return owner
 func finish_stream_owner(batch: Dictionary) -> void:
 	var owner=batch.owner;var close_began:=Time.get_ticks_usec()
+	if batch.actors and owner.stats.has("preview_rig_handoff"):
+		stats.preview_rig_handoff = owner.stats.preview_rig_handoff.duplicate()
 	if owner==_entry_npc_prep:_entry_npc_prep=null
 	var parked:=false
 	if reuse_base_scenery_owner and batch.get("base_scenery",false) and owner==retained_base_owner:
@@ -1582,17 +1838,52 @@ func close_retained_base_owner() -> void:
 	retained_base_owner=null;retained_base_generation=-1
 func planning_source_ids() -> Dictionary:
 	return desired
-func _plan_entry_npc_prep(inflight: Dictionary) -> Array:
-	if closed or retiring or not entry_prefetch_enabled or _entry_npc_started or not stats.errors.is_empty() or batches.size()!=2:return []
-	if _entry_npc_scan_revision==base_live_revision or not ready_for_control():return []
-	if not desired.has(controlled_id) or str(installed.get(controlled_id,""))!=str(desired[controlled_id].key):return []
-	var base_owners:=0
+func _entry_npc_controlled_stream():
+	if not entry_npc_precontrol_enabled or not entry_prefetch_enabled or closed or retiring or stats.has("playable_ms"): return null
+	if EntryRaster.configured_worker_texture_creation() or not stats.errors.is_empty() or not desired.has(controlled_id): return null
+	var player_key: String = desired[controlled_id].key
+	if not _entry_npc_early_player.is_empty() and _entry_npc_early_player != [controlled_id, player_key]: return null
 	for batch in batches:
-		if batch.actors:return []
-		base_owners+=int(batch.get("base_scenery",false))
-	if base_owners!=1:return []
+		if batch.actors and batch.owner != _entry_npc_prep and batch.keys.get(controlled_id) == player_key and is_instance_valid(batch.owner):
+			return batch.owner
+	return null
+
+func _entry_npc_precontrol_ready() -> bool:
+	var player_stream = _entry_npc_controlled_stream()
+	return player_stream != null and player_stream.entry_model_requests_submitted(controlled_id)
+
+func _entry_npc_can_plan_ahead() -> bool:
+	if not entry_npc_plan_ahead_enabled or not pool.cooperative_publication() or get_meta("native_entry_loading", false) != true:
+		return false
+	if get_meta("native_entry_commit_pending", false) == true or received_snapshot_active():
+		return false
+	return _entry_npc_controlled_stream() != null and Creatures.has_resident_actor_rules(catalog)
+
+func _entry_npc_worker_limit(player_ready: bool) -> int:
+	if player_ready: return ENTRY_NPC_PREP_WORKERS
+	return ENTRY_NPC_HEADSTART_WORKERS if _entry_npc_precontrol_ready() else 0
+
+func _plan_entry_npc_prep(inflight: Dictionary) -> Array:
+	if closed or retiring or not entry_prefetch_enabled or _entry_npc_started or not stats.errors.is_empty(): return []
+	if _entry_npc_scan_revision == base_live_revision: return []
+	var player_ready := _entry_npc_player_ready()
+	var origin := priority_origin
+	if player_ready:
+		# Preserve the original post-control overlap when there is no head start.
+		if batches.size() != 2: return []
+		var base_owners := 0
+		for batch in batches:
+			if batch.actors: return []
+			base_owners += int(batch.get("base_scenery",false))
+		if base_owners != 1: return []
+		if not has_priority_origin: origin = instances[controlled_id].position
+	else:
+		if not _entry_npc_precontrol_ready() and not _entry_npc_can_plan_ahead(): return []
+		if not has_priority_origin:
+			var pose := object_pose(desired[controlled_id].object)
+			if pose.is_empty(): return []
+			origin = pose.position
 	_entry_npc_scan_revision=base_live_revision
-	var origin: Vector3=priority_origin if has_priority_origin else instances[controlled_id].position
 	var candidates: Array=[]
 	for id in planning_source_ids():
 		var wanted: Dictionary=desired[id]
@@ -1609,28 +1900,73 @@ func _plan_entry_npc_prep(inflight: Dictionary) -> Array:
 	return objects
 func _update_entry_npc_prep() -> void:
 	if not is_instance_valid(_entry_npc_prep):return
-	var prop_owner_active:=false
+	var prop_owner_active := false
+	var background_owners := 0
 	for batch in batches:
-		if batch.owner==_entry_npc_prep and batch.keys.has(controlled_id):
-			# A possession change can promote an NPC to controlled while it is
-			# preparing. Invalidate that reservation so normal player priority wins.
-			batch.keys[controlled_id]=""
-		elif not batch.actors and not batch.get("base_scenery",false):
-			prop_owner_active=true
-	var player_ready:=_entry_npc_player_ready()
-	_entry_npc_prep.assets.maximum_workers=ENTRY_NPC_PREP_WORKERS if player_ready else 0
-	if prop_owner_active or not player_ready:return
+		if batch.owner == _entry_npc_prep:
+			# A plan-only owner holds scratch rows, never worker requests.
+			if batch.owner.entry_resident_plan_only and (not desired.has(controlled_id)
+				or _entry_npc_early_player != [controlled_id, desired[controlled_id].key]
+				or not batch.owner.entry_resident_scope_current()):
+				stats.entry_npc_plan_ahead_discards = int(stats.get("entry_npc_plan_ahead_discards", 0)) + 1
+				_entry_npc_started = false
+				_entry_npc_scan_revision = -1
+				_entry_npc_early_player.clear()
+				finish_stream_owner(batch)
+				return
+			# Do not let a pending remote claim own a newly controlled actor.
+			if batch.keys.has(controlled_id): batch.keys[controlled_id] = ""
+			continue
+		if not batch.actors and not batch.get("base_scenery",false): prop_owner_active = true
+		if not _controlled_stream_batch(batch): background_owners += 1
+	var player_ready := _entry_npc_player_ready()
+	var worker_limit := _entry_npc_worker_limit(player_ready)
+	_entry_npc_prep.assets.maximum_workers = worker_limit
+	if worker_limit > 0 and _entry_npc_prep.entry_resident_plan_only and not stats.entry_npc_prep.has("dispatch_eligible_ms"):
+		stats.entry_npc_prep.dispatch_eligible_ms = (Time.get_ticks_usec()-opened_at)/1000.0
+		stats.entry_npc_prep.plans_before_dispatch = _entry_npc_prep.plans.size()
+		stats.entry_npc_prep.plan_ahead_slices = int(_entry_npc_prep.stats.get("entry_plan_ahead_slices", 0))
+	if not player_ready: return
+	if stats.entry_npc_prep.started_before_control and not stats.entry_npc_prep.has("control_ready_ms"):
+		stats.entry_npc_prep.control_ready_ms = (Time.get_ticks_usec()-opened_at)/1000.0
+		stats.entry_npc_prep.model_requests_before_control = int(_entry_npc_prep.stats.model_jobs)
+		stats.entry_npc_prep.bundles_before_control = _entry_npc_prep.bundles.size()
+	if prop_owner_active or background_owners >= 2 or _defer_npc_promotion_for_entry_prop(): return
 	# Give this same batch the ordinary live slot when the prop owner retires.
 	# A temporary gap between base waves does not release that reservation.
 	_entry_npc_prep.restore_asset_worker_limit()
 	_entry_npc_prep.entry_publication_allowed=can_publish_entry_object
 	_entry_npc_prep.entry_resume_publication_allowed=Callable()
 	_entry_npc_prep=null
+	_entry_npc_early_player.clear()
 	stats.entry_npc_prep.promoted_ms=(Time.get_ticks_usec()-opened_at)/1000.0
+func _defer_npc_promotion_for_entry_prop() -> bool:
+	if not entry_prop_slot_priority or _entry_prop_priority_pending.is_empty() or maximum_static_batch <= 0 or maximum_stream_wave <= 0:
+		return false
+	if batches.size() - 1 >= 3:
+		return false
+	# These IDs came from scoped visual disclosures and have the existing
+	# bounded priority in the ordinary placeable planner. Let that planner
+	# open its normal owner before the NPC prep owner claims its slot.
+	for id in _entry_prop_priority_pending:
+		var wanted: Dictionary = desired.get(id, {})
+		var receipt: Dictionary = wanted.get("entry_prop_upgrade", {})
+		if receipt.is_empty() or receipt.key != wanted.key or installed.get(id) == wanted.key:
+			continue
+		if failed_objects.get(id, {}).get("key") == wanted.key:
+			continue
+		if not receipt.has("npc_promotion_deferred_usec"):
+			receipt.npc_promotion_deferred_usec = Time.get_ticks_usec()
+		return true
+	return false
+
 func _entry_npc_player_ready() -> bool:
 	return ready_for_control() and desired.has(controlled_id) and str(installed.get(controlled_id,""))==str(desired[controlled_id].key)
 func _entry_npc_publication_allowed(id: int) -> bool:
 	return id!=controlled_id and _entry_npc_player_ready() and can_publish_entry_object(id)
+func _controlled_stream_batch(batch: Dictionary) -> bool:
+	return batch.get("actors",false) and not str(batch.get("keys",{}).get(controlled_id,"")).is_empty()
+
 func pending_plan(inflight: Dictionary) -> Dictionary:
 	var plan:={"actors":[],"statics":[],"base_statics":[]}
 	if closed or retiring or not stats.errors.is_empty():return plan
@@ -1642,7 +1978,7 @@ func pending_plan(inflight: Dictionary) -> Dictionary:
 	for batch in batches:
 		if batch.get("base_scenery",false):base_owner_active=true
 		if _entry_npc_prep!=null and batch.get("owner")==_entry_npc_prep:continue
-		if not (batch.get("actors",false) and not str(batch.get("keys",{}).get(controlled_id,"")).is_empty()):background_owners+=1
+		if not _controlled_stream_batch(batch):background_owners+=1
 	var owner_slots:=2-background_owners
 	if continuous_base_stream:
 		return pending_continuous_plan(inflight,before_control,owner_slots)
@@ -1679,7 +2015,8 @@ func pending_plan(inflight: Dictionary) -> Dictionary:
 		if base and base_owner_active:continue
 		var placement:=object_pose(wanted.object)
 		if placement.is_empty():continue
-		var entry:={"object":wanted.object,"distance":origin.distance_squared_to(placement.position)}
+		var entry:={"object":wanted.object,"distance":origin.distance_squared_to(placement.position),
+			"upgrade":not base and _entry_prop_priority_pending.has(id) and wanted.get("entry_prop_upgrade", {}).get("prioritized", false)}
 		if base:base_candidates.append(entry)
 		elif not before_control:live_candidates.append(entry)
 	if not before_control and live_candidates.is_empty():base_live_idle_revision=base_live_revision
@@ -1694,7 +2031,7 @@ func pending_plan(inflight: Dictionary) -> Dictionary:
 	if before_control or owner_slots<=0:return plan
 	# Remaining live entities retain their shared nearest-ready wave, using
 	# only the spare background capacity. Base scenery never rejoins this wave.
-	live_candidates.sort_custom(nearer)
+	live_candidates.sort_custom(_entry_prop_precedes if not _entry_prop_priority_pending.is_empty() else nearer)
 	for entry in live_candidates.slice(0,maximum_stream_wave):
 		var actors: bool=int(entry.object.objectType) in [5,6]
 		var group: Array=plan.actors if actors else plan.statics
@@ -1734,9 +2071,13 @@ func pending_continuous_plan(inflight: Dictionary,before_control: bool,owner_slo
 		if flags&1 and not flags&64 or str(installed.get(id,""))==str(wanted.key) or inflight.has(id):continue
 		if failed_objects.has(id) and str(failed_objects[id].key)==str(wanted.key):continue
 		var pose:=object_pose(wanted.object)
-		if not pose.is_empty():candidates.append({"object":wanted.object,"distance":origin.distance_squared_to(pose.position)})
+		if not pose.is_empty():
+			candidates.append({"object":wanted.object,"distance":origin.distance_squared_to(pose.position),
+				"upgrade":_entry_prop_priority_pending.has(id) and wanted.get("entry_prop_upgrade", {}).get("prioritized", false)})
 	if candidates.is_empty():base_live_idle_revision=base_live_revision
-	candidates.sort_custom(func(a,b):return a.distance<b.distance or (a.distance==b.distance and int(a.object.id)<int(b.object.id)))
+	if _entry_prop_priority_pending.is_empty():
+		candidates.sort_custom(func(a,b):return a.distance<b.distance or (a.distance==b.distance and int(a.object.id)<int(b.object.id)))
+	else:candidates.sort_custom(_entry_prop_precedes)
 	for entry in candidates.slice(0,maximum_stream_wave):
 		var actors: bool=int(entry.object.objectType) in [5,6]
 		var group: Array=plan.actors if actors else plan.statics
@@ -1932,6 +2273,7 @@ func begin_retirement() -> void:
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
+	_clear_departing_creatures()
 	if is_instance_valid(stock_grass_world): stock_grass_world.close()
 	if _environment_shadow_casters != null:
 		_environment_shadow_casters.retire()
@@ -1974,6 +2316,8 @@ func object_visuals_complete() -> bool:
 func snapshot(details: bool=true) -> Dictionary:
 	var state: Dictionary={}
 	state.base_scenery=base_scenery_snapshot()
+	state.creature_disclosure = {"departures":_creature_departure_fades, "handoffs":_creature_disclosure_handoffs,
+		"active_departures":_departing_creature_visuals.size()}
 	state.base_admission=base_admission_snapshot()
 	state.base_admission.callback_budget_stops=adoption_callback_budget_stops
 	state.base_admission.pool_stops=adoption_pool_stops
@@ -2050,6 +2394,7 @@ func close() -> void:
 	if is_instance_valid(native_sky): native_sky.close()
 	if closed: return
 	closed=true
+	_clear_departing_creatures()
 	if is_instance_valid(stock_grass_world): stock_grass_world.close()
 	if _environment_shadow_casters != null:
 		_environment_shadow_casters.retire()

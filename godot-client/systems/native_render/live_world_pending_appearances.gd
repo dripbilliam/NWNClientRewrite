@@ -110,9 +110,9 @@ func base_scenery_forget_desired(id: int) -> void:
 	super.base_scenery_forget_desired(id)
 	_pending_touch(id)
 
-func remove_instance(id: int) -> void:
+func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	_pending_writer_depth+=1
-	super.remove_instance(id)
+	super.remove_instance(id, departure)
 	_pending_touched[id]=true
 	_pending_writer_depth-=1;_pending_flush()
 

@@ -96,6 +96,8 @@ func _scenery_loading_fraction(pending: int) -> float:
 	return float(clampi(pending,0,SCENERY_PUBLICATION_RAMP_OBJECTS))/SCENERY_PUBLICATION_RAMP_OBJECTS
 func scenery_budget_for_pending(pending: int) -> int:
 	return roundi(lerpf(publication_budget_us,maxi(publication_budget_us,scenery_publication_budget_us),_scenery_loading_fraction(pending)))
+func _entry_publication_active(world: Node) -> bool:
+	return world.get_meta("native_entry_loading",false) or world.get_meta("native_entry_publication_hold",false)
 func publication_budget_limit_us() -> int:
 	# The ordinary policy has no world-dependent allowance to resolve.
 	if entry_publication_budget_us<=publication_budget_us and scenery_publication_budget_us<=publication_budget_us:return publication_budget_us
@@ -107,7 +109,7 @@ func publication_budget_limit_us() -> int:
 		if scenery_publication_budget_us>publication_budget_us:_observe_scenery_budget(false)
 		return publication_budget_us
 	var effective:=publication_budget_us
-	if entry_publication_budget_us>effective and world.get_meta("native_entry_loading",false):effective=entry_publication_budget_us
+	if entry_publication_budget_us>effective and _entry_publication_active(world):effective=entry_publication_budget_us
 	if scenery_publication_budget_us>publication_budget_us:
 		var scenery_active: bool=world.get_meta("native_publication_loading",false)
 		_observe_scenery_budget(scenery_active)
@@ -132,7 +134,7 @@ var cooperative_templates:=false
 func _current_publication_capacity_fraction() -> float:
 	var world: Node=publication_world.get_ref() if publication_world!=null else null
 	if not is_instance_valid(world) or world.is_queued_for_deletion() or world.get("closed")==true or world.get("retiring")==true:return 0.0
-	if world.get_meta("native_entry_loading",false):return 1.0
+	if _entry_publication_active(world):return 1.0
 	if not world.get_meta("native_publication_loading",false):return 0.0
 	return _scenery_loading_fraction(int(world.get_meta("native_publication_pending",0)))
 func _taper_publication_capacity(ordinary: int,expanded: int) -> int:

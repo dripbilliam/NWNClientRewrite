@@ -53,6 +53,14 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 			control("row", "", {}, [label("UI scale"), choice("client_ui_scale_select", [], {"size_flags_horizontal": Control.SIZE_EXPAND_FILL, "focus_mode": Control.FOCUS_ALL})]),
 			control("check", "native_window_placement_toggle", {"text": "Use native window placement", "tooltip_text": "Arrange supported gameplay windows in slots. Turn this off to use independent saved window positions."}),
 			control("check", "manual_minimap_placement_toggle", {"text": "Keep minimap movable", "tooltip_text": "Use the saved position for the area minimap while other gameplay windows use native slots."}),
+			control("row", "", {}, [
+				control("check", "show_world_while_loading_toggle", {
+					"text": "Show world while loading",
+					"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
+					"tooltip_text": "Shows the area as it loads. Movement and interaction stay blocked until the normal loading checks pass."
+				}),
+				button("show_world_while_loading_reset", "Reset")
+			]),
 			check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
 			check("dialog_text_shadow_toggle","Dialogue and item count shadows"),
 			control("row","",{},[label("Text shadow thickness"),choice("dialog_text_shadow_thickness_select",[["Standard",1],["Thick",2],["Extra thick",3]],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),

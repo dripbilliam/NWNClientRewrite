@@ -6,6 +6,7 @@ const Query = preload("res://systems/native_data/native_tile_query.gd")
 const Fade = preload("res://systems/native_render/visibility/reveal_fade.gd")
 const Alpha = preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
+const GoreModel = preload("res://systems/native_render/actor_gore_model.gd")
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const MAX_ENTITIES := 8192
 signal tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int)
@@ -35,7 +36,7 @@ var _serial := -1
 var _order := 0
 var _closed := true
 var _issues: Array = []
-var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"fade_order_rebuilds":0,"fade_native_batches":0,"fade_native_steps":0,"fade_native_targets":0,"fade_native_target_refreshes":0,"fade_native_terminal_reads":0,"publications":0,"publication_failures":0,"unavailable":0,"retired":0}
+var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"fade_order_rebuilds":0,"fade_native_batches":0,"fade_native_steps":0,"fade_native_targets":0,"fade_native_target_refreshes":0,"fade_native_terminal_reads":0,"publications":0,"disclosure_presentation_fades":0,"publication_failures":0,"unavailable":0,"retired":0}
 
 static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 	if not value is Dictionary: return {}
@@ -277,19 +278,61 @@ func _begin_ready_disclosure(id: int, record: Dictionary) -> bool:
 		return true
 	record.disclosure_model = visual.get_instance_id()
 	if target == null or not is_finite(Alpha.scalar(int(target))):
-		# This body may already be drawn. Preserve its renderer state and
-		# do not restart the first-paint ramp when late facts arrive.
-		_issue("first-disclosure-target-unavailable",id)
+		# An admitted remote body can ramp its existing render opacity without
+		# inventing a native target. Treat this as a one-time publication event.
+		var started := target == null and revealed and _start_disclosure_presentation(id,record,visual)
+		if not _record_current(id,record) or record.revision != revision or _instance(record) != visual:
+			return true
+		if started:
+			stats.disclosure_presentation_fades += 1
+		else:
+			_issue("first-disclosure-target-unavailable",id)
 		_keep_disclosure_opacity(id,record,1)
 		return true
 	# Stock has a model before its Add/area-entry setters. The confirmed
 	# target and the actual installed binding can now start the fade.
 	var was_hidden: bool = record.fade.status == 0
-	_immediate(id,record,false,true,0 if revealed else target)
+	var initial_opacity := 0 if revealed else int(target)
+	if revealed and record.kind == 5 and visual.has_meta(&"native_disclosure_handoff_opacity"):
+		if not _current_disclosure_visual(id,visual):
+			return true
+		var handoff: Variant = _disclosure_handoff(visual)
+		if handoff != null:
+			initial_opacity = Alpha.word(Alpha.scalar(int(target)) * float(handoff))
+	_immediate(id,record,false,true,initial_opacity)
 	if _record_current(id,record) and record.revision == revision + 1:
 		_set_target(id,record,revealed)
 		if was_hidden and _record_current(id,record):_notify_tab_reveal_phase(id,record)
 	return true
+
+func _start_disclosure_presentation(id: int,record: Dictionary,visual: Node3D) -> bool:
+	if record.kind != 5 or id == _scope.controlled_id or visual.is_queued_for_deletion() \
+			or not visual.is_visible_in_tree() or visual.get_meta("native_fade_blocked",false) == true \
+			or not visual.has_method("start_renderer_disclosure_fade"):
+		return false
+	if not _current_disclosure_visual(id,visual):
+		return false
+	var world: Node = _world.get_ref()
+	if visual.has_meta(GoreModel.UNLOADED) or visual.has_meta(GoreModel.PREPARED) \
+			or visual.has_meta(GoreModel.BODY_PARTS_REVISION) or visual.has_meta(GoreModel.REBUILD_REVISION) \
+			or GoreModel.body_parts_revision(world.desired[id].object) != 0:
+		return false
+	var handoff: Variant = _disclosure_handoff(visual)
+	return handoff != null and visual.call(&"start_renderer_disclosure_fade",1.0,float(handoff)) is Tween
+
+func _current_disclosure_visual(id: int,visual: Node3D) -> bool:
+	var world: Node = _world.get_ref()
+	var installed: Variant = world.get("installed")
+	var instances: Variant = world.get("instances")
+	return not visual.is_queued_for_deletion() and visual.get_parent() == world \
+		and installed is Dictionary and installed.has(id) and installed[id] == world.desired[id].get("key") \
+		and instances is Dictionary and instances.get(id) == visual
+
+func _disclosure_handoff(visual: Node3D) -> Variant:
+	var handoff: Variant = visual.get_meta(&"native_disclosure_handoff_opacity",0.0)
+	if not (handoff is float or handoff is int) or not is_finite(float(handoff)) or handoff < 0.0 or handoff > 1.0:
+		return null
+	return float(handoff)
 
 func _keep_disclosure_opacity(id: int,record: Dictionary,status: int) -> void:
 	record.fade.status=status

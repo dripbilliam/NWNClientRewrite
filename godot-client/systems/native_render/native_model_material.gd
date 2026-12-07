@@ -142,7 +142,8 @@ func _refresh_stock_vertex_shader() -> void:
 	if native_surface_output:
 		preload("res://systems/native_render/native_surface_state.gd").ensure()
 		key+="|native-surface:"+str(native_tile_fog_enabled)
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var program:=Shader.new()
 		program.code=StockVertexLight.code(filter_name,culling,gamma,alpha_discard,live_scene,reflected,named_reflection_anisotropy,
 			SpellTarget.code() if target_preview else "",Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled)
@@ -152,7 +153,7 @@ func _refresh_stock_vertex_shader() -> void:
 			if not keyhole or keyhole_depth:
 				InstanceContract.register_program(program,program.code,native_tile_fog_enabled,false,keyhole_depth)
 		shaders[key]=program
-	shader=shaders[key]
+	_assign_cached_shader(key, shader_cached)
 	if native_surface_output: set_shader_parameter("native_world_fog",native_world_fog)
 	_bind_stock_vertex_parameters()
 
@@ -432,13 +433,14 @@ func _refresh_stock_legacy_actor_shader() -> bool:
 		environment_filter="filter_linear_mipmap_anisotropic" if named_reflection_anisotropy else "filter_linear_mipmap"
 		key+="|environment:"+environment_filter
 	if target:key+="|target:"+SpellTarget.source_identity()
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var code:=ActorLegacy.shader_code(filter,culling,blended,target,environment_filter)
 		if code.is_empty():return false
 		var program:=Shader.new()
 		program.code=code
 		shaders[key]=program
-	shader=shaders[key]
+	_assign_cached_shader(key, shader_cached)
 	set_shader_parameter("stock_legacy_early_light",_stock_legacy_actor_lights)
 	if reflective: set_shader_parameter("native_reflection_map",_stock_legacy_actor_reflection)
 	return true
@@ -482,7 +484,8 @@ func refresh_shader() -> void:
 		key+="|target:"+SpellTarget.source_identity()
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var program_began:=Timing.begin()
 		var program:=Shader.new()
 		var reflection_define:="#define NWN_REFLECTION_ALPHA 1\n" if reflection_alpha else ""
@@ -597,8 +600,7 @@ void light(){
 		shaders[key]=program
 		Timing.finish("publication_material_shader_build_ms",program_began)
 	var bind_began:=Timing.begin()
-	shader=shaders[key]
-	Timing.finish("publication_material_shader_assignment_ms",bind_began)
+	_assign_cached_shader(key, shader_cached)
 	var parameter_began:=Timing.begin()
 	if named_reflection(): set_shader_parameter("native_reflection_map",reflection_texture)
 	if stock_normal:set_shader_parameter("nwn_stock_normal_slot1",_stock_normal.detail)
@@ -608,6 +610,22 @@ void light(){
 		set_shader_parameter("native_godot_emission",emission.linear_to_srgb())
 	Timing.finish("publication_material_shader_parameters_ms",parameter_began)
 	Timing.finish("publication_material_shader_bind_ms",bind_began)
+func _assign_cached_shader(key: String, cache_hit: bool) -> void:
+	var next_shader: Shader = shaders[key]
+	# The same Shader resource already owns the material. Leave the caller's
+	# parameter refresh in place, but avoid another renderer assignment.
+	if shader == next_shader:
+		# ShaderMaterial still sends both notifications on a same-resource set.
+		var notify_began := Timing.begin()
+		notify_property_list_changed()
+		emit_changed()
+		Timing.finish("publication_material_shader_same_notify_ms", notify_began)
+		if notify_began > 0: Timing.count("count_material_shader_assignments_skipped", 1)
+		return
+	var began := Timing.begin()
+	shader = next_shader
+	if began > 0: Timing.finish_material_shader_assignment(key, cache_hit, began)
+
 func publish_native_opacity(value: float) -> void:
 	# Only a certified local shader alpha change calls this setter. Keep
 	# the exported Color current for consumers and material duplication.

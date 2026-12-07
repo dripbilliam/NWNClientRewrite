@@ -58,7 +58,8 @@ func watch(world: Node3D, value: bool, scene: Node=null) -> void:
 	process_priority=world.focus_lighting.process_priority+1
 	_sources=Sources.new()
 	add_child(_sources)
-	_sources.attach(world,true)
+	# This mode publishes only terrain bakes. The controlled actor owns its own lighting inputs.
+	_sources.attach(world,true,false)
 	world.set_meta(ActorLegacy.WORLD_SCOPE,_epoch)
 	if is_instance_valid(scene) and scene.get_parent()==world:
 		_ordered_scene=weakref(scene)

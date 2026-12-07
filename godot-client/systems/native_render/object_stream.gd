@@ -29,12 +29,16 @@ var _stock_lod_publication: ModelLodPublication
 var _stock_animated_lod_publication: AnimatedModelLodPublication
 var _stock_lod_entry: Dictionary={}
 var publication_keys: Dictionary={}
+var _live_entry_refill_ids: Dictionary = {}
+var _live_refill_alias_revision := -1
+var _live_refill_model_options: Dictionary = {}
 var _animated_instance
 var _animated_entry: Dictionary={}
 var _animated_state: Dictionary={}
 func publication_current(id: int) -> bool:
 	if publication_keys.is_empty():return true
-	return is_instance_valid(admission_parent) and not admission_parent.closed and not admission_parent.retiring and admission_parent.desired.has(id) and str(admission_parent.desired[id].key)==str(publication_keys.get(id,""))
+	return is_instance_valid(admission_parent) and not admission_parent.closed and not admission_parent.retiring and admission_parent.desired.has(id) and str(admission_parent.desired[id].key)==str(publication_keys.get(id,"")) \
+		and (_live_entry_refill_ids.is_empty() or live_entry_refill_current(id))
 func publication_state(placement: Dictionary) -> Dictionary:
 	return admission_parent.desired[int(placement.id)].object.get("replicated",{}) if not publication_keys.is_empty() and publication_current(int(placement.id)) else placement.object.get("replicated",{})
 func _cancel_animated_publication() -> void:
@@ -69,6 +73,7 @@ var _clone_pending: Dictionary={}
 var _clone_entry: Dictionary={}
 var _planning_active:=false
 var _planning_cursor:=0
+var _retired_snapshot_rows: Dictionary={}
 func begin_planning() -> void:
 	_planning_active=true;_planning_cursor=0
 func planning_step() -> bool:
@@ -78,10 +83,20 @@ func planning_step() -> bool:
 		if units>0 and Time.get_ticks_usec()-began>=1500:break
 		if pool!=null and pool.has_method("can_publish") and not pool.can_publish():break
 		var unit_began:=Time.get_ticks_usec()
-		plan_object_rows([snapshot_objects[_planning_cursor]]);_planning_cursor+=1;units+=1
+		plan_object_rows([snapshot_objects[_planning_cursor]],not _retired_snapshot_rows.is_empty());_planning_cursor+=1;units+=1
 		if pool!=null and pool.has_method("construction_finished"):pool.construction_finished(unit_began)
 	if _planning_cursor<snapshot_objects.size():return false
-	_planning_active=false;_planning_cursor=0;waiting=groups.keys();priority_dirty=true;return true
+	finish_planning()
+	return true
+func finish_planning() -> void:
+	_planning_active=false
+	_planning_cursor=0
+	if continuous_base_stream:
+		# Refills go straight to groups. Only the initial planner needs these rows.
+		snapshot_objects=[]
+		_retired_snapshot_rows.clear()
+	waiting=groups.keys()
+	priority_dirty=true
 func _cancel_staged_publication() -> void:
 	_cancel_animated_publication()
 	_cancel_stock_lod_publication()
@@ -118,6 +133,42 @@ func _cancel_publication_row(entry: Dictionary) -> void:
 		if pool!=null and pool.has_method("cancel_template_step"):pool.cancel_template_step(_template_pending)
 		_template_entry={}
 	if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()
+var _entry_prop_upgrade_rows: Dictionary = {}
+var _prioritized_upgrade_ids: Dictionary = {}
+
+func note_entry_prop_upgrade(id: int, receipt: Dictionary) -> void:
+	if publication_keys.get(id) != receipt.key:
+		return
+	if not receipt.has("owner_usec"):
+		receipt.owner_usec = Time.get_ticks_usec()
+	_entry_prop_upgrade_rows[id] = receipt
+	if receipt.prioritized:
+		priority_dirty = true
+
+func _entry_prop_upgrade_current(id: int) -> Dictionary:
+	if not _entry_prop_upgrade_rows.has(id) or not publication_current(id):
+		return {}
+	var receipt: Dictionary = _entry_prop_upgrade_rows[id]
+	return receipt if is_same(admission_parent.desired[id].get("entry_prop_upgrade"), receipt) else {}
+
+func _entry_prop_ready_earlier(a: Dictionary, b: Dictionary) -> bool:
+	var a_first := _prioritized_upgrade_ids.has(int(a.placement.id))
+	var b_first := _prioritized_upgrade_ids.has(int(b.placement.id))
+	if a_first != b_first:
+		return a_first
+	var da := priority_origin.distance_squared_to(a.placement.position)
+	var db := priority_origin.distance_squared_to(b.placement.position)
+	return da < db or (da == db and int(a.placement.id) < int(b.placement.id))
+
+func _entry_prop_upgrade_group_phase(name: String, phase: String) -> void:
+	if _entry_prop_upgrade_rows.is_empty():
+		return
+	for placement in groups[name]:
+		var receipt := _entry_prop_upgrade_current(int(placement.id))
+		if not receipt.is_empty() and not receipt.has(phase):
+			receipt[phase] = Time.get_ticks_usec()
+			receipt.model = requested_model(name)
+
 var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
 var priority_dirty:=false
@@ -128,13 +179,31 @@ func refresh_priority() -> void:
 	if not priority_dirty or not has_priority_origin: return
 	priority_dirty=false
 	var names: Array=Priority.model_order(groups.keys(),groups,priority_origin)
+	if not _entry_prop_upgrade_rows.is_empty():
+		_prioritized_upgrade_ids.clear()
+		var priority_names: Array = []
+		var ordinary_names: Array = []
+		for name in names:
+			var first := false
+			for row in groups[name]:
+				var id := int(row.id)
+				var upgrade := _entry_prop_upgrade_current(id)
+				if upgrade.get("prioritized", false):
+					_prioritized_upgrade_ids[id] = true
+					first = true
+			if first:priority_names.append(name)
+			else:ordinary_names.append(name)
+		priority_names.append_array(ordinary_names)
+		names = priority_names
 	var ranks: Dictionary={}
 	for index in names.size(): ranks[names[index]]=index
 	waiting.sort_custom(func(a,b):return int(ranks[a])<int(ranks[b]))
 	assets.prioritize(Priority.request_order(model_requests,names))
-	queue.sort_custom(func(a,b):
-		var da: float=priority_origin.distance_squared_to(a.placement.position); var db: float=priority_origin.distance_squared_to(b.placement.position)
-		return da<db or (da==db and int(a.placement.id)<int(b.placement.id)))
+	if _prioritized_upgrade_ids.is_empty():
+		queue.sort_custom(func(a,b):
+			var da: float=priority_origin.distance_squared_to(a.placement.position); var db: float=priority_origin.distance_squared_to(b.placement.position)
+			return da<db or (da==db and int(a.placement.id)<int(b.placement.id)))
+	else:queue.sort_custom(_entry_prop_ready_earlier)
 var assets
 var pool
 var maximum_asset_workers:=DEFAULT_ASSET_WORKERS
@@ -181,7 +250,9 @@ func object_failed(id: int,reason: String,model: String="") -> void:
 	stats.errors.append(diagnostic); stats.object_failures[id]=diagnostic
 func model_failed(name: String,reason: String) -> void:
 	for placement in groups.get(name,[]): object_failed(int(placement.id),reason,name)
-func configure(catalog, shared_pool, objects: Array, target_area: int, cache_path: String) -> void:
+func configure(catalog, shared_pool, objects: Array, target_area: int, cache_path: String, enable_live_refill: bool = false) -> void:
+	if enable_live_refill and catalog.has_method("resource_alias_identity"):
+		_live_refill_alias_revision = int(catalog.resource_alias_revision)
 	pool=shared_pool; snapshot_objects=objects; area_id=target_area
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=maxi(1,maximum_asset_workers); assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
 	reusable_table_scope=_table_scope(catalog);reusable_asset_epoch=assets.epoch;wave_parked=false
@@ -283,13 +354,13 @@ func construction_group(name: String, object: Dictionary) -> String:
 	return name if object.has("staticState") else LOD_ANIMATED_GROUP+name
 
 func plan_objects() -> void:
-	plan_object_rows(snapshot_objects)
-	waiting=groups.keys()
-	priority_dirty=true
-func plan_object_rows(objects: Array) -> Array:
+	plan_object_rows(snapshot_objects,not _retired_snapshot_rows.is_empty())
+	finish_planning()
+func plan_object_rows(objects: Array,exclude_retired_snapshot_rows: bool=false) -> Array:
 	var planned: Array=[]
 	for object in objects:
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false): continue
+		if exclude_retired_snapshot_rows and _retired_snapshot_rows.has(int(object.id)): continue
 		var kind:=int(object.objectType); var placement:=pose(object)
 		if placement.is_empty(): continue
 		if kind==5: stats.deferred_actors+=1; continue
@@ -315,6 +386,88 @@ func plan_object_rows(objects: Array) -> Array:
 		planned.append(placement)
 	priority_dirty=true
 	return planned
+func _resident_rule_scope_current(source) -> bool:
+	if _live_refill_alias_revision < 0 or source == null or int(source.resource_alias_revision) != _live_refill_alias_revision:
+		return false
+	if not is_instance_valid(assets) or assets.closed or assets.catalog != source or assets.epoch != reusable_asset_epoch:
+		return false
+	var current := _table_scope(source)
+	return not current.is_empty() and current == reusable_table_scope
+
+func live_entry_refill_current(id: int) -> bool:
+	return not _live_entry_refill_ids.has(id) or (not closed and is_instance_valid(assets) and _resident_rule_scope_current(assets.catalog))
+
+func live_entry_refill_available(source, shared_pool, target_area: int, cache_path: String) -> bool:
+	return (not closed and not done and not wave_parked and not continuous_base_stream and not initial_static_tables_only
+			and not stock_keyhole_base and area_id == target_area and pool == shared_pool and not _planning_active
+			and table_requests.is_empty() and stats.scope_errors.is_empty() and tables.has("placeables")
+			and _resident_rule_scope_current(source) and str(assets.cache_directory) == cache_path
+			and is_instance_valid(admission_parent))
+
+func refill_live_entry_prop(source, shared_pool, object: Dictionary, key: String, receipt: Dictionary,
+		target_area: int, cache_path: String) -> bool:
+	if not live_entry_refill_available(source,shared_pool,target_area,cache_path):
+		return false
+	var id := int(object.get("id",-1))
+	if (key.is_empty() or publication_keys.has(id) or int(object.get("objectType",0)) != 9
+			or int(object.get("areaId",-1)) != target_area or object.has("staticState")
+			or object.get("replicationRemoved",false) or object.get("destroyed",false)):
+		return false
+	var wanted: Dictionary = admission_parent.desired.get(id,{})
+	if (wanted.get("key","") != key or not is_same(wanted.get("object"),object)
+			or not is_same(wanted.get("entry_prop_upgrade"),receipt)):
+		return false
+	var state: Dictionary = object.get("replicated",{})
+	var rule := table_row("placeables",int(state.get("appearance",-1)))
+	var model := str(rule.get("ModelName",rule.get("Model",""))).to_lower()
+	var placement := pose(object)
+	if model in ["","****"] or placement.is_empty():
+		return false
+	var group := construction_group(model,object)
+	var existing: Array = groups.get(group,[])
+	var bundle: Dictionary = {}
+	var operation := "new-model"
+	if not existing.is_empty():
+		# The original group chooses its decoder from all rows together.
+		# Coalesce only a uniform exact route so a late request cannot alter it.
+		var animated := Placeable.requires_animation(state)
+		for row: Dictionary in existing:
+			if int(row.object.objectType) != 9 or Placeable.requires_animation(row.object.get("replicated",{})) != animated:
+				return false
+		var awaiting_dispatch := waiting.has(group)
+		if not awaiting_dispatch and _live_refill_model_options.get(group) != _model_options(animated):
+			return false
+		var requested: bool = (awaiting_dispatch or model_requests.values().has(group)
+			or (_stock_lod_requests != null and _stock_lod_requests.pending_group(group)))
+		if requested:
+			operation = "existing-request"
+		else:
+			for row: Dictionary in queue:
+				if row.model == group and row.bundle.has("value") and not row.get("base_template_retry",false):
+					bundle = row.bundle
+					break
+			if bundle.is_empty(): return false
+			operation = "queued-bundle"
+	placement.merge({"id":id,"object":object,"model":group})
+	publication_keys[id] = key
+	_live_entry_refill_ids[id] = true
+	receipt.active_refill = operation
+	receipt.active_refill_usec = Time.get_ticks_usec()
+	receipt.model = requested_model(group)
+	note_entry_prop_upgrade(id,receipt)
+	if existing.is_empty():
+		groups[group] = [placement]
+		waiting.append(group)
+	else:
+		existing.append(placement)
+		if not bundle.is_empty():
+			receipt.bundle_consumed_usec = Time.get_ticks_usec()
+			queue.append({"model":group,"bundle":bundle,"placement":placement})
+	stats.planned += 1
+	stats["entry_live_refills"] = int(stats.get("entry_live_refills",0)) + 1
+	priority_dirty = true
+	return true
+
 func continuous_scope_current(source,shared_pool,target_area: int,cache_path: String) -> bool:
 	if not continuous_base_stream or closed or wave_parked or not initial_static_tables_only or not table_requests.is_empty() or not is_instance_valid(assets) or assets.closed or assets.epoch!=reusable_asset_epoch or pool!=shared_pool or area_id!=target_area or str(assets.cache_directory)!=cache_path or not stats.scope_errors.is_empty():return false
 	var next:=_table_scope(source)
@@ -329,7 +482,6 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 		# existing reservation finish and start its ordinary correctly typed wave.
 		if Placeable.requires_animation(object.get("replicated",{})):return false
 		additions[int(object.id)]=true
-	snapshot_objects.append_array(objects)
 	continuous_rows.merge(additions)
 	for placement in plan_object_rows(objects):
 		var name: String=placement.model
@@ -344,7 +496,8 @@ func extend_base_wave(source,shared_pool,objects: Array,target_area: int,cache_p
 	return true
 func retire_base_row(id: int) -> void:
 	if not continuous_base_stream or not continuous_rows.erase(id):return
-	snapshot_objects=snapshot_objects.filter(func(row):return int(row.id)!=id)
+	# A refill may reuse this ID before the initial cursor reaches its old row.
+	if not snapshot_objects.is_empty():_retired_snapshot_rows[id]=true
 	var group: Variant = null
 	if _indexed_base_retirement:
 		group = _base_placement_groups.get(id, "")
@@ -385,6 +538,7 @@ func prepared(id: int, result: Dictionary) -> void:
 	_queue_prepared_model(name,result)
 func _queue_prepared_model(name: String,result: Dictionary) -> void:
 	if not groups.has(name):return
+	if not _entry_prop_upgrade_rows.is_empty():_entry_prop_upgrade_group_phase(name, "bundle_consumed_usec")
 	if not str(result.error).is_empty(): model_failed(name,str(result.error)); return
 	if not result.get("cache_hit",false):
 		var timings: Dictionary=result.get("timings",{}).get("mesh_preparation",{})
@@ -469,6 +623,8 @@ func _profile_process(_delta: float) -> void:
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
 		var name:=str(waiting.pop_front()); var door: bool=groups[name].any(func(row):return int(row.object.objectType)==10)
 		var animated: bool=door or groups[name].any(func(row):return int(row.object.objectType)==9 and Placeable.requires_animation(row.object.get("replicated",{})))
+		if not _entry_prop_upgrade_rows.is_empty():_entry_prop_upgrade_group_phase(name, "requesting_usec")
+		if _live_refill_alias_revision >= 0: _live_refill_model_options[name] = _model_options(animated)
 		var source_name := requested_model(name) if _stock_lod_requests!=null else name
 		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated)):
 			stats.model_jobs+=1
@@ -501,6 +657,9 @@ func _profile_process(_delta: float) -> void:
 			if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
 			elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
 			continue
+		var upgrade := _entry_prop_upgrade_current(int(placement.id)) if not _entry_prop_upgrade_rows.is_empty() else {}
+		if not upgrade.is_empty() and not upgrade.has("constructing_usec"):
+			upgrade.constructing_usec = Time.get_ticks_usec()
 		if entry.get("base_template_hit",false) and (door or placeable or base_templates==null or not base_templates.still_bound(name,templates.get(name))):
 			_cancel_publication_row(entry)
 			if not door and not placeable:templates.erase(name)
@@ -589,6 +748,8 @@ func _profile_process(_delta: float) -> void:
 		Timing.finish("object_stream_door_ms" if door else "object_stream_clone_ms",phase_began)
 		if instance==null: object_failed(int(placement.id),"Native model instance failed",name)
 		else:
+			if not upgrade.is_empty() and not upgrade.has("constructed_usec"):
+				upgrade.constructed_usec = Time.get_ticks_usec()
 			instance.position=placement.position; instance.rotation.y=float(placement.rotation); instance.set_meta("world_object_id",placement.id)
 			if stock_keyhole_base:Keyhole.bind_placement(instance, [] if placeable else instance.meshes)
 			if _stock_lod_publication!=null and is_same(entry,_stock_lod_entry):
@@ -629,6 +790,7 @@ func _profile_process(_delta: float) -> void:
 		finished.emit(stats.duplicate(true))
 func detach_prepared_data() -> Dictionary:
 	_planning_active=false;_planning_cursor=0
+	_retired_snapshot_rows.clear()
 	_cancel_staged_publication()
 	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	var payload:={"queue":queue,"groups":groups,"objects":snapshot_objects,"tables":tables,"base_retry_requests":base_retry_requests,"base_template_probes":base_template_probes,"group_bundles":group_bundles}
@@ -638,9 +800,12 @@ func detach_prepared_data() -> Dictionary:
 func close() -> void:
 	if closed: return
 	_planning_active=false;_planning_cursor=0
+	_retired_snapshot_rows.clear()
 	_cancel_staged_publication()
 	if _stock_lod_requests!=null:_stock_lod_requests.clear()
 	publication_keys={}
+	_live_entry_refill_ids.clear()
+	_live_refill_model_options.clear()
 	closed=true;wave_parked=false;reusable_table_scope={};reusable_asset_epoch=-1
 	if base_templates!=null:base_templates.clear();base_templates=null
 	if is_instance_valid(assets): assets.close()

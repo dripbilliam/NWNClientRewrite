@@ -6,6 +6,11 @@ const Game=preload("res://systems/native_data/game_ui_rules.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const MINIMUM_VISIBLE_MS:=3000
 var veil: Control
+var _show_world_while_loading := false
+var _backdrop: ColorRect
+var _center: CenterContainer
+var _badge: PanelContainer
+var _badge_cancel: Button
 var image: TextureRect
 var heading: Label
 var status: Label
@@ -42,10 +47,10 @@ var stats:={"shown":0,"completed":0,"early_dismissals":0,"errors":0,"art_loaded"
 var modal_lease=preload("res://systems/native_data/modal_lease.gd").new()
 func _ready() -> void:
 	layer=25; veil=Control.new(); veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); veil.mouse_filter=Control.MOUSE_FILTER_STOP; add_child(veil)
-	var background:=ColorRect.new(); background.color=Color("060a0b"); background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); veil.add_child(background)
+	_backdrop=ColorRect.new(); _backdrop.color=Color("060a0b"); _backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); veil.add_child(_backdrop)
 	image=TextureRect.new(); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; image.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(image)
-	var center:=CenterContainer.new(); center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); center.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(center)
-	var panel:=PanelContainer.new(); panel.custom_minimum_size=Vector2(580,0); center.add_child(panel)
+	_center=CenterContainer.new(); _center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); _center.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(_center)
+	var panel:=PanelContainer.new(); panel.custom_minimum_size=Vector2(580,0); _center.add_child(panel)
 	var style:=StyleBoxFlat.new(); style.bg_color=Color("081010ee"); style.border_color=Color("b7a06a"); style.set_border_width_all(1); style.set_content_margin_all(24); panel.add_theme_stylebox_override("panel",style)
 	var column:=VBoxContainer.new(); column.add_theme_constant_override("separation",14); panel.add_child(column)
 	heading=Label.new(); heading.text="Loading area"; heading.add_theme_font_size_override("font_size",26); column.add_child(heading)
@@ -60,7 +65,40 @@ func _ready() -> void:
 	column.add_child(loading_hint)
 	var hint:=Label.new(); hint.text=""; column.add_child(hint)
 	back=Button.new(); back.text="Back to server selection"; back.focus_mode=Control.FOCUS_NONE; back.pressed.connect(func():back_requested.emit()); column.add_child(back)
+	_badge = PanelContainer.new()
+	_badge.position = Vector2(16,16)
+	veil.add_child(_badge)
+	var badge_style := style.duplicate() as StyleBoxFlat
+	badge_style.set_content_margin_all(8)
+	_badge.add_theme_stylebox_override("panel",badge_style)
+	var badge_row := HBoxContainer.new()
+	badge_row.add_theme_constant_override("separation",12)
+	_badge.add_child(badge_row)
+	var badge_label := Label.new()
+	badge_label.text = "Loading area…"
+	badge_row.add_child(badge_label)
+	_badge_cancel = Button.new()
+	_badge_cancel.text = "Cancel"
+	_badge_cancel.focus_mode = Control.FOCUS_NONE
+	_badge_cancel.pressed.connect(func():back_requested.emit())
+	badge_row.add_child(_badge_cancel)
+	_refresh_loading_presentation()
 	veil.hide()
+
+func set_show_world_while_loading(enabled: bool) -> void:
+	if _show_world_while_loading == enabled: return
+	_show_world_while_loading = enabled
+	_refresh_loading_presentation()
+
+func _refresh_loading_presentation() -> void:
+	if not is_instance_valid(_badge): return
+	# The full-window veil remains the modal and the first-frame timer owner.
+	var compact := _show_world_while_loading and error.is_empty()
+	_backdrop.visible = not compact
+	image.visible = not compact
+	_center.visible = not compact
+	_badge.visible = compact
+
 func configure(owner) -> void:
 	ui=owner; table={}; table_error=""; table_job=ui.assets.request("loadscreens",2017,"2da"); ui.assets.completed.connect(prepared)
 	if table_job<0: table_error="Original loadscreens table could not be prepared: "+str(ui.assets.failure)
@@ -152,6 +190,7 @@ func select_art() -> void:
 func replace_image() -> void:
 	if is_instance_valid(image): veil.remove_child(image); image.queue_free()
 	image=TextureRect.new(); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; image.mouse_filter=Control.MOUSE_FILTER_IGNORE; veil.add_child(image); veil.move_child(image,1)
+	_refresh_loading_presentation()
 func note_first_visible_frame() -> void:
 	if blocks_input() and veil.is_visible_in_tree():visible_started=Time.get_ticks_msec()
 func stop_visible_frame_wait() -> void:
@@ -169,7 +208,9 @@ func begin(generation: int,area: String,entry: Dictionary={},official_campaign: 
 	# Clear a held press from the old area even when the loading veil stays visible.
 	if active and epoch>=0 and generation>=0 and generation!=epoch and not back.disabled:
 		back.disabled=true
+		_badge_cancel.disabled=true
 		back.disabled=false
+		_badge_cancel.disabled=false
 	modal_lease.retire()
 	epoch=generation; active=true; dismissed=false; error=""; milestones={}; started=Time.get_ticks_msec(); stats.shown+=1
 	# A new target makes delayed archive-image callbacks harmless on transition.
@@ -201,6 +242,7 @@ func advance(generation: int,values: Dictionary) -> void:
 			progress.value=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
 			status.text="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…" if not camera else "Loading area objects…"
 			details.text="Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"]
+		_refresh_loading_presentation()
 	if not can_reveal:return
 	stats.completed+=1
 	if history.size()<32:
@@ -227,6 +269,7 @@ func reset() -> void:
 	hint_job=-1
 	hint_rows=[]
 	epoch=-1; active=false; dismissed=false; error=""; art_error=""; table_error=""; art_key=""; art_resource=""; veil.hide(); image.texture=null; art_notice.hide(); table_job=-1; ui=null; table={}
+	_refresh_loading_presentation()
 func snapshot() -> Dictionary:
 	var result:=stats.duplicate(true); result.merge({"active":active,"generation":epoch,"dismissed":dismissed,"error":error,"art_error":art_error,"art_resource":art_resource,"art_key":art_key,"milestones":milestones.duplicate(true),"history":history.duplicate(true),"shortcut":"Ctrl+Shift+L"}); return result
 func _input(event: InputEvent) -> void:

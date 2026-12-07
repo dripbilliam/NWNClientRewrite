@@ -11,6 +11,7 @@ var endpoints: Array=[]
 var closed:=false
 var failure:=""
 const Alpha = preload("res://systems/native_render/visibility/alpha_program.gd")
+var disclosure_opacity := 1.0
 var _visibility_models: Array = []
 var _visibility_models_dirty := false
 var _visibility_opacity_run := State.OpacityRun.new()
@@ -35,7 +36,9 @@ static func primary_model_indices(pieces: Array) -> Array[int]:
 func begin_model(model_index: int) -> bool:
 	if closed or model_index<0:return false
 	if not models.has(model_index):
-		models[model_index]=State.new()
+		var state := State.new()
+		if disclosure_opacity != 1.0: state.set_disclosure_opacity(disclosure_opacity)
+		models[model_index] = state
 		_visibility_models_dirty = true
 	return true
 func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
@@ -82,6 +85,15 @@ func set_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colo
 	var word := Alpha.word(value)
 	return _apply_alpha_word(selected, word, Alpha.scalar(word), gob_flag18, colour_shift)
 
+func set_disclosure_opacity(value: float) -> bool:
+	if closed or models.is_empty() or not is_finite(value): return false
+	var opacity := clampf(value, 0.0, 1.0)
+	if disclosure_opacity == opacity: return true
+	disclosure_opacity = opacity
+	for state: State in models.values():
+		if closed or disclosure_opacity != opacity or not state.set_disclosure_opacity(opacity): return false
+	return not closed and disclosure_opacity == opacity
+
 func set_visibility_fade_word(word: int) -> bool:
 	if closed or models.is_empty() or word < 0 or word > Alpha.UINT32_MAX: return false
 	if _visibility_models_dirty:
@@ -92,7 +104,7 @@ func set_visibility_fade_word(word: int) -> bool:
 	var value := Alpha.scalar(word)
 	if not is_finite(value): return false
 	var material_script: Script
-	if value >= 0.000001 and value < 1.0 and _visibility_models.size() > 1:
+	if value >= 0.000001 and value < 1.0 and _visibility_models.size() > 1 and disclosure_opacity == 1.0:
 		material_script = State.opacity_material_script()
 	if material_script == null:
 		return _apply_alpha_word(_visibility_models,word,value,false,true)

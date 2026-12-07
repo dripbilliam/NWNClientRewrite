@@ -76,7 +76,8 @@ export class NetworkGameSession extends EventEmitter {
   this.serverInfo=serverInfo;this.localVaultAllowed=localVaultAllowed;this.serverCharacters=[];this.characterListGeneration=0;
   this.portalTransfer=new NetworkPortalTransfer(this,{prepare:preparePortal,timeout:portalTimeoutMs});
   peer.on('message',bytes=>{
-   const receivedAt=Date.now();this.delivery=this.delivery.then(()=>this.receive(bytes,receivedAt)).catch(error=>{
+   const receivedAt=Date.now(),entryIngress=this.nativeEntryArrivalIngress?.(bytes)??null;
+   this.delivery=this.delivery.then(()=>this.receive(bytes,receivedAt,entryIngress)).catch(error=>{
     if(!this.closed){
      const reason=clientFailureText(error?.message)||'Native game-message processing failed';
      this.clientFailure??={code:'network.game-session-failed',reason:'The client could not process a server update.',cause:{code:this.lastImportFailure?.reason===reason?this.lastImportFailure.code:'network.message-processing-failed',reason},phase:this.phase,areaGeneration:this.areaGeneration};
@@ -181,7 +182,7 @@ export class NetworkGameSession extends EventEmitter {
  async playServerCharacter(request){
   const entry=this.serverCharacter(request);if(this.lobbyPlayersOpen)await this.lobbyPlayers(false);this.serverCharacter(request);this.characterSubmitted=true;this.selectedServerCharacter=entry;this.phase='character';this.publish();await this.peer.sendGameMessage(serverCharacterPlayRequest(entry));return{submitted:true};
  }
- async receive(bytes,receivedAt=Date.now()){
+ async receive(bytes,receivedAt=Date.now(),entryIngress=null){
   if(this.closed)return;
   if(bytes?.[0]===80&&bytes[1]===31&&[6,7].includes(bytes[2])&&!this.#hasAdmittedDmRole())return;
   if (bytes?.[0] === 80 && bytes[1] === 33 && isNetworkObjectDebugMinor(bytes[2]) && !this.#dmObjectDebug) return;
@@ -309,6 +310,7 @@ export class NetworkGameSession extends EventEmitter {
   // original peer packets cross into a renderer through this event.
   if(message.kind.startsWith('nui-')){message.nuiTiming={receivedAt,emittedAt:Date.now()};if(message.kind==='nui-create')this.diagnose({code:'network.nui-window-received',reason:'Native NUI create decoded and published',token:message.token,format:message.format,queueAndDecodeMs:Date.now()-receivedAt});}
   const delivery={message,areaGeneration:this.areaGeneration};
+  if(entryIngress||message.kind==='client-area')this.nativeEntryArrivalDelivery?.(this,message,entryIngress);
   if(nativeNuiLayout)delivery.nuiLayoutSerial=nuiLayoutSerial;
   this.emit('message',delivery);this.publish();
  }
@@ -331,7 +333,13 @@ export class NetworkGameSession extends EventEmitter {
  async areaReady(generation){
   if(this.closed||this.phase!=='area-loading'||generation!==this.areaGeneration||this.areaReadySent)throw new Error('Native area presentation acknowledgement is stale');
   this.areaReadySent=true;
-  try{await this.peer.sendGameMessage(clientAreaReadyRequest());if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();if(this.characterConfirmed&&!this.nwsyncPlayRecorded){this.nwsyncPlayRecorded=true;this.recordNWSyncStorage(true);}}}
+  const arrival=this.nativeEntryArrivalAreaReady?.(this);
+  try{
+   const request=clientAreaReadyRequest();
+   arrival?.('submit',Number(process.hrtime.bigint()/1000n));
+   await this.peer.sendGameMessage(request);
+   arrival?.('accepted',Number(process.hrtime.bigint()/1000n));
+   if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();if(this.characterConfirmed&&!this.nwsyncPlayRecorded){this.nwsyncPlayRecorded=true;this.recordNWSyncStorage(true);}}}
   catch(error){if(!this.closed&&generation===this.areaGeneration)this.areaReadySent=false;throw error;}
  }
  recordNWSyncStorage(played){

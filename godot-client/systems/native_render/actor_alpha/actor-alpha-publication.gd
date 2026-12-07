@@ -16,7 +16,6 @@ static func refresh(material, previous_generation: int = -1) -> void:
 		var color: Color=material.actor_part_color
 		var vector: Vector3=context.selected_vector
 		var alpha:=compose(color.a,context.alpha,context.multiplications)
-		var draw: bool=context.presentation_draw_enabled and context.alpha>0.0 and alpha>0.0
 		# Native GetIsOpaque tests Part and Gob alpha independently. A Part .5
 		# with global2 remains blended even though its product equals1.
 		var blend: bool=material.actor_part_blended or color.a<1.0 or context.colour_shift_active and context.alpha<1.0
@@ -24,6 +23,11 @@ static func refresh(material, previous_generation: int = -1) -> void:
 		if not material is StandardMaterial3D and material.garment_blend=="normal":
 			blend=material.garment_authored_transparency or color.a<1.0 or (context.multiplications>0 and context.alpha<1.0)
 			default_transparency=BaseMaterial3D.TRANSPARENCY_DISABLED
+		# Disclosure changes only the final composed opacity and its render state.
+		if context.disclosure_opacity != 1.0:
+			alpha *= context.disclosure_opacity
+			blend = true
+		var draw: bool = context.presentation_draw_enabled and context.alpha > 0.0 and alpha > 0.0
 		var enhanced := not material is StandardMaterial3D
 		var albedo_revision: int = material.albedo_revision if enhanced else -1
 		var transparency: int = BaseMaterial3D.TRANSPARENCY_ALPHA if blend else default_transparency

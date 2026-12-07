@@ -84,14 +84,83 @@ var authenticated:=false
 var closing:=false
 var finish_acknowledged:=false
 var _native_entry_snapshot: Dictionary={}
+const ENTRY_PLAYER_ARRIVAL_LIMIT := 16
+var _entry_player_arrival: Dictionary = {}
+var _entry_ready_write_fences: Array[Dictionary] = []
+
+func entry_player_arrival(connection: Variant, generation: int, area_id: int) -> Dictionary:
+	if connection == null or generation < 0 or area_id < 0:
+		return {}
+	if not _entry_player_arrival.is_empty() and _entry_player_arrival.connection == connection \
+			and _entry_player_arrival.generation == generation and _entry_player_arrival.area_id == area_id:
+		return _entry_player_arrival
+	_entry_player_arrival = {"connection": connection, "generation": generation, "area_id": area_id, "clock": "godot-ticks-usec"}
+	var receipts: Array = report.get("entry_player_arrivals", [])
+	receipts.append(_entry_player_arrival)
+	if receipts.size() > ENTRY_PLAYER_ARRIVAL_LIMIT:
+		receipts.pop_front()
+	report.entry_player_arrivals = receipts
+	return _entry_player_arrival
+
+func _entry_ready_enqueued(value: Dictionary) -> void:
+	var receipt := entry_player_arrival(native_text_connection(), int(value.generation), int(value.areaId))
+	if receipt.is_empty() or receipt.has("area_ready_enqueued_usec"):
+		return
+	receipt.area_ready_enqueued_usec = Time.get_ticks_usec()
+	if _entry_ready_write_fences.size() < ENTRY_PLAYER_ARRIVAL_LIMIT:
+		# A later adjacent observation cannot replace any frame before this
+		# non-coalescible control frame. Its last queued byte is now fixed.
+		_entry_ready_write_fences.append({"receipt": receipt,
+			"last_byte": int(protocol_output.stats.bytes_sent) + protocol_output.queued_bytes})
+
+func _entry_ready_write(bytes: PackedByteArray) -> Array:
+	var result := peer.put_partial_data(bytes)
+	_note_entry_ready_bytes(int(result[1]))
+	return result
+
+func _note_entry_ready_bytes(accepted: int) -> void:
+	if accepted <= 0:
+		return
+	var sent := int(protocol_output.stats.bytes_sent) + accepted
+	while not _entry_ready_write_fences.is_empty() and sent >= int(_entry_ready_write_fences[0].last_byte):
+		var fence: Dictionary = _entry_ready_write_fences.pop_front()
+		fence.receipt.area_ready_written_usec = Time.get_ticks_usec()
+
+static func entry_player_has_model(object: Dictionary, id: int, area_id: int) -> bool:
+	if id < 0 or object.get("id") != id or object.get("objectType") != 5 or object.get("areaId") != area_id or object.get("replicationRemoved", false):
+		return false
+	var appearance: Variant = object.get("appearance")
+	var state: Variant = object.get("replicated")
+	if not appearance is Dictionary or not state is Dictionary:
+		return false
+	var appearance_id: Variant = appearance.get("appearance")
+	if not (appearance_id is int or appearance_id is float) or not is_finite(float(appearance_id)) or float(appearance_id) != floorf(float(appearance_id)):
+		return false
+	var position: Variant = state.get("position")
+	if not position is Array or position.size() < 3:
+		return false
+	for axis in 3:
+		if not (position[axis] is int or position[axis] is float) or not is_finite(float(position[axis])):
+			return false
+	return true
 
 func native_entry_snapshot_allowed(_message: Dictionary) -> bool:return true
 func complete_native_entry_loading(load_errors: Array) -> void:
-	if not is_instance_valid(world) or world.closed or world.retiring or world.generation!=epoch or not is_instance_valid(loading_screen) or loading_screen.epoch!=epoch or not load_errors.is_empty():return
+	if not is_instance_valid(world):return
+	var current: bool=not world.closed and not world.retiring and world.generation==epoch and is_instance_valid(loading_screen) and loading_screen.epoch==epoch
+	var load_valid: bool=current and load_errors.is_empty()
+	var keep_publication_hold: bool=load_valid and loading_screen.blocks_input()
+	if world.has_meta("native_entry_publication_hold") and not keep_publication_hold:
+		world.remove_meta("native_entry_publication_hold")
+	if not load_valid:return
 	var entry_loading: bool=world.get_meta("native_entry_loading",false)
 	if not entry_loading and not world.has_meta("native_entry_playable_receipt"):return
 	if not loading_screen.world_ready():return
-	if entry_loading:world.set_meta("native_entry_loading",false)
+	if entry_loading:
+		# The player/camera milestones are ready. Continue filling the scene behind
+		# the remaining minimum display interval with the existing entry allowance.
+		if keep_publication_hold:world.set_meta("native_entry_publication_hold",true)
+		world.set_meta("native_entry_loading",false)
 	if loading_screen.blocks_input():return
 	var owner: Array=world.get_meta("native_entry_playable_receipt",[])
 	if owner.is_empty():return
@@ -136,6 +205,7 @@ func cancel_native_entry_snapshot() -> void:
 	var state: Dictionary=_native_entry_snapshot;_native_entry_snapshot={}
 	if not state.is_empty() and is_instance_valid(state.get("new_world")):
 		state.new_world.set_meta("native_publication_loading",false)
+		if state.new_world.has_meta("native_entry_publication_hold"):state.new_world.remove_meta("native_entry_publication_hold")
 		state.new_world.cancel_received_snapshot()
 		# Lifecycle reset/replacement retires this unpublished owner. Never
 		# activate a cancelled partial entry scene.
@@ -453,11 +523,14 @@ func _send_profiled(value: Dictionary) -> void:
 	if write_error!=OK:
 		report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
+	elif kind=="area-ready":
+		_entry_ready_enqueued(value)
 	elif kind=="examine" and is_instance_valid(gameplay_ui):
 		gameplay_ui.begin_examine_request(int(value.get("targetId",-1)))
 func flush_protocol_output() -> void:
 	if peer.get_status()!=StreamPeerTCP.STATUS_CONNECTED: return
-	var began:=FrameProfile.begin(); var result: int=protocol_output.flush(Callable(peer,"put_partial_data")); FrameProfile.finish("protocol_write",began)
+	var writer: Callable = Callable(peer, "put_partial_data") if _entry_ready_write_fences.is_empty() else _entry_ready_write
+	var began:=FrameProfile.begin(); var result: int=protocol_output.flush(writer); FrameProfile.finish("protocol_write",began)
 	if result!=OK:
 		report.protocol_write_error={"error":result,"queue":protocol_output.snapshot(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:write-error",{"error":result,"queued_bytes":protocol_output.queued_bytes,"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()})
@@ -1093,6 +1166,10 @@ func _profile_tick() -> void:
 	for failure in world.terrain.diagnostics.get("errors",[]): load_errors.append(str(failure))
 	var anchored: bool=initial_controlled!=null and world.instances.has(world.controlled_id) and controller.follow_valid(world.instances[world.controlled_id].position)
 	var terrain_ready: bool=world.ready_for_admission()
+	if terrain_ready and acknowledged != epoch:
+		var arrival := entry_player_arrival(native_text_connection(), epoch, world.area_id)
+		if not arrival.is_empty() and not arrival.has("terrain_eligible_usec"):
+			arrival.terrain_eligible_usec = Time.get_ticks_usec()
 	var player_ready: bool=world.ready_for_control()
 	var entities_ready: bool=loading_screen.blocks_input() and load_errors.is_empty() and terrain_ready and player_ready and anchored and not loading_screen.minimum_visible_time_met() and entry_entities_complete()
 	loading_screen.advance(epoch,{"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})

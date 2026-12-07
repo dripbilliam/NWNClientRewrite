@@ -135,11 +135,11 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 	client_support_revision+=1
 	_support_writer_depth-=1
 
-func remove_instance(id: int) -> void:
+func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	_support_writer_depth+=1
 	client_support_revision+=1
 	_remove_support_static(id)
-	super.remove_instance(id)
+	super.remove_instance(id, departure)
 	client_support_revision+=1
 	_support_writer_depth-=1
 

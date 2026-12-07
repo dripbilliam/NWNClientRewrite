@@ -17,6 +17,19 @@ const ACTOR_RULE_TABLES: Array[String]=[
 	"appearance","racialtypes","gender","phenotype","capart","parts_robe",
 	"tailmodel","wingmodel","cloakmodel","baseitems","parts_chest",
 ]
+const PreviewRigHandoff := preload("res://systems/native_data/preview_rig_handoff.gd")
+var capture_preview_model_ticket := false
+var preview_appearance_recipe: Array = []
+var preview_model_tickets: Dictionary = {}
+
+func arm_preview_handoff(selected_source_digest: String) -> void:
+	var proofs := {}
+	for key in bundles:
+		var proof: Dictionary = bundles[key].get("preview_model_ticket", {})
+		if proof.is_empty(): continue
+		proofs[key] = proof
+	PreviewRigHandoff.arm(catalog,preview_appearance_recipe,proofs,selected_source_digest)
+
 var _actor_rules_scope: Array=[]
 var _borrowed_actor_rules:=false
 var _planning_active:=false
@@ -130,6 +143,7 @@ var render_cloaks_query: Callable
 var admission_parent: Node3D
 var entry_publication_allowed: Callable
 var entry_resume_publication_allowed: Callable
+var entry_resident_plan_only := false
 var closed:=false
 var stats:={"planned_creatures":0,"rendered_creatures":0,"planned_items":0,"rendered_items":0,"model_jobs":0,"skin_meshes":0,"skin_prepared_meshes":0,"skin_main_meshes":0,"meshes":0,"publication_ms":0.0,"max_publication_ms":0.0,"publications":[],"errors":[],"scope_errors":[],"object_failures":{},"warnings":[],"memory_hits":0,"worker_ms":0.0,"jobs":[]}
 func object_failed(id: int,reason: String,model: String="",causes: Array=[]) -> void:
@@ -148,6 +162,7 @@ func configure(source,shared_pool,snapshot: Array,area_id: int,cache_path: Strin
 			if int(object.id)==priority_id: objects.push_front(object)
 			else: objects.append(object)
 	assets=Assets.new(); add_child(assets);assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path; assets.completed.connect(prepared)
+	assets.capture_preview_model_ticket=capture_preview_model_ticket
 	_ordinary_asset_worker_limit=DEFAULT_ASSET_WORKERS
 	assets.maximum_workers=initial_asset_worker_limit if initial_asset_worker_limit>=0 else _ordinary_asset_worker_limit
 	assets.high_priority=objects.any(func(object):return int(object.id)==controlled_priority)
@@ -160,8 +175,18 @@ func configure(source,shared_pool,snapshot: Array,area_id: int,cache_path: Strin
 			stats.actor_rule_cache_hit=true
 			complete_actor_rules()
 			return
-		if not saved.is_empty():catalog.remove_meta(ACTOR_RULES_META)
-	request_actor_rules(_actor_rules_scope)
+		if not saved.is_empty() and not entry_resident_plan_only:catalog.remove_meta(ACTOR_RULES_META)
+	if not entry_resident_plan_only: request_actor_rules(_actor_rules_scope)
+func entry_model_requests_submitted(id: int) -> bool:
+	if closed or controlled_priority != id or not is_instance_valid(assets) or not publication_current(id): return false
+	if _planning_active or not table_jobs.is_empty() or not waiting.is_empty() or not assets.pending.is_empty() or int(stats.model_jobs) == 0:
+		return false
+	if not _actor_pending.is_empty() and int(_actor_pending.plan.id) == id: return true
+	for plan in plans:
+		# A failed cloak may still request replacement body pieces.
+		if int(plan.id) == id: return not plan.has("cloak_key")
+	return actors.has(id)
+
 func restore_asset_worker_limit() -> void:
 	assets.maximum_workers=_ordinary_asset_worker_limit
 func request_actor_rules(scope: Array) -> void:
@@ -181,19 +206,37 @@ func revalidate_borrowed_actor_rules() -> bool:
 	_planning_active=false
 	stats.actor_rule_cache_hit=false
 	stats.actor_rule_cache_invalidations+=1
-	request_actor_rules(current)
+	if not entry_resident_plan_only: request_actor_rules(current)
 	return false
-func current_actor_rules_scope() -> Array:
-	if catalog is LiveCatalog:
-		if catalog.recording!=null or catalog.source_store==null:return []
+func current_actor_rules_scope() -> Array: return _actor_rules_scope_for(catalog)
+
+static func has_resident_actor_rules(source) -> bool:
+	var scope := _actor_rules_scope_for(source)
+	if scope.is_empty(): return false
+	var saved: Dictionary = source.get_meta(ACTOR_RULES_META, {})
+	var rows: Variant = saved.get("tables")
+	return saved.get("scope", []) == scope and rows is Dictionary and rows.is_read_only()
+
+func entry_resident_scope_current() -> bool:
+	if _actor_rules_scope.is_empty() or _actor_rules_scope != current_actor_rules_scope() or not stats.actor_rule_cache_hit or not tables.is_read_only():
+		return false
+	# Preplanned resource requests still belong to the exact received rows.
+	for id in publication_keys:
+		if not publication_current(int(id)): return false
+	return true
+
+static func _actor_rules_scope_for(source) -> Array:
+	if source == null: return []
+	if source is LiveCatalog:
+		if source.recording!=null or source.source_store==null:return []
 		# IDs keep the retired source stores out of the catalog metadata.
-		return [catalog.source_store.get_instance_id(),catalog.source_store.generation(),
-			catalog.prepared_store.get_instance_id(),catalog.prepared_store.generation(),
-			catalog.resource_alias_revision]
-	if catalog.has_method("cache_source_scope_v1") and catalog.has_method("preparation_cache"):
+		return [source.source_store.get_instance_id(),source.source_store.generation(),
+			source.prepared_store.get_instance_id(),source.prepared_store.generation(),
+			source.resource_alias_revision]
+	if source.has_method("cache_source_scope_v1") and source.has_method("preparation_cache"):
 		# The replay provider attests to sealed data and its selected sources.
-		var witness=catalog.cache_source_scope_v1()
-		var store=catalog.preparation_cache()
+		var witness=source.cache_source_scope_v1()
+		var store=source.preparation_cache()
 		if witness!=null and store!=null:
 			return [witness.get_instance_id(),store.get_instance_id(),store.generation()]
 	return []
@@ -306,8 +349,11 @@ func _plan_object(object: Dictionary) -> void:
 	for piece in pieces:
 		var covered_by_cloak:=int(piece.get("partIndex",piece.get("nativeVisualScope",-1))) in cloak_hidden_scopes
 		var name:=str(piece.model)
-		if not catalog.has_resource(name,2002): name=str(piece.get("fallbackModel",""))
-		if name.is_empty() or not catalog.has_resource(name,2002):
+		var available: bool=catalog.has_resource(name,2002)
+		if not available:
+			name=str(piece.get("fallbackModel",""))
+			available=not name.is_empty() and catalog.has_resource(name,2002)
+		if name.is_empty() or not available:
 			if covered_by_cloak: continue
 			var part_index:=int(piece.get("partIndex",-1))
 			if kind==5 and part_index>=0 and part_index<18:
@@ -335,6 +381,17 @@ func _plan_object(object: Dictionary) -> void:
 		if covered_by_cloak: piece.covered_by_cloak=true
 		if int(piece.get("nativeVisualScope",-1))==243: placement.cloak_key=key
 		resolved_pieces.append(piece)
+	if capture_preview_model_ticket:
+		preview_appearance_recipe = PreviewRigHandoff.recipe(resolved_pieces)
+	elif kind==5 and int(object.id)==controlled_priority and is_instance_valid(admission_parent) and publication_current(controlled_priority) and catalog.has_meta(PreviewRigHandoff.META):
+		var lease := PreviewRigHandoff.claim(catalog,PreviewRigHandoff.recipe(resolved_pieces))
+		var by_request: Dictionary = lease.get("tickets",{})
+		for piece in resolved_pieces:
+			if by_request.has(piece.key): preview_model_tickets[piece.key] = by_request[piece.key]
+		stats.preview_rig_handoff = {"status":str(lease.get("status","unavailable")),
+			"selected_source_digest":lease.get("source_digest",""),"preview_tickets":lease.get("preview_tickets",0),
+			"matching_request_options":preview_model_tickets.size(),"hits":0,
+			"first_hit_ms_after_stream":null,"last_hit_ms_after_stream":null,"drawable_assets_ready_ms_after_stream":null}
 	for piece in resolved_pieces:
 		if not piece.get("covered_by_cloak",false): queue_piece(piece)
 	placement.merge({"id":int(object.id),"kind":kind,"pieces":resolved_pieces,"maps":maps,"animation":int(object.get("replicated",{}).get("animation",0))}); plans.append(placement)
@@ -373,6 +430,12 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not model_jobs.has(id): return
 	var key: String=model_jobs[id]; model_jobs.erase(id); bundles[key]=result
 	if bool(result.get("memory_cache_hit",false)): stats.memory_hits+=1
+	if result.get("phases",{}).get("preview_rig_handoff_hit",false) and stats.has("preview_rig_handoff"):
+		stats.preview_rig_handoff.hits += 1
+		var elapsed := Time.get_ticks_usec()/1000.0 - float(stats.configured_ms)
+		stats.preview_rig_handoff.last_hit_ms_after_stream = elapsed
+		if stats.preview_rig_handoff.first_hit_ms_after_stream == null:
+			stats.preview_rig_handoff.first_hit_ms_after_stream = elapsed
 	stats.worker_ms+=float(result.worker_ms)
 	stats.jobs.append({"model":model_specs[key].name,"error":result.error,"memory_hit":bool(result.get("memory_cache_hit",false)),"read_ms":result.read_ms,"worker_ms":result.worker_ms,"phases":result.get("phases",{})})
 	for dependency in result.get("dependencies",[]):
@@ -383,10 +446,24 @@ func _process(_delta: float) -> void:
 	Timing.finish("callback_creatures",began)
 func _profile_process(_delta: float) -> void:
 	if closed or done or not is_instance_valid(assets) or not table_jobs.is_empty(): return
+	if entry_resident_plan_only:
+		# Use the existing planner and pool without opening any worker requests.
+		if not entry_resident_scope_current():
+			done = true
+			return
+		if assets.maximum_workers <= 0:
+			var planned_before := int(stats.planned_creatures)
+			planning_step()
+			if int(stats.planned_creatures) > planned_before:
+				stats.entry_plan_ahead_slices = int(stats.get("entry_plan_ahead_slices", 0)) + 1
+			return
+		entry_resident_plan_only = false
+	if entry_resume_publication_allowed.is_valid() and assets.maximum_workers <= 0: return
 	var planning_complete:=planning_step()
 	refresh_priority()
 	while not waiting.is_empty() and assets.pending.size()+assets.running.size()<mini(assets.maximum_pending,assets.maximum_workers*2):
-		var key:=str(waiting.pop_front()); var spec: Dictionary=model_specs[key]; var id: int=assets.request(spec.name,2002,"actor-model",spec.options)
+		var key:=str(waiting.pop_front()); var spec: Dictionary=model_specs[key]
+		var id: int=assets.request(spec.name,2002,"actor-model",spec.options,preview_model_tickets.get(key,{}))
 		if id<0: bundles[key]={"error":assets.failure}
 		else:
 			model_jobs[id]=key; stats.model_jobs+=1
@@ -412,6 +489,8 @@ func _profile_process(_delta: float) -> void:
 		if not failures.is_empty():
 			object_failed(int(plan.id),str(failures[0].reason),str(failures[0].model),failures); plans.remove_at(index); break
 		if not ready: continue
+		if int(plan.id)==controlled_priority and stats.has("preview_rig_handoff") and stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream == null:
+			stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream = Time.get_ticks_usec()/1000.0 - float(stats.configured_ms)
 		if entry_publication_allowed.is_valid() and not entry_publication_allowed.call(int(plan.id)):continue
 		if pool.has_method("can_publish") and not pool.can_publish(int(plan.id)==controlled_priority): break
 		plans.remove_at(index)

@@ -67,9 +67,9 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 		if prior_keys[id]!=current_key:return
 	_planning_quiet=true
 
-func remove_instance(id: int) -> void:
+func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	invalidate_planning()
-	super.remove_instance(id)
+	super.remove_instance(id, departure)
 
 func pending_plan(inflight: Dictionary) -> Dictionary:
 	# Keep readiness/error/lifecycle gates live. In-flight work never uses a

@@ -63,7 +63,11 @@ func receive(values: Array,deleted: Array=[],full: bool=false) -> void:
 		elif objects.erase(id):dirty=true
 func instance_ready(id: int,_source: Dictionary,_instance) -> void:
 	var began:=Timing.begin()
-	if objects.has(id):dirty=true
+	if not dirty:
+		var object: Variant=objects.get(id)
+		# Only an enabled dynamic light needs an instance anchor. The receive
+		# path already applies the off state to the area's light list.
+		dirty=object!=null and bool(object.get("replicated",{}).get("lightOn",false))
 	Timing.finish("instance_ready_placeable_lights_ms",began)
 func instance_removed(id: int) -> void:
 	if instances.has(id):

@@ -15,12 +15,13 @@ var materials: Dictionary = {}
 var outputs: Dictionary = {}
 var publication: Publication
 
-func attach(world: Node3D, publish_tile_meshes: bool = false) -> void:
+func attach(world: Node3D, publish_tile_meshes: bool = false, track_object_sources: bool = true) -> void:
 	world_ref = weakref(world)
 	if publish_tile_meshes: publication = Publication.new()
-	world.set_meta(SCOPE, true)
 	world.terrain.tile_published.connect(_accept_tile)
-	world.instance_ready.connect(_accept_object)
+	if track_object_sources:
+		world.set_meta(SCOPE, true)
+		world.instance_ready.connect(_accept_object)
 
 static func stage_object(instance: Node3D, bundle: Dictionary) -> void:
 	# Transit ownership only. The accepted-World signal takes the bundle; a
@@ -251,8 +252,9 @@ func close() -> void:
 		publication = null
 	var world = world_ref.get_ref() if world_ref != null else null
 	if is_instance_valid(world):
-		world.remove_meta(SCOPE)
-		if world.instance_ready.is_connected(_accept_object): world.instance_ready.disconnect(_accept_object)
+		if world.instance_ready.is_connected(_accept_object):
+			world.remove_meta(SCOPE)
+			world.instance_ready.disconnect(_accept_object)
 		if is_instance_valid(world.terrain) and world.terrain.tile_published.is_connected(_accept_tile): world.terrain.tile_published.disconnect(_accept_tile)
 	world_ref = null
 	placements.clear()

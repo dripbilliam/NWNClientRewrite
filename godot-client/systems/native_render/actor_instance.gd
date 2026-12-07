@@ -27,6 +27,7 @@ var actor_alpha_enabled:=false
 var stock_keyhole_geometry:=false
 var stock_keyhole_owned_parts:=PackedByteArray()
 var actor_alpha
+var _renderer_disclosure_tween: Tween
 var renderer_alpha_primary_models: Array[int]=[]
 var failure:=""
 var rigs
@@ -555,6 +556,7 @@ func _discard_install_state(state: Dictionary) -> void:
 	if is_instance_valid(state.holder):state.holder.free()
 	emitter_listeners.clear();renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
 func _exit_tree() -> void:
+	_cancel_renderer_disclosure_fade()
 	if not _actor_install.is_empty():cancel_install()
 
 func reattach_references(target: Node3D,model_index: int=0) -> bool:
@@ -596,6 +598,36 @@ func set_renderer_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=f
 func set_renderer_visibility_fade_word(word: int) -> bool:
 	return not retired and actor_alpha != null and actor_alpha.set_visibility_fade_word(word)
 
+func renderer_disclosure_opacity() -> float:
+	return actor_alpha.disclosure_opacity if actor_alpha != null else 1.0
+
+func set_renderer_disclosure_opacity(value: float) -> bool:
+	return not retired and actor_alpha != null and actor_alpha.set_disclosure_opacity(value)
+
+func start_renderer_disclosure_fade(target: float, from: float = -1.0) -> Tween:
+	if (retired or not is_inside_tree() or actor_alpha == null or actor_alpha.closed or actor_alpha.models.is_empty()
+			or not is_finite(target) or not is_finite(from)):
+		return null
+	_cancel_renderer_disclosure_fade()
+	var initial := renderer_disclosure_opacity() if from < 0.0 else clampf(from, 0.0, 1.0)
+	var destination := clampf(target, 0.0, 1.0)
+	if initial == destination:
+		set_renderer_disclosure_opacity(initial)
+		return null
+	var tween := create_tween()
+	_renderer_disclosure_tween = tween
+	if not set_renderer_disclosure_opacity(initial) or _renderer_disclosure_tween != tween:
+		tween.kill()
+		return null
+	tween.set_pause_mode(Tween.TWEEN_PAUSE_BOUND)
+	tween.tween_method(set_renderer_disclosure_opacity, initial, destination, absf(destination - initial) * 2.0).set_trans(Tween.TRANS_LINEAR)
+	return tween
+
+func _cancel_renderer_disclosure_fade() -> void:
+	if _renderer_disclosure_tween != null:
+		_renderer_disclosure_tween.kill()
+		_renderer_disclosure_tween = null
+
 func renderer_alpha_model_indices() -> Array[int]:
 	return renderer_alpha_primary_models.duplicate() if not retired else []
 func set_renderer_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:
@@ -624,6 +656,7 @@ func retire() -> void:
 	cancel_install()
 	if retired: return
 	retired=true
+	_cancel_renderer_disclosure_fade()
 	renderer_alpha_primary_models.clear()
 	if actor_alpha!=null:actor_alpha.close();actor_alpha=null
 	if is_instance_valid(rigs):

@@ -1324,6 +1324,8 @@ func run() -> void:
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
+	loading_screen.set_show_world_while_loading(render_settings.show_world_while_loading)
+	render_settings.show_world_while_loading_changed.connect(loading_screen.set_show_world_while_loading)
 	bind_stock_process_clock_preferences()
 	start_stock_general_work()
 	render_settings.shader_quality_editable = stock_shader_quality_profile_supported()
@@ -1966,6 +1968,12 @@ func receive_profiled(message: Dictionary) -> void:
 				message.data.area=accepted_raw_area
 			cancel_snapshot_preparation(false)
 			raw_serial=serial; raw_world={"serial":serial,"connection":session_connection,"generation":int(message.generation),"count":count,"data":message.data,"trusted_entry_wire":snapshot_wire_depth>0}; raw_world.data.objects=[]
+			if snapshot_wire_depth > 0 and initialized and int(message.generation) >= epoch:
+				var area: Variant = message.data.get("area")
+				if area is Dictionary:
+					var arrival := entry_player_arrival(native_text_connection(), int(message.generation), int(area.get("id", -1)))
+					if not arrival.is_empty() and not arrival.has("controlled_canonical_usec"):
+						raw_world.entry_arrival_receipt = arrival
 			if snapshot_preparation_enabled and snapshot_wire_depth>0 and initialized and mode=="full" and int(message.generation)>=epoch:
 				if not snapshot_preparation.begin(snapshot_preparation_scope(raw_world),int(message.data.get("area",{}).get("id",-1)),count):fail("Native snapshot metadata scope unavailable");return
 		"raw-world-chunk":
@@ -1973,6 +1981,8 @@ func receive_profiled(message: Dictionary) -> void:
 			if raw_world.is_empty() or int(message.get("serial",-1))!=raw_serial or int(message.get("generation",-1))!=int(raw_world.generation) or not message.get("objects") is Array or message.objects.size()>64 or raw_world.data.objects.size()+message.objects.size()>int(raw_world.count): fail("Invalid native raw-world chunk"); return
 			raw_world.trusted_entry_wire=bool(raw_world.get("trusted_entry_wire",false)) and snapshot_wire_depth>0
 			raw_world.data.objects.append_array(message.objects)
+			if raw_world.trusted_entry_wire and raw_world.has("entry_arrival_receipt") and not raw_world.has("entry_controlled_chunk_usec"):
+				_observe_entry_player_chunk(raw_world, message.objects)
 			if snapshot_preparation.active and not snapshot_preparation.submit(message.objects):fail("Native snapshot metadata chunk rejected");return
 		"raw-world-end":
 			if snapshot_preparation.active and snapshot_wire_depth==0:fail("Native snapshot preparation cannot mix direct and wire messages");return
@@ -2583,7 +2593,10 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	creation_trace("raw-world:super-before")
 	var entry_began:=FrameProfile.begin()
 	_stage_actor_reentry(presentation,int(snapshot.generation))
+	var prop_upgrade_world = world if is_instance_valid(world) and world.entry_prop_upgrade_trace and int(snapshot.generation) == epoch else null
+	if is_instance_valid(prop_upgrade_world):prop_upgrade_world.entry_prop_upgrade_serial = int(snapshot.serial)
 	super.receive({"kind":"snapshot","generation":snapshot.generation,"data":presentation})
+	if is_instance_valid(prop_upgrade_world):prop_upgrade_world.entry_prop_upgrade_serial = -1
 	var context:=raw_snapshot_context()
 	if received==received_before:
 		if context!=before_context:return
@@ -2624,8 +2637,39 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	FrameProfile.finish("entry_entity_api_commit_ms",entry_began)
 	creation_trace("raw-world:entity-observer-after")
 	finish_raw_snapshot_tail(snapshot,context,presentation)
+func _observe_entry_player_chunk(snapshot: Dictionary, objects: Array) -> void:
+	var arrival: Dictionary = snapshot.entry_arrival_receipt
+	var id := int(snapshot.data.get("controlledId", -1))
+	for object in objects:
+		if object is Dictionary and entry_player_has_model(object, id, int(arrival.area_id)):
+			var stamp := Time.get_ticks_usec()
+			snapshot.entry_controlled_chunk_usec = stamp
+			if not arrival.has("controlled_chunk_received_usec"):
+				arrival.controlled_chunk_received_usec = stamp
+				arrival.controlled_chunk_serial = snapshot.serial
+				arrival.controlled_chunk_id = id
+			return
+
+func _observe_entry_player_canonical(snapshot: Dictionary) -> void:
+	if not snapshot.get("trusted_entry_wire", false) or not snapshot.has("entry_controlled_chunk_usec") \
+			or not is_instance_valid(world) or world.closed or world.retiring or world.generation != int(snapshot.generation):
+		return
+	var arrival: Dictionary = snapshot.get("entry_arrival_receipt", {})
+	var id := int(snapshot.data.get("controlledId", -1))
+	if arrival.is_empty() or arrival.has("controlled_canonical_usec") or native_text_connection() != arrival.connection \
+			or world.area_id != int(arrival.area_id) or world.controlled_id != id:
+		return
+	var wanted: Dictionary = world.desired.get(id, {})
+	if not entry_player_has_model(wanted.get("object", {}), id, world.area_id):
+		return
+	arrival.controlled_canonical_usec = Time.get_ticks_usec()
+	arrival.controlled_canonical_serial = snapshot.serial
+	arrival.controlled_canonical_id = id
+	arrival.canonical_serial_chunk_usec = snapshot.entry_controlled_chunk_usec
+
 func accept_raw_snapshot_base(snapshot: Dictionary,presentation: Dictionary) -> void:
 	accepted_raw_serial=int(snapshot.serial)
+	_observe_entry_player_canonical(snapshot)
 	# Consumers read the decoded area as immutable snapshot input.
 	accepted_raw_area=snapshot.data.get("area",{})
 	var generation := int(snapshot.generation)

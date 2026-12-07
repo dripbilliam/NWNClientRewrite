@@ -35,6 +35,7 @@ signal dialog_text_shadow_changed(enabled: bool, thickness: int)
 signal option_applicability_filter_changed(enabled: bool)
 signal native_window_placement_changed(enabled: bool)
 signal manual_minimap_placement_changed(enabled: bool)
+signal show_world_while_loading_changed(enabled: bool)
 signal second_story_mode_changed(mode: int)
 signal keyhole_preferences_changed
 signal mouseover_feedback_changed(enabled: bool)
@@ -122,6 +123,7 @@ const STOCK_CONFIG_KEYS := {
 	"hide_host_and_single_player_options": ["interface", "hide_host_and_single_player_options"],
 	"native_window_placement": ["interface", "native_window_placement"],
 	"manual_minimap_placement": ["interface", "manual_minimap_placement"],
+	"show_world_while_loading": ["interface", "show_world_while_loading"],
 	"inventory_background": ["interface", "inventory_background"],
 	"inventory_opacity": ["interface", "inventory_opacity"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
@@ -379,6 +381,9 @@ var native_window_placement := true
 var native_window_placement_toggle: CheckBox
 var manual_minimap_placement := false
 var manual_minimap_placement_toggle: CheckBox
+const DEFAULT_SHOW_WORLD_WHILE_LOADING := false
+var show_world_while_loading := DEFAULT_SHOW_WORLD_WHILE_LOADING
+var show_world_while_loading_toggle: CheckBox
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
 var mouseover_feedback_enabled := true
@@ -685,6 +690,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	native_window_placement = saved_window_placement if saved_window_placement is bool else true
 	var saved_minimap_placement: Variant = config.get_value("interface", "manual_minimap_placement", false)
 	manual_minimap_placement = saved_minimap_placement is bool and saved_minimap_placement
+	var saved_show_world_while_loading: Variant = config.get_value("interface", "show_world_while_loading", DEFAULT_SHOW_WORLD_WHILE_LOADING)
+	show_world_while_loading = saved_show_world_while_loading if saved_show_world_while_loading is bool else DEFAULT_SHOW_WORLD_WHILE_LOADING
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
@@ -796,6 +803,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	manual_minimap_placement_toggle.set_pressed_no_signal(manual_minimap_placement)
 	manual_minimap_placement_toggle.disabled = not native_window_placement
 	manual_minimap_placement_toggle.toggled.connect(set_manual_minimap_placement)
+	show_world_while_loading_toggle = built.nodes.show_world_while_loading_toggle
+	show_world_while_loading_toggle.set_pressed_no_signal(show_world_while_loading)
+	show_world_while_loading_toggle.toggled.connect(set_show_world_while_loading)
+	built.nodes.show_world_while_loading_reset.pressed.connect(set_show_world_while_loading.bind(DEFAULT_SHOW_WORLD_WHILE_LOADING))
 	client_ui_scale_select = built.nodes.client_ui_scale_select
 	client_ui_scale_select.item_selected.connect(func(index: int): set_client_ui_scale(float(client_ui_scale_select.get_item_id(index)) / 1000.0))
 	refresh_client_ui_scale()
@@ -1047,6 +1058,16 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
 	manual_minimap_placement_changed.emit(enabled)
 
+func set_show_world_while_loading(enabled: bool) -> void:
+	if show_world_while_loading == enabled:
+		return
+	show_world_while_loading = enabled
+	if is_instance_valid(show_world_while_loading_toggle):
+		show_world_while_loading_toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty():
+		persist("show_world_while_loading", enabled, "interface")
+	show_world_while_loading_changed.emit(enabled)
+
 func set_keyhole_preference(value: Variant, key: String) -> void:
 	if stock_edit_originals.is_empty() or not keyhole_available: return
 	var accepted: Variant = KeyholePolicy.normalized(key, value)
@@ -1208,6 +1229,7 @@ func stock_values() -> Dictionary:
 		"hide_host_and_single_player_options": hide_host_and_single_player_options,
 		"native_window_placement": native_window_placement,
 		"manual_minimap_placement": manual_minimap_placement,
+		"show_world_while_loading": show_world_while_loading,
 		"inventory_background": inventory_background,
 		"inventory_opacity": inventory_opacity,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
@@ -2175,6 +2197,7 @@ func cancel_stock_edit() -> void:
 	set_hide_host_and_single_player_options(stock_edit_originals.hide_host_and_single_player_options)
 	set_native_window_placement(stock_edit_originals.native_window_placement)
 	set_manual_minimap_placement(stock_edit_originals.manual_minimap_placement)
+	set_show_world_while_loading(stock_edit_originals.show_world_while_loading)
 	var restore_keyhole := false
 	for field: String in KEYHOLE_KEYS:
 		var key: String = KEYHOLE_KEYS[field]

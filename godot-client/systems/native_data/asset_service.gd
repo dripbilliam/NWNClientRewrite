@@ -91,6 +91,30 @@ var completion_diagnostic_peaks: Array=[]
 var completion_diagnostic_reported_max_us:=0
 var completion_diagnostic_logged:=0
 var worker_capacity_stats:={"dispatches":0,"completed_slot_reuses":0,"maximum_reserved_active":0,"maximum_inflight":0,"backlog_bound_blocks":0}
+const PreviewRigHandoff := preload("res://systems/native_data/preview_rig_handoff.gd")
+var capture_preview_model_ticket := false
+func preview_model_policy() -> Array:
+	return [mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,
+		compact_inherited_controller_storage,ancestor_preparation_enabled,mesh_revision(),
+		EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
+
+func preview_model_result(job: Dictionary,proof: Dictionary,began: int) -> Dictionary:
+	if proof.is_empty() or job.memory_store == null or job.status_only or job.prework_write:
+		return {}
+	var compatible := PreviewRigHandoff.borrow(job,preview_model_policy(),proof)
+	if compatible.is_empty(): return {}
+	var phases := {"preview_rig_handoff_hit":true,"service_queue_ms":(int(job.dispatched_us)-int(job.requested_us))/1000.0,
+		"worker_queue_ms":(began-int(job.dispatched_us))/1000.0,"source_digest_ms":0.0,
+		"model_ms":0.0,"rig_ms":0.0,"textures_ms":0.0,"memory_save_ms":0.0}
+	var result := {"id":job.id,"epoch":job.epoch,"resource_name":job.name,"resource_error":"","error":"",
+		"read_ms":0.0,"thread":OS.get_thread_caller_id(),"requested_ms":int(job.requested_us)/1000.0,
+		"started_ms":began/1000.0,"cache_hit":true,"memory_cache_hit":true,"phases":phases}
+	result.merge(compatible,true)
+	result.cache_hit=true
+	attach_shared_rig(job,result,phases)
+	result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
+	return result
+
 func _init() -> void: set_process(false)
 func _ready() -> void:
 	_bind_completion_pool()
@@ -128,7 +152,7 @@ func _refresh_job_resource_aliases(job: Dictionary) -> bool:
 	job.decoder_store = decoded_store(catalog)
 	return true
 
-func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
+func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}, preview_ticket: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
 	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "nui-skin-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
@@ -167,6 +191,9 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 			owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
 	var job: Dictionary = {"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)}
 	_bind_job_resource_aliases(job)
+	if decoder == "actor-model":
+		if capture_preview_model_ticket: job.capture_preview_model_ticket = true
+		if not preview_ticket.is_empty(): job.preview_ticket = preview_ticket
 	pending.append(job)
 	pump()
 	return serial
@@ -240,6 +267,11 @@ func _work(job: Dictionary) -> void:
 	var neutral_named_key:=""
 	var named_bundle: Dictionary={}
 	var compact_inherited:=_compact_inherited_clip_request(job)
+	if job.has("preview_ticket"):
+		var reused_preview := preview_model_result(job,job.preview_ticket,began)
+		if not reused_preview.is_empty():
+			publish_result(job,reused_preview)
+			return
 	# A mounted KEY binding has a catalog lifetime. A named alias shares the
 	# existing bundle's allocation and is detached with the catalog generation.
 	if job.memory_store!=null and not job.status_only and job.type==2002 and job.decoder in ["static-model","actor-model"] \
@@ -326,6 +358,9 @@ func _work(job: Dictionary) -> void:
 				var save_key := neutral_prework_key if not neutral_prework_key.is_empty() and palette_mode_independent(result) else prework_key
 				result.prework_saved=prework.save_entry(save_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 				if not result.prework_saved: result.prework_error=prework.failure
+			if job.get("capture_preview_model_ticket",false):
+				var preview_key := named_key if named_hit else memory_key
+				result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),preview_key,result)
 			result.prework_icon_key=icon_key
 			if shared_animation_preparation_enabled: result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
 			publish_result(job,result); return
@@ -340,6 +375,7 @@ func _work(job: Dictionary) -> void:
 			if job.memory_store!=null and not memory_key.is_empty() and not job.status_only:
 				if not named_key.is_empty(): saved.bytes=bytes
 				job.memory_store.save_data(memory_key,Cache.digest(var_to_bytes(saved.get("prework_inputs",[]))),saved,int(job.memory_epoch),-1,false,named_key)
+				if job.get("capture_preview_model_ticket",false): result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),memory_key,result)
 			result.worker_ms=(Time.get_ticks_usec()-began)/1000.0; phases.prework_hit=true; result.phases=phases
 			publish_result(job,result); return
 		reader.failure=str(result.error)
@@ -524,6 +560,7 @@ func _work(job: Dictionary) -> void:
 		var identity:=Cache.digest(var_to_bytes([memory_key,result.get("animation_sources",[]),identities]))
 		if not named_key.is_empty(): content.bytes=bytes
 		job.memory_store.save_data(memory_key,identity,content,int(job.memory_epoch),-1,false,named_key)
+		if job.get("capture_preview_model_ticket",false): result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),memory_key,result)
 	phases.memory_save_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	result.phases=phases
 	result.phases.resource_io=resource_metrics(reader)
