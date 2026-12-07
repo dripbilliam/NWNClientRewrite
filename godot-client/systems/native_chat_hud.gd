@@ -312,15 +312,14 @@ func place() -> void:
 	if not layout_ready or closed or not panel.get_parent() is Control: return
 	var inverse: Transform2D=panel.get_parent().get_global_transform_with_canvas().affine_inverse(); var viewport: Rect2=panel.get_viewport_rect(); var lo: Vector2=inverse*viewport.position; var hi: Vector2=inverse*viewport.end; var extent:=hi-lo
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); panel.position=lo; panel.size=extent; stage.size=extent
-	var offset_x:=clampf(float(preferences.x),0,maxf(0,extent.x-minf(float(preferences.width),extent.x))); var offset_bottom:=clampf(float(preferences.bottom),0,maxf(0,extent.y-67))
+	var total_width:=minf(float(preferences.width),extent.x)
+	var offset_x:=clampf(float(preferences.x),0,maxf(0,extent.x-total_width)); var offset_bottom:=clampf(float(preferences.bottom),0,maxf(0,extent.y-67))
 	var prompt:=Vector2(offset_x,extent.y-36-offset_bottom)
-	var prompt_width:=minf(float(preferences.width),extent.x-offset_x) if preferences.compact_prompt else extent.x-offset_x
-	prompt_background.position=prompt+Vector2(0,-20); prompt_background.resize_background(Vector2(prompt_width,23))
-	var entry: Rect2=Rect2(definition.models.edit_chat_prompt.hooks.text0,definition.models.edit_chat_prompt.hooks.text1-definition.models.edit_chat_prompt.hooks.text0); entry.position+=prompt; entry.size.x=minf(entry.size.x,maxf(1,prompt_width-definition.models.edit_chat_prompt.hooks.text0.x)); entry_clip.position=entry.position; entry_clip.size=entry.size; place_entry()
+	prompt_background.position=prompt+Vector2(0,-20); prompt_background.resize_background(Vector2(total_width,23))
+	var entry: Rect2=Rect2(definition.models.edit_chat_prompt.hooks.text0,definition.models.edit_chat_prompt.hooks.text1-definition.models.edit_chat_prompt.hooks.text0); entry.position+=prompt; entry.size.x=minf(entry.size.x,maxf(1,total_width-definition.models.edit_chat_prompt.hooks.text0.x)); entry_clip.position=entry.position; entry_clip.size=entry.size; place_entry()
 	var mode_rect: Rect2=definition.models.ctl_btn_chatmode.bounds; mode_rect.position+=prompt; mode_button.position=mode_rect.position; mode_button.size=mode_rect.size
 	frame.button_geometry[mode_button.get_instance_id()].offset=prompt; frame.button_geometry[mode_button.get_instance_id()].rect=mode_rect
 	popup.position=prompt; notice.position=Vector2(80,maxf(0,prompt.y-38))
-	var total_width:=minf(float(preferences.width),extent.x)
 	var reflow:=false
 	for index in 2:
 		var pane: Dictionary=panes[index]; pane.container.visible=index==0 or split
