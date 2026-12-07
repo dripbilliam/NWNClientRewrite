@@ -87,3 +87,8 @@ spec[._-]*
 /godot-client/point-visual-*-v[0-9]*-*.png.import
 /godot-client/world-audio-*-v[0-9]*-*.png
 /godot-client/world-audio-*-v[0-9]*-*.png.import
+
+# Machine-local research evidence and REA tooling.
+/evidence/
+/tooling/rea/
+/NWNee-Research.code-workspace
