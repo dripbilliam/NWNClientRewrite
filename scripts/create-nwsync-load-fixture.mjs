@@ -22,6 +22,82 @@ const ruleTables = ['placeables', 'appearance', 'visualeffects', 'baseitems', 'g
 
 export const syncLoadRoom = {key: 'sync_load', name: 'NWSync Load Lab', entry: 'sync_load_in'};
 
+const motionProbe = {
+  index: 1, tag: 'sync_motion_probe', name: 'NWSync Motion Probe', startDelaySeconds: 1,
+  startTag: 'sync_motion_start', endTag: 'sync_motion_end', start: [37, 30], end: [37, 23],
+};
+
+// Matches the zero-local continuation used by the private Hub scripts.
+class LoadLabScript extends OracleScript {
+  expr(node) {
+    if (!node?.floatAtLeast) return super.expr(node);
+    this.expr(node.floatAtLeast[0]);
+    this.expr({float: node.floatAtLeast[1]});
+    this.byte(NCS_OP.GEQ, 0x21);
+  }
+
+  continuation(name, argument, body) {
+    this.byte(NCS_OP.STORESTATE, 16);
+    this.i32(0);
+    this.i32(0);
+    const jump = this.code.length;
+    this.byte(NCS_OP.JMP, 0);
+    this.i32(0);
+    body();
+    this.byte(NCS_OP.RETN, 0);
+    this.patchBranch(jump, this.code.length);
+    this.expr(argument);
+    const action = this.api.get(name);
+    assert.deepEqual(action.args.map(arg => arg.type), [name === 'AssignCommand' ? 'object' : 'float', 'action']);
+    this.byte(NCS_OP.ACTION, 0, action.id >>> 8, action.id & 255, 2);
+  }
+}
+
+export function buildNwsyncEntryMotionScripts(api, delay) {
+  const entering = call('GetEnteringObject');
+  const busy = 'SYNC_MOTION_BUSY';
+  const begin = new LoadLabScript(api);
+  begin.ifThen(call('GetIsPC', entering), () => {
+    begin.ifThen(call('GetLocalInt', self, busy), () => {}, () => {
+      begin.statement(call('SetLocalInt', self, busy, 1));
+      begin.continuation('DelayCommand', {float: motionProbe.startDelaySeconds}, () => {
+        begin.statement(call('ExecuteScript', 'sync_motion_walk', self));
+      });
+    });
+    begin.ifThen(call('GetLocalInt', self, 'SYNC_WALK_ARMED'), () => {}, () => {
+      begin.statement(call('SetLocalInt', self, 'SYNC_WALK_ARMED', 1));
+      begin.statement(call('SendMessageToPC', entering, 'NPC wandering starts after the ' + delay + '-second loading window.'));
+      begin.continuation('DelayCommand', {float: delay}, () => {
+        begin.statement(call('SetLocalInt', self, 'SYNC_WALKING', 1));
+      });
+    });
+  });
+
+  const walk = new LoadLabScript(api);
+  const actor = call('GetObjectByTag', motionProbe.tag, 0);
+  const start = call('GetWaypointByTag', motionProbe.startTag);
+  const end = call('GetWaypointByTag', motionProbe.endTag);
+  function walkTo(waypoint) {
+    walk.continuation('AssignCommand', actor, () => {
+      walk.statement(call('ClearAllActions', 0, self));
+      walk.statement(call('ActionMoveToLocation', call('GetLocation', waypoint), 0));
+    });
+  }
+  walk.ifThen(call('GetIsObjectValid', actor), () => {
+    walk.ifThen(call('GetIsObjectValid', start), () => {
+      walk.ifThen(call('GetIsObjectValid', end), () => {
+        // Use the start marker when the probe is already near the end.
+        const fromEnd = call('GetDistanceBetween', actor, end);
+        walk.ifThen({floatAtLeast: [fromEnd, 3.5]}, () => walkTo(end), () => walkTo(start));
+      });
+    });
+  });
+  walk.continuation('DelayCommand', {float: 6}, () => {
+    walk.statement(call('SetLocalInt', self, busy, 0));
+  });
+  return [['sync_walk_begin', begin], ['sync_motion_walk', walk]];
+}
+
 function capturedWorld(timeline) {
   const objects = new Map();
   const actorEffects = new Map();
@@ -137,6 +213,11 @@ export async function buildNwsyncLoadRoom({capture, directory, baseline, api, st
   const git = clone('dense_move_lab:2023');
   const entry = git.fields.WaypointList.value[0];
   Object.assign(entry.fields, {Tag:S(syncLoadRoom.entry), LocalizedName:T('Benchmark viewpoint'), XPosition:F(40), YPosition:F(24)});
+  const probeWaypoint = (tag, label, [x, y]) => gffRecord({
+    ...entry.fields, Tag:S(tag), LocalizedName:T(label), XPosition:F(x), YPosition:F(y),
+  }, entry.type);
+  const probeWaypoints = [probeWaypoint(motionProbe.startTag, 'Motion probe start', motionProbe.start),
+    probeWaypoint(motionProbe.endTag, 'Motion probe end', motionProbe.end)];
 
   // The fixed scatter uses the full rectangular footprint, with a central
   // walking area and two blocked side sectors. It is independent of the input map.
@@ -198,26 +279,7 @@ export async function buildNwsyncLoadRoom({capture, directory, baseline, api, st
     () => heartbeat.statement(call('ActionRandomWalk'))));
   saveScript('sync_walk_tick', heartbeat);
 
-  const begin = new OracleScript(api);
-  const entering = call('GetEnteringObject');
-  begin.ifThen(call('GetIsPC', entering), () => begin.ifThen(call('GetLocalInt', self, 'SYNC_WALK_ARMED'), () => {}, () => {
-    begin.statement(call('SetLocalInt', self, 'SYNC_WALK_ARMED', 1));
-    begin.statement(call('SendMessageToPC', entering, `NPC wandering starts after the ${delay}-second loading window.`));
-    begin.byte(NCS_OP.STORESTATE, 16);
-    begin.i32(0);
-    begin.i32(0);
-    const jump = begin.code.length;
-    begin.byte(NCS_OP.JMP, 0);
-    begin.i32(0);
-    begin.statement(call('SetLocalInt', self, 'SYNC_WALKING', 1));
-    begin.byte(NCS_OP.RETN, 0);
-    begin.patchBranch(jump, begin.code.length);
-    begin.expr({float: delay});
-    const action = begin.api.get('DelayCommand');
-    assert.deepEqual(action.args.map(arg => arg.type), ['float', 'action']);
-    begin.byte(NCS_OP.ACTION, 0, action.id >>> 8, action.id & 255, 2);
-  }));
-  saveScript('sync_walk_begin', begin);
+  for (const [name, script] of buildNwsyncEntryMotionScripts(api, delay)) saveScript(name, script);
 
   const actors = [];
   let effects = 0;
@@ -236,22 +298,25 @@ export async function buildNwsyncLoadRoom({capture, directory, baseline, api, st
     }
     saveScript(spawn, code);
     const angle = headings(row.replicated?.orientation);
+    const probe = index === motionProbe.index;
     Object.assign(actor.fields, {
-      Tag:S('sync_actor_' + index), FirstName:T('Benchmark NPC ' + (index + 1)), Description:T(''),
+      Tag:S(probe ? motionProbe.tag : 'sync_actor_' + index),
+      FirstName:T(probe ? motionProbe.name : 'Benchmark NPC ' + (index + 1)), Description:T(''),
       Appearance_Type:W(look.appearance ?? 6), Phenotype:I(look.phenotype ?? 0),
       Appearance_Head:B(look.head ?? 1), Gender:B(look.gender ?? 0),
       XPosition:F(31 + index % 4 * 6), YPosition:F(30 + Math.floor(index / 4) * 4),
       XOrientation:F(Math.cos(angle)), YOrientation:F(Math.sin(angle)),
       WalkRate:I(4), ScriptSpawn:R(spawn), ScriptHeartbeat:R('sync_walk_tick'),
     });
+    if (probe) actor.fields.LastName = T('');
     actors.push(actor);
   }
-  Object.assign(git.fields, {'Creature List':L(actors), 'Placeable List':L(props), WaypointList:L([entry]), TriggerList:L([])});
+  Object.assign(git.fields, {'Creature List':L(actors), 'Placeable List':L(props), WaypointList:L([entry, ...probeWaypoints]), TriggerList:L([])});
   assert.equal(propCount, 883);
   assert.equal(actors.length, 16);
   return {area, git, scripts, native, report:{manifest:native.manifest, manifestRows:native.rows,
     footprint:[source.width,source.height], props:propCount, propModels:models.size, highlightableProps, walls:props.length-propCount,
-    actors:actors.length, persistentEffectRequests:effects, wanderDelaySeconds:delay}};
+    actors:actors.length, persistentEffectRequests:effects, wanderDelaySeconds:delay, motionProbe}};
 }
 
 export async function writeNwsyncServerInputs(home, fixture) {
