@@ -9,6 +9,7 @@ const Licences = preload("res://systems/native_licences.gd")
 const OpaqueRgb = preload("res://systems/native_data/stock_opaque_rgb.gd")
 const MAX_WINDOW_SIZE := Vector2(1056, 720)
 const VIEWPORT_MARGIN := Vector2(32, 32)
+const CLIENT_SUBGROUP_INDENT := 14
 const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging", "advanced_scripts", "advanced_sqlite_tracing", "advanced_system",
 	"advanced_graphics", "advanced_input", "advanced_accessibility", "advanced_ui", "advanced_camera", "advanced_framebuffer",
 	"advanced_lighting", "advanced_multiplayer", "advanced_vault"]
@@ -295,7 +296,7 @@ func setup_category_navigation() -> void:
 		var rows := searchable_pages[index]
 		if sections == controls.client_options:
 			for client_section: VBoxContainer in preferences.sections.get_children():
-				build_option_section(client_section.get_child(0), client_section.get_children().slice(1), rows, heading_aliases)
+				build_client_option_section(client_section, rows, heading_aliases)
 			continue
 		sections.add_theme_constant_override("separation", 6)
 		build_option_sections(sections, rows, heading_aliases)
@@ -308,6 +309,21 @@ func setup_category_navigation() -> void:
 	build_option_section(lod_section.get_child(0), lod_section.get_children().slice(1), searchable_pages[1], heading_aliases)
 	categories.tab_changed.connect(category_changed)
 	sync_category_navigation()
+
+func build_client_option_section(column: VBoxContainer, rows: Array, aliases: Dictionary) -> void:
+	var members := column.get_children().slice(1)
+	for index in members.size():
+		var subgroup := members[index] as VBoxContainer
+		if subgroup == null: continue
+		subgroup.add_theme_constant_override("separation", column.get_theme_constant("separation"))
+		build_client_option_section(subgroup, rows, aliases)
+		var inset := MarginContainer.new()
+		inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inset.add_theme_constant_override("margin_left", CLIENT_SUBGROUP_INDENT)
+		column.add_child(inset)
+		subgroup.reparent(inset, false)
+		members[index] = inset
+	build_option_section(column.get_child(0), members, rows, aliases)
 
 func build_option_sections(column: VBoxContainer, rows: Array, aliases: Dictionary) -> void:
 	var heading: Label
@@ -911,42 +927,52 @@ func collect_client_search_rows(rows: Array) -> void:
 	for id in preferences.client_option_nodes:
 		widget_ids[preferences.client_option_nodes[id]] = id
 	for section: VBoxContainer in preferences.sections.get_children():
-		var labels: Array[Label] = []
-		for child: Control in section.get_children().slice(1):
-			if child is Label:
-				labels.append(child)
-				continue
-			if not (child is BaseButton or child is HBoxContainer):
-				client_search_extras.append(child)
-				continue
-			var fields: Array[String] = ["client options", str(section.name).to_lower()]
-			var captions: Array[Label] = []
-			if child is OptionButton and not labels.is_empty():
-				captions.append(labels.pop_back())
+		collect_client_section_rows(section, rows, widget_ids, ["client options"])
+
+func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids: Dictionary, parent_fields: Array[String]) -> void:
+	var section_fields := parent_fields.duplicate()
+	section_fields.append(str(section.name).to_lower())
+	var labels: Array[Label] = []
+	for child: Control in section.get_children().slice(1):
+		if child is VBoxContainer:
 			client_search_extras.append_array(labels)
 			labels.clear()
-			var widgets := [child] if child is BaseButton else child.get_children()
-			var id := str(widget_ids.get(child, ""))
-			for widget in widgets:
-				if widget is Label or widget is Button and not widget is OptionButton:
-					fields.append(widget.text.to_lower())
-				if widget_ids.has(widget):
-					var widget_id: String = widget_ids[widget]
-					if id.is_empty(): id = widget_id
-					fields.append(widget_id)
-					fields.append(widget_id.replace("_", " "))
-			if id == "inventory_background_select": fields.append("inventory background")
-			if id == "inventory_opacity_control": fields.append("inventory backdrop opacity")
-			if id == "creature_shadow_select" and not captions.is_empty(): client_creature_shadow_caption = captions.front()
-			for caption in captions:
-				fields.append(caption.text.to_lower())
-			var row := {"id": id, "control": child, "fields": fields, "captions": captions,
-				"applicability": child.get_meta("applicability", "client"),
-				"applicability_reason": child.get_meta("applicability_reason", ""),
-				"unimplemented_reason": child.get_meta("unimplemented_reason", "")}
-			rows.append(row)
-			style_unavailable_option(row)
+			collect_client_section_rows(child, rows, widget_ids, section_fields)
+			continue
+		if child is Label:
+			labels.append(child)
+			continue
+		if not (child is BaseButton or child is HBoxContainer):
+			client_search_extras.append(child)
+			continue
+		var fields: Array[String] = section_fields.duplicate()
+		var captions: Array[Label] = []
+		if child is OptionButton and not labels.is_empty():
+			captions.append(labels.pop_back())
 		client_search_extras.append_array(labels)
+		labels.clear()
+		var widgets := [child] if child is BaseButton else child.get_children()
+		var id := str(widget_ids.get(child, ""))
+		for widget in widgets:
+			if widget is Label or widget is Button and not widget is OptionButton:
+				fields.append(widget.text.to_lower())
+			if widget_ids.has(widget):
+				var widget_id: String = widget_ids[widget]
+				if id.is_empty(): id = widget_id
+				fields.append(widget_id)
+				fields.append(widget_id.replace("_", " "))
+		if id == "inventory_background_select": fields.append("inventory background")
+		if id == "inventory_opacity_control": fields.append("inventory backdrop opacity")
+		if id == "creature_shadow_select" and not captions.is_empty(): client_creature_shadow_caption = captions.front()
+		for caption in captions:
+			fields.append(caption.text.to_lower())
+		var row := {"id": id, "control": child, "fields": fields, "captions": captions,
+			"applicability": child.get_meta("applicability", "client"),
+			"applicability_reason": child.get_meta("applicability_reason", ""),
+			"unimplemented_reason": child.get_meta("unimplemented_reason", "")}
+		rows.append(row)
+		style_unavailable_option(row)
+	client_search_extras.append_array(labels)
 
 func style_unavailable_option(row: Dictionary) -> void:
 	var reason: String = row.unimplemented_reason

@@ -75,7 +75,8 @@ export class NetworkPeer extends EventEmitter {
    this.login=new NetworkLogin(this.crypto,identity,nativeMetadata,{expectedServerPublicKey,onDiagnostic:d=>this.diagnose(d)});
    this.socket.on('message',(bytes,peer)=>{
     if(this.closed||peer.address!==this.host||peer.port!==this.port)return;
-    void this.enqueue(()=>this.receive(Uint8Array.from(bytes)));
+    const arrival=this.window?.roundTrip?performance.now():undefined;
+    void this.enqueue(()=>this.receive(Uint8Array.from(bytes),arrival));
    });
    const admitted=new Promise((resolve,reject)=>{this.resolveConnect=resolve;this.rejectConnect=reject;});
    this.connectTimer=setTimeout(()=>this.finish(new Error('Native network login timed out')),timeout);
@@ -85,16 +86,18 @@ export class NetworkPeer extends EventEmitter {
  }
  packet(direction,plain,wire){
   const p={direction,tag:plain[0]===77?'M':Buffer.from(plain.subarray(0,4)).toString('ascii').replace(/[^A-Za-z0-9]/g,'?'),length:plain.length,wireLength:wire.length,encrypted:wire[0]===73};
-  if(plain[0]===77){const f=readReliableFrame(plain,direction==='in'?this.#inboundChecksumAssertion:null);p.frame={kind:f.kind,sequence:f.sequence,acknowledgement:f.acknowledgement};}this.emit('packet',p);
+  if(plain[0]===77){const f=readReliableFrame(plain,direction==='in'?this.#inboundChecksumAssertion:null);p.frame={kind:f.kind,sequence:f.sequence,acknowledgement:f.acknowledgement};}this.emit('packet',p);return p;
  }
  async send(plain){
   const wire=this.cipher?await this.cipher.encode(plain):plain;if(this.closed)throw new Error('Native network peer is closed');
-  this.packet('out',plain,wire);await new Promise((resolve,reject)=>this.socket.send(wire,this.port,this.host,e=>e?reject(new Error('Native network send failed')):resolve()));
+  const packet=this.packet('out',plain,wire);
+  if(this.window?.roundTrip&&packet.frame?.kind===0)this.window.noteRoundTripSend(packet.frame.sequence,performance.now());
+  await new Promise((resolve,reject)=>this.socket.send(wire,this.port,this.host,e=>e?reject(new Error('Native network send failed')):resolve()));
   if(this.#debugNetworkObserver&&plain.length>=4&&plain[0]===66){
    this.#observeDebugNetwork({kind:'direct-send',id:directMessageId(plain),length:plain.length});
   }
  }
- async receive(bytes){
+ async receive(bytes,arrival){
   if(this.cipher&&bytes[0]!==73&&requiresSessionEncryption(bytes))throw new Error('Unencrypted native session packet');
   const plain=this.cipher&&bytes[0]===73?await this.cipher.decode(bytes):bytes;this.packet('in',plain,bytes);
   // The owned server sends authenticated ACK-only frames while a fresh key is
@@ -105,7 +108,7 @@ export class NetworkPeer extends EventEmitter {
    if(frame.kind===1&&plain.length===12){await this.send(writeReliableFrame({kind:1,expected:0}));return;}
   }
   if(this.window&&plain[0]===77){
-   const result=this.window.receive(plain,performance.now());for(const response of result.send)await this.send(response);
+   const result=this.window.receive(plain,performance.now(),arrival);for(const response of result.send)await this.send(response);
    for(const frame of result.delivered){this.emit('frame',Uint8Array.from(frame.bytes));this.assembler.push(frame.bytes);}
    for(const message of this.assembler.drain()){
     let payload;

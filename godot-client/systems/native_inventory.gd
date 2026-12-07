@@ -10,6 +10,7 @@ const SceneIcons=preload("res://systems/native_item_icon_scene_service.gd")
 const IconPlan=preload("res://systems/native_data/item_icon.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Tooltip=preload("res://systems/native_data/item_tooltip.gd")
+const RichText=preload("res://systems/native_data/rich_text.gd")
 const INVALID:=2130706432
 const PRESENTATION_HISTORY_LIMIT := 32
 const EQUIPMENT=[
@@ -42,6 +43,16 @@ var window_serial:=0
 var window_receipt:=0
 var page:=0
 var asked_for_all_backpack_pages:=false
+var backpack_search_enabled := false
+var backpack_search_dirty := true
+var backpack_search_scope := 0
+var backpack_search_request := -1
+var backpack_search_request_page := -1
+var backpack_search_request_scope := -1
+var backpack_search_pages: Dictionary = {}
+var backpack_search_rows: Array[Dictionary] = []
+var backpack_search_restore_pending := false
+var backpack_search_text_revision := -1
 var container_page:=0
 var container_serial:=0
 var view_serial:=0
@@ -71,6 +82,8 @@ var stats:={"views":0,"commands":0,"icons_bound":0,"rejected_results":0,"stale_i
 func configure(parent: Control,catalog,cache_path: String,text,layout_storage: String="user://native-menu-layout.cfg",role: String="primary") -> void:
 	window_role=role; text_owner=text; ui=Inventory.new(); parent.add_child(ui); ui.item_commands_enabled=role=="primary";ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory"); ui.request.connect(input_request)
 	ui.native_icon_gate=true
+	ui.set_backpack_search_enabled(backpack_search_enabled)
+	ui.backpack_search_changed.connect(_backpack_search_edited)
 	ui.retain_backpack_on_close = role == "primary" and retained_item_icons
 	equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
 	frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
@@ -91,7 +104,9 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		icons.keep_item_textures_on_gpu=true
 		icons.completed.connect(icon_ready)
 	ui.presentation_status.connect(func(phase):
-		if phase == &"server-close": retained_reopen_request = -1
+		if phase == &"server-close":
+			retained_reopen_request = -1
+			_reset_backpack_search()
 		record_presentation(phase))
 	ui.visibility_changed.connect(func(): record_presentation(&"shown" if ui.is_visible_in_tree() else &"hidden"))
 
@@ -117,17 +132,94 @@ func record_presentation(phase: StringName) -> void:
 func record_open_wait(phase: StringName) -> void:
 	if ui is Control and not ui.visible: record_presentation(phase)
 
+func set_backpack_search_enabled(enabled: bool) -> void:
+	enabled = enabled and window_role == "primary"
+	if backpack_search_enabled == enabled: return
+	backpack_search_enabled = enabled
+	_reset_backpack_search()
+	if is_instance_valid(ui): ui.set_backpack_search_enabled(enabled)
+
+func _reset_backpack_search() -> void:
+	backpack_search_scope += 1
+	backpack_search_pages.clear()
+	backpack_search_rows.clear()
+	backpack_search_dirty = true
+	backpack_search_text_revision = -1
+
+func _backpack_search_edited(query: String) -> void:
+	if query.is_empty(): ui.update_backpack_search([], {}, false)
+	elif rules_ready(): _publish_backpack_search()
+
+func _backpack_search_active() -> bool:
+	return backpack_search_enabled and ui.wanted and ui.visible and not ui.backpack_search_query.is_empty() and not store.get("open", false)
+
+func _backpack_search_probe_allowed() -> bool:
+	if window_role != "primary" or store.get("open", false) or int(containers.get("C", INVALID)) != INVALID: return false
+	if is_instance_valid(ui.barter_owner) and ui.barter_owner.state.get("open", false): return false
+	return pending.is_empty() and ui.active_item_drag().is_empty()
+
+func _update_backpack_search() -> void:
+	if ui.backpack_reopen_pending: return
+	if backpack_search_restore_pending and ui.visible and _backpack_search_probe_allowed():
+		backpack_search_restore_pending = false
+		send_command({"kind":"inventory-page","page":page,"retainBackpackRows":true})
+		return
+	if not _backpack_search_active(): return
+	if backpack_search_text_revision != int(text_owner.revision): backpack_search_dirty = true
+	if backpack_search_dirty: _publish_backpack_search()
+	if backpack_search_request >= 0 or use_combined_backpack() or not _backpack_search_probe_allowed(): return
+	# One bounded probe in the normal request lane. A later explicit tab
+	# selection stays ordered after the probe and its panel restoration.
+	for offset in 6:
+		var target := (page + offset) % 6
+		if backpack_search_pages.has(target): continue
+		backpack_search_request = request_serial + 1
+		backpack_search_request_page = target
+		backpack_search_request_scope = backpack_search_scope
+		send_command({"kind":"inventory-page","page":target,"retainBackpackRows":true,"backpackSearchRestorePage":page})
+		return
+
+func _publish_backpack_search() -> void:
+	if backpack_search_dirty or backpack_search_text_revision != int(text_owner.revision):
+		_refresh_backpack_search_rows()
+	ui.update_backpack_search(backpack_search_rows, backpack_search_pages, not use_combined_backpack() and backpack_search_pages.size() < 6)
+
+func _refresh_backpack_search_rows() -> void:
+	backpack_search_dirty = false
+	backpack_search_text_revision = int(text_owner.revision)
+	backpack_search_rows.clear()
+	for location: Dictionary in inventories.get("R", {}).get("entries", []):
+		var y := int(location.get("y", -1))
+		if y < 0 or y >= 36: continue
+		var id := int(location.get("id", -1))
+		var object: Dictionary = objects.get(id, {})
+		if object.get("replicationRemoved", false) or not object.get("item") is Dictionary: continue
+		# Only names and locations are needed. Item views and icon jobs remain
+		# gated by the pages actually displayed.
+		var name := str(RichText.parse(text_owner.resolve(object.item.get("name", {}), controlled_id)).text).to_lower()
+		var item_page := y / 6
+		backpack_search_rows.append({"id":id,"page":item_page,"y":y,"x":int(location.x),"name":name})
+		backpack_search_pages[item_page] = true
+	backpack_search_rows.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
+		if left.y != right.y: return left.y < right.y
+		if left.x != right.x: return left.x < right.x
+		return left.id < right.id)
+
 func displayed_owner() -> int:return controlled_id if display_owner_id<0 else display_owner_id
 func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	window_serial=serial;window_receipt=receipt
 	if display_owner_id==id:return
 	var was_wanted: bool=ui.wanted
 	display_owner_id=id;signature="";views.clear();pending.clear();icon_bindings.clear();page=0;container_page=0;prewarm_dirty=true
+	_reset_backpack_search()
 	retained_reopen_request = -1
 	item_context.cancel();stack_dialog.cancel();gold.cancel();ui.reset()
 	if was_wanted:ui.present_received(true)
 func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionary) -> void:
 	if generation!=epoch or area_id!=area or controlled_id!=controlled:
+		_reset_backpack_search()
+		backpack_search_restore_pending = false
+		if generation != epoch or area_id != area: backpack_search_request = -1
 		retained_reopen_request = -1
 		gold.cancel()
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
@@ -137,18 +229,29 @@ func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionar
 func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Array,raw: Dictionary) -> void:
 	if generation!=epoch or area_id!=area: return
 	if controlled_id!=controlled:
+		_reset_backpack_search()
+		backpack_search_restore_pending = false
 		retained_reopen_request = -1
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	if controlled_id!=controlled: prewarm_dirty=true
 	controlled_id=controlled
+	if backpack_search_enabled and not ui.backpack_search_query.is_empty() and not removed.is_empty():
+		backpack_search_dirty = true
 	for id in removed: objects.erase(int(id))
 	for object in source:
+		if backpack_search_enabled and not ui.backpack_search_query.is_empty() and object.get("item") is Dictionary:
+			var previous: Dictionary = objects.get(int(object.id), {})
+			var previous_item: Variant = previous.get("item")
+			if not previous_item is Dictionary or previous_item.get("name") != object.item.get("name") or previous.get("replicationRemoved", false) != object.get("replicationRemoved", false):
+				backpack_search_dirty = true
 		objects[int(object.id)]=object
 		if object.get("item") is Dictionary or int(object.id)==displayed_owner(): prewarm_dirty=true
 	update_inventory(raw)
 func update_inventory(raw: Dictionary) -> void:
 	if detailed_timings:data_received_us=Time.get_ticks_usec();data_received_wall_ms=Time.get_unix_time_from_system()*1000.0
+	var was_in_store := bool(store.get("open", false))
 	var old_container:=int(containers.get("C",INVALID)); var old_inventories:=inventories; inventories={}; containers={}; store=raw.get("store",{}) if raw.get("store") is Dictionary else {}
+	if backpack_search_enabled and was_in_store != bool(store.get("open", false)): _reset_backpack_search()
 	for row in raw.get("inventories",[]):
 		var channel:=str(row[0])
 		if window_role=="primary" and channel in ["I","R","C","M","A","B"]:inventories[channel]=row[1]
@@ -160,8 +263,10 @@ func update_inventory(raw: Dictionary) -> void:
 	if retained_reopen_request >= 0 and (store.get("open", false) or int(containers.get("C", INVALID)) != INVALID):
 		retained_reopen_request = -1
 	if old_inventories!=inventories: prewarm_dirty=true
+	if backpack_search_enabled and old_inventories.get("R") != inventories.get("R"): backpack_search_dirty = true
 	if store.get("open",false) and int(store.get("generation",-1))>ui.blocked_store_generation and not ui.wanted: ui.open()
 	if int(containers.get("C",INVALID))!=old_container:
+		_reset_backpack_search()
 		container_serial+=1; container_page=0
 		if window_role=="primary" and int(containers.get("C",INVALID))!=INVALID and not ui.wanted: ui.open()
 func rules_ready() -> bool:
@@ -177,6 +282,7 @@ func prewarm_icons() -> void:
 		var seen: Dictionary={}
 		for channel in ["I","R","C","M"]:
 			for location in inventories.get(channel,{}).get("entries",[]):
+				if channel == "R" and not use_combined_backpack() and int(location.get("y", 0)) / 6 != page: continue
 				var id:=int(location.get("id",-1))
 				if seen.has(id) or not objects.has(id): continue
 				var object: Dictionary=objects[id]
@@ -266,6 +372,7 @@ func _profile_process(_delta: float) -> void:
 				pending[id].operation="equip"; pending[id].at=Time.get_ticks_msec(); send_command({"kind":"item-action","itemId":id,"operation":"equip","slot":int(pending[id].slot)})
 		if Time.get_ticks_msec()-int(pending[id].at)>6000: pending.erase(id); signature=""; notice_text="The server has not confirmed that item action."
 	refresh()
+	_update_backpack_search()
 	if not retained_item_icons and not use_combined_backpack() and icon_tables_ready(): prewarm_icons()
 
 func _text_context_key() -> Array:
@@ -305,6 +412,7 @@ func request_backpack(kind: String, combined: bool, warm_reopen: bool = false) -
 	asked_for_all_backpack_pages=combined
 	var message:={"kind":kind,"page":page}
 	if combined: message.allBackpackPages=true
+	if backpack_search_enabled and not store.get("open", false) and not warm_reopen: message.retainBackpackRows = true
 	if warm_reopen: message.retainBackpackPage = true
 	send_command(message)
 
@@ -582,6 +690,7 @@ func input_request(message: Dictionary) -> void:
 	match str(message.kind):
 		"inventory-open":
 			var combined:=use_combined_backpack()
+			backpack_search_restore_pending = false
 			retained_reopen_request = -1
 			if combined and ui.has_combined_view():
 				ui.show(); ui.move_to_front()
@@ -597,6 +706,7 @@ func input_request(message: Dictionary) -> void:
 			request_backpack("inventory-open", combined, retained_reopen_request >= 0)
 		"inventory-close":
 			retained_reopen_request = -1
+			_reset_backpack_search()
 			asked_for_all_backpack_pages=false
 			gold.cancel()
 			if store.get("open",false): send_command({"kind":"native-store","operation":"close","storeGeneration":int(store.generation)})
@@ -611,7 +721,11 @@ func input_request(message: Dictionary) -> void:
 			var drag: Dictionary=ui.active_item_drag()
 			if not drag.is_empty() and int(message.page)!=page:
 				drag.acrossRepositoryPages=true
-			page=int(message.page); signature=""; send_command({"kind":"inventory-page","page":page})
+			page=int(message.page); signature=""
+			prewarm_dirty=true
+			var command := {"kind":"inventory-page","page":page}
+			if backpack_search_enabled and not store.get("open", false): command.retainBackpackRows = true
+			send_command(command)
 		"inventory-container":
 			if int(message.viewId)!=view_serial or str(message.operation) not in ["close","previous","next"]: stats.stale_input+=1; return
 			var container_id:=int(containers.get("C",INVALID))
@@ -667,6 +781,21 @@ func item_menu(id: int,point: Vector2) -> void:
 func blocks_pointer(point: Vector2) -> bool:
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
+	if message.kind == "inventory-command-result" and backpack_search_request >= 0 and int(message.get("requestId", -1)) == backpack_search_request:
+		backpack_search_request = -1
+		if message.get("backpackSearchRestoreDeferred", false):
+			backpack_search_restore_pending = true
+		if backpack_search_request_scope == backpack_search_scope and message.has("backpackSearchObserved"):
+			var requested_page := backpack_search_request_page
+			var observed := bool(message.backpackSearchObserved)
+			backpack_search_pages[requested_page] = observed or bool(backpack_search_pages.get(requested_page, false))
+			if _backpack_search_active(): _publish_backpack_search()
+		elif backpack_search_request_scope == backpack_search_scope:
+			# A refusal or a probe skipped by the transport during an inventory
+			# transition discloses no names. Do not repeat it in this scope.
+			backpack_search_pages[backpack_search_request_page] = false
+			if _backpack_search_active(): _publish_backpack_search()
+		return
 	if message.kind == "inventory-command-result" and retained_reopen_request >= 0 \
 		and int(message.get("requestId", -1)) == retained_reopen_request:
 		retained_reopen_request = -1

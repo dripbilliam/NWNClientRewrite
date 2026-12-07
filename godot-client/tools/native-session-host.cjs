@@ -222,6 +222,15 @@ function receiveRawWorldMotion(message){
  if(!ending&&report.rawWorldMotionReceipts&&ownsConnection(message)&&message.generation===session.areaGeneration&&message.areaId===session.world.areaId)
   rawWorldMotion.receive(message);
 }
+function receiveSessionPingSample(message){
+ if(ending||!ownsConnection(message)||message.generation!==session.areaGeneration||
+  !session.peer?.window||typeof message.enabled!=='boolean')return;
+ if(message.enabled&&(!Number.isSafeInteger(message.requestId)||message.requestId<=0||
+  session.phase!=='playing'||!session.areaReadySent))return;
+ const rttMs=session.peer.window.sampleRoundTrip(message.generation,message.enabled,performance.now());
+ if(message.enabled)sendForConnection(message.connection,{kind:'session-ping-sample',generation:message.generation,
+  requestId:message.requestId,rttMs});
+}
 function submitNativePlayerDmInput(message,owner,currentLobby,active){
  const hasPassword=Object.hasOwn(message,'password'),password=message.password;
  delete message.password;
@@ -1309,16 +1318,23 @@ async function finish(reason){
     return;
    }
    await session.inventoryWindow({...scope,...view,open:true});
-   if(!message.windowOnly)await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true});
+   if(!message.windowOnly)await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true,retainBackpackRows:message.retainBackpackRows===true});
   }
   else if(message.kind==='inventory-close')await session.inventoryWindow({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),open:false});
-  else if(message.kind==='inventory-page')await session.inventoryPanel({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),panel:message.page,allBackpackPages:message.allBackpackPages===true});
+  else if(message.kind==='inventory-page'){
+   const result=await session.inventoryPanel({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),panel:message.page,allBackpackPages:message.allBackpackPages===true,retainBackpackRows:message.retainBackpackRows===true,backpackSearchRestorePage:message.backpackSearchRestorePage});
+   send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,
+    inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,
+    accepted:true,...(typeof result?.backpackSearchObserved==='boolean'?{backpackSearchObserved:result.backpackSearchObserved}:{}),
+    ...(result?.backpackSearchRestoreDeferred===true?{backpackSearchRestoreDeferred:true}:{})}});
+   return;
+  }
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation});
   else if(message.kind==='inventory-gold')await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
   else if(message.kind==='item-use')await session.interact({...scope,targetId:message.itemId,action:'object.use'});
   else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,allBackpackPages:message.allBackpackPages===true,...Object.fromEntries(['slot','x','y','destinationId','amount'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});}
   else throw Error('Unsupported native protocol command');
-  if(['inventory-open','inventory-close','inventory-page','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
+  if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
  const commandPump=new NativeCommandPump(command,(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
@@ -1338,6 +1354,8 @@ async function finish(reason){
       // Receipts refer only to rows already applied by the local client.
       // A server command waiting for its reply must not delay this proof.
       if(client===socket)receiveRawWorldMotion(message);
+     }else if(authenticated&&message.kind==='session-ping-sample'){
+      if(client===socket)receiveSessionPingSample(message);
      }else if(authenticated&&message.kind==='general-work-started'){
       if(!ending&&client===socket)generalWork.started(message);
      }else if(authenticated&&directHandoffCheck&&message.kind==='direct-handoff-progress')directHandoffHarness.command(message,session,message.connection);

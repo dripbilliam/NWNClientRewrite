@@ -2,6 +2,7 @@ extends CanvasLayer
 # Presentation only. Area-ready acknowledgements and server control gates never
 # depend on the overlay or on the optional early-dismiss shortcut.
 signal back_requested
+signal area_loading_started(generation: int)
 const Game=preload("res://systems/native_data/game_ui_rules.gd")
 const Rich=preload("res://systems/native_data/rich_text.gd")
 const MINIMUM_VISIBLE_MS:=3000
@@ -226,6 +227,7 @@ func begin(generation: int,area: String,entry: Dictionary={},official_campaign: 
 		visible_started=-1
 		if DisplayServer.get_name()=="headless":visible_started=Time.get_ticks_msec()
 		else:RenderingServer.frame_post_draw.connect(note_first_visible_frame,CONNECT_ONE_SHOT)
+	if generation >= 0: area_loading_started.emit(generation)
 func advance(generation: int,values: Dictionary) -> void:
 	if generation!=epoch or not active:return
 	var errors: Array=values.get("errors",[])

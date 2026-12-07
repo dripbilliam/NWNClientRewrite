@@ -15,6 +15,8 @@ signal combined_backpack_changed(enabled: bool)
 signal loot_placement_changed(placement: int)
 signal drawer_context_menu_changed(enabled: bool)
 signal quickbar_layout_changed(banks: int, side_by_side: bool)
+signal backpack_search_changed(enabled: bool)
+signal performance_indicators_changed(show_ping: bool, show_streaming: bool)
 signal gore_changed(value: int)
 signal compact_scenery_changed(value: bool)
 signal entity_inspector_requested
@@ -435,6 +437,23 @@ var quickbar_labels_always: bool=true
 var quickbar_scale: float=1.0
 var quickbar_lock_slots: bool=false
 var quickbar_position_locked: bool=false
+const CLIENT_FEATURE_TOGGLE_SECTIONS := {
+	"backpack_search_enabled": "enhancements",
+	"quickbar_hover_bind_enabled": "enhancements",
+	"quickbar_hidden": "enhancements",
+	"quickbar_hidden_bindings_enabled": "enhancements",
+	"quickbar_compass_visible": "enhancements",
+	"show_server_ping": "presentation",
+	"show_asset_streaming": "presentation",
+}
+var backpack_search_enabled := false
+var quickbar_hover_bind_enabled := false
+var quickbar_hidden := false
+var quickbar_hidden_bindings_enabled := false
+var quickbar_compass_visible := false
+var quickbar_slot_spacing := 0.0
+var show_server_ping := false
+var show_asset_streaming := false
 const QUICKBAR_DEFAULT_POSITION:=Vector2(-1.0,-1.0)
 var quickbar_position: Vector2=QUICKBAR_DEFAULT_POSITION
 var _quickbar_positions: Dictionary[int, Vector2]={}
@@ -744,6 +763,11 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	quickbar_lock_slots=value if value is bool else false
 	value=config.get_value("enhancements","quickbar_position_locked",false)
 	quickbar_position_locked=value if value is bool else false
+	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
+		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
+		set(key, value is bool and value)
+	value = config.get_value("enhancements", "quickbar_slot_spacing", 0)
+	quickbar_slot_spacing = roundf(clampf(float(value), 0, 12)) if (value is int or value is float) and is_finite(float(value)) else 0.0
 	value=config.get_value("enhancements","quickbar_position",QUICKBAR_DEFAULT_POSITION)
 	quickbar_position=value if _valid_quickbar_position(value) else QUICKBAR_DEFAULT_POSITION
 	value=config.get_value("enhancements","quickbar_positions",{})
@@ -774,6 +798,18 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
+	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
+		var toggle: CheckBox = built.nodes[key + "_toggle"]
+		toggle.set_pressed_no_signal(bool(get(key)))
+		toggle.toggled.connect(_set_client_feature_toggle.bind(key))
+	var spacing_control: SpinBox = built.nodes.quickbar_slot_spacing_control
+	spacing_control.suffix = " px"
+	spacing_control.get_line_edit().tooltip_text = spacing_control.tooltip_text
+	spacing_control.set_value_no_signal(quickbar_slot_spacing)
+	spacing_control.value_changed.connect(func(spacing: float):
+		quickbar_slot_spacing = spacing
+		persist("quickbar_slot_spacing", spacing, "enhancements")
+		quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side))
 	sections = built.nodes.sections
 	var headings: Array[Label] = []
 	sections.add_theme_constant_override("separation", 12)
@@ -924,6 +960,7 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		quickbar_layout_changed.emit(quickbar_banks,quickbar_side_by_side))
 	var quickbar_scale_control: SpinBox=built.nodes.quickbar_scale_control
 	quickbar_scale_control.suffix="%"
+	quickbar_scale_control.get_line_edit().tooltip_text = quickbar_scale_control.tooltip_text
 	quickbar_scale_control.set_value_no_signal(roundf(quickbar_scale*100.0))
 	quickbar_scale_control.value_changed.connect(func(percent: float):
 		quickbar_scale=percent/100.0
@@ -2331,6 +2368,17 @@ func set_radial_preference(value: Variant,key: String) -> void:
 		saved.save(preference_path)
 	radial_preferences_changed.emit(radial_preferences.duplicate())
 	if key in ["group_spells","group_abilities"]:stock_values_changed.emit()
+func _set_client_feature_toggle(enabled: bool, key: String) -> void:
+	set(key, enabled)
+	persist(key, enabled, CLIENT_FEATURE_TOGGLE_SECTIONS[key])
+	match key:
+		"backpack_search_enabled":
+			backpack_search_changed.emit(enabled)
+		"show_server_ping", "show_asset_streaming":
+			performance_indicators_changed.emit(show_server_ping, show_asset_streaming)
+		_:
+			quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side)
+
 func persist(key: String,value: Variant,section: String="rendering") -> void:
 	if preference_path.is_empty(): return
 	var config:=ConfigFile.new(); config.load(preference_path); config.set_value(section,key,value); config.save(preference_path)

@@ -7,6 +7,7 @@ const RenderSettings=preload("res://systems/native_render_settings.gd")
 const StockOptions=preload("res://systems/native_stock_options.gd")
 const WindowSettings=preload("res://systems/native_window_settings.gd")
 const GraphicsStatistics=preload("res://systems/native_graphics_statistics.gd")
+const SessionTelemetry=preload("res://systems/native_session_telemetry.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
 const ParticleVisibility=preload("res://systems/native_render/particle_visibility.gd")
@@ -26,6 +27,7 @@ var stock_general_work: GeneralWorkQueue
 var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
+var session_telemetry: SessionTelemetry
 var stock_options: StockOptions
 var pregame_pointer
 var camera_fov_binding=preload("res://systems/native_render/camera_fov_binding.gd").new()
@@ -549,6 +551,7 @@ func apply_keyhole_preferences() -> void:
 func native_gameplay_ui_ready() -> void:
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
+	gameplay_ui.inventory.set_backpack_search_enabled(render_settings.backpack_search_enabled)
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
@@ -562,6 +565,9 @@ func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
 	gameplay_ui.desktop.quickbar.set_quickbar_layout(banks, side_by_side, render_settings.quickbar_scale,
 		render_settings.quickbar_lock_slots, render_settings.quickbar_position_locked, render_settings.quickbar_position,
 		render_settings.quickbar_positions, render_settings.quickbar_labels_always)
+	gameplay_ui.desktop.quickbar.set_quickbar_extras(render_settings.quickbar_hover_bind_enabled,
+		render_settings.quickbar_slot_spacing, render_settings.quickbar_hidden,
+		render_settings.quickbar_hidden_bindings_enabled, render_settings.quickbar_compass_visible)
 
 func set_stock_dm_scene_capture(active: bool) -> void:
 	if _stock_gob_shadow_source != null:
@@ -1395,6 +1401,13 @@ func run() -> void:
 	graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
 	graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
 	render_settings.graphics_statistics_changed.connect(graphics_statistics.set_enabled)
+	session_telemetry = SessionTelemetry.new()
+	host.add_child(session_telemetry)
+	session_telemetry.configure(func(): return world, send)
+	session_telemetry.set_preferences(render_settings.show_server_ping, render_settings.show_asset_streaming)
+	render_settings.performance_indicators_changed.connect(session_telemetry.set_preferences)
+	loading_screen.area_loading_started.connect(func(generation: int):
+		session_telemetry.set_scope(session_connection, generation))
 	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
 	render_settings.visible_creature_wind_available = (not _visibility_only_clock and render_settings.creature_wind_available
 		and native_clock_runtime != null and native_clock_runtime.ready)
@@ -1475,6 +1488,8 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_manual_minimap_placement(enabled))
 	render_settings.inventory_click_pickup_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.click_pickup=enabled)
+	render_settings.backpack_search_changed.connect(func(enabled: bool):
+		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.set_backpack_search_enabled(enabled))
 	render_settings.combined_backpack_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.inventory.ui.combined_backpack=enabled
@@ -1851,6 +1866,8 @@ func receive_profiled(message: Dictionary) -> void:
 		if native_visibility_runtime!=null:native_visibility_runtime.receive(message)
 		return
 	match str(message.get("kind","")):
+		"session-ping-sample":
+			if is_instance_valid(session_telemetry): session_telemetry.receive_ping(message)
 		"setup":
 			await super.receive(message)
 			if initialized and not closing and int(message.connection)==session_connection:
@@ -2239,6 +2256,7 @@ func clear_server_audio() -> void:
 		server_audio_streams.queue_free()
 		server_audio_streams=null
 func reset_session() -> void:
+	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	_actor_reentries.clear()
 	_actor_reentry_positions.clear()
 	_actor_reentry_scope = []
@@ -2302,6 +2320,7 @@ func reset_session() -> void:
 	label.text="Native renderer · choose a server or character"
 func application_exit_policy() -> bool: return true
 func shutdown() -> void:
+	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	stock_general_work_bridge.close()
 	cancel_snapshot_preparation()
 	snapshot_preparation.close()

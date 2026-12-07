@@ -10,6 +10,7 @@ var image: TextureRect
 var count: Label
 var caption: Label
 var equipment_drop_feedback:=0
+var backpack_search_selected:=false
 var _native_icon_center: Variant=null
 var native_icon_center: Variant:
 	get: return _native_icon_center
@@ -139,9 +140,14 @@ func _set_equipment_drop_feedback(value: int) -> void:
 	equipment_drop_feedback=value
 	queue_redraw()
 
+func set_backpack_search_selected(value: bool) -> void:
+	if backpack_search_selected == value: return
+	backpack_search_selected = value
+	queue_redraw()
+
 func _draw() -> void:
-	if equipment_drop_feedback==0: return
-	var color:=Color(0.87,0.72,0.36) if equipment_drop_feedback>0 else Color(0.85,0.29,0.24)
+	if equipment_drop_feedback==0 and not backpack_search_selected: return
+	var color:=Color(0.85,0.29,0.24) if equipment_drop_feedback<0 else Color(0.87,0.72,0.36)
 	draw_rect(Rect2(Vector2.ZERO,size).grow(-1.0),color,false,2.0)
 func refresh_row(value: Dictionary,view: int) -> void:
 	row=value; channel=str(row.get("channel","")); bound_view=view

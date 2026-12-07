@@ -451,7 +451,7 @@ func _process(_delta: float) -> void:
 		startup_notice.show()
 		if dirty:
 			dirty=false; sync_party()
-		if not quickbar.visible:
+		if quickbar.quickbar_id < 0 or (not quickbar.visible and not quickbar.quickbar_hidden):
 			# Prepare original slot geometry without inventing usable spells.
 			var rows: Array=[]
 			for index in 36: rows.append({"empty":true,"label":"Loading shortcut rules…","enabled":false,"uses":null,"icon":""})

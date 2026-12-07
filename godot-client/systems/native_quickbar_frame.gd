@@ -138,7 +138,7 @@ func try_activate() -> void:
 	activate()
 func try_admit() -> void:
 	if closed or not admission_ready() or panel.quickbar_id<0: return
-	panel.show(); place()
+	panel.admit_shortcuts(); place()
 func font_loaded(name: String) -> void:
 	if closed or name != pending_dialog_font: return
 	if dialog_font != name:
@@ -218,7 +218,10 @@ func layout_banks() -> void:
 	var banks: Array[int] = panel.visible_banks
 	var multi := banks.size() > 1
 	var stock: Rect2 = definition.bounds
-	var dimensions := stock.size + Vector2.ONE * (BANK_INSET * 2.0) if multi else Vector2(definition.width, stock.size.y)
+	var spaced := float(panel.quickbar_spacing) > 0.0
+	var custom_backdrop := multi or spaced
+	var dimensions := stock.size + Vector2.ONE * (BANK_INSET * 2.0) if custom_backdrop else Vector2(definition.width, stock.size.y)
+	dimensions.x += float(panel.quickbar_spacing) * (SLOTS_PER_BANK - 1)
 	for index in bank_surfaces:
 		var existing: BankSurface = bank_surfaces[index]
 		existing.root.visible = index in banks
@@ -227,14 +230,14 @@ func layout_banks() -> void:
 		if bank == null:
 			bank = create_bank(index)
 		bank.root.size = dimensions
-		bank.backdrop.visible = multi
+		bank.backdrop.visible = custom_backdrop
 		bank.backdrop.size = dimensions
-		bank.content_offset = Vector2.ONE * BANK_INSET if multi else Vector2.ZERO
+		bank.content_offset = Vector2.ONE * BANK_INSET if custom_backdrop else Vector2.ZERO
 		if is_instance_valid(bank.icon_host):
 			bank.icon_host.resize_panel(dimensions)
 	if banks.is_empty():
 		return
-	stock_background.visible = not multi
+	stock_background.visible = not custom_backdrop
 	endcaps.hide()
 	if not multi:
 		var bank: BankSurface = bank_surfaces[banks[0]]
@@ -262,13 +265,19 @@ func place() -> void:
 	var first: BankSurface = bank_surfaces[banks[0]]
 	var body := first.root.size
 	var space_above := 0.0 if multi else GRIP_SIZE.y + BANK_GAP
-	var footprint := body + (Vector2(GRIP_SIZE.x + BANK_GAP, 0.0) if multi else Vector2(0.0, space_above))
+	if panel.quickbar_hover_bind:
+		var button: Button = panel.hover_bind_button
+		if button.get_parent() != first.root: button.reparent(first.root, false)
+		button.size = button.get_combined_minimum_size()
+		space_above = maxf(space_above, button.size.y + BANK_GAP)
+		button.position = Vector2(BANK_INSET, -space_above)
+	var footprint := body + Vector2(GRIP_SIZE.x + BANK_GAP if multi else 0.0, space_above)
 	var gap := Vector2(footprint.x + BANK_GAP, 0.0) if panel.quickbar_side_by_side else Vector2(0.0, footprint.y + BANK_GAP)
 	var group := footprint + gap * (banks.size() - 1)
 	var group_position: Vector2 = panel.quickbar_position
 	var legacy_position_set := group_position.x >= 0.0 and group_position.y >= 0.0
 	var scale_value: float = panel.quickbar_scale
-	var use_native_position := not multi and not legacy_position_set and is_equal_approx(scale_value, 1.0)
+	var use_native_position := not multi and not legacy_position_set and is_equal_approx(scale_value, 1.0) and float(panel.quickbar_spacing) == 0.0
 	var usable := area.grow(-VIEWPORT_INSET)
 	var fit := usable.size / group
 	var displayed_scale := 1.0 if use_native_position else maxf(0.01, minf(scale_value, minf(fit.x, fit.y)))
@@ -340,6 +349,7 @@ func blocks_pointer(point: Vector2) -> bool:
 		return false
 	if bank_surfaces.is_empty():
 		return control_at_point(panel, point)
+	if control_at_point(panel.hover_bind_button, point): return true
 	for bank: BankSurface in bank_surfaces.values():
 		if control_at_point(bank.root, point) or control_at_point(bank.grip, point):
 			return true
@@ -353,7 +363,7 @@ func slot_bank(index: int) -> int:
 
 func slot_origin(index: int) -> Vector2:
 	var bank: BankSurface = bank_surfaces[slot_bank(index)]
-	return definition.origin + bank.content_offset
+	return definition.origin + bank.content_offset + Vector2(float(panel.quickbar_spacing) * (index % SLOTS_PER_BANK), 0.0)
 
 func icon_host_for(index: int) -> Control:
 	var bank: BankSurface = bank_surfaces.get(slot_bank(index))

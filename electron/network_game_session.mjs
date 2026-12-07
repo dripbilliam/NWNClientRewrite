@@ -463,11 +463,36 @@ export class NetworkGameSession extends EventEmitter {
   if(inventoryRole==='primary')this.primaryInventoryOpen=open;
   return{sent:true};
  }
- async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,repositoryReopen=null}){
+ async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,repositoryReopen=null,retainBackpackRows=false,backpackSearchRestorePage}){
   const actor=this.controlledActor(areaId,areaGeneration),alternate=inventoryRole==='alternate';
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
   if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
+  if(retainBackpackRows&&alternate)throw new Error('Retained backpack pages require the primary inventory');
+  if(backpackSearchRestorePage!==undefined){
+   if(!retainBackpackRows||allBackpackPages||repositoryReopen||
+    !Number.isInteger(panel)||panel<0||panel>5||
+    !Number.isInteger(backpackSearchRestorePage)||backpackSearchRestorePage<0||backpackSearchRestorePage>5){
+    throw new Error('Backpack search page is unavailable');
+   }
+   if(!this.ordinaryPrimaryInventoryContext())return{sent:false};
+   const observed=await this.requestBackpackPage(inventoryPanelRequest({panel}),panel,areaGeneration);
+   if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+   this.primaryInventoryPanel=panel;
+   if(backpackSearchRestorePage!==panel){
+    // A server-opened interaction can supersede a probe while it awaits
+    // disclosure. Let the client restore its visible page after it closes.
+    if(!this.ordinaryPrimaryInventoryContext()){
+     this.primaryInventoryPageScope=null;
+     return{sent:true,backpackSearchObserved:observed,backpackSearchRestoreDeferred:true};
+    }
+    await this.peer.sendGameMessage(inventoryPanelRequest({panel:backpackSearchRestorePage}));
+    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+    this.primaryInventoryPanel=backpackSearchRestorePage;
+   }
+   this.primaryInventoryPageScope={areaId,areaGeneration,actorId:actor.id,ordinary:true};
+   return{sent:true,backpackSearchObserved:observed};
+  }
   const panels=allBackpackPages?[0,1,2,3,4,5]:[panel];
   const packets=panels.map(page=>inventoryPanelRequest({panel:page,self:!alternate}));
   // Combined views retain known absolute positions and apply each server
@@ -478,7 +503,7 @@ export class NetworkGameSession extends EventEmitter {
    }
    const view=this.world.inventories.get('R');
    if(view)view.entries=view.entries.filter(row=>Math.floor(row.y/6)===panel);
-  }else if(!allBackpackPages)this.world.clearRepositoryView(!alternate);
+  }else if(!allBackpackPages&&!retainBackpackRows)this.world.clearRepositoryView(!alternate);
   for(const [index,packet] of packets.entries()){
    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
    if(allBackpackPages)await this.requestBackpackPage(packet,panels[index],areaGeneration);
@@ -552,12 +577,12 @@ export class NetworkGameSession extends EventEmitter {
   const onMessage=event=>{
    if(event.areaGeneration!==areaGeneration||event.message.kind!=='object-updates')return;
    if(event.message.records.some(row=>row.action==='inventory'&&row.channel==='R'&&
-    Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed();
+    Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed(true);
   };
   this.on('message',onMessage);
   try{
    await this.peer.sendGameMessage(packet);
-   await Promise.race([response,new Promise(resolve=>{timer=setTimeout(resolve,BACKPACK_PAGE_DISCLOSURE_MS);})]);
+   return await Promise.race([response,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),BACKPACK_PAGE_DISCLOSURE_MS);})]);
   }finally{
    clearTimeout(timer);
    this.off('message',onMessage);
