@@ -1,23 +1,39 @@
 extends Node
 # Sparse native selection presentation: existing skin/base passes receive the
 # original colour channel; ordinary Parts use one retained authored-box batch.
-const Bounds=preload("res://tools/native_parity/highlighting/native_highlight_bounds_kernel.gd")
+const Bounds=preload("res://systems/native_render/highlighting/native_highlight_bounds_kernel.gd")
 const Source=preload("res://systems/native_render/selection_highlight_source.gd")
+const PrimaryState=preload("res://systems/native_render/actor_alpha/actor-alpha-state.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 var bounds
 var texture_source
 var entries: Dictionary={}
 var tab_members: Dictionary={}
+var _scene_watchers: Dictionary={}
+var _glow_members: Dictionary={}
+var _glow_members_changed:=false
+var _tab_hidden_latches: Dictionary={}
+var _tab_was_active:=false
 var hovered:=-1
 var camera: WeakRef
 var phase:=0.0
 var revision:=0
 var closed:=false
 var glow_enabled:=true
+var marked_ids: Array=[]
+var marked_hover:=-1
+var marked_revision:=-1
+var _tab_pressed_at:=0
+var _tab_released_at:=0
 var stats:={"registrations":0,"unavailable":0,"channel_writes":0,"channel_failures":0,"frames":0}
-func make_bounds():return Bounds.new()
+var _retained_gpu_default:=false
+static func retained_gpu_available() -> bool:
+	return RenderingServer.get_current_rendering_method()=="forward_plus" and RenderingServer.get_rendering_device()!=null \
+		and Bounds.ensure_kernel() and ClassDB.class_has_method("NwnHighlightStream","prepare_rows_clipped")
+func make_bounds():return Bounds.new(_retained_gpu_default)
 func uses_part_descriptors() -> bool:return true
-func _init() -> void:
+func _init(retained_gpu_default: bool=false) -> void:
+	_retained_gpu_default=retained_gpu_default
 	bounds=make_bounds();add_child(bounds);set_process(false)
 func configure(view: Camera3D) -> void:
 	camera=weakref(view) if is_instance_valid(view) else null
@@ -62,10 +78,14 @@ func _register_glow(id: int) -> bool:
 	var entry: Dictionary=entries[id]
 	var descriptors: Array=[]
 	if uses_part_descriptors():
-		var source:=Source.collect(owner)
+		var source:=Source.collect(owner,bounds is Bounds)
 		if not source.available:return false
 		descriptors=source.parts
 	if not bounds.register_entity(id,owner,entry.lifetime,descriptors,entry.color,model_alpha.bind(id),model_color.bind(id)):
+		return false
+	if bounds.has_method("bind_primary_entry"):
+		if bounds.bind_primary_entry(id,entry):return true
+		bounds.forget(id)
 		return false
 	if bounds.has_method("bind_draw_provider") and bounds.call("bind_draw_provider",id,model_draw_enabled.bind(id))!=true:
 		bounds.forget(id)
@@ -82,8 +102,80 @@ func _channel(id: int,slot: int,value: Variant) -> void:
 	# endpoint afterwards; per-frame alpha reads never enumerate properties.
 	if entries.has(id) and is_same(entries[id],entry):
 		var layer: Variant=Source.layer(owner)
-		entry.layer=weakref(layer) if layer is RefCounted else null
+		var old_reference: WeakRef=entry.layer
+		var old_layer: Variant=old_reference.get_ref() if old_reference!=null else null
 		entry["tab" if slot==2 else "hover"]=value!=null
+		if old_layer!=layer:
+			entry.layer=weakref(layer) if layer is RefCounted else null
+			if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		if entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
+			var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
+			if state is PrimaryState and not state.closed:
+				_watch_scene_state(id,entry,state)
+				_scene_membership_changed(id,entry.owner_id)
+				return
+		if entry.get("primary_scene",false):
+			_unwatch_scene_state(id)
+		else:
+			_set_glow_membership(id,entry.tab or entry.hover)
+func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
+	if closed or _owner(id)!=owner or owner==null or not owner.has_method("set_renderer_effect_highlight"):return false
+	var entry: Dictionary=entries[id]
+	if value==null and not entry.get("effect_scene",false):return true
+	var layer: Variant=Source.layer(owner)
+	if layer==null or layer.closed:return false
+	var state: Variant=layer.models.get(0)
+	if not state is PrimaryState or state.closed:return false
+	var old_reference: WeakRef=entry.layer
+	if not entry.get("effect_scene",false) or old_reference==null or old_reference.get_ref()!=layer:
+		entry.layer=weakref(layer)
+		entry.effect_scene=true
+		if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+	_watch_scene_state(id,entry,state)
+	var accepted: bool=owner.set_renderer_effect_highlight(value,entry.indices)
+	_scene_membership_changed(id,entry.owner_id)
+	return accepted
+
+func _watch_scene_state(id: int,entry: Dictionary,state) -> void:
+	var watcher: Dictionary=_scene_watchers.get(id,{})
+	if watcher.has("state"):
+		if watcher.state.get_ref()==state:return
+		if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+	_unwatch_scene_state(id)
+	var listener:=_scene_membership_changed.bind(id,entry.owner_id)
+	state.scene_glow_membership_changed.connect(listener)
+	_scene_watchers[id]={"state":weakref(state),"listener":listener}
+	entry.primary_scene=true
+
+func _scene_membership_changed(id: int,owner_id: int) -> void:
+	if closed or not entries.has(id) or entries[id].owner_id!=owner_id or not _scene_watchers.has(id):return
+	var state: Variant=_scene_watchers[id].state.get_ref()
+	if state==null or state.closed or not state.scene_glow_member and state.vector_active[1]==0 and state.vector_active[2]==0 and state.vector_active[3]==0:
+		_unwatch_scene_state(id)
+		return
+	_set_glow_membership(id,state.scene_glow_member)
+
+func _set_glow_membership(id: int,member: bool) -> void:
+	if member==_glow_members.has(id):return
+	if member:_glow_members[id]=true
+	else:_glow_members.erase(id)
+	_glow_members_changed=true
+
+func _unwatch_scene_state(id: int) -> void:
+	if not _scene_watchers.has(id):return
+	var watcher: Dictionary=_scene_watchers[id]
+	var state: Variant=watcher.state.get_ref()
+	if state!=null and state.scene_glow_membership_changed.is_connected(watcher.listener):
+		state.scene_glow_membership_changed.disconnect(watcher.listener)
+	_scene_watchers.erase(id)
+	_set_glow_membership(id,false)
+
+func clear_effect_highlights() -> void:
+	for id: int in _scene_watchers.keys():
+		if not entries.get(id,{}).get("effect_scene",false):continue
+		var owner:=_owner(id)
+		if owner!=null:set_effect_highlight(id,owner,null)
+
 func _state(id: int,model: int) -> Variant:
 	if _owner(id)==null:return null
 	var reference: Variant=entries[id].layer
@@ -91,65 +183,129 @@ func _state(id: int,model: int) -> Variant:
 	if layer==null or layer.closed or not layer.models.has(model):return null
 	return layer.models[model]
 func model_alpha(model: int,id: int) -> Variant:
-	var state: Variant=_state(id,model)
+	var state: Variant=_state(id,0 if entries.get(id,{}).get("effect_scene",false) else model)
 	return state.alpha if state!=null and not state.closed else null
 func model_draw_enabled(model: int,id: int) -> Variant:
 	var state: Variant=_state(id,model)
 	return state.presentation_draw_enabled if state!=null and not state.closed else null
 func model_color(model: int,id: int) -> Variant:
-	var state: Variant=_state(id,model)
-	return state.selected_vector if state!=null and not state.closed else null
-func mark(ids: Array,hover: int=-1,tab_active: bool=true) -> void:
+	var entry: Dictionary=entries.get(id,{})
+	var state: Variant=_state(id,0 if entry.get("effect_scene",false) else model)
+	if state==null or state.closed:return null
+	return state.scene_glow_rgb if entry.get("primary_scene",false) else state.selected_vector
+func note_tab_edge(held: bool) -> void:
+	_tab_pressed_at=Timing.begin() if held else 0
+	_tab_released_at=0 if held or tab_members.is_empty() else Timing.begin()
+
+func _mark_is_current(ids: Array,hover: int) -> bool:
+	if revision!=marked_revision or hover!=marked_hover or not is_same(ids,marked_ids):
+		return false
+	for id in tab_members:
+		if not entries[id].tab or _owner(id)==null:return false
+	return hovered<0 or entries[hovered].hover and _owner(hovered)!=null
+
+func tab_latched(id: int) -> bool:
+	return tab_members.has(id) or _tab_hidden_latches.has(id)
+
+func mark(ids: Array,hover: int=-1,tab_active: bool=true,hidden: Dictionary={}) -> void:
 	if closed:return
+	var stable_input:=tab_active and ids.is_read_only()
+	if stable_input and _mark_is_current(ids,hover):
+		return
+	marked_revision=-1
 	var epoch:=revision
 	var desired: Dictionary={}
 	if tab_active:
 		for id in ids:
-			if id is int and entries.has(id) and _owner(id)!=null:desired[id]=true
+			if not id is int or not entries.has(id):continue
+			if _owner(id)==null:
+				stable_input=false
+			else:
+				desired[id]=true
+	# Stock 7db2f0 skips both applying and clearing mode 2 at phase A8=0.
+	# Stop scheduling glow, while retaining the model channel for its owner.
+	var tab_boundary:=tab_active or _tab_was_active
+	_tab_was_active=tab_active
+	if tab_boundary:
+		for id in _tab_hidden_latches.keys():
+			if hidden.get(id,-1)==_tab_hidden_latches[id]:continue
+			_tab_hidden_latches.erase(id)
+			if not desired.has(id):_channel(int(id),2,null)
+			if closed or revision!=epoch:return
 	for id in tab_members.keys():
-		if not desired.has(id):_channel(int(id),2,null)
+		if not desired.has(id):
+			var entry: Dictionary=entries.get(id,{})
+			var owner_id: int=entry.get("owner_id",0)
+			if hidden.get(id,-1)==owner_id:_tab_hidden_latches[id]=owner_id
+			else:_channel(int(id),2,null)
 		if closed or revision!=epoch:return
 	for id in desired:
 		if entries.has(id) and not entries[id].tab:
 			var color: Color=entries[id].color;_channel(int(id),2,Vector3(color.r,color.g,color.b))
 		if closed or revision!=epoch:return
 	tab_members=desired
-	var next_hover: int=hover if entries.has(hover) and _owner(hover)!=null else -1
+	var next_hover:=_resolve_hover(hover)
+	if not _set_hover(next_hover,epoch):return
+	_refresh_glow()
+	if not tab_active and tab_members.is_empty() and _tab_released_at>0:
+		Timing.finish("highlight_tab_release_ms",_tab_released_at)
+		Timing.count("count_highlight_tab_release_samples",1)
+		_tab_released_at=0
+	if stable_input and not closed and revision==epoch and (next_hover>=0 or not entries.has(hover)):
+		marked_ids=ids
+		marked_hover=hover
+		marked_revision=epoch
+
+func _resolve_hover(hover: int) -> int:
+	return hover if entries.has(hover) and _owner(hover)!=null else -1
+func _set_hover(next_hover: int,epoch: int) -> bool:
 	if hovered!=next_hover:
 		if hovered>=0:_channel(hovered,1,null)
-		if closed or revision!=epoch:return
+		if closed or revision!=epoch:return false
 		hovered=next_hover
 	if hovered>=0 and not entries[hovered].hover:
 		var color: Color=entries[hovered].hover_color;_channel(hovered,1,Vector3(color.r,color.g,color.b))
-	if closed or revision!=epoch:return
-	_refresh_glow()
+	return not closed and revision==epoch
+func mark_hover(hover: int) -> void:
+	if closed:return
+	var next_hover:=_resolve_hover(hover)
+	if hovered==next_hover and (hovered<0 or entries[hovered].hover):return
+	marked_revision=-1
+	if _set_hover(next_hover,revision):_refresh_glow()
 func set_glow_enabled(enabled: bool) -> void:
 	if closed or glow_enabled==enabled:return
 	glow_enabled=enabled
 	_refresh_glow()
 func _refresh_glow() -> void:
+	_glow_members_changed=false
 	if not glow_enabled:
 		if not bounds.selected.is_empty():bounds.mark([])
 		return
-	var selected: Array=tab_members.keys()
-	if hovered>=0 and not selected.has(hovered):selected.append(hovered)
 	var glowing: Array=[]
-	for id in selected:
+	# Scene addition appends and its updates preserve admission order.
+	for id in _glow_members:
 		var entry: Dictionary=entries[id]
-		if not entry.tab and not entry.hover:continue
+		if _tab_hidden_latches.has(id) and not entry.hover and not entry.get("effect_scene",false):continue
 		if entry.glow_registered==null:
 			entry.glow_registered=_register_glow(id)
 			if not entry.glow_registered:stats.unavailable+=1
 		if entry.glow_registered:glowing.append(id)
 	bounds.mark(glowing)
+
 func forget(id: int) -> void:
 	if not entries.has(id):return
 	var entry: Dictionary=entries[id]
-	if tab_members.has(id):_channel(id,2,null)
+	if tab_latched(id):_channel(id,2,null)
 	if not entries.has(id) or not is_same(entries[id],entry):return
 	if hovered==id:_channel(id,1,null);hovered=-1
 	if not entries.has(id) or not is_same(entries[id],entry):return
-	tab_members.erase(id);bounds.forget(id);entries.erase(id);revision+=1
+	_unwatch_scene_state(id)
+	_set_glow_membership(id,false)
+	if entry.get("effect_scene",false):
+		var owner:=_owner(id)
+		if owner!=null:owner.set_renderer_effect_highlight(null,entry.indices)
+		if not entries.has(id) or not is_same(entries[id],entry):return
+	tab_members.erase(id);_tab_hidden_latches.erase(id);bounds.forget(id);entries.erase(id);revision+=1
 func _process(delta: float) -> void:
 	var began:=Timing.begin()
 	if Timing.enabled:
@@ -160,7 +316,9 @@ func _process(delta: float) -> void:
 	_selection_step(delta)
 	Timing.finish("callback_selection",began)
 func _selection_step(delta: float) -> void:
-	if closed or bounds.selected.is_empty():return
+	if closed:return
+	if _glow_members_changed:_refresh_glow()
+	if bounds.selected.is_empty():return
 	var view: Variant=camera.get_ref() if camera!=null else null
 	if not view is Camera3D or not is_instance_valid(view):return
 	# This is the existing SceneTree presentation delta, not a new timer or
@@ -172,18 +330,27 @@ func _selection_step(delta: float) -> void:
 	var complete: bool=bounds.tick(view,pulse.size,defaults.intensity);stats.frames+=1
 	if Timing.enabled:
 		Timing.count("count_selection_tick_complete",1 if complete else 0)
+		if _tab_pressed_at>0 and not tab_members.is_empty() and bounds.batch.visible:
+			Timing.finish("highlight_tab_first_batch_ms",_tab_pressed_at)
+			Timing.count("count_highlight_tab_first_batch_samples",1)
+			_tab_pressed_at=0
+		for key in ["physical_rebuilds","point_builds","parts_transformed","part_index_reloads","native_pose_models","native_pose_changes","fit_builds","native_fit_builds","fit_reuses","revalidations","vertices_written","attributes_written","visibility_writes"]:
+			if bounds.stats.has(key):Timing.count("count_selection_"+key,int(bounds.stats[key]))
 		# Reuse the helper's current completed-fit counters. Failed/idle ticks
 		# retain zeros above rather than reporting a previous frame's numbers.
-		if complete:
+		if complete or bounds.stats.has("parts_transformed"):
 			Timing.count("count_selection_source_parts",int(bounds.stats.get("source_parts",0)))
 			Timing.count("count_selection_source_corners",int(bounds.stats.get("source_corners",0)))
 func snapshot() -> Dictionary:
-	return {"closed":closed,"entries":entries.size(),"phase":phase,"stats":stats.duplicate(),"bounds":bounds.snapshot(),"texture_source":texture_source.snapshot() if texture_source!=null else {"status":"unconfigured"},"scope":"Native source-kind/bounds and private skin colour channels; no full-mesh overlay"}
+	var effect_members:=0
+	for id in _glow_members:
+		if entries[id].get("effect_scene",false):effect_members+=1
+	return {"closed":closed,"entries":entries.size(),"effect_glow_members":effect_members,"phase":phase,"stats":stats.duplicate(),"bounds":bounds.snapshot(),"texture_source":texture_source.snapshot() if texture_source!=null else {"status":"unconfigured"},"scope":"Native source-kind/bounds and private skin colour channels; no full-mesh overlay"}
 func close() -> void:
 	if closed:return
 	# Channel publication can synchronously re-enter close via material signals.
 	closed=true;set_process(false)
 	for id in entries.keys():forget(int(id))
 	if texture_source!=null:texture_source.close()
-	bounds.close();camera=null
+	_glow_members.clear();bounds.close();camera=null
 func _exit_tree() -> void:close()

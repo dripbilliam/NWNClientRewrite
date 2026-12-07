@@ -12,7 +12,12 @@ const PresentationLifetime=preload("res://systems/native_data/entity_presentatio
 const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
+const ACTOR_PROGRAM_TOUCHED := &"native_actor_program_touched"
+const TYPE5_STOP_RECEIPT := &"native_type5_stop_receipt"
+signal native_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int)
 var reuse_selection_inputs:=not OS.get_cmdline_user_args().has("--effect-inputs=reference")
+var type_scoped_phase_selection := true
+var _effect_highlight_writer:=Callable()
 var selection_owner_projections:=0
 var selection_presentation_projections:=0
 var world
@@ -64,6 +69,11 @@ func tables_ready() -> bool:
 	return ["visualeffects","progfx","appearance"].all(func(name):return tables.has(name))
 func configure(owner) -> void:
 	world=owner; client=self; world_scope={"ticket":world.generation}; process_priority=45
+	phase_admissions.clear()
+	phase_admission_cache_enabled=get_script().resource_path=="res://systems/native_render/effect_world.gd"
+	# This owner uses the canonical type reader and ordered stock selector.
+	if get_script().resource_path=="res://systems/native_render/effect_world.gd" and compiled_selection_available:
+		compiled_selection=true
 	perception_visuals=preload("res://systems/native_render/perception_visuals.gd").new();perception_visuals.configure(world,_apply_perception_visual,_remove_perception_visual)
 	assets=Assets.new(); add_child(assets); assets.configure(world.catalog); assets.cache_directory=world.cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	for name in ["visualeffects","progfx","appearance"]: jobs[assets.request(name,2017,"2da") ]={"kind":"table","name":name}
@@ -134,28 +144,140 @@ func _apply_perception_visual(id: int,lifetime: int,visual: int) -> int:
 func _remove_perception_visual(id: int,effect_id: int) -> void:
 	# The handler owns this exact instance; a server-sent visual6 is independent.
 	if entries.has(effect_id):super.receive({"kind":"visual-remove","actorId":id,"visualId":6,"effectId":effect_id})
-func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+func configure_effect_highlight_writer(writer: Callable) -> void:
+	_effect_highlight_writer=writer
+func color_highlight_command(effect_id: int,actor_id: int,token: int,value: Variant) -> Dictionary:
+	var began:=Timing.begin()
+	var result:=_effect_renderer_target(effect_id,actor_id,token)
+	if result.available:result=_write_effect_highlight(actor_id,result.instance,value)
+	Timing.finish("effect_color_highlight_publish_ms",began)
+	if not result.available:diagnose("visual.color-renderer-unavailable",str(result.reason),effect_id)
+	return result
+func _write_effect_highlight(actor_id: int,instance: Node3D,value: Variant) -> Dictionary:
+	var actor: Dictionary=world.desired[actor_id].object
+	if int(actor.get("objectType",0))!=5:return {"available":false,"reason":"Unsupported stock type 6 target object"}
+	var appearance_id:=int(actor.get("appearance",{}).get("appearance",65535))&65535
+	var targetable:=Definition.query(tables.get("appearance",{}),appearance_id,"Targetable","integer")
+	# Creature SetHilite routes Targetable models to AnimBase +0x78. The
+	# alternate +0x318/+0x31c typed item route needs its own model proof.
+	if not targetable.found or int(targetable.value)==0:
+		return {"available":false,"reason":"Stock type 6 alternate item model unavailable"}
+	if not _effect_highlight_writer.is_valid():
+		return {"available":false,"reason":"Current effect target has no admitted highlight owner"}
+	_mark_actor_program_touched(instance)
+	if _effect_highlight_writer.call(actor_id,instance,value)!=true:
+		return {"available":false,"reason":"Current effect target has no admitted highlight owner"}
+	return {"available":true}
+
+func _effect_renderer_target(effect_id: int,actor_id: int,token: int,allow_predecessor: bool=false) -> Dictionary:
 	if closed or not entries.has(effect_id) or not _bound(entries[effect_id]):return {"available":false,"reason":"Effect lifetime retired"}
 	var effect_entry: Dictionary=entries[effect_id]
 	if int(effect_entry.actor)!=actor_id or int(effect_entry.privateToken)!=token:return {"available":false,"reason":"Alpha target does not match owning effect"}
 	var instance:=host(actor_id,token)
-	if not is_instance_valid(instance) or token!=0 or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Current target model is not admitted"}
+	if not is_instance_valid(instance) or token!=0 or not world.desired.has(actor_id):return {"available":false,"reason":"Current target model is not admitted"}
+	var installed_key:=str(world.installed.get(actor_id,""))
+	var desired_key:=str(world.desired[actor_id].key)
+	var predecessor:=installed_key!=desired_key
+	if predecessor and (not allow_predecessor or not _alpha_predecessor(effect_entry,instance,installed_key)):return {"available":false,"reason":"Current target model is not admitted"}
+	if instance.get("retired")==true:return {"available":false,"reason":"Effect renderer is retired"}
+	return {"available":true,"instance":instance,"entry":effect_entry,"installed_key":installed_key,"desired_key":desired_key,"predecessor":predecessor,"alpha_lease":effect_entry.get("alpha_lease")}
+
+func _alpha_predecessor(entry: Dictionary,instance: Node3D,installed_key: String) -> bool:
+	# An existing program can keep publishing to its proven body while the
+	# desired costume waits. Starting or rebinding still needs current art.
+	var lease: Variant=entry.get("alpha_lease")
+	return lease!=null and not installed_key.is_empty() and not instance.is_queued_for_deletion() \
+		and entry.get("binding")==instance and lease.model==instance \
+		and lease.key==installed_key and records[int(entry.id)].has("presentation_lifetime")
+
+func _alpha_target_current(effect_id: int,actor_id: int,token: int,target: Dictionary) -> bool:
+	var instance: Node3D=target.instance
+	var entry: Dictionary=target.entry
+	if closed or not is_instance_valid(instance) or not is_same(entries.get(effect_id),entry) or not _bound(entry) or host(actor_id,token)!=instance or instance.get("retired")==true or not world.desired.has(actor_id):
+		return false
+	var installed_key:=str(world.installed.get(actor_id,""))
+	return installed_key==target.installed_key and str(world.desired[actor_id].key)==target.desired_key \
+		and (not target.predecessor or (is_same(entry.get("alpha_lease"),target.alpha_lease) and _alpha_predecessor(entry,instance,installed_key)))
+
+func alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	return _publish_alpha_commands(effect_id,actor_id,token,commands,false)
+
+func update_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	return _publish_alpha_commands(effect_id,actor_id,token,commands,false,true)
+
+func stop_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array) -> Dictionary:
+	var entry: Variant=entries.get(effect_id)
+	var lease: Variant=entry.get("alpha_lease") if entry is Dictionary else null
+	var result:=_publish_alpha_commands(effect_id,actor_id,token,commands,true)
+	# A later phase must earn its own lease through ordinary publication.
+	# A reentrant replacement can already have received a different lease.
+	if lease!=null and int(entry.actor)==actor_id and int(entry.privateToken)==token and is_same(entries.get(effect_id),entry) and is_same(entry.get("alpha_lease"),lease):
+		_record_type5_stop_receipt(entry,lease,result)
+		entry.erase("alpha_lease")
+	return result
+
+func _record_type5_stop_receipt(entry: Dictionary,lease: Dictionary,result: Dictionary) -> void:
+	if closed or not is_instance_valid(world) or world.get("closed")==true or world.get("retiring")==true or int(entry.privateToken)!=0:
+		return
+	var actor_id:=int(entry.actor)
+	var instance: Variant=lease.model
+	# A failed stop can still explain opacity on this exact incumbent.
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired")==true or host(actor_id)!=instance:
+		return
+	var wanted: Dictionary=world.desired.get(actor_id,{})
+	var lifetime: Variant=records.get(int(entry.id),{}).get("presentation_lifetime")
+	if not PresentationLifetime.matches(wanted.get("object",{}),lifetime) or (not lifetime[0][1] and not lifetime[1][1]):
+		return
+	instance.set_meta(TYPE5_STOP_RECEIPT,{
+		"effect_id":int(entry.id),"visual_id":int(entry.visual),"target_id":actor_id,
+		"outcome":"published" if result.available else "rejected","reason":str(result.get("reason","")),
+		"installed_matches_desired":world.installed.has(actor_id) and world.installed[actor_id]==wanted.get("key"),
+		"presentation_lifetime":lifetime.duplicate(true)
+	})
+
+func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: Array,stopping: bool,updating: bool=false) -> Dictionary:
+	var target:=_effect_renderer_target(effect_id,actor_id,token,stopping or updating)
+	if not target.available:return target
+	var instance: Node3D=target.instance
+	var effect_entry: Dictionary=target.entry
 	var model_indices: Array=instance.call("renderer_alpha_model_indices") if instance.has_method("renderer_alpha_model_indices") else [0]
 	for command in commands:
-		if closed or not entries.has(effect_id) or not is_same(entries[effect_id],effect_entry) or not _bound(effect_entry) or host(actor_id,token)!=instance or instance.get("retired")==true or not world.desired.has(actor_id) or str(world.installed.get(actor_id,""))!=str(world.desired[actor_id].key):return {"available":false,"reason":"Target changed during alpha publication"}
+		if not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
 		var accepted:=true
 		match str(command.kind):
-			"set_alpha":accepted=instance.has_method("set_renderer_alpha") and instance.call("set_renderer_alpha",preload("res://tools/native_parity/visibility/alpha_program.gd").scalar(int(command.alpha_word)),model_indices)
+			"set_alpha":
+				_mark_actor_program_touched(instance)
+				accepted=instance.has_method("set_renderer_alpha") and instance.call("set_renderer_alpha",preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(command.alpha_word)),model_indices)
 			"set_vector_channel":
+				_mark_actor_program_touched(instance)
 				var vector: Array=[]
-				for bits in command.vector_words:vector.append(preload("res://tools/native_parity/visibility/alpha_program.gd").scalar(int(bits)))
+				for bits in command.vector_words:vector.append(preload("res://systems/native_render/visibility/alpha_program.gd").scalar(int(bits)))
 				accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),vector,model_indices)
-			"clear_vector_channel":accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),null,model_indices)
-			"set_visible":accepted=instance.has_method("set_presentation_draw_enabled") and instance.call("set_presentation_draw_enabled",bool(command.value),model_indices)
-			"set_blocked":instance.set_meta("native_fade_blocked",bool(command.value))
+			"clear_vector_channel":
+				_mark_actor_program_touched(instance)
+				accepted=instance.has_method("set_renderer_vector") and instance.call("set_renderer_vector",int(command.channel),null,model_indices)
+			"set_visible":
+				_mark_actor_program_touched(instance)
+				# Type5 attach 9689f0 and zero-minimum stop 96f7a0/96fa90
+				# each call 765c80 after updating the fade block.
+				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
+				accepted=instance.has_method("set_presentation_draw_enabled") and instance.call("set_presentation_draw_enabled",bool(command.value),model_indices)
+				if accepted and _alpha_target_current(effect_id,actor_id,token,target):
+					native_reveal_written.emit(actor_id,lifetime,instance,&"immediate765c80",int(bool(command.value)))
+			"set_blocked":
+				_mark_actor_program_touched(instance)
+				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
+				instance.set_meta("native_fade_blocked",bool(command.value))
+				native_reveal_written.emit(actor_id,lifetime,instance,&"block765760",int(bool(command.value)))
 			"refresh_visibility":pass # The mesh gate above retains root/selection membership.
 			_:accepted=false
 		if not accepted:return {"available":false,"reason":"Unsupported native alpha command: "+str(command.kind)}
+		var lease: Variant=effect_entry.get("alpha_lease")
+		var binding_changed: bool=not stopping and not target.predecessor and command.kind!="refresh_visibility" \
+			and (lease==null or lease.model!=instance or lease.key!=target.installed_key)
+		if (stopping or target.predecessor or binding_changed) and not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
+		if binding_changed:
+			effect_entry.alpha_lease={"model":instance,"key":target.installed_key}
 	return {"available":true,"attachment_scope":"base model; child propagation remains explicit","scene_detach_parity":false}
 func retire_actor_gore_profile(actor_id: int) -> void:
 	if not actor_gore_profiles.has(actor_id): return
@@ -164,14 +286,18 @@ func retire_actor_gore_profile(actor_id: int) -> void:
 	if object_value==null or int(object_value.get("nativeLifetime",0))!=profile.lifetime or PresentationLifetime.token(object_value)!=profile.presentation:
 		actor_gore_profiles.erase(actor_id)
 func rebind_actor_program_texture(actor_id: int,_object: Dictionary,instance: Node3D) -> void:
+	var began:=Timing.begin()
 	retire_actor_gore_profile(actor_id)
-	if not actor_gore_profiles.has(actor_id): return
+	if not actor_gore_profiles.has(actor_id):
+		Timing.finish("instance_ready_effect_texture_ms",began)
+		return
 	var profile: Dictionary=actor_gore_profiles[actor_id]
 	if profile.model!=instance.get_instance_id():
 		profile.model=instance.get_instance_id()
 		profile.materials.clear()
 	var result:=request_actor_program_texture(actor_id,instance,profile,0)
 	if not result.available: diagnose("visual.actor-program-unavailable",str(result.reason),0)
+	Timing.finish("instance_ready_effect_texture_ms",began)
 func request_actor_program_texture(actor_id: int,model: Node3D,profile: Dictionary,effect_id: int) -> Dictionary:
 	var name:=str(profile.state.texture).to_lower()
 	if name.is_empty(): return {"available":true}
@@ -191,6 +317,7 @@ func publish_actor_program_texture(lease: Dictionary,name: String,record: Dictio
 	if str(profile.state.texture).to_lower()!=name: return {"available":true}
 	if not str(record.get("error","")).is_empty(): return {"available":false,"reason":record.error}
 	var model: Node3D=lease.expected.get_ref()
+	_mark_actor_program_touched(model)
 	if not ActorProgramMaterial.replace(model,world.pool,record,profile.materials):
 		return {"available":false,"reason":"Actor model has no supported private stock texture receiver"}
 	return {"available":true}
@@ -282,6 +409,11 @@ func apply_actor_gore_request(request: Dictionary) -> Dictionary:
 	var lease:=GoreModel.capture(world,actor_id,model,true) if not expired_write else {}
 	if not expired_write and lease.is_empty(): return {"available":false,"reason":"Chunk target retired before its model could be captured"}
 	var impact: Array=lease.impact if not lease.is_empty() else GoreModel.impact(model,actor_id)
+	# ChunkModel 9693d0 hides its current actor before the standalone
+	# visual and before c_dummy resolution. Plain UnloadModel does not.
+	if not lease.is_empty():
+		_mark_actor_program_touched(model)
+		native_reveal_written.emit(actor_id,lease.lifetime,model,&"chunk9693d0",0)
 	var area_effect:=create_area_visual({"visualId":row,"position":impact})
 	if not expired_write: actor_chunk_requests.append({"effect":request.effect,"lease":lease})
 	if area_effect==0: return {"available":false,"reason":"The standalone chunk visual could not be admitted"}
@@ -351,7 +483,7 @@ func _bound(entry: Dictionary) -> bool:
 	if not world.desired.has(int(entry.actor)) or not records.has(int(entry.id)):return false
 	var source: Dictionary=world.desired[int(entry.actor)].object;var record: Dictionary=records[int(entry.id)]
 	if int(source.get("nativeLifetime",0))!=int(record.lifetime):return false
-	return not record.has("presentation_lifetime") or record.presentation_lifetime==preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)
+	return not record.has("presentation_lifetime") or PresentationLifetime.matches(source,record.presentation_lifetime)
 func _selection_entries(actor: int,token: int) -> Array:
 	# The canonical filter has no authored hooks. Project the shared owner's
 	# current lifetime once for this invocation, before any runtime state getter
@@ -359,7 +491,9 @@ func _selection_entries(actor: int,token: int) -> Array:
 	# Custom owners keep their imperative _bound calls and observable ordering.
 	if not reuse_selection_inputs or get_script().resource_path!="res://systems/native_render/effect_world.gd":return super._selection_entries(actor,token)
 	if token!=0 and is_instance_valid(client_dummies) and (not client_dummies.get_script() is GDScript or client_dummies.get_script().resource_path!="res://systems/native_render/client_dummies.gd"):return super._selection_entries(actor,token)
-	var members:=_member_entries(actor,token)
+	# This filter only reads sealed canonical dictionaries. The returned
+	# selected array still snapshots references before any selector callback.
+	var members:=_member_entries(actor,token,false)
 	var selected: Array=[]
 	if members.is_empty():return selected
 	selection_owner_projections+=1
@@ -372,16 +506,21 @@ func _selection_entries(actor: int,token: int) -> Array:
 		source=world.desired[actor].object;lifetime=int(source.get("nativeLifetime",0))
 	var presentation: Array=[]
 	var presentation_ready:=false
+	var singleton:=members.size()==1
 	for entry in members:
 		if entry.areaVisual or entry.actor!=actor or entry.privateToken!=token or entry.runtime==null:continue
 		if token==0:
-			if not records.has(int(entry.id)):continue
-			var record: Dictionary=records[int(entry.id)]
+			var record: Variant=records.get(int(entry.id))
+			if record==null:continue
 			if int(record.lifetime)!=lifetime:continue
 			if record.has("presentation_lifetime"):
-				if not presentation_ready:
-					presentation=PresentationLifetime.token(source);presentation_ready=true;selection_presentation_projections+=1
-				if record.presentation_lifetime!=presentation:continue
+				if singleton:
+					selection_presentation_projections+=1
+					if not PresentationLifetime.matches(source,record.presentation_lifetime):continue
+				else:
+					if not presentation_ready:
+						presentation=PresentationLifetime.token(source);presentation_ready=true;selection_presentation_projections+=1
+					if record.presentation_lifetime!=presentation:continue
 		selected.append(entry)
 	return selected
 func _competing_entries(current: Dictionary) -> Array:
@@ -410,6 +549,113 @@ func stock_selected_projection_source(world_id: int, generation: int) -> Diction
 			var source := model.stock_projection_light()
 			return {"available": true, "effect": model, "light": source.light} if source.available else source
 	return {"available": true, "effect": null, "light": null}
+
+func _type_scoped_phase_selection() -> bool:
+	# Custom presentation owners and dummy hooks keep their generic call order.
+	if not type_scoped_phase_selection or get_script().resource_path != "res://systems/native_render/effect_world.gd":
+		return false
+	if not is_instance_valid(client_dummies): return true
+	var script: Script = client_dummies.get_script()
+	return script is GDScript and script.resource_path == "res://systems/native_render/client_dummies.gd"
+
+func stock_reveal_effect_absent(actor: int) -> bool:
+	if closed or not indexed_membership or get_script().resource_path != "res://systems/native_render/effect_world.gd":
+		return false
+	# Pending and live public effects share this bucket. Even an attached
+	# non-Type5 runtime can change program in place without a membership edit.
+	var tokens: Variant = actor_effects.get(actor)
+	return tokens == null or not tokens.has(0) or tokens[0].is_empty()
+
+static func _mark_actor_program_touched(instance: Node3D) -> void:
+	# Effect callbacks can publish before returning failure, and retiring an
+	# effect's record does not recreate its physical material or reveal state.
+	if not instance.has_meta(ACTOR_PROGRAM_TOUCHED):
+		instance.set_meta(ACTOR_PROGRAM_TOUCHED,true)
+
+func can_retain_actor_shell(id: int, instance: Node3D, old_lifetime: Array) -> bool:
+	# Called before the old disclosure is withdrawn. There is no equivalent
+	# effect reset after that boundary because publications require this key.
+	if closed or not is_instance_valid(world) or world.closed or world.retiring:
+		return false
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired") == true or world.instances.get(id) != instance:
+		return false
+	var wanted: Dictionary = world.desired.get(id,{})
+	var source: Dictionary = wanted.get("object",{})
+	if source.get("objectType") != 5 or source.get("replicationRemoved",false) or not PresentationLifetime.matches(source,old_lifetime):
+		return false
+	if not wanted.has("key") or not world.installed.has(id) or world.installed[id] != wanted.key:
+		return false
+	if not stock_reveal_effect_absent(id) or actor_gore_profiles.has(id) or instance.has_meta(ACTOR_PROGRAM_TOUCHED) \
+			or instance.has_meta(GoreModel.PREPARED) or instance.has_meta(GoreModel.UNLOADED) or instance.get_meta("native_fade_blocked",false):
+		return false
+	# Other actors' beams can read this Actor's original source Parts.
+	for record: Dictionary in records.values():
+		if record.record.get("sourceId") == id: return false
+	for event: Dictionary in queue:
+		if _effect_event_mentions_actor(event,id): return false
+	for request in actor_gore_waiters:
+		if request.actor == id: return false
+	for request in actor_chunk_requests:
+		if request.lease.actor == id: return false
+	# Local side owners can carry the old physical binding or nativeLifetime
+	# even when the public effect bucket is empty.
+	if is_instance_valid(casts):
+		if casts.records.has(id) or casts.cast_states.has(id): return false
+		for entry: Dictionary in casts.releases:
+			if entry.id == id: return false
+	if is_instance_valid(equipped_attacks) and equipped_attacks.records.has(id): return false
+	if is_instance_valid(special_attacks) and special_attacks.records.has(id): return false
+	if is_instance_valid(blood):
+		if blood.owners.has(id): return false
+		for entry: Dictionary in blood.queue:
+			if entry.id == id: return false
+	if is_instance_valid(parries):
+		for entry: Dictionary in parries.queue:
+			if entry.source.id == id or entry.target.id == id: return false
+	if is_instance_valid(creature_voices):
+		if creature_voices.records.has(id): return false
+		for entry: Dictionary in creature_voices.queue:
+			if entry.id == id: return false
+	if is_instance_valid(projectiles):
+		for entry: Dictionary in projectiles.active.values():
+			if entry.targetId == id or entry.sourceId == id: return false
+		for entry: Dictionary in projectiles.queue:
+			if _effect_event_mentions_actor(entry.event,id): return false
+	return true
+
+static func _effect_event_mentions_actor(event: Dictionary,id: int) -> bool:
+	if event.get("id") == id: return true
+	if event.kind == "loop":
+		for change: Dictionary in event.changes:
+			if change.get("target") == id: return true
+	elif event.kind in ["instant","projectile"]:
+		var packet: Dictionary = event.message.get("header",event.message)
+		return packet.get("sourceId") == id or packet.get("targetId") == id
+	return false
+
+func _phase_admission(actor: int,token: int) -> Variant:
+	if token!=0 or not indexed_membership or not reuse_selection_inputs: return null
+	var received: Variant=world.desired.get(actor)
+	if received==null:
+		phase_admissions.erase(actor)
+		return null
+	var source: Dictionary=received.object
+	var lifetime: Variant=source.get("nativeLifetime")
+	var disclosure: Variant=source.get("clientKnownLifetime",source.get("disclosureLifetime"))
+	var cached: Variant=phase_admissions.get(actor)
+	if cached!=null and is_same(cached.lifetime,lifetime) and is_same(cached.disclosure,disclosure):
+		if Timing.enabled: Timing.count("count_effect_phase_admission_reused",1)
+		return cached
+	if (lifetime!=null and not (lifetime is int or lifetime is float)) or (disclosure!=null and not (disclosure is int or disclosure is float)):
+		phase_admissions.erase(actor)
+		return null
+	# Membership and runtime assignment evict this actor before any callbacks.
+	# A cache hit still checks both received lifetime fields. The cached arrays
+	# retain physical order, and their state dictionaries remain live.
+	var selected:=_selection_entries(actor,token)
+	cached={"selected":selected,"states":_selection_states(selected),"lifetime":lifetime,"disclosure":disclosure}
+	phase_admissions[actor]=cached
+	return cached
 
 func _selection_snapshot(actor: int,token: int) -> Dictionary:
 	# This private schema has no custom bound/property providers. Subclasses
@@ -553,7 +799,7 @@ func advance(delta: float) -> void:
 			records.erase(effect_id)
 			continue
 		var row: Dictionary=records[effect_id]; var entry: Dictionary=entries[effect_id]
-		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and row.presentation_lifetime!=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[int(row.actor)].object):_forget(effect_id,"retired");continue
+		if int(row.privateToken)==0 and row.has("presentation_lifetime") and world.desired.has(int(row.actor)) and not PresentationLifetime.matches(world.desired[int(row.actor)].object,row.presentation_lifetime):_forget(effect_id,"retired");continue
 		if int(row.privateToken)==0 and (removed_states.get(row.actor,false) or known.has(row.actor) and int(known[row.actor])!=int(row.lifetime)): _forget(effect_id,"retired"); continue
 		if int(row.privateToken)!=0 and not client_dummies.has(int(row.actor),int(row.privateToken)): _forget(effect_id,"retired"); continue
 		if entry.runtime!=null and not row.area and host(int(row.actor),int(row.privateToken))==null: entry.runtime.detach_models()

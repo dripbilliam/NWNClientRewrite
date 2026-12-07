@@ -39,6 +39,9 @@ static func parse(kind: String,root: Dictionary,models: Dictionary) -> Dictionar
 		var entry: Dictionary=controls.entries[tag]
 		if not entry.has("resource"): return {"error":"Original entry-menu action has no button model: "+tag}
 		entry.callback=source.buttons[tag]
+		if kind=="options_main" and tag in ["loadbutton","savebutton"]:
+			entry.applicability="host_only"
+			entry.applicability_reason="Available only when the client hosts the game."
 		# Keep the stored GUI caption and runtime replacement separate. The
 		# current client changes these after ImportLayoutData; GUI-only is wrong.
 		entry.source_caption=entry.caption.duplicate(true)

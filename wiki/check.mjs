@@ -1,39 +1,80 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { readFile, readdir, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const output = fileURLToPath(new URL('./_site/', import.meta.url));
-const files = [];
-async function crawl(directory) { for (const entry of await fs.readdir(directory, { withFileTypes: true })) { const file = path.join(directory, entry.name); if (entry.isDirectory()) await crawl(file); else files.push(file); } }
-await crawl(output);
-const fileSet = new Set(files);
-const ids = new Map();
-const html = new Map();
-const errors = [];
-for (const file of files.filter(file => file.endsWith('.html'))) {
-  const content = await fs.readFile(file, 'utf8');
-  html.set(file, content);
-  const anchors = [...content.matchAll(/\bid="([^"]*)"/g)].map(match => match[1]);
-  if (new Set(anchors).size !== anchors.length) errors.push(`${path.relative(output, file)}: duplicate heading or element ID`);
-  ids.set(file, new Set(anchors));
-  if (!content.includes('<title>') || !content.includes('id="main"')) errors.push(`${file}: missing document shell`);
+
+const root = await realpath(fileURLToPath(new URL('.', import.meta.url)));
+const output = join(root, '_site');
+if (await realpath(output) !== output) {
+  throw new Error('Expected a local wiki/_site directory.');
 }
-let links = 0;
-for (const [file, content] of html) {
-  for (const [, attr, encoded] of content.matchAll(/\b(href|src)="([^"]*)"/g)) {
-    const href = encoded.replaceAll('&amp;', '&');
-    if (/^(?:https?:|mailto:|tel:)/i.test(href)) continue;
-    if (href.startsWith('/') || /^[a-z][a-z\d+.-]*:/i.test(href)) { errors.push(`${file}: nonportable ${attr} ${href}`); continue; }
-    const [rawPath, fragment] = href.split('#');
-    const target = path.resolve(path.dirname(file), decodeURIComponent(rawPath.split('?')[0] || path.basename(file)));
-    links++;
-    if (!target.startsWith(output) || !fileSet.has(target)) errors.push(`${path.relative(output, file)}: missing target ${href}`);
-    else if (fragment && ids.has(target) && !ids.get(target).has(decodeURIComponent(fragment))) errors.push(`${path.relative(output, file)}: missing anchor ${href}`);
+
+async function siteFiles(folder, prefix = '') {
+  const names = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const relative = prefix + entry.name;
+    if (entry.isDirectory()) names.push(...await siteFiles(join(folder, entry.name), relative + '/'));
+    else if (entry.isFile()) names.push(relative);
+    else throw new Error('Unsupported site entry: ' + relative);
+  }
+  return names;
+}
+
+const errors = [];
+const files = new Set(await siteFiles(output));
+if (!files.has('index.html')) errors.push('Missing index.html');
+const pages = new Map();
+for (const file of files) {
+  if (!file.endsWith('.html')) continue;
+  const html = (await readFile(join(output, file), 'utf8'))
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/(<(?:script|style)\b[^>]*>)[\s\S]*?(<\/(?:script|style)\s*>)/gi, '$1$2');
+  const ids = new Set();
+  const links = [];
+  for (const [tag] of html.matchAll(/<[a-z][a-z0-9:-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
+    for (const [, name, double, single, bare] of tag.matchAll(/\s(id|href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))/gi)) {
+      const value = (double ?? single ?? bare).replaceAll('&amp;', '&');
+      if (name.toLowerCase() === 'id') {
+        if (ids.has(value)) errors.push(file + ' has duplicate ID ' + value);
+        ids.add(value);
+      } else {
+        links.push(value);
+      }
+    }
+  }
+  pages.set(file, { ids, links });
+}
+
+const base = new URL('https://wiki.invalid/project/');
+let linkCount = 0;
+for (const [file, page] of pages) {
+  for (const link of page.links) {
+    if (/^(?:https?:|mailto:)/i.test(link)) continue;
+    linkCount += 1;
+    try {
+      if (link.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(link)) {
+        throw new Error('use a page-relative URL');
+      }
+      const target = new URL(link, new URL(encodeURI(file), base));
+      if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) {
+        throw new Error('points outside the wiki');
+      }
+      let name = decodeURIComponent(target.pathname.slice(base.pathname.length));
+      if (!name || name.endsWith('/')) name += 'index.html';
+      if (!files.has(name)) throw new Error('target is missing');
+      if (target.hash && pages.has(name) && !pages.get(name).ids.has(decodeURIComponent(target.hash.slice(1)))) {
+        throw new Error('anchor is missing');
+      }
+    } catch (error) {
+      errors.push(file + ' → ' + link + ' (' + error.message + ')');
+    }
   }
 }
-const catalog = JSON.parse(await fs.readFile(path.join(output, 'catalog.json'), 'utf8'));
-const bySource = new Map(catalog.map(doc => [doc.source, doc]));
-for (const doc of catalog) for (const target of doc.outgoing) if (!bySource.get(target)?.incoming.includes(doc.source)) errors.push(`Missing backlink ${doc.source} -> ${target}`);
-const search = JSON.parse(await fs.readFile(path.join(output, 'search-index.json'), 'utf8'));
-if (search.length !== catalog.length) errors.push('Search index does not cover the complete catalog');
-if (errors.length) { console.error(errors.slice(0, 50).join('\n')); console.error(`${errors.length} generated-site errors`); process.exitCode = 1; }
-else console.log(`Checked ${html.size} HTML pages, ${links} local links and anchors, ${catalog.length} indexed documents, and every backlink. All generated references resolve.`);
+
+if (errors.length) {
+  throw new Error(errors.join('\n'));
+}
+for (const file of files) {
+  if (/\.(?:mjs|js)$/i.test(file)) execFileSync(process.execPath, ['--check', join(output, file)], { stdio: 'inherit' });
+}
+console.log('Checked ' + pages.size + ' pages and ' + linkCount + ' local links/assets.');

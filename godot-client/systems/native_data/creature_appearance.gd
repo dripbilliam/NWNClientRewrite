@@ -64,6 +64,8 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> D
 			if not head_palettes.has(name): head_palettes.append(name)
 		result.parts.append({"model":result.model+suffix,"fallbackModel":result.fallbackModel+suffix,"pltCandidates":head_palettes,"node":"head_g","nativeVisualScope":254,"paletteColors":colors.duplicate()})
 	var armor: Dictionary=equipped(object,2).get("item",{}); var robe:=int(data.get("BodyPart_Robe",0))
+	# CreateBodyParts applies appearance.2da ENVMAP to the modular body before loading its parts.
+	var body_environment:=str(original.get("ENVMAP","")).strip_edges().to_lower().left(16)
 	for index in BODY.size():
 		var id:=int(data.get(BODY[index],0))
 		if index==18:
@@ -83,6 +85,9 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> D
 				if value!=255: palette[CHANNELS[channel]]=value
 		var part:={"model":(str(result.model)+suffix).left(16),"fallbackModel":(str(result.fallbackModel)+suffix).left(16),"pltCandidates":candidates(result.model,result.fallbackModel,gender,pheno,suffix),"node":null if index==18 else anchor,"partIndex":index,"paletteColors":palette,"metalPalette":"pal_armor01"}
 		if index==18: part.nativeVisualScope=18
+		if body_environment not in ["","****","null"]:
+			part.reflectionAlpha=true
+			part.reflectionMap=body_environment
 		result.parts.append(part)
 	var cloak: Dictionary=equipped(object,64).get("item",{}) if render_cloaks else {}
 	var cloak_parts: Array=cloak.get("parts",[]); var cloak_row:=row(tables,"cloakmodel",int(cloak_parts[0])) if not cloak_parts.is_empty() else {}

@@ -3,8 +3,8 @@ extends Node3D
 const Draw := preload("res://systems/native_render/native_grass_draw_receiver.gd")
 const Timing := preload("res://systems/native_render/frame_profile.gd")
 const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
-const CameraBoundary := preload("res://tools/native_parity/visibility/camera_boundary.gd")
-const Tangents := preload("res://tools/native_parity/visibility/camera_tangent_words.gd")
+const CameraBoundary := preload("res://systems/native_render/visibility/camera_boundary.gd")
+const Tangents := preload("res://systems/native_render/visibility/camera_tangent_words.gd")
 const LightScene := preload("res://systems/native_render/native_stock_vertex_scene.gd")
 const Wind := preload("res://systems/native_render/scene_point_wind.gd")
 const Legacy := preload("res://systems/native_render/native_stock_legacy_grass_light.gd")
@@ -126,7 +126,7 @@ func _capture(camera: Camera3D, controller: Node, clock: RefCounted, tangents: T
 
 func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Tangents,
 		mode: int, far_squared: float, sorted: bool, animating: bool, legacy: LegacyRuntime = null,
-		stock_ambient_frame: int = -1) -> Dictionary:
+		stock_ambient_frame: int = -1, capture_draw_rows: bool = true) -> Dictionary:
 	_cancel_enhanced_resume()
 	var restoring := _restored_legacy
 	_restored_legacy = false
@@ -143,7 +143,7 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 		return _unavailable("terrain-source-unavailable")
 	# A grassless area still belongs to a valid preset and options context.
 	if source.bins.is_empty():
-		return {"available": true, "draws": []}
+		return {"available": true, "draw_count": 0, "draws": []} if capture_draw_rows else {"available": true, "draw_count": 0}
 	if clock == null or not clock.ready or not is_instance_valid(camera):
 		return _unavailable("shared-light-or-clock-unavailable")
 	began = Timing.begin()
@@ -172,7 +172,7 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 					if ready and _current_world() == world and _same_view_for_resume(camera,controller,clock,tangents) \
 						and clock.current_frame == frame and camera.get_camera_transform() == pose and lights.ready \
 						and world.pool.stock_water_light_scene(world.get_instance_id(),_generation) == lights:
-						present(camera,controller,clock,tangents,mode,far_squared,sorted,animating,legacy)
+						present(camera,controller,clock,tangents,mode,far_squared,sorted,animating,legacy,-1,capture_draw_rows)
 				world.pool.stock_shader_quality_availability_changed.connect(_enhanced_resume,CONNECT_ONE_SHOT)
 			return _unavailable("shared-light-or-clock-unavailable")
 		lighting.stock_scene = lights.texture
@@ -198,7 +198,7 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 			and clock.current_scope == [clock.connection, _generation, _area]
 			and _current_ambient_frame(camera, stock_ambient_frame, clock.current_frame)
 			and _ambient_source_complete(world.terrain, source))
-		var result := _draw.publish({}, {}, far_squared, mode, sorted, Callable(), capture_ambient)
+		var result := _draw.publish({}, {}, far_squared, mode, sorted, Callable(), capture_ambient, capture_draw_rows)
 		if capture_ambient:
 			_attach_stock_ambient_receipt(result, camera, stock_ambient_frame, mode, clock.current_frame)
 		return result
@@ -218,7 +218,7 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 		and _current_ambient_frame(camera, stock_ambient_frame)
 		and _ambient_source_complete(world.terrain, source))
 	Timing.count("count_stock_grass_full_frames" if mode == Geometry.FULL else "count_stock_grass_fast_frames", 1)
-	var result := _draw.publish(view.camera, lighting, far_squared, mode, sorted, animate, capture_ambient)
+	var result := _draw.publish(view.camera, lighting, far_squared, mode, sorted, animate, capture_ambient, capture_draw_rows)
 	if result.get("available",false) and source.get("stock_legacy_grass_uncolored",false):
 		_legacy_frame = _frame
 	if capture_ambient:
@@ -237,7 +237,7 @@ func _attach_stock_ambient_receipt(result: Dictionary, camera: Camera3D, frame: 
 		return
 	var rows: Array = result.ambient_rows
 	result.erase("ambient_rows")
-	if not result.get("available", false) or rows.size() != result.draws.size():
+	if not result.get("available", false) or rows.size() != int(result.get("draw_count", -1)):
 		return
 	var certificate := _stock_ambient_receipt(camera, frame, rows, mode, publication_frame)
 	if not certificate.is_empty():
@@ -315,10 +315,15 @@ func _cancel_enhanced_resume() -> void:
 func _animate(surface, mode: int, wind: Wind, delta: float, materials: Dictionary, magnitude: float) -> bool:
 	var height: float = materials[surface.material_id].height
 	if wind.grass_batch_available:
-		var advanced := wind.advance_grass_positions(surface.native_positions, mode, delta, height, magnitude)
-		if advanced.is_empty(): return false
-		surface.native_positions = advanced.native_positions.to_vector3_array()
-		surface.vertex_upload_bytes = advanced.scene_positions
+		var advanced: Variant = wind.advance_grass_surface(surface.packed_native_positions(), surface.vertex_count, mode, delta, height, magnitude)
+		if advanced is bool and advanced:
+			surface.wind_positions_unchanged = true
+			Timing.count("count_stock_grass_unchanged_native_batches", 1)
+		elif advanced is Dictionary and not advanced.is_empty():
+			surface.retain_advanced_positions(advanced.native_positions)
+			surface.vertex_upload_bytes = advanced.scene_positions
+		else:
+			return false
 		Timing.count("count_stock_grass_native_batches", 1)
 		return true
 	Geometry.wind_triangle_list(surface.native_positions, mode, delta, height,

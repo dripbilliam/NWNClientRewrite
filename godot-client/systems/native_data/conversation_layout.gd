@@ -44,6 +44,15 @@ static func portrait_bounds(value: Dictionary,fallback: Rect2) -> Rect2:
 		if bounds.size.is_equal_approx(fallback.size):bounds.size=fallback.size
 		return bounds
 	return fallback
+static func clear_reply_portrait(replies: Rect2, portrait: Rect2) -> Rect2:
+	# Reply controls can start above the bottom of an enlarged authored portrait.
+	# Reserve the whole portrait frame, even while its texture is loading.
+	if not portrait.has_area() or replies.end.x <= portrait.position.x or replies.position.y >= portrait.end.y or replies.end.y <= portrait.position.y:
+		return replies
+	var left := maxf(replies.position.x, portrait.end.x + 4.0)
+	var width := maxf(minf(96.0, replies.size.x), replies.end.x - left)
+	return Rect2(Vector2(left, replies.position.y), Vector2(width, replies.size.y))
+
 static func panel_size(minimum: Vector2,rectangles: Array) -> Vector2:
 	var size:=minimum
 	for rect: Rect2 in rectangles:
@@ -68,6 +77,7 @@ static func layout(source: Dictionary,definition: Dictionary,reflow: Dictionary)
 	var reply_height:=maxf(1,main.hooks.indextextbottom.y-main.hooks.repliestext.y)
 	reply.hooks.text1.y=reply_height; reply.hooks.indextext1.y=reply_height; reply.hooks.scrollmax.y=maxf(reply.hooks.scrollmin.y+4,reply_height-9)
 	var result:={"error":"","size":Vector2(360,reflow.logical_height),"background":main.bounds,"name":Rect2(main.hooks.name0,main.hooks.name1-main.hooks.name0),"portrait":portrait_bounds(nodes.model,Rect2(main.hooks.portrait-Vector2(32,50),Vector2(64,100))),"entry":Rect2(main.hooks.entrytext+entry.hooks.text0,Vector2(entry.hooks.text1.x-entry.hooks.text0.x,entry_height)),"replies":Rect2(main.hooks.repliestext+reply.hooks.indextext0,Vector2(reply.hooks.text1.x-reply.hooks.indextext0.x,reply_height)),"entry_bar":{"model":entry,"offset":main.hooks.entrytext,"caption":{"AurString_Font":FONT}},"reply_bar":{"model":reply,"offset":main.hooks.repliestext,"caption":{"AurString_Font":FONT}},"flow":reflow}
+	result.replies=clear_reply_portrait(result.replies,result.portrait)
 	# These are active resource hooks, not assumed retail coordinates. A wide
 	# override can have a476px entry while the retail control is261px. Keeping
 	# the stage at360 would silently discard the right side of each drawn line.

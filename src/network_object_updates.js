@@ -184,7 +184,7 @@ function update(r,build,p){
   s.stats.racialType=s.stats.fieldD20;const n=count(r,r.readByte(),2,'creature class');
   for(let i=0;i<n;i++){const c={id:r.readByte(),level:r.readByte()},schema=p.classInfo?.(c.id);if(!schema)throw new UnhandledRecord(`Creature class schema ${c.id} is unavailable`);if(schema.pickSchool)c.school=r.readByte();if(schema.pickDomains)c.domains=[r.readByte(),r.readByte()];s.stats.classes.push(c);}
  }
- if(mask&0x2000){s.master=r.readObjectIdClient();s.field908=r.readWord();s.field910=r.readBool();s.field914=r.readBool();if(atLeast(build,31))s.takesCommands=r.readBool();}
+ if(mask&0x2000){s.master=r.readObjectIdClient();s.field908=r.readWord();s.field910=r.readBool();s.field914=r.readBool();if(atLeast(build,31))s.takesCommands=r.readBool()!==0;}
  return record;
 }
 

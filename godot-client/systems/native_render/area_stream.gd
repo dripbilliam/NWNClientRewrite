@@ -8,6 +8,8 @@ signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dic
 signal definition_ready(value: Dictionary)
 const Definition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
+const ServerTextureBinding = preload("res://systems/native_render/actor_program_material.gd")
+const ServerTextureFilter = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const Template = preload("res://systems/native_render/model_template.gd")
 const Keyhole = preload("res://systems/native_render/native_keyhole_shader.gd")
 const KeyholePolicy = preload("res://systems/native_render/native_keyhole_policy.gd")
@@ -21,6 +23,7 @@ const TileLodPublication = preload("res://systems/native_render/native_tile_mode
 const EnvironmentShadowCasters = preload("res://systems/native_render/native_environment_shadow_casters.gd")
 const StockWaterView = preload("res://systems/native_render/native_stock_water_view.gd")
 const StockGrassAreaSource = preload("res://systems/native_render/native_grass_area_source.gd")
+const StockSceneBsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 var environment_shadow_casters: EnvironmentShadowCasters
 var stock_tile_lod_preferences: Callable
 var stock_shader_quality_pilot:=false
@@ -117,7 +120,12 @@ var definition_wait := {}
 var definition_result := {}
 var definition_mutex := Mutex.new()
 var definition := {}
+var _stock_scene_bsp: StockSceneBsp
+var _stock_bsp_definition: Dictionary
 var requests := {}
+var server_texture_requests: Dictionary = {}
+var server_texture_latest: Dictionary = {}
+var server_texture_deferred: Dictionary = {}
 var waiting: Array = []
 var bundles := {}
 var templates := {}
@@ -170,7 +178,8 @@ func start_definition() -> void:
 func load_definition(job: Dictionary) -> void:
 	var begin := Time.get_ticks_usec(); var parser := Definition.new()
 	var value: Dictionary=parser.load_original(job.catalog,job.name) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area)
-	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0}
+	var bsp := _prepare_stock_scene_bsp(value)
+	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0,"stock_scene_bsp":bsp}
 	definition_mutex.lock(); definition_result=result; definition_mutex.unlock()
 func poll_definition() -> void:
 	if definition_task==-1 or not WorkerThreadPool.is_task_completed(definition_task): return
@@ -182,11 +191,94 @@ func poll_definition() -> void:
 			failure=result.error; diagnostics.errors.append(failure); complete()
 		else:
 			definition=result.value; waiting=definition.models.keys(); diagnostics.unique_models=waiting.size(); priority_dirty=true
+			_stock_scene_bsp=result.get("stock_scene_bsp")
+			_stock_bsp_definition=definition if result.has("stock_scene_bsp") else {}
 			if stock_grass_source_requested:
 				_stock_grass_source = StockGrassAreaSource.new(generation, definition)
 			definition_ready.emit(definition)
 	start_definition()
+static func _prepare_stock_scene_bsp(area_definition: Dictionary) -> StockSceneBsp:
+	if area_definition.is_empty():
+		return null
+	var bsp := StockSceneBsp.new()
+	return bsp if bsp.build(area_definition.get("width"),area_definition.get("height"),5,10.0).available else null
+
+func stock_scene_bsp() -> StockSceneBsp:
+	if closed or definition.is_empty():
+		return null
+	# Synchronous fixtures and imported definitions initialize the same owner.
+	if not is_same(_stock_bsp_definition,definition):
+		_stock_scene_bsp=_prepare_stock_scene_bsp(definition)
+		_stock_bsp_definition=definition
+	return _stock_scene_bsp
+
+func _server_texture_meshes(source: String) -> Array[Dictionary]:
+	var matches: Array[Dictionary] = []
+	for tile_id in instances:
+		var model = instances[tile_id]
+		if not is_instance_valid(model):
+			continue
+		for mesh in model.meshes:
+			if not is_instance_valid(mesh):
+				continue
+			var authored: Dictionary = mesh.get_meta(&"native_mesh_source", {})
+			var material: Material = mesh.material_override
+			if authored.get("texture_name") == source and (material is StandardMaterial3D or material is ServerTextureBinding.Native):
+				matches.append({"tile": tile_id, "mesh": mesh})
+	return matches
+
+func refresh_server_texture(source: String) -> void:
+	# Stock visual resource overrides change existing references as well as
+	# later lookups. Touch only the matching authored terrain texture slots.
+	if closed or not is_instance_valid(assets):
+		return
+	if not done:
+		# Completed CPU bundles can still be waiting in the tile publish queue.
+		server_texture_deferred[source] = true
+	if instances.is_empty() or _server_texture_meshes(source).is_empty():
+		return
+	var request: int = assets.request(source, 2072, "programmed-material")
+	if request >= 0:
+		server_texture_requests[request] = source
+		server_texture_latest[source] = request
+
+func _complete_server_texture_refresh(source: String, result: Dictionary) -> void:
+	if not str(result.error).is_empty():
+		diagnostics.server_texture_refresh_failure = {"source": source, "error": str(result.error)}
+		return
+	var raster: Dictionary = result.raster
+	var replacement: Texture2D = null if raster.is_empty() else pool.texture(raster)
+	if not raster.is_empty() and replacement == null:
+		diagnostics.server_texture_refresh_failure = {"source": source, "error": pool.failure}
+		return
+	var filter := ServerTextureFilter.filter_for_raster(pool.texture_filter, raster)
+	var variants: Dictionary = {}
+	var changed_tiles: Dictionary = {}
+	for row in _server_texture_meshes(source):
+		var mesh: MeshInstance3D = row.mesh
+		var previous := mesh.material_override
+		if previous.albedo_texture == replacement and ServerTextureBinding.sampler(previous) == filter:
+			continue
+		var key := previous.get_instance_id()
+		if not variants.has(key):
+			var copy: Material = previous.duplicate()
+			ServerTextureBinding.apply_binding(copy, replacement, filter)
+			variants[key] = copy
+		if not changed_tiles.has(row.tile):
+			invalidate_static_scenery_tile(int(row.tile), "server-texture-override")
+			changed_tiles[row.tile] = true
+		mesh.material_override = variants[key]
+	if not changed_tiles.is_empty():
+		diagnostics.server_texture_refreshes = int(diagnostics.get("server_texture_refreshes", 0)) + 1
+
 func model_prepared(id: int, result: Dictionary) -> void:
+	if server_texture_requests.has(id):
+		var source: String = server_texture_requests[id]
+		server_texture_requests.erase(id)
+		if not closed and server_texture_latest.get(source) == id:
+			server_texture_latest.erase(source)
+			_complete_server_texture_refresh(source, result)
+		return
 	if not closed and id==light_table_job:
 		light_table_job=-1
 		if not str(result.error).is_empty(): failure="Original LightColor table: "+str(result.error); diagnostics.errors.append(failure); complete()
@@ -431,7 +523,12 @@ func complete() -> void:
 	if done: return
 	if _stock_grass_source != null:
 		_stock_grass_source.seal(generation, failed_tiles == 0 and diagnostics.errors.is_empty())
-	done=true; diagnostics.complete_ms=(Time.get_ticks_usec()-load_started)/1000.0; finished.emit(snapshot())
+	done=true; diagnostics.complete_ms=(Time.get_ticks_usec()-load_started)/1000.0
+	var deferred := server_texture_deferred.keys()
+	server_texture_deferred.clear()
+	for source in deferred:
+		refresh_server_texture(source)
+	finished.emit(snapshot())
 
 func stock_grass_source() -> Dictionary:
 	return _stock_grass_source.read(generation) if not closed and _stock_grass_source != null else {}
@@ -448,6 +545,8 @@ func invalidate_static_scenery_tile(index: int,reason: String="authored-tile-dra
 	if is_instance_valid(static_scenery_batches) and instances.get(index) is Node3D:static_scenery_batches.withdraw_model(instances[index],reason)
 func retire_scope() -> void:
 	_cancel_staged_publication()
+	_stock_scene_bsp=null
+	_stock_bsp_definition={}
 	if _stock_grass_source != null:
 		_stock_grass_source.close()
 		_stock_grass_source = null
@@ -458,6 +557,9 @@ func retire_scope() -> void:
 	publication_remaining.clear(); priority_dirty=true
 	if is_instance_valid(batcher): batcher.retire_scope()
 	if is_instance_valid(static_scenery_batches):static_scenery_batches.clear()
+	server_texture_requests.clear()
+	server_texture_latest.clear()
+	server_texture_deferred.clear()
 	if is_instance_valid(assets): assets.retire_scope()
 	for model in instances.values():
 		if model is Node and is_instance_valid(model): model.retire()
@@ -477,5 +579,7 @@ func detach_prepared_data() -> Dictionary:
 	_cancel_staged_publication()
 	var payload:={"bundles":bundles,"definition":definition,"definition_result":definition_result,"light_table":light_table}
 	bundles={}; definition={}; definition_result={}; light_table={}
+	_stock_scene_bsp=null
+	_stock_bsp_definition={}
 	return payload
 func _exit_tree() -> void: close()

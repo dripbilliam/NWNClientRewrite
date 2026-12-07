@@ -1,5 +1,12 @@
 # Performance test queue
 
+**Historical reference-client workbench.** The results and session restrictions
+below describe the original Electron/Three.js queue execution. This is not the
+normal Godot client's benchmark entry point or current completion status. Local
+test/fixture inputs are ignored and are not all present in a fresh clone. For
+current runtime policy and native measurement, use the [performance guide](../../docs/performance.md)
+and [owned DensePerf launch route](../../godot-client/README.md#owned-localhost-work).
+
 **Partly executed; performance acceptance is unmet.** Following authorization,
 30 CPU groups (244 checks), three GPU fixtures, an installed-model roundtrip
 and five local scenarios (24 area visits) passed. The preview comparison
@@ -238,4 +245,3 @@ unknown. It is required by the prepared timing summary and does not bypass any
 process guard. Profiling runs remain diagnostic. The original recorded-frame
 parity gate is unchanged, and a clean steady-state comparison alone cannot
 complete the broader loading, fidelity and multi-scene performance goal.
-

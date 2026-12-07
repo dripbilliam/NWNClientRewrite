@@ -41,9 +41,21 @@ static func stamp(instance: Node3D,row: Dictionary,current: Dictionary) -> void:
 		instance.set_meta("native_speech_height",height)
 static func project(instance: Node3D,row: Dictionary,identity: Array,scope: Array,current: Dictionary,camera: Camera3D) -> Dictionary:
 	if not Scope.current_context(current) or scope!=[int(current.connection),int(current.generation),int(current.areaId)]:return {"ready":false,"retired":true}
+	return project_in_scope(instance,row,identity,scope,camera)
+
+static func matches_witness(row: Dictionary,identity: Array) -> bool:
+	# The visual adoption boundary stamps a validated integer witness. A
+	# received value equal to it needs no second numeric normalization.
+	if identity.size()!=3:return false
+	var id: Variant=row.get("id")
+	var native_life: Variant=row.get("nativeLifetime")
+	var known_life: Variant=row.get("clientKnownLifetime")
+	return (id is int or id is float) and id==identity[0] and (native_life is int or native_life is float) and native_life==identity[1] and (known_life is int or known_life is float) and known_life==identity[2]
+
+static func project_in_scope(instance: Node3D,row: Dictionary,identity: Array,scope: Array,camera: Camera3D) -> Dictionary:
 	if not is_instance_valid(instance) or not is_instance_valid(camera) or row.is_empty():return {"ready":false}
-	if identity.is_empty() or identity!=witness(row) or instance.get_meta("native_speech_identity",[])!=identity or instance.get_meta("native_speech_scope",[])!=scope:return {"ready":false}
-	if int(row.get("areaId",-1))!=int(current.areaId) or not instance.is_inside_tree():return {"ready":false}
+	if instance.get_meta("native_speech_identity",[])!=identity or instance.get_meta("native_speech_scope",[])!=scope or not matches_witness(row,identity):return {"ready":false}
+	if int(row.get("areaId",-1))!=int(scope[2]) or not instance.is_inside_tree():return {"ready":false}
 	var type:=int(row.get("objectType",0));var height: float
 	if type==5:
 		if not instance.has_meta("native_nameplate_height"):return {"ready":false}

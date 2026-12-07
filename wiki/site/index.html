@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The multiplayer client, its runtime boundaries, and where to start exploring the implementation.">
+  <title>NWNAnalog technical guide · NWNAnalog Wiki</title>
+  <link rel="stylesheet" href="assets/wiki.css">
+  <script defer src="assets/wiki.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">N</span><span>NWNAnalog <span class="brand-subtitle">Wiki</span></span></a>
+      <nav class="topics" aria-label="Topics">
+        <a href="index.html" aria-current="page">Overview</a>
+        <a href="session.html">Session & world</a>
+        <a href="rendering.html">Rendering</a>
+        <a href="storage.html">Storage &amp; caches</a>
+        <a href="interface.html">Interface</a>
+      </nav>
+      <div class="search" role="search" id="site-search" hidden>
+        <label class="visually-hidden" for="search-query">Search wiki topics</label>
+        <input type="search" id="search-query" placeholder="Search topics" autocomplete="off" aria-controls="search-results">
+        <kbd aria-hidden="true">/</kbd>
+        <div class="search-panel" id="search-panel" hidden>
+          <p id="search-status" role="status"></p>
+          <ul id="search-results"></ul>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <main id="main" tabindex="-1">
+      <article>
+<header class="page-intro"><h1>NWNAnalog technical guide</h1><p>The multiplayer client, its runtime boundaries, and where to start exploring the implementation.</p><p>Reviewed December 4, 2026.</p></header>
+<section id="runtime"><h2>Run the client</h2>
+<p>NWNAnalog rebuilds the world and interface in desktop Godot from your own NWN:EE installation and admitted server content. You need a legitimate game installation and multiplayer CD key. The original server remains authoritative. Offline campaigns, campaign saves, LAN hosting, and full DM tooling are later work.</p>
+<p>After <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/development.md#setup-and-launch">development setup</a>, run from the repository root in PowerShell 7:</p><pre aria-label="PowerShell launch command"><code>.\godot-client\join-native.ps1</code></pre>
+<p>The menu opens without joining. Ordinary gameplay verifies the accepted Core E engine/movement DLL; setup prepares the separate Standard runtime. If the pair is unavailable, select <code>-PerformanceRuntime standard</code> explicitly.</p>
+<p>The <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/PORTABLE-WINDOWS.md">portable Windows preview</a> bundles the engine/private Node host and a launcher with folder selection, settings import, and Documents backup. It ships a loose Godot project and does not require a player checkout. Full clean-machine release acceptance remains open.</p>
+</section>
+<section id="ownership"><h2>Follow the implementation</h2>
+<p>The host owns transport, admission, canonical state, and downloads. Godot consumes accepted frames, prepares original resources, publishes private placements, and routes typed actions. Development uses a hidden Electron settings broker; portable uses Node and the Windows profile helper without Chromium.</p>
+<ol class="pipeline" aria-label="Client data flow"><li><strong>Launch</strong><span>Resolve paths and verify runtime.</span></li><li><strong>Session</strong><span>Admit content and receive state.</span></li><li><strong>Preparation</strong><span>Resolve and decode original resources.</span></li><li><strong>Presentation</strong><span>Publish world, UI, and actions.</span></li></ol>
+<div class="topic-cards"><a href="session.html"><strong>Session &amp; world</strong><span>Admission, replication, travel, and prediction.</span></a><a href="rendering.html"><strong>Rendering</strong><span>Workers, rigs, materials, lights, and effects.</span></a><a href="storage.html"><strong>Storage &amp; caches</strong><span>Precedence, identities, memory/disk tiers, and durable data.</span></a><a href="interface.html"><strong>Interface</strong><span>Windows, options, icons, text, NUI, and audio.</span></a></div>
+<p class="source">More detail <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/README.md">topic guides</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/architecture.md">architecture</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/ENTITY-API.md">Entity API</a></p>
+</section>
+<section id="evidence"><h2>Evidence and current scope</h2>
+<p>The client has working paths for browsing/characters, movement/combat, inventory/trade, dialogue/chat, native menus, NUI, and travel. Supported browser/vault edge cases and the handoff-proof fix are complete; broader reliability, gameplay/UI coverage, effects/visibility/audio, and dense-scene frame consistency remain.</p>
+<p>Stock addresses refer to the pinned NWN:EE x64 build <strong>89.8193.37-17</strong>. Original observations, replacement implementation, and matched runtime acceptance are separate evidence. An old checkpoint is not today's installed build; a component pass is not full client parity.</p>
+<p>Use owned fixtures with matched source/runtime, camera, content, settings, and workload. Keep unprofiled FPS measurements separate from attribution. Local captures, tests, decompilation databases, and generated reports are not all distributed with a clone.</p>
+<p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/research.md">research method</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/parity.md">dated scope/status map</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/performance.md">performance</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/archive.md">historical evidence</a></p>
+</section>
+</article>
+    </main>
+    <aside class="page-outline"><nav aria-label="On this page"><p>On this page</p><a href="#runtime">Run the client</a><a href="#ownership">Follow the implementation</a><a href="#evidence">Evidence and current scope</a></nav></aside>
+  </div>
+  <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
+</body>
+</html>

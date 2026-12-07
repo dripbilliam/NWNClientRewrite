@@ -2,6 +2,7 @@ extends Node
 signal control(command: Dictionary)
 const RenderThreadInfo=preload("res://systems/native_render/render_thread_info.gd")
 const SummaryJob=preload("res://systems/native_render/frame_summary_job.gd")
+const ProtocolLabels=preload("res://systems/native_render/protocol_profile_labels.gd")
 
 class ViewportTiming extends RefCounted:
 	var pending := false
@@ -47,6 +48,8 @@ const HITCH_MIN_MS := 25.0
 const HITCH_RATIO := 1.75
 const HITCH_HISTORY := 8
 const HITCH_DETAIL_LIMIT := 10
+const SHADER_ASSIGNMENT_MIN_MS := 2.0
+const SHADER_ASSIGNMENT_SAMPLE_LIMIT := 8
 static var enabled:=false
 static var phase_frame:=-1
 static var phases: Dictionary={}
@@ -54,6 +57,7 @@ static var record_usec:=0
 static var collected_frame:=-1
 static var postdraw_phases: Dictionary={}
 static var postdraw_record_usec:=0
+static var slow_shader_assignments: Array[Dictionary] = []
 var viewport: Viewport
 var rows: Array=[]
 var maximum_rows:=240
@@ -98,6 +102,32 @@ static func ensure_frame() -> void:
 static func finish(name: String,began: int) -> void:
 	if not enabled or began<=0: return
 	record(name,(Time.get_ticks_usec()-began)/1000.0)
+static func finish_material_shader_assignment(variant: String, cache_hit: bool, began: int) -> void:
+	if not enabled or began <= 0: return
+	var milliseconds := (Time.get_ticks_usec() - began) / 1000.0
+	record("publication_material_shader_assignment_ms", milliseconds)
+	count("count_material_shader_assignments_cached" if cache_hit else "count_material_shader_assignments_new", 1)
+	if milliseconds < SHADER_ASSIGNMENT_MIN_MS: return
+	if slow_shader_assignments.size() >= SHADER_ASSIGNMENT_SAMPLE_LIMIT and milliseconds <= float(slow_shader_assignments.back().ms): return
+	slow_shader_assignments.append({"variant":variant,"cache_hit":cache_hit,"ms":milliseconds,"process_frame":Engine.get_process_frames()})
+	slow_shader_assignments.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.ms) > float(b.ms))
+	if slow_shader_assignments.size() > SHADER_ASSIGNMENT_SAMPLE_LIMIT: slow_shader_assignments.pop_back()
+
+static func finish_protocol_encode(kind: String, began: int, encoded_bytes: int) -> void:
+	if not enabled or began <= 0: return
+	var finished := Time.get_ticks_usec()
+	var elapsed_ms := (finished - began) / 1000.0
+	var labels := ProtocolLabels.outgoing_encode_labels(kind)
+	ensure_frame()
+	var after_collection := collected_frame == Engine.get_process_frames()
+	var target := postdraw_phases if after_collection else phases
+	target.protocol_encode = float(target.get("protocol_encode", 0.0)) + elapsed_ms
+	target[labels[0]] = float(target.get(labels[0], 0.0)) + elapsed_ms
+	target[labels[1]] = int(target.get(labels[1], 0)) + 1
+	target[labels[2]] = int(target.get(labels[2], 0)) + encoded_bytes
+	if after_collection: postdraw_record_usec += Time.get_ticks_usec() - finished
+	else: record_usec += Time.get_ticks_usec() - finished
+
 static func record(name: String,milliseconds: float) -> void:
 	if not enabled: return
 	var began:=Time.get_ticks_usec(); ensure_frame()
@@ -139,6 +169,7 @@ func set_enabled(value: bool) -> void:
 	summary_generation+=1
 	enabled=value; rows.clear(); last_summary={}; previous=0; frame_started=0; started_frame=-1; summary_at=0; phases={}; phase_frame=-1; record_usec=0
 	collected_frame=-1; postdraw_phases={}; postdraw_record_usec=0
+	slow_shader_assignments.clear()
 	previous_pipeline_counts={}
 	viewport_timing.reset()
 	render_started=0
@@ -214,10 +245,16 @@ func outside_segments(interval_start: int, callback_start: int) -> Dictionary:
 func retain_hitch(row: Dictionary, interval_start: int, now: int, threshold_ms: float) -> void:
 	hitch_count += 1
 	var phases_by_cost: Array[Dictionary] = []
+	var registration := {}
+	var emitted_ready := row.has("instance_ready_signal_ms") or row.has("postdraw_instance_ready_signal_ms")
 	for name: String in row:
+		if emitted_ready and (name.begins_with("instance_ready_") or name.begins_with("postdraw_instance_ready_") \
+				or name.begins_with("count_instance_ready_") or name.begins_with("postdraw_count_instance_ready_")):
+			registration[name] = row[name]
 		if not row[name] is float: continue
 		if name in ["wall_ms", "callback_envelope_ms", "accounted_callback_ms", "outside_callback_ms", "process_ms", "physics_ms"]: continue
 		if name.begins_with("pipeline_") or name.begins_with("render_pipeline_"): continue
+		if name.begins_with("protocol_encode_") or name.begins_with("postdraw_protocol_encode_"): continue
 		if name in ["draws", "triangles", "nodes", "objects", "resources", "orphan_nodes"] or name.ends_with("_bytes"): continue
 		var elapsed := float(row[name])
 		if elapsed >= 0.5: phases_by_cost.append({"phase": name, "ms": elapsed})
@@ -241,6 +278,14 @@ func retain_hitch(row: Dictionary, interval_start: int, now: int, threshold_ms: 
 		"phases": phases_by_cost, "mode": mode, "control_serial": control_serial,
 		"context": hitch_context.call() if hitch_context.is_valid() else {},
 	}
+	# These spans include nested listener work. Keep the original names and frame phase.
+	if not registration.is_empty(): hitch.instance_registration = registration
+	var outgoing: Dictionary = {}
+	for kind in ProtocolLabels.OUTGOING_ENCODE_LABELS:
+		var labels: Array = ProtocolLabels.OUTGOING_ENCODE_LABELS[kind]
+		if row.has(labels[0]):
+			outgoing[kind] = {"ms": row[labels[0]], "count": row[labels[1]], "bytes": row[labels[2]]}
+	if not outgoing.is_empty(): hitch.protocol_outgoing = outgoing
 	recent_hitches.append(hitch)
 	if recent_hitches.size() > HITCH_HISTORY: recent_hitches.pop_front()
 	if worst_hitch.is_empty() or float(hitch.wall_ms) > float(worst_hitch.wall_ms): worst_hitch = hitch
@@ -252,6 +297,7 @@ func hitch_snapshot(include_history := false) -> Dictionary:
 		"scope": "Outside segments partition time before process_frame. Time up to the deferred fence includes earlier deferred work. Time up to render submit can include engine cleanup, render sync and scheduling. Post-draw is signal delivery. Render samples are asynchronous. Named phases overlap their parents.",
 	}
 	if include_history: result.recent = recent_hitches.duplicate()
+	if not slow_shader_assignments.is_empty(): result.slow_shader_assignments = slow_shader_assignments.duplicate()
 	return result
 func collect(now: int) -> Dictionary:
 	var interval_start := previous
@@ -363,3 +409,4 @@ func _exit_tree() -> void:
 	if is_instance_valid(viewport): RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(),false)
 	enabled=false; phases={}; phase_frame=-1
 	collected_frame=-1; postdraw_phases={}; postdraw_record_usec=0
+	slow_shader_assignments.clear()

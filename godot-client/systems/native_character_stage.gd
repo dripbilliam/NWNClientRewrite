@@ -2,6 +2,7 @@ extends Control
 # One private native actor; latest selected identity wins. Optional visual work
 # never owns character admission, the server connection or the picker's input.
 signal changed(state: Dictionary)
+const PreviewRigHandoff := preload("res://systems/native_data/preview_rig_handoff.gd")
 const Visual=preload("res://systems/native_data/bic_visual.gd")
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Stream=preload("res://systems/native_render/creature_stream.gd")
@@ -73,7 +74,15 @@ func dispatch() -> void:
 	var object:=Visual.actor(pending,baseitems); pending={}
 	if object.has("error"): publish("unavailable",object.error); return
 	stream=Stream.new(); stream.render_cloaks_query=render_cloaks_query
+	stream.capture_preview_model_ticket = true
 	pivot.add_child(stream); stream.configure(catalog,pool,[object],0,cache_path,1); update_visibility()
+func arm_preview_handoff(connection: int, selected: String) -> void:
+	if closed or catalog == null: return
+	if not actor_ready or not is_instance_valid(stream) or wanted.size()!=3 or wanted[0]!=connection or wanted[1]!=selected:
+		PreviewRigHandoff.arm(catalog,[],{})
+		return
+	stream.arm_preview_handoff(str(wanted[2]))
+
 func retire_stream() -> void:
 	if not is_instance_valid(stream): return
 	stream.hide(); stream.process_mode=Node.PROCESS_MODE_DISABLED

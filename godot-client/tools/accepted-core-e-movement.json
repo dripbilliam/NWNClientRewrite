@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "kind": "accepted-normal-core-e-movement",
+  "engineSha256": "753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b",
+  "engineBytes": 90976256,
+  "nativeKernelSha256": "c240dda3648bcb3f51d955fe0e48eeee4d15a1cc2a8245556f9a4de80b507885",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "file": ".tools/native-core/accepted-core-e.json",
+    "sha256": "29b1c6adcdecb11eebc859730c770e879a108279dfaaf60792e4c11c00add78a"
+  },
+  "nativeBuild": {
+    "file": ".cache/native-kernel/build-manifest.json",
+    "sha256": "26ffcb3da73e29cee27b34a9b0ee1689457d23cd06cc333ac25e4b2b7ac532d8",
+    "sourceCount": 67
+  },
+  "acceptance": {
+    "headless": [
+      {
+        "check": "Runtime capabilities and current source parsing",
+        "checks": 13,
+        "sha256": "cb98a05da1b7468dd1f940d8edbc920086a7272f2912dcb0d62c03ce960ff3f2"
+      },
+      {
+        "check": "Compiled authored ground support and scene geometry",
+        "checks": 118,
+        "sha256": "17c35fd7bc24bd7486966bfd216ccd1af6d54eae326cf854d7b1bbdcbaa22882"
+      },
+      {
+        "check": "Native rig publication using Core E ABI 2",
+        "checks": 70,
+        "sha256": "a5f6832d4da860b1fde262a3ae0840e8204b90e68ce545c1588599c5125b71ea"
+      }
+    ],
+    "live": {
+      "startupSha256": "81a4bdbe535c2e9b379136ad51fc3cb5be5a5bd915149ceac3e32a28b373d944",
+      "optimizedOptions": 16,
+      "detailedProfiling": false,
+      "result": "User confirmed no FPS loss while moving in the dense area. This session has no numerical FPS capture."
+    }
+  }
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How winning original resources become reusable data, private placements, and a complete frame.">
+  <title>Rendering and scene ownership · NWNAnalog Wiki</title>
+  <link rel="stylesheet" href="assets/wiki.css">
+  <script defer src="assets/wiki.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">N</span><span>NWNAnalog <span class="brand-subtitle">Wiki</span></span></a>
+      <nav class="topics" aria-label="Topics">
+        <a href="index.html">Overview</a>
+        <a href="session.html">Session & world</a>
+        <a href="rendering.html" aria-current="page">Rendering</a>
+        <a href="storage.html">Storage &amp; caches</a>
+        <a href="interface.html">Interface</a>
+      </nav>
+      <div class="search" role="search" id="site-search" hidden>
+        <label class="visually-hidden" for="search-query">Search wiki topics</label>
+        <input type="search" id="search-query" placeholder="Search topics" autocomplete="off" aria-controls="search-results">
+        <kbd aria-hidden="true">/</kbd>
+        <div class="search-panel" id="search-panel" hidden>
+          <p id="search-status" role="status"></p>
+          <ul id="search-results"></ul>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <main id="main" tabindex="-1">
+      <article>
+<header class="page-intro"><h1>Rendering and scene ownership</h1><p>How winning original resources become reusable data, private placements, and a complete frame.</p><p>Reviewed December 4, 2026.</p></header>
+<section id="scene"><h2>Resource to scene</h2>
+<p>Rendering starts with the active catalog's winning resource name and numeric type. Native workers read and decode original models, textures, palettes, supermodels, and animation inputs. Whole-area GLB conversion belongs to the historical viewer. A prepared model has no current actor identity, position, or playback state.</p>
+<p>The resource pool shares compatible meshes, textures, materials, and templates by content identity. Each placement keeps its own transform, visibility, playback, attachments, interaction identity, and lifetime. Equipment or appearance changes can replace one private model without changing another actor using the same source.</p>
+<ol class="pipeline" aria-label="Resource publication stages"><li><strong>Resolve</strong><span>Select current catalog bytes.</span></li><li><strong>Prepare</strong><span>Decode dependencies and reusable data.</span></li><li><strong>Publish</strong><span>Create private placements incrementally.</span></li><li><strong>Present</strong><span>Animate, light, draw, and retire.</span></li></ol>
+<p>Winning lookup and dependency identity still matter on a cache hit. <a href="storage.html#resolution">Resource precedence</a> is evaluated before reusable bytes or decoded data are consumed.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_data/asset_service.gd">asset service</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/resource_pool.gd">resource pool</a></p>
+</section>
+<section id="publication"><h2>Workers and publication</h2>
+<p>Terrain, objects, and creatures have separate streams. Workers normally prepare data with independent file readers; scene owners receive results and create live placements. Explicit immutable texture-preparation configurations do not transfer ownership of scene nodes to workers.</p>
+<p>Pending appearance schedules track receipt/removal and avoid repeatedly classifying installed or inflight entries. Priority, proximity, retry, and owner limits still decide admission. Template construction and cloning can resume over multiple frames.</p>
+<p>Publication budgets are cooperative. The area stream's nominal 3 ms slice cannot interrupt a mesh upload, shader compilation, material operation, or recursive destruction. Player-ready admission and complete scenery are separate milestones; partial population must be reported in performance results.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/area_stream.gd">area stream</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/base_stream_schedule.gd">schedule</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/performance.md">measurement guide</a></p>
+</section>
+<section id="visibility"><h2>Materials and visibility</h2>
+<p>Original alpha, palettes, environment/reflection inputs, water, and texture controllers feed native material variants. Mutable tint, palette, and fade state must reach the intended instance even when GPU resources are shared.</p>
+<p>Server disclosure, creature reveal, authored alpha, view eligibility, and tile fog are distinct. Reveal changes preserve legitimate translucency and reset with the correct entity/model/area lifetime. Reused object IDs cannot revive old reveal state.</p>
+<div class="evidence"><h3>Stock boundary and current limit</h3><p>The tile-fog setter at <code>0x1400a5070</code> feeds visible BSP fade/per-draw state in the pinned original build. Full normal-route LOS/concealment and draw-collected tile-fog acceptance remain open. A collector file or shader parameter alone does not establish activation.</p></div>
+<p>The earlier black-scenery regression exhausted instance-uniform capacity; avoiding inactive tile-fog uniform allocation addressed that specific failure. A missing surface is not automatically intended hiding.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/native_model_material.gd">materials</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/rendering.md">rendering guide</a></p>
+</section>
+<section id="lights"><h2>Lights, shadows, and terrain</h2>
+<p>Enhanced lighting separates input collection, finite-light ranking/history, and publication. The ordinary Core E policy selects the built-in light-input registry. The gameplay composition starts from 32 lights and one point-shadow light unless preferences or explicit choices change them.</p>
+<p>Light eligibility is separate from shadow-map admission. Godot point shadows have a scene-wide map budget, while original-style shadow paths have capability/admission gates. Reusing a ranking or lamp/sun publication requires unchanged relevant view, transform, radius, colour, and lifetime inputs.</p>
+<p>Recent terrain work includes native grass BSP traversal, resident grass state, calm-wind reuse, and narrower moving draw planning. Visual terrain/grass, collision, water, and support-height lookup remain different consumers.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/tools/native-render-configuration.cjs">render configuration</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/focus_lighting.gd">lighting owner</a></p>
+</section>
+<section id="rigs"><h2>Rigs and playback</h2>
+<p>Binary/ASCII models and supermodels feed rigid parts, skins, equipment attachments, and controller tracks. Compatible packed clips and prepared track templates can be shared; active players, blends, clocks, cues, manual overrides, and skins stay private.</p>
+<p>Core E requests native skin publication where its ABI is supported. Combat pose, local hierarchy evaluation, attachments, picking bounds, effects, and shadows can all consume the same pose. Skipping unchanged work needs invalidation covering every writer. Offscreen actors can still have cues, shadows, effects, or clock progress.</p>
+<div class="evidence"><h3>Stock ordering</h3><p><code>Scene::Animate</code> <code>0x1400c5210</code> leads to <code>Gob::Animate</code> <code>0x14004dbd0</code> and hierarchy evaluation <code>0x14004fe90</code>. These addresses describe the pinned original caller/order boundary.</p></div>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/model_rigs.gd">model rigs</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/rig-pipeline/README.md">rig research dossier</a></p>
+</section>
+<section id="particles"><h2>Particles, weather, and effects</h2>
+<p>The gameplay composition uses the CX stream for compiled simulation and batched geometry with pooled particle lighting. Original emitter clocks, random draws, ordering, attachment pose, target/wind, collision, textures, tint, and fog remain inputs.</p>
+<p>The native DLL now includes simulation, records, scene/pose boundaries, geometry/upload support, and other hot-path services. Its original stateless vertex-method description no longer describes the whole library. This path is distinct from the separate GPUParticles3D replacement effort.</p>
+<p>Rain/snow presentation does not alone complete weather lightning, audio, cover, clock, and transition behavior. Verify effect families across start/update/stop, pause, attachment changes, travel, and retirement, with actual enabled settings.</p>
+<p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/particle_stream_group.gd">particle stream</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/native/README.md">native contracts</a></p>
+</section>
+<section id="lifecycle"><h2>Retirement and acceptance</h2>
+<p>Completions must match connection, area generation, catalog, and instance lifetime before publication. Retirement cancels staged work, prevents stale callbacks, and releases private scene/GPU references. Shared immutable resources survive only while identities and references remain valid.</p>
+<p>Use normal entry, complete population, matched camera/settings, and actual views or frame sequences for visual acceptance. Include movement, equipment, reveal, pause, travel, and cleanup. Run unprofiled FPS comparisons separately from attribution. A component/headless pass does not establish complete client parity.</p>
+<p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/rendering.md">detailed rendering</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/performance.md">performance</a> · <a href="storage.html">storage and caching</a></p>
+</section>
+</article>
+    </main>
+    <aside class="page-outline"><nav aria-label="On this page"><p>On this page</p><a href="#scene">Resource to scene</a><a href="#publication">Workers and publication</a><a href="#visibility">Materials and visibility</a><a href="#lights">Lights, shadows, and terrain</a><a href="#rigs">Rigs and playback</a><a href="#particles">Particles, weather, and effects</a><a href="#lifecycle">Retirement and acceptance</a></nav></aside>
+  </div>
+  <footer class="site-footer"><span>NWNAnalog technical wiki</span><a href="index.html#evidence">Evidence and scope</a></footer>
+</body>
+</html>

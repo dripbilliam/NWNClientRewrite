@@ -127,6 +127,10 @@ var map_set_job:=-1
 var map_view:=-1
 var map_tile_queued: Dictionary={}
 var closed:=false
+var spellbook_warmup_released_world := -1
+const SPELLBOOK_ENTRY_ICON_LIMIT := 32
+var spellbook_prime_generation := -1
+var spellbook_prime_actor := -1
 func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-layout.cfg") -> void:
 	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path); art.assets.completed.connect(map_prepared); art.loaded.connect(map_art_ready)
@@ -154,7 +158,11 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	sheet_frame=preload("res://systems/native_character_sheet_frame.gd").new(); add_child(sheet_frame); sheet_frame.configure(sheet,catalog,cache_path,ui.text,ui.inventory.frame_skin,ui.popup_fonts,bool(ui.popup_preferences.largeFont))
 	book=preload("res://systems/server_spellbook.gd").new(); ui.controls.add_child(book); book.setup(layout); book.request.connect(input_request)
 	book.rendered.connect(bind_book_art)
-	book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame); book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book)
+	book_frame=preload("res://systems/native_spellbook_frame.gd").new(); add_child(book_frame)
+	var entry_icon_gate := Callable()
+	if get_tree().has_method("retain_world_diagnostics"):
+		entry_icon_gate=entry_spellbook_warmup_allowed
+	book_frame.configure(book,catalog,cache_path,ui.text,ui.inventory.frame_skin,refresh_book,entry_icon_gate)
 	journal=preload("res://systems/server_journal.gd").new(); ui.controls.add_child(journal); journal.setup(layout); journal.request.connect(input_request)
 	journal_frame=preload("res://systems/native_journal_frame.gd").new(); add_child(journal_frame); journal_frame.configure(self,catalog,cache_path)
 	area_map=preload("res://systems/server_map.gd").new(); ui.controls.add_child(area_map); area_map.setup(layout); area_map.request.connect(input_request)
@@ -215,12 +223,48 @@ func request_rest() -> void:
 		owner_ui.chat.append_message({"system":true,"text":owner_ui.text.raw({"strRef":feedback_ref})})
 	else:
 		command({"kind":"native-rest"})
+func entry_spellbook_warmup_allowed() -> bool:
+	# The live SceneTree owns the currently admitted scene and its world epoch.
+	var client := get_tree()
+	if client==null or not client.has_method("retain_world_diagnostics"): return true
+	var current: Variant=client.get("world")
+	if not current is Node3D or not is_instance_valid(current) or current.get("generation")!=client.get("epoch"): return false
+	var world_id: int=current.get_instance_id()
+	if spellbook_warmup_released_world==world_id: return true
+	# An exhausted or unusable world stream should not strand optional UI work.
+	# Neither readiness path scans desired objects.
+	var terrain: Variant=current.get("terrain")
+	var terrain_failed: bool=is_instance_valid(terrain) and not terrain.diagnostics.get("errors",[]).is_empty()
+	var hard_failure: bool=terrain_failed or not current.stats.errors.is_empty() or current.failed_objects.has(current.controlled_id)
+	var soft_failure: bool=not current.failed_objects.is_empty() or current.base_scenery_unaddressable_omitted \
+		or not current.base_scenery_omitted.is_empty()
+	var control_ready: bool=current.ready_for_control()
+	# A soft failure can appear between disclosures. A drained queue then
+	# proves neither that control is ready nor that initial scene work ended.
+	if (hard_failure or (control_ready and soft_failure)) and current.batches.is_empty() \
+		or control_ready and current.object_visuals_complete():
+		spellbook_warmup_released_world=world_id
+		return true
+	return false
+
+func prime_entry_spellbook_icons() -> void:
+	if closed or generation<0 or actor_id<0 or (spellbook_prime_generation==generation and spellbook_prime_actor==actor_id): return
+	if not is_instance_valid(book_frame) or not book_frame.background_icons_allowed.is_valid() or book.wanted: return
+	var current:=actor()
+	if int(current.get("objectType",0))!=5 or current.get("replicationRemoved",false): return
+	var names: Variant=rules.entry_spellbook_icons(current,book_class,book_level,SPELLBOOK_ENTRY_ICON_LIMIT)
+	if names==null: return
+	spellbook_prime_generation=generation
+	spellbook_prime_actor=actor_id
+	book_frame.prime_entry_icons(names)
+
 func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,header: Dictionary) -> void:
 	var began:=Timing.begin()
 	if epoch!=generation or controlled!=actor_id: rules.party_indicators.reset()
 	retain_replaced_raw_state(raw_objects)
 	Timing.finish("snapshot_ui_desktop_retain_ms",began); began=Timing.begin()
 	if epoch!=generation or area!=area_id or controlled!=actor_id:
+		if is_instance_valid(book_frame): book_frame.retire_entry_icons()
 		if is_instance_valid(quick_chat): quick_chat.dismiss()
 		retire_shortcut_context()
 		sheet_context.clear()
@@ -229,6 +273,7 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		signatures.clear(); family_path.clear(); family_domain=false; radial_stack.clear(); radial_entries.clear(); pending_shortcuts.clear(); map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_definition.clear(); map_set_job=-1; map_view=-1; cancel_target(false)
 	Timing.finish("snapshot_ui_desktop_transient_ms",began); began=Timing.begin()
 	objects=raw_objects; generation=epoch; area_id=area; actor_id=controlled
+	prime_entry_spellbook_icons()
 	if is_instance_valid(quick_chat) and not objects.has(actor_id): quick_chat.dismiss()
 	if preparation.observe(actor(),[generation,area_id,actor_id],Time.get_ticks_msec()): signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
@@ -406,7 +451,7 @@ func _process(_delta: float) -> void:
 		startup_notice.show()
 		if dirty:
 			dirty=false; sync_party()
-		if not quickbar.visible:
+		if quickbar.quickbar_id < 0 or (not quickbar.visible and not quickbar.quickbar_hidden):
 			# Prepare original slot geometry without inventing usable spells.
 			var rows: Array=[]
 			for index in 36: rows.append({"empty":true,"label":"Loading shortcut rules…","enabled":false,"uses":null,"icon":""})
@@ -515,7 +560,7 @@ func panel(id: String) -> void:
 			if sheet.wanted: sheet.close_sheet()
 			else: sheet.open()
 		"spells":
-			if book.wanted: book.close_requested.emit(); book.hide()
+			if book.main_window_wanted(): book.request_window_close()
 			else: book.open()
 		"map":
 			if area_map.wanted: area_map.close_map()
@@ -799,6 +844,16 @@ func assign(index: int,binding: Dictionary) -> void:
 	if index<0 or index>=36: return
 	var button: Dictionary=item_binding(binding) if int(binding.get("type",0))==1 else FeatRadial.binding(int(binding.intParam),int(binding.get("auxiliary",(int(binding.intParam)>>16)&65535))) if int(binding.get("type",0))==4 else binding
 	command({"kind":"native-quickbar-assign","index":index,"button":button})
+func swap_quickbar_slots(source: int, target: int) -> void:
+	if quickbar.quickbar_lock_slots or source == target or source < 0 or target < 0:
+		return
+	if source >= quick_bindings.size() or target >= quick_bindings.size() or source >= 36 or target >= 36:
+		return
+	var source_binding: Dictionary = quick_bindings[source]
+	var target_binding: Dictionary = quick_bindings[target]
+	assign(target, source_binding)
+	assign(source, target_binding)
+
 func activate(binding: Dictionary,source_index: int=-1) -> void:
 	if source_index>=0 and (source_index>=quick_bindings.size() or quick_bindings[source_index]!=binding):return
 	var shortcut_index:=source_index if source_index>=0 else quick_bindings.find(binding)
@@ -1085,7 +1140,8 @@ func input_request(message: Dictionary) -> void:
 		"quickbar-clear":
 			if int(message.quickbarId)==quickbar.quickbar_id: assign(int(message.index),{"type":0})
 		"quickbar-move":
-			if int(message.quickbarId)==quickbar.quickbar_id and int(message.sourceIndex)>=0 and int(message.sourceIndex)<quick_bindings.size() and int(message.sourceIndex)!=int(message.index): assign(int(message.index),quick_bindings[int(message.sourceIndex)]); assign(int(message.sourceIndex),{"type":0})
+			if int(message.quickbarId) == quickbar.quickbar_id:
+				swap_quickbar_slots(int(message.sourceIndex), int(message.index))
 		"quickbar-assign":
 			if int(message.viewId)==book.view_id and book.rows.has(int(message.entryId)) and book.rows[int(message.entryId)].canDrag: assign(int(message.index),book.rows[int(message.entryId)].binding)
 		"sheet-assign":
@@ -1157,10 +1213,11 @@ func refresh_players() -> void:
 	serial+=1; var rows: Array=[]
 	rows=players_frame.rows()
 	players.receive({"kind":"players-view","viewId":serial,"rows":rows})
-func refresh_map(force: bool=false) -> void:
+func refresh_map(reopening: bool=false) -> void:
 	var area: Dictionary=state.get("area",{}); var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	var area_changed:=changed("map-area",[area_id,area.get("width",0),area.get("height",0),area.get("tileset",""),area.get("tiles",[])])
-	if force or area_changed:
+	var rebuild: bool=area_changed or area_map.view_id<0
+	if rebuild:
 		map_jobs.clear(); map_queue.clear(); map_tile_queued.clear(); map_set_job=-1; map_definition.clear()
 		serial+=1; map_view=serial; map_cells=[]
 		for tile in area.get("tiles",[]): map_cells.append(map_cells.size())
@@ -1168,15 +1225,26 @@ func refresh_map(force: bool=false) -> void:
 		area_map.receive({"kind":"map-view","viewId":map_view,"width":int(area.get("width",0)),"height":int(area.get("height",0)),"cells":map_cells,"controls":controls})
 		for definition in [["pin","CTL_MAP_PIN","up"],["hilite","CTL_MAP_PIN","hilite"],["down","CTL_MAP_PIN","down"],["player","CTL_MAP_XMARKER","up"]]:
 			map_queue.append({"index":controls[definition[0]],"model":definition[1],"clip":definition[2],"overrides":{},"turn":0})
-		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 		signatures.erase("map-exploration")
+	elif reopening:
+		# A fresh input lifetime leaves the area's prepared tiles and layout intact.
+		serial+=1; map_view=serial; area_map.view_id=map_view
+	if (rebuild or reopening) and map_set_job<0 and map_definition.is_empty():
+		map_set_job=art.assets.request(str(area.get("tileset","")),2013,"bytes")
 	var pins:=map_pins(area,exploration)
 	if changed("map-exploration",[exploration,pins]):
-		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins}); prepare_map_level(map_frame.level)
-	var pose: Array=actor().get("replicated",{}).get("position",[])
-	if pose.size()==3:
-		var board=area_map.board; board.point=map_point(pose,area)
-		var direction: Vector3=preload("res://systems/network_motion.gd").facing(actor().get("replicated",{}).get("orientation",[0,1,0]))
+		var exploration_changed: bool=area_map.board.explored!=exploration
+		area_map.receive({"kind":"map-state","viewId":map_view,"explored":exploration,"pins":pins})
+		if exploration_changed: prepare_map_level(map_frame.level)
+	refresh_map_marker()
+
+func refresh_map_marker() -> void:
+	var received: Dictionary = actor().get("replicated", {})
+	var pose: Array = received.get("position", [])
+	if pose.size() == 3:
+		var board = area_map.board
+		board.point = map_point(pose, state.get("area", {}))
+		var direction: Vector3=preload("res://systems/network_motion.gd").facing(received.get("orientation",[0,1,0]))
 		board.heading=rad_to_deg(atan2(-direction.x,direction.y))
 		board.queue_redraw()
 func map_point(position: Array,area: Dictionary) -> Array:
@@ -1200,13 +1268,13 @@ func map_pins(area: Dictionary,explored: Array) -> Array:
 		result.append({"key":key,"type":entry.type,"reference":entry.reference,"viewId":map_view,"scope":[generation,area_id,actor_id],"position":position.duplicate(),"text":owner_ui.text.raw(source),"visible":visible,"point":map_point(position,area),"rich":owner_ui.text.rich(source,actor_id)})
 	return map_frame.apply_overlays(result) if is_instance_valid(map_frame) else result
 func map_prepared(id: int,result: Dictionary) -> void:
-	if closed or id!=map_set_job or not area_map.wanted or area_map.view_id!=map_view: return
+	if closed or id!=map_set_job or area_map.view_id!=map_view: return
 	map_set_job=-1
 	if not str(result.error).is_empty(): area_map.note.text="Map artwork unavailable: "+str(result.error); return
 	map_definition=preload("res://systems/native_data/area_definition.gd").new().parse_set(result.bytes.get_string_from_utf8())
 	prepare_map_level(map_frame.level)
 func prepare_map_level(level: int) -> void:
-	if map_definition.is_empty() or not area_map.wanted or level<0 or level>2: return
+	if map_definition.is_empty() or area_map.view_id!=map_view or level<0 or level>2: return
 	var area: Dictionary=state.get("area",{}); var tiles: Array=map_definition.get("tiles",[])
 	var exploration: Array=actor().get("playerState",{}).get("mapExploration",{}).get(str(area_id),[])
 	for index in area.get("tiles",[]).size():
@@ -1224,18 +1292,18 @@ func pump_map_art() -> void:
 		var job: Dictionary=map_queue.pop_front(); var key: String=art.request_model(str(job.model),str(job.clip),job.overrides,int(job.turn))
 		if key.is_empty(): area_map.note.text="Some installed map artwork could not be loaded."; continue
 		if not map_jobs.has(key): map_jobs[key]=[]
-		map_jobs[key].append({"view":map_view,"index":job.index,"bank":int(job.get("bank",-1))})
+		map_jobs[key].append({"index":job.index,"bank":int(job.get("bank",-1))})
 		if art.textures.has(key): map_art_ready(key,art.textures[key],art.bounds.get(key,{}))
 func map_art_ready(key: String,texture: Texture2D,bounds: Dictionary) -> void:
-	if closed or not map_jobs.has(key) or bounds.is_empty(): return
+	if closed or area_map.view_id!=map_view or not map_jobs.has(key) or bounds.is_empty(): return
+	# Jobs belong to the area's tile data. A fresh input lifetime can reuse them.
 	for job in map_jobs[key]:
-		if area_map.wanted and int(job.view)==area_map.view_id:
-			var image: Dictionary={"texture":texture,"min":bounds.min,"max":bounds.max}; var bank:=int(job.get("bank",-1))
-			if bank>=0:
-				var pixels: int=preload("res://systems/native_data/area_map_layout.gd").PIXELS[bank]
-				if not area_map.board.tile_banks.has(pixels): area_map.board.tile_banks[pixels]={}
-				area_map.board.tile_banks[pixels][int(job.index)]=image
-			if bank in [-1,1]: area_map.board.art[int(job.index)]=image
+		var image: Dictionary={"texture":texture,"min":bounds.min,"max":bounds.max}; var bank:=int(job.get("bank",-1))
+		if bank>=0:
+			var pixels: int=preload("res://systems/native_data/area_map_layout.gd").PIXELS[bank]
+			if not area_map.board.tile_banks.has(pixels): area_map.board.tile_banks[pixels]={}
+			area_map.board.tile_banks[pixels][int(job.index)]=image
+		if bank in [-1,1]: area_map.board.art[int(job.index)]=image
 	map_jobs.erase(key); area_map.board.queue_redraw()
 func entry(slot: int,label: String,action: String,icon: String="",extra: Dictionary={}) -> Dictionary:
 	var value:={"slot":slot,"label":label,"action":action,"icon":icon,"submenu":extra.has("children") or extra.has("menu"),"disabled":false,"canDrag":extra.has("binding"),"uses":null}; value.merge(extra,true); return value
@@ -1435,6 +1503,7 @@ func ensure_ability_tables() -> bool:
 	return ability_tables_pending.is_empty()
 func ability_table_ready() -> void:
 	dirty=true
+	prime_entry_spellbook_icons()
 	if radial.active and not radial_stack.is_empty() and (str(radial_stack[-1].get("kind","")).begins_with("spell-") or str(radial_stack[-1].get("kind","")) in ["abilities","class-abilities","ability-classes"]):
 		show_radial(radial_stack[-1])
 func class_ability_entry(descriptor: Dictionary,slot: int) -> Dictionary:
@@ -1648,8 +1717,9 @@ func radial_select(message: Dictionary) -> void:
 			"rest": request_rest()
 			"examine":
 				var selected_object: Dictionary=objects.get(radial_target,{})
+				var selected_type: Variant=selected_object.get("objectType")
 				if (selected_object.get("id") == radial_target and selected_object.get("areaId") == area_id
-						and selected_object.get("objectType") in [5,6,7,9,10]
+						and CreatureRadial.integer(selected_type,10) and int(selected_type) in [5,6,7,9,10]
 						and not selected_object.get("replicationRemoved",false) and not selected_object.get("destroyed",false)):
 					command({"kind":"examine","targetId":radial_target})
 			"interact": command({"kind":"interact","targetId":radial_target,"action":item.interaction})
@@ -1700,7 +1770,8 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(book_frame) and book_frame.layout_ready and book_frame.blocks_pointer(point): return true
 	if is_instance_valid(journal_frame) and journal_frame.blocks_pointer(point): return true
 	if action_queue.blocks_pointer(point) or party.blocks_pointer(point) or buffs.blocks_pointer(point) or radial.blocks_pointer(point): return true
-	for view in [quickbar,sheet,book,journal,area_map,players,level_up]:
+	if quickbar.blocks_pointer(point): return true
+	for view in [sheet,book,journal,area_map,players,level_up]:
 		if view.visible and view.get_global_rect().has_point(point): return true
 	return false
 func _unhandled_key_input(event: InputEvent) -> void:

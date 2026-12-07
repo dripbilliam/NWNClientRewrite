@@ -11,6 +11,7 @@ var failure:=""
 var last_noise_draws:=0
 var point_count:=0
 var grass_batch_available := false
+var _typed_grass_surface_available := false
 var area_signature: Array=[]
 var parameters: Dictionary={}
 var stats:={"added":0,"expired":0,"frames":0,"samples":0,"peak_records":0}
@@ -33,6 +34,7 @@ func _ready() -> void:
 	if not accept(result): return
 	token=int(native_owner.call("dispatch",6,{}))
 	grass_batch_available = native_owner.call("dispatch",12,{}) == 1
+	_typed_grass_surface_available = grass_batch_available and native_owner.has_method(&"advance_grass_surface")
 func accept(value: Dictionary,sync_rng: bool=true) -> bool:
 	if value.has("error"): failure=str(value.error); return false
 	if sync_rng and value.has("seed"):
@@ -79,14 +81,30 @@ func grass_sampling_available() -> bool:
 	if closed or native_owner == null or not failure.is_empty(): return false
 	var sample: Variant = native_owner.call("dispatch", 10, {"position": [0.0, 0.0, 0.0], "factor": 1.0})
 	return sample is Array and sample.size() == 3
-func advance_grass_positions(positions: PackedVector3Array, mode: int, delta: float, height: float, magnitude: float) -> Dictionary:
+func advance_grass_positions(positions: PackedByteArray, vertex_count: int, mode: int, delta: float, height: float, magnitude: float,
+		compact_publication: bool = false) -> Dictionary:
 	if not grass_batch_available or closed or native_owner == null:
 		return {}
-	var result: Variant = native_owner.call("dispatch", 12, {"positions":positions.to_byte_array(),
-		"mode":mode,"delta":delta,"height":height,"magnitude":magnitude})
+	var request := {"positions":positions,"mode":mode,"delta":delta,"height":height,"magnitude":magnitude}
+	if compact_publication:
+		request["compact_publication"] = true
+	var result: Variant = native_owner.call("dispatch", 12, request)
 	if not result is Dictionary or result.has("error"):
 		return {}
-	stats.samples += int(positions.size() / 6.0)
+	stats.samples += int(vertex_count / 6.0)
+	return result
+
+func advance_grass_surface(positions: PackedByteArray, vertex_count: int, mode: int,
+		delta: float, height: float, magnitude: float) -> Variant:
+	if not grass_batch_available or closed or native_owner == null:
+		return null
+	if not _typed_grass_surface_available:
+		var result := advance_grass_positions(positions, vertex_count, mode, delta, height, magnitude, true)
+		return true if result.get("unchanged", false) == true else result
+	var result: Variant = native_owner.call(&"advance_grass_surface", positions, mode, delta, height, magnitude)
+	if result == null:
+		return null
+	stats.samples += int(vertex_count / 6.0)
 	return result
 
 func grass_ambient_magnitude() -> float:

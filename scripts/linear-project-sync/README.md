@@ -1,8 +1,8 @@
 # Linear → GitHub Issues and Projects sync
 
-Mirrors the NWNAnalog Linear project into [NWNClientRewrite Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) and [project board 3](https://github.com/users/dripbilliam/projects/3). The Action runs every five minutes (`2-59/5 * * * *`). Linear remains authoritative and is never modified. Runtime code is isolated here, has no npm dependencies, and requires Node.js 22 or later.
+Mirrors the NWNAnalog Linear project into [NWNClientRewrite Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) and [project board 3](https://github.com/users/dripbilliam/projects/3). The scheduled GitHub workflow was retired. This utility remains available for deliberate local use. Linear remains authoritative and is never modified. Runtime code is isolated here, has no npm dependencies, and requires Node.js 22 or later.
 
-The owner-approved deployment publishes all scoped tickets, including archived tickets, with full description prose: `PUBLICATION_MODE=all`, `DESCRIPTION_MODE=full`, `PUBLISH_ARCHIVED_ISSUES=true`. Comments, attachments, embedded media, execution logs and recognized agent-note sections remain excluded. Credentials block publication. Treat mirrored titles and descriptions as public.
+The former scheduled workflow published all scoped tickets, including archived tickets, with full description prose using `PUBLICATION_MODE=all`, `DESCRIPTION_MODE=full`, `PUBLISH_ARCHIVED_ISSUES=true`. Comments, attachments, embedded media, execution logs and recognized agent-note sections remain excluded. Credentials block publication. Treat mirrored titles and descriptions as public.
 
 ## Import and ongoing updates
 
@@ -15,7 +15,7 @@ The owner-approved deployment publishes all scoped tickets, including archived t
 5. Add missing issue links to the board, restore eligible archived items, and apply the mapped Linear column.
 6. Remove an old managed draft only after the replacement issue, issue state, board link and board status have succeeded.
 
-Unchanged tickets receive no writes. New Linear tickets are imported automatically. Existing issue numbers, comments, manually applied labels, assignees and milestones are preserved. This sync owns the title, body and open/closed state of UUID-marked issues; manual body edits are replaced by Linear on the next run. Unmanaged issues, PRs and unrelated drafts stay untouched.
+Unchanged tickets receive no writes. A manual sync can import new Linear tickets. Existing issue numbers, comments, manually applied labels, assignees and milestones are preserved. This sync owns the title, body and open/closed state of UUID-marked issues; manual body edits are replaced by Linear on the next run. Unmanaged issues, PRs and unrelated drafts stay untouched.
 
 An interrupted import resumes from the UUID. Lost create/link responses are reconciled by re-enumeration, never blindly repeated. Write failures stop the run and preserve any not-yet-replaced drafts. Duplicate/malformed markers require operator review; conflicting tickets are not duplicated or automatically deleted.
 
@@ -29,15 +29,15 @@ Keep `SYNC_NAMESPACE` stable. Removing a marker makes an issue unmanaged. Do not
 
 ## Credentials and permissions
 
-Credentials are supplied only to the sync step:
+Set these credentials in the local environment.
 
 | Credential | Purpose |
 | --- | --- |
-| `LINEAR_API_KEY` repository secret | Read the selected Linear scope |
-| `GH_PROJECT_TOKEN` repository secret | Manage the user-owned Project; existing `GM_PROJECT_TOKEN` is a compatibility alias |
-| Automatic Actions `GITHUB_TOKEN`, exposed as `GH_ISSUE_TOKEN` | Create/update repository issues; the sync job grants `issues: write` and `contents: read` |
+| `LINEAR_API_KEY` | Read the selected Linear scope |
+| `GH_PROJECT_TOKEN` | Manage the user-owned Project; existing `GM_PROJECT_TOKEN` is a compatibility alias |
+| `GH_ISSUE_TOKEN` | Create or update repository issues |
 
-No new repository secret is needed for issue mirroring in Actions. The Project token needs `project` access and read access to the linked public issues; repository writes use the separate short-lived Actions token. The test job is read-only and receives no sync secrets. Push and pull-request runs only test.
+The Project token needs `project` access and read access to linked public issues. The issue token needs Issues read/write access to the selected repository.
 
 For local issue mode, set `GH_ISSUE_TOKEN` to a token with Issues read/write access to the selected repository. Store credentials in ignored `.env`, never in source, issue bodies, variables or logs. Provider payloads and credentials are redacted from errors.
 
@@ -45,9 +45,9 @@ References: [GitHub Project authentication](https://docs.github.com/en/issues/pl
 
 ## Configuration
 
-The workflow sets `SYNC_TARGET=issues` and `GH_ISSUE_REPOSITORY=${{ github.repository }}`. The library's legacy default `SYNC_TARGET=drafts` remains for separate draft-only deployments and does not request a repository token.
+For issue mirroring, set `SYNC_TARGET=issues` and `GH_ISSUE_REPOSITORY` to the target repository. The library's legacy default `SYNC_TARGET=drafts` remains for separate draft-only deployments and does not request a repository token.
 
-Repository Actions variables:
+Environment variables:
 
 | Variable | Current deployment / default |
 | --- | --- |
@@ -56,7 +56,6 @@ Repository Actions variables:
 | `GH_PROJECT_OWNER` | `dripbilliam` |
 | `GH_PROJECT_OWNER_TYPE` | `user`; `organization` also supported |
 | `GH_PROJECT_NUMBER` | `3` |
-| `LINEAR_SYNC_ENABLED` | `true` enables scheduled/live publication |
 | `SYNC_NAMESPACE` | `nwnanalog-public-roadmap` |
 | `PUBLICATION_MODE` | Current `all`; library default `label` |
 | `LINEAR_PUBLIC_LABEL` | `public`, used in label-only mode |
@@ -104,25 +103,10 @@ Missing/ambiguous approved blocks yield title-only descriptions. API tokens, pri
 
 ## Run and validate
 
-The current deployment is owner-authorized for live publication. Import or reconcile immediately with:
+For local use, copy `.env.example` to ignored `.env`, configure source UUIDs and credentials, then preview the changes.
 
 ```powershell
-gh workflow run linear-project-sync.yml -f dry_run=false
+node --env-file=scripts/linear-project-sync/.env scripts/linear-project-sync/cli.mjs --dry-run
 ```
 
-Manual dispatch defaults to live mode. `dry_run=true` remains an optional preview; it is not required before an authorized live import. Automatic runs use the same issue/board sync every five minutes. A single concurrency group serializes runs, does not cancel an in-flight import, and has a 15-minute sync timeout. Mutations are spaced by at least one second per API client. GitHub can delay/drop scheduled invocations; the cron frequency is not a delivery guarantee.
-
-For local use, copy `.env.example` to ignored `.env`, configure source UUID(s) and credentials, then run:
-
-```powershell
-node --env-file=scripts/linear-project-sync/.env scripts/linear-project-sync/cli.mjs --apply
-node --test scripts/linear-project-sync/sync.test.mjs scripts/linear-project-sync/api.test.mjs scripts/linear-project-sync/issues.test.mjs
-```
-
-Exactly one of `--apply` or `--dry-run` is required. Unit tests use mocked providers; no credentials, network, game installation or npm install is needed. Tests cover import, draft replacement, unchanged reruns, close/reopen states, partial writes, lost responses, duplicate markers, privacy filters and pagination.
-
-Advanced options in `.env.example`: page size 50 (max 100), page cap 1000, query retries 4, request timeout 30 seconds. Provider/rate-limit failures stop safely for the next run. Creates are never blindly retried; clientMutationId is not a uniqueness guarantee. Keep one writer per namespace/project: Actions concurrency cannot serialize unrelated external/local writers.
-
-Summary output counts created/updated/unchanged issues, linked board items, migrated drafts, skips, failures and retirement actions. Titles/descriptions are never logged. Set `LINEAR_SYNC_ENABLED=false` or disable the workflow to stop scheduled publication; existing issues/cards remain.
-
-API references: [Linear GraphQL](https://linear.app/developers/graphql), [pagination](https://linear.app/developers/pagination), [GitHub Issues](https://docs.github.com/en/graphql/reference/issues), [GitHub Projects](https://docs.github.com/en/graphql/reference/projects). Issue mode uses createIssue, updateIssue, closeIssue, reopenIssue and addProjectV2ItemById. Legacy draft mode uses addProjectV2DraftIssue/updateProjectV2DraftIssue. Both use updateProjectV2ItemFieldValue, unarchiveProjectV2Item and deleteProjectV2Item for board management.
+Use `--apply` in place of `--dry-run` for an explicitly approved live sync. Either mode runs only when invoked. Local unit-test files, when available, exercise mocked providers without credentials.

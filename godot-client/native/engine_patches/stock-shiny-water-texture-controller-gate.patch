@@ -1,0 +1,92 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+--- a/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
++++ b/servers/rendering/renderer_rd/forward_clustered/cycle_normal_registry.h
+@@ -198,7 +198,8 @@
+ 	RID repeated;
+ };
+ 
+-inline DrawSets draw_sets(const void *material, RID ordinary_set, uint64_t frame, float elapsed, uint32_t repeat) {
++template <typename ShouldAdvance>
++inline DrawSets draw_sets(const void *material, RID ordinary_set, uint64_t frame, float elapsed, uint32_t repeat, ShouldAdvance p_should_advance) {
+ 	const MaterialUse *use = materials.getptr(reinterpret_cast<uintptr_t>(material));
+ 	if (!use || use->base_set != ordinary_set || use->sets.is_empty()) {
+ 		return { ordinary_set, ordinary_set };
+@@ -208,7 +209,7 @@
+ 		return { ordinary_set, ordinary_set };
+ 	}
+ 	RenderingDevice *device = RD::get_singleton();
+-	if (!global_enabled) {
++	if (!global_enabled || !p_should_advance(use->slot)) {
+ 		const RID frozen = use->sets[owner->clock.tid];
+ 		return device->uniform_set_is_valid(frozen) ? DrawSets{ frozen, frozen } : DrawSets{ ordinary_set, ordinary_set };
+ 	}
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -48,6 +48,20 @@
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
++static bool stock_shiny_water_primary_sampler(const RenderGeometryInstance *p_instance, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_layout, int p_slot) {
++	if (NwnStockWaterCopy::phase(p_instance) != NwnStockWaterCopy::WATER) {
++		return false;
++	}
++	int slot = 0;
++	for (const auto &texture : p_layout) {
++		if (slot == p_slot) {
++			return texture.name == SNAME("nwn_water_primary");
++		}
++		slot += MAX(1, texture.array_size);
++	}
++	return false;
++}
++
+ #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
+ 
+ #define FADE_ALPHA_PASS_THRESHOLD 0.999
+@@ -638,8 +652,18 @@
+ 			const bool eligible = p_pass_mode == PASS_MODE_COLOR && (p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0 &&
+ 					!emulate_point_size && !indirect && surf->owner->instance_count == 1 &&
+ 					(surf->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0;
+-			if (eligible && pending && StockArturo::find_slot(surf->material)) {
+-				draw = StockArturo::plan_draws(surf->material, material_uniform_set, RSG::rasterizer->get_frame_number(), float(time_step), count);
++			const StockArturo::Slot *arturo = eligible && pending ? StockArturo::find_slot(surf->material) : nullptr;
++			if (arturo) {
++				if (stock_shiny_water_primary_sampler(surf->owner, *arturo->layout, arturo->index)) {
++					// Stock shiny water binds the current image without invoking its texture controller.
++					if (arturo->ordinary == material_uniform_set) {
++						StockArturo::Owner *owner = StockArturo::owners.getptr(arturo->texture);
++						const RID current = StockArturo::sample_revision(*arturo, *owner, device->get_frames_drawn());
++						draw = { current, current, count };
++					}
++				} else {
++					draw = StockArturo::plan_draws(surf->material, material_uniform_set, RSG::rasterizer->get_frame_number(), float(time_step), count);
++				}
+ 			} else if (eligible) {
+ 				// Frozen Arturo bindings were prepared before entering a draw list.
+ 				if (!StockCycleNormal::global_enabled && !StockArturo::owners.is_empty()) {
+@@ -648,7 +672,8 @@
+ 				}
+ 				if (draw.before == material_uniform_set && !StockCycleNormal::owners.is_empty()) {
+ 					const auto sets = StockCycleNormal::draw_sets(static_cast<const RendererRD::MaterialStorage::MaterialData *>(surf->material), material_uniform_set,
+-							RSG::rasterizer->get_frame_number(), float(time_step), element_info.repeat);
++							RSG::rasterizer->get_frame_number(), float(time_step), element_info.repeat,
++							[&](int p_slot) { return !stock_shiny_water_primary_sampler(surf->owner, surf->shader->texture_uniforms, p_slot); });
+ 					draw = { sets.first, sets.repeated, sets.first != sets.repeated && count > 1 ? 1u : count };
+ 				}
+ 			}
+@@ -744,8 +769,12 @@
+ 			(p_params->color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) == 0) {
+ 		for (int index = 0; index < p_params->element_count; index++) {
+ 			const GeometryInstanceSurfaceDataCache *surface = p_params->elements[index];
+-			if (surface->owner->instance_count == 1 && (surface->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == 0 &&
+-					StockArturo::find_slot(surface->material)) {
++			if (surface->owner->instance_count != 1 || (surface->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) != 0) {
++				continue;
++			}
++			const StockArturo::Slot *arturo = StockArturo::find_slot(surface->material);
++			if (arturo && (!stock_shiny_water_primary_sampler(surface->owner, *arturo->layout, arturo->index) ||
++								  StockArturo::owners.getptr(arturo->texture)->active >= 0)) {
+ 				const StockArturo::PendingList pending{ p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region };
+ 				const StockArturo::PendingScope scoped(pending);
+ 				StockArturo::prepared_lists++;

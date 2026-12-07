@@ -2,6 +2,8 @@ extends "res://systems/draggable_panel.gd"
 
 signal request(message: Dictionary)
 signal menu_requested(entry_id: int, point: Vector2)
+signal presentation_status(phase: StringName)
+signal backpack_search_changed(query: String)
 const Slot = preload("res://systems/inventory_slot.gd")
 const DialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const Repository = preload("res://systems/inventory_repository.gd")
@@ -23,6 +25,9 @@ var scene_icon_sealed:=false
 var scene_icon_failure:=""
 var view_id := -1
 var wanted := false
+var retain_backpack_on_close := false
+var retained_backpack := false
+var backpack_reopen_pending := false
 var window_host: Node
 var changing_visibility_parent := false
 var native_icon_gate := false
@@ -68,16 +73,177 @@ var item_count_font_options
 func bind_item_count_font(label: Label) -> void:
 	if not is_instance_valid(native_frame) or not is_instance_valid(item_count_font_options): return
 	var high_resolution := bool(item_count_font_options.values.get(DialogFont.KEY,DialogFont.DEFAULT))
+	native_frame.fonts.track_item_count(label)
 	native_frame.fonts.bind(label,DialogFont.font_name(high_resolution))
 
 func unbind_item_count_font(label: Label) -> void:
-	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.unbind(label)
+	if is_instance_valid(native_frame) and is_instance_valid(item_count_font_options): native_frame.fonts.untrack_item_count(label)
 var gold_owner
 var barter_owner
 var item_tooltips
 var structural_key: Variant=null
 var equipment_controls: Dictionary={}
 var repository_controls: Dictionary={}
+var backpack_search_enabled := false
+var backpack_search_query := ""
+var backpack_search_row: HBoxContainer
+var backpack_search_input: LineEdit
+var backpack_search_status: Label
+var backpack_search_tabs: Array[Label] = []
+var backpack_search_results: Array = []
+var backpack_search_matches: Dictionary = {}
+var backpack_search_counts := PackedInt32Array([0, 0, 0, 0, 0, 0])
+var backpack_search_pages: Dictionary = {}
+var backpack_search_checking := false
+var backpack_search_selected := -1
+var backpack_search_stock_heading_width := -1.0
+
+func set_backpack_search_enabled(enabled: bool) -> void:
+	if backpack_search_enabled == enabled: return
+	backpack_search_enabled = enabled
+	if enabled and not is_instance_valid(backpack_search_row):
+		backpack_search_row = HBoxContainer.new()
+		backpack_search_row.add_theme_constant_override("separation", 4)
+		title_bar.add_child(backpack_search_row)
+		title_bar.move_child(backpack_search_row, close_button.get_index())
+		backpack_search_input = LineEdit.new()
+		backpack_search_input.placeholder_text = "Search items"
+		backpack_search_input.tooltip_text = "Search all backpack pages by item name. Enter jumps to the next match."
+		backpack_search_input.max_length = 80
+		backpack_search_input.clear_button_enabled = true
+		backpack_search_input.keep_editing_on_text_submit = true
+		backpack_search_input.custom_minimum_size.x = 100
+		backpack_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		backpack_search_input.add_theme_font_size_override("font_size", 12)
+		backpack_search_row.add_child(backpack_search_input)
+		backpack_search_input.text_changed.connect(_edit_backpack_search)
+		backpack_search_input.text_submitted.connect(func(_text: String): _jump_to_backpack_match())
+		backpack_search_input.gui_input.connect(func(event: InputEvent):
+			if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				backpack_search_input.release_focus()
+				get_viewport().set_input_as_handled())
+		backpack_search_status = Label.new()
+		backpack_search_status.add_theme_font_size_override("font_size", 10)
+		backpack_search_row.add_child(backpack_search_status)
+		for tab: Button in pages:
+			var count := Label.new()
+			count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			count.add_theme_font_size_override("font_size", 11)
+			count.add_theme_color_override("font_outline_color", Color.BLACK)
+			count.add_theme_constant_override("outline_size", 3)
+			tab.add_child(count)
+			count.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			backpack_search_tabs.append(count)
+	if not enabled: _clear_backpack_search()
+	_layout_backpack_search()
+	_apply_backpack_search_style()
+
+func _edit_backpack_search(value: String) -> void:
+	var query := value.strip_edges().to_lower()
+	if query == backpack_search_query: return
+	backpack_search_query = query
+	backpack_search_selected = -1
+	backpack_search_changed.emit(query)
+
+func _clear_backpack_search() -> void:
+	if is_instance_valid(backpack_search_input):
+		backpack_search_input.release_focus()
+		backpack_search_input.clear()
+	_edit_backpack_search("")
+	update_backpack_search([], {}, false)
+
+func _layout_backpack_search() -> void:
+	if not is_instance_valid(backpack_search_row): return
+	var shown: bool = backpack_search_enabled and not bool(state.get("store", {}).get("open", false))
+	var frame_ready: bool = native_frame != null and native_frame.layout_ready
+	var combined := is_instance_valid(overview) and overview.visible
+	var parent: Control = overview.header if combined else native_frame.stage if frame_ready else title_bar
+	if backpack_search_row.get_parent() != parent:
+		backpack_search_row.reparent(parent, false)
+		if not frame_ready and not combined: title_bar.move_child(backpack_search_row, close_button.get_index())
+	if frame_ready:
+		if backpack_search_stock_heading_width < 0.0:
+			backpack_search_stock_heading_width = heading.size.x
+		if not combined and shown:
+			var right: float = close_button.position.x - 4.0
+			var left := maxf(heading.position.x + 68.0, right - 181.0)
+			backpack_search_row.position = Vector2(left, heading.position.y)
+			backpack_search_row.size = Vector2(maxf(20.0, right - left), 20.0)
+			heading.size.x = maxf(0.0, left - heading.position.x - 4.0)
+		else:
+			heading.size.x = backpack_search_stock_heading_width
+	backpack_search_row.visible = shown
+
+func update_backpack_search(rows: Array, page_receipts: Dictionary, checking: bool) -> void:
+	if not is_instance_valid(backpack_search_row): return
+	backpack_search_results.clear()
+	backpack_search_matches.clear()
+	backpack_search_counts.fill(0)
+	backpack_search_pages = page_receipts.duplicate()
+	backpack_search_checking = checking
+	if not backpack_search_query.is_empty():
+		for row: Dictionary in rows:
+			if not str(row.name).contains(backpack_search_query): continue
+			backpack_search_results.append(row)
+			backpack_search_matches[int(row.id)] = true
+			backpack_search_counts[int(row.page)] += 1
+		if not backpack_search_matches.has(backpack_search_selected): backpack_search_selected = -1
+	_apply_backpack_search_style()
+
+func _jump_to_backpack_match() -> void:
+	if backpack_reopen_pending or backpack_search_results.is_empty(): return
+	var index := 0
+	for i in backpack_search_results.size():
+		if int(backpack_search_results[i].id) == backpack_search_selected:
+			index = (i + 1) % backpack_search_results.size()
+			break
+	var target: Dictionary = backpack_search_results[index]
+	backpack_search_selected = int(target.id)
+	if not has_combined_view() and int(target.page) != int(state.get("page", -1)):
+		_request_page(int(target.page))
+	_apply_backpack_search_style()
+
+func backpack_item_alpha(entry: int) -> float:
+	if not backpack_search_enabled or backpack_search_query.is_empty() or not backpack_search_row.visible: return 1.0
+	if items.get(entry, {}).get("channel") != "R": return 1.0
+	return 1.0 if backpack_search_matches.has(entry) else 0.38
+
+func _apply_backpack_search_style() -> void:
+	if not is_instance_valid(backpack_search_row): return
+	var active := backpack_search_row.visible and not backpack_search_query.is_empty()
+	var confirmed := 0
+	for index in pages.size():
+		var known := bool(backpack_search_pages.get(index, false))
+		if known: confirmed += 1
+		var count := backpack_search_counts[index]
+		var amount := str(count) if known else "?" if count == 0 else "%d+" % count
+		var tab: Button = pages[index]
+		backpack_search_tabs[index].text = amount
+		backpack_search_tabs[index].visible = active
+		var frame_ready: bool = native_frame != null and native_frame.layout_ready
+		if not frame_ready: tab.text = "" if active else str(index + 1)
+		tab.tooltip_text = "Backpack page %d" % (index + 1)
+		if active: tab.tooltip_text += " (%s matches)" % amount
+		if is_instance_valid(overview):
+			overview.page_labels[index].text = "Page %d" % (index + 1) + (" (%s)" % amount if active else "")
+	backpack_search_status.visible = active
+	if active:
+		backpack_search_status.text = "%d+" % backpack_search_results.size() if confirmed < 6 else str(backpack_search_results.size())
+		var summary := "%d of 6 pages confirmed" % confirmed
+		backpack_search_status.tooltip_text = "Checking backpack pages. " + summary if backpack_search_checking else summary
+	var hosts := scene_icon_hosts()
+	for host in hosts: host.begin_batch()
+	for id: int in buttons:
+		var button = buttons[id]
+		if button.row.get("channel") != "R": continue
+		var alpha := backpack_item_alpha(id)
+		if not is_equal_approx(button.modulate.a, alpha):
+			button.modulate.a = alpha
+			if scene_icon_bindings.has(id): position_scene_icon(id)
+		button.set_backpack_search_selected(active and id == backpack_search_selected)
+	for host in hosts: host.end_batch()
 
 func setup(storage: String = "user://native-menu-layout.cfg",window_key: String="inventory") -> void:
 	window_host = get_parent()
@@ -147,6 +313,7 @@ func setup(storage: String = "user://native-menu-layout.cfg",window_key: String=
 		button.text = entry[0]
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func():
+			if backpack_reopen_pending: return
 			if entry[1]=="examine" and native_frame!=null and native_frame.layout_ready:
 				examine_mode=not examine_mode; button.set_pressed_no_signal(examine_mode); return
 			if selected >= 0: operation(selected, entry[1]))
@@ -167,6 +334,7 @@ func _ready() -> void:
 		if is_instance_valid(overview) and overview.is_visible_in_tree(): render())
 
 func reset() -> void:
+	_clear_backpack_search()
 	cancel_item_drag()
 	view_id = -1; selected = -1; wanted = false
 	examine_mode=false
@@ -198,6 +366,23 @@ func wipe(node: Node) -> void:
 func has_combined_view() -> bool:
 	return combined_backpack and view_id>=0 and state.get("combinedBackpack",false)
 
+func can_retain_backpack() -> bool:
+	return retain_backpack_on_close and visible and view_id >= 0 and scene_icon_sealed \
+		and not state.get("combinedBackpack", false) and not state.get("store", {}).get("open", false) \
+		and int(state.get("container", {}).get("ownerId", 2130706432)) == 2130706432 \
+		and (native_frame == null or native_frame.layout_ready) \
+		and scene_icon_failure.is_empty() and is_instance_valid(scene_host) and scene_host.presentation_ready()
+
+func show_retained_backpack() -> bool:
+	if not retained_backpack or not is_instance_valid(scene_host) or not scene_host.presentation_ready(): return false
+	backpack_reopen_pending = true
+	show()
+	move_to_front()
+	return true
+
+func discard_retained_backpack() -> void:
+	if retained_backpack: retire_scene_icons()
+
 func set_visibility_parent(parent: Control) -> void:
 	if parent == get_parent(): return
 	# A GUI reveal changes presentation without ending the inventory lifetime.
@@ -207,30 +392,47 @@ func set_visibility_parent(parent: Control) -> void:
 
 func open() -> void:
 	wanted = true
+	presentation_status.emit(&"open")
 	if not native_icon_gate: show(); move_to_front()
-	if not has_combined_view(): notice.text = "Waiting for server inventory…"
+	if not has_combined_view() and not retained_backpack: notice.text = "Waiting for server inventory…"
 	request.emit({"kind": "inventory-open"})
 
 func present_received(opened: bool) -> void:
 	# Server13/1 is a visibility instruction, not a user input to echo back.
-	wanted=opened
-	if opened and not native_icon_gate:show();move_to_front()
-	else:
-		if not opened:
-			cancel_item_drag()
-			retire_scene_icons()
-			if is_instance_valid(loot_window): loot_window.hide()
-		examine_mode=false;hide()
+	var changed := wanted != opened
+	wanted = opened
+	if changed: presentation_status.emit(&"server-open" if opened else &"server-close")
+	if changed and not opened: _clear_backpack_search()
+	if opened:
+		if changed: discard_retained_backpack()
+		# A server refresh can arrive while a complete view is already on screen.
+		# Preserve that view while any replacement waits for its icon bindings.
+		if not native_icon_gate:
+			show()
+			move_to_front()
+		elif not visible:
+			try_admit_scene_icons()
+		return
+	cancel_item_drag()
+	retire_scene_icons()
+	if is_instance_valid(loot_window): loot_window.hide()
+	examine_mode = false
+	hide()
 
 func close_inventory() -> void:
+	presentation_status.emit(&"close")
+	_clear_backpack_search()
 	cancel_item_drag()
 	examine_mode=false
 	blocked_container_serial = int(state.get("container", {}).get("serial", -1))
 	blocked_store_generation = int(state.get("store", {}).get("generation", -1))
 	if is_instance_valid(store_panel): store_panel.hide()
 	if is_instance_valid(loot_window) and loot_window.floating: loot_window.hide()
+	retained_backpack = can_retain_backpack()
+	if retained_backpack: item_controls.examine.set_pressed_no_signal(false)
+	backpack_reopen_pending = false
 	wanted = false
-	if not has_combined_view(): retire_scene_icons()
+	if not has_combined_view() and not retained_backpack: retire_scene_icons()
 	hide()
 	request.emit({"kind": "inventory-close"})
 
@@ -253,6 +455,7 @@ func receive(message: Dictionary) -> void:
 				wanted = true
 				if not native_icon_gate: show(); move_to_front()
 			var drag:=active_item_drag()
+			retained_backpack = false
 			var retain_drag: bool=not drag.is_empty() and int(drag.viewId)==view_id and int(drag.entryId)==int(message.get("dragEntry",-1))
 			if not drag.is_empty() and not retain_drag: cancel_item_drag()
 			var selected_item: int = int(items[selected].itemId) if items.has(selected) else -1
@@ -321,11 +524,16 @@ func _set_overview(active: bool) -> void:
 			window_column.show()
 			size=custom_minimum_size
 
+func equipment_layout(fallback: Array) -> Array:
+	var rows: Array = native_equipment.rows(creature_slots) if native_equipment != null and native_equipment.layout_ready else fallback
+	if creature_slots: return rows
+	return rows.filter(func(row: Dictionary) -> bool: return int(row.slot) < 16384)
+
 func render() -> void:
 	if state.is_empty(): return
 	var show_overview: bool=state.get("combinedBackpack",false)
 	_set_overview(show_overview)
-	var layouts: Array=native_equipment.rows(creature_slots) if native_equipment!=null and native_equipment.layout_ready else state.layout
+	var layouts := equipment_layout(state.layout)
 	# Backpack page changes replace repository slots below; equipment and frame
 	# controls retain the same structure and need no full-panel rebuild.
 	var container: Dictionary = state.get("container", {})
@@ -354,7 +562,6 @@ func render() -> void:
 	container_page.text = "%s / %s" % [int(container.get("page", 0)) + 1, int(container.get("pageCount", 1))]
 	for key in ["previous", "next"]: container_controls[key].disabled = int(container.get("pageCount", 1)) <= 1
 	for layout in layouts:
-		if int(layout.slot) >= 16384 and not creature_slots: continue
 		var item := {}
 		for value in items.values():
 			if value.channel == "I" and int(value.slot) == int(layout.slot): item = value; break
@@ -426,6 +633,9 @@ func render() -> void:
 		overview.synchronize()
 		_resize_overview()
 	elif native_frame!=null: native_frame.refresh()
+	if backpack_search_enabled:
+		_layout_backpack_search()
+		_apply_backpack_search_style()
 	if not item_commands_enabled:
 		for control in item_controls.values():control.disabled=true
 		notice.text=""
@@ -519,6 +729,8 @@ func scene_icon_host_for(entry: int):
 func retire_scene_icons() -> void:
 	for host in scene_icon_hosts(): host.clear()
 	scene_icon_bindings.clear(); scene_icon_sealed=false; scene_icon_failure=""
+	retained_backpack = false
+	backpack_reopen_pending = false
 
 func sync_scene_icon_host() -> void:
 	for host in scene_icon_hosts():
@@ -542,7 +754,7 @@ func position_scene_icon(entry: int) -> bool:
 	row.anchor=anchor; scene_icon_bindings[entry]=row
 	# bind_slot reuses an unchanged model, repositions a moved one, or replaces
 	# an item whose visual resource changed without clearing the whole panel.
-	return host.bind_slot(str(entry),str(row.key),row.bundle,anchor)
+	return host.bind_slot(str(entry),str(row.key),row.bundle,anchor,backpack_item_alpha(entry))
 
 func install_scene_icon(view: int,entry: int,key: String,bundle: Dictionary) -> bool:
 	if view!=view_id or not is_instance_valid(scene_host) or not items.has(entry) or key.is_empty() or bundle.is_empty(): return false
@@ -566,20 +778,27 @@ func seal_scene_icon_view(expected: int) -> void:
 	scene_icon_sealed=true; try_admit_scene_icons()
 
 func try_admit_scene_icons() -> void:
-	if not scene_icon_sealed or not is_instance_valid(scene_host) or not wanted or view_id<0 or not scene_icon_failure.is_empty(): return
+	if retained_backpack or not scene_icon_sealed or not wanted or view_id<0: return
+	if not is_instance_valid(scene_host) or not scene_icon_failure.is_empty():
+		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
+		return
 	for id in scene_icon_bindings:
-		if _overview_equipment_hidden(id): continue
+		if not buttons.has(id) or _overview_equipment_hidden(id): continue
 		var host=scene_icon_host_for(id)
-		if not is_instance_valid(host) or not host.binding_ready(str(id)): return
+		if not is_instance_valid(host) or not host.binding_ready(str(id)):
+			if not visible: presentation_status.emit(&"waiting-for-icon-draw")
+			return
 	# The frame art is a later sibling of the host. Put the transparent icon
 	# image above it so its dark overlay cannot tint the models or cover hover.
 	for host in scene_icon_hosts(): host.move_to_front()
+	backpack_reopen_pending = false
 	if not has_combined_view(): show(); move_to_front()
 
 func _overview_equipment_hidden(entry: int) -> bool:
 	return is_instance_valid(overview) and overview.visible and not overview.equipment_toggle.button_pressed and buttons.has(entry) and buttons[entry].slot>0
 
 func select_item(id: int) -> void:
+	if backpack_reopen_pending: return
 	if examine_mode and items.has(id):
 		examine_mode=false; item_controls.examine.set_pressed_no_signal(false)
 		if is_instance_valid(overview): overview.examine.set_pressed_no_signal(false)
@@ -589,7 +808,7 @@ func select_item(id: int) -> void:
 	if is_instance_valid(store_panel) and state.get("store", {}).get("open", false): store_panel.select_item(id)
 
 func operation(id: int, action: String, fields: Dictionary = {}) -> void:
-	if not item_commands_enabled:return
+	if not item_commands_enabled or backpack_reopen_pending: return
 	if not wanted or view_id < 0 or not items.has(id): return
 	if state.get("store", {}).get("open", false) and action != "examine": select_item(id); return
 	var message := {"kind": "inventory-activate" if action == "activate" else "inventory-action", "viewId": view_id, "entryId": id, "operation": action}
@@ -597,12 +816,12 @@ func operation(id: int, action: String, fields: Dictionary = {}) -> void:
 	request.emit(message)
 
 func item_menu(id: int, point: Vector2) -> void:
-	if not item_commands_enabled:return
+	if not item_commands_enabled or backpack_reopen_pending: return
 	select_item(id)
 	menu_requested.emit(id, point)
 
 func can_drop(data: Variant, slot: int) -> bool:
-	if not wanted or not item_commands_enabled:return false
+	if not wanted or not item_commands_enabled or backpack_reopen_pending: return false
 	if not data is Dictionary or data.get("kind") != "native-inventory-item" or int(data.get("viewId", -1)) != view_id or not items.has(int(data.get("entryId", -1))): return false
 	if int(data.get("dragOwner",get_instance_id()))!=get_instance_id(): return false
 	var item: Dictionary = items[int(data.entryId)]
@@ -652,6 +871,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _request_page(page: int) -> void:
+	if backpack_reopen_pending: return
 	request.emit({"kind":"inventory-page","viewId":view_id,"page":page})
 
 func cancel_item_drag() -> void:

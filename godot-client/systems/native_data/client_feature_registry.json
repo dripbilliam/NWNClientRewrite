@@ -586,12 +586,12 @@
     "version": 1,
     "scope": "Applied by the ordinary launcher only; explicit selections win. Base feature defaults remain the direct/isolated/conservative policy.",
     "values": {
-      "performance-runtime": "standard",
+      "performance-runtime": "verified-native",
       "render-thread": "separate",
-      "light-input-registry": "script",
+      "light-input-registry": "builtin",
       "detailed-profiling": "off"
     },
-    "acceptedRenderCore": "Accepted combined-b normal bundle; diagnostic timers OFF and explicit conservative selections preserved.",
+    "acceptedRenderCore": "Core E with the verified movement kernel; diagnostic timers off and explicit runtime selections preserved.",
     "acceptedNativeBundle": {
       "version": 3,
       "flags": [

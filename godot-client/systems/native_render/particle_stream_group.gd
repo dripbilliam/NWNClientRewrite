@@ -1,6 +1,7 @@
 extends Node
 # World owner for shared particle presentation. CX requires a native owner
 # for every emitter in its world.
+const Emitter=preload("res://systems/native_render/particle_emitter.gd")
 const Bounds=preload("res://systems/native_render/particle_bounds.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
 const Effect=preload("res://systems/native_render/particle_stream_effect.gd")
@@ -45,6 +46,7 @@ var fallback_reasons: Dictionary={}
 func suppressed_fallback_tick(_delta: float) -> void: pass
 var visibility_dirty:=false
 var visibility_publications:=0
+var renderer_error_poll:=false
 func _enter_tree() -> void: process_priority=20
 func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	cx_records=use_cx_records
@@ -53,6 +55,8 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	var metrics=root_node.get_meta("native_particle_metrics",null)
 	if metrics==null or metrics.native_counters==null: failure="Shared particle world requires native diagnostic counters"; return false
 	scope_root=root_node; native_surface_output=root_node.get_meta("native_surface_output",false); native=ClassDB.instantiate("NwnParticlePresentation"); renderer=ClassDB.instantiate("NwnParticleStreamRender")
+	# Older pinned kernels expose failure through the original diagnostics method.
+	renderer_error_poll = renderer.has_method("has_error")
 	# The original draw samples the admitted light list after scene/camera
 	# preparation. Retain the existing order for the ordinary renderer.
 	if native_surface_output: process_priority=110
@@ -140,6 +144,9 @@ func register(emitter: Node3D) -> bool:
 		if emitter.cx_target_motion: config.target=emitter.cx_target_id
 		if cx_records:
 			config.scene_status=scene_status(emitter)
+			# This emitter guarantees synchronous unregister on tree exit.
+			if emitter.get_script()==Emitter and is_instance_valid(emitter.source):
+				config.scene_source_id=emitter.source.get_instance_id()
 			var wind: Variant=emitter.services.get("wind")
 			config.wind_service=wind is Callable and wind.is_valid()
 			config.use_world_collision=emitter.collision_indices_provider==collision_provider and emitter.services.get("collide")==scope_root.get_meta("native_particle_collision",Callable())
@@ -281,6 +288,9 @@ func step(delta: float) -> void:
 	if Profile.enabled:
 		for name in last.get("phases",{}): Profile.record(str(name),float(last.phases[name]))
 		Profile.count("count_particle_early_culled",int(last.get("early_culled",0)))
+		if last.has("source_scene_proven"):
+			Profile.count("count_particle_source_scene_proven",int(last.source_scene_proven))
+			Profile.count("count_particle_source_checks",int(last.source_checks))
 	if scene_batches!=null:
 		phase=Profile.begin()
 		var consumed: bool=scene_batches.consume(native.call("dispatch",9,{}))
@@ -291,9 +301,11 @@ func step(delta: float) -> void:
 	Profile.finish("particle_frame_renderer_submit_ms",phase)
 	if submitted.has("error"): failure=str(submitted.error); close(); return
 	phase=Profile.begin()
-	var state: Dictionary=renderer.call("dispatch",2,{})
+	var state: Variant = null
+	if not renderer_error_poll or renderer.call("has_error"):
+		state = renderer.call("dispatch",2,{})
 	Profile.finish("particle_frame_renderer_status_ms",phase)
-	if int(state.error)!=0: failure=str(state.failure); close(); return
+	if state != null and int(state.error) != 0: failure=str(state.failure); close(); return
 	if close_requested: close()
 func _process(delta: float) -> void:
 	var began:=Profile.begin(); step(delta); Profile.finish("callback_particles",began)

@@ -2,6 +2,7 @@ extends RefCounted
 # Original ASCII WOK collision geometry, kept in native NWN axes. Height queries
 # preserve physical face order and native f32 plane arithmetic. This is not the
 # complete adjacency/AABB/line-clipping implementation; no JS-prepared input.
+const Trig = preload("res://systems/native_data/stock_collision_trig.gd")
 const LIMIT:=2000000
 const Binary=preload("res://systems/native_data/binary_data.gd")
 var failure:=""
@@ -68,8 +69,8 @@ func parse(text: String) -> Dictionary:
 			if values[3]==0 or (values[0]==0 and values[1]==0 and values[2]==0): q=[1.0,0.0,0.0,0.0]
 			else:
 				if absf(float(values[3]))>=1000000: return reject("Original WOK trigonometric input exceeds supported range")
-				var axis:=normalize(values.slice(0,3)); var half:=f(values[3]*f(0.5)); var sine:=f(sin(half))
-				q=[f(cos(half)),f(axis[0]*sine),f(axis[1]*sine),f(axis[2]*sine)]; node_rotation=true
+				var axis:=normalize(values.slice(0,3)); var half:=f(values[3]*f(0.5)); var sine:=Trig.sin32(half)
+				q=[Trig.cos32(half),f(axis[0]*sine),f(axis[1]*sine),f(axis[2]*sine)]; node_rotation=true
 		elif command=="aabb":
 			if not aabb_rows.is_empty(): return reject("Repeated original WOK AABB tree")
 			var pending:=1; var fields:=tokens.slice(1)
@@ -117,13 +118,87 @@ func parse(text: String) -> Dictionary:
 static func walkable(table: Dictionary,material: int) -> bool:
 	var rows: Array=table.get("orderedRows",[]); var value: Variant=rows[material].get("Walk",table.get("defaultValue","0")) if material>=0 and material<rows.size() else table.get("defaultValue","0")
 	var text:=str(value); return int(float(text))!=0 if text.is_valid_float() else false
+# Stock ComputeTriangleAdjacency (1402bc850). Classify before matching edges,
+# preserve walkable face order and default to the last later face at shared edges.
+static func stock_walkable_mesh(mesh: Dictionary, table: Dictionary) -> Dictionary:
+	var vertices: Array = mesh.vertices
+	var faces: Array = []
+	var denied_faces: Array = []
+	var normals: Array = []
+	var constants: Array = []
+	var walk_by_material: Dictionary = {}
+	for source_index in mesh.faces.size():
+		var material: int = mesh.materials[source_index]
+		if not walk_by_material.has(material):
+			walk_by_material[material] = walkable(table,material)
+		if not walk_by_material[material]:
+			denied_faces.append(mesh.faces[source_index])
+			continue
+		faces.append(mesh.faces[source_index])
+		normals.append(mesh.normals[source_index])
+		constants.append(mesh.constants[source_index])
+	var adjacency: Array = []
+	var edge_faces: Dictionary = {}
+	var edge_keys: Array[Vector2i] = []
+	for face_index in faces.size():
+		adjacency.append([-3,-3,-3])
+		var face: Array = faces[face_index]
+		for side in 3:
+			var a: int = face[side]
+			var b: int = face[(side+1)%3]
+			var key := Vector2i(mini(a,b),maxi(a,b))
+			edge_keys.append(key)
+			edge_faces.get_or_add(key,[]).append(Vector2i(face_index,side))
+	var low := f(0.0001)
+	var high := f(9.9999)
+	for face_index in faces.size():
+		var face: Array = faces[face_index]
+		var neighbours: Array = adjacency[face_index]
+		for side in 3:
+			if neighbours[side] != -3: continue
+			var first: Array = vertices[face[side]]
+			var second: Array = vertices[face[(side+1)%3]]
+			if (first[0]<=low and second[0]<=low) or (first[0]>=high and second[0]>=high) \
+					or (first[1]<=low and second[1]<=low) or (first[1]>=high and second[1]>=high):
+				neighbours[side] = -2
+				continue
+			for other: Vector2i in edge_faces[edge_keys[face_index*3+side]]:
+				if other.x <= face_index: continue
+				adjacency[other.x][other.y] = face_index
+				neighbours[side] = other.x
+	for row: Array in adjacency: row.make_read_only()
+	adjacency.make_read_only()
+	faces.make_read_only()
+	normals.make_read_only()
+	constants.make_read_only()
+	denied_faces.make_read_only()
+	var denied := {"vertices":vertices,"faces":denied_faces}
+	denied.make_read_only()
+	var result := {"vertices":vertices,"faces":faces,"normals":normals,"constants":constants,"adjacency":adjacency,"denied":denied}
+	result.make_read_only()
+	return result
+
 static func edge(a: Array,b: Array,x: float,y: float) -> float: return f(f(f(y-a[1])*f(b[0]-a[0]))+f(f(a[1]-b[1])*f(x-a[0])))
 static func height(mesh: Dictionary,table: Dictionary,point: Array) -> float:
 	var x:=f(point[0]); var y:=f(point[1])
+	var faces: Array=mesh.faces
+	var materials: Array=mesh.materials
+	var vertices: Array=mesh.vertices
+	var walk_by_material: Dictionary={}
+	var last_material: Variant=null
+	var can_walk: bool
 	for allowed in [true,false]:
-		for index in mesh.faces.size():
-			if walkable(table,int(mesh.materials[index]))!=allowed: continue
-			var face: Array=mesh.faces[index]; var a: Array=mesh.vertices[face[0]]; var b: Array=mesh.vertices[face[1]]; var c: Array=mesh.vertices[face[2]]
+		for index in faces.size():
+			var material:=int(materials[index])
+			if material!=last_material:
+				last_material=material
+				var known: Variant=walk_by_material.get(material)
+				if known==null:
+					known=walkable(table,material)
+					walk_by_material[material]=known
+				can_walk=known
+			if can_walk!=allowed: continue
+			var face: Array=faces[index]; var a: Array=vertices[face[0]]; var b: Array=vertices[face[1]]; var c: Array=vertices[face[2]]
 			if edge(a,b,x,y)>=0 and edge(b,c,x,y)>=0 and edge(c,a,x,y)>=0:
 				var n: Array=mesh.normals[index]
 				return 0.0 if n[2]==0 else f(-f(f(f(n[1]*y)+f(f(n[0]*x)+f(mesh.constants[index]))))/n[2])

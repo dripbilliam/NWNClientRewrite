@@ -1,0 +1,186 @@
+diff --git a/servers/rendering/nwn_stock_water_copy.h b/servers/rendering/nwn_stock_water_copy.h
+--- a/servers/rendering/nwn_stock_water_copy.h
++++ b/servers/rendering/nwn_stock_water_copy.h
+@@ -35,12 +35,39 @@
+ // Render-thread registry. Untagged cameras never consult the registry when sorting.
+ extern thread_local HashMap<RID, uint64_t> instance_order;
+ extern thread_local HashMap<const RenderGeometryInstance *, uint64_t> geometry_order;
++extern thread_local HashMap<const RenderGeometryInstance *, uint32_t> grass_geometry_order;
+ 
++constexpr int32_t GRASS = 1;
+ constexpr int32_t WATER = 4;
+ constexpr int32_t ADDITIVE = 5;
+ 
+ inline uint64_t order_key(int32_t phase, int32_t ordinal) {
+ 	return phase == 0 ? 0 : (uint64_t(phase) << 32) | uint32_t(ordinal);
++}
++
++inline void clear_geometry_order(const RenderGeometryInstance *p_geometry) {
++	if (!geometry_order.is_empty()) {
++		geometry_order.erase(p_geometry);
++	}
++	if (!grass_geometry_order.is_empty()) {
++		grass_geometry_order.erase(p_geometry);
++	}
++}
++
++inline void set_geometry_order(const RenderGeometryInstance *p_geometry, uint64_t p_key) {
++	if (p_key == 0) {
++		clear_geometry_order(p_geometry);
++	} else if (uint32_t(p_key >> 32) == GRASS) {
++		if (!geometry_order.is_empty()) {
++			geometry_order.erase(p_geometry);
++		}
++		grass_geometry_order.insert(p_geometry, uint32_t(p_key));
++	} else {
++		if (!grass_geometry_order.is_empty()) {
++			grass_geometry_order.erase(p_geometry);
++		}
++		geometry_order.insert(p_geometry, p_key);
++	}
+ }
+ 
+ inline uint64_t order(const RenderGeometryInstance *p_geometry) {
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -609,9 +609,7 @@
+ 			case RSE::INSTANCE_PARTICLES: {
+ 				InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+ #ifdef RD_ENABLED
+-				if (!NwnStockWaterCopy::geometry_order.is_empty()) {
+-					NwnStockWaterCopy::geometry_order.erase(geom->geometry_instance);
+-				}
++				NwnStockWaterCopy::clear_geometry_order(geom->geometry_instance);
+ #endif
+ 				scene_render->geometry_instance_free(geom->geometry_instance);
+ 			} break;
+@@ -737,7 +735,7 @@
+ 				if (!NwnStockWaterCopy::instance_order.is_empty()) {
+ 					const uint64_t *key = NwnStockWaterCopy::instance_order.getptr(instance->self);
+ 					if (key != nullptr) {
+-						NwnStockWaterCopy::geometry_order.insert(geom->geometry_instance, *key);
++						NwnStockWaterCopy::set_geometry_order(geom->geometry_instance, *key);
+ 					}
+ 				}
+ #endif
+@@ -1027,10 +1025,11 @@
+ #ifdef RD_ENABLED
+ thread_local HashMap<RID, uint64_t> NwnStockWaterCopy::instance_order;
+ thread_local HashMap<const RenderGeometryInstance *, uint64_t> NwnStockWaterCopy::geometry_order;
++thread_local HashMap<const RenderGeometryInstance *, uint32_t> NwnStockWaterCopy::grass_geometry_order;
+ 
+ void RendererSceneCull::queue_stock_water_order(RID p_instance, int32_t p_phase, int32_t p_ordinal) {
+ 	using namespace NwnStockWaterCopy;
+-	ERR_FAIL_COND(p_ordinal < 0 || (p_phase != 0 && p_phase != WATER && p_phase != ADDITIVE));
++	ERR_FAIL_COND(p_ordinal < 0 || (p_phase != 0 && p_phase != GRASS && p_phase != WATER && p_phase != ADDITIVE));
+ 	RS::get_singleton()->call_on_render_thread(callable_mp_static(+[](RID p_rid, int64_t p_key) {
+ 		auto *scene = static_cast<RendererSceneCull *>(RSG::scene);
+ 		Instance *instance = scene != nullptr ? scene->instance_owner.get_or_null(p_rid) : nullptr;
+@@ -1044,11 +1043,7 @@
+ 		}
+ 		if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) != 0 && instance->base_data != nullptr) {
+ 			auto *part = static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance;
+-			if (p_key == 0) {
+-				geometry_order.erase(part);
+-			} else {
+-				geometry_order.insert(part, uint64_t(p_key));
+-			}
++			set_geometry_order(part, uint64_t(p_key));
+ 		}
+ 	}).bind(p_instance, int64_t(order_key(p_phase, p_ordinal))));
+ }
+diff --git a/servers/rendering/rendering_server.cpp b/servers/rendering/rendering_server.cpp
+--- a/servers/rendering/rendering_server.cpp
++++ b/servers/rendering/rendering_server.cpp
+@@ -39,6 +39,7 @@
+ #include "servers/rendering/rendering_device.h"
+ 
+ #ifdef RD_ENABLED
++#include "servers/rendering/nwn_stock_water_copy.h"
+ #include "servers/rendering/renderer_scene_cull.h"
+ #endif
+ #include "servers/rendering/rendering_server_types.h"
+@@ -46,6 +47,12 @@
+ #include "servers/rendering/shader_warnings.h"
+ 
+ #ifdef RD_ENABLED
++static void stock_grass_set_order(RID p_instance, int32_t p_ordinal) {
++	ERR_FAIL_COND(p_ordinal < -1);
++	RendererSceneCull::queue_stock_water_order(p_instance,
++			p_ordinal < 0 ? 0 : NwnStockWaterCopy::GRASS, p_ordinal < 0 ? 0 : p_ordinal);
++}
++
+ static bool stock_water_msaa_supported(int32_t p_samples) {
+ 	const RD *device = RD::get_singleton();
+ 	if (device == nullptr || device->get_device_api_name() != "Vulkan" || (p_samples != 2 && p_samples != 4 && p_samples != 8)) {
+@@ -3246,6 +3253,7 @@
+ 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
+ 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
+ #ifdef RD_ENABLED
++	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_grass_set_order", "instance", "ordinal"), &stock_grass_set_order);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_set_order", "instance", "draw_pass", "ordinal"), &RendererSceneCull::queue_stock_water_order);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_water_msaa_supported", "samples"), &stock_water_msaa_supported);
+ 	ClassDB::bind_static_method("RenderingServer", D_METHOD("nwn_stock_ambient_occlusion_supported", "samples"), &stock_ambient_occlusion_supported);
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -2080,8 +2080,10 @@
+ 	}
+ 
+ 	uint32_t early_alpha_count = alpha_list.elements.size();
+-	if (stock_pre_water && (ao_ready || !NwnStockWaterCopy::geometry_order.is_empty())) {
+-		// Preserve ordinary alpha order. Only the Water/additive tail crosses the AO boundary.
++	const bool stock_late_order = stock_pre_water && (ao_ready || !NwnStockWaterCopy::geometry_order.is_empty());
++	const bool stock_grass_order = rb_data.is_valid() && !is_reflection_probe && !NwnStockWaterCopy::grass_geometry_order.is_empty();
++	if (stock_late_order || stock_grass_order) {
++		// Grass follows ordinary alpha and remains in the early pass before AO and Water.
+ 		struct StockAlphaOrder {
+ 			bool classify_additive = false;
+ 
+@@ -2102,18 +2104,42 @@
+ 				return RenderList::SortByReverseDepthAndPriority()(p_a, p_b);
+ 			}
+ 		};
++		struct GrassDraw {
++			GeometryInstanceSurfaceDataCache *surface;
++			uint32_t ordinal;
++		};
++		struct GrassOrder {
++			bool operator()(const GrassDraw &p_a, const GrassDraw &p_b) const {
++				return p_a.ordinal == p_b.ordinal ? RenderList::SortByReverseDepthAndPriority()(p_a.surface, p_b.surface) : p_a.ordinal < p_b.ordinal;
++			}
++		};
+ 		const StockAlphaOrder order{ ao_ready };
++		LocalVector<GrassDraw> grass;
+ 		LocalVector<GeometryInstanceSurfaceDataCache *> late;
+ 		early_alpha_count = 0;
+ 		for (GeometryInstanceSurfaceDataCache *surface : alpha_list.elements) {
+-			if (order.order(surface) == 0) {
++			if (stock_grass_order) {
++				const uint32_t *ordinal = NwnStockWaterCopy::grass_geometry_order.getptr(surface->owner);
++				if (ordinal != nullptr) {
++					grass.push_back({ surface, *ordinal });
++					continue;
++				}
++			}
++			if (stock_late_order && order.order(surface) != 0) {
++				late.push_back(surface);
++			} else {
+ 				alpha_list.elements[early_alpha_count++] = surface;
+-			} else {
+-				late.push_back(surface);
+ 			}
+ 		}
+ 		SortArray<GeometryInstanceSurfaceDataCache *, RenderList::SortByReverseDepthAndPriority> early_sort;
+ 		early_sort.sort(alpha_list.elements.ptr(), early_alpha_count);
++		if (!grass.is_empty()) {
++			SortArray<GrassDraw, GrassOrder> grass_sort;
++			grass_sort.sort(grass.ptr(), grass.size());
++			for (const GrassDraw &entry : grass) {
++				alpha_list.elements[early_alpha_count++] = entry.surface;
++			}
++		}
+ 		if (!late.is_empty()) {
+ 			SortArray<GeometryInstanceSurfaceDataCache *, StockAlphaOrder> late_sort;
+ 			late_sort.compare = order;

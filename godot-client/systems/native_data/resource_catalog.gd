@@ -10,6 +10,10 @@ const SessionUiAssets=preload("res://systems/native_data/session_ui_asset_owner.
 const LookupLog=preload("res://systems/native_data/resource_lookup_log.gd")
 const ItemIconSources=preload("res://systems/native_data/item_icon_sources.gd")
 const SpellbookIconSources=preload("res://systems/native_data/spellbook_icon_sources.gd")
+const RASTER_STORAGE_ORDER: Array[int] = [2, 5, 3, 1]
+const RASTER_FORMAT_ORDER: Array[int] = [2073, 2033, 2059, 3]
+const VISUAL_ALIAS_TYPE := 2001
+const VISUAL_ALIAS_TYPES := [3,2033,2073,6,1,2072,2022]
 class BifStore:
 	extends RefCounted
 	var entries: Dictionary = {}
@@ -21,6 +25,9 @@ var recording
 var ambient_audio_catalog: RefCounted
 var resolved: Dictionary={}
 var resolved_ready:=false
+var resource_alias_revision := 0
+var _resource_aliases: Dictionary = {}
+var _resource_alias_identity := ""
 var _ui_asset_owner
 var _ui_asset_scope_permitted:=true
 var prepared_store:=PreparationStore.new()
@@ -81,6 +88,7 @@ func compile_bindings() -> Dictionary:
 			if not entries.has(key): entries[key]=index
 	return entries
 func reset() -> void:
+	clear_resource_aliases()
 	_ui_asset_owner=null
 	ambient_audio_catalog=null
 	prepared_store=PreparationStore.new()
@@ -106,6 +114,13 @@ func fork() -> RefCounted:
 	var copy = get_script().new(false)
 	copy.layers = layers.duplicate()
 	copy.resolved=resolved; copy.resolved_ready=resolved_ready
+	if not _resource_aliases.is_empty():
+		# Workers keep the descriptor current when their request was admitted.
+		# The next server event copies this map once before mutating it.
+		_resource_aliases.make_read_only()
+		copy._resource_aliases = _resource_aliases
+		copy._resource_alias_identity = _resource_alias_identity
+	copy.resource_alias_revision = resource_alias_revision
 	copy.prepared_store=prepared_store
 	copy.source_store=source_store
 	copy.decoder_store=decoder_store
@@ -163,9 +178,53 @@ func mount_key(path: String, install_root: String, priority: int = 0) -> bool:
 	invalidate()
 	layers.sort_custom(func(a, b): return a.priority > b.priority or (a.priority == b.priority and a.serial < b.serial))
 	return true
+func _valid_alias_resref(value: String) -> bool:
+	return not value.is_empty() and value.to_utf8_buffer().size() <= 16
+
+func _alias_changed() -> void:
+	_resource_alias_identity = ""
+	resource_alias_revision += 1
+
+func apply_resource_alias(action: String, type: int, source: String, replacement: String = "") -> bool:
+	if action not in ["S","C"] or type < 0 or type > 65535 or not _valid_alias_resref(source): return false
+	if action == "S" and not _valid_alias_resref(replacement): return false
+	var object_types: Array = VISUAL_ALIAS_TYPES if type == VISUAL_ALIAS_TYPE else [type]
+	var name := source.to_lower()
+	var value := replacement.to_lower() if action == "S" else ""
+	var changed := false
+	for object_type in object_types:
+		var key := name + ":" + str(object_type)
+		if _resource_aliases.get(key,"") == value: continue
+		if not changed and _resource_aliases.is_read_only(): _resource_aliases = _resource_aliases.duplicate()
+		if action == "S": _resource_aliases[key] = value
+		else: _resource_aliases.erase(key)
+		changed = true
+	if changed: _alias_changed()
+	return true
+
+func clear_resource_aliases() -> void:
+	if _resource_aliases.is_empty(): return
+	_resource_aliases = {}
+	_alias_changed()
+
+func resource_alias_identity() -> String:
+	if _resource_alias_identity.is_empty() and not _resource_aliases.is_empty():
+		_resource_alias_identity = JSON.stringify(_resource_aliases).sha256_text()
+	return _resource_alias_identity
+
+func resolve_resource_alias(name: String, type: int) -> String:
+	return _resolve_normalized_alias(name.to_lower(),type)
+
+func _resolve_normalized_alias(name: String, type: int) -> String:
+	# GetKeyEntry calls GetOverride once and searches its returned name.
+	return name if _resource_aliases.is_empty() else _resource_aliases.get(name + ":" + str(type),name)
+
 func location(name: String, type: int) -> Dictionary:
+	return _binding(resolve_resource_alias(name,type),type)
+
+func _binding(name: String, type: int) -> Dictionary:
 	var began:=Time.get_ticks_usec(); stats.lookups+=1
-	var key := name.to_lower() + ":" + str(type)
+	var key := name + ":" + str(type)
 	if resolved_ready:
 		var index:=int(resolved.get(key,-1)); stats.lookup_us+=Time.get_ticks_usec()-began
 		if index<0: return {}
@@ -196,14 +255,23 @@ func resource_names(type: int) -> Array:
 			if str(key).ends_with(suffix): names[str(key).trim_suffix(suffix)]=true
 	return names.keys()
 func raster_location(name: String) -> Dictionary:
-	# Format ties use original storage classes, not priorities across formats.
-	for storage_class in [2,5,3,1]:
-		for type in [2073,2033,2059,3]:
-			var found := location(name,type)
-			if found.is_empty(): continue
-			var actual: int = found.layer.get("storage_class",1 if found.layer.kind == "key" else 3)
-			if actual == storage_class: return {"name":name.to_lower(),"type":type}
-	return {}
+	# Resolve each typed alias and winning layer once. Storage rank decides
+	# across formats. Earlier formats retain priority on equal storage ranks.
+	var selected_type := 0
+	var best_rank := RASTER_STORAGE_ORDER.size()
+	for type in RASTER_FORMAT_ORDER:
+		var found := location(name, type)
+		if found.is_empty():
+			continue
+		var storage: int = found.layer.get("storage_class", 1 if found.layer.kind == "key" else 3)
+		var rank := RASTER_STORAGE_ORDER.find(storage)
+		if rank < 0 or rank >= best_rank:
+			continue
+		selected_type = type
+		best_rank = rank
+		if rank == 0:
+			break
+	return {"name":name.to_lower(), "type":selected_type} if selected_type != 0 else {}
 func recorded_texture_miss(name: String) -> bool:
 	# This catalog is complete for the selected live session. An absent bitmap
 	# is an authoritative lookup miss, unlike an unrecorded capture dependency.
@@ -212,16 +280,22 @@ func recorded_texture_miss(name: String) -> bool:
 	return raster_location(name).is_empty() and not has_resource(name,6)
 func get_resource(name: String, type: int) -> PackedByteArray:
 	stats.source_requests+=1
-	var resident: PackedByteArray=ItemIconSources.lookup(self,name,type) if type in [3,6,2073,2033,2059] else PackedByteArray()
-	if resident.is_empty() and type in [3,2073,2033,2059]: resident=SpellbookIconSources.lookup(self,name,type)
+	var original := name.to_lower()
+	var canonical := _resolve_normalized_alias(original,type)
+	var resident := PackedByteArray()
+	# Installed UI preload keys use the authored source spelling. Through
+	# an override, read the selected physical resource from the byte cache.
+	if canonical == original:
+		if type in [3,6,2073,2033,2059]: resident=ItemIconSources.lookup(self,name,type)
+		if resident.is_empty() and type in [3,2073,2033,2059]: resident=SpellbookIconSources.lookup(self,name,type)
 	if not resident.is_empty():
 		failure=""; stats.source_memory_hits+=1
 		if recording!=null: recording.record(name,type,resident,"")
 		return resident
-	var key:=name.to_lower()+":"+str(type); var generation:=source_store.generation()
+	var key:=canonical+":"+str(type); var generation:=source_store.generation()
 	var lease:=source_store.begin_data(key,generation); var bytes: PackedByteArray
 	if lease.owner:
-		bytes=read_resource(name,type)
+		bytes=_read_binding(canonical,type)
 		var value:={"bytes":bytes,"error":failure}
 		if failure.is_empty(): source_store.save_data(key,key,value,generation,bytes.size()+128)
 		source_store.finish_data(key,generation,value)
@@ -230,8 +304,11 @@ func get_resource(name: String, type: int) -> PackedByteArray:
 	if recording!=null: recording.record(name,type,bytes,failure)
 	return bytes
 func read_resource(name: String, type: int) -> PackedByteArray:
+	return _read_binding(resolve_resource_alias(name,type),type)
+
+func _read_binding(name: String, type: int) -> PackedByteArray:
 	failure = ""
-	var found := location(name, type)
+	var found := _binding(name,type)
 	if found.is_empty():
 		LookupLog.missing(name, type)
 		failure = "Resource not found: " + name + ":" + str(type)

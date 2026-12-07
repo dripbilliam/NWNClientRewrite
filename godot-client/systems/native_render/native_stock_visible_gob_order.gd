@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Bsp = preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Bsp = preload("res://systems/native_render/visibility/bsp_collector.gd")
 const Sphere = preload("res://systems/native_data/native_model_lod_sphere.gd")
 
 static func _group(flags: int) -> int:

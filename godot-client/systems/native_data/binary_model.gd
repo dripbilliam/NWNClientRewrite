@@ -1,4 +1,5 @@
 extends RefCounted
+const SupportAabbTree=preload("res://systems/native_data/native_support_aabb_tree.gd")
 # Original binary MDL static geometry/data only. No glTF or scene export.
 # Animation, skins, emitters, light behavior and references remain explicitly
 # pending consumers; their headers are retained, never silently accepted.
@@ -61,6 +62,10 @@ func read_node(offset: int, parent: int, depth: int) -> void:
 				row.reference={"model":reader.text(cursor,64,true),"rawModel":reader.bytes(cursor,64),"reattachable":reader.i32(cursor+64)}
 			row.features.append(feature[2]); cursor += int(feature[1])
 	if flags & 32: row.mesh = read_mesh(cursor)
+	if (flags&0x221)==0x221 and not row.mesh.is_empty():
+		var face_count: int = row.mesh.collision_indices.size()/3
+		if face_count>0 and model_range(offset+0x270,4):
+			row.mesh.native_aabb_tree=SupportAabbTree.binary_tree(reader,model_size,reader.u32(at+0x270),face_count)
 	for feature in [[64,"skin"],[128,"animated-mesh"],[256,"dangly"],[512,"aabb"]]:
 		if flags & int(feature[0]): row.features.append(feature[1])
 	var child_offset: int = reader.u32(at + 72); var count: int = reader.u32(at + 76)

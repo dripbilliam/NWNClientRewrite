@@ -9,6 +9,9 @@ var client_support_revision:=0
 var _support_terrain_id:=0
 var _support_terrain_revision:=-1
 var _support_writer_depth:=0
+var _support_static_placements: Dictionary={}
+var _support_bsp_ready:=false
+var _support_bsp_generation:=-1
 var _received_perception_started:=false
 var _received_perception_objects: Array=[]
 var _received_perception_controlled:=-1
@@ -42,16 +45,68 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 func _bind_client_support() -> bool:
 	if closed or retiring:return false
 	client_support_scene=SupportScene.new()
-	if client_support_scene.configure(self,_support_scope,_support_witness):
+	# The published tile definition is a direct, read-only field lookup.
+	# Keep fresh revision checks at both sides of physical traces and on return.
+	if client_support_scene.configure(self,_support_scope,_support_witness,true):
+		terrain.definition_ready.connect(_support_definition_ready)
+		terrain.tile_part_source_ready.connect(_support_tile_published)
 		motion.support_query=client_support_scene.query
+		_support_definition_ready(terrain.definition)
 		return true
 	return false
+
+func _support_definition_ready(definition: Dictionary) -> void:
+	if not _support_scope() or not is_same(terrain.definition,definition):
+		return
+	_support_bsp_ready=client_support_scene.begin_stock_scene(terrain.stock_scene_bsp())
+	_support_bsp_generation=terrain.generation if _support_bsp_ready else -1
+	if not _support_bsp_ready:
+		return
+	for record: Dictionary in _support_static_placements.values():
+		var instance: Variant=record.node.get_ref()
+		if is_instance_valid(instance):
+			client_support_scene.admit_stock_placement(instance)
+	client_support_revision+=1
+
+func _support_tile_published(index: int, instance: Node3D, model: Dictionary,_tile_gob: bool) -> void:
+	if _support_membership_current() and terrain.instances.get(index)==instance:
+		instance.set_meta(&"native_stock_support_model_name",str(model.get("name","")))
+		client_support_scene.admit_stock_placement(instance)
+		client_support_revision+=1
+
+func publish_stock_support_reference(reference: Node3D, model: Node3D, bundle: Dictionary) -> void:
+	if _support_membership_current() and reference.is_inside_tree() and not reference.is_queued_for_deletion() \
+			and reference.get("model68")==model and is_ancestor_of(reference):
+		if client_support_scene.admit_stock_reference(reference,model,bundle,pool):
+			client_support_revision+=1
+
+func _support_membership_current() -> bool:
+	return _support_bsp_ready and _support_scope() and is_instance_valid(terrain) and terrain.generation==_support_bsp_generation
+
+func _support_static_published(id: int, instance: Node3D) -> void:
+	var previous: Dictionary=_support_static_placements.get(id,{})
+	var current:=instance.get_instance_id()
+	var pose:=instance.global_transform
+	if previous.get("instance")==current and previous.get("pose")==pose:
+		return
+	if previous.has("instance") and previous.instance!=current:
+		client_support_scene.withdraw_stock_placement(int(previous.instance))
+	_support_static_placements[id]={"instance":current,"node":weakref(instance),"pose":pose}
+	if _support_membership_current():
+		client_support_scene.admit_stock_placement(instance)
+
+func _remove_support_static(id: int) -> void:
+	var record: Variant=_support_static_placements.get(id)
+	if record!=null:
+		client_support_scene.withdraw_stock_placement(int(record.instance))
+		_support_static_placements.erase(id)
 
 func _support_scope() -> bool:
 	return not closed and not retiring and is_inside_tree() and not is_queued_for_deletion()
 
 func _support_witness() -> Dictionary:
-	if not _support_scope() or _support_writer_depth>0 or not is_instance_valid(surface) or not surface.ready() or not is_instance_valid(terrain):
+	# SupportScene has already checked this world scope before requesting its witness.
+	if _support_writer_depth>0 or not is_instance_valid(surface) or not surface.ready() or not _support_membership_current():
 		return {"available":false,"reason":"Published terrain/scene scope is unavailable"}
 	# Terrain owns its collision publication index. Observe its retained serial,
 	# never count or scan the desired world to guess whether geometry is final.
@@ -80,22 +135,26 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 	client_support_revision+=1
 	_support_writer_depth-=1
 
-func remove_instance(id: int) -> void:
+func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	_support_writer_depth+=1
 	client_support_revision+=1
-	super.remove_instance(id)
+	_remove_support_static(id)
+	super.remove_instance(id, departure)
 	client_support_revision+=1
 	_support_writer_depth-=1
 
-func apply_pose(id: int) -> void:
+func apply_pose(id: int, publish_transform: bool=true) -> void:
 	# Static received pose changes happen at receive/adoption boundaries. The
 	# ordinary per-frame creature loop does not cause a static geometry scan.
 	var static_pose: bool=desired.get(id,{}).get("object",{}).has("staticState")
 	if static_pose:
 		_support_writer_depth+=1
 		client_support_revision+=1
-	super.apply_pose(id)
+	super.apply_pose(id, publish_transform)
 	if static_pose:
+		var instance: Variant=instances.get(id)
+		if is_instance_valid(instance) and client_support_scene!=null:
+			_support_static_published(id,instance)
 		client_support_revision+=1
 		_support_writer_depth-=1
 
@@ -126,5 +185,7 @@ func snapshot(details: bool=true) -> Dictionary:
 
 func close() -> void:
 	if client_support_scene!=null:client_support_scene.retire()
+	_support_static_placements.clear()
+	_support_bsp_ready=false
 	motion.support_query=Callable()
 	super.close()

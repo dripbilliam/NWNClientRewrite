@@ -74,10 +74,16 @@ func render(state: Dictionary,rows: Array,pending: Dictionary) -> void:
 		button.disabled=bool(row.pending) or closing or row.channel=="B" and bool(state.ownLocked)
 		button.position=Vector2(int(row.x)*33,(10-int(row.y)-int(row.height))*33); button.size=Vector2(int(row.width)*33-1,int(row.height)*33-1)
 		var center:=Layout.icon_center(int(row.x),int(row.y),int(row.width),int(row.height)); button.native_icon_center=Vector2(center.x,330-center.y)-button.position; button.refresh_icon()
-		button.count.text=str(int(row.stack)) if int(row.stack)>1 else ""; button.update_tooltip()
+		button.refresh_count(); button.update_tooltip()
 	for id in item_buttons.keys():
 		if not keep.has(id): item_buttons[id].get_parent().remove_child(item_buttons[id]); item_buttons[id].queue_free(); item_buttons.erase(id)
 	_clamp()
+func bind_item_count_font(label: Label) -> void:
+	frame.fonts.track_item_count(label)
+
+func unbind_item_count_font(label: Label) -> void:
+	frame.fonts.untrack_item_count(label)
+
 func admit_ready() -> void:
 	if not wanted:return
 	art_notice.hide();window_column.hide();stage.show();show()

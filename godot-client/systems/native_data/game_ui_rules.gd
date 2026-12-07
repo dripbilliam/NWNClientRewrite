@@ -343,10 +343,61 @@ func spell_sort_name(id: int) -> PackedByteArray:
 	var value := str(source.get("text", ""))
 	return value.to_utf8_buffer()
 
+func spellbook_caster_indices(classes: Array) -> Array[int]:
+	var result: Array[int]=[]
+	for index in classes.size():
+		if number(cell(row("classes",int(classes[index].id)),"SpellCaster"),0)!=0: result.append(index)
+	return result
+
+func entry_spellbook_icons(actor: Dictionary,class_index: int,level: int,limit: int) -> Variant:
+	# Resolve only original art names. Do not build, sort or publish a book.
+	if text==null or text.tables.get("classes",{}).is_empty() or text.tables.get("spells",{}).is_empty(): return null
+	var classes: Array=actor.get("replicated",{}).get("stats",{}).get("classes",[])
+	if classes.is_empty(): return null
+	var indices:=spellbook_caster_indices(classes)
+	var names: Array[String]=[]
+	if indices.is_empty(): return names
+	if not indices.has(class_index): class_index=indices[0]
+	var book: Dictionary=actor.get("playerState",{}).get("spellbooks",{}).get(str(class_index),{})
+	var class_id:=int(classes[class_index].id)
+	var source:=row("classes",class_id)
+	var known: Array=book.get("known",[])
+	var memory: Dictionary=book.get("memorized",{}) if number(cell(source,"MemorizesSpells"),0)!=0 else {}
+	var restricted:=number(cell(source,"SpellbookRestricted"),ClassMetadata.legacy(class_id).SpellbookRestricted)!=0
+	# A positional book can first arrive with only empty slots or use counts.
+	# Keep it eligible for the next update carrying actual restricted spell IDs.
+	if book.is_empty(): return null
+	if restricted and known.is_empty():
+		var has_prepared_spell:=false
+		for slots: Array in memory.values():
+			if slots.any(func(slot):return slot is Dictionary):
+				has_prepared_spell=true
+				break
+		if not has_prepared_spell: return null
+	var seen: Dictionary={}
+	for index in indices:
+		append_entry_spellbook_icon(names,seen,icon("classes",int(classes[index].id)),limit)
+	for candidate in known_spell_candidates(classes[class_index],class_index,level,0,known):
+		append_entry_spellbook_icon(names,seen,icon("spells",candidate.x),limit)
+		if names.size()>=limit: return names
+	for slot_level in 10:
+		for slot in memory.get(str(slot_level),[]):
+			if slot is Dictionary:
+				append_entry_spellbook_icon(names,seen,icon("spells",int(slot.spell)),limit)
+				if names.size()>=limit: return names
+	return names
+
+func append_entry_spellbook_icon(names: Array[String],seen: Dictionary,resource: String,limit: int) -> void:
+	var name:=resource.to_lower()
+	if names.size()>=limit or name.replace("*","").is_empty() or seen.has(name): return
+	seen[name]=true
+	names.append(name)
+
 func spellbook(actor: Dictionary,class_index: int,level: int,meta: int,family_path: Array=[],family_domain: bool=false,sort_spells: bool=true) -> Dictionary:
 	var classes: Array=actor.get("replicated",{}).get("stats",{}).get("classes",[]); var choices: Array=[]
-	for index in classes.size():
-		if number(cell(row("classes",int(classes[index].id)),"SpellCaster"),0)!=0: choices.append({"index":index,"classId":int(classes[index].id),"label":title("classes",int(classes[index].id)),"icon":icon("classes",int(classes[index].id))})
+	for index in spellbook_caster_indices(classes):
+		var class_id:=int(classes[index].id)
+		choices.append({"index":index,"classId":class_id,"label":title("classes",class_id),"icon":icon("classes",class_id)})
 	if not choices.any(func(entry):return int(entry.index)==class_index): class_index=int(choices[0].index) if not choices.is_empty() else -1
 	var metas: Array=[{"label":"Normal","value":0}]; var owned:=feats(actor)
 	for option in [[1,11,"Empower"],[2,12,"Extend"],[4,25,"Maximize"],[8,29,"Quicken"],[16,33,"Silent"],[32,37,"Still"]]:

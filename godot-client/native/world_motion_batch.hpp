@@ -54,9 +54,19 @@ bool path_animation(int64_t animation) {
  }
 }
 
+struct PathStep {
+ int64_t cursor;
+ int64_t animation;
+ float acceleration;
+ float rate;
+ V3 position;
+ V3 direction;
+ bool done;
+};
+
 // Ordered path arithmetic stops before any scene or support callbacks. The
 // script owner publishes these inputs, resolves support, and delivers cues.
-Var path_step(const Var& row, int64_t dt) {
+std::optional<PathStep> path_step(const Var& row, int64_t dt) {
  try {
   int64_t animation = integer(get(row, "animation"), -1);
   if (!path_animation(animation)) return {};
@@ -143,19 +153,51 @@ Var path_step(const Var& row, int64_t dt) {
     animation = 3;
    }
   }
+  return PathStep{cursor, animation, acceleration, rate, position, direction, done};
+ } catch (const std::exception&) {
+  return {};
+ }
+}
+
+Var path_dictionary(const PathStep& path) {
+ try {
   auto result = Var::dictionary();
-  set(result, "cursor", Var::integer(cursor));
-  set(result, "animation", Var::integer(animation));
-  set(result, "acceleration", Var::number(acceleration));
-  set(result, "rate", Var::number(rate));
-  set(result, "position", vector_variant(position));
-  set(result, "direction", vector_variant(direction));
-  set(result, "done", Var::boolean(done));
+  set(result, "cursor", Var::integer(path.cursor));
+  set(result, "animation", Var::integer(path.animation));
+  set(result, "acceleration", Var::number(path.acceleration));
+  set(result, "rate", Var::number(path.rate));
+  set(result, "position", vector_variant(path.position));
+  set(result, "direction", vector_variant(path.direction));
+  set(result, "done", Var::boolean(path.done));
   return result;
  } catch (const std::exception&) {
   return {};
  }
 }
+
+struct TypedPathArguments {
+ const Var admitted;
+ const Var cursor;
+ const Var animation;
+ const Var acceleration;
+ const Var rate;
+ const Var position;
+ const Var direction;
+ const Var done;
+
+ TypedPathArguments(const PathStep& path, bool has_path) :
+     admitted(Var::boolean(has_path)), cursor(Var::integer(path.cursor)),
+     animation(Var::integer(path.animation)), acceleration(Var::number(path.acceleration)),
+     rate(Var::number(path.rate)), position(vector_variant(path.position)),
+     direction(vector_variant(path.direction)), done(Var::boolean(path.done)) {}
+
+ void call(const Var& callback, const Name& method, const Var& id, const Var& row,
+           Var& branch, GDExtensionCallError& error) const {
+  const std::array<GDExtensionConstVariantPtr, 10> args = {id.data, row.data, admitted.data, cursor.data,
+      animation.data, acceleration.data, rate.data, position.data, direction.data, done.data};
+  variant_call(const_cast<uint8_t*>(callback.data), method.data, args.data(), args.size(), branch.data, &error);
+ }
+};
 
 enum Settled { Full, Cardinal, SameBearing, Deadband };
 
@@ -171,7 +213,7 @@ struct MotionFields {
  const Var& turn = key("facingTurn");
 };
 
-Settled settle(Var& row, const MotionFields& fields, const Var& empty) {
+Settled settle(Var& row, const MotionFields& fields, const Var& empty, bool& display_facing_changed) {
  const auto old_value = lookup(row, fields.old), target_value = lookup(row, fields.target);
  if (old_value.type() != GDEXTENSION_VARIANT_TYPE_VECTOR3 ||
      target_value.type() != GDEXTENSION_VARIANT_TYPE_VECTOR3) return Full;
@@ -200,6 +242,9 @@ Settled settle(Var& row, const MotionFields& fields, const Var& empty) {
  if (branch != Full) {
   GDExtensionBool valid = false;
   if (branch != Deadband) {
+   // Yaw uses only the horizontal components. Keep signed-zero changes
+   // observable because atan2 distinguishes the signs at its branch cut.
+   display_facing_changed = std::memcmp(old.data(), facing.data(), sizeof(float) * 2) != 0;
    const auto direction = vector_variant(facing);
    set_keyed(row.data, fields.old.data, direction.data, &valid);
   }
@@ -227,11 +272,36 @@ bool visit_rows(const Var& objects, const Visit& visit) {
  return valid != 0;
 }
 
+Var pack_facing_changes(const std::vector<int64_t>& ids) {
+ constexpr auto type = GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY;
+ alignas(8) uint8_t raw[16];
+ ptr_constructor(type, 0)(raw, nullptr);
+ struct Guard {
+  void* raw;
+  ~Guard() { ptr_destructor(type)(raw); }
+ } guard{raw};
+ if (!ids.empty()) {
+  const auto count = static_cast<int64_t>(ids.size());
+  int64_t result = -1;
+  const GDExtensionConstTypePtr args[] = {&count};
+  particle_counters::packed_resize(raw, args, &result, 1);
+  if (result != 0) throw std::runtime_error("Native display-facing list allocation failed");
+  std::copy(ids.begin(), ids.end(), particle_counters::packed_write(raw, 0));
+ }
+ Var out;
+ destroy(out.data);
+ from[type](out.data, raw);
+ return out;
+}
+
+template<bool TypedPath>
 void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* arguments,
              GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
  if (!particle_upload::count_ok(count, 4, result, error)) return;
  const Var objects(arguments[0]), callback(arguments[1]), profile(arguments[2]);
  const auto dt = Var(arguments[3]).integer();
+ std::optional<TypedPathArguments> fallback;
+ if constexpr (TypedPath) fallback.emplace(PathStep{}, false);
  const MotionFields fields;
  const Name call("call");
  const Var empty;
@@ -239,6 +309,7 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
  int64_t rows = 0, active_rows = 0, correcting = 0, targeted = 0;
  int64_t settled = 0, cardinal = 0, deadband = 0, full = 0, native_settled = 0, native_paths = 0;
  const bool diagnostics = profile.boolean();
+ std::vector<int64_t> display_facing_changed;
  const bool completed = visit_rows(objects, [&](const Var& id, Var& row) {
   const auto active = lookup(row, fields.active);
   const auto correction = lookup(row, fields.correction);
@@ -246,16 +317,29 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
   const bool is_active = !active.nil() && active.boolean();
   const bool is_correcting = integer(correction, 0) != 0;
   const bool is_targeted = target != invalid_target && target != integer(id, invalid_target);
-  auto branch = !is_active && !is_correcting && !is_targeted ? settle(row, fields, empty) : Full;
+  bool facing_changed = false;
+  auto branch = !is_active && !is_correcting && !is_targeted ? settle(row, fields, empty, facing_changed) : Full;
+  if (facing_changed) display_facing_changed.push_back(integer(id, invalid_target));
   if (diagnostics && branch != Full) ++native_settled;
   if (branch == Full) {
    GDExtensionCallError callback_error{};
-   const auto native_path = is_active ? path_step(row, dt) : Var();
-   if (diagnostics && !native_path.nil()) ++native_paths;
-   const GDExtensionConstVariantPtr args[] = {id.data, row.data, native_path.data};
+   const auto native_path = is_active ? path_step(row, dt) : std::nullopt;
    Var branch_result;
    destroy(branch_result.data);
-   variant_call(const_cast<uint8_t*>(callback.data), call.data, args, 3, branch_result.data, &callback_error);
+   if constexpr (TypedPath) {
+    if (native_path) {
+     if (diagnostics) ++native_paths;
+     const TypedPathArguments values(*native_path, true);
+     values.call(callback, call, id, row, branch_result, callback_error);
+    } else {
+     fallback->call(callback, call, id, row, branch_result, callback_error);
+    }
+   } else {
+    const auto path = native_path ? path_dictionary(*native_path) : Var();
+    if (diagnostics && !path.nil()) ++native_paths;
+    const GDExtensionConstVariantPtr args[] = {id.data, row.data, path.data};
+    variant_call(const_cast<uint8_t*>(callback.data), call.data, args, 3, branch_result.data, &callback_error);
+   }
    if (callback_error.error != GDEXTENSION_CALL_OK) return false;
    branch = static_cast<Settled>(integer(branch_result, Full));
   }
@@ -273,6 +357,7 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
  });
  auto totals = Var::dictionary();
  set(totals, "completed", Var::boolean(completed));
+ set(totals, "display_facing_changes", pack_facing_changes(display_facing_changed));
  if (diagnostics) {
   set(totals, "rows", Var::integer(rows));
   set(totals, "active", Var::integer(active_rows));
@@ -290,22 +375,24 @@ void advance(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPt
 
 template<class Property>
 void register_methods(Name& owner, const Property& property) {
- Name advance_name("advance_world_motion"), objects("objects"),
-     callback("callback"), diagnostics("diagnostics"), quantum("milliseconds"), empty("");
+ Name objects("objects"), callback("callback"), diagnostics("diagnostics"), quantum("milliseconds"), empty("");
  GDExtensionPropertyInfo args[] = {property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, objects),
      property(GDEXTENSION_VARIANT_TYPE_CALLABLE, callback), property(GDEXTENSION_VARIANT_TYPE_BOOL, diagnostics),
      property(GDEXTENSION_VARIANT_TYPE_INT, quantum)};
  auto returned = property(GDEXTENSION_VARIANT_TYPE_DICTIONARY, empty);
  GDExtensionClassMethodArgumentMetadata metadata[4]{};
  GDExtensionClassMethodInfo method{};
- method.name = advance_name.data;
- method.call_func = advance;
  method.method_flags = GDEXTENSION_METHOD_FLAG_NORMAL | GDEXTENSION_METHOD_FLAG_STATIC;
  method.argument_count = 4;
  method.arguments_info = args;
  method.arguments_metadata = metadata;
  method.has_return_value = true;
  method.return_value_info = &returned;
- register_method(library, owner.data, &method);
+ for (const bool typed_path : {false, true}) {
+  Name method_name(typed_path ? "advance_world_motion_values" : "advance_world_motion");
+  method.name = method_name.data;
+  method.call_func = typed_path ? advance<true> : advance<false>;
+  register_method(library, owner.data, &method);
+ }
 }
 }

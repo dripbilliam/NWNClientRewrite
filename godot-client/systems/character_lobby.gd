@@ -1,5 +1,8 @@
 extends CanvasLayer
 const Numbers=preload("res://systems/native_data/game_numbers.gd")
+const MenuStyle=preload("res://systems/native_client_menu_style.gd")
+const JOIN_DIALOG_WIDTH := 430.0
+const JOIN_DIALOG_SCREEN_MARGIN := 16.0
 
 signal request(message: Dictionary)
 signal creation_requested
@@ -31,6 +34,8 @@ var native_catalog
 var native_base_only:=false
 var native_frontend:=false
 var native_wait: VBoxContainer
+var native_wait_style: StyleBoxFlat
+var native_wait_heading: Label
 var native_wait_text: Label
 var native_wait_cancel: Button
 var native_sync_bar: ProgressBar
@@ -133,7 +138,14 @@ func _button(text: String, callback: Callable) -> Button:
 	return button
 
 func _place() -> void:
+	if not is_instance_valid(panel) or not is_inside_tree(): return
 	var dimensions := get_viewport().get_visible_rect().size
+	if is_instance_valid(native_wait) and native_wait.visible:
+		var width := minf(JOIN_DIALOG_WIDTH, maxf(1.0, dimensions.x - 2.0 * JOIN_DIALOG_SCREEN_MARGIN))
+		panel.custom_minimum_size = Vector2(width, 0.0)
+		panel.size = Vector2(width, panel.get_combined_minimum_size().y)
+		panel.position = ((dimensions - panel.size) * 0.5).max(Vector2.ZERO)
+		return
 	panel.position = ((dimensions - panel.get_combined_minimum_size()) * 0.5).max(Vector2.ZERO if is_instance_valid(native_chooser) and native_chooser.visible else Vector2(0,70))
 
 func _send(value: Dictionary) -> void:
@@ -149,6 +161,8 @@ func _play() -> void:
 	var selected: Variant = state.get("selected")
 	var visible_keys: Array=picker.row_keys if is_instance_valid(picker) else native_chooser.row_keys if is_instance_valid(native_chooser) else keys
 	if selected != null and can_select() and visible_keys.has(selected):
+		if is_instance_valid(picker) and is_instance_valid(picker.stage):
+			picker.stage.arm_preview_handoff(connection,str(selected))
 		_send({"kind": "lobby-play", "key": str(selected)})
 
 func apply_state(value: Dictionary) -> void:
@@ -246,42 +260,99 @@ func native_panel_visibility() -> void:
 	if not panel.visible: native_selection.clear()
 func native_art_ready() -> void:
 	native_prepared_at=Time.get_ticks_msec(); print("NATIVE_CHOOSER_READY base_only=",native_base_only," ticks_ms=",native_prepared_at); sync_native()
-func show_native_wait() -> void:
+func _build_native_wait() -> void:
+	native_wait_style = MenuStyle.flat(Color("090b09"), MenuStyle.GOLD, 16)
+	native_wait = VBoxContainer.new()
+	native_wait.add_theme_constant_override("separation", 10)
+	panel.add_child(native_wait)
+	native_wait_heading = Label.new()
+	native_wait_heading.add_theme_color_override("font_color", MenuStyle.PICKER_GOLD)
+	native_wait_heading.add_theme_font_size_override("font_size", 18)
+	native_wait.add_child(native_wait_heading)
+	native_wait_text = Label.new()
+	native_wait_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	native_wait.add_child(native_wait_text)
+	native_sync_bar = ProgressBar.new()
+	native_sync_bar.show_percentage = false
+	native_sync_bar.custom_minimum_size.y = 10.0
+	native_sync_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	native_wait.add_child(native_sync_bar)
+	native_wait_cancel = _button("Cancel", func():
+		if state.get("canCancelJoin",false): cancel_button.pressed.emit()
+		elif state.get("connected",false) and not state.get("busy",false): _send({"kind":"lobby-disconnect","saveCharacter":false}))
+	native_wait_cancel.custom_minimum_size = Vector2(116, 32)
+	native_wait_cancel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	native_wait.add_child(native_wait_cancel)
+	panel.minimum_size_changed.connect(func():
+		if native_wait.visible: _place())
+
+func _open_native_wait(heading: String) -> void:
 	if is_instance_valid(native_chooser): native_chooser.hide()
 	if is_instance_valid(picker): picker.hide()
-	if not is_instance_valid(native_wait):
-		var built=preload("res://systems/native_menu_builder.gd").build(panel,[{"kind":"column","id":"wait","children":[{"kind":"label","id":"text","properties":{"text":"Preparing character selection…"}},{"kind":"button","id":"cancel","properties":{"text":"Cancel"}}]}])
-		native_wait=built.nodes.wait; native_wait_text=built.nodes.text; native_wait_cancel=built.nodes.cancel
-		native_sync_bar=ProgressBar.new(); native_sync_bar.show_percentage=false; native_sync_bar.custom_minimum_size=Vector2(420,20); native_wait.add_child(native_sync_bar); native_wait.move_child(native_sync_bar,native_wait_cancel.get_index())
-		native_wait_cancel.pressed.connect(func():
-			if state.get("canCancelJoin",false): cancel_button.pressed.emit()
-			elif state.get("connected",false) and not state.get("busy",false): _send({"kind":"lobby-disconnect","saveCharacter":false}))
-	window_column.hide(); native_wait.show(); native_wait.theme=preload("res://systems/native_client_menu_style.gd").for_tree(get_tree())
-	panel.remove_theme_stylebox_override("panel"); panel.custom_minimum_size=Vector2(766,527); panel.size=panel.custom_minimum_size
-	native_wait_cancel.disabled=not state.get("canCancelJoin",false) and (not state.get("connected",false) or state.get("busy",false))
-	native_wait_text.text="Preparing character selection…"
-	if is_instance_valid(native_sync_bar): native_sync_bar.hide()
-	if is_instance_valid(native_chooser) and not native_chooser.failure.is_empty(): native_wait_text.text="Character selection unavailable: "+native_chooser.failure
+	if not is_instance_valid(native_wait): _build_native_wait()
+	window_column.hide()
+	native_wait.theme = MenuStyle.for_tree(get_tree())
+	panel.add_theme_stylebox_override("panel", native_wait_style)
+	native_wait_heading.text = heading
+	native_wait_cancel.disabled = not state.get("canCancelJoin",false) and (not state.get("connected",false) or state.get("busy",false))
+	native_wait.show()
+
+func show_native_wait() -> void:
+	_open_native_wait("Character selection")
+	native_wait_text.text = "Preparing character selection…"
+	if is_instance_valid(native_chooser) and not native_chooser.failure.is_empty():
+		native_wait_text.text = "Character selection unavailable: " + native_chooser.failure
+	native_sync_bar.hide()
+	_place()
+
 func show_sync_wait() -> void:
-	if is_instance_valid(picker): picker.hide()
-	panel.show(); show_native_wait()
-	var phase:=str(state.get("phase","")); var progress: Variant=state.get("resourceProgress")
-	if phase=="resources-unavailable": native_wait_text.text=str(state.get("error","Required server content could not be loaded."))
-	elif phase=="resources" and progress is Dictionary:
-		var total:=int(progress.get("total",0)); var completed:=int(progress.get("completed",0)); var bytes:=int(progress.get("downloadedBytes",0))
-		native_sync_bar.show(); native_sync_bar.indeterminate=progress.get("phase")=="server-manifest" or total==0; native_sync_bar.max_value=maxi(1,total); native_sync_bar.value=completed
-		native_wait_text.text="Reading server content manifest…" if progress.get("phase")=="server-manifest" else "%s · %s / %s resources · %.1f MiB received" % ["Downloading server content" if bytes>0 else "Checking cached server content",completed,total,bytes/1048576.0]
-	elif phase=="resources": native_wait_text.text="Checking required server content…"
-	else: native_wait_text.text="Connecting to server…"
+	panel.show()
+	_open_native_wait("Joining server")
+	var phase := str(state.get("phase",""))
+	native_sync_bar.visible = phase == "resources"
+	if phase == "resources-unavailable":
+		native_wait_text.text = str(state.get("error",""))
+		if native_wait_text.text.is_empty(): native_wait_text.text = "Required server content could not be loaded."
+	elif phase == "resources":
+		var progress: Variant = state.get("resourceProgress")
+		if progress is Dictionary:
+			var total := int(progress.get("total",0))
+			var completed := int(progress.get("completed",0))
+			var bytes := int(progress.get("downloadedBytes",0))
+			var manifest: bool = progress.get("phase") == "server-manifest"
+			native_sync_bar.indeterminate = manifest or total <= 0
+			native_sync_bar.max_value = maxi(1,total)
+			native_sync_bar.value = completed
+			if manifest:
+				native_wait_text.text = "Reading server content manifest…"
+			elif total > 0:
+				var activity := "Downloading server content" if bytes > 0 else "Checking cached server content"
+				native_wait_text.text = "%s\n%d / %d resources" % [activity, completed, total]
+				if bytes > 0: native_wait_text.text += " · %.1f MiB received" % (bytes / 1048576.0)
+			else:
+				native_wait_text.text = "Checking required server content…"
+		else:
+			native_sync_bar.indeterminate = true
+			native_wait_text.text = "Checking required server content…"
+	else:
+		native_wait_text.text = "Connecting to server…"
+	_place()
+
 func enable_picker() -> void:
 	if is_instance_valid(picker): return
 	picker=preload("res://systems/native_character_picker.gd").new(); add_child(picker); picker.configure(self)
 	panel.visibility_changed.connect(sync_native); sync_native()
 func sync_native() -> void:
-	if is_instance_valid(native_wait): native_wait.hide()
 	if native_frontend and panel.visible and str(state.get("phase","")) in ["connecting","resources","resources-unavailable"]:
-		show_sync_wait(); _place(); return
+		show_sync_wait(); return
 	var selecting: bool=str(state.get("phase","")) in ["character-selection","character-rejected"] and not state.get("creating",false)
+	if not is_instance_valid(picker) and native_frontend and selecting and (not is_instance_valid(native_chooser) or not native_chooser.art_announced and not native_chooser.art_ready()):
+		show_native_wait(); return
+	if is_instance_valid(native_wait) and native_wait.visible:
+		native_wait.hide()
+		panel.add_theme_stylebox_override("panel", fallback_style())
+		panel.custom_minimum_size = Vector2(760,550)
+		panel.size = panel.custom_minimum_size
 	if is_instance_valid(picker):
 		picker.sync()
 		var detailed: bool=picker.visible and picker.details_page>=0 and is_instance_valid(native_chooser) and native_chooser.layout_ready
@@ -294,8 +365,6 @@ func sync_native() -> void:
 				if native_chooser.page_index!=picker.details_page: native_chooser.select_page(picker.details_page)
 		if detailed: panel.custom_minimum_size=native_chooser.definition.size; panel.size=panel.custom_minimum_size
 		_place(); settle_local_delete(); return
-	if is_instance_valid(native_wait): native_wait.hide()
-	if native_frontend and selecting and (not is_instance_valid(native_chooser) or not native_chooser.art_announced and not native_chooser.art_ready()): show_native_wait(); _place(); return
 	if not is_instance_valid(native_chooser) or not native_chooser.layout_ready: window_column.show(); return
 	var show_native: bool=str(state.get("phase","")) in ["character-selection","character-rejected"] and not state.get("creating",false)
 	native_chooser.visible=show_native; window_column.visible=not show_native

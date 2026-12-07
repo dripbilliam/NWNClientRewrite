@@ -1,5 +1,7 @@
 extends Node
 # Original main/memorization geometry over the received private spellbook owner.
+signal native_slot_windows_changed
+
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/spellbook_layout.gd")
 const Drag=preload("res://systems/draggable_panel.gd")
@@ -54,26 +56,54 @@ var icon_seen: Dictionary={}
 var icon_inflight: Dictionary={}
 var icon_failures: Dictionary={}
 var icon_catalog
-func configure(target,catalog,cache_path: String,text,painter,refresh: Callable) -> void:
+var background_icons_allowed: Callable
+var original_icons_queued := false
+var urgent_icons: Dictionary = {}
+var entry_icons: Dictionary = {}
+const ENTRY_ICON_INFLIGHT_LIMIT := 4
+
+func configure(target,catalog,cache_path: String,text,painter,refresh: Callable,allow_background: Callable=Callable()) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text; refresh_owner=refresh
 	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
 	panel.visibility_changed.connect(owner_visibility); frame.art.loaded.connect(art_loaded)
 	icon_catalog=catalog
-	queue_original_icons()
-func queue_icon(resource: String,urgent: bool=false) -> void:
+	background_icons_allowed=allow_background
+	if not background_icons_allowed.is_valid(): queue_original_icons()
+func queue_icon(resource: String,urgent: bool=false,entry_prime: bool=false) -> void:
 	var key:=resource.to_lower()
 	if key.is_empty() or key.replace("*","").is_empty(): return
 	if icon_seen.has(key):
-		if urgent:
+		if urgent and not (entry_prime and urgent_icons.has(key)):
 			var queued:=icon_queue.find(key)
-			if queued>=0: icon_queue.remove_at(queued); icon_queue.push_front(key)
+			if queued>=0:
+				icon_queue.remove_at(queued); icon_queue.push_front(key)
+				if background_icons_allowed.is_valid(): urgent_icons[key]=true
+				if entry_prime: entry_icons[key]=true
+				else: entry_icons.erase(key)
 		return
 	icon_seen[key]=true
 	if icon_catalog.raster_location(key).is_empty(): icon_failures[key]="Original raster missing"; return
-	if urgent: icon_queue.push_front(key)
+	if urgent:
+		icon_queue.push_front(key)
+		if background_icons_allowed.is_valid(): urgent_icons[key]=true
+		if entry_prime: entry_icons[key]=true
 	else: icon_queue.append(key)
 	set_process(true)
+func prime_entry_icons(names: Array[String]) -> void:
+	# Reuse the same raster admission with current-view order. Explicit view
+	# requests can move ahead of these queued speculative icons at any time.
+	for index in range(names.size()-1,-1,-1):
+		queue_icon(names[index],true,true)
+func retire_entry_icons() -> void:
+	# Queued art from the old view can still populate the shared catalog.
+	# Demote it so the incoming actor or an explicit open gets priority.
+	for key in entry_icons:
+		urgent_icons.erase(key)
+		icon_queue.erase(key)
+		icon_queue.append(key)
+	entry_icons.clear()
 func queue_original_icons() -> void:
+	original_icons_queued=true
 	# These are the installed rules tables used by spellbook, quickbar actions,
 	# and spell/feat/skill selections. Keep the decoded textures in the UI owner.
 	for table_name in ["spells","classes","actions","feat","skills"]:
@@ -108,8 +138,16 @@ func pump_icons() -> void:
 		if frame.art.textures.has(key) or frame.art.failed.has(key):
 			if frame.art.failed.has(key): icon_failures[key]="Original raster decode failed"
 			icon_inflight[key].queue_free(); icon_inflight.erase(key)
+	var gated := background_icons_allowed.is_valid()
+	var allow_bulk: bool = not gated or panel.wanted or background_icons_allowed.call() == true
+	# Explicit view icons already at the front can start before bulk discovery.
+	if allow_bulk and not original_icons_queued and urgent_icons.is_empty(): queue_original_icons()
 	while icon_inflight.size()<16 and not icon_queue.is_empty():
-		var key: String=icon_queue.pop_front()
+		var key: String=icon_queue.front()
+		var urgent := urgent_icons.has(key)
+		if not allow_bulk and not urgent: break
+		if not allow_bulk and entry_icons.has(key) and icon_inflight.size()>=ENTRY_ICON_INFLIGHT_LIMIT: break
+		icon_queue.pop_front(); urgent_icons.erase(key); entry_icons.erase(key)
 		if frame.art.textures.has(key) or icon_failures.has(key): continue
 		var target:=TextureRect.new(); add_child(target); target.hide()
 		icon_inflight[key]=target; frame.art.bind(target,key)
@@ -118,7 +156,7 @@ func _process(_delta: float) -> void:
 	if closed: return
 	pump_icons()
 	if requested:
-		if icon_queue.is_empty() and icon_inflight.is_empty(): set_process(false)
+		if original_icons_queued and icon_queue.is_empty() and icon_inflight.is_empty(): set_process(false)
 		return
 	requested=true
 	for name in Plan.RESOURCES+["scrollbar_simple","pb_scrl_up","pb_scrl_down","ctl_chrsht_lvlup"]:
@@ -168,20 +206,32 @@ func heading(window,parent: Control,resource: String) -> void:
 	frame.button(window.close_button,Plan.entry(definition.models,"ctl_btn_x",definition.models[resource].hooks.xbutton),parent,models,false)
 func new_window(title: String,key: String,position: Vector2) -> Dictionary:
 	var window:=Drag.new(); panel.get_parent().add_child(window); window.configure(title,key,position,panel.settings_path); window.window_column.hide(); window.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); window.custom_minimum_size=definition.memory_size; window.size=definition.memory_size
-	var owner:=control(window,Rect2(Vector2.ZERO,definition.memory_size)); image("pnl_spellmemoriz",owner); heading(window,owner,"pnl_spellmemoriz"); window.hide(); return {"window":window,"stage":owner}
+	var owner := control(window, Rect2(Vector2.ZERO, definition.memory_size))
+	frame.add_menu_backdrop(owner, Rect2(Vector2.ZERO, definition.memory_size))
+	image("pnl_spellmemoriz", owner)
+	heading(window, owner, "pnl_spellmemoriz")
+	window.hide()
+	return {"window": window, "stage": owner}
 func scroll(parent: Control,rect: Rect2) -> ScrollContainer:
 	var result:=ScrollContainer.new(); parent.add_child(result); result.position=rect.position; result.size=rect.size; result.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; result.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_ALWAYS; return result
 func activate() -> void:
 	layout_ready=true; panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=definition.main_size; panel.size=definition.main_size
-	stage=control(panel,Rect2(Vector2.ZERO,definition.main_size)); image("pnl_spellbook",stage); heading(panel,stage,"pnl_spellbook"); tab_root=control(stage)
+	stage = control(panel, Rect2(Vector2.ZERO, definition.main_size))
+	frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.main_size))
+	image("pnl_spellbook", stage)
+	heading(panel, stage, "pnl_spellbook")
+	tab_root = control(stage)
 	known_scroll=scroll(stage,definition.known_view); known_tree=control(known_scroll)
-	var item:=new_window(text_owner.raw({"strRef":0xd02a}),"spell-memorization",panel.position+Vector2(365,0)); memory=item.window
-	memory_stage=item.stage; memory_scroll=scroll(memory_stage,definition.memory_view); memory_tree=control(memory_scroll); memory.close_requested.connect(func():memory_wanted=false)
-	item=new_window("Spell variants","spell-family",panel.position+Vector2(30,30)); family=item.window; family_stage=item.stage; family_scroll=scroll(family_stage,definition.memory_view); family_tree=control(family_scroll)
+	var manual_position: Vector2 = panel.manual_window_position()
+	var item:=new_window(text_owner.raw({"strRef":0xd02a}),"spell-memorization",manual_position+Vector2(365,0)); memory=item.window
+	memory_stage=item.stage; memory_scroll=scroll(memory_stage,definition.memory_view); memory_tree=control(memory_scroll); memory.close_requested.connect(close_memory_slot)
+	item=new_window("Spell variants","spell-family",manual_position+Vector2(30,30)); family=item.window; family_stage=item.stage; family_scroll=scroll(family_stage,definition.memory_view); family_tree=control(family_scroll)
 	family.close_requested.connect(func():if panel.wanted: panel.request.emit({"kind":"book-family-close","viewId":panel.view_id}))
 	var back: Button=frame.create_button(Plan.entry(definition.models,"pb_scrl_up",Vector2(318,18)),item.stage,models); back.tooltip_text="Back to parent spell"; back.pressed.connect(func():if panel.wanted: panel.request.emit({"kind":"book-family-back","viewId":panel.view_id}))
-	help_window=Drag.new(); panel.get_parent().add_child(help_window); help_window.configure("Spell description","spell-description",panel.position+Vector2(40,40),panel.settings_path); help_window.window_column.hide(); help_window.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); help_window.custom_minimum_size=definition.help.size; help_window.size=definition.help.size
-	var help_stage:=control(help_window,Rect2(Vector2.ZERO,definition.help.size)); frame.image(definition.help.resource,Rect2(Vector2.ZERO,definition.help.size),help_stage)
+	help_window=Drag.new(); panel.get_parent().add_child(help_window); help_window.configure("Spell description","spell-description",manual_position+Vector2(40,40),panel.settings_path); help_window.window_column.hide(); help_window.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); help_window.custom_minimum_size=definition.help.size; help_window.size=definition.help.size
+	var help_stage := control(help_window, Rect2(Vector2.ZERO, definition.help.size))
+	frame.add_menu_backdrop(help_stage, Rect2(Vector2.ZERO, definition.help.size))
+	frame.image(definition.help.resource, Rect2(Vector2.ZERO, definition.help.size), help_stage)
 	help_icon=TextureRect.new(); help_stage.add_child(help_icon); help_icon.position=definition.help.icon-Vector2(16,16); help_icon.size=Vector2(32,32); help_icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; help_icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED; help_icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	frame.label(help_window.heading,definition.help.entries.title,help_stage); help_window.heading.mouse_filter=Control.MOUSE_FILTER_STOP
 	frame.button(help_window.close_button,definition.help.entries.closebutton,help_stage,models,false); frame.button_caption(help_window.close_button,text_owner.raw({"strRef":int(definition.help.entries.closebutton.caption.Obj_StrRef)}))
@@ -189,16 +239,35 @@ func activate() -> void:
 	help_bar=Bar.new(); help_stage.add_child(help_bar); help_bar.configure(frame,models,definition.help.entries.editbox,help_scroll,17); help_window.hide()
 	# Preserve explicit commands in a separately styled utility window while
 	# original pickup/cancel/world-drop gestures remain under audit.
-	item=new_window("Spell actions","spell-actions",panel.position+Vector2(60,60)); action_window=item.window
+	item=new_window("Spell actions","spell-actions",manual_position+Vector2(60,60)); action_window=item.window
 	for index in 3:
 		var button: Button=[panel.cast,panel.memorize,panel.clear][index]; var geometry: Rect2=definition.models.ctl_chrsht_lvlup.bounds; var offset:=Vector2((360-geometry.size.x)/2,70+index*(geometry.size.y+12))-geometry.position
 		frame.button(button,Plan.entry(definition.models,"ctl_chrsht_lvlup",offset),item.stage,models,false); frame.button_caption(button,["Cast","Prepare","Clear"][index])
 	panel.notice.reparent(item.stage,false); panel.notice.position=Vector2(8,350); panel.notice.size=Vector2(335,100); panel.notice.clip_text=false; panel.notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; frame.font_style(panel.notice,{"AurString_Font":Plan.FONT})
+	native_slot_windows_changed.emit()
 	if refresh_owner.is_valid() and panel.wanted: refresh_owner.call()
+
+func memory_slot_wanted() -> bool:
+	return not closed and is_instance_valid(memory) and panel.wanted and memory_wanted and bool(panel.state.get("prepared", false))
+
+func close_memory_slot() -> void:
+	if not is_instance_valid(memory): return
+	memory_wanted = false
+	memory.hide()
+	if panel.wanted and not panel.main_window_wanted():
+		panel.close_book()
+	else:
+		native_slot_windows_changed.emit()
+
 func owner_visibility() -> void:
 	if not layout_ready or closed: return
 	if not panel.visible:
-		memory.hide(); family.hide(); help_window.hide(); action_window.hide(); memory_wanted=true
+		for window in [family, help_window, action_window]:
+			if is_instance_valid(window): window.hide()
+		if is_instance_valid(memory) and (not memory_slot_wanted() or panel.main_window_wanted() or not panel.pending_view.is_empty()):
+			memory.hide()
+		if not panel.wanted: memory_wanted = true
+	native_slot_windows_changed.emit()
 func clear(parent: Node) -> void:
 	for child in parent.get_children(): parent.remove_child(child); child.queue_free()
 func begin_render() -> void:
@@ -253,9 +322,12 @@ func render() -> void:
 			for index in group.entries.size(): memory_slot(group.entries[index],planned.slots[index])
 		origin=planned.next_origin
 	memory_tree.custom_minimum_size=Vector2(331,maxf(1,origin.y)); make_bar(memory_scroll,"pnl_spellmemoriz",memory_stage,Vector2.ZERO)
-	memory.visible=panel.wanted and bool(state.prepared) and memory_wanted
-	var family_title:=str(state.get("familyTitle","")); family.visible=panel.wanted and not family_title.is_empty(); family.set_caption(family_title)
-	if not family_title.is_empty():
+	memory.visible = memory_slot_wanted()
+	if not panel.main_window_wanted() and not memory.visible:
+		panel.close_book()
+		return
+	var family_title:=str(state.get("familyTitle","")); family.visible=panel.main_window_wanted() and not family_title.is_empty(); family.set_caption(family_title)
+	if family.visible:
 		var plan:=Plan.known_rows(definition.models,state.family.size(),Vector2(-20,-32))
 		for index in state.family.size(): leaf(state.family[index],plan.rows[index],family_tree)
 		family_tree.custom_minimum_size=Vector2(331,maxf(1,plan.next_origin.y))
@@ -263,6 +335,7 @@ func render() -> void:
 		if last_family!=family_title: family.move_to_front()
 	last_family=family_title
 	known_scroll.set_deferred("scroll_vertical",int(scroll_values.get("known",0))); memory_scroll.set_deferred("scroll_vertical",int(scroll_values.get("memory",0))); select_entry()
+	native_slot_windows_changed.emit()
 func leaf(row: Dictionary,entry: Dictionary,parent: Control) -> void:
 	var id:=int(row.entryId); var button: Button=panel.widgets[id]; frame.button(button,entry,parent,models,false,true); button.toggle_mode=true; button.caption.show(); button.counter.hide(); button.secondary_image.hide(); leaves[id]={"button":button,"entry":entry}
 	frame.font_style(button.caption,{"AurString_Font":Plan.FONT}); button.caption.autowrap_mode=TextServer.AUTOWRAP_OFF; button.caption.clip_text=true
@@ -309,7 +382,8 @@ func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"failure":failure,"pending":jobs.size(),"class_tabs":class_tabs.size(),"level_tabs":level_tabs.size(),"roots":roots.size(),"visible_entries":leaves.size(),"memory_visible":is_instance_valid(memory) and memory.visible,"native_only":true,"full_spellbook_parity":false}
 func close() -> void:
 	if closed: return
-	closed=true; jobs.clear(); models.clear(); icon_queue.clear(); icon_seen.clear(); icon_failures.clear()
+	closed=true; jobs.clear(); models.clear(); icon_queue.clear(); icon_seen.clear(); icon_failures.clear(); entry_icons.clear()
+	urgent_icons.clear(); background_icons_allowed=Callable()
 	for target in icon_inflight.values():
 		if is_instance_valid(target): target.queue_free()
 	icon_inflight.clear(); icon_catalog=null

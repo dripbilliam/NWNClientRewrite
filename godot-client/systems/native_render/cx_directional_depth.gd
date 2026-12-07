@@ -4,6 +4,8 @@ extends Node
 const BaseScenery=preload("res://systems/native_render/base_world_scenery.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
 const ActorShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
+const ParticleSurface=preload("res://systems/particle_surface.gd")
+const MeshProvenance=preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const BATCH_FRAMES:=30
 const MAP_SIZE:=512
 const STATIC_LAYER:=1
@@ -104,6 +106,7 @@ func configure(owner: Node3D,fit_radii: PackedFloat32Array,fit_slacks: PackedFlo
 		_instance_ready(id,row,world.instances[id])
 
 func _instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
+	var began:=Profile.begin()
 	var placement: bool=BaseScenery.classify(source,world.area_id).base
 	var animated:=false
 	if shadows_only and placement:
@@ -119,6 +122,7 @@ func _instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
 			moving_roots[id]=weakref(instance)
 			moving_root_ids[instance.get_instance_id()]=id
 			moving_root_changes[id]=true
+	Profile.finish("instance_ready_directional_depth_ms",began)
 
 func _instance_state_changed(id: int,source: Dictionary) -> void:
 	if int(source.get("objectType",0))!=9 or not world.instances.has(id): return
@@ -306,7 +310,7 @@ func _sync_moving_roots() -> void:
 			while not pending.is_empty():
 				var node: Node=pending.pop_back()
 				if node.is_queued_for_deletion(): continue
-				if node is MeshInstance3D or node is MultiMeshInstance3D:
+				if (node is MeshInstance3D or node is MultiMeshInstance3D) and not _skip_moving_caster(node):
 					var id:=node.get_instance_id()
 					current[id]=true
 					if not moving_meshes.has(id): _register_moving_mesh(id,node as GeometryInstance3D)
@@ -317,6 +321,15 @@ func _sync_moving_roots() -> void:
 		if current.is_empty(): moving_root_meshes.erase(root_id)
 		else: moving_root_meshes[root_id]=current
 	moving_root_changes.clear()
+
+func _skip_moving_caster(node: Node) -> bool:
+	if not shadows_only or not node is MeshInstance3D:
+		return false
+	if node is ParticleSurface:
+		return true
+	# Generic or runtime-disabled meshes remain eligible for later restoration.
+	var source: Variant = node.get_meta(&"native_mesh_source", false)
+	return source is Dictionary and source.get(MeshProvenance.STATIC_SHADOW_OFF) == true
 
 func _register_moving_mesh(id: int, node: GeometryInstance3D) -> void:
 	var row := MovingCaster.new(node)

@@ -19,6 +19,10 @@ var focus:=Vector3.ZERO
 var controlled: WeakRef
 var blind_light_owner: WeakRef
 var area: Dictionary={}
+var _area_ambient_fade := NAN
+var _area_diffuse_fade := NAN
+var _area_ambient_linear := Vector3.ZERO
+var _area_diffuse_linear := Vector3.ZERO
 var requested:=false
 var closed:=false
 var value:=Vector3.ZERO
@@ -43,6 +47,10 @@ var history_input_reused:=0
 var history_planes: Array=[]
 var history_view_tests:=0
 var history_draw_ids: Dictionary={}
+var _draw_admission_calls: Array=[]
+var _draw_source_calls: Array=[]
+var _draw_sources: Array[WeakRef]=[]
+var _draw_source_ids: Variant=null
 var history_static_ids: Dictionary={}
 var history_publication_owner: Variant=null
 var member_order_serial:=0
@@ -153,6 +161,8 @@ func disable_history() -> void:
 		var policy=preload("res://systems/native_render/native_light_policy.gd")
 		environment.apply_native_area_light(policy.linear_rgb(area.ambient.color),policy.linear_rgb(area.diffuse.color))
 	history_rows.clear(); history_result.clear()
+	_draw_admission_calls=[]
+	_clear_draw_sources()
 	light_bounds.clear(); mobile_light_inputs.clear()
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
 func mark_light_input_changed(id: int) -> void:
@@ -346,55 +356,84 @@ func history_frame(delta: float) -> void:
 	var selected: Dictionary={}
 	for call in history_result.calls:
 		if call.kind=="draw": selected[int(call.id)]=float(call.fade)
-	# Revisit only previous/current draws and changed/new rows. Nonselected
-	# unchanged lamps already retain their last admission in the physical owner.
-	var publication_ids: Dictionary=history_draw_ids.duplicate()
-	for id in selected: publication_ids[id]=true
-	for id in removed: history_static_ids.erase(id)
-	for row in rows:
-		var id:=int(row.id); publication_ids[id]=true
-		if int(row.dynamic)==0 and int(row.affect)==0: history_static_ids[id]=true
-		else: history_static_ids.erase(id)
-	if history_publication_owner!=only_owner:
-		for id in history_static_ids: publication_ids[id]=true
-	history_publication_owner=only_owner
-	history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
-	history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
-	var publication_order: Array=publication_ids.keys().filter(func(id):return history_rows.has(id) and members.has(id))
-	# Preserve the existing physical registry's setter order, never notification
-	# or native score order. Ineligible/hidden rows retain their prior own fade.
-	publication_order.sort_custom(func(a,b):return int(members[a].publication_order)<int(members[b].publication_order))
-	for id in publication_order:
-		var light=members[id].light.get_ref()
-		if not is_instance_valid(light): continue
-		var row: Dictionary=history_rows[id]
-		if int(row.dynamic)==0 and int(row.affect)==0:
-			# Original static-only lamps light baked vertices, outside finite
-			# dynamic slots. Keep their existing renderer contribution until that
-			# separate bake path is implemented; do not black out static scenery.
-			if only_owner!=0:
-				# Static-only lamps never enter native finite collection; native
-				# mesh baking is disabled while only-Gob lighting is active. The
-				# temporary baseline fallback must not bypass that restriction.
-				light.apply_native_admission(false,0.0)
-			else: light.apply_native_admission(true,1.0)
-		else: light.apply_native_admission(selected.has(id),float(selected.get(id,0)))
+	if rows.is_empty() and removed.is_empty() and history_publication_owner==only_owner and selected==history_draw_ids:
+		# Unregister can remove a static lamp outside the solver's change list.
+		history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
+		history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
+	else:
+		# Revisit only previous/current draws and changed/new rows. Nonselected
+		# unchanged lamps already retain their last admission in the physical owner.
+		var publication_ids: Dictionary=history_draw_ids.duplicate()
+		for id in selected: publication_ids[id]=true
+		for id in removed: history_static_ids.erase(id)
+		for row in rows:
+			var id:=int(row.id); publication_ids[id]=true
+			if int(row.dynamic)==0 and int(row.affect)==0: history_static_ids[id]=true
+			else: history_static_ids.erase(id)
+		if history_publication_owner!=only_owner:
+			for id in history_static_ids: publication_ids[id]=true
+		history_publication_owner=only_owner
+		history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
+		history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
+		var publication_order := _ordered_light_publications(publication_ids)
+		for id in publication_order:
+			var light=members[id].light.get_ref()
+			if not is_instance_valid(light): continue
+			var row: Dictionary=history_rows[id]
+			if int(row.dynamic)==0 and int(row.affect)==0:
+				# Original static-only lamps light baked vertices, outside finite
+				# dynamic slots. Keep their existing renderer contribution until that
+				# separate bake path is implemented; do not black out static scenery.
+				if only_owner!=0:
+					# Static-only lamps never enter native finite collection; native
+					# mesh baking is disabled while only-Gob lighting is active. The
+					# temporary baseline fallback must not bypass that restriction.
+					light.apply_native_admission(false,0.0)
+				else: light.apply_native_admission(true,1.0)
+			else: light.apply_native_admission(selected.has(id),float(selected.get(id,0)))
 	history_draw_ids=selected
+	_draw_admission_calls=history_result.calls
 	var environment: Node=history_environment.get_ref() if history_environment!=null else null
 	if is_instance_valid(environment) and not area.is_empty():
-		var ambient: Array=area.ambient.color; var diffuse: Array=area.diffuse.color
-		var ambient_fade: float=history_result.area_fades[0][0]; var diffuse_fade: float=history_result.area_fades[1][0]
-		var current_ambient:=LightPolicy.linear_rgb(ambient.map(func(v):return LightPolicy.f(v*ambient_fade)))
-		var current_diffuse:=LightPolicy.linear_rgb(diffuse.map(func(v):return LightPolicy.f(v*diffuse_fade)))
-		environment.apply_native_area_light(current_ambient,current_diffuse)
+		var ambient_fade: float=history_result.area_fades[0][0]
+		var diffuse_fade: float=history_result.area_fades[1][0]
+		if ambient_fade != _area_ambient_fade:
+			var ambient: Array=area.ambient.color
+			_area_ambient_linear=LightPolicy.linear_rgb(ambient.map(func(v):return LightPolicy.f(v*ambient_fade)))
+			_area_ambient_fade=ambient_fade
+		if diffuse_fade != _area_diffuse_fade:
+			var diffuse: Array=area.diffuse.color
+			_area_diffuse_linear=LightPolicy.linear_rgb(diffuse.map(func(v):return LightPolicy.f(v*diffuse_fade)))
+			_area_diffuse_fade=diffuse_fade
+		environment.apply_native_area_light(_area_ambient_linear,_area_diffuse_linear)
 		if _stock_full_light_slots!=null:
 			var slots:=_stock_full_light_slots
-			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,current_ambient,current_diffuse)
+			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,_area_ambient_linear,_area_diffuse_linear)
 			slots.publish(scene,history_result.calls,members,history_rows,planes,enhanced_curve,not rows.is_empty() or not removed.is_empty())
 	elif _stock_full_light_slots!=null:
 		_stock_full_light_slots.clear_frame()
 	Timing.finish("light_history_publication",publish_began)
 	var elapsed:=(Time.get_ticks_usec()-began)/1000.0; history_peak_ms=maxf(history_peak_ms,elapsed); Timing.record("callback_light_history",elapsed)
+func _ordered_light_publications(publication_ids: Dictionary) -> Array:
+	# Reuse the temporary set as a map from physical registration ordinal to ID.
+	# Resolve each ordinal once before the native signed-integer sort.
+	var incoming := publication_ids.keys()
+	publication_ids.clear()
+	for id in incoming:
+		if not history_rows.has(id) or not members.has(id):
+			continue
+		var ordinal := int(members[id].publication_order)
+		if publication_ids.has(ordinal):
+			# Preserve the original comparator and input order for tied ordinals.
+			var tied := incoming.filter(func(candidate):return history_rows.has(candidate) and members.has(candidate))
+			tied.sort_custom(func(a,b):return int(members[a].publication_order)<int(members[b].publication_order))
+			return tied
+		publication_ids[ordinal]=id
+	var ordered := publication_ids.keys()
+	ordered.sort()
+	for index in ordered.size():
+		ordered[index]=publication_ids[ordered[index]]
+	return ordered
 func _has_stock_legacy_receivers() -> bool:
 	return _stock_legacy_water_sink.is_valid() or _stock_legacy_early_sink.is_valid() or _stock_legacy_actor_sink.is_valid()
 
@@ -523,6 +562,7 @@ func register(light: Node3D) -> void:
 	var changed:=func(): mark_light_input_changed(id)
 	members[id]={"light":weakref(light),"source":weakref(source) if owner_id!=0 else null,"owner_id":owner_id,
 		"publication_order":order,"parent":weakref(parent_3d) if parent_3d!=null else null,"changed":changed}
+	_clear_draw_sources()
 	light.focus_owner=weakref(self)
 	light.set_enhanced_curve(enhanced_curve)
 	if _input_registry.effective=="builtin":
@@ -545,6 +585,7 @@ func unregister(light: Node3D) -> void:
 	if history!=null: history.dispatch(3,{"ids":[id]})
 	if members.has(id): _disconnect_light_parent(members[id])
 	members.erase(id)
+	_clear_draw_sources()
 	dirty_light_inputs.erase(id); light_bounds.erase(id); _unwatch_mobile_light(id); history_rows.erase(id)
 	history_draw_ids.erase(id); history_static_ids.erase(id)
 func set_controlled(owner: Node3D) -> void: controlled=weakref(owner) if is_instance_valid(owner) else null
@@ -564,6 +605,8 @@ func only_light_owner() -> int:
 func set_area(ambient: Array,diffuse: Array) -> void:
 	if not area.is_empty() and area.ambient.color==ambient and area.diffuse.color==diffuse: return
 	area={"ambient":{"color":ambient.duplicate(),"fade":1.0},"diffuse":{"color":diffuse.duplicate(),"fade":1.0}}
+	_area_ambient_fade=NAN
+	_area_diffuse_fade=NAN
 func view_gate() -> bool:
 	if closed: return false
 	requested=true
@@ -607,15 +650,56 @@ func particle_lighting() -> Dictionary:
 func cx_particle_sun() -> DirectionalLight3D:
 	var environment=history_environment.get_ref() if history_environment!=null else null
 	return environment.sunlight if is_instance_valid(environment) else null
+func _clear_draw_sources() -> void:
+	_draw_source_calls=[]
+	_draw_sources=[]
+	_draw_source_ids=null
+
+func admitted_render_light_sources() -> Array[WeakRef]:
+	var calls: Array=history_result.get("calls",[])
+	if is_same(calls,_draw_source_calls):
+		return _draw_sources
+	var ids: Array
+	var current_admission:=is_same(calls,_draw_admission_calls)
+	if current_admission:
+		# The enhanced history emits each admitted ID once, in draw order.
+		ids=history_draw_ids.keys()
+		if _draw_source_ids is Array and ids==_draw_source_ids:
+			_draw_source_calls=calls
+			return _draw_sources
+	else:
+		# The legacy schedule has its own phased draw list. Its enhanced
+		# admission map is not authoritative during these callbacks.
+		ids=[]
+		for call in calls:
+			if call.kind=="draw": ids.append(int(call.id))
+	var sources: Array[WeakRef]=[]
+	for id in ids:
+		var entry: Variant=members.get(id)
+		if entry!=null: sources.append(entry.light)
+	_draw_source_ids=ids if current_admission else null
+	# These are ordered identities only. Each consumer still reads live
+	# visibility, transform and renderer state at its own process priority.
+	sources.make_read_only()
+	_draw_source_calls=calls
+	_draw_sources=sources
+	return _draw_sources
+
 func cx_particle_lighting() -> PackedByteArray:
 	var packed:=PackedFloat32Array()
 	var shadow_identities: Dictionary={}
-	var ids: Dictionary=members if history==null else history_draw_ids
-	packed.resize(12+12*ids.size())
+	var current_admission:=history!=null and is_same(history_result.get("calls"),_draw_admission_calls)
+	var sources: Variant=admitted_render_light_sources() if current_admission else (members if history==null else history_draw_ids)
+	packed.resize(12+12*sources.size())
 	var offset:=12
-	for id in ids:
-		if not members.has(id): continue
-		var light: Node3D=members[id].light.get_ref()
+	for source in sources:
+		var reference: WeakRef
+		if current_admission:
+			reference=source
+		else:
+			if not members.has(source): continue
+			reference=members[source].light
+		var light: Node3D=reference.get_ref()
 		if not is_instance_valid(light) or not light.is_visible_in_tree(): continue
 		var state: Variant=light.get("native_state")
 		if not state is Dictionary or state.is_empty():
@@ -710,5 +794,7 @@ func close() -> void:
 	closed=true; requested=false; members.clear(); controlled=null; blind_light_owner=null; set_process(false)
 	dirty_light_inputs.clear(); light_bounds.clear(); mobile_light_inputs.clear(); history_rows.clear()
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
+	_draw_admission_calls=[]
+	_clear_draw_sources()
 	if is_instance_valid(world) and world.has_meta("native_focus_light_owner"): world.remove_meta("native_focus_light_owner")
 func _exit_tree() -> void: close()

@@ -4,3 +4,4 @@
 reports/
 backups/
 *.uid
+/native/highlight_geometry.gdextension

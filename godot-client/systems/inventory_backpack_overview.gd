@@ -9,6 +9,8 @@ var body: BoxContainer
 var column: VBoxContainer
 var equipment_row: BoxContainer
 var heading: Label
+var header: HBoxContainer
+var page_labels: Array[Label] = []
 var equipment_host: CenterContainer
 var inline_loot_host: CenterContainer
 var equipment_toggle: Button
@@ -31,7 +33,7 @@ func setup(owner) -> void:
 	column=VBoxContainer.new()
 	column.add_theme_constant_override("separation",6)
 	body.add_child(column)
-	var header:=HBoxContainer.new()
+	header=HBoxContainer.new()
 	column.add_child(header)
 	heading=Label.new()
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -74,6 +76,7 @@ func setup(owner) -> void:
 		grid.add_child(section)
 		var label:=Label.new()
 		label.text="Page %d"%(page+1)
+		page_labels.append(label)
 		section.add_child(label)
 		var repo:=Repository.new()
 		repo.inventory=inventory

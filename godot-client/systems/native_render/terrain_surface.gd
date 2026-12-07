@@ -29,6 +29,7 @@ var vertical_grid: Dictionary={}
 var vertical_bounds: Dictionary={}
 var vertical_global: Array=[]
 var collision_meshes: Dictionary={}
+var _stock_walkable_meshes: Dictionary = {}
 var stats:={"models":0,"cache_hits":0,"queries":0,"outside_queries":0,"worker_ms":0.0,"errors":[],"native_only":true,"complete_collision":false}
 func configure(catalog,source: Dictionary,cache_path: String) -> void:
 	definition=source; waiting=source.models.keys()
@@ -40,8 +41,13 @@ func prepared(id: int,result: Dictionary) -> void:
 	stats.worker_ms+=float(result.worker_ms)
 	if not str(result.error).is_empty(): stats.errors.append({"resource":name,"reason":result.error}); return
 	if result.cache_hit: stats.cache_hits+=1
-	if name=="@surfacemat": table=result.value
-	else: meshes[name]=result.value; stats.models+=1
+	if name=="@surfacemat":
+		table=result.value
+		_stock_walkable_meshes.clear()
+	else:
+		meshes[name]=result.value
+		_stock_walkable_meshes.erase(name)
+		stats.models+=1
 func _process(_delta: float) -> void:
 	var began:=Timing.begin()
 	_profile_process(_delta)
@@ -100,6 +106,12 @@ func tile_origin(index: int) -> Vector2:
 	# Decoded WOK vertices already include the native +5 offset. Their origin
 	# is the grid corner, whereas visual MDL tile.position is the grid center.
 	return Vector2((index%int(definition.width))*10,floori(float(index)/int(definition.width))*10)
+func stock_walkable_mesh(resource: String) -> Dictionary:
+	if closed or table.is_empty() or not meshes.has(resource): return {}
+	if not _stock_walkable_meshes.has(resource):
+		# A model's local WOK and surface table are shared by each tile placement.
+		_stock_walkable_meshes[resource] = Surface.stock_walkable_mesh(meshes[resource],table)
+	return _stock_walkable_meshes[resource]
 func collision_geometry(resource: String):
 	if collision_meshes.has(resource): return collision_meshes[resource]
 	# WOKs use the same original polygon predicate as MDL collision faces. Keep
@@ -121,10 +133,11 @@ func height(point: Vector3,previous: float) -> float:
 	var local:=Surface.canonical([Surface.f(Surface.f(point.x)-Surface.f(Surface.f(x)*10)),Surface.f(Surface.f(point.y)-Surface.f(Surface.f(y)*10))],int(tile.orientation))
 	return Surface.f(Surface.height(meshes[tile.model],table,local)+Surface.f(tile.position.y))
 func snapshot() -> Dictionary:
-	var state:=stats.duplicate(true); state.merge({"done":done,"ready":ready(),"pending":waiting.size()+requests.size(),"scope":"Original native tile WOK height only; adjacency, line collision, door/placeable obstacles and WASD prediction pending"}); return state
+	var state:=stats.duplicate(true); state.merge({"done":done,"ready":ready(),"pending":waiting.size()+requests.size(),"scope":"Original WOK height, collision geometry and retained face adjacency"}); return state
 func detach_prepared_data() -> Dictionary:
 	var payload:={"definition":definition.duplicate(),"table":table.duplicate(),"meshes":meshes.duplicate(),"vertical_grid":vertical_grid.duplicate(),"vertical_bounds":vertical_bounds.duplicate(),"vertical_global":vertical_global.duplicate()}
 	definition={}; table={}; meshes={}; vertical_grid={}; vertical_bounds={}; vertical_global=[]
+	_stock_walkable_meshes.clear()
 	# Native scene-query owners in collision_meshes are not moved to workers.
 	return payload
 func close() -> void:
@@ -134,4 +147,5 @@ func close() -> void:
 	meshes.clear(); requests.clear(); waiting.clear(); table.clear(); definition={}
 	vertical_grid.clear(); vertical_bounds.clear(); vertical_global.clear()
 	collision_meshes.clear()
+	_stock_walkable_meshes.clear()
 func _exit_tree() -> void: close()

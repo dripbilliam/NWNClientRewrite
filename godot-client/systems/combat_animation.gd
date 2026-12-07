@@ -8,8 +8,10 @@ const MovementCue=preload("res://systems/native_data/movement_cue.gd")
 const RELEASE = {17: 250, 18: 251, 19: 252, 20: 253, 61: 261}
 const GAITS = [2, 3, 4, 78, 79, 84, 85, 86, 87]
 const INVALID_TARGET := 0x7f000000
+const OWNED_PIVOT_YAW := &"_owned_combat_pivot_yaw"
 var rigs
 var _can_check_playback := false
+var _owns_actor_metadata := false
 var pivots: Dictionary = {}
 var actors: Dictionary = {}
 var states: Dictionary = {}
@@ -46,10 +48,11 @@ static func clock(ms: int) -> Dictionary:
 	# Leave a whole day before this engine's epoch for deferred loading cues.
 	return {"day": 1 + int(ms / 7200000), "time": posmod(ms, 7200000)}
 
-func configure(value, roots: Dictionary) -> void:
+func configure(value, roots: Dictionary, owns_actor_metadata: bool = false) -> void:
 	reset()
 	rigs = value
 	_can_check_playback = is_instance_valid(rigs) and rigs.has_method("has_current_playback")
+	_owns_actor_metadata = owns_actor_metadata
 	pivots = roots
 	last_ms = now()
 	if is_instance_valid(rigs) and not rigs.animation_event.is_connected(model_event):
@@ -62,6 +65,7 @@ func reset() -> void:
 		rigs.animation_event.disconnect(model_event)
 	rigs = null
 	_can_check_playback = false
+	_owns_actor_metadata = false
 	pivots = {}
 	actors.clear()
 	states.clear()
@@ -92,23 +96,35 @@ func failure(id: int, reason: String) -> void:
 			failures.pop_front()
 
 func ensure(id: int) -> Dictionary:
-	if not actors.has(id) or not is_instance_valid(rigs) or not rigs.entities.has(id):
+	if not actors.has(id) or not is_instance_valid(rigs):
 		return {}
-	var model: Dictionary = rigs.entities[id]
-	if not is_instance_valid(model.root):
+	var rig_entries: Dictionary = rigs.entities
+	if not rig_entries.has(id):
 		return {}
-	var identity: int = model.root.get_instance_id()
-	if states.has(id) and (int(states[id].model_identity) != identity or int(states[id].lifetime) != int(actors[id].lifetime)):
+	var model: Dictionary = rig_entries[id]
+	var root: Variant = model.root
+	if not is_instance_valid(root):
+		return {}
+	var identity: int = root.get_instance_id()
+	var actor: Dictionary = actors[id]
+	var lifetime: Variant = actor.lifetime
+	var state: Variant = states.get(id)
+	if state != null and (int(state.model_identity) != identity or int(state.lifetime) != int(lifetime)):
 		states.erase(id)
 		stats.retired += 1
-	if not states.has(id):
+		state = null
+	if state == null:
 		var context: Dictionary = model.context.duplicate(true)
-		if int(actors[id].objectType) == 5 and context.is_empty():
+		if int(actor.objectType) == 5 and context.is_empty():
 			failure(id, "Original animation context is unavailable")
 			return {}
-		states[id] = {"model_identity": identity, "lifetime": actors[id].lifetime, "context": context, "side": 0, "observed": -1, "base": 0, "visual": 0, "speed": 1.0, "queue": Queue.new(), "current": {}, "pending": null, "action": null}
-	actors[id]["context"] = states[id].context
-	return states[id]
+		state = {"model_identity": identity, "lifetime": lifetime, "context": context, "side": 0, "observed": -1, "base": 0, "visual": 0, "speed": 1.0, "queue": Queue.new(), "current": {}, "pending": null, "action": null}
+		states[id] = state
+	# Each received actor row can replace the old Dictionary. Keep the
+	# selector and queue on the exact live context, including later cue edits.
+	if not is_same(actor.get("context"), state.context):
+		actor["context"] = state.context
+	return state
 
 func receive(message: Dictionary) -> void:
 	if message.kind == "combat-actors":
@@ -128,7 +144,23 @@ func receive(message: Dictionary) -> void:
 			if pending.size() < 512:
 				pending.append({"row": row, "received": now()})
 
-func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, controlled_source: Dictionary = {}) -> void:
+func _publish_pivot_pose(id: Variant) -> void:
+	if not pivots.has(id):
+		return
+	var pivot: Variant = pivots[id]
+	var actor: Dictionary = actors[id]
+	actor.position = pivot.global_position
+	var yaw: float = pivot.rotation.y
+	# Retain both live reads at their existing cue boundaries. The canonical
+	# presentation owns this actor Dictionary and replaces it on sync.
+	if _owns_actor_metadata and yaw != 0.0 and actor.get(OWNED_PIVOT_YAW) == yaw:
+		return
+	actor.orientation = Vector3(-sin(yaw), 0, -cos(yaw))
+	if _owns_actor_metadata:
+		# Recompute zero in either sign, and never admit a nonfinite cache hit.
+		actor[OWNED_PIVOT_YAW] = yaw if is_finite(yaw) else NAN
+
+func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null) -> void:
 	var s := ensure(id)
 	if s.is_empty():
 		if is_instance_valid(rigs):
@@ -137,18 +169,25 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 		return
 	if observes_motion:
 		_record_motion_path(s, remaining_path)
-	if animation == 1 and remaining_path is bool and not remaining_path and not controlled_source.is_empty():
-		if _cleared_ready_base(s, controlled_source):
-			animation = 0
-	if pivots.has(id):
-		actors[id].position = pivots[id].global_position
-		var rotation: float = pivots[id].rotation.y
-		actors[id].orientation = Vector3(-sin(rotation), 0, -cos(rotation))
+	if combat_mode != null and (animation == 0 or animation == 1 or animation == 9) and remaining_path is bool and not remaining_path:
+		if int(actors[id].objectType) == 5 and s.pending == null and s.queue.entries.is_empty():
+			# The wire can retain the attack marker after its cues drain.
+			var base := int(s.base) if animation == 9 else animation
+			var stance := resting_stance(base, combat_mode)
+			if animation != 9 or stance != base:
+				animation = stance
+	_publish_pivot_pose(id)
 	if int(s.observed) == animation:
 		if animation in GAITS and s.has("motionPathActive") and not s.motionPathActive:
 			return
 		if s.current.is_empty() and s.queue.entries.is_empty() and animation != 9 and not RELEASE.has(animation):
-			var loop := bool(rigs.entities[id].loop_map.get(str(animation), base_loop(int(actors[id].objectType), animation)))
+			var loop := base_loop(int(actors[id].objectType), animation)
+			var loop_map: Dictionary = rigs.entities[id].loop_map
+			if not loop_map.is_empty():
+				var rule: Variant = loop_map.get(str(animation))
+				# A null rule uses the base behavior, like an absent rule.
+				if rule != null:
+					loop = bool(rule)
 			# The playback owner can prove this request would have no effect
 			# even after an external player write or a follower replacement.
 			if _can_check_playback and int(s.visual) == animation and float(s.speed) == speed and rigs.has_current_playback(id, animation, speed, loop, int(s.context.get("fieldE0", 0))):
@@ -176,19 +215,14 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	if s.current.is_empty() and s.queue.entries.is_empty():
 		play(id, animation, speed, base_loop(int(actors[id].objectType),animation), false)
 
-static func _cleared_ready_base(state: Dictionary, source: Dictionary) -> bool:
-	# The initial snapshot can retain ready pose 1 after combat has cleared.
-	# Use the disclosed state and keep any current swing until it finishes.
-	# Original creature tick 1407fcd70 selects stance from the combat mode.
-	# A separate facing track uses its own target lock.
-	var received: Dictionary = source.get("replicated", {})
-	var combat_state: Variant = received.get("field700")
-	var combat_cleared: bool = (combat_state is bool and not combat_state) or ((combat_state is int or combat_state is float) and combat_state == 0)
-	if not combat_cleared or received.get("animation") != 1 or received.get("field8D6") != 0:
-		return false
-	var path: Variant = received.get("path")
-	var actions: Variant = source.get("playerState", {}).get("actionQueue")
-	return path is Array and path.is_empty() and actions is Array and actions.is_empty() and state.pending == null and state.queue.entries.is_empty()
+static func resting_stance(animation: int, combat_mode: Variant) -> int:
+	# Stock creature tick 1407fcd70 reads +0x37e, the field8D6 update byte.
+	# An omitted or malformed byte provides no authority to change stance.
+	if (animation != 0 and animation != 1) or not (combat_mode is int or combat_mode is float):
+		return animation
+	if not (combat_mode >= 0 and combat_mode <= 255) or combat_mode != floorf(float(combat_mode)):
+		return animation
+	return 1 if int(combat_mode) in [2, 3, 14] else 0
 
 func motion_frame(id: int,remaining_path: Variant) -> void:
 	var s:=ensure(id)
@@ -196,8 +230,11 @@ func motion_frame(id: int,remaining_path: Variant) -> void:
 	_record_motion_path(s, remaining_path)
 
 func _record_motion_path(s: Dictionary, remaining_path: Variant) -> void:
-	if remaining_path is bool: s.motionPathActive=remaining_path
-	else: s.erase("motionPathActive")
+	if remaining_path is bool:
+		if not is_same(s.get("motionPathActive"), remaining_path):
+			s.motionPathActive = remaining_path
+	else:
+		s.erase("motionPathActive")
 
 func finish_locomotion(id: int,s: Dictionary) -> void:
 	# Original7fcd70 restores GetBaseAnimation before queue lookup when the
@@ -390,10 +427,7 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 	var elapsed := now_ms - last_ms
 	last_ms = now_ms
 	for id in actors:
-		if pivots.has(id):
-			actors[id].position = pivots[id].global_position
-			var rotation: float = pivots[id].rotation.y
-			actors[id].orientation = Vector3(-sin(rotation), 0, -cos(rotation))
+		_publish_pivot_pose(id)
 	var waiting: Array = []
 	for item in pending:
 		var row: Dictionary = item.row
@@ -444,6 +478,8 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 				s.current = {}
 				if play(id, int(s.base), float(actors[id].get("animationSpeed", 1.0)), category(int(actors[id].objectType), int(s.base)) == 1) and resume_melee:
 					_resume_deferred_attack(id,s)
+		if s.queue.entries.is_empty():
+			continue
 		if category(int(actors[id].objectType), int(s.visual)) != 1:
 			continue
 		var cue: Dictionary = s.queue.next(clock(now_ms))

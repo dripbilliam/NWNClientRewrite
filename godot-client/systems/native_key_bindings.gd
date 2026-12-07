@@ -8,6 +8,7 @@ signal edited
 signal cancel_requested
 signal screen_capture_requested
 signal highlight_changed(enabled: bool)
+signal highlight_refresh_requested
 const Rules=preload("res://systems/native_data/keymap_rules.gd")
 const Highlight=preload("res://systems/native_data/tooltip_highlight.gd")
 const TooltipPreferences=preload("res://systems/native_data/tooltip_preferences.gd")
@@ -32,6 +33,7 @@ var failure:=""
 var highlight_policy:=Highlight.new()
 var highlighted:=false
 var highlight_key:=0
+var _highlight_suppressed:=false
 var keyhole_toggle: Callable
 func _ready() -> void:
 	get_viewport().gui_focus_changed.connect(highlight_focus)
@@ -48,10 +50,17 @@ func apply_highlight(value: int) -> void:
 		if is_instance_valid(router) and not router.closed: router.instant_mode(highlighted)
 	if highlighted!=previous: highlight_changed.emit(highlighted)
 	set_process(highlight_policy.held!=0)
+func set_highlight_suppressed(suppressed: bool) -> void:
+	if suppressed==_highlight_suppressed:return
+	_highlight_suppressed=suppressed
+	if suppressed:clear_highlight()
 func clear_highlight() -> void:
 	highlight_key=0; highlight_policy.clear(); apply_highlight(0)
 func _process(_delta: float) -> void:
-	apply_highlight(highlight_policy.advance(Time.get_ticks_msec()))
+	var value:=highlight_policy.advance(Time.get_ticks_msec())
+	if value<0:return
+	apply_highlight(value)
+	highlight_refresh_requested.emit()
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or blocked(): return
 	var focus:=get_viewport().gui_get_focus_owner()
@@ -63,7 +72,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if keyhole_toggle.is_valid() and action_matches(108,event) and keyhole_toggle.call():
 		get_viewport().set_input_as_handled()
 		return
-	if not action_matches(97,event): return
+	if _highlight_suppressed or not action_matches(97,event): return
 	highlight_key=physical(event)
 	apply_highlight(highlight_policy.key(true,Time.get_ticks_msec(),TooltipPreferences.doubletap_ms))
 	get_viewport().set_input_as_handled()
@@ -175,6 +184,14 @@ func set_gameplay_shortcuts_suspended(value: bool) -> void:
 	if value: clear_highlight()
 	gameplay_suspension_changed.emit(value)
 func blocked() -> bool: return closed or not bindings_ready or capturing or gameplay_shortcuts_suspended
+static func hotbar_page(event: InputEventKey, selected_page: int=0) -> int:
+	# Godot's Windows backend omits each modifier's own flag on its key edge.
+	var key:=physical(event)
+	var ctrl_held:=event.pressed if key==KEY_CTRL else event.ctrl_pressed
+	var shift_held:=event.pressed if key==KEY_SHIFT else event.shift_pressed
+	if ctrl_held: return 2
+	if shift_held: return 1
+	return clampi(selected_page,0,2)
 func hotbar_index(event: InputEventKey,page: int=0) -> int:
 	if blocked(): return -1
 	var value:=chord(event); var defaults_list:=hotbar_defaults()
@@ -183,7 +200,7 @@ func hotbar_index(event: InputEventKey,page: int=0) -> int:
 		if active.hotbar[index]!=defaults_list[index] and int(active.hotbar[index].key)!=0 and active.hotbar[index]==value: return index
 	var key:=int(value.key)
 	if key>=KEY_F1 and key<=KEY_F12 and not event.alt_pressed and not event.meta_pressed:
-		var index: int=(2 if event.ctrl_pressed else 1 if event.shift_pressed else clampi(page,0,2))*12+key-KEY_F1
+		var index: int=hotbar_page(event,page)*12+key-KEY_F1
 		if active.hotbar[index]==defaults_list[index]: return index
 		return -1
 	for index in 36:

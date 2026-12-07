@@ -3,21 +3,36 @@ extends RefCounted
 # actor-alpha owners. This is not an entity store, timer, generic hide policy or
 # a guessed replacement for native scene virtuals/tile fog.
 const Reveal=preload("res://systems/native_render/native_scene_visibility.gd")
-const Fade=preload("res://tools/native_parity/visibility/reveal_fade.gd")
-const Alpha=preload("res://tools/native_parity/visibility/alpha_program.gd")
+const Fade=preload("res://systems/native_render/visibility/reveal_fade.gd")
+const Perception=preload("res://systems/native_render/visibility/perception_latch.gd")
+const Alpha=preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ShadowHooks=preload("res://systems/native_render/native_scene_shadow_hooks.gd")
 const Template=preload("res://systems/native_render/model_template.gd")
 const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
+const NO_ALPHA_OVERRIDE_WORD := 0xbf800000
+const HALF_ALPHA_WORD := 0x3f000000
+# Paired with the upper DWORD of scene_visibility_fade.hpp.
+const FACT_CREATURE := 1 << 8
+const FACT_PLAYER_PRESENT := (1 << 9) | (1 << 10)
+const FACT_PERCEPTION := 1 << 11
+const FACT_FIELDS := 1 << 15
+const FACT_FIELDS_HALF := 1 << 16
+const FACT_EFFECT := 1 << 17
 var _world: WeakRef
 var _scope: Dictionary={}
 var _ports: Dictionary={}
+var _scope_current_reads_only := false
+var _scope_current_is_pure := false
+var _fade_perception: Callable
+var _fade_creature_state: Callable
+var _perception_inputs: Dictionary = {}
 var _owner
 var _shadow_models: Dictionary={} # Weak visual endpoints/Part baselines only.
 var _reveal_shadow: Dictionary={} # Native F4 hook state, scoped by lifetime.
 var _closed:=true
 var _issues: Array=[]
-var stats:={"targets":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"shadow_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
+var stats:={"targets":0,"fade_direct_targets":0,"fade_perception_reuses":0,"fade_empty_effect_reads":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"shadow_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
 
 static func _uint(value: Variant,maximum: int=4294967295) -> bool:
 	return (value is int or value is float) and is_finite(float(value)) and value>=0 and value<=maximum and float(value)==floor(float(value))
@@ -29,13 +44,26 @@ func _unavailable(reason: String,id: int=-1) -> Dictionary:
 
 func configure(world: Node,scope: Dictionary,area: Dictionary,ports: Dictionary) -> Dictionary:
 	if not _closed or _owner!=null:return _unavailable("bridge-already-configured")
-	var normalized:=Reveal.scope_value(scope)
+	var normalized:=Reveal.scope_value(scope,true)
 	if not is_instance_valid(world) or normalized.is_empty():return _unavailable("world-scope-unavailable")
 	for key in ["scope_current","tile_center"]:
 		if not ports.get(key) is Callable or not ports[key].is_valid():return _unavailable("required-owner-port-unavailable/"+key)
 	_world=weakref(world);_scope=normalized;_ports=ports.duplicate();_closed=false
+	_scope_current_reads_only = ports.get("scope_current_reads_only") == true
+	_scope_current_is_pure = ports.get("scope_current_is_pure") == true
 	_owner=Reveal.new()
-	var result: Dictionary=_owner.configure(world,_scope,area,{"scope_current":_scope_current,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"tile_fog":_tile_fog})
+	var reveal_listener: Variant=_ports.get("tab_reveal_phase_changed")
+	if reveal_listener is Callable and reveal_listener.is_valid():_owner.tab_reveal_phase_changed.connect(reveal_listener)
+	var callbacks := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_scope_current_is_pure,"tile_center":_tile_center,"stock_tile_grid":_ports.get("stock_tile_grid") == true,"target_alpha":target_alpha,"publish":publish,"publish_alpha_word":publish_alpha_word,"tile_fog":_tile_fog}
+	var perception: Variant = _ports.get("fade_perception")
+	var creature_state: Variant = _ports.get("fade_creature_state")
+	if _scope_current_is_pure and perception is Callable and perception.is_valid() and creature_state is Callable and creature_state.is_valid():
+		_fade_perception = perception
+		_fade_creature_state = creature_state
+		callbacks.target_alpha_word = target_alpha_word
+		callbacks.target_alpha_facts = target_alpha_facts
+		callbacks.target_effect_word = target_effect_word
+	var result: Dictionary=_owner.configure(world,_scope,area,callbacks)
 	if not result.available:
 		_owner.close();_owner=null;_world=null;_scope={};_ports={};_closed=true
 	return result
@@ -46,21 +74,23 @@ func _current() -> Node:
 	if world.get("generation")!=_scope.area_generation or world.get("area_id")!=_scope.area_id or world.get("controlled_id")!=_scope.controlled_id:return null
 	var desired: Variant=world.get("desired")
 	if not desired is Dictionary or not desired.get(_scope.controlled_id) is Dictionary or not desired[_scope.controlled_id].get("object") is Dictionary:return null
-	if Lifetime.token(desired[_scope.controlled_id].object)!=_scope.controlled_lifetime:return null
-	var accepted: Variant=_ports.scope_current.call(_scope.duplicate(true))
+	if not Lifetime.matches(desired[_scope.controlled_id].object,_scope.controlled_lifetime):return null
+	# Only the runtime-owned check borrows the immutable scope.
+	var scope := _scope if _scope_current_reads_only else _scope.duplicate(true)
+	var accepted: Variant=_ports.scope_current.call(scope)
 	return world if accepted==true and not _closed and _world!=null and _world.get_ref()==world else null
 
 func _scope_current(scope: Dictionary) -> bool:
 	return scope==_scope and _current()!=null
 
-func _source(id: int,lifetime: Array) -> Dictionary:
-	var world:=_current()
+func _source(id: int,lifetime: Array,checked_world: Node = null) -> Dictionary:
+	var world := checked_world if checked_world != null else _current()
 	if world==null:return {}
 	var desired: Variant=world.get("desired")
 	var row: Variant=desired.get(id)
 	if not row is Dictionary or not row.get("object") is Dictionary:return {}
 	var source: Dictionary=row.object
-	if source.get("replicationRemoved",false) or source.get("areaId")!=_scope.area_id or source.get("id")!=id or Lifetime.token(source)!=lifetime:return {}
+	if source.get("replicationRemoved",false) or source.get("areaId")!=_scope.area_id or source.get("id")!=id or not Lifetime.matches(source,lifetime):return {}
 	return source
 
 func _tile_center(index: int,x: int,y: int) -> Variant:
@@ -78,14 +108,26 @@ func _port(name: String,args: Array) -> Variant:
 func effect_override(id: int,lifetime: Array) -> Dictionary:
 	# Original763420 iterates the existing native effect list backwards. Do not
 	# infer this from rendered opacity or reuse the general attach selector.
-	var source:=_source(id,lifetime)
-	if source.is_empty():return _unavailable("effect-target-lifetime-retired",id)
-	var world:=_current();var effects=world.get("effects")
+	var world := _current() if _scope_current_is_pure else null
+	if (_scope_current_is_pure and world == null) or _source(id,lifetime,world).is_empty():
+		return _unavailable("effect-target-lifetime-retired",id)
+	if world == null:
+		world = _current()
+	if world == null:
+		return _unavailable("native-effect-owner-unavailable",id)
+	var effects: Variant = world.get("effects")
 	if not is_instance_valid(effects) or effects.get("closed")==true or effects.get_script()==null or effects.get_script().resource_path!=EFFECT_OWNER:return _unavailable("native-effect-owner-unavailable",id)
 	if not effects.has_method("_member_entries") or not effects.has_method("_bound"):return _unavailable("native-effect-list-unavailable",id)
-	var members: Variant=effects.call("_member_entries",id,0)
+	# The exact indexed effect owner exposes a callback-free membership read.
+	# Keep the snapshot and full fences once any member can reach its runtime.
+	var borrowed: bool = _scope_current_is_pure and effects.get("indexed_membership") == true
+	var members: Variant=effects.call("_member_entries",id,0,not borrowed)
 	if not members is Array:return _unavailable("native-effect-list-unavailable",id)
 	stats.effect_queries+=1
+	if borrowed:
+		if members.is_empty():
+			return {"available":true,"alpha_word":NO_ALPHA_OVERRIDE_WORD,"selected":false,"scope":null,"source":"native-reverse-attached-type5-selector763420"}
+		members = members.duplicate()
 	var priority:=255;var selected: Variant=null
 	for at in range(members.size()-1,-1,-1):
 		if _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:return _unavailable("effect-owner-retired-during-query",id)
@@ -106,7 +148,99 @@ func effect_override(id: int,lifetime: Array) -> Dictionary:
 		if not alpha is int and not alpha is float:return _unavailable("native-alpha-effect-word-unavailable",id)
 		selected=Alpha.word(float(alpha));priority=int(state.scope10c)
 	if _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:return _unavailable("effect-owner-retired-during-query",id)
-	return {"available":true,"alpha_word":Alpha.word(-1.0) if selected==null else selected,"selected":selected!=null,"scope":priority if selected!=null else null,"source":"native-reverse-attached-type5-selector763420"}
+	return {"available":true,"alpha_word":NO_ALPHA_OVERRIDE_WORD if selected==null else selected,"selected":selected!=null,"scope":priority if selected!=null else null,"source":"native-reverse-attached-type5-selector763420"}
+
+func _fade_flags(id: int, visibility: Dictionary) -> int:
+	var record: Dictionary = _perception_inputs.get(id, {})
+	if record.is_empty():
+		record = {"key":str(id), "flags":[], "word":0}
+		_perception_inputs[id] = record
+	var flags: Variant = visibility.get(record.key, visibility.get(id))
+	if flags == null: return 0
+	if flags is Array and flags.size() == 3 and record.flags.size() == 3 \
+			and is_same(flags[0],record.flags[0]) and is_same(flags[1],record.flags[1]) and is_same(flags[2],record.flags[2]):
+		stats.fade_perception_reuses += 1
+		return record.word
+	var parsed: Variant = Perception.flags_value(flags)
+	if parsed == null: return -1
+	# Copy the three received values so an in-place change can invalidate.
+	record.flags = flags.duplicate()
+	record.word = int(parsed[0]) | (int(parsed[1]) << 1) | (int(parsed[2]) << 2)
+	return record.word
+
+static func _flags_detected(flags: int) -> bool:
+	return (flags & 4) != 0 or (flags & 3) == 1
+
+func _empty_public_effects(world: Node, id: int) -> bool:
+	var effects: Variant = world.get("effects")
+	return is_instance_valid(effects) and effects.get_script() != null \
+		and effects.get_script().resource_path == EFFECT_OWNER and effects.call("stock_reveal_effect_absent",id) == true
+
+func target_alpha_facts(id: int, lifetime: Array, revealed: int) -> int:
+	# Validate the production inputs without running a live effect selector.
+	# A valid prefix with no effect word defers only that last ordered read.
+	var world := _current()
+	if world == null or (revealed != 0 and revealed != 1): return -1
+	var source := _source(id,lifetime,world)
+	if not _uint(source.get("objectType"),255): return -1
+	var flags := revealed
+	if int(source.objectType) == 5:
+		var visibility: Variant = _fade_perception.call()
+		if not visibility is Dictionary: return -1
+		var perception := _fade_flags(id,visibility)
+		if perception < 0: return -1
+		flags |= FACT_CREATURE | FACT_PLAYER_PRESENT | FACT_PERCEPTION | (perception << 12)
+		if _flags_detected(perception): return flags << 32
+		var fields: Variant = _fade_creature_state.call(id,lifetime)
+		if not fields is int or (fields != 0 and fields != 1): return -1
+		flags |= FACT_FIELDS
+		if fields == 1: return (flags | FACT_FIELDS_HALF) << 32
+	if revealed == 0: return flags << 32
+	if not _empty_public_effects(world,id): return flags << 32
+	return ((flags | FACT_EFFECT) << 32) | NO_ALPHA_OVERRIDE_WORD
+
+func target_effect_word(id: int, lifetime: Array) -> int:
+	stats.targets += 1
+	stats.fade_direct_targets += 1
+	return _target_effect_word(id,lifetime)
+
+func _target_effect_word(id: int, lifetime: Array) -> int:
+	var effect := effect_override(id,lifetime)
+	if not effect.available or _source(id,lifetime).is_empty(): return -1
+	return Alpha.ONE_WORD if effect.alpha_word == NO_ALPHA_OVERRIDE_WORD else int(effect.alpha_word)
+
+func target_alpha_word(id: int, lifetime: Array, revealed: int) -> int:
+	# The production ports read admitted state synchronously. Resolve stable
+	# perception/constructor cases without building a target request dictionary.
+	if not _fade_perception.is_valid() or (revealed != 0 and revealed != 1):
+		return _full_target_word(id,lifetime,revealed)
+	var world := _current()
+	if world == null: return -1
+	var source := _source(id,lifetime,world)
+	if not _uint(source.get("objectType"),255):
+		return _full_target_word(id,lifetime,revealed)
+	if int(source.objectType) == 5:
+		var visibility: Variant = _fade_perception.call()
+		if not visibility is Dictionary: return _full_target_word(id,lifetime,revealed)
+		var flags := _fade_flags(id,visibility)
+		if flags < 0: return _full_target_word(id,lifetime,revealed)
+		var state: Variant = 1 if _flags_detected(flags) else _fade_creature_state.call(id,lifetime)
+		if not state is int or (state != 0 and state != 1): return _full_target_word(id,lifetime,revealed)
+		if state > 0:
+			stats.targets += 1
+			stats.fade_direct_targets += 1
+			return HALF_ALPHA_WORD
+	stats.targets += 1
+	stats.fade_direct_targets += 1
+	if revealed == 0: return 0
+	if _empty_public_effects(world,id):
+		stats.fade_empty_effect_reads += 1
+		return Alpha.ONE_WORD
+	return _target_effect_word(id,lifetime)
+
+func _full_target_word(id: int, lifetime: Array, revealed: int) -> int:
+	var result := target_alpha(id,lifetime,revealed)
+	return int(result.alpha_word) if result.available else -1
 
 func target_alpha(id: int,lifetime: Array,revealed: int) -> Dictionary:
 	var source:=_source(id,lifetime)
@@ -114,9 +248,10 @@ func target_alpha(id: int,lifetime: Array,revealed: int) -> Dictionary:
 	if not _uint(source.get("objectType"),255):return _unavailable("target-kind-unavailable",id)
 	stats.targets+=1
 	var input:={"is_creature":int(source.objectType)==5,"revealed":revealed}
-	var immediate:=Fade.target_alpha(input)
-	if immediate.available:return immediate
-	if input.is_creature:
+	if not input.is_creature:
+		var immediate:=Fade.target_alpha(input)
+		if immediate.available:return immediate
+	else:
 		# Presence belongs to the admitted PlayerInfo owner; an absent visibility
 		# key or empty Dictionary is not proof that PlayerInfo is absent.
 		var player: Variant=_port("player_info",[])
@@ -147,23 +282,40 @@ func target_alpha(id: int,lifetime: Array,revealed: int) -> Dictionary:
 	var result:=Fade.target_alpha(input)
 	return result if result.available else _unavailable("native-target-fields-unavailable",id)
 
+func publish_alpha_word(id: int,lifetime: Array,word: int) -> bool:
+	var world: Node
+	if _scope_current_is_pure:
+		world = _current()
+	if (_scope_current_is_pure and world == null) or _source(id,lifetime,world).is_empty():
+		stats.stale+=1
+		return false
+	if world == null: world = _current()
+	if word < 0 or word > Alpha.UINT32_MAX or world == null: return false
+	var desired: Dictionary = world.get("desired")
+	var installed: Variant = world.get("installed")
+	var instances: Variant = world.get("instances")
+	if not installed is Dictionary or not instances is Dictionary or not installed.has(id) or str(installed[id]) != str(desired[id].get("key","")): return false
+	var instance: Variant = instances.get(id)
+	if not is_instance_valid(instance) or instance.get("retired") == true: return false
+	var accepted: Variant
+	if instance.has_method("set_renderer_visibility_fade_word"):
+		accepted = instance.call("set_renderer_visibility_fade_word",word)
+	else:
+		if not instance.has_method("set_renderer_alpha") or not instance.has_method("renderer_alpha_model_indices"): return false
+		var indices: Variant = instance.call("renderer_alpha_model_indices")
+		if not indices is Array or indices.is_empty(): return false
+		accepted = instance.call("set_renderer_alpha",Alpha.scalar(word),indices)
+	if accepted != true or _source(id,lifetime).is_empty() or world.get("instances").get(id) != instance: return false
+	stats.alpha_publications+=1
+	return true
+
 func publish(id: int,lifetime: Array,command: Dictionary) -> bool:
+	if command.get("kind") == "set_alpha":
+		return command.get("scope") == 255 and _uint(command.get("alpha_word")) and publish_alpha_word(id,lifetime,int(command.alpha_word))
 	if _source(id,lifetime).is_empty():stats.stale+=1;return false
-	var world:=_current()
 	match str(command.get("kind")):
 		"native_shadow":
 			return command.get("enabled") is bool and set_native_shadow(id,lifetime,command.enabled).available
-		"set_alpha":
-			if command.get("scope")!=255 or not _uint(command.get("alpha_word")):return false
-			var desired: Dictionary=world.get("desired");var installed: Variant=world.get("installed");var instances: Variant=world.get("instances")
-			if not installed is Dictionary or not instances is Dictionary or not installed.has(id) or str(installed[id])!=str(desired[id].get("key","")):return false
-			var instance: Variant=instances.get(id)
-			if not is_instance_valid(instance) or instance.get("retired")==true or not instance.has_method("set_renderer_alpha") or not instance.has_method("renderer_alpha_model_indices"):return false
-			var indices: Variant=instance.call("renderer_alpha_model_indices")
-			if not indices is Array or indices.is_empty():return false
-			var accepted: Variant=instance.call("set_renderer_alpha",Alpha.scalar(int(command.alpha_word)),indices)
-			if accepted!=true or _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return false
-			stats.alpha_publications+=1;return true
 		"native_reveal_hooks":
 			if _ports.get("native_shadow_detail") is Callable:return apply_native_scene_hooks(id,lifetime,command).available
 			# Explicit legacy fixture/provider seam; no fallback guessed mode.
@@ -215,8 +367,17 @@ func capture_shadow_model(id: int,lifetime: Array) -> Dictionary:
 	# Call exactly at the existing cold model-adoption boundary, before any
 	# bridge shadow operation. Gob on/off multiplies authored Part shadow flags;
 	# restoring ON indiscriminately would incorrectly enable authored noncasters.
+	if _scope_current_is_pure:
+		var world := _current()
+		if world == null or _source(id,lifetime,world).is_empty():
+			return _unavailable("shadow-model-lifetime-retired",id)
+		return _capture_admitted_shadow_model(id,lifetime,world)
 	if _source(id,lifetime).is_empty():return _unavailable("shadow-model-lifetime-retired",id)
-	var world:=_current();var installed: Variant=world.get("installed");var instances: Variant=world.get("instances")
+	return _capture_admitted_shadow_model(id,lifetime,_current())
+
+func _capture_admitted_shadow_model(id: int,lifetime: Array,world: Node) -> Dictionary:
+	if world == null:return _unavailable("shadow-model-not-admitted",id)
+	var installed: Variant=world.get("installed");var instances: Variant=world.get("instances")
 	if not installed is Dictionary or not instances is Dictionary or not installed.has(id) or str(installed[id])!=str(world.get("desired")[id].get("key","")):return _unavailable("shadow-model-not-admitted",id)
 	var instance: Variant=instances.get(id)
 	if not instance is Node3D or instance.get("retired")==true or not instance.has_method("renderer_alpha_model_indices") or not instance.get("meshes") is Array:return _unavailable("shadow-physical-actor-unavailable",id)
@@ -272,24 +433,71 @@ func _tile_fog(event: Dictionary) -> bool:
 	if result!=true:_unavailable("native-tile-fog-operation-unavailable");return false
 	stats.fog_publications+=1;return true
 
-func observe(source: Dictionary,position_native: Array,reason: String) -> Dictionary:
+func observe(source: Dictionary,position_native: Variant,reason: String,motion_position: bool=false) -> Dictionary:
 	if _closed or _owner==null:return _unavailable("visibility-bridge-not-configured")
 	var id: Variant=source.get("id")
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
-	return _owner.observe_object(source,position_native,instance,reason)
+	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,9,10]:
+		if not _installed_visual_current(world,int(id),instance): instance = null
+	if motion_position and world != null:
+		return _owner.observe_object(source,position_native,instance,reason,true,world)
+	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
-func model_ready(id: int,lifetime: Array) -> Dictionary:
+func can_rebind_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
+	if not _scope_current_is_pure or _owner == null or not is_instance_valid(instance): return false
+	var model: Dictionary = _shadow_models.get(id,{})
+	return not model.is_empty() and model.lifetime == lifetime and model.instance.get_ref() == instance \
+		and _owner.stable_actor_shell(id,lifetime,instance)
+
+func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, instance: Node3D) -> bool:
+	var world := _current()
+	if world == null or world.get("instances").get(id) != instance or _source(id,new_lifetime,world).is_empty(): return false
+	if not can_rebind_actor_shell(id,old_lifetime,instance) or not _owner.rebind_actor_shell(id,old_lifetime,new_lifetime,instance): return false
+	# Preserve the cold authored caster values, even if reveal hooks installed
+	# a different live shadow state under the previous disclosure.
+	_shadow_models[id].lifetime = new_lifetime.duplicate(true)
+	var revealed: Dictionary = _reveal_shadow.get(id,{})
+	if revealed.get("lifetime") == old_lifetime: revealed.lifetime = new_lifetime.duplicate(true)
+	_perception_inputs.erase(id)
+	return true
+
+func _installed_visual_current(world: Node,id: int,instance: Node3D) -> bool:
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get("retired")==true:
+		return false
+	var installed: Variant=world.get("installed")
+	var desired: Dictionary=world.get("desired")
+	return installed is Dictionary and installed.has(id) and installed[id]==desired.get(id,{}).get("key")
+
+func model_ready(id: int,lifetime: Array,expected: Node3D=null) -> Dictionary:
 	var world:=_current()
-	if world==null or _owner==null or _source(id,lifetime).is_empty():return _unavailable("model-scope-retired",id)
+	if world==null or _owner==null or _source(id,lifetime,world if _scope_current_is_pure else null).is_empty():return _unavailable("model-scope-retired",id)
 	var instances: Variant=world.get("instances")
 	if not instances is Dictionary or not instances.get(id) is Node3D:return _unavailable("model-instance-unavailable",id)
-	var shadows:=capture_shadow_model(id,lifetime)
+	var instance: Node3D = instances[id]
+	if (expected != null and instance != expected) or not _installed_visual_current(world,id,instance):
+		return _unavailable("model-key-or-instance-stale",id)
+	var captured: Dictionary = _shadow_models.get(id,{})
+	# The existing ready listener may capture authored flags before its reveal
+	# hook. Reuse only that exact live baseline after rechecking installation.
+	var prior_shadow: bool = _scope_current_is_pure and not captured.is_empty() \
+		and captured.lifetime == lifetime and captured.instance.get_ref() == instance
+	var shadows: Dictionary
+	if prior_shadow:
+		shadows={"available":true,"reason":"existing-cold-shadow-baseline"}
+	elif _scope_current_is_pure:
+		# The exact current world and source were checked above. Capture
+		# still revalidates them after resolving the live mesh endpoints.
+		shadows=_capture_admitted_shadow_model(id,lifetime,world)
+	else:
+		shadows=capture_shadow_model(id,lifetime)
 	# Shadow ownership is independent of the real model/alpha adoption. An
 	# unsupported secondary or missing authored baseline must stay partial
 	# without blocking the retained opacity's existing physical endpoint.
-	var adopted: Dictionary=_owner.bind_instance(id,lifetime,instances[id])
+	if _owner==null or instances.get(id)!=instance or not _installed_visual_current(world,id,instance):
+		return _unavailable("model-changed-during-ready",id)
+	var adopted: Dictionary=_owner.bind_instance(id,lifetime,instance)
 	adopted.shadow_available=shadows.available
 	adopted.shadow_reason=shadows.get("reason")
 	adopted.partial=shadows.available!=true
@@ -300,6 +508,12 @@ func receive_wire(frame: Dictionary) -> Dictionary:
 
 func set_native_gates(id: int,lifetime: Array,temporary104: Variant,blocked108: Variant) -> Dictionary:
 	return _owner.set_native_gates(id,lifetime,temporary104,blocked108) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
+
+func observe_programmed_reveal(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int) -> void:
+	if _owner==null or _closed:return
+	var world:=_current()
+	var installed_current: bool = world!=null and world.get("instances").get(id)==instance and _installed_visual_current(world,id,instance)
+	_owner.observe_programmed_reveal(id,lifetime,instance,setter,value,installed_current)
 
 func creature_wind_phase(id: int, lifetime: Array, instance: Node3D) -> int:
 	return _owner.creature_wind_phase(id, lifetime, instance) if _owner != null and not _closed else -1
@@ -316,6 +530,7 @@ func advance() -> Dictionary:
 	return {"available":_current()!=null}
 
 func remove(id: int,lifetime: Array) -> Dictionary:
+	_perception_inputs.erase(id)
 	if _shadow_models.has(id) and _shadow_models[id].lifetime==lifetime:_shadow_models.erase(id)
 	if _reveal_shadow.has(id) and _reveal_shadow[id].lifetime==lifetime:_reveal_shadow.erase(id)
 	return _owner.remove(id,lifetime) if _owner!=null and not _closed else _unavailable("visibility-bridge-not-configured")
@@ -328,3 +543,6 @@ func close() -> void:
 	_closed=true
 	if _owner!=null:_owner.close()
 	_shadow_models.clear();_reveal_shadow.clear();_ports.clear();_scope={};_world=null
+	_perception_inputs.clear()
+	_fade_perception = Callable()
+	_fade_creature_state = Callable()

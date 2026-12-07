@@ -20,9 +20,9 @@ const relatives=[
  'systems/native_render/model_template.gd',
  'systems/native_render/live_world.gd',
  'systems/native_render/native_scene_visibility_runtime.gd',
- 'tools/native_parity/ui/actor-alpha-owner.gd',
- 'tools/native_parity/ui/actor-alpha-publication.gd',
- 'tools/native_parity/highlighting/native_highlight_material.gd',
+ 'systems/native_render/actor_alpha/actor-alpha-owner.gd',
+ 'systems/native_render/actor_alpha/actor-alpha-publication.gd',
+ 'systems/native_render/highlighting/native_highlight_material.gd',
 ];
 const views=new Map(),pins=[];
 for(const relative of relatives){

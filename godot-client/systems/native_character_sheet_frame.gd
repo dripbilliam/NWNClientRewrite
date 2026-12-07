@@ -20,6 +20,7 @@ var models: Dictionary={}
 var jobs: Dictionary={}
 var definition: Dictionary={}
 var stage: Control
+var backdrop: ColorRect
 var page_root: Control
 var bars: Array=[]
 var requested:=false
@@ -167,7 +168,8 @@ func activate() -> void:
 	layout_ready=true; panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); panel.custom_minimum_size=definition.size; panel.size=definition.size
 	window_height=definition.size.y
 	stage=control(panel,Rect2(Vector2.ZERO,definition.size)); stage.clip_contents=true
-	image("pnl_chrsht",stage,definition.models.pnl_chrsht.bounds)
+	backdrop = frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.size))
+	frame.brighten_dividers(image("pnl_chrsht",stage,definition.models.pnl_chrsht.bounds), true)
 	frame.label(panel.heading,{"rect":definition.title,"caption":Plan.LEFT_CAPTION},stage); panel.heading.mouse_filter=Control.MOUSE_FILTER_STOP
 	frame.button(panel.close_button,definition.close,stage,models,false)
 	var group:=ButtonGroup.new()
@@ -180,7 +182,7 @@ func activate() -> void:
 	frame.button(panel.level_button,level_entry,stage,models,false); frame.button_caption(panel.level_button,text_owner.raw({"strRef":0x209a}))
 	page_root=control(stage,Rect2(definition.page_origin,definition.page_size)); page_root.clip_contents=true
 	# Header/tab artwork remains above the page, which starts below their hooks.
-	stage.move_child(page_root,0)
+	stage.move_child(page_root, 1)
 	panel.notice.hide()
 	panel.custom_minimum_size.y=definition.page_origin.y+definition.footer.rect.size.y
 	if not panel.settings_path.is_empty():
@@ -218,7 +220,8 @@ func render() -> void:
 	panel.set_caption(record_title+", "+str(panel.state.model.get("name","—"))); panel.notice.hide()
 	for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
-	image(background,page_root,Rect2(0,0,definition.size.x,background_height),"gui_boxes_ingame",Rect2(0,0,definition.size.x,background_height))
+	var page_bounds := Rect2(0,0,definition.size.x,background_height)
+	frame.brighten_dividers(image(background,page_root,page_bounds,"gui_boxes_ingame",page_bounds), true)
 	if panel.page==0: statistics()
 	else: entries()
 	panel.level_button.visible=panel.page==0 and panel.wanted and bool(panel.state.get("canLevelUp",false))
@@ -316,6 +319,7 @@ func set_height(value: float) -> void:
 	var unit_scale:=maxf(0.001,panel.get_global_transform_with_canvas().get_scale().y)
 	var maximum:=maxf(minimum,(panel.get_viewport_rect().size.y-panel.global_position.y)/unit_scale)
 	window_height=clampf(roundf(value),minimum,maximum); panel.size=Vector2(definition.size.x,window_height); stage.size=panel.size; page_root.size=Vector2(definition.size.x,maxf(0,window_height-definition.page_origin.y))
+	backdrop.size = panel.size
 	var data: Dictionary=frame.button_geometry[footer.get_instance_id()]; data.offset=definition.footer.offset+Vector2(0,window_height-definition.size.y); data.rect=definition.footer.rect; data.rect.position.y+=window_height-definition.size.y; frame.update_button(footer.get_instance_id())
 	for key in resizable_scrolls:
 		var view: Dictionary=resizable_scrolls[key]; var entry: Dictionary=view.entry; var bottom: float=window_height-definition.page_origin.y-entry.offset.y-PAGE_FOOTER_INSET

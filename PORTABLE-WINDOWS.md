@@ -1,131 +1,141 @@
 # Portable NWNAnalog for Windows
 
-Ship a Windows x64 ZIP that opens through `NWNAnalog.exe`. The folder contains a pinned Godot engine and game PCK, the existing multiplayer host and its private Node runtime, and the native components they call. The app discovers or asks for the user's supported Neverwinter Nights installation on first launch. The player needs neither a checkout nor a separately installed developer runtime.
+The Windows x64 preview bundles Godot, a private Node multiplayer host, native extensions/helpers, and a Windows launcher. Extract the entire ZIP and open `NWNAnalog.exe`. Players need no checkout, separately installed Node/Godot, or compiler.
 
-This is a distribution plan for the current mixed client. Keep its protocol, character selection, NWSync, and scene publication behavior. A single-file download can be added later by extracting this same tested payload.
+Reviewed against the builder/bootstrap/launcher on **December 4, 2026**. Preview tooling is implemented; clean-machine and complete multiplayer release acceptance remain separate.
 
-## Why the current launch needs the workspace
+## Runnable Windows preview
 
-| Owner | What the current client uses | Portable replacement |
-| --- | --- | --- |
-| Developer launcher | `join-native.ps1` checks or builds the window-mode helper, particle kernel, and resource index, then locates Electron under `node_modules`. | Run those build and verification steps on the release machine. Start the packaged components by absolute paths resolved from the launcher. |
-| Electron bootstrap | `native-session-bootstrap.cjs` opens a hidden settings broker, resolves Electron's Documents and app-data directories, and derives the game install from `../FullDecomp/NwnRootInstall`. It starts `node` through PATH. | Move path selection and the small broker to a packaged startup module. Launch a known private Node executable. Keep current broker operation names and endpoint behavior. |
-| Multiplayer protocol host | `native-session-host.cjs` owns the browser, admission, network game session, character previews, vault and native world bridge. It loads the protocol modules in `electron/` and `src/`, and imports tools from the repository. Its normal startup prepares source-hash reports from the checkout. One recorded session loaded 184 tracked protocol modules and pinned 1,067 source files. | Create a production host entry point with a closed module list built from reachable imports and exercised lazy routes. Keep the wire implementation. Put source pinning, comparison branches, test fixture loaders and replay capture in the development launcher. Verify release files against a build manifest. |
-| Godot | The standard launch uses the custom engine selected by `client-runtime-lock.json` with loose scripts from the project. The existing `NwnReleaseTest.pck` has a test boot scene that attaches a requested SceneTree script. | Ship that engine's supported production feature set with a fixed boot entry. Build a player PCK from an explicit allowlist of scenes, scripts, data, shaders, and published UI resources. Any `tools/` modules imported by production are real dependencies until moved or migrated. |
-| GDExtensions | `nwn-particle-kernel.dll` and `nwn-resource-index.dll` currently live in `res://.cache/`. The release-test pack rewrites the extension descriptors to absolute DLL paths in this checkout. | Stage both DLLs and extension descriptors with paths that resolve in the exported layout. Pin the engine ABI and check the PE dependency closure on a clean machine, including any non-system DLLs. |
-| Display helper | `native_window_settings.gd` executes `res://.cache/native-window/nwn-window-modes.exe` and verifies it with a build manifest, C source and PowerShell builder. | Ship the executable under `runtime/bin` and verify its hash using the release manifest. Source and compiler checks belong on the build machine. |
-| Credential helper | `nwn-windows-profile.exe` already provides current-user DPAPI for version 3 login profiles. Older profiles can use Electron's safe storage. | Use the existing native helper and framed private pipes. Keep the protected format for newly entered keys. Players can re-enter keys in a fresh portable profile. |
-| Network crypto helper | `electron/network_crypto.mjs` starts `tooling/native/nwn-network-crypto.exe` for the existing multiplayer handshake and session protection. | Ship this separately from the Windows credential helper and pass an explicit absolute executable path. Keep its pipe contract and owned test coverage. |
-| Installed NWSync reader | The protocol host and Godot resource sources use `tooling/native/content-reader/nwn-content-reader.exe`. It reads the stock SQLite-backed NWSync store and exposes resources to the existing loaders. | Ship the verified reader, resolve its path centrally and pass it to both roles. Keep its source database read-only and downloads in app-owned storage. |
-| Windows runtime and graphics | Inspection of the current PE import tables found `MSVCP140.dll`, `VCRUNTIME140.dll`, and `VCRUNTIME140_1.dll` in the extension libraries. The mode and profile helpers also use `VCRUNTIME140.dll`. The normal renderer selects Vulkan. | Support the inspected Windows x64 runtime closure. Supply the approved app-local VC++ files in the actual loader search directories or verify compatible statically linked builds. Validate OS and GPU driver dependencies dynamically on a clean machine. App-local runtimes need updates through the app release process. [Microsoft VC++ deployment documentation](https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp) |
-| Original NWN data and build identity | The current client mounts the user's archives and localized tables and reads build identity from installed `bin/win32/nwmain.exe` and `build.txt`. The multiplayer reader currently accepts one exact original executable hash. | Validate the selected install before starting multiplayer and explain missing or unsupported builds clearly. Broaden supported builds only after separate compatibility validation. |
-| Mods and local content | Workshop discovery reads Steam library metadata. The resource catalog can also read the stock profile's HAK, TLK, modules, music, ambient data and existing NWSync content. Local-vault admission uses the existing server policy and owned vault. | Offer an optional stock profile and Workshop/content folder. Preserve resource precedence, disabled mods and server-vault rules. External content remains at its selected location. |
+On a prepared Windows build workspace:
 
-The stock Electron browser renderer, Three.js viewer, Vite, VS Code, compilers, SCons, debugger, Tracy, REA/Ghidra, replay files, decompilation artifacts, reports, and test servers are development or research inputs. Verify the production dependency closure before dropping any currently imported module, including modules under directories with misleading names.
+```powershell
+node .\godot-client\tools\portable\build-preview.cjs
+```
 
-Source entry points include [the launcher](godot-client/join-native.ps1), [the bootstrap](godot-client/tools/native-session-bootstrap.cjs), [the host](godot-client/tools/native-session-host.cjs), [runtime selection](godot-client/tools/native-engine-runtime.cjs), [the pack generator](godot-client/tools/prepare-release-pack.gd), [installed network build](electron/installed_network_build.mjs), and [resource lookup](electron/installed_network_resources.mjs).
+The default verifies/packages the accepted **Core E engine and movement DLL**. For the separately labeled Standard preview:
 
-## Files and storage
+```powershell
+node .\godot-client\tools\portable\build-preview.cjs --runtime=standard
+```
 
-Proposed first release layout
+`--output=<directory>` changes the output root; `--workspace=<directory>` selects the source workspace. Default output is a timestamped directory under `godot-client/.cache/portable-preview/` containing the staged `NWNAnalog/` folder and ZIP.
+
+The builder requires prepared runtime/helper outputs, app-local VC runtime inputs, the .NET Framework compiler, and the license matching the Node executable being packaged. It copies `process.execPath`, rather than downloading another Node version.
+
+[Builder](godot-client/tools/portable/build-preview.cjs) · [Accepted pin](godot-client/tools/accepted-core-e-movement.json) · [Build prerequisites](docs/development.md)
+
+## First launch
+
+1. Extract the **entire ZIP** to a writable folder and open `NWNAnalog.exe`.
+2. In Settings, detect/browse to the supported game installation and existing NWN Documents folder.
+3. Choose a writable NWNAnalog data folder separate from those original folders.
+4. Optionally back up Documents before saving first-run setup.
+5. Choose Play, enter your own key through Login Profiles, and select a server through Multiplayer.
+
+Play, Settings, Back Up, and Exit are available from the launcher. You need a legitimate supported installation, valid multiplayer key, supported Vulkan driver, and .NET Framework 4.6.2 or newer. Original game assets are not supplied.
+
+Folder detection is a convenience. Startup also validates the installed network build; a folder with `data/` and `bin/` is not sufficient evidence of compatibility. Update Settings after moving the original game or Documents folder.
+
+## Actual payload
+
+The preview ships a **reachable loose Godot project**, not the fixed production PCK proposed in older notes. The builder follows relative JS imports and Godot resource/preload references, then explicitly copies required native outputs. Imports under `tools/` remain dependencies.
 
 ```text
 NWNAnalog/
   NWNAnalog.exe
-  release-manifest.json
-  licenses/
+  NWNAnalog.exe.config
+  manifest.json
+  README.txt
+  launcher-data.txt                 # saved alternate data-root pointer, if used
   runtime/
-    godot/
-      NWNClient.exe
-      NWNClient.pck
-      native/
-        nwn-particle-kernel.dll
-        nwn-resource-index.dll
-    node/
-      node.exe
-    host/
-    bin/
-      nwn-content-reader.exe
-      nwn-network-crypto.exe
-      nwn-windows-profile.exe
-      nwn-window-modes.exe
-  Data/
-    config/
-    vault/
-    cache/
-    logs/
-    sessions/
+    node/node.exe                  # private Node and license
+    electron/                      # service modules, not Electron itself
+    src/                           # reachable shared format/protocol modules
+    godot-client/
+      project.godot, main.tscn, ... # reachable scripts, shaders, data
+      tools/                       # bootstrap/host/runtime dependencies
+      native/                      # descriptors, notices, selected inputs
+      .cache/                      # packaged DLLs/display helper and receipts
+      .tools/native-core/          # Core E executable in default bundle
+    engine/                        # Standard executable/receipt in Standard
+    bin/nwn-windows-profile.exe
+    tooling/native/                # crypto and content reader
+  Data/                            # default writable root; may be elsewhere
 ```
 
-The launcher establishes `appRoot` from its executable, independent of the current working directory. It passes a single resolved paths configuration to the host and Godot. `Data/` is created beside the app on first use. Offer an explicit alternate writable location, such as `%LOCALAPPDATA%\NWNAnalog`, for read-only install folders and shared or removable drives. If an alternate root is chosen for a read-only bundle, use a small per-user location file to remember the choice and show its path alongside the data root in startup diagnostics. Keep library paths, working files and external game assets separate.
+The builder places VC runtime DLLs beside relevant executables/extensions, writes size/SHA-256 entries to `manifest.json`, records runtime identity, and verifies the staged Core E selection. Chromium is not the portable settings broker.
 
-| Data | Current location or behavior | Proposed location |
-| --- | --- | --- |
-| Install and optional stock profile | Sibling `FullDecomp/NwnRootInstall`. Bootstrap probes `Documents/Neverwinter Nights.0` and `Neverwinter Nights` for an existing NWSync database. | Record explicit `stockInstall`, `stockProfile`, and `modsRoot` in `Data/config/paths.json`. Offer validated discovery candidates and Browse. Moving the folder prompts for a new external path when needed. |
-| Network settings and profiles | Electron app data, `client-settings.json`. | `Data/config/client-settings.json`, with versioned atomic saves and metadata-only startup diagnostics. Start clean on first launch. |
-| Windows protected keys | DPAPI-protected records in `client-settings.json`, with an Electron legacy protection path. | Protect new values with the bundled helper. Copying a portable folder across accounts or machines can require signing in again. Keep the nonsecret profile name and other settings when a saved key cannot be opened. [Microsoft DPAPI documentation](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) |
-| Godot UI preferences | `user://native-options.cfg`, `native-menu-layout.cfg`, `native-character-lobby.cfg`, and other renderer-local preferences. | Route Godot's writable settings to `Data/config/`. Use the declared root consistently for layouts, key bindings, chat and per-character UI. |
-| Local character vault | Electron settings directory, `network-characters/entries` and `blobs`. The install also supplies pregenerated BIC assets. | `Data/vault` retains the current UUID and hash-based layout. Keep pregenerated and optional stock local-vault input separate from the app-owned writable vault. Server-vault characters stay on the server. |
-| Server content | Client cache under the selected stock profile's `replacement-client/server-content`. Installed NWSync reuse reads `stockProfile/nwsync`. | Write downloads and manifests to `Data/cache/nwsync`. Read-only stock reuse is optional. Preserve checksum validation, cancellation, and archive precedence on cold and warm joins. |
-| Prepared assets and appearance | Godot `user://native-prepared-v2`, `native-original-bytes-v1`, and `character-appearance-v1`. | `Data/cache/` subdirectories for prepared data, original bytes and cached appearance. Use versioned caches and keep them replaceable independently of the app and vault. |
-| Logs | Workspace `godot-client/reports` and runtime logs. | `Data/logs` with rotation. Gate full diagnostic captures behind a developer launch and keep credentials and tokens out of all logs. |
-| Per-session files | OS Temp launch ticket for the loopback connection and checkout-relative BIC preview files. The Godot entry currently requires both a ticket and a report destination. | Use a fresh private session directory under `Data/sessions` or a declared per-user temp root. Keep tickets and preview blobs short-lived and clean them up after stop, crash recovery or a newer selection. |
+A manifest is not a signature, upstream provenance audit, or proof that all dynamic routes were exercised. Lazy imports and constructed resource paths still require packaging validation.
 
-The distributable should contain our runtime, authored payload and redistributable third-party files with their notices. Require the user's supported original game installation for base game binaries, archives, fonts, models, textures, dialogue and audio. Obtain server and Workshop content through their normal sources. Audit provenance and distribution terms for all shipped inputs before release.
+## Files and storage
 
-Storage implementations include [Windows profile protection](electron/windows_profile_protection.mjs), [settings](electron/client_settings.mjs), [character vault](electron/network_character_vault.mjs), [NWSync content](electron/nwsync_content.mjs), and [the native client startup](godot-client/native_live_world.gd).
+`Data` means the **selected** data root. An alternate root is remembered in bundle-local `launcher-data.txt`; selected game/profile paths are in `Data/config/folders.txt`.
 
-## Passing paths to the existing readers
-
-The Godot catalog already mounts archives, loose directories and NWSync from supplied paths. It expects files such as `data/nwn_base.key` relative to the selected stock install. The host resource code also accepts explicit install, profile, mods and cache directories. Keep those interfaces and the game’s relative file layout. [Godot catalog](godot-client/systems/native_data/resource_catalog.gd) · [Session catalog](godot-client/systems/native_data/session_catalog.gd) · [Host resource setup](electron/installed_network_resources.mjs)
-
-Resolve the bundle, writable data and selected stock paths once when launching. Today the bootstrap and host each derive a stock install from the checkout. The installed session also lets `NetworkPeer` and `NWSyncContent` use their default helper paths, although both support injection. Pass the packaged crypto and content-reader executables through those existing interfaces and forward the resolved paths during reconnect and portal travel. Pass the same roots and content-reader path to Godot when building its catalog. [Bootstrap](godot-client/tools/native-session-bootstrap.cjs) · [Installed session](electron/installed_network_session.mjs) · [Native session host](godot-client/tools/native-session-host.cjs)
-
-## Folder versus one file
-
-| Format | Consequences |
+| Location | Contents |
 | --- | --- |
-| Portable ZIP with EXE | One download and one executable to click after extraction. The PCK, engine, DLLs, helpers and Node host have explicit versions and paths. It supports independent diagnostics, signing and rollback. This is the first release target. |
-| Self-extracting EXE | One executable to download. It still expands runtime files for execution, and needs a verified extraction cache, update and cleanup behavior, disk space and signing. Consider it after the ZIP passes the same relocation tests. |
-| Single running binary | Embedding the Godot pack alone leaves the host, reader and native libraries to solve. A fully consolidated app needs further embedding or replacement of those processes and additional interoperability verification. Godot documents Windows signing and antivirus considerations for embedded packs. [Godot Windows export documentation](https://docs.godotengine.org/en/stable/tutorials/export/exporting_for_windows.html) |
+| `Data/config/` | Host settings/login profiles, folder selection, import receipt, `network-characters/` vault |
+| `Data/cache/nwsync/` | App-owned server downloads/manifests |
+| `Data/Godot/` | Redirected APPDATA/LOCALAPPDATA; Godot's application subtree contains native preferences/layouts, prepared/raw caches, and appearance data |
+| `Data/logs/` | Bootstrap/host diagnostics and startup errors |
+| `Data/sessions/` | Redirected TEMP/TMP and session files |
+| `Data/Backups/` | Copies of selected NWN Documents |
 
-Packaging the existing Electron broker with a private Node runtime is a reasonable short proof if needed. It carries Chromium even though the bootstrap creates no browser window. The target layout uses the existing DPAPI helper and protocol host in a private Node runtime, with a small Windows launcher. Neither option needs a protocol rewrite. [Electron application packaging](https://www.electronjs.org/docs/latest/tutorial/application-distribution/)
+Native preferences/caches are not all directly under `Data/config/` or `Data/cache/`. The [storage guide](docs/resources.md) details actual paths, precedence, formats, memory budgets, and invalidation.
 
-## Implementation sequence
+Changing the data-root selection does not migrate existing files. Preserve durable settings/vault/native preferences when moving data. Saving an alternate root writes a pointer beside the launcher; a fully read-only bundle workflow remains a release test.
 
-1. **Centralize launch paths.** Introduce a versioned paths descriptor with app root, data root, install, optional profile and mods, resource reader, display helper, and engine/pack paths. Make the broker, host and native clients consume it. Start with a single supported install build and useful failure messages.
-2. **Create a production entry and manifest.** Keep the developer launcher and existing diagnostics in their own entry. Make the production host load an enumerated module graph, use one fixed Godot boot scene and resolve the extension and helper paths in the actual exported layout. Use the pinned Windows release engine and its compatible DLLs. Verify hashes at build time and check immutable bundle files at launch without walking source trees.
-3. **Provide the Windows launch experience.** Build `NWNAnalog.exe` as a GUI launcher that starts the private broker and host, then starts Godot with the same authenticated local bridge. Use absolute child paths, keep secrets on private IPC channels, supervise helper shutdown, and surface early failures where the player can see them.
-4. **Package and rehearse.** Stage the allowlisted payload from clean build outputs, generate checksums and notices, test relocation, then verify in a clean Windows VM. Deliver the ZIP only when the complete multiplayer matrix passes. Optional compact packaging can reuse this manifest and payload.
+Original archives, Workshop inputs, and installed NWSync remain external. App downloads are not a backup of those sources.
+
+## Import prior NWNAnalog settings
+
+Choose **Import Existing NWNAnalog Settings** in launcher Settings. Select game preferences and saved logins separately, with clients closed so settings are stable.
+
+Each category imports once per data root. The importer backs up replaced portable preferences and retains existing portable logins. Compatible keys remain Windows-protected for the same account; legacy keys can require re-entry. This imports prior NWNAnalog settings, not every original-game preference.
+
+New keys use the native current-user DPAPI helper. Another account/machine can require key re-entry without discarding nonsecret profiles or characters. [Bootstrap/import](godot-client/tools/portable-bootstrap.cjs) · [Protection](electron/windows_profile_protection.mjs)
+
+## Backup and restore
+
+**Back Up** copies selected **NWN Documents** into the data root's `Backups/`. It is also available from Client Options → Interface → Back up NWN Documents. Close the original game first for consistent files.
+
+| Mode | Behavior |
+| --- | --- |
+| File Explorer | Default Windows copy/progress dialog |
+| Quiet Copy | One rate-limited worker, 1–64 MiB/s (initially 8), per-file/overall progress, logging, Pause/Resume/Cancel |
+
+NWSync inclusion is opt-in. Copies retain ordinary/hidden files and empty directories, skip links/offline cloud entries, and exclude package/data folders when nested in the source. Incomplete/canceled copies keep `.partial`; completed ones receive their final name.
+
+For restore, exit both clients and copy required files from a **completed** backup through File Explorer. There is no general automatic restore transaction. Documents backup does not include the separate application data root: back that up separately for portable profiles, characters, and preferences.
+
+[Quiet copy](godot-client/tools/portable/DocumentsBackup.cs) · [Shell copy](godot-client/tools/portable/DocumentsShellBackup.cs)
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Play exits before menu | `Data/logs/startup-error.txt`, then matching `portable-*.host.log` |
+| Wrong/moved original folder | Settings → Browse; preserve original relative game layout |
+| Protected key unavailable | Re-enter through Login Profiles for the current account |
+| Core E mismatch | Complete extracted payload and accepted engine/DLL; do not mix builds |
+| Missing DLL/helper | Re-extract the whole package and inspect logs |
+| Import is skipped | Per-category receipt for this selected data root |
+| Backup ends in `.partial` | Copy did not complete; do not treat it as finished |
+
+A configured launcher supports `--menu-smoke` for headless startup checks. It does not establish graphical/multiplayer acceptance. The current builder also omits the optional Electron movie runtime referenced by the host; movie playback needs separate packaging/acceptance.
 
 ## Clean-machine acceptance
 
-| Check | Pass condition |
+| Check | Required result |
 | --- | --- |
-| Cold start | Extract the ZIP on a standard Windows user account with no checkout, Node installation, Godot editor, PowerShell build scripts or compiler. Double-click `NWNAnalog.exe` and reach the menu without a build. |
-| Relocation | Launch from Downloads, a path with spaces and non-ASCII characters, and a shortcut with another working directory. Move the bundle and the stock install independently. Change drive letters and repeat after updates with prior user data present. |
-| Access trace | Exercise launch, browser, local server join, travel and shutdown while collecting process and filesystem activity. App processes read the shipped runtime, declared game/profile/mod inputs and normal OS facilities. App-owned writes stay under the selected data and session roots. No reliance on workspace artifacts, junctions, hidden test inputs or PATH tools. |
-| First-run paths | Browse to a supported install and verify asset loading. Exercise missing, incomplete, moved, unavailable and unsupported installs and a read-only app folder. Errors name the failing component and the corrective action. |
-| Profiles and vault | Enter a test key, switch profiles, restart, and confirm no key appears in a report, process arguments or filesystem trace payload. Copy the app to a second Windows account or VM and confirm that key re-entry keeps the nonsecret profile and vault. Validate local- and server-vault selection with a server that enforces each policy. |
-| Gameplay and content | On owned servers, exercise browser and direct connect, authentication, character list and preview, create/play/reconnect with a server-vault character, local export where allowed, cold NWSync download, warm reuse, stock-cache reuse, cancellation, area travel and disconnect. Verify asset precedence and compare the world with the current accepted client. |
-| Native components | Verify the selected engine and both extensions load, resolution/display settings work, codecs and resource reading work with the installed game and NWSync, and the normal renderer feature set is enabled. Fail clearly when a required helper is missing or mismatched. |
-| Shutdown and updates | Exit from menu or gameplay, interrupt startup and kill a child during a test. Confirm no orphaned listeners or helpers, safe preview/ticket cleanup, and durable vault/profile data. Replace the immutable payload and test rollback while retaining `Data/`. |
+| Cold start | Standard user, no checkout/Node/editor/compiler; menu from ZIP |
+| Relocation | Spaces/Unicode, unrelated working directory, moved bundle/game/profile, changed drives |
+| Dependency trace | Shipped runtime, declared external content, OS inputs; no hidden workspace/PATH dependencies |
+| Writable paths | Writes stay in selected roots; read-only bundle selection/recovery exercised |
+| Profiles/vault | Key re-entry preserves nonsecret data; correct vault policy |
+| Content/gameplay | Browser/direct connect, auth, characters, cold/warm NWSync, cancel/reconnect/travel, actual server results |
+| Presentation | Renderer/extensions/display, full resources/effects/audio, optional movies |
+| Shutdown/update | No orphan helpers/listeners, safe cleanup, durable data, replacement/rollback |
 
-Public-server acceptance is outside this audit. All runtime gates above can begin with owned fixtures and are separate from any future live server test.
+Earlier Standard smoke evidence reached the logical menu from a Unicode path with unrelated working directory and system Node absent from PATH, verified 1,917 payload hashes, and exercised a disposable Documents backup. It does not certify the current Core E payload.
 
-## Runnable Windows preview
-
-Run `node godot-client/tools/portable/build-preview.cjs` on the prepared build machine. It stages an allowlisted runtime and creates a ZIP under `godot-client/.cache/portable-preview/`. The ZIP opens through `NWNAnalog.exe`, uses a private Node host with Windows profile protection, and runs the bundled Godot engine with staged project files. The player selects the supported original install and its Documents folder on first launch.
-
-First-run setup offers to copy NWN Documents into `Data/Backups`. Client Options → Interface → Back up NWN Documents opens the same backup tool later. Holding Shift during launch also opens launcher Settings. One Windows background worker copies data with an adjustable 1–64 MiB/s limit, defaulting to 8 MiB/s. The window shows overall and current-file progress and offers Pause, Resume and Cancel. The copy log lists the individual files.
-
-Backups keep ordinary files, hidden files and empty directories. They exclude the portable package if nested inside the source and report skipped linked or offline cloud entries. Incomplete or canceled copies retain their `.partial` suffix. A finished copy gets the final folder name.
-
-The extracted ZIP reached a logical main menu and shut down cleanly in an offline smoke test from a Unicode path with an unrelated working directory and system Node absent from PATH. The compiled launcher copied a disposable Documents folder containing hidden files and excluded the nested package and a junction. All 1,917 payload hashes matched the archive manifest. Clean-machine and full gameplay acceptance are separate release gates.
-
-## Evidence from the existing test package
-
-- Copied the existing engine and PCK from release-test fixture `0ab32401253aba31` to a new folder containing spaces. Started the engine headless from an unrelated working directory with no `--path` or protocol host. The packed menu-builder fixture passed 40 checks and made zero public connections. The development checkout remained available to the process. [Relocation result](godot-client/.cache/portable%20audit%20bf558e42/relocation-summary.json)
-- This historical pack is 221,673,744 bytes with 3,526 enumerated source inputs, including 1,276 test files and 1,449 tool files. Its extension descriptors still point at absolute paths in the workspace. The successful boot proves that a moved EXE can read its PCK. The absolute dependencies and the missing production host bundle prevent a clean-machine portability claim. [Pack generator](godot-client/tools/prepare-release-pack.gd)
-- The launcher's broader build-dependent packaging script uses workspace-linked evidence and runtime files. The current release selector checks the package against a project cache location. Together these confirm where the production build and launcher must stop reusing development machinery. [Release-test preparation](godot-client/tools/prepare-release-test.ps1) · [Runtime verification](godot-client/tools/native-engine-runtime.cjs)
-- Passed 42 headless checks with both the NWSync fixture and a copy of the SQLite helper under a path with spaces and a non-ASCII character. The probe exercised manifest mounting, direct SQLite payload reading and worker asset decoding. The original probe reached the reader count check with zero payload readers because the same bytes were already resident. The revised probe explicitly forces a SQLite payload read before checking the bound, and observed one reader. This exercises the supplied paths with the project still available. [Reader probe result](godot-client/.cache/portable%20data%20caf%C3%A9%2011250cd5/direct-sqlite-report.json) · [Reader probe log](godot-client/.cache/portable%20data%20caf%C3%A9%2011250cd5/direct-sqlite-engine.log)
+Production PCK delivery, stronger closure/launch verification, signing/provenance/notices, and optional self-extracting packaging remain future work. The folder ZIP is the current concrete preview route.

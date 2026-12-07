@@ -67,7 +67,7 @@ func _unit() -> void:
 			# Admission required an empty world, so retire_replaced_lifetime is
 			# provably a no-op here; no existing model is exposed midway.
 			var id:=int(object.id)
-			current[id]={"object":object,"key":prepared.key if not prepared.is_empty() else owner.signature(object)}
+			current[id]=owner.received_desired_row(object,prepared.key if not prepared.is_empty() else owner.signature(object))
 			owner.base_scenery_stamp_slot(id,current[id]);owner.base_stream_note_desired(id,current[id])
 			if int(object.objectType)==5 and not owner.motion.objects.has(id):
 				var state: Dictionary=object.get("replicated",{})

@@ -164,12 +164,17 @@ func set_world(generation: int,area_id: int,actor_id: int,source: Dictionary,hea
 	if closed: return
 	var changed: bool=epoch!=generation or actor!=actor_id or area!=area_id
 	if changed:
+		_cancel_owned_drag(int(state.get("serial",-1)))
 		state={"open":false}; pending.clear(); receipts.clear(); window_serial=-1; signature=""; view.examine_mode=false;cancel_art_admission()
 	epoch=generation; area=area_id; actor=actor_id; objects=source
 	if int(header.get("serial",0))==int(state.get("serial",0)) and int(header.get("revision",0))<int(state.get("revision",0)): return
 	var was_active:=active(); var old_serial:=int(state.get("serial",-1)); state=header.duplicate(true)
-	if int(state.get("serial",-1))!=old_serial: pending.clear(); receipts.clear(); signature=""; view.examine_mode=false
-	if not active():
+	var replaced:=int(state.get("serial",-1))!=old_serial
+	var is_active:=active()
+	if was_active and (replaced or not is_active):
+		_cancel_owned_drag(old_serial)
+	if replaced: pending.clear(); receipts.clear(); signature=""; view.examine_mode=false
+	if not is_active:
 		pending.clear(); receipts.clear(); own_rows.clear(); all_rows.clear(); view.wanted=false; view.hide();cancel_art_admission()
 		if was_active and not changed and int(state.get("serial",-1))==old_serial: emit_command("window",{"value":false})
 		window_serial=-1; return
@@ -242,20 +247,43 @@ func command(operation: String,extra: Dictionary={}) -> void:
 	if operation=="accept" and (not bool(state.ownLocked) or not bool(state.otherLocked) or pending.has("lock") or pending.has("accept")): stats.stale_input+=1; refresh(); return
 	if operation=="lock" and pending.has("lock"): stats.stale_input+=1; refresh(); return
 	if operation not in ["accept","lock","close"]: return
-	pending[operation]={}; signature=""; emit_command(operation,extra); refresh()
+	pending[operation]={}
+	if operation=="close":
+		_cancel_owned_drag(int(state.serial))
+	signature=""; emit_command(operation,extra); refresh()
 func payload(id: int) -> Dictionary:
-	if not active() or bool(state.ownLocked) or not own_rows.has(id) or pending.has("item:"+str(id)): return {}
-	return {"kind":"native-barter-item","generation":epoch,"actorId":actor,"serial":int(state.serial),"itemId":id,"signature":own_rows[id].signature}
+	if not active() or bool(state.ownLocked) or pending.has("close") or not own_rows.has(id) or pending.has("item:"+str(id)): return {}
+	return {"kind":"native-barter-item","dragOwner":get_instance_id(),"generation":epoch,"actorId":actor,"serial":int(state.serial),"itemId":id,"signature":own_rows[id].signature}
+func _owns_item_drag(data: Variant,serial: int) -> bool:
+	return (data is Dictionary and data.get("kind")=="native-barter-item"
+		and int(data.get("dragOwner",-1))==get_instance_id()
+		and int(data.get("generation",-1))==epoch
+		and int(data.get("actorId",-1))==actor
+		and int(data.get("serial",-1))==serial)
+func _cancel_owned_drag(serial: int) -> void:
+	if not is_instance_valid(view) or not view.is_inside_tree(): return
+	var viewport: Viewport=view.get_viewport()
+	if _owns_item_drag(viewport.gui_get_drag_data(),serial):
+		viewport.gui_cancel_drag()
 func can_remove(data: Variant) -> bool:
-	return data is Dictionary and active() and not bool(state.ownLocked) and not pending.has("close") and not pending.has("lock") and data.get("kind","")=="native-barter-item" and int(data.get("generation",-1))==epoch and int(data.get("actorId",-1))==actor and int(data.get("serial",-1))==int(state.serial) and own_rows.has(int(data.get("itemId",-1))) and str(data.get("signature",""))==str(own_rows[int(data.itemId)].signature) and not pending.has("item:"+str(int(data.itemId)))
-func can_drop(data: Variant,cell: Vector2i) -> bool:
-	if not active() or bool(state.ownLocked) or pending.has("close") or pending.has("lock") or not data is Dictionary or cell.x<0 or cell.x>=3 or cell.y<0 or cell.y>=10: return false
-	if data.get("kind","")=="native-inventory-gold": return owner_ui.inventory.gold.valid(data)
-	var row: Dictionary={}
+	if not active() or bool(state.ownLocked) or pending.has("close") or pending.has("lock") or not _owns_item_drag(data,int(state.serial)): return false
+	var id:=int(data.get("itemId",-1))
+	return own_rows.has(id) and str(data.get("signature",""))==str(own_rows[id].signature) and not pending.has("item:"+str(id))
+func drop_input_ready(data: Variant) -> bool:
+	return data is Dictionary and active() and not bool(state.ownLocked) and not pending.has("close") and not pending.has("lock")
+
+func drop_item(data: Variant) -> Dictionary:
+	if not drop_input_ready(data): return {}
 	if data.get("kind","")=="native-inventory-item":
-		row=owner_ui.inventory.valid_item(data)
-		if row.get("channel","")!="R": return false
-	elif can_remove(data): row=own_rows[int(data.itemId)]
+		var row: Dictionary=owner_ui.inventory.valid_item(data)
+		return row if row.get("channel","")=="R" else {}
+	return own_rows[int(data.itemId)] if can_remove(data) else {}
+
+func can_drop(data: Variant,cell: Vector2i) -> bool:
+	if not Rect2i(0,0,3,10).has_point(cell): return false
+	if data is Dictionary and data.get("kind","")=="native-inventory-gold":
+		return drop_input_ready(data) and owner_ui.inventory.gold.valid(data)
+	var row:=drop_item(data)
 	return not row.is_empty() and cell.x+int(row.width)<=3 and cell.y+int(row.height)<=10
 func drop(data: Dictionary,cell: Vector2i) -> void:
 	if not can_drop(data,cell): stats.stale_input+=1; return
@@ -292,7 +320,9 @@ func blocks_pointer(point: Vector2) -> bool: return view.visible and view.get_gl
 func snapshot() -> Dictionary: return {"ready":layout_ready,"failure":failure,"active":active(),"own_items":own_rows.size(),"items":all_rows.size(),"pending":pending.size(),"art_pending":art_pending,"art_error":art_error,"art_cohort":last_art_cohort,"stats":stats.duplicate(),"full_barter_acceptance":false}
 func close() -> void:
 	if closed: return
-	closed=true;cancel_art_admission();assets.close()
+	closed=true
+	_cancel_owned_drag(int(state.get("serial",-1)))
+	cancel_art_admission();assets.close()
 	if scene_icons_enabled():
 		if owner_ui.inventory.icons.prepared.is_connected(scene_icon_ready): owner_ui.inventory.icons.prepared.disconnect(scene_icon_ready)
 	elif owner_ui.inventory.icons.completed.is_connected(icon_ready): owner_ui.inventory.icons.completed.disconnect(icon_ready)

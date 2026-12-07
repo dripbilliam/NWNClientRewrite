@@ -41,18 +41,22 @@ var _stock_normal: Dictionary={}
 	set(value):
 		standard_quality=clampi(value,1 if _stock_vertex_light.is_empty() and _stock_normal.is_empty() else 0,2)
 		refresh_shader()
-@export var albedo_color:=Color.WHITE:
+var _albedo_color := Color.WHITE
+var albedo_revision := 0
+@export var albedo_color := Color.WHITE:
+	get: return _albedo_color
 	set(value):
-		albedo_color=value
+		_albedo_color = value
+		albedo_revision += 1
 		if uses_godot_surface(): set_shader_parameter("native_godot_color",value)
-		else: set_shader_parameter("native_diffuse",Policy.linear_rgb([value.r,value.g,value.b]))
+		else: set_shader_parameter("native_diffuse",Policy.linear_color(value))
 		set_shader_parameter("native_alpha",value.a)
 @export var emission:=Color.BLACK:
 	set(value):
 		emission=value
 		var raw:=value.linear_to_srgb()
 		if uses_godot_surface(): set_shader_parameter("native_godot_emission",raw)
-		else: set_shader_parameter("native_emission",Policy.linear_rgb([raw.r,raw.g,raw.b]))
+		else: set_shader_parameter("native_emission",Policy.linear_color(raw))
 @export var emission_enabled:=false:
 	set(value): emission_enabled=value; set_shader_parameter("native_emission_enabled",value)
 @export var transparency:=BaseMaterial3D.TRANSPARENCY_DISABLED:
@@ -138,7 +142,8 @@ func _refresh_stock_vertex_shader() -> void:
 	if native_surface_output:
 		preload("res://systems/native_render/native_surface_state.gd").ensure()
 		key+="|native-surface:"+str(native_tile_fog_enabled)
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var program:=Shader.new()
 		program.code=StockVertexLight.code(filter_name,culling,gamma,alpha_discard,live_scene,reflected,named_reflection_anisotropy,
 			SpellTarget.code() if target_preview else "",Keyhole.code() if keyhole else "",native_surface_output,native_tile_fog_enabled)
@@ -148,7 +153,7 @@ func _refresh_stock_vertex_shader() -> void:
 			if not keyhole or keyhole_depth:
 				InstanceContract.register_program(program,program.code,native_tile_fog_enabled,false,keyhole_depth)
 		shaders[key]=program
-	shader=shaders[key]
+	_assign_cached_shader(key, shader_cached)
 	if native_surface_output: set_shader_parameter("native_world_fog",native_world_fog)
 	_bind_stock_vertex_parameters()
 
@@ -157,9 +162,9 @@ func _bind_stock_vertex_parameters() -> void:
 	var live_scene:=_stock_vertex_light.has("scene_texture")
 	var gamma: bool=live_scene or _stock_vertex_light.scene.gamma
 	set_shader_parameter("stock_vertex_material_ambient",ambient_color if gamma else _stock_vertex_light.raw_ambient)
-	set_shader_parameter("stock_vertex_material_diffuse",Policy.linear_rgb([albedo_color.r,albedo_color.g,albedo_color.b]) if gamma else Vector3(albedo_color.r,albedo_color.g,albedo_color.b))
+	set_shader_parameter("stock_vertex_material_diffuse",Policy.linear_color(albedo_color) if gamma else Vector3(albedo_color.r,albedo_color.g,albedo_color.b))
 	var raw: Vector3=_stock_vertex_light.raw_emission
-	set_shader_parameter("stock_vertex_material_emission",Policy.linear_rgb([raw.x,raw.y,raw.z]) if gamma else raw)
+	set_shader_parameter("stock_vertex_material_emission",Policy.linear_vector(raw) if gamma else raw)
 	set_shader_parameter("stock_vertex_static",part.static_lighting)
 	set_shader_parameter("stock_vertex_uv_basis",part.uv_basis)
 	set_shader_parameter("stock_vertex_discard",float(part.discard))
@@ -428,16 +433,20 @@ func _refresh_stock_legacy_actor_shader() -> bool:
 		environment_filter="filter_linear_mipmap_anisotropic" if named_reflection_anisotropy else "filter_linear_mipmap"
 		key+="|environment:"+environment_filter
 	if target:key+="|target:"+SpellTarget.source_identity()
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var code:=ActorLegacy.shader_code(filter,culling,blended,target,environment_filter)
 		if code.is_empty():return false
 		var program:=Shader.new()
 		program.code=code
 		shaders[key]=program
-	shader=shaders[key]
+	_assign_cached_shader(key, shader_cached)
 	set_shader_parameter("stock_legacy_early_light",_stock_legacy_actor_lights)
 	if reflective: set_shader_parameter("native_reflection_map",_stock_legacy_actor_reflection)
 	return true
+
+func writes_actor_translucent_depth() -> bool:
+	return false
 
 func refresh_shader() -> void:
 	if _configuring_shader:return
@@ -448,8 +457,11 @@ func refresh_shader() -> void:
 	if native_surface_output: preload("res://systems/native_render/native_surface_state.gd").ensure()
 	var additive:=garment_blend=="additive"
 	var blended:=additive or (garment_blend!="punchthrough" and transparency==BaseMaterial3D.TRANSPARENCY_ALPHA)
+	# Stock draws normal translucent actor parts before emitters and writes depth
+	# for fragments that pass its alpha test. Additive parts keep depth read-only.
+	var stock_actor_mix := blended and garment_blend.is_empty() and writes_actor_translucent_depth()
 	var draw_modes:=""
-	if blended: draw_modes=",depth_draw_always" if garment_blend=="normal" else ",depth_draw_never"
+	if blended: draw_modes=",depth_draw_always" if garment_blend=="normal" or stock_actor_mix else ",depth_draw_never"
 	if additive: draw_modes+=",blend_add"
 	var filtering:=filtering_name(filter_mode)
 	var godot_surface:=uses_godot_surface()
@@ -459,6 +471,7 @@ func refresh_shader() -> void:
 	var keyhole:=stock_keyhole_terrain and Keyhole.loaded() and not godot_surface
 	var stock_uv_matrix: bool=not _stock_vertex_light.is_empty() and _stock_vertex_light.part.uv_basis!=Vector4(1,0,0,1)
 	var key:=shader_variant_key()
+	if stock_actor_mix: key+="|stock-actor-alpha-depth"
 	if stock_uv_matrix: key+="|stock-uv-matrix"
 	var stock_normal:=not _stock_normal.is_empty()
 	var combined_reflection:=stock_normal and _stock_normal.has("reflection")
@@ -471,7 +484,8 @@ func refresh_shader() -> void:
 		key+="|target:"+SpellTarget.source_identity()
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
-	if not shaders.has(key):
+	var shader_cached := shaders.has(key)
+	if not shader_cached:
 		var program_began:=Timing.begin()
 		var program:=Shader.new()
 		var reflection_define:="#define NWN_REFLECTION_ALPHA 1\n" if reflection_alpha else ""
@@ -481,7 +495,7 @@ func refresh_shader() -> void:
 		if blended:
 			var opacity_expression:="native_alpha" if reflection_alpha else "texel.a*native_alpha"
 			alpha_code="ALPHA=nwn_effective_alpha;" if standard_specular and not uses_godot_surface() else "ALPHA="+opacity_expression+";"
-		if additive or garment_blend=="punchthrough" or (garment_blend=="normal" and blended):
+		if additive or garment_blend=="punchthrough" or (garment_blend=="normal" and blended) or stock_actor_mix:
 			# Stock's transparent buckets test effective alpha against 0.2.
 			# Source replacement is an opaque write after the same rejection.
 			var effective:="clamp(native_alpha,0.0,1.0)"
@@ -586,8 +600,7 @@ void light(){
 		shaders[key]=program
 		Timing.finish("publication_material_shader_build_ms",program_began)
 	var bind_began:=Timing.begin()
-	shader=shaders[key]
-	Timing.finish("publication_material_shader_assignment_ms",bind_began)
+	_assign_cached_shader(key, shader_cached)
 	var parameter_began:=Timing.begin()
 	if named_reflection(): set_shader_parameter("native_reflection_map",reflection_texture)
 	if stock_normal:set_shader_parameter("nwn_stock_normal_slot1",_stock_normal.detail)
@@ -597,6 +610,28 @@ void light(){
 		set_shader_parameter("native_godot_emission",emission.linear_to_srgb())
 	Timing.finish("publication_material_shader_parameters_ms",parameter_began)
 	Timing.finish("publication_material_shader_bind_ms",bind_began)
+func _assign_cached_shader(key: String, cache_hit: bool) -> void:
+	var next_shader: Shader = shaders[key]
+	# The same Shader resource already owns the material. Leave the caller's
+	# parameter refresh in place, but avoid another renderer assignment.
+	if shader == next_shader:
+		# ShaderMaterial still sends both notifications on a same-resource set.
+		var notify_began := Timing.begin()
+		notify_property_list_changed()
+		emit_changed()
+		Timing.finish("publication_material_shader_same_notify_ms", notify_began)
+		if notify_began > 0: Timing.count("count_material_shader_assignments_skipped", 1)
+		return
+	var began := Timing.begin()
+	shader = next_shader
+	if began > 0: Timing.finish_material_shader_assignment(key, cache_hit, began)
+
+func publish_native_opacity(value: float) -> void:
+	# Only a certified local shader alpha change calls this setter. Keep
+	# the exported Color current for consumers and material duplication.
+	_albedo_color.a = value
+	set_shader_parameter(&"native_alpha", value)
+
 func publish_native_pose(color_value: Color,emission_value: Color,blended: bool) -> void:
 	albedo_color=color_value; emission=emission_value; emission_enabled=emission_value.r!=0 or emission_value.g!=0 or emission_value.b!=0
 	if garment_blend=="normal": blended=garment_authored_transparency or color_value.a<1.0

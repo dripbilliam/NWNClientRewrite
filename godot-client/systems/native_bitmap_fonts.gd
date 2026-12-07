@@ -7,6 +7,7 @@ const Metrics=preload("res://systems/native_data/bitmap_font.gd")
 const Binary=preload("res://systems/native_data/binary_data.gd")
 const TextEncoding=preload("res://systems/native_data/native_text_encoding.gd")
 const TtfHeight=preload("res://systems/native_data/ttf_pixel_height.gd")
+const BITMAP_FILTER_GROUP := &"native_bitmap_font_controls"
 var assets
 var catalog
 var ttf_pixel_height_enabled:=false # Read once by configure; ordinary owners keep the existing method.
@@ -14,6 +15,10 @@ var _ttf_pixel_height_active:=false
 var _ttf_pixel_height_diagnostics:={"attempted":0,"published":0,"fallbacks":0,"last_fallback":{}}
 var fonts: Dictionary={}
 var metrics: Dictionary={}
+var bitmap_shadow_fonts: Dictionary={}
+var item_count_group := StringName("native_item_count_font_%d" % get_instance_id())
+var item_count_shadow_enabled := false
+var item_count_shadow_thickness := 1
 var pending: Dictionary={}
 var failed: Dictionary={}
 var jobs: Dictionary={}
@@ -105,6 +110,25 @@ func publish(name: String) -> void:
 		else: stats.stale+=1
 		bindings.erase(id)
 	loaded.emit(name)
+static func bitmap_filter_for_scale(scale: float) -> CanvasItem.TextureFilter:
+	# Keep the authored glyph texels crisp at whole-pixel scales. When the
+	# window scales the canvas fractionally, nearest produces stepped strokes.
+	if is_finite(scale) and not is_equal_approx(scale, roundf(scale)):
+		return CanvasItem.TEXTURE_FILTER_LINEAR
+	return CanvasItem.TEXTURE_FILTER_NEAREST
+
+static func refresh_bitmap_control(control: Control) -> void:
+	if not is_instance_valid(control) or not control.has_meta("native_bitmap_style"): return
+	var window: Window = control.get_window() if control.is_inside_tree() else null
+	control.texture_filter = bitmap_filter_for_scale(window.content_scale_factor if is_instance_valid(window) else 1.0)
+
+static func refresh_bitmap_window(window: Window) -> void:
+	if not is_instance_valid(window) or not window.is_inside_tree(): return
+	var filter := bitmap_filter_for_scale(window.content_scale_factor)
+	for node in window.get_tree().get_nodes_in_group(BITMAP_FILTER_GROUP):
+		if node is Control and not node.is_queued_for_deletion() and node.has_meta("native_bitmap_style") and node.get_window() == window:
+			node.texture_filter = filter
+
 func apply(control: Control,name: String) -> void:
 	var font: FontFile=fonts[name]; var height:=maxi(1,roundi(float(metrics[name].height)))
 	control.set_meta("native_font_applied",name)
@@ -114,14 +138,109 @@ func apply(control: Control,name: String) -> void:
 	else: control.add_theme_font_override("font",font); control.add_theme_font_size_override("font_size",height)
 	if metrics[name].mode=="bitmap":
 		if not control.has_meta("native_bitmap_style"):
-			control.set_meta("native_bitmap_style",{"filter":control.texture_filter,"outline":control.get_theme_constant("outline_size") if control.has_theme_constant("outline_size") else 0,"shadow_x":control.get_theme_constant("shadow_offset_x") if control.has_theme_constant("shadow_offset_x") else 0,"shadow_y":control.get_theme_constant("shadow_offset_y") if control.has_theme_constant("shadow_offset_y") else 0,"shadow_color":control.get_theme_color("font_shadow_color") if control.has_theme_color("font_shadow_color") else Color.TRANSPARENT})
-		control.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+			var refresh_on_enter := refresh_bitmap_control.bind(control)
+			control.set_meta("native_bitmap_style",{"filter":control.texture_filter,"outline":control.get_theme_constant("outline_size") if control.has_theme_constant("outline_size") else 0,"shadow_x":control.get_theme_constant("shadow_offset_x") if control.has_theme_constant("shadow_offset_x") else 0,"shadow_y":control.get_theme_constant("shadow_offset_y") if control.has_theme_constant("shadow_offset_y") else 0,"shadow_color":control.get_theme_color("font_shadow_color") if control.has_theme_color("font_shadow_color") else Color.TRANSPARENT,"refresh_on_enter":refresh_on_enter})
+			control.add_to_group(BITMAP_FILTER_GROUP)
+			control.tree_entered.connect(refresh_on_enter)
+		refresh_bitmap_control(control)
 		control.add_theme_constant_override("outline_size",0); control.add_theme_constant_override("shadow_offset_x",0); control.add_theme_constant_override("shadow_offset_y",0); control.add_theme_color_override("font_shadow_color",Color.TRANSPARENT)
 	else: restore_bitmap_style(control)
+	if control is Label and control.is_in_group(item_count_group):
+		style_item_count_shadow(control)
 func restore_bitmap_style(control: Control) -> void:
 	if not control.has_meta("native_bitmap_style"): return
 	var original: Dictionary=control.get_meta("native_bitmap_style"); control.remove_meta("native_bitmap_style")
+	control.remove_from_group(BITMAP_FILTER_GROUP)
+	var refresh_on_enter: Callable = original.refresh_on_enter
+	if control.tree_entered.is_connected(refresh_on_enter):
+		control.tree_entered.disconnect(refresh_on_enter)
 	control.texture_filter=int(original.filter); control.add_theme_constant_override("outline_size",int(original.outline)); control.add_theme_constant_override("shadow_offset_x",int(original.shadow_x)); control.add_theme_constant_override("shadow_offset_y",int(original.shadow_y)); control.add_theme_color_override("font_shadow_color",original.shadow_color)
+func track_item_count(label: Label) -> void:
+	label.add_to_group(item_count_group)
+	style_item_count_shadow(label)
+
+func untrack_item_count(label: Label) -> void:
+	label.remove_from_group(item_count_group)
+	unbind(label)
+
+func set_item_count_shadow(enabled: bool, thickness: int) -> void:
+	if item_count_shadow_enabled == enabled and item_count_shadow_thickness == thickness: return
+	item_count_shadow_enabled = enabled
+	item_count_shadow_thickness = thickness
+	for label in get_tree().get_nodes_in_group(item_count_group):
+		if not label.is_queued_for_deletion(): style_item_count_shadow(label)
+
+func style_item_count_shadow(label: Label) -> void:
+	style_text_shadow(label, item_count_shadow_enabled, item_count_shadow_thickness)
+	# Leave room for the shadow inside the slot's right and bottom clip edges.
+	var padding := 0
+	if item_count_shadow_enabled:
+		padding = 2 + (item_count_shadow_thickness if item_count_shadow_thickness > 1 else 0)
+	label.offset_right = -padding
+	label.offset_bottom = -padding
+
+func style_text_shadow(label: Control, enabled: bool, thickness: int) -> void:
+	# Bitmap fonts deliberately clear the inherited shadow during binding.
+	label.add_theme_color_override("font_shadow_color",Color.BLACK if enabled else Color.TRANSPARENT)
+	label.add_theme_constant_override("shadow_offset_x",2 if enabled else 0)
+	label.add_theme_constant_override("shadow_offset_y",2 if enabled else 0)
+	var radius := thickness if enabled else 1
+	if radius > 1:
+		label.add_theme_constant_override("shadow_outline_size", radius)
+	else:
+		label.remove_theme_constant_override("shadow_outline_size")
+	if not label.has_meta("native_bitmap_style"): return
+	var original: FontFile = fonts.get(label.get_meta("native_font_applied"))
+	if original == null: return
+	var font: FontFile = original
+	if radius > 1:
+		var key := [original, radius]
+		if not bitmap_shadow_fonts.has(key):
+			bitmap_shadow_fonts[key] = make_bitmap_shadow_font(original, radius)
+		font = bitmap_shadow_fonts[key]
+	var font_keys := ["normal_font", "bold_font", "italics_font", "bold_italics_font", "mono_font"] if label is RichTextLabel else ["font"]
+	for key in font_keys:
+		if label.get_theme_font(key) != font: label.add_theme_font_override(key, font)
+
+static func make_bitmap_shadow_font(original: FontFile, radius: int) -> FontFile:
+	var base_size := Vector2i(original.fixed_size, 0)
+	var source := original.get_texture_image(0, base_size, 0)
+	if source == null or source.is_empty(): return original
+	var glyphs: Dictionary = {}
+	var cell := Vector2i.ZERO
+	for code in original.get_glyph_list(0, base_size):
+		var uv := original.get_glyph_uv_rect(0, base_size, code)
+		var start := Vector2i(uv.position.round())
+		var rect := Rect2i(start, Vector2i(uv.end.round()) - start)
+		if not rect.has_area(): continue
+		glyphs[code] = rect
+		cell = cell.max(rect.size)
+	if glyphs.is_empty(): return original
+	var padding := Vector2i.ONE * radius
+	cell += padding * 2
+	var columns := mini(16, glyphs.size())
+	var atlas_size := cell * Vector2i(columns, ceili(float(glyphs.size()) / columns))
+	if atlas_size.x > 4096 or atlas_size.y > 4096: return original
+	var atlas := Image.create_empty(atlas_size.x, atlas_size.y, false, source.get_format())
+	var font := original.duplicate() as FontFile
+	# Fixed-size bitmap fonts use one outline cache per font. Keep each expanded
+	# atlas on a separate copy so ordinary controls still use the original.
+	var outline_size := Vector2i(base_size.x, 1)
+	var index := 0
+	for code in glyphs:
+		var rect: Rect2i = glyphs[code]
+		var position := cell * Vector2i(index % columns, floori(float(index) / columns))
+		for y in radius * 2 + 1:
+			for x in radius * 2 + 1:
+				atlas.blend_rect(source, rect, position + Vector2i(x, y))
+		font.set_glyph_offset(0, outline_size, code, original.get_glyph_offset(0, base_size, code) - Vector2(padding))
+		font.set_glyph_size(0, outline_size, code, original.get_glyph_size(0, base_size, code) + Vector2(padding * 2))
+		font.set_glyph_uv_rect(0, outline_size, code, Rect2(Rect2i(position, rect.size + padding * 2)))
+		font.set_glyph_texture_idx(0, outline_size, code, 0)
+		index += 1
+	font.set_texture_image(0, outline_size, 0, atlas)
+	return font
+
 func fail(name: String,reason: String) -> void:
 	failed[name]=reason; pending.erase(name)
 	for id in bindings.keys():
@@ -132,5 +251,5 @@ func close() -> void:
 	if closed: return
 	closed=true
 	if is_instance_valid(assets): assets.close()
-	fonts.clear(); metrics.clear(); pending.clear(); jobs.clear(); bindings.clear(); catalog=null
+	fonts.clear(); bitmap_shadow_fonts.clear(); metrics.clear(); pending.clear(); jobs.clear(); bindings.clear(); catalog=null
 func _exit_tree() -> void: close()

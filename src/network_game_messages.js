@@ -95,12 +95,35 @@ function serverMessageReader(errors,onDebugAssert){
  }});
 }
 
+// An accepted 5/1 decoder invocation defines one ordered native record loop.
+// A direct DTO, copy or replay cannot establish that packet-local boundary.
+const orderedObjectUpdateMessages=new WeakMap();
+export function consumeOrderedObjectUpdateMessage(message){
+ const records=orderedObjectUpdateMessages.get(message);
+ if(records===undefined)return false;
+ orderedObjectUpdateMessages.delete(message);
+ return message.complete===true&&message.records===records;
+}
+
 export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null,objectRules={},preserveNuiInboundNumbers=false,onDebugAssert=null}={}){
  // Native receiver helper7c4ab0 calls CNetLayer::ServerSatisfiesBuild.
  // A newer installed client does not make an older server emit newer fields.
  // clientBuild remains the explicit format supplied by offline writer fixtures.
  const incomingBuild=serverBuild??clientBuild;
  const envelope=readGameEnvelope(bytes),{major,minor,body}=envelope;
+ if(major===52&&minor===1){
+  // Stock 7ac0a4 reads signed CHAR and SHORT, then one fixed CResRef.
+  // The S arm reads a second CResRef. Both arms reject overflow before lookup.
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native resource override streams');
+  const action=reader.readChar(),resourceType=reader.readShort()&0xffff,source=ref(reader).toLowerCase();
+  const replacement=action===83?ref(reader).toLowerCase():null;
+  if(reader.messageReadOverflow()||errors.length)throw Error('Invalid native resource override fields');
+  if(action!==83&&action!==67)return{kind:'unsupported',major,minor,length:bytes.length};
+  const validResRef=name=>name.length>0&&!/[\u0000-\u001f\u007f\\/:]/.test(name);
+  if(!validResRef(source)||replacement!==null&&!validResRef(replacement))throw Error('Invalid native resource override reference');
+  return{kind:'resource-override',major,minor,operation:action===83?'set':'clear',resourceType,source,replacement};
+ }
  if(major===51&&minor===1){
   // Stock 0x140786450 accepts two BOOLs before updating the client cutscene owner.
   const errors=[],reader=serverMessageReader(errors,onDebugAssert);
@@ -120,6 +143,19 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  if(major===24&&minor===5){const errors=[],reader=serverMessageReader(errors,onDebugAssert);if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native item-caption streams');const value=readItemTextBubbleOverride(reader);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw Error('Invalid native item-caption fields');return{...value,major,minor};}
  if(major===42&&minor===1||major===43&&[2,3].includes(minor)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native portal streams');const value=major===42?readPortalActivate(r):readPortalCharacter(r,minor);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length){value.data?.fill(0);throw Error('Invalid native portal fields');}return{...value,major,minor};}
  if(major===18&&minor===23||major===57&&[1,2].includes(minor)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native script targeting streams');const value=major===18?readScriptTargeting(r):minor===1?readSpellTargetingData(r):readScriptTargetingData(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native script targeting fields');return{...value,major,minor};}
+ // Stock 770c80/77a3d6 updates the module's raw selection before its next
+ // group input. Object availability and commandability are send-side filters.
+ if(major===18&&minor===24){
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native group selection streams');
+  const operation={65:'add',82:'remove',84:'toggle',67:'clear'}[reader.readByte()],count=reader.readDword();
+  if(!operation)return{kind:'unsupported',major,minor,length:bytes.length};
+  const objectIds=[], reads=operation==='clear'?0:count;
+  if(reads>Math.floor((reader.byteSize40-reader.byteCursor44)/4))throw Error('Invalid native group selection size');
+  for(let i=0;i<reads;i++)objectIds.push(reader.readObjectIdClient());
+  if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw Error('Invalid native group selection fields');
+  return{kind:'stock-group-selection',major,minor,operation,objectIds};
+ }
  if(major===55&&[1,2,4,5].includes(minor)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native NUI streams');const value=readNetworkNui(r,minor,preserveNuiInboundNumbers);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native NUI fields');return{...value,major,minor};}
  if(major===29&&[1,2,3,4].includes(minor)){if(minor!==4){if(body.length)throw Error('Invalid native level-up acknowledgement');return{...readNetworkLevelUp(null,minor),major,minor};}const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native level-up streams');const value=readNetworkLevelUp(r,minor);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native level-up classes');return{...value,major,minor};}
  if((major===17&&[2,4].includes(minor))||(major===49&&minor===3)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw new Error('Invalid native character-selection streams');const value=major===49?readLobbyPlayer(r):minor===2?readServerCharacterList(r):readServerCharacterPreview(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw new Error('Invalid native character-selection fields');return{...value,major,minor};}
@@ -192,6 +228,15 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  }
  const playerList=major===10&&[1,2,3].includes(minor);
  const objectUpdates=major===5&&minor===1;
+ if(major===5&&minor===8){
+  // Original 7a70c0 reads a client object ID and one BOOL. It accepts
+  // unread trailing data but rejects an overflow before reaching the setter.
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw new Error('Invalid native placeable highlight streams');
+  const objectId=reader.readObjectIdClient(),admitted=reader.readBool()!==0;
+  if(reader.messageReadOverflow()||errors.length)throw new Error('Invalid native placeable highlight fields');
+  return{kind:'placeable-highlight-admission',major,minor,objectId,admitted};
+ }
  const dialog=major===20&&[1,2,4,5].includes(minor);
  const inventoryResult=major===12&&(minor>=1&&minor<=10||minor===14);
  if(major===27&&minor>=2&&minor<=6){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw new Error('Invalid native examination streams');const value=readNetworkExamine(r,minor,incomingBuild);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw new Error('Invalid native examination fields');return{...value,major,minor};}
@@ -229,7 +274,13 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  if(projectile){const header=readSafeProjectileHeader({overflow:()=>reader.messageReadOverflow(),objectId:()=>reader.readObjectIdClient(),float:(scale,bits)=>reader.readFloat(scale,bits),dword:bits=>reader.readDword(bits),byte:(bits,tag)=>reader.readByte(bits,tag)});if(!header||reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native projectile fields');return{kind:'safe-projectile',major,minor,header};}
  if(inventoryResult){const value=readInventoryResponse(reader,minor);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native inventory result');return{...value,major,minor};}
  if(dialog){const value=readNetworkDialog(reader,minor);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native dialog fields');return{...value,major,minor};}
- if(objectUpdates){const updates=readObjectUpdates(reader,{...objectRules,clientBuild:incomingBuild});if(reader.messageReadOverflow()||updates.complete&&reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native object-update fields');return{kind:'object-updates',major,minor,...updates};}
+ if(objectUpdates){
+  const updates=readObjectUpdates(reader,{...objectRules,clientBuild:incomingBuild});
+  if(reader.messageReadOverflow()||updates.complete&&reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native object-update fields');
+  const result={kind:'object-updates',major,minor,...updates};
+  if(updates.complete)orderedObjectUpdateMessages.set(result,updates.records);
+  return result;
+ }
  if(playerList){const list=readPlayerList(reader,minor);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native player-list fields');return{...list,major,minor};}
  if(areaMessage){const entry=readClientArea(reader,incomingBuild);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native area-information fields');return{kind:'client-area',major,minor,...entry};}
  if(objectControl){const playerId=reader.readDword(),objectId=reader.readObjectIdClient();if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw new Error('Invalid native object-control fields');return{kind:'object-control',major,minor,playerId,objectId};}

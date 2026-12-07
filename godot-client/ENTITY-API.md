@@ -3,12 +3,17 @@
 The read-only provider, native adapter, autoload, session hooks and opt-in
 localhost REST v1 service and external browser explorer are implemented.
 The session publishes accepted raw snapshots and movement boundaries into
-`ClientAPI.entities`, independently of visual admission. The existing running
-client was not restarted; live-client/server acceptance is not claimed.
-The isolated headless checks exercise the actual provider, bootstrap,
+`ClientAPI.entities`, independently of visual admission.
+
+This is a read-only inspection contract. Source ownership was reviewed on
+December 4, 2026; this documentation refresh adds no new live-server acceptance.
+The retained isolated headless checks exercised the provider, bootstrap,
 autoload, accessor, existing native motion owner, native session receiver and
 authenticated loopback HTTP sockets.
-The session test uses authored raw/UI/world owners and area-ready state.
+The session fixture used authored raw/UI/world owners and area-ready state.
+Those historical fixtures are local inputs and are not all included in a fresh
+clone. For startup and storage context, see [architecture](../docs/architecture.md)
+and [resources](../docs/resources.md).
 
 ## Consumer access
 

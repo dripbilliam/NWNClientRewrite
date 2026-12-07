@@ -14,6 +14,7 @@ const Categories=preload("res://systems/native_data/chat_categories.gd")
 const Reply=preload("res://systems/native_data/chat_reply.gd")
 const ReplyLayout=preload("res://systems/native_data/chat_reply_layout.gd")
 const ReplyButton=preload("res://systems/native_chat_reply_button.gd")
+const BOTH_HISTORY_PANES := 0b11
 var owner_ui
 var panel
 var frame
@@ -217,6 +218,12 @@ func activate() -> void:
 		var bar:=Scrollbar.new(); container.add_child(bar)
 		var grip:=Control.new(); container.add_child(grip); grip.size=Vector2(12,12); grip.mouse_default_cursor_shape=Control.CURSOR_HSIZE; grip.gui_input.connect(width_input.bind(index))
 		panes.append({"container":container,"background":background,"handle":handle,"handle_image":handle_image,"scroll":scroll,"body":body,"label":label,"replies":{},"wanted_replies":{},"bar":bar,"grip":grip,"resource":"","background_resource":"","handle_resource":""})
+		var range_control:=scroll.get_v_scroll_bar()
+		panes[index].follow_end=true
+		panes[index].scroll_bounds=Vector2(range_control.max_value,range_control.page)
+		panes[index].writing_scroll=false
+		range_control.value_changed.connect(scroll_position_changed.bind(index))
+		range_control.changed.connect(scroll_bounds_changed.bind(index))
 		if chat_activation_probe:phases.pane_us.append(Time.get_ticks_usec()-phase_started);phase_started=Time.get_ticks_usec()
 	prompt_background=Backdrop.new(); stage.add_child(prompt_background)
 	if chat_activation_probe:bind_started=Time.get_ticks_usec()
@@ -305,15 +312,14 @@ func place() -> void:
 	if not layout_ready or closed or not panel.get_parent() is Control: return
 	var inverse: Transform2D=panel.get_parent().get_global_transform_with_canvas().affine_inverse(); var viewport: Rect2=panel.get_viewport_rect(); var lo: Vector2=inverse*viewport.position; var hi: Vector2=inverse*viewport.end; var extent:=hi-lo
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); panel.position=lo; panel.size=extent; stage.size=extent
-	var offset_x:=clampf(float(preferences.x),0,maxf(0,extent.x-minf(float(preferences.width),extent.x))); var offset_bottom:=clampf(float(preferences.bottom),0,maxf(0,extent.y-67))
+	var total_width:=minf(float(preferences.width),extent.x)
+	var offset_x:=clampf(float(preferences.x),0,maxf(0,extent.x-total_width)); var offset_bottom:=clampf(float(preferences.bottom),0,maxf(0,extent.y-67))
 	var prompt:=Vector2(offset_x,extent.y-36-offset_bottom)
-	var prompt_width:=minf(float(preferences.width),extent.x-offset_x) if preferences.compact_prompt else extent.x-offset_x
-	prompt_background.position=prompt+Vector2(0,-20); prompt_background.resize_background(Vector2(prompt_width,23))
-	var entry: Rect2=Rect2(definition.models.edit_chat_prompt.hooks.text0,definition.models.edit_chat_prompt.hooks.text1-definition.models.edit_chat_prompt.hooks.text0); entry.position+=prompt; entry.size.x=minf(entry.size.x,maxf(1,prompt_width-definition.models.edit_chat_prompt.hooks.text0.x)); entry_clip.position=entry.position; entry_clip.size=entry.size; place_entry()
+	prompt_background.position=prompt+Vector2(0,-20); prompt_background.resize_background(Vector2(total_width,23))
+	var entry: Rect2=Rect2(definition.models.edit_chat_prompt.hooks.text0,definition.models.edit_chat_prompt.hooks.text1-definition.models.edit_chat_prompt.hooks.text0); entry.position+=prompt; entry.size.x=minf(entry.size.x,maxf(1,total_width-definition.models.edit_chat_prompt.hooks.text0.x)); entry_clip.position=entry.position; entry_clip.size=entry.size; place_entry()
 	var mode_rect: Rect2=definition.models.ctl_btn_chatmode.bounds; mode_rect.position+=prompt; mode_button.position=mode_rect.position; mode_button.size=mode_rect.size
 	frame.button_geometry[mode_button.get_instance_id()].offset=prompt; frame.button_geometry[mode_button.get_instance_id()].rect=mode_rect
 	popup.position=prompt; notice.position=Vector2(80,maxf(0,prompt.y-38))
-	var total_width:=minf(float(preferences.width),extent.x)
 	var reflow:=false
 	for index in 2:
 		var pane: Dictionary=panes[index]; pane.container.visible=index==0 or split
@@ -334,34 +340,39 @@ func place() -> void:
 		pane.bar.visible=heights[index]>67
 	prompt_background.modulate.a=float(preferences.opacity)
 	if reflow: render_history()
-func render_history() -> void:
+func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 	if not layout_ready or closed or rendering_history: return
+	var retained: Dictionary = {}
+	for row in panel.rows: retained[int(row.chat_sequence)] = true
+	var trimmed_panes := 0
+	for index in admitted.size():
+		var accepted: Dictionary = admitted[index]
+		for serial in accepted.keys():
+			if retained.has(serial): continue
+			accepted.erase(serial)
+			var pane_bit := 1 << index
+			trimmed_panes |= pane_bit
+			if panes[index].row_starts.has(serial): affected_panes |= pane_bit
+
+	if affected_panes == 0: return
 	var activation_history_started:=Time.get_ticks_usec() if chat_activation_probe and activation_probe_active else 0
 	rendering_history=true
 	# Capture before the first rebuild of a burst, while the previous label
 	# still describes the history the reader can see.
 	var capture_scroll:=scroll_restore.is_empty()
-	for pane in panes:
-		if capture_scroll:
-			var range_control: VScrollBar=pane.scroll.get_v_scroll_bar()
-			var following:=bool(preferences.autoscroll) and range_control.value>=range_control.max_value-range_control.page-1
-			var anchor:=reader_anchor(pane,range_control.value) if not following and range_control.value>0 else {}
-			scroll_restore.append({"following":following,"position":range_control.value,"anchor":anchor,"trimmed":false})
+	if not split: panes[1].follow_end=true
+	for index in panes.size():
+		var pane: Dictionary = panes[index]
+		if capture_scroll: scroll_restore.append(scroll_snapshot(pane))
+		if trimmed_panes & (1 << index): scroll_restore[index].trimmed = true
+		if not affected_panes & (1 << index): continue
 		pane.label.clear()
 		pane.wanted_replies={}
 		pane.row_starts={}
-	var retained: Dictionary={}
-	for row in panel.rows: retained[int(row.chat_sequence)]=true
-	for index in admitted.size():
-		var accepted: Dictionary=admitted[index]
-		for serial in accepted.keys():
-			if not retained.has(serial):
-				accepted.erase(serial)
-				scroll_restore[index].trimmed=true
 	for row in panel.rows:
 		if not Preferences.visible(row,preferences): continue
 		for index in (2 if split else 1):
-			if not admitted[index].has(int(row.chat_sequence)): continue
+			if not affected_panes & (1 << index) or not admitted[index].has(int(row.chat_sequence)): continue
 			var pane: Dictionary=panes[index]
 			var label: RichTextLabel=pane.label; var name: Dictionary=row.get("name",{})
 			var first_character:=label.get_total_character_count(); var first_line:=maxi(0,label.get_line_count()-1)
@@ -386,6 +397,7 @@ func render_history() -> void:
 				pane.replies[serial].character=first_character
 	rendering_history=false
 	for index in 2:
+		if not affected_panes & (1 << index): continue
 		var pane: Dictionary=panes[index]
 		for serial in pane.replies.keys():
 			if not pane.wanted_replies.has(serial): pane.replies[serial].button.close(); pane.replies[serial].button.queue_free(); pane.replies.erase(serial)
@@ -422,15 +434,24 @@ func reply_clicked(index: int,serial: int,owned_epoch: int) -> void:
 	if player.is_empty(): return
 	panel.request.emit({"kind":"native-panel","panel":"chat-reply","open":true,"playerId":id,"targetId":int(player.get("objectId",Reply.INVALID))})
 	prime_player(str(player.get("name","")))
-func admit(row: Dictionary) -> void:
+func admit(row: Dictionary) -> int:
+	var category := Categories.bits(row)
+	var admitted_panes := 0
 	for index in 2:
-		if Categories.bits(row)&Categories.mask(preferences,index): admitted[index][int(row.chat_sequence)]=true
+		if category & Categories.mask(preferences,index):
+			admitted[index][int(row.chat_sequence)]=true
+			admitted_panes |= 1 << index
+	return admitted_panes
 func rebuild_admission() -> void:
 	admitted=[{},{}]
 	for row in panel.rows: admit(row)
 func receive_row(row: Dictionary) -> void:
 	if closed or not layout_ready: return
-	admit(row); render_history()
+	var admitted_panes := admit(row)
+	# Full preference and layout changes rebuild both panes. A received row
+	# can change only its visible panes and any panes that lost a retained row.
+	var visible_panes := BOTH_HISTORY_PANES if split else 1
+	render_history(admitted_panes & visible_panes if Preferences.visible(row,preferences) else 0)
 func pane_input(event: InputEvent,index: int) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
 		open_context(index,event.global_position); panes[index].scroll.accept_event()
@@ -475,6 +496,33 @@ func reader_anchor(pane: Dictionary,position: float) -> Dictionary:
 		else: upper=middle
 	var serial: int=serials[lower]
 	return {"sequence":serial,"inset":position-message_top(pane.label,starts[serial])}
+func scroll_snapshot(pane: Dictionary) -> Dictionary:
+	var position: float=pane.scroll.get_v_scroll_bar().value
+	var following:=bool(preferences.autoscroll) and bool(pane.follow_end)
+	var anchor:=reader_anchor(pane,position) if not following and position>0 else {}
+	return {"position":position,"anchor":anchor,"trimmed":false}
+func at_scroll_end(range_control: VScrollBar) -> bool:
+	return range_control.value>=range_control.max_value-range_control.page-1.0
+func scroll_position_changed(_value: float,index: int) -> void:
+	if closed: return
+	var pane: Dictionary=panes[index]
+	var range_control: VScrollBar=pane.scroll.get_v_scroll_bar()
+	# Range can clamp the value before emitting changed for new layout bounds.
+	if pane.writing_scroll or pane.scroll_bounds!=Vector2(range_control.max_value,range_control.page): return
+	pane.follow_end=at_scroll_end(range_control)
+	cancel_latest_jump(index)
+	if not scroll_restore.is_empty(): scroll_restore[index]=scroll_snapshot(pane)
+func scroll_bounds_changed(index: int) -> void:
+	if closed: return
+	var pane: Dictionary=panes[index]
+	var range_control: VScrollBar=pane.scroll.get_v_scroll_bar()
+	pane.scroll_bounds=Vector2(range_control.max_value,range_control.page)
+	if preferences.autoscroll and pane.follow_end:
+		write_scroll(pane,range_control.max_value)
+func write_scroll(pane: Dictionary,position: float) -> void:
+	pane.writing_scroll=true
+	pane.scroll.get_v_scroll_bar().value=position
+	pane.writing_scroll=false
 func restore_scroll() -> void:
 	var restore: Array=scroll_restore; scroll_restore=[]
 	if closed or restore.is_empty(): return
@@ -482,13 +530,30 @@ func restore_scroll() -> void:
 		var pane: Dictionary=panes[index]
 		var saved: Dictionary=restore[index]
 		var range_control: VScrollBar=pane.scroll.get_v_scroll_bar()
-		if saved.following: range_control.value=range_control.max_value; continue
+		if saved.get("jump",false):
+			var scroll: ScrollContainer=pane.scroll
+			var finish:=finish_latest_jump.bind(index)
+			if not scroll.sort_children.is_connected(finish): scroll.sort_children.connect(finish,CONNECT_ONE_SHOT)
+			scroll.queue_sort()
+			continue
+		if preferences.autoscroll and pane.follow_end:
+			write_scroll(pane,range_control.max_value)
+			continue
 		var position: float=saved.position
 		var anchor: Dictionary=saved.anchor
 		if saved.trimmed and not anchor.is_empty():
 			var starts: Dictionary=pane.row_starts
 			position=message_top(pane.label,starts[anchor.sequence])+float(anchor.inset) if starts.has(anchor.sequence) else 0.0
-		range_control.value=position
+		write_scroll(pane,position)
+func finish_latest_jump(index: int) -> void:
+	if closed: return
+	var pane: Dictionary=panes[index]
+	write_scroll(pane,pane.scroll.get_v_scroll_bar().max_value)
+	if not scroll_restore.is_empty(): scroll_restore[index]=scroll_snapshot(pane)
+func cancel_latest_jump(index: int) -> void:
+	var scroll: ScrollContainer=panes[index].scroll
+	var finish:=finish_latest_jump.bind(index)
+	if scroll.sort_children.is_connected(finish): scroll.sort_children.disconnect(finish)
 func select_mode(index: int) -> void:
 	if closed or index<0 or index>=Prompt.MODES.size(): return
 	mode=index; popup.hide(); refresh_modes()
@@ -583,7 +648,9 @@ func apply_preferences(value: Dictionary) -> void:
 	var prior_split:=split
 	var prior_dialog_font := dialog_font_name()
 	var prior_message_font := message_font_name()
+	var was_autoscrolling:=bool(preferences.autoscroll)
 	preferences=Preferences.clean(value); split=bool(preferences.split); panel.history_limit=int(preferences.history); panel.trim_history(); scroll_restore.clear()
+	restore_autoscroll_preference(was_autoscrolling)
 	if split!=prior_split:
 		preferences.mask_combined=Categories.ALL; preferences.mask_left=Categories.LEFT; preferences.mask_right=Categories.RIGHT; save(); options_window.reflect(preferences)
 	drag.clear()
@@ -594,6 +661,9 @@ func apply_preferences(value: Dictionary) -> void:
 		if prior_message_font != message_font_name(): apply_message_font()
 		place()
 		render_history()
+func restore_autoscroll_preference(was_autoscrolling: bool) -> void:
+	if was_autoscrolling or not preferences.autoscroll: return
+	for pane in panes: pane.follow_end=at_scroll_end(pane.scroll.get_v_scroll_bar())
 func dialog_font_name() -> String:
 	return DialogFont.font_name(bool(preferences[DialogFont.KEY]))
 func chat_fonts():
@@ -615,11 +685,14 @@ func font_loaded(name: String) -> void:
 	render_history()
 func jump_latest() -> void:
 	if closed or not layout_ready: return
-	scroll_restore=[{"following":true},{"following":true}]
+	for pane in panes: pane.follow_end=true
+	scroll_restore=[{"jump":true},{"jump":true}]
 	if not get_tree().process_frame.is_connected(restore_scroll): get_tree().process_frame.connect(restore_scroll,CONNECT_ONE_SHOT)
 func original_preset() -> void:
 	if closed: return
+	var was_autoscrolling:=bool(preferences.autoscroll)
 	heights=[134.0,134.0]; expanded=heights.duplicate(); preferences=Preferences.DEFAULTS.duplicate(); split=false; panel.history_limit=200; panel.trim_history()
+	restore_autoscroll_preference(was_autoscrolling)
 	if layout_ready: rebuild_admission(); apply_prompt_font(); apply_message_font(); place(); render_history()
 	save()
 func _input(event: InputEvent) -> void:
@@ -641,6 +714,9 @@ func blocks_pointer(point: Vector2) -> bool:
 	return false
 func reset() -> void:
 	epoch+=1; drag.clear(); scroll_restore.clear(); mode=2
+	for index in panes.size():
+		cancel_latest_jump(index)
+		panes[index].follow_end=true
 	admitted=[{},{}]
 	if layout_ready: context.reset(); popup.hide(); notice.hide(); refresh_modes(); render_history()
 func save() -> void:

@@ -36,6 +36,22 @@ var named_environment:="default"
 func _initialize()->void: call_deferred("run")
 func check(ok: bool,label: String)->void:
 	if not ok: failures.append(label)
+
+func check_worn_body_environment(appearance: RefCounted, actor: Dictionary, tables: Dictionary)->void:
+	var fixture:=tables.duplicate()
+	fixture.appearance=fixture.appearance.duplicate(true)
+	var row: Dictionary=fixture.appearance.orderedRows[int(actor.appearance.appearance)]
+	for value in ["DEFAULT","chrome1","NULL","****"]:
+		row.ENVMAP=value
+		var body: Dictionary=appearance.plan(actor,fixture)
+		var worn_parts: Array=body.parts.filter(func(part): return int(part.get("partIndex",-1)) in range(18))
+		check(not worn_parts.is_empty(),"environment fixture has ordinary worn body parts")
+		var expected: String=value.to_lower() if value in ["DEFAULT","chrome1"] else ""
+		for part in worn_parts:
+			check(str(part.get("reflectionMap",""))==expected and bool(part.get("reflectionAlpha",false))==(not expected.is_empty()),"worn body selects the authored environment map for "+value)
+		check(not body.has("reflectionMap"),"body fixture does not change the base rig descriptor")
+		check(body.parts.all(func(part): return int(part.get("nativeVisualScope",-1))!=254 or not part.get("reflectionAlpha",false)),"body fixture leaves the separate head route unchanged")
+
 func hash_bytes(bytes: PackedByteArray)->String:
 	var hash:=HashingContext.new(); hash.start(HashingContext.HASH_SHA256); hash.update(bytes); return hash.finish().hex_encode()
 func stage_cloak_raster(name: String)->void:
@@ -223,6 +239,7 @@ func run()->void:
 	control_actor.rotation=Vector3.ZERO; cloaked_actor.rotation=Vector3.ZERO
 	var appearance:=Appearance.new()
 	var plan: Dictionary=appearance.plan(cloaked,stream.tables)
+	check_worn_body_environment(appearance,cloaked,stream.tables)
 	var no_environment: Dictionary=stream.tables.duplicate()
 	no_environment.cloakmodel=no_environment.cloakmodel.duplicate(true)
 	no_environment.cloakmodel.orderedRows[row_index].ENVMAP="NULL"

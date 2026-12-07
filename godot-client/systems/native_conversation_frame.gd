@@ -5,7 +5,7 @@ const Plan=preload("res://systems/native_data/conversation_layout.gd")
 const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const Text=preload("res://systems/server_text.gd")
 const Bar=preload("res://systems/native_scrollbar.gd")
-const ViewportFit=preload("res://tools/native_parity/ui/conversation_viewport.gd")
+const ViewportFit=preload("res://systems/native_data/conversation_viewport.gd")
 const FALLBACK_PORTRAIT:="po_hu_m_99_m"
 var ui
 var view
@@ -40,6 +40,8 @@ var fallback_portrait_preload:=StyleBoxTexture.new()
 var rendered_serial:=-1
 var dialog_font:=Plan.FONT
 var dialog_font_pinned:=false
+var text_shadow_enabled:=false
+var text_shadow_thickness := 1
 func configure(owner,catalog,cache_path: String) -> void:
 	ui=owner; view=ui.conversation; view.native_skin=self; frame=ui.inventory.frame_skin
 	view.modal_order=ui.modal_order
@@ -104,6 +106,7 @@ func activate() -> void:
 	view.body.set_meta("native_text_color",Color.WHITE); Text.set_text(view.body,view.entry_rich)
 	reply_scroll=scroll(stage); view.replies.reparent(reply_scroll,false); view.replies.custom_minimum_size=Vector2(331,0); view.replies.add_theme_constant_override("separation",0)
 	entry_bar_host=control(stage); reply_bar_host=control(stage)
+	apply_text_shadows()
 	changed("dialog-replies")
 func changed(kind: String) -> void:
 	if closed or not layout_ready: return
@@ -113,6 +116,7 @@ func changed(kind: String) -> void:
 		if is_instance_valid(options):
 			dialog_font=DialogFont.font_name(bool(options.values.get(DialogFont.KEY,DialogFont.DEFAULT)))
 			frame.fonts.bind(view.body,dialog_font)
+			style_text_shadow(view.body)
 	if kind in ["dialog-entry","dialog-replies","dialog-selected"]:
 		for index in view.replies.get_child_count(): style_reply(index)
 		geometry.clear(); background_key=""
@@ -120,8 +124,26 @@ func changed(kind: String) -> void:
 	rendered_serial=view.serial
 	refresh_speaker()
 	view.present_if_ready()
+func set_text_shadow(enabled: bool, thickness: int) -> void:
+	if text_shadow_enabled == enabled and text_shadow_thickness == thickness: return
+	text_shadow_enabled = enabled
+	text_shadow_thickness = thickness
+	apply_text_shadows()
+
+func style_text_shadow(label: Control) -> void:
+	frame.fonts.style_text_shadow(label, text_shadow_enabled, text_shadow_thickness)
+
+func apply_text_shadows() -> void:
+	if not layout_ready: return
+	style_text_shadow(name_label)
+	style_text_shadow(view.body)
+	for button in view.replies.get_children():
+		if button.get_child_count()>0: style_text_shadow(button.get_child(0))
+		if button.has_meta("native_dialog_number"): style_text_shadow(button.get_meta("native_dialog_number"))
+
 func font_loaded(name: String) -> void:
 	if name in [dialog_font,"fnt_galahad14"]:
+		apply_text_shadows()
 		metrics.clear();reply_metrics_dirty=true
 		if view.opened and not view.visible: view.call_deferred("present_if_ready")
 func style_reply(index: int) -> void:
@@ -134,6 +156,8 @@ func style_reply(index: int) -> void:
 	label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); label.position=Vector2(20,0); label.custom_minimum_size=Vector2(311,0); label.size=Vector2(311,0); label.size_flags_horizontal=0; label.fit_content=true; label.scroll_active=false;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; frame.font_style(label,{"AurString_Font":dialog_font,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
 	var number:=Label.new(); button.add_child(number); number.position=Vector2.ZERO; number.size=Vector2(16,20); number.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT; number.vertical_alignment=VERTICAL_ALIGNMENT_TOP; number.mouse_filter=Control.MOUSE_FILTER_IGNORE; number.text=str(index+1)+"."; frame.font_style(number,{"AurString_Font":dialog_font,"AurString_ColorR":0.4,"AurString_ColorG":0.7,"AurString_ColorB":1.0})
 	button.set_meta("native_dialog_number",number)
+	style_text_shadow(label)
+	style_text_shadow(number)
 	var bound: int=view.serial
 	label.resized.connect(func():if not closed and view.serial==bound and is_instance_valid(button):reply_metrics_dirty=true)
 	label.minimum_size_changed.connect(func():if not closed and view.serial==bound and is_instance_valid(button):reply_metrics_dirty=true)

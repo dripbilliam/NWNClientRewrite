@@ -3,7 +3,7 @@ const LargeDialogFont = preload("res://systems/native_data/large_dialog_font.gd"
 const TEXT_BUBBLE_KEY := "ui.text-bubble-mode"
 const TEXT_BUBBLE_LABELS := ["Off", "Text only", "Full (text, portrait, and bubble)"]
 const TALK_COLOR := "<c\u00f0\u00f0\u00f0>"
-const DEFAULTS={"width":720,"x":0,"bottom":0,"compact_prompt":false,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,"ui.text-bubble-mode":2,LargeDialogFont.KEY:LargeDialogFont.DEFAULT}
+const DEFAULTS={"width":720,"x":0,"bottom":0,"font_size":14,"opacity":1.0,"timestamps":false,"seconds":false,"autoscroll":true,"locked":false,"split":false,"history":200,"mask_combined":0xffffffff,"mask_left":0x74f,"mask_right":0x100000b0,"show_talk":true,"show_shout":true,"show_whisper":true,"show_tell":true,"show_party":true,"show_dm":true,"show_system":true,"ui.text-bubble-mode":2,LargeDialogFont.KEY:LargeDialogFont.DEFAULT}
 static func clean(value: Dictionary) -> Dictionary:
 	var result:=DEFAULTS.duplicate()
 	for key in result:

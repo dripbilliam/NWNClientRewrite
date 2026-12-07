@@ -1,0 +1,54 @@
+diff --git a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+--- a/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ b/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -2702,16 +2702,20 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 			const uint32_t color_input = GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
+ 			const uint32_t depth_input = GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE;
+ 			uint32_t late_inputs = 0;
+-			for (uint32_t i = early_count; i < count && (late_inputs & (color_input | depth_input)) != (color_input | depth_input); ++i) {
+-				late_inputs |= begin[i]->flags;
++			bool ordinary_late_depth = false;
++			for (uint32_t i = early_count; i < count; ++i) {
++				const uint32_t flags = begin[i]->flags;
++				late_inputs |= flags;
++				if ((flags & depth_input) && (!water_depth_admitted || !water_surfaces.has(begin[i]))) {
++					ordinary_late_depth = true;
++				}
++				if ((late_inputs & color_input) && ordinary_late_depth) {
++					break;
++				}
+ 			}
+ 			if (use_msaa && !ao_ready && (late_inputs & color_input)) {
+ 				RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(0), rb->get_internal_texture(0));
+ 			}
+-			if (use_msaa && (late_inputs & depth_input)) {
+-				// Preserve the ordinary average in the public depth copy.
+-				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
+-			}
+ 
+ 			RID water_depth;
+ 			if (water_depth_admitted) {
+@@ -2724,6 +2728,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 			}
+ 			const RID water_set = water_depth.is_valid() ?
+ 					_setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, radiance_texture, samplers, transparent_pass_uniform_buffer_index, true, water_depth) : RID();
++			// The scoped Water draw samples its own calibrated depth at binding 24.
++			// Keep the ordinary copy if a late material or stock-phase effect can read it.
++			const bool copy_late_depth = (late_inputs & depth_input) &&
++					(!water_set.is_valid() || ordinary_late_depth ||
++							_compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, stock_water_phase));
++			if (use_msaa && copy_late_depth) {
++				resolve_effects->resolve_depth(rb->get_depth_msaa(0), rb->get_depth_texture(0), rb->get_internal_size(), texture_multisamples[msaa]);
++			}
+ 			if (water_offered) {
+ 				Dictionary receipt;
+ 				receipt["frame"] = int64_t(water_packet->frame);
+@@ -2766,7 +2778,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 				}
+ 				_render_buffers_copy_screen_texture(p_render_data);
+ 			}
+-			if (late_inputs & depth_input) {
++			if (copy_late_depth) {
+ 				_render_buffers_copy_depth_texture(p_render_data);
+ 			}
+ 

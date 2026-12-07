@@ -1,7 +1,7 @@
 extends RefCounted
 # Isolated static POD adapter. Cold tree construction uses the differential
 # GDS oracle; every collection requires the independent native kernel.
-const Oracle=preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const Oracle=preload("res://systems/native_render/visibility/bsp_collector.gd")
 const EXTENSION="res://native/bsp_collector.gdextension"
 var _tree:=Oracle.new()
 var _scope: Dictionary={}

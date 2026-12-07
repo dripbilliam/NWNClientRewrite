@@ -1,88 +1,66 @@
-# Compiled particle arithmetic
+# Native components and build contracts
 
-`particle_kernel.cpp` uses the engine's C GDExtension ABI directly; no godot-cpp,
-JavaScript, scene export, external rendering service or runtime compiler is
-required. The ABI header and JSON are dumped locally from our pinned single-
-precision Godot 4.7.2 console executable. This follows the official
-[C extension example](https://docs.godotengine.org/en/4.4/tutorials/scripting/gdextension/gdextension_c_example.html)
-and [GDExtension system documentation](https://docs.godotengine.org/en/4.7/engine_details/engine_api/gdextension/index.html).
-The build checks executable hash, API version/precision and relevant ABI sizes;
-it compiles with MSVC `/O2 /fp:strict`, without fast math/FMA reassociation.
+This directory contains the compiled kernels, helper sources, and engine patches used by the Godot client. It has grown beyond the original particle-vertex experiment: the native boundary now supports simulation, scene/geometry work, resource indexes, movement/support, animation publication inputs, lighting, clocks, and rendering services.
 
-From the workspace, run `./godot-client/tools/build-particle-kernel.ps1`.
-MSVC x64 and the Windows SDK are prerequisites. Generated API/build files and
-DLL stay in ignored `.tools`/`.cache` directories. The build manifest records
-source, header, API, compiler, engine and DLL hashes. Checkpoints include authored
-C++/GDExtension/build sources, not proprietary game content or generated binaries.
+Reviewed against builders/descriptors on **December 4, 2026**.
 
-The [compiled simulation follow-up](../../docs/rendering.md) makes this
-the Windows default after original-output, moving-emitter, GPU and local checks.
-Normal and captured launchers validate/reuse the build before opening Godot.
-`-GdParticles` selects the previous GD path. Explicit native arguments also allow
-`--particle-kernel=compiled`/`--particle-kernel=gd`. Failure is diagnosed without
-silently switching arithmetic implementations. Full visuals/performance remain
-incomplete; vertex-only opt-in evidence below is historical after this increment.
+## Runtime pieces
 
-`NwnParticleKernel` is an abstract RefCounted class exposing a static vertex
-method. Arguments are existing private native emitter state and resolved frame
-providers. It retains no emitter, node, pointer, file, network, or rendering
-resource. Godot Variant/StringName/PackedByteArray ownership is explicit. Calls
-and the key cache are confined to the presentation thread; concurrent worker
-kernel calls are not supported. GPU resources still publish through the existing
-native scene owner on the main thread. Input errors return a diagnostic
-Dictionary rather than reading unchecked offsets or substituting geometry.
+| Piece | Source/descriptor | Role |
+| --- | --- | --- |
+| Particle/native kernel | [particle_kernel.cpp](particle_kernel.cpp), [particle_kernel.gdextension](particle_kernel.gdextension) and included headers | Particle simulation/vertices/records/streams plus registered hot-path services |
+| Resource index | [resource_index.cpp](resource_index.cpp), [resource_index.gdextension](resource_index.gdextension) | Compiled metadata/index/accounting support |
+| Highlight geometry | `highlight_geometry.gdextension` (local descriptor) | Separate highlight geometry library; prepared output required by preview packaging |
+| Display helper | [window_modes.c](window_modes.c) | Windows mode discovery/application |
+| Profile helper | [windows_profile.c](windows_profile.c) | Current-user protected profile operations |
+| Engine patches | [engine_patches/](engine_patches/) | Selected Godot capabilities, packed data, animation/renderer behavior |
 
-The kernel preserves original Z-up/WXYZ arithmetic, float rounding/grouping,
-bounded original CRT trig reduction, Quake inverse-square-root, all seven quad
-modes, RGBA byte packing, atlas mutation and original 24-byte vertex records.
-Godot coordinate conversion/upload remains in the existing GD surface owner.
-Per-emitter GD provider calls remain outside the arithmetic kernel. Custom
-replacement sine/cosine callbacks are explicitly rejected.
+The particle/resource descriptors use the direct C GDExtension ABI. They point at `res://.cache/native-kernel/nwn-particle-kernel.dll` and `res://.cache/native-resource-index/nwn-resource-index.dll`; generated binaries/API files are not distributed as source.
 
-## Evidence and limits
+A header's presence does not prove its path is selected. Use the registered API, callers, runtime arguments, and actual capability observations together.
 
-`native-kernel-vertices-v3.json`: 492 checks, including all 245 original vertex
-observations checked as exact uint32 words, provider calls and atlas mutations.
-`native-kernel-arithmetic-v2.json`: 66 checks across seven larger batches,
-prepared-atlas paths, state equality, malformed input and timing-loop allocation.
-Both normal-heap CDB runs arm four native exception traps and pin all native GD,
-C++, manifest/DLL and harness sources. Logs are clean, no source mutation or
-trapped exception. The first experiment (`native-kernel-vertices-v1`) exposed a
-registration fault and invalid NIL conversion lookup; property metadata and
-conversion initialization were corrected. That failed result is retained.
+## Build and reuse
 
-`native-kernel-particles-gpu-v1.json`: 30 checks with actual torch equip-channel
-flame/smoke, portal quads, authored direct/template/actor owners, private lists
-and GPU meshes, shrinking surfaces and retirement. Screenshot inspected, clean
-normal-heap CDB exit and unchanged source/DLL hashes.
+From repository root in PowerShell 7:
 
-`native-session-kernel-vertices-v1.json`: actual direct launcher with the compiled
-opt-in environment, owned-local Prelude, 20 entities/nine tiles, authoritative
-1.5-metre movement, finish acknowledgement, zero remaining workers, no trapped
-native exception and unchanged native/host/kernel/DLL source hashes. All 129
-loaded JS modules belong to the retained protocol/services dependency graph;
-the render-module guard also rejects the old reference/target/lightning modules.
-Some generic imported modules contain both data and legacy visual helpers;
-their unused exports are not proof of complete dependency-graph retirement.
-No public connection was made. The room is too small to accept dense-world FPS.
+```powershell
+.\godot-client\tools\build-particle-kernel.ps1
+.\godot-client\tools\build-resource-index.ps1
+.\godot-client\tools\build-window-modes.ps1
+```
 
-`native-kernel-reference-gpu-v1.json`: 147 scoped reference/chain checks, including
-the actual original cold-ray resource and private authored moving chains. Image
-inspected. This precedes later harness/build-manifest edits and its recorded
-source pins are historical; it does not prove original-client pixel parity.
+MSVC x64 and the Windows SDK are required. Builders verify the pinned official Godot 4.7.2 console executable, dump its C ABI header/API JSON when needed, check precision/version/relevant type sizes, then compile. The particle path uses strict floating-point optimization rather than fast-math reassociation.
 
-The 1,024-particle CPU microtest measured about 32 ms in GD versus 0.54 ms compiled
-in its first run. This is an isolated arithmetic test, not game FPS.
-`native-capture-kernel-vertices-v1.json` moves the same captured room's rolling
-vertex cost from 28.03 ms to 2.68 ms. Settled frame intervals improve from 74.27 ms
-to 43.63 ms (roughly 13 to 23 FPS), with simulation still 22.70 ms. Preparation is
-17.144 seconds versus 22.225 seconds in the preceding run; cache/scheduling state
-is not controlled, so this is not a cold-load speedup claim. The room remains
-unsuccessful due to `ait_mscmedp_008`, and visual limitations remain. The editor
-is preserved, random visual evolution differs, and capture playback is one
-snapshot with live idle animation. No 60 FPS/full effects/migration acceptance.
+Normal launch uses [ensure-particle-kernel.ps1](../tools/ensure-particle-kernel.ps1) and [ensure-resource-index.ps1](../tools/ensure-resource-index.ps1) to verify/reuse manifests or rebuild when inputs change. `-CheckOnly` verifies preparation without authorizing compilation. Kernel inputs include included `.hpp/.inc` files, not just the main translation unit.
 
-Next work must address native simulation/initialization and remaining scene
-costs, along with complete visual behavior, actual default-launcher admission,
-moving protocol playback, cold/warm transitions/reconnects and frame pacing.
-This kernel does not remove the retained JS networking/login/download services.
+Build manifests identify source, API/header, compiler, engine, and resulting DLL. Preserve them with accepted artifacts. A source-only change and an installed native change are different states.
+
+## Standard versus accepted Core E
+
+[client-runtime-lock.json](../client-runtime-lock.json) defines the reproducible Standard engine recipe. [runtime-lock.json](../runtime-lock.json) pins the official editor/API input. The accepted Core E executable is a separate custom build checked by [native-performance-runtime.cjs](../tools/native-performance-runtime.cjs).
+
+Ordinary gameplay requires the **exact accepted Core E engine/movement DLL pair** in [accepted-core-e-movement.json](../tools/accepted-core-e-movement.json). Rebuilding the DLL from current source does not automatically re-accept it. Hash/size/capability rejection is intentional; use a compatible prepared bundle or explicit Standard route, not modified proof hashes.
+
+Do not rebuild shared outputs beneath a running retained client. Both primary GDExtensions declare `reloadable = false`. Keep ABI compatibility, registration, engine features, runtime identity, and actual world-owner observations separate.
+
+## Threading, arithmetic, and ownership
+
+The original vertex-only API retained no scene state, but newer native services have explicit records, pose/scene boundaries, handles, caches, and lifecycle. Do not extend the historical “stateless static method” description to the whole DLL.
+
+Each API needs its own threading/ownership contract. Data-only worker operations cannot mutate live scene owners. Render publication must use the supported Godot/RenderingDevice boundary. Validate field layouts, counts, byte widths, owner lifetimes, and capability ABI before crossing typed/native boundaries.
+
+Particle arithmetic preserves original coordinate/quaternion conventions, rounding, RNG/event order, atlas/colour packing, and emitter behavior where required. Optimizing a shared buffer or pose input must preserve exact lifetime and invalidation, including negative transforms, attachment changes, cancellation, pause, and travel.
+
+## Other executable helpers
+
+[build-network-crypto.ps1](../../scripts/build-network-crypto.ps1) builds the crypto pipe helper from a clean pinned libhydrogen checkout. [build-content-reader.ps1](../../scripts/build-content-reader.ps1) builds the read-only SQLite/Zstandard NWSync helper. They are separate executables under `tooling/native/`, not GDExtensions.
+
+The portable builder copies these, the DPAPI helper, display helper, native libraries, and app-local runtime DLLs. See [Portable Windows](../../PORTABLE-WINDOWS.md) for its current payload rather than assuming a PCK contains executable dependencies.
+
+## Evidence and limitations
+
+Earlier vertex/arithmetic fixtures checked exact original words, malformed input, GPU surfaces, attachment/lifecycle behavior, and small owned-server paths. Their large isolated arithmetic improvements are historical component results, not current whole-game FPS.
+
+Current acceptance must pin the actual source/engine/DLL, verify required capabilities, exercise the real consumer, compare visual/server outcomes where relevant, and confirm cleanup. Headless parsing, class availability, graphical pixels, and representative performance are different gates.
+
+[Rendering](../../docs/rendering.md) explains integration; [storage](../../docs/resources.md) explains resource/index residency; [performance](../../docs/performance.md) explains measurement.

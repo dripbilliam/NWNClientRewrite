@@ -7,8 +7,6 @@ dist/
 /.worktrees/
 __pycache__/
 *.py[cod]
-# Godot test scripts at any directory depth.
-*_test.gd
 *.exe
 *.dll
 *.gpr
@@ -19,13 +17,10 @@ __pycache__/
 *.dmp
 *.pcap
 *.pcapng
-*_test.gd
-*.test.js
 captures/
 backups/
 runtime-logs/
 tooling/native/
-godot-client/tests
 stock-render-tree/
 docs/
 *.gar
@@ -39,6 +34,59 @@ scripts/inspect-movement-video.cjs
 # Generated static research wiki and its local npm cache.
 wiki/_site/
 wiki/.npm-cache/
+
+# Local test suites, fixtures, and archived workbenches.
+test/
+tests/
+__tests__/
+test[._-]*
+tests[._-]*
+spec[._-]*
+*[._-]test[._-]*
+*[._-]tests[._-]*
+*[._-]spec[._-]*
+*[._-]test
+*[._-]tests
+*[._-]spec
+/docs/archive/test-workbenches-*
+/godot-client/tools/native-render-gap/scene/static-prefix-fixture-capsule-*/
+/godot-client/tools/native_parity/performance/first-placement/fixtures/
+/godot-client/tools/native_parity/performance/support/fixtures/
+
+# Legacy browser fixtures. The server builders and standalone tools below
+# are used independently of those test pages.
+/scripts/*-fixture.html
+/scripts/*-fixture.mjs
+/scripts/*-fixture.cjs
+/scripts/*-fixture.js
+/scripts/*-fixture-preload.cjs
+!/scripts/create-*-fixture.mjs
+!/scripts/animated-crowd-fixture.mjs
+!/scripts/cached-dense-render-fixture.mjs
+!/scripts/extend-cached-warlock-fixture.mjs
+!/scripts/network-snapshot-fixture-preload.cjs
+!/scripts/network-snapshot-fixture.mjs
+!/scripts/nui-parity-fixture.js
+!/scripts/rea-trial-fixture.mjs
+!/scripts/resource-worker-thread-fixture.mjs
+
+# Release launcher dependency with a historical filename.
+!/godot-client/tools/prepare-release-test.ps1
+
+# Historical captures and generated research reports.
+/godot-client/tools/nwn62/drive-reindex-*.json
+/godot-client/tools/native_parity/visibility/evidence/*.json
+!/godot-client/tools/native_parity/visibility/evidence/bsp-kernel-abi-ownership-audit-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-box-fourarg-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-highlight-trimesh-instance-recovery-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-immediate-reveal-admission-v1.json
+!/godot-client/tools/native_parity/visibility/evidence/native-tile-fog-gettile-v1.json
+/godot-client/native-*-v[0-9]*-*.png
+/godot-client/native-*-v[0-9]*-*.png.import
+/godot-client/point-visual-*-v[0-9]*-*.png
+/godot-client/point-visual-*-v[0-9]*-*.png.import
+/godot-client/world-audio-*-v[0-9]*-*.png
+/godot-client/world-audio-*-v[0-9]*-*.png.import
 
 # Machine-local research evidence and REA tooling.
 /evidence/

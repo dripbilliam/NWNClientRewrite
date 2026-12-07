@@ -1,6 +1,7 @@
 extends RefCounted
 const Emitter=preload("res://systems/native_data/emitter_data.gd")
 const Text=preload("res://systems/native_data/binary_data.gd")
+const SupportAabbTree=preload("res://systems/native_data/native_support_aabb_tree.gd")
 # Direct original ASCII MDL static hierarchy and face-corner geometry. No JS,
 # Three or scene export. Behavioral headers stay explicit pending features.
 var failure:=""
@@ -26,6 +27,7 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 	var whitespace:=RegEx.new(); whitespace.compile("\\s+")
 	var model_name:=""; var in_geometry:=false; var current: Dictionary={}; var array_kind:=""; var remaining:=0; var supermodel:=""; var animation_scale:=1.0; var classification_flags:=0
 	var model_radius: Variant=7.0 # Original ASCII Model constructor 0x140087ca1.
+	var aabb_remaining := 0
 	for raw in text.replace("\r","").split("\n"):
 		var line:=str(raw).strip_edges()
 		if line.is_empty() or line.begins_with("#"): continue
@@ -38,6 +40,19 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 			if not failure.is_empty(): return {}
 			current[array_kind].append(values); remaining-=1; continue
 		var command:=tokens[0].to_lower()
+		if aabb_remaining>0 or command=="aabb" and current.get("kind")=="aabb":
+			if aabb_remaining==0:
+				current.aabb_rows=[]
+				aabb_remaining=1
+				if tokens.size()==1:
+					continue
+			var values:=numbers(tokens.slice(1) if command=="aabb" else tokens)
+			if not failure.is_empty() or values.size()<7 or values.size()>8:
+				reject("Invalid ASCII MDL AABB record")
+				return {}
+			current.aabb_rows.append(values)
+			aabb_remaining+=1 if values[6]==-1 else -1
+			continue
 		if command=="newmodel" and tokens.size()>1: model_name=tokens[1]; continue
 		# classification1400a11b0: unknown names retain the previous byte.
 		if command=="classification" and tokens.size()>1:
@@ -90,7 +105,7 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 			if not failure.is_empty() or values.size()<count: reject("Invalid ASCII MDL static property"); return {}
 			var key:="selfillum" if command=="selfillumcolor" else command
 			current[key]=values[0] if count==1 else values.slice(0,count)
-	if remaining>0 or model_name.is_empty() or source_nodes.is_empty(): reject("Truncated or missing ASCII MDL model/arrays"); return {}
+	if remaining>0 or aabb_remaining>0 or model_name.is_empty() or source_nodes.is_empty(): reject("Truncated or missing ASCII MDL model/arrays"); return {}
 	for index in source_nodes.size(): emit_node(index,0)
 	if not failure.is_empty(): return {}
 	var result:={"name":model_name,"nodes":output,"classification_flags":classification_flags,"source_node_count":source_nodes.size(),"supermodel":supermodel,"animation_scale":animation_scale,"format":"ASCII MDL","scope":"Original static ASCII MDL; animation, skin, reference, light/emitter behavior pending"}
@@ -150,18 +165,24 @@ func geometry(source: Dictionary) -> Array:
 	# Every face group keeps the material identity of its physical source node.
 	native_metadata.material_bitmap=source.material_bitmap
 	native_metadata.material_name=source.material_name
+	if source.kind=="aabb":
+		native_metadata.native_aabb_tree=SupportAabbTree.ascii_tree(source.get("aabb_rows",[]),source.faces.size())
 	for face_index in source.faces.size():
 		var face: Array = source.faces[face_index]
 		var material_index:=0
-		if face.size()>7 and float(face[7])==floor(float(face[7])) and face[7]>=0 and face[7]<source.textures.size(): material_index=int(face[7])
+		if source.kind!="aabb" and face.size()>7 and float(face[7])==floor(float(face[7])) and face[7]>=0 and face[7]<source.textures.size(): material_index=int(face[7])
 		if material_indices.is_empty() or material_indices.back()!=material_index:
 			groups.append({"vertices":PackedFloat32Array(),"normals":PackedFloat32Array(),"uv":[PackedFloat32Array()],"indices":PackedInt32Array(),"collision_indices":PackedInt32Array(),"textures":[source.textures[material_index]] if not source.textures.is_empty() else [],"render":float(source.render)!=0 and source.kind!="aabb","shadow":float(source.shadow)!=0,"transparency_hint":float(source.transparencyhint)!=0,"diffuse":source.diffuse}); material_indices.append(material_index)
 			groups.back().merge(native_metadata,true)
 		var group: Dictionary=groups.back()
 		group.ambient=source.ambient
 		if source.kind=="aabb":
-			if not group.has("stock_grass_surface_types"):group.stock_grass_surface_types=PackedInt32Array()
-			group.stock_grass_surface_types.append(int(face[7]) if face.size()>7 else 0)
+			if not group.has("stock_grass_surface_types"):
+				group.stock_grass_surface_types=PackedInt32Array()
+				group.native_surface_types=PackedInt32Array()
+			var surface := int(face[7]) if face.size()>7 else 0
+			group.stock_grass_surface_types.append(surface)
+			group.native_surface_types.append(surface)
 		if source.kind=="animmesh" and not group.has("animation_vertices"): group.animation_vertices=[]; group.animation_uv=[]
 		for corner in 3:
 			var vertex: Array = source.verts[int(face[corner])]

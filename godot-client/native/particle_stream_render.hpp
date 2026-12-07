@@ -25,6 +25,7 @@ struct Owner {
  GDExtensionObjectPtr object=nullptr;EngineVar retained;particle_presentation::Owner* presentation=nullptr;
  std::mutex mutex;std::unordered_map<int64_t,std::shared_ptr<const particle_presentation::Packet>> pending;std::shared_ptr<const particle_presentation::Packet> ready;
  std::atomic<bool> alive{true};std::atomic<int64_t> error{0},submissions{0},uploads{0},bytes{0},draws{0},drawn_vertices{0},generation{0},last_draws{0},last_vertices{0};std::string failure;
+ std::atomic<int64_t> submitted_vertices{0},last_submitted_vertices{0};
  // GPU state below belongs exclusively to the render thread.
  uint64_t shader=0,sampler=0,buffer=0,fog_buffer=0;int64_t capacity=0,vertex_format=0,framebuffer_format=-1,last_uploaded=-1,last_samples=-1;std::array<uint64_t,6> pipelines{};EngineVar buffers;bool debug_no_depth=false,debug_readback=false,native_surface_output=false,batch_ranges=false;float alpha_discard=-1;std::string readback;
  std::string cx_fog_code;
@@ -40,6 +41,7 @@ struct Owner {
  uint64_t record_set=0,index_buffer=0,light_buffer=0;
  cx_particle::DrawOrder cx_order;
  std::atomic<int64_t> index_bytes{0},last_sorted_groups{0};
+ std::atomic<int64_t> view_culled_ranges{0},view_culled_vertices{0},last_view_culled_ranges{0},last_view_culled_vertices{0};
  size_t light_capacity=0;
  std::vector<uint8_t> uploaded_lights;
  std::atomic<int64_t> light_upload_bytes{0},last_point_lights{0};
@@ -276,7 +278,9 @@ if(scene_fog.rain_haze.x>0.0){
     ::method(constants,"append",{value});
    }
   }
-  result=rid_value(::method(device,"render_pipeline_create",{rid(shader),EngineVar::integer(framebuffer_format),EngineVar::integer(vertex_format),EngineVar::integer(5),raster,multisample,depth,blend,EngineVar::integer(0),EngineVar::integer(0),typed_array(constants,GDEXTENSION_VARIANT_TYPE_OBJECT,"RDPipelineSpecializationConstant")}));if(!result)throw std::runtime_error("Shared particle pipeline creation failed");return result;
+  constexpr int triangle_list=5,triangle_strip=7;
+  const int primitive=cx_records?triangle_strip:triangle_list;
+  result=rid_value(::method(device,"render_pipeline_create",{rid(shader),EngineVar::integer(framebuffer_format),EngineVar::integer(vertex_format),EngineVar::integer(primitive),raster,multisample,depth,blend,EngineVar::integer(0),EngineVar::integer(0),typed_array(constants,GDEXTENSION_VARIANT_TYPE_OBJECT,"RDPipelineSpecializationConstant")}));if(!result)throw std::runtime_error("Shared particle pipeline creation failed");return result;
  }
  // Color samplers follow the viewport setting. Depth, shadow and haze retain
  // their original bindings. Only the filtered color sets need replacement.
@@ -609,9 +613,8 @@ if(scene_fog.rain_haze.x>0.0){
   last_grid_cells.store(depth[0]>0?cx_particle::grid_cells:0);
   ++cluster_builds;
  }
- static V3 view_eye(const Raw& projection){
-  std::array<float,16> transform{};
-  std::memcpy(transform.data(),packed_bytes_read(projection.data,0)+64,64);
+ static V3 view_eye(const cx_particle::ViewCull::Matrices& matrices){
+  const auto* transform=matrices.data()+16;
   const V3 x{transform[0],transform[1],transform[2]},y{transform[4],transform[5],transform[6]},
      z{transform[8],transform[9],transform[10]},t{transform[12],transform[13],transform[14]};
   const auto dot=[](const V3& a,const V3& b){return (a[0]*b[0]+a[1]*b[1])+a[2]*b[2];};
@@ -621,9 +624,9 @@ if(scene_fog.rain_haze.x>0.0){
    throw std::runtime_error("CX particle view transform is singular");
   return {-dot(row0,t)/determinant,-dot(row1,t)/determinant,-dot(row2,t)/determinant};
  }
- void upload_cx_order(GDExtensionObjectPtr rd,const particle_presentation::Packet& frame,const V3& eye){
-  if(cx_order.generation==frame.generation&&(!cx_order.sorted_groups||cx_order.eye==eye))return;
-  cx_order.build(frame,eye,batch_ranges);
+ void upload_cx_order(GDExtensionObjectPtr rd,const particle_presentation::Packet& frame,const V3& eye,const cx_particle::ViewCull::Matrices& matrices){
+  if(cx_order.generation==frame.generation&&!std::memcmp(cx_order.view_matrices.data(),matrices.data(),sizeof(matrices)))return;
+  cx_order.build(frame,eye,batch_ranges,matrices);
   last_sorted_groups.store(static_cast<int64_t>(cx_order.sorted_groups));
   if(cx_order.indices.empty())return;
   const int64_t offset=0,length=static_cast<int64_t>(cx_order.indices.size()*sizeof(uint32_t));
@@ -636,7 +639,8 @@ if(scene_fog.rain_haze.x>0.0){
   index_bytes.fetch_add(length);
  }
  void draw(EngineVar device,const EngineVar& framebuffer,const EngineVar& matrix,int64_t samples,uint64_t depth,uint64_t haze,const std::array<float,4>& haze_terms,const EngineVar& sun){
-  last_draws.store(0);last_vertices.store(0);
+  last_draws.store(0);last_vertices.store(0);last_submitted_vertices.store(0);
+  last_view_culled_ranges.store(0);last_view_culled_vertices.store(0);
   if(!alive.load()||error.load())return;std::shared_ptr<const particle_presentation::Packet> frame;{std::lock_guard<std::mutex> lock(mutex);frame=ready;}if(!frame||!frame->count||frame->ranges.empty())return;
   if(frame->native_surface_output!=native_surface_output)throw std::runtime_error("Shared particle frame and renderer use different color carriers");
   if(frame->cx_records!=cx_records)throw std::runtime_error("Particle frame and renderer use different geometry formats");
@@ -658,10 +662,16 @@ if(scene_fog.rain_haze.x>0.0){
   const auto format=::method(device,"framebuffer_get_format",{framebuffer}).integer();if(format!=framebuffer_format||samples!=last_samples){for(auto& p:pipelines)discard(rd,p);framebuffer_format=format;last_samples=samples;}
   if(frame->count>capacity)allocate_stream(device,rd,*frame);
   if(last_uploaded!=frame->vertex_generation){Raw data(frame->vertices,GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);const int64_t offset=0,length=static_cast<int64_t>(frame->raster_bytes(frame->count));int64_t status=-1;const GDExtensionConstTypePtr args[]={&buffer,&offset,&length,data.data};ptrcall(update,rd,args,&status);if(status)throw std::runtime_error("Shared particle buffer upload failed");last_uploaded=frame->vertex_generation;++uploads;bytes.fetch_add(length);if(debug_readback&&readback.empty()){auto actual=::method(device,"buffer_get_data",{rid(buffer),EngineVar::integer(0),EngineVar::integer(length)});auto expected=frame->vertices;auto a=::method(actual,"hex_encode"),b=::method(expected,"hex_encode");std::lock_guard<std::mutex> lock(mutex);readback=engine_string(a)==engine_string(b)?"exact":"mismatch";}}
+  cx_particle::ViewCull::Matrices cx_matrices;
   V3 eye{};
   if(cx_records){
-   eye=view_eye(projection);
-   upload_cx_order(rd,*frame,eye);
+   std::memcpy(cx_matrices.data(),packed_bytes_read(projection.data,0),sizeof(cx_matrices));
+   eye=view_eye(cx_matrices);
+   upload_cx_order(rd,*frame,eye,cx_matrices);
+   last_view_culled_ranges.store(cx_order.culled_ranges);
+   last_view_culled_vertices.store(cx_order.culled_vertices);
+   view_culled_ranges.fetch_add(cx_order.culled_ranges);
+   view_culled_vertices.fetch_add(cx_order.culled_vertices);
   }
   const auto& draw_ranges=cx_records?cx_order.draws:frame->ranges;
   // Resolve all cold pipeline/texture state before opening a draw list.
@@ -671,16 +681,21 @@ if(scene_fog.rain_haze.x>0.0){
   int64_t* offset=nullptr;
   if(cx_records){
    record_push.emplace(128);
-   const auto* original=packed_bytes_read(projection.data,0);
+   const auto* original=reinterpret_cast<const uint8_t*>(cx_matrices.data());
    std::memcpy(record_push->data,original,64);
    for(size_t row=0;row<3;++row)for(size_t column=0;column<4;++column)
     std::memcpy(record_push->data+64+(row*4+column)*4,original+64+(column*4+row)*4,4);
    std::memcpy(record_push->data+116,eye.data(),12);
-   const bool lit_draw=std::any_of(draw_ranges.begin(),draw_ranges.end(),[](const auto& range){
+   // Keep light-grid admission independent of the draw-only range filter.
+   const bool lit_draw=std::any_of(frame->ranges.begin(),frame->ranges.end(),[](const auto& range){
     return range.count&&!range.material->additive&&!range.material->punch_through;
    });
    build_cx_grid(device,rd,*record_push,lit_draw);
    bind_cx_records(device);
+   if(draw_ranges.empty()){
+    generation.store(frame->generation);
+    return;
+   }
   }else{
    vertex_buffers.emplace(buffers,GDEXTENSION_VARIANT_TYPE_ARRAY);
    EngineVar offsets_variant;destroy(offsets_variant.data);GDExtensionCallError err{};
@@ -704,7 +719,7 @@ if(scene_fog.rain_haze.x>0.0){
    }
    if(texture!=bound_texture){const int64_t set=0;const GDExtensionConstTypePtr args[]={&list,&texture,&set};ptrcall(bind_uniform,rd,args,nullptr);bound_texture=texture;}
    if(cx_records){
-    const auto first=static_cast<uint32_t>(range.first);
+    const auto first=static_cast<uint32_t>(range.first/cx_particle::logical_vertices_per_quad);
     std::memcpy(record_push->data+112,&first,4);
     const int64_t length=128;const GDExtensionConstTypePtr constants[]={&list,record_push->raw,&length};ptrcall(push,rd,constants,nullptr);
    }else{
@@ -712,10 +727,20 @@ if(scene_fog.rain_haze.x>0.0){
     const GDExtensionConstTypePtr vertex_args[]={&list,&vertex_format,&count,vertex_buffers->data,offsets->data};
     ptrcall(bind_vertices,rd,vertex_args,nullptr);
    }
-   const GDExtensionBool indexed=false;const int64_t instances=1,procedural=cx_records?count:0;
+   const GDExtensionBool indexed=false;
+   const int64_t instances=cx_records?count/cx_particle::logical_vertices_per_quad:1;
+   const int64_t procedural=cx_records?cx_particle::strip_vertices_per_quad:0;
    const GDExtensionConstTypePtr draw_args[]={&list,&indexed,&instances,&procedural};ptrcall(draw_vertices,rd,draw_args,nullptr);
    ++frame_draws;frame_vertices+=count;
-  }draws.fetch_add(frame_draws);drawn_vertices.fetch_add(frame_vertices);last_draws.store(frame_draws);last_vertices.store(frame_vertices);generation.store(frame->generation);
+  }
+  const int64_t frame_submitted_vertices=cx_records
+    ? frame_vertices/cx_particle::logical_vertices_per_quad*cx_particle::strip_vertices_per_quad
+    : frame_vertices;
+  draws.fetch_add(frame_draws);drawn_vertices.fetch_add(frame_vertices);last_draws.store(frame_draws);last_vertices.store(frame_vertices);
+  submitted_vertices.fetch_add(frame_submitted_vertices);last_submitted_vertices.store(frame_submitted_vertices);generation.store(frame->generation);
+ }
+ bool has_error() const {
+  return error.load(std::memory_order_acquire) != 0;
  }
  EngineVar stats(){
   auto out=EngineVar::dictionary();
@@ -723,10 +748,16 @@ if(scene_fog.rain_haze.x>0.0){
   ::set(out,"submissions",EngineVar::integer(submissions.load()));::set(out,"uploads",EngineVar::integer(uploads.load()));::set(out,"bytes",EngineVar::integer(bytes.load()));
   ::set(out,"draws",EngineVar::integer(draws.load()));::set(out,"vertices",EngineVar::integer(drawn_vertices.load()));
   ::set(out,"last_draws",EngineVar::integer(last_draws.load()));::set(out,"last_vertices",EngineVar::integer(last_vertices.load()));
+  ::set(out,"submitted_vertices",EngineVar::integer(submitted_vertices.load()));
+  ::set(out,"last_submitted_vertices",EngineVar::integer(last_submitted_vertices.load()));
   ::set(out,"native_surface_output",EngineVar::boolean(native_surface_output));::set(out,"batch_ranges",EngineVar::boolean(batch_ranges));::set(out,"generation",EngineVar::integer(generation.load()));
   if(cx_records){
    ::set(out,"index_upload_bytes",EngineVar::integer(index_bytes.load()));
    ::set(out,"last_sorted_groups",EngineVar::integer(last_sorted_groups.load()));
+   ::set(out,"view_culled_ranges",EngineVar::integer(view_culled_ranges.load()));
+   ::set(out,"view_culled_vertices",EngineVar::integer(view_culled_vertices.load()));
+   ::set(out,"last_view_culled_ranges",EngineVar::integer(last_view_culled_ranges.load()));
+   ::set(out,"last_view_culled_vertices",EngineVar::integer(last_view_culled_vertices.load()));
    ::set(out,"light_upload_bytes",EngineVar::integer(light_upload_bytes.load()));
    ::set(out,"last_point_lights",EngineVar::integer(last_point_lights.load()));
    ::set(out,"light_cluster_builds",EngineVar::integer(cluster_builds.load()));
@@ -741,6 +772,11 @@ if(scene_fog.rain_haze.x>0.0){
 GDExtensionObjectPtr create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnParticleStreamRender");auto object=construct_object(base.data);auto owner=new Owner();owner->object=object;set_instance(object,name.data,owner);if(notify){EngineVar value;destroy(value.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](value.data,&object);::method(value,"notification",{EngineVar::integer(0)});}return object;}
 void free(void*,GDExtensionClassInstancePtr instance){delete static_cast<Owner*>(instance);}
 void dispatch(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{EngineVar op(args[0]),input(args[1]);auto out=EngineVar::dictionary();switch(op.integer()){case 0:owner.configure(input);break;case 1:owner.submit();break;case 2:out=owner.stats();break;case 3:owner.cancel();break;default:throw std::runtime_error("Unknown particle stream render operation");}new_copy(result,out.data);}catch(const std::exception& err){auto out=EngineVar::dictionary();::set(out,"error",EngineVar::text(err.what()));new_copy(result,out.data);}}
+void has_error(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
+ if(!particle_upload::count_ok(count,0,result,error))return;
+ auto value=EngineVar::boolean(static_cast<Owner*>(instance)->has_error());
+ new_copy(result,value.data);
+}
 void accept(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{EngineVar sequence(args[1]);owner.accept(sequence.integer());}catch(const std::exception& err){owner.fail(err.what());}new_nil(result);}
 void release(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){if(!particle_upload::count_ok(count,2,result,error))return;auto& owner=*static_cast<Owner*>(instance);try{owner.release();}catch(const std::exception& err){owner.fail(err.what());}new_nil(result);}
 void draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
@@ -769,6 +805,7 @@ template<typename Property>void register_owner(const Property& p){
  const auto method=[&](const char* label,GDExtensionClassMethodCall call,std::vector<GDExtensionPropertyInfo> args,bool returns,GDExtensionVariantType type=GDEXTENSION_VARIANT_TYPE_DICTIONARY){Name method_name(label);auto ret=p(type,empty);GDExtensionClassMethodArgumentMetadata metadata[8]{};GDExtensionClassMethodInfo m{};m.name=method_name.data;m.call_func=call;m.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;m.argument_count=static_cast<uint32_t>(args.size());m.arguments_info=args.data();m.arguments_metadata=metadata;m.has_return_value=returns;m.return_value_info=returns?&ret:nullptr;register_method(library,name.data,&m);};
  Name operation("operation"),input("input"),self("keepalive"),sequence("sequence"),rd("device"),framebuffer("framebuffer"),matrix("matrix"),samples("samples"),depth("depth"),haze("rain_haze"),haze_terms("rain_haze_terms"),sun("sun_shadow");
  method("dispatch",dispatch,{p(GDEXTENSION_VARIANT_TYPE_INT,operation),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)},true);
+ method("has_error",has_error,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  const std::vector<GDExtensionPropertyInfo> callback{p(GDEXTENSION_VARIANT_TYPE_OBJECT,self),p(GDEXTENSION_VARIANT_TYPE_INT,sequence)};method("accept",accept,callback,false);method("release",release,callback,false);
  method("draw",draw,{p(GDEXTENSION_VARIANT_TYPE_OBJECT,rd),p(GDEXTENSION_VARIANT_TYPE_RID,framebuffer),p(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY,matrix),p(GDEXTENSION_VARIANT_TYPE_INT,samples),p(GDEXTENSION_VARIANT_TYPE_RID,depth),p(GDEXTENSION_VARIANT_TYPE_RID,haze),p(GDEXTENSION_VARIANT_TYPE_VECTOR4,haze_terms),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,sun)},false);
  method("has_soft_draw",has_soft_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);

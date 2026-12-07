@@ -6,12 +6,15 @@ signal msaa_changed
 signal video_applied(accepted: bool)
 const Policy=preload("res://systems/native_data/video_options_layout.gd")
 const DisplayBackend=preload("res://systems/native_data/window_display_backend.gd")
+const BitmapFonts=preload("res://systems/native_bitmap_fonts.gd")
 const WINDOW_MODE_NAMES := ["exclusive", "borderless", "windowed"]
 enum { EXCLUSIVE, BORDERLESS, WINDOWED }
 const WINDOW_MODE_DEFAULT := WINDOWED
+const UI_SCALE_DEFAULT := 1.0
+const STOCK_UI_SCALE_PREFERENCE_MAX := 8.0
 const VSYNC_NAMES := ["off", "on", "adaptive"]
 const VSYNC_DEFAULT := DisplayServer.VSYNC_ADAPTIVE
-const MSAA_SAMPLES := [0, 2, 4, 8, 16]
+const MSAA_SAMPLES := [0, 2, 4, 8]
 const MSAA_DEFAULT := 0
 const FRAME_LIMIT_MIN := 1
 const FRAME_LIMIT_MAX := 255
@@ -60,7 +63,7 @@ var active_selection: Dictionary={}
 var initial_video: Dictionary={}
 var fullscreen_size := Vector2i.ZERO
 var refresh_rate := 60
-func configure(owner: Window,path: String="user://native-options.cfg",limit_context: Callable=Callable()) -> void:
+func configure(owner: Window,path: String="user://native-options.cfg",limit_context: Callable=Callable(),installed_profile: String="") -> void:
 	window=owner; preference_path=path
 	var saved:=ConfigFile.new(); saved.load(path)
 	preferred_window_mode=window_mode()
@@ -73,15 +76,23 @@ func configure(owner: Window,path: String="user://native-options.cfg",limit_cont
 	refresh_rate=stored_refresh if stored_refresh is int and stored_refresh>0 else 60
 	if mode_index>=0 or stored_windowed!=Vector2i.ZERO:
 		initial_video={"mode":mode_index if mode_index>=0 else preferred_window_mode,"windowed":stored_windowed}
-	var value: Variant=saved.get_value("interface","ui_scale",1.0)
-	fixed_scale=float(value) if (value is int or value is float) and is_finite(float(value)) and float(value)>=1.0 and float(value)<=16.0 else 1.0
+	var value: Variant=saved.get_value("interface","ui_scale","")
+	var saved_unconstrained: Variant=saved.get_value("interface","ui_scale_unconstrained","")
+	var has_saved_scale := valid_saved_ui_scale(value)
+	var installed_ui: Dictionary={}
+	if not has_saved_scale or not saved_unconstrained is bool:
+		installed_ui=installed_ui_settings(installed_profile)
+	fixed_scale=float(value) if has_saved_scale else float(installed_ui.scale)
 	written_scale=fixed_scale
-	value=saved.get_value("interface","ui_scale_unconstrained",false); unconstrained=value if value is bool else false
+	unconstrained=saved_unconstrained if saved_unconstrained is bool else bool(installed_ui.unconstrained)
 	value=saved.get_value("graphics.video","vsync_mode",VSYNC_NAMES[VSYNC_DEFAULT])
 	vsync_mode=VSYNC_NAMES.find(value)
 	if vsync_mode<0: vsync_mode=VSYNC_DEFAULT
 	apply_vsync()
 	value=saved.get_value("graphics.video","msaa_samples",MSAA_DEFAULT)
+	# Old 16x selections rendered at 8x. Keep that effective setting.
+	if value is int and value == 16:
+		value = 8
 	msaa_samples=value if value is int and MSAA_SAMPLES.has(value) else MSAA_DEFAULT
 	apply_msaa()
 	if limit_context.is_valid(): configure_frame_limit(saved,limit_context)
@@ -89,6 +100,36 @@ func configure(owner: Window,path: String="user://native-options.cfg",limit_cont
 	window.size_changed.connect(window_resized)
 	worker=Thread.new(); var result:=worker.start(query_modes)
 	if result!=OK: worker=null; error="Native mode query could not start"; query_ready=true
+static func valid_saved_ui_scale(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value)>=UI_SCALE_DEFAULT and float(value)<=16.0
+
+static func installed_ui_settings(installed_profile: String) -> Dictionary:
+	var preferences := {"scale": UI_SCALE_DEFAULT, "unconstrained": false}
+	if installed_profile.is_empty():
+		return preferences
+	var settings := FileAccess.open(installed_profile.path_join("settings.tml"),FileAccess.READ)
+	if settings == null:
+		return preferences
+	var in_ui := false
+	while not settings.eof_reached():
+		var line := settings.get_line().get_slice("#",0).strip_edges()
+		if line.begins_with("["):
+			if in_ui:
+				break
+			in_ui=line=="[ui]"
+			continue
+		if not in_ui:
+			continue
+		var key := line.get_slice("=",0).strip_edges()
+		var raw := line.get_slice("=",1).strip_edges()
+		if key=="scale" and raw.is_valid_float():
+			var scale := raw.to_float()
+			if is_finite(scale) and scale>=UI_SCALE_DEFAULT and scale<=STOCK_UI_SCALE_PREFERENCE_MAX:
+				preferences.scale=scale
+		elif key=="unconstrain-scale" and raw in ["false","true"]:
+			preferences.unconstrained=raw=="true"
+	return preferences
+
 func apply_vsync() -> void:
 	if not is_instance_valid(window) or DisplayServer.get_name()=="headless": return
 	var mode:=vsync_mode
@@ -103,7 +144,7 @@ func apply_msaa() -> void:
 		return
 	# Godot exposes up through 8x. Its graphics driver further caps the
 	# attachments to the sample counts supported by the device.
-	var mode := mini(MSAA_SAMPLES.find(msaa_samples), Viewport.MSAA_8X) as Viewport.MSAA
+	var mode := MSAA_SAMPLES.find(msaa_samples) as Viewport.MSAA
 	if window.msaa_3d != mode:
 		window.msaa_3d = mode
 		msaa_changed.emit()
@@ -336,7 +377,11 @@ func apply_scale(value: float,persist: bool=false) -> bool:
 	# scale. Canvas Items keeps the 3D target at the physical window resolution.
 	if window.content_scale_mode!=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS: window.content_scale_mode=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	if window.content_scale_size!=window.size: window.content_scale_size=window.size
-	if window.content_scale_factor!=applied_scale: window.content_scale_factor=applied_scale
+	if window.content_scale_factor != applied_scale:
+		var old_filter := BitmapFonts.bitmap_filter_for_scale(window.content_scale_factor)
+		window.content_scale_factor = applied_scale
+		if old_filter != BitmapFonts.bitmap_filter_for_scale(window.content_scale_factor):
+			BitmapFonts.refresh_bitmap_window(window)
 	if persist: commit()
 	applies+=1; changed.emit(); return true
 func window_resized() -> void:
@@ -358,6 +403,21 @@ func apply_choice(value: float) -> bool:
 	if not is_finite(value) or value<1.0 or value>maximum_scale: return false
 	written_scale=value
 	return apply_scale(Policy.fixed_override(value,maximum_scale),false)
+func set_requested_ui_scale(value: float) -> bool:
+	if closed or window==null or not is_finite(value) or value<UI_SCALE_DEFAULT:
+		return false
+	var limit:=Policy.desired_scale(window.size.x,window.size.y,unconstrained)
+	if Policy.f(value)>limit:
+		return false
+	written_scale=value
+	return apply_scale(value,false)
+
+func restore_ui_scale(requested: float, fixed: float) -> void:
+	if closed or window==null:
+		return
+	written_scale=requested
+	apply_scale(fixed,false)
+
 func commit() -> Error:
 	if closed or mode_change_pending(): return ERR_BUSY
 	if preference_path.is_empty(): return OK

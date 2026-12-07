@@ -22,6 +22,7 @@ const AsciiModel = preload("res://systems/native_data/ascii_model.gd")
 const Raster = preload("res://systems/native_data/texture_data.gd")
 const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
+const InstalledCatalog=preload("res://systems/native_data/resource_catalog.gd")
 const Palette = preload("res://systems/native_data/palette_texture.gd")
 const GuiPalette=preload("res://systems/native_data/gui_palette_texture.gd")
 const ActorModel = preload("res://systems/native_data/actor_model.gd")
@@ -48,6 +49,7 @@ const EnvironmentMapping=preload("res://systems/native_data/creature_environment
 const SharedAnimation=preload("res://systems/native_data/shared_animation_preparation.gd")
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
+const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
 var prework_write:=false # Only the explicit preparation action publishes bundles.
 var prework_read:=true
 var status_only:=false # Preparation jobs keep/dispose large model graphs on workers.
@@ -60,6 +62,7 @@ var serial := 0
 var maximum_workers := 4
 var maximum_pending := 128
 var high_priority:=false
+var compact_inherited_controller_storage:=true
 var ancestor_preparation_enabled:=Ancestors.configured_enabled() # --ancestor-preparation=false retains the measured reference.
 var mesh_preparation_enabled:=MeshPreparation.configured_enabled() # Immutable after requests start.
 var compiled_mesh_vertices:=not OS.get_cmdline_user_args().has("--mesh-vertex-upload=script") \
@@ -72,6 +75,7 @@ var closed := false
 var cache_directory := ""
 var pending: Array = []
 var running: Dictionary = {}
+var _alias_jobs: Dictionary = {}
 var results: Dictionary = {}
 var mutex := Mutex.new()
 var completion_budget_us:=1500
@@ -87,6 +91,30 @@ var completion_diagnostic_peaks: Array=[]
 var completion_diagnostic_reported_max_us:=0
 var completion_diagnostic_logged:=0
 var worker_capacity_stats:={"dispatches":0,"completed_slot_reuses":0,"maximum_reserved_active":0,"maximum_inflight":0,"backlog_bound_blocks":0}
+const PreviewRigHandoff := preload("res://systems/native_data/preview_rig_handoff.gd")
+var capture_preview_model_ticket := false
+func preview_model_policy() -> Array:
+	return [mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,
+		compact_inherited_controller_storage,ancestor_preparation_enabled,mesh_revision(),
+		EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
+
+func preview_model_result(job: Dictionary,proof: Dictionary,began: int) -> Dictionary:
+	if proof.is_empty() or job.memory_store == null or job.status_only or job.prework_write:
+		return {}
+	var compatible := PreviewRigHandoff.borrow(job,preview_model_policy(),proof)
+	if compatible.is_empty(): return {}
+	var phases := {"preview_rig_handoff_hit":true,"service_queue_ms":(int(job.dispatched_us)-int(job.requested_us))/1000.0,
+		"worker_queue_ms":(began-int(job.dispatched_us))/1000.0,"source_digest_ms":0.0,
+		"model_ms":0.0,"rig_ms":0.0,"textures_ms":0.0,"memory_save_ms":0.0}
+	var result := {"id":job.id,"epoch":job.epoch,"resource_name":job.name,"resource_error":"","error":"",
+		"read_ms":0.0,"thread":OS.get_thread_caller_id(),"requested_ms":int(job.requested_us)/1000.0,
+		"started_ms":began/1000.0,"cache_hit":true,"memory_cache_hit":true,"phases":phases}
+	result.merge(compatible,true)
+	result.cache_hit=true
+	attach_shared_rig(job,result,phases)
+	result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
+	return result
+
 func _init() -> void: set_process(false)
 func _ready() -> void:
 	_bind_completion_pool()
@@ -107,7 +135,24 @@ func configure(source) -> void:
 	_bind_completion_pool()
 	if CacheWrites.configured_enabled() and not prepared_write_lease: CacheWrites.acquire(); prepared_write_lease=true
 	if NativeDrawCache.enabled() and not native_draw_cache_lease:NativeDrawCache.acquire();native_draw_cache_lease=true
-func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}) -> int:
+func _bind_job_resource_aliases(job: Dictionary) -> void:
+	job.catalog = catalog.fork()
+	if not catalog.has_method("resource_alias_identity"): return
+	job.resource_alias_revision = catalog.resource_alias_revision
+	var identity: String = catalog.resource_alias_identity()
+	if not identity.is_empty(): job.options[RESOURCE_ALIAS_IDENTITY] = identity
+	else: job.options.erase(RESOURCE_ALIAS_IDENTITY)
+
+func _refresh_job_resource_aliases(job: Dictionary) -> bool:
+	if not job.has("resource_alias_revision") or int(job.resource_alias_revision) == catalog.resource_alias_revision: return false
+	_bind_job_resource_aliases(job)
+	var store = catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
+	job.memory_store = store
+	job.memory_epoch = store.generation() if store!=null else -1
+	job.decoder_store = decoded_store(catalog)
+	return true
+
+func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}, preview_ticket: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
 	if decoder not in ["bytes", "gff", "2da", "mdl-binary", "mdl-original", "raster", "reflection-map", "programmed-material", "static-model", "actor-model", "gui-icon-v1", "tile-surface-v1", "pwk-surface-v1", "dwk-surface-v1", "nui-skin-v1", "font-v1", "bitmap-font-v1", "wave-native-v1", "ssf-native-v1", "ltr-native-v1"]: failure = "Unknown native decoder"; return -1
@@ -122,6 +167,7 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	owned_options.erase("gui_palette_output_revision")
 	owned_options.erase("stock_texture_cycle_publication")
 	owned_options.erase("stock_texture_arturo_publication")
+	owned_options.erase(RESOURCE_ALIAS_IDENTITY)
 	if decoder in ["actor-model","static-model"] and not owned_options.has("gui_texture_info") and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("stock_texture_cycle_publication_version"):
 		var cycle_version: int = completion_pool.stock_texture_cycle_publication_version()
 		if cycle_version == 1:
@@ -143,7 +189,12 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 		var layers: Variant = owned_options.get("icon_layers",[])
 		if decoder!="gui-icon-v1" or (layers is Array and layers.any(func(layer):return layer is Dictionary and int(layer.get("type",-1))==6)):
 			owned_options[Palette.SHADER_OPTION]=Palette.SHADER_REVISION
-	pending.append({"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "catalog": catalog.fork(), "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)})
+	var job: Dictionary = {"id": serial, "name": name, "type": type, "decoder": decoder, "epoch": epoch, "cache_directory": cache_directory, "options":owned_options,"memory_store":store,"decoder_store":decoded_store(catalog),"memory_epoch":store.generation() if store!=null else -1,"requested_us":Time.get_ticks_usec(),"raster_upload_preparation":raster_upload_preparation_enabled and pool_ready,"worker_texture_creation":worker_texture_creation_enabled and pool_ready,"prework_write":prework_write,"prework_read":prework_read,"status_only":status_only,"prework_ticket":Prework.current_generation(cache_directory)}
+	_bind_job_resource_aliases(job)
+	if decoder == "actor-model":
+		if capture_preview_model_ticket: job.capture_preview_model_ticket = true
+		if not preview_ticket.is_empty(): job.preview_ticket = preview_ticket
+	pending.append(job)
 	pump()
 	return serial
 func request_environment_image(identity: String,source: Dictionary,enabled: bool,generation: int) -> int:
@@ -166,6 +217,8 @@ func pump() -> void:
 		if not WorkerThreadPool.is_task_completed(int(task)):active+=1
 	while not closed and not pending.is_empty() and active<worker_limit and running.size()<worker_limit*2:
 		var job: Dictionary = pending.pop_front()
+		_refresh_job_resource_aliases(job)
+		if job.has("resource_alias_revision"): _alias_jobs[job.id] = job
 		if job.decoder in ["actor-model","static-model"] and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("needs_initial_creature_environment_images"):
 			job.initial_creature_environment_images=completion_pool.needs_initial_creature_environment_images()
 		job.dispatched_us=Time.get_ticks_usec()
@@ -213,6 +266,12 @@ func _work(job: Dictionary) -> void:
 	var named_key:=""
 	var neutral_named_key:=""
 	var named_bundle: Dictionary={}
+	var compact_inherited:=_compact_inherited_clip_request(job)
+	if job.has("preview_ticket"):
+		var reused_preview := preview_model_result(job,job.preview_ticket,began)
+		if not reused_preview.is_empty():
+			publish_result(job,reused_preview)
+			return
 	# A mounted KEY binding has a catalog lifetime. A named alias shares the
 	# existing bundle's allocation and is detached with the catalog generation.
 	if job.memory_store!=null and not job.status_only and job.type==2002 and job.decoder in ["static-model","actor-model"] \
@@ -220,6 +279,7 @@ func _work(job: Dictionary) -> void:
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
 		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION]
 		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
+		if compact_inherited: named_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
 		named_bundle=job.memory_store.load_data(named_key,int(job.memory_epoch))
 		if check_neutral and named_bundle.is_empty():
@@ -255,6 +315,7 @@ func _work(job: Dictionary) -> void:
 		if stock_static_ascii: preparation_policy.append(GOB_SHADOW_STATIC_ASCII_DECODER)
 		if stock_static_dangly: preparation_policy.append(GOB_SHADOW_STATIC_DANGLY_REVISION)
 		if shared_animation_preparation_enabled: preparation_policy.append(SharedAnimation.REVISION)
+		if compact_inherited: preparation_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),job.options,source_sha,preparation_policy)
 		if check_neutral and not job.options.has("icon_descriptor"):
 			neutral_prework_key=Prework.request_key(str(job.name),int(job.type),str(job.decoder),neutral_options,source_sha,preparation_policy)
@@ -279,6 +340,7 @@ func _work(job: Dictionary) -> void:
 			if job.options.get("garment_material_txi",false):preparation_revision+=":"+Prework.GARMENT_MATERIAL_REVISION
 			if not stock_quality_revision.is_empty():preparation_revision+=":"+stock_quality_revision
 			if shared_animation_preparation_enabled: preparation_revision+=":"+SharedAnimation.REVISION
+			if compact_inherited: preparation_revision+=":"+ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION
 			memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,job.options,mesh_preparation_enabled,skin_preparation_enabled]))
 			if check_neutral:
 				neutral_memory_key=Cache.digest(var_to_bytes([preparation_revision,job.decoder,source_sha,neutral_options,mesh_preparation_enabled,skin_preparation_enabled]))
@@ -296,6 +358,9 @@ func _work(job: Dictionary) -> void:
 				var save_key := neutral_prework_key if not neutral_prework_key.is_empty() and palette_mode_independent(result) else prework_key
 				result.prework_saved=prework.save_entry(save_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 				if not result.prework_saved: result.prework_error=prework.failure
+			if job.get("capture_preview_model_ticket",false):
+				var preview_key := named_key if named_hit else memory_key
+				result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),preview_key,result)
 			result.prework_icon_key=icon_key
 			if shared_animation_preparation_enabled: result.worker_ms=(Time.get_ticks_usec()-began)/1000.0
 			publish_result(job,result); return
@@ -310,6 +375,7 @@ func _work(job: Dictionary) -> void:
 			if job.memory_store!=null and not memory_key.is_empty() and not job.status_only:
 				if not named_key.is_empty(): saved.bytes=bytes
 				job.memory_store.save_data(memory_key,Cache.digest(var_to_bytes(saved.get("prework_inputs",[]))),saved,int(job.memory_epoch),-1,false,named_key)
+				if job.get("capture_preview_model_ticket",false): result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),memory_key,result)
 			result.worker_ms=(Time.get_ticks_usec()-began)/1000.0; phases.prework_hit=true; result.phases=phases
 			publish_result(job,result); return
 		reader.failure=str(result.error)
@@ -325,7 +391,7 @@ func _work(job: Dictionary) -> void:
 		if decoder=="2da" and job.type==2017 and job.name=="spells" and job.options.has(StockSpellColumns.DETACH_COLUMNS):
 			decoded=_decode_stock_spell_projection(bytes,source_sha,job)
 		else:
-			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false)) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
+			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{} if job.options.get("relevant_tracks",false) else null,source_sha,{},job.decoder=="actor-model" and job.options.get("stock_dynamic_shadow_topology",false),compact_inherited) if job.decoder in ["actor-model","gui-icon-v1"] else decode(bytes,int(job.type),decoder,str(job.cache_directory),job.decoder_store,bool(job.options.get("immutable_source",false)),source_sha)
 		# Placeable/tile emitters can be driven by original pause/loop clips.
 		# Retain those channels on the static-world route too, without expanding
 		# inherited actor animation data for every non-animated static model.
@@ -340,6 +406,8 @@ func _work(job: Dictionary) -> void:
 		phases.model_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 		phases.model_sources=decoded.get("preparation_sources",[])
 		if decoded.has("ancestor_preparation"): phases.ancestor_preparation=decoded.ancestor_preparation
+		if decoded.has("compacted_inherited_controller_nodes"):
+			phases.compacted_inherited_controller_nodes=decoded.compacted_inherited_controller_nodes
 		if decoded.has("shared_animation_preparation"): phases.shared_animation_preparation=decoded.shared_animation_preparation
 		result.merge(decoded,true)
 		if job.decoder=="gui-icon-v1" and str(result.error).is_empty():
@@ -492,6 +560,7 @@ func _work(job: Dictionary) -> void:
 		var identity:=Cache.digest(var_to_bytes([memory_key,result.get("animation_sources",[]),identities]))
 		if not named_key.is_empty(): content.bytes=bytes
 		job.memory_store.save_data(memory_key,identity,content,int(job.memory_epoch),-1,false,named_key)
+		if job.get("capture_preview_model_ticket",false): result.preview_model_ticket = PreviewRigHandoff.ticket(job,preview_model_policy(),memory_key,result)
 	phases.memory_save_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	result.phases=phases
 	result.phases.resource_io=resource_metrics(reader)
@@ -519,6 +588,8 @@ func model_raster(reader,job: Dictionary,name: String,fetch_sampler: bool=true) 
 	var bindings=job.memory_store if job.catalog.has_method("has_installed_archive_binding") and job.catalog.recording==null else null
 	var decoded=job.decoder_store
 	var named_key:="model-raster:"+name.to_lower()
+	var alias_identity: String = job.options.get(RESOURCE_ALIAS_IDENTITY,"")
+	if not alias_identity.is_empty(): named_key += ":"+alias_identity
 	var generation:=int(job.memory_epoch)
 	if bindings!=null and decoded!=null:
 		var binding: Dictionary=bindings.load_data(named_key,generation)
@@ -1106,17 +1177,27 @@ func icon_textures(reader,model: Dictionary,layers: Array,cache_path: String,gen
 		for name in part.mesh.get("textures",[]):
 			if str(name) not in ["","null"] and not textures.has(str(name).to_lower()): return {"error":"Original GUI icon has an unmatched replacement texture: "+str(name)}
 	return {"textures":textures,"dependencies":dependencies}
-func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
+func _compact_inherited_clip_request(job: Dictionary) -> bool:
+	if not compact_inherited_controller_storage or job.type!=2002 or job.decoder!="actor-model" or job.status_only:
+		return false
+	if not job.options.get("relevant_tracks",false) or not job.catalog is InstalledCatalog:
+		return false
+	var mounted: InstalledCatalog=job.catalog
+	if mounted.recording!=null: return false
+	var binding: Dictionary=mounted.location(str(job.name),2002)
+	return not binding.is_empty() and binding.layer.kind in ["key","nwsync"]
+
+func actor_data(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false) -> Dictionary:
 	# Only the required/high-priority actor can start helpers. Other sources may
 	# reuse its immutable decoded work, without spawning competing helper waves.
 	var prefetch: Dictionary={}
 	if ancestors.is_empty() and high_priority and ancestor_preparation_enabled: prefetch=Ancestors.start(reader,name,bytes,cache_path,decode)
-	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology)
+	var result:=actor_data_serial(reader,name,bytes,cache_path,ancestors,relevant_nodes,known_sha,prepared_source,retain_shadow_topology,compact_inherited)
 	# Join on every normal/error return before the asset owner can retire. Child
 	# results affect caching/timings only; authoritative parsing owns correctness.
 	if not prefetch.is_empty(): result.ancestor_preparation=Ancestors.finish(prefetch)
 	return result
-func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false) -> Dictionary:
+func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path: String, ancestors: Array, relevant_nodes: Variant=null,known_sha: String="",prepared_source: Dictionary={},retain_shadow_topology: bool=false,compact_inherited: bool=false) -> Dictionary:
 	if ancestors.size()>=16 or ancestors.has(name.to_lower()): return {"error":"Original actor supermodel inheritance cycle/depth"}
 	var decoder:=ActorModel.SOURCE_DECODER
 	if retain_shadow_topology:
@@ -1167,10 +1248,19 @@ func actor_data_serial(reader, name: String, bytes: PackedByteArray, cache_path:
 	# parsed MDLs. Preserve the original composition; only rig data is admitted
 	# selectively to its own small derived partition after actual repeated use.
 	if shared_animation_preparation_enabled: decoded.animation_view_identity=SharedAnimation.view_identity(decoded.animation_sources,selected)
-	model.animations.append_array(inherited_clips(model,parent.value,parent_name).clips)
+	var compact_binary:=compact_inherited and ancestors.is_empty() and bytes.size()>=4 and bytes.decode_u32(0)==0
+	var inherited:=_compose_inherited_clips(model,parent.value,parent_name,true) if compact_binary else inherited_clips(model,parent.value,parent_name)
+	model.animations.append_array(inherited.clips)
+	if compact_binary: decoded.compacted_inherited_controller_nodes=inherited.removed_controller_nodes
 	return decoded
+
 func inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String) -> Dictionary:
+	var inherited:=_compose_inherited_clips(model,parent,parent_name,false)
+	return {"clips":inherited.clips}
+
+func _compose_inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String,compact_storage: bool) -> Dictionary:
 	var inherited: Array=[]
+	var removed_controller_nodes:=0
 	var own: Dictionary={}
 	for clip in model.animations: own[clip.name]=true
 	var scale_value:=float(model.get("animation_scale",1.0))
@@ -1195,8 +1285,9 @@ func inherited_clips(model: Dictionary,parent: Dictionary,parent_name: String) -
 						if frame.has(field): frame[field]=frame[field].map(func(value): return float(value)*scale_value)
 					track.frames.append(frame)
 			clip.tracks.append(track)
+		if compact_storage: removed_controller_nodes+=ActorModel.compact_inherited_controller_storage(clip)
 		inherited.append(clip)
-	return {"clips":inherited}
+	return {"clips":inherited,"removed_controller_nodes":removed_controller_nodes}
 func shared_rig_data(model: Dictionary,sources: Array,cache_path: String,store,view_identity: String,seed: Dictionary={}) -> Dictionary:
 	# Source-chain bytes plus selected node names distinguish filtered skeleton
 	# views. In particular, a filtered derivative must never satisfy a full rig.
@@ -1255,7 +1346,9 @@ func decode(bytes: PackedByteArray, type: int, decoder: String, cache_path: Stri
 		var saved: Dictionary=private_model_source(shared) if immutable_model and str(shared.get("error","")).is_empty() else (shared.duplicate() if borrowed else shared)
 		saved.memory_decode_hit=true; saved.timings={"memory_decode_ms":(Time.get_ticks_usec()-began)/1000.0,"coalesced_wait_ms":int(lease.wait_us)/1000.0}
 		return saved
-	var decoded:=decode_uncached(bytes,type,decoder,cache_path,source_sha,prepared_write_lease and decoder.begins_with("mdl-"))
+	# Publish collision data ahead of its optional prepared cache write.
+	var defer_write:=prepared_write_lease and (decoder.begins_with("mdl-") or decoder in ["pwk-surface-v1","dwk-surface-v1"])
+	var decoded:=decode_uncached(bytes,type,decoder,cache_path,source_sha,defer_write)
 	var deferred_write: Dictionary=decoded.get("deferred_cache_write",{}); decoded.erase("deferred_cache_write")
 	decoded.memory_decode_hit=false
 	var value:={"result":decoded}
@@ -1296,6 +1389,7 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 	if decoder=="raster" and type==2033: identity=Cache.key(identity,Raster.DDS_ALPHA_REVISION)
 	if mesh_preparation_enabled and decoder.begins_with("mdl-"): identity=Cache.key(identity,mesh_revision())
 	if decoder=="tile-surface-v1": identity=Cache.key(source_sha,decoder+":"+str(type)+":vertical-bounds-1")
+	if decoder in ["tile-surface-v1","pwk-surface-v1","dwk-surface-v1"]: identity=Cache.key(identity,"stock-collision-transform-2")
 	var timings := {"identity_ms":(Time.get_ticks_usec()-began)/1000.0,"cache_read_ms":0.0,"decode_ms":0.0,"cache_write_ms":0.0}
 	if decoder=="2da": timings.cache_policy="original-bytes-and-session-decoding"
 	if cache_ok and decoder != "bytes":
@@ -1404,13 +1498,21 @@ func _profile_process(_delta: float) -> void:
 		Timing.finish("asset_completion_worker_join_ms",phase_began); phase_began=Timing.begin()
 		if completion_diagnose:diagnostic_phases.join_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		running.erase(id)
+		var alias_job: Dictionary = _alias_jobs.get(id,{})
+		_alias_jobs.erase(id)
 		mutex.lock(); var result: Dictionary = results.get(id, {}); results.erase(id); mutex.unlock()
 		Timing.finish("asset_completion_result_take_ms",phase_began)
 		if completion_diagnose:diagnostic_phases.result_take_us=Time.get_ticks_usec()-diagnostic_began;diagnostic_began=Time.get_ticks_usec()
 		var diagnostic_sha: String=str(result.get("sha256","")) if completion_diagnose else ""
 		var diagnostic_request: Variant=null
 		if completion_diagnose:diagnostic_request=completion_diagnostic_requests.get(id,{})
-		if not closed and int(result.get("epoch", -1)) == epoch:
+		var current_request := not closed and int(result.get("epoch", -1)) == epoch
+		var retry_alias := current_request and _refresh_job_resource_aliases(alias_job)
+		if retry_alias:
+			# Keep the consumer’s request and scope. Discard the old result and
+			# upload sidecars before reissuing against the current catalog view.
+			pending.push_front(alias_job)
+		elif current_request:
 			phase_began=Timing.begin()
 			var upload_sidecar: Variant=result.get("_raster_upload_sidecar")
 			result.erase("_raster_upload_sidecar") # Never expose ready pixels to caller key/serialization/template code.
@@ -1441,7 +1543,7 @@ func _profile_process(_delta: float) -> void:
 		completion_stats.max_callback_us=maxi(int(completion_stats.max_callback_us),callback_us)
 		if completion_diagnose:
 			diagnostic_phases.scope_end_us=Time.get_ticks_usec()-diagnostic_began
-			_record_completion_diagnostic(int(id),diagnostic_request,diagnostic_sha,callback_us,diagnostic_phases)
+			if not retry_alias: _record_completion_diagnostic(int(id),diagnostic_request,diagnostic_sha,callback_us,diagnostic_phases)
 		consumed+=1
 	_consuming_completions=false;completion_stats.passes+=1;completion_stats.max_pass_us=maxi(int(completion_stats.max_pass_us),Time.get_ticks_usec()-began)
 	phase_began=Timing.begin()
@@ -1466,7 +1568,7 @@ func retire_scope() -> void:
 		completion_diagnostic_peaks.clear();completion_diagnostic_reported_max_us=0;completion_diagnostic_logged=0
 	if environment_mapping_bound:
 		completion_pool.retire_creature_environment_service(self)
-	epoch += 1;pending.clear();completion_pool=null;palette_publication_pool=null
+	epoch += 1;pending.clear();_alias_jobs.clear();completion_pool=null;palette_publication_pool=null
 	if completion_diagnose:completion_diagnostic_requests.clear()
 	# Stale workers still need to finish and release their results, without
 	# delivering completion into the replacement scope.

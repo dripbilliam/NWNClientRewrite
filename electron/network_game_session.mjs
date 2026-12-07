@@ -47,9 +47,9 @@ import {mapPinClickRequest,mapNoteRequest} from '../src/network_map_input.js';
 import {partyRequest,playerListGuiRequest} from '../src/network_party_input.js';
 import {scriptTargetSelectionRequest,scriptTargetAllowed} from '../src/network_script_targeting.js';
 import {satisfiesNativeBuild} from '../src/network_build.js';
-import {driveControlRequest,abortDriveRequest,driveOrientationRequest} from '../src/network_player_requests.js';
+import {driveControlRequest,validateDriveControlRequest,abortDriveRequest,driveOrientationRequest} from '../src/network_player_requests.js';
 import {examineRequest,cancelActionRequest} from '../src/network_player_requests.js';
-import {walkToWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
+import {walkToWaypointRequest,groupWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
 
 // Application admission/presentation owner, distinct from the reliable peer.
 // Area-ready is acknowledged by the renderer after loading, never by a timer.
@@ -57,6 +57,7 @@ import {walkToWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,a
 const clientFailureText=value=>typeof value==='string'?value.replace(/\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){6}\b/gi,'[protected key]').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,384):'';
 // Stock client 0x1407b6481 and 0x1406f3942: the replicated walk-only flag takes precedence over click gait.
 const waypointRuns=(actor,run)=>(run===true||run===1)&&(actor.playerState?.playerFlags&0x80)?false:run;
+const BACKPACK_PAGE_DISCLOSURE_MS=750;
 export class NetworkGameSession extends EventEmitter {
  #debugAssertObserver = null;
  #peerAdmitted = false;
@@ -65,17 +66,18 @@ export class NetworkGameSession extends EventEmitter {
  #dmObjectDebug = null;
  #ordinaryConnection = false;
 
- constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits}){
+ constructor({peer,identity,build,resources,language,openModule,onDiagnostic=()=>{},decodeMessage=decodeServerGameMessage,loadRules=loadNetworkObjectRules,loginWaypoint='',persistCharacter=null,characterExportTimeoutMs=15000,serverInfo=null,localVaultAllowed=true,preparePortal=null,portalTimeoutMs=15000,gameObjectCacheBits,stockMovementSequence=false}){
   super();loginWaypointResponse(loginWaypoint);this.loginWaypoint=loginWaypoint;this.deviceEchoReplies=0;this.loginWaypointRequests=0;this.tlkOverrideMessages=0;Object.assign(this,{peer,identity,build,resources,language,openModule,onDiagnostic,decodeMessage,loadRules});
   this.devicePropertyDelivery=Promise.resolve();
   this.uiScaleDevice={encode:uiScaleDeviceProperty};
   this.chatSwearFilterDevice={encode:chatSwearFilterDeviceProperty};
-  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d),onDebugAssert:site=>this.#publishDebugAssert(site),gameObjectCacheBits});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
+  this.world=new NetworkWorld({onDiagnostic:d=>this.diagnose(d),onDebugAssert:site=>this.#publishDebugAssert(site),gameObjectCacheBits});this.delivery=Promise.resolve();this.phase='new';this.closed=false;this.areaGeneration=0;this.objectRules={};this.movementSequences=new Map();this.stockMovementSequence=stockMovementSequence===true;this.persistCharacter=persistCharacter;this.characterExportTimeoutMs=characterExportTimeoutMs;
   resources.setProgress?.(progress=>{if(!this.closed){this.resourceProgress=progress;this.publish();}});
   this.serverInfo=serverInfo;this.localVaultAllowed=localVaultAllowed;this.serverCharacters=[];this.characterListGeneration=0;
   this.portalTransfer=new NetworkPortalTransfer(this,{prepare:preparePortal,timeout:portalTimeoutMs});
   peer.on('message',bytes=>{
-   const receivedAt=Date.now();this.delivery=this.delivery.then(()=>this.receive(bytes,receivedAt)).catch(error=>{
+   const receivedAt=Date.now(),entryIngress=this.nativeEntryArrivalIngress?.(bytes)??null;
+   this.delivery=this.delivery.then(()=>this.receive(bytes,receivedAt,entryIngress)).catch(error=>{
     if(!this.closed){
      const reason=clientFailureText(error?.message)||'Native game-message processing failed';
      this.clientFailure??={code:'network.game-session-failed',reason:'The client could not process a server update.',cause:{code:this.lastImportFailure?.reason===reason?this.lastImportFailure.code:'network.message-processing-failed',reason},phase:this.phase,areaGeneration:this.areaGeneration};
@@ -180,7 +182,7 @@ export class NetworkGameSession extends EventEmitter {
  async playServerCharacter(request){
   const entry=this.serverCharacter(request);if(this.lobbyPlayersOpen)await this.lobbyPlayers(false);this.serverCharacter(request);this.characterSubmitted=true;this.selectedServerCharacter=entry;this.phase='character';this.publish();await this.peer.sendGameMessage(serverCharacterPlayRequest(entry));return{submitted:true};
  }
- async receive(bytes,receivedAt=Date.now()){
+ async receive(bytes,receivedAt=Date.now(),entryIngress=null){
   if(this.closed)return;
   if(bytes?.[0]===80&&bytes[1]===31&&[6,7].includes(bytes[2])&&!this.#hasAdmittedDmRole())return;
   if (bytes?.[0] === 80 && bytes[1] === 33 && isNetworkObjectDebugMinor(bytes[2]) && !this.#dmObjectDebug) return;
@@ -264,6 +266,7 @@ export class NetworkGameSession extends EventEmitter {
    message.minor===5&&message.kind==='nui-layout')&&this.nativeNuiLayoutRecovery?.()===true;
   if(nativeNuiLayout&&message.kind==='nui-create')this.world.nui.admitNativeInlineCreate(message);
   else this.world.apply(message);
+  if(message.kind==='object-control'&&this.primaryInventoryPageScope?.actorId!==this.world.localObjectId)this.primaryInventoryPageScope=null;
   if(message.kind==='module-info'||message.kind==='game-master-permission'&&message.permission===0)this.#dmChooserAreas=null;
   const nuiLayoutSerial=nativeNuiLayout?this.world.nui.windows.get(message.token)?.serial??null:undefined;
   if(message.kind==='object-updates')this.completeLevelUpBegin();
@@ -307,6 +310,7 @@ export class NetworkGameSession extends EventEmitter {
   // original peer packets cross into a renderer through this event.
   if(message.kind.startsWith('nui-')){message.nuiTiming={receivedAt,emittedAt:Date.now()};if(message.kind==='nui-create')this.diagnose({code:'network.nui-window-received',reason:'Native NUI create decoded and published',token:message.token,format:message.format,queueAndDecodeMs:Date.now()-receivedAt});}
   const delivery={message,areaGeneration:this.areaGeneration};
+  if(entryIngress||message.kind==='client-area')this.nativeEntryArrivalDelivery?.(this,message,entryIngress);
   if(nativeNuiLayout)delivery.nuiLayoutSerial=nuiLayoutSerial;
   this.emit('message',delivery);this.publish();
  }
@@ -329,7 +333,13 @@ export class NetworkGameSession extends EventEmitter {
  async areaReady(generation){
   if(this.closed||this.phase!=='area-loading'||generation!==this.areaGeneration||this.areaReadySent)throw new Error('Native area presentation acknowledgement is stale');
   this.areaReadySent=true;
-  try{await this.peer.sendGameMessage(clientAreaReadyRequest());if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();if(this.characterConfirmed&&!this.nwsyncPlayRecorded){this.nwsyncPlayRecorded=true;this.recordNWSyncStorage(true);}}}
+  const arrival=this.nativeEntryArrivalAreaReady?.(this);
+  try{
+   const request=clientAreaReadyRequest();
+   arrival?.('submit',Number(process.hrtime.bigint()/1000n));
+   await this.peer.sendGameMessage(request);
+   arrival?.('accepted',Number(process.hrtime.bigint()/1000n));
+   if(!this.closed&&generation===this.areaGeneration){this.phase='playing';this.publish();if(this.characterConfirmed&&!this.nwsyncPlayRecorded){this.nwsyncPlayRecorded=true;this.recordNWSyncStorage(true);}}}
   catch(error){if(!this.closed&&generation===this.areaGeneration)this.areaReadySent=false;throw error;}
  }
  recordNWSyncStorage(played){
@@ -450,18 +460,50 @@ export class NetworkGameSession extends EventEmitter {
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token){this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);if(!open)this.world.inventoryWindows.closeAlternate(this.world,current,token);}
   if(rejected){if(this.world.inventoryWindows.rejected!==rejected)throw Error('Native inventory rejection reply changed');this.world.inventoryWindows.rejected=null;}
+  if(inventoryRole==='primary')this.primaryInventoryOpen=open;
   return{sent:true};
  }
- async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false}){
+ async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,repositoryReopen=null,retainBackpackRows=false,backpackSearchRestorePage}){
   const actor=this.controlledActor(areaId,areaGeneration),alternate=inventoryRole==='alternate';
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
   if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
+  if(retainBackpackRows&&alternate)throw new Error('Retained backpack pages require the primary inventory');
+  if(backpackSearchRestorePage!==undefined){
+   if(!retainBackpackRows||allBackpackPages||repositoryReopen||
+    !Number.isInteger(panel)||panel<0||panel>5||
+    !Number.isInteger(backpackSearchRestorePage)||backpackSearchRestorePage<0||backpackSearchRestorePage>5){
+    throw new Error('Backpack search page is unavailable');
+   }
+   if(!this.ordinaryPrimaryInventoryContext())return{sent:false};
+   const observed=await this.requestBackpackPage(inventoryPanelRequest({panel}),panel,areaGeneration);
+   if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+   this.primaryInventoryPanel=panel;
+   if(backpackSearchRestorePage!==panel){
+    // A server-opened interaction can supersede a probe while it awaits
+    // disclosure. Let the client restore its visible page after it closes.
+    if(!this.ordinaryPrimaryInventoryContext()){
+     this.primaryInventoryPageScope=null;
+     return{sent:true,backpackSearchObserved:observed,backpackSearchRestoreDeferred:true};
+    }
+    await this.peer.sendGameMessage(inventoryPanelRequest({panel:backpackSearchRestorePage}));
+    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
+    this.primaryInventoryPanel=backpackSearchRestorePage;
+   }
+   this.primaryInventoryPageScope={areaId,areaGeneration,actorId:actor.id,ordinary:true};
+   return{sent:true,backpackSearchObserved:observed};
+  }
   const panels=allBackpackPages?[0,1,2,3,4,5]:[panel];
   const packets=panels.map(page=>inventoryPanelRequest({panel:page,self:!alternate}));
   // Combined views retain known absolute positions and apply each server
   // disclosure as it arrives. Ordinary page views still start fresh.
-  if(!allBackpackPages)this.world.clearRepositoryView(!alternate);
+  if(repositoryReopen){
+   if(alternate||allBackpackPages||repositoryReopen.panel!==panel||!this.primaryInventoryReopenCurrent(repositoryReopen)){
+    throw Error('Native inventory reopen scope retired');
+   }
+   const view=this.world.inventories.get('R');
+   if(view)view.entries=view.entries.filter(row=>Math.floor(row.y/6)===panel);
+  }else if(!allBackpackPages&&!retainBackpackRows)this.world.clearRepositoryView(!alternate);
   for(const [index,packet] of packets.entries()){
    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
    if(allBackpackPages)await this.requestBackpackPage(packet,panels[index],areaGeneration);
@@ -469,8 +511,62 @@ export class NetworkGameSession extends EventEmitter {
   }
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token)this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);
-  else this.primaryInventoryPanel=panels.at(-1);
+  else{
+   this.primaryInventoryPanel=panels.at(-1);
+   this.primaryInventoryPageScope={areaId,areaGeneration,actorId:actor.id,ordinary:!allBackpackPages};
+  }
   return{sent:true};
+ }
+ primaryInventoryReopenCurrent({areaId,areaGeneration,actorId,panel,deadline}){
+  const actor=this.world.registry.get(actorId);
+  return !this.closed&&this.phase==='playing'&&this.areaReadySent&&this.world.areaId===areaId&&
+   this.areaGeneration===areaGeneration&&this.world.localObjectId===actorId&&actor?.areaId===areaId&&
+   !actor.replicationRemoved&&(!Number.isFinite(deadline)||this.primaryInventoryPanel===panel);
+ }
+ ordinaryPrimaryInventoryContext(){
+  const container=this.world.containers.get('C');
+  return (container===undefined||container===OBJECT_INVALID)&&!this.world.store?.open&&!this.world.barter?.open;
+ }
+ preparePrimaryInventoryReopen({areaId,areaGeneration,panel,ownerId=this.world.localObjectId},previous=null){
+  const actor=this.controlledActor(areaId,areaGeneration),scope={areaId,areaGeneration,actorId:actor.id,panel};
+  if(ownerId!==actor.id||!Number.isInteger(panel)||panel<0||panel>5)throw Error('Native inventory reopen owner or page is unavailable');
+  const last=this.primaryInventoryPageScope,ordinary=this.ordinaryPrimaryInventoryContext();
+  const samePage=ordinary&&this.primaryInventoryOpen===false&&this.primaryInventoryPanel===panel&&
+   last?.ordinary===true&&last.areaId===areaId&&last.areaGeneration===areaGeneration&&last.actorId===actor.id;
+  const rows=this.world.inventories.get('R')?.entries??[];
+  const sameRetainedPage=previous?.areaId===areaId&&previous.areaGeneration===areaGeneration&&
+   previous.actorId===actor.id&&previous.panel===panel;
+  const visualIds=sameRetainedPage?previous.expected:rows.filter(row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel).map(row=>row.id);
+  const expected=new Set(visualIds);
+  return {...scope,samePage,ordinary,expected,remaining:new Set(expected),observed:false,deadline:Infinity};
+ }
+ async sendPrimaryInventoryReopen(refresh){
+  if(!this.primaryInventoryReopenCurrent(refresh)||Number.isFinite(refresh.deadline))throw Error('Native inventory reopen scope retired');
+  // Stock close clears the server's last-update list without changing its
+  // selected page. Clear before sending so a fast disclosure survives.
+  this.world.clearRepositoryView();
+  await this.inventoryWindow({...refresh,open:true,ownerId:refresh.actorId});
+  if(!refresh.samePage)await this.inventoryPanel({...refresh,ownerId:refresh.actorId,repositoryReopen:refresh});
+  if(!this.primaryInventoryReopenCurrent(refresh))throw Error('Native inventory reopen scope retired');
+  refresh.deadline=performance.now()+BACKPACK_PAGE_DISCLOSURE_MS;
+ }
+ primaryInventoryReopenReady(refresh,now=performance.now()){
+  if(!Number.isFinite(refresh.deadline))return false;
+  // A newly opened transaction replaces the ordinary backpack presentation.
+  // Its committed raw state can supersede the cached display immediately.
+  if(refresh.ordinary&&!this.ordinaryPrimaryInventoryContext())return true;
+  return refresh.observed&&refresh.remaining.size===0||now>=refresh.deadline;
+ }
+ observePrimaryInventoryReopen(refresh,message,areaGeneration){
+  if(message.kind!=='object-updates'||message.complete!==true||refresh.areaGeneration!==areaGeneration||!this.primaryInventoryReopenCurrent(refresh))return;
+  for(const record of message.records){
+   if(record.action!=='inventory'||record.channel!=='R')continue;
+   const placed=(record.operation==='A'||record.operation==='M')&&Number.isInteger(record.y);
+   const onPage=placed&&Math.floor(record.y/6)===refresh.panel;
+   // A same-page move cannot add a row to a newly cleared repository.
+   const accounted=record.operation==='D'||placed&&(!onPage||record.operation==='A');
+   if(accounted&&refresh.remaining.delete(record.id)||onPage&&record.operation==='A')refresh.observed=true;
+  }
  }
  async requestBackpackPage(packet,panel,areaGeneration){
   // Sending a packet only queues it on the reliable transport. The server
@@ -481,12 +577,12 @@ export class NetworkGameSession extends EventEmitter {
   const onMessage=event=>{
    if(event.areaGeneration!==areaGeneration||event.message.kind!=='object-updates')return;
    if(event.message.records.some(row=>row.action==='inventory'&&row.channel==='R'&&
-    Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed();
+    Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed(true);
   };
   this.on('message',onMessage);
   try{
    await this.peer.sendGameMessage(packet);
-   await Promise.race([response,new Promise(resolve=>{timer=setTimeout(resolve,750);})]);
+   return await Promise.race([response,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),BACKPACK_PAGE_DISCLOSURE_MS);})]);
   }finally{
    clearTimeout(timer);
    this.off('message',onMessage);
@@ -902,6 +998,7 @@ export class NetworkGameSession extends EventEmitter {
    else throw new Error('Native item action is unavailable');
   }
   const backpackMove=allBackpackPages&&operation==='move'&&location?.channel==='R'&&destinationId===actor.id;
+  if(operation==='move')this.primaryInventoryPageScope=null;
   if(backpackMove){
    // The server selects the moved item's page and publishes its new
    // coordinates. Its next selection is unknown until the move runs.
@@ -921,7 +1018,18 @@ export class NetworkGameSession extends EventEmitter {
   // slot fit, ownership transfer, stack split, equip or drop is performed.
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
- async interact({areaId,areaGeneration,targetId,action,run=true,position=null}){
+ movementSequenceFor(actor,provided,owner){
+  if(!this.stockMovementSequence)return ((this.movementSequences.get(actor.id)??0)+1)&255;
+  const current=this.world.nativeClockOwnerTransport(actor);
+  if(!Number.isInteger(provided)||provided<0||provided>255||!owner||current?.physicalCurrent!==true||
+   owner.connection!==current.connection||owner.epoch!==current.epoch||owner.physicalToken!==current.physicalToken)
+   throw new Error('Movement sequence belongs to an old controlled creature');
+  return provided;
+ }
+ rememberMovementSequence(actor,sequence){
+  if(!this.stockMovementSequence)this.movementSequences.set(actor.id,sequence);
+ }
+ async interact({areaId,areaGeneration,targetId,action,run=true,position=null,sequence:providedSequence,sequenceOwner,clientPath=false,fractional=0}){
   const actor=this.controlledActor(areaId,areaGeneration);
   const target=this.world.registry.get(targetId),ownedItem=action==='object.use'&&target?.objectType===6&&target.inventoryLocation?.ownerId===actor.id;
   if(!target||!ownedItem&&target.areaId!==areaId||target.replicationRemoved)throw new Error('Native interaction target is unavailable');
@@ -938,9 +1046,10 @@ export class NetworkGameSession extends EventEmitter {
    // passes it at1406f0cf3 to ground input1406f3650, and its waypoint sender
    //1407c0970 retains that target. Walking into the polygon without this ID
    // does not request the server's transition action.
-   const sequence=((this.movementSequences.get(actor.id)??0)+1)&255;
-   this.movementSequences.set(actor.id,sequence);
-   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
+   const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   if(this.stockMovementSequence&&typeof clientPath!=='boolean')throw new Error('Invalid native waypoint request');
+   this.rememberMovementSequence(actor,sequence);
+   packet=walkToWaypointRequest({areaId,position:destination,targetId:target.id,sequence,run:waypointRuns(actor,run),clientPath:this.stockMovementSequence&&clientPath,fractional:this.stockMovementSequence?fractional:0});
   }else if(action==='door.open'||action==='door.close'){
    if(target.objectType!==10)throw new Error('Native door target is unavailable');
    packet=doorActionRequest({targetId,action:action==='door.open'?21:22});
@@ -957,28 +1066,53 @@ export class NetworkGameSession extends EventEmitter {
   else throw new Error('Native interaction request is not implemented');
   await this.peer.sendGameMessage(packet);return{sent:true};
  }
- async walkTo({areaId,areaGeneration,position,run=true}){
-  const actor=this.controlledActor(areaId,areaGeneration),{id}=actor;
-  // Client initializer1407fb4b2 zeroes sequence2d2/last-sent2d3. Ground
-  // input1406f3650 increments the BYTE before calling the packet sender.
-  const sequence=((this.movementSequences.get(id)??0)+1)&255;
-  const packet=walkToWaypointRequest({areaId,position,sequence,run:waypointRuns(actor,run),clientPath:false,fractional:0});
-  // No client-computed path is advertised: authoritative updates own motion.
-  // Sequence is presentation/request state, never a new object identity.
-  this.movementSequences.set(id,sequence);await this.peer.sendGameMessage(packet);return{sequence};
+ async walkTo({areaId,areaGeneration,position,run=true,sequence:providedSequence,sequenceOwner,clientPath=false,fractional=0}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+  if(this.stockMovementSequence&&typeof clientPath!=='boolean')throw new Error('Invalid native waypoint request');
+  const packet=walkToWaypointRequest({areaId,position,sequence,run:waypointRuns(actor,run),clientPath:this.stockMovementSequence&&clientPath,fractional:this.stockMovementSequence?fractional:0});
+  this.rememberMovementSequence(actor,sequence);
+  await this.peer.sendGameMessage(packet);return{sequence};
  }
- async keyboardMove({areaId,areaGeneration,actorId,operation,position,heading,flags,transmit=true}){
+ async walkGroup({areaId,areaGeneration,position,run=false,selectionIds,sequence:providedSequence,sequenceOwner,fractional=0,targetId=OBJECT_INVALID}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(!this.stockMovementSequence||!Array.isArray(selectionIds)||!selectionIds.length||
+   !selectionIds.every(id=>Number.isInteger(id)&&id>=0&&id<=0xffffffff))
+   throw new Error('Native group movement requires current selected objects');
+  const sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+  const dm=this.world.gameMasterPermission?.permission===1&&this.#hasAdmittedDmRole();
+  const recipients=selectionIds.filter(id=>{
+   const target=this.world.registry.get(id);
+   if(target?.objectType!==5||target.areaId!==areaId||target.replicationRemoved||target.destroyed)return false;
+   const takesCommands=target.replicated?.takesCommands;
+   return takesCommands===true||takesCommands===undefined&&dm;
+  });
+  const packet=groupWaypointRequest({areaId,position,run,sequence,fractional,targetId,recipients});
+  await this.peer.sendGameMessage(packet);return{sent:true,sequence};
+ }
+ async keyboardMove({areaId,areaGeneration,actorId,operation,position,heading,flags,transmit=true,sequence:providedSequence,sequenceOwner}){
   const actor=this.controlledActor(areaId,areaGeneration);
   if(actor.id!==actorId)throw new Error('Keyboard input belongs to an old controlled creature');
   let packet,sequence;
   if(operation==='drive'){
    if(typeof transmit!=='boolean')throw new Error('Invalid native drive transmission flag');
-   sequence=((this.movementSequences.get(actor.id)??0)+1)&255;
-   packet=driveControlRequest({areaId,position,heading,flags,sequence});this.movementSequences.set(actor.id,sequence);
+   if(this.stockMovementSequence&&!transmit)throw new Error('Native local drive previews reserve movement without transport');
+   sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   const request={areaId,position,heading,flags,sequence};
+   if(!transmit){
+    validateDriveControlRequest(request);
+    this.rememberMovementSequence(actor,sequence);
+    return{sent:false,sequence};
+   }
+   packet=driveControlRequest(request);
+   this.rememberMovementSequence(actor,sequence);
+  }else if(operation==='ready-waypoint'&&this.stockMovementSequence){
+   sequence=this.movementSequenceFor(actor,providedSequence,sequenceOwner);
+   packet=walkToWaypointRequest({areaId,position,sequence,run:false});
   }else if(operation==='stop')packet=abortDriveRequest();
   else if(operation==='turn')packet=driveOrientationRequest({orientation:position});
   else throw new Error('Invalid native keyboard operation');
-  if(operation!=='drive'||transmit)await this.peer.sendGameMessage(packet);return{sent:operation!=='drive'||transmit,...(sequence===undefined?{}:{sequence})};
+  await this.peer.sendGameMessage(packet);return{sent:true,...(sequence===undefined?{}:{sequence})};
  }
  exportCharacter(){
   if(this.closed||!['playing','area-loading'].includes(this.phase)||!this.characterConfirmed||!this.persistCharacter)throw new Error('Native character export is unavailable');

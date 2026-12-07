@@ -13,6 +13,9 @@ const DriveProfile=preload("res://systems/native_render/frame_profile.gd")
 const PreviewArithmetic=preload("res://systems/native_render/drive_preview_arithmetic.gd")
 const HeightIndex=preload("res://systems/native_render/drive_height_index.gd")
 const TerrainSurface=preload("res://systems/native_render/terrain_surface.gd")
+const StockWorldDrive = preload("stock_world_drive.gd")
+const StockCreature = preload("stock_creature_segment.gd")
+const StockObject = preload("../native_data/native_object_drive_surface.gd")
 const MOTION_PAD:=2.0 # Conservative broadphase slack; exact circles stay current.
 const EMPTY_MODEL_BOUNDS: Array=[] # Read-only fallback; no query mutates states.
 const HEIGHT_PLAN_MAX_FACES:=250000
@@ -20,6 +23,7 @@ const PREVIEW_WORKER_MAX_TILES:=128
 const PREVIEW_WORKER_MAX_FACES:=12000
 const PREVIEW_WORKER_CACHE_MAX_TILES:=512
 const PREVIEW_WORKER_CACHE_MAX_FACES:=48000
+const PLACED_REFRESH_LIMIT:=32
 var world
 var assets
 var tables: Dictionary={}
@@ -36,6 +40,23 @@ var creature_ids: Dictionary={}
 var model_users: Dictionary={}
 var model_bounds: Dictionary={}
 var model_versions: Dictionary={}
+var model_footprints: Dictionary={}
+var _stock_world_drive := StockWorldDrive.new()
+var _stock_creature_slots: Dictionary = {}
+var _stock_creature_order: Array[Dictionary] = []
+var _stock_creature_cursor := -1
+var _stock_creature_dirty := true
+var _stock_placed := Spatial.new()
+var _stock_placed_ticket: Dictionary = {}
+var _stock_placed_errors: Dictionary = {}
+var _stock_placed_revision := 0
+var _stock_enabled := false
+var _stock_area_query: Callable
+var _placed_spatial:=Spatial.new()
+var _placed_ticket: Dictionary={}
+var _placed_revision:=0
+var _placed_model_refresh: Dictionary={}
+var _placed_uncertain: Dictionary={}
 var static_groups: Dictionary={}
 var dirty_groups: Dictionary={}
 var static_group_cell_size:=0
@@ -49,6 +70,7 @@ var publication_revision:=0
 var source_serial:=0
 var next_order:=0
 var sources_synchronized:=false
+var _motion_resync_pending:=false
 var retained_flat_control:=false # Diagnostic comparison only; same narrow phase.
 var _received_full: Dictionary={}
 var _height_plan_worker: Thread
@@ -195,6 +217,7 @@ func deny(reason: String,from: Vector3,to: Vector3) -> bool:
 	stats.blocked+=1; stats.reasons[reason]=int(stats.reasons.get(reason,0))+1
 	stats.last_blocked={"reason":reason,"from":[from.x,from.y,from.z],"to":[to.x,to.y,to.z]}; return false
 func configure(owner,source,cache_path: String) -> void:
+	enable_stock_clearance_candidate()
 	world=owner; assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(source); assets.cache_directory=cache_path
 	assets.completed.connect(prepared)
 	ensure_spatial_scope();set_process(false)
@@ -215,7 +238,7 @@ func prepared(id: int,result: Dictionary) -> void:
 	else: publish_model(str(job.model),result.value); stats.models+=1
 func ready() -> bool:
 	var available: bool=not closed and sources_synchronized and source_errors.is_empty() and tables.size()==4 and not spatial_ticket.is_empty() and is_instance_valid(world) and is_instance_valid(world.surface) and world.surface.ready()
-	if available:_prepare_height_plan(world.surface)
+	if available and not _stock_enabled:_prepare_height_plan(world.surface)
 	return available
 func _process(_delta: float) -> void:
 	var began:=preload("res://systems/native_render/frame_profile.gd").begin()
@@ -226,18 +249,26 @@ func _process(_delta: float) -> void:
 			if not wanted_models.has(key):continue
 			var spec: Dictionary=wanted_models[key];wanted_models.erase(key)
 			demand(spec)
-	if model_queue.is_empty():set_process(false)
+	_refresh_placed_models()
+	if model_queue.is_empty() and _placed_model_refresh.is_empty():set_process(false)
 	preload("res://systems/native_render/frame_profile.gd").finish("callback_drive_geometry",began)
 func ensure_spatial_scope()->bool:
 	if closed or not is_instance_valid(world) or int(world.generation)<0 or int(world.area_id)<0:return false
 	var scope: Array=[world.get_instance_id(),int(world.generation),int(world.area_id)]
 	if spatial_ticket.get("scope",[])==scope and spatial.snapshot().active:return true
 	spatial_ticket=spatial.begin(scope)
+	_placed_ticket=_placed_spatial.begin(scope)
+	if _stock_enabled:
+		_stock_placed_ticket = _stock_placed.begin(scope)
+		_stock_placed_errors.clear()
+	_placed_model_refresh.clear();_placed_uncertain.clear()
 	invalidate_preview_geometry()
 	_worker_surface_cache={}
+	_reset_stock_creatures()
 	source_rows.clear();source_errors.clear();creature_ids.clear();model_users.clear();objects.clear();wanted_models.clear();model_queue.clear();pending_models.clear();static_groups.clear();dirty_groups.clear();source_batch=false
 	clear_static_group_grid()
 	next_order=0;sources_synchronized=false
+	_motion_resync_pending=false
 	return bool(spatial_ticket.get("ready",false))
 static func received_lifetime(value: Variant)->int:
 	if (value is int or value is float) and is_finite(float(value)) and float(value)>0 and float(value)<=9007199254740991.0 and float(value)==floor(float(value)):return int(value)
@@ -260,6 +291,7 @@ func sync_full()->void:
 		if not present.has(id):source_errors.erase(id)
 	end_source_batch()
 	next_order=order;sources_synchronized=true
+	_motion_resync_pending=false
 func sync_delta(changed: Array,removed: Array)->void:
 	invalidate_preview_geometry()
 	if not ensure_spatial_scope():return
@@ -267,11 +299,42 @@ func sync_delta(changed: Array,removed: Array)->void:
 	for object in changed:
 		var id:=int(object.id)
 		if not world.desired.has(id):forget_source(id);continue
+		var next: Dictionary=world.desired[id].object
+		if object.has("rawMotionRevision") and retain_mirrored_creature_source(id,next):continue
 		var order: int=source_rows[id].order if source_rows.has(id) else next_order
 		if not source_rows.has(id):next_order+=1
-		sync_source(id,world.desired[id].object,order)
+		sync_source(id,next,order)
 	flush_group_bounds()
 	sources_synchronized=true
+
+func retain_mirrored_creature_source(id: int,object: Dictionary)->bool:
+	if not sources_synchronized or source_batch or _motion_resync_pending or tables.size()!=4 \
+		or int(object.get("objectType",0))!=5 or int(object.get("areaId",-1))!=int(world.area_id) \
+		or object.get("replicationRemoved",false) or source_errors.has(id) or not creature_ids.has(id):
+		return false
+	var binding: Dictionary=source_rows[id]
+	if binding.source_type!=5 or binding.witness_source!="received" or binding.get("invalid_source",false) \
+		or not binding.published or binding.new_lifetime or binding.get("withdrawn",false):
+		return false
+	var native:=received_lifetime(object.get("nativeLifetime"))
+	var disclosure:=received_lifetime(object.get("clientKnownLifetime"))
+	if native<0 or disclosure<0 or binding.witness[0]!=native or binding.witness[1]!=disclosure \
+		or int(binding.object.get("appearance",{}).get("appearance",-1))!=int(object.get("appearance",{}).get("appearance",-1)):
+		return false
+	var live: Dictionary=world.motion.objects.get(id,{})
+	if live.is_empty():return false
+	var point:=Vector2(live.render.x,live.render.y)
+	var center: Variant=binding.get("index_center")
+	var dimensions: Variant=binding.get("dimensions")
+	if binding.get("point")!=point or not center is Vector2 or not dimensions is Vector2 \
+		or binding.get("published_order")!=binding.order or binding.get("published_radius")!=dimensions.x \
+		or absf(point.x-center.x)>MOTION_PAD or absf(point.y-center.y)>MOTION_PAD:
+		return false
+	# Creature queries use the already published center and radius. Keep the
+	# canonical raw row current so the next source/table refresh sees it.
+	binding.object=object
+	return true
+
 func forget_source(id: int)->void:
 	invalidate_preview_geometry()
 	source_errors.erase(id)
@@ -281,7 +344,8 @@ func forget_source(id: int)->void:
 	spatial.remove(spatial_ticket,id,binding.witness,bump_revision())
 	var key:=str(binding.get("model_key",""))
 	if model_users.has(key):model_users[key].erase(id)
-	source_rows.erase(id);creature_ids.erase(id);objects.erase(id)
+	if creature_ids.erase(id): _stock_creature_dirty = true
+	source_rows.erase(id);objects.erase(id)
 func sync_source(id: int,object: Dictionary,order: int)->void:
 	invalidate_preview_geometry()
 	if int(object.get("objectType",0)) not in [5,9,10] or object.get("replicationRemoved",false):forget_source(id);return
@@ -312,8 +376,12 @@ func sync_source(id: int,object: Dictionary,order: int)->void:
 	var binding: Dictionary=previous if not previous.is_empty() else {"id":id,"witness":witness,"witness_source":witness_source,"new_lifetime":true,"model_key":"","published":false}
 	binding.object=object;binding.order=order;binding.invalid_source=false;binding.source_type=int(object.objectType)
 	source_rows[id]=binding
-	if int(object.objectType)==5:creature_ids[id]=true
-	else:creature_ids.erase(id)
+	if int(object.objectType) == 5:
+		if not creature_ids.has(id) or int(binding.get("published_order", -1)) != order:
+			_stock_creature_dirty = true
+		creature_ids[id] = true
+	elif creature_ids.erase(id):
+		_stock_creature_dirty = true
 	if tables.size()==4:refresh_source(id)
 func dimensions_for(object: Dictionary)->Vector2:
 	var data:=row("appearance",int(object.get("appearance",{}).get("appearance",-1)))
@@ -323,6 +391,7 @@ func reindex_sources()->void:
 	begin_source_batch()
 	for id in source_rows.keys():refresh_source(int(id))
 	end_source_batch()
+	_motion_resync_pending=false
 func refresh_source(id: int)->void:
 	invalidate_preview_geometry()
 	if not source_rows.has(id) or tables.size()!=4:return
@@ -337,7 +406,8 @@ func refresh_source(id: int)->void:
 	if previous_key!=key:
 		if model_users.has(previous_key):model_users[previous_key].erase(id)
 		objects.erase(id)
-	binding.spec=spec;binding.model_key=key;binding.pose=Objects.pose(object)
+	binding.spec=spec;binding.model_key=key
+	binding.pose = StockObject.placement(object) if _stock_enabled else Objects.pose(object)
 	if not key.is_empty():
 		if not model_users.has(key):model_users[key]={}
 		model_users[key][id]=true
@@ -359,9 +429,23 @@ func sync_motion_id(id: int)->void:
 		if absf(point.x-center.x)<=MOTION_PAD and absf(point.y-center.y)<=MOTION_PAD:return
 	binding.published_radius=dimensions.x;binding.index_center=point
 	var result:=spatial.upsert_creature(spatial_ticket,id,binding.witness,bump_revision(),point,dimensions.x+MOTION_PAD,bool(binding.new_lifetime),int(binding.order))
+	if not binding.get("published", false): _stock_creature_dirty = true
 	finish_publication(binding,result)
+func sync_motion_ids(changed_ids: PackedInt64Array)->void:
+	if closed:return
+	if not sources_synchronized:
+		# A staged snapshot can suspend publication across multiple motion ticks.
+		# Its earlier bindings may need a refresh when the snapshot completes.
+		_motion_resync_pending=_motion_resync_pending or not changed_ids.is_empty()
+		return
+	if _motion_resync_pending:
+		sync_motion()
+		return
+	for id in changed_ids:sync_motion_id(id)
+
 func sync_motion()->void:
 	if closed or not sources_synchronized:return
+	_motion_resync_pending=false
 	for id in creature_ids:sync_motion_id(int(id))
 func queue_model(spec: Dictionary)->void:
 	var key:=str(spec.model)+(":door" if spec.door else ":placeable")
@@ -371,17 +455,22 @@ func queue_model(spec: Dictionary)->void:
 func publish_model(key: String,value: Dictionary)->void:
 	invalidate_preview_geometry()
 	if closed or spatial_ticket.is_empty() or not spatial.snapshot().active:return
-	models[key]=value;model_bounds.erase(key);pending_models.erase(key)
+	models[key]=value;model_bounds.erase(key);model_footprints.erase(key);pending_models.erase(key)
 	model_versions[key]=int(model_versions.get(key,0))+1
-	cache_model_bounds(key)
+	if not _stock_enabled: cache_model_bounds(key)
 	if static_group_grid!=null and static_groups.has(key):publish_static_group_bounds(key,static_groups[key])
-	# Per-model data only. Source centers stay indexed across resource arrival;
-	# known footprint inflation changes immediately without N user transforms.
+	# The grouped index reflects model arrival immediately. Spread placed-bound
+	# transforms across process callbacks if many instances share this model.
+	if model_users.has(key) and not model_users[key].is_empty():
+		_placed_model_refresh[key]={"ids":model_users[key].keys(),"next":0}
+		set_process(true)
 func cache_model_bounds(key: String)->void:
 	if model_bounds.has(key):return
 	var result: Array=[]
 	var model: Dictionary=models.get(key,{})
 	if model.is_empty() or model.has("error"):return
+	var footprint:=0.0
+	var valid:=true
 	for state in model.get("states",[]):
 		if state.faces.is_empty():result.append({"empty":true});continue
 		var minimum:=Vector3(INF,INF,INF)
@@ -389,9 +478,14 @@ func cache_model_bounds(key: String)->void:
 		for point: Vector3 in state.vertices:minimum=minimum.min(point);maximum=maximum.max(point)
 		if minimum.is_finite() and maximum.is_finite():
 			var x:=maxf(absf(minimum.x),absf(maximum.x));var y:=maxf(absf(minimum.y),absf(maximum.y))
-			result.append({"min":minimum,"max":maximum,"radius":sqrt(x*x+y*y)})
-		else:result.append({"pending":true})
+			var radius:=sqrt(x*x+y*y)
+			result.append({"min":minimum,"max":maximum,"radius":radius})
+			footprint=maxf(footprint,radius)
+		else:
+			result.append({"pending":true})
+			valid=false
 	model_bounds[key]=result
+	if valid:model_footprints[key]=footprint
 func world_bounds(local: Dictionary,pose: Dictionary)->Dictionary:
 	var minimum:=Vector3(INF,INF,INF)
 	var maximum:=Vector3(-INF,-INF,-INF)
@@ -410,12 +504,16 @@ func withdraw_binding(binding: Dictionary)->void:
 	invalidate_preview_geometry()
 	if binding.get("withdrawn",false) and binding.get("published_order")==binding.order:return
 	var result:=spatial.withdraw(spatial_ticket,int(binding.id),binding.witness,bump_revision(),bool(binding.new_lifetime),int(binding.order))
+	if binding.get("source_type") == 5: _stock_creature_dirty = true
 	finish_publication(binding,result);binding.published=false;binding.withdrawn=bool(result.get("accepted",false))
 func finish_publication(binding: Dictionary,result: Dictionary)->void:
 	invalidate_preview_geometry()
 	if not result.get("accepted",false):source_errors[int(binding.id)]=str(result.get("reason","Spatial publication failed"));binding.published=false;return
 	source_errors.erase(int(binding.id));binding.new_lifetime=false;binding.published=true;binding.withdrawn=false;binding.published_order=binding.order
 func publish_binding(binding: Dictionary)->void:
+	if _stock_enabled:
+		_sync_stock_binding(binding)
+		return
 	invalidate_preview_geometry()
 	if binding.get("invalid_source",false):return
 	if binding.pose.is_empty() or binding.spec.is_empty():leave_static_group(binding,false);return
@@ -425,10 +523,85 @@ func publish_binding(binding: Dictionary)->void:
 	var position: Vector3=binding.pose.position
 	var point:=Vector3(position.x,-position.z,0)
 	var signature: Array=[key,point,binding.order]
-	if binding.get("anchor_signature",[])==signature and binding.get("published",false):return
+	if binding.get("anchor_signature",[])==signature and binding.get("published",false):
+		_sync_placed_binding(binding)
+		return
 	var result: Dictionary=group.index.upsert_shape(group.ticket,int(binding.id),binding.witness,bump_revision(),"static",point,point,true,int(binding.order))
 	finish_publication(binding,result);binding.group_key=key;binding.anchor_signature=signature;dirty_groups[key]=true
 	binding.point=Vector2(point.x,point.y)
+	binding.placed_anchor=group.index.published_row(group.ticket,int(binding.id))
+	_sync_placed_binding(binding)
+func _refresh_placed_models() -> void:
+	var remaining:=PLACED_REFRESH_LIMIT
+	while remaining>0 and not _placed_model_refresh.is_empty():
+		var key: String
+		for model_key in _placed_model_refresh:
+			key=model_key
+			break
+		var batch: Dictionary=_placed_model_refresh[key]
+		while remaining>0 and int(batch.next)<batch.ids.size():
+			var id:=int(batch.ids[batch.next])
+			batch.next+=1
+			remaining-=1
+			var binding: Dictionary=source_rows.get(id,{})
+			if binding.get("group_key","") != key:
+				continue
+			if _stock_enabled: _sync_stock_binding(binding)
+			else: _sync_placed_binding(binding)
+		if int(batch.next)==batch.ids.size():_placed_model_refresh.erase(key)
+
+func _sync_placed_binding(binding: Dictionary) -> void:
+	var id:=int(binding.id)
+	var key: String=binding.group_key
+	var anchor: Dictionary=binding.get("placed_anchor",{})
+	if anchor.is_empty() or not binding.published:
+		_placed_uncertain[id]=true
+		return
+	var index:=int(binding.spec.state) if binding.spec.door else 0
+	var version:=int(model_versions.get(key,0))
+	var signature: Array=[key,anchor.revision,version,index,binding.pose.position,binding.pose.rotation]
+	if binding.get("placed_signature",[])==signature:return
+	var model: Dictionary=models.get(key,{})
+	var pending:=model.is_empty() or model.has("error")
+	var bounds: Dictionary={}
+	if not pending:
+		# The original rejects a query if any state for a populated group
+		# has invalid bounds, even when that group is far away.
+		if not model_footprints.has(key):
+			_placed_uncertain[id]=true
+			return
+		var states: Array=model_bounds[key]
+		if index<0 or index>=states.size() or states[index].get("empty",false):
+			_remove_placed_binding(binding,false)
+			binding.placed_signature=signature
+			return
+		var bounds_signature: Array=[key,version,index,binding.pose.position,binding.pose.rotation]
+		if binding.get("bounds_signature",[])!=bounds_signature:
+			binding.world_bounds=world_bounds(states[index],binding.pose)
+			binding.bounds_signature=bounds_signature
+		bounds=binding.world_bounds
+	_placed_revision+=1
+	var result:=_placed_spatial.upsert_pending(_placed_ticket,id,binding.witness,_placed_revision,binding.point,true,binding.order) if pending else _placed_spatial.upsert_shape(_placed_ticket,id,binding.witness,_placed_revision,"static",bounds.min,bounds.max,true,binding.order)
+	if not result.accepted:
+		_placed_uncertain[id]=true
+		return
+	_placed_uncertain.erase(id)
+	# Keep the anchor publication so grouped and direct candidates share the
+	# original group order, sequence, witness, revision and source order.
+	binding.placed_signature=signature
+	binding.placed_row=anchor.duplicate()
+	if pending:binding.placed_row.kind="pending"
+	binding.placed_group_order=static_groups[key].order
+
+func _remove_placed_binding(binding: Dictionary,retired: bool) -> void:
+	var id:=int(binding.id)
+	_placed_uncertain.erase(id)
+	if not binding.has("placed_row"):return
+	_placed_revision+=1
+	if retired:_placed_spatial.remove(_placed_ticket,id,binding.witness,_placed_revision)
+	else:_placed_spatial.withdraw(_placed_ticket,id,binding.witness,_placed_revision)
+	binding.erase("placed_row")
+
 func static_group(key: String)->Dictionary:
 	if static_groups.has(key):return static_groups[key]
 	var index:=Spatial.new()
@@ -437,6 +610,9 @@ func static_group(key: String)->Dictionary:
 	static_groups[key]=group;return group
 func leave_static_group(binding: Dictionary,retired: bool)->void:
 	invalidate_preview_geometry()
+	_remove_placed_binding(binding,retired)
+	_remove_stock_object(binding, retired)
+	binding.erase("placed_anchor");binding.erase("placed_signature")
 	var key:=str(binding.get("group_key",""))
 	if static_groups.has(key):
 		var group: Dictionary=static_groups[key]
@@ -525,7 +701,15 @@ func retire_index()->void:
 	invalidate_preview_geometry()
 	_worker_surface_cache={}
 	if not spatial_ticket.is_empty():spatial.clear(spatial_ticket)
+	if not _placed_ticket.is_empty():_placed_spatial.clear(_placed_ticket)
+	if not _stock_placed_ticket.is_empty():
+		_stock_placed.clear(_stock_placed_ticket)
+		_stock_placed_ticket = {}
+	_stock_placed_errors.clear()
+	_placed_ticket={};_placed_model_refresh.clear();_placed_uncertain.clear()
 	spatial_ticket={};sources_synchronized=false
+	_motion_resync_pending=false
+	_reset_stock_creatures()
 	source_rows.clear();source_errors.clear();creature_ids.clear();model_users.clear();wanted_models.clear();model_queue.clear();static_groups.clear();dirty_groups.clear();source_batch=false;set_process(false)
 	clear_static_group_grid()
 func row(table: String,index: int) -> Dictionary:
@@ -604,6 +788,13 @@ func preview_geometry_current(ticket: Dictionary,id: int,witness: Array,revision
 static func preview_inside(point: Vector3,minimum: Vector3,maximum: Vector3)->bool:
 	return point.is_finite() and point.x>=minimum.x and point.x<=maximum.x and point.y>=minimum.y and point.y<=maximum.y
 func query_preview(id: int,from: Vector3,target: Vector3,render: Vector3,radius_override: float=-1)->Callable:
+	if _stock_enabled:
+		var stock_query := query(id, radius_override)
+		if not stock_query.is_valid(): return Callable()
+		return func(start: Vector3, end: Vector3) -> bool:
+			preview_stats.probes += 1
+			DriveProfile.count("count_drive_preview_probes", 1)
+			return stock_query.call(start, end)
 	# Capture exactly the ordinary query's dimensions/ticket/witness. The first
 	# probe is the original unrestricted call; free movement prepares no envelope.
 	if not ready() or not source_rows.has(id):return Callable()
@@ -614,7 +805,7 @@ func query_preview(id: int,from: Vector3,target: Vector3,render: Vector3,radius_
 		preview_stats.probes+=1;DriveProfile.count("count_drive_preview_probes",1)
 		if transaction.initial:
 			transaction.initial=false;preview_stats.initial_clears+=1;DriveProfile.count("count_drive_preview_initial_clears",1)
-			return indexed_clear(ticket,id,witness,a,b,radius,dims.y if radius_override<0 else radius_override,radius_override<0)
+			return indexed_clear(ticket,id,witness,a,b,radius,dims.y if radius_override<0 else radius_override,radius_override<0,true)
 		if not transaction.attempted:
 			transaction.attempted=true
 			transaction.view=prepare_preview_view(ticket,id,witness,from,target,render,radius,radius_override<0)
@@ -623,7 +814,7 @@ func query_preview(id: int,from: Vector3,target: Vector3,render: Vector3,radius_
 			preview_stats.reused_clears+=1;DriveProfile.count("count_drive_preview_reused_clears",1)
 			return clear(a,b,radius,dims.y if radius_override<0 else radius_override,view.geometry.obstacles,view.geometry.creatures,view.geometry.pending,view.arithmetic,view.height_index)
 		preview_stats.fallback_clears+=1;DriveProfile.count("count_drive_preview_fallback_clears",1)
-		return indexed_clear(ticket,id,witness,a,b,radius,dims.y if radius_override<0 else radius_override,radius_override<0)
+		return indexed_clear(ticket,id,witness,a,b,radius,dims.y if radius_override<0 else radius_override,radius_override<0,true)
 
 # Snapshot only the blocked, multi-probe case. The first clearance stays on
 # the owner thread, preserving its exact unrestricted query and immediate free
@@ -644,6 +835,7 @@ func _preview_worker_surface_cache(surface,definition: Dictionary,width: int,hei
 	return cache
 
 func prepare_worker_preview(id: int,from: Vector3,target: Vector3,render: Vector3,radius_override: float=-1)->Dictionary:
+	if _stock_enabled: return {}
 	if not ready() or not source_rows.has(id):return {}
 	var began:=Time.get_ticks_usec()
 	var dims:=dimensions(id);var radius:=dims.x if radius_override<0 else radius_override
@@ -744,7 +936,7 @@ func prepare_preview_view(ticket: Dictionary,id: int,witness: Array,from: Vector
 	if not minimum.is_finite() or not maximum.is_finite():return {}
 	# These are the actual float32 synthetic query endpoints. The containment
 	# test uses precisely these bounds, including any outward/inward rounding.
-	var began:=DriveProfile.begin();var geometry:=collect_preview_geometry(ticket,id,minimum,maximum,radius,include_creatures)
+	var began:=DriveProfile.begin();var geometry:=collect_preview_geometry(ticket,id,minimum,maximum,radius,include_creatures,true)
 	DriveProfile.finish("drive_preview_collection",began);DriveProfile.count("count_drive_preview_collections",1)
 	preview_stats.collections+=1
 	if not geometry.get("ready",false) or not preview_geometry_current(ticket,id,witness,revision,published,frame):
@@ -757,13 +949,13 @@ func prepare_preview_view(ticket: Dictionary,id: int,witness: Array,from: Vector
 		height_index=HeightIndex.new()
 		if not height_index.configure(world.surface):height_index=null
 	return {"minimum":minimum,"maximum":maximum,"revision":revision,"published":published,"frame":frame,"geometry":geometry,"arithmetic":arithmetic,"height_index":height_index}
-func collect_preview_geometry(ticket: Dictionary,id: int,minimum: Vector3,maximum: Vector3,radius: float,include_creatures: bool)->Dictionary:
+func collect_preview_geometry(ticket: Dictionary,id: int,minimum: Vector3,maximum: Vector3,radius: float,include_creatures: bool,keyboard: bool=false)->Dictionary:
 	var phase_began:=DriveProfile.begin()
 	var candidates:=spatial.query_flat_control(ticket,minimum,maximum,radius,id,include_creatures) if retained_flat_control else spatial.query(ticket,minimum,maximum,radius,id,include_creatures)
 	DriveProfile.finish("drive_dynamic_query_ms",phase_began)
 	if not candidates.ready:return {"ready":false}
 	phase_began=DriveProfile.begin()
-	var statics:=static_candidates(minimum,maximum,radius,id)
+	var statics:=_placed_candidates(minimum,maximum,radius,id) if keyboard else static_candidates(minimum,maximum,radius,id)
 	DriveProfile.finish("drive_static_query_ms",phase_began)
 	if not statics.ready:return {"ready":false}
 	phase_began=DriveProfile.begin()
@@ -799,11 +991,255 @@ func query(id: int,radius_override: float=-1) -> Callable:
 	var witness: Array=source_rows[id].witness.duplicate()
 	return func(from: Vector3,to: Vector3):
 		return indexed_clear(ticket,id,witness,from,to,radius,dims.y if radius_override<0 else radius_override,radius_override<0)
-func indexed_clear(ticket: Dictionary,id: int,witness: Array,from: Vector3,to: Vector3,radius: float,height: float,include_creatures: bool)->bool:
+func indexed_clear(ticket: Dictionary,id: int,witness: Array,from: Vector3,to: Vector3,radius: float,height: float,include_creatures: bool,keyboard: bool=false)->bool:
 	if not ready() or ticket!=spatial_ticket or not source_rows.has(id) or source_rows[id].witness!=witness:return false
-	var geometry:=collect_preview_geometry(ticket,id,from,to,radius,include_creatures)
+	if _stock_enabled:
+		var result := _stock_indexed_clear(id, from, to, radius, height, include_creatures)
+		if result == 1:
+			return true
+		return deny("stock_geometry_pending" if result < 0 else "stock_collision", from, to)
+	var geometry:=collect_preview_geometry(ticket,id,from,to,radius,include_creatures,keyboard)
 	if not geometry.ready:return false
 	return clear(from,to,radius,height,geometry.obstacles,geometry.creatures,geometry.pending)
+func enable_stock_clearance_candidate() -> void:
+	if _stock_enabled:
+		return
+	_stock_enabled = true
+	set_stock_area_candidate_query(_stock_area_candidates)
+	if spatial_ticket.is_empty():
+		return
+	_stock_placed_ticket = _stock_placed.begin(spatial_ticket.scope)
+	for binding: Dictionary in source_rows.values():
+		if binding.source_type in [9,10]:
+			leave_static_group(binding, false)
+			refresh_source(int(binding.id))
+	flush_group_bounds()
+
+func uses_stock_clearance() -> bool:
+	return _stock_enabled
+
+func _sync_stock_binding(binding: Dictionary) -> void:
+	if binding.get("invalid_source", false):
+		return
+	if binding.spec.is_empty() or binding.pose.is_empty():
+		_remove_stock_object(binding, false)
+		binding.group_key = ""
+		return
+	var key: String = binding.model_key
+	var position: Vector3 = binding.pose.position
+	binding.point = Vector2(position.x, position.y)
+	binding.group_key = key
+	var state: int = binding.spec.state if binding.spec.door else 0
+	_publish_stock_object(binding, key, state, int(model_versions.get(key, 0)))
+
+func _publish_stock_object(binding: Dictionary, key: String, state: int, version: int) -> void:
+	if not _stock_enabled or _stock_placed_ticket.is_empty():
+		return
+	var signature: Array = [key,version,state,binding.pose.position,binding.pose.orientation,binding.order]
+	if binding.get("stock_shape_signature") == signature:
+		return
+	var id: int = binding.id
+	var model: Dictionary = models.get(key, {})
+	var pending := model.is_empty() or model.has("error")
+	var shape: Dictionary = {}
+	if not pending:
+		shape = StockObject.door(model, binding.pose, state) if binding.spec.door else StockObject.placeable(model, binding.pose)
+	if shape.is_empty() and not pending:
+		_remove_stock_object(binding, false)
+		binding.stock_shape_signature = signature
+		binding.published = true
+		return
+	_stock_placed_revision += 1
+	var result: Dictionary
+	if pending:
+		result = _stock_placed.upsert_pending(_stock_placed_ticket, id, binding.witness, _stock_placed_revision, binding.point, true, binding.order)
+	else:
+		var kind := "dwk" if binding.spec.door else "pwk"
+		result = _stock_placed.upsert_shape(_stock_placed_ticket, id, binding.witness, _stock_placed_revision, kind, shape.min, shape.max, true, binding.order)
+	if not bool(result.get("accepted",false)):
+		_stock_placed_errors[id] = true
+		return
+	_stock_placed_errors.erase(id)
+	binding.published = true
+	binding.stock_shape = shape
+	binding.stock_shape_signature = signature
+
+func _remove_stock_object(binding: Dictionary, retired: bool) -> void:
+	_stock_placed_errors.erase(int(binding.id))
+	binding.erase("stock_shape_signature")
+	if not binding.has("stock_shape"):
+		return
+	_stock_placed_revision += 1
+	if retired:
+		_stock_placed.remove(_stock_placed_ticket, int(binding.id), binding.witness, _stock_placed_revision)
+	else:
+		_stock_placed.withdraw(_stock_placed_ticket, int(binding.id), binding.witness, _stock_placed_revision)
+	binding.erase("stock_shape")
+
+func _stock_area_candidates(minimum: Vector3, maximum: Vector3) -> Dictionary:
+	if not _stock_placed_errors.is_empty() or not _placed_model_refresh.is_empty():
+		return {"ready":false}
+	var selected := _stock_placed.query(_stock_placed_ticket, minimum, maximum, 0.0, -1, false, Vector2(minimum.z,maximum.z))
+	if not selected.ready:
+		return {"ready":false}
+	DriveProfile.count("count_drive_stock_area_blocker_nodes", int(selected.visited_nodes))
+	DriveProfile.count("count_drive_stock_area_blocker_leaves", int(selected.tested_leaves))
+	var placeables: Array[Dictionary] = []
+	var doors: Array[Dictionary] = []
+	for row in selected.rows:
+		var binding: Dictionary = source_rows.get(int(row.id),{})
+		if binding.is_empty() or binding.witness != row.witness or row.kind == "pending":
+			return {"ready":false}
+		if row.kind == "dwk":
+			doors.append(binding.stock_shape)
+		else:
+			placeables.append(binding.stock_shape)
+	return {"ready":true,"placeables":placeables,"doors":doors}
+
+func set_stock_area_candidate_query(query: Callable) -> void:
+	_stock_area_query = query
+	_stock_world_drive.configure(query, _stock_creature_clearance)
+
+func stock_repair_epoch() -> int:
+	if not _stock_enabled or not ready() or source_batch or _motion_resync_pending \
+			or not _stock_placed_errors.is_empty() or not _placed_model_refresh.is_empty():
+		return -1
+	return _stock_placed_revision
+
+func stock_repair_query(id: int) -> Callable:
+	if stock_repair_epoch() < 0 or not source_rows.has(id):
+		return Callable()
+	var ticket := spatial_ticket
+	var witness: Array = source_rows[id].witness
+	return func(from: Vector3, to: Vector3) -> int:
+		if ticket != spatial_ticket or not source_rows.has(id) or source_rows[id].witness != witness:
+			return -1
+		return _stock_indexed_clear(id, from, to, 1.0 / 64, 1.0 / 64, false)
+
+func stock_click_clearance(id: int, from: Vector3, to: Vector3) -> int:
+	if not ready() or not source_rows.has(id):
+		return -1
+	var dims := dimensions(id)
+	return _stock_indexed_clear(id, from, to, dims.x, dims.y, true)
+
+func _stock_indexed_clear(id: int, from: Vector3, to: Vector3, radius: float, height: float, include_creatures: bool) -> int:
+	if not _stock_area_query.is_valid() or not world.surface.has_method("stock_walkable_mesh"):
+		return -1
+	if source_batch or _motion_resync_pending:
+		return -1
+	DriveProfile.count("count_drive_stock_clearance_queries", 1)
+	return _stock_world_drive.clearance(world.surface, id, from, to, radius, height, include_creatures)
+
+func _reset_stock_creatures() -> void:
+	_stock_creature_slots.clear()
+	_stock_creature_order.clear()
+	_stock_creature_cursor = -1
+	_stock_creature_dirty = true
+
+func _refresh_stock_creature_membership() -> void:
+	if not _stock_creature_dirty:
+		return
+	_stock_creature_slots.clear()
+	_stock_creature_order.clear()
+	for id in creature_ids:
+		var binding: Dictionary = source_rows[id]
+		if binding.get("published", false):
+			_stock_creature_order.append(binding)
+	_stock_creature_order.sort_custom(func(a: Dictionary, b: Dictionary): return int(a.order) < int(b.order))
+	for slot in _stock_creature_order.size():
+		_stock_creature_slots[int(_stock_creature_order[slot].id)] = slot
+	_stock_creature_dirty = false
+
+func _stock_creature_clearance(entry: Vector2, exit: Vector2, actor: int, radius: float) -> int:
+	if entry == exit:
+		return 1
+	_refresh_stock_creature_membership()
+	var count := _stock_creature_order.size()
+	if count == 0:
+		return 1
+	var owner: Dictionary = source_rows[actor].object
+	if StockCreature.bypass(owner, actor, false):
+		return 1
+	var segment := StockCreature.prepare(entry, exit, radius)
+	var slope: float = segment.slope
+	var first := (_stock_creature_cursor + 1) % count
+	# A near-vertical segment amplifies roundoff when bounding the stock
+	# projected-X test. Spread the query accordingly before its exact test.
+	var magnitude := maxf(maxf(absf(entry.x), absf(exit.x)), maxf(absf(entry.y), absf(exit.y)))
+	var padding := maxf(magnitude, 1.0) * maxf(absf(slope), 1.0) * 0.000003814697265625
+	var hit := -1
+	if not is_finite(padding) or padding > 10.0:
+		for step in count:
+			var slot := (first + step) % count
+			var binding: Dictionary = _stock_creature_order[slot]
+			if int(binding.id) != actor and StockCreature.blocked(segment, binding.point, float(binding.published_radius)):
+				hit = slot
+				break
+	else:
+		var selected := spatial.query(spatial_ticket, Vector3(entry.x,entry.y,0), Vector3(exit.x,exit.y,0), radius + padding, actor, true, null, false)
+		if not selected.ready:
+			return -1
+		var nearest := count
+		DriveProfile.count("count_drive_stock_creature_candidates", selected.rows.size())
+		for row in selected.rows:
+			var id := int(row.id)
+			if not _stock_creature_slots.has(id):
+				continue
+			var slot: int = _stock_creature_slots[id]
+			var step := (slot - first + count) % count
+			if step >= nearest:
+				continue
+			var binding: Dictionary = _stock_creature_order[slot]
+			if binding.witness != row.witness:
+				return -1
+			if StockCreature.blocked(segment, binding.point, float(binding.published_radius)):
+				nearest = step
+				hit = slot
+	_stock_creature_cursor = hit if hit >= 0 else first
+	return int(hit == -1)
+
+func _placed_candidates(from: Vector3,to: Vector3,radius: float,exclude: int) -> Dictionary:
+	if source_batch or not _received_full.is_empty() or not sources_synchronized or retained_flat_control or not _placed_model_refresh.is_empty() or not _placed_uncertain.is_empty():
+		return static_candidates(from,to,radius,exclude)
+	var selected:=_placed_spatial.query(_placed_ticket,from,to,radius,exclude,false,null,false)
+	if not selected.ready:return static_candidates(from,to,radius,exclude)
+	DriveProfile.count("count_drive_placed_blocker_nodes",int(selected.visited_nodes))
+	DriveProfile.count("count_drive_placed_blocker_leaves",int(selected.tested_leaves))
+	var minimum_x:=minf(from.x,to.x);var maximum_x:=maxf(from.x,to.x)
+	var minimum_y:=minf(from.y,to.y);var maximum_y:=maxf(from.y,to.y)
+	var expansions: Dictionary={}
+	var matched: Array[Dictionary]=[]
+	for row in selected.rows:
+		var binding: Dictionary=source_rows.get(int(row.id),{})
+		if binding.is_empty() or binding.witness!=row.witness or not binding.has("placed_row"):
+			return static_candidates(from,to,radius,exclude)
+		var key: String=binding.group_key
+		if not expansions.has(key):
+			var expansion:=12.0
+			if row.kind!="pending":
+				var footprint: float=model_footprints[key]
+				var bounds: Dictionary=static_groups[key].bounds
+				var magnitude:=maxf(1.0,footprint)
+				magnitude=maxf(magnitude,absf(float(bounds.min_x)));magnitude=maxf(magnitude,absf(float(bounds.min_y)))
+				magnitude=maxf(magnitude,absf(float(bounds.max_x)));magnitude=maxf(magnitude,absf(float(bounds.max_y)))
+				expansion=footprint+radius+magnitude*0.000003814697265625
+			expansions[key]=expansion
+		var expansion: float=expansions[key]
+		var point: Vector2=binding.point
+		# Retain the incumbent center filter for wide padded world bounds.
+		if point.x>maximum_x+expansion or point.x<minimum_x-expansion or point.y>maximum_y+expansion or point.y<minimum_y-expansion:continue
+		matched.append(binding)
+	matched.sort_custom(_placed_before)
+	var rows: Array=[]
+	for binding in matched:rows.append(binding.placed_row)
+	DriveProfile.count("count_drive_placed_blocker_rows",rows.size())
+	return {"ready":true,"rows":rows}
+
+static func _placed_before(a: Dictionary,b: Dictionary) -> bool:
+	if a.placed_group_order!=b.placed_group_order:return int(a.placed_group_order)<int(b.placed_group_order)
+	if a.order!=b.order:return int(a.order)<int(b.order)
+	return int(a.placed_row.sequence)<int(b.placed_row.sequence)
+
 func static_candidates(from: Vector3,to: Vector3,radius: float,exclude: int)->Dictionary:
 	var result:={"ready":true,"rows":[]}
 	var min_x:=minf(from.x,to.x);var max_x:=maxf(from.x,to.x)
@@ -970,7 +1406,9 @@ func snapshot() -> Dictionary:
 	var state:=stats.duplicate(true); state.pending=requests.size(); state.ready=ready() if not closed else false
 	state.spatial=spatial.snapshot();state.source_errors=source_errors.duplicate();state.sources=source_rows.size();state.model_users=model_users.size();state.queued_models=model_queue.size()
 	state.static_groups=static_groups.size();state.static_entries=0;state.static_last_bulk_ms=0.0
+	state.clearance_backend="stock" if _stock_enabled else "control"
 	state.static_group_cell_size=static_group_cell_size
+	state.placed_blockers={"entries":_placed_spatial.snapshot().entries,"refreshing_models":_placed_model_refresh.size(),"uncertain_sources":_placed_uncertain.size()}
 	state.preview_geometry=preview_stats.duplicate()
 	if _worker_surface_cache_enabled:
 		state.preview_worker_surface_cache=_worker_surface_cache_stats.duplicate()
@@ -984,7 +1422,7 @@ func snapshot() -> Dictionary:
 func detach_prepared_data() -> Dictionary:
 	var payload:={"tables":tables.duplicate(),"models":models.duplicate(),"tiles":tiles.duplicate(),"objects":objects.duplicate(),"model_bounds":model_bounds.duplicate()}
 	static_group_grid=null;unresolved_static_groups.clear()
-	tables={}; models={}; tiles={}; objects={};model_bounds={};_worker_surface_cache={}; return payload
+	tables={}; models={}; tiles={}; objects={};model_bounds={};model_footprints={};_worker_surface_cache={}; return payload
 func close() -> void:
 	if closed: return
 	closed=true
@@ -992,5 +1430,5 @@ func close() -> void:
 	_height_plan.clear();_height_plan_source.clear()
 	retire_index()
 	if is_instance_valid(assets): assets.close()
-	requests.clear(); models.clear();model_bounds.clear();model_versions.clear();pending_models.clear();objects.clear(); tiles.clear(); tables.clear(); world=null
+	requests.clear(); models.clear();model_bounds.clear();model_footprints.clear();model_versions.clear();pending_models.clear();objects.clear(); tiles.clear(); tables.clear(); world=null
 func _exit_tree() -> void: close()

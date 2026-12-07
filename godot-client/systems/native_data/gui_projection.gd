@@ -6,8 +6,15 @@ extends RefCounted
 # separate camera/viewport policy, not inferred from a text message.
 const F=preload("res://systems/native_render/particle_math.gd")
 static func screen_down(point: Vector2,height: float) -> Dictionary:
-	if not point.is_finite() or not is_finite(height) or height<=0:return {"ready":false}
-	var native_y:=F.f(F.f(height)-F.f(point.y))
-	var x:=F.cvtt(F.f(F.f(point.x)+F.f(0.5)))
-	var y:=F.cvtt(F.f(native_y+F.f(0.5)))
-	return {"ready":true,"screen":Vector2(x,F.f(F.f(height)-F.f(float(y))))}
+	var screen: Variant=screen_point(point,height)
+	return {"ready":true,"screen":screen} if screen is Vector2 else {"ready":false}
+
+static func screen_point(point: Vector2,height: float) -> Variant:
+	if not point.is_finite() or not is_finite(height) or height<=0:return null
+	var viewport_y:=F.f(height)
+	var native_y:=F.f(viewport_y-point.y)
+	# Vector2 components and 0.5 already use exact native inputs. CVTT
+	# performs the single binary32 conversion of the sum itself.
+	var x:=F.cvtt(point.x+0.5)
+	var y:=F.cvtt(native_y+0.5)
+	return Vector2(x,F.f(viewport_y-F.f(float(y))))

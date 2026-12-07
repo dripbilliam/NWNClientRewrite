@@ -1,12 +1,12 @@
-name: Build and publish research wiki
+name: Build and publish technical wiki
 
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    paths: ['**.md', '**/*.md', 'wiki/**', '.github/workflows/wiki-pages.yml']
+    paths: ['wiki/**', '.github/workflows/wiki-pages.yml']
   pull_request:
-    paths: ['**.md', '**/*.md', 'wiki/**', '.github/workflows/wiki-pages.yml']
+    paths: ['wiki/**', '.github/workflows/wiki-pages.yml']
 
 permissions:
   contents: read
@@ -23,15 +23,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: wiki/package-lock.json
-      - name: Install wiki dependencies
-        run: npm ci --prefix wiki --ignore-scripts
-      - name: Test link resolver and search
-        run: npm test --prefix wiki
       - name: Build static wiki
         run: npm run build --prefix wiki
-      - name: Check generated links and backlinks
+      - name: Check local links, anchors and assets
         run: npm run check --prefix wiki
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'

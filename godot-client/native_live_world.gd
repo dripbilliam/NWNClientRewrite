@@ -15,6 +15,7 @@ const InputOwner=preload("res://systems/world_input.gd")
 const GameplayUi=preload("res://systems/native_gameplay_ui.gd")
 const Keyboard=preload("res://systems/native_keyboard.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const ProtocolProfileLabels=preload("res://systems/native_render/protocol_profile_labels.gd")
 const CameraObservation=preload("res://systems/native_render/camera_observation.gd")
 const WorldRetirement=preload("res://systems/native_render/world_retirement.gd")
 const RenderPool=preload("res://systems/native_render/resource_pool.gd")
@@ -44,6 +45,13 @@ var transition_targets
 var hud
 var world_input
 var gameplay_ui
+const StockMovementSequence = preload("res://systems/native_data/stock_movement_sequence.gd")
+const MovementMotion = preload("res://systems/network_motion.gd")
+const MovementPreview = preload("res://systems/native_data/drive_preview.gd")
+const StockClickRegion = preload("res://systems/native_data/stock_click_region.gd")
+const StockGroupSelection = preload("res://systems/native_data/stock_group_selection.gd")
+var stock_group_selection := StockGroupSelection.new()
+var stock_click_region := StockClickRegion.new()
 var keyboard
 var walkmesh_registered:=false
 var interactive:=false
@@ -76,25 +84,116 @@ var authenticated:=false
 var closing:=false
 var finish_acknowledged:=false
 var _native_entry_snapshot: Dictionary={}
+const ENTRY_PLAYER_ARRIVAL_LIMIT := 16
+var _entry_player_arrival: Dictionary = {}
+var _entry_ready_write_fences: Array[Dictionary] = []
+
+func entry_player_arrival(connection: Variant, generation: int, area_id: int) -> Dictionary:
+	if connection == null or generation < 0 or area_id < 0:
+		return {}
+	if not _entry_player_arrival.is_empty() and _entry_player_arrival.connection == connection \
+			and _entry_player_arrival.generation == generation and _entry_player_arrival.area_id == area_id:
+		return _entry_player_arrival
+	_entry_player_arrival = {"connection": connection, "generation": generation, "area_id": area_id, "clock": "godot-ticks-usec"}
+	var receipts: Array = report.get("entry_player_arrivals", [])
+	receipts.append(_entry_player_arrival)
+	if receipts.size() > ENTRY_PLAYER_ARRIVAL_LIMIT:
+		receipts.pop_front()
+	report.entry_player_arrivals = receipts
+	return _entry_player_arrival
+
+func _entry_ready_enqueued(value: Dictionary) -> void:
+	var receipt := entry_player_arrival(native_text_connection(), int(value.generation), int(value.areaId))
+	if receipt.is_empty() or receipt.has("area_ready_enqueued_usec"):
+		return
+	receipt.area_ready_enqueued_usec = Time.get_ticks_usec()
+	if _entry_ready_write_fences.size() < ENTRY_PLAYER_ARRIVAL_LIMIT:
+		# A later adjacent observation cannot replace any frame before this
+		# non-coalescible control frame. Its last queued byte is now fixed.
+		_entry_ready_write_fences.append({"receipt": receipt,
+			"last_byte": int(protocol_output.stats.bytes_sent) + protocol_output.queued_bytes})
+
+func _entry_ready_write(bytes: PackedByteArray) -> Array:
+	var result := peer.put_partial_data(bytes)
+	_note_entry_ready_bytes(int(result[1]))
+	return result
+
+func _note_entry_ready_bytes(accepted: int) -> void:
+	if accepted <= 0:
+		return
+	var sent := int(protocol_output.stats.bytes_sent) + accepted
+	while not _entry_ready_write_fences.is_empty() and sent >= int(_entry_ready_write_fences[0].last_byte):
+		var fence: Dictionary = _entry_ready_write_fences.pop_front()
+		fence.receipt.area_ready_written_usec = Time.get_ticks_usec()
+
+static func entry_player_has_model(object: Dictionary, id: int, area_id: int) -> bool:
+	if id < 0 or object.get("id") != id or object.get("objectType") != 5 or object.get("areaId") != area_id or object.get("replicationRemoved", false):
+		return false
+	var appearance: Variant = object.get("appearance")
+	var state: Variant = object.get("replicated")
+	if not appearance is Dictionary or not state is Dictionary:
+		return false
+	var appearance_id: Variant = appearance.get("appearance")
+	if not (appearance_id is int or appearance_id is float) or not is_finite(float(appearance_id)) or float(appearance_id) != floorf(float(appearance_id)):
+		return false
+	var position: Variant = state.get("position")
+	if not position is Array or position.size() < 3:
+		return false
+	for axis in 3:
+		if not (position[axis] is int or position[axis] is float) or not is_finite(float(position[axis])):
+			return false
+	return true
 
 func native_entry_snapshot_allowed(_message: Dictionary) -> bool:return true
 func complete_native_entry_loading(load_errors: Array) -> void:
-	if not is_instance_valid(world) or world.closed or world.retiring or not world.get_meta("native_entry_loading",false) or world.generation!=epoch or not is_instance_valid(loading_screen) or loading_screen.epoch!=epoch or loading_screen.active or not load_errors.is_empty():return
-	var milestones: Dictionary=loading_screen.milestones
-	if not milestones.get("terrain",false) or not milestones.get("player",false) or not milestones.get("camera",false):return
-	world.set_meta("native_entry_loading",false)
+	if not is_instance_valid(world):return
+	var current: bool=not world.closed and not world.retiring and world.generation==epoch and is_instance_valid(loading_screen) and loading_screen.epoch==epoch
+	var load_valid: bool=current and load_errors.is_empty()
+	var keep_publication_hold: bool=load_valid and loading_screen.blocks_input()
+	if world.has_meta("native_entry_publication_hold") and not keep_publication_hold:
+		world.remove_meta("native_entry_publication_hold")
+	if not load_valid:return
+	var entry_loading: bool=world.get_meta("native_entry_loading",false)
+	if not entry_loading and not world.has_meta("native_entry_playable_receipt"):return
+	if not loading_screen.world_ready():return
+	if entry_loading:
+		# The player/camera milestones are ready. Continue filling the scene behind
+		# the remaining minimum display interval with the existing entry allowance.
+		if keep_publication_hold:world.set_meta("native_entry_publication_hold",true)
+		world.set_meta("native_entry_loading",false)
+	if loading_screen.blocks_input():return
+	var owner: Array=world.get_meta("native_entry_playable_receipt",[])
+	if owner.is_empty():return
+	world.remove_meta("native_entry_playable_receipt")
+	if owner[0]!=native_text_connection():return
 	for entry in report.get("entry_commit_entries",[]):
-		if int(entry.generation)==epoch and int(entry.area_id)==world.area_id:entry.first_playable_ms=(Time.get_ticks_usec()-int(entry.started_us))/1000.0
-func complete_native_publication_loading(load_errors: Array) -> void:
+		if int(entry.generation)!=epoch or int(entry.area_id)!=world.area_id or not is_same(entry.get("renderer"),owner[1]):continue
+		if not entry.has("first_playable_ms"):
+			entry.connection=owner[0]
+			entry.first_playable_ms=(Time.get_ticks_usec()-int(entry.started_us))/1000.0
+		return
+func entry_entities_complete() -> bool:
+	if not world.base_scenery_population_known or world.base_scenery_progress_dirty or not world.object_visuals_complete():return false
+	# Counts match before a replacement necessarily installs its new key.
+	for id in world.desired:
+		if world.installed.get(id)!=world.desired[id].key:return false
+	return true
+func update_native_publication_loading(load_errors: Array) -> void:
 	if not is_instance_valid(world) or not world.get_meta("native_publication_loading",false):return
 	if world.closed or world.retiring or world.generation!=epoch or not load_errors.is_empty():
 		world.set_meta("native_publication_loading",false);return
-	# The loading screen clears at first playable, while known scenery may
-	# continue publishing for several seconds. End the private allowance only
-	# when the current known static population is fully resolved. Later server
-	# population changes use the ordinary budget; no mark is reactivated.
-	if world.base_scenery_population_known and not world.base_scenery_progress_dirty and world.base_scenery_known_complete_since_ms!=null:
-		world.set_meta("native_publication_loading",false)
+	if world.get_meta("native_entry_loading",false) or not world.base_scenery_population_known or world.base_scenery_progress_dirty:return
+	# These counters are maintained at receive and publication boundaries.
+	# Once the remaining scenery drains, ordinary arrivals use the normal budget.
+	var progress: Dictionary=world.base_scenery_progress_counts
+	var pending:=int(progress.expected)-int(progress.resolved)-int(progress.failed)-int(progress.unresolved_static)
+	if pending<=0:
+		world.set_meta("native_publication_loading",false);return
+	if world.get_meta("native_publication_pending",0)!=pending:
+		world.set_meta("native_publication_pending",pending)
+	var budget:=render_pool.scenery_budget_for_pending(pending)
+	if world.get_meta("native_publication_scenery_budget_us",0)!=budget:
+		world.set_meta("native_publication_scenery_budget_us",budget)
 func native_entry_snapshot_current(state: Dictionary) -> bool:
 	return not closing and initialized and is_same(_native_entry_snapshot,state) and native_entry_snapshot_allowed(state.message)
 func begin_native_entry_snapshot(message: Dictionary) -> bool:
@@ -106,6 +205,7 @@ func cancel_native_entry_snapshot() -> void:
 	var state: Dictionary=_native_entry_snapshot;_native_entry_snapshot={}
 	if not state.is_empty() and is_instance_valid(state.get("new_world")):
 		state.new_world.set_meta("native_publication_loading",false)
+		if state.new_world.has_meta("native_entry_publication_hold"):state.new_world.remove_meta("native_entry_publication_hold")
 		state.new_world.cancel_received_snapshot()
 		# Lifecycle reset/replacement retires this unpublished owner. Never
 		# activate a cancelled partial entry scene.
@@ -151,6 +251,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			if not native_entry_snapshot_current(state):return
 			world=World.new();state.new_world=world;state.previous_mode=world.process_mode;world.process_mode=Node.PROCESS_MODE_DISABLED
 			world.set_meta("native_entry_loading",true);world.set_meta("native_entry_commit_pending",true)
+			state.playable_connection=native_text_connection()
 			if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
 			world.tile_borders_enabled=native_tile_borders_enabled();world.set_meta("native_enhanced_lighting",render_pool.native_lighting)
 			world.render_cloaks_query=native_render_cloaks_enabled
@@ -188,8 +289,13 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.whirlwind_feedback.connect(receive_whirlwind_feedback)
 			world.instance_state_changed.connect(func(id,source):instance_ready(id,source,world.instances[id]))
 			world.instance_removed.connect(func(id):
+				registry.clear_tab_reveal(id)
 				if registry.forget_entity(id):hud.queue_refresh_entities())
 			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
+			if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
+			keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
+			keyboard.ready_waypoint_target = stock_ready_waypoint_target
+			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
 			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
 			var budget:=Lights.new();world.add_child(budget);budget.camera=camera;budget.maximum=int(args.get("native-shadow-lights",1));budget.focus_query=world.shadow_focus;world.set_meta("native_point_shadow_budget",weakref(budget))
@@ -214,7 +320,11 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			var result: Dictionary=world.advance_received_snapshot(deadline_usec)
 			state.renderer_receipt=result
 			if result.get("cancelled",false):cancel_native_entry_snapshot();return
-			if result.get("done",false):state.renderer_done=true;_native_entry_next(state,"ui")
+			if result.get("done",false) and native_entry_snapshot_current(state):
+				# The session report embeds this exact renderer receipt in the
+				# serial-bearing entry row. Generations can repeat on reconnect.
+				world.set_meta("native_entry_playable_receipt",[state.playable_connection,result])
+				state.renderer_done=true;_native_entry_next(state,"ui")
 		"ui":
 			gameplay_ui.set_world(epoch,world.area_id,int(data.controlledId),data.objects,data.get("inventory",{}),data)
 			_native_entry_next(state,"wind_voice")
@@ -256,12 +366,44 @@ var area_audio_paused:=false
 var snapshot_metadata_objects: Array=[]
 var snapshot_metadata: Dictionary={}
 func native_clock_startup() -> void: pass
-func steady_observation_due(now: int, scope: Array, ready: bool) -> bool:
-	if ready and scope == steady_observed_scope and now - steady_observed_at < 2000:
-		return false
+enum ObservationMode { SKIP, FULL, STEADY }
+
+func steady_observation_mode(now: int, scope: Array, ready: bool) -> int:
+	var settled_scope := ready and scope == steady_observed_scope
+	if settled_scope and now - steady_observed_at < 2000:
+		return ObservationMode.SKIP
 	steady_observed_scope = scope
 	steady_observed_at = now
-	return true
+	return ObservationMode.STEADY if settled_scope else ObservationMode.FULL
+
+func steady_world_observation(ready: bool) -> Dictionary:
+	# The host writes these live gauges to its performance log. Preserve the
+	# feature-selection witness in case its first ready observation was coalesced.
+	const Template = preload("res://systems/native_render/model_template.gd")
+	const DrawCache = preload("res://systems/native_render/native_draw_cache_runtime.gd")
+	var state := {
+		"area_id": world.area_id, "generation": world.generation, "controlled_id": world.controlled_id,
+		"ready": ready, "admission_ready": world.ready_for_admission(),
+		"entities": world.instances.size(), "desired": world.desired.size(), "hidden": world.hidden.size(),
+		"pending_batches": world.batches.size(), "object_visuals_complete": world.object_visuals_complete(),
+		"terrain": {"rendered_tiles": world.terrain.completed_tiles},
+		"native_particles": world.particle_metrics.snapshot(),
+		"drive_collision_configuration": world.drive_collision_selection_snapshot(),
+		"pool": {"template_construction": Template.construction_totals()}
+	}
+	if DrawCache.enabled():
+		state.pool.native_draw_cache = DrawCache.snapshot()
+	if is_instance_valid(world.particle_stream_group):
+		var particles: Dictionary = world.particle_stream_group.snapshot()
+		if bool(particles.get("geometry_worker", false)):
+			particles.suppressed_unregistered = maxi(0, int(state.native_particles.emitters) - int(particles.get("members", 0)))
+		state.native_particle_stream = particles
+	state.focus_lighting = world.focus_lighting.snapshot() if is_instance_valid(world.focus_lighting) else {}
+	var shadow_reference: WeakRef = world.get_meta(&"native_point_shadow_budget") if world.has_meta(&"native_point_shadow_budget") else null
+	var shadow_owner: Node = shadow_reference.get_ref() if shadow_reference != null else null
+	state.point_shadows = shadow_owner.snapshot() if is_instance_valid(shadow_owner) else {}
+	state.placeable_lights = world.placeable_lights.snapshot() if is_instance_valid(world.placeable_lights) else {}
+	return state
 func observed_camera_snapshot() -> Dictionary:
 	if not is_instance_valid(camera): return {}
 	var value:=CameraObservation.pose(camera)
@@ -283,9 +425,12 @@ func observed_camera_snapshot() -> Dictionary:
 	return value
 func runtime_features_snapshot() -> Dictionary:
 	var value:=runtime_feature_report.snapshot()
-	value.presentation={"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"maximum_fps":Engine.max_fps,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else null,"screen":root.current_screen if DisplayServer.get_name()!="headless" else null,"primary_screen":DisplayServer.get_primary_screen() if DisplayServer.get_name()!="headless" else null,"unfocusable":root.unfocusable,"focused":root.has_focus(),"mouse_mode":Input.mouse_mode}
-	value.presentation.camera=observed_camera_snapshot()
+	value.presentation=presentation_snapshot()
 	return value
+func presentation_snapshot() -> Dictionary:
+	var presentation:={"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"maximum_fps":Engine.max_fps,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else null,"screen":root.current_screen if DisplayServer.get_name()!="headless" else null,"primary_screen":DisplayServer.get_primary_screen() if DisplayServer.get_name()!="headless" else null,"unfocusable":root.unfocusable,"focused":root.has_focus(),"mouse_mode":Input.mouse_mode}
+	presentation.camera=observed_camera_snapshot()
+	return presentation
 func native_clock_prefix() -> void: pass
 func native_clock_post_receive() -> void: pass
 func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -> void:
@@ -369,18 +514,23 @@ func activate_window_from_click(event: InputEvent) -> void:
 func send(value: Dictionary) -> void:
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED: _send_profiled(value)
 func _send_profiled(value: Dictionary) -> void:
+	var kind: Variant = value.get("kind", "")
 	var began:=FrameProfile.begin()
 	var encoded:=(JSON.stringify(value)+"\n").to_utf8_buffer()
-	FrameProfile.finish("protocol_encode",began); began=FrameProfile.begin()
-	var write_error: int=protocol_output.enqueue(encoded,"observed" if value.get("kind","")=="observed" else ""); FrameProfile.finish("protocol_enqueue",began)
+	if began > 0: FrameProfile.finish_protocol_encode(str(kind), began, encoded.size())
+	began = FrameProfile.begin()
+	var write_error: int=protocol_output.enqueue(encoded,"observed" if kind=="observed" else ""); FrameProfile.finish("protocol_enqueue",began)
 	if write_error!=OK:
 		report.protocol_write_error={"error":write_error,"bytes":encoded.size(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:enqueue-error",report.protocol_write_error)
-	elif value.get("kind","")=="examine" and is_instance_valid(gameplay_ui):
+	elif kind=="area-ready":
+		_entry_ready_enqueued(value)
+	elif kind=="examine" and is_instance_valid(gameplay_ui):
 		gameplay_ui.begin_examine_request(int(value.get("targetId",-1)))
 func flush_protocol_output() -> void:
 	if peer.get_status()!=StreamPeerTCP.STATUS_CONNECTED: return
-	var began:=FrameProfile.begin(); var result: int=protocol_output.flush(Callable(peer,"put_partial_data")); FrameProfile.finish("protocol_write",began)
+	var writer: Callable = Callable(peer, "put_partial_data") if _entry_ready_write_fences.is_empty() else _entry_ready_write
+	var began:=FrameProfile.begin(); var result: int=protocol_output.flush(writer); FrameProfile.finish("protocol_write",began)
 	if result!=OK:
 		report.protocol_write_error={"error":result,"queue":protocol_output.snapshot(),"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()}
 		creation_runtime.event("protocol:write-error",{"error":result,"queued_bytes":protocol_output.queued_bytes,"ticks_ms":Time.get_ticks_msec(),"status":peer.get_status()})
@@ -463,6 +613,7 @@ func receive(message: Dictionary) -> void:
 			gameplay_ui.apply_combat_feedback_preferences(native_combat_feedback_preferences())
 			configure_gameplay_pointer(gameplay_ui.mouse_cursor)
 			gameplay_ui.native_connection_query=native_text_connection;gameplay_ui.overhead_anchor_query=native_text_anchor
+			gameplay_ui.desktop.party.group_selection = toggle_stock_group_member
 			gameplay_ui.script_floating_anchor_query=native_script_floating_anchor;gameplay_ui.script_floating_object_delta_query=native_script_floating_object_delta
 			print("NATIVE_GAMEPLAY_UI_CONFIGURED elapsed_ms=",Time.get_ticks_msec()-ui_configure_began," ticks_ms=",Time.get_ticks_msec())
 			gameplay_ui.set_gameplay_visible(false)
@@ -477,6 +628,10 @@ func receive(message: Dictionary) -> void:
 					send(value)
 				elif is_instance_valid(world) and world.ready_for_control():
 					var command: Dictionary=value.duplicate(); command.generation=epoch; command.areaId=world.area_id
+					if kind == "walk" and command.get("position",[]) is Array and command.position.size() == 3:
+						command.run = MovementMotion.length32(MovementMotion.vector(command.position) - world.motion.objects.get(world.controlled_id,{}).get("render",MovementMotion.vector(command.position))) > 5.0
+						dispatch_ground_waypoint(command)
+						return
 					send(command)
 					if kind=="native-emote" and native_log_emotes() and peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
 						gameplay_ui.log_local_emote(int(command.animation),int(command.voice)))
@@ -484,14 +639,14 @@ func receive(message: Dictionary) -> void:
 			creation_trace("setup:configured")
 			initialized=true; send({"kind":"catalog-ready","layers":catalog.layers.size()})
 		"ui-protocol":
-			# SessionWorld has already admitted this outer connection. The base
-			# entry has no accepted connection and retains its legacy UI route.
-			if message.message.get("kind")=="dm-area-debug-info":
-				if is_instance_valid(world) and is_instance_valid(world.terrain) and is_instance_valid(gameplay_ui) and int(message.generation)==world.generation and int(message.generation)==gameplay_ui.generation:
-					gameplay_ui.show_dm_area_debug(message.message, world.terrain.definition)
-				return
-			if not message.get("dialogResynchronization",false): receive_camera_dialog(message.message,int(message.generation))
-			if is_instance_valid(gameplay_ui): gameplay_ui.receive(message.message,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+			var began := FrameProfile.begin()
+			receive_ui_protocol(message)
+			if began > 0:
+				# Synchronous receipt only. This span is part of the existing
+				# ui-protocol total and excludes later gameplay UI callbacks.
+				var kind := ProtocolProfileLabels.ui_message_kind(message.message)
+				FrameProfile.finish("protocol_message_ui-protocol_" + kind + "_ms", began)
+				FrameProfile.count("count_protocol_message_ui-protocol_" + kind, 1)
 		"snapshot":
 			creation_trace("snapshot:received")
 			if not initialized or int(message.generation)<epoch: return
@@ -563,9 +718,14 @@ func receive(message: Dictionary) -> void:
 				world.whirlwind_feedback.connect(receive_whirlwind_feedback)
 				world.instance_state_changed.connect(func(id,source): instance_ready(id,source,world.instances[id]))
 				world.instance_removed.connect(func(id):
+					registry.clear_tab_reveal(id)
 					if registry.forget_entity(id): hud.queue_refresh_entities())
 				creation_trace("snapshot:input-after-keyboard-before")
 				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
+				if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
+				keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
+				keyboard.ready_waypoint_target = stock_ready_waypoint_target
+				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
 				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
 				var budget:=Lights.new(); world.add_child(budget); budget.camera=camera; budget.maximum=int(args.get("native-shadow-lights",1))
@@ -646,11 +806,14 @@ func receive(message: Dictionary) -> void:
 			if preload("res://systems/native_data/overhead_speech_scope.gd").integer(value,0,2): set_camera_mode(int(value))
 		"raw-camera-cutscene":
 			var enabled: Variant=message.get("enabled")
-			if enabled is bool: camera_cutscene=enabled
+			if enabled is bool: set_camera_cutscene(enabled)
 		"raw-camera-constraints":
 			if message.get("command") is Dictionary: receive_camera_constraint(message.command)
 		"movement":
-			if is_instance_valid(world) and int(message.get("generation",-1))==epoch and int(message.get("areaId",-1))==world.area_id: world.observe_movement(message.records)
+			if is_instance_valid(world) and int(message.get("generation",-1))==epoch and int(message.get("areaId",-1))==world.area_id:
+				var mirrored: Array = world.observe_movement(message.records)
+				if not mirrored.is_empty() and is_instance_valid(gameplay_ui):
+					gameplay_ui.mirror_world_movement(epoch, world.area_id, mirrored)
 		"drive-ack":
 			if is_instance_valid(keyboard) and int(message.get("generation",-1))==epoch and is_instance_valid(world) and int(message.get("areaId",-1))==world.area_id: keyboard.result(message)
 		"probe-walk": probe_walk(message)
@@ -662,6 +825,16 @@ func receive(message: Dictionary) -> void:
 			if creation_runtime.enabled:creation_runtime.event("finish:received",creation_runtime_values())
 			shutdown()
 		"failure": fail(str(message.get("reason","Local protocol session failed")))
+func receive_ui_protocol(message: Dictionary) -> void:
+	# SessionWorld has already admitted this outer connection. The base
+	# entry has no accepted connection and retains its legacy UI route.
+	if message.message.get("kind")=="dm-area-debug-info":
+		if is_instance_valid(world) and is_instance_valid(world.terrain) and is_instance_valid(gameplay_ui) and int(message.generation)==world.generation and int(message.generation)==gameplay_ui.generation:
+			gameplay_ui.show_dm_area_debug(message.message, world.terrain.definition)
+		return
+	if not message.get("dialogResynchronization",false): receive_camera_dialog(message.message,int(message.generation))
+	if is_instance_valid(gameplay_ui): gameplay_ui.receive(message.message,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+
 func configure_area_environment() -> void:
 	environment=AreaEnvironment.new()
 	host.add_child(environment)
@@ -814,11 +987,17 @@ func flush_camera_constraints() -> void:
 	if pending_camera_constraints.is_empty() or not is_instance_valid(controller) or controller.follow_state==null: return
 	for command in pending_camera_constraints: controller.follow_state.apply_command(command)
 	pending_camera_constraints.clear()
+func set_camera_cutscene(enabled: bool) -> void:
+	if camera_cutscene==enabled:return
+	# Original 51/1 -> 786450 -> 6df430 stores the +630 Tab enable gate.
+	camera_cutscene=enabled
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
+		gameplay_ui.key_bindings.set_highlight_suppressed(enabled)
 func clear_camera_constraints() -> void:
 	pending_camera_constraints.clear()
 	# Stock clears the client cutscene setting on connection teardown. An area
 	# replacement clears the conversation camera but keeps this connection state.
-	camera_cutscene=false
+	set_camera_cutscene(false)
 	if is_instance_valid(controller):
 		controller.clear_dialog_camera()
 		controller.follow_state=null
@@ -900,10 +1079,12 @@ func frame_hitch_context() -> Dictionary:
 	}
 func _profile_tick() -> void:
 	if closing: return
+	var phase_began := FrameProfile.begin()
 	native_clock_prefix()
+	FrameProfile.finish("root_clock_prefix_ms", phase_began)
 	if closing:return
 	if creation_runtime.enabled:creation_runtime.begin_frame(creation_runtime_values())
-	var phase_began:=FrameProfile.begin()
+	phase_began = FrameProfile.begin()
 	var poll_error:=peer.poll()
 	creation_runtime_phase("frame:poll-after")
 	if peer.get_status()==StreamPeerTCP.STATUS_CONNECTED:
@@ -930,8 +1111,11 @@ func _profile_tick() -> void:
 	flush_protocol_output()
 	creation_runtime_phase("frame:protocol-after")
 	FrameProfile.finish("root_protocol",phase_began)
+	phase_began = FrameProfile.begin()
 	native_clock_post_receive()
+	FrameProfile.finish("root_post_receive_ms", phase_began)
 	if closing or not is_instance_valid(world) or native_snapshot_transition_waiting(): return
+	phase_began = FrameProfile.begin()
 	var now:=Time.get_ticks_usec()
 	if previous>0:
 		samples.append((now-previous)/1000.0)
@@ -939,14 +1123,15 @@ func _profile_tick() -> void:
 	previous=now
 	if presentation_stats.is_empty() or now-stats_at>100000:
 		creation_runtime_phase("frame:stats-before")
-		phase_began=FrameProfile.begin()
+		var stats_began := FrameProfile.begin()
 		presentation_stats=preload("res://systems/native_render/presentation_counters.gd").capture(world); stats_at=now
-		FrameProfile.finish("root_stats",phase_began)
-		label.text="%.1f FPS · Native Godot · %s · %s\n%d/%d entities · %d/%d tiles · %d pending batches\n%d meshes · %d textures	\nMiddle drag: orbit · wheel: zoom · Tab: highlights" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
+		FrameProfile.finish("root_stats", stats_began)
+		label.text="%.1f FPS , Native Godot , %s , %s\n%d/%d entities , %d/%d tiles , %d pending batches\n%d meshes , %d textures" % [Engine.get_frames_per_second(),module_name,server_label,presentation_stats.entities,presentation_stats.desired,presentation_stats.terrain.get("rendered_tiles",0),presentation_stats.terrain.get("tiles",0),presentation_stats.pending_batches,presentation_stats.pool.meshes_created,presentation_stats.pool.textures_created]
 		if not presentation_stats.failed_objects.is_empty(): label.text+="\n%d object visuals failed · details retained in diagnostics"%presentation_stats.failed_objects.size()
 	var state: Dictionary=presentation_stats
 	creation_runtime_phase("frame:stats-after")
 	if not walkmesh_registered and is_instance_valid(world.surface) and world.surface.ready(): registry.register_walkmesh(world.surface); walkmesh_registered=true
+	FrameProfile.finish("root_bookkeeping_ms", phase_began)
 	phase_began=FrameProfile.begin()
 	var camera_stage_began := FrameProfile.begin()
 	if initial_controlled==null and not entry_camera.anchored:
@@ -975,28 +1160,63 @@ func _profile_tick() -> void:
 		maximum_distance=maxf(maximum_distance,position.distance_to(initial_controlled))
 	FrameProfile.finish("root_camera",phase_began)
 	creation_runtime_phase("frame:camera-after")
+	phase_began = FrameProfile.begin()
 	var load_errors: Array=[]
 	for failure in state.errors: load_errors.append(str(failure))
 	for failure in world.terrain.diagnostics.get("errors",[]): load_errors.append(str(failure))
 	var anchored: bool=initial_controlled!=null and world.instances.has(world.controlled_id) and controller.follow_valid(world.instances[world.controlled_id].position)
-	loading_screen.advance(epoch,{"terrain":world.ready_for_admission(),"player":world.ready_for_control(),"camera":anchored,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
+	var terrain_ready: bool=world.ready_for_admission()
+	if terrain_ready and acknowledged != epoch:
+		var arrival := entry_player_arrival(native_text_connection(), epoch, world.area_id)
+		if not arrival.is_empty() and not arrival.has("terrain_eligible_usec"):
+			arrival.terrain_eligible_usec = Time.get_ticks_usec()
+	var player_ready: bool=world.ready_for_control()
+	var entities_ready: bool=loading_screen.blocks_input() and load_errors.is_empty() and terrain_ready and player_ready and anchored and not loading_screen.minimum_visible_time_met() and entry_entities_complete()
+	loading_screen.advance(epoch,{"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
 	complete_native_entry_loading(load_errors)
-	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:complete_native_publication_loading(load_errors)
+	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:update_native_publication_loading(load_errors)
 	gameplay_ui.set_gameplay_visible(gameplay_presentation_allowed())
 	creation_runtime_phase("frame:loading-after")
 	if not load_errors.is_empty(): report.area_loading_error=load_errors
 	if state.admission_ready and acknowledged!=epoch: acknowledged=epoch; send({"kind":"area-ready","generation":epoch,"areaId":world.area_id})
+	FrameProfile.finish("root_gameplay_presentation_ms", phase_began)
 	var observation_now:=Time.get_ticks_msec()
 	if observation_now-observed_at>500:
 		observed_at=observation_now
-		var compact: bool=args.get("steady-observation-ms","")=="2000"
-		if not compact or steady_observation_due(observation_now,[world.get_instance_id(),epoch,world.area_id,state.ready,FrameProfile.enabled],state.ready):
-			send({"kind":"observed","generation":epoch,"areaId":world.area_id,"state":world.snapshot(false),"ui_startup":gameplay_ui.startup_snapshot() if is_instance_valid(gameplay_ui) else {},"protocol_output":protocol_output.snapshot(),"record_selection":gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {},"controlledDistance":maximum_distance,"fps":Engine.get_frames_per_second(),"frame_profile":frame_profile.snapshot() if is_instance_valid(frame_profile) else {}})
+		var observation_mode := ObservationMode.FULL
+		var ready: bool = state.ready
+		if args.get("steady-observation-ms", "") == "2000":
+			ready = world.ready_for_control()
+			observation_mode = steady_observation_mode(observation_now, [world.get_instance_id(), epoch, world.area_id, ready, FrameProfile.enabled], ready)
+		if observation_mode != ObservationMode.SKIP:
+			var observation := {"kind": "observed", "generation": epoch, "areaId": world.area_id}
+			phase_began = FrameProfile.begin()
+			if observation_mode == ObservationMode.STEADY:
+				observation.state_schema = "steady-profile-v1"
+				observation.state = steady_world_observation(ready)
+			else:
+				observation.state = world.snapshot(false)
+			FrameProfile.finish("root_observation_world_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			observation.ui_startup = gameplay_ui.startup_snapshot() if is_instance_valid(gameplay_ui) else {}
+			observation.protocol_output = protocol_output.snapshot()
+			observation.record_selection = gameplay_ui.desktop.sheet.selection_timings.duplicate() if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) else {}
+			observation.controlledDistance = maximum_distance
+			observation.fps = Engine.get_frames_per_second()
+			FrameProfile.finish("root_observation_metadata_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			observation.frame_profile = frame_profile.snapshot() if is_instance_valid(frame_profile) else {}
+			FrameProfile.finish("root_observation_summary_ms", phase_began)
+			phase_began = FrameProfile.begin()
+			send(observation)
+			FrameProfile.finish("root_observation_send_ms", phase_began)
 			if interactive and str(args.get("capture-preview","false"))=="true" and DisplayServer.get_name()!="headless" and state.ready and state.pending_batches==0 and not preview_captured:
 				preview_captured=true; capture_preview.call_deferred()
 		elif is_instance_valid(frame_profile) and FrameProfile.enabled:
 			# Keep the rolling summary up to date between full observations.
+			phase_began = FrameProfile.begin()
 			frame_profile.snapshot()
+			FrameProfile.finish("root_observation_summary_ms", phase_began)
 	creation_runtime_phase("frame:end")
 func gameplay_presentation_allowed() -> bool:
 	# Readiness gates the first reveal. Later appearance/reference preparation
@@ -1051,11 +1271,54 @@ func keyboard_context() -> Dictionary:
 	# Stock held drive tests the replicated creature drive bit and player
 	# control flag before interpreting a direction.
 	var drive_allowed:=bool(int(replicated.get("field8D4",0))&2) and bool(player_flags&0x800)
-	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80)}
+	return {"identity":"%s/%s/%s"%[epoch,world.controlled_id,state.lifetime],"id":world.controlled_id,"state":state,"position":Vector3(position[0],position[1],position[2]),"drive_allowed":drive_allowed,"force_walk":bool(player_flags&0x80),"ready_waypoint_mode":int(replicated.get("field8D6",0)),"ready_waypoint_target_id":int(replicated.get("field8D8",0x7f000000))}
+var stock_movement_sequence := StockMovementSequence.new()
+
+func stock_ready_waypoint_ground(actor_id: int, point: Vector3, previous_z: float) -> Variant:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return null
+	if not world.motion.support_query.is_valid(): return null
+	var support: Variant = world.motion.support_query.call(point,previous_z)
+	if support is Dictionary and support.get("available",false) and support.get("position") is Vector3 and support.position.is_finite():
+		return support.position
+	return null
+
+func stock_ready_waypoint_target(actor_id: int, target_id: int) -> Variant:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return null
+	var target: Dictionary = world.desired.get(target_id,{}).get("object",{})
+	if int(target.get("objectType",0)) != 5 or int(target.get("areaId",-1)) != world.area_id \
+		or target.get("replicationRemoved",false) or not world.motion.objects.has(target_id):
+		return null
+	var point: Vector3 = world.motion.objects[target_id].render
+	return point if point.is_finite() else null
+
+func reserve_stock_move_sequence(actor_id: int) -> int:
+	if not is_instance_valid(world) or actor_id != world.controlled_id or not world.ready_for_control(): return -1
+	var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
+	return stock_movement_sequence.reserve(native_text_connection(),source)
+
+func stamp_stock_movement(value: Dictionary) -> bool:
+	var kind: String = value.get("kind","")
+	var drive: bool = kind == "drive" and value.get("operation") in ["drive","ready-waypoint"]
+	var waypoint: bool = kind in ["walk","walk-group"] or kind == "interact" and value.get("action") == "trigger.transition"
+	var connection: Variant = native_text_connection()
+	if connection == null or not (drive or waypoint): return true
+	var controlled: int = world.controlled_id
+	if drive and int(value.get("actorId",-1)) != controlled: return false
+	var source: Dictionary = world.desired.get(controlled,{}).get("object",{})
+	var witness := StockMovementSequence.witness(connection,source)
+	if witness.is_empty(): return false
+	var sequence := int(value.get("sequence",-1))
+	if sequence < 0 and waypoint: sequence = stock_movement_sequence.reserve(connection,source)
+	if sequence < 0 or sequence > 255: return false
+	value.sequence = sequence
+	value.sequenceOwner = witness
+	return true
+
 func player_command(value: Dictionary) -> void:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
-	if not is_instance_valid(world) or not world.ready_for_control(): return
+	if not is_instance_valid(world) or not world.ready_for_control() or not stamp_stock_movement(value): return
 	value.generation=epoch; value.areaId=world.area_id; send(value)
+
 func object_name(source: Dictionary) -> String:
 	var name_data: Variant=source.get("item",{}).get("name",source.get("replicated",{}).get("name",source.get("appearance",{}).get("name",source.get("staticState",{}).get("name",{}))))
 	if name_data is Dictionary:
@@ -1066,6 +1329,7 @@ func object_name(source: Dictionary) -> String:
 func instance_ready(id: int,source: Dictionary,instance) -> void:
 	var began:=FrameProfile.begin(); _profile_instance_ready(id,source,instance); FrameProfile.finish("selection_registration_ms",began)
 func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
+	var phase_began:=FrameProfile.begin()
 	# All visual sources, including non-interactable scenery, get only a small
 	# provenance stamp. Selection registry eligibility remains unchanged.
 	var text_context:=preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id)
@@ -1075,16 +1339,60 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 	# no world scan or new raw entity update is needed when a model finishes.
 	if text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
 		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
+	FrameProfile.finish("instance_ready_selection_speech_ms",phase_began)
+	phase_began=FrameProfile.begin()
 	var row:={"eligible":false}
 	if not instance.has_meta("native_selection_scope"):
-		instance.set_meta("native_selection_scope",[world.get_instance_id(),world.generation,world.area_id,id,preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)])
-	if Interaction.eligible(source,world.area_id):
+		var lifetime:=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(source)
+		var selection_scope: Array=[world.get_instance_id(),world.generation,world.area_id,id,lifetime]
+		instance.set_meta("native_selection_scope",selection_scope)
+		# The live renderer retires these physical owners through the registry
+		# and their model alpha states before any Parts are disposed.
+		const ActorVisual=preload("res://systems/native_render/actor_instance.gd")
+		const Template=preload("res://systems/native_render/model_template.gd")
+		var owned: bool=world.instances.get(id)==instance and instance.get_parent()==world
+		var valid_scene: bool=instance.is_inside_tree() and not instance.is_queued_for_deletion() and not world.closed and not world.retiring
+		var valid_scope: bool=int(source.get("areaId",-1))==world.area_id and lifetime[0][1] and lifetime[1][1]
+		if (instance is ActorVisual or instance is Template.Placement) and owned and valid_scene and valid_scope and not instance.retired:
+			instance.set_meta("native_selection_managed_scope",selection_scope.duplicate(true))
+	var pointer_eligible:=Interaction.eligible(source,world.area_id)
+	var tab_admitted:=_native_tab_admission(source) if pointer_eligible or (int(source.objectType)==9 and not source.get("staticState") is Dictionary) else true
+	if pointer_eligible or _native_tab_only_placeable(id,source,instance,tab_admitted):
 		var role:=Registry.HighlightPalette.role(source,-1)
-		row={"id":id,"name":object_name(source),"type":int(source.objectType),"eligible":true,
-			"hilite_role":role,"hilite_pointer_role":Registry.HighlightPalette.pointer_role(source,role),
+		row={"id":id,"name":object_name(source),"type":int(source.objectType),"eligible":pointer_eligible,
+			"tab_only":not pointer_eligible,"tab_admitted":tab_admitted,"hilite_role":role,"hilite_pointer_role":Registry.HighlightPalette.pointer_role(source,role),
 			"hilite_override":Registry.HighlightPalette.received_override(source),
 			"color":"#66ff99" if int(source.objectType)==5 else "#55ddff"}
+	FrameProfile.finish("instance_ready_selection_identity_ms",phase_began)
+	phase_began=FrameProfile.begin()
 	if registry.register_native(id,row,instance): hud.queue_refresh_entities()
+	FrameProfile.finish("instance_ready_selection_registry_ms",phase_began)
+func native_tab_reveal_changed(owner: Node3D,id: int,instance: Node3D,phase: int) -> void:
+	if owner==world and is_instance_valid(registry):registry.set_tab_reveal_phase(id,instance,phase)
+func native_tab_reveal_scope_retired(owner: Node3D) -> void:
+	if owner==world and is_instance_valid(registry):registry.clear_tab_reveal_scope()
+
+func _native_tab_only_placeable(id: int,source: Dictionary,instance: Node3D,admitted: bool) -> bool:
+	if int(source.get("objectType",0))!=9 or int(source.get("areaId",-1))!=world.area_id:
+		return false
+	if source.get("staticState") is Dictionary or source.get("replicationRemoved",false) or source.get("destroyed",false):
+		return false
+	# 5/8 or a common U can enable a placeable initially rejected by A.
+	# It gets a Tab owner without changing existing pointer eligibility.
+	var received: Dictionary=source.get("replicated",{})
+	return admitted and received.has("nativeHighlightAdmission") or registry.tab_latched(id,instance)
+
+func _native_tab_admission(source: Dictionary) -> bool:
+	if int(source.objectType) not in [5,6,9,10]:return true
+	var received: Dictionary=source.get("replicated",{})
+	if received.has("nativeHighlightAdmission"):
+		return bool(received.nativeHighlightAdmission)
+	# Older captures store the original BOOL under its wire field name.
+	var common: Dictionary=received.get("light",{})
+	if common.has("field264"):
+		return bool(common.field264)
+	return bool(received.get("field264",true)) if int(source.objectType)==9 else true
+
 func native_text_connection() -> Variant:
 	# Offline/base entry has no admitted connection. The session entry supplies
 	# its accepted owner; a received text event can never choose this value.
@@ -1095,9 +1403,11 @@ func native_mouseover_feedback_enabled() -> bool:return true
 func native_hilite_enabled() -> bool:return true
 func native_hilite_glow_enabled() -> bool:return true
 func native_hilite_colors() -> Dictionary:return Registry.HighlightPalette.DEFAULTS
+func native_hilite_channel_palette() -> Dictionary:return {}
 func configure_world_highlights() -> void:
 	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
-		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors())
+		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
+	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
 func native_can_click_self() -> bool:return true
 func native_loadscreen_hints_in_chatlog() -> bool:return true
 func native_hide_quick_chat_log() -> bool:return false
@@ -1115,8 +1425,11 @@ func native_combat_feedback_preferences() -> Dictionary:
 	return {"floatingFeedback": true, "damageTotalsOnly": false}
 func native_text_anchor(id: int,witness: Array,scope: Array) -> Dictionary:
 	if closing or not is_instance_valid(world) or world.closed or world.retiring or not is_instance_valid(gameplay_ui):return {"ready":false,"retired":true}
+	var connection: Variant=native_text_connection()
+	if not connection is int or connection<0 or connection>9007199254740991 or epoch<0 or epoch>9007199254740991 or world.area_id<0 or world.area_id>4294967295 or scope!=[connection,epoch,world.area_id]:
+		return {"ready":false,"retired":true}
 	var source: Dictionary=world.desired.get(id,{}).get("object",{})
-	return preload("res://systems/native_data/overhead_speech_anchor.gd").project(world.instances.get(id),source,witness,scope,preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id),camera)
+	return preload("res://systems/native_data/overhead_speech_anchor.gd").project_in_scope(world.instances.get(id),source,witness,scope,camera)
 func native_script_floating_anchor(id: int,witness: Array,scope: Array,height: float) -> Dictionary:
 	if closing or not is_instance_valid(world) or world.closed or world.retiring:return {"ready":false,"retired":true}
 	var source: Dictionary=world.desired.get(id,{}).get("object",{})
@@ -1131,6 +1444,81 @@ func native_script_floating_object_delta(id: int,witness: Array,scope: Array) ->
 	# This is the established nominal native movement clock. Special original
 	# timer-selection/time-stop state is not inferred from GUI frame seconds.
 	return world.motion.last_delta_ms if world.motion.last_delta_frame==Engine.get_process_frames() else null
+var last_ground_click_xy := Vector2.ZERO
+var last_ground_click_ms := -1
+
+func ground_click_ticks_ms() -> int:
+	return Time.get_ticks_msec()
+
+func duplicate_ground_click(point: Vector2, now_ms: int) -> bool:
+	if last_ground_click_ms < 0: return false
+	var elapsed := (now_ms - last_ground_click_ms) & 0xffffffff
+	if elapsed >= 0x80000000: elapsed -= 0x100000000
+	if elapsed > 1000: return false
+	# Stock click gate rounds each subtract, multiply and sum to binary32.
+	const Motion = preload("res://systems/network_motion.gd")
+	var x := Motion.f(last_ground_click_xy.x - point.x)
+	var y := Motion.f(last_ground_click_xy.y - point.y)
+	return Motion.f(Motion.f(x * x) + Motion.f(y * y)) < Motion.f(0.01)
+
+func sync_stock_group_selection() -> bool:
+	return is_instance_valid(world) and stock_group_selection.sync_scope(native_text_connection(),epoch,world.area_id)
+
+func toggle_stock_group_member(id: int) -> bool:
+	return sync_stock_group_selection() and stock_group_selection.toggle(id)
+
+func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> void:
+	if hit.get("shift_pressed",false) and sync_stock_group_selection() and stock_group_selection.has_members():
+		command.kind = "walk-group"
+		command.selectionIds = stock_group_selection.raw_ids()
+		command.run = bool(hit.get("double_click",false))
+		command.fractional = 0
+		if not stamp_stock_movement(command): return
+		report.pointer_commands = int(report.get("pointer_commands",0)) + 1
+		send(command)
+		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+		return
+	dispatch_ground_waypoint(command)
+
+func dispatch_ground_waypoint(command: Dictionary) -> void:
+	var point: Vector3 = MovementMotion.vector(command.position)
+	if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+	if duplicate_ground_click(Vector2(point.x,point.y),ground_click_ticks_ms()): return
+
+	var actor_id: int = world.controlled_id
+	var state: Dictionary = world.motion.objects.get(actor_id,{}) if world is World else {}
+	var collision = world.drive_collision if world is World else null
+	var local_collision: bool = is_instance_valid(collision) and collision.has_method("stock_click_clearance") and not state.is_empty()
+	if local_collision and collision.stock_click_clearance(actor_id,state.render,point) == 0:
+		var region := stock_click_region.check(world.surface,state.render,point)
+		if region.available and not region.reachable:
+			if is_instance_valid(gameplay_ui): gameplay_ui.gui_sound_requested.emit("gui_nowalk")
+			return
+
+	if not stamp_stock_movement(command): return
+	if is_instance_valid(keyboard): keyboard.stop()
+	if local_collision:
+		var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
+		var received_state: Dictionary = source.get("replicated",{})
+		if int(source.get("playerState",{}).get("playerFlags",0)) & 0x80: command.run = false
+		var attempt: bool = (int(received_state.get("field8D4",0)) & 2) != 0
+		var target_id := int(received_state.get("field8D8",-1))
+		var target: Dictionary = world.desired.get(target_id,{}).get("object",{})
+		if int(received_state.get("field8D6",0)) == 2 and int(target.get("objectType",0)) == 5 and not target.get("replicationRemoved",false):
+			attempt = attempt and MovementMotion.length32(point - state.render) >= MovementMotion.f(1.5)
+		if attempt and not MovementPreview.blocked(int(state.animation)):
+			var clear := func(start: Vector3, end: Vector3) -> bool: return collision.stock_click_clearance(actor_id,start,end) == 1
+			var path := MovementPreview.path(state.position,point,state.render,clear,0)
+			if not path.is_empty():
+				world.motion.preview(actor_id,{"animation":4 if command.run else 2},path.target,0)
+				command.clientPath = true
+
+	report.pointer_commands = int(report.get("pointer_commands",0)) + 1
+	send(command)
+	last_ground_click_xy = Vector2(point.x,point.y)
+	last_ground_click_ms = ground_click_ticks_ms()
+	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
+
 func world_action(hit: Dictionary) -> void:
 	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
@@ -1140,6 +1528,7 @@ func world_action(hit: Dictionary) -> void:
 	var selected_object: Dictionary=world.desired.get(id,{}).get("object",{})
 	if selected_object.is_empty() and is_instance_valid(transition_targets): selected_object=transition_targets.objects.get(id,{})
 	if id>=0 and not Interaction.eligible(selected_object,world.area_id): return
+	if kind == 5 and hit.get("ctrl_pressed",false) and toggle_stock_group_member(id): return
 	if id==world.controlled_id: return
 	if id>=0 and kind in [5,9,10]:
 		var action:="object.use"
@@ -1167,8 +1556,12 @@ func world_action(hit: Dictionary) -> void:
 		var position: Vector3=hit.position
 		var destination := [position.x,-position.z,position.y]
 		base.merge({"kind":"walk","position":destination,"run":click_runs(hit)})
-		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(destination)
+		dispatch_pointer_waypoint(base,hit)
+		return
 	else: return
+	if base.get("action","") == "trigger.transition":
+		dispatch_pointer_waypoint(base,hit)
+		return
 	if is_instance_valid(keyboard): keyboard.stop()
 	report.pointer_commands=int(report.get("pointer_commands",0))+1; send(base)
 func click_runs(hit: Dictionary) -> bool:

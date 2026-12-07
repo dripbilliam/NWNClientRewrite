@@ -10,7 +10,7 @@ const engine=descriptor.engines.candidate,sha=file=>crypto.createHash('sha256').
 if(engine.sha256!=='ce2d36407d0a6107a3076a00faf7d9f9dae185c86994ccea8dfd7e450c50f12a'||sha(engine.path)!==engine.sha256)throw Error('Engine pin mismatch');
 const oracle=path.join(boundary,'reveal-fade-original-v1','observations.json');
 if(!fs.existsSync(oracle))throw Error('Original oracle required');
-const relatives=['tools/native_parity/visibility/alpha_program.gd','tools/native_parity/visibility/perception_latch.gd','tools/native_parity/visibility/reveal_fade.gd','tests/native_parity_reveal_fade_test.gd'];
+const relatives=['systems/native_render/visibility/alpha_program.gd','systems/native_render/visibility/perception_latch.gd','systems/native_render/visibility/reveal_fade.gd','tests/native_parity_reveal_fade_test.gd'];
 const project=path.join(run,'project'),pins=[];
 for(const relative of relatives){const source=path.join(root,'godot-client',relative),target=path.join(project,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(source,target);pins.push({relative,sha256:sha(source)});}
 fs.mkdirSync(path.join(project,'.godot'),{recursive:true});fs.writeFileSync(path.join(project,'.godot/global_script_class_cache.cfg'),'list=[]\n');

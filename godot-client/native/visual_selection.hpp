@@ -147,7 +147,7 @@ struct Context {
 };
 void select(const Var& actor,int64_t kind,Context& p){
  if(flag(actor,"suppressed108"))return;
- kind&=255;Var chosen;int64_t priority=255;
+ kind&=255;Var chosen;int64_t priority=255;bool shared_scope_present=false;
  {
   List effects(get(actor,"visuals80"));
   // Array iteration is live, just like the retained script walk. Copy each
@@ -160,9 +160,16 @@ void select(const Var& actor,int64_t kind,Context& p){
    if(scope==0){
     if(flag(effect,"field110")&&!p.call("viewGate1407dadb0").boolean()){if(flag(effect,"attached114"))p.call("detach",{effect});continue;}
     if(!flag(effect,"attached114"))p.call("attach",{effect});
-   }else if(scope<=priority){chosen=effect;priority=scope;}
+   }else{
+    shared_scope_present=true;
+    if(scope<=priority){chosen=effect;priority=scope;}
+   }
   }
  }
+ // With no matching shared-scope entry and no first-pass callback, the
+ // second pass cannot publish anything. After any callback, re-read all
+ // rows because it can change a later entry's phase, type, or scope.
+ if(!shared_scope_present&&p.attempts==0)return;
  // Reacquire the second-pass list, including a callback replacing the Array.
  List effects(get(actor,"visuals80"));
  for(int64_t index=0;index<effects.length();++index){

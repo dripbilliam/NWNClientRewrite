@@ -27,17 +27,27 @@ func reset() -> void:
 	wanted = false; view_id = -1; board.reset(); Text.set_text(note, {}); hide()
 
 func open() -> void:
-	if wanted: present_if_ready(); return
-	wanted = true; present_if_ready(); Text.set_text(note, {"text": "Loading installed map artwork…"}); request.emit({"kind": "map-open"})
+	if wanted:
+		present_if_ready()
+		if visible: move_to_front()
+		return
+	wanted = true
+	if view_id<0: Text.set_text(note, {"text": "Loading installed map artwork…"})
+	# The native owner refreshes live exploration and the current marker here.
+	request.emit({"kind": "map-open"})
+	present_if_ready()
 
 func present_if_ready() -> void:
 	if not wanted: hide(); return
 	if is_instance_valid(native_skin) and not native_skin.display_ready(): hide(); return
+	if visible: return
+	if is_instance_valid(native_skin) and native_skin.auto_center: native_skin.follow_player()
 	show(); move_to_front()
 
 func close_map() -> void:
 	dragging = false
 	if wanted: request.emit({"kind": "map-close"})
+	board.reset_pointer()
 	wanted = false; hide()
 	if is_instance_valid(native_skin): native_skin.close_editor()
 

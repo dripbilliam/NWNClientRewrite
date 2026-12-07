@@ -2,9 +2,9 @@ extends Node
 
 const Collection := preload("res://systems/native_render/stock_second_story_draw_collection.gd")
 const DynamicParts := preload("res://systems/native_render/stock_second_story_dynamic_parts.gd")
-const CameraBoundary := preload("res://tools/native_parity/visibility/camera_boundary.gd")
-const Tangents := preload("res://tools/native_parity/visibility/camera_tangent_words.gd")
-const Bsp := preload("res://tools/native_parity/visibility/bsp_collector.gd")
+const CameraBoundary := preload("res://systems/native_render/visibility/camera_boundary.gd")
+const Tangents := preload("res://systems/native_render/visibility/camera_tangent_words.gd")
+const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const Adapter := preload("res://systems/native_render/stock_second_story_forward_adapter.gd")
 const Transport := preload("res://systems/native_render/stock_second_story_forward_transport.gd")
 const AmbientFrame := preload("res://systems/native_render/stock_ao_opaque_frame.gd")
@@ -141,12 +141,10 @@ func _admit(index: int, placement_id: int, candidates: Dictionary) -> void:
 	if world == null or world.terrain.instances.get(index) == null or world.terrain.instances[index].get_instance_id() != placement_id:
 		return
 	if _bsp == null:
-		var area: Dictionary = world.terrain.definition
-		var candidate_bsp := Bsp.new()
-		if not candidate_bsp.build(area.get("width"), area.get("height"), 5, 10.0).available:
+		_bsp = world.terrain.stock_scene_bsp()
+		if _bsp == null:
 			_blocked[index] = placement_id
 			return
-		_bsp = candidate_bsp
 	var fitted := {}
 	for part_id: int in candidates:
 		var bounds: PackedVector3Array = candidates[part_id]

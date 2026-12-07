@@ -3,6 +3,7 @@ extends Node
 signal state_changed
 
 const Early := preload("res://systems/native_render/native_stock_legacy_vertex_light.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
 const Fog := preload("res://systems/native_render/native_static_mesh_relight_fog.gd")
 const Sources := preload("res://systems/native_render/native_static_mesh_relight_sources.gd")
 const ModelMaterial := preload("res://systems/native_render/native_model_material.gd")
@@ -57,7 +58,8 @@ func watch(world: Node3D, value: bool, scene: Node=null) -> void:
 	process_priority=world.focus_lighting.process_priority+1
 	_sources=Sources.new()
 	add_child(_sources)
-	_sources.attach(world,true)
+	# This mode publishes only terrain bakes. The controlled actor owns its own lighting inputs.
+	_sources.attach(world,true,false)
 	world.set_meta(ActorLegacy.WORLD_SCOPE,_epoch)
 	if is_instance_valid(scene) and scene.get_parent()==world:
 		_ordered_scene=weakref(scene)
@@ -370,7 +372,10 @@ func _tile_published(index: int,instance: Node3D) -> void:
 		and not authored.get("nodes",[]).any(func(part):return part.has("reference") or part.has("emitter")):
 		_authored_tiles[index]=instance.get_instance_id()
 	_mesh_ids.clear()
-func _content_admitted(_id: int,_source: Dictionary,_instance: Node3D) -> void: refresh_scope()
+func _content_admitted(_id: int,_source: Dictionary,_instance: Node3D) -> void:
+	var began:=FrameProfile.begin()
+	refresh_scope()
+	FrameProfile.finish("instance_ready_legacy_lighting_ms",began)
 func _content_removed(_id: int) -> void: refresh_scope.call_deferred()
 func _content_changed(id: int,_source: Dictionary) -> void:
 	var world=_current_world()

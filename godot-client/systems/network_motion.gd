@@ -1,6 +1,8 @@
 extends RefCounted
 
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const NATIVE_MOTION := &"advance_world_motion"
+const NATIVE_MOTION_VALUES := &"advance_world_motion_values"
 
 # Immediate, detached logical-position batches for an explicitly bound owner.
 # Consumers must call position_change_is_current() inside the signal callback;
@@ -30,7 +32,44 @@ var _position_emission_states: Dictionary={}
 # the historical default and the motion result is identical either way.
 var collect_diagnostics:=true
 var use_native_batch:=false
+var _native_motion_method: StringName
 var native_batch_counts:=Vector2i.ZERO
+# Displayed XY drives collision. Displayed XYZ and bearing drive scene transforms.
+# Neither stream replaces the logical-position visibility signal above.
+var track_display_changes := false
+var _display_xy_changes := PackedInt64Array()
+var _display_pose_changes: Dictionary = {}
+var has_complete_display_changes := true
+
+func take_display_xy_changes() -> PackedInt64Array:
+	var changes := _display_xy_changes
+	_display_xy_changes = PackedInt64Array()
+	return changes
+
+func take_display_pose_changes() -> Dictionary:
+	var changes := _display_pose_changes
+	_display_pose_changes = {}
+	return changes
+
+func take_display_pose_change(id: int) -> bool:
+	return _display_pose_changes.erase(id)
+
+func note_display_pose_changed(id: int) -> void:
+	if track_display_changes:
+		_display_pose_changes[id] = true
+
+static func display_bearing_changed(before: Vector3, after: Vector3) -> bool:
+	if before.x != after.x or before.y != after.y:
+		return true
+	# A signed zero on south-facing X can cross atan2's branch cut.
+	return before.x == 0.0 and before.y < 0.0 and atan2(before.x, before.y) != atan2(after.x, after.y)
+
+func _record_display_changes(id: int, state: Dictionary, previous_render: Vector3, previous_facing: Vector3) -> void:
+	var render: Vector3 = state.render
+	if render.x != previous_render.x or render.y != previous_render.y:
+		_display_xy_changes.append(id)
+	if render != previous_render or display_bearing_changed(previous_facing, state.orientation):
+		note_display_pose_changed(id)
 var evaluation_stats:={"updates":0,"rows":0,"stationary_settled":0,"stationary_cardinal":0,"stationary_deadband":0,"facing_steps":0,"last_rows":0,"last_stationary_settled":0,"last_facing_steps":0,"last_active":0,"last_correcting":0,"last_targeted":0}
 func evaluation_snapshot() -> Dictionary:return evaluation_stats.duplicate()
 
@@ -122,18 +161,59 @@ static func released_terminal_sequence_matches(state: Dictionary, changes: Dicti
 			return false
 	return true
 
-func observe(id: int, changes: Dictionary, created: bool = false, initial: Dictionary = {}, defer_path: bool = false) -> void:
+enum PathAdmission { REPAIR, RETAINED, RESTED, STALE }
+
+static func movement_sequence_stale(state: Dictionary, changes: Dictionary, stock_receive: bool = false) -> bool:
+	var incoming := int(changes.get("actionFlag", 0))
+	return int(state.script) != 0 and incoming != 0 and (stock_receive or state.has("driveSequence")) and incoming != int(state.get("driveSequence", 0))
+
+static func apply_path_rate(state: Dictionary, changes: Dictionary) -> void:
+	state.script = int(bool(changes.get("field8F4", 0)) or state.script != 0)
+	state.factor = f(float(changes.get("field8EC", 1)))
+
+static func endpoint_matches(point: Vector3, endpoint: Vector3) -> bool:
+	var xy_delta := Vector3(point.x - endpoint.x, point.y - endpoint.y, 0.0)
+	return length32(xy_delta) <= f(0.001)
+
+func observe_locomotion_path(id: int, changes: Dictionary, initial: Dictionary, stock_receive: bool = false) -> int:
+	observe(id, changes, false, initial, true, stock_receive)
+	var state: Dictionary = objects[id]
+	apply_path_rate(state, changes)
+	var retained: Array = state.path
+	if not retained.is_empty():
+		var endpoint := vector(changes.path.back())
+		if endpoint_matches(retained.back(), endpoint):
+			# The stock reader can select rest here even when the repair
+			# helper would reject the sequence. It keeps the stored path.
+			if endpoint_matches(state.render, endpoint):
+				state.animation = state.restingBase
+				state.previewBase = false
+				state.previewAnimationPending = false
+				return PathAdmission.RESTED
+			return PathAdmission.RETAINED
+	return PathAdmission.STALE if movement_sequence_stale(state, changes, stock_receive) else PathAdmission.REPAIR
+
+func observe(id: int, changes: Dictionary, created: bool = false, initial: Dictionary = {}, defer_path: bool = false, stock_receive: bool = false) -> void:
 	if created:
 		objects.erase(id)
 	var state := ensure(id, initial if not initial.is_empty() else changes)
 	if state.is_empty():
 		return
-	if changes.has("facingTarget"): state.facingTarget=int(changes.facingTarget)
-	var stale: bool = state.script != 0 and state.has("driveSequence") and int(changes.get("actionFlag", 0)) != 0 and int(changes.actionFlag) != int(state.driveSequence)
+	# Stock's observation byte and look-bearing fields are independent of
+	# whether this packet is allowed to replace the predicted path.
+	if changes.has("actionFlag"):
+		state.receivedDriveSequence = int(changes.actionFlag)
+	if changes.has("facingTarget"):
+		state.facingTarget = int(changes.facingTarget)
+	if changes.has("orientation"):
+		state.targetOrientation = facing(changes.orientation)
+		if created:
+			state.orientation = state.targetOrientation
+	var stale := movement_sequence_stale(state, changes, stock_receive)
 	# A final unsent preview can advance the local sequence past the last wire
 	# request. After release, only that known wire request's complete idle reply
 	# may retire prediction; held input and other stale updates keep their guard.
-	var released_terminal: bool=stale and released_terminal_sequence_matches(state,changes)
+	var released_terminal: bool=not stock_receive and stale and released_terminal_sequence_matches(state,changes)
 	if stale and not released_terminal:
 		for key in ["walkRate", "runRate"]:
 			if changes.has(key):
@@ -147,19 +227,18 @@ func observe(id: int, changes: Dictionary, created: bool = false, initial: Dicti
 	if changes.has("animation") and not path_animation(int(changes.animation)):
 		state.previewBase = false
 		state.previewAnimationPending = false
-	if changes.has("orientation"):
-		state.targetOrientation = facing(changes.orientation)
-		if created:
-			state.orientation = state.targetOrientation
 	for key in ["walkRate", "runRate", "animation", "modelType", "walkDistance", "runDistance"]:
 		if changes.has(key):
 			state[key] = changes[key]
 	if int(changes.get("animation", -1)) in [0, 1]:
 		state.restingBase = int(changes.animation)
+	if stock_receive and not defer_path:
+		if not stale:
+			_apply_stock_non_deferred_receive(id, state, changes)
+		return
 	if changes.has("path") and not defer_path:
 		if not changes.path.is_empty():
-			state.script = int(bool(changes.get("field8F4", 0)) or state.script != 0)
-			state.factor = f(float(changes.get("field8EC", 1)))
+			apply_path_rate(state, changes)
 		if not changes.path.is_empty() and path_animation(int(state.animation)):
 			var end := vector(changes.path[-1])
 			if state.path.is_empty() or length32(state.path[-1] - end) > 0.001 or not state.active:
@@ -177,37 +256,127 @@ func observe(id: int, changes: Dictionary, created: bool = false, initial: Dicti
 			state.position = position
 			state.correction = 512
 
-func accept_path(id: int, result: Dictionary, changes: Dictionary) -> void:
+func _apply_stock_non_deferred_receive(id: int, state: Dictionary, changes: Dictionary) -> void:
+	var locomotion := path_animation(int(state.animation))
+	if not locomotion:
+		if not state.path.is_empty() or state.cursor != 0 or state.active:
+			state.path = []
+			state.cursor = 0
+			state.active = false
+	elif changes.has("path") and not changes.path.is_empty():
+		apply_path_rate(state, changes)
+		# Creation and first observation do not have a retained displayed
+		# route to repair. Known actors are received through the repair arm.
+		state.path = changes.path.map(vector)
+		state.cursor = 0
+		state.newPath = 1
+		state.active = true
+		return
+	# Stock accepts an explicit zero waypoint count as a position-only arm,
+	# but invokes the actual path clear only for the non-locomotion branch.
+	var has_path: bool = locomotion and not state.path.is_empty() and not changes.has("path")
+	if not has_path and changes.has("position"):
+		_apply_stock_receive_position(id, state, vector(changes.position), changes.has("orientation"))
+
+func _stock_receive_support(candidate: Vector3) -> Dictionary:
+	if not support_query.is_valid():
+		return {}
+	# Unlike per-tick support, the receiver uses the wire/waypoint Z as
+	# the remembered height for this one original support projection.
+	var support: Variant = support_query.call(candidate, candidate.z)
+	if support is Dictionary and support.get("available", false) and support.get("position") is Vector3 \
+			and support.position.is_finite() and support.get("normal") is Vector3 and support.normal.is_finite():
+		return support
+	return {}
+
+func _apply_stock_receive_position(id: int, state: Dictionary, candidate: Vector3, has_orientation: bool) -> void:
+	if not candidate.is_finite():
+		return
+	var support := _stock_receive_support(candidate)
+	if not is_same(objects.get(id), state):
+		return
+	if not support.is_empty():
+		candidate = support.position
+	var position: Vector3 = state.position
+	var render: Vector3 = state.render
+	var simulation_changed := length32(position - candidate) > f(0.0001)
+	if simulation_changed:
+		state.position = candidate
+		state.correction = 512
+	var display_snap := length32(render) <= f(0.0001) or length32(render - candidate) >= 4.0
+	if display_snap:
+		state.render = candidate
+		if has_orientation:
+			state.orientation = state.targetOrientation
+	if (simulation_changed or display_snap) and not support.is_empty():
+		state._shadow_support_normal = support.normal
+
+func accept_stock_received_path(id: int, result: Dictionary) -> void:
+	if not objects.has(id):
+		return
+	var state: Dictionary = objects[id]
+	# An exhausted stock repair projects the first new waypoint for its
+	# support notification, then snaps to the separate authoritative pose.
+	var support := _stock_receive_support(vector(result.path[0])) if result.has("reset") else {}
+	if not is_same(objects.get(id), state):
+		return
+	accept_path(id, result)
+	if not support.is_empty():
+		state._shadow_support_normal = support.normal
+
+func receive_retained_position(id: int, value: Variant) -> bool:
+	# The admitted retained-A/first-U boundary bypasses correction and leaves
+	# path, cursor, factor, animation and both sequence bytes in their owners.
+	if not objects.has(id) or not value is Array or value.size() < 3: return false
+	for axis in 3:
+		var component: Variant = value[axis]
+		if not (component is int or component is float) or not is_finite(float(component)):return false
+	var point := Vector3(float(value[0]),float(value[1]),float(value[2]))
+	if not point.is_finite(): return false
+	var state: Dictionary = objects[id]
+	if state.render != point: note_display_pose_changed(id)
+	state.position = point
+	state.render = point
+	return true
+
+func accept_path(id: int, result: Dictionary, changes: Dictionary = {}) -> void:
 	if not objects.has(id):
 		return
 	var state: Dictionary = objects[id]
 	if result.has("reset"):
 		state.position = vector(result.reset)
 		state.render = state.position
-	state.script = int(bool(changes.get("field8F4", 0)) or state.script != 0)
-	state.factor = f(float(changes.get("field8EC", 1)))
+	if not changes.is_empty():
+		apply_path_rate(state, changes)
 	state.path = result.path.map(vector)
 	state.cursor = 0
 	state.newPath = 1
 	state.active = true
 
-func preview(id: int, plan: Dictionary, target = null) -> void:
-	if not objects.has(id):
+func preview(id: int, plan: Dictionary, target = null, mode: int = 2) -> void:
+	if not objects.has(id) or target == null and mode != 2:
 		return
 	var state: Dictionary = objects[id]
-	state.driveHeld = true
-	state.previewBase = true
+	var held := mode == 2
+	state.driveHeld = held
+	state.previewBase = held
 	state.finished = false
 	state.animation = int(plan.animation)
 	state.previewAnimationPending = true
 	if target == null:
-		return # Blocked input still selects its original movement animation.
-	state.script = 1
-	state.factor = f(float(plan.get("factor", 1)))
+		return # Rejected held input still selects its movement animation.
+	state.script = int(held)
 	state.newPath = 0
-	state.previewFacing = vector(plan.facing)
-	state.targetOrientation = state.previewFacing
-	state.path = [state.position, vector(target)]
+	if held:
+		state.factor = f(float(plan.get("factor", 1)))
+		state.previewFacing = vector(plan.facing)
+		state.targetOrientation = state.previewFacing
+	var end := vector(target)
+	if state.path.size() == 2:
+		state.path[0] = state.position
+		state.path[1] = end
+	else:
+		state.path = [state.position,end]
 	state.cursor = 0
 	state.active = true
 
@@ -411,10 +580,19 @@ func update(seconds: float) -> void:
 	var notify_update:=_position_update
 	var diagnostics:=collect_diagnostics
 	var evaluated:=0;var settled:=0;var cardinal_rows:=0;var deadband_rows:=0;var full_steps:=0;var active_rows:=0;var correcting:=0;var targeted:=0
+	has_complete_display_changes = true
 	var solve_began:=FrameProfile.begin()
 	if use_native_batch:
-		var step:=_advance_row.bind(dt,pending)
-		var totals: Dictionary=ClassDB.class_call_static("NwnParticleKernel","advance_world_motion",objects,step,diagnostics,dt)
+		if _native_motion_method.is_empty():
+			_native_motion_method=NATIVE_MOTION_VALUES if ClassDB.class_has_method("NwnParticleKernel", NATIVE_MOTION_VALUES) else NATIVE_MOTION
+		var step:=_advance_row_values.bind(dt,pending) if _native_motion_method==NATIVE_MOTION_VALUES else _advance_row.bind(dt,pending)
+		var totals: Dictionary=ClassDB.class_call_static("NwnParticleKernel",_native_motion_method,objects,step,diagnostics,dt)
+		if track_display_changes:
+			# Older kernels can settle facing without reporting IDs.
+			has_complete_display_changes = bool(totals.completed) and totals.has("display_facing_changes")
+			if has_complete_display_changes:
+				for id: int in totals.display_facing_changes:
+					note_display_pose_changed(id)
 		if not totals.completed:
 			push_error("Native world motion batch stopped before completing")
 		if diagnostics:
@@ -430,7 +608,7 @@ func update(seconds: float) -> void:
 				if int(state.correction)!=0:correcting+=1
 			var facing_target:=int(state.get("facingTarget",0x7f000000))
 			if diagnostics and facing_target!=0x7f000000 and facing_target!=int(id):targeted+=1
-			var branch:=_advance_row(int(id),state,null,dt,pending)
+			var branch:=_advance_row_values(int(id),state,false,0,0,0.0,0.0,Vector3.ZERO,Vector3.ZERO,false,dt,pending)
 			if diagnostics:
 				if branch!=0: settled+=1
 				if branch==1: cardinal_rows+=1
@@ -455,33 +633,46 @@ func update(seconds: float) -> void:
 		_publish_positions(pending,notify_scope,notify_update)
 		FrameProfile.finish("world_motion_position_publish_inclusive_ms",publish_began)
 
-# Return the settled-facing branch for the frame counters. Active path and
-# support callbacks execute at the original row boundary in either loop.
+# Installed kernels without the typed method deliver the same row inputs as
+# a Dictionary. Only this adapter decodes that compatibility carrier.
 func _advance_row(id: int,state: Dictionary,native_path: Variant,dt: int,pending: Variant) -> int:
+	if native_path is Dictionary:
+		return _advance_row_values(id,state,true,native_path.cursor,native_path.animation,native_path.acceleration,
+			native_path.rate,native_path.position,native_path.direction,native_path.done,dt,pending)
+	return _advance_row_values(id,state,false,0,0,0.0,0.0,Vector3.ZERO,Vector3.ZERO,false,dt,pending)
+
+# Return the settled-facing branch for the frame counters. Active path and
+# support callbacks execute at the original row boundary for every ingress.
+func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor: int,animation: int,
+		acceleration: float,rate: float,position: Vector3,direction: Vector3,done: bool,dt: int,pending: Variant) -> int:
+	var previous_render: Vector3
+	var previous_facing: Vector3
+	if track_display_changes:
+		previous_render = state.render
+		previous_facing = state.orientation
 	var facing_target:=int(state.get("facingTarget",0x7f000000))
 	state.correctionCue = null
 	var notify: bool=pending!=null
 	if state.active and not state.path.is_empty() and path_animation(int(state.animation)):
 		var prior_position: Variant=state.position if notify else null
-		var gait: Dictionary
-		var step: Dictionary
-		var position: Vector3
-		if native_path is Dictionary:
-			gait=native_path
-			step=native_path
-			if state.script==0: state.acceleration=gait.acceleration
-			if state.cursor!=step.cursor: state.cursor+=int(step.cursor)-int(state.cursor)
-			if state.animation!=step.animation: state.animation=step.animation
-			position=_resolve_path_support(state,step.position)
+		if has_native_path:
+			if state.script==0: state.acceleration=acceleration
+			if state.cursor!=cursor: state.cursor+=cursor-int(state.cursor)
+			if state.animation!=animation: state.animation=animation
+			position=_resolve_path_support(state,position)
 		else:
-			gait=distance(state,dt)
-			step=step_path(state,float(gait.distance))
+			var gait:=distance(state,dt)
+			var step:=step_path(state,float(gait.distance))
 			position=step.position
+			direction=step.direction
+			rate=gait.rate
+			acceleration=gait.acceleration
+			done=step.done
 		state.position = position
 		state.render = correct(state, position, dt)
-		state.movementDirection = step.direction
-		state.gait = {"animation": state.animation, "rate": gait.rate, "script": state.script, "factor": state.factor, "acceleration": gait.acceleration}
-		if step.done:
+		state.movementDirection = direction
+		state.gait = {"animation": state.animation, "rate": rate, "script": state.script, "factor": state.factor, "acceleration": acceleration}
+		if done:
 			state.active = false
 			state.acceleration = 0.0
 			state.script = 0
@@ -508,25 +699,33 @@ func _advance_row(id: int,state: Dictionary,native_path: Variant,dt: int,pending
 		# arithmetic. Copy the *target's* zero signs, not the old facing's.
 		if old.is_finite() and (absf(target.x)==1.0 and target.y==0.0 and old.x==target.x or absf(target.y)==1.0 and target.x==0.0 and old.y==target.y):
 			state.orientation=Vector3(target.x,target.y,0);state.facingTurn=null
+			if track_display_changes:
+				_record_display_changes(id, state, previous_render, previous_facing)
 			return 1
 		var desired:=normalized32(Vector3(target.x,target.y,0))
 		var dot:=f(f(f(old.y*desired.y)+f(old.x*desired.x))+f(old.z*desired.z))
 		if dot==1.0:
 			state.orientation=normalized32(desired);state.facingTurn=null
+			if track_display_changes:
+				_record_display_changes(id, state, previous_render, previous_facing)
 			return 2
 		# Preserve the original idle/turn deadband, including its deliberate
 		# unchanged old orientation rather than snapping to the target.
 		if dot<1.0 and dot>=f(0.99) and int(state.get("visualAnimation",state.animation)) in [0,1,53,54]:
 			state.facingTurn=null
+			if track_display_changes:
+				_record_display_changes(id, state, previous_render, previous_facing)
 			return 3
-	var animation:=int(state.get("visualAnimation", state.animation))
-	if animation not in [0,1,53,54]:
-		state.orientation=facing_orientation_no_request(state.orientation,target,animation,dt)
+	var visual_animation:=int(state.get("visualAnimation", state.animation))
+	if visual_animation not in [0,1,53,54]:
+		state.orientation=facing_orientation_no_request(state.orientation,target,visual_animation,dt)
 		state.facingTurn=null
 	else:
-		var facing_result := facing_step(state.orientation,target,animation,dt,{"modelType":state.modelType,"restored":state.restingBase})
+		var facing_result := facing_step(state.orientation,target,visual_animation,dt,{"modelType":state.modelType,"restored":state.restingBase})
 		state.orientation = facing_result.orientation
 		state.facingTurn = null if facing_result.requests.is_empty() else facing_result.requests[0]
+	if track_display_changes:
+		_record_display_changes(id, state, previous_render, previous_facing)
 	return 0
 
 func _publish_positions(pending: Array,scope: int,revision: int) -> void:

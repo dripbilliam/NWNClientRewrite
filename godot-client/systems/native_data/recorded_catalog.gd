@@ -210,10 +210,20 @@ func resource_names(type: int) -> Array:
 		if str(key).ends_with(suffix): output.append(str(key).trim_suffix(suffix))
 	return output
 func raster_location(name: String) -> Dictionary:
-	for storage in [2,5,3,1]:
-		for type in [2073,2033,2059,3]:
-			if int(manifest.availability.get(name.to_lower()+":"+str(type),-1))==storage: return {"name":name.to_lower(),"type":type}
-	return {}
+	var key := name.to_lower()
+	var availability: Dictionary = manifest.availability
+	var selected_type := 0
+	var best_rank := Catalog.RASTER_STORAGE_ORDER.size()
+	for type in Catalog.RASTER_FORMAT_ORDER:
+		var storage := int(availability.get(key + ":" + str(type), -1))
+		var rank := Catalog.RASTER_STORAGE_ORDER.find(storage)
+		if rank < 0 or rank >= best_rank:
+			continue
+		selected_type = type
+		best_rank = rank
+		if rank == 0:
+			break
+	return {"name":key, "type":selected_type} if selected_type != 0 else {}
 func recorded_texture_miss(name: String) -> bool: return raster_location(name).is_empty() and not has_resource(name,6)
 func talk_path(key: String) -> String:
 	var row: Dictionary=manifest.get("talk",{}).get(key,{})

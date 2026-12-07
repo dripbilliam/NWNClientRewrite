@@ -1,40 +1,57 @@
 # Interface and input
 
-Original screens must preserve their choices, actions, states and usable geometry. Client-specific screens follow the original style. The installed GUI scan parsed 104 resources/1,243 metadata controls; that is not a completed runtime action audit. Programmatic HUD, generated frames, nested widgets and server-authored NUI are additional surfaces.
+The client reconstructs screens from installed GUI art, model hooks, fonts, text, and native Godot controls. Compatibility includes choices, actions, disabled/pending/error states, and usable input.
 
-## Framework and data
+Reviewed on **December 4, 2026**. Earlier statements that options search, video controls, or browser filters are missing are superseded.
 
-Native gameplay UI is coordinated in `systems/native_game_desktop.gd` with native resource/art/text owners. Use original models, fonts, images, attachment hooks and active server text/rules. Preserve intended aspect ratio and sampling.
+## Windows and input
 
-Multiple movable windows, saved positions, front ordering, WASD, middle-camera control and world clicks outside menus remain requirements. Audit selected/disabled/pending/error states, keyboard, focus loss, scrolling, drag/drop, cancellation, scaling and sounds. An original-looking button must also reach the correct original-server action.
+[native_game_desktop.gd](../godot-client/systems/native_game_desktop.gd) coordinates windows/actions; [native_gameplay_ui.gd](../godot-client/systems/native_gameplay_ui.gd) and [native_window_layers.gd](../godot-client/systems/native_window_layers.gd) manage layering/pointer coverage.
 
-## Remaining work
+Focus/modal ownership decides whether gameplay shortcuts run. A front panel must prevent gestures reaching lower windows while preserving world input where no active UI claims it. Transparent art, hit geometry, and modal membership are separate concerns; server NUI must cooperate with the same policy.
 
-| Surface | Current boundary | Tracking |
-| --- | --- | --- |
-| Inventory/containers | Core actions work; alternate associate actions disabled; nested/equipment/timing edges open | NWN-22–23 |
-| Merchants/barter | Buy/sell/identify and local trades work; quantities, interruption and original-client trade open | NWN-24–25 |
-| Quickbars/radials/skills | Many bindings work, including type-43 cancellation; all types/roles, tool outcomes and nested input still incomplete | NWN-26–27 |
-| Spellbook | Prepared moves/exchanges work; original sticky pickup, cancel/focus-loss and drop gestures open | NWN-28 |
-| Record/Examine | Original frames/details exist; complete combat qualifiers, disclosure, geometry and states open | NWN-29 |
-| Party/HUD | Core actions and received indicators work; roles, possession, locator and queue/tooltip edge acceptance open | NWN-30–31 |
-| Chat/text | Authoritative chat/replies work; full history, commands, formatting and provider context open | NWN-32–33 |
-| Speech/nameplates | Working receipt/lifetime/layout; exact typography, overlap and broader caption restoration open | NWN-34 |
-| Conversation | Long-text clipping corrected in scoped fixtures; complete styles, voice/cinematic/skip and input open | NWN-35 |
-| Map/journal | Original frames and pin/note basics work; populated messages, large content and role/lifecycle coverage open | NWN-36 |
-| NUI | Many controls/callbacks work; styles, popups, classic-modal membership and pending-resource recovery open | NWN-37 |
-| Settings | Resize fix and key editing exist; complete effective options and video-mode selection open | NWN-38 |
-| Cursors | Original resources/common world policy connected; full roles, LOS/range, hardware and exceptional-scale coverage open | NWN-39 |
+Movable windows, saved placement, scrolling, drag/drop, focus loss, scale, resize, and reopen/travel all matter. Recent placement/interaction fixes do not by themselves accept every resolution or window stack.
 
-Find links and acceptance criteria in [parity](parity.md). Original fixture count or artwork alone never completes a row.
+## Options transactions
 
-## Important distinctions
+The [options shell](../godot-client/systems/native_stock_options.gd) provides categories, cross-category search, stock captions, client controls, and an edit baseline.
 
-- Later frame, learning, Delete, tooltip, Cancel Polymorph and recommendation fixes supersede older “not implemented” notes.
-- Complete classic-modal membership is not established merely by assigning a CanvasLayer. NUI windows need original membership/capture evidence.
-- The corrected resize path defers viewport updates beyond the outer resize signal; full mode-control/OS comparison remains separate.
-- Native talk parsing requires certified providers and receipt-time context. Missing FullName, class/race/world/player data stays explicitly unavailable; do not infer hidden stats.
-- Exact STB/FreeType glyph appearance and original-client pixels are still separate from logical font-size/layout tests.
-- Whole-character glow is the user's current preference; the older exact per-Part highlight requirement is superseded.
+| Operation | Behavior |
+| --- | --- |
+| Open/search | Populate current values and filter/group settings without committing |
+| Edit/preset | Stage supported settings; some display/live-preview operations can occur |
+| Save | Validate drafts, finish required async identity/display operations, commit; show failures |
+| Cancel | Discard drafts and restore previewed window mode where needed; wait for pending mode operations |
+| Unavailable | Disable editing and explain missing or role-inapplicable behavior |
 
-Original GUI resource inventory and per-control research remain searchable in the [archive](archive.md), especially `NATIVE-UI-RESOURCE-INVENTORY.md` and `NATIVE-UI-FRAMEWORK.md`.
+Graphics presets, resolution/refresh, UI scale, key defaults/OK/Cancel, licenses, download browsing/sorting/deletion/housekeeping, and menu/character actions have implemented paths. Capabilities and roles still constrain individual controls. Visible host-rule/campaign rows do not grant multiplayer server authority or implement offline simulation.
+
+The broader [NWN-38](https://linear.app/nwnanalog/issue/NWN-38) acceptance remains open even though many component tickets are complete. Verify effective renderer/input/audio behavior, persistence, pending/failure states, and OS/device behavior.
+
+## Inventory, icons, and trade
+
+Item descriptors and active `baseitems.2da` supply grid/icon/model/palette inputs and actions. The [icon scene service](../godot-client/systems/native_item_icon_scene_service.gd) retains compatible scenes and batches changed viewport bindings. Preview reuse does not own inventory state.
+
+Server receipts decide placement, equipment, quantities, currency, and trade. A drag carries item/container identity; replacing a container must cancel an old held gesture. Pickup cursor state must survive drag/accept/reject/barter-close/cancel. Recent fixes address those scoped cursor/gesture cases.
+
+Core inventory/equipment/merchant/barter actions work. Associate permissions, nested containers, paired equipment, quantities, changing range/control, interruption, and mixed-original-client outcomes remain broader scopes.
+
+## Characters, spellbook, and HUD
+
+Character menus use active rules/text and private drafts. Browser/vault completion is separate from [saved-character Customize](characters.md#existing-characters).
+
+Spellbook pickup/drop/cancel work is **In Review** under [NWN-28](https://linear.app/nwnanalog/issue/NWN-28); old blanket “gestures missing” descriptions are stale. Records/Examine must respect disclosure. Party/possession, queues, effects/timers, tooltips, and health retain their own input/lifecycle coverage.
+
+## Text, dialogue, and server NUI
+
+Chat, replies, speech, names, and localized tokens combine received context with installed text/fonts. Missing class/race/world/player identity must remain unavailable. Token-provider work is **In Review** under [NWN-33](https://linear.app/nwnanalog/issue/NWN-33).
+
+Recent dialogue changes fix scoped clipping/long-text layout. Complete styles, voices/cinematics, skip/cancel, keyboard, and scaling remain broader acceptance. Logical text metrics alone do not prove original glyph pixels.
+
+[native_nui.gd](../godot-client/systems/native_nui.gd) projects inline/resource-backed JUI and bind changes. Resource completions check window token/serial; closed/reopened windows cannot receive stale art. Typed interaction events return to the server. Classic-modal integration, popups, styles, pending resources, and travel remain part of complete acceptance.
+
+## Review a change
+
+Exercise mouse/keyboard, text focus, scroll/drag, selected/disabled/pending/error, Escape/cancel, resize/scale, stacking, and reopen/travel. Verify action results from received state.
+
+[Parity](parity.md) maps the broader scopes. Historical GUI/control inventories remain in [the archive](archive.md); resource/control counts are inventories, not completion percentages.

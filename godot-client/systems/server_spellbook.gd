@@ -89,6 +89,7 @@ var memorize: Button
 var clear: Button
 var changing := false
 var wanted := false
+var _main_slot_retired := false
 var scrolls: Dictionary = {}
 var scroll_positions: Dictionary = {}
 var native_skin
@@ -99,7 +100,8 @@ func _process(_delta: float) -> void:
 		var ready_view:=pending_view; pending_view={}; present(ready_view); return
 	if not str(native_skin.failure).is_empty():
 		notice.text="Original spellbook frame could not be prepared: "+str(native_skin.failure)
-		show(); set_process(false); return
+		if main_window_wanted(): show()
+		set_process(false); return
 	if native_skin.view_icons_ready(pending_view):
 		var ready_view:=pending_view; pending_view={}; present(ready_view)
 
@@ -140,10 +142,7 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	notice.text = "Select a spell · Double-click or Cast to target · Drag a variant to the quickbar"
 	notice.add_theme_font_size_override("font_size", 12)
 	content.add_child(notice)
-	close_requested.connect(func():
-		cancel_spell_drag()
-		wanted = false
-		request.emit({"kind": "spellbook-close"}))
+	close_requested.connect(close_book)
 	resized.connect(_fit_above_quickbar)
 	reset()
 
@@ -164,6 +163,7 @@ func action_button(parent: Node, label: String, callback: Callable) -> Button:
 func reset() -> void:
 	cancel_spell_drag()
 	wanted = false
+	_main_slot_retired = false
 	pending_view.clear()
 	set_process(false)
 	view_id = -1
@@ -178,11 +178,12 @@ func reset() -> void:
 		wipe(family_box)
 		wipe(classes)
 		details.clear()
-	hide()
+	_hide_book_presentation()
 
 func open() -> void:
 	cancel_spell_drag()
 	wanted = true
+	_main_slot_retired = false
 	pending_view.clear()
 	if not is_instance_valid(native_skin):
 		show()
@@ -190,6 +191,34 @@ func open() -> void:
 	else: hide()
 	notice.text = "Loading spellbook…"
 	request.emit({"kind": "spellbook-open"})
+
+func main_window_wanted() -> bool:
+	return wanted and not _main_slot_retired
+
+func close_main_slot() -> void:
+	if not main_window_wanted(): return
+	if not is_instance_valid(native_skin) or not native_skin.memory_slot_wanted():
+		close_book()
+		return
+	# Stock overflow retires the book and leaves its independent memory panel.
+	# Keep the shared spell rows and view receipt live for that panel's inputs.
+	_main_slot_retired = true
+	_hide_book_presentation()
+
+func close_book() -> void:
+	cancel_spell_drag()
+	wanted = false
+	_main_slot_retired = false
+	pending_view = {}
+	set_process(false)
+	_hide_book_presentation()
+	request.emit({"kind": "spellbook-close"})
+
+func _hide_book_presentation() -> void:
+	if visible:
+		hide()
+	elif is_instance_valid(native_skin):
+		native_skin.owner_visibility()
 
 func query(change: Dictionary) -> void:
 	var value := {"kind": "spellbook-query", "classIndex": state.get("classIndex", 0), "level": state.get("level", 0), "metamagic": state.get("metamagic", 0)}
@@ -221,7 +250,7 @@ func present(message: Dictionary) -> void:
 		cancel_retired_drag.call_deferred(view_id)
 	if is_instance_valid(native_skin) and not native_skin.view_icons_ready(message):
 		pending_view=message
-		hide()
+		_hide_book_presentation()
 		set_process(true)
 		return
 	pending_view.clear()
@@ -269,7 +298,7 @@ func present(message: Dictionary) -> void:
 			break
 	if not kept:
 		details.clear()
-	show()
+	if main_window_wanted(): show()
 	if is_instance_valid(native_skin):
 		var icon_error: String=native_skin.view_icon_error(message)
 		if not icon_error.is_empty(): notice.text="Original spell icon unavailable: "+icon_error

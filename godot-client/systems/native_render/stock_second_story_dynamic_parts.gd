@@ -1,8 +1,9 @@
 extends RefCounted
 
 const Lifetime := preload("res://systems/native_data/entity_presentation_lifetime.gd")
-const StandardAlpha := preload("res://tools/native_parity/ui/actor-alpha-standard.gd")
-const EnhancedAlpha := preload("res://tools/native_parity/ui/actor-alpha-enhanced.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
+const StandardAlpha := preload("res://systems/native_render/actor_alpha/actor-alpha-standard.gd")
+const EnhancedAlpha := preload("res://systems/native_render/actor_alpha/actor-alpha-enhanced.gd")
 const Word := preload("res://systems/native_render/particle_math.gd")
 const Held := preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const LegacyActor := preload("res://systems/native_render/native_stock_legacy_actor_material.gd")
@@ -82,6 +83,7 @@ func _accept(id: int, source: Dictionary, instance: Node3D) -> void:
 	var world := _current()
 	if world == null or not is_instance_valid(instance) or world.instances.get(id) != instance or int(source.get("objectType", -1)) != 5 or int(source.get("areaId", -1)) != _area or source.get("replicationRemoved", false) or not instance.has_method("renderer_alpha_model_indices"):
 		return
+	var began:=FrameProfile.begin()
 	var parts: Array[WeakRef] = []
 	if id==world.controlled_id and world.get_meta(LegacyActor.MODULAR_WORLD_SCOPE,-1)==_generation:
 		var held:=Held.parts(world,instance)
@@ -94,6 +96,7 @@ func _accept(id: int, source: Dictionary, instance: Node3D) -> void:
 			for mesh: MeshInstance3D in held: held_refs.append(weakref(mesh))
 			_gobs[id]={"node":weakref(instance),"parts":parts,"flags":0,"lifetime":Lifetime.token(source),"modular":true}
 			if not held_refs.is_empty():_gobs[id].held=held_refs
+			FrameProfile.finish("instance_ready_second_story_ms",began)
 			return
 	var flags := -1
 	for mesh: MeshInstance3D in instance.meshes:
@@ -104,6 +107,7 @@ func _accept(id: int, source: Dictionary, instance: Node3D) -> void:
 		parts.append(weakref(mesh))
 	if not parts.is_empty():
 		_gobs[id] = {"node":weakref(instance),"parts":parts,"flags":flags,"lifetime":Lifetime.token(source)}
+	FrameProfile.finish("instance_ready_second_story_ms",began)
 
 func _remove(id: int) -> void:
 	_gobs.erase(id)

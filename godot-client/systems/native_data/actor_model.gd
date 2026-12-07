@@ -1,5 +1,6 @@
 extends RefCounted
 const SOURCE_DECODER:="mdl-actor-packed-ascii-native-v5"
+const INHERITED_CONTROLLER_STORAGE_REVISION:="inherited-controller-storage-v1"
 # Original MDL geometry plus original clips, controller storage and skin arrays.
 # Data only: safe on workers. Physical node order is retained for bone slots.
 const Binary=preload("res://systems/native_data/binary_data.gd")
@@ -427,6 +428,33 @@ func render_quaternion(value: Array) -> Array:
 	var basis:=Quaternion(Vector3.RIGHT,-PI/2); var q:=Quaternion(value[0],value[1],value[2],value[3])
 	q=basis*(q.normalized() if q.length_squared()>1e-16 else Quaternion.IDENTITY)*basis.inverse()
 	return [q.x,q.y,q.z,q.w]
+# An inherited clip never submits its physical tree to native pose playback.
+# Emitter channels still reference individual controller records by index.
+# The caller owns this clip and its emitter track shells.
+static func compact_inherited_controller_storage(clip: Dictionary) -> int:
+	var stored: Variant=clip.get("controller_nodes")
+	if not clip.has("inheritedFrom") or not stored is Array or stored.is_empty() or not clip.get("mesh_tracks",[]).is_empty():
+		return 0
+	var nodes: Array=stored
+	var retained: Array=[]
+	var remap: Dictionary={}
+	for track: Dictionary in clip.emitter_tracks:
+		if not track.has("nativeNode"): continue
+		var old_index: int=int(track.nativeNode)
+		if old_index<0 or old_index>=nodes.size() or not nodes[old_index] is Dictionary: return 0
+		var storage: Variant=nodes[old_index].get("storage")
+		if not storage is Dictionary or not storage.get("controllers78") is Array: return 0
+		var source_controller: int=int(track.get("nativeControllerIndex",-1))
+		if source_controller<0 or source_controller>=storage.controllers78.size(): return 0
+		if not remap.has(old_index):
+			remap[old_index]=retained.size()
+			retained.append(nodes[old_index])
+	if retained.size()==nodes.size(): return 0
+	for track: Dictionary in clip.emitter_tracks:
+		if track.has("nativeNode"): track.nativeNode=remap[int(track.nativeNode)]
+	clip.controller_nodes=retained
+	return nodes.size()-retained.size()
+
 func rig_asset(model: Dictionary) -> Dictionary:
 	var defaults: Array=[]; var names: Dictionary={}; var clips: Array=[]; var unsupported: Array=[]; var controlled: Dictionary={}; var clip_indices: Dictionary={}
 	for index in model.nodes.size():

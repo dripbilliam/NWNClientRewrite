@@ -1,7 +1,8 @@
 extends "res://systems/draggable_panel.gd"
 const Snapshot=preload("res://systems/native_entity_snapshot.gd")
-const VisibilityTrace=preload("res://tools/native_parity/visibility/entity_visibility_trace.gd")
-const SceneryTrace=preload("res://tools/native_parity/visibility/terrain_pointer_trace.gd")
+const VisibilityTrace=preload("res://systems/native_render/visibility/entity_visibility_trace.gd")
+const SceneryTrace=preload("res://systems/native_render/visibility/terrain_pointer_trace.gd")
+const Interaction=preload("res://systems/native_interaction_policy.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 var context_provider: Callable
 var name_provider: Callable
@@ -100,8 +101,22 @@ func _input(event: InputEvent) -> void:
 	var start:=camera.project_ray_origin(event.position);var end:=start+camera.project_ray_normal(event.position)*200.0
 	var request:=trace_request(world,scope,{"start":[start.x,start.y,start.z],"end":[end.x,end.y,end.z]})
 	var value:=SceneryTrace.capture(world,camera,request)
+	note_scenery_hit_interaction(world,value)
 	value.kind="native-scenery-inspection";value.at_unix_ms=int(Time.get_unix_time_from_system()*1000)
 	write_export(value,"scenery")
+func note_scenery_hit_interaction(world: Node,value: Dictionary) -> void:
+	var hit: Variant=value.get("hit")
+	if not hit is Dictionary or not hit.get("object_id") is int:return
+	var source: Dictionary=world.desired.get(hit.object_id,{}).get("object",{})
+	if source.is_empty():return
+	var received: Dictionary=source.get("replicated",{})
+	hit.interaction={
+		"object_type":source.get("objectType"),
+		"client_area_static":source.get("staticState") is Dictionary,
+		"received_useable":received.get("field264"),
+		"received_highlight_admission":received.get("nativeHighlightAdmission"),
+		"pointer_eligible":Interaction.eligible(source,world.area_id),
+	}
 func select_entity(index: int) -> void:
 	if index<0 or index>=ids.size(): return
 	selected_id=ids[index]

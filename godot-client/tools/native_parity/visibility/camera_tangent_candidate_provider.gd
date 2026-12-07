@@ -1,4 +1,4 @@
-extends "res://tools/native_parity/visibility/camera_tangent_words.gd"
+extends "res://systems/native_render/visibility/camera_tangent_words.gd"
 # Drop-in subtype of the frozen Tangents contract. Separate authority and
 # policy; the original cache still contains only its two recorded angles.
 const Candidate=preload("res://tools/native_parity/visibility/camera_tangent_candidate.gd")

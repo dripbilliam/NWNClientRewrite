@@ -2,6 +2,7 @@ extends PanelContainer
 
 signal request(message: Dictionary)
 signal rendered
+signal quickbar_position_changed(bank: int, value: Vector2)
 signal spellbook_requested
 signal inventory_requested
 signal character_requested
@@ -12,9 +13,29 @@ signal options_requested
 signal assignment_requested(index: int, point: Vector2)
 const Slot = preload("res://systems/spell_slot.gd")
 const Images = preload("res://systems/runtime_image.gd")
+const Bindings = preload("res://systems/native_key_bindings.gd")
 var quickbar_id := -1
+var shortcut_input_admitted := false
 var page := 0
 var shown_page := 0
+var visible_banks: Array[int] = [0]
+var quickbar_bank_count := 1
+var quickbar_side_by_side := false
+var quickbar_scale := 1.0
+var quickbar_lock_slots := false
+var quickbar_position_locked := false
+var quickbar_position := Vector2(-1, -1)
+var quickbar_positions: Dictionary = {}
+var quickbar_labels_always := true
+var quickbar_hover_bind := false
+var quickbar_spacing := 0.0
+var quickbar_hidden := false
+var quickbar_hidden_bindings := false
+var quickbar_show_compass := false
+var hover_bind_active := false
+var hover_bind_button: Button
+var compass: Label
+var compass_delay := 0.0
 var selected_index := -1
 var rows: Array = []
 var buttons: Dictionary = {}
@@ -35,11 +56,167 @@ var key_bindings
 func extra_art_ready() -> bool:
 	return not admission_check.is_valid() or bool(admission_check.call())
 func set_key_bindings(value) -> void:
+	cancel_hover_binding()
 	if is_instance_valid(key_bindings) and key_bindings.changed.is_connected(binding_changed): key_bindings.changed.disconnect(binding_changed)
 	key_bindings=value
 	if is_instance_valid(key_bindings): key_bindings.changed.connect(binding_changed)
 func binding_changed() -> void:
 	if visible and is_instance_valid(cells): render(shown_page)
+
+func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidden_bindings: bool, show_compass: bool) -> void:
+	var gap := clampf(spacing, 0.0, 12.0) if is_finite(spacing) else 0.0
+	var refresh_layout := quickbar_spacing != gap or (quickbar_hidden and not hide_bar)
+	var refresh_placement := quickbar_hover_bind != hover_bind
+	quickbar_hover_bind = hover_bind
+	quickbar_spacing = gap
+	quickbar_hidden = hide_bar
+	quickbar_hidden_bindings = hidden_bindings
+	quickbar_show_compass = show_compass
+	if not quickbar_hover_bind or quickbar_hidden: cancel_hover_binding()
+	if not is_instance_valid(cells): return
+	update_bind_button()
+	update_compass_visibility()
+	if refresh_layout and quickbar_id >= 0 and not quickbar_hidden: render(shown_page)
+	elif refresh_placement: place()
+	if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
+	else: native_skin.try_admit()
+
+func admit_shortcuts() -> void:
+	if quickbar_id < 0: return
+	if quickbar_hidden:
+		hide()
+		shortcut_input_admitted = true
+	else:
+		show()
+		shortcut_input_admitted = is_visible_in_tree()
+
+func update_bind_button() -> void:
+	if not is_instance_valid(hover_bind_button): return
+	hover_bind_button.visible = quickbar_hover_bind and not quickbar_hidden
+	hover_bind_button.text = "Cancel bind" if hover_bind_active else "Bind keys"
+	hover_bind_button.tooltip_text = "Hover a slot and press a key. Backspace clears it. Esc cancels." if hover_bind_active else "Bind a key to a quickbar slot"
+
+func cancel_hover_binding() -> void:
+	if not hover_bind_active: return
+	hover_bind_active = false
+	if is_instance_valid(key_bindings): key_bindings.set_gameplay_shortcuts_suspended(false)
+	update_bind_button()
+
+func toggle_hover_binding() -> void:
+	if hover_bind_active:
+		cancel_hover_binding()
+	elif quickbar_hover_bind and is_visible_in_tree() and is_instance_valid(key_bindings) and not key_bindings.blocked() and key_bindings.pending.is_empty():
+		hover_bind_active = true
+		key_bindings.set_gameplay_shortcuts_suspended(true)
+		update_bind_button()
+
+func hovered_slot() -> int:
+	var hovered := get_viewport().gui_get_hovered_control()
+	while hovered != null and hovered != self:
+		var index := int(hovered.get_meta("quickbar_slot", -1))
+		if buttons.get(index) == hovered and hovered.is_visible_in_tree(): return index
+		hovered = hovered.get_parent_control()
+	return -1
+
+func handle_hover_binding(event: InputEventKey) -> void:
+	if Bindings.physical(event) == KEY_ESCAPE:
+		cancel_hover_binding()
+		return
+	var index := hovered_slot()
+	var value := Bindings.chord(event)
+	if index < 0 or int(value.key) == 0 or not Bindings.valid_chord(value): return
+	cancel_hover_binding()
+	var ticket: int = key_bindings.begin()
+	var clear_slot: bool = value.key == KEY_BACKSPACE and value.modifiers == 0
+	var assigned: bool = key_bindings.unbind("hotbar", index, ticket) if clear_slot else key_bindings.assign("hotbar", index, value, ticket)
+	if not assigned or not key_bindings.commit(ticket):
+		var failure: String = key_bindings.failure
+		key_bindings.retire()
+		hover_bind_button.tooltip_text = failure if not failure.is_empty() else "The binding could not be saved"
+
+func setup_compass() -> void:
+	var host := get_parent() as Control
+	if host == null: return
+	compass = Label.new()
+	compass.name = "QuickbarCompass"
+	compass.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	compass.add_theme_color_override("font_shadow_color", Color.BLACK)
+	compass.add_theme_constant_override("shadow_offset_x", 1)
+	compass.add_theme_constant_override("shadow_offset_y", 1)
+	compass.hide()
+	host.add_child(compass)
+	compass.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	compass.offset_left = -128.0
+	compass.offset_top = -76.0
+	compass.offset_right = -12.0
+
+func update_compass_visibility() -> void:
+	if not is_instance_valid(compass): return
+	var enabled := quickbar_show_compass and quickbar_id >= 0
+	if not enabled: compass.hide()
+	compass_delay = 0.0
+	set_process(enabled)
+
+func _process(delta: float) -> void:
+	compass_delay -= delta
+	if compass_delay > 0.0: return
+	compass_delay = 0.1
+	var camera := get_viewport().get_camera_3d()
+	if not is_instance_valid(camera):
+		compass.hide()
+		return
+	var back := camera.global_basis.z
+	if Vector2(back.x, back.z).length_squared() > 0.000001:
+		var bearing := roundi(fposmod(rad_to_deg(atan2(-back.x, back.z)), 360.0)) % 360
+		var direction: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][roundi(bearing / 45.0) % 8]
+		var heading := "%s %03d°" % [direction, bearing]
+		if compass.text != heading: compass.text = heading
+	compass.visible = not compass.text.is_empty()
+
+func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, lock_slots: bool, lock_position: bool, placement: Vector2, positions: Dictionary = {}, labels_always: bool = true) -> void:
+	var next_count := clampi(banks, 1, 3)
+	var layout_changed := quickbar_bank_count != next_count or (next_count > 1 and quickbar_side_by_side != side_by_side) or quickbar_lock_slots != lock_slots
+	var placement_changed := quickbar_scale != scale_value or quickbar_position_locked != lock_position or quickbar_position != placement or quickbar_positions != positions
+	var labels_changed := quickbar_labels_always != labels_always
+	quickbar_bank_count = next_count
+	quickbar_side_by_side = side_by_side
+	quickbar_scale = scale_value
+	quickbar_lock_slots = lock_slots
+	quickbar_position_locked = lock_position
+	quickbar_position = placement
+	quickbar_positions = positions.duplicate()
+	quickbar_labels_always = labels_always
+	if layout_changed:
+		if quickbar_id >= 0 and is_instance_valid(cells): render(shown_page)
+		else: visible_banks = banks_for(shown_page)
+	else:
+		if labels_changed and quickbar_id >= 0 and is_instance_valid(cells):
+			if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.refresh_key_labels()
+			else: render(shown_page)
+		if placement_changed and is_instance_valid(cells): place()
+
+func banks_for(index: int) -> Array[int]:
+	match quickbar_bank_count:
+		3:
+			if quickbar_side_by_side: return [0, 1, 2]
+			return [2, 1, 0]
+		2:
+			var other := 2 if index == 2 else 0
+			if quickbar_side_by_side: return [other, 1]
+			return [1, other]
+	return [index]
+
+func set_shown_page(index: int) -> void:
+	if index == shown_page: return
+	if quickbar_hidden:
+		shown_page = index
+		return
+	if banks_for(index) == visible_banks:
+		shown_page = index
+		for i in pages.size(): pages[i].disabled = i == index
+	else:
+		render(index)
 
 func setup() -> void:
 	var outer := VBoxContainer.new()
@@ -52,7 +229,7 @@ func setup() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(func():
 			page = index
-			render(index))
+			set_shown_page(index))
 		navigation.add_child(button)
 		pages.append(button)
 	var book := Button.new()
@@ -82,28 +259,54 @@ func setup() -> void:
 	caption = Label.new()
 	caption.add_theme_font_size_override("font_size", 12)
 	navigation.add_child(caption)
-	cells = HBoxContainer.new()
+	hover_bind_button = Button.new()
+	hover_bind_button.focus_mode = Control.FOCUS_NONE
+	hover_bind_button.pressed.connect(toggle_hover_binding)
+	navigation.add_child(hover_bind_button)
+	update_bind_button()
+	setup_compass()
+	set_process(false)
+	var grid := GridContainer.new()
+	grid.columns = 12
+	cells = grid
 	outer.add_child(cells)
 	get_viewport().size_changed.connect(place)
+	get_viewport().gui_focus_changed.connect(func(control):
+		if control is LineEdit or control is TextEdit: cancel_hover_binding())
+	visibility_changed.connect(func():
+		if quickbar_id >= 0 and is_visible_in_tree(): shortcut_input_admitted = true
+		else: cancel_hover_binding())
 	reset()
 
 func reset() -> void:
 	quickbar_id = -1
+	shortcut_input_admitted = false
+	cancel_hover_binding()
+	update_compass_visibility()
 	selected_index = -1
 	page = 0
 	shown_page = page
+	visible_banks = banks_for(page)
 	rows.clear()
-	buttons.clear()
+	clear_slot_buttons()
 	textures.clear()
 	secondary_textures.clear()
 	if is_instance_valid(native_skin): native_skin.keys.clear()
 	if is_instance_valid(level_button): level_button.hide()
-
-	if is_instance_valid(cells):
-		for child in cells.get_children():
-			cells.remove_child(child)
-			child.queue_free()
 	hide()
+
+func clear_slot_buttons() -> void:
+	for button in buttons.values():
+		if not is_instance_valid(button): continue
+		var parent: Node = button.get_parent()
+		if parent != null: parent.remove_child(button)
+		button.queue_free()
+	buttons.clear()
+
+func blocks_pointer(point: Vector2) -> bool:
+	if not is_visible_in_tree(): return false
+	if is_instance_valid(native_skin) and native_skin.layout_ready: return native_skin.blocks_pointer(point)
+	return get_global_rect().has_point(point)
 
 func place() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready:
@@ -121,6 +324,8 @@ func receive(message: Dictionary) -> void:
 				if message.get("secondary", false): buttons[int(message.index)].secondary_image.texture = images[int(message.index)]
 				else: buttons[int(message.index)].image.texture = images[int(message.index)]
 	elif message.kind == "quickbar-view":
+		shortcut_input_admitted = false
+		cancel_hover_binding()
 		if is_instance_valid(native_skin):
 			hide()
 			native_skin.prewarm_rows(message.rows)
@@ -128,63 +333,71 @@ func receive(message: Dictionary) -> void:
 		secondary_textures.clear()
 		quickbar_id = int(message.quickbarId)
 		rows = message.rows
+		update_compass_visibility()
 		render(shown_page)
-		if not is_instance_valid(native_skin): show()
+		if quickbar_hidden or not is_instance_valid(native_skin): admit_shortcuts()
 		elif native_skin.admission_ready(): native_skin.try_admit()
 		call_deferred("place")
 
 func render(index: int) -> void:
 	shown_page = index
-	buttons.clear()
-	for child in cells.get_children():
-		cells.remove_child(child)
-		child.queue_free()
-	for i in 12:
-		var slot := index * 12 + i
-		var owner_view := quickbar_id
-		if slot >= rows.size():
-			continue
-		var row: Dictionary = rows[slot]
-		var button := Slot.new()
-		button.setup(str(row.label), row.uses, true)
-		button.image.texture = textures.get(slot)
-		button.secondary_image.texture = secondary_textures.get(slot)
-		if not row.empty:
-			button.payload = {"kind": "shortcut", "quickbarId": quickbar_id, "sourceIndex": slot}
-		button.selected.connect(func():
-			if quickbar_id == owner_view:
-				activate(slot))
-		button.activated.connect(func():
-			if quickbar_id != owner_view:
-				return
-			selected_index = slot
-			caption.text = "Selected F%s · %s" % [slot % 12 + 1, str(row.label).left(30)]
-			clear.disabled = false)
-		button.context_requested.connect(func(point):
-			if quickbar_id == owner_view: assignment_requested.emit(slot,point))
-		button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
-		button.dropped.connect(func(data):
-			if quickbar_id != owner_view:
-				return
-			if data.kind == "spell":
-				request.emit({"kind": "quickbar-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-			elif data.kind == "record-entry":
-				request.emit({"kind": "sheet-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-			elif data.kind == "native-inventory-item":
-				request.emit({"kind": "inventory-shortcut", "quickbarId": owner_view, "viewId": data.viewId, "entryId": data.entryId, "index": slot})
-			elif data.kind in ["radial-entry","item-radial-entry"]:
-				request.emit({"kind":"item-radial-shortcut" if data.kind=="item-radial-entry" else "radial-shortcut","quickbarId":owner_view,"requestId":data.requestId,"menuId":data.menuId,"slot":data.slot,"index":slot,"kindSource":data.kind})
-			else:
-				request.emit({"kind": "quickbar-move", "quickbarId": quickbar_id, "sourceIndex": data.sourceIndex, "index": slot}))
-		button.modulate = Color(1, 1, 1, 1.0 if row.enabled or row.empty else 0.5)
-		var key := Label.new()
-		key.text = "F%s" % (i + 1)
-		key.position = Vector2(23, 41)
-		key.add_theme_font_size_override("font_size", 10)
-		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		button.add_child(key)
-		cells.add_child(button)
-		buttons[slot] = button
+	visible_banks = banks_for(index)
+	if cells is GridContainer:
+		cells.columns = 12 * visible_banks.size() if quickbar_side_by_side else 12
+		if quickbar_spacing > 0.0:
+			cells.remove_theme_constant_override("h_separation")
+			cells.add_theme_constant_override("h_separation", cells.get_theme_constant("h_separation") + roundi(quickbar_spacing))
+		else: cells.remove_theme_constant_override("h_separation")
+	clear_slot_buttons()
+	for bank in visible_banks:
+		for i in 12:
+			var slot := bank * 12 + i
+			var owner_view := quickbar_id
+			if slot >= rows.size():
+				continue
+			var row: Dictionary = rows[slot]
+			var button := Slot.new()
+			button.setup(str(row.label), row.uses, true)
+			button.set_meta("quickbar_slot", slot)
+			button.image.texture = textures.get(slot)
+			button.secondary_image.texture = secondary_textures.get(slot)
+			if not quickbar_lock_slots and not row.empty:
+				button.payload = {"kind": "shortcut", "quickbarId": quickbar_id, "sourceIndex": slot}
+			button.selected.connect(func():
+				if quickbar_id == owner_view:
+					activate(slot))
+			button.activated.connect(func():
+				if quickbar_id != owner_view:
+					return
+				selected_index = slot
+				caption.text = "Selected F%s · %s" % [slot % 12 + 1, str(row.label).left(30)]
+				clear.disabled = false)
+			button.context_requested.connect(func(point):
+				if quickbar_id == owner_view: assignment_requested.emit(slot,point))
+			button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or not quickbar_lock_slots and data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
+			button.dropped.connect(func(data):
+				if quickbar_id != owner_view:
+					return
+				if data.kind == "spell":
+					request.emit({"kind": "quickbar-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
+				elif data.kind == "record-entry":
+					request.emit({"kind": "sheet-assign", "viewId": data.viewId, "entryId": data.entryId, "index": slot})
+				elif data.kind == "native-inventory-item":
+					request.emit({"kind": "inventory-shortcut", "quickbarId": owner_view, "viewId": data.viewId, "entryId": data.entryId, "index": slot})
+				elif data.kind in ["radial-entry","item-radial-entry"]:
+					request.emit({"kind":"item-radial-shortcut" if data.kind=="item-radial-entry" else "radial-shortcut","quickbarId":owner_view,"requestId":data.requestId,"menuId":data.menuId,"slot":data.slot,"index":slot,"kindSource":data.kind})
+				else:
+					request.emit({"kind": "quickbar-move", "quickbarId": quickbar_id, "sourceIndex": data.sourceIndex, "index": slot}))
+			button.modulate = Color(1, 1, 1, 1.0 if row.enabled or row.empty else 0.5)
+			var key := Label.new()
+			key.text = "F%s" % (i + 1)
+			key.visible = quickbar_labels_always or not row.empty
+			key.position = Vector2(23, 41)
+			key.add_theme_font_size_override("font_size", 10)
+			key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			button.add_child(key)
+			cells.add_child(button)
+			buttons[slot] = button
 	for i in 3:
 		pages[i].disabled = i == index
 	clear.disabled = selected_index < 0
@@ -195,34 +408,57 @@ func activate(index: int) -> void:
 		request.emit({"kind": "quickbar-activate", "quickbarId": quickbar_id, "index": index})
 
 func _input(event: InputEvent) -> void:
+	if hover_bind_active and event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if get_viewport().gui_get_hovered_control() != hover_bind_button: cancel_hover_binding()
 	if not event is InputEventKey:
 		return
-	var shortcuts_available := visible
-	var bank_modifier: bool = event.keycode in [KEY_SHIFT, KEY_CTRL]
-	# Artwork admission can hide a live view while its bank still changes.
-	if not shortcuts_available and (quickbar_id < 0 or not bank_modifier):
+	if quickbar_id < 0 or event.echo:
 		return
-	if is_instance_valid(key_bindings) and key_bindings.blocked(): return
 	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit or not is_instance_valid(key_bindings) and event.ctrl_pressed and event.alt_pressed:
+	var text_focus := focus is LineEdit or focus is TextEdit
+	if hover_bind_active:
+		if text_focus or not is_instance_valid(key_bindings) or not is_visible_in_tree() or key_bindings.capturing or not key_bindings.pending.is_empty():
+			cancel_hover_binding()
+		elif event.pressed:
+			handle_hover_binding(event)
+			get_viewport().set_input_as_handled()
 		return
-	if bank_modifier:
-		render(2 if event.ctrl_pressed else (1 if event.shift_pressed else page))
-	if not shortcuts_available or not event.pressed or event.echo:
+	var blocked: bool = text_focus or (is_instance_valid(key_bindings) and key_bindings.blocked())
+	var bank_modifier := Bindings.physical(event) in [KEY_SHIFT, KEY_CTRL]
+	# Follow modifier releases even while chat, a modal, or artwork hides the bar.
+	if bank_modifier and (not event.pressed or not blocked):
+		set_shown_page(Bindings.hotbar_page(event, page))
+	# Rebinding the same view’s retained icons may briefly hide the panel.
+	var host := get_parent() as CanvasItem
+	if blocked or not shortcut_input_admitted or (host != null and not host.is_visible_in_tree()) or not event.pressed:
 		return
+	if not is_instance_valid(key_bindings) and event.ctrl_pressed and event.alt_pressed:
+		return
+	# Resync from the activation chord if the window missed a modifier edge.
+	if not bank_modifier:
+		set_shown_page(Bindings.hotbar_page(event, page))
 	if is_instance_valid(key_bindings):
 		var index: int=key_bindings.hotbar_index(event,page)
-		if index>=0: activate(index); get_viewport().set_input_as_handled(); return
+		if index >= 0:
+			if not quickbar_hidden or quickbar_hidden_bindings:
+				activate(index)
+				get_viewport().set_input_as_handled()
+			return
 		if key_bindings.action_matches(67,event): spellbook_requested.emit(); get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_B:
 		spellbook_requested.emit()
 		get_viewport().set_input_as_handled()
-	elif event.keycode >= KEY_F1 and event.keycode <= KEY_F12:
-		var index := (2 if event.ctrl_pressed else (1 if event.shift_pressed else page)) * 12 + int(event.keycode - KEY_F1)
+	elif event.keycode >= KEY_F1 and event.keycode <= KEY_F12 and (not quickbar_hidden or quickbar_hidden_bindings):
+		var index := Bindings.hotbar_page(event, page) * 12 + int(event.keycode - KEY_F1)
 		activate(index)
 		get_viewport().set_input_as_handled()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and is_instance_valid(cells) and visible:
-		render(page)
+	if what in [NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		cancel_hover_binding()
+		if is_instance_valid(cells) and quickbar_id >= 0: set_shown_page(page)
+
+func _exit_tree() -> void:
+	cancel_hover_binding()
+	if is_instance_valid(compass): compass.queue_free()

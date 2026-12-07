@@ -1,7 +1,7 @@
 extends RefCounted
 # Observer-specific presentation latch. Canonical entity/PlayerInfo data stays
 # in World. Only one small latch and owned visual ID per observed lifetime.
-const Controller=preload("res://tools/native_parity/visibility/perception_controller.gd")
+const Controller=preload("res://systems/native_render/visibility/perception_controller.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 var _world: WeakRef
 var _apply: Callable
@@ -11,6 +11,7 @@ var _controlled:=-1
 var _closed:=false
 var stats:={"observations":0,"applied":0,"removed":0,"unavailable":0,"retired":0}
 var _received: Dictionary={}
+var _reused_observations:=0
 
 func begin_received(objects: Array,controlled: int) -> void:
 	var world: Node=_world.get_ref() if _world!=null else null
@@ -30,7 +31,7 @@ func received_step() -> bool:
 		"retire":
 			if index<state.keys.size():
 				var id:=int(state.keys[index]);state.index=index+1
-				if not world.desired.has(id) or _entries[id].lifetime!=Lifetime.token(world.desired[id].object):_retire(id)
+				if not world.desired.has(id) or not Lifetime.matches(world.desired[id].object,_entries[id].lifetime):_retire(id)
 				return false
 			var observer: Dictionary=world.desired.get(controlled,{}).get("object",{})
 			var visibility: Variant=observer.get("playerState",{}).get("visibility")
@@ -50,25 +51,7 @@ func received_step() -> bool:
 		"apply":
 			if index>=state.keys.size():_received={};return true
 			var id:=int(state.keys[index]);state.index=index+1
-			if not world.desired.has(id):return false
-			var source: Dictionary=world.desired[id].object
-			if int(source.get("objectType",-1))!=5:return false
-			var lifetime: Variant=source.get("nativeLifetime")
-			if not (lifetime is int or lifetime is float) or not is_finite(float(lifetime)) or lifetime<0 or lifetime>4294967295 or float(lifetime)!=floor(float(lifetime)):stats.unavailable+=1;return false
-			var flags: Variant=state.visibility.get(str(id),state.visibility.get(id))
-			if flags==null:return false
-			if not _entries.has(id):_entries[id]={"controller":Controller.new(),"lifetime":Lifetime.token(source),"effect":0}
-			var entry: Dictionary=_entries[id]
-			var scope:={"connection_epoch":"%s/observer/%s"%[world.get_instance_id(),controlled],"area_generation":world.generation,"area_id":world.area_id,"object_id":id,"entity_lifetime":str(entry.lifetime)}
-			var transition: Dictionary=entry.controller.observe(scope,flags);stats.observations+=1
-			if not transition.available:stats.unavailable+=1;return false
-			match str(transition.action.kind):
-				"apply6":
-					entry.effect=int(_apply.call(id,int(lifetime),6)) if _apply.is_valid() else 0
-					stats.applied+=1
-				"remove6":
-					if entry.effect>0 and _remove.is_valid():_remove.call(id,int(entry.effect))
-					entry.effect=0;stats.removed+=1
+			_observe_candidate(world,controlled,id,state.visibility)
 	return false
 
 func cancel_received() -> void:_received={}
@@ -85,7 +68,7 @@ func receive(objects: Array,controlled: int) -> void:
 		for id in _entries.keys():_retire(int(id))
 		_controlled=controlled
 	for id in _entries.keys():
-		if not world.desired.has(id) or _entries[id].lifetime!=Lifetime.token(world.desired[id].object):_retire(int(id))
+		if not world.desired.has(id) or not Lifetime.matches(world.desired[id].object,_entries[id].lifetime):_retire(int(id))
 	var observer: Dictionary=world.desired.get(controlled,{}).get("object",{})
 	var visibility: Variant=observer.get("playerState",{}).get("visibility")
 	if not visibility is Dictionary:return # Absent state is not a draw command.
@@ -97,27 +80,48 @@ func receive(objects: Array,controlled: int) -> void:
 				var text:=str(key)
 				if text.is_valid_int():candidates[text.to_int()]=true
 	for id in candidates:
-		if not world.desired.has(id):continue
-		var source: Dictionary=world.desired[id].object
-		if int(source.get("objectType",-1))!=5:continue
-		var lifetime: Variant=source.get("nativeLifetime")
-		if not (lifetime is int or lifetime is float) or not is_finite(float(lifetime)) or lifetime<0 or lifetime>4294967295 or float(lifetime)!=floor(float(lifetime)):stats.unavailable+=1;continue
-		var flags: Variant=visibility.get(str(id),visibility.get(id))
-		if flags==null:continue
-		if not _entries.has(id):_entries[id]={"controller":Controller.new(),"lifetime":Lifetime.token(source),"effect":0}
-		var entry: Dictionary=_entries[id]
-		var scope:={"connection_epoch":"%s/observer/%s"%[world.get_instance_id(),controlled],"area_generation":world.generation,"area_id":world.area_id,"object_id":id,"entity_lifetime":str(entry.lifetime)}
-		var transition: Dictionary=entry.controller.observe(scope,flags);stats.observations+=1
-		if not transition.available:stats.unavailable+=1;continue
-		match str(transition.action.kind):
-			"apply6":
-				entry.effect=int(_apply.call(id,int(lifetime),6)) if _apply.is_valid() else 0
-				stats.applied+=1
-			"remove6":
-				if entry.effect>0 and _remove.is_valid():_remove.call(id,int(entry.effect))
-				entry.effect=0;stats.removed+=1
+		_observe_candidate(world,controlled,id,visibility)
+
+func _observe_candidate(world: Node,controlled: int,id: int,visibility: Dictionary) -> void:
+	if not world.desired.has(id):return
+	var source: Dictionary=world.desired[id].object
+	if int(source.get("objectType",-1))!=5:return
+	var lifetime: Variant=source.get("nativeLifetime")
+	if not (lifetime is int or lifetime is float) or not is_finite(float(lifetime)) or lifetime<0 or lifetime>4294967295 or float(lifetime)!=floor(float(lifetime)):stats.unavailable+=1;return
+	var flags: Variant=visibility.get(str(id),visibility.get(id))
+	if flags==null:return
+	if not _entries.has(id):
+		var token:=Lifetime.token(source)
+		_entries[id]={"controller":Controller.new(),"lifetime":token,"scope_lifetime":str(token),"effect":0}
+	var entry: Dictionary=_entries[id]
+	var world_id:=world.get_instance_id()
+	var generation: Variant=world.generation
+	var area: Variant=world.area_id
+	var accepted: Variant=entry.get("accepted")
+	# Matching validated flags on the same controller scope are idempotent.
+	# Test scalar values because the input Array can be changed in place.
+	if (accepted!=null and accepted.world==world_id and accepted.controlled==controlled
+			and is_same(accepted.generation,generation) and is_same(accepted.area,area)
+			and flags is Array and flags.size()==3
+			and is_same(accepted.flags[0],flags[0]) and is_same(accepted.flags[1],flags[1]) and is_same(accepted.flags[2],flags[2])):
+		stats.observations+=1
+		_reused_observations+=1
+		return
+	var scope:={"connection_epoch":"%s/observer/%s"%[world_id,controlled],"area_generation":generation,"area_id":area,"object_id":id,"entity_lifetime":entry.scope_lifetime}
+	var transition: Dictionary=entry.controller.observe(scope,flags);stats.observations+=1
+	if not transition.available:stats.unavailable+=1;return
+	# The controller has already committed its latch. Publish this witness
+	# before invoking effect callbacks, which can re-enter observation.
+	entry.accepted={"world":world_id,"controlled":controlled,"generation":generation,"area":area,"flags":flags.duplicate()}
+	match str(transition.action.kind):
+		"apply6":
+			entry.effect=int(_apply.call(id,int(lifetime),6)) if _apply.is_valid() else 0
+			stats.applied+=1
+		"remove6":
+			if entry.effect>0 and _remove.is_valid():_remove.call(id,int(entry.effect))
+			entry.effect=0;stats.removed+=1
 func snapshot() -> Dictionary:
-	return {"closed":_closed,"observer":_controlled,"entries":_entries.size(),"stats":stats.duplicate(),"input":"received PlayerInfo.visibility only; creature-update triple has distinct packing","fade_policy":"No guessed reveal/LOS fade triggered"}
+	return {"closed":_closed,"observer":_controlled,"entries":_entries.size(),"stats":stats.duplicate(),"reused_observations":_reused_observations,"input":"received PlayerInfo.visibility only; creature-update triple has distinct packing","fade_policy":"No guessed reveal/LOS fade triggered"}
 func close() -> void:
 	if _closed:return
 	cancel_received()

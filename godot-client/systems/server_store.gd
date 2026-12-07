@@ -2,6 +2,7 @@ extends "res://systems/draggable_panel.gd"
 
 const Slot = preload("res://systems/inventory_slot.gd")
 const Repository = preload("res://systems/inventory_repository.gd")
+const AUTO_PURCHASE_CELL := Vector2i(-1, -1)
 var inventory
 var repository
 var tabs: Array = []
@@ -23,6 +24,7 @@ var selected_price := -1
 var selected_generation := -1
 var selected_channel := ""
 var selected_stack := 0
+var selected_purchase_cell := AUTO_PURCHASE_CELL
 
 func setup(owner, storage: String) -> void:
 	inventory = owner
@@ -87,6 +89,7 @@ func retire_stock(id: int) -> void:
 func clear_selection() -> void:
 	selected_item = -1; selected_price = -1; selected_generation = -1; selected_channel = ""
 	selected_stack = 0
+	selected_purchase_cell = AUTO_PURCHASE_CELL
 	if selection != null: selection.hide()
 
 func entry() -> int:
@@ -98,7 +101,36 @@ func selection_current(row: Dictionary, store: Dictionary) -> bool:
 	return (selected_generation == int(store.get("generation", -1))
 		and selected_price == int(row.get("price", -1))
 		and selected_channel == str(row.channel)
-		and selected_stack == int(row.get("stack", 1)))
+		and selected_stack == int(row.get("stack", 1))
+		and (selected_purchase_cell == AUTO_PURCHASE_CELL
+			or purchase_fits(row, selected_purchase_cell, int(inventory.state.get("page", -1)))))
+
+func can_drop_item(item: Dictionary, target_channel: String) -> bool:
+	if not inventory.wanted or not inventory.item_commands_enabled or inventory.examine_mode or not inventory.state.get("store", {}).get("open", false):
+		return false
+	if item.get("pending", false) or int(item.get("price", -1)) < 0:
+		return false
+	var source_channel: String = str(item.get("channel", ""))
+	return ((source_channel == "M" and target_channel == "R")
+		or (source_channel in ["R", "I"] and target_channel == "M"))
+
+func purchase_fits(item: Dictionary, cell: Vector2i, page: int) -> bool:
+	if page < 0 or page >= inventory.pages.size():
+		return false
+	var backpack: Control = inventory.repository
+	var extent := Vector2i(maxi(1, int(item.get("width", 1))), maxi(1, int(item.get("height", 1))))
+	var page_bounds := Rect2i(0, page * int(backpack.rows), int(backpack.columns), int(backpack.rows))
+	return page_bounds.encloses(Rect2i(cell, extent))
+
+func drop_item(entry_id: int, target_channel: String, cell: Vector2i) -> void:
+	var row: Dictionary = inventory.items.get(entry_id, {})
+	if not can_drop_item(row, target_channel):
+		return
+	if target_channel == "R" and not purchase_fits(row, cell, int(inventory.state.get("page", -1))):
+		return
+	inventory.select_item(entry_id)
+	if target_channel == "R":
+		selected_purchase_cell = cell
 
 func render(store: Dictionary) -> void:
 	if not store.get("open", false) or not inventory.wanted: reset(); return
@@ -140,11 +172,11 @@ func render(store: Dictionary) -> void:
 	var id := entry()
 	if id < 0 or not selection_current(inventory.items[id], store):
 		clear_selection()
-	elif id >= 0: select_item(id, false)
+	elif id >= 0: select_item(id, false, selected_purchase_cell)
 	if native_skin!=null: native_skin.render(store)
 	_clamp()
 
-func select_item(id: int, raise_window: bool = true) -> void:
+func select_item(id: int, raise_window: bool = true, purchase_cell: Vector2i = AUTO_PURCHASE_CELL) -> void:
 	if not inventory.items.has(id): return
 	var row: Dictionary = inventory.items[id]
 	if row.channel not in ["M", "R", "I"]: return
@@ -154,6 +186,7 @@ func select_item(id: int, raise_window: bool = true) -> void:
 	selected_channel = str(row.channel)
 	selected_stack = int(row.get("stack", 1))
 	var buy: bool = row.channel == "M"
+	selected_purchase_cell = purchase_cell if buy else AUTO_PURCHASE_CELL
 	prompt.text = "%s — %s for %s gold?" % [str(row.name), "Buy" if buy else "Sell", selected_price]
 	confirm.text = "Buy" if buy else "Sell"; confirm.disabled = row.pending
 	identify.visible = row.get("canIdentify", false)
@@ -181,7 +214,11 @@ func transact(operation: String = "") -> void:
 	var row: Dictionary = inventory.items[id]
 	var store: Dictionary = inventory.state.get("store", {})
 	if row.pending or not selection_current(row, store): return
-	command(operation if not operation.is_empty() else ("buy" if row.channel == "M" else "sell"), {"entryId": id})
+	var transaction := operation if not operation.is_empty() else ("buy" if row.channel == "M" else "sell")
+	var fields := {"entryId": id}
+	if transaction == "buy" and selected_purchase_cell != AUTO_PURCHASE_CELL:
+		fields.merge({"destination": "backpack", "x": selected_purchase_cell.x, "y": selected_purchase_cell.y})
+	command(transaction, fields)
 func blocks_pointer(point: Vector2) -> bool:
 	return visible and get_global_rect().has_point(point) or native_skin!=null and native_skin.selection_blocks(point)
 func _unhandled_key_input(event: InputEvent) -> void:
