@@ -1,9 +1,8 @@
 # Performance test queue
 
 **Historical reference-client workbench.** The results and session restrictions
-below describe the original Electron/Three.js queue execution. This is not the
-normal Godot client's benchmark entry point or current completion status. Local
-test/fixture inputs are ignored and are not all present in a fresh clone. For
+below describe the original Electron/Three.js queue execution. Obtain its local
+test/fixture collection before running it. For
 current runtime policy and native measurement, use the [performance guide](../../docs/performance.md)
 and [owned DensePerf launch route](../../godot-client/README.md#owned-localhost-work).
 
@@ -23,8 +22,8 @@ recorded separately. Normal `dist` is unchanged. Do not run benchmarks while
 the user's game is active.
 
 The manifest includes deferred checks for newer diagnostic/launcher work.
-Listing reports the current selection; execution records in each unique run
-directory, rather than the manifest, establish which version actually passed.
+Listing reports the current selection. Each unique run directory records the
+executed version, inputs, and result.
 
 ## Running later
 
@@ -123,9 +122,9 @@ are diagnostic, not uninstrumented FPS acceptance runs.
 replacement builder's texture consumers. It retains all visible material
 slots and dormant emitters, preserves resref spaces, and falls back to the
 full catalogue on unknown data or a catalogue/consumer mismatch. It does not
-change `materialNames`, PLT override precedence or production loading. Binary
-secondary texture layers are described as unconsumed by the current builder;
-this is not a claim that native NWN ignores them.
+change `materialNames`, PLT override precedence or production loading. The current
+builder leaves binary secondary texture layers unconsumed. Original-engine
+handling of those layers requires a separate trace.
 
 The preview fixtures extract the actual production `buildObject`, `buildMesh`
 and preview functions without importing/booting `src/main.js`. They compare
@@ -234,8 +233,8 @@ other games are closed, `--run --stage=gpu --only=zero-light-work-gpu-parity`
 on the queue runner includes its required CPU regression group first. The
 fixture compares unmodified Three programs with the experimental guard,
 including context replacement and post-disposal ordinary shader behavior.
-Do not treat preparation, syntax checks or a future GPU parity pass as FPS
-acceptance. The candidate is not imported by the normal application.
+Measure FPS in a matched graphical run after the correctness checks. The
+candidate runs through its private benchmark entry point.
 
 New replay comparisons also record full phase/loading RAF observations,
 completed render counts and exact start/end content identities. Rebuild the
@@ -243,5 +242,4 @@ private replay bundle before using these hooks. `--uncontended` records the
 operator's confirmation that other games are finished; omit it while that is
 unknown. It is required by the prepared timing summary and does not bypass any
 process guard. Profiling runs remain diagnostic. The original recorded-frame
-parity gate is unchanged, and a clean steady-state comparison alone cannot
-complete the broader loading, fidelity and multi-scene performance goal.
+parity gate is unchanged, and the broader test matrix includes loading, fidelity, and multiple scenes.

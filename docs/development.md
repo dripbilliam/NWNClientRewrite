@@ -24,7 +24,7 @@ npm ci
 
 Setup verifies/downloads the pinned official Godot executables, prepares the patched **Standard** runtime, and builds the Windows profile helper. It refreshes the NWSync reader when both expected SQLite/Zstandard source trees exist. The Standard recipe downloads its own compiler/Python/SCons inputs, separately from MSVC helper builds.
 
-Setup does not reconstruct every ignored local artifact. Prepare relevant inputs before multiplayer:
+Prepare the following runtime and helper inputs before multiplayer:
 
 | Component | Entry | Input/output |
 | --- | --- | --- |
@@ -43,24 +43,24 @@ On a prepared workspace:
 .\godot-client\join-native.ps1
 ```
 
-Ordinary gameplay verifies the exact accepted **Core E engine and movement DLL**. These local artifacts are pinned by [accepted-core-e-movement.json](../godot-client/tools/accepted-core-e-movement.json); setup does not recreate the pair. If unavailable, choose Standard explicitly:
+Ordinary gameplay verifies the exact accepted **Core E engine and movement DLL**. These artifacts are pinned by [accepted-core-e-movement.json](../godot-client/tools/accepted-core-e-movement.json). Prepare that pair separately. For a checkout using the runtime built by setup, select Standard explicitly:
 
 ```powershell
 .\godot-client\join-native.ps1 -PerformanceRuntime standard
 ```
 
-The menu opens without joining. [The launch guide](../godot-client/README.md) covers localhost fixtures and flag discovery. [Portable Windows](../PORTABLE-WINDOWS.md#runnable-windows-preview) covers preview packaging.
+The launcher opens the main menu; Multiplayer starts server admission. [The launch guide](../godot-client/README.md) covers localhost fixtures and flag discovery. [Portable Windows](../PORTABLE-WINDOWS.md#runnable-windows-preview) covers preview packaging.
 
 ## Troubleshooting
 
 | Symptom | Inspect next |
 | --- | --- |
-| Verified executable/DLL mismatch | Selected pair and accepted pin. Rebuilding a shared DLL can invalidate Core E. Prepare a compatible bundle or explicitly select Standard; do not edit a pin to suppress verification. |
+| Verified executable/DLL mismatch | Selected pair and accepted pin. Rebuilding a shared DLL can invalidate Core E. Prepare a compatible bundle or explicitly select Standard; retain the existing pin and prepare a matching bundle. |
 | Missing official engine/API | Setup output, `runtime-lock.json`, engine expected by the builder |
 | MSVC/SDK unavailable | C++ build tools, `vswhere.exe`, SDK headers/libraries |
 | Missing crypto/NWSync helper | External source tree and corresponding builder above |
 | Unsupported game build/missing archives | Installation's `bin/win32/nwmain.exe`, `build.txt`, base data; [research baseline](research.md#original-target) |
-| Menu works, entry stalls | Run identifier, host/native reports, content/admission stage; [networking](networking.md). A retry does not diagnose the stall owner. |
+| Menu works, entry stalls | Run identifier, host/native reports, content/admission stage; [networking](networking.md). Capture the failed run before retrying, including the last completed entry stage. |
 | Portable startup failure | Data folder's `logs/startup-error.txt` and `portable-*.host.log`; [portable troubleshooting](../PORTABLE-WINDOWS.md#troubleshooting) |
 
 Issue reports should include the run name, runtime, stage, and sanitized error. Keep keys, protected credential records, tokens, and private server data out of reports.
@@ -79,7 +79,7 @@ Local tests, fixtures, captures, and generated reports are ignored and were remo
 | Wiki | `npm run build --prefix wiki`, then `npm run check --prefix wiki` |
 | Markdown | Relative links, heading anchors, command paths, generated-flag consistency |
 
-Use fresh names and retain failed receipts. “Test” in a filename does not mean socket-free/GPU-free. Headless timings do not establish playable FPS; a sent packet does not establish server success. See [performance](performance.md).
+Use fresh names and retain failed receipts. Inspect a harness's network and graphics setup before running it. Use graphical runs for FPS and received server results for action checks. See [performance](performance.md).
 
 ## Workspace and historical evidence
 

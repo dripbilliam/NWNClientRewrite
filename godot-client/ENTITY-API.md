@@ -5,15 +5,11 @@ localhost REST v1 service and external browser explorer are implemented.
 The session publishes accepted raw snapshots and movement boundaries into
 `ClientAPI.entities`, independently of visual admission.
 
-This is a read-only inspection contract. Source ownership was reviewed on
-December 4, 2026; this documentation refresh adds no new live-server acceptance.
-The retained isolated headless checks exercised the provider, bootstrap,
-autoload, accessor, existing native motion owner, native session receiver and
-authenticated loopback HTTP sockets.
-The session fixture used authored raw/UI/world owners and area-ready state.
-Those historical fixtures are local inputs and are not all included in a fresh
-clone. For startup and storage context, see [architecture](../docs/architecture.md)
-and [resources](../docs/resources.md).
+Source review: December 4, 2026. The API exposes detached read-only queries,
+scoped references, publication signals, and an optional authenticated loopback
+HTTP service. [Architecture](../docs/architecture.md) explains its session owner;
+[resources](../docs/resources.md) describes its data sources. Test commands below
+require the local fixture collection.
 
 ## Consumer access
 
@@ -38,8 +34,8 @@ func inspect_controlled() -> void:
 ```
 
 `access.gd.entities` is null before installation. `ClientAPI.entities` is a
-get-only provider property. The API does not offer gameplay commands, an add-on
-loader, or a security sandbox for arbitrary code running in the same process.
+get-only provider property. Gameplay commands and add-on loading use separate
+interfaces. Code in this process shares the client's trust boundary.
 Consumers use the public query methods/signals; underscore methods and the
 binding adapter belong to the session owner.
 
@@ -83,13 +79,14 @@ reports `entity_not_known`. It never substitutes another character.
 
 The current raw-world header transports `controlledId`, sourced from
 `NetworkWorld.localObjectId`. Both object-control and player-state reception can
-change that value. It does **not** establish the player's original character
-during possession. Therefore the native adapter supplies no player identity and
+change that value, including during possession. The header supplies the current
+controlled entity; original player-character identity requires an explicit
+provider. With the current adapter,
 `get_player_character()` returns `available: false`, null identity/reference/data,
 and `reason: identity_not_received`. A future authoritative provider may supply
 `{available: true, object_id: id, provenance: "explicit source"}` at a publication
 boundary. Tests cover this identity differing from the controlled entity. A
-player-list name match or the controlled ID is insufficient provenance.
+player-character provider must supply its explicit identity provenance.
 
 ## Entity fields and missing data
 
@@ -123,22 +120,20 @@ feat, level, spell availability, or localized name. Names retain their decoded
 protocol structure, including string references where present. Unknown numeric
 object types get `type_name: unknown` while retaining their raw type.
 
-`received` is a decoded, merged client read model, not a verbatim network packet.
+`received` contains the decoded, merged client read model.
 For example `nativeLifetime` is transport metadata. `playerState` includes
-maintained received state such as accumulated automap data. The API preserves
-source values without claiming per-field wire timestamps.
+maintained received state such as accumulated automap data. The API preserves these source values and records their publication revision.
 `mergeNetworkAbilityCache` in `src/network_spell_gain.js` initializes bonus and
 Dex cells to zero locally before merging received updates. Its cache is exposed
-only under `client_data`, with explicit provenance; those initialized values are
-not evidence of a received zero stat. The API does not infer missing-source
-availability for individual cells in that existing cache.
+only under `client_data`, with explicit provenance; the cache's locally initialized cells retain that provenance. Per-cell
+received-source availability is unavailable for this existing cache.
 
 ## Received state versus presentation
 
 `replicated.value.position` and the corresponding `received` field are from the
 latest accepted full/delta raw-world publication. They are not replaced by native
 motion simulation. Independent movement messages can precede the next raw-world
-publication, so this view does not claim to be the newest individual packet.
+publication. Use `presentation` for the current native motion sample.
 
 When available, `presentation` has `source: client_simulated`, `coordinates: NWN`,
 `sample_ticks_usec`, the last published movement `input_revision` (`-1` when no
@@ -214,8 +209,8 @@ only when needed. Event dictionaries and all nested containers are detached and
 read-only so one listener cannot corrupt another listener's payload. Duplicate
 or older movement row revisions do not publish another update. Incoming full
 rows publish `entity_updated` even when values equal an earlier full snapshot;
-the signal denotes publication, not a computed field-by-field diff. `revision`
-counts raw boundaries/reset operations; it is not a simulation-frame counter.
+the signal reports that publication. `revision` increments on raw boundaries
+and reset operations.
 
 Each boundary first commits all metadata, then emits synchronously in this order:
 scope change, ID-sorted removals, ID-sorted additions, ID-sorted received updates,
@@ -268,8 +263,8 @@ ClientAPI="*res://systems/client_api/client_api.gd"
 ```
 
 2. `native_session_world.gd` has this internal binding member and helpers.
-   Both callbacks resolve the current owners, rather than retaining a retired
-   world/UI node. They are private to the binding and never enter data views:
+   Both callbacks resolve the active world/UI owners on each call. The binding
+   keeps these callbacks private:
 
 ```gdscript
 var entity_api_binding: RefCounted
@@ -460,8 +455,7 @@ escaping. Trailing slashes and undeclared routes are not aliases.
 
 Treat `reference`/`reference_token` and `page.next_cursor` strings as opaque. They
 carry exact decimal identity values without JavaScript integer rounding. Use the
-external reference token for later resolution rather than reconstructing one
-from the JSON entity's native reference dictionary. A cursor belongs to the API
+returned external reference token unchanged for later resolution. A cursor belongs to the API
 instance, area scope and filter set; stale scope gives `410`, changed filters or
 malformed cursors give `400`. Keep the same filters on the next page. A page does
 not freeze world state across requests: additions/removals can happen between
@@ -484,7 +478,7 @@ JSON null remains null. Missing fields retain `{available: false, value: null}`;
 explicit received null retains `available: true`. Unsupported native objects
 remain null with the native `unavailable_paths`; no Node/Resource handle escapes.
 Additional unsupported JSON representations list
-`representation_unavailable_paths` instead of inventing values.
+`representation_unavailable_paths` and return null for those paths.
 
 Godot value types use `{"$type": "Vector3", "value": [x, y, z]}` and analogous
 tags for Vector2/4 and integer vectors, Color, Quaternion, Rect2/2i, AABB, Basis,
@@ -494,8 +488,7 @@ outside the exact JSON/JavaScript range `±9007199254740991` use
 `{"$type":"int64","value":"exact decimal"}`. NaN/infinities use a `float` tag
 with `NaN`, `Infinity` or `-Infinity`. Dictionaries with non-string keys or a
 received `$type` key use `{"$type":"Dictionary","entries":[[key,value],...]}`
-to avoid key/type collisions. These tags preserve data rather than coercing it
-to zero, strings without type, or renderer coordinates.
+to retain key types and avoid collisions with the tag syntax.
 
 Authenticated route attempts share a conservative **10 requests/second** bucket
 with burst `4`; excess requests receive `429`. Each frame accepts at most two
@@ -516,8 +509,8 @@ passed through an internal caller-owned copy budget; they do not change source
 owners or the authoritative registry.
 
 Socket operations are partial/nonblocking. The polling loop has a cooperative
-1.5 ms work budget: it can defer the next client, but cannot preempt one provider
-metadata scan, bounded entity copy or JSON encode. It is not a hard latency bound.
+1.5 ms work budget checked between clients. A provider metadata scan, bounded
+entity copy, or JSON encode runs to completion before that check.
 There is no entity scan/copy on idle HTTP frames; all views are built only for
 authenticated requests. This service adds no gameplay commands or core-flow
 failure path when it is busy, cannot bind, or cannot write discovery.
@@ -753,8 +746,7 @@ network requests or unexpected browser runtime errors occur. Private fixture
 files are removed; finite sanitized network metadata, engine logs and screenshots
 remain under the unique `.cache/entity-api-explorer-tests/` run directory.
 `reports/native-entity-api-explorer-v1-receipt.json` records exact source/runtime
-hashes and the screenshot paths. This is isolated HTTP/browser validation with
-authored canonical owners, not acceptance against the running game client.
+hashes and screenshot paths for the authored-owner HTTP/browser fixtures.
 
 The final normal-runtime receipts record **230 native checks** (70 provider,
 18 binding, 34 actual session hooks, 108 HTTP) at `2026-11-02T09:23:19Z`, and

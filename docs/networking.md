@@ -4,7 +4,7 @@ The target is interoperability with unchanged original NWN:EE servers. JavaScrip
 
 ## Menu to admission
 
-Launching opens the menu without joining. Multiplayer handles browser/address selection, password/key policy, content, local/server vaults, characters, and world admission.
+Launching opens the main menu; server admission starts through Multiplayer. Multiplayer handles browser/address selection, password/key policy, content, local/server vaults, characters, and world admission.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -14,11 +14,11 @@ Launching opens the menu without joining. Multiplayer handles browser/address se
 | [native-session-host.cjs](../godot-client/tools/native-session-host.cjs) | Browser/lobby/services, processes, native bridge |
 | [native_session_world.gd](../godot-client/native_session_world.gd) | Native frames, menus, entry/travel/retirement |
 
-A successful send is not acknowledgment. Preserve message order, widths, bounds, rejection, and correlation. Content failures must remain visible/cancellable.
+Keep requests pending until their server reply arrives. Preserve message order, field widths, bounds, rejection, and reply correlation. Content failures must remain visible/cancellable.
 
 ## Browser and vault completion
 
-[NWN-40](https://linear.app/nwnanalog/issue/NWN-40) is **Done** for the supported player workflow. The [completion record](../evidence/nwn-40-completion.md) covers game-type/advanced filters, details/password/status, activation, local/server/Workshop policy, unusual entries, permitted deletion, rejection, resource failure, and reconnect.
+[NWN-40](https://linear.app/nwnanalog/issue/NWN-40) is **Done** for the supported player workflow. The local receipt `evidence/nwn-40-completion.md` covers game-type/advanced filters, details/password/status, activation, local/server/Workshop policy, unusual entries, permitted deletion, rejection, resource failure, and reconnect.
 
 Preview/Play stays tied to displayed file identity or saved revision, including replacement while loading. Server-vault policy hides/rejects local choices. Retired sessions cannot replace current rejection/selection state.
 
@@ -36,12 +36,12 @@ NWSync download/admission and native lookup are separate. App-owned downloads an
 
 Direct A→B→A routes have scoped character transfer/arrival/catalog/retirement evidence. Broader cancel, failed destination, retry, and continuity remain under [NWN-16](https://linear.app/nwnanalog/issue/NWN-16).
 
-The expanded proof-capture fix [NWN-15](https://linear.app/nwnanalog/issue/NWN-15) is **Done**. November's 70,321-character proof against a 32,768 capture boundary is historical validation failure, not a current blocker or production corruption evidence.
+The expanded proof-capture fix [NWN-15](https://linear.app/nwnanalog/issue/NWN-15) is **Done**. The fix expanded the validation boundary to handle the 70,321-character proof that exceeded the earlier 32,768 limit.
 
 ## Remaining reliability
 
-[NWN-14](https://linear.app/nwnanalog/issue/NWN-14) tracks intermittent disconnects/stalled entry. Later success does not explain an earlier failure or prove a shared timeout cause. [NWN-17](https://linear.app/nwnanalog/issue/NWN-17) tracks crash/shutdown lifetimes; [NWN-55](https://linear.app/nwnanalog/issue/NWN-55) covers required messages.
+[NWN-14](https://linear.app/nwnanalog/issue/NWN-14) tracks intermittent disconnects/stalled entry. Diagnose each failure from its transport, admission, and world-entry reports. [NWN-17](https://linear.app/nwnanalog/issue/NWN-17) tracks crash/shutdown lifetimes; [NWN-55](https://linear.app/nwnanalog/issue/NWN-55) covers required messages.
 
-Pair original/replacement clients on the same owned server and compare both views plus authoritative inventory, consumption, party changes, and travel. Two replacement clients do not establish original-client interoperability.
+Pair original/replacement clients on the same owned server and compare both views plus authoritative inventory, consumption, party changes, and travel. Include an unmodified original client in interoperability tests.
 
 Use current pins, fresh run names, real controls, and received/exported witnesses. Preserve failures and identify transport, admission, content, bridge, or publication stage before interpreting a retry.

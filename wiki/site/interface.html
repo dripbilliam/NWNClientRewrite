@@ -37,12 +37,12 @@
 <header class="page-intro"><h1>Interface and presentation</h1><p>How installed art and text, native controls, server state, and saved preferences cooperate.</p><p>Reviewed December 4, 2026.</p></header>
 <section id="windows"><h2>Classic windows and input</h2>
 <p>Original GUI art, model hooks, fonts, and text supply the native presentation. Godot controls show received state and send typed actions. Focus/modal ownership makes gameplay shortcuts yield to focused controls, while pointer coverage prevents front-panel gestures reaching lower windows and preserves unclaimed world clicks.</p>
-<p>Transparent art, hit geometry, and modal membership are different. Validate mouse/keyboard, scroll/drag, focus loss, selected/disabled/pending/error, Escape/cancel, resize/scale, stacking, and reopen/travel. A button reaching a sender does not establish an authoritative result.</p>
+<p>Transparent art, hit geometry, and modal membership are different. Validate mouse/keyboard, scroll/drag, focus loss, selected/disabled/pending/error, Escape/cancel, resize/scale, stacking, and reopen/travel. Follow each action through the server reply and resulting UI state.</p>
 <p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_game_desktop.gd">desktop</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_window_layers.gd">window layers</a></p>
 </section>
 <section id="settings"><h2>Options and persistence</h2>
 <p>The options shell groups stock/client controls by category and searches across them. Opening establishes an edit baseline. Edits and presets stage values; Save validates/commits, while Cancel discards drafts and restores previewed display state where needed. Pending display or identity requests can delay completion, and failures remain visible.</p>
-<p>Graphics presets, resolution/refresh, UI scale, key actions, licenses, and download storage controls have implemented paths. Unavailable/role-inapplicable controls are disabled with reasons. A visible host-rule or campaign row does not grant server authority or implement offline play.</p>
+<p>Graphics presets, resolution/refresh, UI scale, key actions, licenses, and download storage controls have implemented paths. Unavailable/role-inapplicable controls are disabled with reasons. Host-rule and campaign rows follow role and offline-support restrictions.</p>
 <p>Many component tickets are complete, but whole options acceptance still needs effective renderer/input/audio, persistence, failure, OS, and device coverage. <a href="storage.html#paths">Storage paths</a> distinguish host settings from native Godot preferences.</p>
 <p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_stock_options.gd">options transaction</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/interface.md">interface guide</a></p>
 </section>
@@ -58,13 +58,13 @@
 <p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/characters.md">character workflows</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/interface.md">text and input</a></p>
 </section>
 <section id="nui"><h2>Server NUI</h2>
-<p>Server window messages carry inline/resource-backed JUI and bind updates. Native projection creates controls and returns typed events. Resource completions check window token/serial so a reopened window cannot receive stale art.</p>
-<p>Classic-modal input, styles/popups, pending-resource failure/recovery, and travel belong to full NUI acceptance. A CanvasLayer or a working authored window alone does not establish complete membership/capture behavior.</p>
+<p>Server window messages carry inline/resource-backed JUI and bind updates. Native projection creates controls and returns typed events. Resource completions check window token/serial and discard completions for a closed or replaced window.</p>
+<p>NUI tests cover classic-modal input membership, pointer/keyboard capture, styles/popups, resource failure/recovery, and travel.</p>
 <p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_nui.gd">NUI owner</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_data/nui_state.gd">state</a></p>
 </section>
 <section id="audio"><h2>Audio</h2>
 <p>Area music/ambience resolves through installed tables and area day/night/fade state. Server-script audio uses connection-scoped stream slots, allowing eligible playback/gain state to survive area travel. Original installed and loose fallback resource paths remain distinct.</p>
-<p>These implementations supersede old blanket claims that area audio is absent. Full placed/animation sounds, mixer priority/stealing, pause, codec/device, and preference acceptance remain open. Verify actual listening/device behavior rather than inheriting it from headless tests.</p>
+<p>Further audio tests cover placed/animation sounds, mixer priority/stealing, pause, codecs, devices, and preference persistence. Use a real audio device and listening checks for playback behavior.</p>
 <p class="source">Source <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_render/area_audio.gd">area audio</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/godot-client/systems/native_server_audio_streams.gd">server streams</a> · <a href="storage.html">resource/storage identity</a></p>
 </section>
 </article>

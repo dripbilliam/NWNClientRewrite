@@ -16,9 +16,9 @@ npm run check --prefix wiki
 npm run serve --prefix wiki
 ```
 
-Open `http://127.0.0.1:4174/` for the served preview. Set `WIKI_BASE` to the repository path, such as `/NWNClientRewrite`, to serve a project subpath. The build copies only `wiki/site/` into `wiki/_site/`. The check validates local HTML links, anchor targets, assets and JavaScript syntax. It does not contact external source links or execute browser interactions.
+Open `http://127.0.0.1:4174/` for the served preview. Set `WIKI_BASE` to the repository path, such as `/NWNClientRewrite`, to serve a project subpath. The build copies only `wiki/site/` into `wiki/_site/`. The check validates local HTML links, anchor targets, assets and JavaScript syntax. Validate external source targets and browser interactions separately.
 
-When adding a topic or section, update the top navigation on every page, each page's outline, and the search entries in `wiki/site/assets/wiki.js`. Search is a local in-file index so it works when opened directly from disk. Link implementation references to tracked repository sources; label local reports/fixtures as historical inputs rather than publishing broken workspace links.
+When adding a topic or section, update the top navigation on every page, each page's outline, and the search entries in `wiki/site/assets/wiki.js`. Search is a local in-file index so it works when opened directly from disk. Link implementation references to tracked repository sources; label local reports/fixtures as historical inputs with their original run and source identity.
 
 For a subpath preview in PowerShell:
 

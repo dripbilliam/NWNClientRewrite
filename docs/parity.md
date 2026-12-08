@@ -1,31 +1,31 @@
 # Playable parity and remaining work
 
-This guide maps durable compatibility scopes to the tracker. Source and original issue states were reviewed on **December 4, 2026**. It replaces the November audit's static stages as current status; linked issue states can change after this review.
+This guide maps durable compatibility scopes to the tracker. Source and original issue states were reviewed on **December 4, 2026**. The table is a dated tracker snapshot; use the linked issues for subsequent updates.
 
-The client is mostly playable, but working core paths do not establish full original-client parity. Distinguish missing functionality, partial implementation, and acceptance gaps. A component marked Done closes its defined scope, not every related gameplay or rendering case.
+The client has working core multiplayer paths. Remaining issues cover missing functionality, partial implementation, and test coverage. Each completed issue records the behavior and cases it closes.
 
-## Recent corrections to old status
+## Completed and active work
 
 - [NWN-15](https://linear.app/nwnanalog/issue/NWN-15), the expanded handoff-proof validation fix, is **Done**. The old capture-size failure is historical.
-- [NWN-40](https://linear.app/nwnanalog/issue/NWN-40), supported player browser/vault edge cases, is **Done**. Its [completion record](../evidence/nwn-40-completion.md) defines what was covered and excluded.
+- [NWN-40](https://linear.app/nwnanalog/issue/NWN-40), supported player browser/vault edge cases, is **Done**. The local receipt `evidence/nwn-40-completion.md` lists the tested cases.
 - Many options components are complete: category/search shell, save/cancel/reset, presets, display controls, key actions, licenses, storage, and menu actions. The broader [NWN-38](https://linear.app/nwnanalog/issue/NWN-38) acceptance remains open. See [interface](interface.md).
 - Spellbook gestures (NWN-28), text-token/localization work (NWN-33), and barter acceptance (NWN-25) are **In Review**. Earlier blanket missing-feature descriptions need their later evidence.
-- The portable preview exists and the normal runtime selects accepted Core E. Neither closes native-service migration or clean-machine/gameplay release acceptance.
+- The portable preview exists and the normal runtime selects accepted Core E. Native-service migration and clean-machine/gameplay release tests remain on the backlog.
 
-The tracker contains mirrored/duplicate tickets whose titles quote older IDs and statuses. The table below follows the original NWN-14–59 scope IDs, not canceled copies. A canceled mirror is not evidence that its source feature was removed.
+The tracker contains mirrored/duplicate tickets whose titles quote older IDs and statuses. The table follows the original NWN-14–59 issue IDs. Follow those original issues when resolving the state of a canceled mirror.
 
 ## Completion contract
 
 1. Exercise normal native entry with current base/server resources and unchanged server authority.
 2. Pair original/replacement clients where interoperability matters; compare received state and independent saves/exports.
-3. Cover actual controls and selected/disabled/pending/error states, not only message senders or artwork.
+3. Exercise the controls and their selected, disabled, pending, and error states.
 4. Include cold/warm entry, prolonged play, rejection/cancel, pending resources/effects, repeated travel, and reconnect.
 5. Verify complete scene/effects and representative frame times at matched camera, input, resolution, and settings.
 6. Retire connections, workers, models, GPU resources, and callbacks without contaminating later scopes.
 
 ## Multiplayer scope map
 
-Tracker state is recorded at the review date. Todo does not mean unimplemented: many Todo scopes contain functioning features with remaining coverage.
+Tracker state is recorded at the review date. Todo includes functioning features with outstanding work or test cases.
 
 | Issue | Scope | Tracker state |
 | --- | --- | --- |
@@ -85,8 +85,8 @@ These remain outside the current multiplayer delivery focus.
 
 ## Evidence and history
 
-The November 9 audit covered a bounded source/evidence review. Its socket-free batch passed 82 of 90 tests; eight failures reproduced the handoff capture defect that was later fixed. It did not include a fresh complete GPU/original-server/mixed-client matrix. Those counts are a historical receipt, not today's suite result.
+The November 9 audit covered a bounded source/evidence review. Its socket-free batch passed 82 of 90 tests; eight failures reproduced the handoff capture defect that was later fixed. The batch covered socket-free tests. GPU, original-server, and mixed-client tests had separate runs. Retain these counts with the November 9 audit.
 
-Original note paths and hashes resolve through [the documentation archive](archive.md). Generated reports/captures and local tests were subsequently removed from version control or archived under local evidence roots; not every old path exists in a clone. Preserve original receipts instead of repinning them to current summaries.
+Original note paths and hashes resolve through [the documentation archive](archive.md). Generated reports/captures and local tests were subsequently removed from version control or archived under local evidence roots; not every old path exists in a clone. Retain original receipts and hashes with their recorded revision.
 
 Use [networking](networking.md), [characters](characters.md), [gameplay](gameplay.md), [interface](interface.md), [rendering](rendering.md), [storage](resources.md), and [performance](performance.md) for behavior and owners. Changing task state belongs in the tracker; numerical performance must retain its actual source/runtime/workload scope.

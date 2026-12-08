@@ -1,6 +1,6 @@
 # Linear → GitHub Issues and Projects sync
 
-Mirrors the NWNAnalog Linear project into [NWNClientRewrite Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) and [project board 3](https://github.com/users/dripbilliam/projects/3). The scheduled GitHub workflow was retired. This utility remains available for deliberate local use. Linear remains authoritative and is never modified. Runtime code is isolated here, has no npm dependencies, and requires Node.js 22 or later.
+Mirrors the NWNAnalog Linear project into [NWNClientRewrite Issues](https://github.com/dripbilliam/NWNClientRewrite/issues) and [project board 3](https://github.com/users/dripbilliam/projects/3). The scheduled GitHub workflow was retired. Run this utility locally when updating the mirror. It reads Linear and writes GitHub issues/project items. The code requires Node.js 22 or later and uses built-in modules.
 
 The former scheduled workflow published all scoped tickets, including archived tickets, with full description prose using `PUBLICATION_MODE=all`, `DESCRIPTION_MODE=full`, `PUBLISH_ARCHIVED_ISSUES=true`. Comments, attachments, embedded media, execution logs and recognized agent-note sections remain excluded. Credentials block publication. Treat mirrored titles and descriptions as public.
 
@@ -17,7 +17,7 @@ The former scheduled workflow published all scoped tickets, including archived t
 
 Unchanged tickets receive no writes. A manual sync can import new Linear tickets. Existing issue numbers, comments, manually applied labels, assignees and milestones are preserved. This sync owns the title, body and open/closed state of UUID-marked issues; manual body edits are replaced by Linear on the next run. Unmanaged issues, PRs and unrelated drafts stay untouched.
 
-An interrupted import resumes from the UUID. Lost create/link responses are reconciled by re-enumeration, never blindly repeated. Write failures stop the run and preserve any not-yet-replaced drafts. Duplicate/malformed markers require operator review; conflicting tickets are not duplicated or automatically deleted.
+An interrupted import resumes from the UUID. Lost create/link responses are reconciled by re-enumerating the destination before retrying. Write failures stop the run and preserve any not-yet-replaced drafts. Duplicate/malformed markers require operator review; conflicting tickets are not duplicated or automatically deleted.
 
 The marker stays stable across a draft and its replacement issue:
 

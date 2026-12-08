@@ -39,7 +39,7 @@
 <p>NWNAnalog rebuilds the world and interface in desktop Godot from your own NWN:EE installation and admitted server content. You need a legitimate game installation and multiplayer CD key. The original server remains authoritative. Offline campaigns, campaign saves, LAN hosting, and full DM tooling are later work.</p>
 <p>After <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/development.md#setup-and-launch">development setup</a>, run from the repository root in PowerShell 7:</p><pre aria-label="PowerShell launch command"><code>.\godot-client\join-native.ps1</code></pre>
 <p>The menu opens without joining. Ordinary gameplay verifies the accepted Core E engine/movement DLL; setup prepares the separate Standard runtime. If the pair is unavailable, select <code>-PerformanceRuntime standard</code> explicitly.</p>
-<p>The <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/PORTABLE-WINDOWS.md">portable Windows preview</a> bundles the engine/private Node host and a launcher with folder selection, settings import, and Documents backup. It ships a loose Godot project and does not require a player checkout. Full clean-machine release acceptance remains open.</p>
+<p>The <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/PORTABLE-WINDOWS.md">portable Windows preview</a> bundles the engine/private Node host and a launcher with folder selection, settings import, and Documents backup. It ships the reachable project files and its runtime. The release checklist covers clean-machine startup and gameplay.</p>
 </section>
 <section id="ownership"><h2>Follow the implementation</h2>
 <p>The host owns transport, admission, canonical state, and downloads. Godot consumes accepted frames, prepares original resources, publishes private placements, and routes typed actions. Development uses a hidden Electron settings broker; portable uses Node and the Windows profile helper without Chromium.</p>
@@ -49,8 +49,8 @@
 </section>
 <section id="evidence"><h2>Evidence and current scope</h2>
 <p>The client has working paths for browsing/characters, movement/combat, inventory/trade, dialogue/chat, native menus, NUI, and travel. Supported browser/vault edge cases and the handoff-proof fix are complete; broader reliability, gameplay/UI coverage, effects/visibility/audio, and dense-scene frame consistency remain.</p>
-<p>Stock addresses refer to the pinned NWN:EE x64 build <strong>89.8193.37-17</strong>. Original observations, replacement implementation, and matched runtime acceptance are separate evidence. An old checkpoint is not today's installed build; a component pass is not full client parity.</p>
-<p>Use owned fixtures with matched source/runtime, camera, content, settings, and workload. Keep unprofiled FPS measurements separate from attribution. Local captures, tests, decompilation databases, and generated reports are not all distributed with a clone.</p>
+<p>Stock addresses refer to the pinned NWN:EE x64 build <strong>89.8193.37-17</strong>. Research notes record original behavior; source guides identify replacement owners; test receipts record the build, inputs, and observed results.</p>
+<p>Use owned fixtures with matched source/runtime, camera, content, settings, and workload. Keep unprofiled FPS measurements separate from attribution. Obtain the local fixture/evidence collection when reproducing archived captures and tests.</p>
 <p class="source">Read <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/research.md">research method</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/parity.md">dated scope/status map</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/performance.md">performance</a> · <a href="https://github.com/dripbilliam/NWNClientRewrite/blob/main/docs/archive.md">historical evidence</a></p>
 </section>
 </article>

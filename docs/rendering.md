@@ -2,7 +2,7 @@
 
 NWNAnalog reconstructs a live Godot scene from the resources and state available to the current multiplayer session. Resource lookup, model preparation, scene construction, animation, visibility, lighting, and final image processing are separate owners. Understanding their boundaries explains both the visible result and the places where a load or frame can stall.
 
-This guide was expanded against the implementation on **December 8, 2026**. It describes source behavior and capability gates. It does not declare every optional route active, or turn historical component results into complete visual/performance acceptance.
+Source review: **December 8, 2026**. Each section identifies the implementation owners, their inputs and outputs, and the conditions that select a rendering path.
 
 For a browser-friendly walkthrough, read the [rendering wiki](https://dripbilliam.github.io/NWNClientRewrite/rendering.html). [Resources and storage](resources.md) covers disk formats, cache budgets, and durable data in greater depth.
 
@@ -28,19 +28,19 @@ For a browser-friendly walkthrough, read the [rendering wiki](https://dripbillia
 
 The normal frontend uses Godot Forward+ and a selected custom engine/native-library bundle. [native-render-configuration.cjs](../godot-client/tools/native-render-configuration.cjs) resolves the coordinated rendering profile; [native-performance-runtime.cjs](../godot-client/tools/native-performance-runtime.cjs) verifies the accepted Core E executable and movement DLL.
 
-| Choice | What it selects | What still needs checking |
+| Selection | Behavior | Runtime inputs |
 | --- | --- | --- |
 | Gameplay profile | Enhanced lighting history, native surface output, compiled batched particle presentation, pooled particle lighting | Saved effects/quality preferences, actual admitted scene, supported engine methods |
-| Legacy profile | Godot lighting, individual particle presentation, scene particle lighting | Different output/workload; useful as a diagnostic baseline |
+| Legacy profile | Godot lighting, individual particle presentation, scene particle lighting | Explicit profile selection and saved graphics settings |
 | Core E runtime | Exact accepted engine/DLL pair and its selected native services | Actual capabilities and current-source/runtime compatibility |
-| Standard runtime | Separately prepared patched engine route | Its own available features; no automatic Core E equivalence |
+| Standard runtime | Separately prepared patched engine route | Engine capability probes and compatible native libraries |
 | Loading/draw selections | Ordinary, packed, streamed, or supported grouping/publication choices | Actual registry selection and per-surface eligibility |
 
-The three useful levels are **requested**, **available**, and **used**. A flag expresses intent. An ABI/class/method probe establishes availability. A current world/view observation establishes use. A material, actor, or complete scene can still fail an eligibility check after the engine exposes the required method.
+Selection proceeds through three checks. The launcher parses the requested flags, the runtime probes the required classes/methods and ABI versions, and each consumer checks its material or scene inputs. Startup reports record the request and capabilities; world/view reports record the selected consumer path and rejection reason.
 
-Saved settings are another input. Particle visibility, collision, shadow preferences, shader quality, anisotropy, postprocessing, and other controls can change the effective image without changing the profile's name. Read actual startup/native observations and the current [generated flag reference](../godot-client/CLIENT-FLAGS.md), rather than treating a remembered command as a complete configuration.
+Saved particle visibility, collision, shadows, shader quality, anisotropy, and postprocessing settings also affect the frame. Capture those values with the startup/native reports when reproducing a result. The [generated flag reference](../godot-client/CLIENT-FLAGS.md) lists supported selections and their owners.
 
-Shader-dependent paths also validate the **winning installed resource bytes**. A server override of a familiar shader name can invalidate a source-specific translation. This is why several features report an unsupported profile instead of silently interpreting changed source as the verified program.
+Shader-dependent paths hash the **winning installed resource bytes**. If an override changes a required shader or include, the consumer reports an unsupported profile and declines that source-specific path.
 
 ## Resource-to-frame data flow
 
@@ -66,40 +66,40 @@ flowchart TD
 
 A resource request contains a name and numeric type. The session catalog chooses the winning layer under active base/module/HAK/override/Workshop/NWSync rules. Workers read that provider's bytes and prepare dependencies. A prepared bundle then supplies reusable resources and the data needed to construct placements.
 
-Received entity state independently establishes which appearances and positions are wanted. A completed model job has to meet that current request before the world adopts it. A correct decoded model can be stale by the time it arrives.
+Received state updates the desired appearance signature and pose. On completion, the world compares the job's signature and lifetime with the current request. A mismatch discards the result and leaves the current request queued for preparation.
 
-The stages have deliberately different outputs:
+The handoff between stages is:
 
-| Stage | Output | It does not establish |
+| Stage | Output | Consumer |
 | --- | --- | --- |
-| Catalog | Winning provider/index binding | Decoded model, uploaded texture, or visible object |
-| Worker | Parsed/prepared data and dependency identities | Current actor identity or permission to publish |
-| Resource pool | Compatible mesh/texture/material/template resources | A private actor's clock, transform, or reveal state |
-| Stream construction | A staged placement or actor | That the current world still wants it |
-| World adoption | Placement bound to current identity/state | Complete background scenery or every effect |
-| Render submission | Draw inputs for an admitted view | Final pixels, GPU completion, or sustained frame pacing |
+| Catalog | Winning provider/index binding | Asset jobs read the selected archive or loose-file payload |
+| Worker | Parsed/prepared data and dependency identities | Resource pool builds or reuses meshes, textures, materials, and templates |
+| Resource pool | Compatible render resources and templates | Streams construct placements with private transforms and playback |
+| Stream construction | Staged placement or actor | World adoption checks the current desired signature and lifetime |
+| World adoption | Placement bound to current identity and received state | Motion, animation, visibility, and view collection update the instance |
+| Render submission | Draw inputs for the current view | RenderingDevice and the compositor produce the world image |
 
-A whole-area GLB export is not required by this path. The native pipeline retains original model and resource distinctions so subsequent state changes can update the appropriate owner.
+The native pipeline reads original model resources directly and retains their hierarchy and ownership through preparation and placement. Later appearance, pose, and material updates target those retained owners.
 
 ## Coordinates, model data, and geometry
 
-Original and Godot coordinate spaces meet at explicit conversion boundaries. The ordinary native-to-engine position convention maps original `(x, y, z)` into Godot `(x, z, -y)`. Original quaternion ordering and float behavior must be preserved before conversion; copying quaternion components into a different convention is not a position conversion.
+Original and Godot coordinate spaces meet at explicit conversion boundaries. The ordinary native-to-engine position convention maps original `(x, y, z)` into Godot `(x, z, -y)`. Quaternion conversion preserves the original component order and float operations before constructing the engine rotation.
 
 Positions, direction vectors, normals, transforms, winding, and bounds need consistent treatment. A model can appear approximately correct while its normal mapping, mirrored culling, attachment orientation, collision, or shadow volume is wrong. The mapped-material preparation code retains source-index provenance and supplies the tangent/normal channels expected by its shader route.
 
-Binary and ASCII model preparation preserves hierarchy, node names, rigid mesh data, skins, animation controllers, supermodel dependencies, attachment hooks, lights, emitters, and render metadata. Different consumers need different parts of that data. A collision surface, a visible mesh, a picking region, and a shadow caster are not interchangeable copies.
+Binary and ASCII model preparation preserves hierarchy, node names, rigid mesh data, skins, animation controllers, supermodel dependencies, attachment hooks, lights, emitters, and render metadata. Visible meshes, collision, picking, and shadow preparation consume the channels and topology required by their respective algorithms.
 
-A tileset placement also has area position/orientation and authored tile identity. Grouping visible triangles must not erase which original tile supplied fog, lighting, support, or view-collection state. [Terrain support and movement](gameplay.md#movement-and-reconciliation) therefore remain separate from drawing.
+A tileset placement also has area position/orientation and authored tile identity. Grouped drawing retains the source tile identity for fog, lighting, support, and view collection. [Terrain support and movement](gameplay.md#movement-and-reconciliation) therefore remain separate from drawing.
 
 ## Workers and dependency preparation
 
 [asset_service.gd](../godot-client/systems/native_data/asset_service.gd) maintains bounded pending/running jobs. Catalog forks provide immutable lookup state and independent payload handles, avoiding shared file-seek positions. Jobs decode original formats and resolve the model's actual dependencies, including inherited model data, texture/TXI inputs, palettes, and output-specific preparation.
 
-Preparation can include mesh arrays, expanded or packed animation inputs, skin metadata, raster/mipmap data, and model recipes. It produces data that another stage can consume; it does not authorize a worker to mutate the live scene tree.
+Preparation produces mesh arrays, expanded or packed animation inputs, skin metadata, raster/mipmap data, and model recipes. Scene owners consume these packets and construct or update live nodes on the main thread.
 
 The ordinary worker contract uses data, file access, and RefCounted parsers. Explicit immutable texture-preparation routes have additional RenderingDevice checks. [raster_upload_preparation.gd](../godot-client/systems/native_data/raster_upload_preparation.gd) validates dimensions, format, mip layout, byte counts, and retained source bytes before accepting a prepared packet. Such a packet may avoid repeated CPU image work, while final ownership/publication still follows the supported rendering boundary.
 
-Cache identity covers the output's real inputs. Reusing a resref alone is unsafe after a catalog change. Reusing only a model hash is insufficient if a texture, palette, inherited model, or decoder/output variant changed. Raw-byte, decoded-memory, prework, mesh-resource, and GPU-resource hits remove different work; none implies all later stages are warm.
+Cache keys include the winning resource binding and the dependencies used to produce the output: model, textures, palettes, inherited data, decoder, and output variant. Raw-byte hits skip source reads; decoded/prework hits skip parsing or expansion; mesh/GPU-resource hits skip compatible construction or upload. Record the hit tier when measuring loading.
 
 ## Shared resources and private placements
 
@@ -107,9 +107,9 @@ Cache identity covers the output's real inputs. Reusing a resref alone is unsafe
 
 Private placements retain their transform, object identity, current appearance, local hierarchy, visibility, playback, skin output, and attachment bindings. Two creatures can share a base model without sharing their gait, equipment state, tint edits, or cue interval. Replacing one model must leave another valid consumer intact.
 
-Material and palette ownership deserve particular care. Shared immutable inputs are safe; a mutable buffer published for one appearance must not later be overwritten before another consumer finishes with it. A cache hit does not remove the obligation to give an actor the right private overrides.
+Materials and palettes share immutable inputs while retaining appearance-specific overrides. Published mutable buffers remain stable for their consumers' lifetime. Cache reuse checks palette dependencies and applies the requesting actor's overrides.
 
-The UI follows the same distinction. The [item-icon scene service](../godot-client/systems/native_item_icon_scene_service.gd) can retain compatible scenes and batch changed bindings into a shared viewport. The resulting preview owns no server inventory. A private icon/character viewport also has its own camera and image-processing scope, rather than automatically inheriting the world camera's effects.
+UI previews use the same resource-sharing pattern. The [item-icon scene service](../godot-client/systems/native_item_icon_scene_service.gd) can retain compatible scenes and batch changed bindings into a shared viewport. Inventory actions remain in the server-inventory owner. Each private icon/character viewport supplies its own camera and image-processing configuration.
 
 ## Streaming, staging, and publication budgets
 
@@ -127,7 +127,7 @@ flowchart LR
     Guard -->|No| Discard[Discard stale private work]
 ```
 
-Template building, cloning, raster completion, and world adoption cooperate through shared pool accounting. The controlled character has priority in adoption; background work still obeys admission, ordering, retry, and lifetime policy. A closer completed result does not get to replace a newer appearance just because it finished first.
+Template building, cloning, raster completion, and world adoption cooperate through shared pool accounting. The controlled character has priority in adoption; background work still obeys admission, ordering, retry, and lifetime policy. Before adoption, the world rechecks the result's appearance signature against the latest desired row.
 
 The scheduling policy is more nuanced than a fixed 3 ms limit:
 
@@ -135,9 +135,9 @@ The scheduling policy is more nuanced than a fixed 3 ms limit:
 - Entry publication can use a separate allowance, defaulting to **15,000 microseconds** in the current pool configuration.
 - Known background scenery can receive an expanded allowance up to that loading budget. Its allowance/capacity tapers as the pending population falls, using a 32-object ramp in this implementation.
 - Time budgets and count limits are separate. Ordinary constants include 16 publication units, 64 completion units, and eight world adoptions; loading can admit larger configured capacities.
-- New-area commitment has its own staging policy; it is not the same timer as asset completion or draw publication.
+- New-area commitment has a separate staging budget from asset completion and draw publication.
 
-These are cooperative CPU scheduling controls. They cannot interrupt a single driver call, shader compilation, material/mesh upload, synchronous resource conversion, or recursive destruction. A 3 ms selection is not a maximum frame time; a 15 ms loading allowance can also be a deliberate throughput/frame-pacing tradeoff. Record the **effective phase and allowance**, not only the base constant.
+The budget is checked between work units. An individual driver call, shader compilation, upload, synchronous conversion, or recursive destruction can overrun the remaining slice. The 15 ms loading allowance trades frame time for preparation throughput. Reports should record the phase, effective allowance, units completed, and longest work unit.
 
 ## Terrain, objects, creatures, and readiness
 
@@ -145,13 +145,13 @@ The main streams are [area_stream.gd](../godot-client/systems/native_render/area
 
 World adoption compares the completed row's identity with the current desired signature, retires obsolete results, binds the new instance, and synchronizes its current pose/combat state. Removing an entity, changing its equipment, or moving to another area can invalidate work at any of those stages.
 
-**Player-ready** and **world-complete** mean different things. Required terrain/collision and the controlled character may be ready while distant objects, creatures, textures, shadows, or effects are still pending. Scenery population accounting distinguishes resolved instances, intentionally hidden results, failures, and unknown/unresolved entries. A shorter loading screen is not proof of less total work or complete rendering.
+Readiness has two milestones: **player-ready** and **world-complete**. Required terrain/collision and the controlled character may be ready while distant objects, creatures, textures, shadows, or effects are still pending. Scenery population accounting distinguishes resolved instances, intentionally hidden results, failures, and unknown/unresolved entries. Measure entry time and background-completion time separately.
 
-A successful decode with a rejected decorative texture, an unsupported model, a failed appearance, and an intentionally non-rendering object should remain distinguishable in diagnostics. Silently counting all of them as completed visible scenery would make both correctness and performance comparisons misleading.
+Population reports retain separate counters for resolved instances, rejected decorative textures, unsupported models, failed appearances, and intentionally hidden objects. Use these counters to check scene completeness before comparing frame times.
 
 ## Rigs, playback, attachments, and skins
 
-[model_rigs.gd](../godot-client/systems/model_rigs.gd) bridges prepared animation data to private playback. [combat_animation.gd](../godot-client/systems/combat_animation.gd) and native combat-presentation owners supply the relevant action/base-animation decisions. Those choices depend on received state and the current model, not just on a timer inside a mesh.
+[model_rigs.gd](../godot-client/systems/model_rigs.gd) bridges prepared animation data to private playback. [combat_animation.gd](../godot-client/systems/combat_animation.gd) and native combat-presentation owners supply the relevant action/base-animation decisions. These owners select playback from received action state and the current model.
 
 A useful breakdown is:
 
@@ -163,27 +163,27 @@ A useful breakdown is:
 6. Synchronize attached equipment/effects and publish skin poses where needed.
 7. Expose resulting transforms/bounds to other current consumers.
 
-Prepared clip data can be shared; active playback position, blend, events, and output transforms cannot be borrowed from another actor. Loop wrap, reverse traversal, clip replacement, and repeated cue names all affect event delivery. The implementation's event interval rules are more specific than “play each event once,” so broad deduplication can erase legitimate cues.
+Prepared clip data is shared. Each actor owns playback position, blend state, events, and output transforms. Event delivery follows the traversed time interval, including loop wrap and reverse traversal, and carries the playback serial through clip replacement. Repeated cue names remain valid events.
 
-The accepted Core E bundle requests native skin publication where the ABI is supported. This changes the cost of publishing a pose without changing server action authority or making rigid hierarchy, attachment, and skin consumers identical. Engine AnimationPlayer paths and other admitted playback owners can coexist.
+The accepted Core E bundle requests native skin publication where the ABI is supported. The publisher writes skin pose output; rigid hierarchy and attachment updates retain their own consumers. Engine AnimationPlayer paths and other admitted playback owners can coexist.
 
-Offscreen does not automatically mean idle. A rig can still supply attachment origins, shadows, bounds, audio cues, effect events, or clock progress. Skipping evaluation requires proof that the relevant consumers and writers permit it. The [rig pipeline dossier](rig-pipeline/README.md) follows load/bind, controllers, and pose consumers with historical measurement scope.
+Offscreen rigs can supply attachment origins, shadows, bounds, audio cues, effect events, and clock progress. Evaluation can be suspended when those consumers and the playback state permit it. The [rig pipeline dossier](rig-pipeline/README.md) follows load/bind, controllers, and pose consumers with historical measurement scope.
 
 ## Textures, palettes, and animated sampling
 
-Texture preparation distinguishes the source representation, decoded image data, sampler policy, and live texture handle. Compressed formats and mip chains retain format-specific byte counts. CPU preparation can decompress or generate mipmaps when supported; receiving a complete image packet does not imply that its GPU upload has finished.
+Texture preparation distinguishes the source representation, decoded image data, sampler policy, and live texture handle. Compressed formats and mip chains retain format-specific byte counts. CPU preparation decompresses or generates mipmaps where supported. Texture publication then uploads the prepared image through the selected rendering path.
 
 Anisotropy is a viewport/sampler policy in [native_texture_anisotropy.gd](../godot-client/systems/native_render/native_texture_anisotropy.gd). Eligible world and particle consumers receive the selected level. Some authored resources explicitly exclude anisotropic sampling, so applying one filter to every texture would change semantics.
 
-Palette textures have a different identity from ordinary RGBA images. Source pixels encode a palette entry and material category; the appearance supplies selected palette rows. [native_plt_shader.gd](../godot-client/systems/native_render/native_plt_shader.gd) has a device-gated conversion path using an indexed image, palette bank, row-selection constants, and generated output/mips. That does not mean every palette consumer always uses GPU conversion. A selected output still has to belong to the correct appearance and palette dependencies.
+Palette textures have a different identity from ordinary RGBA images. Source pixels encode a palette entry and material category; the appearance supplies selected palette rows. [native_plt_shader.gd](../godot-client/systems/native_render/native_plt_shader.gd) has a device-gated conversion path using an indexed image, palette bank, row-selection constants, and generated output/mips. Consumers select this path through device and preparation checks, and key its output by appearance and palette dependencies.
 
-Animated textures are not necessarily implemented by replacing every material each tick:
+Animated texture owners keep stable material bindings:
 
-- [native_texture_frame_view.gd](../godot-client/systems/native_render/native_texture_frame_view.gd) retains frame resources behind a stable texture proxy. Advancing a supported cycle changes the selected view rather than re-uploading every frame's pixels.
-- [native_texture_arturo_view.gd](../godot-client/systems/native_render/native_texture_arturo_view.gd) retains a stable sampler/base and registers a generation-bound controller with the engine. Draw-specific sampling can differ within the same list, so replacing one global image once per scene frame would be insufficient.
+- [native_texture_frame_view.gd](../godot-client/systems/native_render/native_texture_frame_view.gd) retains frame resources behind a stable texture proxy. Advancing a supported cycle selects a retained frame through the proxy.
+- [native_texture_arturo_view.gd](../godot-client/systems/native_render/native_texture_arturo_view.gd) retains a stable sampler/base and registers a generation-bound controller with the engine. The engine selects the sampled version at draw time, allowing different draws in one list to use different controller state.
 - Retirement removes generation-bound registrations while keeping the underlying resource alive for its legitimate consumers.
 
-These distinctions explain why a screenshot can look right at one instant while animated water, a multi-frame texture, or a palette change is still incorrect.
+Test texture controllers over several frames and include palette/appearance changes to exercise proxy updates and output reuse.
 
 ## Material selection and shader variants
 
@@ -201,19 +201,19 @@ The material builds a key for the **final combination** and reuses a compatible 
 | Tile fog/cutaway/target projection | Additional per-placement or scene inputs and depth constraints |
 | Two-sided or mirrored geometry | Culling, basis, winding, and eligibility for specialized drawing |
 
-Original mapped-material support is conditional. [native_stock_normal_draw.gd](../godot-client/systems/native_render/native_stock_normal_draw.gd) verifies winning shader/include hashes and texture dependencies, then supplies source-derived tangent/normal channels. A material with a normal-map filename is not automatically equivalent to a generic Godot normal material.
+Original mapped-material support is conditional. [native_stock_normal_draw.gd](../godot-client/systems/native_render/native_stock_normal_draw.gd) verifies winning shader/include hashes and texture dependencies, then supplies source-derived tangent/normal channels. Its geometry preparation and shader translation use the verified source program's tangent, normal, and texture conventions.
 
-Shader reuse is also subject to provenance. [native_material_contract.gd](../godot-client/systems/native_render/native_material_contract.gd) registers supported generated programs and checks their properties for specialized consumers. An unknown or mutated shader does not retain the original program's eligibility merely because it is still attached to the same mesh.
+Shader reuse is also subject to provenance. [native_material_contract.gd](../godot-client/systems/native_render/native_material_contract.gd) registers supported generated programs and checks their properties for specialized consumers. Unknown or mutated shaders leave the specialized path and use the ordinary renderer.
 
-The material facade and runtime profile are separate. In particular, a stock-style **low-quality material lighting route** is not the same switch as the launcher's `legacy` **render profile**. [native_stock_legacy_lighting_runtime.gd](../godot-client/systems/native_render/native_stock_legacy_lighting_runtime.gd) manages source/capability-gated early lighting and affected terrain/actor/water/grass consumers.
+The **low-quality material lighting route** selects early lighting for eligible material consumers. The launcher's `legacy` **render profile** selects the broader lighting and particle configuration. [native_stock_legacy_lighting_runtime.gd](../godot-client/systems/native_render/native_stock_legacy_lighting_runtime.gd) manages source/capability-gated early lighting and affected terrain/actor/water/grass consumers.
 
 ## Transparency, draw order, and framebuffer dependencies
 
-The world contains opaque geometry, alpha-scissored cutouts, ordinary blended surfaces, additive effects, framebuffer-sampling materials, and water. A single scene-tree order or “transparent last” rule does not capture all of those dependencies.
+The world contains opaque geometry, alpha-scissored cutouts, ordinary blended surfaces, additive effects, framebuffer-sampling materials, and water. Their draw phases account for blend mode, depth behavior, and framebuffer dependencies.
 
-[native_stock_draw_phase.gd](../godot-client/systems/native_render/native_stock_draw_phase.gd) translates supported material/framebuffer routes into draw phases. Stock bucket numbers and custom engine transport phase numbers are separate namespaces. An early-screen route, late water route, and additive route must not be conflated because some numeric values happen to match.
+[native_stock_draw_phase.gd](../godot-client/systems/native_render/native_stock_draw_phase.gd) translates supported material/framebuffer routes into draw phases. Stock bucket numbers and custom engine transport phase numbers are separate namespaces. Use the named bucket/phase mapping when tracing early-screen, late-water, and additive draws.
 
-Framebuffer-dependent effects care **when** scene colour/depth was captured. Sampling a copy that already contains the water being drawn can produce feedback; sampling a copy from before required opaque contributors can omit objects from the reflection/distortion. Correct source pixels and shader arithmetic do not fix a wrong capture boundary.
+Framebuffer-dependent effects care **when** scene colour/depth was captured. Sampling a copy that already contains the water being drawn can produce feedback; sampling a copy from before required opaque contributors can omit objects from the reflection/distortion. Capture timing determines which objects appear in the sampled image.
 
 Optional ordered routes carry view/world/frame evidence and withdraw admission when their complete input scope is unavailable. The ordinary renderer remains available for unsupported surfaces. A material's presence in an ordered list is distinct from a render acknowledgment proving that list was actually consumed.
 
@@ -221,13 +221,13 @@ Optional ordered routes carry view/world/frame evidence and withdraw admission w
 
 [focus_lighting.gd](../godot-client/systems/native_render/focus_lighting.gd) gathers current light inputs, applies supported selection/history rules, and publishes admitted light state. Input registration, ranking, fade/history, light slots, shadow admission, and final colour transfer are related but separate operations.
 
-The gameplay configuration starts with a **32-light maximum** and **one point-shadow light**, unless preferences or explicit selections change them. These are policy defaults, not a count of every emitter, authored lamp, or visible lit surface. A light can affect shading without owning a shadow map.
+The gameplay configuration starts with a **32-light maximum** and **one point-shadow light**, unless preferences or explicit selections change them. The limits apply to admitted shading lights and point-shadow lights respectively. A light can affect shading without owning a shadow map.
 
 The built-in registry and typed/native readers reduce repeated script collection where supported. They still require current membership, transform/radius/colour inputs, owner lifetime, and relevant scene/view identity. Stable inputs can reuse decisions; changing the camera, area, light radius, visibility, or effect attachment can invalidate a prior result.
 
-Area ambient/diffuse data, sun direction, time/fade state, finite lights, and material response arrive at different boundaries. The light palette and surface-state carriers publish GPU inputs to compatible materials. Updating a shared palette safely means preserving the bytes each draw is entitled to sample; it is not simply avoiding an API call.
+Area ambient/diffuse data, sun direction, time/fade state, finite lights, and material response arrive at different boundaries. The light palette and surface-state carriers publish GPU inputs to compatible materials. Palette publication preserves the bytes sampled by each current draw.
 
-The final contrast/midpoint stage also consumes admitted lighting. [native_postprocess.gd](../godot-client/systems/native_render/native_postprocess.gd) captures that frame state and avoids repeating the same admitted-light calculation per screen pixel. It waits for actual world/area/camera and fade/history state instead of fabricating a neutral frame to finish startup.
+The final contrast/midpoint stage also consumes admitted lighting. [native_postprocess.gd](../godot-client/systems/native_render/native_postprocess.gd) captures that frame state and avoids repeating the same admitted-light calculation per screen pixel. Setup waits until the current world, area, camera, and fade/history inputs are available.
 
 ## Shadow systems and their gates
 
@@ -236,13 +236,13 @@ Several shadow mechanisms coexist:
 | Route | Inputs/owner | Boundary |
 | --- | --- | --- |
 | Godot point/directional shadows | Admitted engine lights and scene casters | Engine atlas/map budget and configured caster eligibility |
-| Compiled particle shadow sampling | Current particle scene inputs and available shadow textures | Particle-specific draw path; not proof of mesh shadow equivalence |
+| Compiled particle shadow sampling | Current particle scene inputs and available shadow textures | Current depth textures, transforms, and particle draw settings |
 | Original-style ordered shadow path | Retained authored topology, area light/clock, BSP/view scope | Engine/renderer ABI, complete topology, current world/camera, and ordering evidence |
 | Creature/placeable shadow presentation | Actor/object-specific received and prepared inputs | Private lifetime and route-specific eligibility |
 
-[stock_shadow_session_view.gd](../godot-client/systems/native_render/stock_shadow_session_view.gd) binds world, area, light clock, retained parts, and current view. It checks the required Forward+/Vulkan/native boundary. Incomplete tile/border topology, mismatched placements, or stale generation prevents the specialized route from claiming the view.
+[stock_shadow_session_view.gd](../godot-client/systems/native_render/stock_shadow_session_view.gd) binds world, area, light clock, retained parts, and current view. It checks the required Forward+/Vulkan/native boundary. Incomplete tile/border topology, mismatched placements, or stale generation rejects the specialized view.
 
-Shadow geometry, visible geometry, and picking geometry may share original source information while retaining different output constraints. A correct lit mesh does not guarantee an equivalent shadow silhouette, and disabling shadows can substantially change the measured workload.
+Shadow geometry, visible geometry, and picking geometry may share original source information while retaining different output constraints. Validate caster topology and shadow silhouettes with shadows enabled, and retain the same settings during performance comparisons.
 
 ## Visibility, alpha, fog, and cutaway
 
@@ -258,61 +258,61 @@ There are several independent questions:
 
 [native_scene_visibility_runtime.gd](../godot-client/systems/native_render/native_scene_visibility_runtime.gd) adapts received/lifecycle boundaries to private native visibility state. [native_scene_visibility.gd](../godot-client/systems/native_render/native_scene_visibility.gd) and the actor-alpha owners keep reveal/disclosure state distinct from authored opacity. Multiplying two unrelated fade handoffs can make an otherwise correct model too dark; replacing a model must preserve only the intended current fade.
 
-Tile fog is not the minimap's exploration state. [native_tile_fog.gd](../godot-client/systems/native_render/native_tile_fog.gd) accepts explicit area/draw scope and collected tile IDs. It retains per-tile factors and publishes them to supported material/batch owners without inventing a second room-visibility map. Its fog packet adjusts colour and range using the retained factor and original float operations.
+Tile fog stores per-tile draw factors; minimap exploration has a separate state owner. [native_tile_fog.gd](../godot-client/systems/native_render/native_tile_fog.gd) accepts explicit area/draw scope and collected tile IDs. It retains per-tile factors and publishes them to supported material/batch owners using the supplied collection. Its fog packet adjusts colour and range using the retained factor and original float operations.
 
-A physical BSP/view collection can feed several consumers—draw order, fog, cutaway, shadows, grass—without making those consumers identical. A source file implementing collection does not prove complete normal-route LOS, concealment, or every area/role configuration. Avoid interpreting a missing surface as intentional visibility before checking failed resources, material allocation, and scope.
+BSP/view collection supplies draw order, fog, cutaway, shadows, and grass through consumer-specific inputs. To diagnose a missing surface, trace its resource/preparation result, material state, visibility lifetime, and current view collection.
 
-The historical large-area black-surface regression involved instance-uniform exhaustion. Avoiding inactive tile-fog uniform allocation addressed that case; the lesson is to distinguish resource/material failure from an authoritative visibility decision.
+One large-area black-surface regression exhausted instance-uniform capacity. Allocating tile-fog uniforms only for active consumers resolved that failure.
 
 ## Camera projection, LOD, and interaction views
 
 [camera_fov_projection.gd](../godot-client/systems/native_render/camera_fov_projection.gd) uses a vertical field of view and Godot `KEEP_HEIGHT`. Its baseline is 45 degrees, with validated preference bounds. For aspect ratio `a`, horizontal extent follows `2 * atan(tan(vertical / 2) * a)`. Keeping vertical projection constant is important when comparing ultrawide and ordinary views.
 
-The active camera, viewport, projection, view transform, render-target size, and sample count are part of many rendering contracts. A camera change can invalidate a water copy, fog/view certificate, shadow fit, or postprocess input even if the world has not changed.
+The active camera, viewport, projection, view transform, render-target size, and sample count are part of many rendering contracts. A camera change can invalidate a water copy, fog/view certificate, shadow fit, or postprocess input while the world remains active.
 
-Model LOD is another independent mechanism. [native_model_lod_instance.gd](../godot-client/systems/native_render/native_model_lod_instance.gd) uses authored bounds, view admission, distance/scale preferences, and available tier trees. Tier selection can update the visible representation while bound/caster state follows its own required timing. LOD correctness includes transitions and consumers, not merely fewer triangles.
+Model LOD is another independent mechanism. [native_model_lod_instance.gd](../godot-client/systems/native_render/native_model_lod_instance.gd) uses authored bounds, view admission, distance/scale preferences, and available tier trees. Tier selection can update the visible representation while bound/caster state follows its own required timing. LOD tests cover tier transitions, updated bounds, attachments, and shadow consumers.
 
-Picking, hover, selection highlights, and target previews can use original bounds or specialized geometry. Their presentation must not authorize a hidden/ineligible server action. Private preview/icon cameras are separate views and need their own resources/output policy.
+Picking, hover, selection highlights, and target previews can use original bounds or specialized geometry. Action dispatch checks the current target and server-controlled eligibility. Private preview/icon cameras are separate views and need their own resources/output policy.
 
 ## Static drawing and batching
 
-Optional instancing/merging paths change how compatible surfaces draw while retaining original gameplay/tile ownership. They are not a license to combine every visible mesh.
+Optional instancing/merging paths change how compatible surfaces draw while retaining original gameplay/tile ownership. Each grouping path checks surface, material, transform, and ownership compatibility before enrollment.
 
 [static_scenery_batches.gd](../godot-client/systems/native_render/static_scenery_batches.gd), for example, rejects dynamic model families, skins/blend shapes, scripted meshes, overlays, unsupported transparency/sorting, dynamic tile fog, unknown shader contracts, and mirrored/sheared/singular transforms. Supported members retain compatible material and draw properties.
 
 A batch needs more than matching texture names. It must preserve per-placement transforms, render layers, shadow behavior, material equations, fog/lighting inputs, culling bounds, and withdrawal on source mutation. Rebuilding groups is also work and can move cost from draw submission into publication.
 
-Draw grouping, merged geometry, source/prework caches, and custom native draw-cache paths solve different problems. They must be selected and measured independently. A benchmark that silently loses a rejected family is not an accepted batching improvement.
+Draw grouping, merged geometry, source/prework caches, and custom native draw-cache paths solve different problems. They must be selected and measured independently. Compare enrolled/rejected surface counts and scene population alongside draw-call and frame-time measurements.
 
 ## Water and scene-copy lifetime
 
 [native_stock_water_source.gd](../godot-client/systems/native_render/native_stock_water_source.gd) validates the winning water program/include dependencies and material route. [native_stock_water_view.gd](../godot-client/systems/native_render/native_stock_water_view.gd) owns the current world's admitted water parts, material publication, view scope, and frame inputs.
 
-Water can depend on a companion environment/cube map, material framebuffer mode, current light state, world time, wind, camera, and scene colour/depth. These inputs are bound together; a prepared water texture by itself is not an active water draw.
+Water can depend on a companion environment/cube map, material framebuffer mode, current light state, world time, wind, camera, and scene colour/depth. The water view binds these inputs when preparing the current draw.
 
-The supported pre-water copy route uses [stock_water_copy_effect.gd](../godot-client/systems/native_render/stock_water_copy_effect.gd) and [stock_water_copy_offer.gd](../godot-client/systems/native_render/stock_water_copy_offer.gd). It checks the custom callback boundary, current world/generation/camera, viewport/sample compatibility, expected frame, and draw/copy acknowledgment. A previous frame's copy cannot masquerade as the current view.
+The supported pre-water copy route uses [stock_water_copy_effect.gd](../godot-client/systems/native_render/stock_water_copy_effect.gd) and [stock_water_copy_offer.gd](../godot-client/systems/native_render/stock_water_copy_offer.gd). It checks the custom callback boundary, current world/generation/camera, viewport/sample compatibility, expected frame, and draw/copy acknowledgment. A frame or view mismatch invalidates the copy offer.
 
 Ordered water can also interact with ambient occlusion and late transparent drawing. A correct capture boundary has to include exactly the relevant earlier contributors, and reuse is valid only while its proof matches. Resizing, changing MSAA, switching camera, retiring the world, or replacing admitted parts can invalidate the copy/effect resources.
 
 ## Ambient occlusion and complete-scene evidence
 
-[native_stock_ambient_occlusion.gd](../godot-client/systems/native_render/native_stock_ambient_occlusion.gd) provides source- and device-gated ambient-occlusion routes, including managed engine support and a separate verified raw attachment route. It does not treat arbitrary depth buffers as interchangeable.
+[native_stock_ambient_occlusion.gd](../godot-client/systems/native_render/native_stock_ambient_occlusion.gd) provides source- and device-gated ambient-occlusion routes, including managed engine support and a separate verified raw attachment route. Each route specifies its required depth attachment and sample layout.
 
-Depth sampling includes attachment format, sample layout, camera projection, and the original reduction convention. Multisample depth selection cannot be replaced by an arbitrary resolved texture without changing the result. The implementation carries explicit sample/target information and rebuilds resources when that view changes.
+Depth sampling includes attachment format, sample layout, camera projection, and the original reduction convention. The reduction reads a specified multisample depth sample using the original sampling convention. The implementation carries explicit sample/target information and rebuilds resources when that view changes.
 
-The ordered scene certificate in [stock_ao_opaque_frame.gd](../godot-client/systems/native_render/stock_ao_opaque_frame.gd) combines terrain, ordinary placeable, opaque actor, grass, and water evidence. It checks complete current population and rejects unsupported contributors or stale frame/world/view state. A single terrain-only fixture is therefore a narrower case than complete scene acceptance.
+The ordered scene certificate in [stock_ao_opaque_frame.gd](../godot-client/systems/native_render/stock_ao_opaque_frame.gd) combines terrain, ordinary placeable, opaque actor, grass, and water evidence. It checks complete current population and rejects unsupported contributors or stale frame/world/view state. A terrain-only fixture exercises the terrain contribution; a populated test also exercises placeable, actor, grass, and water inputs.
 
-This is a recurring design pattern: **producer available**, **scope complete**, **draw consumed**, and **pixels correct** are four different statements. Diagnostics should preserve which one was established.
+AO diagnostics record capability availability, scene population, the submitted frame/view, and draw acknowledgment. Use those fields to locate a failure before comparing the final image.
 
 ## Grass, sky, and weather
 
-Grass has its own source extraction, atlas/geometry preparation, view collection, wind/light publication, and draw receiver. [native_grass_world.gd](../godot-client/systems/native_render/native_grass_world.gd) ties its source to a world, area, terrain generation, and terrain owner. Source completion and the absence of grass are explicitly witnessed; an empty result while work is still pending is not proof that the area has no grass.
+Grass has its own source extraction, atlas/geometry preparation, view collection, wind/light publication, and draw receiver. [native_grass_world.gd](../godot-client/systems/native_render/native_grass_world.gd) ties its source to a world, area, terrain generation, and terrain owner. The source records completion separately from its grass bins. An empty completed source marks a grass-free area; pending atlas or tile work keeps the source incomplete.
 
 Compiled BSP traversal, retained bins, unchanged upload reuse, and calm-wind reuse reduce repeated work without changing the authored distribution or legitimate view/lighting inputs. Current camera, terrain, wind, or material changes can invalidate a retained draw.
 
-[sky_world.gd](../godot-client/systems/native_render/sky_world.gd) selects original SkyBoxes table rows and dawn/day/dusk/night models through native assets. It stages requested phase models and rejects stale request revisions. Area/environment state advances phase presentation; it is not a frozen background image.
+[sky_world.gd](../godot-client/systems/native_render/sky_world.gd) selects original SkyBoxes table rows and dawn/day/dusk/night models through native assets. It stages requested phase models and rejects stale request revisions. Area/environment state advances the active phases and their presentation.
 
-Precipitation combines density/kind, fall direction, wind, interior/cover state, camera focus, texture/model inputs, and particle visibility preferences. The batched particle owner can prepare directional cover information; rain/snow visuals alone do not establish lightning/audio/timer equivalence. Sky/weather/effects can also affect whether an optional complete-scene route is eligible.
+Precipitation combines density/kind, fall direction, wind, interior/cover state, camera focus, texture/model inputs, and particle visibility preferences. The batched particle owner prepares directional cover information. Lightning, weather audio, and weather timers have additional consumers and tests. Sky/weather/effects can also affect whether an optional complete-scene route is eligible.
 
 ## Particle simulation and drawing
 
@@ -332,9 +332,9 @@ A practical breakdown is:
 | Compositor draw | Render the admitted stream at the camera effect boundary |
 | Retirement | Remove membership, pending controls, native records, and render resources safely |
 
-The world owner tracks pending registrations/removals and defers closing if a step is running. Transform-dependent visibility and moving shadow inputs can be refreshed at `frame_pre_draw`, after scene transforms have flushed. This is different from doing all particle work in one early `_process` callback.
+The world owner tracks pending registrations/removals and defers closing if a step is running. Transform-dependent visibility and moving shadow inputs can be refreshed at `frame_pre_draw`, after scene transforms have flushed. The early simulation step and late view/transform refresh serve separate dependencies.
 
-Soft-particle depth sampling, point/directional shadow inputs, pooled lighting, and weather are device/route-specific additions. Their presence in source does not prove that every emitter family is active or equivalent. The native library now contains stateful records and scene/pose/render services as well as arithmetic; the historical “one stateless vertex function” description is insufficient.
+Soft-particle depth sampling, point/directional shadow inputs, pooled lighting, and weather are device/route-specific additions. Check the selected route and emitter registration when tracing these features. The native library owns arithmetic, stateful records, scene/pose bindings, and render services.
 
 [particle_visibility.gd](../godot-client/systems/native_render/particle_visibility.gd) retains preferences independently of resources. Disabling particles can keep emitters/assets alive while suppressing simulation/drawing; newly registered emitters inherit the current controls. Particle shadows and collision are additional preferences. Effects-off observations are therefore a different workload even when model counts match.
 
@@ -344,15 +344,15 @@ Soft-particle depth sampling, point/directional shadow inputs, pooled lighting, 
 
 A cue-to-effect chain has at least three identities: the received event/actor lifetime, current playback/model, and spawned effect owner. Cancellation, equipment replacement, target removal, or travel can invalidate part of that chain. Keeping an old effect alive to avoid a hitch can be wrong even if its resources remain cached.
 
-Selection presentation is another owner. [selection_highlight.gd](../godot-client/systems/native_render/selection_highlight.gd) tracks sparse current entities and supports existing material/skin channels and retained bounds-based drawing as appropriate. Highlight style, hover, whole-body treatment, outline support, and per-part material behavior should not be reduced to one universal overlay assumption.
+Selection presentation is another owner. [selection_highlight.gd](../godot-client/systems/native_render/selection_highlight.gd) tracks sparse current entities and supports existing material/skin channels and retained bounds-based drawing as appropriate. Each highlight style selects the material channels or retained geometry required for hover, whole-body, outline, or per-part presentation.
 
-Effects and highlights can change draw order, depth/alpha eligibility, and complete-scene certification. Their cost and visibility need to be included in representative comparisons, rather than enabled only after the measured interval.
+Effects and highlights can change draw order, depth/alpha eligibility, and complete-scene certification. Keep their visibility and settings consistent throughout representative measurements.
 
 ## Compositor ownership and order
 
-[camera_effects.gd](../godot-client/systems/native_render/camera_effects.gd) installs independently owned effects into the **current** camera stack. Removing one effect does not restore a stale whole-stack snapshot captured before another owner joined.
+[camera_effects.gd](../godot-client/systems/native_render/camera_effects.gd) installs independently owned effects into the **current** camera stack. Removal edits the current stack, preserving effects installed by other owners.
 
-The helper preserves relevant relative dependencies: scene-particle effects precede HDR bloom where applicable, and final-colour effects follow other scene contributions. These are relationships, not a claim that every optional effect executes in every view.
+The helper preserves relevant relative dependencies: scene-particle effects precede HDR bloom where applicable, and final-colour effects follow other scene contributions. Each installed effect then applies its source, device, and view checks.
 
 ```mermaid
 flowchart LR
@@ -365,13 +365,13 @@ flowchart LR
     Final --> UI[Later interface composition]
 ```
 
-This diagram is a **dependency guide** for admitted routes. Specialized callbacks, MSAA attachments, source profiles, and camera/view certificates still determine which branches are actually installed. The order in which nodes were added to the tree is not a substitute for those render boundaries.
+The diagram shows the ordering dependencies between eligible passes. Specialized callbacks, MSAA attachments, source profiles, and camera/view checks select the installed branches.
 
-[native_scene_output.gd](../godot-client/systems/native_render/native_scene_output.gd) binds the current world/area/camera to final output, water, bloom, and AO services. It waits for a real admitted lighting/fog frame before configuring the tonal chain. Its coverage diagnostics count visible world materials and report private viewports separately; that count is not a pixel-equivalence result.
+[native_scene_output.gd](../godot-client/systems/native_render/native_scene_output.gd) binds the current world/area/camera to final output, water, bloom, and AO services. It waits for a real admitted lighting/fog frame before configuring the tonal chain. Coverage diagnostics list visible world materials, unsupported contracts, and private viewports.
 
 ## Colour transfer, gamma, and spatial postprocessing
 
-The surface-output route and Godot's usual linear framebuffer have different colour expectations. [native_gamma_effect.gd](../godot-client/systems/native_render/native_gamma_effect.gd) implements the display-space gamma operation with the required reversible transfer around the framebuffer representation. Neutral gamma is 2.2 for this operation, not an instruction to apply an extra display conversion everywhere.
+The surface-output route and Godot's usual linear framebuffer have different colour expectations. [native_gamma_effect.gd](../godot-client/systems/native_render/native_gamma_effect.gd) implements the display-space gamma operation with the required reversible transfer around the framebuffer representation. A gamma value of 2.2 leaves this power operation neutral. The surrounding transfer depends on the framebuffer format.
 
 The implementation distinguishes HDR and LDR scene formats, transfer-only output, and enabled tonal/spatial programs. Applying the same conversion twice, forgetting it when optional postprocessing is bypassed, or processing the UI as if it were the 3D surface can produce plausible but wrong brightness.
 
@@ -386,13 +386,13 @@ Supported image-processing families include:
 | Depth of field | Valid depth, camera/projection/optical inputs, and route-specific focus data |
 | HDR bloom | Supported scene format, validated program/profile, current camera/viewport resources |
 
-The generic postprocess mask and specialized spatial paths have separate admission. A shader containing a depth-of-field branch does not mean that branch is selectable on every engine/format/view. [native_depth_of_field.gd](../godot-client/systems/native_render/native_depth_of_field.gd), [native_sharpen.gd](../godot-client/systems/native_render/native_sharpen.gd), and [native_toon.gd](../godot-client/systems/native_render/native_toon.gd) hold the family-specific implementations.
+The generic postprocess mask and specialized spatial paths have separate admission. Each spatial family checks the required engine methods, framebuffer format, and current view before activation. [native_depth_of_field.gd](../godot-client/systems/native_render/native_depth_of_field.gd), [native_sharpen.gd](../godot-client/systems/native_render/native_sharpen.gd), and [native_toon.gd](../godot-client/systems/native_render/native_toon.gd) hold the family-specific implementations.
 
-[native_bloom.gd](../godot-client/systems/native_render/native_bloom.gd) maintains its own device pipelines and per-view resources, including a downscaled image chain. Bloom availability depends on both source validation and viewport/runtime support. Changing camera, target size, scene format, or multisampling can require rebuilding associated resources rather than reusing an old RID.
+[native_bloom.gd](../godot-client/systems/native_render/native_bloom.gd) maintains its own device pipelines and per-view resources, including a downscaled image chain. Bloom availability depends on both source validation and viewport/runtime support. Camera, target-size, scene-format, and multisampling changes invalidate the affected per-view resources.
 
 ## Frame work is distributed
 
-There is no single script callback that performs all rendering in order. World motion/adoption, individual rig playback, area environment, focus lighting, particle scene preparation, late transform flushes, render-thread callbacks, and GPU execution occupy different boundaries.
+Frame work is split across scene processing, pre-draw updates, render-thread callbacks, and GPU execution. World motion/adoption, individual rig playback, area environment, focus lighting, particle scene preparation, late transform flushes, render-thread callbacks, and GPU execution occupy different boundaries.
 
 Useful relationships visible in the implementation include:
 
@@ -401,7 +401,7 @@ Useful relationships visible in the implementation include:
 - Focus lighting publishes admitted scene/light history.
 - Surface-output particles use a later process priority than focus-light preparation; final scene-output setup waits for valid area/light state.
 - `frame_pre_draw` consumers can use flushed transforms and current view evidence.
-- Compositor callbacks execute on the rendering boundary, not in the same context as arbitrary scene-node mutation.
+- Compositor callbacks consume prepared state on the render thread; scene-node updates remain with their scene owners.
 
 These relationships explain why adding overlapping callback totals can overstate a frame's cost, and why optimizing preparation may leave render-thread submission or GPU time unchanged.
 
@@ -411,9 +411,9 @@ Every asynchronous result must match the connection, area generation, catalog, a
 
 [world_retirement.gd](../godot-client/systems/native_render/world_retirement.gd) starts retirement without reparenting the world, because an early `_exit_tree` can close services while workers are still running. It disables/hides the old presentation, waits for owned workers, performs incremental cleanup where available, and releases the world through its owner.
 
-The current retirement manager retains at most two old worlds before safely forcing a drain. Its incremental cleanup budget is nominally 2 ms; it cannot preempt a final indivisible destruction. This is bounded retention, not a promise that travel has no cleanup spike.
+The current retirement manager retains at most two old worlds before safely forcing a drain. Incremental cleanup uses a nominal 2 ms slice. Final resource destruction runs to completion and can produce a longer travel frame.
 
-GPU resources have additional ownership. Camera effects must detach from the right current stack; device handles must retire through supported render-thread paths; retained data must not keep an entire dead scene alive. Shared immutable caches may survive travel, while connection/model-specific state must not leak into the next world.
+GPU resources have additional ownership. Camera effects must detach from the right current stack; device handles must retire through supported render-thread paths; retained data releases references to retired scenes. Shared immutable caches survive while valid; connection/model-specific state is cleared with its owner.
 
 ## Diagnose a rendering problem by stage
 
@@ -428,15 +428,15 @@ GPU resources have additional ownership. Camera effects must detach from the rig
 | Particles missing/different | Preference enabled? Family registered? Valid clocks/pose/texture/sort/depth inputs? | Visibility preference, emitter/stream/render effect |
 | Area travel spike/leak | Workers retired? Old callbacks/effect stack detached? Private resources released? | World retirement, pool, compositor owners |
 
-Useful measurements distinguish source reads, decoded-cache hits, worker time, completion consumption, template/clone steps, world adoptions, publication allowance, failed/missing assets, pending scenery, render-thread work, GPU time, and retired workers/worlds. An object count or average FPS cannot replace this breakdown.
+Useful measurements distinguish source reads, decoded-cache hits, worker time, completion consumption, template/clone steps, world adoptions, publication allowance, failed/missing assets, pending scenery, render-thread work, GPU time, and retired workers/worlds. Record these counters alongside population and frame-time measurements.
 
 ## Validation and source map
 
-A documentation/source review establishes how the code is organized. Component tests establish specific contracts. Visual acceptance needs actual graphical output. Multiplayer correctness needs received outcomes. Performance acceptance needs representative matched runs.
+Use component tests for parsing, arithmetic, and ownership contracts; graphical fixtures for pixels and animation; original-server sessions for action outcomes; and matched runs for loading and frame times.
 
 For a rendering change, compare the same resources, scene population, camera/projection, resolution, quality/effects/shadows, input, runtime, and cache phase. Exercise equipment/appearance changes, motion, reveal, pause, resizing, travel, and retirement. Separate unprofiled FPS observations from attribution captures. Keep incomplete population, diagnostic rollbacks, and disabled effects explicit.
 
-The [performance guide](performance.md) explains measurement scope; [parity](parity.md) tracks broader acceptance. None of the source/capability descriptions above claims exhaustive original-client pixel equivalence.
+The [performance guide](performance.md) defines measurement procedure and reporting fields; [parity](parity.md) lists remaining compatibility work.
 
 | Area | Source starting points |
 | --- | --- |

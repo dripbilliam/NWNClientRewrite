@@ -33,10 +33,10 @@ The [rendering guide](rendering.md) and its [GitHub Pages article](https://dripb
 
 The [Entity API](../godot-client/ENTITY-API.md) documents read-only handles, queries, events, and the opt-in loopback service. [Client flags](../godot-client/CLIENT-FLAGS.md) are generated from the supported registry and parser inventories. The [native build reference](../godot-client/native/README.md) covers engine/extension contracts. The [rig pipeline guide](rig-pipeline/README.md) gives a deeper research comparison; its numerical measurements retain their original scope.
 
-The [performance queue](../scripts/performance-queue/README.md) is a retained reference-client workbench, not the default native benchmark. Local test trees and generated evidence are no longer part of a fresh clone. A local report path describes where evidence was recorded; it does not promise that report is distributed.
+The [performance queue](../scripts/performance-queue/README.md) contains the reference-client benchmarks. Native measurements use the [current performance procedure](performance.md). Historical fixtures and generated reports are stored locally; obtain the required collection before reproducing a run.
 
 ## Keeping these guides useful
 
-Describe durable behavior in its topic guide: the path a reader can use, the owner implementing it, and any material limitation. Put changing task status in the tracker and run-specific hashes/counts/timings in JSON or log receipts. A completed component issue does not establish client parity, and an old failure is not automatically a current defect.
+Describe durable behavior in its topic guide: the path a reader can use, the owner implementing it, and any material limitation. Put changing task status in the tracker and run-specific hashes/counts/timings in JSON or log receipts. Keep test results tied to their source revision, runtime, and workload so later readers can reproduce them.
 
-Use the [archive reader](archive.md) for earlier milestones, commands, native addresses, and source pins. Preserve historical bytes and failed receipts. Avoid another per-run goal, handoff, or “latest status” document when an existing guide can explain the behavior.
+Use the [archive reader](archive.md) for earlier milestones, commands, native addresses, and source pins. Preserve historical bytes and failed receipts. Add implementation details to the relevant guide and keep run-specific results in their receipts.
