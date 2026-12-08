@@ -1,10 +1,23 @@
 # NWNAnalog
 
-NWNAnalog is an independent multiplayer client for **Neverwinter Nights: Enhanced Edition**. It rebuilds the world and interface in desktop Godot, reads resources from your own installation, and connects to unchanged original servers. The server remains authoritative over gameplay.
-
-The project exists to make client-side presentation and controls easier to change: camera tools for screenshots, clearer buff timers, alternative dialogue layouts, and other customization that respects server rules and the information a player is allowed to receive. These are directions for the project; availability varies by feature.
+NWNAnalog is an independent multiplayer client for **Neverwinter Nights: Enhanced Edition**. It rebuilds the world and interface in desktop Godot, reads resources from your own installation, and connects to unchanged original servers and is meant to play along side unchanged original clients.
 
 **You need a legitimate NWN:EE installation and a valid multiplayer CD key.** This repository supplies client code and tooling. It does not include the original game, base archives, modules, models, textures, audio, or working keys. Server and Workshop content must come from their respective providers.
+
+## Why this client exists
+
+The goal is to let players change how their client presents and controls the game, while respecting server rules. Examples of the customization we want to enable include:
+
+- Free cam and noclip detached camera movement, to setup amazing photos.
+- (re)Shaders perhaps?
+- Buff Timer Icons for important things like making sure short term buffs have an obvious and explicit (second) timer for you to watch.
+- Different inventory and bag layouts, organization and interaction, while preserving server authority.
+- ~~Different inventory and bag layouts, organization and interaction, while preserving server authority.~~ (Could not figure out a way to make it pretty without shrinking it to impossible sizes)
+- Alternative dialogue presentation, text layouts and input workflows.
+- Better Chat?
+- Better Targetting?
+
+These are examples of the intended modding direction, not a promise that every customization is available or will be. Fair client side modding must respect server rules and the information the client is allowed to receive. 
 
 ## Current state
 
@@ -18,11 +31,11 @@ At this time I use a Linear board, but as those cannot be publicly shared, ticke
 https://github.com/dripbilliam/NWNClientRewrite/issues
 
 # Playability
-The native client is mostly playable, with working paths for server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel.
+The native client is playable, with working paths for server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel.
 
-The main remaining areas are interface edge cases, visibility and (Stacking) effects, audio coverage, and consistent loading/frame times in dense scenes. See the [parity guide](docs/parity.md) for implemented features, acceptance gaps, and historical findings.
+The main remaining areas are interface edge cases, visibility and (Stacking) effects, audio coverage, and consistent loading/frame times in dense scenes. 
 
-**Multiplayer is the current scope.** Native offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling are later work. Joining a campaign hosted by the original game is a multiplayer session; it does not provide offline campaign support in NWNAnalog.
+**Multiplayer is the current scope.** Native offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling are later work if they will even be tackled at all. 
 
 ## Start the client
 
