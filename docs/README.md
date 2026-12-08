@@ -2,6 +2,8 @@
 
 These guides describe the active Godot client, its retained multiplayer services, and the boundaries that still need compatibility work. The main guides were reviewed against source and the issue tracker on **December 4, 2026**. Run-specific evidence keeps its original date and source identity.
 
+The [rendering guide](rendering.md) and its [GitHub Pages article](https://dripbilliam.github.io/NWNClientRewrite/rendering.html) received a deeper source review on **December 8, 2026**. They follow preparation, publication, materials/textures, animation, ordered scene drawing, lighting/shadows, water/AO, particles, final colour, and retirement.
+
 ## Choose a starting point
 
 - **Playing or trying the preview:** [Project overview](../README.md), [native launch guide](../godot-client/README.md), and [Windows portable preview](../PORTABLE-WINDOWS.md).
@@ -20,7 +22,7 @@ These guides describe the active Godot client, its retained multiplayer services
 | [Characters](characters.md) | Vault policy, creation drafts, active rules, BIC output, and progression |
 | [Gameplay](gameplay.md) | Prediction, collision, actions, combat, travel, and recovery |
 | [Interface](interface.md) | Windows/input, options transactions, icons, text, NUI, and usability |
-| [Rendering](rendering.md) | Resource-to-frame flow, rigs, materials, visibility, lights, particles, and weather |
+| [Rendering](rendering.md) | Detailed resource-to-frame flow, staging/budgets, rigs/skins, shader variants, texture controllers, visibility, ordered water/AO, lighting/shadows, particles, compositor/colour, and cleanup |
 | [Performance](performance.md) | Runtime policy, loading stages, frame times, and reproducible comparisons |
 | [Resources and storage](resources.md) | Precedence, native formats, memory/disk caches, writable data, and audio |
 | [Clocks](clocks.md) | Clock domains, pause behavior, event timing, and lifecycle |

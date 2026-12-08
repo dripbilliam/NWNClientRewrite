@@ -3,6 +3,23 @@
 
   // Keep the topic index within the folder so search also works from file://.
   const entries = [
+    ["Runtime and rendering capability gates","Rendering","rendering.html#runtime-selection-and-capability-gates","profiles requested available used native engine standard renderer"],
+    ["Coordinates and geometry","Rendering","rendering.html#coordinates-model-data-and-geometry","axis normals quaternion winding bounds source model"],
+    ["Workers and dependencies","Rendering","rendering.html#workers-and-dependency-preparation","decode texture txi palette supermodel cache upload"],
+    ["Shared resources and private placements","Rendering","rendering.html#shared-resources-and-private-placements","pool templates model actor ownership material"],
+    ["Streaming and publication budgets","Rendering","rendering.html#streaming-staging-and-publication-budgets","3ms 15ms loading ramp player ready staging adoption pending"],
+    ["Texture palettes and animation","Rendering","rendering.html#textures-palettes-and-animated-sampling","plt palette rgba compressed mipmaps anisotropy proxy cycle"],
+    ["Material shader variants","Rendering","rendering.html#material-selection-and-shader-variants","normal tangent reflection garment quality shader provenance"],
+    ["Transparency and draw order","Rendering","rendering.html#transparency-draw-order-and-framebuffer-dependencies","alpha cutout opaque additive framebuffer buckets"],
+    ["Shadow systems","Rendering","rendering.html#shadow-systems-and-their-gates","shadow map stencil topology bsp lights native admission"],
+    ["Camera projection and LOD","Rendering","rendering.html#camera-projection-lod-and-interaction-views","vertical fov keep height aspect viewport picking model detail"],
+    ["Static drawing and batching","Rendering","rendering.html#static-drawing-and-batching","multimesh instancing merging draw calls eligibility transforms"],
+    ["Water and scene copies","Rendering","rendering.html#water-and-scene-copy-lifetime","water reflection framebuffer wind current frame copy msaa"],
+    ["Ambient occlusion","Rendering","rendering.html#ambient-occlusion-and-complete-scene-evidence","ao depth multisample opaque certificate scene population"],
+    ["Grass sky and weather","Rendering","rendering.html#grass-sky-and-weather","grass atlas wind bsp dawn day dusk night rain snow cover"],
+    ["Compositor ownership and order","Rendering","rendering.html#compositor-ownership-and-order","camera stack particle bloom final color gpu callback"],
+    ["Colour gamma and postprocessing","Rendering","rendering.html#colour-transfer-gamma-and-spatial-postprocessing","gamma ldr hdr tonemap contrast vibrance sharpen toon depth field bloom"],
+    ["Rendering diagnosis","Rendering","rendering.html#diagnose-a-rendering-problem-by-stage","black missing model loading hitch particles leak invalidation"],
     ["Browser and characters","Session & world","session.html#vault","vault profiles selection filtering rejection reconnect characters"],
     ["Workers and publication","Rendering","rendering.html#publication","stream staging player ready loading complete budget"],
     ["Retirement and acceptance","Rendering","rendering.html#lifecycle","cancellation lifetime generation validation cleanup"],

@@ -81,6 +81,14 @@ code { color: var(--code); overflow-wrap: anywhere; font-size: .91em; }
 pre { margin: .9rem 0 0; padding: .8rem 1rem; background: var(--inset); border: 1px solid var(--line); border-radius: .36rem; overflow: auto; }
 .source { color: var(--muted); font-size: .88rem; }
 .source code { color: var(--muted); }
+.doc-table { margin-top: 1rem; overflow-x: auto; border: 1px solid var(--line); border-radius: .35rem; }
+.doc-table table { width: 100%; border-collapse: collapse; font-size: .93rem; }
+.doc-table th, .doc-table td { padding: .7rem .85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 10rem; overflow-wrap: anywhere; }
+.doc-table th { background: var(--surface); color: var(--text); }
+.doc-table tr:last-child td { border-bottom: 0; }
+.render-flow { margin: 1.25rem 0; }
+.render-flow .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.render-flow figcaption { color: var(--muted); font-size: .88rem; margin-top: .65rem; }
 .evidence { margin: 1rem 0 0; border-left: 3px solid var(--accent); background: var(--surface); padding: .85rem 1rem; }
 .evidence h3 { color: var(--accent); }
 .evidence p { margin-top: .38rem; }

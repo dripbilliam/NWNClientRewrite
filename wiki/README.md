@@ -4,6 +4,8 @@ The complete site lives in `wiki/site/`. Edit the HTML or shared CSS and JavaScr
 
 The five articles cover overview/runtime, sessions and movement, rendering, resources/storage/caches, and interface/audio. Detailed repository guides live in [docs/](../docs/README.md). Keep the wiki's explanation aligned with those guides while retaining original evidence scope and build identity.
 
+The rendering article is a full technical walkthrough, with in-page navigation, resource/lifetime/render-dependency diagrams, source links, and reference tables. Its maintained repository counterpart is [docs/rendering.md](../docs/rendering.md). Keep both explanations aligned when changing rendering behavior; tables use the shared scrollable wrapper so long technical entries remain readable on narrow screens.
+
 ## Preview and validate
 
 Open `wiki/site/index.html` directly, or run these commands from the repository root with Node.js 22.

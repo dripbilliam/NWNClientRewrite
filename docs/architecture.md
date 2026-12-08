@@ -57,3 +57,5 @@ Shared decoded models, textures, and animation templates can outlive a placement
 The portable preview bundles Node, the engine, native libraries, and helpers with a Windows launcher. It ships a reachable loose Godot project, rather than the fixed player PCK proposed in earlier packaging notes. [Portable Windows](../PORTABLE-WINDOWS.md) describes the actual layout and release gates.
 
 Fully native protocol/authentication/content services remain later work. Offline simulation, script execution, hosting, and campaign save/load also need additional owners. Continue with [networking](networking.md), [resources/storage](resources.md), or the [Entity API](../godot-client/ENTITY-API.md) for detailed boundaries.
+
+The [rendering walkthrough](rendering.md) follows the native half from catalog/worker data into shared resources, private placements, animation/view state, draw dependencies, and final image processing. It also separates optional capability-gated routes from effective normal-client behavior and explains how retirement protects later worlds.
