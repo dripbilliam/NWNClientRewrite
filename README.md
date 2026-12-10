@@ -1,18 +1,33 @@
 # NWNAnalog
 
-NWNAnalog is an independent multiplayer client for **Neverwinter Nights: Enhanced Edition**. It reads resources from an owned game installation, reconstructs the world and interface in desktop Godot, and connects to unchanged original servers alongside original clients. The server controls gameplay outcomes.
+NWNAnalog is an independent multiplayer client for **Neverwinter Nights: Enhanced Edition**. It reads resources from an owned game installation, reconstructs the world and interface and connects to unchanged original servers alongside original clients.
 
-You need a legitimate NWN:EE installation, a valid multiplayer CD key, and the content required by the server. This repository contains client code, tools, and documentation. Obtain original game assets and server/Workshop content from their respective providers.
+You need a legitimate NWN:EE installation, a valid multiplayer CD key. 
+
+
+## Why this client exists
+
+The goal is to let players change how their client presents and controls the game, while respecting server rules. Examples of the customization we want to enable include:
+
+- Free cam and noclip detached camera movement, to setup amazing photos.
+- (re)Shaders perhaps?
+- Buff Timer Icons for important things like making sure short term buffs have an obvious and explicit (second) timer for you to watch.
+- Different inventory and bag layouts, organization and interaction, while preserving server authority.
+- ~~Different inventory and bag layouts, organization and interaction, while preserving server authority.~~ (Could not figure out a way to make it pretty without shrinking it to impossible sizes)
+- Alternative dialogue presentation, text layouts and input workflows.
+- Better Chat?
+- Better Targetting?
+
+These are examples of the intended modding direction, not a promise that every customization is available or will be. Fair client side modding must respect server rules and the information the client is allowed to receive. 
+
 
 ## Project scope
 
 The client supports server browsing, character selection and creation, movement, combat and casting, inventory and equipment, merchants, player trade, chat, conversations, server NUI, and area/server travel.
 
-Current work includes interface edge cases, visibility and stacked effects, audio coverage, and dense-scene loading/frame consistency. [Playable parity](docs/parity.md) maps the remaining work to issues.
+Current work includes interface edge cases, visibility and stacked effects. 
 
-The customization goals include detached camera controls, clearer effect timers, alternative dialogue and text layouts, inventory interaction, chat, and targeting. Feature availability is recorded in the topic guides and issue tracker. Client changes must respect server policy and the information disclosed to the player.
-
-Development focuses on multiplayer. Offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling remain later work.
+Development focuses on multiplayer. Offline campaigns, campaign save/load, LAN discovery/hosting, and full DM tooling remain later work if they will be touched at all.
 
 ## Run from a development checkout
 
