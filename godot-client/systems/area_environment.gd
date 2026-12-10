@@ -6,6 +6,8 @@ const Surface=preload("res://systems/native_render/native_surface_state.gd")
 const LightPolicy=preload("res://systems/native_render/native_light_policy.gd")
 const WeatherTable=preload("res://systems/native_data/two_da.gd")
 const WeatherModels=preload("res://systems/native_render/cx_weather_models.gd")
+const CX_RAIN_TYPES := [1, 3, 6, 9]
+const CX_PUDDLE_FILL_SECONDS := 6.0
 const CX_SNOW_TYPES := [2, 4, 5, 10]
 const CX_SNOW_MELT_SECONDS := 45.0
 const CX_SNOW_RAIN_MELT_SECONDS := 15.0
@@ -43,7 +45,9 @@ var cx_weather_models: Node3D
 var cx_weather_age:=0.0
 var cx_weather_arrived:=false
 var cx_weather_initial_snow:=false
+var cx_weather_initial_rain:=false
 var cx_roof_wetness:=0.0
+var cx_puddle_fill:=0.0
 var cx_surface_snow:=0.0
 var cx_surface_cover_kind:=0
 var cx_weather_surfaces_enabled:=false
@@ -70,7 +74,9 @@ func receive_cx_weather(value: Dictionary) -> bool:
 	if not enabled is bool and not ((enabled is int or enabled is float) and (float(enabled)==0.0 or float(enabled)==1.0)): return false
 	var request: Dictionary={"type":int(type),"enabled":bool(enabled)}
 	if cx_weather_source==request: return true
-	cx_weather_initial_snow=cx_weather_source.is_empty() and request.enabled and request.type in CX_SNOW_TYPES
+	var initial_weather: bool = cx_weather_source.is_empty() and request.enabled
+	cx_weather_initial_snow=initial_weather and request.type in CX_SNOW_TYPES
+	cx_weather_initial_rain=initial_weather and request.type in CX_RAIN_TYPES
 	cx_weather_source=request
 	if request.type!=0 and not cx_weather_loaded_rows:
 		var room=lighting_world.get_ref() if lighting_world!=null else null
@@ -146,7 +152,7 @@ func _publish_cx_precipitation(delta: float) -> void:
 		group.set_weather_surfaces_enabled(cx_weather_surfaces_enabled)
 	# CX classifies these physical WeatherTypes rows. Model and animation
 	# overrides remain authored parts, including replacements with stock names.
-	var kind:=1 if weather.current in [1,3,6,9] else 2 if weather.current in CX_SNOW_TYPES else 0
+	var kind:=1 if weather.current in CX_RAIN_TYPES else 2 if weather.current in CX_SNOW_TYPES else 0
 	var recipe: Dictionary=weather_rows.get(str(weather.current),{})
 	if kind!=0 and cx_weather_loaded_rows:
 		var expected: String="rain" if kind==1 else "snow"
@@ -162,6 +168,7 @@ func _publish_cx_precipitation(delta: float) -> void:
 	var snowing:=kind==2 and density>0.0
 	if interior:
 		cx_roof_wetness=0.0
+		cx_puddle_fill=0.0
 		cx_surface_snow=0.0
 		cx_surface_cover_kind=0
 	else:
@@ -169,21 +176,25 @@ func _publish_cx_precipitation(delta: float) -> void:
 		# weather builds up over time, once per frame with a capped step.
 		if not cx_weather_arrived and density>0.0:
 			if cx_weather_age<10.0: cx_roof_wetness=1.0 if raining else 0.0
+			if raining and cx_weather_initial_rain: cx_puddle_fill=1.0
 			if snowing and cx_weather_initial_snow: cx_surface_snow=1.0
 			cx_weather_arrived=true
 		var surface_delta:=minf(delta,0.25)
-		var soak: float=density/60.0 if raining else -1.0/180.0
+		var dry_rate := -1.0 / 180.0
+		var soak: float=density/60.0 if raining else dry_rate
+		var puddle_rate: float = density / CX_PUDDLE_FILL_SECONDS if raining else dry_rate
 		# The precipitation controller still fades the previous flakes over
 		# six seconds. Accumulation follows the requested weather.
 		var accumulating_snow: bool = snowing and weather.target in CX_SNOW_TYPES
 		var snow_melt_seconds := CX_SNOW_RAIN_MELT_SECONDS if raining else CX_SNOW_MELT_SECONDS
 		var settle: float=density/60.0 if accumulating_snow else -1.0/snow_melt_seconds
 		cx_roof_wetness=clampf(cx_roof_wetness+surface_delta*soak,0.0,1.0)
+		cx_puddle_fill=clampf(cx_puddle_fill+surface_delta*puddle_rate,0.0,1.0)
 		cx_surface_snow=clampf(cx_surface_snow+surface_delta*settle,0.0,1.0)
 		if density>0.0: cx_surface_cover_kind=kind
 	var drip_wetness:=cx_roof_wetness if kind!=2 else 0.0
 	var draw_weather:=density>0.0 or drip_wetness>0.0
-	var draw_surfaces: bool=group.weather_surfaces_enabled and (cx_roof_wetness>0.0 or cx_surface_snow>0.0)
+	var draw_surfaces: bool=group.weather_surfaces_enabled and (cx_roof_wetness>0.0 or cx_puddle_fill>0.0 or cx_surface_snow>0.0)
 	if not draw_weather and not draw_surfaces:
 		if cx_weather_running or cx_weather_surfaces_running: group.set_weather({})
 		cx_weather_running=false
@@ -193,7 +204,7 @@ func _publish_cx_precipitation(delta: float) -> void:
 	var fall:=Vector3(0.6*float(wind[0]),-1.0,-0.6*float(wind[1])).normalized()
 	cx_weather_running=draw_weather
 	cx_weather_surfaces_running=draw_surfaces
-	var needs_surface_sky := draw_surfaces and cx_roof_wetness>0.18
+	var needs_surface_sky := draw_surfaces and cx_puddle_fill>0.18
 	var read_light := draw_weather or needs_surface_sky
 	var sky_color: Vector4=sky.cx_fog_sky_color() if read_light and is_instance_valid(sky) and sky.has_method("cx_fog_sky_color") else Vector4.ZERO
 	var ambient:=LightPolicy.linear_rgb(sample.ambient) if read_light and sample.has("ambient") else Vector3.ZERO
@@ -202,7 +213,7 @@ func _publish_cx_precipitation(delta: float) -> void:
 	if needs_surface_sky and not blind:
 		surface_sky=ambient.lerp(Vector3(sky_color.x,sky_color.y,sky_color.z),0.8) if sky_color.w>0.0 else ambient
 	if not draw_weather:
-		group.set_weather({"fall":fall,"surface_wetness":cx_roof_wetness,"surface_snow":cx_surface_snow,
+		group.set_weather({"fall":fall,"surface_wetness":cx_roof_wetness,"surface_snow":cx_surface_snow,"puddle_fill":cx_puddle_fill,
 			"surface_cover_kind":cx_surface_cover_kind,"surface_sky":surface_sky})
 		return
 	var dt:=minf(delta,0.1)
@@ -230,6 +241,7 @@ func _publish_cx_precipitation(delta: float) -> void:
 	if draw_surfaces:
 		presentation.surface_wetness=cx_roof_wetness
 		presentation.surface_snow=cx_surface_snow
+		presentation.puddle_fill=cx_puddle_fill
 		presentation.surface_cover_kind=cx_surface_cover_kind
 		presentation.surface_sky=surface_sky
 	group.set_weather(presentation)
@@ -749,7 +761,7 @@ func _apply_sun(fields: Dictionary) -> void:
 
 func snapshot() -> Dictionary:
 	var result: Dictionary={"revision":revision,"updates":updates,"phaseUpdates":phase_updates,"elapsed":elapsed,"sample":sample.duplicate(true),"range":range_state.duplicate(true),"fog":environment.fog_enabled,"native_surface_output":native_surface_output,"native_fog":Surface.snapshot() if native_surface_output else {},"background":[environment.background_color.r,environment.background_color.g,environment.background_color.b],"sky":sky.snapshot() if is_instance_valid(sky) else null,"weather":weather.snapshot() if weather_revision >= 0 else null}
-	if not cx_weather_source.is_empty(): result.cx_precipitation={"requested":cx_weather_source.duplicate(),"phase":cx_weather_phase,"active":cx_weather_running,"roof_wetness":cx_roof_wetness,"surface_snow":cx_surface_snow,"failure":cx_weather_error}
+	if not cx_weather_source.is_empty(): result.cx_precipitation={"requested":cx_weather_source.duplicate(),"phase":cx_weather_phase,"active":cx_weather_running,"roof_wetness":cx_roof_wetness,"puddle_fill":cx_puddle_fill,"surface_snow":cx_surface_snow,"failure":cx_weather_error}
 	if is_instance_valid(cx_weather_models): result.cx_precipitation.models=cx_weather_models.snapshot()
 	return result
 

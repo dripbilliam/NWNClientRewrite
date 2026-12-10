@@ -429,12 +429,12 @@ func _reset_weather_surface() -> void:
 		rain_splashes.queue_free()
 		rain_splashes = null
 
-func _publish_weather_surface(wetness: float, snow: float, cover: CompositorEffect, sky: Vector3,
+func _publish_weather_surface(wetness: float, snow: float, puddle_fill: float, cover: CompositorEffect, sky: Vector3,
 		rain: float, focus: Vector3) -> void:
 	var snapshot: Dictionary=cover.snapshot() if cover!=null else {}
 	var material_depth: RID=snapshot.get("surface_depth",RID())
-	if WeatherSurface.owns(self) and material_depth.is_valid() and (wetness>0.0 or snow>0.0):
-		WeatherSurface.publish(self, wetness, snow, material_depth, snapshot.matrix, sky, rain, weather_surfaces_low_cost)
+	if WeatherSurface.owns(self) and material_depth.is_valid() and (wetness>0.0 or snow>0.0 or puddle_fill>0.0):
+		WeatherSurface.publish(self, wetness, snow, material_depth, snapshot.matrix, sky, rain, weather_surfaces_low_cost, puddle_fill)
 		weather_surface_published=true
 		_update_snow_footsteps(snow,wetness)
 		_update_rain_splashes(rain, focus)
@@ -454,7 +454,8 @@ func set_weather(value: Dictionary) -> void:
 	var draw_surfaces: bool=weather_surfaces_enabled and exterior and not scope_root.closed and not scope_root.retiring
 	var wetness:=float(value.get("surface_wetness",0.0)) if draw_surfaces else 0.0
 	var snow:=float(value.get("surface_snow",0.0)) if draw_surfaces else 0.0
-	var export_surface:=wetness>0.0 or snow>0.0
+	var puddle_fill:=float(value.get("puddle_fill",0.0)) if draw_surfaces else 0.0
+	var export_surface:=wetness>0.0 or snow>0.0 or puddle_fill>0.0
 	var cover: CompositorEffect
 	var surface_focus := Vector3.INF
 	var view: Camera3D=get_viewport().get_camera_3d() if draw_weather or export_surface else null
@@ -479,7 +480,7 @@ func set_weather(value: Dictionary) -> void:
 		weather_cover.set_surface_export(false)
 	if weather_surfaces_enabled:
 		var rain := density if draw_weather and int(value.get("kind", 0)) == 1 else 0.0
-		_publish_weather_surface(wetness, snow, cover, value.get("surface_sky", Vector3.ZERO), rain, surface_focus)
+		_publish_weather_surface(wetness, snow, puddle_fill, cover, value.get("surface_sky", Vector3.ZERO), rain, surface_focus)
 	if draw_weather and (cover!=null or density>0.0):
 		effect.set_weather(value,cover)
 		weather_particles_active=true

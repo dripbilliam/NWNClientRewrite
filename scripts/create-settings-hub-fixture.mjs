@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openServerResourceContext } from '../electron/server_resource_context.mjs';
 import { buildLiveLoadRoom, liveLoadRoom } from './create-live-load-fixture.mjs';
 import { animationRoom, footPlacementRoom, populateAnimationRoom, populateFootPlacementCourse, verifyFootPlacementCourse } from './create-animation-showcase-fixture.mjs';
+import { addShowcaseRainBasin, showcaseRainBasinKeys } from './denseperf-weather-basin.mjs';
 import { enhancementRooms, populateEnhancementRooms } from './create-enhancement-showcase-fixture.mjs';
 import { buildNwsyncLoadRoom, syncLoadRoom, writeNwsyncServerInputs } from './create-nwsync-load-fixture.mjs';
 import { OracleScript, writeMod } from './native-oracle-data.mjs';
@@ -28,7 +29,7 @@ assert.equal(path.basename(output).toLowerCase(), 'denseperfhub.mod', 'Select an
 const manifest = output + '.manifest.json';
 const input = path.join(workspace, 'runtime-logs/dense-performance-cx-server/modules/DensePerfCx.mod');
 const stockSha = '140e0d4e63a0399d6441771d8ebe65e698566f295699dcb2923387f9b267f6e6';
-const changed = ['dense_a:2023', 'module:2014'];
+const changed = ['dense_a:2023', 'module:2014', ...showcaseRainBasinKeys];
 
 const B = value => field(0, value);
 const W = value => field(2, value);
@@ -65,6 +66,7 @@ for (const name of ['placeables', 'appearance', 'visualeffects', 'lightcolor']) 
 }
 const nwscript = await catalog.getResource('nwscript', 2009);
 const api = parseScriptApi(decodeResourceText(nwscript));
+const rainBasin = await addShowcaseRainBasin(resources, catalog, api);
 const programMap = new Map();
 const modelProof = new Map();
 const gates = [];
@@ -758,6 +760,7 @@ const result = {
   installed:{nwscriptSha256:hash(nwscript), ruleTableSha256:Object.fromEntries(Object.entries(ruleTables).map(([name,row]) => [name,row.sha])), models:Object.fromEntries(modelProof)},
   rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry), stations:roomState(room.key).props})),
   enhancements:enhancements.proof,
+  rainBasin,
   animationRoom:{...animations.proof, footPlacement:footPlacementProof},
   textureAnimations:textureProof,
   shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},

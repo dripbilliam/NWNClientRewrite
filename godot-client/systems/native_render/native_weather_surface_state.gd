@@ -10,7 +10,7 @@ const LOW_COST := &"native_weather_surface_low_cost"
 
 static var registered := false
 static var active_owner: WeakRef
-static var amounts := Vector2.ZERO
+static var amounts := Vector3.ZERO
 static var cover_matrix := Projection()
 static var sky_color := Vector3.ZERO
 static var rain_intensity := 0.0
@@ -30,7 +30,7 @@ static func ensure() -> void:
 	var empty_depth := Image.create_empty(1, 1, false, Image.FORMAT_L8)
 	empty_depth.fill(Color.BLACK)
 	dry_texture = ImageTexture.create_from_image(empty_depth)
-	RenderingServer.global_shader_parameter_add(AMOUNTS, RenderingServer.GLOBAL_VAR_TYPE_VEC2, Vector2.ZERO)
+	RenderingServer.global_shader_parameter_add(AMOUNTS, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
 	RenderingServer.global_shader_parameter_add(COVER_VALID, RenderingServer.GLOBAL_VAR_TYPE_BOOL, false)
 	RenderingServer.global_shader_parameter_add(COVER_DEPTH, RenderingServer.GLOBAL_VAR_TYPE_SAMPLER2D, dry_texture)
 	RenderingServer.global_shader_parameter_add(COVER_MATRIX, RenderingServer.GLOBAL_VAR_TYPE_MAT4, Projection())
@@ -55,11 +55,12 @@ static func reset(owner: Object) -> void:
 		active_owner = null
 
 static func publish(owner: Object, wetness: float, snow: float, depth: RID, matrix: Projection,
-		sky: Vector3 = Vector3.ZERO, rain: float = 0.0, inexpensive: bool = false) -> void:
+		sky: Vector3 = Vector3.ZERO, rain: float = 0.0, inexpensive: bool = false, puddle_fill: float = -1.0) -> void:
 	if not owns(owner):
 		return
-	var next := Vector2(clampf(wetness, 0.0, 1.0), clampf(snow, 0.0, 1.0)).snapped(Vector2.ONE / 255.0)
-	if not next.is_finite() or next == Vector2.ZERO or not depth.is_valid():
+	var pool := wetness if puddle_fill < 0.0 else puddle_fill
+	var next := Vector3(wetness, snow, pool).clamp(Vector3.ZERO, Vector3.ONE).snapped(Vector3.ONE / 255.0)
+	if not next.is_finite() or next == Vector3.ZERO or not depth.is_valid():
 		_clear_cover()
 		return
 	var next_rain := snappedf(clampf(rain, 0.0, 1.0), 1.0 / 255.0) if is_finite(rain) and not inexpensive else 0.0
@@ -101,6 +102,6 @@ static func _clear_cover() -> void:
 		RenderingServer.global_shader_parameter_set(COVER_DEPTH, dry_texture)
 		cover_texture = null
 		cover_depth = RID()
-	if amounts != Vector2.ZERO:
-		amounts = Vector2.ZERO
+	if amounts != Vector3.ZERO:
+		amounts = Vector3.ZERO
 		RenderingServer.global_shader_parameter_set(AMOUNTS, amounts)

@@ -2,7 +2,7 @@ extends RefCounted
 # Opaque outdoor receivers opt in at material creation. Amounts and the
 # nearest roof depth come from the current area's weather owner.
 const SHADER_CODE := """
-global uniform vec2 native_weather_surface_amounts;
+global uniform vec3 native_weather_surface_amounts;
 global uniform float native_weather_rain_intensity;
 global uniform bool native_weather_surface_low_cost;
 global uniform bool native_weather_surface_cover_valid;
@@ -36,7 +36,7 @@ vec2 native_weather_open_at(ivec2 pixel, ivec2 last_pixel, float depth){
  return vec2(exposure,roof_and_basin.y*exposure);
 }
 
-vec3 native_weather_exposure(vec3 clip, bool wet, bool snow){
+vec3 native_weather_exposure(vec3 clip, bool water, bool snow){
  float edge=1.0-max(abs(clip.x),abs(clip.y));
  if(edge<=0.0||clip.z<0.0||clip.z>1.0)return vec3(0.0);
  ivec2 size=textureSize(native_weather_surface_cover_depth,0);
@@ -45,7 +45,7 @@ vec3 native_weather_exposure(vec3 clip, bool wet, bool snow){
  ivec2 last_pixel=size-ivec2(1);
  vec2 weight=fract(texel);
  vec2 bilinear_exposure=vec2(0.0);
- if(wet||(snow&&native_weather_surface_low_cost)){
+ if(water||(snow&&native_weather_surface_low_cost)){
   // Blend visibility and basin samples after the depth comparison.
   vec2 top=mix(native_weather_open_at(pixel,last_pixel,clip.z),
     native_weather_open_at(pixel+ivec2(1,0),last_pixel,clip.z),weight.x);
@@ -68,22 +68,24 @@ vec3 native_weather_exposure(vec3 clip, bool wet, bool snow){
   }
   snow_exposure*=0.25;
  }
- return vec3(wet?bilinear_exposure:vec2(0.0),snow_exposure)*smoothstep(0.0,0.05,edge);
+ return vec3(water?bilinear_exposure:vec2(0.0),snow_exposure)*smoothstep(0.0,0.05,edge);
 }
 
 vec3 native_weather_surface_sample(vec3 position, vec3 normal){
  float up=clamp(normal.y*inversesqrt(max(dot(normal,normal),0.000001)),0.0,1.0);
- vec2 amount=native_weather_surface_amounts*vec2(smoothstep(0.08,0.55,up),smoothstep(0.30,0.85,up));
- if(all(lessThanEqual(amount,vec2(0.0))))return vec3(0.0);
+ vec2 amount=native_weather_surface_amounts.xy*vec2(smoothstep(0.08,0.55,up),smoothstep(0.30,0.85,up));
+ float pool_amount=up>0.93?native_weather_surface_amounts.z:0.0;
+ bool water=amount.x>0.0||pool_amount>0.18;
+ if(!water&&amount.y<=0.0)return vec3(0.0);
  vec4 projected=native_weather_surface_cover_matrix*vec4(position,1.0);
  if(projected.w<=0.0)return vec3(0.0);
- vec3 exposure_and_basin=native_weather_exposure(projected.xyz/projected.w,amount.x>0.0,amount.y>0.0);
+ vec3 exposure_and_basin=native_weather_exposure(projected.xyz/projected.w,water,amount.y>0.0);
  vec2 exposed=clamp(amount*exposure_and_basin.xz,vec2(0.0),vec2(1.0));
  float puddle=0.0;
- if(exposure_and_basin.y>0.0&&exposed.x>0.18&&up>0.93){
-  // Water reaches the deepest points first. As it drains, the shoreline
-  // recedes into them before the surrounding wet ground dries.
-  float fill=smoothstep(0.18,0.76,exposed.x);
+ float exposed_pool=pool_amount*exposure_and_basin.x;
+ if(exposure_and_basin.y>0.0&&exposed_pool>0.18){
+  // As the water drains, the shoreline recedes into the deepest points.
+  float fill=smoothstep(0.18,0.76,exposed_pool);
   float shore=mix(0.115,0.008,fill);
   puddle=fill*smoothstep(shore,shore+0.024,exposure_and_basin.y)
    *smoothstep(0.93,0.995,up)*smoothstep(0.76,0.98,exposure_and_basin.x)
@@ -159,7 +161,7 @@ vec3 native_weather_surface_linear(vec3 base, vec2 amount, vec2 world, float foo
  return mix(wet,snow*(1.0-0.09*impression),snow_alpha);
 }
 vec3 native_weather_surface_display(vec3 base, vec2 amount, vec2 world, float footprint, vec2 standing_water, float impression){
- if(all(lessThanEqual(amount,vec2(0.0))))return base;
+ if(all(lessThanEqual(amount,vec2(0.0)))&&standing_water.x<=0.0)return base;
  vec3 linear=sign(base)*pow(abs(base),vec3(2.2));
  vec3 adjusted= native_weather_surface_linear(linear,amount,world,footprint,standing_water,impression);
  return sign(adjusted)*pow(abs(adjusted),vec3(0.45454545));
@@ -182,11 +184,11 @@ static func fragment(color: String, display_encoded: bool = false, cutout: bool 
 	return """
  vec2 nwn_weather_amount=vec2(0.0);
  float nwn_weather_puddle=0.0;
- if(CAMERA_VISIBLE_LAYERS!=524288u&&native_weather_surface_cover_valid&&any(greaterThan(native_weather_surface_amounts,vec2(0.0)))){
+ if(CAMERA_VISIBLE_LAYERS!=524288u&&native_weather_surface_cover_valid&&any(greaterThan(native_weather_surface_amounts,vec3(0.0)))){
   vec3 nwn_weather_position=(INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz;
   vec3 nwn_weather_normal=mat3(INV_VIEW_MATRIX)*NORMAL;
   bool nwn_live_puddle_rain=!native_weather_surface_low_cost&&native_weather_rain_intensity>0.0
-   &&native_weather_surface_amounts.x>0.18;
+   &&native_weather_surface_amounts.z>0.18;
   float nwn_weather_footprint=0.0;
   if(native_weather_surface_amounts.y>0.0||nwn_live_puddle_rain){
    vec2 world_derivative_x=dFdx(nwn_weather_position.xz);
