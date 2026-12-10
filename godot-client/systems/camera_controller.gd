@@ -1,5 +1,7 @@
 extends Node
 signal camera_mode_toggle_requested
+signal camera_profile_changed
+const Profiles := preload("res://systems/native_data/camera_profiles.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const DEFAULT_TURN_SPEED:=1.0
 const MIN_TURN_SPEED:=1.0
@@ -32,6 +34,12 @@ var wheel_sensitivity := DEFAULT_WHEEL_SENSITIVITY:
 var follow_state
 var camera_obstruction_query:=CameraSceneQuery.new()
 var preferred_limits:=Bounds.DEFAULTS.duplicate()
+var _camera_profiles_enabled := false
+var _camera_profile_suspended := false
+var _camera_relative_drive := false
+var _camera_profiles: Dictionary = {}
+var _active_profile: Dictionary = {}
+var _profile_mode := -1
 var dialog_zoom_enabled:=true
 var dialog_speaker:=-1
 var pending_dialog_speaker: Variant=null
@@ -41,9 +49,46 @@ var view_updates := 0
 var last_follow_request := Transform3D.IDENTITY
 var last_follow_transform := Transform3D.IDENTITY
 var follow_transform_set := false
+var detached_view_active := false
+var target_tracking_focus: Callable
+var _target_tracking_active := false
+var _target_tracking_stock_view := Transform3D.IDENTITY
+var _target_tracking_stock_focus := Vector3.ZERO
+var _detached_follow_transform := Transform3D.IDENTITY
+var _detached_follow_fov := 45.0
 var follow_height := NAN
 var key_bindings
 var physical_camera_keys: Dictionary={}
+func detached_view_range() -> float:
+	if not is_instance_valid(camera) or not camera.current or dragging or gameplay_input_blocked or _camera_profile_suspended: return 0.0
+	if follow_state == null or not follow_state.detached_view_allowed(): return 0.0
+	return clampf(follow_state.bound("maxDist"), 0.0, 25.0)
+
+func begin_detached_view() -> bool:
+	if detached_view_active or detached_view_range() <= 0.0: return false
+	cancel_manual_input()
+	_detached_follow_transform = camera.global_transform
+	_detached_follow_fov = camera.fov
+	detached_view_active = true
+	return true
+
+func end_detached_view() -> void:
+	if not detached_view_active: return
+	detached_view_active = false
+	if is_instance_valid(camera):
+		camera.global_transform = _detached_follow_transform
+		camera.fov = _detached_follow_fov
+	follow_transform_set = false
+	clear_binding_keys()
+
+func listener_view_transform() -> Transform3D:
+	return _detached_follow_transform if detached_view_active else camera.global_transform
+
+func remember_detached_follow_fov(value: float) -> bool:
+	if not detached_view_active: return false
+	_detached_follow_fov = value
+	return true
+
 func set_key_bindings(value) -> void:
 	if is_instance_valid(key_bindings):
 		if key_bindings.changed.is_connected(clear_binding_keys): key_bindings.changed.disconnect(clear_binding_keys)
@@ -77,6 +122,8 @@ func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered
 		if remembered.get("mode",-1) == mode:
 			for key in ["yaw","pitch","distance"]: follow_state.state[key] = remembered[key]
 		follow_state.state.quaternion = follow_state.quaternion(follow_state.state.yaw,follow_state.state.pitch)
+	if _camera_profiles_enabled:
+		_apply_camera_profile(persistent == null and remembered.get("mode", -1) != mode)
 	follow_state.dialog_zoom_enabled=dialog_zoom_enabled
 	if pending_dialog_speaker!=null:
 		follow_state.request_dialog_camera(int(pending_dialog_speaker),true)
@@ -86,11 +133,90 @@ func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered
 	clear_binding_keys()
 
 func set_follow_mode(mode: int) -> bool:
-	return follow_state.set_mode(mode) if follow_state != null else false
+	if follow_state == null: return false
+	var previous_mode: int = follow_state.state.mode
+	if not follow_state.set_mode(mode): return false
+	if _camera_profiles_enabled and not _camera_profile_suspended and previous_mode != mode:
+		cancel_manual_input()
+		follow_state.clear_profile_input()
+		_apply_camera_profile(true)
+	return true
+
+func set_camera_profiles(enabled: bool, profiles: Dictionary) -> void:
+	var clean := Profiles.clean_profiles(profiles)
+	if _camera_profiles_enabled == enabled and _camera_profiles == clean: return
+	var previous_pitch: Variant = _active_profile.get("pitch_degrees")
+	var previous_enabled := _camera_profiles_enabled
+	_camera_profiles_enabled = enabled
+	_camera_profiles = clean
+	if follow_state != null:
+		var profile: Dictionary = _profile_for_mode(int(follow_state.state.mode))
+		if profile == _active_profile: return
+		var reset_active_profile := not _active_profile.is_empty() and profile.is_empty()
+		if previous_enabled != enabled or reset_active_profile:
+			cancel_manual_input()
+			follow_state.clear_profile_input()
+		_apply_camera_profile(enabled and previous_pitch != profile.get("pitch_degrees"), previous_pitch != null)
+	else:
+		_active_profile = {}
+		camera_profile_changed.emit()
+
+func set_camera_profile_suspended(suspended: bool) -> void:
+	if _camera_profile_suspended == suspended: return
+	_camera_profile_suspended = suspended
+	if _camera_profiles_enabled and follow_state != null: _apply_camera_profile(false)
+
+func effective_profile_fov(stock: float) -> float:
+	return float(_active_profile.get("fov_degrees", stock))
+
+func set_camera_relative_drive(active: bool) -> void:
+	_camera_relative_drive = active
+
+func profile_steering_allowed() -> bool:
+	return not detached_view_active and follow_state != null and follow_state.profile_steering_allowed()
+
+func profile_steering_heading() -> int:
+	if not is_instance_valid(camera) or not profile_steering_allowed(): return -1
+	var view := camera.global_basis
+	var forward := Vector2(-view.z.x, view.z.z)
+	# A straight overhead view has no projected forward vector.
+	if forward.length_squared() < 0.000001: forward = Vector2(view.x.z, view.x.x)
+	return posmod(roundi(rad_to_deg(forward.angle()) * 10.0), 3600)
+
+func _profile_for_mode(mode: int) -> Dictionary:
+	if _camera_profiles_enabled and not _camera_profile_suspended: return _camera_profiles.get(mode, {})
+	return {}
+
+func _apply_camera_profile(apply_pitch: bool, reset_pitch: bool = false) -> void:
+	_profile_mode = int(follow_state.state.mode)
+	_active_profile = _profile_for_mode(_profile_mode)
+	follow_state.configure_profile(_active_profile)
+	_refresh_profile_limits()
+	if apply_pitch and (_active_profile.has("pitch_degrees") or reset_pitch):
+		follow_state.set_profile_pitch(float(_active_profile.get("pitch_degrees", Profiles.DEFAULT_PITCH)))
+	camera_profile_changed.emit()
+
+func _refresh_profile_limits() -> void:
+	var near_distance := float(_active_profile.get("minDist", preferred_limits.minDist))
+	var far_distance := float(_active_profile.get("maxDist", preferred_limits.maxDist))
+	if near_distance > far_distance and not _active_profile.is_empty():
+		if _active_profile.has("minDist"): far_distance = near_distance
+		elif _active_profile.has("maxDist"): near_distance = far_distance
+	for key: String in preferred_limits:
+		var value := float(preferred_limits[key])
+		match key:
+			"minDist": value = near_distance
+			"maxDist": value = far_distance
+		follow_state.set_preferred_limit(key, value)
+	follow_state.refresh_limits(false)
 
 func set_preferred_limit(key: String,value: float) -> void:
 	preferred_limits[key]=value
-	if follow_state!=null: follow_state.set_preferred_limit(key,value)
+	if follow_state==null: return
+	if _camera_profiles_enabled and key in ["minDist", "maxDist"]:
+		_refresh_profile_limits()
+	else:
+		follow_state.set_preferred_limit(key,value)
 
 func set_dialog_zoom(enabled: bool) -> void:
 	dialog_zoom_enabled=enabled
@@ -139,6 +265,9 @@ func current_edge_rate() -> float:
 
 func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}) -> void:
 	if follow_state == null: return
+	# A restored server camera can switch the Follow mode directly.
+	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
+		_apply_camera_profile(false)
 	if follow_height != height: follow_state.set_height(height,true); follow_height = height
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: clear_binding_keys()
@@ -160,35 +289,60 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 	follow_state.apply_input_rate("yaw",turn); follow_state.rate(follow_state.state,"pitch",tilt)
 	if wheel != 0: follow_state.input({"zoom":wheel})
 	var actor: Dictionary={"position":[position.x,-position.z,position.y],"facing":facing,"animation":animation}
+	if _camera_relative_drive and profile_steering_allowed(): actor.camera_relative_drive = true
 	if not dialog_inputs.is_empty(): actor.merge(dialog_inputs)
 	if not obstruction_inputs.is_empty():
 		var flags := int(follow_state.state.flags)
 		var policy := preload("res://systems/native_render/native_camera_obstruction.gd")
 		if (flags & 2) == 0 and not follow_state.state.findClearView and policy.enabled_with_keyhole(obstruction_inputs.keyhole_active,obstruction_inputs.disable_with_keyhole,flags) and CameraSceneQuery.available(obstruction_inputs.world):
-			var previous := camera.global_position
+			var previous := _detached_follow_transform.origin if detached_view_active else _target_tracking_stock_view.origin if _target_tracking_active else camera.global_position
 			actor.obstruction = {"position":actor.position,"cameraPosition":[previous.x,-previous.z,previous.y],"flags":flags,"query":camera_obstruction_query.bind_query(obstruction_inputs.world)}
 	if not follow_state.update(actor,delta): return
 	var s: Dictionary = follow_state.state; var p: Array = s.position; var q: Array = s.quaternion; var center: Array = s.focus
 	var view := Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
+	var follow_focus := Vector3(center[0], center[2], -center[1])
+	_target_tracking_active = false
+	if target_tracking_focus.is_valid() and not detached_view_active and follow_state.detached_view_allowed():
+		var focus_point: Variant = target_tracking_focus.call()
+		if focus_point is Vector3 and focus_point.is_finite():
+			_target_tracking_active = true
+			_target_tracking_stock_view = view
+			_target_tracking_stock_focus = follow_focus
+			view.origin += focus_point - follow_focus
+			follow_focus = focus_point
+			if actor.has("obstruction"):
+				var query: Callable = actor.obstruction.query
+				var origin := view.origin
+				var hit: Variant = query.call([focus_point.x, -focus_point.z, focus_point.y], [origin.x, -origin.z, origin.y])
+				if hit is Array and hit.size() == 3:
+					var point := Vector3(hit[0], hit[2], -hit[1])
+					view.origin = point.move_toward(focus_point, 0.05)
 	var current_view := camera.global_transform
 	# Camera3D can normalize the applied basis. Retain both transforms so
 	# an identical follow request does not republish the same effective view.
-	if current_view != view and (not follow_transform_set or last_follow_request != view or last_follow_transform != current_view):
+	if detached_view_active:
+		_detached_follow_transform = view
+	elif current_view != view and (not follow_transform_set or last_follow_request != view or last_follow_transform != current_view):
 		camera.global_transform = view
 		last_follow_request = view
 		last_follow_transform = camera.global_transform
 		follow_transform_set = true
 		view_updates += 1
-	target = Vector3(center[0],center[2],-center[1]); distance = s.distance; yaw = deg_to_rad(s.yaw); pitch = deg_to_rad(90-s.pitch)
+	target = follow_focus; distance = s.distance; yaw = deg_to_rad(s.yaw); pitch = deg_to_rad(90-s.pitch)
 
 func follow_valid(position: Vector3) -> bool:
 	if follow_state == null or follow_state.state.get("position") == null: return false
+	var view := _detached_follow_transform if detached_view_active else _target_tracking_stock_view if _target_tracking_active else camera.global_transform
+	var follow_focus := _target_tracking_stock_focus if _target_tracking_active else target
+	var direction := (follow_focus-view.origin).normalized()
+	if follow_state.has_adjusted_profile_focus():
+		return follow_state.profile_following(position) and -view.basis.z.dot(direction) > 0.999
 	var desired := position + Vector3.UP*float(follow_state.state.height)
-	var direction := (target-camera.global_position).normalized()
-	return target.distance_to(desired) < 0.05 and -camera.global_basis.z.dot(direction) > 0.999
+	return follow_focus.distance_to(desired) < 0.05 and -view.basis.z.dot(direction) > 0.999
 
 func configure(value: Camera3D, focus: Vector3) -> void:
 	camera = value
+	_target_tracking_active = false
 	follow_transform_set = false
 	target = focus
 	home = camera.global_transform
@@ -202,7 +356,7 @@ func _read_pose() -> void:
 	pitch = asin(clampf(offset.y / distance, -1.0, 1.0))
 
 func _input(event: InputEvent) -> void:
-	if camera == null or gameplay_input_blocked:
+	if camera == null or gameplay_input_blocked or detached_view_active:
 		return
 	if follow_state!=null and event is InputEventKey and is_instance_valid(key_bindings):
 		var code: int=key_bindings.physical(event)
@@ -247,7 +401,7 @@ func _input(event: InputEvent) -> void:
 		orbit(delta)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if gameplay_input_blocked: return
+	if gameplay_input_blocked or detached_view_active: return
 	if camera == null:
 		return
 	if event is InputEventMouseButton and event.pressed:
@@ -255,7 +409,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var ticks: float=event.factor if event.button_index==MOUSE_BUTTON_WHEEL_UP else -event.factor
 			# Stock 0x1406f1480 multiplies wheel movement by 7.5 and the
 			# configured wheel factor. Keyboard zoom has its own fixed rate.
-			if follow_state!=null: follow_state.input({"zoom":follow_state.mul(7.5*ticks,wheel_sensitivity)})
+			if follow_state!=null: follow_state.input({"zoom":follow_state.mul(7.5*ticks,float(_active_profile.get("wheel_sensitivity",wheel_sensitivity)))})
 			else: zoom(pow(1.12,-ticks))
 	if follow_state == null and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
 		reset()
@@ -287,7 +441,12 @@ func pan(axis: Vector2, delta: float, fast: bool = false) -> void:
 func orbit(relative: Vector2) -> void:
 	if follow_state != null:
 		var physical_width:=get_viewport().get_stretch_transform().basis_xform(Vector2(get_viewport().get_visible_rect().size.x,0)).length()
-		follow_state.input(follow_state.pointer(relative.x,relative.y,maxf(1,physical_width)))
+		if _active_profile.is_empty():
+			follow_state.input(follow_state.pointer(relative.x,relative.y,maxf(1,physical_width)))
+		else:
+			var sensitivity := float(_active_profile.get("look_multiplier", 1.0))
+			var vertical := -relative.y if _active_profile.get("invert_look_y", false) else relative.y
+			follow_state.input(follow_state.pointer(relative.x*sensitivity,vertical*sensitivity,maxf(1,physical_width)))
 		# Public input diagnostics expose the queued yaw; the quaternion changes
 		# only when the original Follow step consumes that impulse next frame.
 		yaw = deg_to_rad(float(follow_state.state.yaw)+float(follow_state.state.turnDelta))

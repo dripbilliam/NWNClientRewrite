@@ -26,6 +26,8 @@ var shape_dirty:=true
 var text_indent:=0.0
 var active_wanted:=true
 var display_refreshes:=0
+var show_enhanced_portrait := true
+var previous_views: Array[Control] = []
 func configure(images,typefaces,popup_source) -> void:
 	if caption!=null:return
 	art=images;fonts=typefaces;source=popup_source;mouse_filter=Control.MOUSE_FILTER_IGNORE;focus_mode=Control.FOCUS_NONE
@@ -57,6 +59,33 @@ func apply_popup_state(record: Dictionary,mode_changed: bool,font_changed: bool)
 		relayout()
 	active_wanted=record.sceneActive and not record.hidden and int(record.mode)!=0
 	if not active_wanted:hide()
+func set_enhanced_portrait(value: bool) -> void:
+	if show_enhanced_portrait == value:
+		return
+	show_enhanced_portrait = value
+	shape_dirty = true
+	relayout()
+
+func stack_dimensions() -> Vector2:
+	var extent := size
+	for view in previous_views:
+		if is_instance_valid(view) and view.layout_ready:
+			extent.x = maxf(extent.x, view.size.x)
+			extent.y += view.size.y + 3.0
+	return extent
+
+func place_previous_views() -> void:
+	var edge := position.y
+	for view in previous_views:
+		if not is_instance_valid(view):
+			continue
+		view.visible = visible and view.layout_ready
+		if view.visible:
+			edge -= view.size.y + 3.0
+			var next := Vector2(position.x + (size.x - view.size.x) * 0.5, edge)
+			if view.position != next:
+				view.position = next
+
 func font_loaded(name: String) -> void:
 	if not closed and wanted and name==font_resource:relayout()
 func source_loaded(name: String) -> void:
@@ -67,7 +96,7 @@ func relayout() -> void:
 	if closed or not wanted or caption==null:return
 	# A substitute font/empty metrics cannot fabricate a native bubble size.
 	if not caption.has_meta("native_font_applied") or str(caption.get_meta("native_font_applied"))!=font_resource:layout_ready=false;hide();return
-	var with_portrait: bool=int(model.mode)==2 and not portrait_key.is_empty();var font:=caption.get_theme_font("normal_font");var font_size:=caption.get_theme_font_size("normal_font_size")
+	var with_portrait: bool=show_enhanced_portrait and int(model.mode)==2 and not portrait_key.is_empty();var font:=caption.get_theme_font("normal_font");var font_size:=caption.get_theme_font_size("normal_font_size")
 	if shape_dirty:
 		text_indent=23.0 if with_portrait else 0.0
 		var rich: Dictionary=model.get("rich",{});var plain:=Fitting.plain(rich);var metrics:=Fitting.font_metrics(font,font_size,plain);var fitted:=Fitting.choose(plain,metrics,font.get_height(font_size),2,text_indent)
@@ -85,7 +114,7 @@ func refresh_source() -> void:
 	if not is_instance_valid(source) or source.closed:source_error="Native popup resource owner is unavailable.";return
 	source.request(bubble_resource)
 	if source.plans.has(bubble_resource):backdrop.configure(source.plans[bubble_resource],art);backdrop.show()
-	if not portrait_key.is_empty():
+	if portrait_frame.visible and not portrait_key.is_empty():
 		source.request("but_popup_prtrt")
 		if source.plans.has("but_popup_prtrt"):portrait_frame.configure(source.plans.but_popup_prtrt,art,portrait_key)
 	elif not portrait_frame.plan.is_empty():portrait_frame.configure(portrait_frame.plan,art,"")
@@ -93,8 +122,13 @@ func place(projected: Vector2) -> void:
 	var mapped:=GuiProjection.screen_down(projected,get_viewport_rect().size.y)
 	visible=not closed and wanted and active_wanted and layout_ready and mapped.get("ready",false)
 	if visible:position=mapped.screen-Vector2(size.x*0.5,size.y)
+	if not previous_views.is_empty():
+		place_previous_views()
 	# Native766ea0 has no footprint clamp, viewport/behind-camera test or rise.
 func release() -> void:
+	previous_views.clear()
+	modulate.a = 1.0
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wanted=false;active_wanted=false;layout_ready=false;shape_dirty=true;displayed_rich={};model={};witness=[];portrait_key="";hide()
 	if caption!=null:caption.clear()
 	if is_instance_valid(fonts):fonts.unbind(caption)

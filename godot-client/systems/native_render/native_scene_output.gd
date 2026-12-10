@@ -19,6 +19,7 @@ var error:=""
 var waiting_frames:=0
 var bloom_profile := BloomProfile.UNRESOLVED
 var bloom_requested := true
+var _reduced_flashes := false
 var bloom_effect: Bloom
 var bloom_camera: Camera3D
 var bloom_viewport: Viewport
@@ -271,6 +272,11 @@ func configure_stock_hdr_bloom_profile(source) -> void:
 	bloom_profile = BloomProfile.VERIFIED if Bloom.profile_matches(source) else BloomProfile.UNSUPPORTED
 	apply_stock_hdr_bloom()
 
+func set_reduced_flashes(value: bool) -> void:
+	_reduced_flashes = value
+	if is_instance_valid(bloom_effect):
+		bloom_effect.set_reduced_flashes(value)
+
 func set_stock_hdr_bloom_requested(value: bool) -> void:
 	bloom_requested = value
 	apply_stock_hdr_bloom()
@@ -306,6 +312,7 @@ func apply_stock_hdr_bloom() -> void:
 		bloom_viewport = viewport
 		_bloom_target = RenderingServer.viewport_get_render_target(viewport.get_viewport_rid())
 		bloom_effect = Bloom.new()
+		bloom_effect.set_reduced_flashes(_reduced_flashes)
 		CameraEffects.install(camera, bloom_effect)
 	var use_ldr := not bloom_requested
 	if bloom_ldr_requested != use_ldr:

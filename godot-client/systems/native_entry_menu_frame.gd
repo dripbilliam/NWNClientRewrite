@@ -9,6 +9,7 @@ signal title_input(event: InputEvent)
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Plan=preload("res://systems/native_data/entry_menu_layout.gd")
 const ModalButtons=preload("res://systems/native_data/modal_button_capture.gd")
+const MenuStyle=preload("res://systems/native_client_menu_style.gd")
 const EXIT_PROMPT:=0x2844
 const SAVE_LOCAL_PROMPT:=0xe393
 var frame
@@ -31,6 +32,10 @@ var layout_ready:=false
 var closed:=false
 var started:=false
 var stage: Control
+var stage_background: TextureRect
+var confirmation_background: TextureRect
+var recovered_backgrounds: Dictionary={}
+var fallback_panel: StyleBoxFlat
 var buttons: Dictionary={}
 var captions: Dictionary={}
 var enabled: Dictionary={}
@@ -41,6 +46,7 @@ var button_capture:=ModalButtons.new()
 var revision:=0
 var build_text:="NWN · Native Godot"
 var art_announced:=false
+var failed_button_faces: Dictionary={}
 var confirmation_lease=preload("res://systems/native_data/modal_lease.gd").new()
 var modal_order
 var modal_surfaces
@@ -84,7 +90,7 @@ func build() -> void:
 	if closed or layout_ready: return
 	size=definition.size; custom_minimum_size=definition.size
 	stage=Control.new(); add_child(stage); stage.size=size; stage.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	frame.image(definition.resource,definition.main.rect,stage)
+	stage_background=frame.image(definition.resource,definition.main.rect,stage)
 	for tag in Plan.MENUS[kind].buttons:
 		var entry: Dictionary=definition.entries[tag]
 		# Current original initializers remove these model-owned controls; the
@@ -105,7 +111,7 @@ func build() -> void:
 		if tag=="tguilabel": label.mouse_filter=Control.MOUSE_FILTER_STOP; label.gui_input.connect(title_input.emit)
 		if entry.has("runtime_color"): label.add_theme_color_override("font_color",entry.runtime_color)
 	confirmation=Control.new(); add_child(confirmation); confirmation.mouse_filter=Control.MOUSE_FILTER_IGNORE; confirmation.size=confirm_definition.size; confirmation.position=(size-confirmation.size)*0.5
-	frame.image(confirm_definition.resource,Rect2(Vector2.ZERO,confirmation.size),confirmation)
+	confirmation_background=frame.image(confirm_definition.resource,Rect2(Vector2.ZERO,confirmation.size),confirmation)
 	confirm_body=frame.create_label(confirm_definition.entries.messagelabel,confirmation); confirm_body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; confirm_body.text=text_owner.raw({"strRef":EXIT_PROMPT})
 	for pair in [["okbutton",0x2052],["cancelbutton",0x2053]]:
 		var button: Button=frame.create_button(confirm_definition.entries[pair[0]],confirmation,models); frame.button_caption(button,text_owner.raw({"strRef":pair[1]})); confirm_buttons[pair[0]]=button
@@ -115,7 +121,69 @@ func build() -> void:
 		button.pressed.connect(confirm_result.bind(confirm_tag=="okbutton"))
 	confirmation.hide()
 	set_modal_order(modal_order,modal_surfaces,modal_canvas,menu_admission)
-	layout_ready=true; refresh(); prepared.emit()
+	layout_ready=true
+	if allows_art_fallback():
+		frame.art.load_failed.connect(install_failed_artwork)
+		install_failed_artwork()
+	refresh()
+	prepared.emit()
+
+func allows_art_fallback() -> bool:
+	return kind in ["pre_main", "pre_multiplayer", "options_pregame"]
+
+func install_failed_artwork(failed_key: String = "") -> void:
+	if closed or not layout_ready: return
+	install_failed_backgrounds(failed_key)
+	# Keep authored geometry, the caption, and admission for the real button.
+	# Substitute only a paint state whose artwork has definitively failed.
+	for button in buttons.values() + confirm_buttons.values():
+		var data: Dictionary = frame.button_geometry.get(button.get_instance_id(), {})
+		if data.is_empty(): continue
+		for state in data.styles:
+			var pose: Array = data.styles[state]
+			if pose[0].texture != null: continue
+			var key: String = frame.art.models.model_key(str(data.resource), str(pose[1]), data.overrides)
+			if (not failed_key.is_empty() and key != failed_key) or not frame.art.failed.has(key): continue
+			if not failed_button_faces.has(state):
+				var fill := Color("141713")
+				var border := Color("746137")
+				match state:
+					"hover":
+						fill = Color("27291c")
+						border = Color("c3a56a")
+					"pressed":
+						fill = Color("302a1a")
+					"disabled":
+						fill = Color("151713")
+						border = Color("4a4637")
+				failed_button_faces[state] = MenuStyle.flat(fill, border)
+			button.add_theme_stylebox_override(state, failed_button_faces[state])
+
+func install_failed_backgrounds(failed_key: String) -> void:
+	# Only these two registered paint surfaces are optional. Their MDL bounds
+	# and the authored controls over them still participate in admission.
+	for image in [stage_background, confirmation_background]:
+		if image.texture != null or recovered_backgrounds.has(image): continue
+		var key := str(image.get_meta("native_gui_art_key", ""))
+		if (not failed_key.is_empty() and key != failed_key) or not frame.art.failed.has(key): continue
+		var logo: bool = image == stage_background and kind in ["pre_main", "pre_multiplayer"]
+		if not logo and fallback_panel == null:
+			fallback_panel = MenuStyle.flat(Color("11130f"), Color("746137"))
+		recovered_backgrounds[image] = true
+		image.draw.connect(draw_fallback_background.bind(image, logo))
+		image.queue_redraw()
+
+func draw_fallback_background(image: TextureRect, logo: bool) -> void:
+	if image.texture != null: return
+	if not logo:
+		image.draw_style_box(fallback_panel, Rect2(Vector2.ZERO, image.size))
+		return
+	var font := image.get_theme_font("font", "Label")
+	var font_size := clampi(roundi(image.size.y * 0.25), 12, 32)
+	var baseline := (image.size.y - font.get_height(font_size)) * 0.5 + font.get_ascent(font_size)
+	image.draw_string(font, Vector2(0, baseline), "NWNAnalog", HORIZONTAL_ALIGNMENT_CENTER,
+		image.size.x, font_size, MenuStyle.WHITE)
+
 func caption_text(entry: Dictionary) -> String:
 	if entry.has("runtime_text"): return str(entry.runtime_text)
 	var caption: Dictionary=entry.get("caption",{}); var reference:=int(caption.get("Obj_StrRef",4294967295))
@@ -192,7 +260,7 @@ func confirmation_down(tag: String) -> void:
 func cohort_snapshot() -> Dictionary:
 	# This is the constructed page plus okcancelpanel cohort, including the
 	# hidden confirmation. Dynamic child pages have separate gates.
-	var result:={"scope":kind+"+okcancelpanel","sealed":layout_ready,"ready":false,"models_expected":requested.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[]}
+	var result:={"scope":kind+"+okcancelpanel","sealed":layout_ready,"ready":false,"models_expected":requested.size(),"models_ready":models.size(),"images_expected":0,"images_ready":0,"fonts_expected":0,"fonts_ready":0,"pending":[],"failures":[],"fallback_button_images":[],"fallback_background_images":[]}
 	if not failure.is_empty(): result.failures.append(failure)
 	if closed: result.failures.append("Page owner is closed")
 	if not layout_ready:
@@ -208,7 +276,10 @@ func cohort_snapshot() -> Dictionary:
 			var key:=str(node.get_meta("native_gui_art_key",""))
 			if key.is_empty(): result.failures.append("Unregistered page image: "+str(node.name)); continue
 			if node.texture!=null: result.images_ready+=1
-			elif frame.art.failed.has(key): result.failures.append("Page image "+key+": "+art_failure(key))
+			elif frame.art.failed.has(key):
+				var reason := "Page image "+key+": "+art_failure(key)
+				if recovered_backgrounds.has(node): result.fallback_background_images.append(reason)
+				else: result.failures.append(reason)
 			else: result.pending.append("image:"+key)
 		for node in owner.find_children("*","Label",true,false):
 			var name:=str(node.get_meta("native_font_resource",""))
@@ -222,11 +293,17 @@ func cohort_snapshot() -> Dictionary:
 	for button in buttons.values()+confirm_buttons.values():
 		var data: Dictionary=frame.button_geometry.get(button.get_instance_id(),{})
 		if data.is_empty(): result.failures.append("Unregistered page button: "+str(button.name)); continue
-		for pair in data.styles.values():
+		for state in data.styles:
+			var pair: Array = data.styles[state]
 			result.images_expected+=1
 			var key: String=frame.art.models.model_key(str(data.resource),str(pair[1]),data.overrides)
 			if pair[0].texture!=null: result.images_ready+=1
-			elif frame.art.failed.has(key): result.failures.append("Page image "+key+": "+art_failure(key))
+			elif frame.art.failed.has(key):
+				var reason := "Page image "+key+": "+art_failure(key)
+				if allows_art_fallback() and failed_button_faces.has(state) and button.get_theme_stylebox(state) == failed_button_faces[state]:
+					result.fallback_button_images.append(reason)
+				else:
+					result.failures.append(reason)
 			else: result.pending.append("image:"+key)
 	result.ready=result.failures.is_empty() and result.pending.is_empty() and result.models_ready==result.models_expected
 	return result
@@ -236,7 +313,7 @@ func art_failure(key: String) -> String:
 		if not reason.is_empty(): return reason
 	return "Original UI image could not be prepared"
 func art_ready() -> bool:
-	if kind in ["pre_main","pre_multiplayer","options_pregame"]: return bool(cohort_snapshot().ready)
+	if allows_art_fallback(): return bool(cohort_snapshot().ready)
 	# Other pages retain their existing admission rule until their own
 	# installed-content cohorts have separate readiness gates.
 	if not layout_ready or closed or not is_instance_valid(frame) or not failure.is_empty(): return false
@@ -253,7 +330,7 @@ func art_ready() -> bool:
 	return true
 func _process(_delta: float) -> void:
 	if art_announced: return
-	if kind not in ["pre_main","pre_multiplayer","options_pregame"]:
+	if not allows_art_fallback():
 		if art_ready(): art_announced=true; set_process(false); artwork_ready.emit()
 		return
 	var cohort: Dictionary=cohort_snapshot()
@@ -265,6 +342,8 @@ func close() -> void:
 	closed=true; dismiss()
 	confirmation_lease.close()
 	if is_instance_valid(frame):
+		if is_instance_valid(frame.art) and frame.art.load_failed.is_connected(install_failed_artwork):
+			frame.art.load_failed.disconnect(install_failed_artwork)
 		for button in buttons.values(): frame.button_geometry.erase(button.get_instance_id())
 		for button in confirm_buttons.values(): frame.button_geometry.erase(button.get_instance_id())
 	if is_instance_valid(assets): assets.close()

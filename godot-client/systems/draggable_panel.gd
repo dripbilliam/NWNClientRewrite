@@ -1,6 +1,7 @@
 extends PanelContainer
 const MenuBuilder=preload("res://systems/native_menu_builder.gd")
 const MenuStyle=preload("res://systems/native_client_menu_style.gd")
+const Appearance = preload("res://systems/native_data/window_appearance.gd")
 
 signal close_requested
 
@@ -21,6 +22,10 @@ var pending_native_theme_source:=0
 var stock_window_position := false
 var _stock_window_drag_locked := false
 var _manual_window_position := Vector2.ZERO
+var hud_layout_active := false
+var _hud_layout_ratio := Vector2.ZERO
+var _hud_layout_baseline := Vector2.ZERO
+var _hud_layout_default := Vector2.ZERO
 
 func set_caption(caption: String) -> void:
 	title = caption
@@ -31,6 +36,7 @@ func configure(caption: String, key: String, initial: Vector2, storage: String =
 	title = caption
 	layout_key = key
 	settings_path = storage
+	_hud_layout_default = initial
 	position = initial
 	custom_minimum_size = Vector2(300, 140)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -67,7 +73,18 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_clamp)
 	call_deferred("_clamp")
 
+func _window_appearance() -> Dictionary:
+	if not layout_key in Appearance.WINDOW_KEYS or not is_inside_tree():
+		return {}
+	return get_tree().get_meta(Appearance.META, {})
+
 func apply_native_theme(value: Theme) -> void:
+	var appearance := _window_appearance()
+	if not appearance.is_empty():
+		value = Appearance.theme(value, appearance)
+		set_meta(Appearance.DELAY_META, int(appearance.tooltip_delay))
+	elif has_meta(Appearance.DELAY_META):
+		remove_meta(Appearance.DELAY_META)
 	pending_native_theme=null;pending_native_theme_source=0
 	if visibility_changed.is_connected(_apply_pending_native_theme):visibility_changed.disconnect(_apply_pending_native_theme)
 	# Authored source skins may replace the prototype panel/close controls.
@@ -108,7 +125,50 @@ func _input(event: InputEvent) -> void:
 		dragging = false
 		_save()
 
+func hud_layout_position() -> Vector2:
+	return _hud_layout_ratio if hud_layout_active and not dragging else _hud_position_ratio(manual_window_position())
+
+func default_hud_layout_position() -> Vector2:
+	return _hud_position_ratio(_hud_layout_default)
+
+func set_hud_layout_position(value: Variant) -> void:
+	if value is Vector2 and value.is_finite():
+		if not hud_layout_active: _hud_layout_baseline = manual_window_position()
+		hud_layout_active = true
+		_hud_layout_ratio = value.clamp(Vector2.ZERO, Vector2.ONE)
+	elif hud_layout_active:
+		hud_layout_active = false
+		if stock_window_position: _manual_window_position = _hud_layout_baseline
+		else: position = _hud_layout_baseline
+	else: return
+	dragging = false
+	_clamp()
+
+func _hud_position_bounds() -> Rect2:
+	var viewport := get_viewport_rect()
+	var parent_canvas := get_parent() as CanvasItem
+	if is_instance_valid(parent_canvas):
+		var inverse := parent_canvas.get_global_transform_with_canvas().affine_inverse()
+		var lo := inverse * viewport.position
+		var hi := inverse * viewport.end
+		viewport = Rect2(lo, hi - lo).abs()
+	return Rect2(viewport.position, (viewport.size - size.max(visual_extent)).max(Vector2.ZERO))
+
+func _hud_position_ratio(value: Vector2) -> Vector2:
+	var bounds := _hud_position_bounds()
+	var offset := (value - bounds.position).clamp(Vector2.ZERO, bounds.size)
+	return Vector2(offset.x / bounds.size.x if bounds.size.x > 0.0 else 0.0, offset.y / bounds.size.y if bounds.size.y > 0.0 else 0.0)
+
 func _clamp() -> void:
+	if hud_layout_active:
+		var bounds := _hud_position_bounds()
+		if stock_window_position:
+			_manual_window_position = bounds.position + bounds.size * _hud_layout_ratio
+		elif dragging:
+			position = position.clamp(bounds.position, bounds.end)
+		else:
+			position = bounds.position + bounds.size * _hud_layout_ratio
+		return
 	position = position.clamp(Vector2.ZERO, (get_viewport_rect().size - size.max(visual_extent)).max(Vector2.ZERO))
 
 func request_window_close() -> void:
@@ -137,8 +197,17 @@ func restore_manual_window_position() -> void:
 	_clamp()
 
 func _save() -> void:
-	if stock_window_position or _stock_window_drag_locked or settings_path.is_empty():
+	if stock_window_position or _stock_window_drag_locked or (not hud_layout_active and settings_path.is_empty()):
 		return
+	var appearance := _window_appearance()
+	var snap := int(appearance.get("snap", 0))
+	if snap > 0:
+		position = Appearance.snap(position, snap)
+	if hud_layout_active:
+		_hud_layout_ratio = _hud_position_ratio(position)
+		_clamp()
+		return
+	if snap > 0: _clamp()
 	var config := ConfigFile.new()
 	config.load(settings_path)
 	config.set_value("positions", layout_key, position)

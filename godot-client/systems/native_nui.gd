@@ -46,6 +46,7 @@ func configure(owner, negotiated_observer_version: int = 0) -> void:
 	projector.text_lookup=func(ref):return ui.text.resolve({"strRef":ref},ui.controlled_id)
 	projector.image_lookup=image_id; ui.desktop.art.loaded.connect(image_ready); ui.desktop.art.load_failed.connect(image_failed)
 	DebugLog.attach(self)
+
 func receive(message: Dictionary) -> void:
 	if closed: return
 	var recovery: bool=message.get("stockNuiLayoutRecovery",false)==true
@@ -69,6 +70,15 @@ func receive(message: Dictionary) -> void:
 			return
 		jui_jobs[id]={"token":int(message.token),"serial":int(state.windows[int(message.token)].serial)}
 		ui.assets.prioritize(jui_jobs.keys())
+func set_nui_scrolling(smooth: bool, virtual_rows: bool, clear_scrollbars: bool) -> void:
+	if not is_instance_valid(view) or closed:
+		return
+	var needs_projection: bool = view.virtual_rows != virtual_rows
+	view.set_nui_scrolling(smooth, virtual_rows, clear_scrollbars)
+	if needs_projection:
+		for record in records.values():
+			record.dirty = true
+
 func _layout_receipt_current(message: Dictionary) -> bool:
 	if message.get("major")!=55: return false
 	var token: Variant=message.get("token")
@@ -124,17 +134,25 @@ func _process(_delta: float) -> void:
 		if not installed: return
 		for id in view.resources: resource_serial=maxi(resource_serial,int(id))
 	for token in records.keys():
-		if not state.windows.has(token) or int(state.windows[token].serial)!=int(records[token].serial): view.receive({"kind":"nui-remove","windowId":records[token].id}); records.erase(token)
+		if state.windows.has(token) and int(state.windows[token].serial) == int(records[token].serial): continue
+		view.receive({"kind":"nui-remove","windowId":records[token].id})
+		records.erase(token)
 	for token in state.windows:
 		var window: Dictionary=state.windows[token]
 		if not window.ready: continue
 		if not records.has(token): serial+=1; records[token]={"id":serial,"token":token,"serial":window.serial,"version":-1,"controls":{},"ranges":{},"acks":{},"opened":false,"dirty":true}
 		var record: Dictionary=records[token]
 		if int(record.version)==int(window.version) and not record.dirty: continue
+		if view.virtual_rows or record.get("virtual_rows", false):
+			record.virtual_rows = view.virtual_rows
+			var realized: Variant = view.windows.get(record.id)
+			if is_instance_valid(realized) and realized.body.size.y > 0.0:
+				record.virtual_height = realized.body.size.y
 		var started:=Time.get_ticks_usec()
 		var result:=projector.project(window,record); record.dirty=false
 		last_projection_us=Time.get_ticks_usec()-started
-		if result.is_empty(): diagnostics.append(projector.failure); record.version=window.version; continue
+		if result.is_empty():
+			diagnostics.append(projector.failure); record.version=window.version; continue
 		started=Time.get_ticks_usec()
 		view.receive(result.frame)
 		view.receive({"kind":"nui-nodes","windowId":record.id,"version":window.version,"nodes":result.nodes})

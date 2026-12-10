@@ -50,13 +50,23 @@ func _read(frame: int) -> Dictionary:
 	var state: Dictionary=controller.follow_state.state
 	if not Math.point(state.get("position")) or not Math.point(state.get("quaternion"),4):return unavailable("pose","native-camera-follow-pose-unavailable")
 	var p:=Math.rounded(state.position);var q:=Math.rounded(state.quaternion)
-	# Exactly the existing CameraController presentation conversion. Preserve
-	# source WXYZ bits instead of extracting/renormalizing an engine quaternion.
-	var presented:=Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
-	# Camera3D constructs with scale disabled: Node3D normalizes its global
-	# basis once, then Camera3D normalizes again before render submission.
-	var global_presented:=presented.orthonormalized() if camera.is_scale_disabled() else presented
-	if camera.global_transform!=global_presented or camera.get_camera_transform()!=global_presented.orthonormalized():return unavailable("pose","native-camera-final-pose-no-longer-matches-follow")
+	var detached: bool = controller.detached_view_active
+	if detached:
+		if controller.detached_view_range() <= 0.0: return unavailable("pose","detached-camera-view-retired")
+		var view := camera.get_camera_transform()
+		if not view.is_finite(): return unavailable("pose","detached-camera-pose-unavailable")
+		# Convert the screenshot lens into the collector's NWN coordinate space.
+		var rotation := Quaternion(Vector3.RIGHT, PI/2) * view.basis.get_rotation_quaternion()
+		p = Math.rounded([view.origin.x, -view.origin.z, view.origin.y])
+		q = Math.rounded([rotation.w, rotation.x, rotation.y, rotation.z])
+	else:
+		# Exactly the existing CameraController presentation conversion. Preserve
+		# source WXYZ bits instead of extracting/renormalizing an engine quaternion.
+		var presented:=Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
+		# Camera3D constructs with scale disabled: Node3D normalizes its global
+		# basis once, then Camera3D normalizes again before render submission.
+		var global_presented:=presented.orthonormalized() if camera.is_scale_disabled() else presented
+		if camera.global_transform!=global_presented or camera.get_camera_transform()!=global_presented.orthonormalized():return unavailable("pose","native-camera-final-pose-no-longer-matches-follow")
 	if camera.projection!=Camera3D.PROJECTION_PERSPECTIVE or camera.keep_aspect!=Camera3D.KEEP_HEIGHT or camera.frustum_offset!=Vector2.ZERO:return unavailable("projection","native-camera-projection-mode-unavailable")
 	# RendererSceneCull uses internal_size, while Camera3D diagnostic projection
 	# uses visible_rect (which may be a 2D override). Accept only the proved
@@ -67,6 +77,12 @@ func _read(frame: int) -> Dictionary:
 	var angle:=Math.f(camera.fov);var near:=Math.f(camera.near);var far:=Math.f(camera.far)
 	if not Math.number(angle) or angle<=0 or angle>=180 or not Math.number(near) or not Math.number(far) or near<=0 or far<=near:return unavailable("projection","native-camera-projection-operands-unavailable")
 	var tangent:=_tangents.lookup(angle)
+	if detached and not tangent.available:
+		var vertical_scale := camera.get_camera_projection().y.y
+		if not Math.number(vertical_scale) or vertical_scale <= 0.0:
+			return unavailable("half_tangent_word","detached-camera-projection-unavailable")
+		tangent = {"available":true,"half_tangent_angle_word":Math.word(angle),
+			"half_tangent_word":Math.word(1.0/vertical_scale),"branch":"detached-camera-projection","corpus_sha256":""}
 	if not tangent.available:return unavailable("half_tangent_word",tangent.reason)
 	if clock.current_frame!=frame:return unavailable("primary_words","native-camera-clock-frame-stale")
 	var timing: Dictionary=clock.reveal_timing()

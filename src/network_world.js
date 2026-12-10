@@ -5,7 +5,7 @@ import {applyNetworkDoorOpenState} from './network_door.js';
 import {nextNetworkTrapPresentation} from './network_trap_presentation.js';
 import {nativeCosf,nativeSinf} from './native_math.js';
 import {networkAttackAnimationRecords} from './network_attack_animation.js';
-import {applyClientItemUses,mergeNetworkItem} from './network_item_uses.js';
+import {applyClientItemUses,applyItemPropertyUseUpdate,mergeNetworkItem} from './network_item_uses.js';
 import {emptyQuickbarButton} from './quickbar.js';
 import {networkCastReleaseBase,networkCastAnimationRecord} from './network_cast_animation.js';
 import {mergeNetworkAbilityCache} from './network_spell_gain.js';
@@ -52,6 +52,9 @@ export class NetworkWorld {
  #clockLifecycle;
  #clockLifecycleRecords;
  #creatureReentries;
+ #creatureAdmissionAppearance;
+ #animationDepartures;
+ #animationReturnRows;
  #retainedPositionArms;
  #retainedPositionMarks;
  #clockLifecycleFailures;
@@ -67,7 +70,7 @@ export class NetworkWorld {
   this.onDiagnostic=onDiagnostic;
   this.reset();
  }
- reset(){this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
+ reset(){this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
  // The renderer bridge takes this accumulator when it plans a snapshot.
  // Later mutations stay in a fresh set while that snapshot awaits its ACK.
  takeRawWorldObjectChanges(){
@@ -108,6 +111,13 @@ export class NetworkWorld {
   if(message.kind==='inventory-window-status'){this.#scanRawObjects();return this.inventoryWindows.observe(this,message);}
   if(message.kind==='gui-panel-disabled'||message.kind==='gui-panel-popup')return this.guiPanelAccess.observe(message);
   if(message.kind==='inventory-result'){this.#scanRawObjects();return applyInventoryEquipmentResult(this,message);}
+  if(message.kind==='item-property-update-uses'){
+   const object=this.registry.get(message.itemId);
+   if(object?.objectType!==GAME_OBJECT_TYPE.item||!object.item||object.replicationRemoved)return false;
+   if(!applyItemPropertyUseUpdate(object.item,message))return false;
+   this.#trackRawObject(object.id);
+   return true;
+  }
   if(message.kind==='item-text-bubble-override'){
    const object=this.registry.get(message.itemId);
    if(object?.objectType!==GAME_OBJECT_TYPE.item||!object.item)return false;
@@ -130,9 +140,13 @@ export class NetworkWorld {
   if(message.kind==='tlk-overrides'){for(const {strRef,text}of message.entries){if(text.length)this.tlkOverrides.set(strRef,text);else this.tlkOverrides.delete(strRef);}if(message.entries.length)this.tlkOverrideVersion++;return true;}
   if(message.kind==='container-status'){
    const channel=message.primary?'C':'c';
-   if(message.primary)this.#primaryContainerReceipt=message.targetId===OBJECT_INVALID?null:Symbol();
+   const view={entries:[],pageCount:1,ownerId:message.targetId};
+   if(message.primary){
+    this.#primaryContainerReceipt=message.targetId===OBJECT_INVALID?null:Symbol();
+    view.receipt=(this.inventories.get(channel)?.receipt??0)+1;
+   }
    this.containers.set(channel,message.targetId);
-   this.inventories.set(channel,{entries:[],pageCount:1,ownerId:message.targetId});
+   this.inventories.set(channel,view);
    return true;
   }
   if(message.kind==='examine'){
@@ -163,7 +177,7 @@ export class NetworkWorld {
   }
   if(message.kind==='party-list'){this.party=applyNetworkParty(this.party,message);this.partyListRevision++;return true;}
   if(message.kind==='quickbar')return this.applyQuickbar(message);
-  if(message.kind==='module-info'){this.#retainedPositionArms.clear();this.module=structuredClone(message.module);return true;}
+  if(message.kind==='module-info'){this.#retainedPositionArms.clear();this.#clearAnimationReturns();this.module=structuredClone(message.module);return true;}
   if(message.kind==='module-time'){Object.assign(this.time,message.changes);return true;}
   if(message.kind==='area-weather'||message.kind==='area-wind'){
    const applied=message.kind==='area-weather'?applyAreaWeather(this,message):applyAreaWind(this,message);
@@ -193,7 +207,7 @@ export class NetworkWorld {
    for(const p of staged.rows){this.players.set(p.playerId,p);this.controls.set(p.playerId,p.objectId);}return true;
   }
    if(message.kind==='player-list-delete'){this.players.delete(message.playerId);this.controls.delete(message.playerId);this.playerAttitudes.delete(message.playerId);return true;}
-  if(message.kind==='client-area')this.#retainedPositionArms.clear();
+  if(message.kind==='client-area'){this.#retainedPositionArms.clear();this.#clearAnimationReturns();}
   if(message.kind==='object-updates'){
    const samePacketArea=consumeOrderedObjectUpdateMessage(message)&&this.areaId!==OBJECT_INVALID?this.areaId:null;
    return this.applyObjectUpdates(message.records,{complete:message.complete,[orderedObjectUpdateArea]:samePacketArea});
@@ -313,6 +327,133 @@ export class NetworkWorld {
   if(receipts!==null)this.#creatureReentries.delete(records);
   return receipts;
  }
+ #publishCreatureAdmissions(records,boundaries){
+  if(records===null)return;
+  const ownership=new Map();
+  for(const boundary of boundaries??[]){
+   const accepted=this.#clockLifecycle.acceptedBoundary(this,boundary);
+   if(accepted?.fact.operation==='create')ownership.set(accepted.fact.recordIndex,accepted.fact);
+  }
+  for(const [index,record] of records){
+   const actor=this.registry.get(record.id);
+   if(!actor)continue;
+   if(record.action==='delete'){
+    delete actor.nativeAddAnimation;
+    continue;
+   }
+   if(record.action==='create'){
+    const word=record.state?.animation;
+    if(!Number.isInteger(word)||word<0||word>0xffff){
+     delete actor.nativeAddAnimation;
+     this.#creatureAdmissionAppearance.delete(actor);
+     continue;
+    }
+    const fact=ownership.get(index), physicalToken=fact?.physicalToken??null;
+    const previous=this.#creatureAdmissionAppearance.get(actor);
+    // Only the witnessed native constructor supplies defaults. A retained
+    // creature may carry prior values only under the same physical token.
+    if(fact?.constructionCertified){
+     this.#creatureAdmissionAppearance.set(actor,{physicalToken,values:{appearance:0xffff,phenotype:0,gender:0xff}});
+    }else if(physicalToken===null||fact.ownership!=='retained'||previous?.physicalToken!==physicalToken){
+     this.#creatureAdmissionAppearance.set(actor,{physicalToken,values:{}});
+    }
+    actor.nativeAddAnimation={word,sequence:(actor.nativeAddAnimation?.sequence??0)+1};
+    continue;
+   }
+   const admission=actor.nativeAddAnimation, prior=this.#creatureAdmissionAppearance.get(actor);
+   if(!admission||!prior)continue;
+   const state=record.state;
+   if(!state)continue;
+   // P sets the early SetAppearance(0x40) bit for nonempty body-part data
+   // or a changed known appearance/phenotype/gender, before equipment D/As.
+   let full=(record.mask&0x100)!==0&&Array.isArray(state.bodyParts)&&state.bodyParts.length>0;
+   for(const [bit,key] of [[1,'appearance'],[2,'phenotype'],[4,'gender']]){
+    if(!(record.mask&bit)||!Number.isInteger(state[key]))continue;
+    if(Object.hasOwn(prior.values,key)&&prior.values[key]!==state[key])full=true;
+    prior.values[key]=state[key];
+   }
+   if(full)admission.fullBodyAppearance={sequence:(admission.fullBodyAppearance?.sequence??0)+1};
+  }
+ }
+ #eraseAnimationReturn(actor){
+  if(this.#animationReturnRows.delete(actor)){
+   delete actor.nativeAnimationReturn;
+   if(this.registry.get(actor.id)===actor)this.#trackRawObject(actor.id);
+  }
+ }
+ #clearAnimationReturns(){
+  this.#animationDepartures=new WeakMap();
+  for(const actor of this.#animationReturnRows.keys())this.#eraseAnimationReturn(actor);
+ }
+ #animationAppearanceChanged(record,actor){
+  // An authored full-body P retires the old playback binding even if the
+  // creature's network lifetime is retained. Unknown old identity is unsafe.
+  const state=record.state;
+  if(!state)return false;
+  if((record.mask&0x100)!==0&&Array.isArray(state.bodyParts)&&state.bodyParts.length>0)return true;
+  for(const [bit,key] of [[1,'appearance'],[2,'phenotype'],[4,'gender']])
+   if((record.mask&bit)!==0&&Number.isInteger(state[key])&&actor?.appearance?.[key]!==state[key])return true;
+  return false;
+ }
+ #publishAnimationReturns(steps,boundaries,transaction,areaId){
+  const serial=this.#clockLifecycle.acceptedOrderedSerial(this,transaction);
+  if(serial===null||areaId!==this.areaId){this.#clearAnimationReturns();return;}
+  if(steps===null)return;
+  const facts=new Map(),returns=new Map();
+  for(const boundary of boundaries){
+   const accepted=this.#clockLifecycle.acceptedBoundary(this,boundary);
+   if(accepted?.recordHistoryComplete)facts.set(accepted.fact.recordIndex,accepted);
+  }
+  for(const step of steps){
+   const {actor,record,index,wasRemoved,previousKnownLifetime,beforeArea}=step;
+   if(!actor||this.registry.get(record.id)!==actor)continue;
+   const departure=this.#animationDepartures.get(actor);
+   const historical=this.#animationReturnRows.get(actor);
+   returns.delete(actor);
+   this.#eraseAnimationReturn(actor);
+   this.#animationDepartures.delete(actor);
+   const accepted=facts.get(index),fact=accepted?.fact;
+   if(!fact||accepted.transaction!==serial||accepted.connection===null||fact.objectId!==actor.id||
+      fact.areaId!==areaId||beforeArea!==areaId||actor.areaId!==areaId)continue;
+   const sameDeparture=departure?.areaId===areaId&&departure.connection===accepted.connection&&departure.lifecycleEpoch===accepted.epoch;
+   if(fact.operation==='remove'){
+    if(wasRemoved){
+     // The first D supplies the delay. Repeated D is consumed by stock
+     // without restarting it and may have no current physical proof.
+     if(sameDeparture&&!fact.ownerAbsentCertified&&(fact.physicalToken===null||fact.physicalToken===departure.physicalToken))
+      this.#animationDepartures.set(actor,departure);
+    }else if(previousKnownLifetime!==null){
+     const certified=fact.ownership==='retained'&&accepted.constructionHistoryComplete&&fact.physicalToken!==null;
+     const chained=!fact.ownerAbsentCertified&&fact.ownership==='unknown'&&fact.physicalToken===null&&
+      historical?.knownLifetime===previousKnownLifetime&&historical.areaId===areaId&&
+      historical.connection===accepted.connection&&historical.lifecycleEpoch===accepted.epoch&&historical.createTransaction<serial;
+     // An ambiguous follow-up D may cite the last historical return only.
+     // The receiver must have actually reattached that rig on the cited A.
+     if(certified||chained)this.#animationDepartures.set(actor,{
+      version:1,source:'native-animation-return-v1',objectId:actor.id,areaId,connection:accepted.connection,
+      lifecycleEpoch:accepted.epoch,physicalToken:certified?fact.physicalToken:historical.physicalToken,previousKnownLifetime,
+      deletionFlag:fact.deletionFlag,removalTransaction:serial,removalRecordIndex:index,
+      previousReturnTransaction:certified?null:historical.createTransaction,
+      previousReturnRecordIndex:certified?null:historical.createRecordIndex
+     });
+    }
+    continue;
+   }
+   if(wasRemoved&&sameDeparture&&departure.removalTransaction<serial&&
+      (fact.ownership==='unknown'&&fact.physicalToken===null||
+       fact.ownership==='retained'&&fact.physicalToken===departure.physicalToken))
+    returns.set(actor,{...departure,createTransaction:serial,createRecordIndex:index});
+  }
+  for(const [actor,proof] of returns){
+   if(actor.replicationRemoved)continue;
+   const knownLifetime=this.entityDisclosures.token(actor);
+   if(knownLifetime===null||knownLifetime<=proof.previousKnownLifetime)continue;
+   // The token belongs to the historical D. The client still decides if
+   // that physical body survived, and nativeClockOwner remains unchanged.
+   actor.nativeAnimationReturn=Object.freeze({...proof,knownLifetime});
+   this.#animationReturnRows.set(actor,actor.nativeAnimationReturn);
+  }
+ }
  #publishObjectDisclosures(records,transaction){
   const rescues=this.#clockLifecycle.acceptedRescues(this,transaction);
   if(!rescues?.length){
@@ -399,6 +540,8 @@ export class NetworkWorld {
   const hasRetainedPositionArms=this.#retainedPositionArms.size>0;
   const staged=new Map(),actorNames=new Map(),events=[],inventories=structuredClone(this.inventories);let localObjectId=this.localObjectId;
   let creatureLoopEvents;
+  let creatureAdmissionRecords=null;
+  let animationLifecycle=null;
   let clockTracked=false,clockPrepared=false;
   const rejectClock=()=>{
    this.#scanRawObjects();
@@ -435,7 +578,15 @@ export class NetworkWorld {
      const externalOwner=privateOwner?.physicalCurrent&&privateOwner.presence==='live'?'live':canonical===null&&!alreadyStaged?'absent':'unknown';
      boundary={canonicalBefore:canonical,stagedProxy:proxy,externalOwner,areaId:record.state?.areaId??proxy?.areaId??this.areaId};
     }
-    return this.#clockLifecycle.observe(staged,record,index,boundary).packetRescue===true;
+    const lifecycle=this.#clockLifecycle.observe(staged,record,index,boundary);
+    if(boundary.canonicalBefore&&(lifecycle.lifecycle||boundary.areaId!==proxy?.areaId||
+       record.action==='appearance'&&(animationLifecycle!==null||this.#animationDepartures.has(boundary.canonicalBefore)||
+        this.#animationReturnRows.has(boundary.canonicalBefore))&&this.#animationAppearanceChanged(record,proxy))){
+     const wasRemoved=proxy?.replicationRemoved===true;
+     (animationLifecycle??=[]).push({actor:boundary.canonicalBefore,record,index,wasRemoved,beforeArea:proxy?.areaId,
+      previousKnownLifetime:record.action==='delete'&&!wasRemoved?this.entityDisclosures.existingToken(boundary.canonicalBefore):null});
+    }
+    return lifecycle.packetRescue===true;
    }catch{rejectClock();}
   };
   try{
@@ -505,6 +656,11 @@ export class NetworkWorld {
     const hadProxy=staged.has(record.id)||Boolean(this.registry.get(record.id));
     const o=object(record.id,record.objectType);
     const packetRescue=clockDeferred&&observeClock(record,clockIndex,o,hadProxy);
+    if(o.objectType===GAME_OBJECT_TYPE.creature&&(
+     record.action==='create'||record.action==='delete'||record.action==='appearance'&&!o.replicationRemoved&&(record.mask&0x107)!==0
+    )){
+     (creatureAdmissionRecords??=[]).push([clockIndex,record]);
+    }
     let retainedPositionStep=null;
     if(orderedArea!==null&&o.objectType===GAME_OBJECT_TYPE.creature&&
        (packetRescue||retainedPositionHistory?.has(o.id)||hasRetainedPositionArms&&this.#retainedPositionArms.has(o.id))&&
@@ -595,15 +751,19 @@ export class NetworkWorld {
      // Attack groups are delivered on every update, even when the base WORD
      // and speed FLOAT match the preceding round. Presentation consumes these
      // events; retaining a group as ordinary state would replay stale attacks.
-     if(o.objectType===GAME_OBJECT_TYPE.creature&&state.animation!==undefined){
+     const creature=o.objectType===GAME_OBJECT_TYPE.creature;
+     const replacements=creature?(state.animationReplacements??o.replicated.animationReplacements):undefined;
+     if(creature&&state.animation!==undefined){
       if(state.animationTime!==undefined)state.animationSpeed=state.animationTime;
       // Native A only discloses the initial animation WORD. Timed attack
       // groups belong to U/mask4; a newly visible attacking actor has none.
-      if(state.animation===9&&record.action!=='create'){events.push({action:'attack-animation',id:o.id,animation:9,speed:state.animationTime,records:networkAttackAnimationRecords(o.id,state.attacks)});delete state.attacks;}
-      else if(networkCastReleaseBase(state.animation)!==null&&state.cast)events.push({action:'cast-animation',id:o.id,animation:state.animation,record:networkCastAnimationRecord(state.cast)});
+      // Cues can arrive before the snapshot, which can also contain a later
+      // record's aliases. Include the exact table even before its first disclosure.
+      if(state.animation===9&&record.action!=='create'){events.push({action:'attack-animation',id:o.id,animation:9,speed:state.animationTime,records:networkAttackAnimationRecords(o.id,state.attacks),animationReplacements:structuredClone(replacements??[])});delete state.attacks;}
+      else if(networkCastReleaseBase(state.animation)!==null&&state.cast)events.push({action:'cast-animation',id:o.id,animation:state.animation,record:networkCastAnimationRecord(state.cast),animationReplacements:structuredClone(replacements??[])});
      }
-     if(o.objectType===GAME_OBJECT_TYPE.creature&&['position','orientation','facingTarget','animation','path','walkRate','runRate'].some(key=>state[key]!==undefined)){
-      const changes=Object.fromEntries(['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'].filter(key=>state[key]!==undefined).map(key=>[key,structuredClone(state[key])]));
+     if(creature&&['animationReplacements','position','orientation','facingTarget','animation','path','walkRate','runRate'].some(key=>state[key]!==undefined)){
+      const changes=Object.fromEntries(['animationReplacements','position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'].filter(key=>state[key]!==undefined).map(key=>[key,structuredClone(state[key])]));
       const event={action:'movement',id:o.id,created:record.action==='create',changes};
       events.push(event);
       if(retainedPositionStep)retainedPositionStep.movement=event;
@@ -639,7 +799,12 @@ export class NetworkWorld {
      if(value)this.#actorNameStates.set(canonical,immutableActorName(structuredClone(value)));else this.#actorNameStates.delete(canonical);
     }
    }
-   if(clockPrepared){const boundaries=this.#clockLifecycle.publish(staged);if(boundaries!==null)this.#clockLifecycleRecords.set(records,boundaries);else rejectClock();}
+   const boundaries=clockPrepared?this.#clockLifecycle.publish(staged):null;
+   if(clockPrepared){
+    if(boundaries!==null)this.#clockLifecycleRecords.set(records,boundaries);
+    else rejectClock();
+   }
+   this.#publishCreatureAdmissions(creatureAdmissionRecords,boundaries);
    this.#actorNameSequence=actorNameSequence;this.#actorNameHistoryComplete=historyComplete;
    this.inventories=inventories;this.presentationChanges=events;
    if(this.localObjectId!==localObjectId){
@@ -648,9 +813,10 @@ export class NetworkWorld {
    }
    this.localObjectId=localObjectId;
    for(const event of events)if(event.action==='inventory-owner-unavailable')this.onDiagnostic({code:'network.inventory-owner-unavailable',reason:'Native inventory GUI owner binding is unavailable',channel:event.channel});this.#publishObjectDisclosures(records,staged);
+   this.#publishAnimationReturns(animationLifecycle,boundaries,staged,orderedArea);
    this.#publishRetainedPositionMarks(records,staged,orderedArea,retainedPositionHistory,events);
    return true;
-  }catch(error){this.#retainedPositionArms.clear();if(clockTracked||clockPrepared)rejectClock();this.#actorNameHistoryComplete=false;this.onDiagnostic({code:'network.object-import-failed',reason:error.message});throw error;}
+  }catch(error){this.#retainedPositionArms.clear();this.#clearAnimationReturns();if(clockTracked||clockPrepared)rejectClock();this.#actorNameHistoryComplete=false;this.onDiagnostic({code:'network.object-import-failed',reason:error.message});throw error;}
  }
  snapshot(){return{areaId:this.areaId,localObjectId:this.localObjectId,entry:structuredClone(this.entry),time:{...this.time},objects:this.registry.objects.size,controls:[...this.controls].map(([playerId,objectId])=>({playerId,objectId}))};}
 }

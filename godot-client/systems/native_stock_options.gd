@@ -26,7 +26,6 @@ var option_sections: Array[Dictionary] = []
 var unavailable_editors: Dictionary = {}
 var client_search_extras: Array[Control] = []
 var host_requirement: Label
-var client_creature_shadow_caption: Label
 var search_query := ""
 var search_active := false
 var identity_request: Callable
@@ -62,11 +61,13 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	controls.host_pvp_mode.select(1)
 	controls.client_options.get_child(0).free()
 	preferences.content.reparent(controls.client_options, false)
+	var debug_sections: VBoxContainer = preferences.client_option_nodes.debug
+	debug_sections.get_child(0).free()
+	debug_sections.reparent(controls.debug_page, false)
 	for page in pages:
 		var rows: Array = []
 		collect_search_rows(page, rows)
 		searchable_pages.append(rows)
-	collect_client_search_rows(searchable_pages.back())
 	var search: LineEdit = controls.search
 	search.placeholder_text = "Search …"
 	search.text_submitted.connect(submit_search)
@@ -294,8 +295,10 @@ func setup_category_navigation() -> void:
 		page.follow_focus = true
 		var sections := page.get_child(0) as VBoxContainer
 		var rows := searchable_pages[index]
-		if sections == controls.client_options:
-			for client_section: VBoxContainer in preferences.sections.get_children():
+		if sections == controls.client_options or page == controls.debug_page:
+			var client_sections: VBoxContainer = preferences.sections if sections == controls.client_options else sections
+			collect_client_search_rows(rows, client_sections, categories.get_tab_title(index).to_lower())
+			for client_section: VBoxContainer in client_sections.get_children():
 				build_client_option_section(client_section, rows, heading_aliases)
 			continue
 		sections.add_theme_constant_override("separation", 6)
@@ -310,20 +313,20 @@ func setup_category_navigation() -> void:
 	categories.tab_changed.connect(category_changed)
 	sync_category_navigation()
 
-func build_client_option_section(column: VBoxContainer, rows: Array, aliases: Dictionary) -> void:
+func build_client_option_section(column: VBoxContainer, rows: Array, aliases: Dictionary, expanded := true) -> void:
 	var members := column.get_children().slice(1)
 	for index in members.size():
 		var subgroup := members[index] as VBoxContainer
-		if subgroup == null: continue
+		if subgroup == null or subgroup.get_child_count() == 0 or not subgroup.get_child(0) is Label: continue
 		subgroup.add_theme_constant_override("separation", column.get_theme_constant("separation"))
-		build_client_option_section(subgroup, rows, aliases)
+		build_client_option_section(subgroup, rows, aliases, column != preferences.client_option_nodes.enhancements)
 		var inset := MarginContainer.new()
 		inset.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inset.add_theme_constant_override("margin_left", CLIENT_SUBGROUP_INDENT)
 		column.add_child(inset)
 		subgroup.reparent(inset, false)
 		members[index] = inset
-	build_option_section(column.get_child(0), members, rows, aliases)
+	build_option_section(column.get_child(0), members, rows, aliases, expanded)
 
 func build_option_sections(column: VBoxContainer, rows: Array, aliases: Dictionary) -> void:
 	var heading: Label
@@ -339,7 +342,7 @@ func build_option_sections(column: VBoxContainer, rows: Array, aliases: Dictiona
 			members.append(child)
 	if heading != null: build_option_section(heading, members, rows, aliases)
 
-func build_option_section(heading: Label, members: Array, rows: Array, aliases: Dictionary) -> void:
+func build_option_section(heading: Label, members: Array, rows: Array, aliases: Dictionary, expanded := true) -> void:
 	var column := heading.get_parent() as VBoxContainer
 	var index := heading.get_index()
 	var button := Button.new()
@@ -361,7 +364,7 @@ func build_option_section(heading: Label, members: Array, rows: Array, aliases: 
 	column.add_child(body)
 	column.move_child(body, index + 1)
 	for member in members: member.reparent(body, false)
-	button.set_pressed_no_signal(true)
+	button.set_pressed_no_signal(expanded)
 	register_option_section(button, body, rows)
 
 func register_option_section(button: Button, body: Control, rows: Array) -> void:
@@ -673,8 +676,6 @@ func refresh_values() -> void:
 	controls.creature_shadow_detail.disabled = not detail_available
 	controls.creature_shadow_detail_reset.disabled = not detail_available
 	controls.creature_shadow_detail.tooltip_text = "" if detail_available else "Requires the stock creature shadow renderer for the current scene."
-	preferences.creature_shadow_select.disabled = not detail_available
-	preferences.creature_shadow_select.tooltip_text = controls.creature_shadow_detail.tooltip_text
 	var cast_all_available := preferences.stock_cast_all_shadow_types_available()
 	controls.stock_cast_all_shadow_types.disabled = not cast_all_available
 	controls.stock_cast_all_shadow_types_reset.disabled = not cast_all_available
@@ -808,8 +809,6 @@ func refresh_values() -> void:
 		var editor: Control = controls[field]
 		var unavailable: bool = not editor.editable if editor is SpinBox else editor.disabled
 		editor.get_parent().modulate = UNAVAILABLE_TINT if unavailable else Color.WHITE
-	if client_creature_shadow_caption != null:
-		client_creature_shadow_caption.modulate = UNAVAILABLE_TINT if not detail_available else Color.WHITE
 	refresh_vsync_status()
 	if visible and DisplayServer.get_name()!="headless" and not RenderingServer.frame_post_draw.is_connected(refresh_vsync_status):
 		RenderingServer.frame_post_draw.connect(refresh_vsync_status, CONNECT_ONE_SHOT)
@@ -922,16 +921,16 @@ func collect_search_rows(spec: Dictionary, rows: Array) -> void:
 	for child in spec.children:
 		collect_search_rows(child, rows)
 
-func collect_client_search_rows(rows: Array) -> void:
+func collect_client_search_rows(rows: Array, sections: VBoxContainer, category: String) -> void:
 	var widget_ids: Dictionary = {}
 	for id in preferences.client_option_nodes:
 		widget_ids[preferences.client_option_nodes[id]] = id
-	for section: VBoxContainer in preferences.sections.get_children():
-		collect_client_section_rows(section, rows, widget_ids, ["client options"])
+	for section: VBoxContainer in sections.get_children():
+		collect_client_section_rows(section, rows, widget_ids, [category])
 
 func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids: Dictionary, parent_fields: Array[String]) -> void:
 	var section_fields := parent_fields.duplicate()
-	section_fields.append(str(section.name).to_lower())
+	section_fields.append((section.get_child(0) as Label).text.to_lower())
 	var labels: Array[Label] = []
 	for child: Control in section.get_children().slice(1):
 		if child is VBoxContainer:
@@ -963,7 +962,6 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 				fields.append(widget_id.replace("_", " "))
 		if id == "inventory_background_select": fields.append("inventory background")
 		if id == "inventory_opacity_control": fields.append("inventory backdrop opacity")
-		if id == "creature_shadow_select" and not captions.is_empty(): client_creature_shadow_caption = captions.front()
 		for caption in captions:
 			fields.append(caption.text.to_lower())
 		var row := {"id": id, "control": child, "fields": fields, "captions": captions,

@@ -42,6 +42,27 @@ var _stop_generation:=0
 var _preview_request_at:=-INF
 var _completed_preview_serial:=-1
 var _forward_ready_at_us:=-1
+var _camera_controller: WeakRef
+var _last_camera_heading := -1
+
+func set_camera_controller(value: Node) -> void:
+	_set_camera_drive_heading(-1)
+	_camera_controller = weakref(value) if is_instance_valid(value) else null
+
+func _set_camera_drive_heading(heading: int) -> void:
+	if heading == _last_camera_heading: return
+	_last_camera_heading = heading
+	var controller = _camera_controller.get_ref() if _camera_controller != null else null
+	if is_instance_valid(controller): controller.set_camera_relative_drive(heading >= 0)
+
+func _camera_heading(send_due: bool) -> int:
+	if _camera_controller == null: return -1
+	var controller = _camera_controller.get_ref()
+	if not is_instance_valid(controller): return -1
+	if send_due: return controller.profile_steering_heading()
+	# The intermediate local preview uses the last sent camera direction.
+	return _last_camera_heading if _last_camera_heading >= 0 and controller.profile_steering_allowed() else -1
+
 func preview_token(flags: int=-1) -> Dictionary:
 	# Captured only during predict.call after the request serial is assigned.
 	var current:=context()
@@ -131,6 +152,7 @@ func enabled() -> bool:
 	return (not is_instance_valid(key_bindings) or not key_bindings.blocked()) and (not require_focus or get_window().has_focus()) and not (focus is LineEdit or focus is TextEdit)
 func stop(send_stop: bool=true) -> void:
 	_stop_generation+=1
+	_set_camera_drive_heading(-1)
 	var current:=context()
 	if (moving or last_flags!=0) and not current.is_empty() and str(current.identity)==owner_identity and end_prediction.is_valid(): end_prediction.call(current.id)
 	if moving and send_stop and not current.is_empty() and str(current.identity)==owner_identity:
@@ -163,6 +185,7 @@ func abort_mapped_translation(current: Dictionary) -> void:
 	minimum_serial=request_serial+1
 func retire_mapped_drive(current: Dictionary) -> void:
 	_stop_generation+=1
+	_set_camera_drive_heading(-1)
 	moving=false;last_flags=0;last_sent=-INF;preview_at=-INF
 	minimum_serial=request_serial+1
 	if end_prediction.is_valid(): end_prediction.call(int(current.id))
@@ -218,10 +241,9 @@ func update_input(now_ms: float=-1) -> void:
 	if not owner_identity.is_empty() and owner_identity!=str(current.identity): stats.stale_scopes+=1; stop(false); return
 	_update_input_scoped(current,now_ms)
 
-func _stock_ready_waypoint(current: Dictionary,flags: int,now_us: int) -> Variant:
+func _stock_ready_waypoint(current: Dictionary,flags: int,now_us: int,facing: Vector3) -> Variant:
 	if current.get("ready_waypoint_mode",0)!=2 or not ready_waypoint_ground.is_valid(): return null
 	var position: Vector3=current.state.position
-	var facing: Vector3=current.state.orientation
 	var offset: Vector3
 	if flags&1:
 		var elapsed:=now_us-_forward_ready_at_us
@@ -268,6 +290,7 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 	var state: Dictionary=current.state; var forward: Vector3=state.orientation
 	if send_due: last_sent=now
 	if turn_only:
+		_set_camera_drive_heading(-1)
 		if send_due:
 			if moving:
 				request(current,{"operation":"stop"}); stats.stop+=1
@@ -278,7 +301,8 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 			if not _input_scope_continues(current,stop_generation):return
 			if predict.is_valid(): predict.call(int(current.id),flags,-1)
 	else:
-		var heading:=int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
+		var camera_heading := _camera_heading(send_due)
+		var heading:=camera_heading if camera_heading>=0 else int(round(fposmod(atan2(forward.y,forward.x)*180.0/PI,360)*10))%3600
 		var position: Vector3=state.position
 		var sequence := -1
 		if reserve_stock_sequence.is_valid():
@@ -287,12 +311,14 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 			if not _input_scope_continues(current,stop_generation): return
 		var waypoint: Variant
 		if sequence >= 0 and current.get("ready_waypoint_mode",0)==2:
-			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)))
+			var ready_facing := DrivePreview.wire_facing(camera_heading) if camera_heading >= 0 else forward
+			waypoint=_stock_ready_waypoint(current,flags,int(round(now*1000.0)),ready_facing)
 			if not _input_scope_continues(current,stop_generation): return
 		if waypoint is Vector3:
 			request(current,{"operation":"ready-waypoint","position":[waypoint.x,waypoint.y,waypoint.z],"sequence":sequence})
 			if not _input_scope_continues(current,stop_generation): return
 			state.driveSequence=sequence
+			_set_camera_drive_heading(camera_heading)
 			moving=true
 			stats.ready_waypoints+=1
 			last_flags=flags; input_pending=false; preview_at=now
@@ -305,11 +331,13 @@ func _update_input_scoped(current: Dictionary,now_ms: float) -> void:
 		else:
 			# A local-only preview still supersedes its predecessor's worker.
 			request_serial += 1
-		if send_due: stats.drive+=1
+		if send_due:
+			_set_camera_drive_heading(camera_heading)
+			stats.drive+=1
 		stats.preview_ticks+=1; moving=true
 		if predict.is_valid():
 			_preview_request_at=now
-			var result: Dictionary=predict.call(int(current.id),flags,heading if send_due else -1)
+			var result: Dictionary=predict.call(int(current.id),flags,heading if send_due or camera_heading >= 0 else -1)
 			if not _input_scope_continues(current,stop_generation):return
 			if not result.is_empty() and not result.get("deferred",false):
 				stats.previews+=1

@@ -124,6 +124,38 @@ func collision_geometry(resource: String):
 	var geometry:=Geometry.new(); geometry.configure({"vertices":vertices,"indices":indices,"native_planes":planes,"native_surface_types":PackedInt32Array(source.materials)})
 	collision_meshes[resource]=geometry; return geometry
 func ready() -> bool: return done and stats.errors.is_empty() and not table.is_empty()
+func material_at(point: Vector3) -> int:
+	if closed or definition.is_empty(): return 0
+	var nwn_x := point.x
+	var nwn_y := -point.z
+	var width := int(definition.width)
+	var height_in_tiles := int(definition.height)
+	if not is_finite(nwn_x) or not is_finite(nwn_y) or nwn_x < 0.0 or nwn_y < 0.0 \
+			or nwn_x > width * 10.0 or nwn_y > height_in_tiles * 10.0:
+		return 0
+	# Stock 1407db100 uses GetTile's first inclusive interval on both axes.
+	var column := maxi(0, ceili(nwn_x / 10.0) - 1)
+	var row := maxi(0, ceili(nwn_y / 10.0) - 1)
+	var index := row * width + column
+	if column >= width or row >= height_in_tiles or index >= definition.tiles.size(): return 0
+	var tile: Dictionary = definition.tiles[index]
+	var mesh: Dictionary = meshes.get(tile.model, {})
+	if mesh.is_empty(): return 0
+	var origin := tile_origin(index)
+	var local := Surface.canonical([nwn_x - origin.x, nwn_y - origin.y], int(tile.orientation))
+	var vertices: Array = mesh.vertices
+	# 1402bedf0 takes the first containing physical face. Its surface material
+	# query has no height or walkability criterion.
+	for face_index in mesh.faces.size():
+		var face: Array = mesh.faces[face_index]
+		var a: Array = vertices[face[0]]
+		var b: Array = vertices[face[1]]
+		var c: Array = vertices[face[2]]
+		if Surface.edge(a, b, local[0], local[1]) >= 0.0 and Surface.edge(b, c, local[0], local[1]) >= 0.0 \
+				and Surface.edge(c, a, local[0], local[1]) >= 0.0:
+			return int(mesh.materials[face_index])
+	return 0
+
 func height(point: Vector3,previous: float) -> float:
 	if not ready(): return previous
 	stats.queries+=1

@@ -1,6 +1,8 @@
 // Presentation/admission coordinator. Never invents characters or evaluates rules.
 // Local keys are catalog identities, not filesystem paths accepted from Godot.
+import {createHash} from 'node:crypto';
 import {finiteResourceProgress,canCancelResources} from './resource-progress.mjs';
+
 // Public protocol/catalog metadata only; paths, credentials and vault internals
 // stay in this service. Fonts, class names, portraits and layout belong to Godot.
 export function lobbyChoice(row){
@@ -16,13 +18,21 @@ export function lobbyServerInfo(raw){
  if(typeof raw.extendedReceived==='boolean')result.extendedReceived=raw.extendedReceived;
  return result;
 }
+function characterProfile(endpoint,account,selected){
+ const address=typeof endpoint?.host==='string'?endpoint.host.trim().toLowerCase():'';
+ const port=endpoint?.port;
+ if(!address||!Number.isSafeInteger(port)||port<=0||port>65535||typeof account!=='string'||!account||typeof selected!=='string'||!selected)return '';
+ return createHash('sha256').update(JSON.stringify([address,port,account,selected])).digest('hex');
+}
+
 export class NativeLobby {
  constructor({listLocal,readLocal,connect,disconnect,save,publish,resolveName=async v=>v?.text??'',onSession=()=>{},inspectServer=async()=>null}){
   Object.assign(this,{listLocal,readLocal,connect,disconnect,save,publish,resolveName,onSession,inspectServer});
+  this.playingCharacterProfile='';
   this.connection=0;this.session=null;this.phase='menu';this.locals=new Map();this.servers=new Map();this.selected=null;this.preview=null;this.busy=false;this.error='';this.previewVersion=0;this.vaultId=null;this.transferring=false;this.portalDestinationConnection=null;
   this.players=new Map();this.pageIndex=0;this.pageVersion=0;this.pageError='';this.serverStatus=null;
  }
- snapshot(){return{localRefreshAck:this.localRefreshAck??null,previewAccountScope:this.previewAccountScope??'',phase:this.phase,busy:this.busy,creating:Boolean(this.creating),error:this.error,...(this.clientFailure?{clientFailure:structuredClone(this.clientFailure)}:{}),characterRejection:this.characterRejection??null,resourceProgress:this.resourceProgress??null,endpoint:this.endpoint??null,canCancelJoin:Boolean(this.joinWork||canCancelResources(this.session)||this.portalPending())&&!this.cancelling,connected:Boolean(this.session&&!this.session.closed),localAllowed:this.session?.localVaultAllowed===true,canJoin:!this.busy&&!this.transferring&&(!this.session||this.session.closed),canSelect:!this.creating&&!this.busy&&this.selectable(),canCreate:!this.creating&&!this.busy&&this.selectable()&&Boolean(this.session.resourceResult?.ready&&this.session.resolver),selected:this.selected,selectionAck:this.selectionAck??null,preview:this.preview,lobbyPage:this.pageIndex,canLobbyPages:Boolean(this.selectable()&&!this.creating&&!this.busy),players:[...this.players.values()],serverInfo:{...lobbyServerInfo(this.session?.serverInfo),...this.serverDetails,...(this.session&&!this.session.closed&&this.serverStatus!==null?{serverStatus:this.serverStatus}:{})},serverInfoPending:Boolean(this.infoController),pageError:this.pageError,choices:[...(this.session?.localVaultAllowed===true?this.locals.values():[]),...this.servers.values()].map(lobbyChoice)};}
+ snapshot(){return{localRefreshAck:this.localRefreshAck??null,previewAccountScope:this.previewAccountScope??'',portalCharacterProfile:this.phase==='playing'&&this.session?.characterConfirmed===true&&!this.session.closed&&this.selected===null?this.playingCharacterProfile:'',phase:this.phase,busy:this.busy,creating:Boolean(this.creating),error:this.error,...(this.clientFailure?{clientFailure:structuredClone(this.clientFailure)}:{}),characterRejection:this.characterRejection??null,resourceProgress:this.resourceProgress??null,endpoint:this.endpoint??null,canCancelJoin:Boolean(this.joinWork||canCancelResources(this.session)||this.portalPending())&&!this.cancelling,connected:Boolean(this.session&&!this.session.closed),localAllowed:this.session?.localVaultAllowed===true,canJoin:!this.busy&&!this.transferring&&(!this.session||this.session.closed),canSelect:!this.creating&&!this.busy&&this.selectable(),canCreate:!this.creating&&!this.busy&&this.selectable()&&Boolean(this.session.resourceResult?.ready&&this.session.resolver),selected:this.selected,selectionAck:this.selectionAck??null,preview:this.preview,lobbyPage:this.pageIndex,canLobbyPages:Boolean(this.selectable()&&!this.creating&&!this.busy),players:[...this.players.values()],serverInfo:{...lobbyServerInfo(this.session?.serverInfo),...this.serverDetails,...(this.session&&!this.session.closed&&this.serverStatus!==null?{serverStatus:this.serverStatus}:{})},serverInfoPending:Boolean(this.infoController),pageError:this.pageError,choices:[...(this.session?.localVaultAllowed===true?this.locals.values():[]),...this.servers.values()].map(lobbyChoice)};}
  emit(){if(this.selectionAck&&(this.selectionAck.connection!==this.connection||this.selectionAck.key!==this.selected))this.selectionAck=null;const message={kind:'lobby',connection:this.connection,state:this.snapshot()},key=JSON.stringify(message);if(key!==this.lastPublished){this.lastPublished=key;this.publish(message);}}
  selectable(){return !this.transferring&&this.session&&!this.session.closed&&['character-selection','character-rejected'].includes(this.session.phase)&&!this.session.characterSubmitted&&!this.session.characterUploaded&&!this.session.serverCharacterListPending;}
  portalPending(){return Boolean(this.transferring||this.session&&!this.session.closed&&this.session.phase==='transferring'&&this.session.portalTransfer?.pending);}
@@ -32,7 +42,7 @@ export class NativeLobby {
   this.connection++;this.portalDestinationConnection=this.connection;this.phase='transferring';this.transferring=true;this.busy=true;this.session=null;this.endpoint=endpoint;this.selected=this.preview=null;this.previewVersion++;this.servers.clear();this.vaultId=null;this.resourceProgress=null;this.error='';this.characterRejection=null;this.clientFailure=null;this.creating=false;this.emit();return this.connection;
  }
  portalConnected(session,connection){if(this.session!==session||this.connection!==connection)return;this.portalDestinationConnection=null;this.emit();}
- failPortal(connection,reason){if(this.connection!==connection)return;this.resetPages();this.portalDestinationConnection=null;this.transferring=false;this.busy=false;this.error=reason;this.phase='menu';this.session=null;this.resourceProgress=null;this.emit();}
+ failPortal(connection,reason){if(this.connection!==connection)return;this.resetPages();this.portalDestinationConnection=null;this.transferring=false;this.busy=false;this.error=reason;this.phase='menu';this.session=null;this.playingCharacterProfile='';this.resourceProgress=null;this.emit();}
  requireOwner(message){if(message.connection!==this.connection)throw Error('Character lobby belongs to an old connection');}
  resetPages(){this.pageVersion++;this.infoController?.abort();this.infoController=null;this.pageIndex=0;this.players.clear();this.serverDetails=null;this.pageError='';}
  async setPage(message){
@@ -57,7 +67,7 @@ export class NativeLobby {
  async join(message){
   this.requireOwner(message);if(this.busy||this.transferring||this.session&&!this.session.closed)throw Error('Disconnect the current session before joining');
   this.resetPages();
-  this.connection++;const connection=this.connection;this.previewAccountScope='';this.localRefreshAck=null;this.hiddenLocalRows=new Set();this.creating=false;this.busy=true;this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;this.phase='connecting';this.servers.clear();this.selected=this.preview=null;this.previewVersion++;this.vaultId=null;this.emit();
+  this.connection++;const connection=this.connection;this.previewAccountScope='';this.playingCharacterProfile='';this.localRefreshAck=null;this.hiddenLocalRows=new Set();this.creating=false;this.busy=true;this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;this.phase='connecting';this.servers.clear();this.selected=this.preview=null;this.previewVersion++;this.vaultId=null;this.emit();
   const controller=new AbortController();this.joinController=controller;
   const pending=Promise.resolve().then(async()=>{const locals=await this.listLocal();controller.signal.throwIfAborted();if(connection!==this.connection)return;this.locals=new Map(locals.map(row=>[row.key,row]));await this.connect(connection,message.details,{signal:controller.signal});});
   const aborted=new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(controller.signal.reason),{once:true}));
@@ -77,6 +87,11 @@ export class NativeLobby {
    if(!active())return;
    if(!['character-selection','character-rejected'].includes(state.phase)&&this.pageIndex!==0)this.resetPages();
    this.phase=state.closed&&session.portalHandoffReady?'transferring':state.phase;
+   // The portal owner carries the admitted character but clears the selection UI.
+   // Keep its original preference key across those transfers only.
+   if(!state.closed&&state.phase==='playing'&&session.characterConfirmed===true&&!this.playingCharacterProfile)
+    this.playingCharacterProfile=characterProfile(this.endpoint,this.previewAccountScope,this.selected);
+   if(state.phase==='character-rejected'||state.closed&&!session.portalHandoffReady)this.playingCharacterProfile='';
    if(state.phase==='transferring')this.transferring=true;
    if(state.phase==='playing'){if(this.transferring)this.busy=false;this.transferring=false;this.portalDestinationConnection=null;}
    else if(state.closed&&!session.portalHandoffReady){
@@ -174,6 +189,7 @@ export class NativeLobby {
  async leave(message){
   this.requireOwner(message);if(this.cancelling||typeof message.saveCharacter!=='boolean')throw Error('Invalid disconnect request');
   this.resetPages();
+  this.playingCharacterProfile='';
   const targetSession=this.session;this.cancelling=true;this.connection++;this.busy=true;this.phase='disconnecting';this.error='';this.characterRejection=null;this.clientFailure=null;this.resourceProgress=null;
   this.joinController?.abort(new Error('Connection cancelled'));this.joinController=null;this.joinWork=null;
   this.creating=false;this.previewVersion++;this.selected=this.preview=null;this.servers.clear();this.emit();

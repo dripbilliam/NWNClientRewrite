@@ -21,7 +21,21 @@ func prepare(message: Dictionary,table: Dictionary,quality: int=1) -> Dictionary
 	if id in [39,40]: warnings.append({"code":"visual.area-orientation-mode-pending"})
 	if id in [253,219]: warnings.append({"code":"visual.area-default-animation-pending"})
 	for column in ["SoundImpact","SoundDuration","SoundCessation"]: query.string[column]=Table.query(table,id,column,"string")
-	var resources: Dictionary={}; var model: Variant=null
-	if selected.found:
-		var name:=str(selected.value).to_lower(); resources[name]=true; model={"id":1,"resource":name}
-	return {"kind":"area-visual-definition","state":{"objectType":11,"position":message.position.map(func(value):return Phases.f32(float(value))),"since":{"day":0,"time":0},"elapsed58":0,"sound170":null,"retire178":0,"remaining17c":0,"visual180":id,"phase184":0,"retiring188":0,"suppressed18c":0,"instant190":1,"destroy194":1,"orient198":1 if orient.found and orient.value!=0 else 0,"detach19c":0,"skipRetirement1a0":0,"repeat1a4":0,"model":model,"destroyed":false},"resources":resources,"query":query,"warnings":warnings}
+	return _definition(id, message.position, str(selected.value) if selected.found else "",
+		1 if orient.found and orient.value != 0 else 0, query, warnings)
+
+static func direct_model(resource: String, position: Vector3) -> Dictionary:
+	# SpawnFootstepVisual 0x1407ff990 loads the SurfaceMat model directly.
+	# The signed visual row stays -1, so Impact never starts a 2DA sound.
+	if resource.is_empty() or resource.to_utf8_buffer().size() > 16 or not position.is_finite():
+		return {}
+	return _definition(-1, [position.x,-position.z,position.y], resource, 0, {"string":{}}, [])
+
+static func _definition(id: int, position: Array, resource: String, orient: int, query: Dictionary, warnings: Array) -> Dictionary:
+	var resources: Dictionary = {}
+	var model: Variant = null
+	if not resource.is_empty():
+		var name := resource.to_lower()
+		resources[name] = true
+		model = {"id":1,"resource":name}
+	return {"kind":"area-visual-definition","state":{"objectType":11,"position":position.map(func(value):return Phases.f32(float(value))),"since":{"day":0,"time":0},"elapsed58":0,"sound170":null,"retire178":0,"remaining17c":0,"visual180":id,"phase184":0,"retiring188":0,"suppressed18c":0,"instant190":1,"destroy194":1,"orient198":orient,"detach19c":0,"skipRetirement1a0":0,"repeat1a4":0,"model":model,"destroyed":false},"resources":resources,"query":query,"warnings":warnings}

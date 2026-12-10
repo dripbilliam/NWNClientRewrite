@@ -45,12 +45,26 @@ static func refresh(material, previous_generation: int = -1) -> void:
 			material.publish_native_opacity(alpha)
 			if changed(material,context,generation,local_revision): continue
 		else:
+			var addition: Vector3 = context.selected_emission
+			var outlined := false
+			if context.selection_style_mode != 0 or (enhanced and material.selection_outline_color != null):
+				var style: int = context.selection_style()
+				if enhanced and (style == 1 or material.selection_outline_color != null):
+					outlined = material.set_selection_outline(vector if style == 1 else null)
+					if changed(material,context,generation,local_revision):continue
+				if outlined:
+					context.selection_outline_drawn = true
+					vector = Vector3.ONE
+					addition = Vector3.ZERO
+				elif style == 2:
+					# Give the retained halo precedence over broad model tint.
+					vector = Vector3.ONE.lerp(vector, 0.25)
+					addition *= 0.25
 			material.albedo_color=Color(color.r*vector.x,color.g*vector.y,color.b*vector.z,alpha)
 			# Certify this write alone. Later synchronous writes must make the
 			# next fade step restore the complete authored tint.
 			albedo_revision += 1
 			if changed(material,context,generation,local_revision):continue
-			var addition: Vector3=context.selected_emission
 			var emission_enabled: bool = material.actor_part_emission_enabled or addition != Vector3.ZERO
 			if material.emission_enabled != emission_enabled: material.emission_enabled = emission_enabled
 			if changed(material,context,generation,local_revision):continue
@@ -74,6 +88,10 @@ static func refresh(material, previous_generation: int = -1) -> void:
 			if changed(material,context,generation,local_revision):continue
 			if material.transparency != transparency: material.transparency = transparency
 			if changed(material,context,generation,local_revision):continue
+			if enhanced and (outlined or material.selection_hull_pass != null):
+				material.update_selection_hull(context.selection_outline_hulls,
+					context.selection_outline_channel() if outlined else -1, alpha, draw)
+				if changed(material,context,generation,local_revision):continue
 			if material is StandardMaterial3D:
 				var depth: int = BaseMaterial3D.DEPTH_DRAW_DISABLED if blend else material.actor_base_depth_draw
 				if material.depth_draw_mode != depth: material.depth_draw_mode = depth

@@ -53,7 +53,9 @@ func current_row() -> Dictionary:
 func open_inventory(id: int,point: Vector2,powers_only: bool=false) -> void:
 	cancel()
 	selection={"entryId":id,"viewId":inventory.view_serial,"storeGeneration":inventory.store.get("generation",-1)}; lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
-	if current_row().is_empty(): cancel(); return
+	var row := current_row()
+	if row.is_empty(): cancel(); return
+	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))
 	inventory.ui.select_item(id); opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false)
 	history=[{"kind":"powers" if powers_only else "root"}]; refresh()
 func open_quickbar(id: int,point: Vector2,valid: Callable,clear_slot: Callable,binding: Dictionary={},texture: Texture2D=null) -> void:
@@ -61,11 +63,13 @@ func open_quickbar(id: int,point: Vector2,valid: Callable,clear_slot: Callable,b
 	cancel();quickbar_owned=true;quickbar_valid=valid;quickbar_clear=clear_slot;quickbar_binding=binding.duplicate(true);quickbar_texture=texture
 	selection={"entryId":id,"itemSnapshot":inventory.objects.get(id,{}).get("item",{}).duplicate(true),"equipmentOwnerSnapshot":inventory.objects.get(id,{}).get("equipmentOwnerId")};lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
 	if current_row().is_empty():cancel();return
+	wheel.set_drawer_context("quickbar:item")
 	opened.emit();wheel.open_at(point,id,Vector3.ZERO,false);history=[{"kind":"root"}];refresh()
 func open_trade(owner,id: int,point: Vector2) -> void:
 	cancel()
 	if not owner.active() or not owner.all_rows.has(id): return
 	trade=owner; selection={"entryId":id,"serial":int(owner.state.serial),"signature":owner.all_rows[id].signature}; lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
+	wheel.set_drawer_context("item:barter")
 	opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false); history=[{"kind":"root"}]; refresh()
 func context(row: Dictionary) -> Dictionary:
 	var source: Dictionary=inventory.objects.get(int(row.itemId),{}); var received_location: Variant=source.get("inventoryLocation");var location: Dictionary=received_location if received_location is Dictionary else {}; var base:=rules.row("baseitems",int(item().get("baseItem",-1)))

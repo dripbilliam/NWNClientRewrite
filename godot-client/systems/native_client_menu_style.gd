@@ -4,6 +4,7 @@ extends Node
 # checkbox and arrow artwork and Galahad font for flexible client settings.
 signal changed(value: Theme)
 const FONT:="fnt_galahad14"
+const Appearance = preload("res://systems/native_data/window_appearance.gd")
 const STOCK_OPTIONS_FONT := "ttf fnt_maintext 17"
 const STOCK_OPTIONS_FONT_SIZE := 17
 const STOCK_OPTIONS_THEME := &"stock_options_theme"
@@ -96,6 +97,23 @@ func entry_publication_step() -> Dictionary:
 	entry_publication_active=false;entry_publication_windows.clear()
 	changed.emit(current)
 	return {"done":true,"accepted":true}
+func set_window_appearance(values: Dictionary) -> void:
+	if closed or not is_inside_tree():
+		return
+	var settings := Appearance.clean(values)
+	var appearance: Dictionary = settings.windows if settings.enabled else {}
+	var tree := get_tree()
+	if tree.get_meta(Appearance.META, {}) == appearance:
+		return
+	if appearance.is_empty():
+		tree.remove_meta(Appearance.META)
+	else:
+		tree.set_meta(Appearance.META, appearance)
+	var base := for_tree(tree)
+	for window in tree.get_nodes_in_group("native_client_windows"):
+		if is_instance_valid(window) and window.get("layout_key") in Appearance.WINDOW_KEYS:
+			window.apply_native_theme(base)
+
 static func for_tree(tree: SceneTree) -> Theme:
 	return tree.get_meta("native_client_menu_theme") if tree!=null and tree.has_meta("native_client_menu_theme") else base_theme()
 static func flat(fill: Color,border: Color=Color.TRANSPARENT,padding: float=0) -> StyleBoxFlat:

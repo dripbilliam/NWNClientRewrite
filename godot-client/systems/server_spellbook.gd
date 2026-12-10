@@ -4,6 +4,8 @@ signal request(message: Dictionary)
 signal rendered
 const Images = preload("res://systems/runtime_image.gd")
 const Text = preload("res://systems/server_text.gd")
+const Enhancements = preload("res://systems/spellbook_enhancements.gd")
+const Loadouts = preload("res://systems/native_data/spellbook_loadouts.gd")
 class Slot:
 	extends "res://systems/spell_slot.gd"
 	var sticky_pickup:=false
@@ -94,6 +96,12 @@ var scrolls: Dictionary = {}
 var scroll_positions: Dictionary = {}
 var native_skin
 var pending_view: Dictionary={}
+var enhancements_enabled := false
+var enhancements_button: Button
+var quickcast_button: Button
+var enhancement_tools: Enhancements
+var loadouts := Loadouts.new()
+var search_jump: Dictionary = {}
 func _process(_delta: float) -> void:
 	if not wanted or pending_view.is_empty(): set_process(false); return
 	if not is_instance_valid(native_skin):
@@ -124,6 +132,10 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 		if not changing:
 			query({"metamagic": meta.get_item_id(index)}))
 	content.add_child(meta)
+	enhancements_button = action_button(content, "Spellbook Tools", open_enhancement_tools)
+	enhancements_button.visible = enhancements_enabled
+	quickcast_button = action_button(content, "Quickcast", func(): request.emit({"kind":"book-quickcast-open"}))
+	quickcast_button.hide()
 	lists = HBoxContainer.new()
 	content.add_child(lists)
 	family_box = VBoxContainer.new()
@@ -146,6 +158,50 @@ func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	resized.connect(_fit_above_quickbar)
 	reset()
 
+func set_spellbook_enhancements_enabled(enabled: bool) -> void:
+	enhancements_enabled = enabled
+	if is_instance_valid(enhancements_button): enhancements_button.visible = enabled
+	if not enabled:
+		loadouts.stop("Spellbook tools disabled.")
+		search_jump.clear()
+		if is_instance_valid(enhancement_tools): enhancement_tools.hide()
+
+func set_spellbook_loadout_identity(scope: String) -> void:
+	loadouts.set_identity(scope)
+	if enhancements_open(): request.emit({"kind":"book-tools-open"})
+
+func enhancements_open() -> bool:
+	return enhancements_enabled and is_instance_valid(enhancement_tools) and enhancement_tools.visible
+
+func open_enhancement_tools() -> void:
+	if not enhancements_enabled or not main_window_wanted() or state.is_empty(): return
+	if not is_instance_valid(enhancement_tools):
+		enhancement_tools = Enhancements.new()
+		add_child(enhancement_tools)
+		enhancement_tools.setup(settings_path)
+		enhancement_tools.request.connect(request.emit)
+	enhancement_tools.show()
+	enhancement_tools.move_to_front()
+	enhancement_tools._clamp()
+	enhancement_tools.search.grab_focus()
+	request.emit({"kind":"book-tools-open"})
+
+func _show_search_location() -> void:
+	if search_jump.is_empty(): return
+	if int(state.level) != int(search_jump.level) or int(state.classIndex) != int(search_jump.classIndex): return
+	for id in rows:
+		var row: Dictionary = rows[id]
+		if int(row.spellId) != int(search_jump.spellId) or int(row.slot) >= 0 or int(row.metamagic) != 0 or bool(row.domain) != bool(search_jump.domain):
+			continue
+		if not search_jump.family_path.is_empty() and not state.family.has(row): continue
+		var widget: Control = widgets[id]
+		var parent := widget.get_parent()
+		while parent != null and not parent is ScrollContainer: parent = parent.get_parent()
+		select_entry(id, true)
+		if parent is ScrollContainer: parent.ensure_control_visible.call_deferred(widget)
+		break
+	search_jump.clear()
+
 func _fit_above_quickbar() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready: return
 	# Growing a family panel should leave the docked drag destination visible.
@@ -164,6 +220,10 @@ func reset() -> void:
 	cancel_spell_drag()
 	wanted = false
 	_main_slot_retired = false
+	loadouts.stop()
+	loadouts.status = ""
+	search_jump.clear()
+	if is_instance_valid(enhancement_tools): enhancement_tools.hide()
 	pending_view.clear()
 	set_process(false)
 	view_id = -1
@@ -203,12 +263,17 @@ func close_main_slot() -> void:
 	# Stock overflow retires the book and leaves its independent memory panel.
 	# Keep the shared spell rows and view receipt live for that panel's inputs.
 	_main_slot_retired = true
+	loadouts.stop("Spellbook closed.")
+	if is_instance_valid(enhancement_tools): enhancement_tools.hide()
 	_hide_book_presentation()
 
 func close_book() -> void:
 	cancel_spell_drag()
 	wanted = false
 	_main_slot_retired = false
+	loadouts.stop("Spellbook closed.")
+	search_jump.clear()
+	if is_instance_valid(enhancement_tools): enhancement_tools.hide()
 	pending_view = {}
 	set_process(false)
 	_hide_book_presentation()
@@ -303,6 +368,7 @@ func present(message: Dictionary) -> void:
 		var icon_error: String=native_skin.view_icon_error(message)
 		if not icon_error.is_empty(): notice.text="Original spell icon unavailable: "+icon_error
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.render()
+	_show_search_location()
 	rendered.emit()
 
 func make_list(parent: Node, caption: String, entries: Array, height: float = 220) -> void:
@@ -336,7 +402,7 @@ func make_list(parent: Node, caption: String, entries: Array, height: float = 22
 		button.setup(str(row.label) + (" ›" if row.family else "") + ready_text + (" · waiting" if row.pending else ""), row.uses if int(row.spellId) >= 0 else null)
 		if row.canDrag and not row.pending:
 			button.payload = {"kind": "spell", "viewId": view_id, "entryId": id, "spellbookOwner":get_instance_id()}
-		button.current=func(): return wanted and view_id==owner_view and widgets.get(id)==button and not button.payload.is_empty()
+		button.current=func(): return wanted and not loadouts.active() and view_id==owner_view and widgets.get(id)==button and not button.payload.is_empty()
 		if button.prepared_slot:
 			# Stock clears a filled memory cell on release without travel.
 			# The server owns the new slot state after this request.
@@ -353,7 +419,7 @@ func make_list(parent: Node, caption: String, entries: Array, height: float = 22
 			if not row.family:
 				operation("book-activate"))
 		button.accepts = func(data):
-			if not wanted or view_id!=owner_view or widgets.get(id)!=button or data.get("kind")!="spell" or int(data.get("viewId",-2))!=owner_view:
+			if not wanted or loadouts.active() or view_id!=owner_view or widgets.get(id)!=button or data.get("kind")!="spell" or int(data.get("viewId",-2))!=owner_view:
 				return false
 			var source: Dictionary=rows.get(int(data.get("entryId",-1)),{})
 			return source.get("canDrag",false) and not source.get("pending",false) and not row.pending and int(source.classIndex)==int(row.classIndex) and int(source.level)==int(row.level) and int(row.get("slot",-1))>=0 and entries==state.get("memory",[])
@@ -372,6 +438,12 @@ func carries_spell() -> bool:
 		return false
 	var data: Variant=get_viewport().gui_get_drag_data()
 	return data is Dictionary and data.get("kind")=="spell" and data.get("spellbookOwner")==get_instance_id()
+
+func lock_loadout_actions() -> void:
+	cancel_spell_drag()
+	cast.disabled = true
+	memorize.disabled = true
+	clear.disabled = true
 
 func cancel_spell_drag() -> void:
 	if carries_spell():
@@ -415,9 +487,10 @@ func select_entry(id: int, restoring: bool = false) -> void:
 		details.clear()
 	selected_id = id
 	var row: Dictionary = rows[id]
-	cast.disabled = not row.canCast or row.family or row.pending
-	memorize.disabled = not state.prepared or int(row.spellId) < 0 or int(row.get("slot",-1))>=0 or row.pending
-	clear.disabled = int(row.spellId) < 0 or not state.memory.any(func(w): return int(w.entryId) == id) or row.pending
+	var applying := loadouts.active()
+	cast.disabled = applying or not row.canCast or row.family or row.pending
+	memorize.disabled = applying or not state.prepared or int(row.spellId) < 0 or int(row.get("slot",-1))>=0 or row.pending
+	clear.disabled = applying or int(row.spellId) < 0 or not state.memory.any(func(w): return int(w.entryId) == id) or row.pending
 	if not row.family or not restoring:
 		request.emit({"kind": "book-family" if row.family else "book-inspect", "viewId": view_id, "entryId": id})
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.select_entry()

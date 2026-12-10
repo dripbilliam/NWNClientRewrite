@@ -301,6 +301,12 @@ func _begin_ready_disclosure(id: int, record: Dictionary) -> bool:
 			initial_opacity = Alpha.word(Alpha.scalar(int(target)) * float(handoff))
 	_immediate(id,record,false,true,initial_opacity)
 	if _record_current(id,record) and record.revision == revision + 1:
+		if visual.get_meta("native_disclosure_retained_rig",false):
+			# The native visibility layer just took the carried opacity. End
+			# the renderer disclosure ramp so the two fades cannot multiply.
+			visual.start_renderer_disclosure_fade(1.0,1.0)
+			if not _record_current(id,record) or record.revision != revision + 1:
+				return true
 		_set_target(id,record,revealed)
 		if was_hidden and _record_current(id,record):_notify_tab_reveal_phase(id,record)
 	return true
@@ -314,9 +320,17 @@ func _start_disclosure_presentation(id: int,record: Dictionary,visual: Node3D) -
 		return false
 	var world: Node = _world.get_ref()
 	if visual.has_meta(GoreModel.UNLOADED) or visual.has_meta(GoreModel.PREPARED) \
-			or visual.has_meta(GoreModel.BODY_PARTS_REVISION) or visual.has_meta(GoreModel.REBUILD_REVISION) \
-			or GoreModel.body_parts_revision(world.desired[id].object) != 0:
+			or visual.has_meta(GoreModel.BODY_PARTS_REVISION) or visual.has_meta(GoreModel.REBUILD_REVISION):
 		return false
+	var source: Dictionary = world.desired[id].object
+	var body_revision := GoreModel.body_parts_revision(source)
+	if body_revision != 0:
+		# The first binding for a new disclosure can already contain a full
+		# body update. Programmed in-place replacements stay excluded above.
+		var admission: Variant = source.get("nativeAddAnimation")
+		var appearance: Variant = admission.get("fullBodyAppearance") if admission is Dictionary else null
+		if body_revision < 1 or not appearance is Dictionary or GoreModel.sequence(appearance.get("sequence")) < 1:
+			return false
 	var handoff: Variant = _disclosure_handoff(visual)
 	return handoff != null and visual.call(&"start_renderer_disclosure_fade",1.0,float(handoff)) is Tween
 
@@ -493,6 +507,13 @@ func stable_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
 		and not record.get("disclosure_fade_pending",false) \
 		and record.prior_query230 == 1 and record.fade.status == 1 and record.fade.desired == 1 \
 		and record.fade.opacity_word == Alpha.ONE_WORD and record.fade.expiry_enabled == 0
+
+func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> bool:
+	if not stable_actor_shell(id,lifetime,instance) or not _source_current(id,lifetime):
+		return false
+	# The fully revealed ordinary shell has a known one-to-zero alpha interval.
+	# An outstanding disclosure fade or nonzero hidden target needs its own state.
+	return instance.renderer_disclosure_opacity() == 1.0 and _target(id,_records[id],0) == 0
 
 func rebind_actor_shell(id: int, old_lifetime: Array, new_lifetime: Array, instance: Node3D) -> bool:
 	if not stable_actor_shell(id,old_lifetime,instance) or not _source_current(id,new_lifetime): return false

@@ -22,6 +22,7 @@ const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
 var stock_keyhole_base:=false
+var recover_invalid_visuals := false
 var environment_shadow_casters: EnvironmentShadowCasters
 var stock_model_lod_preferences: Callable
 var _stock_lod_requests: ModelLodRequests
@@ -554,6 +555,9 @@ func _queue_prepared_model(name: String,result: Dictionary) -> void:
 	priority_dirty=true
 func prepared_warnings(name: String,result: Dictionary) -> Array:
 	var warnings: Array=[]
+	for warning: Dictionary in result.get("rejected_decorative_textures", []):
+		warnings.append({"model":name, "texture":warning.texture, "reason":warning.reason,
+			"recovery":"Damaged opaque diffuse bitmap omitted; original mesh and material color retained"})
 	for texture_name in result.get("missing_textures",[]): warnings.append({"model":name,"texture":texture_name,"reason":"Original texture lookup was recorded as missing; material retained without a bitmap"})
 	for dependency in result.get("dependencies",[]):
 		if dependency.get("role")=="emitter" and dependency.get("missing",false): warnings.append({"model":name,"texture":dependency.name,"reason":"Original emitter bitmap is unavailable; geometry retained, no replacement bitmap supplied"})
@@ -590,8 +594,11 @@ func probe_ready_base_templates() -> void:
 			stats["base_template_probe_misses"]=int(stats.get("base_template_probe_misses",0))+1
 			remaining.append(value)
 	waiting=remaining
-func _model_options(animated: bool) -> Dictionary:
-	if not animated:return {"stock_static_gob_shadow":true} if StockGobShadow.prepares(pool) else {}
+func _model_options(animated: bool, allow_diffuse_recovery: bool = true) -> Dictionary:
+	if not animated:
+		var options := {"stock_static_gob_shadow":true} if StockGobShadow.prepares(pool) else {}
+		if recover_invalid_visuals and allow_diffuse_recovery: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
+		return options
 	var options: Dictionary={"relevant_tracks":true}
 	if StockGobShadow.prepares(pool):options.stock_dynamic_shadow_topology=true
 	return options
@@ -626,7 +633,7 @@ func _profile_process(_delta: float) -> void:
 		if not _entry_prop_upgrade_rows.is_empty():_entry_prop_upgrade_group_phase(name, "requesting_usec")
 		if _live_refill_alias_revision >= 0: _live_refill_model_options[name] = _model_options(animated)
 		var source_name := requested_model(name) if _stock_lod_requests!=null else name
-		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated)):
+		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated,false)):
 			stats.model_jobs+=1
 			continue
 		if not animated:
@@ -689,7 +696,8 @@ func _profile_process(_delta: float) -> void:
 				else:model_failed(name,str(pool.failure));queue=queue.filter(func(row):return row.model!=name)
 				continue
 			templates[name]=template
-			if reusable_static_group(name):base_templates.remember(name,Template.identity(entry.bundle,pool),prepared_warnings(name,entry.bundle))
+			if reusable_static_group(name) and not entry.bundle.has("rejected_decorative_textures"):
+				base_templates.remember(name,Template.identity(entry.bundle,pool),prepared_warnings(name,entry.bundle))
 			for feature in template.limitations:
 				if not stats.limitations.has(feature): stats.limitations.append(feature)
 		if not door and not placeable and entry.bundle.has("stock_model_lod"):

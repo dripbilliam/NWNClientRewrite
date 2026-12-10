@@ -3,6 +3,7 @@ const Timing=preload("res://systems/native_data/tooltip_timing.gd")
 const Preferences=preload("res://systems/native_data/tooltip_preferences.gd")
 const Managed=preload("res://systems/native_tooltip_control.gd")
 const StockSlider=preload("res://systems/native_option_slider.gd")
+const Appearance = preload("res://systems/native_data/window_appearance.gd")
 const META="native_tooltip_router"
 var policy:=Timing.new()
 var controllers: Dictionary={}
@@ -16,6 +17,7 @@ var captured_delay:=Preferences.DEFAULT_USEC
 var closed:=false
 var plain_enabled:=false
 var plain_pointer_down:=false
+var is_instant := false
 var plain_claims: Array[Control]=[]
 var plain_panel: PanelContainer
 var plain_label: Label
@@ -174,8 +176,16 @@ func note_entry() -> void: moved=true
 func _process(_delta: float) -> void:
 	if closed: return
 	var now:=Time.get_ticks_usec(); var delta:=now-last_tick; last_tick=now
-	if policy.saved!=Preferences.delay_usec: policy.configure(Preferences.delay_usec)
 	var next:=resolve(); var id:=owner_id(next)
+	var delay := Preferences.delay_usec
+	if get_tree().has_meta(Appearance.META):
+		var window_delay := Appearance.tool_delay(next.get("control"))
+		if window_delay >= 0:
+			delay = maxi(1, window_delay * 1000)
+	if policy.saved != delay:
+		policy.configure(delay)
+		if is_instant:
+			policy.delay = 1
 	# Repository882000 removes the current tooltip when the hovered item or
 	# its dirty presentation changes, while retaining the repository hit owner.
 	if not current.is_empty() and owner_id(current)==id and current.get("identity")!=next.get("identity"):
@@ -193,6 +203,7 @@ func _process(_delta: float) -> void:
 			controller.observe(next,float(maxi(0,now-started))/1000000.0,captured_delay)
 		else: controller.clear_observation()
 func instant_mode(enabled: bool) -> void:
+	is_instant = enabled
 	var info:=resolve(); apply_events(policy.instant(enabled,not displayed.is_empty(),owner_id(info),true,int(info.get("flags",0))),info)
 func trigger_tooltip() -> void:
 	var info:=resolve(); apply_events(policy.trigger(not displayed.is_empty(),owner_id(info),true,int(info.get("flags",0))),info)

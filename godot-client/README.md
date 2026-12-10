@@ -58,7 +58,13 @@ node .\scripts\create-dense-server-fixture.mjs
 
 Connect to `127.0.0.1:5123` in Multiplayer. `-Server` supplies the address without bypassing the menu. The script uses the pinned installation and writes under `runtime-logs/`.
 
-Use `-Action Status` and `-Action Stop` for its owned instance. Prepared variants are `-Showcase` (5133), `-SettingsHub` (5134), and `-NWSyncLab` (5136); retain the same variant switch for Start/Status/Stop. See [server configuration](../scripts/dense-performance-server.ps1).
+Use `-Action Status` and `-Action Stop` for the owned instance. `-Showcase` uses port 5133. `-SettingsHub` and `-NWSyncLab` both use the shared DensePerf hub on port 5134. See [server configuration](../scripts/dense-performance-server.ps1).
+
+From Dense Performance spawn, head west to the **NWSync Load Leyline** at `(47.5, 39.5)` or continue to the **Animation Test Room** at `(40.5, 39.5)`. The NWSync room requires the prepared hub module and matching local NWSync cache. To rebuild the prepared module, add the owned recording directory and installed SQLite cache with the generator flags `--capture` and `--nwsync-directory`.
+
+In `-SettingsHub`, take the **Settings Test Hub** portal from Dense Performance, then **Client Enhancement Gallery**. Eleven additional rooms cover inventory/loot, nearby interaction/context drawers, target selection, camera profiles and screenshots, chat tools, overhead captions, spellbook/Quickcast/buffs, quickbars and window appearance, outdoor audio, indoor audio, and visual accessibility. Each room has instructions, return travel and a reset viewpoint. Stations provide real server-created loot, NPC speech, a sample conversation, temporary buffs, positional sounds and area music changes. Change the corresponding **Client Options → Enhancements** settings yourself to compare them.
+
+Use a spellcaster with ready spells for the spellbook room and a second player for tells/player-caption interactions. Sample loot is added on demand; repeated use adds another batch. Existing graphics rooms and the dense load labs remain available. The generator `scripts/create-settings-hub-fixture.mjs --output=<unused-directory>/DensePerfHub.mod` builds and checks the expanded module against the prepared Showcase baseline. It refuses to overwrite different existing outputs; replace an owned server's module only while that server is stopped, keeping a backup.
 
 `join-local.ps1` is the guarded Prelude smoke harness on UDP 5121. Feature modes such as ActionCheck/CreationCheck require exclusive fixtures/credentials/runtime selections; they are not ordinary shortcuts.
 

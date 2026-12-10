@@ -66,6 +66,7 @@ func watch(world: Node3D, value: bool, scene: Node=null) -> void:
 		world.set_meta(ActorLegacy.MODULAR_WORLD_SCOPE,_epoch)
 	world.terrain.tile_published.connect(_tile_published)
 	world.terrain.finished.connect(_terrain_finished)
+	world.terrain.development_tile_reload_finished.connect(_terrain_reloaded)
 	world.instance_ready.connect(_content_admitted)
 	world.instance_removed.connect(_content_removed)
 	world.instance_state_changed.connect(_content_changed)
@@ -359,6 +360,8 @@ func _current_world():
 	return world if is_instance_valid(world) and world.generation==_epoch and not world.closed and not world.retiring else null
 
 func _terrain_finished(_report: Dictionary) -> void: refresh_scope()
+func _terrain_reloaded(_name: String, success: bool, _reason: String) -> void:
+	if success: refresh_scope()
 func _tile_published(index: int,instance: Node3D) -> void:
 	var world=_current_world()
 	if world==null:return

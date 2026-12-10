@@ -29,15 +29,34 @@ var stats:={"published":0,"stale":0,"native_only":true,"full_font_parity":false}
 func configure(source,cache_path: String) -> void:
 	_ttf_pixel_height_active=ttf_pixel_height_enabled
 	catalog=source; assets=Assets.new(); add_child(assets); assets.configure(source); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-func request(name: String) -> void:
-	if closed or name.is_empty() or fonts.has(name) or pending.has(name) or failed.has(name): return
+	add_to_group(&"native_development_font_owners")
+
+func refresh_development_font(source, resource: String, type: int) -> void:
+	if source != catalog or closed or type not in [3,2033,2073,2022,2074]: return
+	var used: Array = fonts.keys()
+	for name in failed:
+		if not used.has(name): used.append(name)
+	for name in pending:
+		if not used.has(name): used.append(name)
+	for spelling in used:
+		var parts := str(spelling).split(" ", false)
+		var requested := parts[1] if parts.size()==3 and parts[0]=="ttf" else str(spelling)
+		if requested.to_lower()!=resource or (parts.size()==3 and parts[0]=="ttf") != (type==2074): continue
+		for id in jobs.keys():
+			if jobs[id].name == spelling: jobs.erase(id)
+		pending.erase(spelling)
+		failed.erase(spelling)
+		request(str(spelling), true)
+
+func request(name: String, development: bool = false) -> void:
+	if closed or name.is_empty() or (fonts.has(name) and not development) or pending.has(name) or failed.has(name): return
 	var parts:=name.split(" ",false)
 	if parts.size()==3 and parts[0]=="ttf" and parts[2].is_valid_int() and int(parts[2])>0 and int(parts[2])<=512:
 		if not catalog.has_resource(parts[1],2074): fail(name,"Original explicit TTF font is unavailable"); return
-		pending[name]={"mode":"ttf","height":int(parts[2])}; job(name,parts[1],2074,"font-v1","ttf"); return
+		pending[name]={"mode":"ttf","height":int(parts[2]),"development":development}; job(name,parts[1],2074,"font-v1","ttf"); return
 	var location: Dictionary=catalog.raster_location(name)
 	if not catalog.has_resource(name,2022) or location.is_empty(): fail(name,"Original bitmap-font metadata or atlas is unavailable"); return
-	pending[name]={"mode":"bitmap"}
+	pending[name]={"mode":"bitmap","development":development}
 	job(name,name,2022,"bitmap-font-v1","metrics")
 	if not failed.has(name): job(name,name,int(location.type),"raster","atlas")
 func job(name: String,resource: String,type: int,decoder: String,kind: String) -> void:
@@ -67,18 +86,40 @@ func prepared(id: int,result: Dictionary) -> void:
 	if not str(result.get("error","")).is_empty(): fail(name,str(result.error)); return
 	if job.kind=="ttf":
 		var font: FontFile
+		var height := int(pending[name].height)
+		var previous: FontFile = fonts.get(name) if pending[name].get("development", false) else null
 		if _ttf_pixel_height_active:
 			_ttf_pixel_height_diagnostics.attempted+=1
-			var candidate:=TtfHeight.make(result.value.data,int(pending[name].height))
+			var candidate := TtfHeight.make(result.value.data, height, 0.0, previous)
 			if candidate.success:
 				font=candidate.font; _ttf_pixel_height_diagnostics.published+=1
 			else:
 				var source_hash:=HashingContext.new(); source_hash.start(HashingContext.HASH_SHA256); source_hash.update(result.value.data)
+				var reason := str(candidate.get("error", "Unsupported font adaptation"))
 				_ttf_pixel_height_diagnostics.fallbacks+=1
-				_ttf_pixel_height_diagnostics.last_fallback={"resource":name.substr(0,256),"height":int(pending[name].height),"source_sha256":source_hash.finish().hex_encode(),"reason":str(candidate.get("error","Unsupported font adaptation")).substr(0,256)}
-		if font==null:
-			font=FontFile.new(); font.data=result.value.data; font.allow_system_fallback=false; font.generate_mipmaps=false; font.multichannel_signed_distance_field=false
-		fonts[name]=font; metrics[name]={"height":pending[name].height,"mode":"ttf"}; publish(name); return
+				_ttf_pixel_height_diagnostics.last_fallback={"resource":name.substr(0,256),"height":height,"source_sha256":source_hash.finish().hex_encode(),"reason":reason.substr(0,256)}
+				if previous != null:
+					fail(name, reason)
+					return
+		if font == null:
+			font = FontFile.new()
+			font.data = result.value.data
+			font.allow_system_fallback = false
+			font.generate_mipmaps = false
+			font.multichannel_signed_distance_field = false
+			if previous != null:
+				if font.get_height(height) <= 0.0:
+					fail(name, "The replacement font cannot be opened")
+					return
+				var signals_were_blocked := previous.is_blocking_signals()
+				previous.set_block_signals(true)
+				previous.clear_cache()
+				previous.data = font.data
+				previous.set_block_signals(signals_were_blocked)
+				# Also invalidate previously shaped strings using this face.
+				previous.set_fallbacks(previous.get_fallbacks())
+				font = previous
+		fonts[name]=font; metrics[name]={"height":height,"mode":"ttf"}; publish(name); return
 	pending[name][str(job.kind)]=result.value
 	if pending[name].has("metrics") and pending[name].has("atlas"):
 		var data: Dictionary=pending[name].metrics; var atlas: Dictionary=pending[name].atlas
@@ -90,16 +131,36 @@ func prepared(id: int,result: Dictionary) -> void:
 		image.flip_y()
 		var parser:=Metrics.new(); var glyphs:=parser.glyphs(data,image.get_width(),image.get_height())
 		if not parser.failure.is_empty(): fail(name,parser.failure); return
-		var height:=maxi(1,roundi(float(data.height))); var size:=Vector2i(height,0); var font:=FontFile.new()
-		font.font_name=name; font.fixed_size=height; font.fixed_size_scale_mode=TextServer.FIXED_SIZE_SCALE_DISABLE; font.allow_system_fallback=false; font.generate_mipmaps=false; font.multichannel_signed_distance_field=false; font.modulate_color_glyphs=true
-		font.antialiasing=TextServer.FONT_ANTIALIASING_NONE; font.subpixel_positioning=TextServer.SUBPIXEL_POSITIONING_DISABLED; font.hinting=TextServer.HINTING_NONE
-		font.set_cache_ascent(0,height,float(data.baseline)); font.set_cache_descent(0,height,float(data.height)-float(data.baseline)); font.set_cache_scale(0,height,1.0); font.set_texture_image(0,size,0,image)
-		var legacy_map: Array=TextEncoding.codepage_table(TextEncoding.legacy_codepage).get("single",[])
-		for byte in maxi(256,glyphs.size()):
-			var code: int=legacy_map[byte] if byte<legacy_map.size() else Binary.CP1252_HIGH[byte-128] if byte>=128 and byte<160 else byte
-			var glyph: Dictionary=glyphs[byte if byte<glyphs.size() else 0]
-			font.set_glyph_advance(0,height,code,Vector2(float(glyph.advance),0)); font.set_glyph_offset(0,size,code,Vector2(0,-float(data.baseline)-float(data.spacing_b))); font.set_glyph_size(0,size,code,glyph.size); font.set_glyph_uv_rect(0,size,code,glyph.rect); font.set_glyph_texture_idx(0,size,code,0)
+		var previous: FontFile = fonts.get(name) if pending[name].get("development", false) else null
+		var font := previous if previous != null else FontFile.new()
+		_populate_bitmap_font(font, name, data, glyphs, image)
+		if previous != null:
+			# Already-displayed text can hold a separate outline font.
+			for key in bitmap_shadow_fonts.keys():
+				if key[0] != font: continue
+				var variant: FontFile = bitmap_shadow_fonts[key]
+				if variant == font:
+					bitmap_shadow_fonts.erase(key)
+					continue
+				_populate_bitmap_font(variant, name, data, glyphs, image)
+				make_bitmap_shadow_font(font, key[1], variant)
+				variant.set_fallbacks(variant.get_fallbacks())
+			font.set_fallbacks(font.get_fallbacks())
 		fonts[name]=font; metrics[name]=data.duplicate(); metrics[name].mode="bitmap"; publish(name)
+
+static func _populate_bitmap_font(font: FontFile, name: String, data: Dictionary, glyphs: Array, image: Image) -> void:
+	var height := maxi(1, roundi(float(data.height)))
+	var size := Vector2i(height, 0)
+	if font.get_cache_count() > 0: font.clear_size_cache(0)
+	font.font_name=name; font.fixed_size=height; font.fixed_size_scale_mode=TextServer.FIXED_SIZE_SCALE_DISABLE; font.allow_system_fallback=false; font.generate_mipmaps=false; font.multichannel_signed_distance_field=false; font.modulate_color_glyphs=true
+	font.antialiasing=TextServer.FONT_ANTIALIASING_NONE; font.subpixel_positioning=TextServer.SUBPIXEL_POSITIONING_DISABLED; font.hinting=TextServer.HINTING_NONE
+	font.set_cache_ascent(0,height,float(data.baseline)); font.set_cache_descent(0,height,float(data.height)-float(data.baseline)); font.set_cache_scale(0,height,1.0); font.set_texture_image(0,size,0,image)
+	var legacy_map: Array=TextEncoding.codepage_table(TextEncoding.legacy_codepage).get("single",[])
+	for byte in maxi(256,glyphs.size()):
+		var code: int=legacy_map[byte] if byte<legacy_map.size() else Binary.CP1252_HIGH[byte-128] if byte>=128 and byte<160 else byte
+		var glyph: Dictionary=glyphs[byte if byte<glyphs.size() else 0]
+		font.set_glyph_advance(0,height,code,Vector2(float(glyph.advance),0)); font.set_glyph_offset(0,size,code,Vector2(0,-float(data.baseline)-float(data.spacing_b))); font.set_glyph_size(0,size,code,glyph.size); font.set_glyph_uv_rect(0,size,code,glyph.rect); font.set_glyph_texture_idx(0,size,code,0)
+
 func publish(name: String) -> void:
 	pending.erase(name); stats.published+=1
 	for id in bindings.keys():
@@ -202,7 +263,7 @@ func style_text_shadow(label: Control, enabled: bool, thickness: int) -> void:
 	for key in font_keys:
 		if label.get_theme_font(key) != font: label.add_theme_font_override(key, font)
 
-static func make_bitmap_shadow_font(original: FontFile, radius: int) -> FontFile:
+static func make_bitmap_shadow_font(original: FontFile, radius: int, destination: FontFile = null) -> FontFile:
 	var base_size := Vector2i(original.fixed_size, 0)
 	var source := original.get_texture_image(0, base_size, 0)
 	if source == null or source.is_empty(): return original
@@ -222,7 +283,7 @@ static func make_bitmap_shadow_font(original: FontFile, radius: int) -> FontFile
 	var atlas_size := cell * Vector2i(columns, ceili(float(glyphs.size()) / columns))
 	if atlas_size.x > 4096 or atlas_size.y > 4096: return original
 	var atlas := Image.create_empty(atlas_size.x, atlas_size.y, false, source.get_format())
-	var font := original.duplicate() as FontFile
+	var font := destination if destination != null else original.duplicate() as FontFile
 	# Fixed-size bitmap fonts use one outline cache per font. Keep each expanded
 	# atlas on a separate copy so ordinary controls still use the original.
 	var outline_size := Vector2i(base_size.x, 1)

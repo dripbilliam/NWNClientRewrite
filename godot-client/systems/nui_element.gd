@@ -1,5 +1,6 @@
 extends Control
 const Canvas = preload("res://systems/nui_canvas.gd")
+const ScrollPolicy = preload("res://systems/native_data/nui_scroll_policy.gd")
 var manager
 var window_id := -1
 var control_id := -1
@@ -23,6 +24,13 @@ var applying := false
 var retired := false
 var request_range_key := ""
 var text_revision := 0
+var smooth_tween: Tween
+var smooth_bar: ScrollBar
+var smooth_goal := 0.0
+var smoothing_write := false
+var saved_anchor := -1.0
+var row_layout_dirty := true
+var row_layout_span := Vector2(-1.0, -1.0)
 
 func configure(owner, window: int, row: Dictionary) -> void:
 	manager = owner; window_id = window; control_id = int(row.controlId); kind = str(row.type); spec = row
@@ -30,8 +38,10 @@ func configure(owner, window: int, row: Dictionary) -> void:
 	background = Canvas.new(); background.element = self; background.order = -1; add_child(background)
 	if kind in ["list", "group"]:
 		scroll = ScrollContainer.new(); add_child(scroll); holder = Control.new(); scroll.add_child(holder)
-		scroll.get_v_scroll_bar().value_changed.connect(func(_v): request_range())
-		scroll.get_h_scroll_bar().value_changed.connect(func(_v): request_range())
+		scroll.get_v_scroll_bar().value_changed.connect(_scroll_moved)
+		scroll.get_h_scroll_bar().value_changed.connect(_scroll_moved)
+		scroll.get_v_scroll_bar().visibility_changed.connect(_scrollbar_visibility_changed)
+		scroll.get_h_scroll_bar().visibility_changed.connect(_scrollbar_visibility_changed)
 	else: holder = Control.new(); holder.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(holder)
 	match kind:
 		"button", "button_image", "button_select":
@@ -69,6 +79,7 @@ func dismiss_popup() -> void:
 	if popup != null and popup.visible: popup.hide()
 func retire() -> void:
 	retired = true; dismiss_popup()
+	_stop_smoothing()
 func popup_blocks_pointer(point: Vector2) -> bool:
 	if popup == null or not popup.visible or retired: return false
 	var screen_point := get_viewport().get_screen_transform() * point
@@ -109,6 +120,15 @@ func pointer(input: InputEvent, source: Control) -> void:
 		background.queue_redraw(); foreground.queue_redraw()
 
 func apply(row: Dictionary) -> void:
+	var previous_height := float(values.get("row_height", 0.0))
+	var next_height := float(row.values.get("row_height", 0.0))
+	if _virtual_list() and row.values.get("virtual_window", false) and previous_height > 0.0 and next_height > 0.0 and previous_height != next_height:
+		var current_anchor := saved_anchor if saved_anchor >= 0.0 else float(scroll.scroll_vertical)
+		saved_anchor = current_anchor / previous_height * next_height
+		_stop_smoothing()
+		if not scroll.sort_children.is_connected(_restore_anchor):
+			scroll.sort_children.connect(_restore_anchor, CONNECT_ONE_SHOT)
+		scroll.queue_sort()
 	applying = true; spec = row; values = row.values.duplicate(true)
 	visible = bool(values.get("visible", true)); tooltip_text = str(values.get("tooltip", "")); mouse_filter = Control.MOUSE_FILTER_STOP if manager.accepts(window_id) else Control.MOUSE_FILTER_IGNORE
 	if not visible or not values.get("enabled", true) or not manager.accepts(window_id): dismiss_popup()
@@ -166,6 +186,7 @@ func apply(row: Dictionary) -> void:
 		var bars := int(values.get("scrollbars", 4))
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS if bars in [1, 3] else (ScrollContainer.SCROLL_MODE_AUTO if bars == 4 else ScrollContainer.SCROLL_MODE_DISABLED)
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS if bars in [2, 3] else (ScrollContainer.SCROLL_MODE_AUTO if bars == 4 else ScrollContainer.SCROLL_MODE_DISABLED)
+		update_scrolling()
 	background.queue_redraw(); foreground.queue_redraw(); applying = false; layout(); queue_redraw()
 
 func options() -> void:
@@ -182,6 +203,9 @@ func options() -> void:
 	foreground.move_to_front()
 
 func children_changed(children: Array) -> void:
+	if _virtual_list() and children == logical_children:
+		return
+	row_layout_dirty = true
 	logical_children = children
 	for child in children:
 		if child.get_parent() != holder:
@@ -215,6 +239,14 @@ func layout() -> void:
 	else: holder.position = Vector2.ONE * pad; holder.size = available
 	if kind == "list":
 		var row_height := maxf(1, float(values.get("row_height", 25))); holder.custom_minimum_size = Vector2(maxf(0, available.x - (scroll.get_v_scroll_bar().size.x if scroll.get_v_scroll_bar().visible else 0)), int(values.get("row_count", 0)) * row_height)
+		if _virtual_list():
+			var span := Vector2(holder.custom_minimum_size.x, row_height)
+			if not row_layout_dirty and row_layout_span == span:
+				request_range()
+				return
+			row_layout_dirty = false
+			row_layout_span = span
+			manager.statistics.virtual_list_layouts += 1
 		var rows := {}
 		for child in logical_children:
 			var row := int(child.spec.get("cell", {}).get("row", 0)); if not rows.has(row): rows[row] = []
@@ -246,13 +278,142 @@ func layout() -> void:
 			cursor += extent + 2 * margin + 4
 	foreground.queue_redraw(); background.queue_redraw()
 
+func _virtual_list() -> bool:
+	return kind == "list" and manager.virtual_rows and values.get("virtual_window", false)
+
+func _scrollbar_visibility_changed() -> void:
+	if _virtual_list() and not retired:
+		layout()
+
+func _restore_anchor() -> void:
+	if retired or saved_anchor < 0.0:
+		return
+	var anchor := saved_anchor
+	saved_anchor = -1.0
+	scroll.scroll_vertical = roundi(anchor)
+	request_range()
+
+func _scroll_moved(_value: float) -> void:
+	if not smoothing_write:
+		_stop_smoothing()
+	request_range()
+
+func update_scrolling() -> void:
+	if scroll == null:
+		return
+	var enabled: bool = manager.smooth_scroll and manager.accepts(window_id) and values.get("enabled", true) and values.get("visible", true)
+	var record: Variant = manager.windows.get(window_id)
+	if is_instance_valid(record) and record.state.get("collapsed", false):
+		enabled = false
+	if enabled:
+		if not scroll.gui_input.is_connected(_wheel_input):
+			scroll.gui_input.connect(_wheel_input)
+	else:
+		_stop_smoothing()
+		if scroll.gui_input.is_connected(_wheel_input):
+			scroll.gui_input.disconnect(_wheel_input)
+	for bar in [scroll.get_v_scroll_bar(), scroll.get_h_scroll_bar()]:
+		var handler := _bar_input.bind(bar)
+		if enabled and not bar.gui_input.is_connected(handler):
+			bar.gui_input.connect(handler)
+		elif not enabled and bar.gui_input.is_connected(handler):
+			bar.gui_input.disconnect(handler)
+	scroll.follow_focus = manager.clear_scrollbars
+	scroll.get_v_scroll_bar().custom_step = float(values.get("row_height", 25)) if manager.clear_scrollbars and kind == "list" else -1.0
+
+func _bar_input(input: InputEvent, bar: ScrollBar) -> void:
+	if not input is InputEventMouseButton or not input.pressed:
+		return
+	var direction := ScrollPolicy.wheel_direction(input.button_index)
+	if direction.y != 0 and is_finite(input.factor) and input.factor > 0.0 and bar.page > 0.0:
+		_wheel_motion(bar, direction.y, input.factor)
+		bar.accept_event()
+	elif direction == Vector2i.ZERO:
+		# Thumb and arrow presses take over immediately, using native input.
+		_stop_smoothing()
+
+func _stop_smoothing() -> void:
+	if is_instance_valid(smooth_tween):
+		smooth_tween.kill()
+	smooth_bar = null
+
+func _wheel_input(input: InputEvent) -> void:
+	if not input is InputEventMouseButton or not input.pressed or input.device == InputEvent.DEVICE_ID_EMULATION or not is_finite(input.factor) or input.factor <= 0.0:
+		return
+	var direction := ScrollPolicy.wheel_direction(input.button_index)
+	if direction == Vector2i.ZERO:
+		return
+	var horizontal := scroll.get_h_scroll_bar()
+	var vertical := scroll.get_v_scroll_bar()
+	var horizontal_enabled := scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	var vertical_enabled := scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	var swap_axes: bool = scroll.scroll_horizontal_by_default != input.shift_pressed
+	var bar: ScrollBar
+	if direction.y != 0:
+		var vertical_hidden := not vertical.visible and scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		bar = horizontal if (horizontal_enabled and swap_axes) or vertical_hidden else (vertical if vertical_enabled else null)
+	else:
+		var horizontal_hidden := not horizontal.visible and scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		bar = vertical if (vertical_enabled and swap_axes) or horizontal_hidden else (horizontal if horizontal_enabled else null)
+	if _wheel_motion(bar, direction.y if direction.y != 0 else direction.x, input.factor):
+		scroll.accept_event()
+
+func _wheel_motion(bar: ScrollBar, direction: int, factor: float) -> bool:
+	if bar == null:
+		return false
+	var current := smooth_goal if smooth_bar == bar else bar.value
+	var next := ScrollPolicy.target(bar, current, direction, factor)
+	if is_equal_approx(current, next):
+		return smooth_bar == bar and not is_equal_approx(bar.value, next)
+	_stop_smoothing()
+	smooth_bar = bar
+	smooth_goal = next
+	smooth_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	smooth_tween.tween_method(_animate_scroll.bind(bar), bar.value, next, 0.15)
+	smooth_tween.finished.connect(func(): smooth_bar = null)
+	return true
+
+func _animate_scroll(value: float, bar: ScrollBar) -> void:
+	if retired or not is_instance_valid(bar):
+		return
+	smoothing_write = true
+	bar.value = value
+	smoothing_write = false
+
 func request_range() -> void:
-	if kind != "list" or scroll == null or retired: return
-	var height := maxf(1, float(values.get("row_height", 25))); var count := int(values.get("row_count", 0)); var start := maxi(0, floori(scroll.scroll_vertical / height) - 3); var wanted := mini(count, start + clampi(ceili(scroll.size.y / height) + 7, 1, 4096))
-	if start >= int(values.get("first", 0)) and wanted <= int(values.get("last", 0)): return
-	var key := str(start) + "/" + str(wanted - start)
-	if key == request_range_key or wanted <= start: return
-	request_range_key = key; manager.request.emit({"kind": "nui-input", "windowId": window_id, "controlId": control_id, "operation": "range", "start": start, "count": wanted - start})
+	if kind != "list" or scroll == null or retired:
+		return
+	var height := maxf(1.0, float(values.get("row_height", 25)))
+	var count := int(values.get("row_count", 0))
+	var first := int(values.get("first", 0))
+	var last := int(values.get("last", 0))
+	if _virtual_list():
+		if not is_visible_in_tree() or not manager.accepts(window_id) or scroll.size.y <= 0.0 or saved_anchor >= 0.0:
+			return
+		var horizontal := scroll.get_h_scroll_bar()
+		var extent := scroll.size.y - (horizontal.size.y if horizontal.visible else 0.0)
+		var visible_rows := ScrollPolicy.visible_range(scroll.scroll_vertical, extent, height, count, 0)
+		var desired := ScrollPolicy.visible_range(scroll.scroll_vertical, extent, height, count)
+		# Keep one preloaded row where possible, without reprojecting for each
+		# pixel of movement. Request a smaller view after a material resize.
+		var covered := maxi(0, visible_rows.x - 1) >= first and mini(count, visible_rows.y + 1) <= last
+		if covered and last - first <= desired.y - desired.x + 4:
+			return
+		_request_rows(desired.x, desired.y)
+		return
+	var start := maxi(0, floori(scroll.scroll_vertical / height) - 3)
+	var wanted := mini(count, start + clampi(ceili(scroll.size.y / height) + 7, 1, 4096))
+	if start >= first and wanted <= last:
+		return
+	_request_rows(start, wanted)
+
+func _request_rows(start: int, stop: int) -> void:
+	# Range requests only move the local view's projection window.
+	var key := str(start) + "/" + str(stop - start)
+	if key == request_range_key or stop <= start:
+		return
+	request_range_key = key
+	manager.request.emit({"kind": "nui-input", "windowId": window_id, "controlId": control_id, "operation": "range", "start": start, "count": stop - start})
 func _draw() -> void:
 	if values.get("border", false): draw_style_box(manager.box("border", "border_image", Color.TRANSPARENT), Rect2(Vector2.ZERO, size))
 	if values.get("encouraged", false): draw_rect(Rect2(Vector2.ONE, size - Vector2.ONE * 2), Color(1, 0.9, 0.3, 0.5 + 0.4 * sin(Time.get_ticks_msec() / 300.0)), false, 2)

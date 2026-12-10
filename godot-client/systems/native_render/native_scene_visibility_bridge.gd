@@ -445,6 +445,9 @@ func observe(source: Dictionary,position_native: Variant,reason: String,motion_p
 		return _owner.observe_object(source,position_native,instance,reason,true,world)
 	return _owner.observe_object(source,position_native,instance,reason,motion_position)
 
+func can_seed_creature_departure(id: int, lifetime: Array, instance: Node3D) -> bool:
+	return not _closed and _owner != null and _owner.can_seed_creature_departure(id,lifetime,instance)
+
 func can_rebind_actor_shell(id: int, lifetime: Array, instance: Node3D) -> bool:
 	if not _scope_current_is_pure or _owner == null or not is_instance_valid(instance): return false
 	var model: Dictionary = _shadow_models.get(id,{})

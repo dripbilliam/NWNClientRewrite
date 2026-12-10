@@ -12,8 +12,11 @@ const PresentationLifetime=preload("res://systems/native_data/entity_presentatio
 const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
 const ActorProgramMaterial=preload("res://systems/native_render/actor_program_material.gd")
+const FootstepRandom=preload("res://systems/native_render/particle_random.gd")
+const FootstepPlacement=preload("res://systems/native_render/footstep_surface_placement.gd")
 const ACTOR_PROGRAM_TOUCHED := &"native_actor_program_touched"
 const TYPE5_STOP_RECEIPT := &"native_type5_stop_receipt"
+const DEVELOPMENT_RASTER_TYPES := [3, 2033, 2073, 2022]
 signal native_reveal_written(id: int,lifetime: Array,instance: Node3D,setter: StringName,value: int)
 var reuse_selection_inputs:=not OS.get_cmdline_user_args().has("--effect-inputs=reference")
 var type_scoped_phase_selection := true
@@ -27,6 +30,7 @@ var tables: Dictionary={}
 var jobs: Dictionary={}
 var bundles: Dictionary={}
 var requested: Dictionary={}
+var _development_model_requests: Dictionary={}
 var records: Dictionary={}
 var _stock_shadow_area_models: Dictionary={}
 var _stock_shadow_no_caster_models: Dictionary={}
@@ -40,6 +44,9 @@ var world_scope: Dictionary={}
 var pivots: Dictionary={}
 var owner_scene: Dictionary={}
 var world_audio
+var _footstep_random := FootstepRandom.new()
+var _footstep_profiles: Dictionary = {}
+var _footstep_rigs: Node
 var client_dummies
 var projectiles
 var casts
@@ -47,6 +54,7 @@ var blood
 var parries
 var special_attacks
 var equipped_attacks
+var attack_sounds
 var creature_voices
 var script_sounds
 var history: Array=[]
@@ -76,10 +84,17 @@ func configure(owner) -> void:
 		compiled_selection=true
 	perception_visuals=preload("res://systems/native_render/perception_visuals.gd").new();perception_visuals.configure(world,_apply_perception_visual,_remove_perception_visual)
 	assets=Assets.new(); add_child(assets); assets.configure(world.catalog); assets.cache_directory=world.cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	for name in ["visualeffects","progfx","appearance"]: jobs[assets.request(name,2017,"2da") ]={"kind":"table","name":name}
+	for name in ["visualeffects","progfx","appearance","footstepsounds","prioritygroups"]: jobs[assets.request(name,2017,"2da") ]={"kind":"table","name":name}
 	world_audio=preload("res://systems/native_render/effect_audio.gd").new(); add_child(world_audio); world_audio.configure(self)
+	_footstep_random.seed_value(Time.get_ticks_usec())
+	var combat: Variant = world.get("combat")
+	if is_instance_valid(combat) and is_instance_valid(combat.rigs):
+		_footstep_rigs = combat.rigs
+		_footstep_rigs.animation_event.connect(_authored_footstep)
 	client_dummies=preload("res://systems/native_render/client_dummies.gd").new(); add_child(client_dummies); client_dummies.configure(self)
 	projectiles=preload("res://systems/native_render/projectile_world.gd").new(); add_child(projectiles); projectiles.configure(self)
+	attack_sounds=preload("res://systems/native_render/attack_sound_world.gd").new(); attack_sounds.configure(self,combat.engine if is_instance_valid(combat) else null)
+	if is_instance_valid(combat): combat.attack_audio_ready = attack_sounds.ready
 	casts=preload("res://systems/native_render/cast_visual_world.gd").new(); casts.configure(self)
 	blood=preload("res://systems/native_render/blood_world.gd").new(); blood.configure(self)
 	if world.has_signal("instance_removed"): world.instance_removed.connect(retire_actor_gore_profile)
@@ -89,6 +104,83 @@ func configure(owner) -> void:
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
 	creature_voices=preload("res://systems/native_render/creature_voice_world.gd").new(); creature_voices.configure(self)
 	script_sounds=preload("res://systems/native_render/script_sound_world.gd").new(); script_sounds.configure(self)
+func _authored_footstep(id: int, name: String, _serial: int) -> void:
+	if name.nocasecmp_to("snd_footstep") != 0 or closed or not is_instance_valid(world) or world.closed or world.retiring:
+		return
+	if not tables.has("appearance") or not is_instance_valid(world.surface):
+		return
+	var instance: Node3D = world.instances.get(id)
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or not instance.is_inside_tree() \
+			or instance.get_meta("native_fade_blocked", false):
+		return
+	var desired: Dictionary = world.desired.get(id, {})
+	var source: Dictionary = desired.get("object", {})
+	if source.get("objectType") != 5 or source.get("areaId") != world.area_id or source.get("replicationRemoved", false) \
+			or world.installed.get(id) != desired.get("key"):
+		return
+	var appearance: Dictionary = source.get("appearance", {})
+	var appearance_id := int(appearance.get("appearance", 65535)) & 65535
+	var footstep_type := int(appearance.get("field8A4", -1))
+	if (int(source.get("replicated", {}).get("associateState", 0)) & 2) != 0:
+		footstep_type = 3
+	elif footstep_type == -1:
+		footstep_type = int(Definition.query(tables.appearance,appearance_id,"FootstepType","integer").value)
+	var position := instance.global_position
+	var material: int = world.surface.material_at(position)
+	_play_footstep_sound(id, appearance_id, footstep_type, position, material)
+	_emit_footstep_visual(id, instance, footstep_type, position, material)
+
+func _play_footstep_sound(id: int, appearance_id: int, footstep_type: int, position: Vector3, material: int) -> void:
+	if _footstep_profiles.is_empty() or not tables.has("footstepsounds"):
+		return
+	var surface_name: String = Definition.query(world.surface.table,material,"Name","string").value
+	# A blank surface skips rand(), but the table can still supply its default.
+	var column := surface_name
+	if not column.is_empty():
+		column += str(_footstep_random.next() % 3)
+	var resource: String = Definition.query(tables.footstepsounds,footstep_type,column,"string").value
+	if resource.is_empty():
+		return
+	var priority := 17
+	if id != world.controlled_id:
+		var size := int(Definition.query(tables.appearance,appearance_id,"SizeCategory","integer").value)
+		priority = 18 if size >= 1 and size <= 3 else 16
+	var profile: Dictionary = _footstep_profiles.get(priority, {})
+	if profile.is_empty() or int(profile.volume) == 0:
+		return
+	world_audio.one_shot(resource,[position.x,-position.z,position.y],0.0,priority,0,profile.volume,0,profile.distance_range,profile.voice_limits)
+
+func _emit_footstep_visual(id: int, instance: Node3D, footstep_type: int, position: Vector3, material: int) -> void:
+	if footstep_type in [-1, 9, 10] or not world.has_method("footstep_scene_hit"):
+		return
+	var movement: Dictionary = world.motion.objects.get(id, {})
+	if movement.is_empty():
+		return
+	var memory: Dictionary = movement.get("footstep_surface", {})
+	var wet := int(Definition.query(world.surface.table,material,"IsWater","integer").value) == 1
+	var visual := Definition.query(world.surface.table,material,"Visual","string")
+	if visual.found:
+		var facing: Vector3 = movement.orientation
+		var forward := Vector3(facing.x, facing.z, -facing.y)
+		var animation: int = world.combat.visual_animation(id, int(movement.animation))
+		var height_step := float(world.surface.definition.get("transition", 0.0))
+		var hit := Callable(world, "footstep_scene_hit").bind(instance)
+		var placed := FootstepPlacement.place(position, forward, animation, wet, height_step, hit, memory, _footstep_random)
+		create_footstep_visual(str(visual.value), placed)
+	# Stock writes IsWater after the visual selection even on a blank Visual.
+	memory.wet = wet
+	movement.footstep_surface = memory
+
+func _load_footstep_profiles(table: Dictionary) -> void:
+	for priority in [16, 17, 18]:
+		var volume := int(Definition.query(table,priority,"Volume","integer").value) & 255
+		var near := float(Definition.query(table,priority,"MaxVolumeDist","integer").value)
+		var far := float(Definition.query(table,priority,"MinVolumeDist","integer").value)
+		var max_playing := int(Definition.query(table,priority,"MaxPlaying","integer").value) & 255
+		var interrupt := int(Definition.query(table,priority,"Interrupt","integer").value)
+		_footstep_profiles[priority] = {"volume":volume,"distance_range":Vector2(near,far),
+			"voice_limits":Vector2i(max_playing,interrupt)}
+
 func command(value: Dictionary) -> void:
 	if closed: return
 	if value.kind=="world-audio-resource":
@@ -100,9 +192,14 @@ func command(value: Dictionary) -> void:
 func prepared(id: int,result: Dictionary) -> void:
 	if closed or not jobs.has(id): return
 	var job: Dictionary=jobs[id]; jobs.erase(id)
+	if not _development_model_requests.is_empty(): _request_development_model_updates()
 	if job.kind=="projectile-table":
-		if str(result.get("error","")).is_empty(): projectiles.accept_table(str(job.get("name","spells")),result.value)
+		var name := str(job.get("name","spells"))
+		if str(result.get("error","")).is_empty():
+			projectiles.accept_table(name,result.value)
+			if name == "baseitems": tables[name] = result.value
 		else: diagnose("projectile.table-unavailable",str(result.error),0)
+		if name == "baseitems" and attack_sounds != null: attack_sounds.table_finished(name)
 		return
 	if job.kind=="audio": world_audio.resource_ready(int(job.id),result); return
 	if job.kind=="actor-program-material":
@@ -114,9 +211,25 @@ func prepared(id: int,result: Dictionary) -> void:
 			if not outcome.available: diagnose("visual.actor-program-unavailable",str(outcome.reason),request.effect)
 		return
 	if job.kind=="table":
-		if str(result.get("error","")).is_empty(): tables[job.name]=result.value
+		if str(result.get("error","")).is_empty():
+			tables[job.name]=result.value
+			if job.name == "prioritygroups": _load_footstep_profiles(result.value)
 		else: diagnose("visual.table-unavailable",str(job.name)+": "+str(result.error),0)
-	else: bundles[job.name]=result
+		if attack_sounds != null: attack_sounds.table_finished(job.name)
+	elif job.kind=="model":
+		if requested.get(job.name) != id or _development_model_requests.has(job.name): return
+		var development: bool = job.get("development", false)
+		if development:
+			var error := str(result.get("error", ""))
+			var candidate: Variant = result.get("value")
+			var rig: Variant = candidate.get("rig_asset") if candidate is Dictionary else null
+			if error.is_empty() and (not rig is Dictionary or rig.is_empty()): error = "Prepared effect rig unavailable"
+			if not error.is_empty():
+				if bundles.has(job.name): diagnose("visual.development-model-kept", str(job.name) + ": " + error, 0)
+				else: bundles[job.name] = {"error":error}
+				return
+		bundles[job.name] = result
+		if development: _reload_resident_effect_surfaces(job.name, result)
 func receive_raw(message: Dictionary) -> void:
 	if closed: return
 	var serial:=int(message.get("serial",-1))
@@ -698,12 +811,49 @@ func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,toke
 var next_effect:=0
 func object(id: int) -> Variant: return world.desired[id].object if world.desired.has(id) else null
 func ensure_models(resources: Dictionary) -> bool:
-	const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
-	for name in resources:
-		if not requested.has(name):
-			var job: int=assets.request(name,2002,"actor-model",{"stock_dynamic_shadow_topology":true,"stock_effect_shadow_source_revision":1} if StockGobShadow.prepares(world.pool) else {})
-			if job>=0: requested[name]=true; jobs[job]={"kind":"model","name":name}
+	for name: String in resources:
+		if not requested.has(name): _request_effect_model(name, false)
 	return resources.keys().all(func(name):return bundles.has(name))
+
+func _request_effect_model(name: String, development: bool) -> bool:
+	var options := {"stock_dynamic_shadow_topology":true,"stock_effect_shadow_source_revision":1} if StockShadowModel.prepares(world.pool) else {}
+	var job: int = assets.request(name, 2002, "actor-model", options)
+	if job < 0: return false
+	requested[name] = job
+	jobs[job] = {"kind":"model", "name":name, "development":development}
+	return true
+
+func refresh_development_models(resources: Dictionary) -> void:
+	# Allow the normal asset service to prepare a complete immutable bundle
+	# before admitting it to future instances and compatible resident surfaces.
+	if closed or not is_instance_valid(assets): return
+	for name: String in requested:
+		if _development_model_changed(name, resources):
+			_development_model_requests[name] = true
+	_request_development_model_updates()
+
+func _development_model_changed(name: String, resources: Dictionary) -> bool:
+	if _changed_model_source(name, resources): return true
+	var bundle: Dictionary = bundles.get(name, {})
+	for source: Dictionary in bundle.get("animation_sources", []):
+		if _changed_model_source(str(source.get("name", "")), resources): return true
+	for field in ["textures", "emitter_textures"]:
+		for raster: String in bundle.get(field, {}):
+			for type in DEVELOPMENT_RASTER_TYPES:
+				var alias: String = world.catalog.resolve_resource_alias(raster, type)
+				if type in resources.get(raster, []) or type in resources.get(alias, []): return true
+	return false
+
+func _changed_model_source(name: String, resources: Dictionary) -> bool:
+	var resref := name.to_lower()
+	if 2002 in resources.get(resref, []): return true
+	var alias: String = world.catalog.resolve_resource_alias(resref, 2002)
+	return alias != resref and 2002 in resources.get(alias, [])
+
+func _request_development_model_updates() -> void:
+	for name: String in _development_model_requests.keys():
+		if not _request_effect_model(name, true): return
+		_development_model_requests.erase(name)
 func route(event: Dictionary) -> bool:
 	var receipt: Dictionary=event.get("bodyPartsReceipt",{})
 	if not receipt.is_empty() and world.desired.has(int(event.id)):
@@ -730,13 +880,26 @@ func route(event: Dictionary) -> bool:
 	return true
 func create_area_visual(message: Dictionary) -> int:
 	if closed or not tables.has("visualeffects"): return 0
-	if entries.size()>=512: delivery.overflow+=1; return 0
-	var loader:=AreaDefinition.new(); var definition:=loader.prepare(message,tables.visualeffects,int(high_quality_visuals))
-	if definition.is_empty(): diagnose("visual.native-area-definition-unavailable",loader.failure,0); return 0
-	var allocation: Dictionary=client_dummies.allocate(true)
+	var loader := AreaDefinition.new()
+	var definition := loader.prepare(message,tables.visualeffects,int(high_quality_visuals))
+	if definition.is_empty():
+		diagnose("visual.native-area-definition-unavailable",loader.failure,0)
+		return 0
+	return _reserve_area_visual(definition)
+
+func create_footstep_visual(resource: String, position: Vector3) -> int:
+	if closed: return 0
+	var definition := AreaDefinition.direct_model(resource, position)
+	return 0 if definition.is_empty() else _reserve_area_visual(definition)
+
+func _reserve_area_visual(definition: Dictionary) -> int:
+	if entries.size() >= 512:
+		delivery.overflow += 1
+		return 0
+	var allocation: Dictionary = client_dummies.allocate(true)
 	if allocation.is_empty(): return 0
-	next_effect+=1
-	super.receive({"kind":"visual-reserve","effectId":next_effect,"actorId":allocation.id,"privateToken":allocation.token,"areaVisual":true,"visualId":message.visualId,"transient":true})
+	next_effect += 1
+	super.receive({"kind":"visual-reserve","effectId":next_effect,"actorId":allocation.id,"privateToken":allocation.token,"areaVisual":true,"visualId":definition.state.visual180,"transient":true})
 	records[next_effect]={"actor":allocation.id,"privateToken":allocation.token,"lifetime":0,"area":true,"definition":definition,"record":{}}
 	return next_effect
 func _process(delta: float) -> void:
@@ -803,7 +966,8 @@ func advance(delta: float) -> void:
 		if int(row.privateToken)==0 and (removed_states.get(row.actor,false) or known.has(row.actor) and int(known[row.actor])!=int(row.lifetime)): _forget(effect_id,"retired"); continue
 		if int(row.privateToken)!=0 and not client_dummies.has(int(row.actor),int(row.privateToken)): _forget(effect_id,"retired"); continue
 		if entry.runtime!=null and not row.area and host(int(row.actor),int(row.privateToken))==null: entry.runtime.detach_models()
-		if not entry.definition.is_empty() or (not row.area and host(row.actor,int(row.privateToken))==null) or not visual_tables_ready: continue
+		if not entry.definition.is_empty() or (not row.area and host(row.actor,int(row.privateToken))==null): continue
+		if not visual_tables_ready and (not row.area or int(row.definition.state.visual180) != -1): continue
 		if row.definition.is_empty():
 			var hosts: Dictionary={}
 			for actor_id in [int(row.actor),int(row.record.sourceId)]:
@@ -931,10 +1095,16 @@ func create_model(effect_id: int,resource: String):
 	Timing.finish("effect_model_load_ms",load_began)
 	if not loaded:
 		diagnose("visual.native-model-failed",instance.failure,effect_id); instance.retire(); Timing.finish("effect_model_create",began); return null
-	next_model+=1; instance.set_meta("visual_model_id",next_model); models[next_model]={"model":instance,"effect":effect_id}
+	next_model+=1; instance.set_meta("visual_model_id",next_model); models[next_model]={"model":instance,"effect":effect_id,"resource":resource}
 	_capture_stock_shadow_model(effect_id,resource,instance)
 	Timing.finish("effect_model_create",began)
 	return instance
+func _reload_resident_effect_surfaces(resource: String, bundle: Dictionary) -> void:
+	for record: Dictionary in models.values():
+		if record.get("resource") != resource or not is_instance_valid(record.model): continue
+		var reason: String = record.model.reload_development_surfaces(bundle, world.pool)
+		if not reason.is_empty(): diagnose("visual.development-model-active-kept", resource + ": " + reason, record.effect)
+
 func release_model(model) -> void:
 	var id:=int(model.get_meta("visual_model_id",-1))
 	var effect: int=models.get(id,{}).get("effect",-1)
@@ -944,7 +1114,7 @@ func release_model(model) -> void:
 	_stock_shadow_projectile_models.erase(id)
 	models.erase(id); model.retire()
 func sample() -> Dictionary:
-	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
+	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
 func detach_prepared_data() -> Dictionary:
 	# Worker outputs/rule tables contain only decoded data. Definitions, live
 	# effect records, physical models and audio/scene owners stay on this thread.
@@ -963,7 +1133,11 @@ func close() -> void:
 	close_controller(projectiles,"projectiles"); close_controller(casts,"casts")
 	close_controller(blood,"blood"); close_controller(parries,"parries")
 	close_controller(special_attacks,"special_attacks"); close_controller(equipped_attacks,"equipped_attacks")
+	close_controller(attack_sounds,"attack_sounds")
 	close_controller(creature_voices,"voices"); close_controller(script_sounds,"script_sounds")
+	if is_instance_valid(_footstep_rigs) and _footstep_rigs.animation_event.is_connected(_authored_footstep):
+		_footstep_rigs.animation_event.disconnect(_authored_footstep)
+	_footstep_rigs = null
 	if is_instance_valid(world) and world.has_signal("instance_removed") and world.instance_removed.is_connected(retire_actor_gore_profile):
 		world.instance_removed.disconnect(retire_actor_gore_profile)
 	if is_instance_valid(world) and world.has_signal("instance_ready") and world.instance_ready.is_connected(rebind_actor_program_texture):
@@ -976,6 +1150,6 @@ func close() -> void:
 	_stock_shadow_area_models.clear()
 	_stock_shadow_no_caster_models.clear()
 	_stock_shadow_projectile_models.clear()
-	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
+	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); requested.clear(); _development_model_requests.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
 	actor_program_materials.clear(); actor_program_waiters.clear()
 	Timing.finish("retirement_effect_data_clear",began)

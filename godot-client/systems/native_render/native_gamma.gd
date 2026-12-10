@@ -26,6 +26,7 @@ func attach(next: Camera3D) -> void:
 	camera=next
 	if is_instance_valid(camera): Stack.install(camera,effect)
 func set_gamma(value: float) -> void: effect.set_gamma(value)
+func set_reduced_flashes(value: bool) -> void: effect.set_reduced_flashes(value)
 func bind_settings(source: Node,preserve_override: bool=false) -> bool:
 	if not is_instance_valid(source) or not source.has_signal("gamma_changed") or not Effect.valid_value(source.get("gamma_value")): return false
 	unbind_settings(); settings_source=weakref(source)

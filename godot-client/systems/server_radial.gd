@@ -9,9 +9,17 @@ const DialogFont=preload("res://systems/native_data/large_dialog_font.gd")
 const GuiIcons=preload("res://systems/native_item_icons.gd")
 const Bubble=preload("res://systems/native_data/radial_text.gd")
 const ActionDrawer=preload("res://systems/context_action_drawer.gd")
+const DrawerPreferences = preload("res://systems/native_data/context_drawer_preferences.gd")
+const DRAWER_SCOPE_DEPTH_LIMIT := 32
 var stage: Control
 var drawer: ActionDrawer
 var drawer_style:=false
+var drawer_customization := false
+var drawer_hover_expand := false
+var drawer_profile := ""
+var drawer_context := ""
+var next_drawer_context := ""
+var drawer_branch: Array[String] = []
 var art
 var key_bindings
 const KEY_ACTION_SLOTS := {47:5,48:4,49:3,50:6,51:-1,52:2,53:7,54:0,55:1}
@@ -322,6 +330,24 @@ func set_drawer_style(enabled: bool) -> void:
 	if active: dismiss_menu()
 	drawer_style=enabled
 
+func set_drawer_customization(enabled: bool, hover_expand: bool = false) -> void:
+	if drawer_customization == enabled and drawer_hover_expand == hover_expand: return
+	if active and drawer_style: dismiss_menu()
+	drawer_customization = enabled
+	drawer_hover_expand = hover_expand
+
+func set_drawer_profile(profile: String) -> void:
+	if drawer_profile == profile: return
+	if active and drawer_style and drawer_customization: dismiss_menu()
+	drawer_profile = profile
+
+func set_drawer_context(context: String) -> void:
+	next_drawer_context = context
+
+func drawer_scope() -> String:
+	if not drawer_customization or drawer_branch.size() != depth: return ""
+	return DrawerPreferences.stable_scope(drawer_profile, drawer_context, drawer_branch)
+
 func action_icon(slot: int) -> TextureRect:
 	return drawer.icons.get(slot) if drawer_style and is_instance_valid(drawer) else icons.get(slot)
 
@@ -356,12 +382,19 @@ func reset() -> void:
 		for icon in icons.values(): art.bind(icon,"")
 	if is_instance_valid(stage):
 		stage.hide()
+	drawer_context = ""
+	next_drawer_context = ""
+	drawer_branch.clear()
 	if is_instance_valid(drawer):
 		clear_drawer_icons()
+		drawer.clear_live_actions()
 		drawer.hide()
 
 func open_at(point: Vector2, target_id: Variant, position: Vector3, emit_request: bool = true, exact_position: bool = false) -> void:
 	retire_modal_owner()
+	drawer_context = next_drawer_context
+	next_drawer_context = ""
+	drawer_branch.clear()
 	request_id += 1
 	active = true
 	pending = true
@@ -467,8 +500,10 @@ func receive(message: Dictionary) -> void:
 			if drawer_style:
 				menu_art_pending=false
 				entries=message.entries.duplicate()
+				if depth >= 0 and depth <= DRAWER_SCOPE_DEPTH_LIMIT: drawer_branch.resize(depth)
+				else: drawer_branch.clear()
 				clear_drawer_icons()
-				drawer.show_actions(str(message.title),depth,entries)
+				drawer.show_actions(str(message.title), depth, entries, drawer_scope())
 				publish_pointer_capture()
 				return
 			menu_art_pending=true;menu_art_failure="";stage.hide()
@@ -511,14 +546,19 @@ func receive(message: Dictionary) -> void:
 func choose(slot: int) -> void:
 	if not active or pending or menu_art_pending or not menu_art_failure.is_empty() or not modal_admitted():
 		return
+	if drawer_style and is_instance_valid(drawer) and not drawer.profile_scope.is_empty() and not drawer.can_choose(slot): return
 	for entry in entries:
 		if int(entry.slot) == slot and not entry.get("disabled", false):
+			if drawer_style and not drawer.profile_scope.is_empty() and entry.get("submenu", false):
+				drawer_branch.resize(maxi(0, depth))
+				drawer_branch.append(str(drawer.live_keys.get(slot, "")))
 			pending = true
 			emit_request({"kind": "radial-select", "requestId": request_id, "menuId": menu_id, "slot": slot})
 			return
 
 func can_shortcut(data: Dictionary) -> bool:
 	if not active or pending or menu_art_pending or not menu_art_failure.is_empty() or not modal_admitted() or int(data.get("requestId", -1)) != request_id or int(data.get("menuId", -1)) != menu_id: return false
+	if drawer_style and is_instance_valid(drawer) and not drawer.profile_scope.is_empty() and not drawer.can_choose(int(data.get("slot", -1))): return false
 	for entry in entries:
 		if int(entry.slot) == int(data.get("slot", -1)):
 			return entry.get("canDrag", false) and not entry.get("submenu", false) and not entry.get("disabled", false)
@@ -527,6 +567,7 @@ func can_shortcut(data: Dictionary) -> bool:
 func back() -> void:
 	if not active or not modal_admitted():
 		return
+	if drawer_style and is_instance_valid(drawer) and drawer.back_local(): return
 	if depth == 0 or menu_id < 0:
 		dismiss_menu()
 	elif not pending:
@@ -726,8 +767,12 @@ func _drawer_input(event: InputEvent) -> void:
 
 func _menu_key_input(event: InputEventKey) -> void:
 	if not event.pressed or event.echo: return
+	if event.keycode == KEY_ESCAPE and drawer_style and is_instance_valid(drawer) and drawer.back_local():
+		get_viewport().set_input_as_handled()
+		return
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit: return
+	if drawer_style and is_instance_valid(drawer) and drawer.editing and focus == drawer.folder_picker: return
 	if is_instance_valid(key_bindings) and key_bindings.blocked(): return
 	if event.keycode==KEY_ESCAPE:
 		dismiss_menu()

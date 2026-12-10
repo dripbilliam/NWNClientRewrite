@@ -8,6 +8,7 @@ const Anchor=preload("res://systems/native_data/overhead_speech_anchor.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const F=preload("res://systems/native_render/particle_math.gd")
 const CaptionState=preload("res://systems/native_data/popup_caption_state.gd")
+const Enhancements = preload("res://systems/native_data/overhead_enhancements.gd")
 signal popup_changed(id: int,witness: Array,record: Dictionary,mode_changed: bool,font_changed: bool)
 signal popup_expired(id: int,witness: Array,record: Dictionary)
 const NATIVE_TOGGLE_OFF_DEFAULT=true # Pinned141296dec initializer; no guessed setting key.
@@ -31,6 +32,65 @@ var layout_inputs:=PackedFloat32Array()
 var layout_identity:=PackedInt64Array()
 var layout_positions:=PackedVector2Array()
 var layout_mode:=-1
+var enhancement: Dictionary = {}
+var tell_identity_query: Callable
+var tell_compose: Callable
+var layout_visibility := PackedByteArray()
+var layout_priority := PackedInt32Array()
+var layout_viewport := Rect2()
+var layout_solves := 0
+
+func set_overhead_enhancements(value: Dictionary, identity: Callable = Callable(), compose: Callable = Callable()) -> void:
+	if enhancement == value and tell_identity_query == identity and tell_compose == compose:
+		return
+	enhancement = value
+	tell_identity_query = identity
+	tell_compose = compose
+	layout_mode = -1
+	for id in slots:
+		for kind in slots[id].views:
+			var view: Control = view_for(id, kind)
+			if is_instance_valid(view):
+				view.modulate.a = 1.0
+				_update_click_source(view, id, kind)
+
+func _update_click_source(view: Control, id: int, kind: String) -> void:
+	var can_tell: bool = enhancement.get("click_to_tell", false)
+	if not can_tell and not view.has_meta("overhead_tell_id"):
+		return
+	view.remove_meta("overhead_tell_press")
+	if not can_tell:
+		view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return
+	view.set_meta("overhead_tell_id", id)
+	view.set_meta("overhead_tell_kind", kind)
+	# An unresolved or non-player caption lets the event continue to world input.
+	view.mouse_filter = Control.MOUSE_FILTER_PASS
+	var handler := _overhead_click.bind(view)
+	if not view.gui_input.is_connected(handler):
+		view.gui_input.connect(handler)
+
+func _overhead_click(event: InputEvent, view: Control) -> void:
+	if not enhancement.get("click_to_tell", false) or not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if not is_instance_valid(view) or not view.is_visible_in_tree() or view.modulate.a <= 0.05 or not tell_identity_query.is_valid() or not tell_compose.is_valid():
+		return
+	var id := int(view.get_meta("overhead_tell_id", -1))
+	var kind := str(view.get_meta("overhead_tell_kind", ""))
+	if view_for(id, kind) != view:
+		return
+	var token: Dictionary = tell_identity_query.call(id, scope, slots[id].witness)
+	var pressed: Dictionary = view.get_meta("overhead_tell_press", {})
+	view.remove_meta("overhead_tell_press")
+	if event.pressed:
+		if not token.is_empty():
+			view.set_meta("overhead_tell_press", token)
+			view.accept_event()
+	elif not pressed.is_empty():
+		view.accept_event()
+		if pressed == token and Rect2(Vector2.ZERO, view.size).has_point(event.position):
+			tell_compose.call(str(token.account))
+
 func configure(current: Callable,sources: Callable,settings: Callable=Callable(),names: Callable=Callable(),restore: Callable=Callable()) -> void:
 	context_reader=current;source_reader=sources;settings_reader=settings;name_cache_reader=names;restoration_reader=restore;process_priority=110
 	if settings_reader.is_valid():
@@ -91,7 +151,11 @@ func view_for(id: int,kind: String):
 	return view
 func bind_view(id: int,row: Dictionary,kind: String,view: Control)->void:
 	if not is_instance_valid(view) or not register(id,row):return
+	var should_bind: bool = view_for(id, kind) != view
 	view.set_meta("native_popup_witness",slots[id].witness.duplicate());view.set_meta("native_popup_scope",scope.duplicate());slots[id].views[kind]=weakref(view)
+	view.set_meta("overhead_popup_kind", kind)
+	if should_bind:
+		_update_click_source(view, id, kind)
 func unbind_view(id: int,kind: String,view: Control)->void:
 	if not slots.has(id) or view_for(id,kind)!=view:return
 	slots[id].views.erase(kind)
@@ -216,6 +280,18 @@ func _offer_registered(id: int,view: Control,mode: int,proposed: Vector2) -> voi
 	entry.position=proposed
 	entry.size=view.size
 	entry.frame=frame
+	if not enhancement.is_empty():
+		if view.has_method("stack_dimensions"):
+			var extent: Vector2 = view.stack_dimensions()
+			entry.position += Vector2((view.size.x - extent.x) * 0.5, view.size.y - extent.y)
+			entry.size = extent
+		if enhancement.fade:
+			var now := Time.get_ticks_msec()
+			if now - int(entry.get("last_seen_ms", -301)) > 300:
+				entry.appeared_ms = now
+			entry.last_seen_ms = now
+			var record: Dictionary = slot.caption
+			entry.remaining = float(record.remaining) if int(record.timedFlag) != 0 else INF
 	update_processing()
 func observe_snapshot() -> void:
 	observe(slots.keys())
@@ -284,6 +360,12 @@ func frame_layout() -> void:
 		if settings is Dictionary and Scope.integer(settings.get("mode"),0,2):mode=int(settings.mode)
 	var keys:=PackedInt64Array()
 	var rows:=PackedFloat32Array()
+	var overlap: int = enhancement.get("overlap", 0)
+	var priority := PackedInt32Array()
+	var viewport := Rect2()
+	if overlap == 2:
+		priority.resize(active.size())
+		viewport = get_viewport().get_visible_rect()
 	keys.resize(active.size()*2)
 	rows.resize(active.size()*5)
 	for index in active.size():
@@ -297,22 +379,43 @@ func frame_layout() -> void:
 		rows[at+4]=1.0
 		keys[index*2]=int(entry.ordinal)
 		keys[index*2+1]=int(entry.view_id)
+		if overlap == 2:
+			var view: Control = entry.view.get_ref()
+			priority[index] = 1 if view.get_meta("overhead_popup_kind", "") == "speech" else 0
 	# A new lifetime receives a new ordinal, and a speech/hover swap has
 	# a different view ID. Layout inputs already use the native binary32 ABI.
-	if mode!=layout_mode or keys!=layout_identity or rows!=layout_inputs:
-		var positions:=solve_positions(rows,mode)
-		if positions.size()!=active.size():
+	if mode != layout_mode or keys != layout_identity or rows != layout_inputs or priority != layout_priority or viewport != layout_viewport:
+		var positions := PackedVector2Array()
+		if overlap == 0:
+			positions = solve_positions(rows, mode)
+		else:
+			positions.resize(active.size())
+			for index in active.size():
+				positions[index] = Vector2(rows[index * 5], -rows[index * 5 + 1])
+		if positions.size() != active.size():
 			update_processing()
 			return
-		layout_mode=mode
-		layout_identity=keys
-		layout_inputs=rows
-		layout_positions=positions
+		layout_mode = mode
+		layout_identity = keys
+		layout_inputs = rows
+		layout_positions = positions
+		layout_priority = priority
+		layout_viewport = viewport
+		layout_visibility = Enhancements.declutter(rows, priority, viewport) if overlap == 2 else PackedByteArray()
+		layout_solves += 1
+	var fade: bool = enhancement.get("fade", false)
+	var now := Time.get_ticks_msec() if fade else 0
 	for index in active.size():
 		var entry: Dictionary=active[index]
 		var view: Control=entry.view.get_ref()
 		var position:=layout_positions[index]-Vector2(view.size.x*0.5,view.size.y)
 		if view.position!=position:view.position=position
+		if overlap == 2 and not layout_visibility[index]:
+			view.hide()
+		if fade:
+			view.modulate.a = Enhancements.alpha(float(now - int(entry.get("appeared_ms", now))) * 0.001, float(entry.get("remaining", INF)))
+		if not enhancement.is_empty() and view.has_method("place_previous_views"):
+			view.place_previous_views()
 	update_processing()
 func _process(delta: float) -> void:
 	var began:=Timing.begin();var elapsed:=preload("res://systems/native_data/gui_clock_delta.gd").read(gui_delta_reader,delta)
@@ -321,6 +424,7 @@ func _process(delta: float) -> void:
 func reset() -> void:
 	for id in slots.keys():retire(int(id))
 	layout_inputs.clear();layout_identity.clear();layout_positions.clear();layout_mode=-1
+	layout_visibility.clear(); layout_priority.clear(); layout_viewport = Rect2()
 	slots.clear();offers.clear();offer_frame=-1;clocks.clear();next_ordinal=0;scope=[];set_process(false)
 func close() -> void:
 	if closed:return

@@ -1,6 +1,7 @@
 extends RefCounted
 const State=preload("res://systems/native_data/nui_state.gd")
 const TextFormat=preload("res://systems/native_data/nui_text_format.gd")
+const ScrollPolicy = preload("res://systems/native_data/nui_scroll_policy.gd")
 const TYPES=["row","col","group","list","spacer","button","button_image","button_select","check","label","text","image","combo","slider","sliderf","progress","textedit","color_picker","options","tabbar","chart"]
 var control_serial:=0
 var failure:=""
@@ -101,15 +102,30 @@ func visit(element: Variant,index: int=-1,parent: int=-1,path: String="root",anc
 	if kind=="list":
 		var count_value: Variant=State.at(window,element,"row_count",index); var count: int=count_value.size() if count_value is Array else maxi(0,int(State.number(count_value)))
 		if count>1000000: failure="Native NUI list count exceeds capacity"; return -1
-		var active: Dictionary=record.ranges.get(path,{"start":0,"count":32}); var first:=mini(int(active.start),count); var last:=mini(count,first+int(active.count)); values.merge({"row_count":count,"row_height":maxf(1,State.number(State.at(window,element,"row_height",index),25)),"first":first,"last":last})
+		var row_height := maxf(1.0, State.number(State.at(window, element, "row_height", index), 25))
+		var virtual: bool = record.get("virtual_rows", false) and ScrollPolicy.eligible(element)
+		var initial := {"start": 0, "count": ScrollPolicy.LEGACY_START_COUNT}
+		if virtual:
+			var height := float(values.get("height", record.get("virtual_height", 372.0)))
+			if height <= 0.0:
+				height = float(record.get("virtual_height", 372.0))
+			var extent := maxf(1.0, height - 2.0 * float(values.get("padding", 0)))
+			initial.count = ScrollPolicy.visible_range(0.0, extent, row_height, count).y
+			values.virtual_window = true
+		var active: Dictionary = record.ranges.get(path, initial)
+		var first := mini(int(active.start), count)
+		var last := mini(count, first + int(active.count))
+		values.merge({"row_count":count,"row_height":row_height,"first":first,"last":last})
+		var template: Array = element.get("row_template", [])
 		for row in range(first,last):
-			var template: Array=element.get("row_template",[])
 			for cell_index in template.size():
 				var cell: Variant=template[cell_index]
 				var child_offset:=nodes.size()
 				var child:=visit(cell[0] if cell is Array else cell,row,id,path+"/%d/%d"%[row,cell_index],parents,depth+1)
 				if child<0: return -1
 				nodes[child_offset].cell={"row":row,"width":State.number(cell[1]) if cell is Array and cell.size()>1 else 0.0,"variable":State.truth(cell[2]) if cell is Array and cell.size()>2 else true}
+				if virtual:
+					nodes[child_offset].virtual_leaf = true
 				spec.children.append(child)
 	else:
 		var children: Variant=element.get("children",[])
@@ -134,6 +150,9 @@ func _layout_rectangle(value: Variant) -> Dictionary:
 
 func project(source: Dictionary,target: Dictionary) -> Dictionary:
 	failure=""; window=source; record=target; nodes=[]; controls={}; by_path={}
+	if record.get("virtual_rows", false) and not record.has("virtual_height"):
+		var requested: Variant = State.at(window, window.layout, "geometry")
+		record.virtual_height = maxf(1.0, State.number(requested.get("h"), 400.0) - 28.0) if requested is Dictionary else 372.0
 	for control in record.get("controls",{}).values(): by_path[control.path]=control
 	var root: Variant=window.layouts.get("_window_",window.layout.get("root")); var root_id:=visit(root) if root!=null else -1
 	if not failure.is_empty(): return {}

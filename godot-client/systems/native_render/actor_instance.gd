@@ -42,6 +42,7 @@ var reference_graphs: Array=[]
 var emitter_listeners: Array=[]
 var _install_activating:=false
 var unattached_equipment: Array=[]
+var unattached_appearance: Array = []
 var impact_parts: Array=[]
 var impact_lookup: Dictionary={}
 var random_part_model: Dictionary={}
@@ -105,6 +106,16 @@ func skin_source(row: Dictionary,model_index: int,part_index: int) -> Dictionary
 	return {"model":model_index,"part":part_index,"position":positions,"normal":normals,"uv":uv,"weights":weights,"bones":bones,"slots":Array(source.boneConstantSlots),"inversePositions":source.tboneRefInv,"inverseQuaternions":source.qboneRefInv,"groups":[]}
 func asset(model: Dictionary) -> Dictionary:
 	return model.get("rig_asset",{})
+static func _earlier_body_anchor(admitted: Array, anchor: String) -> Array[int]:
+	for model_index in range(1, admitted.size()):
+		var piece: Dictionary = admitted[model_index]
+		if not piece.has("partIndex"): continue
+		var nodes: Array = piece.get("bundle", {}).get("value", {}).get("nodes", [])
+		for part_index in nodes.size():
+			if str(nodes[part_index].name).to_lower() == anchor:
+				return [model_index, part_index]
+	return []
+
 func admitted_pieces(pieces: Array) -> Array:
 	var accepted: Array=[]; var anchors: Dictionary={}
 	for index in pieces.size():
@@ -118,6 +129,15 @@ func admitted_pieces(pieces: Array) -> Array:
 			# the creature. Do not fabricate a hand or draw the item at the origin.
 			unattached_equipment.append({"model":piece.get("bundle",{}).get("value",{}).get("name",""),"anchor":anchor,"reason":"Original equipment attachment has no matching physical part"})
 			continue
+		if index > 0 and piece.get("optional_appearance_anchor", false) and not anchor.is_empty() and not anchors.has(anchor):
+			var source := _earlier_body_anchor(accepted, anchor)
+			if source.is_empty():
+				var bundle: Dictionary = piece.get("bundle", {})
+				unattached_appearance.append({"model":bundle.get("resource_name", bundle.get("value", {}).get("name","")),
+					"anchor":anchor, "reason":"Optional appearance attachment has no matching physical part"})
+				continue
+			piece = piece.duplicate()
+			piece.earlier_body_anchor = source
 		accepted.append(piece)
 	return accepted
 func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
@@ -145,6 +165,9 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 		if model_index>0:
 			if anchor_name.is_empty(): parent=0
+			elif piece.has("earlier_body_anchor"):
+				var source: Array = piece.earlier_body_anchor
+				parent = int(models[source[0]].parts[source[1]])
 			elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 			else: parent=int(anchors[anchor_name])
 		parent=_compound_component_anchor(piece,pieces,models,parent)
@@ -209,8 +232,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if row.has("skin"): binding.skin=skin_source(row,model_index,index)
 			bindings.append(binding)
 		assets.append(converted)
-		var requested:=str(piece.get("initial_clip",maps.get("0",{}).get(str(initial_animation),""))); var available: bool=converted.clips.any(func(clip): return clip.name==requested)
-		models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"compound_item_playback":StockAppendTree.bow_attachment(piece),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
+		models.append(_rig_model_source(piece, converted, parts, model_index, maps, initial_animation))
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
 	Timing.finish("actor_install_bindings_ms",began); began=Timing.begin()
 	rigs=SkeletalRigs.new() if use_skeleton else Rigs.new()
@@ -301,6 +323,9 @@ func _install_model_begin(state: Dictionary) -> bool:
 	var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 	if model_index>0:
 		if anchor_name.is_empty(): parent=0
+		elif piece.has("earlier_body_anchor"):
+			var source: Array = piece.earlier_body_anchor
+			parent = int(models[source[0]].parts[source[1]])
 		elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 		else: parent=int(anchors[anchor_name])
 	parent=_compound_component_anchor(piece,pieces,models,parent)
@@ -400,8 +425,20 @@ func _install_model_finish(state: Dictionary) -> void:
 	var converted: Dictionary=state.current.converted
 	var parts: Array=state.current.parts
 	assets.append(converted)
-	var requested:=str(piece.get("initial_clip",maps.get("0",{}).get(str(initial_animation),""))); var available: bool=converted.clips.any(func(clip): return clip.name==requested)
-	models.append({"asset":model_index,"parts":parts,"defaults":converted.defaults,"follow":bool(piece.get("follow",true)),"compound_item_playback":StockAppendTree.bow_attachment(piece),"clip":requested if available else "","time":0.0,"speed":1.0,"loop":true,"playing":available})
+	models.append(_rig_model_source(piece, converted, parts, model_index, maps, initial_animation))
+
+func _rig_model_source(piece: Dictionary, asset: Dictionary, parts: Array, model_index: int, maps: Dictionary, initial_animation: int) -> Dictionary:
+	var requested := str(piece.get("initial_clip", maps.get("0", {}).get(str(initial_animation), "")))
+	var available: bool = asset.clips.any(func(clip): return clip.name == requested)
+	# The Parts wrapper reverses the robe and worn cloak along with the body.
+	# Wield, tail and wing Gobs retain their incoming rate.
+	var follows_body := model_index == 0 or int(piece.get("nativeVisualScope", -1)) in [18, 243]
+	var starts_backwards := initial_animation == 3 and follows_body and not maps.is_empty() and not piece.has("initial_clip")
+	return {"asset": model_index, "parts": parts, "defaults": asset.defaults,
+		"follow": bool(piece.get("follow", true)), "body_playback_rate": follows_body,
+		"moving_melee_scope": int(piece.get("nativeVisualScope", -1)),
+		"compound_item_playback": StockAppendTree.bow_attachment(piece), "clip": requested if available else "",
+		"time": 0.0, "speed": -1.0 if starts_backwards else 1.0, "loop": true, "playing": available}
 
 func _install_rigs_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
@@ -554,7 +591,7 @@ func _discard_install_state(state: Dictionary) -> void:
 		if not entry.is_empty() and is_instance_valid(entry.root):entry.root.free()
 		rigs.free();rigs=null
 	if is_instance_valid(state.holder):state.holder.free()
-	emitter_listeners.clear();renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
+	emitter_listeners.clear();renderer_alpha_primary_models.clear();registry.meshes_by_name.clear();meshes.clear();model_names.clear();source_dependencies.clear();reference_graphs.clear();unattached_equipment.clear();unattached_appearance.clear();impact_parts.clear();impact_lookup.clear();equipment_models.clear();equipment_visuals.clear();equipment_colour_scopes.clear();body_model_scopes.clear()
 func _exit_tree() -> void:
 	_cancel_renderer_disclosure_fade()
 	if not _actor_install.is_empty():cancel_install()
@@ -591,6 +628,28 @@ func reference_binding_signature() -> Array:
 			var model=row.helper.model68
 			result.append([row.helper.get_instance_id(),int(row.helper.revision),model.get_instance_id() if is_instance_valid(model) and not model.is_queued_for_deletion() else 0])
 	return result
+func set_retained_animation_suspended(value: bool) -> bool:
+	if retired or is_queued_for_deletion() or not is_inside_tree() or not _actor_install.is_empty():
+		return false
+	if not is_instance_valid(rigs) or rigs.get_script() != Rigs or rigs.get_parent() != self:
+		return false
+	var entry: Dictionary = rigs.entities.get(object_id, {})
+	var rig_root: Node3D = entry.get("root")
+	if rigs.entities.size() != 1 or not is_instance_valid(rig_root) or rig_root.is_queued_for_deletion() or rig_root.get_parent() != self:
+		return false
+	if value:
+		if is_visible_in_tree() or renderer_disclosure_opacity() != 0.0:
+			return false
+		# Only the actor's own rig and its internal attachments share this lifetime.
+		for attachment: Dictionary in entry.attachments:
+			if attachment.has("external_anchor"):
+				return false
+		for graph in reference_graphs:
+			if graph != null:
+				return false
+	rigs.set_pose_advancement_suspended(value)
+	return true
+
 func set_animation(code: int,speed: float=1.0,loop: Variant=null) -> void:
 	if is_instance_valid(rigs): rigs.set_playback(object_id,code,speed,loop)
 func set_renderer_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colour_shift: bool=true) -> bool:
@@ -637,7 +696,7 @@ func set_renderer_effect_highlight(value: Variant,model_indices: Array) -> bool:
 func set_presentation_draw_enabled(value: bool,model_indices: Array=[0]) -> bool:
 	return not retired and actor_alpha!=null and actor_alpha.set_presentation_draw_enabled(value,model_indices)
 func snapshot() -> Dictionary:
-	return {"models":model_names.duplicate(),"meshes":meshes.size(),"rigs":rigs.stats.duplicate(true) if is_instance_valid(rigs) else {},"failure":failure,"unattached_equipment":unattached_equipment.duplicate(true),"actor_alpha":actor_alpha.snapshot() if actor_alpha!=null else {"enabled":false}}
+	return {"models":model_names.duplicate(),"meshes":meshes.size(),"rigs":rigs.stats.duplicate(true) if is_instance_valid(rigs) else {},"failure":failure,"unattached_equipment":unattached_equipment.duplicate(true),"unattached_appearance":unattached_appearance.duplicate(true),"actor_alpha":actor_alpha.snapshot() if actor_alpha!=null else {"enabled":false}}
 func retain_decoded_data() -> Dictionary:
 	# Keep only immutable parser/rig source graphs alive through main-thread
 	# teardown. Their final destruction can then run on the data-disposal worker.
@@ -664,4 +723,4 @@ func retire() -> void:
 			if rigs.model_event.is_connected(listener): rigs.model_event.disconnect(listener)
 	emitter_listeners.clear()
 	if is_instance_valid(rigs): rigs.forget_entity(object_id)
-	registry.meshes_by_name.clear(); meshes.clear(); model_names.clear(); source_dependencies.clear(); reference_graphs.clear(); unattached_equipment.clear(); impact_parts.clear(); impact_lookup.clear(); random_part_model.clear(); equipment_models.clear(); equipment_visuals.clear(); equipment_colour_scopes.clear(); body_model_scopes.clear(); queue_free()
+	registry.meshes_by_name.clear(); meshes.clear(); model_names.clear(); source_dependencies.clear(); reference_graphs.clear(); unattached_equipment.clear();unattached_appearance.clear(); impact_parts.clear(); impact_lookup.clear(); random_part_model.clear(); equipment_models.clear(); equipment_visuals.clear(); equipment_colour_scopes.clear(); body_model_scopes.clear(); queue_free()

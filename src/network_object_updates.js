@@ -6,6 +6,7 @@ import {readQuickbarItemUses} from './network_item_uses.js';
 const text=r=>{const v=r.readCExoString();return v.bytes?decodeGffText(v.bytes):'';};
 const localized=r=>r.readBool()?{gender:r.readByte(1),strRef:r.readDword()}:{text:text(r)};
 const named=r=>r.readBool()?localized(r):{text:text(r)};
+const resref=r=>{const bytes=r.readCResRef(),end=bytes.indexOf(0);return decodeGffText(bytes.subarray(0,end<0?bytes.length:end));};
 const vector=r=>[r.readFloat(),r.readFloat(),r.readFloat()];
 const atLeast=(build,revision,postfix=0)=>satisfiesNativeBuild(build,{number:8193,revision,postfix});
 function count(r,n,min,label){if(!Number.isInteger(n)||n<0||n>Math.floor((r.byteSize40-r.byteCursor44)/min))throw new Error(`Invalid native ${label} count`);return n;}
@@ -133,8 +134,15 @@ function update(r,build,p){
  // 4eba73 writes object+254 RGB and +260 cursor. Client78281f reads them
  // into object+10c and +118. Keep the existing projected field names.
  if(mask&0x400000){s.light={};if(atLeast(build,14)){s.light.position=vector(r);s.light.field260=r.readInt();}if(atLeast(build,35)){s.light.field264=r.readBool();s.light.field26c=r.readInt();s.light.field270=r.readInt();s.light.field278=text(r);}}
- for(const [bit,name]of [[0x800000,'materials'],[0x1000000,'textures']])if(mask&bit&&atLeast(build,bit===0x800000?14:35)){
-  const n=count(r,r.readDword(),32,'material override');s[name]=[];for(let i=0;i<n;i++)s[name].push([r.readCResRef(),r.readCResRef()]);
+ // Keep the existing projection for native ObjectTexturesFlag. Animation
+ // replacements use the following flag and an independent whole-list value.
+ if(mask&0x800000&&atLeast(build,14)){
+  const n=count(r,r.readDword(),32,'material override');s.materials=[];for(let i=0;i<n;i++)s.materials.push([r.readCResRef(),r.readCResRef()]);
+ }
+ if(mask&0x1000000&&atLeast(build,35)){
+  const n=count(r,r.readDword(),32,'animation replacement');
+  s.animationReplacements=[];
+  for(let i=0;i<n;i++)s.animationReplacements.push({old:resref(r),replacement:resref(r)});
  }
  if(mask&4){
   // Legacy public field name; client781e80 stores this FLOAT at+60 as speed,

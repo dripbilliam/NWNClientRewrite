@@ -41,6 +41,14 @@ vec3 to_display(vec3 c) {
 vec3 to_linear(vec3 c) {
 	return mix(pow((c+0.055)/1.055,vec3(2.4)),c/12.92,lessThan(c,vec3(0.04045)));
 }
+// Compress intense display highlights without recoloring ordinary cues.
+vec3 soften_flash(vec3 color) {
+	const float shoulder = 0.62;
+	float luma = dot(max(color, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+	if (luma <= shoulder) return color;
+	float excess = luma - shoulder;
+	return color * ((shoulder + excess / (1.0 + 3.0 * excess)) / luma);
+}
 vec3 retail_tonemap(vec3 color) {
 	float peak=max(color.r,max(color.g,color.b));
 	if(peak>1.0){
@@ -62,9 +70,14 @@ void main() {
 	vec4 value=imageLoad(color_image,pixel);
 	// Godot still requires the surface carrier's output transfer when the
 	// optional stock postprocess program is bypassed.
-	if(params.values.w>0.5){
-#ifndef NWN_LDR_SCENE
-		imageStore(color_image,pixel,vec4(to_linear(value.rgb),value.a));
+	int output_flags = int(params.values.w);
+	bool reduce_flash = (output_flags & 2) != 0;
+	if ((output_flags & 1) != 0) {
+		vec3 display = reduce_flash ? soften_flash(value.rgb) : value.rgb;
+#ifdef NWN_LDR_SCENE
+		if (reduce_flash) imageStore(color_image, pixel, vec4(display, value.a));
+#else
+		imageStore(color_image, pixel, vec4(to_linear(display), value.a));
 #endif
 		return;
 	}
@@ -90,6 +103,7 @@ void main() {
 	adjusted=pow(adjusted,vec3(params.values.x/2.2));
 #endif
 	if(params.values.y>0.5)adjusted=retail_tonemap(adjusted);
+	if (reduce_flash) adjusted = soften_flash(adjusted);
 #ifdef NWN_LDR_SCENE
 	// The same image's sRGB presentation view supplies the linear sample.
 	imageStore(color_image,pixel,vec4(adjusted,value.a));
@@ -101,6 +115,7 @@ void main() {
 var state_lock:=Mutex.new()
 var gamma_value:=NEUTRAL
 var surface_output:=false
+var _reduced_flashes:=false
 var closed:=false
 var failure:=""
 var passes:=0
@@ -156,7 +171,7 @@ static func valid_value(value: Variant) -> bool:
 static func bounded(value: float) -> float: return clampf(value,0.0,1000.0)
 func set_gamma(value: float) -> void:
 	if not is_finite(value): return
-	state_lock.lock(); gamma_value=bounded(value); var active:=not closed and (surface_output or absf(gamma_value-NEUTRAL)>=.00009); state_lock.unlock()
+	state_lock.lock(); gamma_value=bounded(value); var active:=_active_locked(); state_lock.unlock()
 	enabled=active
 	if active: _schedule_prewarm(false)
 func set_surface_output(value: bool) -> void:
@@ -164,12 +179,23 @@ func set_surface_output(value: bool) -> void:
 	# Existing worlds never select this merely by selecting enhanced lighting.
 	state_lock.lock(); surface_output=value
 	if not value: post_options.clear();post_frame=PackedFloat32Array();cpu_tone_bytes=PackedByteArray();post_revision+=1;depth_of_field_packet=PackedFloat32Array();depth_of_field_ready=false
-	var active:=not closed and (surface_output or absf(gamma_value-NEUTRAL)>=.00009); state_lock.unlock()
+	var active:=_active_locked(); state_lock.unlock()
 	enabled=active
 	if not value: access_resolved_depth=false
 	if value and active:
 		_schedule_prewarm(false)
 		_schedule_prewarm(true)
+func set_reduced_flashes(value: bool) -> void:
+	state_lock.lock()
+	_reduced_flashes = value
+	var active := _active_locked()
+	state_lock.unlock()
+	enabled = active
+	if value and active: _schedule_prewarm(false)
+
+func _active_locked() -> bool:
+	return not closed and (surface_output or _reduced_flashes or absf(gamma_value-NEUTRAL)>=GAMMA_TOLERANCE)
+
 func _schedule_prewarm(tonal: bool) -> void:
 	if not prewarm_enabled: return
 	state_lock.lock()
@@ -182,7 +208,7 @@ func _schedule_prewarm(tonal: bool) -> void:
 	if enqueue: RenderingServer.call_on_render_thread(Callable(self,"_prewarm_on_render_thread").bind(tonal,self))
 func _prewarm_on_render_thread(tonal: bool,_held: RefCounted) -> void:
 	state_lock.lock()
-	var active:=not closed and (surface_output if tonal else (surface_output or absf(gamma_value-NEUTRAL)>=.00009))
+	var active := (not closed and surface_output) if tonal else _active_locked()
 	state_lock.unlock()
 	if not active: return
 	if rd==null: rd=RenderingServer.get_rendering_device()
@@ -449,8 +475,17 @@ func release_spatial_binding() -> void:
 
 func _render_callback(stage: int,data: RenderData) -> void:
 	if stage!=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT: return
-	state_lock.lock(); var value:=gamma_value; var retail:=surface_output;var frame:=post_frame;var options:=post_options.duplicate();var tone_bytes:=cpu_tone_bytes;var dof_packet:=depth_of_field_packet; var stopped:=closed or not failure.is_empty(); state_lock.unlock()
-	if stopped or (not retail and absf(value-NEUTRAL)<.00009): return
+	state_lock.lock()
+	var value := gamma_value
+	var retail := surface_output
+	var reduce_flash := _reduced_flashes
+	var frame := post_frame
+	var options := post_options.duplicate()
+	var tone_bytes := cpu_tone_bytes
+	var dof_packet := depth_of_field_packet
+	var active := _active_locked() and failure.is_empty()
+	state_lock.unlock()
+	if not active: return
 	if rd==null: rd=RenderingServer.get_rendering_device()
 	if rd==null: fail("Native gamma requires a RenderingDevice renderer"); return
 	var buffers:=data.get_render_scene_buffers() as RenderSceneBuffersRD
@@ -466,7 +501,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var first_format:=rd.texture_get_format(first_color)
 	var ldr:=retail and first_format.format==LDR_COLOR
 	# The render buffer itself supplies the display-to-linear alias on LDR.
-	if ldr and transfer_only:return
+	if ldr and transfer_only and not reduce_flash: return
 	if not prepare(tonal,ldr):return
 	if tonal and buffers.get_view_count()!=1:fail("Native postprocess scene inputs require one camera view");return
 	var spatial := tonal and (with_dof or uses_spatial_buffers(options)) and (ldr_failure.is_empty() if ldr else spatial_failure.is_empty())
@@ -482,7 +517,9 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			uploaded_frame=bytes
 			midpoint_result_mask=-1
 			state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
-	var push:=PackedFloat32Array([value,1.0 if retail else 0.0,float(mask),1.0 if transfer_only else 0.0]).to_byte_array()
+	# Pack both final-color controls into the existing push-constant slot.
+	var output_flags := (1 if transfer_only else 0) | (2 if reduce_flash else 0)
+	var push:=PackedFloat32Array([value,1.0 if retail else 0.0,float(mask),float(output_flags)]).to_byte_array()
 	var program_kind:="tone" if tonal else "gamma"
 	var program: RID=ldr_programs[program_kind].shader if ldr else (tone_shader if tonal else shader)
 	for view in buffers.get_view_count():
@@ -502,7 +539,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 				spatial = false
 			else:
 				var inverse := scene.get_view_projection(view).inverse()
-				var spatial_push := PackedFloat32Array([value,1.0,float(mask),0.0,
+				var spatial_push := PackedFloat32Array([value,1.0,float(mask),float(output_flags),
 					inverse.z.z,inverse.w.z,inverse.z.w,inverse.w.w,
 					frame[15],frame[16],0.0,0.0,
 					options.get("toon_depth",0.0),options.get("toon_color",0.0),options.get("toon_hardness",0.0),0.0])
@@ -548,7 +585,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 		state_lock.unlock()
 func snapshot() -> Dictionary:
 	state_lock.lock()
-	var result:={"gamma":gamma_value,"retail_surface_output":surface_output,"enabled":not closed and (surface_output or absf(gamma_value-NEUTRAL)>=.00009),"failure":failure,"passes":passes,"closed":closed,"postprocess":post_options.duplicate(),"postprocess_revision":post_revision,"postprocess_waiting":not post_options.is_empty() and post_frame.is_empty(),"postprocess_lights":int(post_frame[3]) if not post_frame.is_empty() else 0,"midpoint_passes":midpoint_passes,"midpoint_uploads":midpoint_uploads}
+	var result:={"gamma":gamma_value,"retail_surface_output":surface_output,"enabled":_active_locked(),"reduced_flashes":_reduced_flashes,"failure":failure,"passes":passes,"closed":closed,"postprocess":post_options.duplicate(),"postprocess_revision":post_revision,"postprocess_waiting":not post_options.is_empty() and post_frame.is_empty(),"postprocess_lights":int(post_frame[3]) if not post_frame.is_empty() else 0,"midpoint_passes":midpoint_passes,"midpoint_uploads":midpoint_uploads}
 	result.postprocess_passes=postprocess_passes
 	result.ldr_failure=ldr_failure
 	if depth_of_field_ready: result.depth_of_field={"requested":not depth_of_field_packet.is_empty(),"passes":depth_of_field_passes}

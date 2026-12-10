@@ -240,6 +240,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			for owned in [world_input,hud,registry]:
 				if is_instance_valid(owned):owned.process_mode=Node.PROCESS_MODE_DISABLED;owned.queue_free()
 			if is_instance_valid(world):
+				carry_area_audio_for_transition(world, int(message.generation))
 				native_scene_retiring(world)
 				world_retirement.retire(world)
 			if is_instance_valid(environment):environment.queue_free()
@@ -258,6 +259,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			configure_stock_shader_quality_world(world)
 			configure_stock_model_lod_world(world)
 			if render_pool.native_surface_output:world.set_meta("native_surface_output",true)
+			configure_area_audio_transition(world)
 			world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false";world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5));world.use_skeleton=args.get("skeleton","")=="true"
 			host.add_child(world)
 			world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
@@ -292,6 +294,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 				registry.clear_tab_reveal(id)
 				if registry.forget_entity(id):hud.queue_refresh_entities())
 			keyboard=Keyboard.new();host.add_child(keyboard);keyboard.context_query=keyboard_context;keyboard.transmit=player_command;keyboard.predict=world.preview_drive;keyboard.end_prediction=world.end_drive
+			keyboard.set_camera_controller(controller)
 			if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
 			keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
 			keyboard.ready_waypoint_target = stock_ready_waypoint_target
@@ -437,6 +440,8 @@ func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -
 	for message in messages:receive(message)
 func native_material_policy_ready() -> void: pass
 func native_scene_retiring(_owner: Node3D) -> void: pass
+func carry_area_audio_for_transition(_owner: Node3D, _next_generation: int) -> void: pass
+func configure_area_audio_transition(_opening: Node3D) -> void: pass
 func configure_stock_shader_quality_world(_opening: Node3D) -> void: pass
 func configure_stock_model_lod_world(_opening: Node3D) -> void: pass
 func native_world_catalog_ready() -> void: pass
@@ -667,6 +672,7 @@ func receive(message: Dictionary) -> void:
 				for owned in [world_input,hud,registry]:
 					if is_instance_valid(owned): owned.process_mode=Node.PROCESS_MODE_DISABLED; owned.queue_free()
 				if is_instance_valid(world):
+					carry_area_audio_for_transition(world, int(message.generation))
 					native_scene_retiring(world)
 					world_retirement.retire(world)
 				if is_instance_valid(environment): environment.queue_free()
@@ -678,6 +684,7 @@ func receive(message: Dictionary) -> void:
 				world.render_cloaks_query=native_render_cloaks_enabled
 				configure_stock_shader_quality_world(world)
 				configure_stock_model_lod_world(world)
+				configure_area_audio_transition(world)
 				world.set_meta("native_entry_loading",true)
 				if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:world.set_meta("native_publication_loading",true)
 				# Absence is the established ordinary-world contract. In particular,
@@ -722,6 +729,7 @@ func receive(message: Dictionary) -> void:
 					if registry.forget_entity(id): hud.queue_refresh_entities())
 				creation_trace("snapshot:input-after-keyboard-before")
 				keyboard=Keyboard.new(); host.add_child(keyboard); keyboard.context_query=keyboard_context; keyboard.transmit=player_command; keyboard.predict=world.preview_drive; keyboard.end_prediction=world.end_drive
+				keyboard.set_camera_controller(controller)
 				if native_text_connection() != null: keyboard.reserve_stock_sequence = reserve_stock_move_sequence
 				keyboard.ready_waypoint_ground = stock_ready_waypoint_ground
 				keyboard.ready_waypoint_target = stock_ready_waypoint_target
@@ -833,7 +841,11 @@ func receive_ui_protocol(message: Dictionary) -> void:
 			gameplay_ui.show_dm_area_debug(message.message, world.terrain.definition)
 		return
 	if not message.get("dialogResynchronization",false): receive_camera_dialog(message.message,int(message.generation))
-	if is_instance_valid(gameplay_ui): gameplay_ui.receive(message.message,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+	if is_instance_valid(gameplay_ui):
+		var payload: Dictionary = message.message
+		if payload.get("kind") == "dialog-close" and message.get("wireDialogClose") == true:
+			payload = payload.merged({"wireDialogClose": true})
+		gameplay_ui.receive(payload,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
 
 func configure_area_environment() -> void:
 	environment=AreaEnvironment.new()
@@ -884,6 +896,8 @@ func publish_area_environment(data: Dictionary,generation_value: int) -> bool:
 		environment.receive_cx_weather(data.area.weather)
 	if data.area.get("ambient") is Dictionary:
 		world.publish_area_audio(data.area.ambient,phase.timeOfDay,area_audio_paused,data.area.get("weather",{}),int(data.area.fields.get("e3",0)))
+		if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):
+			world.effects.world_audio.update_placed_sounds(data.area,time,area_audio_paused)
 		flush_area_audio()
 	flush_area_shadow_directions()
 	return true
@@ -922,7 +936,11 @@ func flush_area_audio() -> void:
 	for message in pending_area_audio:
 		var generation:=int(message.generation)
 		if generation>epoch: waiting.append(message)
-		elif generation==epoch and int(message.get("areaId",-1))==world.area_id: world.area_audio.receive(message.command)
+		elif generation==epoch and int(message.get("areaId",-1))==world.area_id:
+			if message.command.get("placedSound") is Dictionary:
+				if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):
+					world.effects.world_audio.receive_placed_sound(message.command.placedSound)
+			else: world.area_audio.receive(message.command)
 	pending_area_audio=waiting
 func receive_area_audio_pause(mask: int,value: int) -> void:
 	# CNWClient::SetPauseState 0x1406e1fc0 applies the primary world
@@ -936,6 +954,8 @@ func receive_area_audio_pause(mask: int,value: int) -> void:
 		if mask==1 or (mask==2 and ((area_audio_pause_flags & 2)!=0 or (area_audio_pause_flags & 1)==0)):
 			area_audio_paused=false
 	if is_instance_valid(world) and is_instance_valid(world.area_audio): world.area_audio.set_paused(area_audio_paused)
+	if is_instance_valid(world) and is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):
+		world.effects.world_audio.set_placed_paused(area_audio_paused)
 	if is_instance_valid(world) and is_instance_valid(world.targeting_feedback):
 		world.targeting_feedback.set_pause_flags(area_audio_pause_flags)
 func set_camera_mode(value: int) -> void:
@@ -964,11 +984,14 @@ func set_dialog_zoom(enabled: bool) -> void:
 	dialog_zoom=enabled
 	if is_instance_valid(controller): controller.set_dialog_zoom(enabled)
 func capture_screen(profile: String) -> void:
-	if closing or not is_instance_valid(gameplay_ui) or not gameplay_ui.presentation_admitted: return
+	if closing or screen_capture.pending or not is_instance_valid(gameplay_ui) or not gameplay_ui.presentation_admitted: return
 	var module: Dictionary=gameplay_ui.desktop.state.get("module",{})
 	var caption: String="NWN" if module.is_empty() else gameplay_ui.text.raw(module.get("name",{}))
 	var destination:=ProjectSettings.globalize_path("user://") if profile.is_empty() else profile
-	screen_capture.capture(root,destination,caption)
+	var screenshot_input: Node = world_input if is_instance_valid(world_input) and world_input.is_detached_camera_active() else null
+	if screenshot_input != null: screenshot_input.set_detached_controls_capture_hidden(true)
+	await screen_capture.capture(root,destination,caption)
+	if is_instance_valid(screenshot_input): screenshot_input.set_detached_controls_capture_hidden(false)
 func configure_camera_preferences() -> void:
 	if not controller.camera_mode_toggle_requested.is_connected(toggle_camera_mode):
 		controller.camera_mode_toggle_requested.connect(toggle_camera_mode)
@@ -1467,23 +1490,23 @@ func sync_stock_group_selection() -> bool:
 func toggle_stock_group_member(id: int) -> bool:
 	return sync_stock_group_selection() and stock_group_selection.toggle(id)
 
-func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> void:
+func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> bool:
 	if hit.get("shift_pressed",false) and sync_stock_group_selection() and stock_group_selection.has_members():
 		command.kind = "walk-group"
 		command.selectionIds = stock_group_selection.raw_ids()
 		command.run = bool(hit.get("double_click",false))
 		command.fractional = 0
-		if not stamp_stock_movement(command): return
+		if not stamp_stock_movement(command): return false
 		report.pointer_commands = int(report.get("pointer_commands",0)) + 1
 		send(command)
 		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
-		return
-	dispatch_ground_waypoint(command)
+		return true
+	return dispatch_ground_waypoint(command)
 
-func dispatch_ground_waypoint(command: Dictionary) -> void:
+func dispatch_ground_waypoint(command: Dictionary) -> bool:
 	var point: Vector3 = MovementMotion.vector(command.position)
 	if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
-	if duplicate_ground_click(Vector2(point.x,point.y),ground_click_ticks_ms()): return
+	if duplicate_ground_click(Vector2(point.x,point.y),ground_click_ticks_ms()): return false
 
 	var actor_id: int = world.controlled_id
 	var state: Dictionary = world.motion.objects.get(actor_id,{}) if world is World else {}
@@ -1493,9 +1516,9 @@ func dispatch_ground_waypoint(command: Dictionary) -> void:
 		var region := stock_click_region.check(world.surface,state.render,point)
 		if region.available and not region.reachable:
 			if is_instance_valid(gameplay_ui): gameplay_ui.gui_sound_requested.emit("gui_nowalk")
-			return
+			return false
 
-	if not stamp_stock_movement(command): return
+	if not stamp_stock_movement(command): return false
 	if is_instance_valid(keyboard): keyboard.stop()
 	if local_collision:
 		var source: Dictionary = world.desired.get(actor_id,{}).get("object",{})
@@ -1518,18 +1541,24 @@ func dispatch_ground_waypoint(command: Dictionary) -> void:
 	last_ground_click_xy = Vector2(point.x,point.y)
 	last_ground_click_ms = ground_click_ticks_ms()
 	if not state.is_empty() and command.has("sequence"): state.driveSequence = command.sequence
+	return true
 
-func world_action(hit: Dictionary) -> void:
-	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return
+func world_action(hit: Dictionary) -> bool:
+	if is_instance_valid(loading_screen) and loading_screen.blocks_input(): return false
 	var desktop=gameplay_ui.desktop if is_instance_valid(gameplay_ui) else null
-	if is_instance_valid(desktop) and desktop.world_click(hit): return
-	if not is_instance_valid(world) or not world.ready_for_control(): return
+	if is_instance_valid(desktop) and desktop.world_click(hit): return false
+	if not is_instance_valid(world) or not world.ready_for_control(): return false
 	var id:=int(hit.get("id",-1)); var kind:=int(hit.get("entity",{}).get("type",0)); var base:={"generation":epoch,"areaId":world.area_id}
+	if hit.has("nearby_request_id"):
+		if id < 0 or kind not in [5, 6, 7, 9, 10] or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			return false
+		base.nearbyRequestId = hit.nearby_request_id
+		base.actorId = world.controlled_id
 	var selected_object: Dictionary=world.desired.get(id,{}).get("object",{})
 	if selected_object.is_empty() and is_instance_valid(transition_targets): selected_object=transition_targets.objects.get(id,{})
-	if id>=0 and not Interaction.eligible(selected_object,world.area_id): return
-	if kind == 5 and hit.get("ctrl_pressed",false) and toggle_stock_group_member(id): return
-	if id==world.controlled_id: return
+	if id>=0 and not Interaction.eligible(selected_object,world.area_id): return false
+	if kind == 5 and hit.get("ctrl_pressed",false) and toggle_stock_group_member(id): return false
+	if id==world.controlled_id: return false
 	if id>=0 and kind in [5,9,10]:
 		var action:="object.use"
 		if kind==5:
@@ -1544,37 +1573,53 @@ func world_action(hit: Dictionary) -> void:
 			var state: Dictionary=world.desired.get(id,{}).get("object",{}).get("replicated",{})
 			# Original SetOpenState140423230 / client creation796dd0.
 			var opened:=int(state.get("doorOpenState",{22:0,50:1,51:2,72:3}.get(int(state.get("animation",-1)),-1)))
-			if opened<0: return
+			if opened<0: return false
 			action="door.transition" if opened>0 and bool(state.get("hasTransition",false)) else ("door.open" if opened==0 else "door.close")
 		base.merge({"kind":"interact","targetId":id,"action":action})
 	elif id>=0 and kind==6: base.merge({"kind":"pickup","targetId":id})
 	elif id>=0 and kind==7:
 		var destination: Variant=hit.get("entity",{}).get("destination")
-		if not destination is Array or destination.size()!=3: return
+		if not destination is Array or destination.size()!=3: return false
 		base.merge({"kind":"interact","action":"trigger.transition","targetId":id,"position":destination,"run":click_runs(hit)})
 	elif hit.has("position"):
 		var position: Vector3=hit.position
 		var destination := [position.x,-position.z,position.y]
 		base.merge({"kind":"walk","position":destination,"run":click_runs(hit)})
-		dispatch_pointer_waypoint(base,hit)
-		return
-	else: return
+		return dispatch_pointer_waypoint(base,hit)
+	else: return false
 	if base.get("action","") == "trigger.transition":
-		dispatch_pointer_waypoint(base,hit)
-		return
+		return dispatch_pointer_waypoint(base,hit)
 	if is_instance_valid(keyboard): keyboard.stop()
+	if base.get("action") == "door.open" and is_instance_valid(gameplay_ui):
+		gameplay_ui.door_checks.observe_door_open(id)
 	report.pointer_commands=int(report.get("pointer_commands",0))+1; send(base)
+	return true
 func click_runs(hit: Dictionary) -> bool:
 	return bool(hit.get("double_click",false)) or invert_shift_walk==bool(hit.get("shift_pressed",false))
 func probe_walk(message: Dictionary) -> void:
-	if int(message.get("generation",-1))!=epoch or not is_instance_valid(world) or not world.ready_for_control(): fail("Native pointer probe scope is stale"); return
+	var generation := int(message.get("generation", -1))
+	var probe_world = world
+	if generation != epoch or not is_instance_valid(probe_world) or not probe_world.ready_for_control():
+		fail("Native pointer probe scope is stale")
+		return
+	# World readiness can precede input readiness while the loading veil holds.
+	var waited_for_loading: bool = loading_screen.blocks_input()
+	while not closing and epoch == generation and world == probe_world and loading_screen.blocks_input():
+		await process_frame
+	if closing or epoch != generation or world != probe_world:
+		return
 	var p: Array=message.position; var point:=Vector3(p[0],p[2],-p[1]); var previous_camera:=camera.global_transform
 	camera.position=point+Vector3(0,12,0.01); camera.look_at(point)
 	await physics_frame; await physics_frame
+	if closing or epoch != generation or world != probe_world:
+		return
 	var hit: Dictionary=registry.pick(camera,camera.unproject_position(point))
 	report.pointer_probe={"terrain_hit":int(hit.get("id",-2))==-1,"hit_id":int(hit.get("id",-2)),"error":hit.position.distance_to(point) if hit.has("position") else INF,"runtime_geometry_reads":registry.stats.runtime_geometry_reads,"colliders":registry.stats.colliders,"source":"Native CPU-decoded original mesh shapes through physics ray and normal world-action callback"}
 	if hit.is_empty() or int(hit.get("id",-2))!=-1 or float(report.pointer_probe.error)>0.25: camera.global_transform=previous_camera; fail("Native pointer probe did not hit the requested ground"); return
-	world_action(hit); camera.global_transform=previous_camera
+	var dispatched := world_action(hit)
+	camera.global_transform = previous_camera
+	report.pointer_probe.waited_for_loading = waited_for_loading
+	if not dispatched: fail("Native pointer probe movement was rejected")
 func probe_drive() -> void:
 	if not is_instance_valid(keyboard) or not world.ready_for_control(): fail("Native keyboard probe has no admitted actor"); return
 	gameplay_ui.inventory.ui.open()

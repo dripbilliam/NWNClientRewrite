@@ -4,6 +4,9 @@ extends RefCounted
 const Bsp := preload("res://systems/native_render/visibility/bsp_collector.gd")
 const SceneHit := preload("res://systems/native_render/projectile_scene.gd")
 const MISS := {"available":true,"hit":false,"position":null,"normal":[]}
+# CHitInfo at 0x1407ffc43 removes only bit 30 for the stock surface ray.
+const FOOTSTEP_MASK := ~(1 << 30)
+const FOOTSTEP_LANES := [&"trigger", &"static_triangle", &"aabb"]
 
 var _topology: Bsp
 var _slots: Dictionary
@@ -222,15 +225,82 @@ func trace(start: Array, limit: Array, hit_part: Callable) -> Dictionary:
 	var endpoint := Vector3(limit[0],limit[1],limit[2])
 	return _walk(_topology._root,origin,endpoint,hit_part)
 
-func _walk(index: int, origin: Vector3, endpoint: Vector3, hit_part: Callable) -> Dictionary:
+# This is the BSP phase of Scene::HitCheck for authored surface cues. It
+# shares the topology and published AABB slot with support. The other lanes
+# must be supplied from their own ordered membership; a missing lane is not
+# a verified empty lane. The separate Gob pass consumes the returned limit.
+func trace_footstep_bsp(start: Vector3, finish: Vector3, lanes_at: Callable, hit_part: Callable) -> Dictionary:
+	if _topology == null:
+		return {"available": false, "reason": "Stock surface BSP topology unavailable"}
+	if not start.is_finite() or not finish.is_finite() or start.x != finish.x or start.z != finish.z:
+		return {"available": false, "reason": "Stock surface BSP needs a finite vertical segment"}
+	if not lanes_at.is_valid() or not hit_part.is_valid():
+		return {"available": false, "reason": "Stock surface BSP membership or Part query unavailable"}
+	var result := _walk(_topology._root, Vector3(start.x, -start.z, start.y),
+		Vector3(finish.x, -finish.z, finish.y), hit_part, lanes_at)
+	if result.get("hit", false):
+		var point: Array = result.position
+		result.position = Vector3(point[0], point[2], -point[1])
+	return result
+
+func _footstep_node_hit(index: int, start: Vector3, finish: Vector3, slot: Variant,
+		lanes_at: Callable, hit_part: Callable) -> Dictionary:
+	var lanes: Variant = lanes_at.call(index)
+	if not lanes is Dictionary:
+		return _missing_footstep_lane(index, &"membership")
+	if not lanes.get("triggers") is Array:
+		return _missing_footstep_lane(index, &"trigger")
+	if not lanes.get("static_triangles") is Array:
+		return _missing_footstep_lane(index, &"static_triangle")
+	if lanes.get("aabb_complete") != true or (lanes.has("aabb_parts") and not lanes.aabb_parts is Array):
+		return _missing_footstep_lane(index, &"aabb")
+	var limit := finish
+	var found := false
+	# HitPartOnBSPNode 0x1400d9f20 walks trigger +0x70, then TriMesh
+	# +0x20, then the single dedicated AABB pointer +0x90.
+	for lane: StringName in FOOTSTEP_LANES:
+		var parts: Array
+		match lane:
+			&"trigger": parts = lanes.triggers
+			&"static_triangle": parts = lanes.static_triangles
+			&"aabb": parts = lanes.get("aabb_parts", slot.parts if slot != null else [])
+		for part: Variant in parts:
+			if not part is Dictionary:
+				return _missing_footstep_lane(index, lane)
+			var result: Variant = hit_part.call(lane, part, start, limit, FOOTSTEP_MASK)
+			if not result is Dictionary or result.get("available") != true or not result.has("position"):
+				return _missing_footstep_lane(index, lane)
+			var point: Variant = result.position
+			if point == null:
+				continue
+			if not point is Vector3 or not point.is_finite():
+				return _missing_footstep_lane(index, lane)
+			limit = point
+			found = true
+	if not found:
+		return MISS
+	return {"available": true, "hit": true, "position": [limit.x, -limit.z, limit.y]}
+
+static func _missing_footstep_lane(node: int, lane: StringName) -> Dictionary:
+	return {"available": false, "reason": "Stock surface BSP lane unavailable", "node": node, "lane": lane}
+
+func _walk(index: int, origin: Vector3, endpoint: Vector3, hit_part: Callable,
+		footstep_lanes: Callable = Callable()) -> Dictionary:
 	var winner := MISS
+	var footstep := footstep_lanes.is_valid()
 	while index >= 0:
 		visited_nodes += 1
 		var node: Dictionary = _topology._nodes[index]
 		var slot: Variant = _slots.get(index)
-		if slot != null:
-			slot_tests += 1
-			var result: Dictionary = hit_part.call(slot.parts,Vector3(origin.x,origin.z,-origin.y),Vector3(endpoint.x,endpoint.z,-endpoint.y))
+		if slot != null or footstep:
+			var first := Vector3(origin.x, origin.z, -origin.y)
+			var last := Vector3(endpoint.x, endpoint.z, -endpoint.y)
+			var result: Dictionary
+			if footstep:
+				result = _footstep_node_hit(index, first, last, slot, footstep_lanes, hit_part)
+			else:
+				slot_tests += 1
+				result = hit_part.call(slot.parts, first, last)
 			if not result.available:
 				return result
 			if result.hit:
@@ -253,7 +323,7 @@ func _walk(index: int, origin: Vector3, endpoint: Vector3, hit_part: Callable) -
 			var distance := Bsp.f(direction*origin[axis]+float(plane[3]))
 			var parameter := Bsp.f(-distance/(direction*delta[axis]))
 			var crossing := origin+delta*parameter
-			var near := _walk(near_child,origin,crossing,hit_part)
+			var near := _walk(near_child,origin,crossing,hit_part,footstep_lanes)
 			if not near.available or near.hit:
 				return near
 			index = node.negative if start_positive else node.positive

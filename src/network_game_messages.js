@@ -8,6 +8,7 @@ import {readInventoryWindowStatus} from './network_inventory_window_status.js';
 import {readGuiPanelDisabled,readGuiPanelPopup} from './network_gui_panel_access.js';
 import {readNetworkBarter} from './network_barter.js';
 import {readItemTextBubbleOverride} from './network_item_text_bubble.js';
+import {readItemPropertyUseUpdate} from './network_item_uses.js';
 import {readScriptTargeting,readScriptTargetingData,readSpellTargetingData} from './network_script_targeting.js';
 import {readServerResourceRequirements} from './network_resources.js';
 import {decodeGffText} from './gff_text.js';
@@ -140,6 +141,14 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
   return{...value,major,minor};
  }
  if(major===53&&minor===2||major===36&&minor===4){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native GUI access streams');const value=major===53?readGuiPanelDisabled(r,incomingBuild):readGuiPanelPopup(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native GUI access fields');return{...value,major,minor};}
+ if(major===24&&minor===1){
+  const errors=[],reader=serverMessageReader(errors,onDebugAssert);
+  if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native item-property use streams');
+  const value=readItemPropertyUseUpdate(reader);
+  // 76c875/76c8ac check overflow before the first item write.
+  if(reader.messageReadOverflow()||errors.length)throw Error('Invalid native item-property use fields');
+  return {...value,major,minor};
+ }
  if(major===24&&minor===5){const errors=[],reader=serverMessageReader(errors,onDebugAssert);if(!reader.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native item-caption streams');const value=readItemTextBubbleOverride(reader);if(reader.messageReadOverflow()||reader.messageReadUnderflow()||errors.length)throw Error('Invalid native item-caption fields');return{...value,major,minor};}
  if(major===42&&minor===1||major===43&&[2,3].includes(minor)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native portal streams');const value=major===42?readPortalActivate(r):readPortalCharacter(r,minor);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length){value.data?.fill(0);throw Error('Invalid native portal fields');}return{...value,major,minor};}
  if(major===18&&minor===23||major===57&&[1,2].includes(minor)){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native script targeting streams');const value=major===18?readScriptTargeting(r):minor===1?readSpellTargetingData(r):readScriptTargetingData(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native script targeting fields');return{...value,major,minor};}

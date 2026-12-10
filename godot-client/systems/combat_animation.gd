@@ -1,12 +1,19 @@
 extends RefCounted
 
 signal presentation_event(value: Dictionary)
+signal attack_sound_requested(id: int, record: Dictionary, phase: int, source_animation: int, target_animation: int)
 signal whirlwind_cue(row: Dictionary)
 const Queue = preload("res://systems/animation_queue.gd")
+const AnimationLookup = preload("res://systems/native_data/animation_lookup.gd")
 const Selector = preload("res://systems/attack_animation.gd")
 const MovementCue=preload("res://systems/native_data/movement_cue.gd")
 const RELEASE = {17: 250, 18: 251, 19: 252, 20: 253, 61: 261}
+const APPEARANCE_CUES := {63: 267, 95: 273}
 const GAITS = [2, 3, 4, 78, 79, 84, 85, 86, 87]
+const MOVING_MELEE_CLIPS := {
+	1: "nwslasho", 2: "nwslasho", 3: "1hslasho", 4: "1hslasho",
+	5: "2wslasho", 6: "2hslasho", 7: "plslasho", 8: "plslasho",
+}
 const INVALID_TARGET := 0x7f000000
 const OWNED_PIVOT_YAW := &"_owned_combat_pivot_yaw"
 var rigs
@@ -160,7 +167,7 @@ func _publish_pivot_pose(id: Variant) -> void:
 		# Recompute zero in either sign, and never admit a nonfinite cache hit.
 		actor[OWNED_PIVOT_YAW] = yaw if is_finite(yaw) else NAN
 
-func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null) -> void:
+func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = {}, path_tick_finished: bool = false) -> void:
 	var s := ensure(id)
 	if s.is_empty():
 		if is_instance_valid(rigs):
@@ -169,16 +176,34 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 		return
 	if observes_motion:
 		_record_motion_path(s, remaining_path)
-	if combat_mode != null and (animation == 0 or animation == 1 or animation == 9) and remaining_path is bool and not remaining_path:
-		if int(actors[id].objectType) == 5 and s.pending == null and s.queue.entries.is_empty():
-			# The wire can retain the attack marker after its cues drain.
+		if path_tick_finished:
+			s.pathTickFinished = true
+	if (animation == 0 or animation == 1 or animation == 9) and remaining_path is bool and not remaining_path:
+		if int(actors[id].objectType) == 5 and _valid_combat_mode(combat_mode):
 			var base := int(s.base) if animation == 9 else animation
 			var stance := resting_stance(base, combat_mode)
-			if animation != 9 or stance != base:
-				animation = stance
+			if s.pending == null and s.queue.entries.is_empty():
+				s.erase("resting_stance_recheck")
+				# The wire can retain the attack marker after its cues drain.
+				if animation != 9 or stance != base: animation = stance
+			elif stance in [0, 1] and (int(s.visual) != stance or int(s.base) != stance):
+				# A future queued record cannot keep the current idle Gob in
+				# combat-ready. Reconcile after the due-cue decision instead.
+				s.resting_stance_recheck = stance
+			else:
+				s.erase("resting_stance_recheck")
+	elif s.has("resting_stance_recheck"):
+		s.erase("resting_stance_recheck")
 	_publish_pivot_pose(id)
+	if actors[id].has("stock_admission") and _prime_appearance(id, s, animation, speed, gait):
+		return
+	var gait_animation := int(gait.get("animation", animation))
+	var gait_start := float(gait.get("start_seconds", 0.0))
+	# CNWCAnimBase substitutes 1.0 before sending an exact-zero rate to the Gob.
+	if not gait.is_empty() and speed == 0.0:
+		speed = 1.0
 	if int(s.observed) == animation:
-		if animation in GAITS and s.has("motionPathActive") and not s.motionPathActive:
+		if gait.is_empty() and animation in GAITS and s.has("motionPathActive") and not s.motionPathActive:
 			return
 		if s.current.is_empty() and s.queue.entries.is_empty() and animation != 9 and not RELEASE.has(animation):
 			var loop := base_loop(int(actors[id].objectType), animation)
@@ -190,10 +215,12 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 					loop = bool(rule)
 			# The playback owner can prove this request would have no effect
 			# even after an external player write or a follower replacement.
-			if _can_check_playback and int(s.visual) == animation and float(s.speed) == speed and rigs.has_current_playback(id, animation, speed, loop, int(s.context.get("fieldE0", 0))):
+			if _can_check_playback and int(s.visual) == gait_animation and float(s.speed) == speed and rigs.has_current_playback(id, gait_animation, speed, loop, int(s.context.get("fieldE0", 0))):
 				return
-			play(id, animation, speed, loop, false)
+			play(id, gait_animation, speed, loop, false, gait_start)
 		return
+	var previous_base := int(s.base)
+	var had_base: bool = int(s.observed) >= 0
 	s.observed = animation
 	if RELEASE.has(animation):
 		cast_base(id,s,animation)
@@ -202,11 +229,25 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 		return
 	# SetBaseAnimation764300 retains its independent+64 resting owner for
 	# locomotion. The current gait is visual+5c, never a replacement rest base.
-	if animation not in GAITS: s.base = animation
-	if animation in [2, 3, 4, 5, 6, 7, 8, 24, 25]:
+	if animation not in GAITS:
+		s.base = animation
+		if had_base and previous_base != animation and int(actors[id].objectType) == 5:
+			# Stock clears pending finite requests for a new looping base.
+			# Idle and ready changes retain the queued action.
+			if category(5, animation) == 1 and not (previous_base in [0, 1] and animation in [0, 1]):
+				s.queue.clear()
+			if _queue_base_pose_transition(id, s, previous_base, animation, speed):
+				# Stock latches the new looping base but leaves an active
+				# finite clip and its timer in charge until it completes.
+				if s.current.is_empty() or int(s.current.remaining) <= 0:
+					s.current = {}
+					play(id, animation, speed if speed > 0.0 else 1.0, true, false)
+				return
+			s.queue.discard_base_pose_transition()
+	if animation in GAITS or animation in [5, 6, 7, 8, 24, 25]:
 		s.queue.clear()
 		s.current = {}
-		play(id, animation, speed, bool(rigs.entities[id].loop_map.get(str(animation), true)), false)
+		play(id, gait_animation, speed, bool(rigs.entities[id].loop_map.get(str(animation), true)), false, gait_start)
 		return
 	if s.pending != null and animation in [0, 1]:
 		s.visual = animation
@@ -215,14 +256,142 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	if s.current.is_empty() and s.queue.entries.is_empty():
 		play(id, animation, speed, base_loop(int(actors[id].objectType),animation), false)
 
+func _prime_appearance(id: int, state: Dictionary, animation: int, speed: float, gait: Dictionary) -> bool:
+	var actor: Dictionary = actors[id]
+	var admission: Dictionary = actor.stock_admission
+	var prior: Dictionary = admission.get("appearance_numeric", {})
+	admission.erase("appearance_numeric")
+	var same_observation := not prior.is_empty() and animation == int(prior.observed) and int(gait.get("animation", animation)) == animation and float(gait.get("start_seconds", 0.0)) == 0.0
+	var code := int(admission.appearance_cue)
+	if code < 0:
+		if same_observation and _reprime_body_animation(id, state, admission, prior, animation, speed):
+			return true
+		if not prior.is_empty() and admission.immediate_set:
+			# Any newer motion request still owns the new body.
+			admission.word = 0
+			admission.immediate_set = false
+		return false
+	admission.appearance_cue = -1
+	var rate := float(actor.get("animationSpeed", 1.0))
+	if not is_finite(rate) or rate <= 0.0:
+		return false
+	var side := int(state.context.get("fieldE0", 0))
+	var length: float = rigs.clip_length(id, code, side)
+	var cue := MovementCue.build({"animation": code}, length, rate)
+	if length <= 0.0 or cue.has("error"):
+		return false
+	cue.side = side
+	# SetAppearance first requests 267/273 at full weight, then puts that
+	# same authored clip in the finite queue. The next tick restores the
+	# saved base before taking the queued appearance clip.
+	if not state.queue.insert(cue, clock(now())):
+		return false
+	if same_observation:
+		state.base = int(prior.base)
+	elif animation != 9 and animation not in GAITS:
+		state.base = int(RELEASE.get(animation, animation))
+	state.observed = animation
+	play(id, code, rate, true, false, 0.0, true)
+	state.current = {"remaining": -1}
+	return true
+
+func _reprime_body_animation(id: int, state: Dictionary, admission: Dictionary, prior: Dictionary, animation: int, speed: float) -> bool:
+	var rate := 1.0 if speed == 0.0 else speed
+	var base := int(prior.base)
+	var current := int(prior.current)
+	var selected := current if category(5, current) == 1 or current in GAITS else base
+	var immediate := int(admission.word) > 0 and not APPEARANCE_CUES.has(int(admission.word))
+	# SetAppearance restores +0x64, requests that base first, then chooses
+	# the saved +0x5c or base for the final request. Both start at time zero.
+	var base_played := play(id, base, rate, base_loop(5, base), false, 0.0, immediate)
+	var selected_played := play(id, selected, rate, base_loop(5, selected), false, 0.0, immediate)
+	# The native +0x440/+0x444 latch is cleared at the appearance tail.
+	if admission.immediate_set or immediate and (base_played or selected_played):
+		admission.word = 0
+		admission.immediate_set = false
+	if not selected_played:
+		return false
+	state.base = base
+	state.observed = animation
+	return true
+
+static func base_pose_transition(previous: int, requested: int) -> int:
+	if previous == requested or category(5, requested) == 0:
+		return -1
+	# SetBaseAnimation 0x140765013–0x140765209 can select a later
+	# special action. Leave those requests with their presentation owner.
+	if previous in [5, 6, 7, 8, 22, 73, 75] or requested in [5, 6, 7, 8, 22, 30, 38, 39, 40, 41, 62, 63, 73, 75, 94, 95]:
+		return -1
+	# The last seating writes at 0x140764ff4–0x140765011 cover both
+	# meditation and worship. The outgoing kneel wins when both match.
+	if previous in [32, 33]:
+		return 238
+	if requested in [32, 33]:
+		return 237
+	# SetBaseAnimation writes the custom-loop requests after chair/floor
+	# and in ascending base order. The later base wins when both apply.
+	var enter := _custom_loop_start(requested)
+	var leave := _custom_loop_start(previous)
+	if leave > enter:
+		return leave + 1
+	if enter >= 0:
+		return enter
+	# Floor follows chair in stock, while an outgoing pose wins within
+	# each pair of writes at 0x1407647a3–0x1407647d5.
+	if previous == 47:
+		return 212
+	if requested == 47:
+		return 211
+	if previous == 36:
+		return 240
+	if requested == 36:
+		return 239
+	# Get Low and Get Mid are the first authored writes in SetBaseAnimation.
+	if previous == 60:
+		return 258
+	if requested == 60:
+		return 257
+	if previous == 59:
+		return 256
+	if requested == 59:
+		return 255
+	return -1
+
+static func _custom_loop_start(base: int) -> int:
+	if base in [97, 98]:
+		return 282 + 2 * (base - 97)
+	if base >= 101 and base <= 170:
+		return 286 + 2 * (base - 101)
+	return -1
+
+func _queue_base_pose_transition(id: int, state: Dictionary, previous: int, requested: int, speed: float) -> bool:
+	var code := base_pose_transition(previous, requested)
+	if code < 0 or not is_finite(speed): return false
+	var side := int(state.context.get("fieldE0", 0))
+	var clip_ms := Queue.f(Queue.f(rigs.clip_length(id, code, side)) * 1000.0)
+	if not is_finite(clip_ms) or clip_ms < 0.0: return false
+	# 0x1407fcbb0 uses authored length for a zero rate and otherwise
+	# divides by its absolute value before narrowing to integer milliseconds.
+	# The body renderer applies the direction for the specific clip code.
+	var magnitude := absf(Queue.f(speed))
+	if not is_finite(magnitude): return false
+	var duration := Queue.f(clip_ms / magnitude) if magnitude > 0.0 else clip_ms
+	if not is_finite(duration) or duration >= 4294967296.0: return false
+	# The stock length wrapper returns zero for an absent clip. Keep the
+	# numeric request queued so the logical transition still occurs.
+	return state.queue.insert({"animation": code, "duration": int(duration),
+		"speed": magnitude if magnitude > 0.0 else 1.0, "record": null, "side": side,
+		"base_pose_transition": true}, clock(now()))
+
 static func resting_stance(animation: int, combat_mode: Variant) -> int:
 	# Stock creature tick 1407fcd70 reads +0x37e, the field8D6 update byte.
 	# An omitted or malformed byte provides no authority to change stance.
-	if (animation != 0 and animation != 1) or not (combat_mode is int or combat_mode is float):
-		return animation
-	if not (combat_mode >= 0 and combat_mode <= 255) or combat_mode != floorf(float(combat_mode)):
+	if (animation != 0 and animation != 1) or not _valid_combat_mode(combat_mode):
 		return animation
 	return 1 if int(combat_mode) in [2, 3, 14] else 0
+
+static func _valid_combat_mode(value: Variant) -> bool:
+	return (value is int or value is float) and value >= 0 and value <= 255 and value == floorf(float(value))
 
 func motion_frame(id: int,remaining_path: Variant) -> void:
 	var s:=ensure(id)
@@ -255,32 +424,78 @@ func cast_base(id: int,s: Dictionary,animation: int) -> void:
 	# Original receiver781e80 sets250..253/261 before queuing the cast.
 	# SetBaseAnimation764300 immediately replaces a looping/current gait or an
 	# expired cue, while a positive-duration one-shot keeps its visual owner.
+	s.queue.discard_base_pose_transition()
 	s.base = int(RELEASE[animation])
 	var visual:=int(s.visual)
 	if category(int(actors[id].objectType),visual)==1 or visual in GAITS or int(s.current.get("remaining",0))<1:
 		play(id,int(s.base),float(actors[id].get("animationSpeed",1.0)),bool(rigs.entities[id].loop_map.get(str(s.base),base_loop(int(actors[id].objectType),int(s.base)))),false)
 
-func play(id: int, animation: int, speed: float, loop: bool, restart: bool = true) -> bool:
+func play(id: int, animation: int, speed: float, loop: bool, restart: bool = true, start_time: float = 0.0, immediate: bool = false, queued_base_pose: bool = false) -> bool:
 	var s := ensure(id)
 	if s.is_empty():
 		return false
-	if not is_finite(speed) or speed <= 0 or rigs.clip_length(id, animation, int(s.context.get("fieldE0", 0))) <= 0:
+	var side := int(s.context.get("fieldE0", 0))
+	# The ordinary stock base setter substitutes 1.0 for an exact zero rate.
+	# Leave queued one-shots and other playback owners on their own rate rules.
+	if queued_base_pose and speed == 0.0:
+		speed = 1.0
+	if speed == 0.0 and not restart and int(actors[id].objectType) == 5:
+		var models: Array = rigs.entities[id].get("models", [])
+		if not models.is_empty() and models[0].has("stock_body_owner"):
+			speed = 1.0
+	var valid_speed := is_finite(speed) and speed > 0
+	var can_play: bool = valid_speed and (
+		queued_base_pose or rigs.clip_length(id, animation, side) > 0 or
+		(rigs.has_method("has_animation_stop_replacement") and rigs.has_animation_stop_replacement(id, animation, side)))
+	if not can_play:
 		failure(id, "Original clip/speed unavailable for animation %s" % animation)
 		return false
 	var changed := int(s.visual) != animation or restart
-	rigs.set_playback(id, animation, speed, loop, restart, int(s.context.get("fieldE0", 0)))
+	# Stock SetBaseAnimation clears active blur before publishing a changed
+	# gait or resting base. Same-clip updates leave the effect owner alone.
+	if s.get("weapon_effect_active", false) and int(s.visual) != animation and (animation in GAITS or animation in [0, 1]):
+		_publish_weapon_effect(id, s, false)
+		if not is_same(states.get(id), s):
+			return false
+	if not immediate and not restart and start_time == 0.0 and actors[id].has("stock_admission"):
+		var admission: Dictionary = actors[id].stock_admission
+		if int(admission.word) > 0 and not APPEARANCE_CUES.has(int(admission.word)):
+			# The normal base setter uses flags 2 while its Add latch is live.
+			immediate = true
+			admission.immediate_set = true
+			if admission.appearance_applied:
+				admission.word = 0
+				admission.immediate_set = false
+	# Stock publishes the numeric pose before calling the model. That call can
+	# synchronously finish a weapon effect or admit a different animation.
 	s.visual = animation
 	s.speed = speed
+	if immediate:
+		rigs.set_admission_playback(id, animation, speed, loop, side)
+	elif start_time > 0.0:
+		rigs.set_path_gait(id, animation, speed, side, start_time)
+	else:
+		rigs.set_playback(id, animation, speed, loop, restart, side)
+	if not is_same(states.get(id), s) or int(s.visual) != animation or float(s.speed) != speed:
+		return false
 	if changed:
 		stats.plays += 1
 		event("play", id, {"animation": animation, "clip": rigs.clip_name(id, animation), "speed": speed, "loop": loop})
+		return is_same(states.get(id), s) and int(s.visual) == animation and float(s.speed) == speed
 	return true
 
 func movement_cue(id: int,request: Dictionary) -> bool:
 	var s:=ensure(id)
-	if s.is_empty() or not s.current.is_empty() or not s.queue.entries.is_empty() or int(s.visual) not in [0,1]: return false
-	var code:=int(request.get("animation",-1))
-	if code not in [24,25,26,27,80,81,82,83]: return false
+	if s.is_empty(): return false
+	var code := int(request.get("animation", -1))
+	if code not in [24, 25, 26, 27, 80, 81, 82, 83]: return false
+	var visual := int(s.visual)
+	if code in [80, 81, 82, 83] and int(request.get("type", 0)) == 0:
+		# Stock queues facing requests from idle, ready, and finite turns.
+		# The playback category gate decides when the cue can take over.
+		if visual not in [0, 1, 53, 54]: return false
+	elif not s.current.is_empty() or not s.queue.entries.is_empty() or visual not in [0, 1]:
+		return false
 	var length: float=rigs.clip_length(id,code,int(s.context.get("fieldE0",0)))
 	if length<=0:
 		failure(id,"Original movement clip unavailable for animation %s"%code); return false
@@ -301,8 +516,19 @@ func attack(id: int, record: Dictionary, age: int = 0) -> void:
 	var s := ensure(id)
 	if s.is_empty() or int(record.get("type", 0)) != 1:
 		return
+	if rigs.has_method("clear_attack_overlays"):
+		rigs.clear_attack_overlays(id)
+		if not is_same(states.get(id), s):
+			return
 	if int(s.visual) in [2, 4, 24, 25] and int(record.ranged) == 0 and int(rigs.entities[id].body_type) == 1:
-		s.pending = record
+		var clip_name: String = MOVING_MELEE_CLIPS.get(int(s.context.get("fieldDD", 0)) & 0xff, "")
+		if rigs.has_method("request_moving_melee") and rigs.request_moving_melee(id, clip_name):
+			# The Gob's authored hit callback uses the latest record, even when
+			# its named overlay was absent or the style selects no new clip.
+			s.action = record
+			s.pending = null
+		else:
+			s.pending = record
 		event("prepare-moving-melee", id)
 		return
 	var animation: int = selector.select(actors[id], record)
@@ -346,9 +572,16 @@ static func bit(mask: int, result: int) -> bool:
 
 func end(id: int) -> void:
 	var s := ensure(id)
-	if not s.is_empty():
-		s.current = {}
-		s.visual = s.base
+	if s.is_empty():
+		return
+	s.current = {}
+	var base := int(s.base)
+	if int(actors[id].objectType) == 5:
+		# The original resets the finite timer, then requests the saved pose
+		# before it selects any linked attack from the Hit callback.
+		var loop := bool(rigs.entities[id].loop_map.get(str(base), base_loop(5, base)))
+		play(id, base, float(actors[id].get("animationSpeed", 1.0)), loop, false)
+	s.visual = base
 
 func reaction(id: int, animation: int) -> void:
 	var s := ensure(id)
@@ -360,11 +593,22 @@ func reaction(id: int, animation: int) -> void:
 		insert(id, {"animation": animation, "duration": int(length if speed == 0 else length / absf(speed)), "speed": speed, "record": null, "delay": 0})
 		stats.reactions += 1
 
+func _publish_weapon_effect(id: int, state: Dictionary, enabled: bool, values: Dictionary = {}) -> void:
+	state.weapon_effect_active = enabled
+	event("weapon-start" if enabled else "weapon-end", id, values)
+
+func _publish_attack_sound(id: int, record: Dictionary, phase: int) -> void:
+	event("sound", id, {"phase": phase})
+	var target_id := int(record.get("targetId", -1))
+	var source_animation := int(states.get(id, {}).get("visual", actors.get(id, {}).get("base", 0)))
+	var target_animation := int(states.get(target_id, {}).get("visual", actors.get(target_id, {}).get("base", 0)))
+	attack_sound_requested.emit(id, record, phase, source_animation, target_animation)
+
 func model_event(id: int, name: String, _serial: int) -> void:
 	var original_event:=name.to_lower()
 	if original_event in ["blur_start","blur_end","doneattack01","doneattack02"]:
 		var state:=ensure(id)
-		if not state.is_empty(): event("weapon-start" if original_event=="blur_start" else "weapon-end",id,{"animation":state.visual,"attackType":int(state.get("attackType",0)),"modelEvent":original_event})
+		if not state.is_empty(): _publish_weapon_effect(id, state, original_event=="blur_start", {"animation":state.visual,"attackType":int(state.get("attackType",0)),"modelEvent":original_event})
 		return
 	if name.to_lower() != "hit":
 		return
@@ -377,10 +621,12 @@ func model_event(id: int, name: String, _serial: int) -> void:
 		return
 	stats.hits += 1
 	event("hit", id, {"animation": s.visual, "targetId": target})
+	if not is_same(states.get(id), s) or not actors.has(target):
+		return
 	var ts := ensure(target)
 	if int(record.ranged) == 0:
 		if bit(0x4aa, int(record.result)):
-			event("sound", id, {"phase": 0})
+			_publish_attack_sound(id, record, 0)
 			if int(actors[target].objectType) != 5 or ts.is_empty() or int(ts.visual) not in [0, 1]:
 				if int(actors[target].objectType) in [9, 10] and int(record.reaction) > 1:
 					reaction(target, int(record.reaction))
@@ -393,9 +639,9 @@ func model_event(id: int, name: String, _serial: int) -> void:
 				if hp != null and int(hp) > 0 and int(record.killingBlow) == 0 and (int(record.damage) & 65535) != 0 and selector.random() % 3 == 0:
 					event("bark", target, {"code": 14 + selector.random() % 3})
 		elif not ts.is_empty() and int(ts.visual) in [206, 207, 208, 262] and int(record.result) in [2, 4]:
-			event("sound", id, {"phase": 0})
+			_publish_attack_sound(id, record, 0)
 			if actors[id].get("abortOnParry") != null and int(actors[id].abortOnParry) != 0:
-				event("weapon-end", id)
+				_publish_weapon_effect(id, s, false)
 				if rigs.entities[id].get("model18_unavailable", false):
 					failure(id, "Native robe model18 for parry abort is unavailable")
 					return
@@ -413,11 +659,57 @@ func model_event(id: int, name: String, _serial: int) -> void:
 			signed_damage -= 65536
 		if bit(0x4aa, int(record.result)) and signed_damage > 0 and int(actors[target].objectType) == 5:
 			event("impact", target, {"sourceId": id, "record": record.duplicate(true)})
-	if record.get("next") != null:
+	if record.get("next") != null and is_same(states.get(id), s):
 		end(id)
-		event("weapon-end", id)
-		attack(id, record.next)
-		event("sound", id, {"phase": 1})
+		if not is_same(states.get(id), s):
+			return
+		if s.get("weapon_effect_active", false):
+			_publish_weapon_effect(id, s, false)
+		if is_same(states.get(id), s):
+			attack(id, record.next)
+			# The saved attack slot still owns the previous record for a queued
+			# successor, and moving melee can replace it during dispatch.
+			if is_same(states.get(id), s) and s.action is Dictionary:
+				_publish_attack_sound(id, s.action, 1)
+
+func _apply_received_cue(id: int, state: Dictionary, row: Dictionary, age: int) -> void:
+	var entry: Dictionary = rigs.entities[id]
+	var rows: Variant = row.get("animationReplacements")
+	var previous: Variant = entry.get("animation_replacements")
+	var scoped: Variant = null
+	# A world snapshot can already hold a later U. Use this cue's received
+	# names for its immediate requests, then restore the world-owned table.
+	if rows is Array and (not rows.is_empty() or previous != null):
+		scoped = AnimationLookup.replacement_names(rows)
+		entry.animation_replacements = scoped
+	_dispatch_received_cue(id, state, row, age)
+	if scoped != null and is_same(entry.get("animation_replacements"), scoped):
+		if previous == null:
+			entry.erase("animation_replacements")
+		else:
+			entry.animation_replacements = previous
+
+func _dispatch_received_cue(id: int, state: Dictionary, row: Dictionary, age: int) -> void:
+	if row.action == "whirlwind-reaction":
+		whirlwind_reaction(row, age)
+	elif row.action == "cast-animation":
+		var animation := int(row.animation)
+		if not RELEASE.has(animation):
+			failure(id, "Invalid native cast animation")
+			return
+		cast_base(id, state, animation)
+		var length := Queue.f(rigs.clip_length(id, animation) * 1000)
+		insert(id, {"animation": animation, "duration": 500, "speed": Queue.f(length / 500), "record": row.record, "delay": 0}, age)
+		stats.casts += 1
+	else:
+		var records: Array = row.records.duplicate(true)
+		for index in records.size():
+			record_identity += 1
+			records[index]._identity = record_identity
+			records[index]["next"] = records[index + 1] if index + 1 < records.size() else null
+		if not records.is_empty():
+			_publish_attack_sound(id, records[0], 1)
+			attack(id, records[0], age)
 
 func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 	if not is_instance_valid(rigs):
@@ -442,26 +734,7 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 			waiting.append(item)
 			continue
 		var age := int(row.get("ageMs", 0)) + maxi(0, now_ms - int(item.received))
-		if row.action == "whirlwind-reaction":
-			whirlwind_reaction(row, age)
-		elif row.action == "cast-animation":
-			var animation := int(row.animation)
-			if not RELEASE.has(animation):
-				failure(id, "Invalid native cast animation")
-				continue
-			cast_base(id,s,animation)
-			var length: float = Queue.f(rigs.clip_length(id, animation) * 1000)
-			insert(id, {"animation": animation, "duration": 500, "speed": Queue.f(length / 500), "record": row.record, "delay": 0}, age)
-			stats.casts += 1
-		else:
-			var records: Array = row.records.duplicate(true)
-			for i in records.size():
-				record_identity += 1
-				records[i]._identity = record_identity
-				records[i]["next"] = records[i + 1] if i + 1 < records.size() else null
-			if not records.is_empty():
-				event("sound", id, {"phase": 1})
-				attack(id, records[0], age)
+		_apply_received_cue(id, s, row, age)
 	pending = waiting
 	for id in states.keys():
 		var s := ensure(id)
@@ -478,19 +751,36 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 				s.current = {}
 				if play(id, int(s.base), float(actors[id].get("animationSpeed", 1.0)), category(int(actors[id].objectType), int(s.base)) == 1) and resume_melee:
 					_resume_deferred_attack(id,s)
-		if s.queue.entries.is_empty():
+		# 0x1407fcdae exits the path branch after restoring its saved base.
+		# A due cue remains queued until the first nonpath creature tick.
+		if s.erase("pathTickFinished"):
 			continue
-		if category(int(actors[id].objectType), int(s.visual)) != 1:
-			continue
-		var cue: Dictionary = s.queue.next(clock(now_ms))
-		if cue.is_empty():
-			continue
-		if cue.record != null and (int(cue.record.type) == 4 or int(cue.animation) in [200, 201, 202, 203, 204, 205, 263, 264, 265]):
-			s.action = cue.record
-		s.context.fieldE0 = int(cue.side)
-		if play(id, int(cue.animation), float(cue.speed), false):
-			s.current = {"remaining": Queue.signed(int(cue.duration))}
-		s.queue.remove()
+		var queue_gate := category(int(actors[id].objectType), int(s.visual)) == 1
+		if queue_gate and actors[id].has("stock_admission"):
+			var admission: Dictionary = actors[id].stock_admission
+			if int(admission.word) > 1:
+				# The creature tick clears the Add WORD before a due cue.
+				admission.word = 0
+		if not s.queue.entries.is_empty() and queue_gate:
+			var cue: Dictionary = s.queue.next(clock(now_ms))
+			if not cue.is_empty():
+				if cue.record != null and (int(cue.record.type) == 4 or int(cue.animation) in [200, 201, 202, 203, 204, 205, 263, 264, 265]):
+					s.action = cue.record
+				s.context.fieldE0 = int(cue.side)
+				var played := play(id, int(cue.animation), float(cue.speed), false, true, 0.0, false, cue.base_pose_transition)
+				if not is_same(states.get(id), s):
+					continue
+				if played:
+					s.current = {"remaining": Queue.signed(int(cue.duration))}
+				s.queue.remove(int(cue.identity))
+		# Stock 0x1407fd04b checks for a due cue before 0x1407fd361 checks
+		# the combat byte against the resulting current animation.
+		if s.has("resting_stance_recheck") and s.current.is_empty() and int(s.visual) in [0, 1]:
+			var next := int(s.resting_stance_recheck)
+			s.erase("resting_stance_recheck")
+			s.base = next
+			if int(s.visual) != next:
+				play(id, next, float(actors[id].get("animationSpeed", 1.0)), true, false)
 
 func snapshot() -> Dictionary:
 	var rows: Array = []

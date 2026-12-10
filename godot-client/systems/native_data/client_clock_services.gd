@@ -378,11 +378,14 @@ func reveal_timing(frame_value: Variant)->Dictionary:
 	# The current pure fade adapter accepts a nonnegative signed63 microsecond
 	# scalar. Preserve unsupported unsigned64 values explicitly, never FLOAT-cast.
 	if words.hi>=0x80000000:return unavailable("World snapshot exceeds the current signed63 fade carrier.")
-	var result:={"ready":true,"available":true,"source":"native-primary-world-snapshot-v1","frame":_frame,"snapshot_us":int(words.hi)*WorldClock.TWO32+int(words.lo),"snapshot_words":words}
+	var result:={"ready":true,"available":true,"source":"native-primary-world-snapshot-v1","frame":_frame,"phase":_phase,"snapshot_us":int(words.hi)*WorldClock.TWO32+int(words.lo),"snapshot_words":words}
 	# Calendar fields are optional: ordinary tile/entry fades have expiry0 and
 	# do not require them. The existing world owner alone supplies valid time.
 	var now: Dictionary=clock.time()
-	if now.get("ready")==true:result.now_day=now.day;result.now_ms=now.time
+	if now.get("ready")==true:
+		result.now_day=now.day
+		result.now_ms=now.time
+		result.day_length=clock.day_length
 	return result
 func cleanup_connection()->Dictionary:
 	if not _constructed or _connection<0:return unavailable("Connection cleanup requires an active process/connection owner.")

@@ -15,16 +15,9 @@ uniform bool native_world_fog=false;
 global uniform vec3 nwn_native_fog_color;
 global uniform vec3 nwn_native_fog_params;
 global uniform vec2 nwn_native_fog_range;
-global uniform vec4 nwn_cx_fog_origin;
-global uniform vec4 nwn_cx_fog_sky;
-global uniform vec4 nwn_cx_fog_layer;
-global uniform vec4 nwn_cx_fog_sun;
-global uniform vec4 nwn_cx_fog_sun_color;
-#include "res://systems/native_render/cx_fog_common.gdshaderinc"
 """+("varying vec3 nwn_surface_texture;\nvarying vec3 nwn_surface_base;\nvarying vec3 nwn_surface_display_base;" if light_accumulation else "")+"""
 varying float nwn_surface_fog;
 varying vec3 nwn_surface_fog_color;
-varying float nwn_surface_reveal;
 varying float nwn_fragment_fog;
 varying vec3 nwn_fragment_fog_color;
 vec3 nwn_surface_transfer(vec3 value){
@@ -37,7 +30,6 @@ static func vertex_code(view_z: String="(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).z") 
  vec3 nwn_fog=native_world_fog?nwn_native_fog_params:native_surface_fog_params;
  nwn_surface_fog_color=native_world_fog?nwn_native_fog_color:native_surface_fog_color;
  float nwn_tile_factor=INSTANCE_CUSTOM.y>0.5?INSTANCE_CUSTOM.x:nwn_tile_fog_factor;
- nwn_surface_reveal=nwn_tile_factor;
  if(nwn_tile_factor<1.0){
   vec2 nwn_range=native_world_fog?nwn_native_fog_range:native_surface_fog_range;
   float nwn_begin=nwn_range.x*nwn_tile_factor;
@@ -49,21 +41,8 @@ static func vertex_code(view_z: String="(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).z") 
 """ % view_z
 static func fog_fragment_code() -> String:
 	return """
- float amount=clamp(nwn_surface_fog,0.0,1.0);
- vec3 target=nwn_surface_fog_color;
- if(native_world_fog&&nwn_cx_fog_layer.w>0.0){
-  vec3 world=(INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz;
-  if(nwn_surface_reveal<1.0){
-   float start=nwn_native_fog_range.x*nwn_surface_reveal;
-   float end=nwn_native_fog_range.y*nwn_surface_reveal+0.1;
-   amount=cx_fog_amount(1.0,vec2(start,1.0/max(end-start,1e-4)),nwn_cx_fog_origin,vec2(0.0),world,-VERTEX.z);
-  }else{
-   amount=cx_fog_amount(nwn_native_fog_params.x,nwn_native_fog_params.yz,nwn_cx_fog_origin,nwn_cx_fog_layer.xy,world,-VERTEX.z);
-   target=cx_fog_display_color(target,nwn_cx_fog_sky,nwn_cx_fog_sun,nwn_cx_fog_sun_color.rgb,world-CAMERA_POSITION_WORLD,amount);
-  }
- }
- nwn_fragment_fog=amount;
- nwn_fragment_fog_color=target;
+ nwn_fragment_fog=clamp(nwn_surface_fog,0.0,1.0);
+ nwn_fragment_fog_color=nwn_surface_fog_color;
 """
 
 static func fragment_code() -> String:

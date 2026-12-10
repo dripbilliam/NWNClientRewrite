@@ -28,6 +28,9 @@ var resolved_ready:=false
 var resource_alias_revision := 0
 var _resource_aliases: Dictionary = {}
 var _resource_alias_identity := ""
+const DEVELOPMENT_PRIORITY := 22500000
+var _development_entries: Dictionary = {}
+var _development_identity := ""
 var _ui_asset_owner
 var _ui_asset_scope_permitted:=true
 var prepared_store:=PreparationStore.new()
@@ -87,7 +90,34 @@ func compile_bindings() -> Dictionary:
 		for key in layers[index].entries:
 			if not entries.has(key): entries[key]=index
 	return entries
+func development_candidate(entries: Dictionary) -> RefCounted:
+	var copy := fork()
+	copy._set_development_entries(entries)
+	return copy
+
+func install_development_entries(entries: Dictionary) -> void:
+	_set_development_entries(entries)
+
+func _set_development_entries(entries: Dictionary) -> void:
+	var identities: Array = entries.keys()
+	identities.sort()
+	var signature: Array = []
+	for key in identities:
+		signature.append([key, entries[key].identity])
+	var identity := JSON.stringify(signature).sha256_text() if not signature.is_empty() else ""
+	if identity == _development_identity: return
+	_development_entries = entries.duplicate()
+	_development_entries.make_read_only()
+	_development_identity = identity
+	resource_alias_revision += 1
+	source_store = Residency.make_source_store()
+	prepared_store = PreparationStore.new()
+	prepared_store.maximum_bytes = Residency.prepared_budget()
+	prepared_store.maximum_entries = 2048
+
 func reset() -> void:
+	_development_entries = {}
+	_development_identity = ""
 	clear_resource_aliases()
 	_ui_asset_owner=null
 	ambient_audio_catalog=null
@@ -121,6 +151,9 @@ func fork() -> RefCounted:
 		copy._resource_aliases = _resource_aliases
 		copy._resource_alias_identity = _resource_alias_identity
 	copy.resource_alias_revision = resource_alias_revision
+	copy._development_entries=_development_entries
+	copy._development_identity=_development_identity
+	copy.resource_alias_revision=resource_alias_revision
 	copy.prepared_store=prepared_store
 	copy.source_store=source_store
 	copy.decoder_store=decoder_store
@@ -128,12 +161,12 @@ func fork() -> RefCounted:
 	copy._ui_asset_scope_permitted=false
 	copy.bif_store = bif_store; copy.bifs = bif_store.entries
 	return copy
-func mount_ambient_audio(directories: Array[String]) -> void:
+func mount_ambient_audio(directories: Array[String],profile_sources: int=0) -> void:
 	# Loose ambient WAV is a fallback for the stock streaming lookup. Give
 	# this view its own caches so a loose hit cannot enter normal WAV lookup.
 	var copy = fork()
 	copy.prepared_store = PreparationStore.new()
-	for index in directories.size(): copy.mount_directory(directories[index], 980000 - index, [4])
+	for index in directories.size(): copy.mount_directory(directories[index],980000-index,[4],"",index<profile_sources)
 	ambient_audio_catalog = copy if copy.layers.size() != layers.size() else null
 func preparation_cache(): return prepared_store
 func decoded_cache(): return decoder_store
@@ -151,9 +184,9 @@ func mount_nwsync(manifest_hash: String, cache_directory: String, native_directo
 	invalidate()
 	layers.sort_custom(func(a,b): return a.priority>b.priority or (a.priority==b.priority and a.serial<b.serial))
 	return true
-func mount_directory(directory: String, priority: int=10000000, types: Array=[],portrait_alias: String="") -> bool:
+func mount_directory(directory: String, priority: int=10000000, types: Array=[],portrait_alias: String="",profile_safe: bool=false) -> bool:
 	failure=""
-	var reader:=Loose.new(); var index:=reader.scan(directory,types)
+	var reader:=Loose.new(); var index:=reader.scan(directory,types,profile_safe)
 	if not reader.failure.is_empty(): failure=reader.failure; return false
 	if index.entries.is_empty(): return true
 	layers.append({"kind":"loose","priority":priority,"serial":layers.size(),"storage_class":2,"entries":index.entries,"binding_identity":reader.index_identity,"portrait_alias":portrait_alias,"source_name":directory.replace("\\","/").rstrip("/").get_file()})
@@ -210,7 +243,7 @@ func clear_resource_aliases() -> void:
 func resource_alias_identity() -> String:
 	if _resource_alias_identity.is_empty() and not _resource_aliases.is_empty():
 		_resource_alias_identity = JSON.stringify(_resource_aliases).sha256_text()
-	return _resource_alias_identity
+	return _resource_alias_identity if _development_identity.is_empty() else _resource_alias_identity+":"+_development_identity
 
 func resolve_resource_alias(name: String, type: int) -> String:
 	return _resolve_normalized_alias(name.to_lower(),type)
@@ -225,6 +258,19 @@ func location(name: String, type: int) -> Dictionary:
 func _binding(name: String, type: int) -> Dictionary:
 	var began:=Time.get_ticks_usec(); stats.lookups+=1
 	var key := name + ":" + str(type)
+	if _development_entries.has(key):
+		if resolved_ready:
+			var installed_index := int(resolved.get(key,-1))
+			if installed_index < 0 or int(layers[installed_index].priority) < DEVELOPMENT_PRIORITY:
+				return _development_binding(key)
+		else:
+			var installed_wins := false
+			for layer in layers:
+				if int(layer.priority) < DEVELOPMENT_PRIORITY: break
+				if layer.entries.has(key):
+					installed_wins = true
+					break
+			if not installed_wins: return _development_binding(key)
 	if resolved_ready:
 		var index:=int(resolved.get(key,-1)); stats.lookup_us+=Time.get_ticks_usec()-began
 		if index<0: return {}
@@ -236,6 +282,10 @@ func _binding(name: String, type: int) -> Dictionary:
 			return {"layer": layer, "entry": layer.entries[key]}
 	stats.lookup_us+=Time.get_ticks_usec()-began
 	return {}
+func _development_binding(key: String) -> Dictionary:
+	return {"layer":{"kind":"development","priority":DEVELOPMENT_PRIORITY,"storage_class":2},
+		"entry":_development_entries[key]}
+
 func has_resource(name: String, type: int) -> bool: return not location(name, type).is_empty()
 func has_installed_model_binding(name: String) -> bool:
 	return has_installed_archive_binding(name,2002)
@@ -246,6 +296,8 @@ func has_installed_archive_binding(name: String,type: int) -> bool:
 func portrait_files() -> Array: return preload("res://systems/native_data/portrait_resources.gd").files(layers)
 func resource_names(type: int) -> Array:
 	var names: Dictionary={}; var suffix:=":"+str(type)
+	for key in _development_entries:
+		if str(key).ends_with(suffix): names[str(key).trim_suffix(suffix)]=true
 	if resolved_ready:
 		for key in resolved:
 			if str(key).ends_with(suffix): names[str(key).trim_suffix(suffix)]=true
@@ -285,7 +337,7 @@ func get_resource(name: String, type: int) -> PackedByteArray:
 	var resident := PackedByteArray()
 	# Installed UI preload keys use the authored source spelling. Through
 	# an override, read the selected physical resource from the byte cache.
-	if canonical == original:
+	if canonical == original and not _development_entries.has(canonical+":"+str(type)):
 		if type in [3,6,2073,2033,2059]: resident=ItemIconSources.lookup(self,name,type)
 		if resident.is_empty() and type in [3,2073,2033,2059]: resident=SpellbookIconSources.lookup(self,name,type)
 	if not resident.is_empty():
@@ -314,6 +366,8 @@ func _read_binding(name: String, type: int) -> PackedByteArray:
 		failure = "Resource not found: " + name + ":" + str(type)
 		return PackedByteArray()
 	var layer: Dictionary = found.layer; var entry: Dictionary = found.entry
+	if layer.kind=="development":
+		return entry.bytes.duplicate()
 	if layer.kind=="loose":
 		var began:=Time.get_ticks_usec()
 		var loose:=Loose.new(); var payload:=loose.payload(entry)

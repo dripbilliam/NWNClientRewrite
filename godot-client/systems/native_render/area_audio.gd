@@ -4,61 +4,11 @@ const Assets := preload("res://systems/native_data/asset_service.gd")
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const State := preload("res://systems/native_data/area_audio_state.gd")
 const Sound := preload("res://systems/native_data/sound_options.gd")
+const Stream := preload("res://systems/native_render/area_track_stream.gd")
+const Handoff := preload("res://systems/native_render/area_audio_handoff.gd")
 const Bmu := preload("res://systems/native_data/bmu_wave.gd")
 const ResRef := preload("res://systems/world_sound_state.gd")
 const Scope := preload("res://systems/native_data/overhead_speech_scope.gd")
-
-class Stream extends RefCounted:
-	var player: AudioStreamPlayer
-	var request: Callable
-	var resource := ""
-	var pending := -1
-	var gain := 1.0
-	var loop := false
-	var fade_remaining := 0.0
-	var fade_duration := 0.0
-
-	func file() -> String: return resource
-	func is_playing() -> bool: return pending >= 0 or player.playing
-
-	func play(value: String, type: int) -> bool:
-		if value.is_empty(): return false
-		stop()
-		pending = request.call(value, type)
-		if pending < 0: return false
-		resource = value
-		return true
-
-	func set_gain_byte(value: int) -> void:
-		gain = float(mini(value & 255, 127)) / 127.0
-		if fade_remaining <= 0.0: player.volume_linear = gain
-
-	func publish(stream: AudioStream, type: int) -> void:
-		pending = -1
-		# 0x1401e1ac0 selects category gain using the resolved resource type.
-		player.bus = Sound.MUSIC_BUS if type == 8 else Sound.EFFECTS_BUS
-		player.volume_linear = gain
-		player.stream = stream
-		player.play()
-
-	func fade_and_stop(duration: int) -> void:
-		if pending >= 0:
-			stop()
-		elif player.playing and fade_remaining <= 0.0:
-			fade_duration = duration / 1000.0
-			fade_remaining = fade_duration
-
-	func tick(delta: float) -> void:
-		if fade_remaining <= 0.0: return
-		fade_remaining = maxf(0.0, fade_remaining - delta)
-		if fade_remaining == 0.0: stop()
-		else: player.volume_linear = gain * fade_remaining / fade_duration
-
-	func stop() -> void:
-		pending = -1
-		fade_remaining = 0.0
-		player.stop()
-		player.stream = null
 
 var assets: Assets
 var state: State
@@ -96,12 +46,16 @@ func configure(catalog: RefCounted, fields: Dictionary, phase: int, pause: bool,
 	assets.configure(audio_catalog)
 	assets.maximum_workers = 2
 	assets.completed.connect(_completed)
+	var world := get_parent()
+	var handoff: Handoff = world.get_meta("native_area_audio_handoff") if world != null and world.has_meta("native_area_audio_handoff") else null
+	var generation: int = world.get("generation") if is_instance_valid(handoff) else -1
 	for source in [music, ambient]:
-		source.loop = source == ambient
-		source.player = AudioStreamPlayer.new()
-		add_child(source.player)
-		source.request = _request
-		source.player.finished.connect(source.stop)
+		var is_ambience: bool = source == ambient
+		source.configure(self, is_ambience, _request)
+		if is_instance_valid(handoff):
+			source.take_inherited_voice = handoff.take.bind(generation, is_ambience)
+			source.abandon_inherited_voice = handoff.abandon.bind(generation, is_ambience)
+	Sound.area_mix.changed.connect(_update_mix)
 	for name in ["ambientmusic", "ambientsound"]:
 		var id := assets.request(name, 2017, "2da", {"immutable_source":true})
 		if id >= 0: jobs[id] = {"table":name}
@@ -132,12 +86,17 @@ func _completed(id: int, result: Dictionary) -> void:
 		var is_bmu: bool = job.type == 8 or result.get("value", {}).get("codec") == "mp3"
 		stream = Bmu.playback(result.bytes, source.loop) if is_bmu else _wave(result, source.loop)
 	if stream == null:
-		source.stop()
+		source.fail()
 		diagnostics[job.name] = "Audio load or decode failed"
 		state.now = _clock()
 		state.resource_failed(source == music)
 		return
-	source.publish(stream, job.type)
+	source.publish(self, stream, job.type)
+
+func _update_mix() -> void:
+	music.update_mix()
+	ambient.update_mix()
+	if state != null: state.crossfade_tracks = Sound.area_mix.crossfade_enabled
 
 func _wave(result: Dictionary, loop: bool) -> AudioStreamWAV:
 	var decoded: Dictionary = result.get("value", {})
@@ -164,6 +123,7 @@ func _table(name: String, value: Dictionary) -> void:
 	if tables.size() != 2: return
 	state = State.new()
 	state.configure(initial, music, ambient, _resolve, stinger, func(): return random.randi_range(0, 32767))
+	state.crossfade_tracks = Sound.area_mix.crossfade_enabled
 	state.day_night(time_of_day)
 	state.weather(initial_rain,lightning)
 	state.now = _clock()
@@ -240,6 +200,7 @@ func retire() -> void:
 	if closed: return
 	closed = true
 	set_process(false)
+	if Sound.area_mix.changed.is_connected(_update_mix): Sound.area_mix.changed.disconnect(_update_mix)
 	music.stop()
 	ambient.stop()
 	jobs.clear()

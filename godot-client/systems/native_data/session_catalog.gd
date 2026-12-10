@@ -57,7 +57,10 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 	if not archives is Array or not manifests is Array or archives.size()>4096 or manifests.size()>1024: return {"catalog":catalog,"error":"Native session resource descriptor exceeds bound"}
 	var disabled: Variant=sources.get("disabledMods",[])
 	if not disabled is Array: return {"catalog":catalog,"error":"Invalid native Workshop selection"}
-	var workshop:=Workshop.new(); var roots:=workshop.scan(str(sources.get("modsDirectory","")),disabled)
+	var custom: Variant=sources.get("modProfilePlan")
+	if custom != null and (not custom is Dictionary or not custom.get("layers") is Array or custom.layers.size()>4096 or not custom.get("media") is Dictionary):
+		return {"catalog":catalog,"error":"Invalid native mod profile plan"}
+	var workshop:=Workshop.new(); var roots:=workshop.scan(str(sources.get("modsDirectory","")),disabled) if custom==null else []
 	if not workshop.failure.is_empty(): return {"catalog":catalog,"error":workshop.failure}
 	phases.workshop_discovery_ms=(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	var registered: Dictionary={}; var local_haks:=0
@@ -83,6 +86,24 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 		if not archive is Dictionary or not str(archive.get("path","")).is_absolute_path(): return {"catalog":catalog,"error":"Invalid native archive descriptor"}
 		if not catalog.mount_erf(archive.path,int(archive.get("priority",30000000))): return {"catalog":catalog,"error":catalog.failure}
 	phases.session_archives_ms=(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
+	if custom != null:
+		var local_priority := 22000000
+		for entry in custom.layers:
+			stop=stopped(guard,catalog,began,"mod profile"); if not stop.is_empty(): return stop
+			if not entry is Dictionary or not str(entry.get("path","")).is_absolute_path() or entry.get("kind") not in ["archive","overlay"]:
+				return {"catalog":catalog,"error":"Invalid native mod profile layer"}
+			var source_path := str(entry.path).simplify_path()
+			if entry.kind=="archive":
+				if not registered.has(source_path.to_lower()):
+					if not preload("res://systems/native_data/loose_index.gd").profile_path_safe(source_path):
+						return {"catalog":catalog,"error":"Mod profile archive has changed"}
+					if not catalog.mount_erf(source_path,local_priority): return {"catalog":catalog,"error":catalog.failure}
+			else:
+				var types: Variant=entry.get("types",[])
+				if not types is Array: return {"catalog":catalog,"error":"Invalid native mod profile resource types"}
+				if not catalog.mount_directory(source_path,local_priority,types.map(func(type):return int(type)),str(entry.get("portraitAlias","")),true):
+					return {"catalog":catalog,"error":catalog.failure}
+			local_priority-=1
 	var seen: Dictionary={}; var index:=0
 	for manifest in manifests:
 		stop=stopped(guard,catalog,began,"manifest"); if not stop.is_empty(): return stop
@@ -98,9 +119,20 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 	var ambient: Array[String]=[]
 	if not profile.is_empty():
 		if not profile.is_absolute_path(): return {"catalog":catalog,"error":"Native profile directory must be absolute"}
-		portraits.append(profile.path_join("portraits")); overrides.append(profile.path_join("override"))
-		music.append(profile.path_join("music"))
-		ambient.append(profile.path_join("ambient"))
+		if custom == null:
+			portraits.append(profile.path_join("portraits")); overrides.append(profile.path_join("override"))
+			music.append(profile.path_join("music"))
+			ambient.append(profile.path_join("ambient"))
+	if custom != null:
+		for alias in ["music","ambient"]:
+			var entries: Variant=custom.media.get(alias,[])
+			if not entries is Array or entries.size()>1024: return {"catalog":catalog,"error":"Invalid native mod profile audio sources"}
+			for directory in entries:
+				if not directory is String or not directory.is_absolute_path(): return {"catalog":catalog,"error":"Invalid native mod profile audio directory"}
+				if alias=="music": music.append(directory)
+				else: ambient.append(directory)
+	var mod_music_sources := music.size() if custom!=null else 0
+	var mod_ambient_sources := ambient.size() if custom!=null else 0
 	music.append(install.path_join("data/mus"))
 	ambient.append(install.path_join("data/amb"))
 	if language!="en": overrides.append(install.path_join("lang").path_join(language).path_join("data/ovr"))
@@ -113,8 +145,8 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 	# An unavailable optional music directory must not prevent entry.
 	for number in music.size():
 		stop=stopped(guard,catalog,began,"music"); if not stop.is_empty(): return stop
-		catalog.mount_directory(music[number],990000-number,[8])
-	if not catalog.mount_directory(install.path_join("data/prt"),90000000,[3,2033],"portraitsinstall"): return {"catalog":catalog,"error":catalog.failure}
+		catalog.mount_directory(music[number],990000-number,[8],"",number<mod_music_sources)
+	if not catalog.mount_directory(install.path_join("data/prt"),90000000 if custom==null else 21000000,[3,2033],"portraitsinstall"): return {"catalog":catalog,"error":catalog.failure}
 	for number in portraits.size():
 		stop=stopped(guard,catalog,began,"portraits"); if not stop.is_empty(): return stop
 		if not catalog.mount_directory(str(portraits[number]),91000000-number,[3,2033],"portraits"): return {"catalog":catalog,"error":catalog.failure}
@@ -125,7 +157,7 @@ static func prepare(sources: Dictionary,guard: Callable=Callable(),progress_call
 	phases.overrides_ms=(Time.get_ticks_usec()-phase_began)/1000.0
 	stop=stopped(guard,catalog,began,"resource index"); if not stop.is_empty(): return stop
 	var index_stats:=catalog.build_resource_index()
-	catalog.mount_ambient_audio(ambient)
+	catalog.mount_ambient_audio(ambient,mod_ambient_sources)
 	stop=stopped(guard,catalog,began,"publication"); if not stop.is_empty(): return stop
 	# Original source reads fall through to the catalog's selected archive and
 	# session store on demand. Only explicit diagnostics preload every icon.

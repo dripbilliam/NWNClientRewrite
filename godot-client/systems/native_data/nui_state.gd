@@ -64,7 +64,7 @@ func receive(message: Dictionary) -> bool:
 			if token==0 or (not observer_admission and not authored is Dictionary): failure="Invalid raw NUI window identity/layout"; return false
 			version+=1; serial+=1
 			var ready: bool = int(message.get("format",1)) != 0 if observer_admission else authored.has("root")
-			windows[token]={"token":token,"serial":int(message.get("nativeSerial",serial)),"layout":copy_value(authored),"bindings":{},"layouts":{},"version":version,"ready":ready}
+			windows[token]={"token":token,"serial":int(message.get("nativeSerial",serial)),"name":message.get("id",""),"layout":copy_value(authored),"bindings":{},"layouts":{},"version":version,"ready":ready}
 			if observer_admission:
 				windows[token].merge({"observer":BindObservers.new(),"layout_targets":LayoutTargets.new(),"pending_layouts":[],"pending_binds":[]})
 		"nui-destroy":

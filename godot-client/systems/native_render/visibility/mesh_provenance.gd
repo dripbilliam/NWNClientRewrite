@@ -30,7 +30,14 @@ static func capture(bundle: Dictionary,row: Dictionary,part_index: int,model_ind
 	if texture is String:
 		status="no_bitmap_declared" if texture in ["","null"] else "prepared" if bundle.get("textures",{}).has(texture) else "not_in_prepared_bundle"
 	var features: Variant=row.get("features")
-	return {"version":1,"resource":str(bundle.get("resource_name",model.get("name",""))),"source_format":scalar(model,"format"),"model_index":model_index,"part_index":part_index,"part_name":str(row.get("name","")),"node_flags":scalar(row,"flags"),"node_is_aabb":features.has("aabb") if features is Array else null,"parsed_render":scalar(mesh,"render"),"original_alpha":scalar(row,"alpha"),"native_tilefade":scalar(mesh,"native_tilefade"),"native_tilefade_available":mesh.get("native_tilefade_available",false)==true,"native_tilefade_source":scalar(mesh,"native_tilefade_source"),"native_bounds":bounds(mesh),"native_bounds_available":mesh.get("native_bounds_available",false)==true,"native_bounds_valid":scalar(mesh,"native_bounds_valid"),"native_bounds_source":scalar(mesh,"native_bounds_source"),"texture_name":texture,"texture_resolution":status,"missing_texture":status=="not_in_prepared_bundle" if status!="not_available" else null}
+	var facts := {"version":1,"resource":str(bundle.get("resource_name",model.get("name",""))),"source_format":scalar(model,"format"),"model_index":model_index,"part_index":part_index,"part_name":str(row.get("name","")),"node_flags":scalar(row,"flags"),"node_is_aabb":features.has("aabb") if features is Array else null,"parsed_render":scalar(mesh,"render"),"original_alpha":scalar(row,"alpha"),"native_tilefade":scalar(mesh,"native_tilefade"),"native_tilefade_available":mesh.get("native_tilefade_available",false)==true,"native_tilefade_source":scalar(mesh,"native_tilefade_source"),"native_bounds":bounds(mesh),"native_bounds_available":mesh.get("native_bounds_available",false)==true,"native_bounds_valid":scalar(mesh,"native_bounds_valid"),"native_bounds_source":scalar(mesh,"native_bounds_source"),"texture_name":texture,"texture_resolution":status,"missing_texture":status=="not_in_prepared_bundle" if status!="not_available" else null}
+	var material := str(mesh.get("material_name","")).to_lower()
+	if not material.is_empty(): facts.material_name = material
+	var material_texture := str(row.get("garment_material",{}).get("raster_name",""))
+	if material_texture.begins_with("garment-mtr:"):
+		facts.material_texture = material_texture.trim_prefix("garment-mtr:")
+	return facts
+
 static func detached(source: Dictionary) -> Dictionary:
 	var result:={}
 	for key in ["version","resource","source_format","model_index","part_index","part_name","node_flags","node_is_aabb","parsed_render","original_alpha","native_tilefade","native_tilefade_available","native_tilefade_source","native_bounds_available","native_bounds_valid","native_bounds_source","texture_name","texture_resolution","missing_texture"]:result[key]=scalar(source,key)

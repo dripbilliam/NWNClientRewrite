@@ -26,6 +26,10 @@ static func compare(a: Dictionary, b: Dictionary, length: int) -> int:
 func clear() -> void:
 	entries.clear()
 
+func discard_base_pose_transition() -> void:
+	for index in range(entries.size() - 1, -1, -1):
+		if entries[index].get("base_pose_transition", false): entries.remove_at(index)
+
 func insert(cue: Dictionary, now: Dictionary) -> bool:
 	if cue.get("record") != null and cue.record.has("_identity"):
 		for entry in entries:
@@ -65,8 +69,14 @@ func next(now: Dictionary) -> Dictionary:
 	if elapsed == 0 and compare(now, start, day_length) == -1:
 		return {}
 	var duration := maxi(50, u32(int(entry.duration) - elapsed))
-	return {"identity": entry.identity, "animation": entry.animation, "duration": duration, "speed": f(f(f(float(entry.duration)) * entry.speed) / float(duration)), "record": entry.get("record"), "side": entry.get("side", 0)}
+	return {"identity": entry.identity, "animation": entry.animation, "duration": duration, "speed": f(f(f(float(entry.duration)) * entry.speed) / float(duration)), "record": entry.get("record"), "side": entry.get("side", 0), "base_pose_transition": entry.get("base_pose_transition", false)}
 
-func remove() -> void:
-	if not entries.is_empty():
-		entries.pop_front()
+func remove(identity: int = 0) -> void:
+	if identity == 0:
+		if not entries.is_empty():
+			entries.remove_at(0)
+		return
+	for index in entries.size():
+		if int(entries[index].identity) == identity:
+			entries.remove_at(index)
+			return

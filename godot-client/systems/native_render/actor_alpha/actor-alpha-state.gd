@@ -24,6 +24,9 @@ var scene_glow_rgb:=Vector3.ZERO
 var _vector_glow:=PackedByteArray([0,0,0,0,0])
 var _selected_slot:=-1
 var selected_emission:=Vector3.ZERO
+var selection_style_mode := 0
+var selection_outline_drawn := false
+var selection_outline_hulls: RefCounted
 var plain:=true
 var materials: Dictionary={}
 var native_opacity_batches := 0
@@ -157,6 +160,21 @@ func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 		highlight_state_changed.emit()
 	if not closed and old_member!=scene_glow_member:scene_glow_membership_changed.emit()
 	return not closed
+func selection_style() -> int:
+	return selection_style_mode if _selected_slot == 1 or _selected_slot == 2 else 0
+
+func selection_outline_channel() -> int:
+	return _selected_slot if selection_style() == 1 else -1
+
+func set_selection_style(value: int, hulls: RefCounted = null) -> bool:
+	if closed or (selection_style_mode == value and selection_outline_hulls == hulls): return not closed
+	selection_style_mode = value
+	selection_outline_hulls = hulls
+	if _selected_slot == 1 or _selected_slot == 2:
+		revision += 1
+		return publish()
+	return true
+
 func set_disclosure_opacity(value: float) -> bool:
 	if closed: return false
 	if disclosure_opacity == value: return true
@@ -200,6 +218,7 @@ func publish(previous_generation: int = -1) -> bool:
 	if published:
 		highlight_state_changed.emit()
 		return not closed
+	selection_outline_drawn = false
 	# Changes are sparse and explicit; no per-frame scene/world scan. A strong
 	# local retains each Resource through synchronous setter callbacks.
 	for id in materials.keys():
@@ -216,7 +235,14 @@ func snapshot() -> Dictionary:
 	return {"alpha":alpha,"gob_flag18":gob_flag18,"colour_shift_active":colour_shift_active,"multiplications":multiplications,"disclosure_opacity":disclosure_opacity,"revision":revision,"closed":closed,"registered_materials":materials.size(),"presentation_draw_enabled":presentation_draw_enabled,"vector_active":Array(vector_active),"vectors":Array(vectors),"selected_vector":selected_vector,"selected_emission":selected_emission,"scene_glow_member":scene_glow_member,"scene_glow_rgb":scene_glow_rgb,"scene_glow_slots":Array(_vector_glow)}
 func close() -> void:
 	if closed:return
-	closed=true;plain=false;revision+=1;materials.clear()
+	closed=true;plain=false;revision+=1
+	if selection_outline_hulls != null:
+		for reference: WeakRef in materials.values():
+			var material: Variant = reference.get_ref()
+			if is_instance_valid(material) and material.has_method("clear_selection_hull"):
+				material.clear_selection_hull()
+	selection_outline_hulls = null
+	materials.clear()
 	var was_member:=scene_glow_member
 	scene_glow_member=false;scene_glow_rgb=Vector3.ZERO
 	highlight_state_changed.emit()

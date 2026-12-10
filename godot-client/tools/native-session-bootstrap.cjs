@@ -1,7 +1,21 @@
 // Temporary protected-settings broker. There is no BrowserWindow, renderer,
 // scene preparation or game asset decoding in this process.
-const {app,safeStorage}=require('electron'),path=require('node:path'),fs=require('node:fs/promises'),{spawn}=require('node:child_process');
+const {app,safeStorage,Notification}=require('electron'),path=require('node:path'),fs=require('node:fs/promises'),{spawn}=require('node:child_process');
 app.setName('nwn-model-viewer-research');
+const developmentWorkspace=path.resolve(__dirname,'../..');
+const developmentData=path.join(path.dirname(developmentWorkspace),path.basename(developmentWorkspace)+'-Data');
+const localFs=require('node:fs');
+if(localFs.existsSync(path.join(developmentData,'.nwnanalog-dev-data'))){
+ const roaming=path.join(developmentData,'Roaming');
+ const local=path.join(developmentData,'Local');
+ const temp=path.join(developmentData,'Temp');
+ const userData=path.join(roaming,app.getName());
+ for(const directory of [roaming,local,temp,userData])localFs.mkdirSync(directory,{recursive:true});
+ app.setPath('appData',roaming);
+ app.setPath('userData',userData);
+ app.setPath('temp',temp);
+ Object.assign(process.env,{APPDATA:roaming,LOCALAPPDATA:local,TEMP:temp,TMP:temp,NWN_DEVELOPMENT_DATA:developmentData});
+}
 app.whenReady().then(async()=>{
  const {ClientSettings,defaultModsDirectory}=await import('../../electron/client_settings.mjs');
  const {windowsProfileProtection}=await import('../../electron/windows_profile_protection.mjs');
@@ -26,6 +40,8 @@ app.whenReady().then(async()=>{
  const args=process.argv.slice(2);let cdKey=privateTestKey;privateTestKey='';
  const child=spawn('node',[path.join(__dirname,'native-session-host.cjs'),...args],{cwd:root,windowsHide:true,env:{...process.env,NWN_CLIENT_NOTICE_ELECTRON_DIRECTORY:path.dirname(process.execPath),NWN_CLIENT_MOVIE_RUNTIME:process.execPath},stdio:['pipe','inherit','inherit','ipc']});
  const removeBroker=require('./settings-broker.cjs').installSettingsBroker(child,settings);child.once('exit',removeBroker);
+ const removeTellBroker=require('./chat-tell-notice.cjs').installChatTellNoticeBroker(child,Notification);
+ child.once('exit',removeTellBroker);
  child.once('error',()=>app.exit(1));child.once('exit',code=>app.exit(code??1));
  const bytes=Buffer.from(JSON.stringify({settingsDirectory,userDirectory,settings:status,cdKey,barterPeerCdKey}));cdKey='';barterPeerCdKey='';child.stdin.end(bytes,()=>bytes.fill(0));
 }).catch(error=>{

@@ -27,8 +27,10 @@ layout(set=0,binding=1) uniform sampler2D threshold;
 layout(rgba16f,set=0,binding=2) uniform restrict image2D target;
 const float bloom_threshold=1.0;
 const float softness=0.9;
-const float multiplier=1.0;
 const float steps=7.0;
+#if STAGE==3
+layout(push_constant, std430) uniform BloomBlend { vec4 values; } blend;
+#endif
 
 float excess_fraction(vec3 color){
  float peak=max(max(color.r,color.g),color.b);
@@ -54,6 +56,7 @@ void main(){
 #elif STAGE==2
  vec4 result=vec4(diagonals(source,uv,1.5*pixel)*0.25+textureLod(threshold,uv,0.0).rgb,1.0);
 #else
+ float multiplier=blend.values.x;
  vec3 initial=textureLod(threshold,uv,0.0).rgb;
  float alpha=clamp(excess_fraction(initial+bloom_threshold)*multiplier,0.0,1.0);
  float normalization=(softness-1.0)/(pow(softness,steps+1.0)-1.0);
@@ -70,6 +73,10 @@ void main(){
 
 var _state_lock := Mutex.new()
 var _requested := false
+var _reduced_flashes := false
+# Only the final blend depends on accessibility. The pyramid and scene alpha are unchanged.
+var _normal_blend := PackedFloat32Array([1.0, 0.0, 0.0, 0.0]).to_byte_array()
+var _softened_blend := PackedFloat32Array([0.35, 0.0, 0.0, 0.0]).to_byte_array()
 var _closed := false
 var _error := ""
 var _frames := 0
@@ -106,9 +113,14 @@ func set_requested(value: bool) -> void:
 	enabled = active
 	if retire: RenderingServer.call_on_render_thread(_retire_disabled_views.bind(self))
 
+func set_reduced_flashes(value: bool) -> void:
+	_state_lock.lock()
+	_reduced_flashes = value
+	_state_lock.unlock()
+
 func snapshot() -> Dictionary:
 	_state_lock.lock()
-	var result := {"requested":_requested,"closed":_closed,"failure":_error,"frames":_frames,"dispatches":_dispatches}
+	var result := {"requested":_requested,"reduced_flashes":_reduced_flashes,"closed":_closed,"failure":_error,"frames":_frames,"dispatches":_dispatches}
 	_state_lock.unlock()
 	return result
 
@@ -201,7 +213,7 @@ func _retire_disabled_views(_keepalive: RefCounted) -> void:
 	_state_lock.unlock()
 	if inactive: _release_views()
 
-func _dispatch_color(index: int, color: RID, format: RDTextureFormat) -> int:
+func _dispatch_color(index: int, color: RID, format: RDTextureFormat, blend: PackedByteArray) -> int:
 	var extent := Vector2i(format.width,format.height)
 	var view: Dictionary = _views.get(index,{})
 	if not view.is_empty() and (view.color!=color or view.extent!=extent):
@@ -218,6 +230,8 @@ func _dispatch_color(index: int, color: RID, format: RDTextureFormat) -> int:
 	for stage in view.stages:
 		_rd.compute_list_bind_compute_pipeline(list,_pipelines[stage.stage])
 		_rd.compute_list_bind_uniform_set(list,stage.binding,0)
+		if stage.stage == 3:
+			_rd.compute_list_set_push_constant(list, blend, blend.size())
 		_rd.compute_list_dispatch(list,stage.groups.x,stage.groups.y,1)
 		if stage.stage!=3: _rd.compute_list_add_barrier(list)
 	_rd.compute_list_end()
@@ -227,6 +241,7 @@ func _render_callback(stage: int, data: RenderData) -> void:
 	if stage!=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT: return
 	_state_lock.lock()
 	var active := _requested and not _closed and _error.is_empty()
+	var blend := _softened_blend if _reduced_flashes else _normal_blend
 	_state_lock.unlock()
 	if not active: return
 	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
@@ -249,7 +264,7 @@ func _render_callback(stage: int, data: RenderData) -> void:
 		if not _prepare():
 			if snapshot().failure.is_empty(): _record_error("Native HDR Bloom could not prepare the rendering device pipeline")
 			return
-		var dispatched := _dispatch_color(index,color,format)
+		var dispatched := _dispatch_color(index,color,format,blend)
 		if dispatched==0:
 			_record_error("Native HDR Bloom could not allocate or bind its downscale pyramid")
 			return

@@ -345,7 +345,6 @@ func advance(delta: float) -> void:
 	# is set. The clear color and sky/horizon still use the area's authored RGB.
 	var blind: bool=is_instance_valid(focus_owner) and focus_owner.only_light_owner()!=0
 	var geometry_fog:=Color.BLACK if blind else rgb(sample.fog)
-	var cx_fog: bool=native_surface_output and is_instance_valid(room) and room.get_meta("native_cx_particles",false)
 	if environment.fog_light_color!=geometry_fog: environment.fog_light_color=geometry_fog
 	if is_instance_valid(focus_owner):
 		focus_owner.set_area(sample.ambient,sample.diffuse)
@@ -365,12 +364,13 @@ func advance(delta: float) -> void:
 		environment.fog_depth_end = range_state.end
 	if sky_boxes_enabled and is_instance_valid(sky):
 		sky.camera=camera
-		sky.advance(source,elapsed,null if cx_fog and sky.has_method("cx_fog_horizon") else rgb(sample.fog))
-	var far_plane: float=_publish_cx_fog(room,blind) if cx_fog else range_state.far
-	if camera.far!=far_plane: camera.far=far_plane
+		sky.advance(source,elapsed,rgb(sample.fog))
+	if native_surface_output and is_instance_valid(room) and room.get_meta("native_cx_particles",false):
+		_publish_cx_particle_fog(room,blind)
+	if camera.far!=range_state.far: camera.far=range_state.far
 	updates += 1
 
-func _publish_cx_fog(room: Node,blind: bool) -> float:
+func _publish_cx_particle_fog(room: Node,blind: bool) -> void:
 	var focus: Dictionary=room.shadow_focus() if room.has_method("shadow_focus") else {}
 	var player: Vector3=focus.get("position",Vector3.ZERO)
 	var radial: bool=focus.get("source","") in ["controlled-actor","controlled-pose"]
@@ -390,10 +390,6 @@ func _publish_cx_fog(room: Node,blind: bool) -> float:
 			diffuse=Vector3(current.r,current.g,current.b)
 		sun_color=Vector4(diffuse.x,diffuse.y,diffuse.z,0.0)*0.35
 	Surface.publish_cx(room,origin,sky_color,layer,sun,sun_color)
-	if has_sky:
-		var horizon:=LightPolicy.linear_rgb(sample.fog).lerp(Vector3(sky_color.x,sky_color.y,sky_color.z),sky_color.w)
-		sky.cx_fog_horizon(Color(pow(horizon.x,1.0/2.2),pow(horizon.y,1.0/2.2),pow(horizon.z,1.0/2.2)))
-	return maxf(range_state.far,range_state.end+camera.global_position.distance_to(player)) if radial else range_state.far
 
 func apply_native_area_light(ambient: Vector3,diffuse: Vector3) -> void:
 	# Native history supplies already converted raw-color * fade. Preserve sun
@@ -440,10 +436,7 @@ func stock_full_light_area_inputs(world_id: int,generation: int,eye: Camera3D,am
 		if not frame.fog_disabled:
 			frame.fog_range=Vector2(fog_packet[4],fog_packet[5])
 			frame.fog_color=Vector3(fog_packet[0],fog_packet[1],fog_packet[2])
-			var cx:=Surface.cx_packet(room)
-			# CX radial fog already expanded the physical frustum around the player.
-			# An additional planar shrink would reject valid lights toward the camera.
-			if cx.size()<4 or cx[3]<=0.0: frame.fog_far_adjustment=Core.f(frame.fog_range.y-eye.far)
+			frame.fog_far_adjustment=Core.f(frame.fog_range.y-eye.far)
 		return frame
 	if environment.fog_enabled:
 		if not range_state.has("start") or not range_state.has("end"): return {}
@@ -511,8 +504,7 @@ func stock_legacy_water_area_inputs(world_id: int, generation: int, eye: Camera3
 		if not Surface.authoritative(room):
 			return {}
 		var fog_packet := Surface.packet(room)
-		var cx := Surface.cx_packet(room)
-		if fog_packet.size() != 8 or (cx.size() > 3 and cx[3] > 0.0):
+		if fog_packet.size() != 8:
 			return {}
 		frame.fog_disabled = fog_packet[7] == 0.0
 		if not frame.fog_disabled:

@@ -7,6 +7,8 @@ const Rich=preload("res://systems/native_data/rich_text.gd")
 const NameplateAnchor=preload("res://systems/native_data/nameplate_anchor.gd")
 const SpeechAnchor=preload("res://systems/native_data/overhead_speech_anchor.gd")
 const SpeechScope=preload("res://systems/native_data/overhead_speech_scope.gd")
+const PopupEnhancements = preload("res://systems/native_data/overhead_enhancements.gd")
+const PopupReply = preload("res://systems/native_data/chat_reply.gd")
 
 signal examine_requested(id: int)
 
@@ -41,6 +43,66 @@ var storage := "user://native-menu-layout.cfg"
 var live_mode := false
 var instructions: Label
 var refresh_queued:=false
+var overhead_enhancement: Dictionary = {}
+
+func set_overhead_enhancements(values: Dictionary) -> void:
+	var settings := PopupEnhancements.clean(values)
+	if overhead_enhancement == settings:
+		return
+	var changed_titles: bool = overhead_enhancement.get("titles", true) != settings.get("titles", true)
+	overhead_enhancement = settings
+	var ui = nameplate_ui.get_ref() if nameplate_ui != null else null
+	_apply_overhead_settings(ui)
+	for id in nameplates:
+		var plate: Control = nameplates[id]
+		if not is_instance_valid(plate):
+			continue
+		plate.set_enhanced_portrait(settings.get("portraits", true))
+		if changed_titles:
+			plate.remove_meta("hover_signature")
+			if is_instance_valid(ui) and is_instance_valid(ui.overhead_popup_registry):
+				ui.overhead_popup_registry.leave_hover(id)
+	if changed_titles:
+		nameplate_signatures.clear()
+
+func _apply_overhead_settings(ui) -> void:
+	if not is_instance_valid(ui):
+		return
+	if is_instance_valid(ui.get("overhead")):
+		ui.overhead.set_overhead_enhancements(overhead_enhancement)
+	if is_instance_valid(ui.get("overhead_popup_registry")):
+		ui.overhead_popup_registry.set_overhead_enhancements(overhead_enhancement, _popup_tell_identity, _popup_tell_composer)
+	var row_style := int(overhead_enhancement.get("floating_style", 0))
+	var active: Variant = ui.get("floating_rows")
+	if active is Array:
+		for row in active:
+			if is_instance_valid(row.label):
+				PopupEnhancements.floating_style(row.label, row_style)
+
+func _popup_tell_identity(id: int, scope: Array, witness: Array) -> Dictionary:
+	var ui = nameplate_ui.get_ref() if nameplate_ui != null else null
+	if not is_instance_valid(ui) or ui.closed or not ui.presentation_enabled or id == ui.controlled_id or not is_instance_valid(ui.desktop) or not is_instance_valid(ui.chat) or not ui.desktop.target.is_empty():
+		return {}
+	var current: Dictionary = ui.overhead_context()
+	if scope.size() != 3 or scope != [current.get("connection"), current.get("generation"), current.get("areaId")]:
+		return {}
+	var row: Dictionary = ui.text.objects.get(id, {})
+	if int(row.get("objectType", 0)) != 5 or int(row.get("areaId", -1)) != int(current.areaId) or row.get("replicationRemoved", false) or row.get("destroyed", false) or not SpeechAnchor.matches_witness(row, witness):
+		return {}
+	var roster: Array = ui.desktop.state.get("players", [])
+	var player_id := PopupReply.for_speaker(roster, id)
+	if player_id == PopupReply.NO_PLAYER:
+		return {}
+	var player := PopupReply.player(roster, player_id)
+	var account: Variant = player.get("name")
+	if not account is String or account.is_empty():
+		return {}
+	return {"scope": scope.duplicate(), "witness": witness.duplicate(), "player": player_id, "character": player.get("character", {}).get("id"), "account": account}
+
+func _popup_tell_composer(account: String) -> void:
+	var ui = nameplate_ui.get_ref() if nameplate_ui != null else null
+	if is_instance_valid(ui) and not ui.closed and ui.presentation_enabled and is_instance_valid(ui.chat):
+		ui.chat.prime_player(account)
 
 func enable_live_mode() -> void:
 	live_mode = true
@@ -168,6 +230,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func bind_gameplay(ui) -> void:
 	clear_nameplates(); release_nameplate_source(); nameplate_ui=weakref(ui)
+	if not overhead_enhancement.is_empty():
+		_apply_overhead_settings(ui)
 	if is_instance_valid(ui.get("overhead_popup_source")):
 		nameplate_source=ui.overhead_popup_source;nameplate_source_owned=false;return
 	if ui.get("catalog")!=null:
@@ -216,7 +280,7 @@ func _caption_source(id: int,raw: Dictionary,ui) -> Dictionary:
 func _write_tab_caption_before_projection(id: int,raw: Dictionary,ui,popup_registry) -> void:
 	# The stock creature writer constructs/latches +0xb8 before projection.
 	# Do not construct a view while the anchor is still pending.
-	var value:=PlateState.project(_caption_source(id,raw,ui),ui.controlled_id,ui.text)
+	var value:=PlateState.project(_caption_source(id,raw,ui),ui.controlled_id,ui.text,overhead_enhancement.get("titles", true))
 	var state: Dictionary=ui.overhead_nameplate_state(id,raw,value)
 	if not state.get("record",{}).is_empty() and not state.get("claimed",false):
 		popup_registry.write_hover(id,raw,value,false,true)
@@ -226,6 +290,8 @@ func _new_nameplate(id: int,raw: Dictionary,ui) -> Control:
 	var constructed_popup: Dictionary=ui.overhead_popup_registry.caption_record(id,raw) if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")) and ui.overhead_popup_registry.has_method("caption_record") else {}
 	var fonts=ui.popup_fonts if is_instance_valid(ui) and is_instance_valid(ui.get("popup_fonts")) else ui.inventory.frame_skin.fonts if is_instance_valid(ui) else null
 	plate.configure(ui.desktop.art if is_instance_valid(ui) else null,fonts,nameplate_source,str(constructed_popup.get("font",Plate.FONT)))
+	if not overhead_enhancement.get("portraits", true):
+		plate.set_enhanced_portrait(false)
 	if not constructed_popup.is_empty():plate.set_popup_preferences(int(constructed_popup.mode),str(constructed_popup.font));ui.overhead_popup_registry.bind_view(id,raw,"hover",plate)
 	nameplates[id]=plate
 	if is_instance_valid(ui) and is_instance_valid(ui.get("overhead_popup_registry")):ui.overhead_popup_registry.register(id,raw)
@@ -372,7 +438,7 @@ func _labels(ids: Array,hovered: int,tab_held: bool,tab_sweep: bool) -> void:
 			if not _nameplate_is_current(id,plate):continue
 		if nameplate_signatures.get(id)!=signature:
 			nameplate_signatures[id]=signature
-			var value:=PlateState.project(source,ui.controlled_id,ui.text) if is_instance_valid(ui) else {"available":true,"creature":int(registry.entities[id].get("type",0))==5,"name":Rich.parse(_name(id)),"condition":Rich.parse(""),"portrait":"","color":Color(str(registry.entities[id].get("color","#cfffff"))),"condition_color":Color("#80ff80")}
+			var value:=PlateState.project(source,ui.controlled_id,ui.text,overhead_enhancement.get("titles", true)) if is_instance_valid(ui) else {"available":true,"creature":int(registry.entities[id].get("type",0))==5,"name":Rich.parse(_name(id)),"condition":Rich.parse(""),"portrait":"","color":Color(str(registry.entities[id].get("color","#cfffff"))),"condition_color":Color("#80ff80")}
 			nameplate_values[id]=value
 		# Original object+b8 owns both speech and its cached hover caption. Keep
 		# the current exact-lifetime caption, but never draw two simultaneous

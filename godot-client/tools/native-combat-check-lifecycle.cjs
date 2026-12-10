@@ -11,9 +11,15 @@ class NativeCombatCheckLifecycle {
   if(!success||connection!==this.connection||ORDER[this.index]!==stage){this.errors.push('Invalid owned completion order: '+stage);return false;}
   this.index++;return true;
  }
- transportClosed(hadError=false){
-  this.closed=true;const expected=!hadError&&this.index===ORDER.length&&this.errors.length===0;
-  this.event('transport-close',{hadError,expected});
+ mayResetAfterAck(code){
+  return code==='ECONNRESET'&&this.index===ORDER.length&&this.errors.length===0;
+ }
+ transportClosed(hadError=false,code=null){
+  this.closed=true;
+  // Windows may reset a loopback socket on exit with unread queued messages.
+  // The native ACK and clean-exit receipt are still required by result().
+  const expected=this.index===ORDER.length&&this.errors.length===0&&(!hadError||this.mayResetAfterAck(code));
+  this.event('transport-close',{hadError,code,expected});
   if(!expected)this.errors.push('Transport closed before the owned completion/ACK sequence');
   return expected;
  }

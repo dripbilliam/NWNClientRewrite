@@ -25,6 +25,8 @@ var hilite_glow:=true
 var hilite_palette: Dictionary={}
 var _hover_hilite_color: Variant
 var _tab_hilite_color: Variant
+var _transition_hilite_color: Variant
+var _hilite_style := "glow"
 var hilite_controlled_id:=-1
 var _live_targets:=false
 var _eligible_dirty:=true
@@ -86,6 +88,23 @@ func set_hilite_channel_colors(hover: Variant, tab: Variant) -> void:
 	for id: int in native_owners.keys():
 		_register_highlight(id,entities.get(id,{}),native_owners.get(id))
 
+func set_hilite_style(style: String) -> void:
+	var next := "outline" if style == "outline" else "glow"
+	if _hilite_style == next: return
+	_hilite_style = next
+	if native_highlight != null: native_highlight.set_style(next)
+	for owner in native_owners.values():
+		if is_instance_valid(owner) and owner is TransitionTargets.Target:
+			owner.set_highlight_style(next)
+
+func set_hilite_transition_color(color: Variant) -> void:
+	var next: Variant = color if color is Color else null
+	if _transition_hilite_color == next: return
+	_transition_hilite_color = next
+	for owner in native_owners.values():
+		if is_instance_valid(owner) and owner is TransitionTargets.Target:
+			owner.set_highlight_color(next)
+
 func set_hilite_controlled_id(id: int) -> void:
 	if hilite_controlled_id==id: return
 	var previous:=hilite_controlled_id
@@ -113,10 +132,12 @@ func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
 	native_highlight=(preload("res://systems/native_render/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default));add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
+	native_highlight.set_style(_hilite_style)
 	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
 func _register_highlight(id: int,row: Dictionary,instance) -> void:
 	if instance is TransitionTargets.Target:
-		instance.set_highlight_color(_hover_hilite_color)
+		instance.set_highlight_color(_transition_hilite_color)
+		instance.set_highlight_style(_hilite_style)
 		return
 	if not native_highlight_enabled:return
 	_ensure_native_highlight()
@@ -367,6 +388,9 @@ func clear_tab_reveal_scope() -> void:
 	if _tab_hidden_targets.is_empty():return
 	_tab_hidden_targets.clear()
 	_tab_candidates_dirty=true
+
+func target_reveal_admitted(id: int, owner: Node3D) -> bool:
+	return is_instance_valid(owner) and _tab_hidden_targets.get(id, -1) != owner.get_instance_id()
 
 func tab_latched(id: int,instance: Node3D) -> bool:
 	return native_owners.get(id)==instance and native_highlight!=null and native_highlight.tab_latched(id)

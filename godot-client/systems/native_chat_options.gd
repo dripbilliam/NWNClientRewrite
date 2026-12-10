@@ -10,6 +10,7 @@ var stock_preferences: StockPreferences
 var values: Dictionary={}
 var fields: Dictionary={}
 var updating:=false
+var hud_layout_baseline: Dictionary = {}
 static func acquire(viewport: Viewport,path: String):
 	var key:="native_chat_settings_"+path.sha256_text()
 	if viewport.has_meta(key):
@@ -43,7 +44,7 @@ func setup(path: String) -> void:
 			stock_preferences.set_text_bubble_mode(values[Preferences.TEXT_BUBBLE_KEY])
 			stock_preferences.set_large_dialog_font(values[LargeDialogFont.KEY])
 		publish(); original_requested.emit()
-		if not settings_path.is_empty():
+		if not settings_path.is_empty() and hud_layout_baseline.is_empty():
 			var config:=ConfigFile.new(); config.load(settings_path); config.set_value("chat-hud","height0",134.0); config.set_value("chat-hud","height1",134.0); config.save(settings_path)
 		refresh())
 	fields.latest.pressed.connect(func():latest_requested.emit())
@@ -79,7 +80,10 @@ func refresh() -> void:
 		else: fields[key].set_value_no_signal(float(values[key])*100.0 if key=="opacity" else float(values[key]))
 	updating=false
 func open_settings() -> void:
-	reflect(Preferences.load_settings(settings_path)); show(); move_to_front(); _clamp()
+	var saved := Preferences.load_settings(settings_path)
+	if not hud_layout_baseline.is_empty():
+		for key in ["width", "x", "bottom", "split"]: saved[key] = values[key]
+	reflect(saved); show(); move_to_front(); _clamp()
 func change(key: String,value: Variant) -> void:
 	if updating: return
 	if key==Preferences.TEXT_BUBBLE_KEY and has_stock_preferences():
@@ -90,7 +94,11 @@ func change(key: String,value: Variant) -> void:
 		return
 	values[key]=value; values=Preferences.clean(values); publish()
 func publish() -> void:
-	Preferences.save_settings(settings_path,values,not has_stock_preferences()); settings_changed.emit(values.duplicate(true))
+	var saved := values
+	if not hud_layout_baseline.is_empty():
+		saved = values.duplicate()
+		for key in ["width", "x", "bottom", "split"]: saved[key] = hud_layout_baseline[key]
+	Preferences.save_settings(settings_path,saved,not has_stock_preferences()); settings_changed.emit(values.duplicate(true))
 func reflect(value: Dictionary) -> void:
 	values=Preferences.clean(value)
 	if has_stock_preferences():

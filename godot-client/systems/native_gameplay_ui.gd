@@ -7,6 +7,7 @@ signal options_requested
 signal gui_sound_requested(resource: String)
 const Desktop=preload("res://systems/native_game_desktop.gd")
 const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
+var door_checks := preload("res://systems/arelith_door_checks.gd").new()
 var desktop
 var gui_panel_access
 var modal_order
@@ -14,6 +15,27 @@ var modal_surfaces
 var modal_radials_bound:=false
 var radial_preferences: Dictionary={}
 var context_drawer_enabled:=false
+var drawer_customization_enabled := false
+var drawer_hover_enabled := false
+var drawer_profile := ""
+
+func set_drawer_customization(enabled: bool, hover_expand: bool, profile: String) -> void:
+	drawer_customization_enabled = enabled
+	drawer_hover_enabled = hover_expand
+	drawer_profile = profile
+	if is_instance_valid(desktop):
+		apply_drawer_customization(desktop.radial)
+	if is_instance_valid(inventory) and is_instance_valid(inventory.item_context):
+		apply_drawer_customization(inventory.item_context.wheel)
+	if is_instance_valid(chat_skin):
+		apply_drawer_customization(chat_skin.context)
+
+func apply_drawer_customization(wheel) -> void:
+	if not is_instance_valid(wheel):
+		return
+	wheel.set_drawer_profile(drawer_profile)
+	wheel.set_drawer_customization(drawer_customization_enabled, drawer_hover_enabled)
+
 func set_context_drawer_enabled(enabled: bool) -> void:
 	context_drawer_enabled=enabled
 	if is_instance_valid(desktop) and is_instance_valid(desktop.radial): desktop.radial.set_drawer_style(enabled)
@@ -112,6 +134,7 @@ var closed:=false
 var presentation_enabled:=true
 var presentation_admitted:=true
 var gui_suspended:=false
+var screenshot_gui_hidden := false
 var playing_options_active:=false
 var inventory_reveal_surface: Control
 var tables_ready:=false
@@ -303,13 +326,18 @@ func set_gui_suspended(value: bool) -> void:
 	if closed or value==gui_suspended: return
 	gui_suspended=value
 	apply_gameplay_visibility()
+func set_screenshot_gui_hidden(value: bool) -> void:
+	if closed or value == screenshot_gui_hidden: return
+	screenshot_gui_hidden = value
+	apply_gameplay_visibility()
+
 func set_playing_options_active(value: bool) -> void:
 	if closed or value==playing_options_active: return
 	playing_options_active=value
 	gui_suspended=value
 	apply_gameplay_visibility()
 func apply_gameplay_visibility() -> void:
-	var value:=presentation_admitted and not gui_suspended
+	var value:=presentation_admitted and not gui_suspended and not screenshot_gui_hidden
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
 	# Catalog/font/art owners remain live for the independent pregame chooser,
@@ -394,6 +422,7 @@ func bind_modal_radials() -> void:
 	if closed: return
 	if is_instance_valid(chat_skin) and is_instance_valid(chat_skin.context):
 		chat_skin.context.set_drawer_style(context_drawer_enabled)
+		apply_drawer_customization(chat_skin.context)
 		chat_skin.context.visible=presentation_enabled
 		chat_skin.context.process_mode=Node.PROCESS_MODE_INHERIT if presentation_enabled else Node.PROCESS_MODE_DISABLED
 	if not is_instance_valid(modal_order): return
@@ -1036,7 +1065,8 @@ func add_floating(row: Dictionary) -> void:
 	var label:=preload("res://systems/server_text.gd").label({})
 	label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER); preload("res://systems/server_text.gd").append(label,row.rich); label.pop()
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE; label.scroll_active=false; label.custom_minimum_size.x=500
-	label.add_theme_color_override("font_outline_color",Color.BLACK); label.add_theme_constant_override("outline_size",4)
+	var style: int = overhead.enhancement.get("floating_style", 0) if is_instance_valid(overhead) else 0
+	preload("res://systems/native_data/overhead_enhancements.gd").floating_style(label, style)
 	controls.add_child(label)
 	if row.has("font") and is_instance_valid(popup_fonts):
 		popup_fonts.bind(label,DialogFont.stock_font_name(str(row.font),bool(popup_preferences.largeFont)))
@@ -1062,7 +1092,11 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				chat.append_message({"category":"barter-reject","system":true,"color":"#ffff00","rich":rich,"text":rich.text,"targetId":int(message.targetId),"operation":int(message.operation),"reason":int(message.reason)})
 		"combat-feedback","spell-feedback","skill-feedback","counterspell-feedback","attack-feedback","damage-feedback","initiative-feedback","whirlwind-feedback":
 			feedback.controlled=controlled_id
-			for row in feedback.format(message): chat.append_message(row)
+			var literal_feedback: bool = message.kind == "combat-feedback" and int(message.get("type", -1)) == 204
+			for row in feedback.format(message):
+				if literal_feedback:
+					door_checks.observe_server_message(row)
+				chat.append_message(row)
 			if message.kind=="combat-feedback" and int(message.get("type",-1)) in [93,94]:feedback.floating.clear()
 			else:
 				for row in feedback.floating: add_floating(row)
@@ -1072,8 +1106,12 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 			if row.get("pending",false):
 				if pending_speech_logs.size()<512:pending_speech_logs.append({"generation":generation,"connection":overhead_context().connection,"message":message.duplicate(true),"receipt":speech_receipt if not speech_receipt.is_empty() else capture_speech_text(message)})
 			elif not row.is_empty():publish_speech_row(row)
-		"dialog-close": conversation.reset()
+		"dialog-close":
+			conversation.reset()
+			door_checks.confirmed_close(message.get("wireDialogClose") == true)
 		"dialog-entry","dialog-selected":
+			if message.kind == "dialog-entry":
+				door_checks.entry(message)
 			var row:=message.duplicate(true); row.rich=text.rich(message.text,int(message.tokenObjectId)); conversation.present(row); stats.dialogs+=1
 		"dialog-replies":
 			var choices: Array=message.replies if not message.replies.is_empty() else [{"id":4294967295,"text":{"text":""}}]; var replies: Array=[]
@@ -1082,9 +1120,17 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				var label:=text.resolve(row.text,int(message.tokenObjectId))
 				if label.is_empty(): label=text.raw({"strRef":0x6ce if bool(message.end) or message.replies.is_empty() else 0x6cd})
 				replies.append({"id":row.id,"rich":Rich.parse(label),"available":message.replies.is_empty() or index<int(message.get("firstCount",message.replies.size()-int(message.get("secondCount",0))))})
-			conversation.present({"kind":"dialog-replies","entryId":message.entryId,"end":message.end,"localEnd":message.replies.is_empty(),"replies":replies}); stats.dialogs+=1
+			var presented := {"kind":"dialog-replies","entryId":message.entryId,"end":message.end,
+				"localEnd":message.replies.is_empty(),"replies":replies}
+			if conversation.opened:
+				var door_controls := door_checks.presented_replies(conversation.entry_rich, replies, int(message.entryId))
+				if not door_controls.is_empty():
+					presented.door_checks = door_controls
+			conversation.present(presented); stats.dialogs+=1
 		"examine": present_examine(message)
-		"dialog-error": conversation.present(message)
+		"dialog-error":
+			conversation.present(message)
+			door_checks.rejected_reply(int(message.get("entryId", -1)))
 func clear_examine_requests() -> void:
 	examine_request_scope.clear()
 	examine_requested_target=-1

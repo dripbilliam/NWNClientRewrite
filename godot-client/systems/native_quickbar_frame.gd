@@ -322,8 +322,7 @@ func grip_input(event: InputEvent, index: int) -> void:
 				var saved: Vector2 = panel.quickbar_positions.get(index, DEFAULT_BANK_POSITION)
 				if bank.travel.x > 0.0: saved.x = (panel.position.x + bank.root.position.x - bank.minimum.x) / bank.travel.x
 				if bank.travel.y > 0.0: saved.y = (panel.position.y + bank.root.position.y - bank.minimum.y) / bank.travel.y
-				panel.quickbar_positions[index] = saved.clamp(Vector2.ZERO, Vector2.ONE)
-				panel.quickbar_position_changed.emit(index, panel.quickbar_positions[index])
+				panel.commit_hud_bank_position(index, saved.clamp(Vector2.ZERO, Vector2.ONE))
 			place()
 	elif event is InputEventMouseMotion and dragging_bank == index:
 		bank.grip.accept_event()

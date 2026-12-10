@@ -27,12 +27,24 @@ static func remove(runs: Array, run: Dictionary) -> void:
 			return
 
 static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start: float, p: Dictionary) -> int:
+	var alive: Variant = p.get("alive")
+	var guarded: bool = alive is Callable and alive.is_valid()
+	if guarded and not alive.call():
+		return 0
 	var runs: Array = gob.runsE0
 	speed = f(speed)
 	start = f(start)
 	if name == null or lower(str(name)) in ["", "null"]:
-		for index in range(runs.size() - 1, -1, -1): p.destroyRun.call(runs[index], 40)
-		runs.clear()
+		if guarded:
+			# A destructor must not consume a new run inserted by a callback.
+			var removed := runs.duplicate()
+			runs.clear()
+			for index in range(removed.size() - 1, -1, -1):
+				p.destroyRun.call(removed[index], 40)
+		else:
+			for index in range(runs.size() - 1, -1, -1):
+				p.destroyRun.call(runs[index], 40)
+			runs.clear()
 		return 1
 	name = terminate(str(name))
 	var run: Variant = null
@@ -92,15 +104,29 @@ static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start
 			remove(runs, old)
 			p.event.call("done" + str(old.clip0.name), 0)
 			p.destroyRun.call(old, 40)
+			if guarded:
+				if not alive.call():
+					return 1
+				runs = gob.runsE0
+				if index >= runs.size() or not is_same(runs[index], run):
+					return 1
 		p.event.call("start" + str(run.clip0.name), 0)
 	return 1
 
 static func advance(gob: Dictionary, delta: float, p: Dictionary) -> void:
+	var alive: Variant = p.get("alive")
+	var guarded: bool = alive is Callable and alive.is_valid()
+	if guarded and not alive.call():
+		return
 	delta = f(delta)
 	var runs: Array = gob.runsE0
 	if not runs.is_empty() and int(runs[-1].flagsC) & 32:
 		runs[-1].flagsC = int(runs[-1].flagsC) - 32
 		p.event.call("start" + str(runs[-1].clip0.name), 0)
+		if guarded:
+			if not alive.call():
+				return
+			runs = gob.runsE0
 	for index in range(runs.size() - 1, -1, -1):
 		if index >= runs.size(): continue
 		var run: Dictionary = runs[index]
@@ -112,6 +138,10 @@ static func advance(gob: Dictionary, delta: float, p: Dictionary) -> void:
 				remove(runs, run)
 				p.event.call("done" + str(run.clip0.name), 0)
 				p.destroyRun.call(run, 40)
+				if guarded:
+					if not alive.call():
+						return
+					runs = gob.runsE0
 				continue
 			var ended := false
 			if run.time14 < 0 and run.speed8 <= 0:
@@ -124,6 +154,12 @@ static func advance(gob: Dictionary, delta: float, p: Dictionary) -> void:
 				if index > 0 and int(runs[index - 1].flagsC) & 32:
 					runs[index - 1].flagsC = int(runs[index - 1].flagsC) - 32
 					p.event.call("start" + str(runs[index - 1].clip0.name), 0)
+					if guarded:
+						if not alive.call():
+							return
+						runs = gob.runsE0
+						if index >= runs.size() or not is_same(runs[index], run):
+							continue
 				var transition := f(run.transition1c)
 				var decrement := 2.0 if transition <= 0 else f(f(delta + delta) / transition)
 				run.weight18 = f(f(run.weight18) - decrement)
@@ -132,11 +168,25 @@ static func advance(gob: Dictionary, delta: float, p: Dictionary) -> void:
 					run.done24 = 1
 		else:
 			if run.time14 < 0 and run.speed8 <= 0:
-				if int(run.flagsC) & 4: p.event.call("loop" + str(run.clip0.name), 0)
+				if int(run.flagsC) & 4:
+					p.event.call("loop" + str(run.clip0.name), 0)
+					if guarded:
+						if not alive.call():
+							return
+						runs = gob.runsE0
+						if index >= runs.size() or not is_same(runs[index], run):
+							continue
 				run.time14 = f(f(run.time14) + f(run.clip0.length90))
 				if run.time14 < 0: run.time14 = 0.0
 			if run.time14 > f(run.clip0.length90) and run.speed8 >= 0:
-				if int(run.flagsC) & 4: p.event.call("loop" + str(run.clip0.name), 0)
+				if int(run.flagsC) & 4:
+					p.event.call("loop" + str(run.clip0.name), 0)
+					if guarded:
+						if not alive.call():
+							return
+						runs = gob.runsE0
+						if index >= runs.size() or not is_same(runs[index], run):
+							continue
 				run.time14 = f(f(run.time14) - f(run.clip0.length90))
 				if run.time14 > f(run.clip0.length90): run.time14 = f(run.clip0.length90)
 		if not run.done24 and run.weight18 < 1:
@@ -149,11 +199,32 @@ static func advance(gob: Dictionary, delta: float, p: Dictionary) -> void:
 						var old: Dictionary = runs[index + 1]
 						remove(runs, old)
 						p.destroyRun.call(old, 40)
+						if guarded:
+							if not alive.call():
+								return
+							runs = gob.runsE0
+							if index >= runs.size() or not is_same(runs[index], run):
+								break
+					if guarded and (index >= runs.size() or not is_same(runs[index], run)):
+						continue
 		var reverse := 1 if run.speed8 < 0 else 0
-		p.applyClip.call(run.clip0, run.previous10, run.time14, run.weight18, f(run.scale20), run if int(run.flagsC) & 256 else null, reverse)
-		p.animateEvents.call(run.clip0, run.previous10, run.time14, reverse)
+		var clip: Dictionary = run.clip0
+		var previous: float = run.previous10
+		var current: float = run.time14
+		p.applyClip.call(clip, previous, current, run.weight18, f(run.scale20), run if int(run.flagsC) & 256 else null, reverse)
+		if guarded and not alive.call():
+			return
+		# The selected authored interval belongs to this physical Gob. Its
+		# callback may choose a successor, and owns dispatch of remaining cues.
+		p.animateEvents.call(clip, previous, current, reverse)
+		if guarded:
+			if not alive.call():
+				return
+			runs = gob.runsE0
 	if gob.get("root90") != null:
 		p.updateRoot.call(gob.root90, delta)
+		if guarded and not alive.call():
+			return
 		var old := (int(gob.period188) + 32768) % 65536 - 32768
 		gob.period188 = (old + 1) % 5 # Native signed remainder, not positive modulo.
 		if gob.period188 == 0: p.periodicUpdate.call(gob)

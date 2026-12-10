@@ -4,15 +4,20 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 # never moves an item locally; snapshots/result packets remain authoritative.
 signal request(message: Dictionary)
 signal ability_requested(item_id: int)
+signal item_comparison_table_requested(name: String)
 const Inventory=preload("res://systems/server_inventory.gd")
 const Icons=preload("res://systems/native_item_icons.gd")
 const SceneIcons=preload("res://systems/native_item_icon_scene_service.gd")
 const IconPlan=preload("res://systems/native_data/item_icon.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Tooltip=preload("res://systems/native_data/item_tooltip.gd")
+const Comparison = preload("res://systems/native_data/item_comparison.gd")
+const ComparisonProperties = preload("res://systems/native_data/item_property_text.gd")
+const ItemSlot = preload("res://systems/inventory_slot.gd")
 const RichText=preload("res://systems/native_data/rich_text.gd")
 const INVALID:=2130706432
 const PRESENTATION_HISTORY_LIMIT := 32
+const COMPARISON_EXAMINE_LIMIT := 128
 const EQUIPMENT=[
 	[16,0,0,80,240,"Right hand"],[2,80,0,100,160,"Chest"],[32,180,0,80,160,"Left hand"],[1,260,0,80,80,"Head"],[512,260,80,80,80,"Neck"],[64,340,0,80,160,"Cloak"],
 	[8,180,160,80,80,"Arms"],[128,260,160,40,40,"Right ring"],[256,260,200,40,40,"Left ring"],[1024,300,160,40,80,"Belt"],[4,340,160,80,80,"Boots"],
@@ -44,6 +49,27 @@ var window_receipt:=0
 var page:=0
 var asked_for_all_backpack_pages:=false
 var backpack_search_enabled := false
+var item_comparison_enabled := false
+var item_comparison_key: Array = []
+var item_comparison_value: Dictionary = {}
+var item_comparison_tables: Dictionary = {}
+var item_comparison_source_ids: Dictionary = {}
+var comparison_examines: Dictionary = {}
+var continuous_backpack_enabled := false
+var take_all_enabled := false
+var take_all_scope: Array = []
+var take_all_count := 0
+var take_all_status := ""
+var take_all_pages: Dictionary = {}
+var take_all_item := -1
+var take_all_succeeded := false
+var take_all_waiting_page := false
+var take_all_request := -1
+var take_all_deadline := 0
+var take_all_unconfirmed := -1
+var take_all_unconfirmed_scope: Array = []
+var take_all_unconfirmed_succeeded := false
+const TAKE_ALL_TIMEOUT_MS := 6000
 var backpack_search_dirty := true
 var backpack_search_scope := 0
 var backpack_search_request := -1
@@ -83,12 +109,14 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	window_role=role; text_owner=text; ui=Inventory.new(); parent.add_child(ui); ui.item_commands_enabled=role=="primary";ui.setup(layout_storage,"inventory" if role=="primary" else "associate-inventory"); ui.request.connect(input_request)
 	ui.native_icon_gate=true
 	ui.set_backpack_search_enabled(backpack_search_enabled)
+	ui.continuous_backpack = window_role == "primary" and continuous_backpack_enabled
 	ui.backpack_search_changed.connect(_backpack_search_edited)
 	ui.retain_backpack_on_close = role == "primary" and retained_item_icons
 	equipment_skin=preload("res://systems/native_inventory_equipment.gd").new(); add_child(equipment_skin); ui.native_equipment=equipment_skin; equipment_skin.configure(ui,catalog,cache_path)
 	frame_skin=preload("res://systems/native_inventory_frame.gd").new(); add_child(frame_skin); ui.native_frame=frame_skin; frame_skin.configure(ui,catalog,cache_path,text,equipment_skin)
 	ui.item_count_font_options=preload("res://systems/native_chat_options.gd").acquire(parent.get_viewport(),layout_storage)
 	item_tooltips=frame_skin.tooltips; item_tooltips.prepare(); ui.item_tooltips=item_tooltips
+	if item_comparison_enabled and window_role == "primary": item_tooltips.set_comparison_provider(_item_comparison_for)
 	store_skin=preload("res://systems/native_store_frame.gd").new(); add_child(store_skin); store_skin.configure(self,catalog,cache_path)
 	gold=preload("res://systems/native_gold_transfer.gd").new(); gold.configure(self,parent,catalog,cache_path); ui.gold_owner=gold
 	if role=="alternate":ui.gold_owner=null
@@ -105,6 +133,8 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 		icons.completed.connect(icon_ready)
 	ui.presentation_status.connect(func(phase):
 		if phase == &"server-close":
+			_stop_take_all()
+			take_all_status = ""
 			retained_reopen_request = -1
 			_reset_backpack_search()
 		record_presentation(phase))
@@ -131,6 +161,284 @@ func record_presentation(phase: StringName) -> void:
 
 func record_open_wait(phase: StringName) -> void:
 	if ui is Control and not ui.visible: record_presentation(phase)
+
+func set_take_all_enabled(enabled: bool) -> void:
+	take_all_enabled = enabled
+	if not enabled:
+		_stop_take_all()
+		take_all_status = ""
+	if is_instance_valid(ui): _show_take_all()
+
+func _container_scope() -> Array:
+	return [generation, area_id, controlled_id, int(containers.get("C", INVALID)), container_serial]
+
+func _take_all_present() -> bool:
+	return take_all_enabled and window_role == "primary" and ui.wanted and displayed_owner() == controlled_id \
+		and not store.get("open", false) and int(containers.get("C", INVALID)) != INVALID \
+		and int(ui.state.get("container", {}).get("serial", -1)) == container_serial \
+		and int(ui.state.get("container", {}).get("ownerId", INVALID)) == active_container_id()
+
+func _container_owns_item(id: int) -> bool:
+	var item: Dictionary = objects.get(id, {})
+	var location: Dictionary = item.get("inventoryLocation") if item.get("inventoryLocation") is Dictionary else {}
+	return item.get("item") is Dictionary and not item.get("replicationRemoved", false) \
+		and not item.get("destroyed", false) and location.get("channel") == "C" \
+		and int(location.get("ownerId", INVALID)) == int(containers.get("C", INVALID))
+
+func _take_all_entries() -> Array:
+	return inventories.get("C", {}).get("entries", [])
+
+func _take_all_can_start() -> bool:
+	return pending.is_empty() and ui.active_item_drag().is_empty() and not _take_all_entries().is_empty() \
+		and (take_all_unconfirmed < 0 or take_all_unconfirmed_scope != _container_scope())
+
+func _show_take_all() -> void:
+	var shown := _take_all_present()
+	var active := not take_all_scope.is_empty()
+	var ready := shown and (active or _take_all_can_start())
+	ui.update_take_all_controls(shown, ready, active, take_all_status)
+
+func _stop_take_all(reason: String = "", preserve_transfer: bool = true) -> void:
+	if not take_all_scope.is_empty():
+		if preserve_transfer: _remember_unconfirmed_take_all_item()
+		take_all_status = "Took %d. %s" % [take_all_count, reason] if not reason.is_empty() else ""
+	take_all_scope.clear()
+	take_all_pages.clear()
+	take_all_item = -1
+	take_all_succeeded = false
+	take_all_waiting_page = false
+	# The already sent transfer can still complete after Cancel.
+	# Keep its existing pending entry and result handling intact.
+
+func _toggle_take_all() -> void:
+	if not _take_all_present(): return
+	if not take_all_scope.is_empty():
+		_stop_take_all("Cancelled.")
+	elif _take_all_can_start():
+		take_all_scope = _container_scope()
+		take_all_count = 0
+		take_all_status = "Starting…"
+		_update_take_all()
+	_show_take_all()
+
+func _advance_container_page(operation: String) -> void:
+	var count := maxi(1, int(inventories.get("C", {}).get("pageCount", 1)))
+	container_page = posmod(container_page + (1 if operation == "next" else -1), count)
+	signature = ""
+
+func _remember_unconfirmed_take_all_item() -> void:
+	if take_all_item < 0 or take_all_scope != _container_scope(): return
+	if take_all_succeeded and _take_all_item_departed(take_all_item): return
+	# A successful reply can arrive before the visible stack or its replicated
+	# location changes. Preserve both halves of the confirmation after a stop.
+	take_all_unconfirmed = take_all_item
+	take_all_unconfirmed_scope = take_all_scope.duplicate()
+	take_all_unconfirmed_succeeded = take_all_succeeded
+
+func _clear_unconfirmed_take_all_item() -> void:
+	take_all_unconfirmed = -1
+	take_all_unconfirmed_scope.clear()
+	take_all_unconfirmed_succeeded = false
+
+func _take_all_item_departed(id: int) -> bool:
+	return not _container_owns_item(id) and not _source_still_lists(id)
+
+func _settle_unconfirmed_take_all_item() -> void:
+	if take_all_unconfirmed >= 0 and take_all_unconfirmed_succeeded and take_all_unconfirmed_scope == _container_scope() \
+			and _take_all_item_departed(take_all_unconfirmed):
+		_clear_unconfirmed_take_all_item()
+
+func _source_still_lists(id: int) -> bool:
+	for row: Dictionary in _take_all_entries():
+		if int(row.id) == id: return true
+	return false
+
+func _update_take_all() -> void:
+	if take_all_scope.is_empty():
+		_settle_unconfirmed_take_all_item()
+		return
+	if not _take_all_present() or _container_scope() != take_all_scope:
+		_stop_take_all("Container changed.")
+		return
+	if not ui.active_item_drag().is_empty():
+		_stop_take_all("Item drag started.")
+		return
+	if take_all_item >= 0:
+		if take_all_succeeded and _take_all_item_departed(take_all_item):
+			take_all_count += 1
+			take_all_item = -1
+			take_all_status = "Taking items… %d moved" % take_all_count
+		elif Time.get_ticks_msec() >= take_all_deadline:
+			_stop_take_all("Transfer unconfirmed.")
+			return
+		else:
+			return
+	var entries := _take_all_entries()
+	var selected_rows := false
+	for row: Dictionary in entries:
+		var y := int(row.get("y", -1))
+		if y < 0 or y / 5 != container_page: continue
+		selected_rows = true
+		var id := int(row.id)
+		if not _container_owns_item(id): continue
+		take_all_waiting_page = false
+		take_all_item = id
+		take_all_succeeded = false
+		take_all_request = request_serial + 1
+		take_all_deadline = Time.get_ticks_msec() + TAKE_ALL_TIMEOUT_MS
+		_queue_item_action(id, {"kind":"item-action", "itemId":id, "operation":"move", "destinationId":controlled_id,
+			"containerReceipt":int(inventories.get("C", {}).get("receipt", -1))})
+		return
+	if take_all_waiting_page:
+		# A page request clears the local rows before any server reply. A
+		# silent page has no authoritative empty-page receipt in this route.
+		if Time.get_ticks_msec() >= take_all_deadline:
+			_stop_take_all("Page %d unconfirmed." % (container_page + 1))
+		return
+	if selected_rows:
+		_stop_take_all("Remaining items unavailable.")
+		return
+	take_all_pages[container_page] = true
+	var page_count := maxi(1, int(inventories.get("C", {}).get("pageCount", 1)))
+	if take_all_pages.size() >= page_count:
+		_stop_take_all("Finished." if take_all_count > 0 else "No items available.")
+		return
+	_advance_container_page("next")
+	take_all_waiting_page = true
+	take_all_request = request_serial + 1
+	take_all_deadline = Time.get_ticks_msec() + TAKE_ALL_TIMEOUT_MS
+	take_all_status = "Checking page %d…" % (container_page + 1)
+	send_command({"kind":"inventory-container", "operation":"next", "targetId":int(containers["C"]),
+		"containerReceipt":int(inventories.get("C", {}).get("receipt", -1))})
+
+func _receive_take_all_result(message: Dictionary) -> bool:
+	if message.kind == "inventory-command-result" and take_all_request >= 0 and take_all_request == int(message.get("requestId", -1)):
+		take_all_request = -1
+		if not bool(message.get("accepted", false)):
+			if not take_all_scope.is_empty():
+				pending.erase(take_all_item)
+				_stop_take_all(str(message.get("reason", "Request failed.")), false)
+			elif take_all_unconfirmed >= 0 and not take_all_unconfirmed_succeeded:
+				pending.erase(take_all_unconfirmed)
+				_clear_unconfirmed_take_all_item()
+			signature = ""
+			_show_take_all()
+		return true
+	if not take_all_scope.is_empty() and message.kind == "inventory-result" and not bool(message.get("alternate", false)) \
+			and message.get("operation", "") == "move" and int(message.get("itemId", -1)) == take_all_item:
+		if bool(message.get("success", false)):
+			take_all_succeeded = true
+		else:
+			_stop_take_all("Server refused the move. Check backpack space.", false)
+			_show_take_all()
+	return false
+
+func set_continuous_backpack_enabled(enabled: bool) -> void:
+	enabled = enabled and window_role == "primary"
+	if continuous_backpack_enabled == enabled: return
+	continuous_backpack_enabled = enabled
+	if is_instance_valid(ui):
+		ui.continuous_backpack = enabled
+		signature = ""
+		prewarm_dirty = true
+
+func set_item_comparison_enabled(enabled: bool) -> void:
+	enabled = enabled and window_role == "primary"
+	if item_comparison_enabled == enabled: return
+	item_comparison_enabled = enabled
+	item_comparison_key.clear()
+	item_comparison_source_ids.clear()
+	item_comparison_value = {}
+	if is_instance_valid(item_tooltips):
+		item_tooltips.set_comparison_provider(_item_comparison_for if enabled else Callable())
+
+func _request_comparison_tables(item: Dictionary) -> void:
+	if not bool(Comparison.identification(item)) or not item.get("properties") is Array: return
+	for resource in ComparisonProperties.dependencies(item.properties, text_owner.tables):
+		_request_comparison_table(resource)
+
+func _request_comparison_table(name: String) -> void:
+	if name.is_empty() or text_owner.tables.has(name) or item_comparison_tables.has(name): return
+	item_comparison_tables[name] = true
+	item_comparison_table_requested.emit(name)
+
+func _remember_comparison_examine(message: Dictionary) -> void:
+	if not item_comparison_enabled or window_role != "primary" or message.get("close", false) \
+			or int(message.get("actorId", -1)) != controlled_id:
+		return
+	var id := int(message.get("targetId", -1))
+	var object: Dictionary = objects.get(id, {})
+	var item: Variant = object.get("item")
+	var lifetime: Variant = object.get("clientKnownLifetime")
+	if not (lifetime is int or lifetime is float) or lifetime <= 0 \
+			or object.get("replicationRemoved", false) or not item is Dictionary:
+		return
+	var identified := bool(message.get("identified", false))
+	var properties: Variant = message.get("properties")
+	if identified and not properties is Array:
+		return
+	comparison_examines.erase(id)
+	comparison_examines[id] = {"lifetime":lifetime, "base":item.get("baseItem"),
+		"active":item.get("properties"), "identified":identified,
+		"properties":properties.duplicate(true) if identified else []}
+	if comparison_examines.size() > COMPARISON_EXAMINE_LIMIT:
+		var first_id: int = comparison_examines.keys().front()
+		comparison_examines.erase(first_id)
+		if item_comparison_source_ids.has(first_id): item_comparison_key.clear()
+	if item_comparison_source_ids.has(id): item_comparison_key.clear()
+
+func _comparison_item(object: Dictionary) -> Dictionary:
+	var item: Dictionary = object.get("item", {})
+	var examined: Dictionary = comparison_examines.get(int(object.get("id", -1)), {})
+	if examined.is_empty() or object.get("clientKnownLifetime") != examined.lifetime \
+			or item.get("baseItem") != examined.base or item.get("properties") != examined.active:
+		return item
+	var known := item.duplicate()
+	known.identified = examined.identified
+	known.properties = examined.properties
+	known.comparison_examined = true
+	return known
+
+func _item_comparison_for(control: Control) -> Dictionary:
+	if not item_comparison_enabled or not control is ItemSlot or control.inventory != ui or not control.current(): return {}
+	var id := int(control.row.get("entryId", -1))
+	if id < 0 or not views.has(id) or not objects.has(id) or not ui.active_item_drag().is_empty(): return {}
+	if control.channel not in ["I", "R", "C", "M"]: return {}
+	var shown: Dictionary = views[id].object
+	var current: Dictionary = objects[id]
+	if current.get("replicationRemoved", false) or shown.get("item") != current.get("item") or shown.get("inventoryLocation") != current.get("inventoryLocation"): return {}
+	var owner := displayed_owner()
+	if owner != controlled_id: return {}
+	var mask := int(control.row.get("slotMask", 0))
+	if mask == 0: return {}
+	var actor: Dictionary = objects.get(owner, {})
+	var entries: Array = inventories.get("I", {}).get("entries", [])
+	var comparison_key := [generation, area_id, owner, view_serial, id, int(text_owner.revision), int(actor.get("appearance", {}).get("appearance", -1)), entries]
+	if item_comparison_key == comparison_key: return item_comparison_value
+	item_comparison_key = comparison_key
+	item_comparison_value = {}
+	item_comparison_source_ids = {id:true}
+	if entries.is_empty(): return item_comparison_value
+	if mask & Comparison.HANDS != 0: _request_comparison_table("appearance")
+	var equipped: Array = []
+	for location in entries:
+		var item_id := int(location.id)
+		item_comparison_source_ids[item_id] = true
+		var gear: Dictionary = objects.get(item_id, {})
+		var slot := int(location.get("slot", 0))
+		var gear_location: Variant = gear.get("inventoryLocation")
+		var gear_item: Dictionary = {}
+		if not gear.get("replicationRemoved", false) and gear_location is Dictionary and gear_location.get("channel") == "I" and int(gear_location.get("ownerId", -1)) == owner and int(gear_location.get("slot", 0)) == slot:
+			var disclosed: Variant = gear.get("item")
+			if disclosed is Dictionary: gear_item = _comparison_item(gear)
+		equipped.append({"slot":slot, "id":item_id, "item":gear_item})
+	var hovered := _comparison_item(current)
+	_request_comparison_tables(hovered)
+	var compared := Comparison.build(hovered, control.row, equipped, layout(), actor, text_owner, owner)
+	for entry in compared.get("equipped", []):
+		_request_comparison_tables(equipped[entry.source_index].item)
+	item_comparison_value = compared
+	return item_comparison_value
 
 func set_backpack_search_enabled(enabled: bool) -> void:
 	enabled = enabled and window_role == "primary"
@@ -209,6 +517,8 @@ func displayed_owner() -> int:return controlled_id if display_owner_id<0 else di
 func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	window_serial=serial;window_receipt=receipt
 	if display_owner_id==id:return
+	_stop_take_all()
+	take_all_status = ""
 	var was_wanted: bool=ui.wanted
 	display_owner_id=id;signature="";views.clear();pending.clear();icon_bindings.clear();page=0;container_page=0;prewarm_dirty=true
 	_reset_backpack_search()
@@ -216,7 +526,14 @@ func set_displayed_owner(id: int,serial: int,receipt: int) -> void:
 	item_context.cancel();stack_dialog.cancel();gold.cancel();ui.reset()
 	if was_wanted:ui.present_received(true)
 func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionary) -> void:
+	item_comparison_key.clear()
+	item_comparison_source_ids.clear()
+	if generation!=epoch: item_comparison_tables.clear()
 	if generation!=epoch or area_id!=area or controlled_id!=controlled:
+		comparison_examines.clear()
+		_stop_take_all("", false)
+		_clear_unconfirmed_take_all_item()
+		take_all_status = ""
 		_reset_backpack_search()
 		backpack_search_restore_pending = false
 		if generation != epoch or area_id != area: backpack_search_request = -1
@@ -229,6 +546,10 @@ func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionar
 func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Array,raw: Dictionary) -> void:
 	if generation!=epoch or area_id!=area: return
 	if controlled_id!=controlled:
+		comparison_examines.clear()
+		_stop_take_all("", false)
+		_clear_unconfirmed_take_all_item()
+		take_all_status = ""
 		_reset_backpack_search()
 		backpack_search_restore_pending = false
 		retained_reopen_request = -1
@@ -237,8 +558,27 @@ func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Ar
 	controlled_id=controlled
 	if backpack_search_enabled and not ui.backpack_search_query.is_empty() and not removed.is_empty():
 		backpack_search_dirty = true
-	for id in removed: objects.erase(int(id))
+	var comparison_cached := not item_comparison_key.is_empty()
+	for id in removed:
+		objects.erase(int(id))
+		comparison_examines.erase(int(id))
+		if comparison_cached and item_comparison_source_ids.has(int(id)): item_comparison_key.clear()
 	for object in source:
+		var id := int(object.id)
+		var remembered := comparison_examines.has(id)
+		var compared := comparison_cached and item_comparison_source_ids.has(id)
+		if remembered or compared:
+			var previous: Dictionary = objects.get(id, {})
+			var old_item: Dictionary = previous.get("item", {})
+			var item: Dictionary = object.get("item", {})
+			var lifetime_changed: bool = previous.get("clientKnownLifetime") != object.get("clientKnownLifetime")
+			var disclosure_changed: bool = previous.get("replicationRemoved") != object.get("replicationRemoved")
+			if remembered and (lifetime_changed or disclosure_changed or old_item.get("properties") != item.get("properties") \
+					or (bool(old_item.get("identified", false)) and not bool(item.get("identified", false)))):
+				comparison_examines.erase(id)
+			if compared and (lifetime_changed or disclosure_changed or old_item != item \
+					or previous.get("inventoryLocation") != object.get("inventoryLocation")):
+				item_comparison_key.clear()
 		if backpack_search_enabled and not ui.backpack_search_query.is_empty() and object.get("item") is Dictionary:
 			var previous: Dictionary = objects.get(int(object.id), {})
 			var previous_item: Variant = previous.get("item")
@@ -265,7 +605,10 @@ func update_inventory(raw: Dictionary) -> void:
 	if old_inventories!=inventories: prewarm_dirty=true
 	if backpack_search_enabled and old_inventories.get("R") != inventories.get("R"): backpack_search_dirty = true
 	if store.get("open",false) and int(store.get("generation",-1))>ui.blocked_store_generation and not ui.wanted: ui.open()
-	if int(containers.get("C",INVALID))!=old_container:
+	if int(containers.get("C",INVALID))!=old_container or inventories.get("C", {}).get("receipt") != old_inventories.get("C", {}).get("receipt"):
+		_stop_take_all("", false)
+		_clear_unconfirmed_take_all_item()
+		take_all_status = ""
 		_reset_backpack_search()
 		container_serial+=1; container_page=0
 		if window_role=="primary" and int(containers.get("C",INVALID))!=INVALID and not ui.wanted: ui.open()
@@ -282,7 +625,10 @@ func prewarm_icons() -> void:
 		var seen: Dictionary={}
 		for channel in ["I","R","C","M"]:
 			for location in inventories.get(channel,{}).get("entries",[]):
-				if channel == "R" and not use_combined_backpack() and int(location.get("y", 0)) / 6 != page: continue
+				if channel == "R":
+					var item_page := int(location.get("y", 0)) / 6
+					if use_continuous_backpack() and not (int(ui.continuous_visible_pages()) & (1 << item_page)): continue
+					if not use_combined_backpack() and item_page != page: continue
 				var id:=int(location.get("id",-1))
 				if seen.has(id) or not objects.has(id): continue
 				var object: Dictionary=objects[id]
@@ -348,6 +694,9 @@ func _process(_delta: float) -> void:
 	Timing.finish("callback_inventory",began)
 func _profile_process(_delta: float) -> void:
 	if closed: return
+	if take_all_enabled:
+		_update_take_all()
+		_show_take_all()
 	if not rules_ready() or not objects.has(controlled_id):
 		if ui.wanted: record_open_wait(&"waiting-for-inventory-data")
 		return
@@ -363,9 +712,14 @@ func _profile_process(_delta: float) -> void:
 		if icon_tables_ready(): prewarm_icons()
 		return
 	for id in pending.keys():
-		if pending[id].operation=="split":
-			var item: Dictionary=objects.get(id,{}).get("item",{})
-			if objects.get(id,{}).get("replicationRemoved",false) or int(item.get("stackSize",item.get("field454",0)))!=int(pending[id].previous_stack): pending.erase(id); signature=""; continue
+		if pending[id].operation in ["split", "merge"]:
+			var object: Dictionary = objects.get(id, {})
+			var item: Dictionary = object.get("item", {})
+			var stack_changed := int(item.get("stackSize", item.get("field454", 0))) != int(pending[id].previous_stack)
+			if object.get("replicationRemoved", false) or stack_changed or (pending[id].operation == "merge" and object.get("inventoryLocation") == null):
+				pending.erase(id)
+				signature = ""
+				continue
 		if pending[id].operation=="equip-pickup":
 			var location: Dictionary=objects.get(id,{}).get("inventoryLocation",{})
 			if location.get("channel","")=="R" and int(location.get("ownerId",-1))==controlled_id:
@@ -387,12 +741,18 @@ func _text_context_key() -> Array:
 	return [context.get("objectType", 0), appearance.get("gender", 0), replicated.get("name", appearance.get("name", {})),
 		stats_row.has("racialType"), stats_row.get("racialType"), not classes.is_empty(), first_class.get("id"), first_class.get("level")]
 
+func use_continuous_backpack() -> bool:
+	return window_role=="primary" and continuous_backpack_enabled and not store.get("open",false)
+
 func use_combined_backpack() -> bool:
-	return window_role=="primary" and ui.combined_backpack and not store.get("open",false)
+	return use_continuous_backpack() or (window_role=="primary" and ui.combined_backpack and not store.get("open",false))
 
 func cycle_backpack_tab(direction: int) -> void:
-	if window_role!="primary" or not ui.wanted or ui.backpack_reopen_pending or not ui.is_visible_in_tree() or ui.view_id!=view_serial or use_combined_backpack(): return
-	input_request({"kind":"inventory-page","viewId":ui.view_id,"page":posmod(page+direction,6)})
+	if window_role!="primary" or not ui.wanted or ui.backpack_reopen_pending or not ui.is_visible_in_tree() or ui.view_id!=view_serial: return
+	if use_continuous_backpack():
+		ui.cycle_continuous_page(direction)
+	elif not use_combined_backpack():
+		input_request({"kind":"inventory-page","viewId":ui.view_id,"page":posmod(page+direction,6)})
 
 func active_container_id() -> int:
 	return int(containers.get("C",INVALID)) if ui.wanted else INVALID
@@ -401,6 +761,7 @@ func activate_open_container(id: int) -> void:
 	# Stock Inventory toggle while container mode is active uses the container
 	# again through 0x1407c07c0, leaving the window change to the server.
 	if closed or controlled_id<0 or id==INVALID or id!=active_container_id(): return
+	_stop_take_all()
 	send_command({"kind":"inventory-container","operation":"use","viewId":view_serial,"targetId":id})
 
 func refresh_open_window() -> void:
@@ -427,6 +788,8 @@ func refresh() -> void:
 		record_open_wait(&"waiting-for-icon-tables")
 		return
 	var combined:=use_combined_backpack()
+	var continuous := use_continuous_backpack()
+	var icon_page_mask := int(ui.continuous_visible_pages()) if continuous else 63
 	if combined!=asked_for_all_backpack_pages:
 		ui.cancel_item_drag()
 		request_backpack("inventory-page",combined)
@@ -501,7 +864,7 @@ func refresh() -> void:
 		equipment_access = [inventory_ui.creature_slots, inventory_ui.native_equipment != null and inventory_ui.native_equipment.layout_ready]
 	var icon_context := [scene_source,text_owner.revision,gender]
 	var reuse_icons: bool=combined and ui.has_combined_view() and combined_icon_context==icon_context
-	var next := Cache.digest(var_to_bytes([generation, controlled_id, owner_id, page, combined, container_page, container_serial, sources,
+	var next := Cache.digest(var_to_bytes([generation, controlled_id, owner_id, page, combined, continuous, icon_page_mask, container_page, container_serial, sources,
 		actor.get("inventoryStats", {}), actor.get("playerState", {}).get("combat", {}), actor.get("playerState", {}).get("abilities", {}),
 		pending.keys(), store, store_page_count, scene_source, text_owner.revision, text_owner.named_ready, _text_context_key(),
 		gender, title_source, container_id, container_title, container_page_count, carried_drag_row.get("entryId",-1), equipment_access]))
@@ -530,10 +893,11 @@ func refresh() -> void:
 		var item: Dictionary = source[2]
 		var base := bases[index]
 		var id := int(location.id)
-		rows.append({"entryId":id,"itemId":id,"channel":channel,"slot":int(location.get("slot",0)),"x":int(location.get("x",0)),"y":int(location.get("y",0)),"width":IconPlan.number(base.get("InvSlotWidth"))&255,"height":IconPlan.number(base.get("InvSlotHeight"))&255,"slotMask":IconPlan.number(base.get("EquipableSlots"))&4294967295,"stack":item.get("stackSize",item.get("field454",1)),"name":text_owner.resolve(item.get("name",{}),controlled_id),"tooltip":Tooltip.project(item,text_owner,controlled_id),"pending":pending.has(id),"price":store_price(item,channel=="M"),"canIdentify":not item.get("identified",true)})
+		rows.append({"entryId":id,"itemId":id,"channel":channel,"slot":int(location.get("slot",0)),"x":int(location.get("x",0)),"y":int(location.get("y",0)),"width":IconPlan.number(base.get("InvSlotWidth"))&255,"height":IconPlan.number(base.get("InvSlotHeight"))&255,"slotMask":IconPlan.number(base.get("EquipableSlots"))&4294967295,"baseItem":int(item.get("baseItem",-1)),"maxStack":IconPlan.number(base.get("Stacking"))&65535,"stack":item.get("stackSize",item.get("field454",1)),"name":text_owner.resolve(item.get("name",{}),controlled_id),"tooltip":Tooltip.project(item,text_owner,controlled_id),"pending":pending.has(id),"price":store_price(item,channel=="M"),"canIdentify":not item.get("identified",true)})
 	var rows_built_us: int = Time.get_ticks_usec() if detailed_timings else 0
 	var rows_us := sources_ready_us - refresh_started + rows_built_us - signature_ready_us
 	var ready_icons: Dictionary={}
+	var offscreen_icon_keys: Dictionary={}
 	var layout_rows := layout()
 	var displayed_slots: Dictionary = {}
 	if not equipment_access.is_empty():
@@ -544,6 +908,11 @@ func refresh() -> void:
 	var attempted_icons:=0
 	for row in rows:
 		var id:=int(row.itemId)
+		if continuous and row.channel == "R" and not (icon_page_mask & (1 << (int(row.y) / 6))):
+			var previous: Dictionary = views.get(id, {})
+			if reuse_icons and previous.get("object", {}).get("item") == objects[id].item:
+				offscreen_icon_keys[id] = previous.get("icon_key", "")
+			continue
 		# Retain authority rows even when their layout has no item control.
 		# One equipment control displays only the first occupant of its slot.
 		if not equipment_access.is_empty():
@@ -589,10 +958,10 @@ func refresh() -> void:
 	combined_icon_context=icon_context if combined else []
 	for row in rows:
 		var id:=int(row.entryId)
-		views[id]={"object":objects[int(row.itemId)].duplicate(true),"row":row.duplicate(true),"icon_key":ready_icons.get(id,"")}
+		views[id]={"object":objects[int(row.itemId)].duplicate(true),"row":row.duplicate(true),"icon_key":ready_icons.get(id,offscreen_icon_keys.get(id,""))}
 	if not carried_drag_row.is_empty(): views[drag_entry]=previous_drag
 	if retained_item_icons and is_instance_valid(ui.scene_host): ui.scene_host.begin_batch()
-	ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout_rows,"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
+	ui.receive({"kind":"inventory-view","viewId":view_serial,"title":text_owner.name(title_source,owner_id),"page":page,"combinedBackpack":combined,"continuousBackpack":continuous,"items":rows,"dragEntry":drag_entry,"carriedDragRow":carried_drag_row,"store":store_view(),"layout":layout_rows,"summary":summary(actor),"armorClass":actor.get("playerState",{}).get("combat",{}).get("armorClass",actor.get("inventoryStats",{}).get("field8c")),"container":{"ownerId":container_id,"serial":container_serial,"title":text_owner.resolve(container_title,controlled_id),"page":container_page,"pageCount":container_page_count}})
 	var scene_hosts: Array=ui.scene_icon_hosts() if retained_item_icons else []
 	for host in scene_hosts:
 		if host!=ui.scene_host: host.begin_batch()
@@ -705,6 +1074,8 @@ func input_request(message: Dictionary) -> void:
 					ui.discard_retained_backpack()
 			request_backpack("inventory-open", combined, retained_reopen_request >= 0)
 		"inventory-close":
+			_stop_take_all()
+			take_all_status = ""
 			retained_reopen_request = -1
 			_reset_backpack_search()
 			asked_for_all_backpack_pages=false
@@ -726,16 +1097,18 @@ func input_request(message: Dictionary) -> void:
 			var command := {"kind":"inventory-page","page":page}
 			if backpack_search_enabled and not store.get("open", false): command.retainBackpackRows = true
 			send_command(command)
+		"inventory-take-all":
+			if int(message.get("containerSerial", -1)) == container_serial and int(message.get("targetId", INVALID)) == active_container_id():
+				_toggle_take_all()
 		"inventory-container":
 			if int(message.viewId)!=view_serial or str(message.operation) not in ["close","previous","next"]: stats.stale_input+=1; return
 			var container_id:=int(containers.get("C",INVALID))
 			if container_id==INVALID or container_id!=int(ui.state.get("container",{}).get("ownerId",INVALID)): return
-			if message.operation!="close":
-				var count:=maxi(1,int(inventories.get("C",{}).get("pageCount",1)))
-				container_page=(container_page+(1 if message.operation=="next" else count-1))%count
-				signature=""
+			_stop_take_all("Container selection changed.")
+			if message.operation!="close": _advance_container_page(str(message.operation))
 			send_command({"kind":"inventory-container","operation":message.operation,"targetId":container_id})
-		"inventory-action","inventory-activate": item_action(message)
+		"inventory-action","inventory-activate":
+			if take_all_scope.is_empty() or str(message.get("operation", "")) == "examine": item_action(message)
 		"inventory-store": store_command(message)
 func item_action(message: Dictionary) -> void:
 	var row:=valid_item(message)
@@ -746,6 +1119,14 @@ func item_action(message: Dictionary) -> void:
 	if operation=="examine": send_command({"kind":"examine","targetId":id}); return
 	if pending.has(id): return
 	if operation=="open": send_command({"kind":"item-use","itemId":id}); return
+	if operation == "merge":
+		if not use_continuous_backpack(): return
+		var target := valid_item({"entryId": message.get("targetEntryId", -1), "viewId": message.viewId})
+		if target.is_empty() or pending.has(int(target.itemId)) or not Inventory.stack_merge_available(row, target): return
+		pending[id] = {"at": Time.get_ticks_msec(), "operation": operation, "previous_stack": int(row.stack)}
+		signature = ""
+		send_command({"kind": "item-action", "itemId": id, "operation": operation, "targetItemId": int(target.itemId)})
+		return
 	if operation in ["split","learn"]:
 		var parent_owned: bool=int(objects.get(int(containers.get("C",INVALID)),{}).get("inventoryLocation",{}).get("ownerId",-1))==controlled_id
 		if row.channel not in ["R","I"] and not (operation=="split" and row.channel=="C" and parent_owned) or operation=="split" and (int(message.get("amount",0))<=0 or int(message.amount)>mini(65535,int(row.stack))): return
@@ -775,12 +1156,25 @@ func item_action(message: Dictionary) -> void:
 		if value.destinationId==INVALID: return
 	for field in ["x","y"]:
 		if message.has(field): value[field]=int(message[field])
-	pending[id]={"at":Time.get_ticks_msec(),"operation":operation}; signature=""; send_command(value)
+	_queue_item_action(id, value)
+func _queue_item_action(id: int, value: Dictionary) -> void:
+	pending[id] = {"at":Time.get_ticks_msec(), "operation":value.operation}
+	signature = ""
+	send_command(value)
 func item_menu(id: int,point: Vector2) -> void:
 	item_context.open_inventory(id,point)
 func blocks_pointer(point: Vector2) -> bool:
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
+	if take_all_unconfirmed >= 0 and message.kind == "inventory-result" and not bool(message.get("alternate", false)) \
+			and message.get("operation", "") == "move" and int(message.get("itemId", -1)) == take_all_unconfirmed:
+		if bool(message.get("success", false)):
+			take_all_unconfirmed_succeeded = true
+			_settle_unconfirmed_take_all_item()
+		else:
+			_clear_unconfirmed_take_all_item()
+	if take_all_enabled or take_all_request >= 0:
+		if _receive_take_all_result(message): return
 	if message.kind == "inventory-command-result" and backpack_search_request >= 0 and int(message.get("requestId", -1)) == backpack_search_request:
 		backpack_search_request = -1
 		if message.get("backpackSearchRestoreDeferred", false):
@@ -809,6 +1203,7 @@ func receive(message: Dictionary) -> void:
 			stats.learn_acks=int(stats.get("learn_acks",0))+1
 		return
 	if message.kind=="examine" and message.get("type","")=="item":
+		_remember_comparison_examine(message)
 		var id:=int(message.get("targetId",-1))
 		if pending.get(id,{}).get("operation","")=="store-identify": pending.erase(id); signature=""
 	if message.kind=="store-transaction": pending.erase(int(message.itemId)); signature=""; return
@@ -843,5 +1238,5 @@ func snapshot() -> Dictionary:
 	return state
 func close() -> void:
 	if closed: return
-	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear()
+	closed=true; item_tooltips.close(); item_context.close(); stack_dialog.close(); store_skin.close(); gold.close(); icons.close(); frame_skin.close(); equipment_skin.close(); ui.reset(); objects.clear(); inventories.clear(); containers.clear(); views.clear(); pending.clear(); icon_bindings.clear(); comparison_examines.clear()
 func _exit_tree() -> void: close()

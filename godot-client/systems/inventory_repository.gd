@@ -10,6 +10,11 @@ const INVALID := 2130706432
 var cell_size:=40
 var bottom_origin:=false
 var native_art:=false
+var cell_art: Texture2D:
+	set(value):
+		if cell_art == value: return
+		cell_art = value
+		queue_redraw()
 var last_drop: Dictionary={}
 var drop_outline:=Rect2i()
 var drop_outline_valid:=false
@@ -28,6 +33,17 @@ func _notification(what: int) -> void:
 
 func _draw() -> void:
 	if native_art: return
+	if cell_art != null:
+		var tile_size := cell_art.get_size()
+		# Native UI rasters retain their original bottom-left row order.
+		draw_set_transform(Vector2(0, rows * cell_size), 0.0, Vector2(cell_size, -cell_size) / tile_size)
+		draw_texture_rect(cell_art, Rect2(Vector2.ZERO, Vector2(columns, rows) * tile_size), true)
+		draw_set_transform(Vector2.ZERO)
+		var grid_size := Vector2(columns, rows) * cell_size
+		var edge := grid_size - Vector2(0.5, 0.5)
+		draw_line(Vector2(edge.x, 0), edge, Color("49443b"))
+		draw_line(Vector2(0, edge.y), edge, Color("49443b"))
+		return
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.025, 0.02, 0.9))
 	for column in columns + 1: draw_line(Vector2(column * cell_size, 0), Vector2(column * cell_size, rows * cell_size), Color(0.3, 0.29, 0.22))
 	for row in rows + 1: draw_line(Vector2(0, row * cell_size), Vector2(columns * cell_size, row * cell_size), Color(0.3, 0.29, 0.22))
@@ -81,6 +97,10 @@ func _preview_placement(position: Vector2,item: Dictionary,grab: Variant) -> boo
 	var valid:=grid.encloses(footprint)
 	_set_drop_outline(grid.intersection(footprint),valid)
 	return valid
+
+func preview_stack_target(item: Dictionary) -> void:
+	var position := pointer_cell(item_position(item))
+	_set_drop_outline(Rect2i(position, Vector2i(int(item.width), int(item.height))), true)
 
 func _can_drop_data(position: Vector2,data: Variant) -> bool:
 	var container_id:=int(inventory.state.get("container",{}).get("ownerId",INVALID))

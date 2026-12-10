@@ -67,6 +67,7 @@ static func apply_volume(bus_name: StringName, value: float) -> void:
 	var bus := AudioServer.get_bus_index(bus_name)
 	if value > 0.0: AudioServer.set_bus_volume_linear(bus, value)
 	AudioServer.set_bus_mute(bus, value == 0.0)
+	if bus_name == VOICES_BUS and area_mix.ducking_enabled: _refresh_area_sidechain()
 	clips.gains_refreshed.emit()
 
 static func world_bus(priority: int) -> StringName:
@@ -74,3 +75,112 @@ static func world_bus(priority: int) -> StringName:
 	# priority 1 and for the four creature-voice priorities.
 	if priority in [6, 7, 14, 15]: return VOICES_BUS
 	return MUSIC_BUS if priority == 1 else EFFECTS_BUS
+
+const AREA_CROSSFADE_DEFAULT := 1.5
+const AREA_AMBIENCE_DEFAULT := 1.0
+const DUCKED_MUSIC_BUS := &"NWN Area Music Duck"
+const DUCKED_EFFECTS_BUS := &"NWN Area Effects Duck"
+
+class AreaMix extends RefCounted:
+	signal changed
+	signal ambience_gain_changed
+	var crossfade_enabled := false
+	var crossfade_seconds := AREA_CROSSFADE_DEFAULT
+	var ambience_gain := AREA_AMBIENCE_DEFAULT
+	var ducking_enabled := false
+	var source_loudness_enabled := false
+
+static var area_mix := AreaMix.new()
+
+static func configure_area_mix(crossfade_enabled: bool, crossfade_seconds: float, ambience_gain: float,
+		ducking_enabled: bool, source_loudness_enabled: bool = false) -> void:
+	var seconds := clampf(crossfade_seconds, 0.25, 5.0) if is_finite(crossfade_seconds) else AREA_CROSSFADE_DEFAULT
+	var gain := volume(ambience_gain) if is_finite(ambience_gain) else AREA_AMBIENCE_DEFAULT
+	var crossfade_changed := area_mix.crossfade_enabled != crossfade_enabled or area_mix.crossfade_seconds != seconds
+	var ambience_changed := area_mix.ambience_gain != gain
+	if not crossfade_changed and not ambience_changed and area_mix.ducking_enabled == ducking_enabled \
+			and area_mix.source_loudness_enabled == source_loudness_enabled:
+		return
+	area_mix.crossfade_enabled = crossfade_enabled
+	area_mix.crossfade_seconds = seconds
+	area_mix.ambience_gain = gain
+	area_mix.ducking_enabled = ducking_enabled
+	area_mix.source_loudness_enabled = source_loudness_enabled
+	if ducking_enabled:
+		if not AudioServer.bus_layout_changed.is_connected(_restore_area_ducking):
+			AudioServer.bus_layout_changed.connect(_restore_area_ducking, CONNECT_DEFERRED)
+		_ensure_area_duck_bus(DUCKED_MUSIC_BUS, MUSIC_BUS)
+		_ensure_area_duck_bus(DUCKED_EFFECTS_BUS, EFFECTS_BUS)
+	elif AudioServer.bus_layout_changed.is_connected(_restore_area_ducking):
+		AudioServer.bus_layout_changed.disconnect(_restore_area_ducking)
+	_refresh_area_sidechain()
+	if ambience_changed: area_mix.ambience_gain_changed.emit()
+	area_mix.changed.emit()
+
+static func _restore_area_ducking() -> void:
+	# A rebuilt mixer drops runtime buses. Recover the routes for both the
+	# active and carried area voices without restarting any playback.
+	if not area_mix.ducking_enabled: return
+	var restored_music := _ensure_area_duck_bus(DUCKED_MUSIC_BUS, MUSIC_BUS)
+	var restored_effects := _ensure_area_duck_bus(DUCKED_EFFECTS_BUS, EFFECTS_BUS)
+	if not restored_music and not restored_effects: return
+	_refresh_area_sidechain()
+	area_mix.changed.emit()
+
+static func _refresh_area_sidechain() -> void:
+	var voices := AudioServer.get_bus_index(VOICES_BUS)
+	var enabled := area_mix.ducking_enabled and voices >= 0 and not AudioServer.is_bus_mute(voices)
+	for bus in [DUCKED_MUSIC_BUS, DUCKED_EFFECTS_BUS]:
+		var index := AudioServer.get_bus_index(bus)
+		if index >= 0: AudioServer.set_bus_bypass_effects(index, not enabled)
+
+static func _ensure_area_duck_bus(bus_name: StringName, output: StringName) -> bool:
+	if AudioServer.get_bus_index(bus_name) >= 0: return false
+	if AudioServer.get_bus_index(output) < 0 or AudioServer.get_bus_index(VOICES_BUS) < 0 or AudioServer.bus_count >= 255:
+		return false
+	AudioServer.add_bus()
+	var index := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(index, bus_name)
+	AudioServer.set_bus_send(index, output)
+	var compressor := AudioEffectCompressor.new()
+	compressor.sidechain = VOICES_BUS
+	compressor.threshold = -24.0
+	compressor.ratio = 4.0
+	compressor.attack_us = 2000.0
+	compressor.release_ms = 240.0
+	AudioServer.add_bus_effect(index, compressor)
+	return true
+
+static func area_audio_bus(type: int) -> StringName:
+	var bus := MUSIC_BUS if type == 8 else EFFECTS_BUS
+	if not area_mix.ducking_enabled: return bus
+	var ducked := DUCKED_MUSIC_BUS if type == 8 else DUCKED_EFFECTS_BUS
+	return ducked if AudioServer.get_bus_index(ducked) >= 0 else bus
+
+const SPATIAL_ORIGINAL := 0
+const SPATIAL_HEADPHONES := 1
+const SPATIAL_SPEAKERS := 2
+
+class SpatialMix extends RefCounted:
+	signal changed
+	var mode := SPATIAL_ORIGINAL
+	var distance_filter := true
+	var wall_muffling := true
+	var room_reverb := true
+
+static var spatial_mix := SpatialMix.new()
+
+static func configure_spatial_mix(mode: int, distance_filter: bool, wall_muffling: bool, room_reverb: bool) -> void:
+	var output := mode if mode in [SPATIAL_ORIGINAL, SPATIAL_HEADPHONES, SPATIAL_SPEAKERS] else SPATIAL_ORIGINAL
+	if spatial_mix.mode == output and spatial_mix.distance_filter == distance_filter and spatial_mix.wall_muffling == wall_muffling and spatial_mix.room_reverb == room_reverb: return
+	spatial_mix.mode = output
+	spatial_mix.distance_filter = distance_filter
+	spatial_mix.wall_muffling = wall_muffling
+	spatial_mix.room_reverb = room_reverb
+	spatial_mix.changed.emit()
+
+static func spatial_panning_strength() -> float:
+	match spatial_mix.mode:
+		SPATIAL_HEADPHONES: return 0.72
+		SPATIAL_SPEAKERS: return 1.12
+	return 1.0

@@ -31,11 +31,11 @@ static func renderer_available() -> bool:
 	return RenderingServer.get_rendering_device() != null and (RenderingServer.has_method(GRASS_ORDER_METHOD) or RenderingServer.has_method(ORDER_METHOD)) \
 		and RenderingServer.get_current_rendering_method() == "forward_plus"
 
-func bind(terrain: AreaStream, atlases: Dictionary, baked: bool) -> bool:
+func bind(terrain: AreaStream, atlases: Dictionary, baked: bool, replacement_source: Dictionary = {}) -> bool:
 	if _terrain != null or not is_inside_tree() or not is_instance_valid(terrain) or not renderer_available():
 		return false
-	var source := terrain.stock_grass_source()
-	if source.is_empty():
+	var source := replacement_source if not replacement_source.is_empty() else terrain.stock_grass_source()
+	if source.is_empty() or int(source.get("generation", -1)) != terrain.generation:
 		return false
 	var materials := {}
 	for id: int in source.materials:

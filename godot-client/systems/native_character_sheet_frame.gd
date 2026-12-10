@@ -30,6 +30,8 @@ var failure:=""
 var labels: Dictionary={}
 var footer: Button
 var window_height:=468.0
+var hud_height := -1.0
+var hud_height_baseline := 468.0
 var resizing:=false
 var resize_start:=Vector2.ZERO
 var resizable_scrolls: Dictionary={}
@@ -190,7 +192,10 @@ func activate() -> void:
 		if config.load(panel.settings_path)==OK and config.has_section_key("sizes",panel.layout_key):
 			var stored: Variant=config.get_value("sizes",panel.layout_key,null)
 			if stored is Vector2 and stored.is_finite(): window_height=stored.y
-	set_height(window_height)
+	if hud_height >= 0.0:
+		hud_height_baseline = window_height
+		set_height(hud_height)
+	else: set_height(window_height)
 	if not panel.state.is_empty(): panel.render()
 func clear_page() -> void:
 	selected_entry=-1
@@ -313,6 +318,23 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
 		# Let the captured Button receive its release and retire its pressed state.
 		stop_resize()
+func default_hud_height() -> float:
+	return float(definition.size.y) if layout_ready else 468.0
+
+func set_hud_character_height(value: float) -> void:
+	resizing = false
+	if value < 0.0:
+		if hud_height < 0.0: return
+		hud_height = -1.0
+		set_height(hud_height_baseline)
+	else:
+		if hud_height < 0.0: hud_height_baseline = window_height
+		hud_height = value
+		set_height(hud_height)
+
+func reflow_hud_character_height() -> void:
+	if hud_height >= 0.0: set_height(hud_height)
+
 func set_height(value: float) -> void:
 	if closed or not layout_ready or not is_finite(value): return
 	var minimum: float=definition.page_origin.y+definition.footer.rect.size.y
@@ -329,6 +351,9 @@ func set_height(value: float) -> void:
 func stop_resize() -> void:
 	if not resizing: return
 	resizing=false
+	if hud_height >= 0.0:
+		hud_height = window_height
+		return
 	if is_instance_valid(panel) and not panel.settings_path.is_empty():
 		var config:=ConfigFile.new(); config.load(panel.settings_path); config.set_value("sizes",panel.layout_key,Vector2(definition.size.x,window_height)); config.save(panel.settings_path)
 func _notification(what: int) -> void:

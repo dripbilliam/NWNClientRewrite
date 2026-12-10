@@ -5,6 +5,7 @@ const PREFIX := "hilite_color_"
 const CHANNEL_PREFIX := "hilite_channel_color_"
 const HOVER := "hover"
 const TAB := "tab"
+const TRANSITION := "transition"
 const DEFAULTS := {
 	"self": "#ffffff",
 	"enemy": "#ff1919",

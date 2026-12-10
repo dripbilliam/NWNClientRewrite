@@ -20,6 +20,7 @@ var now := -1
 var ambient_failed := false
 var long_fade := false
 var single_stream := false
+var crossfade_tracks := false
 var category := 0
 var special_track := ""
 const RAIN_TRACKS := ["al_wt_rainlight1","al_wt_rainhard1"]
@@ -50,6 +51,19 @@ func _matches(stream: Object, key: String) -> bool:
 func _play_music(name: String, type: int) -> void:
 	if not music_stream.play(name, type): retry = 10000
 
+func _replace_music(name: String) -> void:
+	if name.is_empty(): music_stream.fade_and_stop(800)
+	else: _play_music(name, 8)
+
+func _replace_ambient() -> void:
+	var special := not special_track.is_empty()
+	var name := special_track if special else _track("24" if day else "28")
+	if name.is_empty():
+		ambient_stream.fade_and_stop(6000)
+		ambient_failed = true
+	else:
+		ambient_failed = not ambient_stream.play_with_gain(name, 4, fields["2c" if day or special else "2d"])
+
 func _shared_play() -> void:
 	if fields["18"]:
 		_play_music(_track("1c"), 8)
@@ -76,6 +90,11 @@ func music(play: bool) -> void:
 	elif not play:
 		music_stream.fade_and_stop(10000 if long_fade else 800)
 		fields["8"] = 0
+	elif crossfade_tracks:
+		fields["8"] = 1
+		if not fields["18"]:
+			retry = 0
+			_replace_music(_track("10" if day else "14"))
 	else:
 		if not music_stream.is_playing():
 			retry = 0
@@ -95,6 +114,9 @@ func ambient(play: bool) -> void:
 		ambient_stream.fade_and_stop(6000)
 		fields["20"] = 0
 		ambient_failed = false
+	elif crossfade_tracks:
+		fields["20"] = 1
+		_replace_ambient()
 	else:
 		if not ambient_stream.is_playing():
 			var special := not special_track.is_empty()
@@ -122,6 +144,16 @@ func battle(play: bool) -> void:
 		elif category == 4 and not play:
 			music_stream.fade_and_stop(1000)
 			_stinger()
+	elif crossfade_tracks:
+		if not play:
+			if fields["18"]:
+				fields["18"] = 0
+				_stinger()
+				music(true)
+		elif enabled and not _track("1c").is_empty():
+			fields["18"] = 1
+			retry = 0
+			_replace_music(_track("1c"))
 	elif not play:
 		if fields["18"]:
 			music_stream.fade_and_stop(800)
@@ -151,7 +183,7 @@ func weather(raining: bool, lightning: bool) -> void:
 	var next: String = RAIN_TRACKS[int(lightning)] if raining else ""
 	if next == special_track: return
 	special_track = next
-	ambient(false)
+	if not (crossfade_tracks and not single_stream): ambient(false)
 	ambient(true)
 
 func command(message: Dictionary) -> void:
@@ -166,6 +198,16 @@ func command(message: Dictionary) -> void:
 			var key := "1c" if operation == 5 else ("10" if is_day else "14") if operation == 3 else ("24" if is_day else "28")
 			var stream := ambient_stream if operation == 7 else music_stream
 			var stop: bool = stream.is_playing() and _matches(stream, key)
+			if crossfade_tracks and not single_stream:
+				if operation == 5 and stop and fields["18"]: _stinger()
+				_load(key, value)
+				fields[key] = value
+				match operation:
+					3: music(true)
+					5:
+						if stop and fields["18"]: battle(true)
+					7: ambient(true)
+				return
 			if stop:
 				match operation:
 					3: music(false)
@@ -194,6 +236,13 @@ func day_night(time_of_day: int) -> void:
 	if time_of_day < 0 or time_of_day > 4: return
 	var next_day := time_of_day < 2 or time_of_day == 3
 	if next_day == day: return
+	if crossfade_tracks and not single_stream:
+		var change_music: bool = enabled and fields["8"] and not fields["18"] and _matches(music_stream, "10" if day else "14")
+		var change_ambient: bool = enabled and fields["20"] and special_track.is_empty() and _matches(ambient_stream, "24" if day else "28")
+		day = next_day
+		if change_music: _replace_music(_track("10" if day else "14"))
+		if change_ambient: _replace_ambient()
+		return
 	if _matches(music_stream, "10" if day else "14") or (single_stream and _matches(music_stream, "24" if day else "28")):
 		long_fade = true
 		music(false)

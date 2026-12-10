@@ -1,12 +1,10 @@
 extends "res://systems/draggable_panel.gd"
 signal particles_changed(value: bool)
-signal particle_shadows_changed(value: bool)
 signal tile_borders_changed(value: bool)
 signal show_blockers_changed(value: bool)
 signal gamma_changed(value: float)
 signal fov_changed(value: float)
 signal creature_shadow_detail_changed(value: int)
-signal particle_collision_changed(value: bool)
 signal profiling_changed(value: bool)
 signal creature_slots_changed(value: bool)
 signal inventory_backdrop_changed(opacity: float)
@@ -16,9 +14,12 @@ signal loot_placement_changed(placement: int)
 signal drawer_context_menu_changed(enabled: bool)
 signal quickbar_layout_changed(banks: int, side_by_side: bool)
 signal backpack_search_changed(enabled: bool)
+signal continuous_backpack_changed(enabled: bool)
+signal take_all_changed(enabled: bool)
+signal context_drawer_customization_changed
+signal area_mix_changed
 signal performance_indicators_changed(show_ping: bool, show_streaming: bool)
 signal gore_changed(value: int)
-signal compact_scenery_changed(value: bool)
 signal entity_inspector_requested
 signal login_profiles_requested
 signal chat_settings_requested
@@ -51,6 +52,22 @@ signal camera_edge_turning_changed(enabled: bool)
 signal camera_turn_speed_changed(value: float)
 signal camera_wheel_sensitivity_changed(value: float)
 signal camera_limit_changed(field: String,value: float)
+signal camera_profiles_changed
+signal nearby_interaction_changed
+signal arelith_door_checks_changed(enabled: bool)
+signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
+signal target_selection_changed
+signal chat_enhancements_changed
+signal spellbook_enhancements_changed
+signal detached_camera_changed(enabled: bool)
+signal overhead_enhancements_changed
+signal reduced_flash_changed(enabled: bool)
+signal hilite_style_changed(style: String)
+signal nui_scrolling_changed
+signal window_appearance_requested
+signal development_assets_changed
+signal development_assets_status_changed(message: String)
+signal window_appearance_changed
 signal dialog_zoom_changed(enabled: bool)
 signal invert_shift_walk_changed(inverted: bool)
 signal hardware_mouse_pointer_changed(enabled: bool)
@@ -216,6 +233,7 @@ const STOCK_CONFIG_KEYS := {
 	"hilite_color_trigger": ["graphics.hilite.color", "trigger"],
 	"hilite_channel_color_hover": ["client.highlight", "hover-color"],
 	"hilite_channel_color_tab": ["client.highlight", "tab-color"],
+	"hilite_channel_color_transition": ["client.highlight", "transition-color"],
 	"trap_color_friendly": [TrapPalette.PREFERENCE_SECTION, "friendly"],
 	"trap_color_hostile": [TrapPalette.PREFERENCE_SECTION, "hostile"],
 	"spell_targeting_effect_enabled": ["graphics.spell-targeting-effect", "enabled"],
@@ -340,7 +358,9 @@ var stock_tracy_available := false
 var hilite_enabled := true
 var hilite_glow := true
 var hilite_colors := HighlightPalette.DEFAULTS.duplicate()
-var hilite_channel_colors := {HighlightPalette.HOVER: "", HighlightPalette.TAB: ""}
+const HILITE_STYLE_VALUES := ["glow", "outline"]
+var hilite_style := "glow"
+var hilite_channel_colors := {HighlightPalette.HOVER: "", HighlightPalette.TAB: "", HighlightPalette.TRANSITION: ""}
 var trap_colors := TrapPalette.DEFAULTS.duplicate()
 var spell_targeting_effect_enabled := true
 var spell_target_colors := SpellTargetPalette.DEFAULTS.duplicate()
@@ -366,7 +386,6 @@ var fov_reset: Button
 # This policy is separate from the point-light/shadow-map budget.
 var creature_shadow_detail:=2
 var _stock_creature_shadow_scope: Callable
-var creature_shadow_select: OptionButton
 var tooltip_delay_usec:=TooltipPreferences.DEFAULT_USEC
 var tooltip_delay_control: SpinBox
 var tooltip_doubletap_ms:=TooltipPreferences.Highlight.DEFAULT_MS
@@ -439,6 +458,28 @@ var quickbar_lock_slots: bool=false
 var quickbar_position_locked: bool=false
 const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"backpack_search_enabled": "enhancements",
+	"continuous_backpack_enabled": "enhancements",
+	"take_all_enabled": "enhancements",
+	"nui_smooth_scroll": "enhancements",
+	"nui_visible_rows": "enhancements",
+	"nui_clear_scrollbars": "enhancements",
+	"context_drawer_customization_enabled": "enhancements",
+	"context_drawer_hover_enabled": "enhancements",
+	"audio_crossfade_enabled": "enhancements",
+	"camera_profiles_enabled": "enhancements",
+	"nearby_interaction_enabled": "enhancements",
+	"arelith_door_checks_enabled": "enhancements",
+	"target_selection_enabled": "enhancements",
+	"chat_enhancements_enabled": "enhancements",
+	"spellbook_enhancements_enabled": "enhancements",
+	"quickcast_enabled": "enhancements",
+	"quickcast_target_hints": "enhancements",
+	"detached_camera_enabled": "enhancements",
+	"overhead_enhancements_enabled": "enhancements",
+	"reduced_flash_enabled": "enhancements",
+	"recover_invalid_visuals": "enhancements",
+	"audio_ducking_enabled": "enhancements",
+	"audio_source_loudness_enabled": "enhancements",
 	"quickbar_hover_bind_enabled": "enhancements",
 	"quickbar_hidden": "enhancements",
 	"quickbar_hidden_bindings_enabled": "enhancements",
@@ -447,6 +488,48 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"show_asset_streaming": "presentation",
 }
 var backpack_search_enabled := false
+var continuous_backpack_enabled := false
+var take_all_enabled := false
+var development_assets_enabled := false
+var development_assets_folder := ""
+var development_assets_status := "Choose a local asset folder."
+var nui_smooth_scroll := false
+var nui_visible_rows := false
+var nui_clear_scrollbars := false
+var context_drawer_customization_enabled := false
+var context_drawer_hover_enabled := false
+var nearby_interaction_enabled := false
+var arelith_door_checks_enabled := false
+var arelith_door_block_pick := false
+var arelith_door_block_bash := false
+var _arelith_door_character := ""
+var target_selection_enabled := false
+var target_selection: Dictionary = {}
+var target_options := preload("res://systems/native_data/target_selection_options.gd").new()
+var chat_enhancements_enabled := false
+var spellbook_enhancements_enabled := false
+var quickcast_enabled := false
+var quickcast_target_hints := false
+var detached_camera_enabled := false
+var overhead_enhancements_enabled := false
+var reduced_flash_enabled := false
+var recover_invalid_visuals := true
+const OverheadEnhancements := preload("res://systems/native_data/overhead_enhancements.gd")
+var overhead_enhancements: Dictionary = OverheadEnhancements.DEFAULTS.duplicate()
+var nearby_interaction: Dictionary = {}
+var nearby_options := preload("res://systems/native_data/nearby_interaction_options.gd").new()
+var camera_profiles_enabled := false
+var camera_profiles: Dictionary = {}
+var camera_profile_editor := preload("res://systems/native_data/camera_profile_editor.gd").new()
+var audio_crossfade_enabled := false
+var audio_ducking_enabled := false
+var audio_source_loudness_enabled := false
+var audio_crossfade_duration := 1.5
+var audio_ambience_gain := 1.0
+var spatial_audio_mode := 0
+var spatial_audio_effects := {"distance": true, "walls": true, "reverb": true}
+const WindowAppearance := preload("res://systems/native_data/window_appearance.gd")
+var window_appearance := WindowAppearance.clean({})
 var quickbar_hover_bind_enabled := false
 var quickbar_hidden := false
 var quickbar_hidden_bindings_enabled := false
@@ -466,12 +549,9 @@ var inventory_background_select: OptionButton
 var inventory_opacity_control: SpinBox
 var gore:=1
 var compact_scenery_enabled:=false
-var compact_scenery_toggle: CheckBox
 var gore_select: OptionButton
 var creature_toggle: CheckBox
 var particles_toggle: CheckBox
-var particle_shadows_toggle: CheckBox
-var particle_collision_toggle: CheckBox
 var profile_toggle: CheckBox
 var performance: RichTextLabel
 var sections: VBoxContainer
@@ -579,6 +659,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		var entry: Array = STOCK_CONFIG_KEYS[HighlightPalette.CHANNEL_PREFIX + channel]
 		var saved: Variant = config.get_value(entry[0], entry[1], "")
 		hilite_channel_colors[channel] = saved if saved is String and valid_hilite_channel_color(saved) else ""
+	var saved_style: Variant = config.get_value("enhancements", "hilite_style", "glow")
+	hilite_style = saved_style if saved_style is String and saved_style in HILITE_STYLE_VALUES else "glow"
 	for role: String in TrapPalette.DEFAULTS:
 		var saved: Variant = config.get_value(TrapPalette.PREFERENCE_SECTION, role, TrapPalette.DEFAULTS[role])
 		var code := TrapPalette.OpaqueRgb.validate(saved) if saved is String else ""
@@ -764,8 +846,31 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	value=config.get_value("enhancements","quickbar_position_locked",false)
 	quickbar_position_locked=value if value is bool else false
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
-		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, false)
-		set(key, value is bool and value)
+		var default_enabled: bool = key == "recover_invalid_visuals"
+		value = config.get_value(CLIENT_FEATURE_TOGGLE_SECTIONS[key], key, default_enabled)
+		set(key, value if value is bool else default_enabled)
+	nearby_interaction = nearby_options.clean(config.get_value("enhancements", "nearby_interaction", {}))
+	target_selection = target_options.clean(config.get_value("enhancements", "target_selection", {}))
+	var saved_overhead: Variant = config.get_value("enhancements", "overhead_preferences", {})
+	var overhead_values: Dictionary = saved_overhead if saved_overhead is Dictionary else {}
+	overhead_enhancements = OverheadEnhancements.clean(overhead_values.merged({"enabled": true}, true))
+	camera_profiles = camera_profile_editor.Profiles.clean_profiles(config.get_value("enhancements", "camera_profiles", {}))
+	value = config.get_value("enhancements", "development_assets_enabled", false)
+	development_assets_enabled = value is bool and value
+	value = config.get_value("enhancements", "development_assets_folder", "")
+	development_assets_folder = value if value is String and value.is_absolute_path() else ""
+	set_development_assets_status("Choose a local asset folder." if development_assets_folder.is_empty() else development_assets_folder)
+	var saved_appearance: Variant = config.get_value("enhancements", "window_appearance", {})
+	window_appearance = WindowAppearance.clean(saved_appearance if saved_appearance is Dictionary else {})
+	value = config.get_value("enhancements", "spatial_audio_mode", 0)
+	spatial_audio_mode = value if value is int and value in [0, 1, 2] else 0
+	for field: String in spatial_audio_effects:
+		value = config.get_value("enhancements", "spatial_audio_" + field, true)
+		spatial_audio_effects[field] = value if value is bool else true
+	value = config.get_value("enhancements", "audio_crossfade_duration", 1.5)
+	audio_crossfade_duration = clampf(float(value), 0.25, 5.0) if (value is int or value is float) and is_finite(float(value)) else 1.5
+	value = config.get_value("enhancements", "audio_ambience_gain", 1.0)
+	audio_ambience_gain = clampf(float(value), 0.0, 1.0) if (value is int or value is float) and is_finite(float(value)) else 1.0
 	value = config.get_value("enhancements", "quickbar_slot_spacing", 0)
 	quickbar_slot_spacing = roundf(clampf(float(value), 0, 12)) if (value is int or value is float) and is_finite(float(value)) else 0.0
 	value=config.get_value("enhancements","quickbar_position",QUICKBAR_DEFAULT_POSITION)
@@ -802,6 +907,56 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		var toggle: CheckBox = built.nodes[key + "_toggle"]
 		toggle.set_pressed_no_signal(bool(get(key)))
 		toggle.toggled.connect(_set_client_feature_toggle.bind(key))
+	built.nodes.arelith_door_block_pick_toggle.toggled.connect(set_arelith_door_block_pick)
+	built.nodes.arelith_door_block_bash_toggle.toggled.connect(set_arelith_door_block_bash)
+	_refresh_arelith_door_character_controls()
+	var hilite_style_select: OptionButton = built.nodes.hilite_style_select
+	hilite_style_select.select(HILITE_STYLE_VALUES.find(hilite_style))
+	hilite_style_select.item_selected.connect(func(index: int): set_hilite_style(HILITE_STYLE_VALUES[index]))
+	built.nodes.window_appearance_button.pressed.connect(func(): window_appearance_requested.emit())
+	var spatial_mode: OptionButton = built.nodes.spatial_audio_mode_select
+	spatial_mode.select(spatial_mode.get_item_index(spatial_audio_mode))
+	spatial_mode.item_selected.connect(func(index: int):
+		spatial_audio_mode = spatial_mode.get_item_id(index)
+		persist("spatial_audio_mode", spatial_audio_mode, "enhancements")
+		area_mix_changed.emit())
+	for field: String in spatial_audio_effects:
+		var control: CheckBox = built.nodes["spatial_audio_" + field]
+		control.set_pressed_no_signal(spatial_audio_effects[field])
+		control.toggled.connect(func(enabled: bool):
+			spatial_audio_effects[field] = enabled
+			persist("spatial_audio_" + field, enabled, "enhancements")
+			area_mix_changed.emit())
+	var crossfade_control: SpinBox = built.nodes.audio_crossfade_duration_control
+	crossfade_control.suffix = " s"
+	crossfade_control.get_line_edit().tooltip_text = crossfade_control.tooltip_text
+	crossfade_control.set_value_no_signal(audio_crossfade_duration)
+	crossfade_control.value_changed.connect(func(duration: float):
+		audio_crossfade_duration = duration
+		persist("audio_crossfade_duration", duration, "enhancements")
+		area_mix_changed.emit())
+	nearby_options.bind(built.nodes, nearby_interaction, set_nearby_interaction)
+	target_options.bind(built.nodes, target_selection, set_target_selection)
+	for field: String in overhead_enhancements:
+		var control: Control = built.nodes["overhead_" + field]
+		if control is CheckBox:
+			control.set_pressed_no_signal(overhead_enhancements[field])
+			control.toggled.connect(set_overhead_preference.bind(field))
+		elif control is OptionButton:
+			control.select(control.get_item_index(overhead_enhancements[field]))
+			control.item_selected.connect(func(index: int): set_overhead_preference(control.get_item_id(index), field))
+	camera_profile_editor.bind(built.nodes, camera_profiles, camera_profile_defaults, set_camera_profiles, camera_mode)
+	fov_changed.connect(func(_value: float): camera_profile_editor.refresh())
+	camera_wheel_sensitivity_changed.connect(func(_value: float): camera_profile_editor.refresh())
+	camera_limit_changed.connect(func(_field: String, _value: float): camera_profile_editor.refresh())
+	var ambience_control: SpinBox = built.nodes.audio_ambience_gain_control
+	ambience_control.suffix = "%"
+	ambience_control.get_line_edit().tooltip_text = ambience_control.tooltip_text
+	ambience_control.set_value_no_signal(roundf(audio_ambience_gain * 100.0))
+	ambience_control.value_changed.connect(func(percent: float):
+		audio_ambience_gain = percent / 100.0
+		persist("audio_ambience_gain", audio_ambience_gain, "enhancements")
+		area_mix_changed.emit())
 	var spacing_control: SpinBox = built.nodes.quickbar_slot_spacing_control
 	spacing_control.suffix = " px"
 	spacing_control.get_line_edit().tooltip_text = spacing_control.tooltip_text
@@ -862,17 +1017,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	fov_control.set_value_no_signal(fov_degrees);fov_degrees=fov_control.value;fov_value.text="%d°"%roundi(fov_degrees)
 	fov_control.value_changed.connect(set_fov_degrees)
 	fov_reset.pressed.connect(func():set_fov_degrees(CameraFov.DEFAULT_DEGREES))
-	creature_shadow_select=built.nodes.creature_shadow_select
-	creature_shadow_select.select(creature_shadow_select.get_item_index(creature_shadow_detail))
-	creature_shadow_select.item_selected.connect(func(index):
-		set_creature_shadow_detail(creature_shadow_select.get_item_id(index)))
 	particles_toggle=built.nodes.particles_toggle
-	particle_shadows_toggle=built.nodes.particle_shadows_toggle
 	tile_borders_toggle=built.nodes.tile_borders_toggle
 	show_blockers_toggle=built.nodes.show_blockers_toggle
-	particle_collision_toggle=built.nodes.particle_collision_toggle
 	gore_select=built.nodes.gore_select
-	compact_scenery_toggle=built.nodes.compact_scenery_toggle
 	profile_toggle=built.nodes.profile_toggle
 	entity_inspector_button=built.nodes.entity_inspector_button
 	built.nodes.login_profiles_button.pressed.connect(func():login_profiles_requested.emit())
@@ -992,23 +1140,14 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		if inventory_background!=InventoryBackground.ADJUSTABLE: return
 		set_menu_background(inventory_background, roundi(amount)))
 	particles_toggle.set_pressed_no_signal(particles_enabled)
-	particle_shadows_toggle.set_pressed_no_signal(particle_shadows_enabled)
 	tile_borders_toggle.set_pressed_no_signal(tile_borders_enabled)
 	show_blockers_toggle.set_pressed_no_signal(show_blockers_enabled)
-	particle_collision_toggle.set_pressed_no_signal(particle_collision_enabled)
-	compact_scenery_toggle.set_pressed_no_signal(compact_scenery_enabled)
 	profile_toggle.set_pressed_no_signal(profiling_enabled); creature_toggle.set_pressed_no_signal(creature_slots)
 	gore_select.select(gore)
 	particles_toggle.toggled.connect(func(on): particles_enabled=on; persist("particles_enabled",on); particles_changed.emit(on))
-	particle_shadows_toggle.toggled.connect(func(on):
-		particle_shadows_enabled=on
-		persist("particle_shadows_enabled",on)
-		particle_shadows_changed.emit(on))
 	tile_borders_toggle.toggled.connect(set_tile_borders_enabled)
 	show_blockers_toggle.toggled.connect(func(on):show_blockers_enabled=on;persist("show_blockers",on);show_blockers_changed.emit(on))
-	particle_collision_toggle.toggled.connect(func(on): particle_collision_enabled=on; persist("particle_collision_enabled",on); particle_collision_changed.emit(on))
 	gore_select.item_selected.connect(set_gore)
-	compact_scenery_toggle.toggled.connect(func(on): compact_scenery_enabled=on; persist("compact_scenery",on); compact_scenery_changed.emit(on))
 	profile_toggle.toggled.connect(func(on): profiling_enabled=on; persist("profiling_enabled",on); profiling_changed.emit(on))
 	entity_inspector_button.pressed.connect(func():entity_inspector_requested.emit())
 	creature_toggle.toggled.connect(func(on):
@@ -1174,6 +1313,58 @@ func set_sound_3d_bias(value: float) -> void:
 	SoundOptions.clips.bias = value
 	if stock_edit_originals.is_empty(): persist("3d_bias", value, "sound")
 	stock_values_changed.emit()
+func set_development_assets_enabled(enabled: bool) -> void:
+	if development_assets_enabled == enabled: return
+	development_assets_enabled = enabled
+	persist("development_assets_enabled", enabled, "enhancements")
+	development_assets_changed.emit()
+
+func set_development_assets_folder(directory: String) -> void:
+	if not directory.is_absolute_path() or not DirAccess.dir_exists_absolute(directory): return
+	development_assets_folder = directory.simplify_path()
+	persist("development_assets_folder", development_assets_folder, "enhancements")
+	set_development_assets_status(development_assets_folder)
+	development_assets_changed.emit()
+
+func set_development_assets_status(message: String) -> void:
+	if development_assets_status == message: return
+	development_assets_status = message
+	development_assets_status_changed.emit(message)
+
+func set_window_appearance(value: Dictionary) -> void:
+	var clean := WindowAppearance.clean(value)
+	if clean == window_appearance: return
+	window_appearance = clean
+	persist("window_appearance", window_appearance, "enhancements")
+	window_appearance_changed.emit()
+
+func set_overhead_preference(value: Variant, field: String) -> void:
+	var next := overhead_enhancements.merged({field: value, "enabled": true}, true)
+	next = OverheadEnhancements.clean(next)
+	if overhead_enhancements == next: return
+	overhead_enhancements = next
+	persist("overhead_preferences", overhead_enhancements, "enhancements")
+	overhead_enhancements_changed.emit()
+
+func set_target_selection(value: Dictionary) -> void:
+	target_selection = target_options.clean(value)
+	persist("target_selection", target_selection, "enhancements")
+	target_selection_changed.emit()
+
+func set_nearby_interaction(value: Dictionary) -> void:
+	nearby_interaction = nearby_options.clean(value)
+	persist("nearby_interaction", nearby_interaction, "enhancements")
+	nearby_interaction_changed.emit()
+
+func camera_profile_defaults() -> Dictionary:
+	return {"fov_degrees": fov_degrees, "minDist": camera_limits.minDist,
+		"maxDist": camera_limits.maxDist, "wheel_sensitivity": camera_wheel_sensitivity}
+
+func set_camera_profiles(value: Dictionary) -> void:
+	camera_profiles = camera_profile_editor.Profiles.clean_profiles(value)
+	persist("camera_profiles", camera_profiles, "enhancements")
+	camera_profiles_changed.emit()
+
 func set_camera_mode(value: int) -> void:
 	if value not in [0,1,2] or camera_mode == value: return
 	camera_mode = value
@@ -1694,6 +1885,17 @@ func set_stock_tracy_port(port: int) -> void:
 	stock_tracy_port = port
 	stock_values_changed.emit()
 
+func disable_reduced_flash_control() -> void:
+	var toggle: CheckBox = client_option_nodes.reduced_flash_enabled_toggle
+	toggle.disabled = true
+	toggle.tooltip_text = "Available with a RenderingDevice renderer such as Forward+. Your saved setting is kept."
+
+func set_hilite_style(style: String) -> void:
+	if style == hilite_style or style not in HILITE_STYLE_VALUES: return
+	hilite_style = style
+	persist("hilite_style", style, "enhancements")
+	hilite_style_changed.emit(style)
+
 func set_hilite_enabled(enabled: bool) -> void:
 	if stock_edit_originals.is_empty() or hilite_enabled==enabled: return
 	hilite_enabled=enabled
@@ -1837,8 +2039,6 @@ func set_creature_shadow_detail(value: int) -> void:
 	if value not in [2, 1, 0] or value == creature_shadow_detail:
 		return
 	creature_shadow_detail = value
-	if is_instance_valid(creature_shadow_select):
-		creature_shadow_select.select(creature_shadow_select.get_item_index(value))
 	if stock_edit_originals.is_empty():
 		persist("creature_shadow_detail", value)
 	creature_shadow_detail_changed.emit(value)
@@ -2374,10 +2574,86 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 	match key:
 		"backpack_search_enabled":
 			backpack_search_changed.emit(enabled)
+		"continuous_backpack_enabled":
+			continuous_backpack_changed.emit(enabled)
+		"nui_smooth_scroll", "nui_visible_rows", "nui_clear_scrollbars":
+			nui_scrolling_changed.emit()
+		"take_all_enabled":
+			take_all_changed.emit(enabled)
+		"context_drawer_customization_enabled", "context_drawer_hover_enabled":
+			context_drawer_customization_changed.emit()
+		"detached_camera_enabled":
+			detached_camera_changed.emit(enabled)
+		"overhead_enhancements_enabled":
+			overhead_enhancements_changed.emit()
+		"reduced_flash_enabled":
+			reduced_flash_changed.emit(enabled)
+		"recover_invalid_visuals":
+			pass # The next area snapshots this policy before queuing terrain.
+		"spellbook_enhancements_enabled", "quickcast_enabled", "quickcast_target_hints":
+			spellbook_enhancements_changed.emit()
+		"chat_enhancements_enabled":
+			chat_enhancements_changed.emit()
+		"target_selection_enabled":
+			target_selection_changed.emit()
+		"nearby_interaction_enabled":
+			nearby_interaction_changed.emit()
+		"arelith_door_checks_enabled":
+			_refresh_arelith_door_character_controls()
+			arelith_door_checks_changed.emit(enabled)
+		"camera_profiles_enabled":
+			camera_profiles_changed.emit()
+		"audio_crossfade_enabled", "audio_ducking_enabled", "audio_source_loudness_enabled":
+			area_mix_changed.emit()
 		"show_server_ping", "show_asset_streaming":
 			performance_indicators_changed.emit(show_server_ping, show_asset_streaming)
 		_:
 			quickbar_layout_changed.emit(quickbar_banks, quickbar_side_by_side)
+
+func set_arelith_door_character(identity: String) -> void:
+	if identity == _arelith_door_character:
+		return
+	_arelith_door_character = identity
+	arelith_door_block_pick = false
+	arelith_door_block_bash = false
+	if not identity.is_empty() and not preference_path.is_empty():
+		var config := ConfigFile.new()
+		if config.load(preference_path) == OK:
+			var section := "arelith_door_checks." + identity
+			var pick: Variant = config.get_value(section, "block_pick", false)
+			var bash: Variant = config.get_value(section, "block_bash", false)
+			arelith_door_block_pick = pick is bool and pick
+			arelith_door_block_bash = bash is bool and bash
+	_arelith_door_rules_changed()
+
+func set_arelith_door_block_pick(enabled: bool) -> void:
+	if not arelith_door_checks_enabled or _arelith_door_character.is_empty() or enabled == arelith_door_block_pick:
+		return
+	arelith_door_block_pick = enabled
+	persist("block_pick", enabled, "arelith_door_checks." + _arelith_door_character)
+	_arelith_door_rules_changed()
+
+func set_arelith_door_block_bash(enabled: bool) -> void:
+	if not arelith_door_checks_enabled or _arelith_door_character.is_empty() or enabled == arelith_door_block_bash:
+		return
+	arelith_door_block_bash = enabled
+	persist("block_bash", enabled, "arelith_door_checks." + _arelith_door_character)
+	_arelith_door_rules_changed()
+
+func _arelith_door_rules_changed() -> void:
+	_refresh_arelith_door_character_controls()
+	arelith_door_character_rules_changed.emit(arelith_door_block_pick, arelith_door_block_bash)
+
+func _refresh_arelith_door_character_controls() -> void:
+	if client_option_nodes.is_empty():
+		return
+	var disabled := not arelith_door_checks_enabled or _arelith_door_character.is_empty()
+	var pick: CheckBox = client_option_nodes.arelith_door_block_pick_toggle
+	var bash: CheckBox = client_option_nodes.arelith_door_block_bash_toggle
+	pick.set_pressed_no_signal(arelith_door_block_pick)
+	bash.set_pressed_no_signal(arelith_door_block_bash)
+	pick.disabled = disabled
+	bash.disabled = disabled
 
 func persist(key: String,value: Variant,section: String="rendering") -> void:
 	if preference_path.is_empty(): return

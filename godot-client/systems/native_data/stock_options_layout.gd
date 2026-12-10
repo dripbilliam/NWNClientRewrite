@@ -10,6 +10,7 @@ const HighlightPalette = preload("res://systems/native_data/highlight_palette.gd
 const HIGHLIGHT_CHANNEL_CAPTIONS := {
 	HighlightPalette.HOVER: "Mouse-over highlight color",
 	HighlightPalette.TAB: "Tab highlight color",
+	HighlightPalette.TRANSITION: "Doorless transition highlight color",
 }
 const TrapPalette = preload("res://systems/native_data/trap_palette.gd")
 const SpellTargetPalette = preload("res://systems/native_data/spell_targeting_palette.gd")
@@ -566,7 +567,8 @@ static func pages() -> Array:
 			control("column", "client_options", {"size_flags_horizontal": Control.SIZE_EXPAND_FILL}, [
 				label("Client-only settings apply immediately.")
 			])
-		])
+		]),
+		control("scroll", "debug_page", {"name": "Debug", "horizontal_scroll_mode": ScrollContainer.SCROLL_MODE_DISABLED})
 	]
 
 static func advanced_lighting_rows() -> Array:

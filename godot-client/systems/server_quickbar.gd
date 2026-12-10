@@ -12,6 +12,7 @@ signal level_requested
 signal options_requested
 signal assignment_requested(index: int, point: Vector2)
 const Slot = preload("res://systems/spell_slot.gd")
+const Numbers = preload("res://systems/native_data/game_numbers.gd")
 const Images = preload("res://systems/runtime_image.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
 var quickbar_id := -1
@@ -32,6 +33,9 @@ var quickbar_spacing := 0.0
 var quickbar_hidden := false
 var quickbar_hidden_bindings := false
 var quickbar_show_compass := false
+var hud_layout_override: Dictionary = {}
+var _hud_layout_base: Array = []
+var _hud_layout_extras: Array = []
 var hover_bind_active := false
 var hover_bind_button: Button
 var compass: Label
@@ -64,6 +68,8 @@ func binding_changed() -> void:
 	if visible and is_instance_valid(cells): render(shown_page)
 
 func set_quickbar_extras(hover_bind: bool, spacing: float, hide_bar: bool, hidden_bindings: bool, show_compass: bool) -> void:
+	_hud_layout_extras = [hover_bind, spacing, hide_bar, hidden_bindings, show_compass]
+	if not hud_layout_override.is_empty(): hide_bar = hud_layout_override.hidden
 	var gap := clampf(spacing, 0.0, 12.0) if is_finite(spacing) else 0.0
 	var refresh_layout := quickbar_spacing != gap or (quickbar_hidden and not hide_bar)
 	var refresh_placement := quickbar_hover_bind != hover_bind
@@ -154,7 +160,9 @@ func setup_compass() -> void:
 func update_compass_visibility() -> void:
 	if not is_instance_valid(compass): return
 	var enabled := quickbar_show_compass and quickbar_id >= 0
-	if not enabled: compass.hide()
+	if not enabled:
+		compass.hide()
+		compass.text = ""
 	compass_delay = 0.0
 	set_process(enabled)
 
@@ -167,14 +175,48 @@ func _process(delta: float) -> void:
 		compass.hide()
 		return
 	var back := camera.global_basis.z
-	if Vector2(back.x, back.z).length_squared() > 0.000001:
-		var bearing := roundi(fposmod(rad_to_deg(atan2(-back.x, back.z)), 360.0)) % 360
-		var direction: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][roundi(bearing / 45.0) % 8]
-		var heading := "%s %03d°" % [direction, bearing]
-		if compass.text != heading: compass.text = heading
-	compass.visible = not compass.text.is_empty()
+	if Vector2(back.x, back.z).length_squared() <= 0.000001:
+		compass.hide()
+		return
+	var bearing := roundi(fposmod(rad_to_deg(atan2(-back.x, back.z)), 360.0)) % 360
+	var direction: String = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][roundi(bearing / 45.0) % 8]
+	var heading := "%s %03d°" % [direction, bearing]
+	if compass.text != heading: compass.text = heading
+	compass.show()
+
+func hud_layout_snapshot() -> Dictionary:
+	return {"banks":quickbar_bank_count, "side_by_side":quickbar_side_by_side, "scale":quickbar_scale,
+		"placement":quickbar_position, "positions":quickbar_positions.duplicate(), "hidden":quickbar_hidden}
+
+func set_hud_quickbar_layout(value: Dictionary) -> void:
+	if _hud_layout_base.is_empty():
+		_hud_layout_base = [quickbar_bank_count, quickbar_side_by_side, quickbar_scale, quickbar_lock_slots,
+			quickbar_position_locked, quickbar_position, quickbar_positions.duplicate(), quickbar_labels_always]
+	if _hud_layout_extras.is_empty():
+		_hud_layout_extras = [quickbar_hover_bind, quickbar_spacing, quickbar_hidden, quickbar_hidden_bindings, quickbar_show_compass]
+	if value.is_empty() and hud_layout_override.is_empty(): return
+	hud_layout_override = value.duplicate(true)
+	if is_instance_valid(native_skin): native_skin.dragging_bank = -1
+	var base := _hud_layout_base
+	var extras := _hud_layout_extras
+	set_quickbar_layout(base[0], base[1], base[2], base[3], base[4], base[5], base[6], base[7])
+	set_quickbar_extras(extras[0], extras[1], extras[2], extras[3], extras[4])
+
+func commit_hud_bank_position(bank: int, value: Vector2) -> void:
+	quickbar_positions[bank] = value
+	if hud_layout_override.is_empty():
+		quickbar_position_changed.emit(bank, value)
+	else:
+		hud_layout_override.positions[bank] = value
 
 func set_quickbar_layout(banks: int, side_by_side: bool, scale_value: float, lock_slots: bool, lock_position: bool, placement: Vector2, positions: Dictionary = {}, labels_always: bool = true) -> void:
+	_hud_layout_base = [banks, side_by_side, scale_value, lock_slots, lock_position, placement, positions, labels_always]
+	if not hud_layout_override.is_empty():
+		banks = hud_layout_override.banks
+		side_by_side = hud_layout_override.side_by_side
+		scale_value = hud_layout_override.scale
+		placement = hud_layout_override.placement
+		positions = hud_layout_override.positions
 	var next_count := clampi(banks, 1, 3)
 	var layout_changed := quickbar_bank_count != next_count or (next_count > 1 and quickbar_side_by_side != side_by_side) or quickbar_lock_slots != lock_slots
 	var placement_changed := quickbar_scale != scale_value or quickbar_position_locked != lock_position or quickbar_position != placement or quickbar_positions != positions
@@ -312,6 +354,27 @@ func place() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready:
 		native_skin.place(); return
 	position = Vector2(maxf(0, (get_viewport_rect().size.x - size.x) / 2), maxf(0, get_viewport_rect().size.y - size.y - 8))
+
+func update_spell_counts(next_rows: Array) -> bool:
+	if quickbar_id < 0 or next_rows.size() != rows.size(): return false
+	var changed_slots: Array[int] = []
+	for index in rows.size():
+		var before: Dictionary = rows[index]
+		var next: Dictionary = next_rows[index]
+		if before == next: continue
+		if before.size() != next.size() or before.get("itemIcon", false): return false
+		for key in before:
+			if key not in ["uses", "enabled"] and (not next.has(key) or next[key] != before[key]): return false
+		changed_slots.append(index)
+	for index in changed_slots:
+		var next: Dictionary = next_rows[index]
+		rows[index].uses = next.uses
+		rows[index].enabled = next.enabled
+		if not buttons.has(index): continue
+		var button = buttons[index]
+		button.counter.text = Numbers.text(next.uses, "")
+		button.modulate.a = 1.0 if next.enabled or next.empty else 0.5
+	return true
 
 func receive(message: Dictionary) -> void:
 	if message.kind == "quickbar-icon":

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
+const CombatAnimation = preload("res://systems/combat_animation.gd")
 const NATIVE_MOTION := &"advance_world_motion"
 const NATIVE_MOTION_VALUES := &"advance_world_motion_values"
 
@@ -32,6 +33,8 @@ var _position_emission_states: Dictionary={}
 # the historical default and the motion result is identical either way.
 var collect_diagnostics:=true
 var use_native_batch:=false
+# Optional stock animation publication uses these facts without changing the path owner.
+var stock_gait_presentation := false
 var _native_motion_method: StringName
 var native_batch_counts:=Vector2i.ZERO
 # Displayed XY drives collision. Displayed XYZ and bearing drive scene transforms.
@@ -106,8 +109,10 @@ func ensure(id: int, state: Dictionary) -> Dictionary:
 		return {}
 	var direction := facing(state.get("orientation", [1, 0, 0]))
 	var animation := int(state.get("animation", 0))
-	var entry := {"lifetime": next_lifetime, "position": vector(state.position), "render": vector(state.position), "orientation": direction, "targetOrientation": direction, "animation": animation, "restingBase": 1 if animation == 1 else 0, "walkRate": state.get("walkRate", 0), "runRate": state.get("runRate", 0), "path": [], "cursor": 0, "acceleration": 0.0, "correction": 0, "script": 0, "factor": 1.0, "newPath": 1, "active": false, "modelType": state.get("modelType", 1), "walkDistance": state.get("walkDistance", 0), "runDistance": state.get("runDistance", 0)}
+	var entry := {"lifetime": next_lifetime, "position": vector(state.position), "render": vector(state.position), "orientation": direction, "targetOrientation": direction, "animation": animation, "restingBase": animation if CombatAnimation.category(5, animation) == 1 else 0, "walkRate": state.get("walkRate", 0), "runRate": state.get("runRate", 0), "path": [], "cursor": 0, "acceleration": 0.0, "correction": 0, "script": 0, "factor": 1.0, "newPath": 1, "active": false, "modelType": state.get("modelType", 1), "walkDistance": state.get("walkDistance", 0), "runDistance": state.get("runDistance", 0)}
 	entry.facingTarget=int(state.get("facingTarget",0x7f000000))
+	if stock_gait_presentation:
+		_admit_stock_gait(entry)
 	entry._position_notification_lifetime=_position_next_token
 	_position_next_token+=1
 	next_lifetime += 1
@@ -132,6 +137,8 @@ func configure(rows: Array) -> void:
 			if entry.has(key):
 				entry[key] = vector(entry[key])
 		entry.path = entry.get("path", []).map(vector)
+		if stock_gait_presentation:
+			_admit_stock_gait(entry)
 		next_lifetime = maxi(next_lifetime, int(entry.lifetime) + 1)
 
 func adopt(rows: Array) -> void:
@@ -142,6 +149,17 @@ func adopt(rows: Array) -> void:
 		for key in ["modelType", "walkDistance", "runDistance"]:
 			if source.has(key):
 				entry[key] = source[key]
+
+static func _admit_stock_gait(state: Dictionary) -> void:
+	# Stock SetBaseAnimation installs secondary walk only for base animation 4.
+	state._stock_secondary_gait = 2 if int(state.animation) == 4 else 0
+	_invalidate_stock_gait_sample(state)
+
+static func _invalidate_stock_gait_sample(state: Dictionary) -> void:
+	var gait: Variant = state.get("gait")
+	if gait is Dictionary:
+		gait.erase("source_animation")
+		gait.erase("secondary_animation")
 
 static func released_terminal_sequence_matches(state: Dictionary, changes: Dictionary) -> bool:
 	if bool(state.get("driveHeld",true)) or not state.has("driveSentSequence"):
@@ -179,6 +197,8 @@ func observe_locomotion_path(id: int, changes: Dictionary, initial: Dictionary, 
 	observe(id, changes, false, initial, true, stock_receive)
 	var state: Dictionary = objects[id]
 	apply_path_rate(state, changes)
+	if stock_gait_presentation:
+		_invalidate_stock_gait_sample(state)
 	var retained: Array = state.path
 	if not retained.is_empty():
 		var endpoint := vector(changes.path.back())
@@ -187,6 +207,8 @@ func observe_locomotion_path(id: int, changes: Dictionary, initial: Dictionary, 
 			# helper would reject the sequence. It keeps the stored path.
 			if endpoint_matches(state.render, endpoint):
 				state.animation = state.restingBase
+				if stock_gait_presentation:
+					_admit_stock_gait(state)
 				state.previewBase = false
 				state.previewAnimationPending = false
 				return PathAdmission.RESTED
@@ -218,6 +240,8 @@ func observe(id: int, changes: Dictionary, created: bool = false, initial: Dicti
 		for key in ["walkRate", "runRate"]:
 			if changes.has(key):
 				state[key] = changes[key]
+		if stock_gait_presentation and (changes.has("walkRate") or changes.has("runRate")):
+			_invalidate_stock_gait_sample(state)
 		if not changes.has("animation") or int(changes.animation) in [0, 1, 2, 3, 4, 78, 79, 84, 85, 86, 87]:
 			return
 	if released_terminal:
@@ -230,7 +254,13 @@ func observe(id: int, changes: Dictionary, created: bool = false, initial: Dicti
 	for key in ["walkRate", "runRate", "animation", "modelType", "walkDistance", "runDistance"]:
 		if changes.has(key):
 			state[key] = changes[key]
-	if int(changes.get("animation", -1)) in [0, 1]:
+	if stock_gait_presentation:
+		if changes.has("animation"):
+			_admit_stock_gait(state)
+		elif changes.has("path") or changes.has("walkRate") or changes.has("runRate"):
+			_invalidate_stock_gait_sample(state)
+	if changes.has("animation") and CombatAnimation.category(5, int(changes.animation)) == 1:
+		# Preserve the admitted resting word for the stock terminal path restore.
 		state.restingBase = int(changes.animation)
 	if stock_receive and not defer_path:
 		if not stale:
@@ -352,6 +382,8 @@ func accept_path(id: int, result: Dictionary, changes: Dictionary = {}) -> void:
 	state.cursor = 0
 	state.newPath = 1
 	state.active = true
+	if stock_gait_presentation:
+		_invalidate_stock_gait_sample(state)
 
 func preview(id: int, plan: Dictionary, target = null, mode: int = 2) -> void:
 	if not objects.has(id) or target == null and mode != 2:
@@ -362,6 +394,8 @@ func preview(id: int, plan: Dictionary, target = null, mode: int = 2) -> void:
 	state.previewBase = held
 	state.finished = false
 	state.animation = int(plan.animation)
+	if stock_gait_presentation:
+		_admit_stock_gait(state)
 	state.previewAnimationPending = true
 	if target == null:
 		return # Rejected held input still selects its movement animation.
@@ -653,7 +687,9 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 	var facing_target:=int(state.get("facingTarget",0x7f000000))
 	state.correctionCue = null
 	var notify: bool=pending!=null
-	if state.active and not state.path.is_empty() and path_animation(int(state.animation)):
+	var source_animation := int(state.animation)
+	var advances_path: bool = state.active and not state.path.is_empty() and path_animation(source_animation)
+	if advances_path:
 		var prior_position: Variant=state.position if notify else null
 		if has_native_path:
 			if state.script==0: state.acceleration=acceleration
@@ -671,7 +707,12 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 		state.position = position
 		state.render = correct(state, position, dt)
 		state.movementDirection = direction
+		if stock_gait_presentation and int(state.animation) != source_animation:
+			_admit_stock_gait(state)
 		state.gait = {"animation": state.animation, "rate": rate, "script": state.script, "factor": state.factor, "acceleration": acceleration}
+		if stock_gait_presentation:
+			state.gait.source_animation = source_animation
+			state.gait.secondary_animation = int(state.get("_stock_secondary_gait", 0))
 		if done:
 			state.active = false
 			state.acceleration = 0.0
@@ -717,6 +758,9 @@ func _advance_row_values(id: int,state: Dictionary,has_native_path: bool,cursor:
 				_record_display_changes(id, state, previous_render, previous_facing)
 			return 3
 	var visual_animation:=int(state.get("visualAnimation", state.animation))
+	if stock_gait_presentation and advances_path and int(state.animation) == 4 and visual_animation == 2:
+		# A secondary walk clip still turns with the stored run's coefficient.
+		visual_animation = 4
 	if visual_animation not in [0,1,53,54]:
 		state.orientation=facing_orientation_no_request(state.orientation,target,visual_animation,dt)
 		state.facingTurn=null
@@ -773,6 +817,8 @@ func finish_frame(id: int) -> void:
 	if state.get("finished", false):
 		state.finished = false
 		state.animation = state.restingBase
+		if stock_gait_presentation:
+			_admit_stock_gait(state)
 
 func gait_speed(id: int, clip_seconds: float) -> float:
 	var state: Dictionary = objects[id]

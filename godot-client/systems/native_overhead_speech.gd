@@ -1,6 +1,6 @@
 extends Node
-# Ordinary native speech: one replacement popup per disclosed visual lifetime.
-# No actor/world scan, gameplay authority, wall-clock TTL, rise or fade.
+# The ordinary speech owner retains one current caption per disclosed visual.
+# Optional history views use the same lifetime, layout and GUI clock.
 signal expired(id: int,witness: Array,cached_caption: Dictionary)
 const Scope=preload("res://systems/native_data/overhead_speech_scope.gd")
 const Rules=preload("res://systems/native_data/overhead_speech_rules.gd")
@@ -10,6 +10,7 @@ const UiRules=preload("res://systems/native_data/game_ui_rules.gd")
 const F=preload("res://systems/native_render/particle_math.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const TextReceipt=preload("res://systems/native_data/ordinary_speech_text_receipt.gd")
+const Enhancements = preload("res://systems/native_data/overhead_enhancements.gd")
 var state:=State.new()
 var text
 var fonts
@@ -36,6 +37,84 @@ var diagnostics: Array=[]
 var projection_pending:=false
 var awaiting_visual: Dictionary={}
 const MAX_AWAITING_VISUAL=512
+var enhancement: Dictionary = {}
+var stacks: Dictionary = {}
+
+func set_overhead_enhancements(value: Dictionary) -> void:
+	if enhancement == value:
+		return
+	enhancement = value
+	for view in views.values():
+		view.set_enhanced_portrait(value.get("portraits", true))
+	for id in stacks.keys():
+		_trim_stack(id)
+		for tail in stacks.get(id, []):
+			tail.view.set_enhanced_portrait(value.get("portraits", true))
+			tail.view.modulate.a = 1.0
+
+func _stack_previous(id: int, remaining: float) -> void:
+	var view: Control = views.get(id)
+	if not is_instance_valid(view) or not view.layout_ready:
+		return
+	views.erase(id)
+	if is_instance_valid(popup_registry):
+		popup_registry.unbind_view(id, "speech", view)
+	view.previous_views.clear()
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view.modulate.a = 1.0
+	var stack: Array = stacks.get(id, [])
+	stack.push_front({"view": view, "remaining": remaining})
+	stacks[id] = stack
+	_trim_stack(id)
+
+func _read_stack(id: int, view: Control) -> void:
+	if not is_instance_valid(view):
+		return
+	view.previous_views.clear()
+	for tail in stacks.get(id, []):
+		view.previous_views.append(tail.view)
+
+func _trim_stack(id: int) -> void:
+	var stack: Array = stacks.get(id, [])
+	var limit := int(enhancement.get("speech_stack", 1)) - 1
+	while stack.size() > limit:
+		_recycle_view(stack.pop_back().view)
+	if stack.is_empty():
+		stacks.erase(id)
+	_read_stack(id, views.get(id))
+
+func _advance_stacks(delta: float) -> void:
+	for id in stacks.keys():
+		var stack: Array = stacks[id]
+		var changed := false
+		for index in range(stack.size() - 1, -1, -1):
+			var tail: Dictionary = stack[index]
+			tail.remaining -= delta
+			if tail.remaining <= 0.0:
+				_recycle_view(tail.view)
+				stack.remove_at(index)
+				changed = true
+			elif enhancement.get("fade", false):
+				tail.view.modulate.a = Enhancements.alpha(INF, tail.remaining)
+		if changed:
+			if stack.is_empty():
+				stacks.erase(id)
+			_read_stack(id, views.get(id))
+
+func _drop_stack(id: int) -> void:
+	for tail in stacks.get(id, []):
+		_recycle_view(tail.view)
+	stacks.erase(id)
+	_read_stack(id, views.get(id))
+
+func _recycle_view(view: Control) -> void:
+	if not is_instance_valid(view):
+		return
+	view.release()
+	view.remove_meta("speech_revision")
+	view.remove_meta("speech_portrait")
+	pool.append(view)
+
 func projection_eligible(record: Dictionary)->bool:
 	return record.mode!=0 and not record.hidden and record.get("currentRawKnown",true) and (float(record.remaining)>0 or not record.cachedRaw.is_empty())
 func await_visual(id: int,entry: Dictionary)->void:
@@ -185,8 +264,17 @@ func publish_caption(event: Dictionary,model: Dictionary,row: Dictionary,current
 	# SSF/TLK preparation can finish after newer speech has already expired.
 	if int(published_serials.get(id,-1))>=int(event.serial):return {"ready":false,"retired":true}
 	var record: Dictionary=popup_registry.caption_record(id,row) if is_instance_valid(popup_registry) and popup_registry.has_method("caption_record") and matched else {}
+	var previous_remaining := 0.0
+	if int(enhancement.get("speech_stack", 1)) > 1 and state.speakers.has(id):
+		var previous: Dictionary = state.speakers[id]
+		if previous.witness == event.witness and previous.popup.guiRegistered and int(previous.popup.timedFlag) != 0 and int(previous.popup.mode) == int(model.mode):
+			previous_remaining = float(previous.popup.remaining)
 	var result:=state.replace(event,model,{},elapsed,record)
 	if result.get("ready",false):
+		if previous_remaining > 0.0 and result.get("replaced", false):
+			_stack_previous(id, previous_remaining)
+		elif not result.get("replaced", false) and stacks.has(id):
+			_drop_stack(id)
 		published_serials[id]=int(event.serial)
 		if elapsed_frame==Engine.get_process_frames():state.speakers[id].popup.accountedGuiFrame=elapsed_frame
 		if is_instance_valid(popup_registry) and popup_registry.has_method("adopt_speech") and not record.is_empty():popup_registry.adopt_speech(id,row,state.speakers[id].popup)
@@ -228,7 +316,11 @@ func acquire(id: int) -> Control:
 	if is_instance_valid(popup_registry):popup_registry.register(id,source(id))
 	var view: Control=pool.pop_back() if not pool.is_empty() else _make_view()
 	if view.get_parent()==null:overlay.add_child(view);view.configure(art,fonts,popup_source)
-	views[id]=view;return view
+	view.set_enhanced_portrait(enhancement.get("portraits", true))
+	views[id]=view
+	if stacks.has(id):
+		_read_stack(id, view)
+	return view
 func popup_anchor(id: int,witness: Array) -> Dictionary:
 	if not anchor_reader.is_valid():return {"ready":false}
 	var value: Variant=anchor_reader.call(id,witness,[state.scope.connection,state.scope.generation,state.scope.areaId])
@@ -263,7 +355,10 @@ func synchronize(id: int,current: Dictionary) -> void:
 	if current.get("enabled",true) and matched.get("ready",false) and anchor.get("ready",false) and anchor.get("screen") is Vector2:
 		view.place(anchor.screen)
 		if is_instance_valid(popup_registry):popup_registry.offer(id,source(id),view)
-	else:view.hide()
+	else:
+		view.hide()
+		if not view.previous_views.is_empty():
+			view.place_previous_views()
 func has_popup(id: int,row: Dictionary,current: Dictionary={}) -> bool:
 	if current.is_empty():current=current_context()
 	if not state.current(current) or not current.get("enabled",true) or not views.has(id) or not state.has_popup(id,row,current):return false
@@ -279,6 +374,8 @@ func frame_advance(delta: float) -> void:
 			var request: Dictionary=before_scope[id];request.elapsed=F.f(float(request.elapsed)+F.f(delta));request.elapsedFrame=Engine.get_process_frames()
 			if int(request.message.get("channel",-1))!=11 and float(request.elapsed)>12.0:before_scope.erase(id)
 		update_processing();return
+	if not stacks.is_empty():
+		_advance_stacks(delta)
 	# Existing timers consume this GUI delta once. Deferred replacements below
 	# already include it in elapsed and must not consume the same delta twice.
 	for result in state.advance(delta):
@@ -302,16 +399,20 @@ func _process(delta: float) -> void:
 	Timing.finish("callback_overhead_text",began)
 func update_processing() -> void:set_process(not closed and late_processing and (projection_pending or not before_scope.is_empty() or not pending.is_empty() or state.active()))
 func release_view(id: int) -> void:
+	if stacks.has(id):
+		_drop_stack(id)
 	if not views.has(id):return
 	var view: Control=views[id];views.erase(id)
 	if is_instance_valid(popup_registry) and popup_registry.has_method("unbind_view"):popup_registry.unbind_view(id,"speech",view)
-	if is_instance_valid(view):view.release();view.remove_meta("speech_revision");view.remove_meta("speech_portrait");pool.append(view)
+	_recycle_view(view)
 func retire(id: int) -> void:pending.erase(id);published_serials.erase(id);awaiting_visual.erase(id);state.retire(id);release_view(id)
 func reset() -> void:
 	pending.clear();published_serials.clear();before_scope.clear();awaiting_visual.clear();state.close();last_received_serial=-1;deferred_connection=-1;text_revision=-1;projection_pending=false
 	for id in views.keys():release_view(int(id))
 	update_processing()
 func clear_views() -> void:
+	for id in stacks.keys():
+		_drop_stack(id)
 	for view in views.values()+pool:
 		if is_instance_valid(view):view.close();view.queue_free()
 	views.clear();pool.clear()

@@ -80,8 +80,8 @@ func style(control: Control, kind: String, font_name: String, foreground: Varian
 		control.add_theme_stylebox_override("slider", padded("property", "normal", Color.BLACK, 0, 2)); control.add_theme_stylebox_override("grabber_area", padded("slider", "bar_filled", filled, 0, 2)); control.add_theme_stylebox_override("grabber_area_highlight", padded("slider", "bar_filled", filled, 0, 2))
 		control.add_theme_constant_override("center_grabber", 1)
 	control.end_bulk_theme_override()
-func scrollbar(control: ScrollBar, vertical: bool) -> void:
-	var key := str(revision) + "/" + str(vertical)
+func scrollbar(control: ScrollBar, vertical: bool, clearer: bool = false) -> void:
+	var key := str(revision) + "/" + str(vertical) + "/" + str(clearer)
 	if control.get_meta("nui_scroll_style", "") == key: return
 	control.set_meta("nui_scroll_style", key)
 	control.begin_bulk_theme_override()
@@ -90,9 +90,32 @@ func scrollbar(control: ScrollBar, vertical: bool) -> void:
 	for pair in [["grabber", "cursor_normal"], ["grabber_highlight", "cursor_hover"], ["grabber_pressed", "cursor_active"]]: control.add_theme_stylebox_override(pair[0], padded(table, pair[1], Color(0.68, 0.56, 0.38), 0 if vertical else 8, 8 if vertical else 0))
 	for pair in [["increment", "inc_button"], ["decrement", "dec_button"]]:
 		for state in [["", "normal"], ["_highlight", "hover"], ["_pressed", "active"]]: icon(control, pair[0] + state[0], texture(table + "." + pair[1], state[1]))
-	if vertical: control.custom_minimum_size.x = number("window", "scrollbar_size_x", 18)
-	else: control.custom_minimum_size.y = number("window", "scrollbar_size_y", 18)
+	var width := number("window", "scrollbar_size_x" if vertical else "scrollbar_size_y", 18)
+	if clearer:
+		width = maxf(20.0, width)
+		control.add_theme_stylebox_override("scroll", _accessible_rail("track", Color("#171a18"), Color("#706650"), vertical))
+		control.add_theme_stylebox_override("scroll_focus", _accessible_rail("focus", Color("#171a18"), Color("#ffe0a4"), vertical))
+		control.add_theme_stylebox_override("grabber", _accessible_rail("thumb", Color("#bf9f65"), Color("#f5d9a4"), vertical))
+		control.add_theme_stylebox_override("grabber_highlight", _accessible_rail("hover", Color("#e1c58d"), Color("#fff3ce"), vertical))
+		control.add_theme_stylebox_override("grabber_pressed", _accessible_rail("drag", Color("#fff0bc"), Color.WHITE, vertical))
+	if vertical: control.custom_minimum_size.x = width
+	else: control.custom_minimum_size.y = width
 	control.end_bulk_theme_override()
+
+func _accessible_rail(kind: String, fill: Color, border: Color, vertical: bool) -> StyleBoxFlat:
+	var key := "clear-scroll/%s/%s" % [kind, vertical]
+	if derived.has(key):
+		return derived[key]
+	var result := StyleBoxFlat.new()
+	result.bg_color = fill
+	result.border_color = border
+	result.set_border_width_all(1)
+	result.set_corner_radius_all(3)
+	if kind in ["thumb", "hover", "drag"]:
+		result.set_content_margin(SIDE_TOP if vertical else SIDE_LEFT, 7)
+		result.set_content_margin(SIDE_BOTTOM if vertical else SIDE_RIGHT, 7)
+	derived[key] = result
+	return result
 func popup(menu: PopupMenu, font: Font, size: int) -> void:
 	menu.begin_bulk_theme_override()
 	menu.add_theme_font_override("font", font); menu.add_theme_font_size_override("font_size", size)

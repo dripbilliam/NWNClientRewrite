@@ -14,6 +14,72 @@ var preferred_limits := DEFAULT_LIMITS.duplicate()
 var limits_dirty := false
 var dialog_zoom_enabled := true
 var dialog_camera: Dictionary = {}
+var _profile: Dictionary = {}
+var _profile_adjusts_focus := false
+var _profile_limits_distance := false
+var _profile_geometry: Variant = null
+var _profile_subject := Vector3.INF
+var _profile_script_position := false
+var _profile_recenter_delay := 0.0
+
+func configure_profile(profile: Dictionary) -> void:
+	_profile = profile
+	_profile_adjusts_focus = (float(_profile.get("smoothing_seconds", 0.0)) > 0.0
+		or float(_profile.get("shoulder_offset", 0.0)) != 0.0
+		or float(_profile.get("height_offset", 0.0)) != 0.0)
+	var limit_distance := profile.has("minDist") or profile.has("maxDist")
+	limits_dirty = limits_dirty or _profile_limits_distance != limit_distance
+	_profile_limits_distance = limit_distance
+	_profile_geometry = null
+	_profile_subject = Vector3.INF
+	_profile_recenter_delay = 0.0
+
+func clear_profile_input() -> void:
+	for key in ["turn", "tilt", "speed", "turnDelta", "tiltDelta", "zoomImpulse"]:
+		state[key] = 0.0
+	state.predictionInputs = null
+	state.manual = 0
+	state.manualLatch = 0
+	state.turning = 0
+
+func set_profile_pitch(value: float) -> void:
+	if state.locks.pitch or state.flags & 32 or _profile_script_position or not dialog_camera.is_empty(): return
+	state.pitch = f(clampf(value, state.minPitch, state.maxPitch))
+
+func has_adjusted_profile_focus() -> bool:
+	return _profile_geometry != null
+
+func profile_following(position: Vector3) -> bool:
+	return _profile_subject.distance_to(position) < 0.05
+
+func _profile_allowed() -> bool:
+	return not _profile.is_empty() and not _profile_script_position and state.heightOverride == null and dialog_camera.is_empty()
+
+func profile_steering_allowed() -> bool:
+	return _profile.get("camera_relative_steering", false) and _profile_allowed()
+
+func detached_view_allowed() -> bool:
+	if state.get("position") == null or _profile_script_position or not dialog_camera.is_empty(): return false
+	if state.flags != 0 or state.heightOverride != null or state.savedCamera != null or state.findClearView: return false
+	for key in state.locks:
+		if state.locks[key]: return false
+	for key in state.rawLimits:
+		if state.rawLimits[key] >= 0.0: return false
+	return true
+
+func _apply_profile_recenter(actor: Dictionary, seconds: float) -> bool:
+	if not _profile.get("recenter", false) or not _profile_allowed() or actor.get("paused", false): return false
+	if state.manual:
+		_profile_recenter_delay = 0.8
+		return true
+	_profile_recenter_delay = maxf(0.0, _profile_recenter_delay - seconds)
+	if _profile_recenter_delay > 0.0 or state.locks.yaw or state.flags & 16 or not actor.get("animation", 0) in WALKING:
+		return true
+	var delta := angle(f(actor.facing - state.yaw))
+	if seconds > 0.0 and absf(delta) > 0.1:
+		state.turn = f(clampf(delta * 5.0, -180.0, 180.0))
+		if absf(state.turn * seconds) > absf(delta): state.turn = f(delta / seconds)
+	return true
 
 static func f(value: float) -> float: return Vector3(value,0,0).x
 static func add(a: float,b: float) -> float: return f(a+b)
@@ -101,7 +167,7 @@ static func steering(s: Dictionary,actor: Dictionary,seconds: float) -> void:
 		if (turn > 0.0001 and remaining < 0.0001) or (turn < 0.0001 and remaining > 0.0001): turn = f(f(facing-yaw)/f(seconds))
 		rate(s,"yaw",turn); s.turning = 1
 
-static func follow(s: Dictionary,seconds: float,target: Array) -> void:
+static func follow(s: Dictionary,seconds: float,target: Array,profile: Variant = null) -> void:
 	var dt := f(seconds)
 	s.yaw = add(add(mul(dt,s.get("turn",0)),s.yaw),s.get("turnDelta",0)); s.turn = 0.0; s.turnDelta = 0.0
 	if s.get("clampYaw",0): s.yaw = clampf(s.yaw,s.minYaw,s.maxYaw)
@@ -109,8 +175,16 @@ static func follow(s: Dictionary,seconds: float,target: Array) -> void:
 	if s.get("clampPitch",0): s.pitch = maxf(minf(s.pitch,s.maxPitch),s.minPitch)
 	s.distance = mul(f(pow(2,mul(mul(dt,s.get("speed",0)),-0.5))),s.distance); s.speed = 0.0
 	if s.get("clampDist",0): s.distance = maxf(minf(s.distance,s.maxDist),s.minDist)
-	var alpha := f(1-f(pow(0.5,mul(dt,s.spring)))); var old := f(1-alpha)
+	var spring: float = s.spring
 	var offset: Array = s.get("offset",[0,0,s.get("height",1)])
+	if profile != null:
+		var seconds_to_half := float(profile.get("smoothing_seconds", 0.0))
+		if seconds_to_half > 0.0: spring = f(1.0 / seconds_to_half)
+		var shoulder := float(profile.get("shoulder_offset", 0.0))
+		var angle_radians := mul(s.yaw, RAD)
+		offset = [add(offset[0], mul(shoulder, cosine(angle_radians))), add(offset[1], mul(shoulder, sine(angle_radians))),
+			add(offset[2], float(profile.get("height_offset", 0.0)))]
+	var alpha := f(1-f(pow(0.5,mul(dt,spring)))); var old := f(1-alpha)
 	for index in 3: s.focus[index] = add(mul(add(target[index],offset[index]),alpha),mul(old,s.focus[index]))
 	s.quaternion = interpolate(s.quaternion,quaternion(s.yaw,s.pitch),alpha)
 	var q: Array = s.quaternion
@@ -120,6 +194,7 @@ static func follow(s: Dictionary,seconds: float,target: Array) -> void:
 
 func reset(mode: int = 1,height: float = 1,position: Variant = null,yaw: float = 0) -> void:
 	obstruction.reset()
+	_profile_script_position = false
 	state = {"mode":mode,"appearanceHeight":height,"yaw":f(yaw),"pitch":50.0,"distance":20.0,"spring":750.0,"clampPitch":1,"minPitch":1.0,"maxPitch":89.0,"clampDist":1,"minDist":1.0,"maxDist":25.0,"clampYaw":0,"minYaw":0.0,"maxYaw":360.0,"turn":0.0,"tilt":0.0,"speed":0.0,"turnDelta":0.0,"tiltDelta":0.0,"zoomImpulse":0.0,"manual":0,"manualLatch":0,"turning":0,"wasIdle":1,"flags":0,"predictionInputs":null,"yawEvent":0,"zoomEvent":0}
 	state.merge({"heightOverride":null,"modeAppearanceHeight":null,"rawLimits":{"minPitch":-1.0,"maxPitch":-1.0,"minDist":-1.0,"maxDist":-1.0},"effectiveLimits":DEFAULT_LIMITS.duplicate(),"locks":{"pitch":false,"distance":false,"yaw":false},"savedCamera":null,"scriptLocation":null,"rememberedPose":null,"findClearView":false})
 	set_height(height)
@@ -146,7 +221,15 @@ func set_mode(mode: int) -> bool:
 				state[pair[1]] = bound(pair[1]); state[pair[2]] = bound(pair[2])
 	return true
 
-func bound(key: String) -> float: return state.rawLimits[key] if state.rawLimits[key] >= 0 else preferred_limits[key]
+func bound(key: String) -> float:
+	var raw: Dictionary = state.rawLimits
+	if raw[key] >= 0: return raw[key]
+	var preferred := float(preferred_limits[key])
+	if _profile_limits_distance:
+		# A single server endpoint still limits the range offered by a profile.
+		if key == "minDist" and raw.maxDist >= 0: return minf(preferred, raw.maxDist)
+		if key == "maxDist" and raw.minDist >= 0: return maxf(preferred, raw.minDist)
+	return preferred
 
 func apply_full_limit(key: String) -> void:
 	# Stock Actions 56–59 set the active axis directly from the cached
@@ -204,6 +287,7 @@ func apply_command(command: Dictionary) -> bool:
 		"camera-store":
 			state.savedCamera = {"mode":state.mode,"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}; return true
 		"camera-restore":
+			_profile_script_position = false
 			if state.scriptLocation != null: state.scriptLocation.rate = 0
 			var saved: Variant = state.savedCamera; state.savedCamera = null
 			if saved != null:
@@ -245,6 +329,7 @@ func apply_command(command: Dictionary) -> bool:
 			var yaw := mul(f(f(command.yawRadians if int(mask) & 1 else state.yaw)-f(1.5707964)),f(DEG))
 			var speed: int = int(command.transition) if int(mask) & 8 else 0
 			state.scriptLocation = {"distance":distance,"yaw":yaw,"pitch":pitch,"rate":speed if speed >= 0 and speed <= 180 else 0}
+			_profile_script_position = true
 			if state.scriptLocation.rate == 0:
 				if int(mask) & 1: state.yaw = snap_command(yaw)
 				if int(mask) & 2: state.distance = snap_command(distance)
@@ -401,7 +486,8 @@ func obstruction_prediction(focus: Array, speed: float, seconds: float, position
 	var prediction := {"focus":focus.duplicate(),"quaternion":state.quaternion,"yaw":state.yaw,"pitch":state.pitch,"distance":state.distance,"spring":750.0,"offset":[0.0,0.0,1.0],"clampYaw":0,"clampPitch":1,"minPitch":limits.minPitch,"maxPitch":limits.maxPitch,"clampDist":1,"minDist":limits.minDist,"maxDist":limits.maxDist}
 	if state.predictionInputs is Dictionary: prediction.merge(state.predictionInputs,true)
 	prediction.speed = speed
-	follow(prediction,seconds,position)
+	if _profile_geometry != null: prediction.offset = state.offset
+	follow(prediction,seconds,position,_profile_geometry)
 	return prediction
 
 func update(actor: Dictionary,seconds: float) -> bool:
@@ -416,12 +502,19 @@ func update(actor: Dictionary,seconds: float) -> bool:
 	if ordinary:
 		refresh_limits()
 		rate(state,"yaw",0); rate(state,"pitch",0)
-		steering(state,actor,seconds)
+		# Camera-relative travel derives facing from this view. Following that
+		# facing immediately would feed the view's own rotation back into input.
+		if not actor.get("camera_relative_drive", false):
+			if _profile.is_empty() or not _apply_profile_recenter(actor,seconds): steering(state,actor,seconds)
 		if location(state,seconds,bool(actor.get("paused",false))) and state.scriptLocation != null: state.scriptLocation.rate = 0
+	_profile_geometry = null
+	if _profile_adjusts_focus and _profile_allowed():
+		_profile_geometry = _profile
+		_profile_subject = Vector3(actor.position[0],actor.position[2],-actor.position[1])
 	state.rememberedPose = {"distance":state.distance,"yaw":state.yaw,"pitch":state.pitch}
 	if actor.has("obstruction"):
 		var query_context: Dictionary = actor.obstruction
 		zoom = obstruction.step(state,query_context,seconds,zoom,query_context.query,obstruction_prediction.bind(seconds,query_context.position))
 	if absf(zoom) > f(0.0001): rate(state,"zoom",zoom)
-	follow(state,seconds,actor.position); state.manual = 0
+	follow(state,seconds,actor.position,_profile_geometry); state.manual = 0
 	return true

@@ -7,11 +7,12 @@ param(
 $ErrorActionPreference = 'Stop'
 if (($Showcase -and $SettingsHub) -or ($NWSyncLab -and ($Showcase -or $SettingsHub))) { throw 'Choose one Dense Performance module.' }
 $denseRoot = Split-Path $PSScriptRoot -Parent
-$useLaunchReceipt = $Showcase -or $SettingsHub -or $NWSyncLab
-$denseProfile = if ($NWSyncLab) { 'dense-performance-nwsync-lab-server' } elseif ($SettingsHub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
-$denseModule = if ($SettingsHub -or $NWSyncLab) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
-$densePort = if ($NWSyncLab) { 5136 } elseif ($SettingsHub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
-$denseName = if ($NWSyncLab) { 'Private DensePerf NWSync Lab' } elseif ($SettingsHub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
+$hub = $SettingsHub -or $NWSyncLab
+$useLaunchReceipt = $Showcase -or $hub
+$denseProfile = if ($hub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
+$denseModule = if ($hub) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
+$densePort = if ($hub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
+$denseName = if ($hub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
 $denseHome = [IO.Path]::GetFullPath((Join-Path $denseRoot "runtime-logs/$denseProfile"))
 $denseExecutable = [IO.Path]::GetFullPath((Join-Path $denseRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
 $denseReceipt = Join-Path $denseHome 'launch.json'
@@ -40,7 +41,7 @@ if ($Action -eq 'Start') {
     if ($denseEndpoint) { throw "UDP $densePort is occupied." }
     if ((Get-FileHash -LiteralPath $denseExecutable -Algorithm SHA256).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6') { throw 'Unverified installed server build.' }
     $modulePath = Join-Path $denseHome "modules/$denseModule.mod"
-    if ($SettingsHub -and -not (Test-Path -LiteralPath $modulePath)) {
+    if ($hub -and -not (Test-Path -LiteralPath $modulePath)) {
         Push-Location -LiteralPath $denseRoot
         try {
             node 'scripts/create-settings-hub-fixture.mjs' "--output=$modulePath"
@@ -57,12 +58,14 @@ accept-relayed-connections = false
 [server.login.player-dm]
 enabled = false
 "@
-    if ($SettingsHub -or $NWSyncLab) {
+    if ($hub) {
         $denseSettings += "`n[masterserver.key-authentication]`nmode = `"if-reachable`""
     }
     $denseArguments = @('-userdirectory', ('"' + $denseHome + '"'), '-port', "$densePort", '-publicserver', '0', '-servername', ('"' + $denseName + '"'), '-maxclients', '2', '-servervault', '0', '-autosaveinterval', '0', '-module', $denseModule)
-    if ($NWSyncLab) {
-        $lab = Get-Content -LiteralPath (Join-Path $denseHome 'nwsync-lab.json') -Raw | ConvertFrom-Json
+    $nwsyncReceipt = Join-Path $denseHome 'nwsync-lab.json'
+    if ($NWSyncLab -and -not (Test-Path -LiteralPath $nwsyncReceipt -PathType Leaf)) { throw 'The shared DensePerf hub has no verified NWSync manifest.' }
+    if ($hub -and (Test-Path -LiteralPath $nwsyncReceipt -PathType Leaf)) {
+        $lab = Get-Content -LiteralPath $nwsyncReceipt -Raw | ConvertFrom-Json
         if ($lab.manifest -notmatch '^[a-f0-9]{40}$') { throw 'The NWSync lab has no verified local manifest.' }
         # The fixture uses the installed manifest. A cache miss cannot reach a public content server.
         $denseArguments += @('-nwsyncurl', 'http://127.0.0.1:9/', '-nwsynchash', $lab.manifest, '-reloadwhenempty', '0')
@@ -79,7 +82,13 @@ enabled = false
     }
     Write-Output "Started $denseModule server PID $($denseProcess.Id), connect at 127.0.0.1:$densePort."
 } elseif ($Action -eq 'Stop') {
-    foreach ($denseProcess in @(Get-DenseOwnedServer)) { Stop-Process -Id $denseProcess.ProcessId }
+    foreach ($denseProcess in @(Get-DenseOwnedServer)) {
+        $process = Get-Process -Id $denseProcess.ProcessId -ErrorAction SilentlyContinue
+        if ($process -and $process.Path -eq $denseExecutable -and -not $process.HasExited) {
+            $process.Kill()
+            if (-not $process.WaitForExit(5000)) { throw 'Owned DensePerf server did not exit.' }
+        }
+    }
     Write-Output "Stopped only the $denseModule test server."
 } else {
     foreach ($denseProcess in @(Get-DenseOwnedServer)) {

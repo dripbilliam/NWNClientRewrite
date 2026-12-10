@@ -4,6 +4,7 @@ extends Node
 const Bounds=preload("res://systems/native_render/highlighting/native_highlight_bounds_kernel.gd")
 const Source=preload("res://systems/native_render/selection_highlight_source.gd")
 const PrimaryState=preload("res://systems/native_render/actor_alpha/actor-alpha-state.gd")
+const OutlineHull=preload("res://systems/native_render/highlighting/selection_outline_hull.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 var bounds
 var texture_source
@@ -20,6 +21,8 @@ var phase:=0.0
 var revision:=0
 var closed:=false
 var glow_enabled:=true
+var style := "glow"
+var outline_hulls: OutlineHull
 var marked_ids: Array=[]
 var marked_hover:=-1
 var marked_revision:=-1
@@ -42,7 +45,11 @@ func configure_assets(assets: Node,catalog,pool: RefCounted) -> bool:
 	if closed or texture_source!=null:return false
 	texture_source=preload("res://systems/native_render/selection_highlight_texture.gd").new();add_child(texture_source)
 	texture_source.texture_prepared.connect(func(texture: Texture2D,sampler: Dictionary):
-		if not closed:bounds.configure_texture(texture,sampler,bool(pool.native_surface_output)))
+		if not closed:
+			bounds.configure_texture(texture,sampler,bool(pool.native_surface_output))
+			if style == "glow":
+				_refresh_glow()
+				_sync_glow_selection())
 	return texture_source.configure(assets,catalog,pool)
 func _owner(id: int) -> Node3D:
 	if not entries.has(id):return null
@@ -108,6 +115,8 @@ func _channel(id: int,slot: int,value: Variant) -> void:
 		if old_layer!=layer:
 			entry.layer=weakref(layer) if layer is RefCounted else null
 			if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		_sync_selection_style(id, entry)
+		if not entries.has(id) or not is_same(entries[id], entry): return
 		if entry.get("effect_scene",false) or entry.indices.size()==1 and entry.indices[0]==0:
 			var state: Variant=layer.models.get(0) if layer!=null and not layer.closed else null
 			if state is PrimaryState and not state.closed:
@@ -154,6 +163,7 @@ func _scene_membership_changed(id: int,owner_id: int) -> void:
 		_unwatch_scene_state(id)
 		return
 	_set_glow_membership(id,state.scene_glow_member)
+	if style == "outline": _glow_members_changed = true
 
 func _set_glow_membership(id: int,member: bool) -> void:
 	if member==_glow_members.has(id):return
@@ -212,6 +222,7 @@ func mark(ids: Array,hover: int=-1,tab_active: bool=true,hidden: Dictionary={}) 
 	var stable_input:=tab_active and ids.is_read_only()
 	if stable_input and _mark_is_current(ids,hover):
 		return
+	if outline_hulls != null: outline_hulls.prune_expired()
 	marked_revision=-1
 	var epoch:=revision
 	var desired: Dictionary={}
@@ -270,27 +281,88 @@ func mark_hover(hover: int) -> void:
 	if closed:return
 	var next_hover:=_resolve_hover(hover)
 	if hovered==next_hover and (hovered<0 or entries[hovered].hover):return
+	if outline_hulls != null: outline_hulls.prune_expired()
 	marked_revision=-1
 	if _set_hover(next_hover,revision):_refresh_glow()
+func set_style(value: String) -> void:
+	var next := "outline" if value == "outline" else "glow"
+	if closed or style == next: return
+	style = next
+	outline_hulls = OutlineHull.new() if style == "outline" else null
+	# These are the already selected owners. The setting does not enumerate
+	# the area, discover targets, or register geometry in a parallel layer.
+	var active := tab_members.duplicate()
+	active.merge(_tab_hidden_latches)
+	if hovered >= 0: active[hovered] = true
+	for id: int in active:
+		if _owner(id) != null: _sync_selection_style(id, entries[id])
+	_refresh_glow()
+
+func _sync_selection_style(id: int, entry: Dictionary) -> void:
+	var reference: WeakRef = entry.layer
+	var layer: Variant = reference.get_ref() if reference != null else null
+	if layer == null or layer.closed: return
+	var mode := 0
+	if entry.tab or entry.hover:
+		if style == "outline":
+			mode = 1
+		elif style == "glow" and glow_enabled and bounds.texture_ready and entry.glow_registered == true:
+			var geometry: Array = bounds.entries.get(id, {}).get("parts", [])
+			for part: Dictionary in geometry:
+				if part.enabled:
+					mode = 2
+					break
+	for index: int in entry.indices:
+		if closed or not entries.has(id) or not is_same(entries[id], entry): return
+		var state: Variant = layer.models.get(index)
+		if state is PrimaryState: state.set_selection_style(mode, outline_hulls if mode == 1 else null)
+
+func _supports_outline(entry: Dictionary) -> bool:
+	var reference: WeakRef = entry.layer
+	var layer: Variant = reference.get_ref() if reference != null else null
+	if layer == null or layer.closed: return false
+	for index: int in entry.indices:
+		var state: Variant = layer.models.get(index)
+		if state is PrimaryState and state.selection_outline_drawn: return true
+	return false
+
 func set_glow_enabled(enabled: bool) -> void:
 	if closed or glow_enabled==enabled:return
 	glow_enabled=enabled
+	if style == "glow": _sync_glow_selection()
 	_refresh_glow()
+
+func _sync_glow_selection() -> void:
+	for id: int in _glow_members.keys():
+		if _owner(id) != null and (entries[id].tab or entries[id].hover):
+			_sync_selection_style(id, entries[id])
 func _refresh_glow() -> void:
 	_glow_members_changed=false
 	if not glow_enabled:
 		if not bounds.selected.is_empty():bounds.mark([])
 		return
 	var glowing: Array=[]
+	var newly_prepared: Variant
 	# Scene addition appends and its updates preserve admission order.
 	for id in _glow_members:
 		var entry: Dictionary=entries[id]
 		if _tab_hidden_latches.has(id) and not entry.hover and not entry.get("effect_scene",false):continue
+		if style == "outline" and _supports_outline(entry): continue
 		if entry.glow_registered==null:
 			entry.glow_registered=_register_glow(id)
-			if not entry.glow_registered:stats.unavailable+=1
+			if not entry.glow_registered:
+				stats.unavailable+=1
+			elif style == "glow" and (entry.tab or entry.hover):
+				if newly_prepared == null: newly_prepared = []
+				newly_prepared.append(id)
 		if entry.glow_registered:glowing.append(id)
 	bounds.mark(glowing)
+	# Geometry provenance is normally unchanged across repeated hover frames.
+	# Only newly prepared receivers need a material publication here.
+	if newly_prepared != null:
+		for id: int in newly_prepared:
+			if closed: return
+			if _owner(id) != null: _sync_selection_style(id, entries[id])
 
 func forget(id: int) -> void:
 	if not entries.has(id):return
@@ -345,7 +417,21 @@ func snapshot() -> Dictionary:
 	var effect_members:=0
 	for id in _glow_members:
 		if entries[id].get("effect_scene",false):effect_members+=1
-	return {"closed":closed,"entries":entries.size(),"effect_glow_members":effect_members,"phase":phase,"stats":stats.duplicate(),"bounds":bounds.snapshot(),"texture_source":texture_source.snapshot() if texture_source!=null else {"status":"unconfigured"},"scope":"Native source-kind/bounds and private skin colour channels; no full-mesh overlay"}
+	var outlined := 0
+	var fallback := 0
+	if style == "outline":
+		var active := tab_members.duplicate()
+		if hovered >= 0: active[hovered] = true
+		for id: int in active:
+			if not entries.has(id): continue
+			if _supports_outline(entries[id]): outlined += 1
+			else: fallback += 1
+	return {"closed":closed,"entries":entries.size(),"effect_glow_members":effect_members,"phase":phase,
+		"style":style,"outline_targets":outlined,"outline_fallback_targets":fallback,
+		"outline_hulls":outline_hulls.snapshot() if outline_hulls!=null else {},
+		"stats":stats.duplicate(),"bounds":bounds.snapshot(),
+		"texture_source":texture_source.snapshot() if texture_source!=null else {"status":"unconfigured"},
+		"scope":"Native selection channels with retained Glow and a bounded optional outline pass"}
 func close() -> void:
 	if closed:return
 	# Channel publication can synchronously re-enter close via material signals.
@@ -353,4 +439,5 @@ func close() -> void:
 	for id in entries.keys():forget(int(id))
 	if texture_source!=null:texture_source.close()
 	_glow_members.clear();bounds.close();camera=null
+	outline_hulls = null
 func _exit_tree() -> void:close()

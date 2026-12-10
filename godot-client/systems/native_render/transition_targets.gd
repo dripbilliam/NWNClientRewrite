@@ -18,6 +18,7 @@ class Target extends Node3D:
 	var highlight_half_height:=0.0
 	var highlight: MeshInstance3D
 	var _highlight_color: Variant
+	var _highlight_style := 2
 
 	func configure_highlight(vertices: PackedVector3Array,bounds: AABB,height: Variant) -> void:
 		if (height is int or height is float) and is_finite(float(height)):
@@ -32,6 +33,13 @@ class Target extends Node3D:
 		if highlight!=null:
 			highlight.material_override.set_shader_parameter("volume_color",_highlight_color)
 
+	func set_highlight_style(style: String) -> void:
+		var next := 1 if style == "outline" else 2
+		if _highlight_style == next: return
+		_highlight_style = next
+		if highlight != null:
+			highlight.material_override.set_shader_parameter("highlight_style", _highlight_style)
+
 	func set_hovered(hovered: bool) -> void:
 		if hovered and highlight==null and highlight_half_height>0.0 and not is_queued_for_deletion():
 			var center:=highlight_bounds.get_center()
@@ -43,6 +51,7 @@ class Target extends Node3D:
 			material.set_shader_parameter("polygon",offsets)
 			material.set_shader_parameter("vertex_count",offsets.size())
 			material.set_shader_parameter("half_height",highlight_half_height)
+			material.set_shader_parameter("highlight_style", _highlight_style)
 			if _highlight_color!=null:
 				material.set_shader_parameter("volume_color",_highlight_color)
 			# The box only bounds the projection. The shader clips the scene

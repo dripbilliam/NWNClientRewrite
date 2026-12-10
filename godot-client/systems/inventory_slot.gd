@@ -216,6 +216,9 @@ func _can_drop_data(_position: Vector2, data: Variant) -> bool:
 	if current() and row.has("itemId") and data is Dictionary and data.get("kind","")=="native-inventory-gold": return is_instance_valid(inventory.gold_owner) and inventory.gold_owner.can_target(data,int(row.itemId))
 	if current() and slot==0 and channel in ["R","C","M"]:
 		var repository: Control=get_parent()
+		if channel == "R" and data is Dictionary and inventory.can_merge_stack(data, row):
+			repository.preview_stack_target(row)
+			return true
 		return repository._can_drop_data(repository.get_global_transform().affine_inverse()*get_global_transform()*_position,data)
 	var valid: bool=current() and inventory.can_drop(data,slot)
 	if slot>0 and current() and data is Dictionary and data.get("kind")=="native-inventory-item" and int(data.get("dragOwner",-1))==inventory.get_instance_id():
@@ -231,6 +234,8 @@ func _drop_data(_position: Vector2, data: Variant) -> void:
 		return
 	if not current() or not inventory.can_drop(data, slot): return
 	if slot > 0: inventory.drop_slot(data, slot)
+	elif channel == "R" and inventory.can_merge_stack(data, row):
+		inventory.operation(int(data.entryId), "merge", {"targetEntryId": int(row.entryId)})
 	else:
 		var repository = get_parent() if channel in ["R","C","M"] else inventory.repository
 		repository.drop_global(data,get_global_transform()*_position)

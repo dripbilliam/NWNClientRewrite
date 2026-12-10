@@ -46,9 +46,7 @@ func ready(world: Node3D = null) -> bool:
 	if not is_instance_valid(current) or (world != null and current != world) or current.generation != _generation \
 		or current.closed or current.retiring or not Surface.authoritative(current):
 		return false
-	# A CX radial/layer fog room needs its own distance and blend rules.
-	var cx: Array = Surface.cx_packet(current)
-	return cx.is_empty() or (cx.size() == 20 and float(cx[11]) == 0.0)
+	return true
 
 static func surface_shader(code: String) -> String:
 	const VERTEX := "void vertex(){"

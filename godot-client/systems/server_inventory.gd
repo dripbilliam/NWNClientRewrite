@@ -11,12 +11,14 @@ const Images = preload("res://systems/runtime_image.gd")
 const SceneHost = preload("res://systems/native_item_icon_panel_host.gd")
 const BackpackOverview = preload("res://systems/inventory_backpack_overview.gd")
 const LootWindow = preload("res://systems/inventory_loot_window.gd")
+const TakeAllControls = preload("res://systems/inventory_take_all_controls.gd")
 const LootPlacement=preload("res://systems/native_data/client_options_layout.gd").LootPlacement
 var state: Dictionary = {}
 var items: Dictionary = {}
 var buttons: Dictionary = {}
 var textures: Dictionary = {}
 var scene_host
+var backpack_scroll_icon_host
 var store_icon_host
 var scene_icon_source
 var scene_icon_backend_selected:=false
@@ -35,6 +37,7 @@ var item_commands_enabled:=true
 var selected := -1
 var creature_slots := false
 var combined_backpack:=false
+var continuous_backpack:=false
 var overview: BackpackOverview
 var loot_window: LootWindow
 var loot_placement: int=LootPlacement.DOCKED:
@@ -49,6 +52,8 @@ var container_repository
 var container_title: Label
 var container_page: Label
 var container_controls: Dictionary = {}
+var take_all_controls: TakeAllControls
+var take_all_view: Array = []
 var notice: Label
 var footer: Label
 var ac: Label
@@ -163,6 +168,10 @@ func _layout_backpack_search() -> void:
 	if backpack_search_row.get_parent() != parent:
 		backpack_search_row.reparent(parent, false)
 		if not frame_ready and not combined: title_bar.move_child(backpack_search_row, close_button.get_index())
+	if combined:
+		var last := parent.get_child_count() - 1
+		var search_index := last - 1 if overview.continuous_layout else last
+		if backpack_search_row.get_index() != search_index: parent.move_child(backpack_search_row, search_index)
 	if frame_ready:
 		if backpack_search_stock_heading_width < 0.0:
 			backpack_search_stock_heading_width = heading.size.x
@@ -201,7 +210,9 @@ func _jump_to_backpack_match() -> void:
 			break
 	var target: Dictionary = backpack_search_results[index]
 	backpack_search_selected = int(target.id)
-	if not has_combined_view() and int(target.page) != int(state.get("page", -1)):
+	if has_continuous_view():
+		overview.reveal_backpack_page(int(target.page), buttons.get(backpack_search_selected))
+	elif not has_combined_view() and int(target.page) != int(state.get("page", -1)):
 		_request_page(int(target.page))
 	_apply_backpack_search_style()
 
@@ -227,7 +238,7 @@ func _apply_backpack_search_style() -> void:
 		tab.tooltip_text = "Backpack page %d" % (index + 1)
 		if active: tab.tooltip_text += " (%s matches)" % amount
 		if is_instance_valid(overview):
-			overview.page_labels[index].text = "Page %d" % (index + 1) + (" (%s)" % amount if active else "")
+			overview.set_page_caption(index, amount if active else "")
 	backpack_search_status.visible = active
 	if active:
 		backpack_search_status.text = "%d+" % backpack_search_results.size() if confirmed < 6 else str(backpack_search_results.size())
@@ -280,6 +291,10 @@ func setup(storage: String = "user://native-menu-layout.cfg",window_key: String=
 	container_repository.custom_minimum_size = Vector2(280, 200)
 	container_repository.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	container_box.add_child(container_repository)
+	take_all_controls = TakeAllControls.new()
+	container_box.add_child(take_all_controls)
+	take_all_controls.setup()
+	take_all_controls.requested.connect(request_take_all)
 	container_box.hide()
 	var row := HBoxContainer.new()
 	content.add_child(row)
@@ -340,6 +355,7 @@ func reset() -> void:
 	examine_mode=false
 	blocked_container_serial = -1
 	blocked_store_generation = -1
+	if is_instance_valid(take_all_controls): update_take_all_controls(false, false, false, "")
 	if is_instance_valid(store_panel): store_panel.reset()
 	state.clear(); items.clear(); textures.clear(); buttons.clear()
 	retire_scene_icons()
@@ -364,7 +380,17 @@ func wipe(node: Node) -> void:
 		child.queue_free()
 
 func has_combined_view() -> bool:
-	return combined_backpack and view_id>=0 and state.get("combinedBackpack",false)
+	return (combined_backpack or continuous_backpack) and view_id>=0 and state.get("combinedBackpack",false)
+
+func has_continuous_view() -> bool:
+	return has_combined_view() and state.get("continuousBackpack", false) and is_instance_valid(overview) and overview.continuous_layout
+
+func continuous_visible_pages() -> int:
+	return overview.visible_backpack_pages if has_continuous_view() else 1
+
+func cycle_continuous_page(direction: int) -> void:
+	if has_continuous_view():
+		overview.reveal_backpack_page(posmod(overview.first_visible_backpack_page() + direction, 6))
 
 func can_retain_backpack() -> bool:
 	return retain_backpack_on_close and visible and view_id >= 0 and scene_icon_sealed \
@@ -444,7 +470,11 @@ func receive(message: Dictionary) -> void:
 			reset()
 			blocked_container_serial = serial
 			blocked_store_generation = store_generation
-		"inventory-notice": notice.text = str(message.text)
+		"inventory-notice":
+			notice.text = str(message.text)
+			if has_continuous_view():
+				notice.visible = not notice.text.is_empty()
+				_refit_continuous_overview()
 		"inventory-view":
 			if not wanted:
 				var store: Dictionary = message.get("store", {})
@@ -460,6 +490,10 @@ func receive(message: Dictionary) -> void:
 			if not drag.is_empty() and not retain_drag: cancel_item_drag()
 			var selected_item: int = int(items[selected].itemId) if items.has(selected) else -1
 			view_id = int(message.viewId)
+			var old_container: Dictionary = state.get("container", {})
+			var new_container: Dictionary = message.get("container", {})
+			if old_container.get("serial") != new_container.get("serial") or old_container.get("ownerId") != new_container.get("ownerId"):
+				update_take_all_controls(false, false, false, "")
 			state = message.duplicate(true)
 			items.clear(); textures.clear()
 			# Keep the last complete icon image and its model instances while the
@@ -494,6 +528,15 @@ func _resize_overview() -> void:
 	_clamp()
 	if scene_icon_backend_selected: sync_scene_icon_host()
 
+func _refit_continuous_overview() -> void:
+	if not has_continuous_view(): return
+	overview.fit_grids(equipment.custom_minimum_size, loot_window, loot_placement)
+	for button in repository_controls.values():
+		var grid: Control = button.get_parent()
+		button.position = grid.item_position(button.row)
+		button.size = grid.item_size(button.row)
+	_resize_overview()
+
 func _set_overview(active: bool) -> void:
 	var frame_ready: bool=native_frame!=null and native_frame.layout_ready
 	if active:
@@ -502,6 +545,9 @@ func _set_overview(active: bool) -> void:
 			add_child(overview)
 			overview.setup(self)
 			overview.minimum_size_changed.connect(_resize_overview)
+			overview.backpack_scrolled.connect(_sync_backpack_scroll_icons)
+		overview.set_continuous_layout(bool(state.get("continuousBackpack", false)))
+		if overview.continuous_layout: _prepare_backpack_scroll_icon_host()
 		window_column.hide()
 		if frame_ready: native_frame.stage.hide()
 		if equipment.get_parent()!=overview.equipment_host: equipment.reparent(overview.equipment_host,false)
@@ -553,6 +599,10 @@ func render() -> void:
 		native_equipment.apply_label()
 	var opened := int(container.get("ownerId", 2130706432)) != 2130706432
 	_sync_loot_window(show_overview,opened,container)
+	if show_overview and overview.continuous_layout:
+		notice.hide()
+	elif native_frame == null or not native_frame.layout_ready:
+		notice.show()
 	if show_overview: overview.fit_grids(equipment.custom_minimum_size,loot_window,loot_placement)
 	container_box.visible = opened and not show_overview
 	var store: Dictionary = state.get("store", {})
@@ -605,7 +655,14 @@ func render() -> void:
 		var item: Dictionary=visible_rows.get(id,{})
 		var target=destinations.get(id)
 		var button: Control=repository_controls[id]
-		if not item.is_empty() and button.get_parent()==target and button.position.is_equal_approx(target.item_position(item)) and button.size.is_equal_approx(target.item_size(item)): continue
+		if not item.is_empty() and button.get_parent()==target:
+			var next_position: Vector2 = target.item_position(item)
+			var next_size: Vector2 = target.item_size(item)
+			if button.position.is_equal_approx(next_position) and button.size.is_equal_approx(next_size): continue
+			if show_overview:
+				button.position = next_position
+				button.size = next_size
+				continue
 		if buttons.get(id)==button: buttons.erase(id)
 		repository_controls.erase(id); button.get_parent().remove_child(button); button.queue_free()
 	for item in visible_rows.values():
@@ -642,19 +699,40 @@ func render() -> void:
 	_clamp()
 	if scene_icon_backend_selected: sync_scene_icon_host()
 
+func request_take_all() -> void:
+	var container: Dictionary = state.get("container", {})
+	request.emit({"kind":"inventory-take-all", "containerSerial":container.get("serial", -1), "targetId":container.get("ownerId", 2130706432)})
+
+func update_take_all_controls(shown: bool, available: bool, active: bool, status: String) -> void:
+	var next_view := [shown, available, active, status]
+	if take_all_view == next_view: return
+	take_all_view = next_view
+	take_all_controls.refresh(shown, available, active, status)
+	if is_instance_valid(loot_window): loot_window.take_all_controls.refresh(shown, available, active, status)
+
 func _sync_loot_window(combined: bool, opened: bool, container: Dictionary) -> void:
-	if not combined or (not opened and loot_placement!=LootPlacement.INLINE):
+	var continuous := combined and overview.continuous_layout
+	if not combined or (not opened and (continuous or loot_placement != LootPlacement.INLINE)):
 		if is_instance_valid(loot_window): loot_window.hide()
 		return
 	if not is_instance_valid(loot_window):
 		loot_window=LootWindow.new()
 		window_host.add_child(loot_window)
 		loot_window.setup(self,layout_storage)
+		loot_window.minimum_size_changed.connect(func():
+			if has_continuous_view() and loot_window.visible and overview.body.vertical:
+				_refit_continuous_overview())
+		if not take_all_view.is_empty():
+			loot_window.take_all_controls.callv("refresh", take_all_view)
 		_prepare_loot_icon_host()
 	var parent: Control=window_host
-	if loot_placement==LootPlacement.DOCKED: parent=overview.body
-	elif loot_placement==LootPlacement.INLINE: parent=overview.inline_loot_host
-	loot_window.attach(parent,loot_placement==LootPlacement.FLOATING)
+	if loot_placement == LootPlacement.DOCKED or (continuous and loot_placement == LootPlacement.INLINE):
+		parent = overview.body
+	elif loot_placement == LootPlacement.INLINE:
+		parent = overview.inline_loot_host
+	loot_window.attach(parent, loot_placement == LootPlacement.FLOATING)
+	loot_window.set_compact_layout(continuous)
+	loot_window.repository.cell_art = overview.cell_art if continuous else null
 	loot_window.refresh(container)
 	if not loot_window.visible:
 		loot_window.show()
@@ -714,15 +792,43 @@ func _prepare_store_icon_host() -> void:
 	store_panel.resized.connect(sync_scene_icon_host)
 	host.presented.connect(func(_revision): try_admit_scene_icons())
 
+func _prepare_backpack_scroll_icon_host() -> void:
+	if is_instance_valid(backpack_scroll_icon_host) or not scene_icon_backend_selected or not is_instance_valid(scene_icon_source): return
+	var host := SceneHost.new()
+	host.name = "BackpackScrollItemIconScene"
+	overview.scroll_icon_clip.add_child(host)
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not host.configure(scene_icon_source.pool):
+		scene_icon_failure = str(host.failure)
+		host.queue_free()
+		return
+	backpack_scroll_icon_host = host
+
+func _sync_backpack_scroll_icons() -> void:
+	if not has_continuous_view() or not is_instance_valid(backpack_scroll_icon_host): return
+	var host = backpack_scroll_icon_host
+	host.begin_batch()
+	for id in scene_icon_bindings:
+		if items.get(id, {}).get("channel", "") == "R": position_scene_icon(int(id))
+	host.end_batch()
+
+func _continuous_backpack_item_hidden(entry: int) -> bool:
+	if not has_continuous_view(): return false
+	var item: Dictionary = items.get(entry, {})
+	return item.get("channel", "") == "R" and not (int(overview.visible_backpack_pages) & (1 << (int(item.y) / 6)))
+
 func scene_icon_hosts() -> Array:
 	var hosts: Array=[]
 	if is_instance_valid(scene_host): hosts.append(scene_host)
+	if is_instance_valid(backpack_scroll_icon_host): hosts.append(backpack_scroll_icon_host)
 	if is_instance_valid(loot_window) and is_instance_valid(loot_window.icon_host): hosts.append(loot_window.icon_host)
 	if is_instance_valid(store_icon_host): hosts.append(store_icon_host)
 	return hosts
 
 func scene_icon_host_for(entry: int):
-	if items.get(entry,{}).get("channel","")=="M": return store_icon_host
+	var channel := str(items.get(entry, {}).get("channel", ""))
+	if channel == "M": return store_icon_host
+	if channel == "R" and has_continuous_view(): return backpack_scroll_icon_host
 	if is_instance_valid(loot_window) and buttons.has(entry) and buttons[entry].get_parent()==loot_window.repository: return loot_window.icon_host
 	return scene_host
 
@@ -744,7 +850,7 @@ func position_scene_icon(entry: int) -> bool:
 	if not buttons.has(entry) or not scene_icon_bindings.has(entry): return false
 	var host=scene_icon_host_for(entry)
 	if not is_instance_valid(host): return false
-	if _overview_equipment_hidden(entry):
+	if _overview_equipment_hidden(entry) or _continuous_backpack_item_hidden(entry):
 		host.unbind_slot(str(entry))
 		return true
 	var row: Dictionary=scene_icon_bindings[entry]
@@ -783,7 +889,7 @@ func try_admit_scene_icons() -> void:
 		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
 		return
 	for id in scene_icon_bindings:
-		if not buttons.has(id) or _overview_equipment_hidden(id): continue
+		if not buttons.has(id) or _overview_equipment_hidden(id) or _continuous_backpack_item_hidden(id): continue
 		var host=scene_icon_host_for(id)
 		if not is_instance_valid(host) or not host.binding_ready(str(id)):
 			if not visible: presentation_status.emit(&"waiting-for-icon-draw")
@@ -795,7 +901,7 @@ func try_admit_scene_icons() -> void:
 	if not has_combined_view(): show(); move_to_front()
 
 func _overview_equipment_hidden(entry: int) -> bool:
-	return is_instance_valid(overview) and overview.visible and not overview.equipment_toggle.button_pressed and buttons.has(entry) and buttons[entry].slot>0
+	return is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible and buttons.has(entry) and buttons[entry].slot>0
 
 func select_item(id: int) -> void:
 	if backpack_reopen_pending: return
@@ -828,6 +934,20 @@ func can_drop(data: Variant, slot: int) -> bool:
 	if state.get("store", {}).get("open", false) and slot != 0: return false
 	return not item.pending and (slot == 0 or (int(item.slotMask) & slot) != 0)
 
+static func stack_merge_available(source: Dictionary, target: Dictionary) -> bool:
+	var maximum := int(target.get("maxStack", 0))
+	var target_count := int(target.get("stack", 0))
+	return source.get("channel") == "R" and target.get("channel") == "R" \
+		and source.get("entryId") != target.get("entryId") \
+		and int(source.get("baseItem", -1)) >= 0 and source.get("baseItem") == target.get("baseItem") \
+		and maximum > 1 and int(source.get("stack", 0)) > 0 \
+		and target_count > 0 and target_count < maximum \
+		and not source.get("pending", false) and not target.get("pending", false)
+
+func can_merge_stack(data: Dictionary, target: Dictionary) -> bool:
+	return has_continuous_view() and not state.get("store", {}).get("open", false) \
+		and can_drop(data, 0) and stack_merge_available(items[int(data.entryId)], target)
+
 func can_shortcut(data: Dictionary) -> bool:
 	if not can_drop(data,0): return false
 	var item: Dictionary = items[int(data.entryId)]
@@ -847,6 +967,9 @@ func can_click_pickup() -> bool:
 
 func _input(event: InputEvent) -> void:
 	super._input(event)
+	if event is InputEventMouseButton and is_visible_in_tree() and has_continuous_view() and overview.scroll_held_item(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not click_pickup and not click_tab_pressed: return
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if not event.pressed:

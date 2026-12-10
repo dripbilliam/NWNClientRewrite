@@ -6,6 +6,7 @@ uniform vec3 polygon[255];
 uniform int vertex_count;
 uniform float half_height;
 uniform vec4 volume_color = vec4(0.0, 0.0, 1.0, 0.25);
+uniform int highlight_style = 0;
 
 float wedge(vec2 a, vec2 b) {
 	return a.x * b.y - a.y * b.x;
@@ -45,5 +46,25 @@ void fragment() {
 		discard;
 	}
 	ALBEDO = volume_color.rgb;
-	ALPHA = volume_color.a;
+	float opacity = volume_color.a;
+	if (highlight_style != 0) {
+		// Follow each authored polygon segment, including concave corners.
+		float distance_squared = 1e12;
+		for (int i = 0; i < vertex_count; i++) {
+			vec2 a = polygon[i].xz;
+			vec2 ab = polygon[(i + 1) % vertex_count].xz - a;
+			vec2 ap = surface.xz - a;
+			float t = clamp(dot(ap, ab) / max(dot(ab, ab), 0.000001), 0.0, 1.0);
+			vec2 separation = ap - t * ab;
+			distance_squared = min(distance_squared, dot(separation, separation));
+		}
+		float edge = sqrt(distance_squared);
+		float width = max(fwidth(surface.x) + fwidth(surface.z), 0.01);
+		if (highlight_style == 1) {
+			opacity *= 3.2 * (1.0 - smoothstep(0.16, 0.16 + width, edge));
+		} else {
+			opacity *= 0.35 + 1.65 * (1.0 - smoothstep(0.0, max(0.3, width), edge));
+		}
+	}
+	ALPHA = opacity;
 }

@@ -7,8 +7,12 @@ const RenderSettings=preload("res://systems/native_render_settings.gd")
 const StockOptions=preload("res://systems/native_stock_options.gd")
 const WindowSettings=preload("res://systems/native_window_settings.gd")
 const GraphicsStatistics=preload("res://systems/native_graphics_statistics.gd")
+const AreaAudioHandoff := preload("res://systems/native_render/area_audio_handoff.gd")
+const SoundOptions := preload("res://systems/native_data/sound_options.gd")
 const SessionTelemetry=preload("res://systems/native_session_telemetry.gd")
 const MainMenu=preload("res://systems/native_main_menu.gd")
+const ClientTools = preload("res://systems/native_portable_preferences.gd")
+const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd")
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
 const ParticleVisibility=preload("res://systems/native_render/particle_visibility.gd")
 const MaterialPrewarm=preload("res://systems/native_render/material_prewarm.gd")
@@ -28,6 +32,9 @@ var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
 var session_telemetry: SessionTelemetry
+var graphics_statistics: GraphicsStatistics
+var screenshot_canvas_visibility: Dictionary = {}
+var area_audio_handoff: AreaAudioHandoff
 var stock_options: StockOptions
 var pregame_pointer
 var camera_fov_binding=preload("res://systems/native_render/camera_fov_binding.gd").new()
@@ -43,6 +50,15 @@ var login_profiles
 var login_profiles_layer
 var window_settings
 var render_settings_layer: CanvasLayer
+var appearance_editor: Control
+var client_tools: ClientTools
+var last_remembered_hud_character := ""
+var development_assets: Node
+var development_watch_revision := 0
+var development_watch_directory := ""
+var development_watch_files: Dictionary = {}
+var development_assets_started := false
+var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$")
 var particle_visibility
 var material_prewarm
 var settings_at:=0
@@ -224,6 +240,8 @@ func stock_shader_quality_profile_supported() -> bool:
 	return not (arguments.has("--static-scenery=merged") or arguments.has("--static-scenery=batched") or arguments.has("--base-scenery-draw=merged"))
 
 func configure_stock_shader_quality_world(opening: Node3D) -> void:
+	opening.retain_development_tile_grass_sources = is_instance_valid(render_settings) and render_settings.development_assets_enabled
+	opening.recover_invalid_visuals = not is_instance_valid(render_settings) or render_settings.recover_invalid_visuals
 	if (StockShadowSessionView.renderer_supported(args) and native_clock_runtime != null
 			and native_clock_runtime.ready and native_clock_runtime.source.process_owned):
 		opening.configure_environment_shadows(true, true)
@@ -354,6 +372,20 @@ func set_stock_water_requested(enabled: bool) -> void:
 	if is_instance_valid(native_output):
 		native_output.set_stock_water_preview(enabled)
 
+func carry_area_audio_for_transition(owner: Node3D, next_generation: int) -> void:
+	if is_instance_valid(area_audio_handoff) and native_text_connection() != null:
+		area_audio_handoff.arm(owner.area_audio, next_generation)
+
+func configure_area_audio_transition(opening: Node3D) -> void:
+	if is_instance_valid(area_audio_handoff):
+		opening.set_meta("native_area_audio_handoff", area_audio_handoff)
+
+func apply_area_mix_preferences() -> void:
+	SoundOptions.configure_area_mix(render_settings.audio_crossfade_enabled, render_settings.audio_crossfade_duration,
+		render_settings.audio_ambience_gain, render_settings.audio_ducking_enabled, render_settings.audio_source_loudness_enabled)
+	var spatial: Dictionary = render_settings.spatial_audio_effects
+	SoundOptions.configure_spatial_mix(render_settings.spatial_audio_mode, spatial.distance, spatial.walls, spatial.reverb)
+
 func configure_stock_model_lod_world(opening: Node3D) -> void:
 	if is_instance_valid(render_settings) and render_settings.stock_model_lod_available:
 		opening.configure_stock_model_lod(render_settings.stock_model_lod_options)
@@ -384,6 +416,7 @@ func configure_spell_targeting_profile(source) -> void:
 
 func native_world_catalog_ready() -> void:
 	resource_override_catalog_ready = true
+	bind_development_assets()
 	for override in pending_resource_overrides:
 		apply_server_resource_override(override)
 	pending_resource_overrides.clear()
@@ -531,6 +564,7 @@ func configure_depth_of_field_profile(source) -> void:
 	render_settings.stock_values_changed.emit()
 
 func stock_depth_of_field_frame(optics: Dictionary) -> PackedFloat32Array:
+	if is_instance_valid(world_input) and world_input.detached_focus_enabled(): return PackedFloat32Array()
 	if closing or not is_instance_valid(world) or not entry_camera.anchored or not is_instance_valid(camera) \
 		or not is_instance_valid(controller) or controller.follow_state == null or controller.follow_state.state.get("position") == null:
 		return PackedFloat32Array()
@@ -548,10 +582,35 @@ func apply_keyhole_preferences() -> void:
 	keyhole_policy.configure(render_settings.keyhole_preferences)
 	if not keyhole_policy.active(): KeyholeShader.reset()
 
+const ARELITH_SKILL_WAIT_SECONDS := 3.0
+const ARELITH_SKILL_IDLE_SECONDS := 12.0
+const ARELITH_SKILL_MAX_ATTEMPTS := 3
+var arelith_door_skill_observer: Array = []
+var arelith_door_skill_read: Array = []
+var arelith_door_skill_attempts := 0
+var arelith_door_skill_recheck_pending := false
+var arelith_door_skill_idle: Timer
+
 func native_gameplay_ui_ready() -> void:
+	gameplay_ui.door_checks.configure(gameplay_ui.conversation, arelith_door_scope, arelith_door_target,
+		reopen_arelith_door, refresh_arelith_door_skills)
+	gameplay_ui.request.connect(observe_arelith_skill_owner)
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
 	gameplay_ui.inventory.set_backpack_search_enabled(render_settings.backpack_search_enabled)
+	gameplay_ui.inventory.set_continuous_backpack_enabled(render_settings.continuous_backpack_enabled)
+	gameplay_ui.inventory.set_take_all_enabled(render_settings.take_all_enabled)
+	apply_nui_scrolling()
+	render_settings.nearby_options.set_key_service(gameplay_ui.key_bindings,
+		func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
+	render_settings.target_options.set_key_service(gameplay_ui.key_bindings,
+		func(reference: int): return gameplay_ui.text.raw({"strRef": reference}))
+	apply_nearby_interaction_preferences()
+	apply_target_selection_preferences()
+	apply_drawer_customization_preferences()
+	apply_chat_enhancements()
+	apply_spellbook_enhancements()
+	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
@@ -559,6 +618,207 @@ func native_gameplay_ui_ready() -> void:
 	if not render_settings.keyhole_available: return
 	gameplay_ui.key_bindings.keyhole_toggle = toggle_keyhole
 	gameplay_ui.key_bindings.highlight_changed.connect(keyhole_policy.tooltip_edge)
+
+func current_character_profile() -> String:
+	if not is_instance_valid(character_lobby) or character_lobby.connection != session_connection:
+		return ""
+	var state: Dictionary = character_lobby.state
+	var endpoint: Variant = state.get("endpoint")
+	var account: Variant = state.get("previewAccountScope")
+	var selected: Variant = state.get("selected")
+	if not state.get("connected", false) or not endpoint is Dictionary:
+		return ""
+	if not account is String or account.is_empty() or not selected is String or selected.is_empty():
+		return ""
+	var address := str(endpoint.get("host", "")).strip_edges().to_lower()
+	var port := int(endpoint.get("port", 0))
+	if address.is_empty() or port <= 0:
+		return ""
+	return JSON.stringify([address, port, account, selected]).sha256_text()
+
+func arelith_door_character() -> String:
+	if not is_instance_valid(character_lobby) or character_lobby.connection != session_connection:
+		return ""
+	var state: Dictionary = character_lobby.state
+	var info: Dictionary = state.get("serverInfo", {})
+	var name := str(info.get("serverName", "")).strip_edges().to_lower()
+	if not state.get("connected", false) or (name != "arelith" and not name.begins_with("arelith - ")):
+		return ""
+	var selected := current_character_profile()
+	if not selected.is_empty():
+		return selected
+	var carried: Variant = state.get("portalCharacterProfile", "")
+	return carried if carried is String and carried.length() == 64 and carried.is_valid_hex_number() else ""
+
+func arelith_door_scope() -> Dictionary:
+	if not render_settings.arelith_door_checks_enabled or not is_instance_valid(gameplay_ui) \
+			or not gameplay_presentation_allowed() or not world.ready_for_control() \
+			or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or gameplay_ui.generation != epoch \
+			or gameplay_ui.controlled_id != world.controlled_id:
+		return {}
+	var character := arelith_door_character()
+	if character.is_empty():
+		return {}
+	render_settings.set_arelith_door_character(character)
+	var key := [session_connection, epoch, world.area_id, world.controlled_id]
+	var desktop = gameplay_ui.desktop
+	var self_skills: bool = desktop.sheet.wanted and desktop.sheet.page == 1 \
+		and desktop.current_sheet_target() == world.controlled_id
+	return {"key": key, "skill_stream_active": arelith_door_skill_read == key or self_skills,
+		"block_pick": render_settings.arelith_door_block_pick, "block_bash": render_settings.arelith_door_block_bash}
+
+func arelith_door_target(id: int) -> Array:
+	if id < 0 or not is_instance_valid(world):
+		return []
+	var door: Dictionary = world.desired.get(id, {}).get("object", {})
+	if int(door.get("objectType", -1)) != 10 or not Interaction.eligible(door, world.area_id):
+		return []
+	var lifetime: Array = ReentryLifetime.token(door)
+	return [id, lifetime] if lifetime[0][1] or lifetime[1][1] else []
+
+func reopen_arelith_door(key: Array, target: Array) -> void:
+	var current := arelith_door_scope()
+	if current.get("key", []) != key or gameplay_ui.conversation.opened \
+			or arelith_door_target(int(target[0])) != target or not enhancement_world_input_allowed():
+		return
+	var state: Dictionary = world.desired[target[0]].object.get("replicated", {})
+	var open_state := int(state.get("doorOpenState", {22: 0, 50: 1, 51: 2, 72: 3}.get(int(state.get("animation", -1)), -1)))
+	if open_state == 0:
+		world_action({"id": target[0], "entity": {"type": 10}})
+
+func arelith_skill_command(key: Array, opened: bool) -> void:
+	send({"kind": "native-panel", "panel": "character", "open": opened, "page": 1,
+		"connection": key[0], "generation": key[1], "areaId": key[2], "targetId": key[3]})
+
+func set_arelith_skill_observation(key: Array, enabled: bool) -> void:
+	send({"kind": "arelith-door-skill-observation", "enabled": enabled, "connection": key[0],
+		"generation": key[1], "areaId": key[2], "actorId": key[3]})
+
+func arelith_skill_ui_busy() -> bool:
+	var desktop = gameplay_ui.desktop
+	return desktop.sheet.wanted or desktop.level_up.wanted or desktop.level_up.source_active
+
+func request_arelith_skills_page(key: Array) -> void:
+	arelith_door_skill_read = key.duplicate()
+	arelith_door_skill_attempts += 1
+	arelith_door_skill_recheck_pending = false
+	arelith_skill_command(key, true)
+
+func refresh_arelith_door_skills(key: Array, new_prompt: bool = false) -> bool:
+	var current := arelith_door_scope()
+	if current.get("key", []) != key:
+		return false
+	var new_owner := arelith_door_skill_observer != key
+	if new_owner:
+		arelith_door_skill_observer = key.duplicate()
+		arelith_door_skill_read = []
+	if new_owner or new_prompt:
+		arelith_door_skill_recheck_pending = true
+		arelith_door_skill_attempts = 0
+		set_arelith_skill_observation(key, true)
+	if not is_instance_valid(arelith_door_skill_idle):
+		arelith_door_skill_idle = Timer.new()
+		arelith_door_skill_idle.one_shot = true
+		gameplay_ui.add_child(arelith_door_skill_idle)
+		arelith_door_skill_idle.timeout.connect(arelith_skill_idle_timeout)
+	if arelith_door_skill_attempts == 0 and not arelith_skill_ui_busy():
+		request_arelith_skills_page(key)
+	var ready: bool = gameplay_ui.door_checks.has_confirmed_skills(current)
+	var waiting := arelith_door_skill_recheck_pending or not ready
+	arelith_door_skill_idle.start(ARELITH_SKILL_WAIT_SECONDS if waiting else ARELITH_SKILL_IDLE_SECONDS)
+	return true
+
+func arelith_skill_idle_timeout() -> void:
+	var key := arelith_door_skill_observer
+	if key.is_empty():
+		return
+	var current := arelith_door_scope()
+	if current.get("key", []) != key:
+		finish_arelith_skill_read()
+		return
+	if not gameplay_ui.conversation.opened or gameplay_ui.door_checks.actions.is_empty():
+		# Keep receiving skill deltas while the server finishes disarming the door.
+		var hold_ms: int = gameplay_ui.door_checks.disarm_skill_hold_ms(key)
+		if hold_ms > 0 and arelith_door_skill_read == key:
+			arelith_door_skill_idle.start(hold_ms / 1000.0)
+		else:
+			finish_arelith_skill_read()
+		return
+	var ready: bool = gameplay_ui.door_checks.has_confirmed_skills(current)
+	# Run a deferred recheck or retry an unanswered request when the normal UI is free.
+	if (arelith_door_skill_recheck_pending or not ready) \
+			and arelith_door_skill_attempts < ARELITH_SKILL_MAX_ATTEMPTS and not arelith_skill_ui_busy():
+		set_arelith_skill_observation(key, true)
+		request_arelith_skills_page(key)
+	var retryable := (arelith_door_skill_recheck_pending or not ready) \
+		and arelith_door_skill_attempts < ARELITH_SKILL_MAX_ATTEMPTS
+	arelith_door_skill_idle.start(ARELITH_SKILL_WAIT_SECONDS if retryable else ARELITH_SKILL_IDLE_SECONDS)
+
+func observe_arelith_skill_owner(message: Dictionary) -> void:
+	var key := arelith_door_skill_observer
+	if key.is_empty():
+		return
+	var sheet_request: bool = message.get("kind") == "native-panel" and message.get("panel") == "character"
+	if not sheet_request and message.get("kind") != "native-level-up":
+		return
+	# The ordinary request already owns the server's next sheet selection.
+	# Release our lease without sending a second close over that request.
+	arelith_door_skill_read = []
+	arelith_door_skill_attempts = 0
+	if is_instance_valid(arelith_door_skill_idle) and gameplay_ui.conversation.opened:
+		arelith_door_skill_idle.start(ARELITH_SKILL_WAIT_SECONDS)
+	if not (sheet_request and message.get("open") == true and int(message.get("page", -1)) == 1 \
+			and int(message.get("targetId", -1)) == key[3]):
+		gameplay_ui.door_checks.invalidate_skills(key)
+
+func finish_arelith_skill_read() -> void:
+	var key := arelith_door_skill_read
+	arelith_door_skill_read = []
+	arelith_door_skill_attempts = 0
+	arelith_door_skill_recheck_pending = false
+	if is_instance_valid(arelith_door_skill_idle):
+		arelith_door_skill_idle.stop()
+	if key.is_empty() or not is_instance_valid(world) or not is_instance_valid(gameplay_ui) \
+			or [session_connection, epoch, world.area_id, world.controlled_id] != key:
+		return
+	var desktop = gameplay_ui.desktop
+	if not desktop.sheet.wanted and not desktop.level_up.wanted and not desktop.level_up.source_active:
+		arelith_skill_command(key, false)
+	gameplay_ui.door_checks.invalidate_skills(key)
+
+func arelith_door_option_changed(enabled: bool) -> void:
+	if not is_instance_valid(gameplay_ui):
+		return
+	if enabled:
+		render_settings.set_arelith_door_character(arelith_door_character())
+		return
+	if not arelith_door_skill_observer.is_empty():
+		var key := arelith_door_skill_observer
+		arelith_door_skill_observer = []
+		set_arelith_skill_observation(key, false)
+	finish_arelith_skill_read()
+	gameplay_ui.door_checks.deactivate()
+
+func apply_drawer_customization_preferences() -> void:
+	if not is_instance_valid(gameplay_ui):
+		return
+	var enabled: bool = render_settings.context_drawer_customization_enabled
+	gameplay_ui.set_drawer_customization(enabled, render_settings.context_drawer_hover_enabled,
+		current_character_profile() if enabled else "")
+
+func apply_chat_enhancements() -> void:
+	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.chat_skin): return
+	var enabled: bool = render_settings.chat_enhancements_enabled
+	gameplay_ui.chat_skin.set_chat_enhancement(enabled, current_character_profile() if enabled else "")
+
+func apply_spellbook_enhancements() -> void:
+	if not is_instance_valid(gameplay_ui) or not is_instance_valid(gameplay_ui.desktop.book): return
+	var enabled: bool = render_settings.spellbook_enhancements_enabled
+	gameplay_ui.desktop.book.set_spellbook_enhancements_enabled(enabled)
+	gameplay_ui.desktop.book.set_spellbook_loadout_identity(current_character_profile() if enabled else "")
+	gameplay_ui.desktop.set_quickcast_enabled(render_settings.quickcast_enabled)
+	gameplay_ui.desktop.set_quickcast_identity(current_character_profile() if render_settings.quickcast_enabled else "")
+	gameplay_ui.desktop.set_quickcast_target_compatibility(render_settings.quickcast_target_hints)
 
 func apply_quickbar_layout(banks: int, side_by_side: bool) -> void:
 	if not is_instance_valid(gameplay_ui): return
@@ -713,6 +973,8 @@ func _configure_native_scene_visibility() -> void:
 	})
 
 func native_scene_retiring(owner: Node3D) -> void:
+	if is_instance_valid(development_assets) and development_assets.world == owner:
+		development_assets.set_world(null)
 	if (is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend()
 		and native_output.world_ref != null and native_output.world_ref.get_ref() == owner):
 		native_output.clear_stock_ambient_occlusion()
@@ -880,6 +1142,7 @@ func raw_snapshot_context() -> Dictionary:
 func raw_snapshot_current(snapshot: Dictionary,context: Dictionary) -> bool:
 	return not closing and int(snapshot.get("connection",session_connection))==session_connection and session_connection!=cancelled_connection and int(snapshot.serial)==raw_serial and raw_snapshot_context()==context
 func keyboard_context() -> Dictionary:
+	if is_instance_valid(world_input) and world_input.is_detached_camera_active(): return {}
 	return {} if snapshot_transition_waiting() or (gameplay_ui is GameplayUi and gameplay_ui.playing_options_active) else super.keyboard_context()
 func player_command(value: Dictionary) -> void:
 	if not snapshot_transition_waiting():super.player_command(value)
@@ -949,7 +1212,11 @@ func native_clock_post_receive()->void:
 	if closing:return
 	var phase_began := FrameProfile.begin()
 	var snapshot_ready := not snapshot_transition_waiting()
-	if native_clock_runtime!=null:native_clock_runtime.post_receive(snapshot_ready)
+	if native_clock_runtime!=null:
+		native_clock_runtime.post_receive(snapshot_ready)
+		if snapshot_ready and is_instance_valid(world) and world.has_animating_creature_departures():
+			var departure_timing: Dictionary=native_clock_runtime.reveal_timing() if native_clock_runtime.current_scope == [session_connection,epoch,world.area_id] else {}
+			world.advance_creature_animation_departures(departure_timing)
 	FrameProfile.finish("root_post_receive_clock_ms", phase_began)
 	if snapshot_ready and native_visibility_runtime!=null:
 		phase_began = FrameProfile.begin()
@@ -1111,6 +1378,25 @@ func native_hilite_colors() -> Dictionary:
 func native_hilite_channel_palette() -> Dictionary:
 	return render_settings.hilite_channel_palette() if is_instance_valid(render_settings) else {}
 
+func configure_world_highlights() -> void:
+	super.configure_world_highlights()
+	if is_instance_valid(render_settings):
+		registry.set_hilite_style(render_settings.hilite_style)
+		registry.set_hilite_transition_color(native_hilite_channel_palette().get(Registry.HighlightPalette.TRANSITION))
+
+func apply_hilite_channel_colors(colors: Dictionary) -> void:
+	if not is_instance_valid(registry): return
+	registry.set_hilite_channel_colors(colors.get(Registry.HighlightPalette.HOVER), colors.get(Registry.HighlightPalette.TAB))
+	registry.set_hilite_transition_color(colors.get(Registry.HighlightPalette.TRANSITION))
+
+func apply_hilite_style(style: String) -> void:
+	if is_instance_valid(registry): registry.set_hilite_style(style)
+
+func apply_reduced_flashes(enabled: bool) -> void:
+	if RenderingServer.get_rendering_device() == null: return
+	if is_instance_valid(gamma_controller): gamma_controller.set_reduced_flashes(enabled)
+	if is_instance_valid(native_output): native_output.set_reduced_flashes(enabled)
+
 func native_can_click_self() -> bool:
 	return is_instance_valid(render_settings) and render_settings.can_click_self
 func native_loadscreen_hints_in_chatlog() -> bool:
@@ -1203,11 +1489,12 @@ func publish_game_object_cache_bits(bits: int) -> void:
 	if closing or not authenticated or args.get("offline-replay", "") == "true" or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED: return
 	send({"kind":"game-object-cache-config", "gameObjectCacheBits":bits})
 
-func update_local_server_option_scope(state: Dictionary) -> void:
-	var endpoint: Variant = state.get("endpoint")
+func is_loopback_endpoint(endpoint: Variant) -> bool:
 	var host_name := str(endpoint.get("host", "")).to_lower() if endpoint is Dictionary else ""
-	var local := host_name in ["localhost", "::1"] or (host_name.is_valid_ip_address() and host_name.begins_with("127."))
-	var editable: bool = state.get("canJoin") == true or (state.get("connected") == true and local)
+	return host_name in ["localhost", "::1"] or (host_name.is_valid_ip_address() and host_name.begins_with("127."))
+
+func update_local_server_option_scope(state: Dictionary) -> void:
+	var editable: bool = state.get("canJoin") == true or (state.get("connected") == true and is_loopback_endpoint(state.get("endpoint")))
 	render_settings.set_local_server_options_editable(editable and args.get("offline-replay", "") != "true")
 
 func configure_sqlite_trace_support(sources: Dictionary) -> void:
@@ -1306,7 +1593,7 @@ func accept_connection(message: Dictionary) -> bool:
 			fail("Native protocol connection advanced without a lobby/reset boundary"); return false
 		reset_session(); session_connection=incoming; cancelled_connection=-1
 		if is_instance_valid(server_browser): server_browser.connection=incoming
-	if incoming==cancelled_connection and str(message.get("kind","")) not in ["lobby","session-reset","notice","browser-open","browser-view","browser-closed","browser-notice","browser-profile-result","login-profiles-view","login-profiles-notice","stock-player-name-result","finish","finish-ack"]:
+	if incoming==cancelled_connection and str(message.get("kind","")) not in ["lobby","session-reset","notice","browser-open","browser-view","browser-closed","browser-notice","browser-profile-result","login-profiles-view","login-profiles-notice","stock-player-name-result","mod-profiles-result","development-assets-watch-result","development-assets-changed","finish","finish-ack"]:
 		report.cancelled_session_messages=int(report.get("cancelled_session_messages",0))+1
 		return false
 	return true
@@ -1320,6 +1607,11 @@ func run() -> void:
 	if closing or host==null: return
 	catalog_retirement=WorldRetirement.new(); host.add_child(catalog_retirement)
 	root.title="NWN · Native Godot"
+	if DisplayServer.get_name() != "headless" and args.get("offline-replay", "") != "true":
+		var imported: Dictionary = preload("res://systems/native_data/portable_preferences.gd").activate_pending(
+			str(args.get("render-preferences", "user://native-options.cfg")),
+			str(args.get("menu-layout", "user://native-menu-layout.cfg")))
+		report.preference_transfer = {"ok": imported.get("ok", false), "applied": imported.get("applied", false)}
 	if args.get("recording","")=="true":
 		var banner_layer:=CanvasLayer.new(); banner_layer.layer=120; host.add_child(banner_layer)
 		var banner:=Label.new(); banner.text="RECORDING AREA LOADS · Quit through Main Menu when finished"; banner.position=Vector2(12,40); banner.add_theme_color_override("font_color",Color.YELLOW); banner.add_theme_color_override("font_outline_color",Color.BLACK); banner.add_theme_constant_override("outline_size",5); banner.mouse_filter=Control.MOUSE_FILTER_IGNORE; banner_layer.add_child(banner)
@@ -1331,6 +1623,10 @@ func run() -> void:
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
 	loading_screen.set_show_world_while_loading(render_settings.show_world_while_loading)
+	area_audio_handoff = AreaAudioHandoff.new()
+	host.add_child(area_audio_handoff)
+	apply_area_mix_preferences()
+	render_settings.area_mix_changed.connect(apply_area_mix_preferences)
 	render_settings.show_world_while_loading_changed.connect(loading_screen.set_show_world_while_loading)
 	bind_stock_process_clock_preferences()
 	start_stock_general_work()
@@ -1384,6 +1680,9 @@ func run() -> void:
 	render_settings.camera_wheel_sensitivity_changed.connect(set_camera_wheel_sensitivity)
 	for field in render_settings.camera_limits: set_camera_limit(field,render_settings.camera_limits[field])
 	render_settings.camera_limit_changed.connect(set_camera_limit)
+	render_settings.camera_profiles_changed.connect(apply_camera_profiles)
+	render_settings.nearby_interaction_changed.connect(apply_nearby_interaction_preferences)
+	render_settings.target_selection_changed.connect(apply_target_selection_preferences)
 	set_dialog_zoom(render_settings.dialog_zoom)
 	render_settings.dialog_zoom_changed.connect(set_dialog_zoom)
 	invert_shift_walk=render_settings.invert_shift_walk
@@ -1396,7 +1695,7 @@ func run() -> void:
 	window_settings.changed.connect(publish_ui_scale)
 	window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
-	var graphics_statistics:=GraphicsStatistics.new()
+	graphics_statistics=GraphicsStatistics.new()
 	host.add_child(graphics_statistics)
 	graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
 	graphics_statistics.set_enabled(render_settings.graphics_statistics_enabled)
@@ -1443,15 +1742,18 @@ func run() -> void:
 	camera_fov_binding.configure(render_settings)
 	if not gamma_controller.bind_settings(render_settings,args.has("native-gamma")):
 		fail("Native gamma settings binding is unavailable"); return
+	if RenderingServer.get_rendering_device() == null:
+		render_settings.disable_reduced_flash_control()
+	else:
+		apply_reduced_flashes(render_settings.reduced_flash_enabled)
+		render_settings.reduced_flash_changed.connect(apply_reduced_flashes)
 	render_settings.particles_changed.connect(particle_visibility.set_enabled)
 	set_sky_boxes_enabled(render_settings.sky_boxes_enabled)
 	render_settings.sky_boxes_changed.connect(set_sky_boxes_enabled)
-	render_settings.particle_shadows_changed.connect(particle_visibility.set_shadows_enabled)
 	render_settings.show_blockers_changed.connect(func(enabled):
 		if is_instance_valid(world):world.set_show_blockers(enabled))
 	render_settings.creature_shadow_detail_changed.connect(func(value):
 		if native_visibility_runtime!=null:native_visibility_runtime.shadow_detail_changed(value))
-	render_settings.particle_collision_changed.connect(particle_visibility.set_collision_enabled)
 	host.set_meta("native_gore",render_settings.gore)
 	render_settings.gore_changed.connect(func(value):host.set_meta("native_gore",value))
 	render_pool.set_creature_environment_mapping(render_settings.creature_environment_mapping)
@@ -1473,9 +1775,8 @@ func run() -> void:
 		if is_instance_valid(registry): registry.set_hilite_glow(enabled))
 	render_settings.hilite_color_changed.connect(func(role, color):
 		if is_instance_valid(registry): registry.set_hilite_color(role,color))
-	render_settings.hilite_channel_colors_changed.connect(func(colors):
-		if is_instance_valid(registry):
-			registry.set_hilite_channel_colors(colors.get(Registry.HighlightPalette.HOVER), colors.get(Registry.HighlightPalette.TAB)))
+	render_settings.hilite_channel_colors_changed.connect(apply_hilite_channel_colors)
+	render_settings.hilite_style_changed.connect(apply_hilite_style)
 	render_settings.combat_feedback_changed.connect(func(values):
 		if is_instance_valid(gameplay_ui): gameplay_ui.apply_combat_feedback_preferences(values))
 	render_settings.creature_slots_changed.connect(func(on):
@@ -1490,6 +1791,12 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.ui.click_pickup=enabled)
 	render_settings.backpack_search_changed.connect(func(enabled: bool):
 		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.set_backpack_search_enabled(enabled))
+	render_settings.continuous_backpack_changed.connect(func(enabled: bool):
+		if not is_instance_valid(gameplay_ui): return
+		gameplay_ui.inventory.set_continuous_backpack_enabled(enabled)
+		gameplay_ui.stock_window_slots.request_refresh())
+	render_settings.take_all_changed.connect(func(enabled: bool):
+		if is_instance_valid(gameplay_ui): gameplay_ui.inventory.set_take_all_enabled(enabled))
 	render_settings.combined_backpack_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.inventory.ui.combined_backpack=enabled
@@ -1499,6 +1806,16 @@ func run() -> void:
 	render_settings.quickbar_layout_changed.connect(apply_quickbar_layout)
 	render_settings.drawer_context_menu_changed.connect(func(enabled):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_context_drawer_enabled(enabled))
+	render_settings.context_drawer_customization_changed.connect(apply_drawer_customization_preferences)
+	render_settings.arelith_door_checks_changed.connect(arelith_door_option_changed)
+	render_settings.arelith_door_character_rules_changed.connect(func(_pick: bool, _bash: bool):
+		if is_instance_valid(gameplay_ui):
+			gameplay_ui.door_checks.refresh_display())
+	render_settings.chat_enhancements_changed.connect(apply_chat_enhancements)
+	render_settings.spellbook_enhancements_changed.connect(apply_spellbook_enhancements)
+	render_settings.detached_camera_changed.connect(apply_detached_camera_preference)
+	render_settings.overhead_enhancements_changed.connect(apply_overhead_enhancements)
+	render_settings.nui_scrolling_changed.connect(apply_nui_scrolling)
 	render_settings.radial_preferences_changed.connect(func(value):
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_radial_preferences(value))
 	particle_visibility.set_enabled(render_settings.particles_enabled)
@@ -1516,7 +1833,9 @@ func run() -> void:
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	render_menu.client_theme_changed.connect(func(value):
 		if is_instance_valid(server_browser): server_browser.panel.theme=value
-		stock_options.stage_native_theme(value, render_menu.get_instance_id()))
+		if is_instance_valid(render_menu.pregame): render_menu.pregame.client_tools_button.theme = value
+		stock_options.stage_native_theme(value, render_menu.get_instance_id())
+		if render_settings.window_appearance.enabled: apply_window_appearance())
 	render_menu.window_settings=window_settings
 	if ticket.get("preworkSources") is Dictionary:
 		render_settings.movie_playback_available = preload("res://systems/native_movie_player.gd").supports_sources(installed_sources)
@@ -1524,6 +1843,7 @@ func run() -> void:
 			"moviesEnabled":render_settings.movies_enabled,"introMovieEnabled":render_settings.intro_movie_enabled},true)
 		render_menu.configure_pregame(pregame_sources,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_settings.sound_main_menu_theme,render_settings.startup_splash_enabled)
 		render_menu.pregame.stock_general_work=stock_general_work
+		render_menu.pregame.client_tools_requested.connect(open_client_tools)
 		render_menu.pregame.source_ready.connect(configure_pregame_pointer)
 		render_menu.pregame.source_ready.connect(func(_painter, text, source, _cache):
 			stock_options.localize_stock_captions(text)
@@ -1561,6 +1881,9 @@ func run() -> void:
 	server_browser.login_profiles_requested.connect(open_login_profiles)
 	render_settings.login_profiles_requested.connect(open_login_profiles)
 	render_settings.chat_settings_requested.connect(open_chat_settings)
+	render_settings.development_assets_changed.connect(request_development_watch)
+	render_settings.window_appearance_requested.connect(open_window_appearance)
+	render_settings.window_appearance_changed.connect(apply_window_appearance)
 	if is_instance_valid(render_menu.pregame): render_menu.pregame.source_ready.connect(server_browser.configure_native.bind(render_menu.play_menu_click))
 	character_lobby=Lobby.new(); character_lobby.render_cloaks_query=native_render_cloaks_enabled; host.add_child(character_lobby)
 	character_lobby.dialog_font_options=chat_options
@@ -1605,6 +1928,103 @@ func open_pending_creation() -> void:
 	if not is_instance_valid(gameplay_ui):return
 	pending_creator.clear()
 	if gameplay_ui.creator.phase=="closed":gameplay_ui.creator.open(int(request.connection))
+func apply_window_appearance() -> void:
+	if is_instance_valid(render_menu) and is_instance_valid(render_menu.client_style):
+		render_menu.client_style.set_window_appearance(render_settings.window_appearance)
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.conversation_skin):
+		gameplay_ui.conversation_skin.set_dialogue_enhancements(render_settings.window_appearance)
+
+func request_development_watch() -> void:
+	development_watch_revision += 1
+	development_watch_directory = ""
+	development_watch_files.clear()
+	var directory: String = render_settings.development_assets_folder if render_settings.development_assets_enabled else ""
+	if is_instance_valid(development_assets):
+		if directory.is_empty(): development_assets.restore_installed()
+		else: development_assets.stop_reading()
+	if not authenticated or args.get("offline-replay", "") == "true": return
+	send({"kind": "development-assets-watch", "requestId": development_watch_revision, "directory": directory})
+
+func accept_development_watch(message: Dictionary) -> void:
+	if int(message.get("requestId", -1)) != development_watch_revision: return
+	if message.has("error"):
+		render_settings.set_development_assets_status(str(message.error))
+		return
+	development_watch_directory = str(message.get("directory", ""))
+	var files: Variant = message.get("files")
+	if files is Array:
+		for file in files:
+			if file is String and development_asset_names.search(file.to_lower()) != null:
+				development_watch_files[file] = true
+	if development_watch_directory.is_empty():
+		render_settings.set_development_assets_status("Choose a local asset folder." if render_settings.development_assets_enabled else "Development asset reload is off.")
+	else:
+		render_settings.set_development_assets_status("Watching " + development_watch_directory)
+		if resource_override_catalog_ready: bind_development_assets()
+
+func receive_development_assets(message: Dictionary) -> void:
+	if development_watch_directory.is_empty() or message.get("directory") != development_watch_directory: return
+	if message.has("error"):
+		render_settings.set_development_assets_status(str(message.error))
+		return
+	var files: Variant = message.get("files")
+	if files is Array:
+		for file in files:
+			if not file is String or development_asset_names.search(file.to_lower()) == null: continue
+			if FileAccess.file_exists(development_watch_directory.path_join(file)):
+				development_watch_files[file] = true
+			else:
+				development_watch_files.erase(file)
+	if is_instance_valid(development_assets): development_assets.receive(message)
+
+func bind_development_assets() -> void:
+	if development_watch_directory.is_empty(): return
+	if not is_instance_valid(development_assets):
+		development_assets = preload("res://systems/native_data/development_asset_reload.gd").new()
+		host.add_child(development_assets)
+		development_assets.status_changed.connect(render_settings.set_development_assets_status)
+	if development_assets.catalog != catalog or development_assets.directory.is_empty():
+		development_assets.configure(catalog, world, development_watch_directory, "", development_watch_files.keys())
+
+func open_client_tools() -> void:
+	var pregame = render_menu.pregame
+	if not is_instance_valid(pregame): return
+	if is_instance_valid(world) or not pregame.wanted or pregame.page != "client-tools":
+		pregame.return_client_tools()
+		return
+	if not is_instance_valid(client_tools):
+		client_tools = ClientTools.new()
+		client_tools.hide()
+		pregame.attach_client_tools(client_tools)
+		client_tools.setup(render_settings.preference_path,
+			str(args.get("menu-layout", "user://native-menu-layout.cfg")), render_settings)
+		client_tools.mods.request.connect(send)
+	client_tools.open_tools()
+
+func remember_hud_transfer_character() -> void:
+	var identity := current_character_profile()
+	if identity.is_empty() or identity == last_remembered_hud_character: return
+	var state: Dictionary = character_lobby.state
+	for choice: Dictionary in state.get("choices", []):
+		if choice.get("key") != state.get("selected"): continue
+		var label_text := str(choice.get("label", "")).strip_edges()
+		if label_text.is_empty(): return
+		var store := HudLayoutStore.new()
+		store.configure(str(args.get("menu-layout", "user://native-menu-layout.cfg")))
+		if store.remember_character(identity, label_text): last_remembered_hud_character = identity
+		return
+
+func open_window_appearance() -> void:
+	if not is_instance_valid(appearance_editor):
+		appearance_editor = preload("res://systems/native_appearance_editor.gd").new()
+		render_settings_layer.add_child(appearance_editor)
+		appearance_editor.setup(str(args.get("menu-layout", "user://native-menu-layout.cfg")))
+		appearance_editor.applied.connect(render_settings.set_window_appearance)
+		stock_options.visibility_changed.connect(func():
+			if not stock_options.is_visible_in_tree(): appearance_editor.hide())
+	appearance_editor.open_with(render_settings.window_appearance)
+	appearance_editor.move_to_front()
+
 func open_chat_settings() -> void:
 	var window=preload("res://systems/native_chat_options.gd").acquire(host.get_viewport(),str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	window.open_settings()
@@ -1633,6 +2053,7 @@ func open_startup_menu() -> void:
 	send({"kind":"main-menu-observed","ready":ready,"mainVisible":report.startup_menu.mainVisible,"browserHidden":report.startup_menu.browserHidden,"lobbyHidden":report.startup_menu.lobbyHidden,"runtimeFeatures":runtime_features_snapshot()})
 	if ready: print("NATIVE_STARTUP_MAIN_MENU_READY")
 func open_render_settings() -> void:
+	render_settings.set_arelith_door_character(arelith_door_character())
 	stock_options.open()
 func open_game_options() -> void:
 	if is_instance_valid(stock_options) and stock_options.visible:
@@ -1648,7 +2069,19 @@ func playing_options_changed(active: bool) -> void:
 	if not active and is_instance_valid(stock_options) and stock_options.visible: stock_options.request_cancel()
 func configure_camera_preferences() -> void:
 	super.configure_camera_preferences()
+	controller.set_camera_profile_suspended(camera_cutscene)
+	apply_camera_profiles()
+	camera_fov_binding.set_profile_controller(controller)
 	controller.set_gameplay_input_blocked(render_menu is MainMenu and render_menu.playing_options_active)
+
+func set_camera_cutscene(enabled: bool) -> void:
+	super.set_camera_cutscene(enabled)
+	if is_instance_valid(controller):
+		controller.set_camera_profile_suspended(enabled)
+
+func apply_camera_profiles() -> void:
+	if is_instance_valid(controller):
+		controller.set_camera_profiles(render_settings.camera_profiles_enabled, render_settings.camera_profiles)
 func open_entity_inspector() -> void:
 	if stock_options.visible:
 		stock_options.request_cancel()
@@ -1816,6 +2249,17 @@ func receive_profiled(message: Dictionary) -> void:
 		if authenticated: stock_general_work_bridge.receive(message,session_connection)
 		return
 	if not accept_connection(message): return
+	if message.get("kind") == "arelith-door-skills":
+		if is_instance_valid(gameplay_ui) and message.get("skills") is Array:
+			gameplay_ui.door_checks.observe_skills([session_connection, int(message.generation),
+				int(message.areaId), int(message.actorId)], message.skills)
+		return
+	if message.get("kind") == "chat-tell-notification-result":
+		if is_instance_valid(world) and int(message.get("generation", -1)) == epoch \
+				and int(message.get("areaId", -1)) == world.area_id and is_instance_valid(gameplay_ui) \
+				and is_instance_valid(gameplay_ui.chat_skin) and is_instance_valid(gameplay_ui.chat_skin.chat_enhancement):
+			gameplay_ui.chat_skin.chat_enhancement.resolve_tell_notice(int(message.get("requestId", -1)), message.get("shown") == true)
+		return
 	if message.get("kind") == "resource-override":
 		if message.get("operation") not in ["set", "clear"] or not message.get("source") is String:
 			return
@@ -1851,7 +2295,19 @@ func receive_profiled(message: Dictionary) -> void:
 		var event: Variant=message.get("event")
 		if context is Dictionary and event is Dictionary and event.get("type")=="accepted-lifecycle":
 			var next_generation: Variant=context.get("generation");var next_area: Variant=context.get("areaId")
-			if preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_generation,0,4294967295) and preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_area,0,4294967295) and next_generation>=epoch:native_visibility_lifecycle(event)
+			if preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_generation,0,4294967295) and preload("res://systems/native_data/native_tile_visibility.gd")._integer(next_area,0,4294967295) and next_generation>=epoch:
+				var scoped_animation: bool = next_generation==epoch and is_instance_valid(world) and next_area==world.area_id \
+					and native_clock_runtime!=null and world.motion.stock_gait_presentation
+				var operation: String = event.get("operation","")
+				if scoped_animation and operation=="remove":
+					# Sample the old disclosure before the lifecycle handler
+					# clears the creature fields needed to prove a fade to zero.
+					var id := int(event.get("objectId",-1))
+					var stable: bool=native_visibility_runtime!=null and native_visibility_runtime.can_seed_creature_departure(id,world.instances.get(id))
+					world.observe_animating_creature_removal(event,session_connection,native_clock_runtime.reveal_timing(),stable)
+				native_visibility_lifecycle(event)
+				if scoped_animation and operation=="create":
+					world.observe_animating_creature_add(event,session_connection,native_clock_runtime.reveal_timing())
 		if native_clock_runtime!=null:native_clock_runtime.receive(message)
 		return
 	if message.get("kind") == "raw-creature-reentry":
@@ -1959,6 +2415,8 @@ func receive_profiled(message: Dictionary) -> void:
 			run_optional_live_probe("res://tests/native_creation_live_probe.gd")
 		"native-creation-result":
 			if is_instance_valid(gameplay_ui): gameplay_ui.creator.result(message)
+		"nearby-interaction-result":
+			if is_instance_valid(world_input): world_input.receive_nearby_result(message)
 		"probe-level-source":
 			if args.get("level-source-check","")!="true":return
 			run_optional_live_probe("res://tests/native_live_level_up_source_probe.gd")
@@ -2016,9 +2474,18 @@ func receive_profiled(message: Dictionary) -> void:
 		"browser-open":
 			character_lobby.panel.hide(); server_browser.open()
 		"main-menu-open":
+			if not development_assets_started:
+				development_assets_started = true
+				if render_settings.development_assets_enabled: request_development_watch()
 			open_startup_menu()
+		"development-assets-watch-result":
+			accept_development_watch(message)
+		"development-assets-changed":
+			receive_development_assets(message)
 		"login-profiles-view","login-profiles-notice":
 			if is_instance_valid(login_profiles): login_profiles.receive(message)
+		"mod-profiles-result":
+			if is_instance_valid(client_tools): client_tools.mods.receive(message)
 		"stock-player-name-result":
 			if is_instance_valid(stock_options): stock_options.receive_player_name(message)
 		"probe-native-admission":
@@ -2037,6 +2504,13 @@ func receive_profiled(message: Dictionary) -> void:
 			var phase:=str(message.state.get("phase",""))
 			if session_connection==cancelled_connection and phase not in ["disconnecting","closed","menu"]: return
 			session_connection=int(message.connection); character_lobby.apply_state(message)
+			if render_settings.context_drawer_customization_enabled:
+				apply_drawer_customization_preferences()
+			if render_settings.chat_enhancements_enabled:
+				apply_chat_enhancements()
+			if render_settings.spellbook_enhancements_enabled or render_settings.quickcast_enabled:
+				apply_spellbook_enhancements()
+			if phase == "playing": remember_hud_transfer_character()
 			update_local_server_option_scope(message.state)
 			if not pending_creator.is_empty() and not creation_entry_current(int(pending_creator.connection)):pending_creator.clear()
 			render_menu.observe_lobby(message.state)
@@ -2256,6 +2730,13 @@ func clear_server_audio() -> void:
 		server_audio_streams.queue_free()
 		server_audio_streams=null
 func reset_session() -> void:
+	if is_instance_valid(arelith_door_skill_idle): arelith_door_skill_idle.stop()
+	arelith_door_skill_idle = null
+	arelith_door_skill_observer = []
+	arelith_door_skill_read = []
+	arelith_door_skill_attempts = 0
+	arelith_door_skill_recheck_pending = false
+	if is_instance_valid(area_audio_handoff): area_audio_handoff.clear()
 	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	_actor_reentries.clear()
 	_actor_reentry_positions.clear()
@@ -2274,6 +2755,7 @@ func reset_session() -> void:
 	clear_camera_constraints()
 	cancel_snapshot_preparation()
 	camera_fov_binding.unbind()
+	if is_instance_valid(development_assets): development_assets.close()
 	if native_visibility_runtime!=null:
 		report.native_scene_visibility=native_visibility_runtime.snapshot()
 		native_visibility_runtime.cleanup_connection()
@@ -2310,6 +2792,9 @@ func reset_session() -> void:
 		world_retirement.retire(world)
 	for owner in [environment,keyboard,world_input,hud,registry,gameplay_ui]:
 		if is_instance_valid(owner): owner.queue_free()
+	if is_instance_valid(render_settings):
+		render_settings.nearby_options.set_key_service(null)
+		render_settings.target_options.set_key_service(null)
 	world=null; environment=null; keyboard=null; world_input=null; hud=null; registry=null; transition_targets=null; gameplay_ui=null; catalog_loader=null
 	catalog=Catalog.new(); initialized=false; catalog_loading=false; epoch=-1; acknowledged=-1; previous=0
 	initial_controlled=null; maximum_distance=0.0; observed_at=0; presentation_stats={}; stats_at=0; walkmesh_registered=false
@@ -2320,6 +2805,7 @@ func reset_session() -> void:
 	label.text="Native renderer · choose a server or character"
 func application_exit_policy() -> bool: return true
 func shutdown() -> void:
+	if is_instance_valid(area_audio_handoff): area_audio_handoff.clear()
 	if is_instance_valid(session_telemetry): session_telemetry.set_scope(0, -1)
 	stock_general_work_bridge.close()
 	cancel_snapshot_preparation()
@@ -2340,6 +2826,7 @@ func shutdown() -> void:
 		native_output.clear_stock_ambient_occlusion()
 	clear_server_audio()
 	camera_fov_binding.close()
+	if is_instance_valid(development_assets): development_assets.close()
 	save_last_seen_appearance()
 	if is_instance_valid(lobby_pages_probe): lobby_pages_probe.stop()
 	if is_instance_valid(local_delete_probe): local_delete_probe.stop()
@@ -2359,6 +2846,120 @@ func shutdown() -> void:
 	# The base shutdown closes gameplay UI before its first await. Release only
 	# this server catalog; the independent pregame catalog closed above.
 	if catalog!=null and catalog.has_method("release_ui_assets"): catalog.release_ui_assets()
+func configure_world_input() -> void:
+	if not is_instance_valid(world_input): return
+	if is_instance_valid(development_assets) and development_assets.catalog == catalog:
+		development_assets.set_world(world)
+	world_input.extra_pointer_block = native_pointer_blocked
+	if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio) and is_instance_valid(controller):
+		world.effects.world_audio.listener_view = controller.listener_view_transform
+	if not world_input.has_meta("enhancement_input_configured"):
+		world_input.set_meta("enhancement_input_configured", true)
+		world_input.configure_nearby_interaction(nearby_interaction_context, nearby_interaction_object)
+		world_input.configure_target_selection(target_selection_context, nearby_interaction_object, gameplay_ui.controls,
+			gameplay_ui.desktop.art, gameplay_ui.text, str(args.get("menu-layout", "user://native-menu-layout.cfg")),
+			target_selection_sight_clear)
+		gameplay_ui.desktop.quickcast.target_selection_query = world_input.queue_target_quickcast
+		world_input.configure_detached_camera(detached_camera_context, detached_camera_changed, set_detached_hud_hidden)
+		apply_nearby_interaction_preferences()
+		apply_target_selection_preferences()
+		apply_detached_camera_preference(render_settings.detached_camera_enabled)
+		apply_overhead_enhancements()
+
+func apply_overhead_enhancements() -> void:
+	if not is_instance_valid(hud): return
+	hud.set_overhead_enhancements(render_settings.overhead_enhancements.merged(
+		{"enabled": render_settings.overhead_enhancements_enabled}, true))
+
+func apply_detached_camera_preference(enabled: bool) -> void:
+	if is_instance_valid(world_input): world_input.set_detached_camera_enabled(enabled)
+
+func detached_camera_changed(active: bool) -> void:
+	if active and is_instance_valid(keyboard): keyboard.stop()
+
+func set_detached_hud_hidden(hidden: bool) -> void:
+	if is_instance_valid(gameplay_ui): gameplay_ui.set_screenshot_gui_hidden(hidden)
+	if hidden:
+		for canvas in [hud, graphics_statistics, session_telemetry, label]:
+			if is_instance_valid(canvas) and not screenshot_canvas_visibility.has(canvas):
+				screenshot_canvas_visibility[canvas] = canvas.visible
+				canvas.hide()
+	else:
+		for canvas in screenshot_canvas_visibility:
+			if is_instance_valid(canvas): canvas.visible = screenshot_canvas_visibility[canvas]
+		screenshot_canvas_visibility.clear()
+
+func detached_camera_context() -> Dictionary:
+	if not enhancement_world_input_allowed() or args.get("offline-replay", "") == "true": return {}
+	if not is_instance_valid(character_lobby) or character_lobby.connection != session_connection: return {}
+	var state: Dictionary = character_lobby.state
+	if not state.get("connected", false): return {}
+	var current: Variant = world.motion.objects.get(world.controlled_id)
+	if not current is Dictionary or not current.get("position") is Vector3: return {}
+	var position: Vector3 = current.position
+	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
+		"anchor": Vector3(position.x, position.z, -position.y)}
+
+func apply_target_selection_preferences() -> void:
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
+		gameplay_ui.key_bindings.set_target_shortcut_advisory(render_settings.target_selection_enabled,
+			render_settings.target_selection)
+	if is_instance_valid(world_input):
+		world_input.set_target_selection(render_settings.target_selection_enabled, render_settings.target_selection)
+
+func target_selection_context() -> Dictionary:
+	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control() \
+			or snapshot_transition_waiting(): return {}
+	var position: Variant = gameplay_ui.spell_target_origin()
+	if not position is Vector3: return {}
+	var input_allowed: bool = not camera_cutscene and not gameplay_ui.playing_options_active \
+		and not gameplay_ui.modal_order.has_live_top()
+	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
+		"area_id": world.area_id, "actor_id": world.controlled_id, "position": position,
+		"input_allowed": input_allowed, "camera_allowed": input_allowed and gameplay_ui.desktop.target.is_empty()}
+
+func target_selection_sight_clear(from: Vector3, to: Vector3) -> bool:
+	if not is_instance_valid(controller) or not controller.CameraSceneQuery.available(world): return false
+	var query: Callable = controller.camera_obstruction_query.bind_query(world)
+	return query.call([from.x, -from.z, from.y], [to.x, -to.z, to.y]) == null
+
+func apply_nui_scrolling() -> void:
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.nui):
+		gameplay_ui.nui.set_nui_scrolling(render_settings.nui_smooth_scroll, render_settings.nui_visible_rows,
+			render_settings.nui_clear_scrollbars)
+
+func apply_nearby_interaction_preferences() -> void:
+	var settings: Dictionary = render_settings.nearby_interaction
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.key_bindings):
+		gameplay_ui.key_bindings.set_nearby_shortcut_advisory(render_settings.nearby_interaction_enabled, settings)
+	if not is_instance_valid(world_input): return
+	world_input.set_nearby_interaction(render_settings.nearby_interaction_enabled, settings.use,
+		settings.cycle, settings.radius, [settings.preferred], settings.feedback)
+
+func enhancement_world_input_allowed() -> bool:
+	if not is_instance_valid(gameplay_ui) or not gameplay_presentation_allowed() or not world.ready_for_control():
+		return false
+	if camera_cutscene or snapshot_transition_waiting() or gameplay_ui.playing_options_active:
+		return false
+	if gameplay_ui.modal_order.has_live_top() or not gameplay_ui.desktop.target.is_empty():
+		return false
+	return gameplay_ui.inventory.ui.active_item_drag().is_empty() \
+		and gameplay_ui.inventory_windows.alternate.ui.active_item_drag().is_empty()
+
+func nearby_interaction_context() -> Dictionary:
+	if not enhancement_world_input_allowed(): return {}
+	var position: Variant = gameplay_ui.spell_target_origin()
+	if not position is Vector3: return {}
+	return {"scope": [session_connection, epoch, world.area_id, world.controlled_id],
+		"area_id": world.area_id, "actor_id": world.controlled_id, "position": position}
+
+func nearby_interaction_object(id: int) -> Dictionary:
+	if not is_instance_valid(world): return {}
+	var object: Dictionary = world.desired.get(id, {}).get("object", {})
+	if object.is_empty() and is_instance_valid(transition_targets):
+		return transition_targets.objects.get(id, {})
+	return object
+
 func native_pointer_blocked(point: Vector2) -> bool:
 	if closing or snapshot_transition_waiting() or not is_instance_valid(world): return true
 	if is_instance_valid(stock_debug_selector) and stock_debug_selector.blocks_pointer(point): return true
@@ -2594,7 +3195,7 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			if is_instance_valid(gameplay_ui):refresh_entry_menu_scope(render_menu,[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
 			entry_snapshot_tail_next(state,tail,"pointer")
 		"pointer":
-			if is_instance_valid(world_input):world_input.extra_pointer_block=native_pointer_blocked
+			configure_world_input()
 			entry_snapshot_tail_next(state,tail,"send_ack")
 		"send_ack":
 			creation_trace("raw-world:ack-before")
@@ -2612,9 +3213,14 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	creation_trace("raw-world:super-before")
 	var entry_began:=FrameProfile.begin()
 	_stage_actor_reentry(presentation,int(snapshot.generation))
+	var animation_return_world = world if int(snapshot.generation)==epoch and is_instance_valid(world) and native_clock_runtime!=null else null
+	if is_instance_valid(animation_return_world):
+		animation_return_world.creature_animation_return_timing=native_clock_runtime.reveal_timing()
 	var prop_upgrade_world = world if is_instance_valid(world) and world.entry_prop_upgrade_trace and int(snapshot.generation) == epoch else null
 	if is_instance_valid(prop_upgrade_world):prop_upgrade_world.entry_prop_upgrade_serial = int(snapshot.serial)
 	super.receive({"kind":"snapshot","generation":snapshot.generation,"data":presentation})
+	if is_instance_valid(animation_return_world):
+		animation_return_world.creature_animation_return_timing={}
 	if is_instance_valid(prop_upgrade_world):prop_upgrade_world.entry_prop_upgrade_serial = -1
 	var context:=raw_snapshot_context()
 	if received==received_before:
@@ -2633,14 +3239,14 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	if received==received_before+1 and native_visibility_runtime!=null:
 		for lease in reentries:
 			if not raw_snapshot_current(snapshot,context):return
-			if not native_visibility_runtime.rebind_actor_shell(lease):
+			if not lease.get("animation_return", false) and not native_visibility_runtime.rebind_actor_shell(lease):
 				world.discard_same_packet_actor_shell(lease)
 		native_visibility_runtime.accepted_world(snapshot.data)
 	if not raw_snapshot_current(snapshot,context):return
 	for lease in reentries:
 		if not raw_snapshot_current(snapshot,context):return
 		if world.publish_same_packet_actor_shell(lease):
-			if raw_snapshot_current(snapshot,context):_actor_reentry_positions[lease.id] = lease.proof
+			if not lease.get("animation_return", false) and raw_snapshot_current(snapshot,context):_actor_reentry_positions[lease.id] = lease.proof
 		else:
 			world.discard_same_packet_actor_shell(lease)
 	FrameProfile.finish("entry_visibility_commit_ms",entry_began);entry_began=FrameProfile.begin()
@@ -2727,7 +3333,7 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 		gameplay_ui.set_context_drawer_enabled(render_settings.drawer_context_menu)
 		if not raw_snapshot_current(snapshot,context):return
 		refresh_entry_menu_scope(render_menu,[session_connection,gameplay_ui.generation,gameplay_ui.area_id,gameplay_ui.controlled_id])
-	if is_instance_valid(world_input): world_input.extra_pointer_block=native_pointer_blocked
+	configure_world_input()
 	FrameProfile.finish("entry_ui_scope_ms",entry_began)
 	if not raw_snapshot_current(snapshot,context):return
 	creation_trace("raw-world:ack-before")

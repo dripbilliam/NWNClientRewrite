@@ -113,6 +113,9 @@ func activate() -> void:
 	button(inventory.container_controls.previous,controls.leftbutton,container_stage); inventory.container_controls.previous.tooltip_text="Previous container page"
 	button(inventory.container_controls.next,controls.rightbutton,container_stage); inventory.container_controls.next.tooltip_text="Next container page"
 	button(inventory.container_controls.close,controls.closebutton,container_stage); button_caption(inventory.container_controls.close,text_owner.raw({"strRef":71}))
+	var close_rect: Rect2 = controls.closebutton.rect
+	var loot_grid: Rect2 = controls.itemgrid.rect
+	relocate(inventory.take_all_controls, container_stage, Rect2(close_rect.position.x, loot_grid.position.y + 3, close_rect.size.x, 0))
 	var close:=Button.new(); container_stage.add_child(close); button(close,controls.xbutton,container_stage); close.tooltip_text="Close inventory"; close.pressed.connect(inventory.close_inventory)
 	container_drag=Control.new(); container_stage.add_child(container_drag); container_drag.mouse_filter=Control.MOUSE_FILTER_STOP
 	container_drag.position=controls.title.rect.position; container_drag.size=Vector2(maxf(controls.title.rect.size.x,controls.xbutton.rect.position.x-controls.title.rect.position.x),controls.title.rect.size.y)

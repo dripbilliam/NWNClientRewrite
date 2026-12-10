@@ -38,7 +38,7 @@ func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, 
 		if original_part.is_empty(): warnings.append("Original "+pair[1]+" row is unavailable: "+str(id)); continue
 		var name:=str(original_part.get("MODEL","")).to_lower().left(16)
 		if name in ["","****"]: continue
-		result.attachments.append({"model":name,"node":pair[2],"nativeVisualScope":pair[3],"paletteColors":colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
+		result.attachments.append({"model":name,"node":pair[2],"optional_appearance_anchor":true,"nativeVisualScope":pair[3],"paletteColors":colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
 func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> Dictionary:
 	failure=""; warnings=[]
 	var data:=appearance(object)

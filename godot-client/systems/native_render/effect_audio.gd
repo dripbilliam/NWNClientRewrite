@@ -24,3 +24,18 @@ func resource_ready(id: int,result: Dictionary) -> void:
 	# The effect phase validates actor lifetimes before the audio tick starts
 	# waiting sounds. Asset completion publishes only the decoded resource.
 	_trim()
+
+const AcousticScene := preload("res://systems/native_render/native_camera_scene_query.gd")
+
+func _spatial_geometry() -> Callable:
+	return _acoustic_obstruction if is_instance_valid(client) and AcousticScene.available(client.world) else Callable()
+
+func _spatial_indoors() -> bool:
+	if not is_instance_valid(client) or not is_instance_valid(client.world) or not is_instance_valid(client.world.terrain): return false
+	var network_area: Dictionary = client.world.terrain.definition.get("network_area", {})
+	var fields: Dictionary = network_area.get("fields", {})
+	return (int(fields.get("8", 0)) & 1) != 0
+
+func _acoustic_obstruction(start: Vector3, end: Vector3) -> Variant:
+	var hit: Variant = AcousticScene.nearest([start.x, -start.z, start.y], [end.x, -end.z, end.y], client.world)
+	return render(hit) if hit is Array else null

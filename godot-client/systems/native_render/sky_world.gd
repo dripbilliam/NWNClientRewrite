@@ -148,10 +148,6 @@ func cx_fog_sky_color() -> Vector4:
 	var overlay: Vector4=instances[phases[state.target]].get_meta("cx_fog_sky_sum")
 	var sum:=base.lerp(overlay,state.alpha)
 	return Vector4(sum.x/sum.w,sum.y/sum.w,sum.z/sum.w,0.75) if sum.w>0.0 else Vector4.ZERO
-func cx_fog_horizon(color: Color) -> void:
-	if horizon.is_empty() or color==horizon_color: return
-	horizon_color=color
-	for row in materials[horizon]: color_parameter(row.base,"horizon_color",color,native_surface_output)
 func publish_set(prepared: Dictionary) -> void:
 	clear_models(false)
 	instances=prepared.duplicate(); materials={}

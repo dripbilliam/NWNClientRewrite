@@ -36,7 +36,7 @@ var maximum_model_requests_per_frame:=4
 var publication_budget_ms:=2.0
 var retire_keys: Array=[]
 var retire_template_keys: Array=[]
-var stats:={"plans":0,"published":0,"failed":0,"stale":0,"model_jobs":0,"models_prepared":0,"publication_frames":0,"max_publish_ms":0.0,"retired_instances":0,"errors":[]}
+var stats:={"plans":0,"published":0,"failed":0,"stale":0,"model_jobs":0,"models_prepared":0,"publication_frames":0,"max_publish_ms":0.0,"retired_instances":0,"errors":[],"warnings":[]}
 func make_assets():return Assets.new()
 func make_loader():return Loader.new()
 static func valid_scope(value: Array)->bool:
@@ -99,7 +99,9 @@ func update_asset_processing()->void:
 func pump_models()->void:
 	var submitted:=0
 	while not waiting.is_empty() and submitted<maxi(1,maximum_model_requests_per_frame) and capacity():
-		var name:=str(waiting.pop_front());assets.set_process(true);var id: int=assets.request(name,2002,"static-model")
+		var name:=str(waiting.pop_front())
+		assets.set_process(true)
+		var id: int=assets.request(name,2002,"static-model",{Assets.DECORATIVE_BITMAP_RECOVERY:true})
 		if id<0:reject_model(name,"Original decorative model request failed.")
 		else:requests[id]={"model":name,"generation":generation,"scope":scope.duplicate()};stats.model_jobs+=1
 		submitted+=1
@@ -110,8 +112,14 @@ func model_prepared(id: int,result: Dictionary)->void:
 	var request: Dictionary=requests[id];requests.erase(id)
 	if int(request.generation)!=generation or request.scope!=scope:stats.stale+=1;return
 	var name:=str(request.model)
-	if not str(result.get("error","")).is_empty():reject_model(name,"Original decorative model data is unavailable.")
-	else:bundles[name]=result;ready_models.append(name);stats.models_prepared+=1;priority_dirty=true
+	var error := str(result.get("error",""))
+	if not error.is_empty():
+		reject_model(name,error.left(256))
+	else:
+		for warning: Dictionary in result.get("rejected_decorative_textures",[]):
+			if stats.warnings.size() >= 32: break
+			stats.warnings.append({"model":name,"texture":warning.texture,"reason":warning.reason})
+		bundles[name]=result;ready_models.append(name);stats.models_prepared+=1;priority_dirty=true
 	update_processing()
 func reject_model(name: String,reason: String)->void:
 	stats.failed+=groups.get(name,[]).size();groups.erase(name);bundles.erase(name);templates.erase(name);ready_models.erase(name)

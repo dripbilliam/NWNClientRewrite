@@ -52,7 +52,7 @@ static func object_color(type: int,state: Dictionary) -> Color:
 	# Creation's legacy reaction field maps to+1a8, not this caption flag.
 	var flags: Array=state.get("interactionFlags",[])
 	return Color("#ff0101") if type==9 and flags.size()>1 and flags[1] else Color("#8080ff")
-static func project(object: Dictionary,controlled: int,text) -> Dictionary:
+static func project(object: Dictionary,controlled: int,text,include_titles: bool = true) -> Dictionary:
 	var id:=int(object.get("id",-1)); var type:=int(object.get("objectType",0)); var creature:=type==5
 	var state: Dictionary=object.get("replicated",{})
 	var item: Dictionary=object.get("item",state.get("item",{}))
@@ -68,7 +68,10 @@ static func project(object: Dictionary,controlled: int,text) -> Dictionary:
 	# Reader781e80's generic0x400000 block already carries these raw misc fields;
 	# its second INT and CExoString are client+124/+128, not light properties.
 	var misc: Dictionary=state.get("light",{}); var mode:=integer(item.get("field2b8",misc.get("field270",0)) if type==6 else misc.get("field270",0)); var custom: String=str(item.get("field2c0",misc.get("field278","")) if type==6 else misc.get("field278",""))
-	var caption:=compose(name_raw,condition_raw,color,injury_color(level),mode,custom) if creature else override_caption(color_open(color)+name_raw+"</c>",mode,custom)
+	# Prepend/append text is the only separate title the received caption
+	# identifies. A complete server replacement still owns its display text.
+	var shown_mode := mode if include_titles or mode == 1 else 0
+	var caption:=compose(name_raw,condition_raw,color,injury_color(level),shown_mode,custom) if creature else override_caption(color_open(color)+name_raw+"</c>",shown_mode,custom)
 	# Door/trigger vtable+220 is the original no-op766a60. Selection/highlight
 	# remains available; those classes do not publish this world-name caption.
 	return {"id":id,"available":type in [5,6,9] and not object.is_empty() and not object.get("replicationRemoved",false) and not object.get("destroyed",false) and not str(caption.text).is_empty(),"creature":creature,"name":name,"condition":condition,"caption":caption,"caption_color":Color.WHITE,"override_mode":mode,"portrait":portrait,"color":color,"condition_color":injury_color(level),"damage_level":level}

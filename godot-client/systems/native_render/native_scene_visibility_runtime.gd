@@ -316,6 +316,11 @@ func _motion_signal(rows: Array,emitter: WeakRef) -> void:
 			blob_owner.support_updated(id)
 			MotionFrameProfile.finish("world_motion_visibility_blob_support_ms",shadow_began)
 			if shadow_began>0:MotionFrameProfile.count("count_motion_visibility_blob_support",1)
+func can_seed_creature_departure(id: int, instance: Node3D) -> bool:
+	if not is_instance_valid(instance) or _bridge == null or not _scope_current(_scope) or not _references.has(id):
+		return false
+	return _bridge.can_seed_creature_departure(id,_references[id],instance)
+
 func can_rebind_actor_shell(id: int, proof: Dictionary, instance: Node3D) -> bool:
 	return _bridge != null and _scope_current(_scope) and _references.get(id) == proof.old_lifetime \
 		and _bridge.can_rebind_actor_shell(id,proof.old_lifetime,instance)

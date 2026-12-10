@@ -1,6 +1,9 @@
 extends Node
 
 const NativeAnimation = preload("res://systems/model_native_animation.gd")
+const CreatureBodyPlayback := preload("res://systems/native_render/creature_body_playback.gd")
+const FootPlacement := preload("res://systems/native_render/foot_placement.gd")
+const REVERSE_BODY_ANIMATIONS := [3, 81, 83, 212, 238, 240, 256, 258]
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
@@ -23,7 +26,10 @@ var skin_unchanged_setter_skips: int=0
 var native_skin_publishers: Dictionary={}
 var native_skin_reentrant_fallbacks: int=0
 var idle_suspended: bool=true
+var _pose_advancement_suspended := false
+var _foot_placement: FootPlacement
 var stock_gob_bounds_after_pose := Callable()
+var stock_creature_pose := ClassDB.class_exists(CreatureBodyPlayback.STORAGE) and ClassDB.class_has_method(CreatureBodyPlayback.STORAGE, &"dispatch")
 var _event_batches: Array=[]
 var event_batch_counts:={"allocated":0,"reused":0}
 var event_batch_rows:=0
@@ -50,7 +56,24 @@ func _init() -> void:
 func _ready() -> void:
 	_refresh_processing()
 
+func set_foot_placement(placement: FootPlacement) -> void:
+	if _foot_placement != null:
+		_foot_placement.restore()
+	_foot_placement = placement
+
+func set_pose_advancement_suspended(value: bool) -> void:
+	if _pose_advancement_suspended == value:
+		return
+	if value and _foot_placement != null:
+		_foot_placement.restore()
+	_pose_advancement_suspended = value
+	_refresh_processing()
+
 func _refresh_processing() -> void:
+	if _pose_advancement_suspended:
+		set_process(false)
+		idle_suspended = true
+		return
 	# A rigid, unanimated model has no per-frame rig work. Its Node3D parts
 	# still follow their parent normally. A completed one-shot with no skin,
 	# attachment or manual pose work is likewise dormant until its next play.
@@ -183,9 +206,11 @@ func configure(value,pivots: Dictionary,metadata: Dictionary) -> void:
 func forget_entity(id: int) -> void:
 	if not entities.has(id):
 		return
+	if entities.size() == 1:
+		set_foot_placement(null)
 	native_skin_publishers.erase(id)
 	for model in entities[id].models:
-		if model.has("native_owner"): model.native_owner.close()
+		_close_playback(model)
 	for key in entities[id].get("counts", {}):
 		stats[key] -= entities[id].counts[key]
 	entities.erase(id)
@@ -244,6 +269,7 @@ func set_manual_pose(id: int, node: Node3D, position: Vector3, quaternion: Quate
 	_refresh_processing()
 	for model in entry.models:
 		if model.has("native_owner"): model.native_owner.pose.set_manual(index, position, quaternion)
+		if model.has("stock_body_owner"): model.stock_body_owner.seed_manual(index, position, quaternion, node.scale)
 	node.position = position
 	node.quaternion = quaternion
 	return true
@@ -252,7 +278,7 @@ func play_native(id: int, model_index: int, clip: Variant, speed: float, flags: 
 	if not entities.has(id) or model_index < 0 or model_index >= entities[id].models.size(): return false
 	var entry: Dictionary = entities[id]
 	var model: Dictionary = entry.models[model_index]
-	if not model.asset_source.get("nativeAnimation") is Dictionary: return false
+	if model.has("stock_body_owner") or not model.asset_source.get("nativeAnimation") is Dictionary: return false
 	if not model.has("native_owner"):
 		var native_owner := NativeAnimation.new()
 		native_owner.configure(model.asset_source, model.part_source, entry)
@@ -288,7 +314,7 @@ func sample_native_clip_fraction(id: int,model_index: int,clip: String,fraction:
 func set_model_colour_scope(id: int,model_index: int,scope: int,rgb: Variant) -> bool:
 	if not entities.has(id) or model_index<0 or model_index>=entities[id].models.size(): return false
 	var entry: Dictionary=entities[id]; var model: Dictionary=entry.models[model_index]
-	if not model.asset_source.get("nativeAnimation") is Dictionary: return false
+	if model.has("stock_body_owner") or not model.asset_source.get("nativeAnimation") is Dictionary: return false
 	if not model.has("native_owner"):
 		if rgb==null: return true
 		# Preserve the held model's current clock when admitting its native Part
@@ -436,7 +462,7 @@ func _deferred_clip(model: Dictionary,name: String) -> Dictionary:
 		return asset.clips[int(asset.clipIndex[name])] if asset.clipIndex.has(name) else {}
 	return model.get("deferred",{}).get(name,{})
 
-func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false, blend_clip_change: bool = false) -> void:
+func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false, blend_clip_change: bool = false, immediate: bool = false, resume: bool = false) -> void:
 	var deferred_clip: Dictionary=_deferred_clip(model,name) if not model.names.has(name) else {}
 	if not model.names.has(name) and not deferred_clip.is_empty():
 		var builder: Dictionary = model.clip_builder
@@ -455,19 +481,43 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 	var player: AnimationPlayer = model.player
 	var key: String = model.names[name]
 	var clip_changed: bool = model.clip != name
-	if clip_changed or model.loop != loop:
+	if clip_changed or model.loop != loop or resume:
 		player.get_animation(key).loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 	player.speed_scale = speed
-	if clip_changed or model.loop != loop or restart:
-		model.play_serial = int(model.get("play_serial", 0)) + 1
+	# Stock reuses a running Gob clip when the paired code reverses its rate.
+	var keep_cursor: bool = not clip_changed and model.loop == loop and player.is_playing() and float(model.speed) * speed < 0.0
+	if keep_cursor:
+		model.erase("playback_event_origin")
+	if not keep_cursor and (clip_changed or model.loop != loop or restart or (speed < 0.0 and not player.is_playing())):
+		if not resume:
+			model.play_serial = int(model.get("play_serial", 0)) + 1
 		# Ordinary Gob::PlayAnimation changes admit the incoming clip's authored
 		# transition even when the caller did not request a restart.
 		var transition := 0.0
-		if restart or (blend_clip_change and clip_changed and not str(model.clip).is_empty()):
+		if not immediate and (restart or (blend_clip_change and clip_changed and not str(model.clip).is_empty())):
 			transition = maxf(0.0, float(model.get("transitions", {}).get(name, 0.0)))
-		player.play(key, transition)
-		player.seek(time, true)
-		model.last_time = time
+		model.erase("playback_event_origin")
+		var reverse_from_end := not resume and speed < 0.0 and time == 0.0
+		var clip := player.get_animation(key)
+		var start := clip.length if reverse_from_end else time
+		if resume:
+			start = clampf(time, 0.0, clip.length)
+		var from_end := reverse_from_end or (resume and speed < 0.0 and start == clip.length)
+		player.play(key, transition, 1.0, from_end)
+		if loop and from_end:
+			# Sample the authored final pose before resuming loop evaluation.
+			clip.loop_mode = Animation.LOOP_NONE
+			player.seek(start, true)
+			clip.loop_mode = Animation.LOOP_LINEAR
+		else:
+			player.seek(start, true)
+		model.last_time = start
+		if reverse_from_end:
+			# Godot clamps the pose seek. Stock starts just past the final key.
+			model.playback_event_origin = start + 0.00001
+		elif resume and time != start:
+			# A stock run can start just outside the first or last authored key.
+			model.playback_event_origin = time
 	model.clip = name
 	model.loop = loop
 	model.speed = speed
@@ -484,28 +534,124 @@ func clip_name(id: int, animation: int, side: int = -1) -> String:
 	if not entities.has(id):
 		return ""
 	var entry: Dictionary = entities[id]
+	return _remapped_animation_name(entry, _base_animation_name(entry, animation, side))
+
+static func _base_animation_name(entry: Dictionary, animation: int, side: int) -> String:
 	var chosen := int(entry.side) if side < 0 else side
 	return str(entry.side_maps.get(str(chosen), entry.clip_map).get(str(animation), ""))
 
+func has_animation_stop_replacement(id: int, animation: int, side: int) -> bool:
+	if not entities.has(id):
+		return false
+	var entry: Dictionary = entities[id]
+	var name := _base_animation_name(entry, animation, side)
+	var replacements: Variant = entry.get("animation_replacements")
+	return replacements is Dictionary and replacements.has(name) and replacements[name] in ["", "null"]
+
+static func _remapped_animation_name(entry: Dictionary, name: String) -> String:
+	var replacements: Variant = entry.get("animation_replacements")
+	return replacements.get(name, name) if replacements is Dictionary else name
+
+static func _body_playback_speed(entry: Dictionary, model: Dictionary, animation: int, speed: float) -> float:
+	if entry.get("creature_playback", false) and animation in REVERSE_BODY_ANIMATIONS:
+		if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
+			return -absf(speed)
+	return speed
+
+func _play_stock_body(id: int, model_index: int, name: String, rate: float, loop: bool, start_time: float, immediate: bool) -> bool:
+	var entry: Dictionary = entities[id]
+	var model: Dictionary = entry.models[model_index]
+	if model.has("stock_body_rejected") or model.has("native_owner") or not model.has("asset_source") or model.part_source.has("skeleton_target"):
+		return false
+	var player: AnimationPlayer = model.player
+	var owner: CreatureBodyPlayback = model.get("stock_body_owner")
+	var adopting := owner == null
+	if adopting:
+		owner = CreatureBodyPlayback.new()
+		if not owner.bind(model.asset_source, model.part_source.parts, entry.nodes, entry.parents, entry.manual_poses, model.get("event_source", false)):
+			model.stock_body_rejected = owner.failure
+			owner.close()
+			return false
+	var same_run := owner.active and owner.clip == name
+	var flags := (0 if loop else 1) | (2 if immediate else 0)
+	var start := start_time
+	if adopting and player.is_playing() and model.clip == name:
+		# An already published pose and its clock remain authoritative on admission.
+		same_run = true
+		start = player.current_animation_position
+		flags |= 2
+	if not owner.play(name, rate, flags, start):
+		model.stock_body_rejected = owner.failure
+		if not adopting:
+			model.erase("stock_body_owner")
+			# The following compatibility request keeps the physical pose and
+			# deliberately selects the requested clip in the ordinary player.
+			model.clip = ""
+		owner.close()
+		return false
+	if not is_same(entities.get(id), entry):
+		return true
+	if adopting:
+		model.stock_body_owner = owner
+		model.erase("stock_cue_window")
+		model.erase("stock_cue_serial")
+		owner.set_cue_sink(_deliver_stock_body_cue.bind(id, model_index, owner.get_instance_id()))
+		player.stop(true)
+	model.clip = owner.clip
+	model.speed = rate
+	model.loop = loop
+	model.last_time = owner.time
+	model.dormant_finished = false
+	if not same_run:
+		model.play_serial = int(model.get("play_serial", 0)) + 1
+	owner.lifecycle_events.clear()
+	if idle_suspended: _refresh_processing()
+	return true
+
+func _recover_stock_body(model: Dictionary, owner: CreatureBodyPlayback) -> bool:
+	model.stock_body_rejected = owner.failure
+	model.erase("stock_body_owner")
+	owner.close()
+	var player: AnimationPlayer = model.player
+	if owner.interrupted and is_instance_valid(player):
+		# The failed native interval did not publish its cues. Resume at the
+		# last committed phase so the player can consume this update once.
+		_play(model, owner.clip, owner.loop, owner.speed, owner.time, true, false, true, true)
+		if player.is_playing():
+			return true
+	model.dormant_finished = true
+	return false
+
+func _close_playback(model: Dictionary) -> void:
+	if model.has("native_owner"): model.native_owner.close()
+	if model.has("stock_body_owner"): model.stock_body_owner.close()
+
 func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int) -> bool:
-	if idle_suspended or not is_processing() or not is_finite(speed) or speed <= 0.0 or not entities.has(id):
+	if not is_finite(speed) or speed <= 0.0 or not entities.has(id):
 		return false
 	var entry: Dictionary = entities[id]
 	if (side >= 0 and int(entry.side) != side) or int(entry.get("animation", -1)) != animation:
 		return false
 	var name := clip_name(id, animation, side)
-	if name.is_empty():
+	if name in ["", "null"]:
+		var primary: Dictionary = entry.models[0]
+		return has_animation_stop_replacement(id, animation, side) and primary.get("dormant_finished", false) and primary.clip == ""
+	if idle_suspended or not is_processing():
 		return false
-	# AnimationPlayer stores speed_scale as a float32. Compare at the same
-	# precision as the setter while retaining the requested speed in the model.
-	var player_speed := Color(speed, 0.0, 0.0).r
 	var found := false
 	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
 		var model: Dictionary = entry.models[int(model_index)]
 		if not model.get("follow", false):
 			continue
-		if model.has("native_owner") or model.clip != name or model.loop != loop or model.speed != speed or model.get("dormant_finished", false):
+		var rate := _body_playback_speed(entry, model, animation, speed)
+		if model.has("native_owner") or model.clip != name or model.loop != loop or model.speed != rate or model.get("dormant_finished", false):
 			return false
+		if model.has("stock_body_owner"):
+			if not model.stock_body_owner.base_active: return false
+			found = true
+			continue
+		# Compare at the precision used by the AnimationPlayer setter.
+		var player_speed := Color(rate, 0.0, 0.0).r
 		var player: AnimationPlayer = model.player
 		# A currently playing, materialized clip also proves the clip-length
 		# validation. Godot clamps authored Animation lengths above zero.
@@ -514,30 +660,163 @@ func has_current_playback(id: int, animation: int, speed: float, loop: bool, sid
 		found = true
 	return found
 
-func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Variant = null, restart: bool = false, side: int = -1) -> void:
+static func _stop_model_playback(model: Dictionary) -> void:
+	if model.has("stock_body_owner"):
+		model.stock_body_owner.cancel()
+	elif model.has("native_owner"):
+		model.native_owner.play(null, 1.0, 0, 0.0)
+		model.native_owner.events.clear()
+	else:
+		var player: AnimationPlayer = model.player
+		if is_instance_valid(player):
+			player.stop(true)
+	if not str(model.clip).is_empty():
+		model.play_serial = int(model.get("play_serial", 0)) + 1
+	model.clip = ""
+	model.last_time = 0.0
+	model.dormant_finished = true
+
+static func _attack_overlay_models(entry: Dictionary) -> Array[int]:
+	var models: Array = entry.models
+	var members: Array[int] = []
+	for scope in [18, 243]:
+		for index in range(1, models.size()):
+			if int(models[index].get("part_source", {}).get("moving_melee_scope", -1)) == scope:
+				members.append(index)
+	members.append(0)
+	return members
+
+func clear_attack_overlays(id: int) -> void:
+	var entry: Dictionary = entities.get(id, {})
+	if not stock_creature_pose or not entry.get("creature_playback", false):
+		return
+	var primary: CreatureBodyPlayback = entry.models[0].get("stock_body_owner")
+	if primary == null or not primary.active:
+		return
+	# The stock overlay query requires a positive primary Gob phase. The
+	# Parts wrapper removes the same named run from its members first.
+	for original in ["xbowr", "plpause1"]:
+		var name := _remapped_animation_name(entry, original)
+		if primary.retained_clip_time(name) <= 0.0:
+			continue
+		for index in _attack_overlay_models(entry):
+			if not entities.has(id) or not is_same(entities[id], entry):
+				return
+			var model: Dictionary = entry.models[index]
+			var owner: CreatureBodyPlayback = model.get("stock_body_owner")
+			if owner == null or not owner.end_named_run(name):
+				continue
+			var serial := int(model.get("play_serial", 0))
+			if owner.base_active and model.clip != owner.clip:
+				model.clip = owner.clip
+				model.last_time = owner.time
+				model.speed = owner.speed
+				model.loop = owner.loop
+			model.dormant_finished = not owner.active
+			var cue: String = owner.lifecycle_events.back()
+			owner.lifecycle_events.clear()
+			# A server alias can resolve to attack01/02. Its synchronous
+			# completion is forwarded below, so do not queue it again.
+			if not owner.replacement_weapon_completions.is_empty() and owner.replacement_weapon_completions.back() == cue:
+				owner.replacement_weapon_completions.pop_back()
+			model_event.emit(id, index, cue, serial)
+			if model.get("event_source", false) and entities.has(id) and is_same(entities[id], entry):
+				animation_event.emit(id, cue, serial)
+
+func request_moving_melee(id: int, name: String) -> bool:
+	var entry: Dictionary = entities.get(id, {})
+	if not stock_creature_pose or not entry.get("creature_playback", false):
+		return false
+	var primary: CreatureBodyPlayback = entry.models[0].get("stock_body_owner")
+	if primary == null or primary.failed:
+		return false
+	if name.is_empty():
+		return true
+	name = _remapped_animation_name(entry, name)
+	if name.is_empty():
+		# Parts FE skips its members on empty but the primary Gob clears.
+		_stop_model_playback(entry.models[0])
+		_refresh_processing()
+		return true
+	if name == "null":
+		# A nonempty literal reaches the members, then each Gob clears.
+		for index in _attack_overlay_models(entry):
+			_stop_model_playback(entry.models[index])
+		_refresh_processing()
+		return true
+	# Parts sends the primary Gob's active phase to the robe and cloak first.
+	# The inherited body request retains its existing run or starts at zero.
+	var start := primary.retained_clip_time(name)
+	for index in _attack_overlay_models(entry):
+		var member: CreatureBodyPlayback = entry.models[index].get("stock_body_owner")
+		if member != null:
+			member.play_overlay(name, 1.0, 0.0 if index == 0 else start)
+	return true
+
+func retained_animation_time(id: int, animation: int) -> float:
+	var name := clip_name(id, animation)
+	if name.is_empty(): return 0.0
+	for model: Dictionary in entities[id].models:
+		if not model.get("event_source", false): continue
+		if model.has("stock_body_owner"):
+			return model.stock_body_owner.retained_clip_time(name)
+		if model.clip == name and is_instance_valid(model.player) and model.player.is_playing():
+			return model.player.current_animation_position
+		break
+	return 0.0
+
+func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Variant = null, restart: bool = false, side: int = -1, start_time: float = 0.0, immediate: bool = false) -> void:
 	if not entities.has(id):
 		return
 	var entry: Dictionary = entities[id]
 	if side >= 0:
 		entry.side = side
 	var name := clip_name(id, animation)
-	if name.is_empty():
+	if name in ["", "null"]:
+		if has_animation_stop_replacement(id, animation, side):
+			# Ordinary Parts playback clears robe and cloak before the body.
+			for index in _attack_overlay_models(entry):
+				_stop_model_playback(entry.models[index])
+			entry.animation = animation
+			_refresh_processing()
 		return
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
 	# Stock Wield requests the selected clip on the separate item Gobs
 	# before the body. An absent item clip leaves its current run alone.
 	for model_index in entry.get("compound_item_models",[]):
-		_play(entry.models[model_index],name,loop,speed,0.0,restart,true)
+		_play(entry.models[model_index], name, loop, speed, start_time, restart, true, immediate)
+	var replacement_completions: Variant = null
+	var replaced_serial := 0
 	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
 		var model: Dictionary=entry.models[int(model_index)]
 		if not model.get("follow", false):
 			continue
-		if not model.names.has(name) and _deferred_clip(model,name).is_empty() and not model.names.is_empty():
-			var missing := "%s/%s/%s" % [id, animation, name]
-			if not stats.missing_requested_clips.has(missing):
-				stats.missing_requested_clips.append(missing)
-		_play(model, name, loop, speed, 0.0, restart, true)
+		if not model.names.has(name) and _deferred_clip(model, name).is_empty():
+			if not model.names.is_empty():
+				var missing := "%s/%s/%s" % [id, animation, name]
+				if not stats.missing_requested_clips.has(missing):
+					stats.missing_requested_clips.append(missing)
+			# A missing clip on a follower leaves that Gob's current run intact.
+			continue
+		var rate := _body_playback_speed(entry, model, animation, speed)
+		if stock_creature_pose and entry.get("creature_playback", false):
+			# The independent Wield and wing/tail players keep their own owners.
+			if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
+				var previous_serial := int(model.get("play_serial", 0))
+				if _play_stock_body(id, int(model_index), name, rate, loop, start_time, immediate):
+					if not is_same(entities.get(id), entry):
+						return
+					var owner: CreatureBodyPlayback = model.stock_body_owner
+					if not owner.replacement_weapon_completions.is_empty():
+						replacement_completions = owner.replacement_weapon_completions
+						owner.replacement_weapon_completions = []
+						replaced_serial = previous_serial
+					continue
+		_play(model, name, loop, rate, start_time, restart, true, immediate)
 	entry.animation = animation
+	if replacement_completions != null:
+		for cue: String in replacement_completions:
+			animation_event.emit(id, cue, replaced_serial)
 
 func clip_length(id: int, animation: int, side: int = -1) -> float:
 	if not entities.has(id):
@@ -545,10 +824,26 @@ func clip_length(id: int, animation: int, side: int = -1) -> float:
 	var entry: Dictionary = entities[id]
 	var name := clip_name(id, animation, side)
 	for model in entry.models:
-		var deferred_clip: Dictionary=_deferred_clip(model,name) if model.get("follow",false) else {}
-		if not deferred_clip.is_empty(): return maxf(0.001, float(deferred_clip.length))
-		if model.get("follow", false) and model.names.has(name):
-			return model.player.get_animation(model.names[name]).length
+		var length := _model_clip_length(model, name)
+		if length > 0.0:
+			return length
+	return 0.0
+
+func primary_clip_length(id: int, animation: int) -> float:
+	var models: Array = entities.get(id, {}).get("models", [])
+	if models.is_empty():
+		return 0.0
+	# Stock gait lengths come from the primary Gob, even with animated equipment.
+	return _model_clip_length(models[0], clip_name(id, animation))
+
+func _model_clip_length(model: Dictionary, name: String) -> float:
+	if not model.get("follow", false):
+		return 0.0
+	var deferred_clip := _deferred_clip(model, name)
+	if not deferred_clip.is_empty():
+		return maxf(0.001, float(deferred_clip.length))
+	if model.names.has(name):
+		return model.player.get_animation(model.names[name]).length
 	return 0.0
 
 func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary:
@@ -651,13 +946,14 @@ func _profile_process(delta: float) -> void:
 	_update(delta)
 
 func _exit_tree() -> void:
+	set_foot_placement(null)
 	cancel_configure()
 	_event_batches.clear()
 	native_skin_publishers.clear()
 	var began:=FrameProfile.begin()
 	for entry in entities.values():
 		for model in entry.models:
-			if model.has("native_owner"): model.native_owner.close()
+			_close_playback(model)
 	FrameProfile.finish("rig_exit_close_ms",began)
 
 static func model_events(events: Array, from: float, to: float, flags: int = 0) -> Array:
@@ -686,9 +982,68 @@ static func model_events(events: Array, from: float, to: float, flags: int = 0) 
 				result.append(str(event.name))
 	return result
 
+func _cue_actor_is_live(id: int, entry: Dictionary) -> bool:
+	if not is_same(entities.get(id), entry) or is_queued_for_deletion():
+		return false
+	if not entry.has("root"):
+		return true
+	var root: Variant = entry.root
+	return is_instance_valid(root) and not root.is_queued_for_deletion()
+
+func _deliver_stock_body_cue(cue: Variant, id: int, model_index: int, owner_id: int) -> bool:
+	var entry: Variant = entities.get(id)
+	if entry == null or not _cue_actor_is_live(id, entry):
+		return false
+	var model: Dictionary = entry.models[model_index]
+	var owner: CreatureBodyPlayback = model.get("stock_body_owner")
+	if owner == null or owner.get_instance_id() != owner_id:
+		return false
+	var serial := int(model.get("play_serial", 0))
+	model.last_time = owner.time
+	var weapon_completion := cue is Dictionary
+	var name := str(cue.weapon_completion if weapon_completion else cue)
+	if not weapon_completion:
+		if model.get("stock_cue_window", -1) != owner.authored_window:
+			model.stock_cue_window = owner.authored_window
+			model.stock_cue_serial = serial
+		else:
+			# Later keys of the selected interval still belong to the old run
+			# when an earlier Hit has already requested another pose.
+			serial = int(model.stock_cue_serial)
+		model_event.emit(id, model_index, name, serial)
+		if not _cue_actor_is_live(id, entry) or not is_same(model.get("stock_body_owner"), owner):
+			return false
+	if model.get("event_source", false):
+		animation_event.emit(id, name, serial)
+	return _cue_actor_is_live(id, entry) and is_same(model.get("stock_body_owner"), owner)
+
+func _deliver_buffered_cues(id: int, entry: Dictionary, batch: Array) -> void:
+	for index in range(0, batch.size(), 4):
+		if not _cue_actor_is_live(id, entry):
+			return
+		var model: Dictionary = batch[index + 2]
+		var serial := int(batch[index + 1])
+		if int(model.get("play_serial", -1)) != serial:
+			continue
+		var cue: Variant = batch[index]
+		var weapon_completion := cue is Dictionary
+		var name := str(cue.weapon_completion if weapon_completion else cue)
+		if not weapon_completion:
+			model_event.emit(id, int(batch[index + 3]), name, serial)
+			if not _cue_actor_is_live(id, entry):
+				return
+		if model.get("event_source", false):
+			animation_event.emit(id, name, serial)
+
 func _update(delta: float) -> void:
+	if _pose_advancement_suspended:
+		return
+	if _foot_placement != null:
+		_foot_placement.restore()
 	for id in entities.keys():
-		var entry: Dictionary = entities[id]
+		var entry: Variant = entities.get(id)
+		if entry == null:
+			continue
 		var phase_began:=FrameProfile.begin() if FrameProfile.enabled else 0
 		var emitted: Variant=null
 		for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
@@ -704,12 +1059,29 @@ func _update(delta: float) -> void:
 						event_batch_rows+=1
 					native_events.clear()
 				continue
+			if model.has("stock_body_owner"):
+				var owner: CreatureBodyPlayback = model.stock_body_owner
+				owner.advance(delta)
+				if not owner.active and not _cue_actor_is_live(int(id), entry):
+					break
+				if not is_same(model.get("stock_body_owner"), owner):
+					continue
+				if not owner.failed:
+					model.last_time = owner.time
+					model.dormant_finished = not owner.active
+					owner.lifecycle_events.clear()
+					continue
+				if not _recover_stock_body(model, owner):
+					continue
 			if model.player != null:
 				var player: AnimationPlayer = model.player
 				if not player.is_playing() or player.current_animation.is_empty():
 					player.advance(delta)
 					continue
 				var before: float = player.current_animation_position
+				if delta > 0.0 and model.has("playback_event_origin"):
+					before = float(model.playback_event_origin)
+					model.erase("playback_event_origin")
 				var length: float = player.current_animation_length
 				var serial := int(model.get("play_serial", 0))
 				player.advance(delta)
@@ -725,6 +1097,10 @@ func _update(delta: float) -> void:
 						if emitted==null:emitted=_event_batch()
 						emitted.append(event);emitted.append(serial);emitted.append(model);emitted.append(model_index)
 						event_batch_rows+=1
+		if not _cue_actor_is_live(int(id), entry):
+			if emitted != null: _release_event_batch(emitted)
+			if phase_began > 0: FrameProfile.finish("actor_animation", phase_began)
+			continue
 		# Native Part60 gates the entire part's control while its children still
 		# animate. Apply saved manual fields before events/attachments/skin work.
 		for index in entry.manual_poses:
@@ -736,14 +1112,17 @@ func _update(delta: float) -> void:
 			if node.position!=manual.position:node.position=manual.position
 			if node.quaternion!=manual.quaternion:node.quaternion=manual.quaternion
 			if node.scale!=manual.scale:node.scale=manual.scale
-		if emitted!=null:
-			var event_index:=0
-			while event_index<emitted.size():
-				var event_model: Dictionary=emitted[event_index+2]
-				if int(event_model.get("play_serial",-1))==int(emitted[event_index+1]):
-					model_event.emit(int(id),int(emitted[event_index+3]),str(emitted[event_index]),int(emitted[event_index+1]))
-					if event_model.get("event_source",false):animation_event.emit(int(id),str(emitted[event_index]),int(emitted[event_index+1]))
-				event_index+=4
+		if emitted != null:
+			_deliver_buffered_cues(int(id), entry, emitted)
+			_release_event_batch(emitted)
+			if not _cue_actor_is_live(int(id), entry):
+				if phase_began > 0: FrameProfile.finish("actor_animation", phase_began)
+				continue
+		if _foot_placement != null and not entry.models.is_empty():
+			var primary: Dictionary = entry.models[0]
+			var body: CreatureBodyPlayback = primary.get("stock_body_owner")
+			if (body == null and primary.loop) or (body != null and body.base_active and body.loop and not body.overlay_active):
+				_foot_placement.apply(delta)
 		if stock_gob_bounds_after_pose.is_valid():
 			stock_gob_bounds_after_pose.call(int(id))
 		if phase_began>0:FrameProfile.finish("actor_animation",phase_began)
@@ -752,13 +1131,11 @@ func _update(delta: float) -> void:
 			sync_attachments(int(id))
 			if phase_began>0:FrameProfile.finish("actor_attachments",phase_began)
 		if entry.skins.is_empty():
-			if emitted!=null:_release_event_batch(emitted)
 			continue
 		phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 		var native_skin_result: Variant=_publish_skin_native(int(id),entry)
 		if native_skin_result is int and int(native_skin_result)!=1:
 			if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
-			if emitted!=null:_release_event_batch(emitted)
 			if int(native_skin_result)>1:return
 			continue
 		var rigid: Array[Transform3D] = []
@@ -812,7 +1189,6 @@ func _update(delta: float) -> void:
 				skeleton.set_bone_pose_scale(slot, Vector3.ONE)
 			skeleton.force_update_all_bone_transforms()
 		if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
-		if emitted!=null:_release_event_batch(emitted)
 	stats.pose_frames += 1
 
 func _vec(value: Array) -> Vector3:

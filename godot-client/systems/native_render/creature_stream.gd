@@ -74,7 +74,7 @@ func resume_actor_publication() -> void:
 func _finish_actor(plan: Dictionary,actor) -> void:
 	if plan.has("combat_actor"):actor.set_meta("native_combat_actor",plan.combat_actor)
 	actor.position=plan.position;actor.rotation.y=plan.rotation;actor.set_meta("world_object_id",plan.id);actors[plan.id]=actor
-	for diagnostic in actor.unattached_equipment:
+	for diagnostic in actor.unattached_equipment + actor.unattached_appearance:
 		var warning: Dictionary=diagnostic.duplicate(true);warning.id=plan.id;stats.warnings.append(warning)
 	actor.set_meta("native_movement",plan.get("movement",{}))
 	stats["rendered_creatures" if int(plan.kind)==5 else "rendered_items"]+=1;stats.skin_meshes+=int(actor.rigs.stats.skin_meshes);stats.meshes+=actor.meshes.size()
@@ -512,14 +512,7 @@ func _profile_process(_delta: float) -> void:
 				resume_actor_publication()
 			break
 		if not actor.install(pieces,pool,int(plan.id),plan.maps,int(plan.animation),plan.get("animation_context",{})): object_failed(int(plan.id),actor.failure); actor.retire()
-		else:
-			if plan.has("combat_actor"): actor.set_meta("native_combat_actor",plan.combat_actor)
-			actor.position=plan.position; actor.rotation.y=plan.rotation; actor.set_meta("world_object_id",plan.id); actors[plan.id]=actor
-			for diagnostic in actor.unattached_equipment:
-				var warning: Dictionary=diagnostic.duplicate(true); warning.id=plan.id; stats.warnings.append(warning)
-			actor.set_meta("native_movement",plan.get("movement",{}))
-			stats["rendered_creatures" if int(plan.kind)==5 else "rendered_items"]+=1; stats.skin_meshes+=int(actor.rigs.stats.skin_meshes); stats.meshes+=actor.meshes.size()
-			stats.skin_prepared_meshes+=int(actor.rigs.stats.skin_prepared_meshes); stats.skin_main_meshes+=int(actor.rigs.stats.skin_main_meshes)
+		else: _finish_actor(plan, actor)
 		var elapsed:=(Time.get_ticks_usec()-began)/1000.0
 		if pool.has_method("publication_finished"): pool.publication_finished(began,int(plan.id)==controlled_priority)
 		stats.publication_ms+=elapsed; stats.max_publication_ms=maxf(stats.max_publication_ms,elapsed); stats.publications.append({"id":plan.id,"ms":elapsed,"meshes":actor.meshes.size(),"success":actor.failure.is_empty()})

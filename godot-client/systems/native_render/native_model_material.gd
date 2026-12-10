@@ -626,6 +626,33 @@ func _assign_cached_shader(key: String, cache_hit: bool) -> void:
 	shader = next_shader
 	if began > 0: Timing.finish_material_shader_assignment(key, cache_hit, began)
 
+# Build the optional rim only for the ordinary program actually in use.
+# The stage leaves alpha, texture discard, lighting and geometry intact.
+static func selection_outline_shader(base_key: String, selection_key: String) -> Shader:
+	var base: Shader = shaders[base_key]
+	if shaders.has(selection_key): return shaders[selection_key]
+	const FRAGMENT := "\nvoid fragment(){"
+	var entry := base.code.find(FRAGMENT)
+	var begin := entry + FRAGMENT.length()
+	var end := base.code.find("\n}", begin)
+	if entry < 0 or end < 0:
+		shaders[selection_key] = base
+		return base
+	var code := base.code.insert(end, "\n EMISSION=mix(EMISSION,nwn_selection_rim_color*1.3,nwn_selection_rim);")
+	code = code.insert(begin, """
+ float nwn_selection_facing=abs(dot(NORMAL,VIEW))*inversesqrt(max(dot(NORMAL,NORMAL)*dot(VIEW,VIEW),0.000001));
+ float nwn_selection_rim=1.0-smoothstep(0.32,0.58,nwn_selection_facing);
+""")
+	code = code.insert(entry, "\nuniform vec3 nwn_selection_rim_color=vec3(0.0);\n")
+	var program := Shader.new()
+	program.code = code
+	var contract := InstanceContract.describe(base)
+	if contract.available:
+		InstanceContract.register_program(program, code, contract.parameters.has(InstanceContract.TILE_FOG),
+			contract.opaque_depth, contract.keyhole_depth)
+	shaders[selection_key] = program
+	return program
+
 func publish_native_opacity(value: float) -> void:
 	# Only a certified local shader alpha change calls this setter. Keep
 	# the exported Color current for consumers and material duplication.

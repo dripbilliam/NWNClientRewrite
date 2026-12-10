@@ -19,6 +19,7 @@ const Binary = preload("res://systems/native_data/binary_data.gd")
 const StockSpellColumns = preload("res://systems/native_data/stock_spell_column_source.gd")
 const Model = preload("res://systems/native_data/binary_model.gd")
 const AsciiModel = preload("res://systems/native_data/ascii_model.gd")
+const AsciiAnimation = preload("res://systems/native_data/ascii_native_animation.gd")
 const Raster = preload("res://systems/native_data/texture_data.gd")
 const RasterUpload=preload("res://systems/native_data/raster_upload_preparation.gd")
 const Cache = preload("res://systems/native_data/prepared_cache.gd")
@@ -50,6 +51,10 @@ const SharedAnimation=preload("res://systems/native_data/shared_animation_prepar
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
 const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
+const DECORATIVE_BITMAP_RECOVERY := "decorative_bitmap_recovery"
+const REJECTED_STATIC_MODEL := "rejected_static_model"
+const OPAQUE_DIFFUSE_RECOVERY := "opaque_diffuse_recovery"
+const REJECTED_OPAQUE_TGA := "rejected_opaque_tga"
 var prework_write:=false # Only the explicit preparation action publishes bundles.
 var prework_read:=true
 var status_only:=false # Preparation jobs keep/dispose large model graphs on workers.
@@ -289,7 +294,8 @@ func _work(job: Dictionary) -> void:
 			if palette_mode_independent(reused): named_bundle=reused
 	var named_hit:=named_bundle.has("bytes")
 	var bytes: PackedByteArray = named_bundle.bytes if named_hit else reader.get_resource(job.name, job.type)
-	var ascii_static_grass: bool = job.decoder == "static-model" and bytes.size() >= 4 and bytes.decode_u32(0) != 0
+	var ascii_model: bool = job.decoder in ["actor-model","static-model"] and bytes.size() >= 4 and bytes.decode_u32(0) != 0
+	var ascii_static_grass: bool = ascii_model and job.decoder == "static-model"
 	var stock_static_ascii: bool = ascii_static_grass and job.options.get("stock_static_gob_shadow", false)
 	var stock_static_gob: bool = job.decoder == "static-model" and job.options.get("stock_static_gob_shadow", false) and _rigid_static_gob_header(bytes)
 	var stock_static_dangly: bool = stock_static_gob and bytes.decode_u8(12+0x72) == 2 and bytes.size() >= 244 \
@@ -311,6 +317,7 @@ func _work(job: Dictionary) -> void:
 		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
 		if job.options.get("stock_bumpy_shiny_companions",false):preparation_policy.append(BumpyShinySource.REVISION)
 		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
+		if ascii_model: preparation_policy.append(AsciiAnimation.REVISION)
 		if ascii_static_grass: preparation_policy.append("ascii-static-grass-surfaces-1")
 		if stock_static_ascii: preparation_policy.append(GOB_SHADOW_STATIC_ASCII_DECODER)
 		if stock_static_dangly: preparation_policy.append(GOB_SHADOW_STATIC_DANGLY_REVISION)
@@ -334,6 +341,7 @@ func _work(job: Dictionary) -> void:
 		if not named_hit:
 			var preparation_revision:="native-preparation-5-vertex-colors"
 			if job.decoder in ["actor-model","static-model"]:preparation_revision+=":"+Prework.MODEL_METADATA_REVISION+":"+EnvironmentMapping.REVISION
+			if ascii_model: preparation_revision += ":"+AsciiAnimation.REVISION
 			if ascii_static_grass: preparation_revision += ":ascii-static-grass-surfaces-1"
 			if stock_static_ascii: preparation_revision += ":"+GOB_SHADOW_STATIC_ASCII_DECODER
 			if stock_static_dangly: preparation_revision += ":"+GOB_SHADOW_STATIC_DANGLY_REVISION
@@ -489,7 +497,19 @@ func _work(job: Dictionary) -> void:
 						result.error = "Original texture unavailable: " + name; break
 					if not reader.failure.is_empty(): result.error = reader.failure; break
 					var raster: Dictionary=loaded.raster
-					if not str(raster.error).is_empty(): result.error = name + ": " + str(raster.error); break
+					if not str(raster.error).is_empty():
+						var recover: bool = job.decoder == "static-model" and (job.options.get(DECORATIVE_BITMAP_RECOVERY, false)
+							or job.options.get(OPAQUE_DIFFUSE_RECOVERY, false) and raster_name == name
+								and _optional_opaque_diffuse(reader, result.value, name, raster))
+						if recover:
+							# Retain original geometry and untextured diffuse color when the owner allows it.
+							textures[name] = {}
+							if not result.has("rejected_decorative_textures"): result.rejected_decorative_textures = []
+							if result.rejected_decorative_textures.size() < 32:
+								result.rejected_decorative_textures.append({"texture":raster_name, "reason":str(raster.error).left(256)})
+							continue
+						result.error = name + ": " + str(raster.error)
+						break
 					if job.options.has("gui_texture_info"):
 						raster=GuiTextureInfo.attach(reader,raster_name,raster)
 						if not reader.failure.is_empty(): result.error=reader.failure; break
@@ -535,11 +555,13 @@ func _work(job: Dictionary) -> void:
 		if not neutral_named_key.is_empty(): named_key=neutral_named_key
 		if not neutral_prework_key.is_empty(): prework_key=neutral_prework_key
 	if inputs!=null and str(result.error).is_empty(): result.prework_inputs=inputs.snapshot()
-	if job.prework_write and not prework_key.is_empty() and str(result.error).is_empty():
+	# A corrected bitmap must get another decode on the next admission.
+	var complete_bitmap_data: bool = not result.has("rejected_decorative_textures")
+	if complete_bitmap_data and job.prework_write and not prework_key.is_empty() and str(result.error).is_empty():
 		result.prework_saved=prework.save_entry(prework_key,result.prework_inputs,bundle_content(result),int(job.prework_ticket))
 		if not result.prework_saved: result.prework_error=prework.failure
 	result.prework_icon_key=icon_key
-	if not memory_key.is_empty() and str(result.error).is_empty() and not job.status_only:
+	if complete_bitmap_data and not memory_key.is_empty() and str(result.error).is_empty() and not job.status_only:
 		var content:=bundle_content(result)
 		for field in ["cache_hit","timings"]:
 			if result.has(field): content[field]=result[field]
@@ -1132,6 +1154,22 @@ func attach_shared_rig(job: Dictionary,result: Dictionary,phases: Dictionary) ->
 	var prepared_rig:=shared_rig_data(result.value,result.get("animation_sources",[]),str(job.cache_directory),job.decoder_store,str(result.get("animation_view_identity","")),result.value.get("rig_asset",{}))
 	result.value.rig_asset=prepared_rig.value
 	phases.shared_rig_preparation={"hit":prepared_rig.hit,"wait_ms":int(prepared_rig.wait_us)/1000.0,"elapsed_ms":prepared_rig.elapsed_ms,"resident":prepared_rig.resident,"first_use":prepared_rig.first_use,"seeded":prepared_rig.seeded,"admitted":prepared_rig.admitted,"derived_cache":SharedAnimation.snapshot(job.decoder_store)}
+static func _optional_opaque_diffuse(reader, model: Dictionary, name: String, raster: Dictionary) -> bool:
+	# The intact source header proves the damaged bitmap carries no cutout
+	# alpha. Restrict this to an ordinary diffuse reference on every mesh.
+	if not raster.get(REJECTED_OPAQUE_TGA, false) or reader.has_resource(name, 2022): return false
+	var matched_diffuse := false
+	for part: Dictionary in model.nodes:
+		var mesh: Dictionary = part.mesh
+		var slots: Array = mesh.get("textures", [])
+		if not mesh.get("render", false) or not slots.any(func(slot): return str(slot).to_lower() == name): continue
+		if slots.size() != 1 or bool(mesh.get("transparency_hint", false)) or float(part.get("alpha", 1.0)) != 1.0 \
+			or str(mesh.get("material_name", "")) not in ["", "null"] \
+			or part.features.any(func(feature): return feature in ["skin", "animated-mesh", "dangly"]):
+			return false
+		matched_diffuse = true
+	return matched_diffuse
+
 func prepare_emitter_textures(reader,model: Dictionary,cache_path: String) -> Dictionary:
 	# Emitter bitmaps are original particle textures, never body-part PLT
 	# replacements, even if the same model also contains a recolored mesh.
@@ -1292,6 +1330,7 @@ func shared_rig_data(model: Dictionary,sources: Array,cache_path: String,store,v
 	# Source-chain bytes plus selected node names distinguish filtered skeleton
 	# views. In particular, a filtered derivative must never satisfy a full rig.
 	var identity:=Cache.digest(var_to_bytes([sources,view_identity]))
+	if model.has("native_ascii_preparation"):identity=Cache.key(identity,AsciiAnimation.REVISION)
 	return SharedAnimation.acquire(store,"rig:"+identity,build_shared_rig.bind(model,identity,cache_path),seed)
 func build_shared_rig(model: Dictionary,identity: String,cache_path: String) -> Dictionary:
 	var decoder:="actor-rig-shared-v1"; var key:=Cache.key(identity,decoder)
@@ -1303,7 +1342,10 @@ func build_shared_rig(model: Dictionary,identity: String,cache_path: String) -> 
 	if enabled: cache.save_data(key,identity,decoder,result)
 	return result
 func rig_data(model: Dictionary,sources: Array,cache_path: String) -> Dictionary:
-	var identity:=Cache.digest(var_to_bytes(sources)); var decoder:="actor-rig-emitter-v12-ascii-native"; var key:=Cache.key(identity,decoder)
+	var identity:=Cache.digest(var_to_bytes(sources))
+	var decoder:="actor-rig-emitter-v12-ascii-native"
+	if model.has("native_ascii_preparation"):decoder+=":"+AsciiAnimation.REVISION
+	var key:=Cache.key(identity,decoder)
 	var cache:=Cache.new(); var enabled:=not cache_path.is_empty() and cache.configure(cache_path)
 	if enabled:
 		var saved:=cache.load_data(key,identity,decoder)
@@ -1333,10 +1375,15 @@ static func _rigid_static_gob_header(bytes: PackedByteArray) -> bool:
 	return bytes.size()>=0xb0 and bytes.decode_u32(0)==0 and bytes.decode_u32(4)>=0xa4 \
 		and bytes.decode_u8(12+0x72) in [0,2,4,8] and bytes.decode_u32(12+124)==0
 
+static func _uses_ascii_animation_decoder(bytes: PackedByteArray, type: int, decoder: String) -> bool:
+	return type==2002 and bytes.size()>=4 and bytes.decode_u32(0)!=0 \
+		and (decoder.begins_with("mdl-actor-") or decoder.begins_with("mdl-static-render-"))
+
 func decode(bytes: PackedByteArray, type: int, decoder: String, cache_path: String, store=null, immutable_source: bool=false,known_sha: String="") -> Dictionary:
 	if store==null or decoder=="bytes":return decode_uncached(bytes,type,decoder,cache_path,known_sha)
 	var began:=Time.get_ticks_usec();var source_sha:=known_sha if not known_sha.is_empty() else Cache.digest(bytes)
 	var request_key:="decoded-native-v1:"+str(type)+":"+decoder+":"+source_sha+(":ambient-1:vertex-color-1:"+Prework.MODEL_METADATA_REVISION if decoder.begins_with("mdl-") else "")+(":"+mesh_revision() if mesh_preparation_enabled and decoder.begins_with("mdl-") else "")
+	if _uses_ascii_animation_decoder(bytes,type,decoder):request_key+=":"+AsciiAnimation.REVISION
 	if decoder=="raster": request_key=raster_decode_key(type,source_sha)
 	var immutable_model:=decoder in ["mdl-actor-v2","mdl-actor-packed-v1","mdl-actor-packed-v2","mdl-actor-packed-v3",ActorModel.SOURCE_DECODER]
 	var borrowed:=immutable_model or decoder=="2da" and immutable_source
@@ -1386,6 +1433,7 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 	# expanded derivative on the critical path. Model/raster persistence remains.
 	var cache_ok := decoder!="2da" and not cache_path.is_empty() and cache.configure(cache_path)
 	var identity := Cache.key(source_sha,decoder+":"+str(type)+(":emitter-3:reference-1:clip-duration-1:classification-1:mesh-area-1:hit-faces-1:ambient-1:vertex-color-1:"+Prework.MODEL_METADATA_REVISION if decoder.begins_with("mdl-") else ""))
+	if _uses_ascii_animation_decoder(bytes,type,decoder):identity=Cache.key(identity,AsciiAnimation.REVISION)
 	if decoder=="raster" and type==2033: identity=Cache.key(identity,Raster.DDS_ALPHA_REVISION)
 	if mesh_preparation_enabled and decoder.begins_with("mdl-"): identity=Cache.key(identity,mesh_revision())
 	if decoder=="tile-surface-v1": identity=Cache.key(source_sha,decoder+":"+str(type)+":vertical-bounds-1")
@@ -1444,6 +1492,7 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 			parser.packed_keys=true
 			result.value=parser.parse(bytes,true,decoder in ["mdl-static-render-v1-retained-shadow-topology", GOB_SHADOW_STATIC_DECODER, GOB_SHADOW_STATIC_ASCII_DECODER],decoder==GOB_SHADOW_STATIC_ASCII_DECODER)
 			result.error=parser.failure
+			if not parser.failure.is_empty(): result[REJECTED_STATIC_MODEL] = true
 		"mdl-original":
 			if bytes.size()>=4 and bytes.decode_u32(0)==0:
 				var parser := Model.new(); result.value = parser.parse(bytes); result.error = parser.failure
@@ -1451,6 +1500,10 @@ func decode_uncached(bytes: PackedByteArray, type: int, decoder: String, cache_p
 				var parser := AsciiModel.new(); result.value = parser.parse(Binary.new(bytes).text(0,bytes.size())); result.error = parser.failure
 		"raster":
 			var parser := Raster.new(); result.value = parser.parse(bytes,type); result.error = parser.failure; timings.raster_conversion=parser.stats.duplicate()
+			if type == 3 and not parser.failure.is_empty() and bytes.size() >= 18 and bytes[1] == 0 \
+				and bytes[2] in [2, 10] and bytes[16] == 24 and (bytes[17] & 15) == 0 \
+				and parser.dimensions(bytes.decode_u16(12), bytes.decode_u16(14)):
+				result[REJECTED_OPAQUE_TGA] = true
 			if EnvironmentMapping.source_has_four_byte_pixels(bytes,type):result.stock_environment_four_bytes = true
 	timings.decode_ms = (Time.get_ticks_usec()-began)/1000.0
 	if mesh_preparation_enabled and decoder.begins_with("mdl-") and str(result.error).is_empty():

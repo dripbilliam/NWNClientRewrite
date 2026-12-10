@@ -1,12 +1,18 @@
 extends Node3D
 # Original protocol state in; original native resource loaders and private scene
 # owners out. No scene-transfer or renderer-prepared metadata is accepted.
+const DevelopmentActorInstance=preload("res://systems/native_render/actor_instance.gd")
+const DEVELOPMENT_PREVIOUS_MODEL := &"native_development_previous_installed_key"
 const Terrain=preload("res://systems/native_render/area_stream.gd")
 const Objects=preload("res://systems/native_render/object_stream.gd")
 const Creatures=preload("res://systems/native_render/creature_stream.gd")
 const Pool=preload("res://systems/native_render/resource_pool.gd")
 const Cache=preload("res://systems/native_data/prepared_cache.gd")
 const Motion=preload("res://systems/network_motion.gd")
+const AnimationWorldTimer=preload("res://systems/native_data/world_timer.gd")
+const AnimationDepartureFade=preload("res://systems/native_render/visibility/reveal_fade.gd")
+const AnimationFadeAlpha=preload("res://systems/native_render/visibility/alpha_program.gd")
+const StockGaitPresentation := preload("res://systems/native_data/stock_gait_presentation.gd")
 const CombatMotion=preload("res://systems/native_data/combat_motion.gd")
 const SpecialAttackWorld=preload("res://systems/native_render/special_attack_world.gd")
 const Surface=preload("res://systems/native_render/terrain_surface.gd")
@@ -36,6 +42,8 @@ var stock_shader_quality_surface_pilot:=false
 var stock_legacy_mapped_bake_pilot:=false
 const StockGrassWorld := preload("res://systems/native_render/native_grass_world.gd")
 var stock_grass_source_requested := false
+var retain_development_tile_grass_sources := false
+var recover_invalid_visuals := false
 var stock_grass_world: StockGrassWorld
 var point_wind
 var _creature_wind_configured := false
@@ -87,6 +95,10 @@ var received_metadata_stats:={"prepared_boundaries":0,"prepared_rows":0,"verifie
 var installed: Dictionary={}
 var instances: Dictionary={}
 var _departing_creature_visuals: Dictionary = {}
+var _animating_creature_removals: Dictionary = {}
+var _reattached_animation_rigs: Dictionary = {}
+var _stock_departing_creature_count := 0
+var creature_animation_return_timing: Dictionary = {}
 var _creature_departure_fades := 0
 var _creature_disclosure_handoffs := 0
 var static_collision_index=preload("res://systems/native_render/scene_query_index.gd").new()
@@ -95,6 +107,7 @@ var animations: Dictionary={}
 var hidden: Dictionary={}
 var failed_objects: Dictionary={}
 var show_blockers_enabled:=false
+const FootPlacement := preload("res://systems/native_render/foot_placement.gd")
 func set_show_blockers(enabled: bool) -> void:
 	if closed or retiring or show_blockers_enabled==enabled:return
 	show_blockers_enabled=enabled
@@ -130,6 +143,7 @@ func admit_static_draw(id: int) -> void:
 func _init() -> void:
 	motion.track_display_changes = true
 	motion.facing_target_query=motion_target_position
+	motion.stock_gait_presentation = true
 	motion.use_native_batch=ClassDB.class_exists("NwnParticleKernel") and ClassDB.class_has_method("NwnParticleKernel","advance_world_motion")
 func motion_target_position(id: int) -> Variant:
 	if closed or retiring or not desired.has(id): return null
@@ -411,6 +425,8 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	pool.picking=false
 	terrain=Terrain.new(); terrain.use_terrain_batches=false; terrain.native_tile_order=true; add_child(terrain)
 	terrain.stock_grass_source_requested = stock_grass_source_requested
+	terrain.retain_development_tile_grass_sources = retain_development_tile_grass_sources
+	terrain.recover_invalid_visuals = recover_invalid_visuals
 	terrain.stock_shader_quality_pilot=stock_quality_bound or stock_legacy_mapped_bound
 	terrain.environment_shadow_casters = _environment_shadow_casters
 	if has_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE):
@@ -734,8 +750,20 @@ func publish_same_packet_actor_shell(lease: Dictionary) -> bool:
 		return false
 	_same_packet_shell_leases.erase(lease.id)
 	_emit_instance_ready(lease.id,lease.source,lease.instance)
+	if is_instance_valid(lease.instance) and lease.get("animation_return", false):
+		lease.instance.remove_meta("native_disclosure_handoff_opacity")
+		lease.instance.remove_meta("native_disclosure_retained_rig")
 	if not _same_packet_actor_shell_source_current(lease):return false
-	stats.same_packet_shells_rebound=int(stats.get("same_packet_shells_rebound",0))+1
+	if lease.get("animation_return", false):
+		var receipt: Dictionary = lease.source.nativeAnimationReturn
+		_reattached_animation_rigs[lease.id] = {"instance":weakref(lease.instance), "rigs":weakref(lease.instance.rigs),
+			"lifetime":EntityLifetime.token(lease.source), "connection":receipt.connection, "lifecycleEpoch":receipt.lifecycleEpoch,
+			"physicalToken":receipt.physicalToken, "createTransaction":receipt.createTransaction,
+			"createRecordIndex":receipt.createRecordIndex}
+	else:
+		_reattached_animation_rigs.erase(lease.id)
+	var counter := "creature_animation_returns" if lease.get("animation_return", false) else "same_packet_shells_rebound"
+	stats[counter]=int(stats.get(counter,0))+1
 	return true
 
 func discard_same_packet_actor_shell(lease: Dictionary) -> void:
@@ -923,6 +951,10 @@ func mirror_raw_motion(id: int, row: Dictionary, prior: Dictionary) -> Dictionar
 			replicated[field] = row.initial[field]
 		elif row.changes.has(field):
 			replicated[field] = row.changes[field]
+	# Alias changes are ordered U records. The packet's final snapshot may
+	# already hold another table, so only this record's explicit list applies.
+	if row.changes.get("animationReplacements") is Array:
+		replicated.animationReplacements = row.changes.animationReplacements
 	source.replicated = replicated
 	# Replace the received row without mutating data borrowed by an asset worker.
 	desired[id].object = source
@@ -934,6 +966,19 @@ func mirror_raw_motion(id: int, row: Dictionary, prior: Dictionary) -> Dictionar
 	_raw_motion_receipts[id] = [id, int(lifetime), revision]
 	FrameProfile.count("count_raw_world_movement_mirrors", 1)
 	return source
+
+func _observe_unmirrored_animation_replacements(id: int, source: Dictionary, changes: Dictionary) -> void:
+	var aliases: Variant = changes.get("animationReplacements")
+	if not aliases is Array or source.is_empty() or int(source.get("objectType", 0)) != 5 \
+			or int(source.get("areaId", -1)) != area_id or source.get("replicationRemoved", false):
+		return
+	var updated := source.duplicate()
+	var replicated: Dictionary = source.replicated.duplicate()
+	replicated.animationReplacements = aliases
+	updated.replicated = replicated
+	desired[id].object = updated
+	if is_instance_valid(combat) and installed.get(id) == desired[id].key:
+		combat.sync_animation_replacements(id, replicated)
 
 func _try_stock_path_repair(id: int, state: Dictionary, path: Array, server_position: Vector3, clear: Callable) -> bool:
 	if not clear.is_valid():
@@ -1059,6 +1104,8 @@ func observe_movement(records: Array) -> Array:
 			_raw_motion_revisions.erase(id)
 		var received := mirror_raw_motion(id, row, source) if not state.is_empty() else {}
 		if not received.is_empty(): mirrored.append(received)
+		elif not created and changes.has("animationReplacements"):
+			_observe_unmirrored_animation_replacements(id, source, changes)
 		if is_instance_valid(drive_collision) and drive_collision.has_method("sync_motion_id"):
 			var current_render: Vector3 = current_state.get("render", previous_render)
 			if created or not is_same(state, current_state) or current_render.x != previous_render.x or current_render.y != previous_render.y:
@@ -1097,13 +1144,18 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		if proofs.has(id) and not remove.has(id):
 			shell=_same_packet_actor_shell(id,object,key,proofs[id])
 			if shell.get("displaced",false):continue
+		if shell.is_empty() and not remove.has(id):
+			shell=_try_resume_departing_animation(id,object,key)
+		_animating_creature_removals.erase(id)
 		if shell.is_empty():retire_replaced_lifetime(object)
 		request_programmed_model_rebuild(id,object,key)
 		var late_prop_candidate := entry_prop_slot_priority and base_scenery_population_known and not remove.has(id)
 		base_scenery_replace_desired(id,received_desired_row(object,key,late_prop_candidate)); remove.erase(id)
 		if not shell.is_empty():
 			installed[id]=key
-			if _creature_wind_gobs.get(id,{}).get("instance") is WeakRef and _creature_wind_gobs[id].instance.get_ref()==shell.instance:
+			if shell.get("animation_return", false):
+				_register_creature_wind(id,shell.instance)
+			elif _creature_wind_gobs.get(id,{}).get("instance") is WeakRef and _creature_wind_gobs[id].instance.get_ref()==shell.instance:
 				_creature_wind_gobs[id].lifetime=shell.proof.new_lifetime
 			_same_packet_shell_leases[id]=shell
 			_same_packet_shell_results.append(shell)
@@ -1132,6 +1184,50 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		drive_collision.sync_delta(objects,remove.keys())
 		FrameProfile.finish("drive_publish_delta",drive_publish_began)
 	FrameProfile.finish("snapshot_native_delta",receive_began)
+func refresh_development_instance(id: int, resources: Dictionary) -> void:
+	var instance: Node3D = instances.get(id)
+	if not is_instance_valid(instance) or not desired.has(id):
+		return
+	var matches: bool = 2002 in resources.get(str(instance.get_meta("native_model_name", "")).to_lower(), [])
+	if instance is DevelopmentActorInstance:
+		for model in instance.model_names:
+			if 2002 in resources.get(str(model).to_lower(), []):
+				matches = true
+				break
+		for dependency in instance.source_dependencies:
+			if dependency is Dictionary and 2002 in resources.get(str(dependency.get("name","")).to_lower(), []):
+				matches = true
+				break
+	if not matches:
+		var meshes: Variant = instance.get("meshes")
+		if meshes is Array:
+			for mesh in meshes:
+				if not is_instance_valid(mesh): continue
+				var authored: Dictionary = mesh.get_meta("native_mesh_source", {})
+				if 2002 in resources.get(str(authored.get("resource", "")).to_lower(), []):
+					matches = true
+					break
+				for reference in [authored.get("texture_name"), authored.get("material_name"), authored.get("material_texture")]:
+					if reference is String and _development_texture_changed(reference, resources):
+						matches = true
+						break
+				if matches: break
+	if not matches: return
+	# The ordinary replacement publisher retains the current instance until it
+	# has prepared and adopted the successor. Failed jobs keep the old model.
+	if installed.has(id) and installed[id] == desired[id].key:
+		instance.set_meta(DEVELOPMENT_PREVIOUS_MODEL,installed[id])
+	installed.erase(id)
+	failed_objects.erase(id)
+	if has_method("_pending_touch"): call("_pending_touch",id)
+
+func _development_texture_changed(texture: String, resources: Dictionary) -> bool:
+	if resources.get(texture,[]).any(func(type):return type!=2002): return true
+	for type in [3,2033,2073,2072,2022]:
+		var aliased: String = catalog.resolve_resource_alias(texture,type)
+		if aliased!=texture and type in resources.get(aliased,[]): return true
+	return false
+
 func request_programmed_model_rebuild(id: int,object: Dictionary,key: String) -> void:
 	if not object.has("nativeBodyPartsRevision"): return
 	var instance: Node3D=instances.get(id)
@@ -1145,7 +1241,9 @@ func request_programmed_model_rebuild(id: int,object: Dictionary,key: String) ->
 	if failed_objects.has(id) and failed_objects[id].key==key: failed_objects.erase(id)
 func sync_combat(id: int) -> void:
 	if str(installed.get(id,""))!=str(desired[id].key):
-		combat.forget(id); return
+		var existing: Node3D = instances.get(id)
+		if not is_instance_valid(existing) or existing.get_meta(DEVELOPMENT_PREVIOUS_MODEL,"")!=desired[id].key:
+			combat.forget(id); return
 	combat.sync(id,desired[id].object,instances[id])
 func remove_instance(id: int, departure: Dictionary = {}) -> void:
 	base_scenery_begin_boundary(false)
@@ -1237,7 +1335,38 @@ func _animate_creature_wind() -> void:
 		# Even a disabled source retains its pose for the next scene step.
 		gob.source.animate(scene_step, position, emits, add_point)
 
+func _configure_foot_placement(id: int, source: Dictionary, instance: Node3D) -> void:
+	if int(source.get("objectType", 0)) != 5 or not is_instance_valid(instance):
+		return
+	var rig: Variant = instance.get("rigs")
+	if not is_instance_valid(rig) or not rig.has_method("set_foot_placement"):
+		return
+	var placement := FootPlacement.new()
+	if not placement.configure(rig, instance, id, _foot_placement_support, _foot_placement_grounded.bind(id, weakref(instance))):
+		placement = null
+	rig.set_foot_placement(placement)
+
+func _foot_placement_support(point: Vector3, previous_height: float) -> Dictionary:
+	if closed or retiring or not motion.support_query.is_valid():
+		return {}
+	return motion.support_query.call(point, previous_height)
+
+func _foot_placement_grounded(id: int, reference: WeakRef) -> bool:
+	var instance: Variant = reference.get_ref()
+	if closed or retiring or not is_instance_valid(instance) or instances.get(id) != instance:
+		return false
+	if desired.get(id, {}).get("object", {}).get("replicationRemoved", false) or not is_instance_valid(combat):
+		return false
+	var movement: Dictionary = motion.objects.get(id, {})
+	var animation := int(movement.get("animation", -1))
+	if animation not in [0, 1, 2, 3, 4] or int(movement.get("correction", 0)) > 0:
+		return false
+	if animation >= 2 and CombatMotion.remaining_path(movement) != true:
+		return false
+	return combat.visual_animation(id, animation) in [0, 1, 2, 3, 4]
+
 func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
+	_configure_foot_placement(id, source, instance)
 	var began:=FrameProfile.begin()
 	instance_ready.emit(id,source,instance)
 	if began>0:
@@ -1268,6 +1397,233 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bo
 	replacement.show()
 	_emit_instance_ready(id,desired[id].object,replacement)
 	return true
+func observe_animating_creature_removal(event: Dictionary, connection: int, timing: Dictionary, known_fade: bool = false) -> void:
+	if closed or retiring or not motion.stock_gait_presentation or event.get("operation") != "remove":
+		return
+	var deletion_flag: Variant = event.get("deletionFlag")
+	if event.get("version") != 2 or event.get("objectType") != 5 \
+			or event.get("areaId") != area_id or not (deletion_flag is int or deletion_flag is float) \
+			or (deletion_flag != 0 and deletion_flag != 1) \
+			or GoreModel.sequence(event.get("transaction")) < 1 or GoreModel.sequence(event.get("recordIndex")) < 0:
+		return
+	var id := int(event.get("objectId", -1))
+	if id < 0 or id == controlled_id or _animating_creature_removals.has(id) or timing.get("available") != true:
+		return
+	var source: Dictionary = desired.get(id, {}).get("object", {})
+	var lifetime := EntityLifetime.token(source)
+	var instance: Variant = instances.get(id)
+	var prior_return: Dictionary = _reattached_animation_rigs.get(id, {})
+	_reattached_animation_rigs.erase(id)
+	if not lifetime[0][1] or not lifetime[1][1] or not is_instance_valid(instance):
+		return
+	var physical: Variant = event.get("physicalToken")
+	var prior_transaction: Variant = null
+	var prior_index: Variant = null
+	if event.get("ownership") == "retained" and event.get("constructionHistoryComplete") == true \
+			and physical is String and not physical.is_empty():
+		if not _same_packet_shell_owner(source, {
+			"physical_token":physical,"lifecycle_epoch":event.get("lifecycleEpoch"),"connection":connection}):
+			return
+	elif event.get("ownership") == "unknown" and physical == null and not prior_return.is_empty():
+		# Only a successfully published return creates this local witness.
+		# A projected history by itself cannot certify a new instance or rig.
+		if prior_return.instance.get_ref() != instance or prior_return.rigs.get_ref() != instance.rigs \
+				or prior_return.lifetime != lifetime or prior_return.connection != connection \
+				or prior_return.lifecycleEpoch != event.get("lifecycleEpoch") \
+				or int(event.transaction) <= int(prior_return.createTransaction):
+			return
+		physical = prior_return.physicalToken
+		prior_transaction = prior_return.createTransaction
+		prior_index = prior_return.createRecordIndex
+	else:
+		return
+	_animating_creature_removals[id] = {
+		"instance":weakref(instance), "lifetime":lifetime, "connection":connection, "areaId":area_id,
+		"lifecycleEpoch":event.lifecycleEpoch, "physicalToken":physical, "deletionFlag":int(deletion_flag),
+		"previousReturnTransaction":prior_transaction, "previousReturnRecordIndex":prior_index,
+		"previousKnownLifetime":lifetime[1][2], "removalTransaction":event.transaction,
+		"removalRecordIndex":event.recordIndex, "timing":timing,
+	}
+	if known_fade and timing.get("phase") == "receive" and timing.has_all(["now_day","now_ms","day_length"]):
+		var witness: Dictionary = _animating_creature_removals[id]
+		witness.stock_fade = {"status":1, "desired":0, "opacity_word":AnimationFadeAlpha.ONE_WORD,
+			"expiry_enabled":1, "expiry_ms":45000 if deletion_flag == 0 else 0,
+			"start_day":timing.now_day, "start_ms":timing.now_ms}
+		witness.last_fade_frame = int(timing.frame) - 1
+
+func observe_animating_creature_add(event: Dictionary, connection: int, timing: Dictionary) -> void:
+	if event.get("version") != 2 or event.get("operation") != "create" or event.get("objectType") != 5 \
+			or event.get("areaId") != area_id or timing.get("available") != true or timing.get("phase") != "receive":
+		return
+	var id := int(event.get("objectId", -1))
+	var departing: Dictionary = _departing_creature_visuals.get(id, {})
+	var witness: Dictionary = departing.get("animation_return", _animating_creature_removals.get(id, {}))
+	if not witness.has("stock_fade") or witness.connection != connection or witness.lifecycleEpoch != event.get("lifecycleEpoch"):
+		return
+	if event.get("physicalToken") != null and event.physicalToken != witness.physicalToken:
+		return
+	var transaction := GoreModel.sequence(event.get("transaction"))
+	var index := GoreModel.sequence(event.get("recordIndex"))
+	if transaction <= witness.removalTransaction or index < 0:
+		return
+	# An accepted A cancels retirement in the receive phase, before the tick.
+	# A later snapshot may attach only the row proved by that exact A.
+	if witness.has("accepted_add"):
+		witness.erase("accepted_add")
+		if not departing.is_empty():
+			_finish_departing_creature(id,departing.instance)
+		else:
+			_animating_creature_removals.erase(id)
+		return
+	if int(timing.frame) != int(witness.last_fade_frame) + 1:
+		return
+	witness.accepted_add = [transaction,index]
+
+func has_animating_creature_departures() -> bool:
+	return not _animating_creature_removals.is_empty() or _stock_departing_creature_count > 0
+
+func advance_creature_animation_departures(timing: Dictionary) -> void:
+	if closed or retiring:
+		return
+	for id in _animating_creature_removals.keys():
+		var witness: Dictionary = _animating_creature_removals[id]
+		if witness.has("stock_fade") and not _advance_stock_creature_departure(witness,timing):
+			_animating_creature_removals.erase(id)
+	if _stock_departing_creature_count == 0:
+		return
+	for id in _departing_creature_visuals.keys():
+		var departing: Dictionary = _departing_creature_visuals[id]
+		var witness: Dictionary = departing.animation_return
+		if not witness.has("stock_fade"):
+			continue
+		var instance: Node3D = departing.instance
+		if not is_instance_valid(instance) or not _advance_stock_creature_departure(witness,timing) \
+				or not _publish_stock_creature_departure(departing):
+			_finish_departing_creature(id,instance)
+
+static func _advance_stock_creature_departure(witness: Dictionary, timing: Dictionary) -> bool:
+	if witness.has("accepted_add"):
+		return true
+	if timing.get("available") != true or int(timing.get("frame", -1)) < int(witness.last_fade_frame):
+		return false
+	var frame := int(timing.frame)
+	if frame == int(witness.last_fade_frame):
+		return true
+	if frame != int(witness.last_fade_frame) + 1 or timing.get("day_length") != witness.timing.get("day_length"):
+		return false
+	var fade: Dictionary = witness.stock_fade
+	var elapsed := AnimationWorldTimer.subtract_world_times(
+		{"day":timing.get("now_day"), "time":timing.get("now_ms")},
+		{"day":fade.start_day, "time":fade.start_ms}, timing.get("day_length"))
+	var input := timing.duplicate()
+	if elapsed.get("outputsDefined") == true:
+		input.elapsed_world_ms = elapsed.time
+	var result := AnimationDepartureFade.update(fade,input,[0,0],true)
+	if not result.available or result.completion_requested:
+		return false
+	witness.stock_fade = result.state
+	witness.last_fade_frame = frame
+	return true
+
+func _publish_stock_creature_departure(departing: Dictionary) -> bool:
+	var instance: Node3D = departing.instance
+	var state: Dictionary = departing.animation_return.stock_fade
+	if departing.get("detached", false):
+		return true
+	if not instance.set_renderer_disclosure_opacity(AnimationFadeAlpha.scalar(state.opacity_word)):
+		return false
+	if state.status == 0:
+		instance.hide()
+		if not instance.set_retained_animation_suspended(true):
+			return false
+		departing.detached = true
+	return true
+
+func _forget_departing_creature(id: int) -> void:
+	var departing: Dictionary = _departing_creature_visuals.get(id, {})
+	if not departing.is_empty() and departing.animation_return.has("stock_fade"):
+		_stock_departing_creature_count -= 1
+	_departing_creature_visuals.erase(id)
+
+func _animation_departure_witness(id: int, source: Dictionary) -> Dictionary:
+	var record: Dictionary = _animating_creature_removals.get(id, {})
+	_animating_creature_removals.erase(id)
+	if record.is_empty() or not EntityLifetime.matches(source, record.lifetime):
+		return {}
+	var instance: Variant = instances.get(id)
+	if not is_instance_valid(instance) or record.instance.get_ref() != instance or not is_instance_valid(effects):
+		return {}
+	if not effects.can_retain_actor_shell(id, instance, record.lifetime):
+		return {}
+	return record
+
+func _try_resume_departing_animation(id: int, source: Dictionary, key: String) -> Dictionary:
+	var receipt: Variant = source.get("nativeAnimationReturn")
+	var departing: Dictionary = _departing_creature_visuals.get(id, {})
+	var witness: Dictionary = departing.get("animation_return", {})
+	if not receipt is Dictionary or witness.is_empty() or instances.has(id) or desired.has(id) \
+			or receipt.get("version") != 1 or receipt.get("source") != "native-animation-return-v1" \
+			or receipt.get("objectId") != id or id == controlled_id:
+		return {}
+	for field in ["areaId", "connection", "lifecycleEpoch", "physicalToken", "deletionFlag",
+			"previousKnownLifetime", "removalTransaction", "removalRecordIndex",
+			"previousReturnTransaction", "previousReturnRecordIndex"]:
+		if receipt.get(field) != witness[field]:
+			return {}
+	var next := EntityLifetime.token(source)
+	if next[0] != witness.lifetime[0] or not next[1][1] or next[1][2] != receipt.get("knownLifetime") \
+			or next[1][2] <= witness.previousKnownLifetime or GoreModel.sequence(receipt.get("createTransaction")) <= witness.removalTransaction \
+			or GoreModel.sequence(receipt.get("createRecordIndex")) < 0:
+		return {}
+	if witness.has("stock_fade"):
+		if witness.get("accepted_add") != [int(receipt.createTransaction),int(receipt.createRecordIndex)]:
+			return {}
+	elif not _animation_retirement_pending(witness, creature_animation_return_timing):
+		return {}
+	var instance: Variant = departing.get("instance")
+	if not is_instance_valid(instance) or instance != witness.instance.get_ref() or instance.retired \
+			or instance.get_parent() != self or instance.is_queued_for_deletion() \
+			or (not departing.get("detached", false) and not instance.is_visible_in_tree()):
+		return {}
+	# A full P can reselect the body animation even when its assembled parts happen to match.
+	if source.get("nativeAddAnimation", {}).has("fullBodyAppearance") or GoreModel.body_parts_revision(source) != 0:
+		return {}
+	var old_identity := source.duplicate()
+	old_identity.clientKnownLifetime = witness.previousKnownLifetime
+	if signature(old_identity) != signature(departing.source):
+		return {}
+	if departing.get("detached", false) and not instance.set_retained_animation_suspended(false):
+		return {}
+	_forget_departing_creature(id)
+	instances[id] = instance
+	instance.show()
+	var opacity: float = instance.renderer_disclosure_opacity()
+	instance.set_meta("native_disclosure_handoff_opacity", opacity)
+	instance.set_meta("native_disclosure_retained_rig", true)
+	instance.start_renderer_disclosure_fade(1.0, opacity)
+	for name in [&"native_selection_scope", &"native_selection_managed_scope", &"native_speech_identity",
+			&"native_speech_scope", &"native_speech_height"]:
+		if instance.has_meta(name):
+			instance.remove_meta(name)
+	return {"id":id, "source":source, "key":key, "instance":instance, "generation":generation,
+		"area_id":area_id, "animation_return":true}
+
+static func _animation_retirement_pending(witness: Dictionary, current: Dictionary) -> bool:
+	if current.get("available") != true:
+		return false
+	var start: Dictionary = witness.timing
+	if current.get("frame", -1) == start.get("frame", -2) and current.get("phase")=="receive":
+		# Both admitted records precede this frame's native retirement tick.
+		return true
+	if witness.deletionFlag != 0 or current.frame < start.frame or current.get("day_length") != start.get("day_length"):
+		return false
+	var elapsed := AnimationWorldTimer.subtract_world_times(
+		{"day":current.get("now_day"), "time":current.get("now_ms")},
+		{"day":start.get("now_day"), "time":start.get("now_ms")}, current.get("day_length"))
+	# With a positive delay the deadline cannot precede the first D timestamp.
+	# Finishing fade-out in stock extends it. Only reuse while our rig still exists.
+	return elapsed.get("outputsDefined") == true and elapsed.day == 0 and elapsed.time < 45000
+
 func _creature_departure_source(removal: Dictionary) -> Dictionary:
 	var id := int(removal.id)
 	if id == controlled_id or int(removal.get("areaId",-1)) != area_id or int(removal.get("objectType",0)) != 5:
@@ -1280,7 +1636,7 @@ func _creature_departure_source(removal: Dictionary) -> Dictionary:
 	if lifetime == null or not (deletion_flag is int or deletion_flag is float) or (deletion_flag != 0 and deletion_flag != 1): return {}
 	var current: Dictionary = desired.get(id,{}).get("object",{})
 	if current.get("objectType") != 5 or current.get("nativeLifetime") != lifetime: return {}
-	return current
+	return {"source":current, "animation_return":_animation_departure_witness(id, current)}
 
 func _retire_instance_visual(instance: Node3D) -> void:
 	if not is_instance_valid(instance): return
@@ -1290,21 +1646,37 @@ func _retire_instance_visual(instance: Node3D) -> void:
 
 func _finish_departing_creature(id: int, instance: Node3D) -> void:
 	if _departing_creature_visuals.get(id,{}).get("instance") != instance: return
-	_departing_creature_visuals.erase(id)
+	_forget_departing_creature(id)
 	_retire_instance_visual(instance)
 
 func _clear_departing_creatures() -> void:
+	_animating_creature_removals.clear()
+	_reattached_animation_rigs.clear()
+	creature_animation_return_timing.clear()
 	for id in _departing_creature_visuals.keys():
 		_finish_departing_creature(id, _departing_creature_visuals[id].instance)
 
 func _start_departing_creature(id: int, instance: Node3D, source: Dictionary) -> bool:
 	if source.is_empty() or not instance.is_visible_in_tree() or instance.get_meta("native_fade_blocked",false): return false
 	if not instance.has_method("start_renderer_disclosure_fade"): return false
+	var witness: Dictionary = source.animation_return
+	if witness.has("stock_fade"):
+		if _departing_creature_visuals.has(id):
+			_finish_departing_creature(id,_departing_creature_visuals[id].instance)
+		var departing := {"instance":instance, "source":source.source, "animation_return":witness}
+		_departing_creature_visuals[id] = departing
+		_stock_departing_creature_count += 1
+		if not _publish_stock_creature_departure(departing):
+			_forget_departing_creature(id)
+			return false
+		_creature_departure_fades += 1
+		return true
 	var fade: Tween = instance.start_renderer_disclosure_fade(0.0)
 	if fade == null: return false
 	if _departing_creature_visuals.has(id):
 		_finish_departing_creature(id, _departing_creature_visuals[id].instance)
-	_departing_creature_visuals[id] = {"instance":instance, "source":source}
+	_departing_creature_visuals[id] = {"instance":instance, "source":source.source,
+		"animation_return":source.animation_return}
 	fade.finished.connect(_finish_departing_creature.bind(id, instance), CONNECT_ONE_SHOT)
 	_creature_departure_fades += 1
 	return true
@@ -1325,6 +1697,7 @@ func _handoff_departing_creature(id: int, instance: Node3D, source: Dictionary) 
 	_finish_departing_creature(id, old)
 
 func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {}) -> void:
+	_reattached_animation_rigs.erase(id)
 	var had_instance:=instances.has(id) or hidden.has(id)
 	if desired.has(id) and not BaseScenery.classify(desired[id].object,area_id).base:base_live_revision+=1
 	var removal_began:=FrameProfile.begin()
@@ -1387,15 +1760,24 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 	if creature:
 		instance.sync_creature_visual_scale(state.get("visualTransform"))
 		var code:=int(movement.animation)
-		var playback_speed:=1.0
-		if movement.active and Motion.path_animation(code) and movement.has("gait"):
-			playback_speed=motion.gait_speed(id,instance.rigs.clip_length(id,code))
-		var speed: float=playback_speed*float(state.get("animationSpeed",1.0))
+		var playback_speed := 1.0
+		var gait: Dictionary = {}
+		if motion.stock_gait_presentation and Motion.path_animation(code) and (movement.active or movement.get("finished", false)) and is_instance_valid(combat) and combat.rigs.targets.has(id):
+			var rigs = instance.rigs
+			var measured := StockGaitPresentation.request(movement,
+				func(animation: int) -> float: return rigs.primary_clip_length(id, animation),
+				func(animation: int) -> float: return rigs.retained_animation_time(id, animation))
+			if measured.has_facts:
+				gait = measured
+				playback_speed = float(gait.speed)
+		if gait.is_empty() and movement.active and Motion.path_animation(code) and movement.has("gait"):
+			playback_speed = motion.gait_speed(id, instance.rigs.clip_length(id, code))
+		var speed: float = playback_speed * float(state.get("animationSpeed", 1.0))
 		var previous: Variant=animations.get(id)
 		if not (previous is Array and previous.size()==2 and previous[0]==code and previous[1]==speed):
 			animations[id]=[code,speed]; stats.animation_changes+=1
 		if is_instance_valid(combat):
-			combat.base_frame(id,code,speed,CombatMotion.remaining_path(movement),state.get("field8D6") if code==0 or code==1 or code==9 else null)
+			combat.base_frame(id, code, speed, CombatMotion.remaining_path(movement), state.get("field8D6") if code==0 or code==1 or code==9 else null, gait, bool(movement.get("finished", false)))
 			# Original movement/turn requests enter private playback; they must not
 			# replace the replicated base state or reset a running combat cue.
 			if movement.get("correctionCue") is Dictionary: combat.movement_cue(id,movement.correctionCue)
@@ -1716,6 +2098,7 @@ func _profile_process(delta: float) -> void:
 			stats.entry_prefetch_batches=int(stats.get("entry_prefetch_batches",0))+1
 			stats.entry_prefetch_objects=int(stats.get("entry_prefetch_objects",0))+static_objects.size()
 		var owner:=Objects.new();owner.publication_keys=static_keys;owner.admission_parent=self
+		owner.recover_invalid_visuals = recover_invalid_visuals
 		owner.environment_shadow_casters = _environment_shadow_casters
 		owner.entry_publication_allowed=can_publish_entry_object.bind(-1)
 		if entry_prop_upgrade_trace:
@@ -1774,6 +2157,14 @@ func consume_stream_failure(batch: Dictionary,id: int,error: Dictionary) -> void
 		stats.stale_results+=1;return
 	_forget_entry_prop_upgrade(id)
 	desired[id].erase("entry_prop_upgrade")
+	var previous: Node3D = instances.get(id)
+	var key: String = batch.keys[id]
+	if is_instance_valid(previous) and previous.get_meta(DEVELOPMENT_PREVIOUS_MODEL,"") == key:
+		previous.remove_meta(DEVELOPMENT_PREVIOUS_MODEL)
+		installed[id] = key
+		if has_method("_pending_touch"): call("_pending_touch",id)
+		stats.development_model_rejections = int(stats.get("development_model_rejections",0)) + 1
+		return
 	var detached:=error.duplicate(true)
 	failed_objects[id]={"key":batch.keys[id],"error":detached};stats.failed_admissions+=1;note_base_scenery_state(id)
 	if stats.object_errors.size()<512:stats.object_errors.append(detached)
@@ -1811,6 +2202,7 @@ func base_scenery_stream(objects: Array,before_control: bool):
 		close_retained_base_owner()
 	var owner:=Objects.new()
 	owner.environment_shadow_casters = _environment_shadow_casters
+	owner.recover_invalid_visuals = recover_invalid_visuals
 	owner.continuous_base_stream=continuous_base_stream
 	owner.maximum_continuous_rows=reservation_limit
 	owner.maximum_asset_workers=entry_base_workers if before_control else base_scenery_workers

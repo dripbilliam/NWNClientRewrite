@@ -18,11 +18,26 @@ var resources_dirty := false
 var viewport_reflow_queued := false
 var retired_windows: Array = []
 var retired_resources: Array = []
-var statistics := {"frames": 0, "nodes": 0, "resources": 0, "failed": 0, "largest_list": 0}
+var smooth_scroll := false
+var virtual_rows := false
+var clear_scrollbars := false
+var statistics := {"frames": 0, "nodes": 0, "resources": 0, "failed": 0, "largest_list": 0, "virtual_reused_widgets": 0, "virtual_list_layouts": 0}
 func setup(parent: CanvasLayer) -> void:
 	overlay = parent
 	theming.owner = self
 	overlay.get_viewport().size_changed.connect(queue_viewport_reflow)
+func set_nui_scrolling(smooth: bool, virtual_lists: bool, clearer: bool) -> void:
+	if smooth == smooth_scroll and virtual_lists == virtual_rows and clearer == clear_scrollbars:
+		return
+	smooth_scroll = smooth
+	virtual_rows = virtual_lists
+	clear_scrollbars = clearer
+	for window in windows.values():
+		for node in window.nodes.values():
+			node.update_scrolling()
+		window.restyle()
+		window.layout()
+
 func queue_viewport_reflow() -> void:
 	if viewport_reflow_queued or windows.is_empty(): return
 	viewport_reflow_queued = true

@@ -182,7 +182,7 @@ export class ResourceResolver {
 
   // Native Exists is a catalog query, not a BIF read/decode. Zero-length
   // registered resources still exist, and missing probes are normal branches.
-  portraitNames(){return[...new Set(this.priorityLayers.flatMap(layer=>[...(layer.resourceKeys?.()??[])].map(k=>k.slice(0,k.lastIndexOf(':')))))];}
+  portraitNames(){return[...new Set([...this.priorityLayers,...this.fallbackLayers.filter(layer=>layer.portraits||layer.nativePriority===90000000)].flatMap(layer=>[...(layer.resourceKeys?.()??[])].map(k=>k.slice(0,k.lastIndexOf(':')))))];}
   hasResource(resref,resourceType){const name=String(resref).toLowerCase(),key=resourceKey(name,resourceType);return this.priorityLayers.some(layer=>layer.hasResource(name,resourceType))||this.layers.some(layer=>layer.hasResource(name,resourceType))||this.haks.some(hak=>hak.entries.has(key))||(this.localHaks??[]).some(hak=>hak.entries.has(key))||this.module.entries.has(key)||this.fallbackLayers.some(layer=>layer.hasResource(name,resourceType))||this.key.resources.has(key);}
 
   resourceLocation(resref,type){
@@ -190,7 +190,8 @@ export class ResourceResolver {
     if(this.priorityLayers.some(layer=>layer.hasResource(name,type)))return 2;
     if(this.layers.some(layer=>layer.hasResource(name,type)))return 5;
     if(this.haks.some(hak=>hak.entries.has(key))||(this.localHaks??[]).some(hak=>hak.entries.has(key))||this.module.entries.has(key))return 3;
-    if(this.fallbackLayers.some(layer=>layer.hasResource(name,type)))return 2;
+    const fallback=this.fallbackLayers.find(layer=>layer.hasResource(name,type));
+    if(fallback)return fallback.resourceLocation??2;
     return this.key.resources.has(key)?1:0;
   }
 

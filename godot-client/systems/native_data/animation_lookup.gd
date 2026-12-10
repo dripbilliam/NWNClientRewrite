@@ -44,7 +44,18 @@ func name_for(code: int,state: Dictionary,overrides: Array=[]) -> String:
 	for replacement in overrides:
 		if resref(str(replacement.get("old","")))==chosen.to_lower(): chosen=resref(str(replacement.get("replacement",""))); break
 	return chosen.to_lower()
-func resref(value: String) -> String:
+static func replacement_names(rows: Array) -> Dictionary:
+	var names: Dictionary = {}
+	for row in rows:
+		if not row is Dictionary or not row.get("old") is String or not row.get("replacement") is String:
+			continue
+		var original := resref(row.old)
+		var replacement := resref(row.replacement)
+		if not original.is_empty() and not names.has(original):
+			names[original] = replacement
+	return names
+
+static func resref(value: String) -> String:
 	var output:=""
 	for index in mini(value.length(),16):
 		if value.unicode_at(index)==0: break

@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -9,9 +11,13 @@ import {NWSyncContent} from './nwsync_content.mjs';
 import {openServerResourceContext} from './server_resource_context.mjs';
 import {workshopContent} from './workshop_content.mjs';
 
+const workspace=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const migratedData=path.join(path.dirname(workspace),path.basename(workspace)+'-Data');
+const migratedCache=existsSync(path.join(migratedData,'.nwnanalog-dev-data'))?migratedData:null;
+
 // Read-only installed/profile content lookup. Names are matched against a
 // directory inventory, never joined to a server-supplied filesystem path.
-export function installedNetworkResources({install,userDirectory=null,modsDirectory=null,disabledMods=[],language='en',legacyCodepage=0,cacheDirectory=null,reuseInstalledNWSync=true,onDiagnostic=()=>{},contentOptions={}}){
+export function installedNetworkResources({install,userDirectory=null,modsDirectory=null,disabledMods=[],modProfilePlan=null,language='en',legacyCodepage=0,cacheDirectory=null,reuseInstalledNWSync=true,onDiagnostic=()=>{},contentOptions={}}){
  if(typeof reuseInstalledNWSync!=='boolean')throw new Error('Invalid installed NWSync reuse setting');
  if(!['en','de','fr','es','it','pl','jp','kr','cn'].includes(language))throw new Error('Invalid installed game language');
  if(![0,1250,1251,1252].includes(legacyCodepage))throw new Error('Invalid installed text codepage');
@@ -24,11 +30,20 @@ export function installedNetworkResources({install,userDirectory=null,modsDirect
   ,music:[...(userDirectory?[path.join(userDirectory,'music')]:[]),path.join(install,'data/mus')]
   ,ambient:[...(userDirectory?[path.join(userDirectory,'ambient')]:[]),path.join(install,'data/amb')]
  };
- const cache=new Map(),tables=new Map(),contexts=new WeakMap(),workshop=workshopContent(modsDirectory,{disabledMods}),directories=async kind=>[...roots[kind],...await workshop.directories(kind==='nwm'?'modules':kind)];
+ const cache=new Map(),tables=new Map(),contexts=new WeakMap(),requiredContexts=new WeakMap(),workshop=workshopContent(modsDirectory,{disabledMods});
+ const directories=async kind=>{
+  if(modProfilePlan&&(kind==='music'||kind==='ambient'))return [...(modProfilePlan.media[kind]??[]),path.join(install,kind==='music'?'data/mus':'data/amb')];
+  return [...roots[kind],...await workshop.directories(kind==='nwm'?'modules':kind)];
+ };
  let progress=()=>{};
- const content=new NWSyncContent({...contentOptions,directory:cacheDirectory??(userDirectory?path.join(userDirectory,'replacement-client','server-content'):path.join(os.homedir(),'.nwn-replacement','server-content')),nativeDirectory:reuseInstalledNWSync&&userDirectory?path.join(userDirectory,'nwsync'):null,onDiagnostic,onProgress:value=>progress(value)});
+ const content=new NWSyncContent({...contentOptions,directory:cacheDirectory??(migratedCache?path.join(migratedCache,'server-content'):userDirectory?path.join(userDirectory,'replacement-client','server-content'):path.join(os.homedir(),'.nwn-replacement','server-content')),nativeDirectory:reuseInstalledNWSync&&userDirectory?path.join(userDirectory,'nwsync'):null,onDiagnostic,onProgress:value=>progress(value)});
  const table=file=>{if(!tables.has(file))tables.set(file,(typeof file==='string'?fs.readFile(file):file.arrayBuffer()).then(bytes=>parseTalkTable(bytes).nativeFile));return tables.get(file);};
- const openContext=(module,resolved)=>{if(!contexts.has(resolved))contexts.set(resolved,openServerResourceContext({install,userDirectory,modsDirectory,disabledMods,language,module,resolved,hakPriority:file=>userDirectory&&path.dirname(file).toLowerCase()===path.join(userDirectory,'hak').toLowerCase()?31000000:30000000}));return contexts.get(resolved);};
+ const openContext=(module,resolved,forRequirements=false)=>{
+  const selected=forRequirements?requiredContexts:contexts;
+  if(!selected.has(resolved))selected.set(resolved,openServerResourceContext({install,userDirectory,modsDirectory,disabledMods,language,module,resolved,
+   modProfilePlan:forRequirements?null:modProfilePlan,hakPriority:file=>userDirectory&&path.dirname(file).toLowerCase()===path.join(userDirectory,'hak').toLowerCase()?31000000:30000000}));
+  return selected.get(resolved);
+ };
  async function index(directory){
   if(!cache.has(directory))cache.set(directory,(async()=>{
    let entries;try{entries=await fs.readdir(directory,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return new Map();throw error;}
@@ -72,7 +87,7 @@ export function installedNetworkResources({install,userDirectory=null,modsDirect
   // OpenFile1995b0 tries CTlkResFile before the physical TLK path. All mounted
   // archives participate, not only NWSync. Validate the header before admission.
   if(kind==='tlk'){
-   const ref=name.replace(/\.tlk$/i,'').toLowerCase(),resolver=await openContext(resolved.find(entry=>entry.kind==='nwm')?.resource??null,resolved);
+   const ref=name.replace(/\.tlk$/i,'').toLowerCase(),resolver=await openContext(resolved.find(entry=>entry.kind==='nwm')?.resource??null,resolved,true);
    if(resolver.hasResource(ref,2018)){const femaleRef=ref+'f',resource={arrayBuffer:()=>resolver.getResource(ref,2018),female:resolver.hasResource(femaleRef,2018)?{arrayBuffer:()=>resolver.getResource(femaleRef,2018)}:(await index(roots.tlk[0])).get(femaleRef+'.tlk')??null};await table(resource);if(resource.female)await table(resource.female);return resource;}
   }
   const filename=(name.toLowerCase().endsWith('.'+extension)?name:name+'.'+extension).toLowerCase();

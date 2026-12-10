@@ -3,6 +3,7 @@ extends Control
 # No gameplay state, server login, decoded presentation or texture comes from JS.
 signal multiplayer_requested
 signal client_settings_requested
+signal client_tools_requested
 signal exit_requested
 signal button_sound_requested
 signal main_menu_admitted
@@ -28,6 +29,8 @@ var video
 var storage: StorageManager
 var main
 var options
+var client_tools: Control
+var client_tools_button: Button
 var status: Label
 var icon_loading_bar: ProgressBar
 var startup_splash: Control
@@ -52,6 +55,14 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 	sources=source.duplicate(true); cache_path=cache; layout_path=layout; window_settings=settings
 	started_at=Time.get_ticks_usec()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_IGNORE; hide()
+	client_tools_button = Button.new()
+	client_tools_button.name = "ClientTools"
+	client_tools_button.text = "Client Tools"
+	client_tools_button.focus_mode = Control.FOCUS_NONE
+	client_tools_button.theme = preload("res://systems/native_client_menu_style.gd").for_tree(get_tree())
+	client_tools_button.pressed.connect(open_client_tools)
+	add_child(client_tools_button)
+	client_tools_button.hide()
 	status=Label.new(); add_child(status); status.text="Preparing menu resources…"; status.position=Vector2(24,24); status.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	icon_loading_bar=ProgressBar.new(); add_child(icon_loading_bar); icon_loading_bar.position=Vector2(24,54); icon_loading_bar.custom_minimum_size=Vector2(320,18); icon_loading_bar.size=Vector2(320,18); icon_loading_bar.show_percentage=false; icon_loading_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE; icon_loading_bar.hide()
 	var show_splash: bool=splash_setting if splash_setting is bool else Splash.enabled(str(sources.get("profileDirectory","")))
@@ -153,6 +164,8 @@ func dismiss() -> void:
 	if is_instance_valid(keys): keys.retire_scope()
 	if is_instance_valid(video): video.retire_scope()
 	if is_instance_valid(storage): storage.dismiss()
+	if is_instance_valid(client_tools): client_tools.hide()
+	if is_instance_valid(client_tools_button): client_tools_button.hide()
 	hide()
 func refresh() -> void:
 	if closed: return
@@ -182,7 +195,10 @@ func refresh() -> void:
 		var admitted: bool=wanted and page=="main" and not movies_covering and not splash_covered and bool(menu_status.get("ready",false)) and (button_audio_ready or not button_audio_failure.is_empty())
 		var became_visible: bool=admitted and not main.visible
 		main.visible=admitted
-		if became_visible: main_menu_admitted.emit()
+		client_tools_button.visible = admitted
+		if became_visible:
+			client_tools_button.move_to_front()
+			main_menu_admitted.emit()
 	if is_instance_valid(options):
 		options.set_context(scope(),{"gamebutton":true,"videooptsbutton":is_instance_valid(video) and video.art_ready(),"controlbutton":is_instance_valid(keys) and keys.art_ready() and bindings.bindings_ready,"nwsyncbutton":true,"closebutton":true,"xbutton":true})
 		options.visible=wanted and page=="options" and options.art_ready() and (button_audio_ready or not button_audio_failure.is_empty())
@@ -192,6 +208,31 @@ func refresh() -> void:
 func place() -> void:
 	for view in [main,options]:
 		if is_instance_valid(view) and view.layout_ready: view.position=((get_viewport_rect().size-view.size)*0.5).max(Vector2.ZERO)
+	if is_instance_valid(client_tools_button):
+		client_tools_button.reset_size()
+		var bottom_right := get_viewport_rect().size - client_tools_button.size - Vector2(20, 20)
+		client_tools_button.position = bottom_right.max(Vector2.ZERO)
+
+func open_client_tools() -> void:
+	if not wanted or page != "main" or not client_tools_button.is_visible_in_tree(): return
+	button_sound_requested.emit()
+	revision += 1
+	page = "client-tools"
+	main.dismiss()
+	refresh()
+	client_tools_requested.emit()
+
+func attach_client_tools(window: Control) -> void:
+	client_tools = window
+	add_child(window)
+	window.visibility_changed.connect(func():
+		if not window.visible: return_client_tools())
+
+func return_client_tools() -> void:
+	if not wanted or page != "client-tools": return
+	page = "main"
+	refresh()
+
 func main_action(tag: String) -> void:
 	if closed or not wanted or page!="main" or not button_audio_ready and button_audio_failure.is_empty(): return
 	match tag:
@@ -233,6 +274,9 @@ func escape() -> bool:
 	elif page=="storage": storage.finish()
 	elif page=="options": options_action("closebutton",false)
 	elif page=="client-settings": return false
+	elif page=="client-tools":
+		if is_instance_valid(client_tools) and client_tools.visible: client_tools.close_top()
+		else: return_client_tools()
 	else: dismiss()
 	return true
 func snapshot() -> Dictionary:

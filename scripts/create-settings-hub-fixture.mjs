@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import { openServerResourceContext } from '../electron/server_resource_context.mjs';
 import { buildLiveLoadRoom, liveLoadRoom } from './create-live-load-fixture.mjs';
+import { animationRoom, footPlacementRoom, populateAnimationRoom, populateFootPlacementCourse, verifyFootPlacementCourse } from './create-animation-showcase-fixture.mjs';
+import { enhancementRooms, populateEnhancementRooms } from './create-enhancement-showcase-fixture.mjs';
 import { buildNwsyncLoadRoom, syncLoadRoom, writeNwsyncServerInputs } from './create-nwsync-load-fixture.mjs';
 import { OracleScript, writeMod } from './native-oracle-data.mjs';
 import { loadAreaWalkmesh, parse2da, parseTileset } from '../src/area.js';
@@ -141,6 +143,9 @@ const specs = [
     intro: 'Look east toward the raised pool between the bench and crate. Compare Graphics > Enable Shiny Water Off and On without moving the camera. Reset returns to the same bank.',
     start: [17.5, 25, 10], exit: [14.5, 17, 10], sign: [14, 24, 10], reset: [14.5, 29, 10],
     facing: [1, 0]},
+  ...enhancementRooms,
+  animationRoom,
+  footPlacementRoom,
 ];
 
 const textureLayouts = {
@@ -166,7 +171,8 @@ const ambientOcclusionLayout = {
   tile: (col, row) => [col === 2 && row === 2 ? 3 : 4, 0, 0],
   witness: {tileId: 3, index: 12, model: 'tds01_a04_01', texture: 'tds01_wall01'},
 };
-const installedTerrain = {...textureLayouts, sh_water:shinyWaterLayout, sh_light:ambientOcclusionLayout};
+const installedTerrain = {...textureLayouts, sh_water:shinyWaterLayout, sh_light:ambientOcclusionLayout,
+  sh_room:ambientOcclusionLayout, sh_foot:textureLayouts.sh_tex};
 
 const byKey = new Map(specs.map(room => [room.key, room]));
 const roomState = key => layouts.get(key);
@@ -175,7 +181,7 @@ const assets = {
   chest: [7, 'plc_a08'], chest2: [8, 'plc_a09'], chest3: [9, 'plc_a10'],
   corpse: [109, 'plc_o01'], bloodstain: [146, 'plc_t01'],
   fence: [324, 'plc_x0_fr1'], grate: [300, 'plc_x0_grw'], rack: [105, 'plc_n03'],
-  bench: [629, 'tnp_benc_a01'], wood: [18, 'plc_b09'], bag: [13, 'plc_b04'], crate: [461, 'px2_f01'],
+  chair: [179, 'plc_x02'], bench: [629, 'tnp_benc_a01'], wood: [18, 'plc_b09'], bag: [13, 'plc_b04'], crate: [461, 'px2_f01'],
   brazier: [57, 'plc_i05'], flame: [149, 'plc_t04'], trail: [159, 'plc_u04'],
   mist: [791, 'tnp_gmist'], fountain: [64, 'plc_j02'],
 };
@@ -232,6 +238,8 @@ const dense = {key:'dense_a', git:clone('dense_a:2023'), props:[]};
 gate(dense, 'sh_dense_link', 'Settings Test Hub', 'sh_hub_in', 61.5, 39.6);
 gate(dense, 'sh_live_link', 'Live Load Leyline', liveLoadRoom.entry, 54.5, 39.8);
 waypoint(dense, 'sh_live_back', 'Live Load Leyline return', 54.5, 36.5);
+gate(dense, 'sh_anim_link', animationRoom.name, animationRoom.entry, 40.5, 39.5);
+waypoint(dense, 'sh_anim_back', 'Animation Test Room return', 40.5, 36.5);
 if (syncLoad) gate(dense, 'sh_sync_link', 'NWSync Load Leyline', syncLoadRoom.entry, 47.5, 39.5);
 for (const room of specs) {
   const area = clone('dense_move_lab:2012');
@@ -257,8 +265,8 @@ for (const room of specs) {
   }
   const [startX, startY, startZ] = room.start ?? [standing.x, standing.y, 0];
   waypoint(layout, room.entry, room.name + ' entry', startX, startY, startZ, room.facing);
-  const destination = room.returnTo ?? (room.key === 'sh_hub' ? 'entry_a' : 'sh_hub_in');
-  const exitLabel = room.returnTo ? 'Return to the waterfall' : room.key === 'sh_hub' ? 'Dense Performance' : 'Settings Test Hub';
+  const destination = room.returnTo ?? room.hub ?? (room.key === 'sh_hub' ? 'entry_a' : 'sh_hub_in');
+  const exitLabel = room.returnLabel ?? (room.returnTo ? 'Return to the waterfall' : room.hub ? 'Client Enhancement Gallery' : room.key === 'sh_hub' ? 'Dense Performance' : 'Settings Test Hub');
   gate(layout, room.key + '_out', exitLabel, destination, ...(room.exit ?? [exit.x, exit.y]));
   const [signX, signY, signZ] = room.sign ?? [25, 11, 0];
   place(layout, 'sign', room.key + '_sign', room.name, signX, signY, {z:signZ, description:room.intro});
@@ -269,8 +277,8 @@ for (const room of specs) {
 }
 
 const hub = roomState('sh_hub');
-const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18], [25,20], [32.5,17.5]];
-for (const [index, room] of specs.slice(1).filter(room => !room.returnTo).entries()) {
+const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18], [25,20], [32.5,17.5], [10,35]];
+for (const [index, room] of specs.slice(1).filter(room => !room.returnTo && !room.hub).entries()) {
   gate(hub, room.key + '_link', room.name, room.entry, ...links[index]);
 }
 const waterfall = roomState('sh_tex');
@@ -348,6 +356,13 @@ onUse('sh_feed_text', code => {
 });
 place(feedback, 'chest2', 'sh_feed_text', 'Scripted overhead text and system line', 29, 14, {use:'sh_feed_text'});
 
+const enhancements = await populateEnhancementRooms({roomState, place, creature, gate, onUse, add, catalog, nwscript});
+const animationLayout = roomState(animationRoom.key);
+const animations = await populateAnimationRoom({layout: animationLayout, place, creature, waypoint, onUse, add, catalog, nwscript});
+gate(animationLayout, 'sh_foot_link', footPlacementRoom.name, footPlacementRoom.entry, 44, 35);
+waypoint(animationLayout, footPlacementRoom.returnTo, 'Foot Placement Course return', 44, 32);
+populateFootPlacementCourse({layout: roomState(footPlacementRoom.key), place, waypoint, onUse, travel});
+
 for (const room of specs) {
   const name = room.key + '_reset';
   onUse(name, code => {
@@ -358,6 +373,8 @@ for (const room of specs) {
     }
     if (room.key === 'sh_light') code.statement(call('SetPlaceableIllumination', object('sh_key_light'), 1));
     if (room.key === 'sh_particle') code.statement(call('SetWeather', call('GetArea', user), 0));
+    if (room.key === 'sh_aim') for (let index=0;index<3;index++)
+      code.statement(call('SetCurrentHitPoints', object('sh_foe_'+index), targetHP));
     travel(code, user, room.key === 'sh_aa' ? 'sh_aa_view' : room.entry);
     code.statement(call('SendMessageToPC', user, 'Station reset.'));
   });
@@ -401,6 +418,9 @@ if (syncLoad) {
   assert.equal(newDense.TriggerList.pop().Tag, 'sh_sync_link_walk');
   assert.equal(newDense['Placeable List'].pop().Tag, 'sh_sync_link');
 }
+assert.equal(newDense.WaypointList.pop().Tag, 'sh_anim_back');
+assert.equal(newDense.TriggerList.pop().Tag, 'sh_anim_link_walk');
+assert.equal(newDense['Placeable List'].pop().Tag, 'sh_anim_link');
 assert.equal(newDense.WaypointList.pop().Tag, 'sh_live_back');
 assert.equal(newDense.TriggerList.pop().Tag, 'sh_live_link_walk');
 assert.equal(newDense['Placeable List'].pop().Tag, 'sh_live_link');
@@ -444,7 +464,7 @@ for (const key of [...layouts.keys(), 'dense_a']) {
     assert.equal(git.TriggerList.find(row => row.Tag === tag + '_walk').LinkedTo, destination);
   }
 }
-assert.equal(gates.length, syncLoad ? 22 : 20);
+assert.equal(gates.length, (syncLoad ? 24 : 22) + enhancementRooms.length*2 + 4);
 for (const gate of gates) assert(allWaypoints.has(gate.destination), gate.destination + ' missing');
 
 const denseTiles = parseGff(baseline.get('dense_a:2012')).root.Tile_List;
@@ -462,8 +482,10 @@ for (const sourceGate of gates.filter(gate => gate.area === 'dense_a')) {
     assert(walk.triangles.some(({vertices}) => inside([sourceGate.x+dx,-sourceGate.y-dy],vertices)), sourceGate.tag);
   }
 }
-const returnPoint = allWaypoints.get('sh_live_back');
-assert(walk.triangles.some(({vertices}) => inside([returnPoint.x,-returnPoint.y],vertices)));
+for (const name of ['sh_live_back', 'sh_anim_back']) {
+  const returnPoint = allWaypoints.get(name);
+  assert(walk.triangles.some(({vertices}) => inside([returnPoint.x,-returnPoint.y],vertices)), name);
+}
 const grass = await loadAreaWalkmesh({resRef:'sh_hub', width:1, tileHeight:5,
   tiles:[{model:'tall_b01_01', orientation:0, height:0}]}, catalog);
 assert.equal(grass.missing.length, 0);
@@ -544,6 +566,29 @@ assert(await catalog.getTextureResource(bumpMap));
 const waterRaster = await catalog.getResource(waterWitness.texture, RESOURCE_TYPE.TGA);
 
 const {parts:aoWallParts, ...aoProof} = await verifyTerrainWitness('sh_light', ambientOcclusionLayout, false);
+await verifyTerrainWitness('sh_room', ambientOcclusionLayout, false);
+for (const room of [...enhancementRooms, animationRoom]) {
+  const git = parseGff(decoded.get(room.key + ':2023')).root;
+  const arrival = allWaypoints.get(room.entry);
+  const triggers = git.TriggerList;
+  for (const trigger of triggers) {
+    assert(Math.abs(arrival.x-trigger.XPosition) > 1.3 || Math.abs(arrival.y-trigger.YPosition) > 1.3,
+      room.key+' arrives inside a travel trigger');
+    for (const other of triggers) if (other !== trigger)
+      assert(Math.abs(other.XPosition-trigger.XPosition) > 2.6 || Math.abs(other.YPosition-trigger.YPosition) > 2.6,
+        room.key+' has overlapping travel triggers');
+  }
+  for (const actor of git['Creature List']) {
+    assert.equal(actor.ScriptSpawn,'',actor.Tag);
+    assert.equal(actor.ScriptHeartbeat,'',actor.Tag);
+  }
+  if (room.key === 'sh_room') continue; // Installed indoor terrain checked above.
+  const onGrass = (x,y) => grass.triangles.some(({vertices}) => inside([x%10,-(y%10)],vertices));
+  for (const prop of git['Placeable List']) assert(onGrass(prop.X,prop.Y),prop.Tag);
+  for (const actor of git['Creature List']) assert(onGrass(actor.XPosition,actor.YPosition),actor.Tag);
+  for (const trigger of triggers) for (const point of trigger.Geometry)
+    assert(onGrass(trigger.XPosition+point.PointX,trigger.YPosition+point.PointY),trigger.Tag);
+}
 assert(aoWallParts.some(node => node.alpha === 1));
 const aoFloorModel = 'tds01_a09_01';
 const aoFloor = await catalog.getResource(aoFloorModel, RESOURCE_TYPE.MDL);
@@ -575,15 +620,17 @@ for (const [model, render, blend] of [['plc_t04','Normal','Lighten'],['plc_u04',
 const actorId = 2;
 const stationId = 3;
 const areaId = 4;
-const objects = new Map([...allWaypoints.keys(), 'sh_gore_target', 'sh_feed_target', 'sh_key_light']
+const objects = new Map([...allWaypoints.keys(), ...[...layouts.values()].flatMap(layout =>
+  [...layout.git.fields['Creature List'].value, ...layout.git.fields['Placeable List'].value].map(row=>row.fields.Tag.value))]
   .map((tag,index) => [tag,index+7]));
 
-async function execute(name, isPC = true) {
+async function execute(name, isPC = true, stocked = false) {
   const receipt = [];
   const tokens = new Map([...objects].map(([tag,id]) => [id,tag]));
+  tokens.set(actorId,'player');
   const commands = {
     GetIsPC: ([actor]) => Number(isPC && actor === actorId),
-    GetLastUsedBy: () => actorId,
+    GetLastUsedBy: (_args,frame) => { assert.equal(frame.self,stationId,'GetLastUsedBy outside the station'); return actorId; },
     GetEnteringObject: () => actorId,
     GetIsObjectValid: ([id]) => Number(tokens.has(id)),
     GetWaypointByTag: ([tag]) => objects.get(tag) ?? 0x7f000000,
@@ -591,14 +638,35 @@ async function execute(name, isPC = true) {
     GetArea: ([actor]) => { assert.equal(actor,actorId); return areaId; },
     GetLocation: ([id]) => ({tag:tokens.get(id)}),
     AssignCommand: async ([actor, action]) => {
-      assert.equal(actor,actorId);
+      assert(tokens.has(actor));
       const resumed = await vm.run(action.program, actor, {situation:action, depth:1});
       assert.equal(resumed.stack.length,0);
     },
     JumpToLocation: ([location], frame) => { assert.equal(frame.self,actorId); receipt.push(['travel',location.tag]); },
-    ClearAllActions: args => receipt.push(['clear',...args]),
+    ClearAllActions: (args,frame) => {
+      if (name === animations.proof.npcCombat.cancelStation) {
+        const attackerTag = animations.proof.npcCombat.attackerTag;
+        assert.equal(tokens.get(frame.self), attackerTag);
+        assert.equal(args[1], frame.self);
+        receipt.push(['clear',args[0],attackerTag]);
+      } else {
+        receipt.push(['clear',...args]);
+      }
+    },
+    ActionPlayAnimation: (args,frame) => receipt.push(['animation',tokens.get(frame.self),...args]),
+    ActionMoveToObject: ([target,run,range],frame) => receipt.push(['walk',tokens.get(frame.self),tokens.get(target),run,range]),
+    GetItemPossessedBy: ([container,tag]) => {
+      assert.equal(tokens.get(container),'sh_anim_chest');
+      assert(animations.proof.stockItems.some(item => item.tag === tag));
+      return stocked ? container : 0x7f000000;
+    },
     ActionAttack: ([target, passive], frame) => {
-      assert.equal(frame.self,actorId); receipt.push(['attack',tokens.get(target),passive]);
+      if (name === animations.proof.npcCombat.attackStation) {
+        assert.equal(tokens.get(frame.self), animations.proof.npcCombat.attackerTag);
+        receipt.push(['npc-attack',tokens.get(frame.self),tokens.get(target),passive]);
+      } else {
+        assert.equal(frame.self,actorId); receipt.push(['attack',tokens.get(target),passive]);
+      }
     },
     SetCurrentHitPoints: ([target, hp]) => receipt.push(['HP',tokens.get(target),hp]),
     SetWeather: args => receipt.push(['weather',...args]),
@@ -607,7 +675,16 @@ async function execute(name, isPC = true) {
     EffectHeal: args => ({kind:'heal',args}),
     ApplyEffectToObject: ([duration, effect, target, seconds]) => receipt.push(['apply',duration,effect,tokens.get(target),seconds]),
     SendMessageToPC: args => receipt.push(['chat',...args]),
-    FloatingTextStringOnCreature: args => receipt.push(['floating',...args]),
+    FloatingTextStringOnCreature: ([text,target,...args]) => receipt.push(['floating',text,target === actorId ? target : tokens.get(target),...args]),
+    CreateItemOnObject: ([name,target,stack,tag]) => { receipt.push(['create',name,tokens.get(target),stack,tag]); return 99999; },
+    SetIdentified: ([item,value]) => { assert.equal(item,99999); receipt.push(['identified',value]); },
+    SpeakString: ([text,volume],frame) => receipt.push(['speech',tokens.get(frame.self),text,volume]),
+    EffectHaste: args => ({kind:'EffectHaste',args}),
+    EffectAbilityIncrease: args => ({kind:'EffectAbilityIncrease',args}),
+    Vector: args => args,
+    EffectVisualEffect: args => ({kind:'visual',args}),
+    ActionStartConversation: ([target,...args],frame) => receipt.push(['conversation',tokens.get(frame.self),tokens.get(target),...args]),
+    PlayVoiceChat: ([voice,target],frame) => receipt.push(['voice',tokens.get(frame.self),voice,tokens.get(target)]),
   };
   const vm = new NwScriptVm({api, command: name => commands[name], instructionLimit:300});
   const finished = await vm.run(programMap.get(scriptKey(name)), stationId);
@@ -618,6 +695,9 @@ async function execute(name, isPC = true) {
 for (const row of gates) {
   assert.deepEqual(await execute(row.script), [['travel',row.destination]]);
 }
+assert.deepEqual(await execute('sh_foot_ramp'), [['travel','sh_foot_ramp_in']]);
+assert.deepEqual(await execute('sh_foot_step'), [['travel',footPlacementRoom.entry]]);
+const footPlacementProof = await verifyFootPlacementCourse(decoded, catalog);
 const resets = [];
 for (const room of specs) {
   const receipt = await execute(room.key + '_reset');
@@ -627,6 +707,7 @@ for (const room of specs) {
   }
   if (room.key === 'sh_light') expected.push(['light','sh_key_light',1]);
   if (room.key === 'sh_particle') expected.push(['weather',areaId,0]);
+  if (room.key === 'sh_aim') for(let index=0;index<3;index++) expected.push(['HP','sh_foe_'+index,targetHP]);
   expected.push(['travel',room.key === 'sh_aa' ? 'sh_aa_view' : room.entry], ['chat',actorId,'Station reset.']);
   assert.deepEqual(receipt, expected);
   resets.push({area:room.key, script:scriptKey(room.key + '_reset'), expected});
@@ -634,6 +715,29 @@ for (const room of specs) {
   assert.deepEqual(intro.at(-1), ['chat',actorId,room.intro]);
 }
 for (const name of programMap.keys()) assert.deepEqual(await execute(name, false), [], name + ' ran without a player');
+for (const [name,expected] of enhancements.expected) {
+  // The fixed actor ID belongs to the VM harness, not to the generated module.
+  const normalize = rows => rows.map(row => row.map((value,index) =>
+    value === actorId && ((row[0] === 'chat' && index === 1) || (row[0] === 'floating' && index === 2)) ? 'player' : value));
+  assert.deepEqual(normalize(await execute(name)), expected, name);
+}
+const animationGit = parseGff(decoded.get(animationRoom.key + ':2023')).root;
+const animationChair = animationGit['Placeable List'].find(row => row.Tag === animations.proof.chairTag);
+assert.deepEqual([animationChair.Appearance, animationChair.Static, animationChair.Useable, animationChair.OnUsed],
+  [179, 0, 1, animations.proof.chairScript]);
+const animationChest = animationGit['Placeable List'].find(row => row.Tag === 'sh_anim_chest');
+assert.deepEqual([animationChest.Static, animationChest.Useable, animationChest.HasInventory], [0, 1, 1]);
+const animationCreatures = animationGit['Creature List'];
+assert.deepEqual(animationCreatures.map(row => [row.Appearance_Type, row.IsImmortal]), [[6, 1], [89, 1], [6, 1]]);
+const animationAttacker = animationCreatures.find(row => row.Tag === animations.proof.npcCombat.attackerTag);
+assert.equal(animationAttacker.FactionID, 2);
+assert(animationCreatures.some(row => row.Tag === animations.proof.npcCombat.targetTag && row.FactionID === 1));
+assert(Object.entries(animationAttacker).every(([key,value]) => !key.startsWith('Script') || value === ''));
+for (const [name, expected] of animations.expected) {
+  const rows = (await execute(name)).map(row => row[0] === 'clear' ? [row[0], row[1], row[2] === actorId ? 'player' : row[2]] : row);
+  assert.deepEqual(rows, expected, name);
+}
+assert.deepEqual(await execute('sh_anim_stock', true, true), [], 'Restock must skip existing items');
 assert.deepEqual(await execute('sh_blood_hit'), [['attack','sh_gore_target',0]]);
 assert.deepEqual(await execute('sh_melee_hit'), [['attack','sh_feed_target',0]]);
 assert.deepEqual(await execute('sh_light_on'), [['light','sh_key_light',1]]);
@@ -653,6 +757,8 @@ const result = {
   baseline:{sha256:stockSha, resources:baseline.size, onlyChanged:changed, identicalPayloads:baseline.size-changed.length},
   installed:{nwscriptSha256:hash(nwscript), ruleTableSha256:Object.fromEntries(Object.entries(ruleTables).map(([name,row]) => [name,row.sha])), models:Object.fromEntries(modelProof)},
   rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry), stations:roomState(room.key).props})),
+  enhancements:enhancements.proof,
+  animationRoom:{...animations.proof, footPlacement:footPlacementProof},
   textureAnimations:textureProof,
   shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},
   ambientOcclusion:{...ambientOcclusionLayout.witness, ...aoProof, tileset:ambientOcclusionLayout.tileset,
@@ -664,6 +770,7 @@ const result = {
   gates:gates.map(gate => ({...gate, landsAt:allWaypoints.get(gate.destination)})),
   resetScripts:resets,
   verified:{parseAreaLists:layouts.size + 1, travelScripts:gates.length, resetScripts:resets.length, playerGuardScripts:programMap.size,
+    enhancementStations:enhancements.expected.size, enhancementTravelGeometry:enhancementRooms.length,
     endpointAndSettingsOwnedBySeparateRuntimeHarness:true, duplicateBuildsExpectedByteIdentical:true, noServerLaunched:true},
 };
 assert.equal(hash(await readFile(input)),stockSha);

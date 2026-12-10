@@ -24,6 +24,7 @@ var layout_ready:=false
 var font_resource:=FONT
 var presentation_mode:=2
 var presentation_active:=true
+var show_enhanced_portrait := true
 var popup_bound:=false
 var shape_dirty:=true
 var displayed_rich: Dictionary={}
@@ -65,9 +66,18 @@ func set_content(value: Dictionary) -> void:
 		if not portrait_frame.plan.is_empty(): portrait_frame.configure(portrait_frame.plan,art,"")
 		return
 	portrait_key=str(value.portrait)
-	portrait_frame.visible=presentation_mode==2 and bool(value.creature) and not portrait_key.is_empty()
+	portrait_frame.visible=show_enhanced_portrait and presentation_mode==2 and bool(value.creature) and not portrait_key.is_empty()
 	if is_instance_valid(fonts) and str(caption.get_meta("native_font_applied",""))!=font_resource:caption.clear();display_inputs.clear()
 	relayout()
+func set_enhanced_portrait(value: bool) -> void:
+	if show_enhanced_portrait == value:
+		return
+	show_enhanced_portrait = value
+	if is_instance_valid(portrait_frame):
+		portrait_frame.visible = value and presentation_mode == 2 and bool(data.get("creature", false)) and not portrait_key.is_empty()
+		shape_dirty = true
+		relayout()
+
 func set_popup_preferences(mode: int,font: String)->void:
 	popup_bound=true;presentation_mode=mode
 	if font_resource!=font:
@@ -80,7 +90,7 @@ func apply_popup_state(record: Dictionary,mode_changed: bool,font_changed: bool)
 	if mode_changed or data.get("caption",{})!=record.currentRich:
 		data=data.duplicate(true);data.merge({"available":true,"caption":record.currentRich,"name":record.currentRich,"color":Color.WHITE,"caption_color":Color.WHITE,"portrait":str(record.portrait),"creature":not str(record.portrait).is_empty()},true);portrait_key=str(record.portrait);shape_dirty=true;layout_ready=false
 	if font_changed or font_resource!=str(record.font):set_popup_preferences(int(record.mode),str(record.font))
-	if is_instance_valid(portrait_frame):portrait_frame.visible=presentation_mode==2 and not portrait_key.is_empty()
+	if is_instance_valid(portrait_frame):portrait_frame.visible=show_enhanced_portrait and presentation_mode==2 and not portrait_key.is_empty()
 	relayout()
 	if presentation_mode==0 or not presentation_active:hide()
 func text_extent(label: RichTextLabel,plain: String,width: float) -> Vector2:

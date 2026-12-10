@@ -1,4 +1,7 @@
 extends "res://systems/native_data/menu_definition.gd"
+const TargetOptions = preload("res://systems/native_data/target_selection_options.gd")
+const NearbyOptions = preload("res://systems/native_data/nearby_interaction_options.gd")
+const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
@@ -9,6 +12,10 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 		label("Inventory"),
 		help_check("backpack_search_enabled_toggle", "Search all backpack tabs",
 			"Adds a search box to your inventory. Type an item name to see match counts on each tab. Press Enter to jump between matches."),
+		help_check("continuous_backpack_enabled_toggle", "Scroll through backpack pages",
+			"Shows all six backpack pages in one vertical list. Page headings keep their slot boundaries clear when you move items."),
+		help_check("take_all_enabled_toggle", "Show Take All in loot windows",
+			"Adds a Take All button to supported containers and corpses. Each item moves after server confirmation, and the transfer stops if an item is refused."),
 	]
 	if combined_backpack_available:
 		inventory.append(help_check("combined_backpack_toggle", "Show all backpack pages in one window",
@@ -57,8 +64,8 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 			"Hides the quickbars to free up HUD space. Use Keep hidden quickbar keys active to keep their shortcuts working."),
 		help_check("quickbar_hidden_bindings_enabled_toggle", "Keep hidden quickbar keys active",
 			"Allows quickbar shortcuts while the bars are hidden. Typing and modal windows still take priority."),
-		help_check("quickbar_compass_visible_toggle", "Show a compass",
-			"Shows the direction the camera is facing in the lower-right corner, even when the quickbars are hidden."),
+		help_check("quickbar_compass_visible_toggle", "Show HUD compass",
+			"Shows the camera heading in the lower-right HUD, even with hidden quickbars. Turn this off to hide the compass on every server."),
 		control("button", "quickbar_position_reset", {
 			"text": "Reset quickbar positions", "size_flags_horizontal": Control.SIZE_SHRINK_BEGIN,
 			"tooltip_text": "Returns the quickbar banks to their default positions.",
@@ -67,67 +74,202 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 	return [control("column","sections",{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"size_flags_vertical":Control.SIZE_EXPAND_FILL},[
 		control("column", "enhancements", {"name": "Enhancements"}, [
 			label("Enhancements"),
-			control("column", "enhancements_inventory", {"name": "Inventory"}, inventory),
-			control("column", "enhancements_quickbars", {"name": "Quickbars and compass"}, quickbars),
-			control("column", "enhancements_context", {"name": "Context menus"}, [
-				label("Context menus"),
-				check("drawer_context_menu_toggle", "Use drawer-style context menus"),
+			control("column", "enhancements_group_items_spells", {"name": "Items and spells"}, [
+				label("Items and spells"),
+				control("column", "enhancements_inventory", {"name": "Inventory"}, inventory),
+				control("column", "enhancements_spellbook", {"name": "Spellbook"}, [
+					label("Spellbook"),
+					help_check("spellbook_enhancements_enabled_toggle", "Enable spell search and memorization loadouts",
+						"Adds spell search and named loadouts to the spellbook. Loadouts use your current class and preparation rules, and take effect slot by slot after server confirmation."),
+					help_check("quickcast_enabled_toggle", "Show Quickcast tools in the spellbook",
+						"Opens ready spells and remaining uses in a compact panel. Bind a key there to open the paged spell radial. Casting uses the ordinary targeting controls."),
+					help_check("quickcast_target_hints_toggle", "Show Quickcast target hints",
+						"Shows what kinds of targets each spell accepts. The normal spell cursor and server still validate the target."),
+				]),
 			]),
-			control("column", "enhancements_status", {"name": "Status overlays"}, [
-				label("Status overlays"),
-				help_check("show_server_ping_toggle", "Show server ping",
-					"Shows an estimate of your round-trip time to the game server. A dash means a recent estimate is unavailable."),
-				help_check("show_asset_streaming_toggle", "Show asset streaming status",
-					"Shows queued and active asset work, plus pending tiles or placements while the area loads."),
+			control("column", "enhancements_group_controls_camera", {"name": "Controls and camera"}, [
+				label("Controls and camera"),
+				control("column", "enhancements_context", {"name": "Context menus"}, [
+					label("Context menus"),
+					check("drawer_context_menu_toggle", "Use drawer-style context menus"),
+					help_check("context_drawer_customization_enabled_toggle", "Customize context drawers",
+						"Adds controls to pin, move, hide, and group actions in drawer-style menus. Layouts are saved per character and menu."),
+					help_check("context_drawer_hover_enabled_toggle", "Open drawer submenus on hover",
+						"Opens a drawer submenu when you pause over its row. Clicking still works."),
+				]),
+				control("column", "enhancements_interaction", {"name": "Interaction"}, [
+					label("Interaction"),
+					help_check("arelith_door_checks_enabled_toggle", "Enable Arelith quarter-door checks",
+						"Shows door checks in recognized Arelith quarter-door dialogs. Check again repeats the current conversation once. Lockpicking and bashing rules are saved per character."),
+					help_check("arelith_door_block_pick_toggle", "Block Pick Lock for this character",
+						"Prevents this character from choosing Pick Lock in recognized Arelith quarter-door dialogs."),
+					help_check("arelith_door_block_bash_toggle", "Block Bash Door for this character",
+						"Prevents this character from choosing Bash Door in recognized Arelith quarter-door dialogs."),
+					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
+						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
+				] + NearbyOptions.definition()),
+				control("column", "enhancements_targeting", {"name": "Target selection"}, [
+					label("Target selection"),
+					help_check("target_selection_enabled_toggle", "Enable target selection shortcuts",
+						"Adds separate shortcuts for cycling, clearing and locking targets. Held Tab continues to highlight the world."),
+				] + TargetOptions.definition()),
+				control("column", "enhancements_camera", {"name": "Camera controls"}, [
+					label("Camera controls"),
+					help_check("camera_profiles_enabled_toggle", "Use separate camera profiles",
+						"Applies your saved camera preferences separately in Chase, Top-down, and Driving modes."),
+				] + CameraProfileEditor.definition() + [
+					help_check("detached_camera_enabled_toggle", "Enable detached screenshot camera",
+						"Move the camera around the loaded scene in local play or multiplayer. Press Ctrl+Alt+F12 to enter or leave. Tab opens framing controls, the Show/Hide GUI binding toggles the HUD, and Esc returns to your character. WASD moves, Space/C changes height, Q/E rolls, and the wheel changes speed."),
+				]),
+			]),
+			control("column", "enhancements_group_interface_hud", {"name": "Interface and HUD"}, [
+				label("Interface and HUD"),
+				control("column", "enhancements_quickbars", {"name": "Quickbars and compass"}, quickbars),
+				control("column", "enhancements_chat", {"name": "Chat"}, [
+					label("Chat"),
+					help_check("chat_enhancements_enabled_toggle", "Enable chat tabs and tools",
+						"Adds channel and pinned tell tabs, separate drafts, name completion, snippets, and history search. Configure tell routing and optional notifications from the chat tools."),
+				]),
+				control("column", "enhancements_overhead", {"name": "Overhead text"}, [
+					label("Overhead text"),
+					help_check("overhead_enhancements_enabled_toggle", "Customize overhead text",
+						"Applies these preferences to character nameplates, speech bubbles, and floating combat text."),
+					help_check("overhead_portraits", "Show overhead portraits", "Shows a portrait next to the name or speech when one is available."),
+					help_check("overhead_titles", "Show additional titles", "Shows separate titles sent by the server alongside the character name."),
+					help_check("overhead_fade", "Fade captions in and out", "Fades speech and nameplates around their existing appearance and expiry points."),
+					control("row", "", {}, [label("Overlapping captions"),
+						choice("overhead_overlap", ["Standard", "Allow overlap", "Declutter"], {"tooltip_text":
+							"Declutter keeps the highest-priority captions when they overlap. Standard retains the ordinary layout."})]),
+					control("row", "", {}, [label("Speech bubbles per speaker"),
+						choice("overhead_speech_stack", [["One", 1], ["Two", 2], ["Three", 3]], {"tooltip_text":
+							"Keeps up to this many recent speech bubbles visible for each speaker until they expire."})]),
+					help_check("overhead_click_to_tell", "Click a caption to compose a tell",
+						"Opens the tell composer when the caption belongs to a currently verified player. You decide whether to send the message."),
+					control("row", "", {}, [label("Floating combat text"),
+						choice("overhead_floating_style", ["Standard", "High contrast", "Compact"], {"tooltip_text":
+							"Changes the size and outline of floating combat text."})]),
+				]),
+				control("column", "enhancements_nui", {"name": "Server windows"}, [
+					label("Server windows"),
+					help_check("nui_smooth_scroll_toggle", "Smooth wheel scrolling",
+						"Scrolls smoothly in compatible server windows while retaining their normal wheel actions."),
+					help_check("nui_visible_rows_toggle", "Limit passive lists to visible rows",
+						"Keeps controls for the visible part of long, fixed-height server lists. Interactive or layout-sensitive lists keep their normal behavior."),
+					help_check("nui_clear_scrollbars_toggle", "Make server scrollbars easier to see",
+						"Improves the scrollbar track and thumb in supported layouts while respecting the server's visibility settings."),
+				]),
+				control("column", "enhancements_appearance", {"name": "Window appearance"}, [
+					label("Window appearance"),
+					control("button", "window_appearance_button", {
+						"text": "Edit dialogue and window presets…",
+						"tooltip_text": "Enable, edit, import, or export a preset for dialogue and supported client utility windows.",
+					}),
+				]),
+			]),
+			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [
+				label("Audio and accessibility"),
+				control("column", "enhancements_audio", {"name": "Audio"}, [
+					label("Audio"),
+					help_check("audio_crossfade_enabled_toggle", "Crossfade music and ambience",
+						"Overlaps outgoing and incoming area tracks, so music and ambience can change without a silent gap."),
+					control("row", "", {}, [label("Crossfade duration"),
+						control("number", "audio_crossfade_duration_control", {
+							"min_value": 0.25, "max_value": 5.0, "step": 0.25,
+							"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
+							"tooltip_text": "Sets how long tracks overlap when crossfading is enabled.",
+						})]),
+					control("row", "", {}, [label("Area ambience volume"),
+						control("number", "audio_ambience_gain_control", {
+							"min_value": 0.0, "max_value": 100.0, "step": 1.0,
+							"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
+							"tooltip_text": "Adjusts background ambience and placed ambient sounds independently of music. At 100%, ambience uses its existing volume.",
+						})]),
+					help_check("audio_source_loudness_enabled_toggle", "Normalize area music and ambience",
+						"Reduces loudness differences between area tracks while keeping their volume controls and fades."),
+					help_check("audio_ducking_enabled_toggle", "Soften background audio during voices",
+						"Lowers area music and ambience while speech or voice cues play, then brings the background level back."),
+					control("row", "", {}, [label("Spatial audio output"),
+						choice("spatial_audio_mode_select", ["Original", "Headphones", "Speakers"], {"tooltip_text":
+							"Enables a spatial panning profile for positional sounds, including authored area emitters and voices. Uses your current output device."})]),
+					help_check("spatial_audio_distance", "Soften distant sounds",
+						"Reduces high frequencies as positional sources get farther away. Applies in Headphones or Speakers mode."),
+					help_check("spatial_audio_walls", "Muffle sounds behind walls",
+						"Checks nearby positional sources against the area geometry and softens blocked sound. Applies in Headphones or Speakers mode."),
+					help_check("spatial_audio_reverb", "Add indoor room reverb",
+						"Adds a small room reflection to nearby sounds in enclosed areas. Applies in Headphones or Speakers mode."),
+				]),
+				control("column", "enhancements_visual_accessibility", {"name": "Visual accessibility"}, [
+					label("Visual accessibility"),
+					help_check("reduced_flash_enabled_toggle", "Reduce intense flashes",
+						"Softens bright effects and bloom during play while preserving their timing."),
+					control("row", "", {}, [label("Selection highlight style"),
+						choice("hilite_style_select", ["Glow", "Outline"], {
+							"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
+							"tooltip_text": "Choose the standard soft glow or a wider outline for supported hover and Tab highlights. Set individual colors under Accessibility.",
+						})]),
+				]),
 			]),
 		]),
-		control("column","graphics",{"name":"Graphics"},[
-			label("Graphics"),
-			control("row","fov_row",{},[label("Vertical field of view"),control("label","fov_value",{"custom_minimum_size":Vector2(45,0)}),button("fov_reset","Original")]),
-			label("Creature shadows"),choice("creature_shadow_select",[["All creatures",2],["Controlled creature",1],["Off",0]]),
-			control("row","",{},[label("Gamma"),control("number","gamma_control",{"min_value":GammaPreference.MINIMUM,"max_value":GammaPreference.MAXIMUM,"step":GammaPreference.STEP,"value":GammaPreference.DEFAULT,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
-			check("tile_borders_toggle","Show scenery beyond area edges"),
-			label("Applies on next load."),
-			check("particles_toggle","Enable particles"),
-			check("particle_shadows_toggle","Particle shadows"),
-			check("particle_collision_toggle","Particle collision and bouncing"),
-			choice("gore_select",VIOLENCE_LABELS),
-			check("compact_scenery_toggle","Compact scenery (experimental)"),
-			label("Uses fewer scene nodes.\nApplies on next load.")]),
-		control("column","diagnostics",{"name":"Performance"},[
-			label("Performance"),
-			check("profile_toggle","Detailed frame profiling"),
-			label("Profiling has overhead. Timings are saved to the session log.\nCPU spans and asynchronous GPU timings overlap."),
-			check("show_blockers_toggle","Show invisible blockers (diagnostic)"),
-			button("entity_inspector_button","Entity inspector…"),
-			control("rich","performance")]),
-		control("column","interface",{"name":"Interface"},[
-			label("Interface"),
-			check("hide_host_and_single_player_options_toggle","Hide host-only and single-player options"),
-			control("row", "", {}, [label("UI scale"), choice("client_ui_scale_select", [], {"size_flags_horizontal": Control.SIZE_EXPAND_FILL, "focus_mode": Control.FOCUS_ALL})]),
-			control("check", "native_window_placement_toggle", {"text": "Use native window placement", "tooltip_text": "Arrange supported gameplay windows in slots. Turn this off to use independent saved window positions."}),
-			control("check", "manual_minimap_placement_toggle", {"text": "Keep minimap movable", "tooltip_text": "Use the saved position for the area minimap while other gameplay windows use native slots."}),
-			control("row", "", {}, [
-				control("check", "show_world_while_loading_toggle", {
-					"text": "Show world while loading",
-					"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
-					"tooltip_text": "Shows the area as it loads. Movement and interaction stay blocked until the normal loading checks pass."
-				}),
-				button("show_world_while_loading_reset", "Reset")
+		control("column", "debug", {"name": "Debug"}, [
+			label("Debug"),
+			control("column","graphics",{"name":"Graphics"},[
+				label("Graphics"),
+				control("row","fov_row",{},[label("Vertical field of view"),control("label","fov_value",{"custom_minimum_size":Vector2(45,0)}),button("fov_reset","Original")]),
+				control("row","",{},[label("Gamma"),control("number","gamma_control",{"min_value":GammaPreference.MINIMUM,"max_value":GammaPreference.MAXIMUM,"step":GammaPreference.STEP,"value":GammaPreference.DEFAULT,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
+				check("tile_borders_toggle","Show scenery beyond area edges"),
+				label("Applies on next load."),
+				check("particles_toggle","Enable particles"),
+				choice("gore_select",VIOLENCE_LABELS),
+				control("column", "graphics_world_loading", {"name": "World loading"}, [
+					label("World loading"),
+					help_check("recover_invalid_visuals_toggle", "Recover from damaged visuals",
+						"On the next area load, skips some damaged tile models and uses the base color for certain corrupt tile or static placeable textures. The area still needs valid walkmesh data."),
+				]),
 			]),
-			check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
-			check("dialog_text_shadow_toggle","Dialogue and item count shadows"),
-			control("row","",{},[label("Text shadow thickness"),choice("dialog_text_shadow_thickness_select",[["Standard",1],["Thick",2],["Extra thick",3]],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),
-			check("inventory_click_pickup_toggle","Click to pick up and place inventory items"),
-			control("row","",{},[label("Menu background"),choice("inventory_background_select",["Installed artwork","Adjustable","Classic opaque"],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL,"tooltip_text":"Applies to inventory, shops, containers, spell menus, and the character sheet."})]),
-			control("row","",{},[label("Menu backdrop opacity (%)"),control("number","inventory_opacity_control",{"min_value":0,"max_value":100,"step":1,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
-			control("row","",{},[label("Tooltip delay (ms)"),control("number","tooltip_delay_control",{"min_value":TooltipPreferences.MIN_USEC/1000.0,"max_value":TooltipPreferences.MAX_USEC/1000.0,"step":0.001,"value":TooltipPreferences.DEFAULT_USEC/1000.0,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
-			control("row","",{},[label("Highlight double-tap (ms)"),control("number","tooltip_doubletap_control",{"min_value":TooltipPreferences.Highlight.MIN_MS,"max_value":TooltipPreferences.Highlight.MAX_MS,"step":1,"value":TooltipPreferences.Highlight.DEFAULT_MS,"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"tooltip_text":"Double-tap the highlight key to keep highlighting on. Set 0 to disable double-tap."})]),
-			check("radial_group_abilities","Always group class abilities"),check("radial_group_spells","Always group spellcasting classes"),
-			label("Radial submenu previews"),choice("radial_submenu_mode",["Off","Hovered branch","All branches"]),
-			label("Radial action text"),choice("radial_text_mode",["Off","Hovered action","All actions"]),
-			check("radial_hide_icons","Hide radial icons"),check("radial_text_in_center","Radial text in center"),check("radial_center_align_text","Center-align radial text"),
-			check("radial_screen_center","Open radial at screen center"),check("radial_left_mirror","Left button mirrors right in radial menus")])])]
+			control("column","diagnostics",{"name":"Performance"},[
+				label("Performance"),
+				check("profile_toggle","Detailed frame profiling"),
+				label("Profiling has overhead. Timings are saved to the session log.\nCPU spans and asynchronous GPU timings overlap."),
+				check("show_blockers_toggle","Show invisible blockers (diagnostic)"),
+				button("entity_inspector_button","Entity inspector…"),
+				control("rich","performance"),
+				control("column", "diagnostics_status", {"name": "Status overlays"}, [
+					label("Status overlays"),
+					help_check("show_server_ping_toggle", "Show server ping",
+						"Shows an estimate of your round-trip time to the game server. A dash means a recent estimate is unavailable."),
+					help_check("show_asset_streaming_toggle", "Show asset streaming status",
+						"Shows queued and active asset work, plus pending tiles or placements while the area loads."),
+				]),
+			]),
+			control("column","interface",{"name":"Interface"},[
+				label("Interface"),
+				check("hide_host_and_single_player_options_toggle","Hide host-only and single-player options"),
+				control("row", "", {}, [label("UI scale"), choice("client_ui_scale_select", [], {"size_flags_horizontal": Control.SIZE_EXPAND_FILL, "focus_mode": Control.FOCUS_ALL})]),
+				control("check", "native_window_placement_toggle", {"text": "Use native window placement", "tooltip_text": "Arrange supported gameplay windows in slots. Turn this off to use independent saved window positions."}),
+				control("check", "manual_minimap_placement_toggle", {"text": "Keep minimap movable", "tooltip_text": "Use the saved position for the area minimap while other gameplay windows use native slots."}),
+				control("row", "", {}, [
+					control("check", "show_world_while_loading_toggle", {
+						"text": "Show world while loading",
+						"size_flags_horizontal": Control.SIZE_EXPAND_FILL,
+						"tooltip_text": "Shows the area as it loads. Movement and interaction stay blocked until the normal loading checks pass."
+					}),
+					button("show_world_while_loading_reset", "Reset")
+				]),
+				check("creature_toggle","Show creature equipment slots"),button("login_profiles_button","Login profiles…"),button("chat_settings_button","Chat settings…"),
+				check("dialog_text_shadow_toggle","Dialogue and item count shadows"),
+				control("row","",{},[label("Text shadow thickness"),choice("dialog_text_shadow_thickness_select",[["Standard",1],["Thick",2],["Extra thick",3]],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL})]),
+				check("inventory_click_pickup_toggle","Click to pick up and place inventory items"),
+				control("row","",{},[label("Menu background"),choice("inventory_background_select",["Installed artwork","Adjustable","Classic opaque"],{"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"focus_mode":Control.FOCUS_ALL,"tooltip_text":"Applies to inventory, shops, containers, spell menus, and the character sheet."})]),
+				control("row","",{},[label("Menu backdrop opacity (%)"),control("number","inventory_opacity_control",{"min_value":0,"max_value":100,"step":1,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
+				control("row","",{},[label("Tooltip delay (ms)"),control("number","tooltip_delay_control",{"min_value":TooltipPreferences.MIN_USEC/1000.0,"max_value":TooltipPreferences.MAX_USEC/1000.0,"step":0.001,"value":TooltipPreferences.DEFAULT_USEC/1000.0,"size_flags_horizontal":Control.SIZE_EXPAND_FILL})]),
+				control("row","",{},[label("Highlight double-tap (ms)"),control("number","tooltip_doubletap_control",{"min_value":TooltipPreferences.Highlight.MIN_MS,"max_value":TooltipPreferences.Highlight.MAX_MS,"step":1,"value":TooltipPreferences.Highlight.DEFAULT_MS,"size_flags_horizontal":Control.SIZE_EXPAND_FILL,"tooltip_text":"Double-tap the highlight key to keep highlighting on. Set 0 to disable double-tap."})]),
+				check("radial_group_abilities","Always group class abilities"),check("radial_group_spells","Always group spellcasting classes"),
+				label("Radial submenu previews"),choice("radial_submenu_mode",["Off","Hovered branch","All branches"]),
+				label("Radial action text"),choice("radial_text_mode",["Off","Hovered action","All actions"]),
+				check("radial_hide_icons","Hide radial icons"),check("radial_text_in_center","Radial text in center"),check("radial_center_align_text","Center-align radial text"),
+				check("radial_screen_center","Open radial at screen center"),check("radial_left_mirror","Left button mirrors right in radial menus"),
+			]),
+		])])]
 
 static func help_check(id: String, text: String, tooltip: String) -> Dictionary:
 	return control("check", id, {"text": text, "tooltip_text": tooltip})

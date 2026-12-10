@@ -65,6 +65,29 @@ func stock_opaque_pass_absent(owner: Node3D) -> bool:
 	return (source.get("generation") == _terrain_generation and source.get("bins") is Dictionary
 		and source.bins.is_empty())
 
+func stage_development_terrain_grass(source: Dictionary) -> Dictionary:
+	var world: Variant = _current_world()
+	if world == null or not _source_ready or _source_failed or not _atlas_jobs.is_empty(): return {}
+	if source.bins.is_empty(): return {"replacement": null}
+	var draw := Draw.new()
+	draw.hide()
+	add_child(draw)
+	if not draw.bind(world.terrain, _atlases, false, source):
+		draw.free()
+		return {}
+	return {"replacement": draw}
+
+func commit_development_terrain_grass(prepared: Dictionary) -> void:
+	_cancel_enhanced_resume()
+	_restored_legacy = false
+	_legacy_frame = -1
+	if is_instance_valid(_draw):
+		_draw.hide()
+		_draw.close()
+		_draw.queue_free()
+	_draw = prepared.replacement
+	if is_instance_valid(_draw): _draw.show()
+
 func _definition_ready(definition: Dictionary) -> void:
 	var world: Variant = _current_world()
 	if world == null or _source_ready or _source_failed:

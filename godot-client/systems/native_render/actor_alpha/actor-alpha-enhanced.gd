@@ -2,9 +2,12 @@ extends "res://systems/native_render/native_model_material.gd"
 const Publication=preload("res://systems/native_render/actor_alpha/actor-alpha-publication.gd")
 const AlphaState=preload("res://systems/native_render/actor_alpha/actor-alpha-state.gd")
 const AlphaEndpoint=preload("res://systems/native_render/actor_alpha/actor-alpha-endpoint.gd")
+const OutlineHull=preload("res://systems/native_render/highlighting/selection_outline_hull.gd")
 @export var actor_alpha_context: AlphaState:
 	set(value):
-		if actor_alpha_context!=null:actor_alpha_context.unregister_material(self)
+		if actor_alpha_context!=null:
+			clear_selection_hull()
+			actor_alpha_context.unregister_material(self)
 		actor_alpha_context=value
 		actor_published_generation=-1
 		if value!=null:value.register_material(self)
@@ -21,6 +24,10 @@ var actor_again:=false
 var actor_published_generation:=-1
 var actor_published_shader: Shader
 var actor_published_albedo_revision := -1
+var selection_outline_color: Variant
+var _selection_outline_bound := false
+var selection_hull_pass: ShaderMaterial
+var _selection_hull_budget: OutlineHull
 func publish_actor_part_pose(color_value: Color,emission_value: Color,blended: bool) -> void:
 	if garment_blend=="normal": blended=garment_authored_transparency or color_value.a<1.0
 	var context:=actor_alpha_context
@@ -68,6 +75,88 @@ func writes_actor_translucent_depth() -> bool:
 func refresh_shader() -> void:
 	actor_published_generation=-1
 	super.refresh_shader()
+func set_selection_outline(value: Variant) -> bool:
+	if selection_outline_color == value: return _selection_outline_bound
+	var changed_variant := (selection_outline_color == null) != (value == null)
+	selection_outline_color = value
+	if value == null: clear_selection_hull()
+	if changed_variant:
+		refresh_shader()
+	elif _selection_outline_bound:
+		_publish_selection_outline()
+	return _selection_outline_bound
+
+func _publish_selection_outline() -> void:
+	set_shader_parameter("nwn_selection_rim_color", Policy.linear_vector(selection_outline_color))
+	if selection_hull_pass != null: _publish_hull_color()
+
+func _publish_hull_color() -> void:
+	selection_hull_pass.set_shader_parameter("outline_color", Policy.linear_vector(selection_outline_color))
+	selection_hull_pass.set_shader_parameter("outline_display_color", selection_outline_color)
+
+func update_selection_hull(budget: OutlineHull, channel: int, alpha: float, draw: bool) -> void:
+	if budget == null or channel < 1 or not draw or alpha != 1.0 or not _selection_outline_bound \
+			or transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or scissor or programmed_two_sided \
+			or not garment_blend.is_empty() or uses_godot_surface() or stock_keyhole_terrain \
+			or _stock_legacy_actor_palette != null or not _stock_vertex_light.is_empty() \
+			or (next_pass != null and next_pass != selection_hull_pass):
+		clear_selection_hull()
+		return
+	var endpoint := actor_alpha_endpoint
+	var mesh: MeshInstance3D = endpoint.mesh.get_ref() if endpoint != null and endpoint.mesh != null else null
+	if not is_instance_valid(mesh) or mesh.is_queued_for_deletion() or mesh.get_instance_id() != endpoint.mesh_id \
+			or mesh.material_override != self or mesh.material_overlay != null:
+		clear_selection_hull()
+		return
+	var geometry := mesh.mesh as ArrayMesh
+	if geometry == null or geometry.get_surface_count() != 1 \
+			or geometry.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES \
+			or (geometry.surface_get_format(0) & Mesh.ARRAY_FORMAT_NORMAL) == 0:
+		clear_selection_hull()
+		return
+	if _selection_hull_budget != budget: clear_selection_hull()
+	if not budget.admit(self, channel, geometry.surface_get_array_len(0)):
+		clear_selection_hull()
+		return
+	if selection_hull_pass != null: return
+	_selection_hull_budget = budget
+	selection_hull_pass = ShaderMaterial.new()
+	selection_hull_pass.shader = OutlineHull.program(native_surface_output, native_tile_fog_enabled)
+	selection_hull_pass.render_priority = -1
+	selection_hull_pass.set_shader_parameter("outline_center", geometry.get_aabb().get_center())
+	if native_surface_output:
+		selection_hull_pass.set_meta("native_surface_output", true)
+		selection_hull_pass.set_shader_parameter("native_world_fog", native_world_fog)
+		if not native_world_fog:
+			for uniform_name in ["native_surface_fog_color", "native_surface_fog_params", "native_surface_fog_range"]:
+				var value: Variant = get_shader_parameter(uniform_name)
+				if value != null: selection_hull_pass.set_shader_parameter(uniform_name, value)
+	_publish_hull_color()
+	next_pass = selection_hull_pass
+
+func clear_selection_hull() -> void:
+	if selection_hull_pass == null: return
+	var pass_owner := selection_hull_pass
+	selection_hull_pass = null
+	if _selection_hull_budget != null:
+		_selection_hull_budget.release(self)
+		_selection_hull_budget = null
+	# An unrelated pass can replace this one between publications.
+	if next_pass == pass_owner: next_pass = null
+
+func _assign_cached_shader(key: String, cache_hit: bool) -> void:
+	if selection_outline_color == null:
+		_selection_outline_bound = false
+		super._assign_cached_shader(key, cache_hit)
+		return
+	var selection_key := key + "|selection-outline"
+	var cached := shaders.has(selection_key)
+	var program := selection_outline_shader(key, selection_key)
+	_selection_outline_bound = program != shaders[key]
+	super._assign_cached_shader(selection_key if _selection_outline_bound else key,
+		cached if _selection_outline_bound else cache_hit)
+	if _selection_outline_bound: _publish_selection_outline()
+
 func prepare_actor_opacity_run(context: AlphaState, previous_generation: int, desired_draw: bool) -> float:
 	if actor_alpha_context != context or actor_publishing or actor_published_generation != previous_generation \
 			or shader == null or shader != actor_published_shader \

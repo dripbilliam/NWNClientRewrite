@@ -3,8 +3,18 @@ extends RefCounted
 # It retains absent animation controllers as absent: no invented rest keys.
 const Emitter=preload("res://systems/native_data/emitter_data.gd")
 const Binary=preload("res://systems/native_data/binary_data.gd")
+const Trig=preload("res://systems/native_data/stock_collision_trig.gd")
+const REVISION:="original-ascii-linear-native-v2"
 const LIMIT_NODES=256
 const LIMIT_ROWS=65535
+# The stock emitter parser (0x14009a030) only accepts exact controller tokens.
+# These exporter-only key fields have no stock receiver. Their ordinary emitter
+# properties, where authored, remain owned by the existing static loader.
+const STOCK_IGNORED_EMITTER_KEYS=[
+	"lockaxes","spawntype","random","inherit","inherit_local","inherit_part","inheritvel",
+	"bounce","loop","chunky","opacity","lightningsubdiv","blastradius","blastlength",
+	"twosidedtex","p2p","xgrid","ygrid","affectedbywind","m_istinted","renderorder","splat",
+]
 var failure:=""
 
 func reject(reason: String) -> Dictionary:
@@ -42,6 +52,29 @@ func _append(node: Dictionary,offset: int,components: int,frames: Array) -> bool
 
 func _single(node: Dictionary,offset: int,values: Array) -> bool:
 	var frame: Array=[0.0];frame.append_array(values);return _append(node,offset,values.size(),[frame])
+
+static func _orientation_frame(frame: Array) -> Array:
+	# The stock single/keyed loaders (0x140098790 and 0x1400a06a0)
+	# normalize the authored axis before scaling it by the sine of half the angle.
+	var x: float=frame[1]
+	var y: float=frame[2]
+	var z: float=frame[3]
+	var square:=_f(_f(_f(x*x)+_f(y*y))+_f(z*z))
+	if not is_finite(square):return []
+	if square==0.0:
+		x=1.0
+		y=0.0
+		z=0.0
+	elif square<_f(0.99999) or square>_f(1.00001):
+		var inverse:=_f(sqrt(_f(1.0/square)))
+		x=_f(x*inverse)
+		y=_f(y*inverse)
+		z=_f(z*inverse)
+	var half_angle:=_f(float(frame[4])*0.5)
+	var sine:=Trig.sin32(half_angle)
+	var cosine:=Trig.cos32(half_angle)
+	if not is_finite(sine) or not is_finite(cosine):return []
+	return [frame[0],_f(x*sine),_f(y*sine),_f(z*sine),cosine]
 
 static func _channel(kind: String,property: String) -> Dictionary:
 	if property=="position":return {"offset":16,"components":3}
@@ -133,9 +166,11 @@ func prepare(text: String,model: Dictionary,sources: Array) -> Dictionary:
 		var property:=command.trim_suffix("bezierkey") if bezier else command.trim_suffix("key")
 		var channel:=_channel(active.kind,property)
 		if channel.is_empty():
+			if active.kind=="emitter" and keyed and not bezier and property in STOCK_IGNORED_EMITTER_KEYS:
+				continue
 			if keyed:return reject("ASCII native controller unavailable: "+command)
 			continue # Non-controller field/default is not an animation key.
-		if bezier or property=="orientation":return reject("ASCII keyed quaternion/Bezier conversion unavailable")
+		if bezier:return reject("ASCII native Bezier conversion unavailable")
 		var components: int=channel.components;var frames: Array=[]
 		var count:=1;var uncounted:=false
 		if keyed:
@@ -158,13 +193,16 @@ func prepare(text: String,model: Dictionary,sources: Array) -> Dictionary:
 			for value in values:
 				if not value.is_valid_float() or not is_finite(value.to_float()):return reject("ASCII native controller number invalid")
 				frame.append(_f(value.to_float()))
+			if property=="orientation":
+				frame=_orientation_frame(frame)
+				if frame.is_empty():return reject("ASCII native orientation exceeds supported f32 bounds")
 			frames.append(frame)
 		if uncounted and not ended:return reject("ASCII native controller missing endlist")
 		if not _append(active.storage,int(channel.offset),components,frames):return reject(failure)
 		channels+=1
 	if not clip.is_empty():return reject("ASCII native clip unterminated")
 	if clips.is_empty():return reject("ASCII model has no native animation clips")
-	return {"available":true,"value":{"version":1,"root":root,"parts":parts,"clips":clips,"emitterFields":Emitter.FIELDS,"source":"original-ascii-linear-native-v1","authored_channels":channels}}
+	return {"available":true,"value":{"version":1,"root":root,"parts":parts,"clips":clips,"emitterFields":Emitter.FIELDS,"source":REVISION,"authored_channels":channels}}
 
 func _clip_tree(clip: Dictionary,physical: Array,names: Dictionary,root: int) -> Dictionary:
 	if clip.animroot!=str(physical[root].name).to_lower():reject("ASCII native non-root animroot unsupported");return {}

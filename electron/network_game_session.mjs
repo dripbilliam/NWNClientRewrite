@@ -49,7 +49,7 @@ import {scriptTargetSelectionRequest,scriptTargetAllowed} from '../src/network_s
 import {satisfiesNativeBuild} from '../src/network_build.js';
 import {driveControlRequest,validateDriveControlRequest,abortDriveRequest,driveOrientationRequest} from '../src/network_player_requests.js';
 import {examineRequest,cancelActionRequest} from '../src/network_player_requests.js';
-import {walkToWaypointRequest,groupWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
+import {walkToWaypointRequest,groupWaypointRequest,doorActionRequest,talkToRequest,useObjectRequest,attackRequest,dialogReplyRequest,inventoryWindowRequest,inventoryPanelRequest,goldTransferRequest,equipItemRequest,unequipItemRequest,pickupItemRequest,dropItemRequest,moveItemRequest,toggleItemEquipmentRequest,splitItemRequest,mergeItemRequest,learnScrollRequest} from '../src/network_player_requests.js';
 
 // Application admission/presentation owner, distinct from the reliable peer.
 // Area-ready is acknowledged by the renderer after loading, never by a timer.
@@ -923,9 +923,10 @@ export class NetworkGameSession extends EventEmitter {
   }
   return{sent:true};
  }
- async containerInput({areaId,areaGeneration,actorId,targetId,operation}){
+ async containerInput({areaId,areaGeneration,actorId,targetId,operation,containerReceipt}){
   const actor=this.controlledActor(areaId,areaGeneration),world=this.world,peer=this.peer;
   if(actor.id!==actorId||!Number.isInteger(targetId)||targetId!==world.containers.get('C')||targetId===OBJECT_INVALID)throw new Error('Native container request is stale');
+  if(containerReceipt!==undefined&&(operation!=='next'||!this.currentContainerReceipt(containerReceipt)))throw new Error('Loot container changed');
   if(operation==='use'){
    await peer.sendGameMessage(useObjectRequest({targetId,flag0:false,flag1:false}));
    return{sent:true};
@@ -970,10 +971,15 @@ export class NetworkGameSession extends EventEmitter {
   }else if(placement)throw Error('Native gold ground placement is unavailable');
   await this.peer.sendGameMessage(goldTransferRequest({targetId,amount,position,placement,x,y}));return{sent:true};
  }
- async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false}){
+ currentContainerReceipt(receipt){
+  return Number.isSafeInteger(receipt)&&receipt>0&&this.world.inventories.get('C')?.receipt===receipt;
+ }
+ async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId}){
   const actor=this.controlledActor(areaId,areaGeneration),item=this.world.registry.get(itemId),location=item?.inventoryLocation;
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
   const equipped=item.equipmentOwnerId===actor.id,owned=equipped||location?.ownerId===actor.id&&['R','I'].includes(location.channel),container=this.world.containers.get('C'),fromContainer=container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container;destinationId??=actor.id;if(destinationId!==actor.id&&(destinationId!==container||container===OBJECT_INVALID||container===undefined))throw new Error('Native destination container is not open');let packet;
+  if(containerReceipt!==undefined&&(operation!=='move'||destinationId!==actor.id||!fromContainer||
+     !this.currentContainerReceipt(containerReceipt)||!this.world.inventories.get('C').entries.some(row=>row.id===itemId)))throw new Error('Loot container changed');
   if(operation==='pickup'){
    if(owned||item.equipmentOwnerId!=null||!fromContainer&&item.areaId!==areaId)throw new Error('Native pickup item is unavailable');
    packet=pickupItemRequest({itemId,destinationId:actor.id,x,y});
@@ -981,7 +987,13 @@ export class NetworkGameSession extends EventEmitter {
    const ownedContainer=fromContainer&&this.world.registry.get(container)?.inventoryLocation?.ownerId===actor.id;
    if(!owned&&!(fromContainer&&operation==='move')&&!(ownedContainer&&operation==='split'))throw new Error('Native inventory item is unavailable');
    if(operation==='learn')packet=learnScrollRequest({itemId});
-   else if(operation==='split'){
+   else if(operation==='merge'){
+    const target=this.world.registry.get(targetItemId),targetLocation=target?.inventoryLocation;
+    if(location?.channel!=='R'||location.ownerId!==actor.id||target?.objectType!==6||target.replicationRemoved||
+       targetLocation?.channel!=='R'||targetLocation.ownerId!==actor.id||!Number.isInteger(item.item?.baseItem)||item.item.baseItem!==target.item?.baseItem)
+     throw Error('Native merge requires two matching backpack items');
+    packet=mergeItemRequest({targetItemId,itemId});
+   }else if(operation==='split'){
     if(!Number.isInteger(amount)||amount<1||amount>Math.min(65535,item.item.stackSize??item.item.field454??0))throw Error('Native item split amount is unavailable');
     packet=splitItemRequest({itemId,amount});
    }else if(operation==='toggle')packet=toggleItemEquipmentRequest({itemId});

@@ -41,6 +41,7 @@ func request(message: Dictionary) -> void:
 func accepts() -> bool: return not retired and state.get("acceptsInput", true)
 func commit() -> void:
 	var first := state.is_empty(); state = staged_state.duplicate(true)
+	var retained_virtual: Dictionary = {}
 	for id in nodes.keys():
 		if not staged.has(id):
 			var node = nodes[id]; node.retire()
@@ -53,7 +54,10 @@ func commit() -> void:
 		var row: Dictionary = staged[id]
 		if not nodes.has(id):
 			var node := Element.new(); node.configure(manager, window_id, row); nodes[id] = node
+		elif row.get("virtual_leaf", false) and nodes[id].spec == row:
+			retained_virtual[id] = true
 		else: nodes[id].apply(row)
+	manager.statistics.virtual_reused_widgets += retained_virtual.size()
 	for id in staged:
 		var children: Array = []
 		for child_id in staged[id].children: children.append(nodes[int(child_id)])
@@ -70,7 +74,7 @@ func commit() -> void:
 		resizing = false
 	if state.collapsed or not accepts_input:
 		for node in nodes.values(): node.dismiss_popup()
-	apply_geometry(); restyle(); manager.input_policy(self, accepts_input); layout(); show()
+	apply_geometry(); restyle(retained_virtual); manager.input_policy(self, accepts_input); layout(); show()
 	if first: request({"operation": "open"})
 func apply_geometry() -> void:
 	if dragging or resizing: return
@@ -96,13 +100,18 @@ func visible_position(at: Vector2,viewport: Vector2,extent: Vector2) -> Vector2:
 		if float(edges.get("w",0)) > 0: high.x = minf(high.x,viewport.x - float(edges.w))
 		if float(edges.get("h",0)) > 0: high.y = minf(high.y,viewport.y - float(edges.h))
 	return at.clamp(low,high.max(low))
-func restyle() -> void:
+func restyle(retained_virtual: Dictionary = {}) -> void:
 	manager.style(title, "window_title", str(state.get("font", "(default)")), null)
 	manager.style(close, "window_close", str(state.get("font", "(default)")), null); manager.style(collapse, "window_minimize", str(state.get("font", "(default)")), null)
-	for node in nodes.values():
+	for id in nodes:
+		if retained_virtual.has(id):
+			continue
+		var node: Control = nodes[id]
 		if node.widget != null: manager.style(node.widget, node.kind, str(node.values.get("font", "(default)")), node.values.get("foreground_color"))
 		for button in node.option_buttons: manager.style(button, "option" if node.kind == "options" else "button_select", str(node.values.get("font", "(default)")), node.values.get("foreground_color"))
-		if node.scroll != null: manager.theming.scrollbar(node.scroll.get_v_scroll_bar(), true); manager.theming.scrollbar(node.scroll.get_h_scroll_bar(), false)
+		if node.scroll != null:
+			manager.theming.scrollbar(node.scroll.get_v_scroll_bar(), true, manager.clear_scrollbars)
+			manager.theming.scrollbar(node.scroll.get_h_scroll_bar(), false, manager.clear_scrollbars)
 		node.background.queue_redraw(); node.foreground.queue_redraw()
 		if node.image_canvas != null: node.image_canvas.queue_redraw()
 	queue_redraw()

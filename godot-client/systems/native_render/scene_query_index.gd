@@ -18,9 +18,9 @@ var serial:=0
 var stats:={"queries":0,"candidates":0,"all_candidates":0,"fallback_queries":0,"single_cell_queries":0,"cell_cache_hits":0,"support_empty_models_skipped":0}
 func limits(box: AABB) -> Array:
 	return [floori(box.position.x/cell_size),floori(box.position.z/cell_size),floori(box.end.x/cell_size),floori(box.end.z/cell_size)]
-func put(node: Node3D) -> void:
+func put(node: Node3D, retained_order: int = -1) -> void:
 	cell_candidates.clear()
-	var id:=node.get_instance_id(); var order:=serial
+	var id:=node.get_instance_id(); var order:=serial if retained_order < 0 else retained_order
 	if entries.has(id): order=int(entries[id].order); erase(id)
 	else: serial+=1
 	var entry:={"node":weakref(node),"order":order,"cells":[],"pose":node.global_transform}; entries[id]=entry

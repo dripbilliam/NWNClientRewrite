@@ -220,6 +220,11 @@ func activate() -> void:
 	frame.add_menu_backdrop(stage, Rect2(Vector2.ZERO, definition.main_size))
 	image("pnl_spellbook", stage)
 	heading(panel, stage, "pnl_spellbook")
+	var close_point: Vector2 = panel.close_button.position
+	panel.enhancements_button.text = "Tools"
+	frame.relocate(panel.enhancements_button, stage, Rect2(maxf(2.0, close_point.x - 57), close_point.y, 53, 20))
+	frame.relocate(panel.quickcast_button, stage, Rect2(maxf(2.0, close_point.x - 143), close_point.y, 82, 20))
+	if is_instance_valid(panel.enhancement_tools): panel.enhancement_tools.move_to_front()
 	tab_root = control(stage)
 	known_scroll=scroll(stage,definition.known_view); known_tree=control(known_scroll)
 	var manual_position: Vector2 = panel.manual_window_position()

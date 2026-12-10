@@ -15,6 +15,7 @@ const Reply=preload("res://systems/native_data/chat_reply.gd")
 const ReplyLayout=preload("res://systems/native_data/chat_reply_layout.gd")
 const ReplyButton=preload("res://systems/native_chat_reply_button.gd")
 const BOTH_HISTORY_PANES := 0b11
+const EnhancementUI = preload("res://systems/native_chat_enhancement_ui.gd")
 var owner_ui
 var panel
 var frame
@@ -41,6 +42,7 @@ var mode:=2
 var split:=false
 var heights: Array=[134.0,134.0]
 var expanded: Array=[134.0,134.0]
+var hud_layout_baseline: Dictionary = {}
 var drag: Dictionary={}
 var storage:=""
 var revision:=-1
@@ -62,6 +64,53 @@ var static_art_keys: Array[String]=[]
 var art_pending:=true
 var art_error:=""
 var art_notice: Label
+var chat_enhancement: Node
+var _chat_enhancement_enabled := false
+var _chat_profile := ""
+
+func set_chat_enhancement(enabled: bool, profile: String) -> void:
+	var changed_profile := _chat_profile != profile
+	var changed_setting := _chat_enhancement_enabled != enabled
+	_chat_enhancement_enabled = enabled
+	_chat_profile = profile
+	if closed or not layout_ready or (not enabled and not is_instance_valid(chat_enhancement)):
+		return
+	if is_instance_valid(chat_enhancement) and not changed_profile and not changed_setting:
+		return
+	if not is_instance_valid(chat_enhancement):
+		chat_enhancement = EnhancementUI.new()
+		add_child(chat_enhancement)
+		chat_enhancement.configure(self)
+	elif changed_profile and not chat_enhancement.profile.is_empty():
+		# No search, prompt or reader should reveal another account's history.
+		panel.rows.clear()
+		chat_enhancement.original_entry.clear()
+		for pane in panes:
+			pane.follow_end = true
+		scroll_restore.clear()
+	chat_enhancement.set_profile(enabled, profile)
+	refresh_chat_tab()
+
+func refresh_chat_tab(positions: Array = []) -> void:
+	if not layout_ready or closed:
+		return
+	if is_instance_valid(context):
+		context.reset()
+	refresh_modes()
+	rebuild_admission()
+	if not positions.is_empty():
+		scroll_restore.clear()
+		for index in panes.size():
+			panes[index].follow_end = positions[index].follow_end
+			scroll_restore.append(positions[index].snapshot)
+	place(false)
+	render_history()
+
+func chat_tab() -> String:
+	return chat_enhancement.model.active if is_instance_valid(chat_enhancement) and chat_enhancement.model != null else "all"
+
+func history_split() -> bool:
+	return split and chat_tab() == "all"
 func configure(ui,catalog,cache_path: String,layout: String) -> void:
 	owner_ui=ui; panel=ui.chat; panel.native_skin=self; frame=ui.inventory.frame_skin; storage=layout
 	dialog_fonts=ui.get("popup_fonts")
@@ -286,6 +335,8 @@ func activate() -> void:
 	if chat_activation_probe:phases.admission_us=Time.get_ticks_usec()-phase_started;phase_started=Time.get_ticks_usec()
 	render_history()
 	if chat_activation_probe:phases.final_history_call_us=Time.get_ticks_usec()-phase_started;phase_started=Time.get_ticks_usec()
+	if _chat_enhancement_enabled:
+		set_chat_enhancement(_chat_enhancement_enabled, _chat_profile)
 	context_prepared.emit()
 	if chat_activation_probe:
 		phases.notify_us=Time.get_ticks_usec()-phase_started
@@ -298,7 +349,9 @@ func refresh_modes() -> void:
 	if not layout_ready or closed: return
 	revision=int(owner_ui.text.revision)
 	for index in mode_options.size(): mode_options[index].text=owner_ui.text.raw({"strRef":int(Prompt.MODES[index].ref)})
-	mode_label.text=owner_ui.text.raw({"strRef":int(Prompt.MODES[mode].ref)})+":"
+	var tab := chat_tab()
+	mode_button.disabled = tab != "all"
+	mode_label.text = (owner_ui.text.raw({"strRef":int(Prompt.MODES[mode].ref)}) if tab == "all" else chat_enhancement.tabs.get_tab_title(chat_enhancement.tabs.current_tab)) + ":"
 	if is_instance_valid(context) and context.active and not context.pending: fill_context()
 func set_split(value: bool) -> void:
 	if closed or split==value: return
@@ -308,7 +361,7 @@ func set_split(value: bool) -> void:
 	if is_instance_valid(context): context.reset()
 	for pane in panes: pane.resource="" # Reconfigure original edit/rail hooks.
 	rebuild_admission(); place(); render_history(); save(); options_window.reflect(preferences)
-func place() -> void:
+func place(update_history: bool = true) -> void:
 	if not layout_ready or closed or not panel.get_parent() is Control: return
 	var inverse: Transform2D=panel.get_parent().get_global_transform_with_canvas().affine_inverse(); var viewport: Rect2=panel.get_viewport_rect(); var lo: Vector2=inverse*viewport.position; var hi: Vector2=inverse*viewport.end; var extent:=hi-lo
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); panel.position=lo; panel.size=extent; stage.size=extent
@@ -321,9 +374,10 @@ func place() -> void:
 	frame.button_geometry[mode_button.get_instance_id()].offset=prompt; frame.button_geometry[mode_button.get_instance_id()].rect=mode_rect
 	popup.position=prompt; notice.position=Vector2(80,maxf(0,prompt.y-38))
 	var reflow:=false
+	var separate := history_split()
 	for index in 2:
-		var pane: Dictionary=panes[index]; pane.container.visible=index==0 or split
-		heights[index]=clampf(float(heights[index]),67,maxf(67,extent.y-offset_bottom)); var plan:=Plan.pane(definition,index==1,not split,float(heights[index])); var pane_width:=total_width*0.5 if split else total_width
+		var pane: Dictionary=panes[index]; pane.container.visible=index==0 or separate
+		heights[index]=clampf(float(heights[index]),67,maxf(67,extent.y-offset_bottom)); var plan:=Plan.pane(definition,index==1,not separate,float(heights[index])); var pane_width:=total_width*0.5 if separate else total_width
 		var shift:=pane_width-float(plan.width); plan.model.hooks.scrollmin.x+=shift; plan.model.hooks.scrollmax.x+=shift; plan.model.hooks.text1.x+=shift; plan.rect.size.x+=shift; plan.width=pane_width; plan.handle.size.x+=shift
 		pane.container.position=Vector2(offset_x+(pane_width if index==1 else 0),extent.y-heights[index]-offset_bottom); pane.grip.position=Vector2(pane_width-12,0); pane.grip.visible=not bool(preferences.locked); pane.handle.mouse_default_cursor_shape=Control.CURSOR_ARROW if preferences.locked else Control.CURSOR_VSIZE
 		pane.handle.position=plan.handle.position; pane.handle.size=plan.handle.size; pane.handle_image.position=Vector2.ZERO; pane.handle_image.size=plan.handle.size
@@ -339,7 +393,9 @@ func place() -> void:
 		else: pane.bar.relayout(plan)
 		pane.bar.visible=heights[index]>67
 	prompt_background.modulate.a=float(preferences.opacity)
-	if reflow: render_history()
+	if is_instance_valid(chat_enhancement):
+		chat_enhancement.place(offset_x, panes[0].container.position.y, total_width)
+	if reflow and update_history: render_history()
 func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 	if not layout_ready or closed or rendering_history: return
 	var retained: Dictionary = {}
@@ -360,7 +416,8 @@ func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 	# Capture before the first rebuild of a burst, while the previous label
 	# still describes the history the reader can see.
 	var capture_scroll:=scroll_restore.is_empty()
-	if not split: panes[1].follow_end=true
+	var separate := history_split()
+	if not separate: panes[1].follow_end=true
 	for index in panes.size():
 		var pane: Dictionary = panes[index]
 		if capture_scroll: scroll_restore.append(scroll_snapshot(pane))
@@ -371,7 +428,7 @@ func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 		pane.row_starts={}
 	for row in panel.rows:
 		if not Preferences.visible(row,preferences): continue
-		for index in (2 if split else 1):
+		for index in (2 if separate else 1):
 			if not affected_panes & (1 << index) or not admitted[index].has(int(row.chat_sequence)): continue
 			var pane: Dictionary=panes[index]
 			var label: RichTextLabel=pane.label; var name: Dictionary=row.get("name",{})
@@ -435,6 +492,13 @@ func reply_clicked(index: int,serial: int,owned_epoch: int) -> void:
 	panel.request.emit({"kind":"native-panel","panel":"chat-reply","open":true,"playerId":id,"targetId":int(player.get("objectId",Reply.INVALID))})
 	prime_player(str(player.get("name","")))
 func admit(row: Dictionary) -> int:
+	if is_instance_valid(chat_enhancement) and chat_enhancement.model != null:
+		var tab := chat_tab()
+		if not chat_enhancement.model.accepts(tab, row):
+			return 0
+		if tab != "all":
+			admitted[0][int(row.chat_sequence)] = true
+			return 1
 	var category := Categories.bits(row)
 	var admitted_panes := 0
 	for index in 2:
@@ -448,19 +512,24 @@ func rebuild_admission() -> void:
 func receive_row(row: Dictionary) -> void:
 	if closed or not layout_ready: return
 	var admitted_panes := admit(row)
+	if is_instance_valid(chat_enhancement):
+		chat_enhancement.received(row)
 	# Full preference and layout changes rebuild both panes. A received row
 	# can change only its visible panes and any panes that lost a retained row.
-	var visible_panes := BOTH_HISTORY_PANES if split else 1
+	var visible_panes := BOTH_HISTORY_PANES if history_split() else 1
 	render_history(admitted_panes & visible_panes if Preferences.visible(row,preferences) else 0)
 func pane_input(event: InputEvent,index: int) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
 		open_context(index,event.global_position); panes[index].scroll.accept_event()
 func open_context(index: int,point: Vector2) -> void:
-	if closed or not layout_ready or not owner_ui.presentation_enabled or not panel.is_visible_in_tree() or index not in [0,1] or index==1 and not split: return
+	if closed or not layout_ready or not owner_ui.presentation_enabled or not panel.is_visible_in_tree() or index not in [0,1] or index==1 and not history_split(): return
+	context.set_drawer_context("chat:%d" % index)
 	context_pane=index; context_epoch=epoch; context.open_at(point,2130706432,Vector3.ZERO,false); fill_context()
 func fill_context() -> void:
 	if closed or not is_instance_valid(context) or not context.active: return
 	var entries:=Categories.menu(owner_ui.text,preferences,context_pane)
+	for entry in entries:
+		entry.drawerKey = "chat-filter:%d" % int(entry.bit)
 	context.receive({"kind":"action-menu","requestId":context.request_id,"menuId":context.request_id,"depth":0,"title":owner_ui.text.raw({"strRef":66754}),"entries":entries}); context.set_center("ir_chat")
 	for row in entries: context.bind_action_icon(int(row.slot),str(row.icon))
 func context_request(message: Dictionary) -> void:
@@ -565,9 +634,12 @@ func focused(active: bool) -> void:
 	panel.request.emit({"kind":"native-panel","panel":"chat-focus","open":active,"mode":mode})
 func submit(value: String) -> void:
 	if closed or not owner_ui.presentation_enabled: return
-	var message:=Prompt.dispatch(value,mode,player_roster(),owner_ui.text)
-	# Original87b0d0 clears/releases before dispatch for every submitted line.
-	panel.entry.clear(); panel.entry.release_focus()
+	var enhanced := is_instance_valid(chat_enhancement) and chat_enhancement.model != null
+	var message: Dictionary = chat_enhancement.model.compose(value, mode, player_roster(), owner_ui.text) if enhanced else Prompt.dispatch(value, mode, player_roster(), owner_ui.text)
+	# Preserve a draft if the enhancement cannot resolve the selected route.
+	if not enhanced or (not message.has("error") and not message.has("error_ref") and not message.is_empty()):
+		panel.entry.clear()
+		panel.entry.release_focus()
 	if message.has("error") or message.has("error_ref"):
 		if message.has("error_ref"):
 			# Original87b0d0 clears/releases the prompt before dispatch; missing
@@ -579,20 +651,31 @@ func submit(value: String) -> void:
 		if is_instance_valid(notice): notice.text=str(message.error); notice.show()
 		return
 	if is_instance_valid(notice): notice.hide()
-	if not message.is_empty(): panel.request.emit(message)
+	if not message.is_empty():
+		panel.request.emit(message)
+		if enhanced and message.kind == "chat":
+			chat_enhancement.sent(value)
 func prime_tell(name: String) -> void:
 	if closed or not owner_ui.presentation_enabled: return
 	var was_focused: bool=panel.entry.has_focus(); panel.entry.text='/t "'+name+'" '; panel.entry.grab_focus(); panel.entry.caret_column=panel.entry.text.length()
 	if was_focused: focused(true)
 func prime_player(account: String) -> void:
 	if closed or not owner_ui.presentation_enabled: return
+	if is_instance_valid(chat_enhancement) and chat_enhancement.activate_tell(account):
+		return
 	var was_focused: bool=panel.entry.has_focus(); panel.entry.text='/tp "'+account+'" '; panel.entry.grab_focus(); panel.entry.caret_column=panel.entry.text.length()
 	if was_focused: focused(true)
 func entry_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed: return
 	if event.keycode==KEY_ESCAPE:
-		panel.entry.clear(); panel.entry.release_focus()
+		if is_instance_valid(chat_enhancement) and chat_enhancement.model != null:
+			chat_enhancement.dismiss_entry()
+		else:
+			panel.entry.clear()
+		panel.entry.release_focus()
 		if is_instance_valid(popup): popup.hide()
+		panel.entry.accept_event()
+	elif owner_ui.presentation_enabled and is_instance_valid(chat_enhancement) and chat_enhancement.handle_entry_key(event):
 		panel.entry.accept_event()
 	elif owner_ui.presentation_enabled and event.keycode in [KEY_UP,KEY_DOWN] and not (event.shift_pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 		# The original single-line prompt leaves the caret in place on Up and Down.
@@ -637,12 +720,38 @@ func width_input(event: InputEvent,index: int) -> void:
 		control.accept_event()
 	elif event is InputEventMouseMotion and drag.get("kind","")=="width":
 		if not event.button_mask&MOUSE_BUTTON_MASK_LEFT: drag.clear(); return
-		var factor:=2.0 if split and int(drag.index)==0 else 1.0
+		var factor:=2.0 if history_split() and int(drag.index)==0 else 1.0
 		var scale_x: float=control.get_global_transform_with_canvas().get_scale().x
 		preferences.width=clampi(int(float(drag.width)+(event.global_position.x-float(drag.x))*factor/maxf(0.001,scale_x)),320,2040)
 		place(); control.accept_event()
 func open_settings() -> void:
 	if not closed: options_window.open_settings()
+func hud_layout_snapshot() -> Dictionary:
+	return {"width":preferences.width, "x":preferences.x, "bottom":preferences.bottom,
+		"split":split, "height0":heights[0], "height1":heights[1], "expanded0":expanded[0], "expanded1":expanded[1]}
+
+func set_hud_chat_layout(value: Dictionary) -> void:
+	if closed: return
+	if value.is_empty():
+		if hud_layout_baseline.is_empty(): return
+		value = hud_layout_baseline
+		hud_layout_baseline = {}
+	elif hud_layout_baseline.is_empty():
+		hud_layout_baseline = hud_layout_snapshot()
+	for key in ["width", "x", "bottom", "split"]:
+		preferences[key] = value[key]
+	split = value.split
+	heights = [float(value.height0), float(value.height1)]
+	expanded = [float(value.expanded0), float(value.expanded1)]
+	drag.clear()
+	if is_instance_valid(options_window):
+		options_window.hud_layout_baseline = hud_layout_baseline
+		options_window.reflect(preferences)
+	if layout_ready:
+		rebuild_admission()
+		place()
+		render_history()
+
 func apply_preferences(value: Dictionary) -> void:
 	if closed: return
 	var prior_split:=split
@@ -675,6 +784,8 @@ func message_font_name() -> String:
 func apply_prompt_font() -> void:
 	var name := dialog_font_name()
 	for control in [panel.entry,mode_label]+mode_options: chat_fonts().bind(control,name)
+	if is_instance_valid(chat_enhancement):
+		chat_enhancement.refresh_font()
 func apply_message_font() -> void:
 	if not layout_ready or closed: return
 	var name := message_font_name()
@@ -703,6 +814,8 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(options_window) and options_window.is_visible_in_tree() and options_window.get_global_rect().has_point(point): return true
 	if not layout_ready or closed or not panel.is_visible_in_tree(): return false
 	if context.blocks_pointer(point): return true
+	if is_instance_valid(chat_enhancement) and chat_enhancement.blocks_pointer(point):
+		return true
 	if entry_clip.get_global_rect().has_point(point) or mode_button.get_global_rect().has_point(point): return true
 	if popup.visible:
 		for button in mode_options:
@@ -714,6 +827,8 @@ func blocks_pointer(point: Vector2) -> bool:
 	return false
 func reset() -> void:
 	epoch+=1; drag.clear(); scroll_restore.clear(); mode=2
+	if is_instance_valid(chat_enhancement):
+		chat_enhancement.tab_scroll.clear()
 	for index in panes.size():
 		cancel_latest_jump(index)
 		panes[index].follow_end=true
@@ -721,13 +836,22 @@ func reset() -> void:
 	if layout_ready: context.reset(); popup.hide(); notice.hide(); refresh_modes(); render_history()
 func save() -> void:
 	if storage.is_empty(): return
-	Preferences.save_settings(storage,preferences,not is_instance_valid(options_window) or not options_window.has_stock_preferences())
-	var config:=ConfigFile.new(); config.load(storage); config.set_value("chat-hud","split",split)
-	for index in 2: config.set_value("chat-hud","height%d"%index,expanded[index])
+	var saved_preferences := preferences
+	if not hud_layout_baseline.is_empty():
+		if is_instance_valid(options_window): options_window.reflect(preferences)
+		saved_preferences = preferences.duplicate()
+		for key in ["width", "x", "bottom", "split"]: saved_preferences[key] = hud_layout_baseline[key]
+	Preferences.save_settings(storage,saved_preferences,not is_instance_valid(options_window) or not options_window.has_stock_preferences())
+	var config:=ConfigFile.new(); config.load(storage); config.set_value("chat-hud","split",saved_preferences.split)
+	for index in 2:
+		var stored_height: float = expanded[index] if hud_layout_baseline.is_empty() else hud_layout_baseline["expanded%d" % index]
+		config.set_value("chat-hud","height%d"%index,stored_height)
 	config.save(storage)
 func close() -> void:
 	if closed: return
 	closed=true; epoch+=1; drag.clear()
+	if is_instance_valid(chat_enhancement):
+		chat_enhancement.close()
 	art_pending=false
 	if is_instance_valid(art_notice):art_notice.hide()
 	if get_tree()!=null and get_tree().process_frame.is_connected(restore_scroll): get_tree().process_frame.disconnect(restore_scroll)

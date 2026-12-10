@@ -56,6 +56,11 @@ export function doorActionRequest({targetId,action}){
 }
 export const talkToRequest=({targetId})=>targetRequest(targetId,8,4);
 export const attackRequest=({targetId})=>targetRequest(targetId,2,4);
+// Stock 7bfd90 uses input 6/22 with the receiving stack first.
+export function mergeItemRequest({targetItemId,itemId}){
+ if(targetItemId===itemId||targetItemId===OBJECT_INVALID||itemId===OBJECT_INVALID||!uint(itemId))throw Error('Invalid native stack merge item');
+ return targetRequest(targetItemId,22,8,w=>w.writeObjectIdClient(itemId));
+}
 // Original7c0050: split a stack via6/23, client object ID + native WORD.
 export function splitItemRequest({itemId,amount}){
  if(!Number.isInteger(amount)||amount<1||amount>65535)throw Error('Invalid native item split amount');
