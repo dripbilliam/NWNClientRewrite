@@ -166,6 +166,22 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 					}),
 				]),
 			]),
+			control("column", "enhancements_group_world_visuals", {"name": "World visuals"}, [
+				label("World visuals"),
+				control("row", "", {}, [
+					control("label", "", {"text": "Weather-affected surfaces", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("weather_surfaces_enabled", ""),
+					control("label", "weather_surfaces_enabled_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "weather_surfaces_enabled_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				control("row", "", {}, [
+					control("label", "", {"custom_minimum_size": Vector2(14, 0)}),
+					control("label", "", {"text": "Low cost mode", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("weather_surfaces_low_cost", ""),
+					control("label", "weather_surfaces_low_cost_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "weather_surfaces_low_cost_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+			]),
 			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [
 				label("Audio and accessibility"),
 				control("column", "enhancements_audio", {"name": "Audio"}, [

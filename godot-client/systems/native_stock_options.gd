@@ -15,7 +15,8 @@ const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging
 	"advanced_lighting", "advanced_multiplayer", "advanced_vault"]
 const CAPABILITY_EDITORS := ["stock_tracy_enabled", "stock_tracy_port", "stock_threaded_timers", "stock_threaded_timers_resolution",
 	"second_story_mode", "stock_environment_shadows", "creature_shadow_detail", "stock_shadow_light_limit", "stock_cast_all_shadow_types",
-	"stock_shiny_water", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled"]
+	"stock_shiny_water", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
+	"weather_surfaces_enabled", "weather_surfaces_low_cost"]
 const UNAVAILABLE_TINT := Color(0.63, 0.63, 0.63)
 
 var preferences: ClientOptions
@@ -58,6 +59,9 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var built := MenuBuilder.build(content, Layout.definition(pages))
 	assert(str(built.error).is_empty(), str(built.error))
 	controls = built.nodes
+	for field in ["weather_surfaces_enabled", "weather_surfaces_low_cost"]:
+		for suffix: String in ["", "_status", "_reset"]:
+			controls[field + suffix] = preferences.client_option_nodes[field + suffix]
 	controls.host_pvp_mode.select(1)
 	controls.client_options.get_child(0).free()
 	preferences.content.reparent(controls.client_options, false)
@@ -97,6 +101,8 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"shader_quality": preferences.set_shader_quality,
 		"high_quality_visuals": preferences.set_high_quality_visuals,
 		"stock_shiny_water": preferences.set_stock_shiny_water,
+		"weather_surfaces_enabled": preferences.set_weather_surfaces_enabled,
+		"weather_surfaces_low_cost": preferences.set_weather_surfaces_low_cost,
 		"stock_enhanced_lighting": preferences.set_stock_enhanced_lighting,
 		"stock_grass_mode": preferences.set_stock_grass_mode,
 		"stock_grass_distance": preferences.set_stock_grass_distance,
@@ -705,6 +711,21 @@ func refresh_values() -> void:
 	elif not preferences.stock_shiny_water_receiver_ready:
 		water_help = "Applies when the active area has compatible water rendering."
 	controls.stock_shiny_water.tooltip_text = water_help
+	var weather_surfaces_available := preferences.weather_surfaces_available
+	controls.weather_surfaces_enabled.disabled = not weather_surfaces_available
+	controls.weather_surfaces_enabled_reset.disabled = not weather_surfaces_available
+	controls.weather_surfaces_enabled.tooltip_text = (
+		"Rain wets exposed ground and forms puddles in dips. Creatures leave tracks in settled snow, and the snow melts after precipitation stops."
+		if weather_surfaces_available else "Requires the compatible Forward+ weather renderer.")
+	var weather_quality_editable := weather_surfaces_available and preferences.weather_surfaces_enabled
+	controls.weather_surfaces_low_cost.disabled = not weather_quality_editable
+	controls.weather_surfaces_low_cost_reset.disabled = not weather_quality_editable
+	if not weather_surfaces_available:
+		controls.weather_surfaces_low_cost.tooltip_text = "Requires the compatible Forward+ weather renderer."
+	elif not preferences.weather_surfaces_enabled:
+		controls.weather_surfaces_low_cost.tooltip_text = "Enable Weather-affected surfaces to change this setting."
+	else:
+		controls.weather_surfaces_low_cost.tooltip_text = "Use simpler shelter filtering and skip rain splashes and puddle ripples."
 	var grass_available := preferences.stock_grass_available
 	for field in ["stock_grass_mode", "stock_grass_sorted", "stock_grass_distance"]:
 		controls[field + "_reset"].disabled = not grass_available
@@ -962,6 +983,8 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 				fields.append(widget_id.replace("_", " "))
 		if id == "inventory_background_select": fields.append("inventory background")
 		if id == "inventory_opacity_control": fields.append("inventory backdrop opacity")
+		if id == "weather_surfaces_enabled": fields.append("rain wetness puddles snow cover footprints and tracks")
+		if id == "weather_surfaces_low_cost": fields.append("weather quality rain snow puddles performance")
 		for caption in captions:
 			fields.append(caption.text.to_lower())
 		var row := {"id": id, "control": child, "fields": fields, "captions": captions,

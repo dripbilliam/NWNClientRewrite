@@ -129,6 +129,11 @@ func _authored_footstep(id: int, name: String, _serial: int) -> void:
 	var material: int = world.surface.material_at(position)
 	_play_footstep_sound(id, appearance_id, footstep_type, position, material)
 	_emit_footstep_visual(id, instance, footstep_type, position, material)
+	if world.has_meta(&"native_snow_footsteps"):
+		var tracks: Variant = world.get_meta(&"native_snow_footsteps")
+		if is_instance_valid(tracks) and Definition.query(world.surface.table,material,"IsWater","integer").value != 1:
+			var size := int(Definition.query(tables.appearance,appearance_id,"SizeCategory","integer").value)
+			tracks.note_step(id,instance,footstep_type,size)
 
 func _play_footstep_sound(id: int, appearance_id: int, footstep_type: int, position: Vector3, material: int) -> void:
 	if _footstep_profiles.is_empty() or not tables.has("footstepsounds"):

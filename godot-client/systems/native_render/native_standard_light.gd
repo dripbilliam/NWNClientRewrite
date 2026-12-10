@@ -107,7 +107,7 @@ static func vertex_code(stock_reflection: bool=false) -> String:
 	if stock_reflection:
 		return "nwn_environment_uv=nwn_standard_environment_uv(mat3(MODELVIEW_MATRIX)*NORMAL,(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
 	return "nwn_environment_uv=nwn_standard_environment_uv(normalize(MODELVIEW_NORMAL_MATRIX*NORMAL),(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
-static func fragment_code() -> String:
+static func fragment_code(weather_surface: bool = false) -> String:
 	# Godot requires fragment->light varying writes in fragment() itself.
 	return """
  nwn_specularity=0.04;
@@ -121,6 +121,10 @@ static func fragment_code() -> String:
  nwn_roughness=mix(0.55,0.175,min(reflection*2.5,1.0));
  #endif
 #endif
+""" + ("""
+ if(nwn_weather_puddle>0.0)nwn_roughness=mix(nwn_roughness,0.22,nwn_weather_puddle);
+ if(nwn_weather_amount.y>0.0)nwn_roughness=mix(nwn_roughness,0.88,nwn_weather_amount.y);
+""" if weather_surface else "") + """
  float nwn_ndotv=dot(NORMAL,VIEW);
  if(nwn_ndotv<0.0){NORMAL=normalize(NORMAL-nwn_ndotv*VIEW);nwn_ndotv=0.0;}
  nwn_environment_specularity=nwn_specularity;

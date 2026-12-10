@@ -490,6 +490,9 @@ func run() -> void:
 	if native_output_settings.has("error"):
 		report.failure=native_output_settings.error; call_deferred("shutdown"); return
 	render_pool.native_surface_output=bool(native_output_settings.enabled)
+	render_pool.weather_surface_supported = render_pool.native_surface_output \
+		and World.particle_presentation_mode() == "cx" \
+		and preload("res://systems/native_render/native_weather_surface_state.gd").supports_renderer()
 	if render_pool.native_surface_output:
 		gamma_controller.effect.set_surface_output(true)
 		native_output=preload("res://systems/native_render/native_scene_output.gd").new(); host.add_child(native_output)

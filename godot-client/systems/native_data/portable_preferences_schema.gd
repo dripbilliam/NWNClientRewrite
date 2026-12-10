@@ -26,6 +26,7 @@ const SETTINGS_FLAGS := [
 	"rendering/tile_borders_enabled", "graphics.texture-animations/enabled", "graphics.lighting/enhanced",
 	"graphics.shadows.environment/enabled", "graphics.shadows/all-types-can-cast-dynamic",
 	"graphics.effects/high-quality", "graphics.effects/creature-environment-mapping", "graphics.water/shiny",
+	"graphics.weather-surfaces/enabled", "graphics.weather-surfaces/low-cost",
 	"graphics.experimental/render-grass-sorted", "graphics.experimental/render-cloaks", "graphics.experimental/generate-plt-with-shaders",
 	"graphics.framelimiter/frame_limiter_enabled", "graphics.stats/enabled", "graphics.intro.splash/enabled",
 	"graphics.movies/enabled", "graphics.movies.intro/enabled", "graphics.hilite/enabled", "graphics.hilite/glow",

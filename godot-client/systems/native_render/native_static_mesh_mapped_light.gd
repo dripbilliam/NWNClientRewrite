@@ -4,9 +4,10 @@ const Normal := preload("res://systems/native_render/native_stock_normal_draw.gd
 const Standard := preload("res://systems/native_render/native_standard_light.gd")
 const Fog := preload("res://systems/native_render/native_static_mesh_relight_fog.gd")
 const Overlay := preload("res://systems/native_render/native_static_mesh_relight_overlay.gd")
+const WeatherSurface := preload("res://systems/native_render/native_weather_surface_shader.gd")
 
 static func code(culling: String, filtering: String, detail_filter: String, quality: int,
-		target: bool = false, keyhole: bool = false) -> String:
+		target: bool = false, keyhole: bool = false, weather_surface: bool = false) -> String:
 	var header := """
 shader_type spatial;
 render_mode unshaded,fog_disabled,%s;
@@ -23,7 +24,12 @@ uniform float stock_alpha_discard;
 varying vec3 stock_baked_rgb;
 varying vec3 stock_baked_direction_view;
 """ % [culling,quality,filtering]
-	var scoped := Overlay.apply(header.strip_edges()+Normal.shader_code(detail_filter)+Standard.reflection_code()+PROGRAM,target,keyhole,true)
+	var code := header.strip_edges()+Normal.shader_code(detail_filter)+Standard.reflection_code()+PROGRAM
+	if weather_surface:
+		code = code.replace("void fragment(){", WeatherSurface.SHADER_CODE + "\nvoid fragment(){").replace(
+			"vec3 surface=normalize(FRONT_FACING?nwn_stock_normal_view:-nwn_stock_normal_view);",
+			WeatherSurface.fragment("texel.rgb", true) + " vec3 surface=normalize(FRONT_FACING?nwn_stock_normal_view:-nwn_stock_normal_view);")
+	var scoped := Overlay.apply(code,target,keyhole,true)
 	return Fog.surface_shader(scoped) if not scoped.is_empty() else ""
 
 const PROGRAM := """

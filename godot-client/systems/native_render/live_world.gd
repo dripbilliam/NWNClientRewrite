@@ -354,9 +354,7 @@ func _enter_tree() -> void:
 	set_meta("native_particle_collision",collide_particle)
 	set_meta("native_particle_collision_indices",particle_collision_indices)
 	point_wind=PointWind.new(); add_child(point_wind); set_meta("native_point_wind_owner",point_wind)
-	var particle_mode:=OS.get_environment("NWN_PARTICLE_PRESENTATION")
-	for argument in OS.get_cmdline_user_args():
-		if argument.begins_with("--particle-presentation="): particle_mode=argument.get_slice("=",1)
+	var particle_mode := particle_presentation_mode()
 	if particle_mode in ["shared","cx"]:
 		set_meta("native_cx_particles",particle_mode=="cx")
 		particle_stream_group=preload("res://systems/native_render/particle_stream_group.gd").new(); add_child(particle_stream_group)
@@ -365,6 +363,13 @@ func _enter_tree() -> void:
 			if particle_mode=="cx": push_error("CX particle presentation unavailable: "+str(particle_stream_group.failure))
 	combat=preload("res://systems/native_render/combat_presentation.gd").new(); add_child(combat)
 	combat.engine.whirlwind_cue.connect(present_whirlwind_cue)
+static func particle_presentation_mode() -> String:
+	var mode := OS.get_environment("NWN_PARTICLE_PRESENTATION")
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--particle-presentation="):
+			mode = argument.get_slice("=", 1)
+	return mode
+
 func particle_collision_indices() -> Array:
 	if closed or retiring or not direct_particle_collision_enabled or not is_instance_valid(terrain): return []
 	var tiles=terrain.get("collision_index")

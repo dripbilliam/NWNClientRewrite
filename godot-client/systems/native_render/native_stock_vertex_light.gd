@@ -103,7 +103,9 @@ static func _direct_source(reader,name: String,raster: Dictionary,reflection_rea
 	source.companion_sha256=companion.sha256
 	return source
 
-static func code(filtering: String, culling: String, gamma: bool, alpha_discard: bool, live_scene: bool=false, reflected: bool=false, reflection_anisotropy: bool=false, target_code: String="", keyhole_code: String="", native_surface: bool=false, tile_fog: bool=false) -> String:
+const WeatherSurface := preload("res://systems/native_render/native_weather_surface_shader.gd")
+
+static func code(filtering: String, culling: String, gamma: bool, alpha_discard: bool, live_scene: bool=false, reflected: bool=false, reflection_anisotropy: bool=false, target_code: String="", keyhole_code: String="", native_surface: bool=false, tile_fog: bool=false, weather_surface: bool=false) -> String:
 	var reflection_filter:="filter_linear_mipmap_anisotropic" if reflection_anisotropy else "filter_linear_mipmap"
 	var effect_source:=""
 	var effect_vertex:=""
@@ -121,6 +123,10 @@ static func code(filtering: String, culling: String, gamma: bool, alpha_discard:
 		effect_source+=SurfaceTransfer.fog_code(tile_fog)
 		effect_vertex+=SurfaceTransfer.vertex_code("position_view.z")
 		surface_fragment=SurfaceTransfer.fog_fragment_code()+"ALBEDO=nwn_surface_transfer(result);"
+	if weather_surface:
+		effect_source += WeatherSurface.SHADER_CODE
+		if alpha_discard: effect_source += WeatherSurface.CUTOUT_ALPHA_CODE
+	var weather_fragment := WeatherSurface.fragment("texture_rgb", not gamma, alpha_discard) if weather_surface else ""
 	return "shader_type spatial;\nrender_mode unshaded,fog_disabled,%s;\n#define NWN_VERTEX_GAMMA %d\n#define NWN_VERTEX_ALPHA_DISCARD %d\n#define NWN_VERTEX_LIVE_SCENE %d\n#define NWN_VERTEX_REFLECTION %d\n#define NWN_VERTEX_NATIVE_SURFACE %d\n" % [culling, int(gamma), int(alpha_discard), int(live_scene), int(reflected),int(native_surface)] + ("""
 uniform sampler2D native_texture : repeat_enable,%s;
 uniform bool native_has_texture;
@@ -235,6 +241,7 @@ void fragment(){
 #if NWN_VERTEX_REFLECTION == 1
  texture_rgb=mix(texture_rgb,stock_vertex_transfer(texture(native_reflection_map,stock_vertex_reflection_uv,0.0).rgb),1.0-texel.a);
 #endif
+ %s
  vec3 result=texture_rgb*stock_vertex_energy;
  %s
 #if NWN_VERTEX_NATIVE_SURFACE == 1
@@ -264,4 +271,4 @@ void fragment(){
 #endif
 #endif
 }
-""" % [filtering, MAX_LIGHTS, MAX_LIGHTS, reflection_filter, effect_source, effect_vertex, SCENE_HEADER_ROWS, SCENE_HEADER_ROWS, effect_fragment,surface_fragment])
+""" % [filtering, MAX_LIGHTS, MAX_LIGHTS, reflection_filter, effect_source, effect_vertex, SCENE_HEADER_ROWS, SCENE_HEADER_ROWS, weather_fragment,effect_fragment,surface_fragment])

@@ -77,6 +77,8 @@ const DEFAULTS := {
 	"shader_quality": ShaderQuality.DEFAULT_QUALITY,
 	"high_quality_visuals": true,
 	"stock_shiny_water": true,
+	"weather_surfaces_enabled": false,
+	"weather_surfaces_low_cost": false,
 	"stock_enhanced_lighting": true,
 	"stock_grass_mode": Grass.DEFAULT_MODE,
 	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,

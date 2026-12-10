@@ -81,6 +81,8 @@ signal enhanced_light_curve_changed(value: Vector3)
 signal shader_quality_changed(value: int)
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
+signal weather_surfaces_changed(enabled: bool)
+signal weather_surfaces_quality_changed(enabled: bool)
 signal stock_enhanced_lighting_changed(enabled: bool)
 signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
@@ -160,6 +162,8 @@ const STOCK_CONFIG_KEYS := {
 	"shader_quality": ["graphics.general", "shader-quality"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
 	"stock_shiny_water": ["graphics.water", "shiny"],
+	"weather_surfaces_enabled": ["graphics.weather-surfaces", "enabled"],
+	"weather_surfaces_low_cost": ["graphics.weather-surfaces", "low-cost"],
 	"stock_enhanced_lighting": ["graphics.lighting", "enhanced"],
 	"stock_grass_mode": ["graphics.grass", "mode"],
 	"stock_grass_distance": ["graphics.grass", "render-distance"],
@@ -306,6 +310,9 @@ var high_quality_visuals := true
 var stock_shiny_water := true
 var stock_shiny_water_available := false
 var stock_shiny_water_receiver_ready := false
+var weather_surfaces_enabled := false
+var weather_surfaces_low_cost := false
+var weather_surfaces_available := false
 var stock_enhanced_lighting := true
 var stock_enhanced_lighting_editable := false
 var stock_enhanced_lighting_status := "Requires the source-matched legacy lighting renderer."
@@ -571,6 +578,10 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	texture_animations_enabled = saved_texture_animations if saved_texture_animations is bool else true
 	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
+	var saved_weather_surfaces: Variant = config.get_value("graphics.weather-surfaces", "enabled", false)
+	weather_surfaces_enabled = saved_weather_surfaces is bool and saved_weather_surfaces
+	var saved_weather_low_cost: Variant = config.get_value("graphics.weather-surfaces", "low-cost", false)
+	weather_surfaces_low_cost = saved_weather_low_cost is bool and saved_weather_low_cost
 	var saved_enhanced: Variant = config.get_value("graphics.lighting", "enhanced", true)
 	stock_enhanced_lighting = saved_enhanced if saved_enhanced is bool else true
 	var saved_grass_mode: Variant = config.get_value("graphics.grass", "mode", StockGrass.DEFAULT_MODE)
@@ -1475,6 +1486,8 @@ func stock_values() -> Dictionary:
 		"shader_quality": shader_quality,
 		"high_quality_visuals": high_quality_visuals,
 		"stock_shiny_water": stock_shiny_water,
+		"weather_surfaces_enabled": weather_surfaces_enabled,
+		"weather_surfaces_low_cost": weather_surfaces_low_cost,
 		"stock_enhanced_lighting": stock_enhanced_lighting,
 		"stock_grass_mode": stock_grass_mode,
 		"stock_grass_distance": stock_grass_distance,
@@ -2095,6 +2108,36 @@ func set_stock_shiny_water_availability(available: bool, receiver_ready: bool) -
 	stock_shiny_water_receiver_ready = receiver_ready
 	stock_values_changed.emit()
 
+func set_weather_surfaces_available(available: bool) -> void:
+	if available == weather_surfaces_available:
+		return
+	weather_surfaces_available = available
+	stock_values_changed.emit()
+
+func set_weather_surfaces_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not weather_surfaces_available:
+		return
+	_apply_weather_surfaces(enabled)
+
+func _apply_weather_surfaces(enabled: bool) -> void:
+	if enabled == weather_surfaces_enabled:
+		return
+	weather_surfaces_enabled = enabled
+	weather_surfaces_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_weather_surfaces_low_cost(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not weather_surfaces_available or not weather_surfaces_enabled:
+		return
+	_apply_weather_surfaces_low_cost(enabled)
+
+func _apply_weather_surfaces_low_cost(enabled: bool) -> void:
+	if enabled == weather_surfaces_low_cost:
+		return
+	weather_surfaces_low_cost = enabled
+	weather_surfaces_quality_changed.emit(enabled)
+	stock_values_changed.emit()
+
 func set_stock_enhanced_lighting_availability(editable: bool, status: String) -> void:
 	if stock_enhanced_lighting_editable==editable and stock_enhanced_lighting_status==status:return
 	stock_enhanced_lighting_editable=editable
@@ -2356,6 +2399,8 @@ func cancel_stock_edit() -> void:
 	set_gamma(stock_edit_originals.gamma)
 	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
+	_apply_weather_surfaces(stock_edit_originals.weather_surfaces_enabled)
+	_apply_weather_surfaces_low_cost(stock_edit_originals.weather_surfaces_low_cost)
 	apply_stock_enhanced_lighting(stock_edit_originals.stock_enhanced_lighting)
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
 		stock_edit_originals.stock_grass_sorted)

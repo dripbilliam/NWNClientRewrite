@@ -257,6 +257,13 @@ func configure_stock_shader_quality_world(opening: Node3D) -> void:
 
 func configure_area_environment() -> void:
 	super.configure_area_environment()
+	if is_instance_valid(render_settings):
+		var available: bool = render_pool.weather_surface_supported and world.has_meta("native_particle_stream_group")
+		if available and native_visibility_runtime != null:
+			world.get_meta("native_particle_stream_group").set_snow_track_visibility(native_visibility_runtime.creature_wind_phase)
+		render_settings.set_weather_surfaces_available(available)
+		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
+		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
 	# The stock area object keeps its threshold baseline when replacing its
 	# physical scene. The session owns that baseline across area generations.
 	if _stock_shadow_projection_history == null:
@@ -440,6 +447,16 @@ func refresh_stock_hdr_bloom_availability() -> void:
 	render_settings.postprocess_preference_fields = fields
 	native_output.set_stock_hdr_bloom_requested(render_settings.postprocess_preferences.hdr_bloom_enabled)
 	render_settings.stock_values_changed.emit()
+
+func apply_weather_surfaces(enabled: bool) -> void:
+	if is_instance_valid(environment):
+		environment.set_weather_surfaces_enabled(enabled and render_settings.weather_surfaces_available)
+
+func apply_weather_surfaces_quality(low_cost: bool) -> void:
+	if is_instance_valid(world) and world.has_meta("native_particle_stream_group"):
+		var group: Node = world.get_meta("native_particle_stream_group")
+		if is_instance_valid(group):
+			group.set_weather_surfaces_low_cost(low_cost)
 
 func bind_stock_hdr_bloom_option_events() -> void:
 	stock_options.visibility_changed.connect(func():
@@ -973,6 +990,8 @@ func _configure_native_scene_visibility() -> void:
 	})
 
 func native_scene_retiring(owner: Node3D) -> void:
+	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
+		environment.set_weather_surfaces_enabled(false)
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
 	if (is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend()
@@ -1634,6 +1653,9 @@ func run() -> void:
 	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
 	render_settings.stock_shiny_water_changed.connect(set_stock_water_requested)
 	set_stock_water_requested(render_settings.stock_shiny_water)
+	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
+	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
+	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
 	_stock_legacy_lighting_runtime_supported=render_pool.native_surface_output and stock_shader_quality_profile_supported() \
 		and StockLegacyLighting.runtime_supported()
 	render_settings.stock_enhanced_lighting_changed.connect(set_stock_enhanced_lighting)

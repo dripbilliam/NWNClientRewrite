@@ -177,6 +177,7 @@ static func identity(bundle: Dictionary, pool) -> String:
 			textures.append(["environment:"+str(dependency.name),false])
 	var reference_origin:=str(bundle.get("resource_name",bundle.value.name)) if bundle.value.nodes.any(func(row):return row.has("reference") or row.has("emitter")) else ""
 	var policy: Array=[bundle.sha256,textures,bundle.get("animation_sources",[]),reference_origin,pool.unshaded,pool.texture_filter,pool.picking]
+	if bundle.get("weather_surface", false): policy.append("weather-surface")
 	if bundle.value.has("stock_bumpy_shiny_parts"):policy.append(bundle.value.stock_bumpy_shiny_parts)
 	if bundle.value.has("stock_vertex_quality_parts"):policy.append(["stock-ordinary-vertex",bundle.value.stock_vertex_quality_parts])
 	if bundle.value.has("stock_static_gob"):policy.append("stock-static-gob-geometry-v1")

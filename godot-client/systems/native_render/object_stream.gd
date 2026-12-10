@@ -548,7 +548,7 @@ func _queue_prepared_model(name: String,result: Dictionary) -> void:
 			stats.meshes_prepared=int(stats.get("meshes_prepared",0))+int(timings.meshes)
 			stats.compiled_vertex_meshes=int(stats.get("compiled_vertex_meshes",0))+int(timings.get("compiled_vertex_meshes",0))
 	stats.warnings.append_array(prepared_warnings(requested_model(name) if _stock_lod_requests!=null else name,result))
-	if stock_keyhole_base:result=KeyholePolicy.ownerless_placement_bundle(result)
+	result = _base_placement_bundle(result)
 	if continuous_base_stream:group_bundles[name]=result
 	# Model de-duplication must not turn into model-group publication order.
 	for placement in groups[name]: queue.append({"model":name,"bundle":result,"placement":placement})
@@ -609,11 +609,16 @@ func request_base_retry(name: String,placement: Dictionary,animated: bool) -> vo
 	var request_id: int=assets.request(name,2002,"actor-model" if animated else "static-model",_model_options(animated))
 	if request_id<0:object_failed(int(placement.id),str(assets.failure),name)
 	else:base_retry_requests[request_id]={"model":name,"placement":placement};stats.model_jobs+=1
+func _base_placement_bundle(bundle: Dictionary) -> Dictionary:
+	if initial_static_tables_only and pool.get("weather_surface_supported") == true:
+		bundle = bundle.merged({"weather_surface": true})
+	return KeyholePolicy.ownerless_placement_bundle(bundle) if stock_keyhole_base else bundle
+
 func prepared_base_retry(id: int,result: Dictionary) -> void:
 	var entry: Dictionary=base_retry_requests[id];base_retry_requests.erase(id)
 	if not str(result.get("error","")).is_empty():object_failed(int(entry.placement.id),str(result.error),str(entry.model));return
 	stats.warnings.append_array(prepared_warnings(str(entry.model),result))
-	if stock_keyhole_base:result=KeyholePolicy.ownerless_placement_bundle(result)
+	result = _base_placement_bundle(result)
 	queue.append({"model":entry.model,"bundle":result,"placement":entry.placement,"base_template_retry":true});priority_dirty=true
 func _process(_delta: float) -> void:
 	var began:=Timing.begin()

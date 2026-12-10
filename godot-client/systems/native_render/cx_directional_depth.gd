@@ -10,10 +10,36 @@ const BATCH_FRAMES:=30
 const MAP_SIZE:=512
 const STATIC_LAYER:=1
 const MOVING_LAYER:=2
+const WEATHER_CAPTURE_MASK:=1<<19
+signal surface_export_retiring
 
 class Capture extends CompositorEffect:
+	const BasinDepth=preload("res://systems/native_render/native_weather_basin_depth.gd")
+	const COPY_DEPTH: String=preload("res://systems/native_render/particle_stream_effect.gd").COPY_DEPTH
+	const EXPORT_USAGE:=RenderingDevice.TEXTURE_USAGE_STORAGE_BIT|RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
 	var lock:=Mutex.new()
 	var current: Dictionary={}
+	var export_enabled:=false
+	var export_requested:=false
+	var export_closed:=false
+	var export_failed:=false
+	var export_shader:=RID()
+	var export_pipeline:=RID()
+	var export_sampler:=RID()
+	var export_uniforms:=RID()
+	var export_input:=RID()
+	var export_texture:=RID()
+	var export_size:=Vector2i.ZERO
+	var export_basins:=false
+
+	func set_surface_export(value: bool) -> void:
+		lock.lock()
+		export_enabled=value
+		export_requested=export_requested or value
+		if not value and current.has("surface_depth"):
+			current=current.duplicate()
+			current.erase("surface_depth")
+		lock.unlock()
 	func _init() -> void:
 		effect_callback_type=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	func _render_callback(stage: int,data: RenderData) -> void:
@@ -25,8 +51,94 @@ class Capture extends CompositorEffect:
 		if not depth.is_valid(): return
 		var matrix:=scene.get_view_projection(0)*Projection(scene.get_cam_transform().affine_inverse())
 		lock.lock()
-		current={"depth":depth,"matrix":matrix,"bakes":int(current.get("bakes",0))+1}
+		if export_closed:
+			lock.unlock()
+			return
+		var next: Dictionary={"depth":depth,"matrix":matrix,"bakes":int(current.get("bakes",0))+1}
+		if not export_enabled:
+			current=next
+			lock.unlock()
+			return
 		lock.unlock()
+		var material_depth:=_copy_surface_depth(depth,buffers.get_internal_size(),matrix)
+		lock.lock()
+		if not export_closed:
+			if export_enabled and material_depth.is_valid(): next.surface_depth=material_depth
+			current=next
+		lock.unlock()
+
+	func _copy_surface_depth(depth: RID,size: Vector2i,matrix: Projection) -> RID:
+		if export_failed or size.x<=0 or size.y<=0: return RID()
+		var rd:=RenderingServer.get_rendering_device()
+		if rd==null: return RID()
+		if not export_pipeline.is_valid():
+			var source:=RDShaderSource.new()
+			export_basins=rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_R32G32_SFLOAT,EXPORT_USAGE)
+			source.source_compute=BasinDepth.COPY_DEPTH if export_basins else COPY_DEPTH
+			var spirv:=rd.shader_compile_spirv_from_source(source)
+			if not spirv.compile_error_compute.is_empty():
+				return _export_error(spirv.compile_error_compute)
+			export_shader=rd.shader_create_from_spirv(spirv,"NWN weather cover and basin export")
+			if not export_shader.is_valid(): return _export_error("Cover copy shader creation failed")
+			export_pipeline=rd.compute_pipeline_create(export_shader)
+			export_sampler=rd.sampler_create(RDSamplerState.new())
+			if not export_pipeline.is_valid() or not export_sampler.is_valid():
+				return _export_error("Cover copy pipeline creation failed")
+		if not export_texture.is_valid():
+			var format:=RDTextureFormat.new()
+			format.format=RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if export_basins else RenderingDevice.DATA_FORMAT_R32_SFLOAT
+			format.width=size.x
+			format.height=size.y
+			format.usage_bits=EXPORT_USAGE
+			export_texture=rd.texture_create(format,RDTextureView.new())
+			export_size=size
+			if not export_texture.is_valid(): return _export_error("Cover copy allocation failed")
+		# Keep this RID valid until the group unbinds the material texture on
+		# teardown. The directional viewport has a fixed size.
+		if size!=export_size: return _export_error("Cover viewport changed size")
+		if depth!=export_input or not rd.uniform_set_is_valid(export_uniforms):
+			if rd.uniform_set_is_valid(export_uniforms): rd.free_rid(export_uniforms)
+			var input:=RDUniform.new()
+			input.uniform_type=RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+			input.binding=0
+			input.add_id(export_sampler)
+			input.add_id(depth)
+			var output:=RDUniform.new()
+			output.uniform_type=RenderingDevice.UNIFORM_TYPE_IMAGE
+			output.binding=1
+			output.add_id(export_texture)
+			export_uniforms=rd.uniform_set_create([input,output],export_shader,0)
+			export_input=depth
+			if not export_uniforms.is_valid(): return _export_error("Cover copy binding failed")
+		var list:=rd.compute_list_begin()
+		rd.compute_list_bind_compute_pipeline(list,export_pipeline)
+		rd.compute_list_bind_uniform_set(list,export_uniforms,0)
+		if export_basins:
+			var fit:=BasinDepth.parameters(matrix,size)
+			rd.compute_list_set_push_constant(list,fit,fit.size())
+		rd.compute_list_dispatch(list,ceili(size.x/8.0),ceili(size.y/8.0),1)
+		rd.compute_list_end()
+		return export_texture
+
+	func _export_error(message: String) -> RID:
+		export_failed=true
+		push_warning("Weather surface coverage unavailable: "+message)
+		return RID()
+
+	func close_surface_export() -> void:
+		lock.lock()
+		export_closed=true
+		current={}
+		var release:=export_requested
+		lock.unlock()
+		if release: RenderingServer.call_on_render_thread(_release_surface_export.bind(self))
+
+	func _release_surface_export(_hold: RefCounted) -> void:
+		var rd:=RenderingServer.get_rendering_device()
+		if rd==null: return
+		if rd.uniform_set_is_valid(export_uniforms): rd.free_rid(export_uniforms)
+		for handle in [export_texture,export_pipeline,export_sampler,export_shader]:
+			if handle.is_valid(): rd.free_rid(handle)
 	func snapshot() -> Dictionary:
 		lock.lock()
 		var result:=current
@@ -58,6 +170,8 @@ var moving_caster_world: World3D
 var radii: PackedFloat32Array
 var slacks: PackedFloat32Array
 var shadows_only: bool
+var surface_export_enabled:=false
+var surface_export_pending:=false
 var viewports: Array[SubViewport]=[]
 var cameras: Array[Camera3D]=[]
 var captures: Array[CompositorEffect]=[]
@@ -172,6 +286,15 @@ func _caster_world_for_layer(layer: int) -> World3D:
 	if caster_world==null: caster_world=World3D.new()
 	return caster_world
 
+func set_surface_export(value: bool) -> void:
+	if shadows_only or value==surface_export_enabled: return
+	surface_export_enabled=value
+	surface_export_pending=value
+	for capture in captures: capture.set_surface_export(value)
+
+func _view_mask(layer: int) -> int:
+	return WEATHER_CAPTURE_MASK if layer==STATIC_LAYER and not shadows_only else layer
+
 func _add_view(radius: float,layer: int) -> void:
 	var viewport:=SubViewport.new()
 	viewport.size=Vector2i(MAP_SIZE,MAP_SIZE)
@@ -185,8 +308,9 @@ func _add_view(radius: float,layer: int) -> void:
 	camera.size=radius*2.0
 	camera.near=0.05
 	camera.far=radius*4.0
-	camera.cull_mask=layer
+	camera.cull_mask=_view_mask(layer)
 	var capture:=Capture.new()
+	if surface_export_enabled: capture.set_surface_export(true)
 	camera.compositor=Compositor.new()
 	camera.compositor.compositor_effects=[capture]
 	viewport.add_child(camera)
@@ -207,7 +331,8 @@ func update(focus: Vector3,fall: Vector3) -> Array[CompositorEffect]:
 	var outer:=radii.size()-1
 	var inspection_due:=invalidated or dirty and frame-last_bake_frame>=BATCH_FRAMES
 	var recheck:=inspection_due
-	var recapture:=recheck or not direction.is_equal_approx(fall)
+	var recapture:=recheck or surface_export_pending or not direction.is_equal_approx(fall)
+	surface_export_pending=false
 	var bake_mask:=0
 	for i in radii.size():
 		var moved:=not centres[i].is_finite() or focus.distance_squared_to(centres[i])>slacks[i]*slacks[i]
@@ -536,7 +661,7 @@ func _collect(node: GeometryInstance3D,bounds: AABB,current: Dictionary) -> bool
 
 func _create_proxy(geometry: Resource,layer: int) -> RID:
 	var rid:=RenderingServer.instance_create2(geometry.get_rid(),_caster_world_for_layer(layer).scenario)
-	RenderingServer.instance_set_layer_mask(rid,layer)
+	RenderingServer.instance_set_layer_mask(rid,_view_mask(layer))
 	RenderingServer.instance_geometry_set_cast_shadows_setting(rid,RenderingServer.SHADOW_CASTING_SETTING_OFF)
 	return rid
 
@@ -566,6 +691,9 @@ func _free_caster(row: Dictionary) -> void:
 	RenderingServer.free_rid(row.rid)
 
 func _exit_tree() -> void:
+	if not shadows_only:
+		surface_export_retiring.emit()
+		for capture in captures: capture.close_surface_export()
 	_disconnect_inactive_skeletons({})
 	for id in moving_meshes.keys(): _remove_moving_mesh(id)
 	for row in renderables.values(): _free_caster(row)

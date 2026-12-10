@@ -342,6 +342,8 @@ func _development_tile_plan(name: String) -> Dictionary:
 	return {"previous":previous,"surface":surface}
 
 func _development_tile_bundle(bundle: Dictionary) -> Dictionary:
+	if pool.get("weather_surface_supported") == true:
+		bundle = bundle.merged({"weather_surface": true})
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if keyhole_renderer_available(pool) else bundle
 
 func _commit_development_tiles(job: Dictionary) -> String:
@@ -471,6 +473,8 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 	if result.cache_hit: diagnostics.cache_hits+=1
 	if _stock_grass_source != null:
 		_stock_grass_source.accept_model(model_name, result.value, generation)
+	if pool.get("weather_surface_supported") == true:
+		result = result.merged({"weather_surface": true})
 	if use_terrain_batches:
 		var tiles: Array=[]
 		for index in definition.models[model_name]: tiles.append(definition.tiles[index])

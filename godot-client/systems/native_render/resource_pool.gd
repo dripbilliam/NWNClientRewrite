@@ -190,6 +190,7 @@ var textures: Dictionary = {}
 var materials: Dictionary = {}
 var unshaded := false
 var native_lighting:=false
+var weather_surface_supported := false
 var native_standard:=false # Only after the active native shader profile matches.
 var native_surface_output:=false # Research carrier, never selected implicitly.
 var _stock_vertex_scene: Dictionary={}
@@ -1008,10 +1009,10 @@ func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_t
 		binding.reflection_texture=environment
 	return binding
 
-func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal)
+func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal,weather_candidate)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false) -> Material:
 	if not main_thread(): return null
 	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
@@ -1046,6 +1047,12 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	elif garment_blend=="additive" or opacity<1 or garment.get("transparent",false) or (hint and not reflection_alpha): alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA
 	elif not reflection_alpha and not raster.is_empty() and raster.value.format!="dxt1_rgb": alpha_mode=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	var key := JSON.stringify([raster.get("sha256",""),diffuse,emission,opacity,alpha_mode,unshaded,sampler,native_lighting,ambient if native_lighting else [],native_standard,native_surface_output,reflection_alpha,reflection.get("sha256",""),reflection.get("cube",false),reflection.get("cube_face_size",0),garment_blend,authored_transparency,reflection_anisotropy])
+	var weather_surface := weather_candidate and weather_surface_supported and native_lighting and not unshaded \
+		and not uses_godot_surface and garment.is_empty() and alpha_mode != BaseMaterial3D.TRANSPARENCY_ALPHA \
+		and not part.has("stock_bumpy_shiny_identity")
+	if weather_surface:
+		key += "|weather-surface"
+		preload("res://systems/native_render/native_weather_surface_state.gd").ensure()
 	var stock_vertex_light: Dictionary={}
 	if stock_quality and (not reflection_alpha or stock_reflection) and alpha_mode!=BaseMaterial3D.TRANSPARENCY_ALPHA:
 		stock_vertex_light=_stock_vertex_binding(part,raster,ambient,emission,stock_reflection)
@@ -1092,7 +1099,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
 			reflection_texture=stock_normal.reflection_texture if stock_normal.has("reflection_texture") else garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal,weather_surface)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
 		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
 		bind_bumpy_shiny_companion(corrected,shiny_water)
@@ -1115,7 +1122,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	var published: Material=result
 	if native_lighting and not unshaded:
 		var configure_began:=Timing.begin()
-		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,quality,native_surface_output,reflection_alpha,keyhole,stock_vertex_light); published=corrected
+		var corrected:=preload("res://systems/native_render/native_model_material.gd").new(); corrected.configure(result,ambient,emission,native_standard,quality,native_surface_output,reflection_alpha,keyhole,stock_vertex_light,weather_surface); published=corrected
 		if not stock_vertex_light.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
 		if native_standard and not reflection.is_empty():
 			corrected.named_reflection_anisotropy=reflection_anisotropy

@@ -159,7 +159,11 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	if stock_normal.get("legacy_bake_only",false):
 		dormant_mapped = stock_normal
 		stock_normal = {}
-	var material = pool.material(row,raster,keyhole,stock_normal) if not stock_normal.is_empty() else (pool.material(row,raster,true) if keyhole else pool.material(row,raster))
+	var material: Material
+	if bundle.get("weather_surface", false):
+		material = pool.material(row, raster, keyhole, stock_normal, true)
+	else:
+		material = pool.material(row,raster,keyhole,stock_normal) if not stock_normal.is_empty() else (pool.material(row,raster,true) if keyhole else pool.material(row,raster))
 	if phase_began>0: install_timings.material_ms=float(install_timings.get("material_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
 	if material == null: failure = pool.failure; _clear_parts(); return false
 	var binding_began:=Time.get_ticks_usec() if _completion_diagnostics else Timing.begin()
