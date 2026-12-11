@@ -76,6 +76,7 @@ signal sky_boxes_changed(enabled: bool)
 signal graphics_statistics_changed(enabled: bool)
 signal debug_selector_visibility_changed(enabled: bool)
 signal postprocess_preferences_changed
+signal tone_mapping_changed
 signal maximum_dynamic_lights_changed(value: int)
 signal enhanced_light_curve_changed(value: Vector3)
 signal shader_quality_changed(value: int)
@@ -83,7 +84,7 @@ signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
 signal weather_surfaces_changed(enabled: bool)
 signal weather_surfaces_quality_changed(enabled: bool)
-signal stock_enhanced_lighting_changed(enabled: bool)
+signal atmosphere_changed
 signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
 signal anisotropy_changed(level: int)
@@ -121,6 +122,16 @@ const SecondStory = preload("res://systems/native_data/stock_second_story_prefer
 const PltRenderPool = preload("res://systems/native_render/resource_pool.gd")
 const ShaderQuality = preload("res://systems/native_render/native_stock_vertex_light.gd")
 const StockGraphicsPresets = preload("res://systems/native_data/stock_graphics_presets.gd")
+const EXPOSURE_MIN := 0.25
+const EXPOSURE_MAX := 4.0
+const EXPOSURE_DEFAULT := 1.0
+const TONE_MAPPING_MODES := ["original", "shoulder", "aces", "neutral"]
+const TONE_MAPPING_LABELS := ["Original", "Shoulder", "ACES", "Neutral"]
+const ATMOSPHERE_DEFAULT_DENSITY := 0.5
+const ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY := 1
+const ATMOSPHERE_DEFAULT_DISTANCE := 36.0
+const ATMOSPHERE_MIN_DISTANCE := 8.0
+const ATMOSPHERE_MAX_DISTANCE := 80.0
 const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
 const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
 const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
@@ -133,6 +144,8 @@ const KEYHOLE_KEYS := {
 }
 const SELF_CAST_OPTIONS := ["confirm_self_cast_spells", "confirm_self_cast_feats", "confirm_self_cast_items"]
 const STOCK_CONFIG_KEYS := {
+	"exposure": ["graphics.exposure", "value"],
+	"tone_mapping_mode": ["graphics.tonemap", "mode"],
 	"gore": ["rendering", "gore"],
 	"legacy_codepage": ["game.language", "codepage"],
 	"language_override": ["game.language", "override"],
@@ -164,7 +177,10 @@ const STOCK_CONFIG_KEYS := {
 	"stock_shiny_water": ["graphics.water", "shiny"],
 	"weather_surfaces_enabled": ["graphics.weather-surfaces", "enabled"],
 	"weather_surfaces_low_cost": ["graphics.weather-surfaces", "low-cost"],
-	"stock_enhanced_lighting": ["graphics.lighting", "enhanced"],
+	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
+	"atmosphere_density": ["graphics.atmosphere", "density"],
+	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
+	"atmosphere_distance": ["graphics.atmosphere", "distance"],
 	"stock_grass_mode": ["graphics.grass", "mode"],
 	"stock_grass_distance": ["graphics.grass", "render-distance"],
 	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
@@ -281,6 +297,9 @@ var window_settings: WindowSettings:
 var client_ui_scale_select: OptionButton
 var sky_boxes_enabled := true
 var postprocess_preferences: Dictionary = {}
+var exposure := EXPOSURE_DEFAULT
+var tone_mapping_mode := 0
+var tone_mapping_available := false
 var postprocess_preference_fields := PackedStringArray()
 var maximum_dynamic_lights := LightPolicy.DEFAULT_MAXIMUM
 var maximum_dynamic_lights_available := false
@@ -313,9 +332,11 @@ var stock_shiny_water_receiver_ready := false
 var weather_surfaces_enabled := false
 var weather_surfaces_low_cost := false
 var weather_surfaces_available := false
-var stock_enhanced_lighting := true
-var stock_enhanced_lighting_editable := false
-var stock_enhanced_lighting_status := "Requires the source-matched legacy lighting renderer."
+var atmosphere_enabled := false
+var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
+var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
+var atmosphere_distance := ATMOSPHERE_DEFAULT_DISTANCE
+var atmosphere_available := false
 var stock_grass_available := false
 var stock_grass_mode := StockGrass.DEFAULT_MODE
 var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
@@ -582,8 +603,30 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	weather_surfaces_enabled = saved_weather_surfaces is bool and saved_weather_surfaces
 	var saved_weather_low_cost: Variant = config.get_value("graphics.weather-surfaces", "low-cost", false)
 	weather_surfaces_low_cost = saved_weather_low_cost is bool and saved_weather_low_cost
-	var saved_enhanced: Variant = config.get_value("graphics.lighting", "enhanced", true)
-	stock_enhanced_lighting = saved_enhanced if saved_enhanced is bool else true
+	var saved_atmosphere: Variant = config.get_value("graphics.atmosphere", "enabled", false)
+	atmosphere_enabled = saved_atmosphere is bool and saved_atmosphere
+	var saved_atmosphere_density: Variant = config.get_value("graphics.atmosphere", "density", ATMOSPHERE_DEFAULT_DENSITY)
+	if (saved_atmosphere_density is int or saved_atmosphere_density is float) and is_finite(float(saved_atmosphere_density)):
+		atmosphere_density = clampf(float(saved_atmosphere_density), 0.0, 1.0)
+	else:
+		atmosphere_density = ATMOSPHERE_DEFAULT_DENSITY
+	# Preserve the closest indoor density when upgrading a shared-density profile.
+	var legacy_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
+	if atmosphere_density == 0.0:
+		legacy_dust_density = 0
+	elif atmosphere_density >= 0.875:
+		legacy_dust_density = 3
+	elif atmosphere_density >= 0.625:
+		legacy_dust_density = 2
+	var saved_dust_density: Variant = config.get_value("graphics.atmosphere", "torch-dust-density", legacy_dust_density)
+	atmosphere_torch_dust_density = ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
+	if saved_dust_density is int and saved_dust_density >= 0 and saved_dust_density <= 3:
+		atmosphere_torch_dust_density = saved_dust_density
+	var saved_atmosphere_distance: Variant = config.get_value("graphics.atmosphere", "distance", ATMOSPHERE_DEFAULT_DISTANCE)
+	if (saved_atmosphere_distance is int or saved_atmosphere_distance is float) and is_finite(float(saved_atmosphere_distance)):
+		atmosphere_distance = clampf(float(saved_atmosphere_distance), ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE)
+	else:
+		atmosphere_distance = ATMOSPHERE_DEFAULT_DISTANCE
 	var saved_grass_mode: Variant = config.get_value("graphics.grass", "mode", StockGrass.DEFAULT_MODE)
 	stock_grass_mode = saved_grass_mode if saved_grass_mode is int and saved_grass_mode in [StockGrass.DISABLED, StockGrass.FAST, StockGrass.FULL] else StockGrass.DEFAULT_MODE
 	var saved_grass_distance: Variant = config.get_value("graphics.grass", "render-distance", StockGrass.DEFAULT_FAR_SQUARED)
@@ -609,6 +652,13 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		var row: Dictionary = LightPolicy.CURVE_OPTIONS[field]
 		enhanced_light_curve_values[field] = LightPolicy.clean_curve_value(field, config.get_value("graphics.lighting", row.key, LightPolicy.DEFAULT_CURVE[row.axis]))
+	var saved_exposure: Variant = config.get_value("graphics.exposure", "value", EXPOSURE_DEFAULT)
+	if (saved_exposure is float or saved_exposure is int) and is_finite(float(saved_exposure)):
+		exposure = clampf(float(saved_exposure), EXPOSURE_MIN, EXPOSURE_MAX)
+	else:
+		exposure = EXPOSURE_DEFAULT
+	var saved_tone_mapping: Variant = config.get_value("graphics.tonemap", "mode", TONE_MAPPING_MODES[0])
+	tone_mapping_mode = maxi(0, TONE_MAPPING_MODES.find(saved_tone_mapping))
 	for field: String in PostprocessPreferences.ROWS:
 		var row: Dictionary = PostprocessPreferences.ROWS[field]
 		postprocess_preferences[field] = PostprocessPreferences.normalize(field, config.get_value(row.section, row.key, row.initial))
@@ -911,7 +961,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	window_column.add_child(editor_scroll)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
-	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available))
+	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
+		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
@@ -1488,7 +1539,10 @@ func stock_values() -> Dictionary:
 		"stock_shiny_water": stock_shiny_water,
 		"weather_surfaces_enabled": weather_surfaces_enabled,
 		"weather_surfaces_low_cost": weather_surfaces_low_cost,
-		"stock_enhanced_lighting": stock_enhanced_lighting,
+		"atmosphere_enabled": atmosphere_enabled,
+		"atmosphere_density": atmosphere_density,
+		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
+		"atmosphere_distance": atmosphere_distance,
 		"stock_grass_mode": stock_grass_mode,
 		"stock_grass_distance": stock_grass_distance,
 		"stock_grass_sorted": stock_grass_sorted,
@@ -1564,6 +1618,8 @@ func stock_values() -> Dictionary:
 	for field: String in KEYHOLE_KEYS:
 		values[field] = keyhole_preferences[KEYHOLE_KEYS[field]]
 	values.merge(postprocess_preferences)
+	values.exposure = exposure
+	values.tone_mapping_mode = tone_mapping_mode
 	values.merge(enhanced_light_curve_values)
 	values.spell_targeting_effect_enabled = spell_targeting_effect_enabled
 	for role: String in hilite_colors:
@@ -1578,6 +1634,33 @@ func stock_values() -> Dictionary:
 	if character_preferences!=null:
 		values.show_pregenerated=character_preferences.show_pregenerated if stock_edit_originals.is_empty() else pending_show_pregenerated
 	return values
+
+func tone_mapping_preferences() -> Dictionary:
+	return {"exposure": exposure, "mode": TONE_MAPPING_MODES[tone_mapping_mode]}
+
+func set_tone_mapping_available(available: bool) -> void:
+	if available == tone_mapping_available:
+		return
+	tone_mapping_available = available
+	stock_values_changed.emit()
+
+func set_exposure(value: float) -> void:
+	if stock_edit_originals.is_empty() or not tone_mapping_available or not is_finite(value):
+		return
+	_apply_tone_mapping(clampf(value, EXPOSURE_MIN, EXPOSURE_MAX), tone_mapping_mode)
+
+func set_tone_mapping_mode(mode: int) -> void:
+	if stock_edit_originals.is_empty() or not tone_mapping_available or mode < 0 or mode >= TONE_MAPPING_MODES.size():
+		return
+	_apply_tone_mapping(exposure, mode)
+
+func _apply_tone_mapping(value: float, mode: int) -> void:
+	if exposure == value and tone_mapping_mode == mode:
+		return
+	exposure = value
+	tone_mapping_mode = mode
+	tone_mapping_changed.emit()
+	stock_values_changed.emit()
 
 func set_postprocess_preference(value: Variant, field: String) -> void:
 	if stock_edit_originals.is_empty() or PostprocessPreferences.ROWS[field].engine_key not in postprocess_preference_fields:
@@ -2108,6 +2191,45 @@ func set_stock_shiny_water_availability(available: bool, receiver_ready: bool) -
 	stock_shiny_water_receiver_ready = receiver_ready
 	stock_values_changed.emit()
 
+func set_atmosphere_available(available: bool) -> void:
+	if atmosphere_available == available:
+		return
+	atmosphere_available = available
+	atmosphere_changed.emit()
+	stock_values_changed.emit()
+
+func set_atmosphere_enabled(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not atmosphere_available:
+		return
+	_apply_atmosphere(enabled, atmosphere_density, atmosphere_distance, atmosphere_torch_dust_density)
+
+func set_atmosphere_density(value: float) -> void:
+	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or not is_finite(value):
+		return
+	_apply_atmosphere(atmosphere_enabled, clampf(value, 0.0, 1.0), atmosphere_distance, atmosphere_torch_dust_density)
+
+func set_atmosphere_torch_dust_density(value: int) -> void:
+	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or value < 0 or value > 3:
+		return
+	_apply_atmosphere(atmosphere_enabled, atmosphere_density, atmosphere_distance, value)
+
+func set_atmosphere_distance(value: float) -> void:
+	if stock_edit_originals.is_empty() or not atmosphere_available or not atmosphere_enabled or not is_finite(value):
+		return
+	_apply_atmosphere(atmosphere_enabled, atmosphere_density,
+		clampf(value, ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE), atmosphere_torch_dust_density)
+
+func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dust_density: int) -> void:
+	if (atmosphere_enabled == enabled and atmosphere_density == density and atmosphere_distance == distance
+			and atmosphere_torch_dust_density == torch_dust_density):
+		return
+	atmosphere_enabled = enabled
+	atmosphere_density = density
+	atmosphere_distance = distance
+	atmosphere_torch_dust_density = torch_dust_density
+	atmosphere_changed.emit()
+	stock_values_changed.emit()
+
 func set_weather_surfaces_available(available: bool) -> void:
 	if available == weather_surfaces_available:
 		return
@@ -2136,22 +2258,6 @@ func _apply_weather_surfaces_low_cost(enabled: bool) -> void:
 		return
 	weather_surfaces_low_cost = enabled
 	weather_surfaces_quality_changed.emit(enabled)
-	stock_values_changed.emit()
-
-func set_stock_enhanced_lighting_availability(editable: bool, status: String) -> void:
-	if stock_enhanced_lighting_editable==editable and stock_enhanced_lighting_status==status:return
-	stock_enhanced_lighting_editable=editable
-	stock_enhanced_lighting_status=status
-	stock_values_changed.emit()
-
-func set_stock_enhanced_lighting(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not stock_enhanced_lighting_editable:return
-	apply_stock_enhanced_lighting(enabled)
-
-func apply_stock_enhanced_lighting(enabled: bool) -> void:
-	if enabled==stock_enhanced_lighting:return
-	stock_enhanced_lighting=enabled
-	stock_enhanced_lighting_changed.emit(enabled)
 	stock_values_changed.emit()
 
 func set_stock_shiny_water(enabled: bool) -> void:
@@ -2272,7 +2378,6 @@ func stage_stock_graphics_preset(preset: int) -> Error:
 		"graphics.general.shader-quality": _apply_stock_preset_shader_quality,
 		"graphics.grass.mode": set_stock_grass_mode.bind(true),
 		"graphics.lighting.cutoff-range-multiplier": set_enhanced_light_curve_value.bind("light_cutoff_range", true),
-		"graphics.lighting.enhanced": apply_stock_enhanced_lighting,
 		"graphics.lighting.max-lights": set_maximum_dynamic_lights.bind(true),
 		"graphics.shadows.creatures.mode": set_creature_shadow_detail,
 		"graphics.shadows.environment.enabled": set_stock_environment_shadows.bind(true),
@@ -2397,11 +2502,13 @@ func cancel_stock_edit() -> void:
 	set_legacy_codepage(stock_edit_originals.legacy_codepage)
 	set_language_override(stock_edit_originals.language_override)
 	set_gamma(stock_edit_originals.gamma)
+	_apply_tone_mapping(stock_edit_originals.exposure, stock_edit_originals.tone_mapping_mode)
 	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
 	_apply_weather_surfaces(stock_edit_originals.weather_surfaces_enabled)
 	_apply_weather_surfaces_low_cost(stock_edit_originals.weather_surfaces_low_cost)
-	apply_stock_enhanced_lighting(stock_edit_originals.stock_enhanced_lighting)
+	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
+		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
 		stock_edit_originals.stock_grass_sorted)
 	var restore_postprocess := false
@@ -2535,7 +2642,10 @@ func commit_stock_edit() -> Error:
 		var load_error := saved.load(preference_path)
 		if load_error != OK and load_error != ERR_FILE_NOT_FOUND: return load_error
 		for field: String in STOCK_CONFIG_KEYS:
-			if current[field] == stock_edit_originals[field]: continue
+			# An outdoor density edit must keep the torch preset from an older shared-density profile.
+			var keep_migrated_dust: bool = field == "atmosphere_torch_dust_density" \
+				and current.atmosphere_density != stock_edit_originals.atmosphere_density
+			if current[field] == stock_edit_originals[field] and not keep_migrated_dust: continue
 			var entry: Array = STOCK_CONFIG_KEYS[field]
 			var value: Variant=TextEncoding.LEGACY_NAMES[current[field]] if field=="legacy_codepage" else current[field]
 			if field=="language_override": value=GameLanguage.NAMES[value]
@@ -2543,6 +2653,7 @@ func commit_stock_edit() -> Error:
 			if field=="window_mode": value=WindowSettings.WINDOW_MODE_NAMES[value]
 			if field=="facelifts_mode": value=Facelifts.VALUES[value]
 			if field=="shader_quality": value=ShaderQuality.QUALITY_NAMES[value]
+			if field == "tone_mapping_mode": value = TONE_MAPPING_MODES[value]
 			saved.set_value(entry[0], entry[1], value)
 		for field: String in PostprocessPreferences.ROWS:
 			if current[field] != stock_edit_originals[field]:

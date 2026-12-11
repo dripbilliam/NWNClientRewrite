@@ -17,6 +17,8 @@ const Render = preload("res://systems/native_render_settings.gd")
 const WindowPolicy = preload("res://systems/native_window_settings.gd")
 const Language = preload("res://systems/native_data/game_language.gd")
 
+# Accept the old graphics.lighting/enhanced key in portable profiles for compatibility;
+# the runtime ignores it and always uses Enhanced Lighting.
 const SETTINGS_FLAGS := [
 	"interface/dialog_text_shadow", "interface/hide_host_and_single_player_options", "interface/native_window_placement",
 	"interface/manual_minimap_placement", "interface/show_world_while_loading", "interface/ui_scale_unconstrained",
@@ -26,7 +28,7 @@ const SETTINGS_FLAGS := [
 	"rendering/tile_borders_enabled", "graphics.texture-animations/enabled", "graphics.lighting/enhanced",
 	"graphics.shadows.environment/enabled", "graphics.shadows/all-types-can-cast-dynamic",
 	"graphics.effects/high-quality", "graphics.effects/creature-environment-mapping", "graphics.water/shiny",
-	"graphics.weather-surfaces/enabled", "graphics.weather-surfaces/low-cost",
+	"graphics.weather-surfaces/enabled", "graphics.weather-surfaces/low-cost", "graphics.atmosphere/enabled",
 	"graphics.experimental/render-grass-sorted", "graphics.experimental/render-cloaks", "graphics.experimental/generate-plt-with-shaders",
 	"graphics.framelimiter/frame_limiter_enabled", "graphics.stats/enabled", "graphics.intro.splash/enabled",
 	"graphics.movies/enabled", "graphics.movies.intro/enabled", "graphics.hilite/enabled", "graphics.hilite/glow",
@@ -44,6 +46,11 @@ const SETTINGS_VALUES := {
 	"interface/dialog_text_shadow_thickness":["int",1,5], "interface/inventory_background":["int",0,3],
 	"interface/inventory_opacity":["int",0,100], "interface/ui_scale":["num",1,8],
 	"rendering/gore":["int",0,2], "rendering/gamma":["num",0,10], "rendering/fov_degrees":["num",20,120],
+	"graphics.exposure/value":["num",Render.EXPOSURE_MIN,Render.EXPOSURE_MAX],
+	"graphics.tonemap/mode":["choice",Render.TONE_MAPPING_MODES],
+	"graphics.atmosphere/density":["num",0.0,1.0],
+	"graphics.atmosphere/torch-dust-density":["int",0,3],
+	"graphics.atmosphere/distance":["num",Render.ATMOSPHERE_MIN_DISTANCE,Render.ATMOSPHERE_MAX_DISTANCE],
 	"rendering/creature_shadow_detail":["int",0,2], "game.language/override":["choice",Language.NAMES],
 	"graphics.window/mode":["choice",WindowPolicy.WINDOW_MODE_NAMES], "graphics.video/vsync_mode":["choice",WindowPolicy.VSYNC_NAMES],
 	"graphics.video/msaa_samples":["choice",WindowPolicy.MSAA_SAMPLES], "graphics.video.anisotropic-filtering/mode":["choice",Render.Anisotropy.LEVELS],

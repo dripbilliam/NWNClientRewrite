@@ -103,6 +103,10 @@ func anchor(id: int) -> Node3D:
 	var instance: Node=world.instances.get(id)
 	if not is_instance_valid(instance):return null
 	if instance.has_method("node_for"):return instance.node_for(id,"root")
+	var target_rig: Variant=instance.get("rigs")
+	if is_instance_valid(target_rig):
+		var root: Node3D=target_rig.node_for(id,0,"root")
+		if is_instance_valid(root):return root
 	var parts: Variant=instance.get("parts")
 	if parts is Array:
 		for part in parts:

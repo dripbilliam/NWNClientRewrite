@@ -339,7 +339,7 @@ func refresh_target() -> void:
 	Target.set_target(state,{"children":func(_e):return children,"referenceView":func(child):return child,"globalPosition":func(_e):return pose(get_parent()).position,"targetPosition":providers.targetPosition,"lightningView":func(_e):return state,"removeListener":func(_source,_listener):target_listener_active=false})
 	target_status="Bound first direct referenced model" if is_instance_valid(state.target1c0) else "No direct reference endpoint"
 func cx_target_id() -> int:
-	# Alloy aims at the first live model among the emitter's authored direct
+	# Use the first live model among the emitter's authored direct
 	# reference children. Pending, retired and failed references can change
 	# independently of the animation clock and must never leave a stale ID.
 	for path in reference_paths:

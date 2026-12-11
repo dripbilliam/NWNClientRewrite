@@ -2,8 +2,8 @@
 const fs=require('node:fs/promises'),{createReadStream}=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const relative=".tools/native-core/Godot_native_core_e_win64.exe";
 const sha256="753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b",bytes=90976256;
-const proofRelative="tools/accepted-core-e-movement.json",proofSha256="16ed022ff4bfa4c786a553c4292b1cb8ac7c5b1c107f8d0c7705b018c5b393fb";
-const nativeSha256="c240dda3648bcb3f51d955fe0e48eeee4d15a1cc2a8245556f9a4de80b507885";
+const proofRelative="tools/accepted-core-e-torch-dust.json",proofSha256="bc7e6cc2ef78ec9717064328fcbf61fe80e56a524aac34ee71673b7a7544443d";
+const nativeSha256="984a580303e9a50ee99fbe3beff21a6a52368b8ed270af5b5c88138b3129f4d2";
 function resolveRenderThread(requested='default'){
  if(!['default','safe','separate'].includes(requested))throw Error('Invalid native render thread selection');
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};
@@ -40,7 +40,7 @@ async function selectPerformanceRuntime(project,requested='standard'){
    {class:'NwnFrameProbe',parent:'RefCounted',methods:[{name:'feature_totals',arguments:0,static:true,returns:'Dictionary'}]},
    {class:'NwnFramePacing',parent:'RefCounted',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'}]}
   ],
-  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:'verified-native-normal-bundle-e',verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact live-verified movement DLL with Core E; explicit standard retains conservative behavior',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
+  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:'verified-native-normal-bundle-e',verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact Core E and native DLL with compiled movement and torch dust',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
  };
 }
 module.exports={selectPerformanceRuntime,resolveRenderThread,acceptedRenderCore};

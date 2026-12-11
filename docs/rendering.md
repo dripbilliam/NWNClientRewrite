@@ -205,7 +205,7 @@ Original mapped-material support is conditional. [native_stock_normal_draw.gd](.
 
 Shader reuse is also subject to provenance. [native_material_contract.gd](../godot-client/systems/native_render/native_material_contract.gd) registers supported generated programs and checks their properties for specialized consumers. Unknown or mutated shaders leave the specialized path and use the ordinary renderer.
 
-The **low-quality material lighting route** selects early lighting for eligible material consumers. The launcher's `legacy` **render profile** selects the broader lighting and particle configuration. [native_stock_legacy_lighting_runtime.gd](../godot-client/systems/native_render/native_stock_legacy_lighting_runtime.gd) manages source/capability-gated early lighting and affected terrain/actor/water/grass consumers.
+The **low-quality material lighting route** selects early lighting for eligible material consumers. Normal gameplay always uses Enhanced Lighting; Game Options and the Low/Good/Best presets cannot disable it, and the old saved `graphics.lighting.enhanced` preference is ignored. The launcher's explicit `legacy` **render profile** remains available for historical tests and rollback, selecting the broader lighting and particle configuration. [native_stock_legacy_lighting_runtime.gd](../godot-client/systems/native_render/native_stock_legacy_lighting_runtime.gd) retains source/capability-gated non-enhanced lighting support for dedicated fixtures.
 
 ## Transparency, draw order, and framebuffer dependencies
 

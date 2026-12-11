@@ -15,7 +15,7 @@ function runtimeSource(original, descriptor, descriptorSha256, config) {
  const normal=seam(/const relative="\.tools\/native-core\/Godot_native_core_([de])_win64\.exe";/g),revision=normal[1];
  source = one(source, normal[0], 'const relative=' + JSON.stringify(config.engineRelative) + ';');
  source = one(source, seam(/const sha256="[a-f0-9]{64}",bytes=[1-9][0-9]*;/g)[0], 'const sha256=' + JSON.stringify(descriptor.engineSha256) + ',bytes=' + descriptor.engineBytes + ';');
- source = one(source, seam(/const proofRelative="(?:\.tools\/native-core\/accepted-core-[de]\.json|tools\/accepted-core-e-movement\.json)",proofSha256="[a-f0-9]{64}";/g)[0], 'const proofRelative=' + JSON.stringify(config.descriptorRelative) + ',proofSha256=' + JSON.stringify(descriptorSha256) + ';');
+ source = one(source, seam(/const proofRelative="(?:\.tools\/native-core\/accepted-core-[de]\.json|tools\/accepted-core-e-(?:movement|torch-dust)\.json)",proofSha256="[a-f0-9]{64}";/g)[0], 'const proofRelative=' + JSON.stringify(config.descriptorRelative) + ',proofSha256=' + JSON.stringify(descriptorSha256) + ';');
  source = one(source, seam(/const nativeSha256="[a-f0-9]{64}";/g)[0], 'const nativeSha256=' + JSON.stringify(descriptor.nativeKernelSha256) + ';');
  source = one(source, 'policy:enabled?"accepted-normal-combined-'+revision+'":"conservative-or-isolated"', 'policy:enabled?"private-tracy-diagnostic":"conservative-or-isolated"');
  source = one(source, "kind:'verified-native',executable", "kind:'private-tracy-diagnostic',executable");

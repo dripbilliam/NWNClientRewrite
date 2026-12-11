@@ -3,6 +3,7 @@ extends RefCounted
 # The shipped Graphics group registers these action IDs in this order. Each
 # member below lists its authored values in that same order. A shorter row
 # leaves the setting alone for the later actions.
+# Enhanced Lighting is fixed on in this client, including for Low.
 const LOW := 10
 const GOOD := 11
 const BEST := 12
@@ -20,7 +21,6 @@ const MEMBERS := {
 	"graphics.general.shader-quality": ["Minimal", "Performance", "High Quality"],
 	"graphics.grass.mode": [0, 1, 2],
 	"graphics.lighting.cutoff-range-multiplier": [1.0, 1.0, 2.0],
-	"graphics.lighting.enhanced": [false, true, true],
 	"graphics.lighting.max-lights": [8, 16, 32],
 	"graphics.shadows.creatures.mode": [0, 2, 2],
 	"graphics.shadows.environment.enabled": [false, true, true],

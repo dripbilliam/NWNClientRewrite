@@ -27,7 +27,7 @@ Development expects the original installation at `../FullDecomp/NwnRootInstall` 
 
 The ordinary policy is resolved centrally. PowerShell's literal parameter defaults are not the final gameplay defaults. Explicit selections and `NWN_GODOT_RUNTIME` remain authoritative.
 
-Core E is an exact accepted engine/DLL pair checked against [its pin](tools/accepted-core-e-movement.json). Setup builds Standard and does not recreate that pair. Rebuilding a shared DLL can invalidate it; do not edit hashes to bypass verification. [Engine recipe](client-runtime-lock.json) · [Official API pin](runtime-lock.json) · [Native builds](native/README.md)
+Core E is an exact accepted engine/DLL pair checked against [its pin](tools/accepted-core-e-torch-dust.json). Setup builds Standard and does not recreate that pair. Rebuilding a shared DLL can invalidate it; do not edit hashes to bypass verification. [Engine recipe](client-runtime-lock.json) · [Official API pin](runtime-lock.json) · [Native builds](native/README.md)
 
 ## Flag discovery
 

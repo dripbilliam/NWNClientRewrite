@@ -16,7 +16,8 @@ const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging
 const CAPABILITY_EDITORS := ["stock_tracy_enabled", "stock_tracy_port", "stock_threaded_timers", "stock_threaded_timers_resolution",
 	"second_story_mode", "stock_environment_shadows", "creature_shadow_detail", "stock_shadow_light_limit", "stock_cast_all_shadow_types",
 	"stock_shiny_water", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
-	"weather_surfaces_enabled", "weather_surfaces_low_cost"]
+	"exposure", "tone_mapping_mode", "weather_surfaces_enabled", "weather_surfaces_low_cost",
+	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance"]
 const UNAVAILABLE_TINT := Color(0.63, 0.63, 0.63)
 
 var preferences: ClientOptions
@@ -59,9 +60,14 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var built := MenuBuilder.build(content, Layout.definition(pages))
 	assert(str(built.error).is_empty(), str(built.error))
 	controls = built.nodes
-	for field in ["weather_surfaces_enabled", "weather_surfaces_low_cost"]:
+	for field in ["weather_surfaces_enabled", "weather_surfaces_low_cost", "atmosphere_enabled", "atmosphere_density",
+			"atmosphere_torch_dust_density", "atmosphere_distance"]:
 		for suffix: String in ["", "_status", "_reset"]:
 			controls[field + suffix] = preferences.client_option_nodes[field + suffix]
+		if preferences.client_option_nodes.has(field + "_slider"):
+			controls[field + "_slider"] = preferences.client_option_nodes[field + "_slider"]
+	controls.exposure.suffix = "×"
+	controls.atmosphere_distance.suffix = "m"
 	controls.host_pvp_mode.select(1)
 	controls.client_options.get_child(0).free()
 	preferences.content.reparent(controls.client_options, false)
@@ -86,6 +92,8 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"language_override": preferences.set_language_override,
 		"show_pregenerated": preferences.set_show_pregenerated,
 		"gamma": preferences.set_gamma,
+		"exposure": preferences.set_exposure,
+		"tone_mapping_mode": preferences.set_tone_mapping_mode,
 		"tooltip_delay": func(usec: float): preferences.set_tooltip_delay_usec(roundi(usec)),
 		"tooltip_doubletap": preferences.set_tooltip_doubletap,
 		"ui_scale_unconstrained": preferences.set_ui_scale_unconstrained,
@@ -103,7 +111,10 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"stock_shiny_water": preferences.set_stock_shiny_water,
 		"weather_surfaces_enabled": preferences.set_weather_surfaces_enabled,
 		"weather_surfaces_low_cost": preferences.set_weather_surfaces_low_cost,
-		"stock_enhanced_lighting": preferences.set_stock_enhanced_lighting,
+		"atmosphere_enabled": preferences.set_atmosphere_enabled,
+		"atmosphere_density": preferences.set_atmosphere_density,
+		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,
+		"atmosphere_distance": preferences.set_atmosphere_distance,
 		"stock_grass_mode": preferences.set_stock_grass_mode,
 		"stock_grass_distance": preferences.set_stock_grass_distance,
 		"stock_grass_sorted": preferences.set_stock_grass_sorted,
@@ -462,7 +473,6 @@ func localize_stock_captions(talk_text) -> void:
 	localize_caption(talk_text, 10431, "language_caption", 0, "game.language.override")
 	localize_caption(talk_text, 67538, "msaa_caption", 1, "graphics.video.anti-aliasing.mode")
 	localize_caption(talk_text, 5192, "texture_animations_caption", 1, "graphics.texture-animations.enabled")
-	localize_caption(talk_text, 112071, "stock_enhanced_lighting_caption", 1, "graphics.lighting.enhanced")
 	localize_caption(talk_text, 112155, "texture_animations_group", 1, "graphics.texture-animations.enabled")
 	localize_caption(talk_text, 10497, "creature_environment_mapping_label", 1, "graphics.effects.creature-environment-mapping")
 	localize_caption(talk_text, 67454, "stock_shadow_light_limit_caption", 1, "graphics.shadows.max-casting-lights")
@@ -562,6 +572,20 @@ func refresh_values() -> void:
 	var values := preferences.stock_values()
 	var originals := preferences.stock_edit_originals
 	refresh_graphics_presets()
+	var tone_mapping_available := preferences.tone_mapping_available
+	var unavailable_tone_mapping := "Requires a compatible Forward+ world output."
+	controls.exposure.editable = tone_mapping_available
+	controls.exposure_slider.editable = tone_mapping_available
+	controls.exposure_reset.disabled = not tone_mapping_available
+	var exposure_hint := "Multiplies scene brightness before tone mapping. 1.00× keeps the original exposure." \
+		if tone_mapping_available else unavailable_tone_mapping
+	controls.exposure.tooltip_text = exposure_hint
+	controls.exposure_slider.tooltip_text = exposure_hint
+	controls.exposure.get_line_edit().tooltip_text = exposure_hint
+	controls.tone_mapping_mode.disabled = not tone_mapping_available
+	controls.tone_mapping_mode_reset.disabled = not tone_mapping_available
+	controls.tone_mapping_mode.tooltip_text = "Controls how bright scene colors fit the display range." \
+		if tone_mapping_available else unavailable_tone_mapping
 	controls.show_pregenerated.disabled = not values.has("show_pregenerated")
 	controls.show_pregenerated_reset.disabled = controls.show_pregenerated.disabled
 	controls.log_debug_nui.disabled = not preferences.log_debug_nui_available
@@ -686,9 +710,6 @@ func refresh_values() -> void:
 	controls.stock_cast_all_shadow_types.disabled = not cast_all_available
 	controls.stock_cast_all_shadow_types_reset.disabled = not cast_all_available
 	controls.stock_cast_all_shadow_types.tooltip_text = "" if cast_all_available else "Applies when stock dynamic shadow casting is active."
-	controls.stock_enhanced_lighting.disabled = not preferences.stock_enhanced_lighting_editable
-	controls.stock_enhanced_lighting_reset.disabled = controls.stock_enhanced_lighting.disabled
-	controls.stock_enhanced_lighting_capability.text = preferences.stock_enhanced_lighting_status
 	var lod_available := preferences.stock_model_lod_available
 	controls.lod_enabled.disabled = not lod_available
 	controls.lod_enabled_reset.disabled = not lod_available
@@ -726,6 +747,7 @@ func refresh_values() -> void:
 		controls.weather_surfaces_low_cost.tooltip_text = "Enable Weather-affected surfaces to change this setting."
 	else:
 		controls.weather_surfaces_low_cost.tooltip_text = "Use simpler shelter filtering and skip rain splashes and puddle ripples."
+	refresh_atmosphere_controls()
 	var grass_available := preferences.stock_grass_available
 	for field in ["stock_grass_mode", "stock_grass_sorted", "stock_grass_distance"]:
 		controls[field + "_reset"].disabled = not grass_available
@@ -929,6 +951,39 @@ func _exit_tree() -> void:
 			preferences.stock_values_changed.disconnect(refresh_values)
 		preferences.cancel_stock_edit()
 
+func refresh_atmosphere_controls() -> void:
+	var available := preferences.atmosphere_available
+	var editable := available and preferences.atmosphere_enabled
+	var requirement := "Requires the Forward+ atmospheric renderer."
+	controls.atmosphere_enabled.disabled = not available
+	controls.atmosphere_enabled_reset.disabled = not available
+	controls.atmosphere_enabled.tooltip_text = (
+		"Adds low mist and drifting airborne particles suited to the area." if available else requirement)
+	var dust_editor: OptionButton = controls.atmosphere_torch_dust_density
+	dust_editor.disabled = not editable
+	controls.atmosphere_torch_dust_density_reset.disabled = not editable
+	if editable:
+		dust_editor.tooltip_text = "Sets how much dust torchlight reveals indoors. Medium makes the torch-lit flecks denser. High makes those flecks larger and brighter."
+	elif available:
+		dust_editor.tooltip_text = "Enable Atmospheric effects to change this setting."
+	else:
+		dust_editor.tooltip_text = requirement
+	for field: String in ["atmosphere_density", "atmosphere_distance"]:
+		var explanation := requirement
+		if editable:
+			explanation = ("Controls outdoor mist and drifting outdoor particles." if field == "atmosphere_density"
+				else "Sets haze distance and caps how far dust and pollen extend around the player.")
+		elif available:
+			explanation = "Enable Atmospheric effects to change this setting."
+		var editor: SpinBox = controls[field]
+		var slider: HSlider = controls[field + "_slider"]
+		editor.editable = editable
+		editor.tooltip_text = explanation
+		editor.get_line_edit().tooltip_text = explanation
+		slider.editable = editable
+		slider.tooltip_text = explanation
+		controls[field + "_reset"].disabled = not editable
+
 func collect_search_rows(spec: Dictionary, rows: Array) -> void:
 	if spec.has("search_fields"):
 		var fields: Array[String] = []
@@ -985,6 +1040,8 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 		if id == "inventory_opacity_control": fields.append("inventory backdrop opacity")
 		if id == "weather_surfaces_enabled": fields.append("rain wetness puddles snow cover footprints and tracks")
 		if id == "weather_surfaces_low_cost": fields.append("weather quality rain snow puddles performance")
+		if id == "atmosphere_enabled": fields.append("atmosphere haze mist dust motes pollen airborne particles")
+		if id == "atmosphere_torch_dust_density": fields.append("indoor torch lamp light dust motes airborne particles")
 		for caption in captions:
 			fields.append(caption.text.to_lower())
 		var row := {"id": id, "control": child, "fields": fields, "captions": captions,

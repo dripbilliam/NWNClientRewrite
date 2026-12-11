@@ -6,6 +6,7 @@ const OWNERS=&"native_effect_stack_owners"
 const ROLE=&"native_camera_effect_role"
 const SCENE_PARTICLES=&"scene_particles"
 const HDR_BLOOM=&"hdr_bloom"
+const ATMOSPHERE=&"atmosphere"
 static func install(camera: Camera3D,effect: CompositorEffect) -> void:
 	if not camera.has_meta(BASE):
 		camera.set_meta(BASE,{"value":camera.compositor}); camera.set_meta(OWNERS,[])
@@ -17,9 +18,12 @@ static func install(camera: Camera3D,effect: CompositorEffect) -> void:
 	# Final color transforms must see opaque, transparent AND shared particles.
 	var index:=effects.size()
 	if not effect.get_meta("native_final_color",false):
-		var scene_particles: bool=effect.get_meta(ROLE,&"")==SCENE_PARTICLES
+		var role: StringName=effect.get_meta(ROLE,&"")
 		for candidate in effects.size():
-			if effects[candidate].get_meta("native_final_color",false) or (scene_particles and effects[candidate].get_meta(ROLE,&"")==HDR_BLOOM):
+			var later: StringName=effects[candidate].get_meta(ROLE,&"")
+			if (effects[candidate].get_meta("native_final_color",false)
+					or (later==HDR_BLOOM and role in [SCENE_PARTICLES,ATMOSPHERE])
+					or (later==ATMOSPHERE and role==SCENE_PARTICLES)):
 				index=candidate; break
 	effects.insert(index,effect)
 	var next:=Compositor.new(); next.compositor_effects=effects; camera.compositor=next

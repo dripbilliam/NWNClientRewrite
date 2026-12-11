@@ -1,5 +1,5 @@
 extends RefCounted
-# CX Alloy weather lattice, culling, and quad shading from cx_wx_place.glsl,
+# Weather lattice, culling, and quad shading adapted from cx_wx_place.glsl,
 # cx_wx_hash.glsl, cx_wx_quad.glsl, and cx_wx_shade.glsl. See native/CX-LICENSE.txt.
 const GROUP:=64
 const CAPACITY:=200000

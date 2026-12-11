@@ -7,7 +7,7 @@ const TooltipPreferences = preload("res://systems/native_data/tooltip_preference
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
-static func definition(combined_backpack_available: bool=false) -> Array:
+static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float) -> Array:
 	var inventory: Array = [
 		label("Inventory"),
 		help_check("backpack_search_enabled_toggle", "Search all backpack tabs",
@@ -181,6 +181,23 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 					control("label", "weather_surfaces_low_cost_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
 					control("button", "weather_surfaces_low_cost_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
+				control("row", "", {}, [
+					control("label", "", {"text": "Atmospheric effects", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("atmosphere_enabled", ""),
+					control("label", "atmosphere_enabled_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "atmosphere_enabled_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				atmosphere_range("Outdoor atmosphere density", "atmosphere_density", 0.0, 1.0, 0.01),
+				control("row", "", {}, [
+					control("label", "", {"custom_minimum_size": Vector2(14, 0)}),
+					control("label", "", {"text": "Torch dust density", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					choice("atmosphere_torch_dust_density", [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3]],
+						{"custom_minimum_size": Vector2(106, 0)}),
+					control("label", "atmosphere_torch_dust_density_status",
+						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "atmosphere_torch_dust_density_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				atmosphere_range("Atmosphere distance", "atmosphere_distance", atmosphere_min_distance, atmosphere_max_distance, 1.0),
 			]),
 			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [
 				label("Audio and accessibility"),
@@ -286,6 +303,18 @@ static func definition(combined_backpack_available: bool=false) -> Array:
 				check("radial_screen_center","Open radial at screen center"),check("radial_left_mirror","Left button mirrors right in radial menus"),
 			]),
 		])])]
+
+static func atmosphere_range(caption: String, id: String, minimum: float, maximum: float, step: float) -> Dictionary:
+	var bounds := {"min_value": minimum, "max_value": maximum, "step": step}
+	return control("row", "", {}, [
+		control("label", "", {"custom_minimum_size": Vector2(14, 0)}),
+		label(caption),
+		control("slider", id + "_slider", bounds.merged({
+			"custom_minimum_size": Vector2(140, 0), "size_flags_horizontal": Control.SIZE_EXPAND_FILL})),
+		control("number", id, bounds.merged({"custom_minimum_size": Vector2(82, 0)})),
+		control("label", id + "_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+		control("button", id + "_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+	])
 
 static func help_check(id: String, text: String, tooltip: String) -> Dictionary:
 	return control("check", id, {"text": text, "tooltip_text": tooltip})

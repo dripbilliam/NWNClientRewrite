@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { openServerResourceContext } from '../electron/server_resource_context.mjs';
 import { buildLiveLoadRoom, liveLoadRoom } from './create-live-load-fixture.mjs';
+import { atmosphereAssets, atmosphereRooms, atmosphereTerrain, populateAtmosphereRooms, verifyAtmosphereRooms } from './create-atmosphere-showcase-fixture.mjs';
 import { animationRoom, footPlacementRoom, populateAnimationRoom, populateFootPlacementCourse, verifyFootPlacementCourse } from './create-animation-showcase-fixture.mjs';
 import { addShowcaseRainBasin, showcaseRainBasinKeys } from './denseperf-weather-basin.mjs';
 import { enhancementRooms, populateEnhancementRooms } from './create-enhancement-showcase-fixture.mjs';
@@ -146,6 +147,7 @@ const specs = [
     start: [17.5, 25, 10], exit: [14.5, 17, 10], sign: [14, 24, 10], reset: [14.5, 29, 10],
     facing: [1, 0]},
   ...enhancementRooms,
+  ...atmosphereRooms,
   animationRoom,
   footPlacementRoom,
 ];
@@ -174,11 +176,12 @@ const ambientOcclusionLayout = {
   witness: {tileId: 3, index: 12, model: 'tds01_a04_01', texture: 'tds01_wall01'},
 };
 const installedTerrain = {...textureLayouts, sh_water:shinyWaterLayout, sh_light:ambientOcclusionLayout,
-  sh_room:ambientOcclusionLayout, sh_foot:textureLayouts.sh_tex};
+  sh_room:ambientOcclusionLayout, sh_foot:textureLayouts.sh_tex, ...atmosphereTerrain};
 
 const byKey = new Map(specs.map(room => [room.key, room]));
 const roomState = key => layouts.get(key);
 const assets = {
+  ...atmosphereAssets,
   portal: [28, 'plc_d07'], sign: [87, 'plc_l05'], push: [24, 'plc_d03'],
   chest: [7, 'plc_a08'], chest2: [8, 'plc_a09'], chest3: [9, 'plc_a10'],
   corpse: [109, 'plc_o01'], bloodstain: [146, 'plc_t01'],
@@ -280,7 +283,8 @@ for (const room of specs) {
 
 const hub = roomState('sh_hub');
 const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18], [25,20], [32.5,17.5], [10,35]];
-for (const [index, room] of specs.slice(1).filter(room => !room.returnTo && !room.hub).entries()) {
+const atmosphereRoomKeys = new Set(atmosphereRooms.map(room => room.key));
+for (const [index, room] of specs.slice(1).filter(room => !room.returnTo && !room.hub && !atmosphereRoomKeys.has(room.key)).entries()) {
   gate(hub, room.key + '_link', room.name, room.entry, ...links[index]);
 }
 const waterfall = roomState('sh_tex');
@@ -359,6 +363,8 @@ onUse('sh_feed_text', code => {
 place(feedback, 'chest2', 'sh_feed_text', 'Scripted overhead text and system line', 29, 14, {use:'sh_feed_text'});
 
 const enhancements = await populateEnhancementRooms({roomState, place, creature, gate, onUse, add, catalog, nwscript});
+const atmosphereStations = populateAtmosphereRooms({roomState: key => key === 'dense_a' ? dense : roomState(key),
+  place, gate, waypoint, onUse, travel});
 const animationLayout = roomState(animationRoom.key);
 const animations = await populateAnimationRoom({layout: animationLayout, place, creature, waypoint, onUse, add, catalog, nwscript});
 gate(animationLayout, 'sh_foot_link', footPlacementRoom.name, footPlacementRoom.entry, 44, 35);
@@ -420,6 +426,8 @@ if (syncLoad) {
   assert.equal(newDense.TriggerList.pop().Tag, 'sh_sync_link_walk');
   assert.equal(newDense['Placeable List'].pop().Tag, 'sh_sync_link');
 }
+assert.equal(newDense.TriggerList.pop().Tag, 'sh_air_direct_walk');
+assert.equal(newDense['Placeable List'].pop().Tag, 'sh_air_direct');
 assert.equal(newDense.WaypointList.pop().Tag, 'sh_anim_back');
 assert.equal(newDense.TriggerList.pop().Tag, 'sh_anim_link_walk');
 assert.equal(newDense['Placeable List'].pop().Tag, 'sh_anim_link');
@@ -466,7 +474,7 @@ for (const key of [...layouts.keys(), 'dense_a']) {
     assert.equal(git.TriggerList.find(row => row.Tag === tag + '_walk').LinkedTo, destination);
   }
 }
-assert.equal(gates.length, (syncLoad ? 24 : 22) + enhancementRooms.length*2 + 4);
+assert.equal(gates.length, (syncLoad ? 24 : 22) + enhancementRooms.length*2 + 4 + 6);
 for (const gate of gates) assert(allWaypoints.has(gate.destination), gate.destination + ' missing');
 
 const denseTiles = parseGff(baseline.get('dense_a:2012')).root.Tile_List;
@@ -723,6 +731,8 @@ for (const [name,expected] of enhancements.expected) {
     value === actorId && ((row[0] === 'chat' && index === 1) || (row[0] === 'floating' && index === 2)) ? 'player' : value));
   assert.deepEqual(normalize(await execute(name)), expected, name);
 }
+for (const [name, expected] of atmosphereStations) assert.deepEqual(await execute(name), expected, name);
+const atmosphere = await verifyAtmosphereRooms(decoded, catalog);
 const animationGit = parseGff(decoded.get(animationRoom.key + ':2023')).root;
 const animationChair = animationGit['Placeable List'].find(row => row.Tag === animations.proof.chairTag);
 assert.deepEqual([animationChair.Appearance, animationChair.Static, animationChair.Useable, animationChair.OnUsed],
@@ -761,6 +771,7 @@ const result = {
   rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry), stations:roomState(room.key).props})),
   enhancements:enhancements.proof,
   rainBasin,
+  atmosphere,
   animationRoom:{...animations.proof, footPlacement:footPlacementProof},
   textureAnimations:textureProof,
   shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},

@@ -5,6 +5,7 @@ extends CompositorEffect
 const NEUTRAL:=2.2
 const GAMMA_TOLERANCE:=0.00009
 const GAMMA_STAGE:=16
+const TONE_CURVES := ["original", "shoulder", "aces", "neutral"]
 const HDR_COLOR:=RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 const LDR_COLOR:=RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 const Post=preload("res://systems/native_render/native_postprocess.gd")
@@ -57,6 +58,39 @@ vec3 retail_tonemap(vec3 color) {
 	}
 	return color;
 }
+
+// These curves operate on linear intensity. The native surface carrier
+// stores scene color with a 2.2 transfer before compositing and stock effects.
+vec3 grade_scene_color(vec3 display, float exposure, int curve) {
+	if (curve == 0 && exposure == 1.0) return display;
+	vec3 color = pow(max(display, vec3(0.0)), vec3(2.2)) * exposure;
+	if (curve == 1 || curve == 2) {
+		// Preserve linear values below the shoulder and roll highlights toward white.
+		const float knee = 0.8;
+		vec3 excess = max(color - knee, vec3(0.0));
+		vec3 shoulder = min(color, vec3(knee)) + 0.2 * excess / (0.2 + excess);
+		if (curve == 1) {
+			color = shoulder;
+		} else {
+			// Blend the fitted ACES curve and the shoulder equally.
+			vec3 fitted = clamp(color * (2.51 * color + 0.03) /
+				(color * (2.43 * color + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+			color = mix(shoulder, fitted, 0.5);
+		}
+	} else if (curve == 3) {
+		// Khronos PBR Neutral. Compress highlights around the peak to retain hue.
+		float minimum = min(color.r, min(color.g, color.b));
+		color -= minimum < 0.08 ? minimum - 6.25 * minimum * minimum : 0.04;
+		float peak = max(color.r, max(color.g, color.b));
+		if (peak >= 0.76) {
+			float mapped_peak = 1.0 - 0.24 * 0.24 / (peak - 0.52);
+			color *= mapped_peak / peak;
+			float whiten = 1.0 - 1.0 / (1.0 + 0.15 * (peak - mapped_peak));
+			color = mix(color, vec3(mapped_peak), whiten);
+		}
+	}
+	return pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+}
 void main() {
 	ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
 #ifdef NWN_TONE
@@ -72,8 +106,11 @@ void main() {
 	// optional stock postprocess program is bypassed.
 	int output_flags = int(params.values.w);
 	bool reduce_flash = (output_flags & 2) != 0;
+	bool retail = params.values.y > 0.0;
+	int curve = (output_flags >> 2) & 3;
 	if ((output_flags & 1) != 0) {
-		vec3 display = reduce_flash ? soften_flash(value.rgb) : value.rgb;
+		vec3 display = grade_scene_color(value.rgb, params.values.y, curve);
+		if (reduce_flash) display = soften_flash(display);
 #ifdef NWN_LDR_SCENE
 		if (reduce_flash) imageStore(color_image, pixel, vec4(display, value.a));
 #else
@@ -81,7 +118,7 @@ void main() {
 #endif
 		return;
 	}
-	vec3 display=params.values.y>0.5?value.rgb:to_display(max(value.rgb,vec3(0.0)));
+	vec3 display=retail?value.rgb:to_display(max(value.rgb,vec3(0.0)));
 	// Keep the original power operator, including its driver boundary at 0^0.
 	vec3 adjusted=display;
 #ifdef NWN_TONE
@@ -96,13 +133,15 @@ void main() {
 		value.a=toon_color.a;
 	}
 #endif
+	if(retail)adjusted=grade_scene_color(adjusted,params.values.y,curve);
 	if((flags&4)!=0)adjusted=nwn_contrast(adjusted);
 	if((flags&8)!=0)adjusted=nwn_vibrance(adjusted);
 	if((flags&16)!=0)adjusted=pow(adjusted,vec3(params.values.x/2.2));
 #else
+	if(retail)adjusted=grade_scene_color(adjusted,params.values.y,curve);
 	adjusted=pow(adjusted,vec3(params.values.x/2.2));
 #endif
-	if(params.values.y>0.5)adjusted=retail_tonemap(adjusted);
+	if(retail && curve==0)adjusted=retail_tonemap(adjusted);
 	if (reduce_flash) adjusted = soften_flash(adjusted);
 #ifdef NWN_LDR_SCENE
 	// The same image's sRGB presentation view supplies the linear sample.
@@ -115,6 +154,8 @@ void main() {
 var state_lock:=Mutex.new()
 var gamma_value:=NEUTRAL
 var surface_output:=false
+var _scene_exposure := 1.0
+var _tone_curve := 0
 var _reduced_flashes:=false
 var closed:=false
 var failure:=""
@@ -185,6 +226,14 @@ func set_surface_output(value: bool) -> void:
 	if value and active:
 		_schedule_prewarm(false)
 		_schedule_prewarm(true)
+func set_tone_mapping(exposure: float, mode: String) -> void:
+	var curve := TONE_CURVES.find(mode)
+	if not is_finite(exposure) or curve < 0: return
+	state_lock.lock()
+	_scene_exposure = clampf(exposure, 0.25, 4.0)
+	_tone_curve = curve
+	state_lock.unlock()
+
 func set_reduced_flashes(value: bool) -> void:
 	state_lock.lock()
 	_reduced_flashes = value
@@ -478,6 +527,8 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	state_lock.lock()
 	var value := gamma_value
 	var retail := surface_output
+	var exposure := _scene_exposure
+	var curve := _tone_curve
 	var reduce_flash := _reduced_flashes
 	var frame := post_frame
 	var options := post_options.duplicate()
@@ -517,9 +568,12 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			uploaded_frame=bytes
 			midpoint_result_mask=-1
 			state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
-	# Pack both final-color controls into the existing push-constant slot.
+	# Positive exposure also identifies the native carrier. Leave LDR frames
+	# linear-to-display equivalent while the viewport switches its target.
+	var carrier_exposure := (1.0 if ldr else exposure) if retail else 0.0
 	var output_flags := (1 if transfer_only else 0) | (2 if reduce_flash else 0)
-	var push:=PackedFloat32Array([value,1.0 if retail else 0.0,float(mask),float(output_flags)]).to_byte_array()
+	if retail and not ldr: output_flags |= curve << 2
+	var push:=PackedFloat32Array([value,carrier_exposure,float(mask),float(output_flags)]).to_byte_array()
 	var program_kind:="tone" if tonal else "gamma"
 	var program: RID=ldr_programs[program_kind].shader if ldr else (tone_shader if tonal else shader)
 	for view in buffers.get_view_count():
@@ -539,7 +593,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 				spatial = false
 			else:
 				var inverse := scene.get_view_projection(view).inverse()
-				var spatial_push := PackedFloat32Array([value,1.0,float(mask),float(output_flags),
+				var spatial_push := PackedFloat32Array([value,carrier_exposure,float(mask),float(output_flags),
 					inverse.z.z,inverse.w.z,inverse.z.w,inverse.w.w,
 					frame[15],frame[16],0.0,0.0,
 					options.get("toon_depth",0.0),options.get("toon_color",0.0),options.get("toon_hardness",0.0),0.0])
@@ -587,6 +641,7 @@ func snapshot() -> Dictionary:
 	state_lock.lock()
 	var result:={"gamma":gamma_value,"retail_surface_output":surface_output,"enabled":_active_locked(),"reduced_flashes":_reduced_flashes,"failure":failure,"passes":passes,"closed":closed,"postprocess":post_options.duplicate(),"postprocess_revision":post_revision,"postprocess_waiting":not post_options.is_empty() and post_frame.is_empty(),"postprocess_lights":int(post_frame[3]) if not post_frame.is_empty() else 0,"midpoint_passes":midpoint_passes,"midpoint_uploads":midpoint_uploads}
 	result.postprocess_passes=postprocess_passes
+	result.tone_mapping = {"exposure":_scene_exposure, "mode":TONE_CURVES[_tone_curve]}
 	result.ldr_failure=ldr_failure
 	if depth_of_field_ready: result.depth_of_field={"requested":not depth_of_field_packet.is_empty(),"passes":depth_of_field_passes}
 	if not spatial_failure.is_empty(): result.spatial_failure = spatial_failure

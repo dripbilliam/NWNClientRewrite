@@ -107,7 +107,8 @@ async function build() {
  const engineHome = runtimeName === 'verified-native' ? 'runtime/godot-client/.tools/native-core' : 'runtime/engine';
  if (runtimeName === 'verified-native') {
   copy(runtime.executable, engineHome + '/Godot_native_core_e_win64.exe');
-  copy(path.join(project, 'tools', 'accepted-core-e-movement.json'), 'runtime/godot-client/tools/accepted-core-e-movement.json');
+  const descriptor = runtime.selectionEvidence.referenceEngineDescriptor.relative;
+  copy(path.join(project, descriptor), 'runtime/godot-client/' + descriptor);
   const stagedProject = path.join(bundle, 'runtime', 'godot-client');
   const stagedRuntime = await selectPerformanceRuntime(stagedProject, runtimeName);
   if (stagedRuntime.executableSha256 !== runtime.executableSha256 ||

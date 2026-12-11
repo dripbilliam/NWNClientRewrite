@@ -1,6 +1,7 @@
 extends "res://systems/native_data/menu_definition.gd"
 
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
+const RenderSettings = preload("res://systems/native_render_settings.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
 const ClientOptionsLayout = preload("res://systems/native_data/client_options_layout.gd")
 const ChatPreferences = preload("res://systems/native_data/chat_preferences.gd")
@@ -61,6 +62,8 @@ const DEFAULTS := {
 	"language_override": 0,
 	"show_pregenerated": CharacterPreferences.DEFAULT,
 	"gamma": GammaPreference.DEFAULT,
+	"exposure": RenderSettings.EXPOSURE_DEFAULT,
+	"tone_mapping_mode": 0,
 	"tooltip_delay": TooltipPreferences.DEFAULT_USEC,
 	"tooltip_doubletap": TooltipPreferences.Highlight.DEFAULT_MS,
 	"ui_scale_unconstrained": false,
@@ -79,7 +82,10 @@ const DEFAULTS := {
 	"stock_shiny_water": true,
 	"weather_surfaces_enabled": false,
 	"weather_surfaces_low_cost": false,
-	"stock_enhanced_lighting": true,
+	"atmosphere_enabled": false,
+	"atmosphere_density": RenderSettings.ATMOSPHERE_DEFAULT_DENSITY,
+	"atmosphere_torch_dust_density": RenderSettings.ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY,
+	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
 	"stock_grass_mode": Grass.DEFAULT_MODE,
 	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,
 	"stock_grass_sorted": Grass.DEFAULT_SORTED,
@@ -288,15 +294,15 @@ static func pages() -> Array:
 			]), "VSync Mode"),
 			setting("graphics.gamma", bounded_row("Gamma", "gamma",
 				GammaPreference.MINIMUM, GammaPreference.MAXIMUM, GammaPreference.STEP)),
+			setting("graphics.exposure.value", bounded_row("Exposure", "exposure",
+				RenderSettings.EXPOSURE_MIN, RenderSettings.EXPOSURE_MAX, 0.01), "Exposure", "Graphics"),
+			setting("graphics.tonemap.mode", edit_row("Tone mapping",
+				choice("tone_mapping_mode", RenderSettings.TONE_MAPPING_LABELS)), "Tone mapping", "Graphics"),
 			control("label", "texture_animations_group", {"text": "Textures"}),
 			setting("graphics.texture-animations.enabled", edit_row("Enable Texture Animations(water,lava,etc.)",
 				check("texture_animations", ""), "texture_animations_caption"),
 				"Enable Texture Animations(water,lava,etc.)", "Textures"),
 			label("Lighting"),
-			setting("graphics.lighting.enhanced", control("column", "", {}, [
-				edit_row("Enhanced Lighting", check("stock_enhanced_lighting", ""), "stock_enhanced_lighting_caption"),
-				control("label", "stock_enhanced_lighting_capability", {"autowrap_mode": TextServer.AUTOWRAP_WORD_SMART})
-			]), "Enhanced Lighting", "Lighting"),
 			setting("graphics.lighting.max-lights", edit_row("Lighting Max Lights",
 				choice("maximum_dynamic_lights", LightPolicy.MAXIMUM_LIGHT_CHOICES.map(func(value: int): return [str(value), value]))),
 				"Lighting Max Lights", "Lighting"),

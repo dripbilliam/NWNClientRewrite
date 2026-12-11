@@ -19,6 +19,7 @@ var error:=""
 var waiting_frames:=0
 var bloom_profile := BloomProfile.UNRESOLVED
 var bloom_requested := true
+var tone_mapping_active := false
 var _reduced_flashes := false
 var bloom_effect: Bloom
 var bloom_camera: Camera3D
@@ -281,6 +282,11 @@ func set_stock_hdr_bloom_requested(value: bool) -> void:
 	bloom_requested = value
 	apply_stock_hdr_bloom()
 
+func set_tone_mapping_active(value: bool) -> void:
+	if value == tone_mapping_active: return
+	tone_mapping_active = value
+	apply_stock_hdr_bloom()
+
 func stock_hdr_bloom_effect(world_id: int, generation: int, camera: Camera3D) -> Bloom:
 	if (not bloom_requested or bloom_profile != BloomProfile.VERIFIED or not is_instance_valid(bloom_effect)
 		or not bloom_effect.enabled or bloom_camera != camera or not is_instance_valid(camera)
@@ -314,7 +320,7 @@ func apply_stock_hdr_bloom() -> void:
 		bloom_effect = Bloom.new()
 		bloom_effect.set_reduced_flashes(_reduced_flashes)
 		CameraEffects.install(camera, bloom_effect)
-	var use_ldr := not bloom_requested
+	var use_ldr := not bloom_requested and not tone_mapping_active
 	if bloom_ldr_requested != use_ldr:
 		bloom_ldr_requested = use_ldr
 		RenderingServer.call(SET_LDR_TARGET, viewport.get_viewport_rid(), bloom_ldr_requested)

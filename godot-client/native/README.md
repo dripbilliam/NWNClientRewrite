@@ -39,7 +39,7 @@ Build manifests identify source, API/header, compiler, engine, and resulting DLL
 
 [client-runtime-lock.json](../client-runtime-lock.json) defines the reproducible Standard engine recipe. [runtime-lock.json](../runtime-lock.json) pins the official editor/API input. The accepted Core E executable is a separate custom build checked by [native-performance-runtime.cjs](../tools/native-performance-runtime.cjs).
 
-Ordinary gameplay requires the **exact accepted Core E engine/movement DLL pair** in [accepted-core-e-movement.json](../tools/accepted-core-e-movement.json). A rebuilt DLL requires a matching runtime and new acceptance record. Keep existing proof hashes unchanged; use the prepared accepted bundle or explicit Standard route while developing a replacement.
+Ordinary gameplay requires the **exact accepted Core E engine/movement DLL pair** in [the current bundle pin](../tools/accepted-core-e-torch-dust.json). A rebuilt DLL requires a matching runtime and new acceptance record. Keep existing proof hashes unchanged; use the prepared accepted bundle or explicit Standard route while developing a replacement.
 
 Do not rebuild shared outputs beneath a running retained client. Both primary GDExtensions declare `reloadable = false`. Keep ABI compatibility, registration, engine features, runtime identity, and actual world-owner observations separate.
 

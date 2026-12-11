@@ -31,6 +31,8 @@ var stock_general_work: GeneralWorkQueue
 var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
+const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere.gd")
+var _atmosphere: NativeAtmosphere
 var session_telemetry: SessionTelemetry
 var graphics_statistics: GraphicsStatistics
 var screenshot_canvas_visibility: Dictionary = {}
@@ -264,6 +266,7 @@ func configure_area_environment() -> void:
 		render_settings.set_weather_surfaces_available(available)
 		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
 		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
+		apply_atmosphere()
 	# The stock area object keeps its threshold baseline when replacing its
 	# physical scene. The session owns that baseline across area generations.
 	if _stock_shadow_projection_history == null:
@@ -302,7 +305,6 @@ func configure_stock_legacy_lighting_profile(source, installed: bool = false) ->
 	_stock_legacy_lighting_catalog_supported=available
 	if is_instance_valid(_stock_legacy_lighting) and (not available or not is_instance_valid(world) or source!=world.catalog):
 		close_stock_legacy_lighting_world()
-	refresh_stock_legacy_lighting_preferences()
 
 func prepare_stock_legacy_lighting_world() -> void:
 	close_stock_legacy_lighting_world()
@@ -310,26 +312,8 @@ func prepare_stock_legacy_lighting_world() -> void:
 		or not world.get_meta("native_enhanced_lighting",false) or not world.get_meta("native_surface_output",false):return
 	_stock_legacy_lighting=StockLegacyLighting.new()
 	world.add_child(_stock_legacy_lighting)
-	_stock_legacy_lighting.state_changed.connect(refresh_stock_legacy_lighting_preferences)
-	_stock_legacy_lighting.watch(world,render_settings.stock_enhanced_lighting,_stock_second_story_scene)
-	refresh_stock_legacy_lighting_preferences()
-
-func set_stock_enhanced_lighting(value: bool) -> void:
-	if is_instance_valid(_stock_legacy_lighting):_stock_legacy_lighting.request(value)
-	refresh_stock_legacy_lighting_preferences()
-
-func refresh_stock_legacy_lighting_preferences() -> void:
-	if not is_instance_valid(render_settings):return
-	var status: String
-	if not _stock_legacy_lighting_catalog_supported:
-		status="Requires the source-matched legacy lighting renderer."
-	elif not is_instance_valid(_stock_legacy_lighting):
-		status="Off applies when the active area's legacy lighting is supported."
-	elif not _stock_legacy_lighting.reason.is_empty():
-		status=_stock_legacy_lighting.reason+" Enhanced Lighting remains active."
-	elif not render_settings.stock_enhanced_lighting and _stock_legacy_lighting.effective:
-		status="Waiting for current legacy lighting."
-	render_settings.set_stock_enhanced_lighting_availability(_stock_legacy_lighting_catalog_supported,status)
+	# Normal gameplay always uses Enhanced Lighting, including with old saved options.
+	_stock_legacy_lighting.watch(world,true,_stock_second_story_scene)
 
 func close_stock_legacy_lighting_world() -> void:
 	if not is_instance_valid(_stock_legacy_lighting):return
@@ -448,6 +432,28 @@ func refresh_stock_hdr_bloom_availability() -> void:
 	native_output.set_stock_hdr_bloom_requested(render_settings.postprocess_preferences.hdr_bloom_enabled)
 	render_settings.stock_values_changed.emit()
 
+func apply_atmosphere() -> void:
+	if (not is_instance_valid(environment) or not is_instance_valid(world) or world.closed or world.retiring
+			or not render_settings.atmosphere_available or not render_settings.atmosphere_enabled
+			or (render_settings.atmosphere_density <= 0.0 and render_settings.atmosphere_torch_dust_density == 0)):
+		close_atmosphere()
+		return
+	if is_instance_valid(_atmosphere) and _atmosphere.get_parent() != environment:
+		close_atmosphere()
+	if not is_instance_valid(_atmosphere):
+		_atmosphere = NativeAtmosphere.new()
+		_atmosphere.configure(environment)
+		environment.add_child(_atmosphere)
+	_atmosphere.set_quality(render_settings.atmosphere_density, render_settings.atmosphere_distance,
+		render_settings.atmosphere_torch_dust_density)
+
+func close_atmosphere() -> void:
+	if not is_instance_valid(_atmosphere):
+		return
+	_atmosphere.close()
+	_atmosphere.queue_free()
+	_atmosphere = null
+
 func apply_weather_surfaces(enabled: bool) -> void:
 	if is_instance_valid(environment):
 		environment.set_weather_surfaces_enabled(enabled and render_settings.weather_surfaces_available)
@@ -458,11 +464,23 @@ func apply_weather_surfaces_quality(low_cost: bool) -> void:
 		if is_instance_valid(group):
 			group.set_weather_surfaces_low_cost(low_cost)
 
+func apply_tone_mapping() -> void:
+	var available: bool = is_instance_valid(native_output) and native_output.stock_hdr_bloom_viewport_supported(
+		root, native_output_settings.get("enabled", false))
+	render_settings.set_tone_mapping_available(available)
+	var values: Dictionary = render_settings.tone_mapping_preferences() if available else {"exposure":1.0, "mode":"original"}
+	gamma_controller.effect.set_tone_mapping(values.exposure, values.mode)
+	if is_instance_valid(native_output):
+		native_output.set_tone_mapping_active(values.exposure != 1.0 or values.mode != "original")
+
 func bind_stock_hdr_bloom_option_events() -> void:
 	stock_options.visibility_changed.connect(func():
-		if stock_options.visible: refresh_stock_hdr_bloom_availability())
+		if stock_options.visible:
+			refresh_stock_hdr_bloom_availability()
+			apply_tone_mapping())
 	if is_instance_valid(window_settings):
 		window_settings.changed.connect(refresh_stock_hdr_bloom_availability)
+		window_settings.changed.connect(apply_tone_mapping)
 
 func stock_ambient_occlusion_order_ready() -> bool:
 	return is_instance_valid(native_output) and is_instance_valid(world) and not world.closed and not world.retiring \
@@ -992,6 +1010,7 @@ func _configure_native_scene_visibility() -> void:
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
 		environment.set_weather_surfaces_enabled(false)
+		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
 	if (is_instance_valid(native_output) and native_output.StockAmbientOcclusion.managed_backend()
@@ -1656,9 +1675,10 @@ func run() -> void:
 	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
 	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
 	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
+	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
+	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	_stock_legacy_lighting_runtime_supported=render_pool.native_surface_output and stock_shader_quality_profile_supported() \
 		and StockLegacyLighting.runtime_supported()
-	render_settings.stock_enhanced_lighting_changed.connect(set_stock_enhanced_lighting)
 	render_pool.stock_shader_quality_availability_changed.connect(render_settings.set_shader_quality_available)
 	render_settings.set_local_server_options_editable(args.get("offline-replay", "") != "true")
 	render_settings.configure_stock_plt_shaders()
@@ -1683,6 +1703,8 @@ func run() -> void:
 			gamma_controller.depth_of_field_inputs = stock_depth_of_field_frame
 		refresh_stock_hdr_bloom_availability()
 		refresh_stock_ambient_occlusion_availability()
+		render_settings.tone_mapping_changed.connect(apply_tone_mapping)
+		apply_tone_mapping()
 		render_settings.postprocess_preferences_changed.connect(apply_stock_postprocess)
 		apply_stock_postprocess()
 	var installed_sources: Dictionary=ticket.get("preworkSources",{})
@@ -2767,7 +2789,6 @@ func reset_session() -> void:
 	KeyholeShader.reset()
 	close_stock_legacy_lighting_world()
 	_stock_legacy_lighting_catalog_supported=_stock_legacy_lighting_installed
-	refresh_stock_legacy_lighting_preferences()
 	if is_instance_valid(native_output) and is_instance_valid(render_settings):
 		native_output.clear_stock_hdr_bloom(true)
 		refresh_stock_hdr_bloom_availability()

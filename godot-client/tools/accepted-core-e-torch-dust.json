@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "kind": "core-e-movement-with-torch-dust",
+  "engineSha256": "753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b",
+  "engineBytes": 90976256,
+  "nativeKernelSha256": "984a580303e9a50ee99fbe3beff21a6a52368b8ed270af5b5c88138b3129f4d2",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "file": ".tools/native-core/accepted-core-e.json",
+    "sha256": "29b1c6adcdecb11eebc859730c770e879a108279dfaaf60792e4c11c00add78a"
+  },
+  "nativeBuild": {
+    "file": ".cache/native-kernel/build-manifest.json",
+    "sha256": "4c9c469f80131a3dc79047701024ddd39ab193d027ee24abb0e2647c509a3ff6",
+    "sourceCount": 68
+  },
+  "movementReference": {
+    "file": "tools/accepted-core-e-movement.json",
+    "sha256": "16ed022ff4bfa4c786a553c4292b1cb8ac7c5b1c107f8d0c7705b018c5b393fb"
+  },
+  "torchDust": {
+    "upstreamCommit": "f95ec922b75d9b34d6577016e6deb6f0a8e84281",
+    "nativeChecks": 25,
+    "priorMovementTimingAppliesToReferenceBundleOnly": true
+  }
+}
