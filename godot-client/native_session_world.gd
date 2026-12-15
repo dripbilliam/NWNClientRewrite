@@ -269,7 +269,6 @@ func configure_area_environment() -> void:
 		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
 		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
 		apply_atmosphere()
-		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality)
 		apply_forward_shadow_tuning()
 		apply_flexible_mesh_wind()
 		apply_material_detail(render_settings.material_detail)
@@ -539,19 +538,6 @@ func close_atmosphere() -> void:
 	_atmosphere.close()
 	_atmosphere.queue_free()
 	_atmosphere = null
-
-func apply_volumetric_lighting_quality(value: int) -> void:
-	if not is_instance_valid(world) or world.closed or world.retiring:
-		return
-	var group: Node
-	if world.has_meta("native_particle_stream_group"):
-		group = world.get_meta("native_particle_stream_group")
-	var available: bool = (render_pool.weather_surface_supported and is_instance_valid(group)
-		and group.supports_volumetric_lighting())
-	render_settings.set_volumetric_lighting_available(available)
-	if available:
-		group.set_volumetric_lighting_quality(value)
-		group.set_volumetric_lamp_glow(render_settings.volumetric_lamp_glow)
 
 func apply_weather_surfaces(enabled: bool) -> void:
 	if is_instance_valid(environment):
@@ -1142,8 +1128,6 @@ func _configure_native_scene_visibility() -> void:
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
 		environment.set_weather_surfaces_enabled(false)
-		if is_instance_valid(render_settings):
-			render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
 		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
@@ -1830,10 +1814,6 @@ func run() -> void:
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
-	render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
-	render_settings.volumetric_lighting_quality_changed.connect(apply_volumetric_lighting_quality)
-	render_settings.volumetric_lamp_glow_changed.connect(func(_value: float) -> void:
-		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality))
 	_stock_legacy_lighting_runtime_supported=render_pool.native_surface_output and stock_shader_quality_profile_supported() \
 		and StockLegacyLighting.runtime_supported()
 	render_pool.stock_shader_quality_availability_changed.connect(render_settings.set_shader_quality_available)

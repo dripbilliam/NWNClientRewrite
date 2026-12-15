@@ -1,8 +1,6 @@
 extends RefCounted
 # Rain-only volume from CX's cx_vfrain.glsl and cx_vfogsum_cs.glsl.
-# The rain-only path integrates each column directly and has no medium
-# texture, since it carries no lamp grid, temporal light or fog wall.
-const ShadowedVolume = preload("res://systems/native_render/cx_shadowed_volume.gd")
+# Integrate rain directly along each column of the weather grid.
 const GRID:=Vector3i(96,54,48)
 const UNIFORM_BYTES:=256
 const SAMPLE=preload("res://systems/native_render/cx_rain_haze_sample.gdshaderinc")
@@ -78,33 +76,23 @@ void main(){
 const COMPOSITE:="""
 layout(set=0,binding=1) uniform sampler2D scene_depth;
 layout(set=0,binding=2) uniform sampler3D volume;
-layout(set=0,binding=3) uniform sampler3D rain_volume;
 layout(location=0) out vec4 color;
 void main(){
  ivec2 size=textureSize(scene_depth,0);
  ivec2 p=min(ivec2(gl_FragCoord.xy),size-ivec2(1));
  float d=texelFetch(scene_depth,p,0).r;
  vec2 uv=gl_FragCoord.xy/vec2(size);
- if(d<=0.0){
-  // Empty pixels may still show weather. Scene lights require a receiver.
-  if(fog.depth.w<=0.0)discard;
-  vec4 rain=cx_rain_haze_at(rain_volume,uv,fog.depth.y,fog.depth.x,1.0/fog.depth.z);
-  if(rain.a>=1.0)discard;
-  color=cx_rain_haze_display(rain);
-  return;
+ float depth=fog.depth.y;
+ if(d>0.0){
+  mat4 proj=fog.projection;
+  depth=(d*proj[3][3]-proj[3][2])/(d*proj[2][3]-proj[2][2]);
  }
- mat4 proj=fog.projection;
- float depth=(d*proj[3][3]-proj[3][2])/(d*proj[2][3]-proj[2][2]);
  vec4 haze=cx_rain_haze_at(volume,uv,depth,fog.depth.x,1.0/fog.depth.z);
  if(haze.a>=1.0)discard;
  color=cx_rain_haze_display(haze);
 }
 """
 
-var alloy_resolve := preload("res://systems/native_render/cx_alloy_fog_resolve.gd").new()
-var alloy_fog_composited := false
-var surface_texture: Texture3DRD
-var volume_terms := Vector4.ZERO
 var compute_shader:=RID()
 var render_shader:=RID()
 var compute_pipeline:=RID()
@@ -115,10 +103,7 @@ var integrate_set:=RID()
 var composite_set:=RID()
 var bound_roof:=RID()
 var bound_depth:=RID()
-var bound_composite_volume := RID()
-var composited_volume := RID()
 var uploaded_view := PackedByteArray()
-var shadowed_volume: ShadowedVolume
 var pipelines: Dictionary={}
 var previous:=PackedByteArray()
 var cover_bake:=-1
@@ -185,16 +170,16 @@ func _pipeline(rd: RenderingDevice,format: int,samples: int) -> RID:
 	return pipeline
 
 func _view_bytes(depth: Vector3, projection: Projection, camera: Transform3D, weather: Dictionary,
-		cover: Dictionary, sunlight: Vector3, shadowed := false, medium: Dictionary = {}) -> PackedByteArray:
+		cover: Dictionary, sunlight: Vector3) -> PackedByteArray:
 	var packed := PackedFloat32Array()
 	var roof_matrix: Projection = cover.get("matrix", Projection(Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO))
 	for matrix: Projection in [projection, Projection(camera), roof_matrix]:
 		for column: Vector4 in [matrix.x, matrix.y, matrix.z, matrix.w]:
 			packed.append_array(PackedFloat32Array([column.x, column.y, column.z, column.w]))
-	var ambient: Vector3 = medium.get("ambient", weather.get("veil_ambient", weather.get("ambient", Vector3.ZERO)))
-	var share: Vector4 = medium.get("sun_share", weather.get("veil_sun", Vector4.ZERO))
+	var ambient: Vector3 = weather.get("veil_ambient", weather.get("ambient", Vector3.ZERO))
+	var share: Vector4 = weather.get("veil_sun", Vector4.ZERO)
 	packed.append_array(PackedFloat32Array([depth.x, depth.y, depth.z, weather.get("density", 0.0),
-		ambient.x, ambient.y, ambient.z, 1.0 if shadowed else 0.0, sunlight.x, sunlight.y, sunlight.z, 0.0,
+		ambient.x, ambient.y, ambient.z, 0.0, sunlight.x, sunlight.y, sunlight.z, 0.0,
 		share.x, share.y, share.z, share.w]))
 	return packed.to_byte_array()
 
@@ -232,46 +217,8 @@ func _upload_view(rd: RenderingDevice, bytes: PackedByteArray) -> bool:
 	uploaded_view = bytes
 	return true
 
-# Alloy VkFogPass, before material lighting. The sum stays resident for the
-# main view, transparent fragments, sky and the native particle pass.
-func build_volume(rd: RenderingDevice, viewport: Vector2i, depth_buffer: RID, projection: Projection,
-		camera: Transform3D, weather: Dictionary, cover: Dictionary, shadowed: Dictionary) -> bool:
-	alloy_fog_composited = false
-	composited_volume = RID()
-	var far_z := projection.w.z / projection.z.z
-	if not error.is_empty() or not depth_buffer.is_valid() or not is_finite(far_z) or far_z <= 0.0:
-		idle_shadowed_volume(rd, false)
-		return false
-	if not compute_pipeline.is_valid() and not _initialize(rd):
-		if error.is_empty(): error = "Atmosphere volume creation failed"
-		return false
-	var origin: Vector3 = shadowed.origin
-	var near_z := maxf(1.0, camera.origin.distance_to(origin) / 25.0) if origin.is_finite() else 1.0
-	far_z = maxf(far_z, near_z * 2.0)
-	var view_depth := Vector3(near_z, far_z, log(far_z / near_z))
-	var roof: RID = cover.get("depth", depth_buffer)
-	if shadowed_volume == null:
-		shadowed_volume = ShadowedVolume.new()
-	var bytes := _view_bytes(view_depth, projection, camera, weather, cover, shadowed.sun_direction, true, shadowed.fog_state)
-	if not _upload_view(rd, bytes): return false
-	shadowed.rain = float(weather.get("density", 0.0))
-	shadowed.viewport = viewport
-	var grid: Vector3i = ShadowedVolume.GRIDS[shadowed.quality - 1]
-	if surface_texture != null and surface_texture.get_depth() != grid.z:
-		_drop_texture()
-	if not shadowed_volume.render(rd, HEADER, sampler, parameters, roof, projection, camera, view_depth, shadowed, shadowed.rain > 0.0):
-		return false
-	if surface_texture == null:
-		surface_texture = Texture3DRD.new()
-		surface_texture.texture_rd_rid = shadowed_volume.volume
-	volume_terms = Vector4(1.0, grid.z, near_z, 1.0 / view_depth.z)
-	composited_volume = shadowed_volume.volume
-	alloy_fog_composited = true
-	return true
-
 func draw_rain(rd: RenderingDevice, target: Dictionary, depth_buffer: RID, projection: Projection,
 		camera: Transform3D, weather: Dictionary, cover: Dictionary) -> Vector4:
-	composited_volume = RID()
 	if not error.is_empty() or not depth_buffer.is_valid(): return Vector4.ZERO
 	var far_z := projection.w.z / projection.z.z
 	if not is_finite(far_z) or far_z <= 10.0: return Vector4.ZERO
@@ -281,18 +228,15 @@ func draw_rain(rd: RenderingDevice, target: Dictionary, depth_buffer: RID, proje
 	var bytes := _view_bytes(view_depth, projection, camera, weather, cover, weather.get("sun_direction", Vector3.ZERO))
 	if not _upload_view(rd, bytes) or not _integrate_rain(rd, roof, cover.get("bakes", 0), bytes):
 		return Vector4.ZERO
-	composited_volume = volume
-	if bound_depth != depth_buffer or bound_composite_volume != composited_volume or not rd.uniform_set_is_valid(composite_set):
+	if bound_depth != depth_buffer or not rd.uniform_set_is_valid(composite_set):
 		if rd.uniform_set_is_valid(composite_set):
 			rd.free_rid(composite_set)
 		composite_set = rd.uniform_set_create([
 			_binding(RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, 0, parameters),
 			_binding(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, depth_buffer),
-			_binding(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, composited_volume),
-			_binding(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, volume),
+			_binding(RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, volume),
 		], render_shader, 0)
 		bound_depth = depth_buffer
-		bound_composite_volume = composited_volume
 	var pipeline := _pipeline(rd, rd.framebuffer_get_format(target.rid), target.samples)
 	if not pipeline.is_valid() or not composite_set.is_valid():
 		error = "Atmosphere composite binding failed"
@@ -304,35 +248,7 @@ func draw_rain(rd: RenderingDevice, target: Dictionary, depth_buffer: RID, proje
 	rd.draw_list_end()
 	return Vector4(1.0 / target.size.x, 1.0 / target.size.y, view_depth.x, 1.0 / view_depth.z)
 
-func _drop_texture() -> void:
-	if surface_texture != null:
-		surface_texture.texture_rd_rid = RID()
-		surface_texture = null
-	volume_terms = Vector4.ZERO
-
-func shadowed_status() -> Dictionary:
-	if shadowed_volume == null:
-		return {}
-	return {"builds": shadowed_volume.builds, "directional": shadowed_volume.directional,
-		"point_lights": shadowed_volume.light_count, "shadow_lights": shadowed_volume.shadow_count,
-		"full_fog": alloy_fog_composited,
-		"error": shadowed_volume.error if not shadowed_volume.error.is_empty() else alloy_resolve.error}
-
-func idle_shadowed_volume(rd: RenderingDevice, release_resources: bool) -> void:
-	alloy_fog_composited = false
-	if shadowed_volume == null:
-		return
-	if release_resources:
-		_drop_texture()
-		shadowed_volume.release(rd)
-		alloy_resolve.release(rd)
-		shadowed_volume = null
-	else:
-		shadowed_volume.invalidate_history()
-
-
 func release(rd: RenderingDevice) -> void:
-	idle_shadowed_volume(rd, true)
 	if rd.uniform_set_is_valid(integrate_set): rd.free_rid(integrate_set)
 	if rd.uniform_set_is_valid(composite_set): rd.free_rid(composite_set)
 	for pipeline in pipelines.values(): rd.free_rid(pipeline)

@@ -7,7 +7,6 @@ const SOURCE_HASHES := {
 	"inc_standard": "ba71b3946a52552078db408e4949075f548f4cfc40ea29a89aba138d85545148",
 }
 const FOG_INPUTS := """
-#include "res://systems/native_render/cx_fog_surface.gdshaderinc"
 global uniform vec3 nwn_native_fog_color;
 global uniform vec3 nwn_native_fog_params;
 varying float stock_baked_fog;
@@ -58,4 +57,4 @@ static func surface_shader(code: String) -> String:
 	# GammaCorrection off, the final mix is already in native display space.
 	# NativeSurfaceOutput carries those values unchanged to final Gamma.
 	return code.replace(VERTEX, FOG_INPUTS + VERTEX + FOG_VERTEX).replace(LINEAR_OUTPUT,
-		"ALBEDO=nwn_vfog.x>0.0 ? CxFogDisplay(result,CxVFogAt(SCREEN_UV,-VERTEX.z)) : mix(result,nwn_native_fog_color,clamp(stock_baked_fog,0.0,1.0));")
+		"ALBEDO=mix(result,nwn_native_fog_color,clamp(stock_baked_fog,0.0,1.0));")

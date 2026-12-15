@@ -2,26 +2,7 @@ extends CompositorEffect
 # Shared native particle raster pass.
 # Native owns simulation packets, draw ranges, buffers and material caches.
 const CameraEffects=preload("res://systems/native_render/camera_effects.gd")
-const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
 
-# Godot schedules each callback at one render boundary. Keep a single owner of
-# the camera state, light snapshot, integrated texture and resource retirement.
-class VolumeStage extends CompositorEffect:
-	var stream: WeakRef
-	func _init(owner: CompositorEffect, sky: bool) -> void:
-		stream = weakref(owner)
-		effect_callback_type = EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT if sky else EFFECT_CALLBACK_TYPE_PRE_OPAQUE
-		access_resolved_color = sky
-		access_resolved_depth = sky
-	func _render_callback(stage: int, data: RenderData) -> void:
-		var owner = stream.get_ref()
-		if owner != null: owner.render_volume_stage(stage, data)
-
-var volume_build: VolumeStage
-var volume_sky: VolumeStage
-var published_volume: Texture3DRD
-var published_quality := 0
-var published_terms := Vector4.ZERO
 var state_lock:=Mutex.new()
 var native: RefCounted
 var rd: RenderingDevice
@@ -45,12 +26,6 @@ var omni_shadow_atlas_available:=false
 var precipitation_draws:=0
 var cover_bakes:=0
 var haze_builds:=0
-var volumetric_lighting_quality := 0
-var volumetric_lights := PackedByteArray()
-var volumetric_sun_direction := Vector3.ZERO
-var volumetric_fog_state := {}
-var volumetric_origin := Vector3.INF
-var volumetric_status := {}
 const COPY_DEPTH: String = """#version 450
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0) uniform sampler2D scene_depth;
@@ -72,8 +47,6 @@ func configure(value: RefCounted,cx: bool=false) -> void:
 		omni_shadow_atlas_available=ClassDB.class_exists("NwnParticleShadowAtlas")
 		precipitation=preload("res://systems/native_render/cx_precipitation.gd").new()
 		rain_haze=preload("res://systems/native_render/cx_rain_haze.gd").new()
-		volume_build = VolumeStage.new(self, false)
-		volume_sky = VolumeStage.new(self, true)
 	state_lock.unlock()
 func arm_loading_pipeline(armed: bool, _keepalive: RefCounted) -> void:
 	loading_pipeline_armed = armed and not loading_pipeline_finished
@@ -82,39 +55,6 @@ func set_weather(value: Dictionary,cover: CompositorEffect=null) -> void:
 	weather=value
 	weather_cover=cover
 	state_lock.unlock()
-func publish_volume(world: Node, camera: Camera3D) -> void:
-	state_lock.lock()
-	var usable: bool = published_quality > 0 and published_quality == volumetric_lighting_quality and (
-		volumetric_fog_state.get("enabled", false) or float(volumetric_fog_state.get("haze", 0.0)) > 0.0)
-	var texture := published_volume if usable else null
-	var terms := published_terms if usable else Vector4.ZERO
-	var origin := volumetric_origin
-	state_lock.unlock()
-	if usable:
-		# Geometry samples the current frame's sum using the same log-depth grid.
-		terms.z = maxf(1.0, camera.global_position.distance_to(origin) / 25.0) if origin.is_finite() else 1.0
-		terms.w = 1.0 / log(maxf(camera.far / terms.z, 2.0))
-	SurfaceState.publish_volume(world, texture, terms)
-
-func set_volumetric_lighting_quality(value: int) -> void:
-	state_lock.lock()
-	volumetric_lighting_quality = value
-	if value == 0:
-		volumetric_lights = PackedByteArray()
-		volumetric_sun_direction = Vector3.ZERO
-		volumetric_fog_state = {}
-		volumetric_origin = Vector3.INF
-	state_lock.unlock()
-
-func set_volumetric_lights(lights: PackedByteArray, direction: Vector3,
-		fog_state: Dictionary, origin: Vector3) -> void:
-	state_lock.lock()
-	volumetric_lights = lights
-	volumetric_sun_direction = direction
-	volumetric_fog_state = fog_state
-	volumetric_origin = origin
-	state_lock.unlock()
-
 func set_shadows_enabled(value: bool) -> void:
 	state_lock.lock()
 	shadows_enabled=value
@@ -163,58 +103,6 @@ static func pack_view_matrices(projection: Projection, view: Projection) -> Pack
 		view.w.x, view.w.y, view.w.z, view.w.w,
 	])
 
-
-func render_volume_stage(stage: int, data: RenderData) -> void:
-	if stage == EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT:
-		if rd != null and rain_haze != null and rain_haze.alloy_fog_composited:
-			var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
-			if buffers != null and not rain_haze.alloy_resolve.draw(rd, buffers, rain_haze.sampler, rain_haze.composited_volume):
-				_set_failure("Alloy sky resolve: " + rain_haze.alloy_resolve.error)
-		return
-	if stage != EFFECT_CALLBACK_TYPE_PRE_OPAQUE or rain_haze == null: return
-	state_lock.lock()
-	var consumer:=native
-	var active_weather:=weather
-	var active_cover:=weather_cover
-	var active_sun:=sun_shadow
-	var quality := volumetric_lighting_quality
-	var lights := volumetric_lights
-	var sun_direction := volumetric_sun_direction
-	var fog_state := volumetric_fog_state
-	var volume_origin := volumetric_origin
-	state_lock.unlock()
-	if consumer==null: return
-	if rd==null: rd=RenderingServer.get_rendering_device()
-	if rd==null: return
-	var buffers:=data.get_render_scene_buffers() as RenderSceneBuffersRD
-	var scene:=data.get_render_scene_data()
-	if buffers==null or scene==null: return
-	var draw_volume: bool = quality > 0 and buffers.get_view_count() == 1 and (
-		fog_state.get("enabled", false) or float(fog_state.get("haze", 0.0)) > 0.0)
-	var built := false
-	if draw_volume:
-		var cover: Dictionary = active_cover.snapshot() if active_cover != null else {}
-		var rain: bool = not active_weather.is_empty() and (active_cover == null or not cover.is_empty()) \
-			and active_weather.kind == 1 and active_weather.density > 0.0
-		var sun_share: Vector4 = fog_state.get("sun_share", Vector4.ZERO)
-		var sun_packet := _sun_packet(active_sun) if sun_share.w > 0.0 else {}
-		if omni_shadow_atlas_available and lights.size() > 0:
-			sun_packet.omni_atlas = ClassDB.class_call_static("NwnParticleShadowAtlas", "snapshot", data)
-		var shadowed := {"quality": quality, "lights": lights, "sun_direction": sun_direction,
-			"fog_state": fog_state, "origin": volume_origin, "shadows": sun_packet}
-		built = rain_haze.build_volume(rd, buffers.get_internal_size(), buffers.get_depth_layer(0, false),
-			scene.get_view_projection(0), scene.get_cam_transform(), active_weather if rain else {},
-			cover if rain else {}, shadowed)
-	else:
-		rain_haze.idle_shadowed_volume(rd, quality == 0)
-	state_lock.lock()
-	published_volume = rain_haze.surface_texture if built else null
-	published_terms = rain_haze.volume_terms if built else Vector4.ZERO
-	published_quality = quality if built else 0
-	volumetric_status = rain_haze.shadowed_status() if draw_volume else {}
-	if not rain_haze.error.is_empty(): failure = rain_haze.error
-	state_lock.unlock()
-
 func _render_callback(stage: int,data: RenderData) -> void:
 	if stage!=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT: return
 	state_lock.lock()
@@ -223,7 +111,6 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var active_cover:=weather_cover
 	var active_sun:=sun_shadow
 	var active_shadows:=shadows_enabled
-	var quality := volumetric_lighting_quality
 	state_lock.unlock()
 	if consumer==null: return
 	if rd==null: rd=RenderingServer.get_rendering_device()
@@ -238,14 +125,6 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var sun_packet := _sun_packet(active_sun) if active_shadows else {}
 	if omni_shadow_atlas_available and active_shadows and consumer.call("has_omni_shadow_draw"):
 		sun_packet.omni_atlas = ClassDB.class_call_static("NwnParticleShadowAtlas", "snapshot", data)
-	if rain_haze != null and quality == 0 and rain_haze.shadowed_volume != null:
-		rain_haze.idle_shadowed_volume(rd, true)
-		state_lock.lock()
-		published_volume = null
-		published_quality = 0
-		volumetric_status = {}
-		state_lock.unlock()
-	var whole: bool = rain_haze != null and rain_haze.alloy_fog_composited
 	for view in buffers.get_view_count():
 		var color:=buffers.get_color_layer(view,multisample)
 		var depth:=buffers.get_depth_layer(view,multisample)
@@ -276,15 +155,10 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			soft_depth=buffers.get_depth_layer(view,false) if multisample else _copy_depth(target)
 		var haze_texture:=RID()
 		var haze_terms:=Vector4.ZERO
-		if whole:
-			haze_texture = rain_haze.composited_volume
-			# The inverse log range is positive. Its sign identifies CxVFogWhole
-			# in the existing particle uniform, in the very frame we built it.
-			haze_terms = Vector4(1.0 / target.size.x, 1.0 / target.size.y, rain_haze.volume_terms.z, -rain_haze.volume_terms.w)
-		elif rain_haze != null and rain:
+		if rain_haze != null and rain:
 			haze_terms = rain_haze.draw_rain(rd, target, soft_depth, projection, camera_transform, active_weather, cover)
 			if haze_terms != Vector4.ZERO:
-				haze_texture = rain_haze.composited_volume
+				haze_texture = rain_haze.volume
 		consumer.call("draw",rd,target.rid,packed.to_byte_array(),int(target.samples),soft_depth if soft_depth_enabled else RID(),haze_texture,haze_terms,sun_packet if active_shadows else {})
 		if loading_pipeline_armed and buffers.get_view_count() == 1:
 			loading_pipeline_finished = bool(consumer.call("prepare_lit_blend", rd, target.rid, int(target.samples)))
@@ -301,16 +175,15 @@ func _render_callback(stage: int,data: RenderData) -> void:
 		if multisample:
 			var resolved_color := buffers.get_color_layer(view, false)
 			rd.texture_resolve_multisample(color, resolved_color)
-		if rain_haze != null and (rain or whole):
+		if rain_haze != null and rain:
 			state_lock.lock()
 			haze_builds=rain_haze.builds
-			volumetric_status = rain_haze.shadowed_status()
 			if not rain_haze.error.is_empty(): failure=str(rain_haze.error)
 			state_lock.unlock()
 func snapshot() -> Dictionary:
 	state_lock.lock(); var result:={"failure":failure,"projection_sample":str(projection_sample),"soft_depth_enabled":soft_depth_enabled,
 		"precipitation_draws":precipitation_draws,"precipitation_active":not weather.is_empty(),"weather_cover_bakes":cover_bakes,
-		"rain_haze_builds":haze_builds,"shadowed_volume":volumetric_status}; state_lock.unlock(); return result
+		"rain_haze_builds":haze_builds}; state_lock.unlock(); return result
 func _copy_depth(target: Dictionary) -> RID:
 	if depth_copy_failed: return RID()
 	if not depth_copy_pipeline.is_valid():
