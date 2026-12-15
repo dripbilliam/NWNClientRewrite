@@ -10,6 +10,9 @@ static var _empty_diffuse: Texture2D
 static var _probe_texture: TextureLayered
 static var _probe_origin := Vector3.ZERO
 static var _probe_owner := 0
+# Chosen once before the client publishes materials or starts pipeline warmup.
+# Shader variants and the scene color target must agree for the full session.
+static var hdr_pbr := false
 static var _quality := ORIGINAL
 static var _probe_ready := false
 

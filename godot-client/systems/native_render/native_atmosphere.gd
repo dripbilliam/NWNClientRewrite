@@ -6,6 +6,7 @@ const Mist := preload("res://systems/native_render/native_atmosphere_mist.gd")
 const Profile := preload("res://systems/native_render/frame_profile.gd")
 const DustShader := preload("res://systems/native_render/native_atmosphere_dust.gdshader")
 const ParticleFog := preload("res://systems/native_render/particle_stream_fog.gd")
+const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const ActorInstance := preload("res://systems/native_render/actor_instance.gd")
 const ParticleKernel := preload("res://systems/native_render/particle_kernel.gd")
 const DustFloor := preload("res://systems/native_render/native_torch_dust_floor.gd")
@@ -166,7 +167,7 @@ func _update(delta: float) -> void:
 	if (_dust_density_preset == 0 if indoors else density <= 0.0):
 		_suspend()
 		return
-	var encoded: bool = area.native_surface_output
+	var encoded: bool = area.native_surface_output and not MaterialDetail.hdr_pbr
 	var wind := Vector2.ZERO
 	if is_instance_valid(world.point_wind):
 		var direction: Array = world.point_wind.parameters.get("wind", [0.0, 0.0, 0.0])
@@ -224,10 +225,13 @@ func _update_motes(world: Node3D, view: Camera3D, indoors: bool, encoded: bool, 
 		_refresh_tile_dark(world)
 		_refresh_dust_lights(world, reach)
 		_lights_due = LIGHT_REFRESH_SECONDS
-	var fog := ParticleFog.sample(view, encoded, world)
+	var fog := ParticleFog.sample(view, area.native_surface_output, world)
 	if fog != _dust_fog:
 		_dust_fog = fog
-		material.set_shader_parameter(&"dust_fog_color_density", Vector4(fog[0], fog[1], fog[2], fog[3]))
+		# The native packet stays display-encoded even when the dust shader
+		# emits linear radiance. Decode once per fog change.
+		var rgb := LightPolicy.linear_rgb(fog) if MaterialDetail.hdr_pbr and fog[7] == 3.0 else Vector3(fog[0], fog[1], fog[2])
+		material.set_shader_parameter(&"dust_fog_color_density", Vector4(rgb.x, rgb.y, rgb.z, fog[3]))
 		material.set_shader_parameter(&"dust_fog_range", Vector4(fog[4], fog[5], fog[6], fog[7]))
 
 	var anchor := world.to_local(_mote_anchor)

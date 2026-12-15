@@ -399,7 +399,7 @@ func advance(delta: float) -> void:
 		var fog := rgb(sample.fog)
 		# Godot decodes the color property into its linear framebuffer. The
 		# candidate framebuffer instead carries native gamma-space values.
-		environment.background_color = fog.linear_to_srgb() if native_surface_output else fog
+		environment.background_color = fog.linear_to_srgb() if native_surface_output and not preload("res://systems/native_render/material_detail_state.gd").hdr_pbr else fog
 		environment.ambient_light_color = rgb(sample.ambient)
 		if native_enhanced_lighting: preload("res://systems/native_render/native_light_palette.gd").ambient(preload("res://systems/native_render/native_light_policy.gd").linear_rgb(sample.ambient))
 		environment.fog_light_color = fog

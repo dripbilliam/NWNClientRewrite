@@ -28,6 +28,8 @@ struct Owner {
  std::atomic<int64_t> submitted_vertices{0},last_submitted_vertices{0};
  // GPU state below belongs exclusively to the render thread.
  uint64_t shader=0,sampler=0,buffer=0,fog_buffer=0;int64_t capacity=0,vertex_format=0,framebuffer_format=-1,last_uploaded=-1,last_samples=-1;std::array<uint64_t,6> pipelines{};EngineVar buffers;bool debug_no_depth=false,debug_readback=false,native_surface_output=false,batch_ranges=false;float alpha_discard=-1;std::string readback;
+ // Fixed before shader creation, shared by all draws in this world.
+ bool linear_hdr=false;
  std::string cx_fog_code;
  std::array<float,32> uploaded_fog{};
  bool fog_uploaded=false;
@@ -65,6 +67,7 @@ struct Owner {
   if(::has(input,"alpha_discard")){alpha_discard=static_cast<float>(::get(input,"alpha_discard").number());if(!std::isfinite(alpha_discard))throw std::runtime_error("Particle alpha discard must be finite");}
   batch_ranges=::has(input,"batch_ranges")?::get(input,"batch_ranges").boolean():native_surface_output;
   cx_records=::has(input,"cx_records")&&::get(input,"cx_records").boolean();
+  linear_hdr=native_surface_output&&::has(input,"hdr_pbr")&&::get(input,"hdr_pbr").boolean();
   if(cx_records){
    if(!native_surface_output)throw std::runtime_error("CX particle records require native surface output");
    Name name("ResourceLoader");
@@ -144,6 +147,7 @@ view_depth=-view.z;fog_amount=scene_fog.depth.w==3.0?(view_depth-scene_fog.depth
     property(source,"source_vertex",EngineVar::text(vertex_source.c_str()));
    }
    auto fragment=std::string("#version 450\n");
+   if(linear_hdr)fragment+="#define SCENE_LINEAR_HDR\n";
    if(cx_records)fragment+="#define CX_FOG\n"+cx_fog_code+"\n";
    fragment+=R"glsl(
 layout(location=0) in vec4 tint;layout(location=1) in vec2 uv;
@@ -178,9 +182,16 @@ layout(constant_id=0) const bool additive=false;layout(constant_id=1) const floa
 layout(constant_id=2) const bool cx_depth_curve=false;
 layout(location=0) out vec4 result;
 void main(){result=texture(original_texture,uv)*tint;if(alpha_discard>=0.0&&result.a<=alpha_discard)discard;
+#ifdef SCENE_LINEAR_HDR
+// The texture and tint are authored in display space. Decode their product
+// once. The vertex light is already linear and alpha carries coverage.
+result.rgb=pow(max(result.rgb,vec3(0.0)),vec3(2.2));
+if(cx_depth_curve&&!additive&&alpha_discard<0.0)result.rgb*=max(particle_light,vec3(0.0));
+#else
 // Native surface output carries gamma-encoded RGB. Decode, apply the linear
 // light, and re-encode by folding the two powers into the light multiplier.
 if(cx_depth_curve&&!additive&&alpha_discard<0.0)result.rgb*=pow(max(particle_light,vec3(0.0)),vec3(1.0/2.2));
+#endif
 if((cx_depth_curve||(!additive&&alpha_discard<0.0))&&particle_softness>0.0){
  ivec2 pixel=min(ivec2(gl_FragCoord.xy),textureSize(scene_depth,0)-ivec2(1));
  float depth=texelFetch(scene_depth,pixel,0).r;
@@ -200,8 +211,12 @@ if(scene_fog.rain_haze.w<0.0){
  vec4 v=cx_rain_haze_at(rain_haze,gl_FragCoord.xy*scene_fog.rain_haze.xy,view_depth,scene_fog.rain_haze.z,-scene_fog.rain_haze.w);
  if(additive)result.a*=v.a;
  else{
+#ifdef SCENE_LINEAR_HDR
+  result.rgb=result.rgb*v.a+v.rgb;
+#else
   vec3 lin=pow(max(result.rgb,vec3(0.0)),vec3(2.2));
   result.rgb=pow(max(lin*v.a+v.rgb,vec3(0.0)),vec3(1.0/2.2));
+#endif
  }
  return;
 }
@@ -209,16 +224,27 @@ if(scene_fog.rain_haze.w<0.0){
 vec3 fog_color=scene_fog.color_density.rgb;
 #ifdef CX_FOG
 float amount=cx_fog_amount(scene_fog.depth.w,scene_fog.depth.xz,scene_fog.origin,scene_fog.layer.xy,fog_world,view_depth);
+#ifdef SCENE_LINEAR_HDR
+if(!additive&&amount>0.0)fog_color=cx_fog_linear_color(fog_color,scene_fog.sky,scene_fog.sun,scene_fog.sun_color.rgb,fog_world-fog_eye,amount);
+#else
 if(!additive)fog_color=cx_fog_display_color(fog_color,scene_fog.sky,scene_fog.sun,scene_fog.sun_color.rgb,fog_world-fog_eye,amount);
+#endif
 #else
 float amount=clamp(fog_amount,0.0,1.0);
+#ifdef SCENE_LINEAR_HDR
+if(!additive&&amount>0.0)fog_color=pow(max(fog_color,vec3(0.0)),vec3(2.2));
+#endif
 #endif
 if(additive)result.a*=1.0-amount;else result.rgb=mix(result.rgb,fog_color,amount);
 #ifdef CX_FOG
 if(scene_fog.rain_haze.x>0.0){
  vec4 haze=cx_rain_haze_at(rain_haze,gl_FragCoord.xy*scene_fog.rain_haze.xy,view_depth,scene_fog.rain_haze.z,scene_fog.rain_haze.w);
  if(additive)result.a*=haze.a;
+#ifdef SCENE_LINEAR_HDR
+ else result.rgb=result.rgb*haze.a+haze.rgb;
+#else
  else if(haze.a<1.0)result.rgb=result.rgb*haze.a+cx_rain_haze_display(haze).rgb;
+#endif
 }
 #endif
 }

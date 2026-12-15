@@ -1,11 +1,19 @@
 extends RefCounted
 
-# The volume sampler must exist when the grass program is compiled.
+const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
+
+# Select the color domain once, when the shared program is created.
 static var Program: Shader:
 	get:
 		if Program == null:
 			preload("res://systems/native_render/native_surface_state.gd").ensure()
-			Program = load("res://systems/native_render/native_grass.gdshader")
+			var source := load("res://systems/native_render/native_grass.gdshader") as Shader
+			if MaterialDetail.hdr_pbr:
+				var linear := Shader.new()
+				linear.code = "#define SCENE_LINEAR_HDR\n" + source.code
+				Program = linear
+			else:
+				Program = source
 		return Program
 const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const Source := preload("res://systems/native_render/native_grass_source.gd")

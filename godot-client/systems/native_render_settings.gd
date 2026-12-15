@@ -211,6 +211,7 @@ const STOCK_CONFIG_KEYS := {
 	"grass_wind_scale": ["graphics.grass", "wind-scale"],
 	"grass_character_parting": ["graphics.grass", "character-parting"],
 	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
+	"hdr_pbr": ["graphics.materials", "hdr-pbr"],
 	"material_detail": ["graphics.materials", "detail"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
 	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
@@ -388,6 +389,9 @@ var grass_wind_scale := 1.0
 var grass_character_parting := false
 var flexible_mesh_wind_enabled := false
 var flexible_mesh_wind_available := false
+# Hold the renderer's choice for this launch, including during area changes.
+var hdr_pbr := false
+var pending_hdr_pbr := false
 var material_detail := 0
 var material_detail_available := false
 var focused_fixture_lights := false
@@ -699,6 +703,9 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	flexible_mesh_wind_enabled = saved_mesh_wind is bool and saved_mesh_wind
 	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
+	var saved_hdr_pbr: Variant = config.get_value("graphics.materials", "hdr-pbr", false)
+	hdr_pbr = saved_hdr_pbr is bool and saved_hdr_pbr
+	pending_hdr_pbr = hdr_pbr
 	var saved_material_detail: Variant = config.get_value("graphics.materials", "detail", 0)
 	material_detail = saved_material_detail if saved_material_detail is int and saved_material_detail in [0, 1, 2, 3] else 0
 	var saved_grass_sort: Variant = config.get_value("graphics.experimental", "render-grass-sorted", StockGrass.DEFAULT_SORTED)
@@ -1660,6 +1667,7 @@ func stock_values() -> Dictionary:
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
 		"flexible_mesh_wind_enabled": flexible_mesh_wind_enabled,
+		"hdr_pbr": pending_hdr_pbr,
 		"material_detail": material_detail,
 		"focused_fixture_lights": focused_fixture_lights,
 		"creature_environment_mapping": creature_environment_mapping,
@@ -2503,6 +2511,11 @@ func _apply_focused_fixture_lights(enabled: bool) -> void:
 	focused_fixture_lights_changed.emit(enabled)
 	stock_values_changed.emit()
 
+func set_hdr_pbr(enabled: bool) -> void:
+	if stock_edit_originals.is_empty() or not material_detail_available or pending_hdr_pbr == enabled: return
+	pending_hdr_pbr = enabled
+	stock_values_changed.emit()
+
 func set_material_detail(value: int) -> void:
 	if not stock_edit_originals.is_empty() and material_detail_available and value in [0, 1, 2, 3]:
 		_apply_material_detail(value)
@@ -2744,6 +2757,7 @@ func cancel_stock_edit() -> void:
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
 		stock_edit_originals.grass_character_parting)
 	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)
+	pending_hdr_pbr = stock_edit_originals.hdr_pbr
 	_apply_material_detail(stock_edit_originals.material_detail)
 	_apply_focused_fixture_lights(stock_edit_originals.focused_fixture_lights)
 	var restore_postprocess := false

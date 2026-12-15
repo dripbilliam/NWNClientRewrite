@@ -19,7 +19,7 @@ const CAPABILITY_EDITORS := ["stock_tracy_enabled", "stock_tracy_port", "stock_t
 	"stock_shiny_water", "water_wave_quality", "water_reflection_quality", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
 	"exposure", "tone_mapping_mode", "scene_render_scale_percent", "scene_upscaler", "weather_surfaces_enabled", "weather_surfaces_low_cost",
 	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance",
-	"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights"]
+	"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "hdr_pbr", "material_detail", "focused_fixture_lights"]
 const UNAVAILABLE_TINT := Color(0.63, 0.63, 0.63)
 
 var preferences: ClientOptions
@@ -69,7 +69,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		editor.max_value = preferences.shadow_light_limit_max
 	var world_visual_fields := ["weather_surfaces_enabled", "weather_surfaces_low_cost", "atmosphere_enabled", "atmosphere_density",
 		"atmosphere_torch_dust_density", "atmosphere_distance",
-		"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights",
+		"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "hdr_pbr", "material_detail", "focused_fixture_lights",
 		"scene_render_scale_percent", "scene_upscaler", "water_wave_quality", "water_reflection_quality"]
 	world_visual_fields.append_array(ClientOptions.ShadowTuning.ROWS.keys())
 	for field: String in world_visual_fields:
@@ -143,6 +143,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"grass_wind_scale": preferences.set_grass_wind_scale,
 		"grass_character_parting": preferences.set_grass_character_parting,
 		"flexible_mesh_wind_enabled": preferences.set_flexible_mesh_wind_enabled,
+		"hdr_pbr": preferences.set_hdr_pbr,
 		"material_detail": preferences.set_material_detail,
 		"focused_fixture_lights": preferences.set_focused_fixture_lights,
 		"creature_environment_mapping": preferences.set_creature_environment_mapping,
@@ -845,6 +846,11 @@ func refresh_values() -> void:
 	controls.focused_fixture_lights.tooltip_text = (
 		"Concentrates light from bright placed torches, lamps, and carried lights."
 		if preferences.focused_fixture_lights_available else "Requires compatible Forward+ model lighting.")
+	controls.hdr_pbr.disabled = not preferences.material_detail_available
+	controls.hdr_pbr_reset.disabled = not preferences.material_detail_available
+	controls.hdr_pbr.tooltip_text = (
+		"Uses authored material maps and linear HDR lighting. Original tone mapping uses Shoulder in HDR. Restart the client to apply."
+		if preferences.material_detail_available else "Requires compatible Forward+ model lighting.")
 	controls.material_detail.disabled = not preferences.material_detail_available
 	controls.material_detail_reset.disabled = not preferences.material_detail_available
 	controls.material_detail.tooltip_text = (
@@ -1174,6 +1180,7 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 		if id == "atmosphere_enabled": fields.append("atmosphere haze mist dust motes pollen airborne particles")
 		if id == "atmosphere_torch_dust_density": fields.append("indoor torch lamp light dust motes airborne particles")
 		if id == "focused_fixture_lights": fields.append("point lighting torch brazier lamp attenuation falloff")
+		if id == "hdr_pbr": fields.append("high dynamic range physically based rendering")
 		if id == "material_detail": fields.append("roughness metallic emissive occlusion local reflections screen space reflections environment probe")
 		match id:
 			"scene_render_scale_percent": fields.append("graphics.upscaling.render-scale-percent")

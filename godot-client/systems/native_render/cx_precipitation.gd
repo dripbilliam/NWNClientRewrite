@@ -137,10 +137,14 @@ void main(){
  float cov=coverage*mask*contact*contact*(snow?1.0:0.7);
  float extinction=snow?0.18:roof_drip>0.0?0.10:0.06;
  float albedo=snow?0.8:0.25;
+#ifdef SCENE_LINEAR_HDR
+ color=vec4((scatter*albedo+weather.sky.rgb*extinction)*cov,extinction*cov);
+#else
  // Convert radiance to the current scene carrier before premultiplication.
  vec3 display=pow(max(scatter*albedo,vec3(0.0)),vec3(1.0/2.2));
  vec3 sky=pow(max(weather.sky.rgb,vec3(0.0)),vec3(1.0/2.2));
  color=vec4((display+sky*extinction)*cov,extinction*cov);
+#endif
 }
 """
 
@@ -164,7 +168,8 @@ func _shader(rd: RenderingDevice,compute: bool) -> RID:
 	if compute: source.source_compute=HEADER+CULL
 	else:
 		source.source_vertex=HEADER+VERTEX
-		source.source_fragment=HEADER+FRAGMENT
+		var linear_hdr := preload("res://systems/native_render/material_detail_state.gd").hdr_pbr
+		source.source_fragment=HEADER+("#define SCENE_LINEAR_HDR\n" if linear_hdr else "")+FRAGMENT
 	var spirv:=rd.shader_compile_spirv_from_source(source)
 	error=spirv.compile_error_compute+spirv.compile_error_vertex+spirv.compile_error_fragment
 	return rd.shader_create_from_spirv(spirv,"CX precipitation cull" if compute else "CX precipitation") if error.is_empty() else RID()

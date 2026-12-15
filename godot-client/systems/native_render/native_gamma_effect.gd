@@ -13,6 +13,75 @@ const Sharpen=preload("res://systems/native_render/native_sharpen.gd")
 const Toon=preload("res://systems/native_render/native_toon.gd")
 const Dof=preload("res://systems/native_render/native_depth_of_field.gd")
 const PostprocessPreferences=preload("res://systems/native_data/postprocess_preferences.gd")
+# Native sharpening and outline thresholds operate on display colours.
+# For HDR, move the existing grade into the snapshot dispatch so the
+# neighbourhood and centre see exactly the same transfer, once per pixel.
+const GRADE_CODE := """
+vec3 grade_linear(vec3 color, int curve) {
+	if (curve == 1 || curve == 2) {
+		// Preserve linear values below the shoulder and roll highlights toward white.
+		const float knee = 0.8;
+		vec3 excess = max(color - knee, vec3(0.0));
+		vec3 shoulder = min(color, vec3(knee)) + 0.2 * excess / (0.2 + excess);
+		if (curve == 1) {
+			color = shoulder;
+		} else {
+			// Blend the fitted ACES curve and the shoulder equally.
+			vec3 fitted = clamp(color * (2.51 * color + 0.03) /
+				(color * (2.43 * color + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+			color = mix(shoulder, fitted, 0.5);
+		}
+	} else if (curve == 3) {
+		// Khronos PBR Neutral. Compress highlights around the peak to retain hue.
+		float minimum = min(color.r, min(color.g, color.b));
+		color -= minimum < 0.08 ? minimum - 6.25 * minimum * minimum : 0.04;
+		float peak = max(color.r, max(color.g, color.b));
+		if (peak >= 0.76) {
+			float mapped_peak = 1.0 - 0.24 * 0.24 / (peak - 0.52);
+			color *= mapped_peak / peak;
+			float whiten = 1.0 - 1.0 / (1.0 + 0.15 * (peak - mapped_peak));
+			color = mix(color, vec3(mapped_peak), whiten);
+		}
+	}
+	return max(color, vec3(0.0));
+}
+
+// Spatial effects run in the scene buffer's own space. Contrast, vibrance,
+// flash suppression and user gamma all operate on the resulting display color.
+vec3 grade_scene_color(vec3 scene, float exposure, int curve, bool linear_hdr) {
+	// The native contrast, vibrance and gamma controls expect the same
+	// power-law display values as the legacy surface transfer, even near black.
+	if (linear_hdr) {
+		vec3 display = pow(grade_linear(max(scene, vec3(0.0)) * exposure, curve), vec3(1.0 / 2.2));
+		if (curve == 1) {
+			// Expand the darkest tones before display quantization. Match value
+			// and slope at the sRGB toe, preserving hue and absolute black.
+			float peak = max(display.r, max(display.g, display.b));
+			float toe = max(1.0 - peak / 0.04045, 0.0);
+			display *= 1.0 + toe * toe;
+		}
+		return display;
+	}
+	if (curve == 0 && exposure == 1.0) return scene;
+	vec3 color = pow(max(scene, vec3(0.0)), vec3(2.2)) * exposure;
+	return pow(grade_linear(color, curve), vec3(1.0 / 2.2));
+}
+"""
+const HDR_COPY_SOURCE := """#version 450
+layout(local_size_x=8,local_size_y=8,local_size_z=1)in;
+layout(rgba16f,set=0,binding=0) readonly uniform image2D scene_color;
+layout(rgba16f,set=0,binding=1) writeonly uniform image2D frozen_color;
+layout(push_constant, std430) uniform Params { vec4 values; } params;
+""" + GRADE_CODE + """
+void main(){
+ ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(pixel,imageSize(frozen_color)))) return;
+ vec4 value=imageLoad(scene_color,pixel);
+ int flags=int(params.values.w);
+ if((flags&32)!=0) value.rgb=grade_scene_color(value.rgb,params.values.y,(flags>>2)&3,true);
+ imageStore(frozen_color,pixel,value);
+}
+"""
 const SOURCE="""#version 450
 layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
 #ifdef NWN_LDR_SCENE
@@ -59,38 +128,7 @@ vec3 retail_tonemap(vec3 color) {
 	return color;
 }
 
-// These curves operate on linear intensity. The native surface carrier
-// stores scene color with a 2.2 transfer before compositing and stock effects.
-vec3 grade_scene_color(vec3 display, float exposure, int curve) {
-	if (curve == 0 && exposure == 1.0) return display;
-	vec3 color = pow(max(display, vec3(0.0)), vec3(2.2)) * exposure;
-	if (curve == 1 || curve == 2) {
-		// Preserve linear values below the shoulder and roll highlights toward white.
-		const float knee = 0.8;
-		vec3 excess = max(color - knee, vec3(0.0));
-		vec3 shoulder = min(color, vec3(knee)) + 0.2 * excess / (0.2 + excess);
-		if (curve == 1) {
-			color = shoulder;
-		} else {
-			// Blend the fitted ACES curve and the shoulder equally.
-			vec3 fitted = clamp(color * (2.51 * color + 0.03) /
-				(color * (2.43 * color + 0.59) + 0.14), vec3(0.0), vec3(1.0));
-			color = mix(shoulder, fitted, 0.5);
-		}
-	} else if (curve == 3) {
-		// Khronos PBR Neutral. Compress highlights around the peak to retain hue.
-		float minimum = min(color.r, min(color.g, color.b));
-		color -= minimum < 0.08 ? minimum - 6.25 * minimum * minimum : 0.04;
-		float peak = max(color.r, max(color.g, color.b));
-		if (peak >= 0.76) {
-			float mapped_peak = 1.0 - 0.24 * 0.24 / (peak - 0.52);
-			color *= mapped_peak / peak;
-			float whiten = 1.0 - 1.0 / (1.0 + 0.15 * (peak - mapped_peak));
-			color = mix(color, vec3(mapped_peak), whiten);
-		}
-	}
-	return pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
-}
+""" + GRADE_CODE + """
 void main() {
 	ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
 #ifdef NWN_TONE
@@ -101,18 +139,23 @@ void main() {
 	if((flags&32)!=0)toon_prepare(params.depth_terms,params.toon.xyz);
 #endif
 	if (any(greaterThanEqual(pixel,imageSize(color_image)))) return;
-	vec4 value=imageLoad(color_image,pixel);
-	// Godot still requires the surface carrier's output transfer when the
-	// optional stock postprocess program is bypassed.
 	int output_flags = int(params.values.w);
+#ifdef NWN_SPATIAL
+	bool graded = (output_flags & 32) != 0;
+	vec4 value = graded ? imageLoad(frozen_color,pixel) : imageLoad(color_image,pixel);
+#else
+	const bool graded = false;
+	vec4 value = imageLoad(color_image,pixel);
+#endif
 	bool reduce_flash = (output_flags & 2) != 0;
 	bool retail = params.values.y > 0.0;
 	int curve = (output_flags >> 2) & 3;
+	bool linear_hdr = (output_flags & 16) != 0;
 	if ((output_flags & 1) != 0) {
-		vec3 display = grade_scene_color(value.rgb, params.values.y, curve);
+		vec3 display = grade_scene_color(value.rgb, params.values.y, curve, linear_hdr);
 		if (reduce_flash) display = soften_flash(display);
 #ifdef NWN_LDR_SCENE
-		if (reduce_flash) imageStore(color_image, pixel, vec4(display, value.a));
+		if (reduce_flash || linear_hdr) imageStore(color_image, pixel, vec4(display, value.a));
 #else
 		imageStore(color_image, pixel, vec4(to_linear(display), value.a));
 #endif
@@ -133,12 +176,12 @@ void main() {
 		value.a=toon_color.a;
 	}
 #endif
-	if(retail)adjusted=grade_scene_color(adjusted,params.values.y,curve);
+	if(retail && !graded)adjusted=grade_scene_color(adjusted,params.values.y,curve,linear_hdr);
 	if((flags&4)!=0)adjusted=nwn_contrast(adjusted);
 	if((flags&8)!=0)adjusted=nwn_vibrance(adjusted);
 	if((flags&16)!=0)adjusted=pow(adjusted,vec3(params.values.x/2.2));
 #else
-	if(retail)adjusted=grade_scene_color(adjusted,params.values.y,curve);
+	if(retail)adjusted=grade_scene_color(adjusted,params.values.y,curve,linear_hdr);
 	adjusted=pow(adjusted,vec3(params.values.x/2.2));
 #endif
 	if(retail && curve==0)adjusted=retail_tonemap(adjusted);
@@ -156,6 +199,7 @@ var gamma_value:=NEUTRAL
 var surface_output:=false
 var _scene_exposure := 1.0
 var _tone_curve := 0
+var _linear_hdr := false
 var _reduced_flashes:=false
 var closed:=false
 var failure:=""
@@ -182,6 +226,7 @@ var depth_of_field_packet := PackedFloat32Array()
 var depth_of_field_passes := 0
 var copy_shader: RID
 var copy_pipeline: RID
+var copy_grades_hdr := false
 var depth_sampler: RID
 var spatial_binding: Dictionary = {}
 var spatial_failure := ""
@@ -226,12 +271,14 @@ func set_surface_output(value: bool) -> void:
 	if value and active:
 		_schedule_prewarm(false)
 		_schedule_prewarm(true)
-func set_tone_mapping(exposure: float, mode: String) -> void:
+func set_tone_mapping(exposure: float, mode: String, linear_hdr: bool = false) -> void:
 	var curve := TONE_CURVES.find(mode)
 	if not is_finite(exposure) or curve < 0: return
 	state_lock.lock()
 	_scene_exposure = clampf(exposure, 0.25, 4.0)
-	_tone_curve = curve
+	# The original curve expects the display carrier and can clip HDR highlights.
+	_linear_hdr = linear_hdr
+	_tone_curve = TONE_CURVES.find("shoulder") if linear_hdr and curve == 0 else curve
 	state_lock.unlock()
 
 func set_reduced_flashes(value: bool) -> void:
@@ -418,7 +465,7 @@ func prepare_midpoint() -> bool:
 	if not midpoint_binding.is_valid():fail("Native contrast midpoint binding creation failed");return false
 	return true
 
-func prepare_spatial(with_dof: bool = false,ldr: bool=false) -> bool:
+func prepare_spatial(with_dof: bool = false,ldr: bool=false,linear_hdr: bool=false) -> bool:
 	var kind:="dof" if with_dof else "spatial"
 	if ldr and ldr_programs.has(kind):return true
 	if not ldr and (dof_pipeline.is_valid() if with_dof else spatial_pipeline.is_valid()):return true
@@ -426,7 +473,8 @@ func prepare_spatial(with_dof: bool = false,ldr: bool=false) -> bool:
 	if ldr:
 		if not prepare_ldr_program("copy",Sharpen.COPY_SOURCE.replace("rgba16f,set=0,binding=0","rgba8,set=0,binding=0")):return false
 	elif not copy_pipeline.is_valid():
-		source.source_compute = Sharpen.COPY_SOURCE
+		copy_grades_hdr = linear_hdr
+		source.source_compute = HDR_COPY_SOURCE if copy_grades_hdr else Sharpen.COPY_SOURCE
 		var compiled_copy := rd.shader_compile_spirv_from_source(source)
 		if not compiled_copy.compile_error_compute.is_empty():
 			record_spatial_failure(compiled_copy.compile_error_compute)
@@ -529,6 +577,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var retail := surface_output
 	var exposure := _scene_exposure
 	var curve := _tone_curve
+	var linear_hdr := retail and _linear_hdr
 	var reduce_flash := _reduced_flashes
 	var frame := post_frame
 	var options := post_options.duplicate()
@@ -552,11 +601,11 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	var first_format:=rd.texture_get_format(first_color)
 	var ldr:=retail and first_format.format==LDR_COLOR
 	# The render buffer itself supplies the display-to-linear alias on LDR.
-	if ldr and transfer_only and not reduce_flash: return
+	if ldr and transfer_only and not reduce_flash and not linear_hdr: return
 	if not prepare(tonal,ldr):return
 	if tonal and buffers.get_view_count()!=1:fail("Native postprocess scene inputs require one camera view");return
 	var spatial := tonal and (with_dof or uses_spatial_buffers(options)) and (ldr_failure.is_empty() if ldr else spatial_failure.is_empty())
-	if spatial and not prepare_spatial(with_dof,ldr):
+	if spatial and not prepare_spatial(with_dof,ldr,linear_hdr):
 		if ldr:record_ldr_failure("Native LDR spatial postprocess pipeline creation failed")
 		else:record_spatial_failure("Native spatial postprocess pipeline creation failed")
 		spatial = false
@@ -568,11 +617,16 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			uploaded_frame=bytes
 			midpoint_result_mask=-1
 			state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
-	# Positive exposure also identifies the native carrier. Leave LDR frames
-	# linear-to-display equivalent while the viewport switches its target.
-	var carrier_exposure := (1.0 if ldr else exposure) if retail else 0.0
+	# A transitioning viewport can still expose an LDR image for a frame.
+	# Its sRGB alias expects display values even if the scene is now linear.
+	var carrier_exposure := (1.0 if ldr and not linear_hdr else exposure) if retail else 0.0
 	var output_flags := (1 if transfer_only else 0) | (2 if reduce_flash else 0)
-	if retail and not ldr: output_flags |= curve << 2
+	if retail and (not ldr or linear_hdr): output_flags |= curve << 2
+	if linear_hdr: output_flags |= 16
+	# Keep defocus samples scene-linear. Only the HDR spatial copy accepts
+	# push constants, while Native and LDR retain their original copy shader.
+	var hdr_copy := spatial and not ldr and copy_grades_hdr
+	if hdr_copy and linear_hdr and not with_dof: output_flags |= 32
 	var push:=PackedFloat32Array([value,carrier_exposure,float(mask),float(output_flags)]).to_byte_array()
 	var program_kind:="tone" if tonal else "gamma"
 	var program: RID=ldr_programs[program_kind].shader if ldr else (tone_shader if tonal else shader)
@@ -615,6 +669,7 @@ func _render_callback(stage: int,data: RenderData) -> void:
 		if spatial:
 			rd.compute_list_bind_compute_pipeline(list, ldr_programs.copy.pipeline if ldr else copy_pipeline)
 			rd.compute_list_bind_uniform_set(list, spatial_binding.copy, 0)
+			if hdr_copy: rd.compute_list_set_push_constant(list, push, push.size())
 			rd.compute_list_dispatch(list, groups.x, groups.y, 1)
 			rd.compute_list_add_barrier(list)
 		# The 1x1 shader reads only the input buffer and the effective feature mask.
@@ -642,6 +697,7 @@ func snapshot() -> Dictionary:
 	var result:={"gamma":gamma_value,"retail_surface_output":surface_output,"enabled":_active_locked(),"reduced_flashes":_reduced_flashes,"failure":failure,"passes":passes,"closed":closed,"postprocess":post_options.duplicate(),"postprocess_revision":post_revision,"postprocess_waiting":not post_options.is_empty() and post_frame.is_empty(),"postprocess_lights":int(post_frame[3]) if not post_frame.is_empty() else 0,"midpoint_passes":midpoint_passes,"midpoint_uploads":midpoint_uploads}
 	result.postprocess_passes=postprocess_passes
 	result.tone_mapping = {"exposure":_scene_exposure, "mode":TONE_CURVES[_tone_curve]}
+	if _linear_hdr: result.tone_mapping.linear_hdr = true
 	result.ldr_failure=ldr_failure
 	if depth_of_field_ready: result.depth_of_field={"requested":not depth_of_field_packet.is_empty(),"passes":depth_of_field_passes}
 	if not spatial_failure.is_empty(): result.spatial_failure = spatial_failure

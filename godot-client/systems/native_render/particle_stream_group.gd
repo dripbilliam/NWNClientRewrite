@@ -13,6 +13,7 @@ const WeatherSurface=preload("res://systems/native_render/native_weather_surface
 const SnowFootsteps=preload("res://systems/native_render/native_snow_footsteps.gd")
 const RainSplashes=preload("res://systems/native_render/native_weather_rain_splashes.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
+const MaterialDetail=preload("res://systems/native_render/material_detail_state.gd")
 var pooled_lighting:=OS.get_cmdline_user_args().has("--particle-lighting=pooled") or OS.get_environment("NWN_PARTICLE_LIGHTING")=="pooled"
 var geometry_worker:=OS.get_cmdline_user_args().has("--particle-geometry-worker=on")
 var animation_snapshot:=OS.get_cmdline_user_args().has("--particle-animation-snapshot=on")
@@ -76,7 +77,9 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	# preparation. Retain the existing order for the ordinary renderer.
 	if native_surface_output: process_priority=110
 	var result: Dictionary=native.call("dispatch",8,{"counters":metrics.native_counters})
-	if not result.has("error"): result=renderer.call("dispatch",0,{"presentation":native,"native_surface_output":native_surface_output,"cx_records":cx_records})
+	if not result.has("error"):
+		result=renderer.call("dispatch",0,{"presentation":native,"native_surface_output":native_surface_output,
+			"cx_records":cx_records,"hdr_pbr":MaterialDetail.hdr_pbr})
 	if result.has("error"): failure=str(result.error); close(); return false
 	if renderer.has_method("set_anisotropy"):
 		add_to_group(Anisotropy.PARTICLE_SAMPLERS)

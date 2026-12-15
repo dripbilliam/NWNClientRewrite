@@ -109,7 +109,8 @@ void fragment() {
 		shader.code=shader.code.replace("source_color, ","").replace(": source_color =", "=")
 		shader.code=shader.code.replace("void vertex() {","varying vec4 native_vertex_color;\nvoid vertex() {\n native_vertex_color=vec4(sign(COLOR.rgb)*pow(abs(COLOR.rgb),vec3(2.2)),COLOR.a);")
 		shader.code=shader.code.replace("if (textured) value *= texture(original_texture, UV * uv_scale + uv_offset);", "value.rgb=sign(value.rgb)*pow(abs(value.rgb),vec3(2.2));\n if (textured){vec4 texel=texture(original_texture,UV*uv_scale+uv_offset); value*=vec4(sign(texel.rgb)*pow(abs(texel.rgb),vec3(2.2)),texel.a);}")
-		shader.code=shader.code.replace("if (vertex_tint) value *= COLOR;", "if (vertex_tint) value *= native_vertex_color;\n value.rgb=sign(value.rgb)*pow(abs(value.rgb),vec3(0.45454545));")
+		var output_transfer := "" if preload("res://systems/native_render/material_detail_state.gd").hdr_pbr else "\n value.rgb=sign(value.rgb)*pow(abs(value.rgb),vec3(0.45454545));"
+		shader.code=shader.code.replace("if (vertex_tint) value *= COLOR;", "if (vertex_tint) value *= native_vertex_color;" + output_transfer)
 	return shader
 
 static func color_parameter(material: ShaderMaterial,key: String,value: Color,native_output: bool=false) -> void:

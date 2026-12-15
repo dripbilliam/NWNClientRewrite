@@ -56,5 +56,8 @@ static func surface_shader(code: String) -> String:
 	# The stock vertex varying is signed and perspective-interpolated. With
 	# GammaCorrection off, the final mix is already in native display space.
 	# NativeSurfaceOutput carries those values unchanged to final Gamma.
+	if preload("res://systems/native_render/material_detail_state.gd").hdr_pbr:
+		return code.replace(VERTEX, FOG_INPUTS + VERTEX + FOG_VERTEX).replace(LINEAR_OUTPUT,
+			"ALBEDO=pow(max(mix(result,nwn_native_fog_color,clamp(stock_baked_fog,0.0,1.0)),vec3(0.0)),vec3(2.2));")
 	return code.replace(VERTEX, FOG_INPUTS + VERTEX + FOG_VERTEX).replace(LINEAR_OUTPUT,
 		"ALBEDO=mix(result,nwn_native_fog_color,clamp(stock_baked_fog,0.0,1.0));")

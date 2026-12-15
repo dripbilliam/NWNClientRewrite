@@ -104,6 +104,90 @@ float nwn_standard_environment_scale(){
  return value;
 }
 """
+# The HDR variant shares the native material decode, reflection maps, palette
+# and alpha tests. The framebuffer stays linear until the final tone pass.
+const HDR_DECLARATIONS := """
+varying vec3 nwn_hdr_f0;
+varying vec4 nwn_hdr_terms;
+"""
+
+static func hdr_fragment(detail: bool) -> String:
+	return """
+ float metalness=0.0;
+#ifdef NWN_REFLECTION_ALPHA
+ metalness=nwn_metallicness;
+#endif
+ nwn_hdr_f0=mix(vec3(0.04),nwn_albedo,metalness);
+""" + ("""
+ if(nwn_detail_is_physical){
+  metalness=nwn_detail_metal;
+  nwn_hdr_f0=nwn_detail_f0;
+ }else if(nwn_detail_metal>=0.0 || nwn_detail_spec_color.w>0.0){
+  if(nwn_detail_metal>=0.0)metalness=nwn_detail_metal;
+  nwn_hdr_f0=nwn_specular_color*nwn_specularity;
+ }
+""" if detail else "") + """
+ nwn_hdr_f0=clamp(nwn_hdr_f0,vec3(0.0),vec3(1.0));
+ float nwn_diffuse_share=1.0-metalness;
+ vec3 ambient_fresnel=mix(nwn_hdr_f0,max(vec3(1.0-sqrt(nwn_roughness)),nwn_hdr_f0),nwn_fresnel(clamp(nwn_ndotv,0.0,1.0)));
+ vec3 reflected=ambient_fresnel*nwn_environment_rgb;
+#if defined(NWN_HDR_LEGACY) && !defined(NWN_REFLECTION_ALPHA)
+ // Legacy textures encode dark crevices in the diffuse map. The native
+ // specular mask keeps those texels dark even at grazing angles.
+ reflected*=nwn_specular_color;
+#endif
+ vec3 indirect=ALBEDO*nwn_diffuse_share*(vec3(1.0)-ambient_fresnel)+reflected;
+ EMISSION=indirect*%s%s;
+ if(native_emission_enabled) EMISSION+=ALBEDO*native_emission;
+ %s
+ nwn_hdr_terms=vec4(nwn_roughness*nwn_roughness,max(nwn_ndotv,0.0001),nwn_diffuse_share,nwn_roughness);
+"""
+
+# Trowbridge-Reitz distribution, height-correlated Smith visibility (fast
+# approximation) and Schlick Fresnel. LIGHT_COLOR includes Godot's PI.
+# Fold the native attenuation, fog and overlay into one incident irradiance.
+const HDR_LIGHT := """
+ vec2 lighting=nwn_local_light(ATTENUATION,SPECULAR_AMOUNT,LIGHT_IS_DIRECTIONAL);
+ float ndotl=dot(NORMAL,LIGHT);
+ float nl=max(ndotl,0.0);
+#ifdef NWN_HDR_LEGACY
+ // Match the native diffuse falloff on backlit legacy surfaces. The
+ // specular lobe still ends at the geometric terminator.
+ float diffuse_nl=nwn_standard_cosine(ndotl)+nwn_standard_translucence(ndotl);
+#else
+ float diffuse_nl=nl;
+#endif
+ if(lighting.x>0.0 && (diffuse_nl>0.0 || lighting.y>0.5)){
+  vec3 incident=LIGHT_COLOR*(lighting.x*(1.0-nwn_fragment_fog)/PI);
+  %s
+  if(lighting.y>0.5){
+   DIFFUSE_LIGHT+=incident*native_ambient*(vec3(1.0)-nwn_hdr_f0)*nwn_hdr_terms.z%s;
+  }else{
+   %s
+#ifdef NWN_HDR_LEGACY
+   // The native GGX lobe includes the texture's specular mask, quality
+   // setting and alpha compensation. Keep the indirect reflection term
+   // for legacy surfaces that have no authored metallic/roughness data.
+   vec3 diffuse=diffuse_nl*native_diffuse;
+   DIFFUSE_LIGHT+=incident*diffuse*(1.0-nwn_environment_specularity);
+   float spec=nl>0.0?nwn_standard_cosine(ndotl)*nwn_standard_specular(NORMAL,LIGHT,VIEW,nl):0.0;
+   SPECULAR_LIGHT+=incident*nwn_specular_color*(diffuse*nwn_environment_rgb*nwn_standard_environment_scale()+spec);
+#else
+   float nv=nwn_hdr_terms.y;
+   float a2=nwn_hdr_terms.x;
+   float alpha=nwn_hdr_terms.w;
+   float vh2=max(0.5+0.5*dot(VIEW,LIGHT),0.0000001);
+   float nh2=min(0.25*(nl+nv)*(nl+nv)/vh2,1.0);
+   float d=1.0-nh2+nh2*a2;
+   float visibility=0.5/mix(2.0*nl*nv,nl+nv,alpha);
+   vec3 fresnel=mix(nwn_hdr_f0,vec3(1.0),nwn_fresnel(min(sqrt(vh2),1.0)));
+   DIFFUSE_LIGHT+=incident*diffuse_nl*native_diffuse*nwn_hdr_terms.z*(vec3(1.0)-fresnel);
+   SPECULAR_LIGHT+=incident*fresnel*(nl*a2*visibility/(d*d));
+#endif
+  }
+ }
+"""
+
 static func vertex_code(stock_reflection: bool=false) -> String:
 	if stock_reflection:
 		return "nwn_environment_uv=nwn_standard_environment_uv(mat3(MODELVIEW_MATRIX)*NORMAL,(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"

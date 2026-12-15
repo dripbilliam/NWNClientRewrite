@@ -23,6 +23,9 @@ instance uniform float distance_alpha = 1.0;
 
 varying vec3 vertex_light;
 varying float distance_fog;
+#ifdef SCENE_LINEAR_HDR
+varying flat vec3 linear_fog;
+#endif
 
 vec3 apply_color_space(vec3 color) {
 	return sign(color) * pow(abs(color), vec3(gamma_exponent));
@@ -79,6 +82,10 @@ void vertex() {
 		vec4 fog = texelFetch(stock_scene, ivec2(0, 3), 0);
 		distance_fog = fog.x == 0.0 ? 0.0 : (depth - fog.y) * fog.w;
 	}
+#ifdef SCENE_LINEAR_HDR
+	vec3 fog_rgb = stock_scene_available ? texelFetch(stock_scene, ivec2(1, 2), 0).rgb : fog_color;
+	linear_fog = apply_color_space(fog_rgb);
+#endif
 }
 
 void fragment() {
@@ -88,9 +95,13 @@ void fragment() {
 		discard;
 	}
 	vec3 value = apply_color_space(texel.rgb) * vertex_light;
+#ifdef SCENE_LINEAR_HDR
+	ALBEDO = mix(value, linear_fog, clamp(distance_fog, 0.0, 1.0));
+#else
 	vec3 display_value = sign(value) * pow(abs(value), vec3(1.0 / gamma_exponent));
 	vec3 fog = stock_scene_available ? texelFetch(stock_scene, ivec2(1, 2), 0).rgb : fog_color;
 	vec3 display_color = mix(display_value, fog, clamp(distance_fog, 0.0, 1.0));
 	ALBEDO = stock_scene_available && !OUTPUT_IS_SRGB ? apply_color_space(display_color) : display_color;
+#endif
 	ALPHA = opacity;
 }

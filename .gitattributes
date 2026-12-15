@@ -2,3 +2,8 @@ godot-client/tools/accepted-core-e-movement.json text eol=lf
 godot-client/tools/accepted-core-e-torch-dust.json text eol=lf
 godot-client/tools/accepted-core-e-volumetric-lighting.json text eol=lf
 godot-client/tools/accepted-core-e-volumetric-fragments.json text eol=lf
+godot-client/tools/accepted-core-e-hdr-particles.json text eol=lf
+# Keep the three particle inputs byte-identical to the HDR build proof.
+godot-client/native/particle_stream_render.hpp text eol=lf
+godot-client/systems/native_render/cx_fog_common.gdshaderinc text eol=lf
+godot-client/systems/native_render/particle_stream_group.gd text eol=crlf

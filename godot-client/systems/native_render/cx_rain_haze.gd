@@ -89,7 +89,12 @@ void main(){
  }
  vec4 haze=cx_rain_haze_at(volume,uv,depth,fog.depth.x,1.0/fog.depth.z);
  if(haze.a>=1.0)discard;
+#ifdef SCENE_LINEAR_HDR
+ // The grid already stores integrated, premultiplied linear scatter.
+ color=vec4(haze.rgb,1.0-haze.a);
+#else
  color=cx_rain_haze_display(haze);
+#endif
 }
 """
 
@@ -115,7 +120,8 @@ func _shader(rd: RenderingDevice,compute: bool) -> RID:
 	if compute: source.source_compute=HEADER+INTEGRATE
 	else:
 		source.source_vertex=FULLSCREEN
-		source.source_fragment=HEADER+SAMPLE.code+COMPOSITE
+		var linear_hdr := preload("res://systems/native_render/material_detail_state.gd").hdr_pbr
+		source.source_fragment=HEADER+("#define SCENE_LINEAR_HDR\n" if linear_hdr else "")+SAMPLE.code+COMPOSITE
 	var spirv:=rd.shader_compile_spirv_from_source(source)
 	error=spirv.compile_error_compute+spirv.compile_error_vertex+spirv.compile_error_fragment
 	return rd.shader_create_from_spirv(spirv,"CX rain volume" if compute else "CX rain veil") if error.is_empty() else RID()

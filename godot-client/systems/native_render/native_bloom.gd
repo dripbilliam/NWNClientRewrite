@@ -106,7 +106,11 @@ void main()
     if (any(greaterThan(b, vec3(0.0))))
     {
         vec4 scene = imageLoad(target, p);
+#ifdef SCENE_LINEAR_HDR
+        imageStore(target, p, vec4(scene.rgb + b, scene.a));
+#else
         imageStore(target, p, vec4(CxEncodeCarrier(CxDecodeCarrier(scene.rgb) + b), scene.a));
+#endif
     }
 #endif
 }
@@ -114,6 +118,7 @@ void main()
 
 var _state_lock := Mutex.new()
 var _requested := false
+var _linear_hdr := false
 var _reduced_flashes := false
 # Only the final blend depends on accessibility. The pyramid and scene alpha are unchanged.
 var _normal_blend := PackedFloat32Array([ALLOY_STRENGTH, 0.0, 0.0, 0.0]).to_byte_array()
@@ -129,7 +134,8 @@ var _shaders: Array[RID] = []
 var _pipelines: Array[RID] = []
 var _views: Dictionary = {}
 
-func _init() -> void:
+func _init(linear_hdr: bool = false) -> void:
+	_linear_hdr = linear_hdr
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
 	set_meta(CameraEffects.ROLE, CameraEffects.HDR_BLOOM)
 	access_resolved_color = true
@@ -163,6 +169,7 @@ func set_reduced_flashes(value: bool) -> void:
 func snapshot() -> Dictionary:
 	_state_lock.lock()
 	var result := {"requested":_requested,"reduced_flashes":_reduced_flashes,"closed":_closed,"failure":_error,"frames":_frames,"dispatches":_dispatches}
+	if _linear_hdr: result.linear_hdr = true
 	_state_lock.unlock()
 	return result
 
@@ -182,8 +189,15 @@ func _prepare() -> bool:
 	if not _sampler.is_valid(): return false
 	_tile = 16 if _rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS) >= 256 else 8
 	for stage in 4:
+		if _linear_hdr and stage == 0:
+			# Keep stage IDs stable without compiling the carrier decoder.
+			_shaders.append(RID())
+			_pipelines.append(RID())
+			continue
 		var source := RDShaderSource.new()
 		source.source_compute = SHADER % [stage, _tile]
+		if _linear_hdr and stage == 3:
+			source.source_compute = source.source_compute.replace("#version 450", "#version 450\n#define SCENE_LINEAR_HDR 1")
 		var spirv := _rd.shader_compile_spirv_from_source(source)
 		if not spirv.compile_error_compute.is_empty():
 			_record_error(spirv.compile_error_compute)
@@ -242,13 +256,16 @@ func _record_stage(view: Dictionary, stage: int, source: RID, target: RID, exten
 	return true
 
 func _build_stages(view: Dictionary, color: RID, extent: Vector2i, base: Vector2i) -> bool:
-	var linear := _make_image(extent)
-	if not linear.is_valid(): return false
-	view.images.append(linear)
-	if not _record_stage(view, 0, color, linear, extent): return false
+	# Scene-linear HDR can feed the first downsample directly. Only the
+	# native display carrier needs a full-resolution decode before filtering.
+	var source := color
+	if not _linear_hdr:
+		source = _make_image(extent)
+		if not source.is_valid(): return false
+		view.images.append(source)
+		if not _record_stage(view, 0, color, source, extent): return false
 	var pyramid: Array[RID] = []
 	var sizes: Array[Vector2i] = []
-	var source := linear
 	var input_extent := base
 	for level in _level_count(base):
 		var size := _level_extent(base, level)
@@ -330,6 +347,9 @@ func _render_callback(stage: int, data: RenderData) -> void:
 		if format.format!=HDR_FORMAT or not format.usage_bits&RenderingDevice.TEXTURE_USAGE_STORAGE_BIT:
 			_record_error("Native HDR Bloom requires the resolved RGBA16F camera color target")
 			return
+		if _linear_hdr and not format.usage_bits & RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT:
+			_record_error("Linear HDR bloom requires a sampleable scene color target")
+			return
 		if not _prepare():
 			if snapshot().failure.is_empty(): _record_error("Native HDR Bloom could not prepare the rendering device pipeline")
 			return
@@ -346,9 +366,11 @@ func _render_callback(stage: int, data: RenderData) -> void:
 func _release(_keepalive: RefCounted) -> void:
 	if _rd==null: return
 	_release_views()
-	for pipeline in _pipelines: _rd.free_rid(pipeline)
+	for pipeline in _pipelines:
+		if pipeline.is_valid(): _rd.free_rid(pipeline)
 	_pipelines.clear()
-	for shader in _shaders: _rd.free_rid(shader)
+	for shader in _shaders:
+		if shader.is_valid(): _rd.free_rid(shader)
 	_shaders.clear()
 	if _sampler.is_valid(): _rd.free_rid(_sampler)
 	_sampler = RID()

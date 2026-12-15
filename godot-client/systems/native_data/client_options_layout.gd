@@ -217,6 +217,12 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					control("button", "focused_fixture_lights_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
 				control("row", "", {}, [
+					control("label", "", {"text": "HDR lighting and PBR materials (requires restart)", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("hdr_pbr", ""),
+					control("label", "hdr_pbr_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "hdr_pbr_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				control("row", "", {}, [
 					control("label", "", {"text": "Enhanced material shading", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
 					choice("material_detail", [["Off", 0], ["Materials", 1], ["Local reflections", 2], ["Screen-space reflections", 3]],
 						{"custom_minimum_size": Vector2(180, 0)}),
