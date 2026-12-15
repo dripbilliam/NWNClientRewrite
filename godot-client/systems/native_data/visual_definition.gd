@@ -11,10 +11,8 @@ static func query(table: Dictionary,index: int,column: String,kind: String) -> D
 	var valid:=value!=null; var text:=str(value) if valid else str(table.get("defaultValue","****"))
 	var found:=valid and text not in ["","****"]
 	if kind=="string": return {"found":found,"value":"" if text in ["","****"] else text}
-	if kind=="integer": return {"found":found,"value":Numbers.integer(table,index,column)}
-	var pattern:=RegEx.new(); pattern.compile("^\\s*[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?")
-	var parsed:=pattern.search(text)
-	return {"found":found,"value":Phases.f32(parsed.get_string().to_float() if parsed!=null else 0.0)}
+	if kind=="integer": return {"found":found,"value":Numbers.parse_integer_prefix(text, not valid)}
+	return {"found":found,"value":Phases.f32(Numbers.parse_real_prefix(text))}
 static func identity(map: Variant) -> bool:
 	if map==null: return true
 	if not map is Dictionary or map.get("legacy",false): return false

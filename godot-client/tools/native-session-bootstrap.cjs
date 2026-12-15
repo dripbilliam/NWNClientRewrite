@@ -3,8 +3,11 @@
 const {app,safeStorage,Notification}=require('electron'),path=require('node:path'),fs=require('node:fs/promises'),{spawn}=require('node:child_process');
 app.setName('nwn-model-viewer-research');
 const developmentWorkspace=path.resolve(__dirname,'../..');
-const developmentData=path.join(path.dirname(developmentWorkspace),path.basename(developmentWorkspace)+'-Data');
 const localFs=require('node:fs');
+const testData=process.env.NWN_DEVELOPMENT_DATA;
+const developmentData=testData && path.isAbsolute(testData) && localFs.existsSync(path.join(testData,'.nwnanalog-dev-data'))
+ ? testData
+ : path.join(path.dirname(developmentWorkspace),path.basename(developmentWorkspace)+'-Data');
 if(localFs.existsSync(path.join(developmentData,'.nwnanalog-dev-data'))){
  const roaming=path.join(developmentData,'Roaming');
  const local=path.join(developmentData,'Local');
@@ -14,7 +17,7 @@ if(localFs.existsSync(path.join(developmentData,'.nwnanalog-dev-data'))){
  app.setPath('appData',roaming);
  app.setPath('userData',userData);
  app.setPath('temp',temp);
- Object.assign(process.env,{APPDATA:roaming,LOCALAPPDATA:local,TEMP:temp,TMP:temp,NWN_DEVELOPMENT_DATA:developmentData});
+ Object.assign(process.env,{APPDATA:roaming,LOCALAPPDATA:local,TEMP:temp,TMP:temp,TMPDIR:temp,NWN_DEVELOPMENT_DATA:developmentData});
 }
 app.whenReady().then(async()=>{
  const {ClientSettings,defaultModsDirectory}=await import('../../electron/client_settings.mjs');

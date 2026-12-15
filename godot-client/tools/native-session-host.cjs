@@ -192,6 +192,7 @@ const report={rawWorldBridgeWork,rawWorldBridgeTiming,rawWorldMotionWork:rawWorl
 report.entryPlayerArrivals=entryPlayerArrivals.receipts;
 report.controlledSnapshotWake=controlledSnapshotWakeWork;
 const sessionFailureJournal=require('./native-session-failure-journal.cjs').createSessionFailureJournal({report,append:line=>fs.appendFile(output.replace(/\.json$/,'.connection.jsonl'),line)});
+const crashContext=require('./native-crash-context.cjs').createCrashContext({output,report});
 const networkApplicationJournal=require('./native-network-application-journal.cjs').createNetworkApplicationJournal({output,report,
  isPreferenceScope:connection=>authenticated&&!ending&&connection===lobby.connection,
  isCurrent:(current,connection)=>authenticated&&!ending&&current!=null&&current===session&&current===lobby?.session&&!current.closed&&connection===lobby.connection});
@@ -347,6 +348,7 @@ function submitNativePlayerDmInput(message,owner,currentLobby,active){
 const movementKeys=['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'];let revision=0;
 let developmentAssetWatcher=null;
 async function finish(reason){
+ crashContext.record('finish-request');
  if(ending)return;if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('host','finish:start',{ending,success:report.success===true});ending=true;hostDelay.disable();clearInterval(timer);if(reason)report.failure=reason;
  developmentAssetWatcher?.stop();
  generalWork.close();
@@ -481,6 +483,7 @@ async function finish(reason){
  report.unpinnedProtocolModules=report.loadedProtocolModules.filter(file=>!Object.hasOwn(report.sourceSha256??{},path.relative(project,path.join(root,file)).replaceAll('\\','/')));
  if(localCheck&&report.unpinnedProtocolModules.length){report.success=false;report.failure??='Observed protocol modules lacked an initial source pin';}
  await sessionFailureJournal.settled();
+ await crashContext.close();
  await networkApplicationJournal.close();
  await debugAssertJournal.close();
  if(creationApplyDiagnostic){creationApplyDiagnostic.boundary('host','report:write',{ending,success:report.success===true});report.creationApplyDiagnostic=creationApplyDiagnostic.summary();}await fs.writeFile(output,JSON.stringify(report,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify({success:report.success,failure:report.failure,report:output}));process.exit(report.success?0:1);
@@ -621,7 +624,7 @@ async function finish(reason){
  for(const file of loaded)if(file.startsWith(root+path.sep)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}
  // Owned checks also pin potential lazy protocol imports before they execute.
  // This has no polling/rendering effect and does not expand normal launch IO.
- if(localCheck)sourceFiles.push('tools/native-stock-log-runtime.cjs','tools/native-stock-tracy-runtime.cjs');
+ if(localCheck)sourceFiles.push('tools/native-stock-log-runtime.cjs','tools/native-stock-tracy-runtime.cjs','tools/native-crash-context.cjs');
  if(localCheck){const pinDirectory=async directory=>{for(const entry of await fs.readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isSymbolicLink())throw Error('Linked protocol source cannot be pinned');if(entry.isDirectory())await pinDirectory(file);else if(/\.(?:js|mjs|cjs)$/.test(entry.name)){const relative=path.relative(project,file).replaceAll('\\','/');if(!sourceFiles.includes(relative))sourceFiles.push(relative);}}};for(const directory of ['src','electron'])await pinDirectory(path.join(root,directory));}
  report.sourceSha256={};for(const file of sourceFiles)report.sourceSha256[file]=crypto.createHash('sha256').update(await fs.readFile(path.join(project,file))).digest('hex');
  }
@@ -743,7 +746,7 @@ async function finish(reason){
    current.peer.sendGameMessage=async(bytes,...options)=>{if(bytes[0]===112&&(bytes[1]===21&&bytes[2]===1||bytes[1]===53&&bytes[2]===1)&&report.associateRecordWireSent.length<96)report.associateRecordWireSent.push({at:Date.now(),major:bytes[1],minor:bytes[2],controlledId:current.world.localObjectId,bytes:[...bytes]});return originalSend(bytes,...options);};
   }
   current.on('state',state=>{if(ending||current!==session||connection!==lobby.connection)return;
-   if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});});
+   if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});crashContext.phase(state.phase,connection);});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
@@ -974,6 +977,7 @@ async function finish(reason){
   const session=sessionAtDispatch;
   const send=value=>sendAtDispatch({connection:message.connection??lobby.connection,...value});
   report.lastCommandKind=message.kind;
+  if(authenticated)crashContext.action(message,lobby.connection);
   if(authenticated&&message.kind==='login-profile-input'){await loginProfiles.command(message);return;}
   if(!authenticated){
    if(message.kind!=='hello'||message.token!==token)throw Error('Native session handshake failed');
@@ -1069,7 +1073,10 @@ async function finish(reason){
     if(!developmentAssetWatcher){
      const {DevelopmentAssetWatcher}=await import('../../electron/development_asset_watcher.mjs');
      if(ending||message.requestId!==developmentWatchRequest)return;
-     developmentAssetWatcher??=new DevelopmentAssetWatcher(send);
+     developmentAssetWatcher??=new DevelopmentAssetWatcher(notification=>{
+      // Folder watching is local and can outlive the connection that enabled it.
+      if(!ending)sendForConnection(lobby.connection,notification);
+     });
     }
     const watched=await developmentAssetWatcher.watch(message.directory);
     if(!ending&&message.requestId===developmentWatchRequest)send({...reply,...watched});
@@ -1383,7 +1390,7 @@ async function finish(reason){
   }
   if(message.generation!==session.areaGeneration||message.areaId!==session.world.areaId)throw Error('Native input belongs to a retired world');
   if(message.kind==='area-ready')entryPlayerArrivalSessions.get(session)?.areaReadyReceived(session);
-  if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});return;}
+  if(message.kind==='area-ready'){if(!session.areaReadySent)await session.areaReady(message.generation);report.areas.push({connection:lobby.connection,id:message.areaId,generation:message.generation});crashContext.record('area-ready',{connection:lobby.connection,areaId:message.areaId,generation:message.generation});return;}
   if(message.kind==='test-barter-peer'){
    if(!actionCheck||!actionBarterCheck||!ownsConnection(message))return;
    if(message.operation==='start-peer'){
@@ -1657,7 +1664,16 @@ async function finish(reason){
  });
  if(actionNuiObserverCheck)delete nativeEnvironment.NWN_PRIVATE_NATIVE_NUI_LAYOUT_OWNER;
  else if(privateNuiLayoutRecovery)nativeEnvironment.NWN_PRIVATE_NATIVE_NUI_LAYOUT_OWNER='1';
- native=spawn(launch,launchArgs,{cwd:runtimeSelection.directory,windowsHide:true,env:nativeEnvironment,stdio:['ignore','pipe','pipe']});
+ await crashContext.open({project,runtime:runtimeSelection,renderConfiguration:renderConfiguration.summary,
+  processReporting:!localCheck&&!headless&&!debuggerCheck,
+  archive:path.join(portableData?path.join(portableData,'logs'):path.join(project,'.tools'),'crash-symbols')});
+ // Let Windows capture the original exception instead of an engine crash handler.
+ if(!debuggerCheck&&report.crashContext.processReporting?.enabled===true)nativeArgs.unshift('--disable-crash-handler');
+ native=spawn(launch,launchArgs,{cwd:runtimeSelection.directory,windowsHide:true,env:nativeEnvironment,stdio:['ignore','pipe','pipe'],
+  detached:report.crashContext.processReporting?.enabled===true});
+ native.once('spawn',()=>crashContext.record('engine-start',{pid:native.pid}));
+ native.once('error',error=>crashContext.record('engine-spawn-error',{code:error.code}));
+ native.once('exit',(exitCode,signal)=>crashContext.record('engine-exit',{exitCode,signal}));
  native.stdout.on('data',bytes=>{report.nativeOutput=((report.nativeOutput??'')+bytes.toString()).slice(-5000);});native.stderr.on('data',bytes=>{report.engineErrors=((report.engineErrors??'')+bytes.toString()).slice(-12000);if(creationCheck&&/SCRIPT ERROR|Parse Error|^ERROR:/m.test(report.engineErrors))void finish('Owned creation check reported a native engine error');});native.once('error',error=>{report.nativeSpawnError=error.code;void finish('Native engine could not start');});native.once('exit',code=>{if(creationApplyDiagnostic)creationApplyDiagnostic.boundary('native','process:exit',{exitCode:code,ending});report.nativeExit=code;void finish(code===0?null:'Native engine exited with failure');});
  const runCreationOwnedHelper=observeOnly=>new Promise(resolve=>{
   const helperOutput=path.join(project,'reports',run+(observeOnly?'.owned-cpu-before.json':'.owned-stack-trigger.json'));

@@ -181,3 +181,6 @@ func commit_actor_opacity_run(value: float, generation: int) -> void:
 func refresh_actor_alpha() -> void:Publication.refresh(self)
 func refresh_actor_opacity(previous_generation: int) -> void:
 	Publication.refresh(self, previous_generation)
+
+func refresh_actor_effect_rgb(previous_generation: int) -> void:
+	Publication.refresh(self, -1, previous_generation)

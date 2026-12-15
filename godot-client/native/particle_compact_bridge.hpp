@@ -134,6 +134,19 @@ struct Bridge final:Services {
   }
   auto point=static_cast<Var>(array(end));const bool found=invoke(providers,"collide",{array(start),array(end),point,hit}).boolean();end=values<3>(point);normal=values<3>(get(hit,particle_field::normal));return found;
  }
+ bool has_visual_collision() const override{return ctx->visual_scene;}
+ bool collide_visual(const V3& start,V3& end,V3& normal)override{
+  const auto finite=[](float value){return std::isfinite(value);};
+  if(!std::all_of(start.begin(),start.end(),finite)||!std::all_of(end.begin(),end.end(),finite))return false;
+  using Clock=std::chrono::steady_clock;
+  const auto began=ctx->profile?Clock::now():Clock::time_point{};
+  bool found=false;
+  if(!direct_scene_trace(ctx->terrain_index,ctx->static_index,start,end,normal,found,true))return false;
+  ++ctx->direct_queries;
+  if(found)++ctx->direct_hits;
+  if(ctx->profile)ctx->collision_ms+=std::chrono::duration<double,std::milli>(Clock::now()-began).count();
+  return found;
+ }
  void point_wind(const V3& position,float radius,float length)override{invoke(providers,"addPointSourceWind",{array(position),Var::number(radius),Var::number(length),Var::integer(1)});}
  void created(Particle* part)override{
   ++*ctx->allocations;if(!chunk)return;

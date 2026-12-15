@@ -140,25 +140,26 @@ func movement_cue(id: int,request: Dictionary) -> bool:
 	return engine.movement_cue(id,request)
 func update(delta: float,desired: Dictionary) -> void:
 	if closed: return
-	var waiting: Array=[]; var ready: Array=[]; var now:=Time.get_ticks_msec()
-	for entry in pending:
-		var row: Dictionary=entry.row; var id:=int(row.id); var lifetime:=int(row.lifetime)
-		if not desired.has(id): waiting.append(entry); continue
-		var current:=int(desired[id].object.get("nativeLifetime",0))
-		if current<lifetime: waiting.append(entry); continue
-		if current!=lifetime: stats.stale+=1; continue
-		# Attack sound selection shares the attack's cosmetic random stream.
-		# Admit both together once the area tables have completed.
-		if row.action in ["attack-animation", "whirlwind-reaction"] \
-				and attack_audio_ready.is_valid() and not attack_audio_ready.call():
-			waiting.append(entry)
-			continue
-		# The sound and caption are attached to a live replicated source and do
-		# not wait for the source's animation rig to finish publishing.
-		if row.action!="whirlwind-cue" and (not engine.actors.has(id) or not rigs.targets.has(id) or int(engine.actors[id].lifetime)!=current): waiting.append(entry); continue
-		row.ageMs=int(row.get("ageMs",0))+maxi(0,now-int(entry.received)); ready.append(row); stats.delivered+=1
-	pending=waiting
-	if not ready.is_empty(): engine.receive({"kind":"combat-events","events":ready})
+	if not pending.is_empty():
+		var waiting: Array=[]; var ready: Array=[]; var now:=Time.get_ticks_msec()
+		for entry in pending:
+			var row: Dictionary=entry.row; var id:=int(row.id); var lifetime:=int(row.lifetime)
+			if not desired.has(id): waiting.append(entry); continue
+			var current:=int(desired[id].object.get("nativeLifetime",0))
+			if current<lifetime: waiting.append(entry); continue
+			if current!=lifetime: stats.stale+=1; continue
+			# Attack sound selection shares the attack's cosmetic random stream.
+			# Admit both together once the area tables have completed.
+			if row.action in ["attack-animation", "whirlwind-reaction"] \
+					and attack_audio_ready.is_valid() and not attack_audio_ready.call():
+				waiting.append(entry)
+				continue
+			# The sound and caption are attached to a live replicated source and do
+			# not wait for the source's animation rig to finish publishing.
+			if row.action!="whirlwind-cue" and (not engine.actors.has(id) or not rigs.targets.has(id) or int(engine.actors[id].lifetime)!=current): waiting.append(entry); continue
+			row.ageMs=int(row.get("ageMs",0))+maxi(0,now-int(entry.received)); ready.append(row); stats.delivered+=1
+		pending=waiting
+		if not ready.is_empty(): engine.receive({"kind":"combat-events","events":ready})
 	engine.update(delta)
 func snapshot() -> Dictionary:
 	var result:=engine.snapshot(); result.delivery=stats.duplicate(); result.pending_delivery=pending.size(); return result

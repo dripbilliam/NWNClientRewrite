@@ -24,6 +24,7 @@ class GrassSurface extends RefCounted:
 	var vertex_upload_bytes: PackedByteArray
 	var wind_positions_unchanged := false
 	var arrays: Array
+	var array_format := 0
 	var attenuation: float
 
 	func packed_native_positions() -> PackedByteArray:
@@ -52,6 +53,8 @@ var _centers: Dictionary
 var _resident: Dictionary
 var _residency_far_squared := Geometry.DEFAULT_FAR_SQUARED
 var _sealed_source := false
+var _density_scale := 1.0
+var _deformation := false
 var _view_residents: Array
 var _view_visible: Array
 var _view_eye: Vector3
@@ -86,6 +89,17 @@ func configure(bins: Dictionary, materials: Dictionary, sealed_source: bool = fa
 	_native_residents.clear()
 	_native_residents_current = false
 	_residency_far_squared = Geometry.DEFAULT_FAR_SQUARED
+
+func set_geometry_controls(density_scale: float, deformation: bool) -> void:
+	# Once a bin has deformation attributes, keep using that same layout
+	# until area retirement. Removing a player's influence needs no rebake.
+	if density_scale == _density_scale and (_deformation or not deformation):
+		return
+	_density_scale = density_scale
+	_deformation = _deformation or deformation
+	_clear_plan()
+	_resident.clear()
+	_native_residents_current = false
 
 func residency_far_squared() -> float:
 	return _residency_far_squared
@@ -267,7 +281,7 @@ func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
 	for id in bin.materials:
 		if not _materials.has(id):
 			continue
-		var geometry := Source.build_blades(bin.materials[id], _materials[id])
+		var geometry := Source.build_blades(bin.materials[id], _materials[id], _density_scale, _deformation)
 		if geometry.native_positions.is_empty():
 			continue
 		var surface := GrassSurface.new()
@@ -276,6 +290,7 @@ func _build_bin(key: Vector2i, bin: Dictionary) -> ResidentBin:
 		surface.material_slot = _material_slots[id]
 		surface.native_positions = geometry.native_positions
 		surface.arrays = geometry.arrays
+		surface.array_format = Source.DEFORMATION_FORMAT if _deformation else 0
 		surface.staged_position_revision = surface.position_revision
 		result.surfaces[id] = surface
 		result.wind_surfaces.append(surface)

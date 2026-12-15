@@ -45,8 +45,15 @@ func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
 	if closed or not is_instance_valid(mesh) or model_index<0:return false
 	var source: Material=mesh.material_override
 	if not source is StandardMaterial3D and not source is Enhanced:failure="Unsupported actor alpha material";return false
-	var target=EnhancedAlpha.new() if source is Enhanced else StandardAlpha.new()
-	Publication.copy_storage(source,target)
+	var target: Variant = null
+	if source is StandardMaterial3D and source.get_class() == "StandardMaterial3D" and source.get_script() == null:
+		target = source.duplicate(false) as StandardMaterial3D
+		if target != null:
+			target.resource_name = ""
+			target.set_script(StandardAlpha)
+	if target == null:
+		target = EnhancedAlpha.new() if source is Enhanced else StandardAlpha.new()
+		Publication.copy_storage(source,target)
 	begin_model(model_index)
 	var endpoint:=Endpoint.new();endpoint.configure(mesh);endpoints.append(endpoint)
 	target.actor_part_color=source.albedo_color;target.actor_part_emission=source.emission;target.actor_part_emission_enabled=source.emission_enabled;target.actor_part_blended=source.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA

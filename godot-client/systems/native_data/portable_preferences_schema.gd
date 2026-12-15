@@ -16,6 +16,8 @@ const ShaderPolicy = preload("res://systems/native_render/native_stock_vertex_li
 const Render = preload("res://systems/native_render_settings.gd")
 const WindowPolicy = preload("res://systems/native_window_settings.gd")
 const Language = preload("res://systems/native_data/game_language.gd")
+const LAMP_GLOW := Render.VOLUMETRIC_LIGHTING_SECTION + "/" + Render.VOLUMETRIC_LAMP_GLOW_KEY
+const LEGACY_LAMP_GLOW := Render.VOLUMETRIC_LIGHTING_SECTION + "/" + Render.LEGACY_VOLUMETRIC_LAMP_GLOW_KEY
 
 # Accept the old graphics.lighting/enhanced key in portable profiles for compatibility;
 # the runtime ignores it and always uses Enhanced Lighting.
@@ -29,7 +31,8 @@ const SETTINGS_FLAGS := [
 	"graphics.shadows.environment/enabled", "graphics.shadows/all-types-can-cast-dynamic",
 	"graphics.effects/high-quality", "graphics.effects/creature-environment-mapping", "graphics.water/shiny",
 	"graphics.weather-surfaces/enabled", "graphics.weather-surfaces/low-cost", "graphics.atmosphere/enabled",
-	"graphics.experimental/render-grass-sorted", "graphics.experimental/render-cloaks", "graphics.experimental/generate-plt-with-shaders",
+	"graphics.lighting/focused-fixture-lights",
+	"graphics.grass/character-parting", "graphics.wind/flexible-meshes", "graphics.experimental/render-grass-sorted", "graphics.experimental/render-cloaks", "graphics.experimental/generate-plt-with-shaders",
 	"graphics.framelimiter/frame_limiter_enabled", "graphics.stats/enabled", "graphics.intro.splash/enabled",
 	"graphics.movies/enabled", "graphics.movies.intro/enabled", "graphics.hilite/enabled", "graphics.hilite/glow",
 	"graphics.spell-targeting-effect/enabled", "ui.chargen/sort-classes", "ui.spellbook/sort-spells", "ui.party.invite-popup/enabled",
@@ -37,7 +40,7 @@ const SETTINGS_FLAGS := [
 	"ui.chat.swear-filter/enabled", "ui/confirm-self-cast-spells", "ui/confirm-self-cast-feats", "ui/confirm-self-cast-items",
 	"ui/large-font", "ui.mouse.scale/enabled", "camera/edge_turning", "camera/dialog-zoom",
 	"input.keyboard/shift-walk-mode-inverted", "input.mouse/hardware-pointer", "feedback/floating", "feedback/total_damage",
-	"enhancements/drawer_context_menu", "enhancements/quickbar_side_by_side", "enhancements/quickbar_labels_always",
+	"enhancements/block_gameplay_input_in_options", "enhancements/drawer_context_menu", "enhancements/quickbar_side_by_side", "enhancements/quickbar_labels_always",
 	"enhancements/quickbar_lock_slots", "enhancements/quickbar_position_locked", "enhancements/development_assets_enabled",
 	"graphics.lod/enabled", "enhancements/spatial_audio_distance", "enhancements/spatial_audio_walls", "enhancements/spatial_audio_reverb",
 ]
@@ -50,14 +53,24 @@ const SETTINGS_VALUES := {
 	"graphics.tonemap/mode":["choice",Render.TONE_MAPPING_MODES],
 	"graphics.atmosphere/density":["num",0.0,1.0],
 	"graphics.atmosphere/torch-dust-density":["int",0,3],
+	"graphics.volumetric-lighting/quality":["int",0,Render.VOLUMETRIC_LIGHTING_MAX_QUALITY],
+	"graphics.materials/detail":["int",0,2],
 	"graphics.atmosphere/distance":["num",Render.ATMOSPHERE_MIN_DISTANCE,Render.ATMOSPHERE_MAX_DISTANCE],
 	"rendering/creature_shadow_detail":["int",0,2], "game.language/override":["choice",Language.NAMES],
 	"graphics.window/mode":["choice",WindowPolicy.WINDOW_MODE_NAMES], "graphics.video/vsync_mode":["choice",WindowPolicy.VSYNC_NAMES],
 	"graphics.video/msaa_samples":["choice",WindowPolicy.MSAA_SAMPLES], "graphics.video.anisotropic-filtering/mode":["choice",Render.Anisotropy.LEVELS],
 	"graphics.general/shader-quality":["choice",ShaderPolicy.QUALITY_NAMES], "graphics.grass/mode":["int",0,2],
-	"graphics.grass/render-distance":["num",Render.StockGrass.MIN_FAR_SQUARED,Render.StockGrass.MAX_FAR_SQUARED], "graphics.creature-wind/mode":["int",0,2],
+	"graphics.grass/render-distance":["num",Render.StockGrass.MIN_FAR_SQUARED,Render.StockGrass.MAX_FAR_SQUARED],
+	"graphics.grass/density-scale":["num",0.0,Render.StockGrass.MAX_DENSITY_SCALE],
+	"graphics.upscaling/render-scale-percent":["choice",Render.SCENE_RENDER_SCALES], "graphics.upscaling/mode":["int",0,1],
+	"graphics.water/wave-quality":["int",0,3], "graphics.water/reflection-quality":["int",0,3],
+	"graphics.grass/wind-scale":["num",0.0,Render.StockGrass.MAX_WIND_SCALE],
+	"graphics.creature-wind/mode":["int",0,2],
 	"graphics.lighting/max-lights":["choice",Render.LightPolicy.MAXIMUM_LIGHT_CHOICES],
-	"graphics.shadows/max-casting-lights":["int",Render.ShadowClock.MIN_LIMIT,Render.ShadowClock.MAX_LIMIT],
+	"graphics.shadows/max-casting-lights":["int",Render.PointShadowBudget.MINIMUM,Render.PointShadowBudget.MAXIMUM],
+	"graphics.shadows/sun-distance":["num",20,400], "graphics.shadows/sun-angular-size":["num",0,5],
+	"graphics.shadows/point-distance":["num",0,200], "graphics.shadows/point-source-radius":["num",0,0.5],
+	"graphics.shadows/forward-filter-quality":["int",0,4],
 	"graphics.facelifts/mode":["choice",Render.Facelifts.VALUES], "graphics.lod/scale-factor":["num",0,5],
 	"graphics.second-story-tiles/mode":["int",0,2],
 	"graphics.framelimiter/foreground_fps":["int",1,255], "graphics.framelimiter/background_fps":["int",1,255],
@@ -97,9 +110,17 @@ const CHAT_RANGES := {
 }
 static var cached: Dictionary = {}
 
+static func migrate_lamp_glow(settings: Dictionary) -> void:
+	if settings.has(LEGACY_LAMP_GLOW):
+		if not settings.has(LAMP_GLOW):
+			settings[LAMP_GLOW] = Render.migrate_legacy_volumetric_lamp_glow(settings[LEGACY_LAMP_GLOW])
+		settings.erase(LEGACY_LAMP_GLOW)
+
 static func rules() -> Dictionary:
 	if not cached.is_empty(): return cached
 	var settings := SETTINGS_VALUES.duplicate()
+	for field in [LAMP_GLOW, LEGACY_LAMP_GLOW]:
+		settings[field] = ["num", 0.0, Render.VOLUMETRIC_LAMP_GLOW_MAX]
 	for key in SETTINGS_FLAGS: settings[key] = "bool"
 	for key in Render.CLIENT_FEATURE_TOGGLE_SECTIONS:
 		var section: String = Render.CLIENT_FEATURE_TOGGLE_SECTIONS[key]

@@ -5,7 +5,7 @@ static func compose(part_alpha: float,global_alpha: float,count: int) -> float:
 	var word:=PackedFloat32Array([part_alpha])
 	for index in count:word[0]=word[0]*global_alpha
 	return word[0]
-static func refresh(material, previous_generation: int = -1) -> void:
+static func refresh(material, previous_generation: int = -1, previous_effect_rgb: int = -1) -> void:
 	if material.actor_publishing:material.actor_again=true;return
 	material.actor_publishing=true
 	while true:
@@ -15,6 +15,34 @@ static func refresh(material, previous_generation: int = -1) -> void:
 		var generation: int=context.revision;var local_revision: int=material.actor_revision
 		var color: Color=material.actor_part_color
 		var vector: Vector3=context.selected_vector
+		# Slot 3 can change only the tint and self-illumination. The preceding
+		# publication certifies this shader's opacity and all authored inputs.
+		if previous_effect_rgb >= 0 and generation == previous_effect_rgb + 1 \
+				and material.actor_published_generation == previous_effect_rgb \
+				and material.shader != null and material.shader == material.actor_published_shader \
+				and material.albedo_revision == material.actor_published_albedo_revision \
+				and not material.uses_godot_surface() and material.selection_outline_color == null \
+				and material.selection_hull_pass == null and material.emission_enabled \
+				and material.emission == material.actor_part_emission:
+			previous_effect_rgb = -1
+			var alpha: float = material.albedo_color.a
+			var diffuse := Color(color.r * vector.x, color.g * vector.y, color.b * vector.z, alpha)
+			var raw: Color = material.actor_part_emission.linear_to_srgb()
+			var addition: Vector3 = context.selected_emission
+			var sum := Color(raw.r + addition.x, raw.g + addition.y, raw.b + addition.z)
+			var albedo_revision: int = material.albedo_revision + 1
+			material._albedo_color = diffuse
+			material.albedo_revision = albedo_revision
+			material.set_shader_parameter(&"native_diffuse", NativeLightPolicy.linear_color(diffuse))
+			material.set_shader_parameter(&"native_emission", NativeLightPolicy.linear_color(sum))
+			if material.actor_alpha_endpoint != null:
+				material.actor_alpha_endpoint.publish(material,
+					context.presentation_draw_enabled and context.alpha > 0.0 and alpha > 0.0)
+			if changed(material,context,generation,local_revision): continue
+			material.actor_published_generation = generation
+			material.actor_published_albedo_revision = albedo_revision
+			break
+		previous_effect_rgb = -1
 		var alpha:=compose(color.a,context.alpha,context.multiplications)
 		# Native GetIsOpaque tests Part and Gob alpha independently. A Part .5
 		# with global2 remains blended even though its product equals1.

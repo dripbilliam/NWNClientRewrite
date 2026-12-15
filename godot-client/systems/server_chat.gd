@@ -95,12 +95,19 @@ func append_message(message: Dictionary) -> void:
 	if not row.has("received_at"): row.received_at=Time.get_time_string_from_system()
 	row["system"] = row.get("system", false) or int(row.get("channel", 0)) in [5, 15]
 	rows.append(row)
-	var indices: Array[int] = []
-	for index in rows.size():
-		if rows[index].system == row.system:
-			indices.append(index)
-	if indices.size() > history_limit:
-		rows.remove_at(indices[0])
+	if rows.size() > history_limit:
+		var oldest := -1
+		var remaining := history_limit
+		var system: bool = row.system
+		for index in rows.size():
+			if rows[index].system != system:
+				continue
+			if oldest < 0:
+				oldest = index
+			if remaining <= 0:
+				rows.remove_at(oldest)
+				break
+			remaining -= 1
 	if chat_window_logging_enabled.is_valid() and chat_window_logging_enabled.call():
 		log_chat_window_row(row)
 	if native_skin!=null: native_skin.receive_row(row); return

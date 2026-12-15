@@ -36,7 +36,23 @@ static func capture(bundle: Dictionary,row: Dictionary,part_index: int,model_ind
 	var material_texture := str(row.get("garment_material",{}).get("raster_name",""))
 	if material_texture.begins_with("garment-mtr:"):
 		facts.material_texture = material_texture.trim_prefix("garment-mtr:")
+	if row.has("enhanced_material_sources"):
+		facts.enhanced_material_sources = row.enhanced_material_sources
 	return facts
+
+static func enhanced_material_changed(facts: Dictionary, resources: Dictionary, catalog) -> bool:
+	var inputs: Dictionary = facts.get("enhanced_material_sources", {})
+	var material: String = inputs.get("source", facts.get("material_name", ""))
+	if material.is_empty() or material == "null": material = str(facts.get("texture_name", ""))
+	if not inputs.is_empty() and not material.is_empty() and _matches_resource(material, 2072, resources, catalog):
+		return true
+	for raster: String in inputs.get("rasters", PackedStringArray()):
+		for type: int in [3, 2033, 2073, 2022]:
+			if _matches_resource(raster, type, resources, catalog): return true
+	return false
+
+static func _matches_resource(name: String, type: int, resources: Dictionary, catalog) -> bool:
+	return type in resources.get(name, []) or (catalog != null and type in resources.get(catalog.resolve_resource_alias(name,type), []))
 
 static func detached(source: Dictionary) -> Dictionary:
 	var result:={}

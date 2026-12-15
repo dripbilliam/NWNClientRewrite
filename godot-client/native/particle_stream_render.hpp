@@ -166,7 +166,7 @@ layout(set=0,binding=1,std140) uniform SceneFog{
  vec4 layer;
  vec4 sun;
  vec4 sun_color;
- vec4 rain_haze; // inverse target size, near depth, inverse log depth range
+ vec4 rain_haze; // inverse target size, near depth, signed inverse log range (negative for whole fog)
 #endif
 } scene_fog;
 layout(set=1,binding=0) uniform sampler2D scene_depth;
@@ -187,10 +187,25 @@ if((cx_depth_curve||(!additive&&alpha_discard<0.0))&&particle_softness>0.0){
  if(depth>0.0){
   mat4 proj=params.projection;
   float scene_z=(proj[3][2]-depth*proj[3][3])/(depth*proj[2][3]-proj[2][2]);
-  float fade=clamp((-scene_z-view_depth)*particle_softness,0.0,1.0);
+  // Four times the original intersection width, matching the tested High setting.
+  const float edge_width_inverse=cx_depth_curve&&alpha_discard<0.0?0.25:1.0;
+  float fade=clamp((-scene_z-view_depth)*particle_softness*edge_width_inverse,0.0,1.0);
   result.a*=cx_depth_curve?fade*fade:fade;
  }
 }
+#ifdef CX_FOG
+// Alloy cx_part_fmain.glsl / cx_fog.glsl. Whole fog replaces the area
+// ramp. In-scatter also contributes when transmittance rounds to one.
+if(scene_fog.rain_haze.w<0.0){
+ vec4 v=cx_rain_haze_at(rain_haze,gl_FragCoord.xy*scene_fog.rain_haze.xy,view_depth,scene_fog.rain_haze.z,-scene_fog.rain_haze.w);
+ if(additive)result.a*=v.a;
+ else{
+  vec3 lin=pow(max(result.rgb,vec3(0.0)),vec3(2.2));
+  result.rgb=pow(max(lin*v.a+v.rgb,vec3(0.0)),vec3(1.0/2.2));
+ }
+ return;
+}
+#endif
 vec3 fog_color=scene_fog.color_density.rgb;
 #ifdef CX_FOG
 float amount=cx_fog_amount(scene_fog.depth.w,scene_fog.depth.xz,scene_fog.origin,scene_fog.layer.xy,fog_world,view_depth);
@@ -567,6 +582,45 @@ if(scene_fog.rain_haze.x>0.0){
   cluster_pipeline=rid_value(::method(device,"compute_pipeline_create",{rid(cluster_shader),::array_empty()}));
   if(!cluster_pipeline)throw std::runtime_error("CX particle light-grid pipeline creation failed");
  }
+ // An opaque entry frame may prepare the ordinary blend and additive keys.
+ // This may initialize the regular owner before its first submitted packet.
+ bool prepare_lit_blend(EngineVar& device,const EngineVar& framebuffer,int64_t samples){
+  if(!alive.load()||has_error()||!cx_records||!native_surface_output||debug_no_depth||debug_readback||alpha_discard>=0.0f)return true;
+  GDExtensionObjectPtr rd=nullptr;to[GDEXTENSION_VARIANT_TYPE_OBJECT](&rd,device.data);
+  Name server_name("RenderingServer");auto server=global_singleton(server_name.data);
+  GDExtensionBool thread=false;ptrcall(particle_upload::is_render_thread,server,nullptr,&thread);
+  if(!thread||!rd||samples<0||samples>6)return true;
+  const auto format=::method(device,"framebuffer_get_format",{framebuffer}).integer();
+  if(format<0||(framebuffer_format>=0&&(framebuffer_format!=format||last_samples!=samples)))return false;
+  if(pipelines[0]&&cluster_pipeline&&pipelines[2])return true;
+  const bool needs_shader=!shader,had_raster=pipelines[0]!=0,had_cluster_shader=cluster_shader!=0;
+  const int64_t old_format=framebuffer_format,old_samples=last_samples,old_vertex_format=vertex_format;
+  try{
+   if(needs_shader){
+    initialize(device);
+    if(!sampler||!haze_sampler)throw std::runtime_error("Shared particle sampler creation failed");
+   }
+   framebuffer_format=format;last_samples=samples;
+   pipeline(device,0,samples);
+   if(!cluster_pipeline)initialize_cluster(device);
+  }catch(const std::exception&){
+   // Discard only resources acquired by this attempt. Normal draw may retry.
+   if(!had_raster)discard(rd,pipelines[0]);
+   if(!had_cluster_shader&&!cluster_pipeline)discard(rd,cluster_shader);
+   if(needs_shader){
+    discard(rd,haze_sampler);discard(rd,sampler);discard(rd,sun_buffer);
+    discard(rd,fog_buffer);discard(rd,shader);
+   }
+   framebuffer_format=old_format;last_samples=old_samples;vertex_format=old_vertex_format;
+   return true;
+  }
+  try{
+   pipeline(device,2,samples);
+  }catch(const std::exception&){
+   // The ordinary additive draw can retry while the prepared lit keys remain valid.
+  }
+  return true;
+ }
  void build_cx_grid(EngineVar& device,GDExtensionObjectPtr rd,const WritableBytes& view,bool lit_draw){
   const auto count=static_cast<size_t>(last_point_lights.load());
   const auto needed=cx_particle::grid_bytes(lit_draw?count:0);
@@ -752,6 +806,7 @@ if(scene_fog.rain_haze.x>0.0){
   ::set(out,"last_submitted_vertices",EngineVar::integer(last_submitted_vertices.load()));
   ::set(out,"native_surface_output",EngineVar::boolean(native_surface_output));::set(out,"batch_ranges",EngineVar::boolean(batch_ranges));::set(out,"generation",EngineVar::integer(generation.load()));
   if(cx_records){
+   ::set(out,"particle_edge_quality",EngineVar::integer(3));
    ::set(out,"index_upload_bytes",EngineVar::integer(index_bytes.load()));
    ::set(out,"last_sorted_groups",EngineVar::integer(last_sorted_groups.load()));
    ::set(out,"view_culled_ranges",EngineVar::integer(view_culled_ranges.load()));
@@ -791,6 +846,16 @@ void draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVaria
  }catch(const std::exception& err){owner.fail(err.what());}
  new_nil(result);
 }
+void prepare_lit_blend(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
+ if(!particle_upload::count_ok(count,3,result,error))return;
+ auto& owner=*static_cast<Owner*>(instance);
+ bool finished=true;
+ try{
+  EngineVar device(args[0]),framebuffer(args[1]),samples(args[2]);
+  finished=owner.prepare_lit_blend(device,framebuffer,samples.integer());
+ }catch(const std::exception&){}
+ auto value=EngineVar::boolean(finished);new_copy(result,value.data);
+}
 void has_soft_draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt,GDExtensionVariantPtr result,GDExtensionCallError*){auto& owner=*static_cast<Owner*>(instance);auto answer=EngineVar::boolean(owner.has_soft_draw());new_copy(result,answer.data);}
 void has_omni_shadow_draw(void*,GDExtensionClassInstancePtr instance,const GDExtensionConstVariantPtr*,GDExtensionInt,GDExtensionVariantPtr result,GDExtensionCallError*){
  auto answer=EngineVar::boolean(static_cast<Owner*>(instance)->has_omni_shadow_draw());new_copy(result,answer.data);
@@ -808,6 +873,7 @@ template<typename Property>void register_owner(const Property& p){
  method("has_error",has_error,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  const std::vector<GDExtensionPropertyInfo> callback{p(GDEXTENSION_VARIANT_TYPE_OBJECT,self),p(GDEXTENSION_VARIANT_TYPE_INT,sequence)};method("accept",accept,callback,false);method("release",release,callback,false);
  method("draw",draw,{p(GDEXTENSION_VARIANT_TYPE_OBJECT,rd),p(GDEXTENSION_VARIANT_TYPE_RID,framebuffer),p(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY,matrix),p(GDEXTENSION_VARIANT_TYPE_INT,samples),p(GDEXTENSION_VARIANT_TYPE_RID,depth),p(GDEXTENSION_VARIANT_TYPE_RID,haze),p(GDEXTENSION_VARIANT_TYPE_VECTOR4,haze_terms),p(GDEXTENSION_VARIANT_TYPE_DICTIONARY,sun)},false);
+ method("prepare_lit_blend",prepare_lit_blend,{p(GDEXTENSION_VARIANT_TYPE_OBJECT,rd),p(GDEXTENSION_VARIANT_TYPE_RID,framebuffer),p(GDEXTENSION_VARIANT_TYPE_INT,samples)},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  method("has_soft_draw",has_soft_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  method("has_omni_shadow_draw",has_omni_shadow_draw,{},true,GDEXTENSION_VARIANT_TYPE_BOOL);
  Name level("level");method("set_anisotropy",set_anisotropy,{p(GDEXTENSION_VARIANT_TYPE_INT,level)},false);

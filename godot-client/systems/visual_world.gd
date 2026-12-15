@@ -368,7 +368,19 @@ func _process(delta: float) -> void:
 
 func _status(entry: Dictionary, stage: String) -> void:
 	var state: Dictionary = entry.runtime.state if entry.runtime != null else {}
-	var signature := "%s/%s/%s/%s" % [state.get("phase184",state.get("programPhaseFa", -1)), state.get("retiring188",state.get("finishedF4", -1)), state.get("closedEc", -1), state.get("attached114", -1)]
+	var phase: Variant = state.get("phase184", state.get("programPhaseFa", -1))
+	var finished: Variant = state.get("retiring188", state.get("finishedF4", -1))
+	var closed_value: Variant = state.get("closedEc", -1)
+	var attached: Variant = state.get("attached114", -1)
+	var previous: Variant = entry.get("status_fields")
+	if stage == "phase" and previous != null and is_same(phase, previous[0]) \
+			and is_same(finished, previous[1]) and is_same(closed_value, previous[2]) and is_same(attached, previous[3]):
+		return
+	# Stock lifecycle fields are integers. Preserve the diagnostic string
+	# comparison when a recorded payload supplies a different type.
+	var signature := "%s/%s/%s/%s" % [phase, finished, closed_value, attached]
+	entry.status_fields = PackedInt64Array([phase, finished, closed_value, attached]) \
+		if phase is int and finished is int and closed_value is int and attached is int else null
 	if stage == "phase" and signature == entry.signature: return
 	entry.signature = signature
 	client.command({"kind": "visual-status", "effectId": entry.id, "stage": stage, "visualId": entry.visual, "phase": state.get("phase184",state.get("programPhaseFa", 0)), "finished": state.get("retiring188",state.get("finishedF4", 0)), "attached": state.get("attached114", 0)})

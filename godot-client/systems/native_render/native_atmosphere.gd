@@ -18,6 +18,12 @@ const DUST_DENSITY_PRESETS := [0.0, 0.875, 1.0, 1.0]
 const DUST_OPACITY_PRESETS := [0.0, 1.4, 1.8, 2.1]
 const DUST_VISIBILITY_PRESETS := [0.0, 0.45, 1.0, 1.32]
 const DUST_EMITTER_REACH := 3.5
+const DUST_MAX_CENTER_HEIGHT := 1.85
+const DUST_MAX_CENTER_OFFSET := 1.35
+const DUST_NEARBY_FLOOR_OFFSETS := [
+	Vector2(0.5, 0.0), Vector2(-0.5, 0.0), Vector2(0.0, 0.5), Vector2(0.0, -0.5),
+	Vector2(0.75, 0.75), Vector2(-0.75, 0.75), Vector2(0.75, -0.75), Vector2(-0.75, -0.75)
+]
 const TILE_LAMP_MIN_HEIGHT := 0.20
 const LIGHT_REFRESH_SECONDS := 0.18
 const DUST_CANDIDATE_LIMIT := 24
@@ -98,6 +104,8 @@ var _dust_floor: DustFloor
 var _dust_world: Node3D
 var _dust_failed := false
 var _dust_lamps := PackedByteArray()
+var _dust_debug_enabled := false
+var _dust_debug_rows: Array[Dictionary] = []
 var _dust_walkers := PackedFloat32Array()
 var _dust_dark := PackedByteArray()
 var _dust_exploration: Array = []
@@ -213,8 +221,8 @@ func _update_motes(world: Node3D, view: Camera3D, indoors: bool, encoded: bool, 
 		return
 	_lights_due -= delta
 	if _lights_due <= 0.0:
-		_refresh_dust_lights(world, reach)
 		_refresh_tile_dark(world)
+		_refresh_dust_lights(world, reach)
 		_lights_due = LIGHT_REFRESH_SECONDS
 	var fog := ParticleFog.sample(view, encoded, world)
 	if fog != _dust_fog:
@@ -280,6 +288,7 @@ func _bind_dust_world(world: Node3D) -> void:
 	_dust_floor = null
 	_dust_failed = false
 	_dust_lamps.clear()
+	_dust_debug_rows.clear()
 	_dust_walkers.clear()
 	_dust_dark.clear()
 	_dust_exploration = []
@@ -325,7 +334,8 @@ func _refresh_tile_dark(world: Node3D) -> void:
 
 func _refresh_dust_lights(world: Node3D, reach: float) -> void:
 	var lamps := PackedFloat32Array()
-	var nearest: Array[Dictionary] = []
+	var nearby: Array[Dictionary] = []
+	_dust_debug_rows.clear()
 	var lighting: Node = world.focus_lighting
 	if is_instance_valid(lighting):
 		for reference: WeakRef in _lamp_candidates(lighting):
@@ -349,44 +359,103 @@ func _refresh_dust_lights(world: Node3D, reach: float) -> void:
 			var position := light.global_position
 			var horizontal := Vector2(position.x - _mote_anchor.x, position.z - _mote_anchor.z)
 			var distance_squared := horizontal.length_squared()
-			if lamp_reach <= 0.0 or lamp_reach >= 1000.0 or distance_squared > (reach + lamp_reach) ** 2:
+			if not is_finite(lamp_reach) or not position.is_finite() or lamp_reach <= 0.0 or lamp_reach >= 1000.0 \
+					or distance_squared > (reach + lamp_reach) ** 2:
 				continue
-			var emitter_reach := minf(lamp_reach, DUST_EMITTER_REACH)
-			var emission_distance := reach + emitter_reach
-			var emits_dust := distance_squared <= emission_distance * emission_distance and _can_seed_dust(light, world)
-			if emits_dust:
-				var local := world.to_local(position)
-				lamps.append_array(PackedFloat32Array([local.x, local.y, local.z, emitter_reach]))
-			# Reserve lighting slots for lamps that supply grains, then fill with other lights.
-			if nearest.size() == LIGHT_COUNT:
-				var farthest := nearest[-1]
-				if (not emits_dust and farthest.emits_dust) or (emits_dust == farthest.emits_dust and distance_squared >= farthest.distance_squared):
-					continue
-			nearest.append({"position": position, "distance_squared": distance_squared,
-				"emits_dust": emits_dust, "state": state})
-			nearest.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-				if a.emits_dust != b.emits_dust:
-					return a.emits_dust
-				return a.distance_squared < b.distance_squared)
-			if nearest.size() > LIGHT_COUNT:
-				nearest.pop_back()
+			var emission_distance := reach + minf(lamp_reach, DUST_EMITTER_REACH)
+			var eligible := distance_squared <= emission_distance * emission_distance and _can_seed_dust(light, world)
+			nearby.append({"id": light.get_instance_id(), "origin": position, "distance_squared": distance_squared,
+				"eligible": eligible, "emits_dust": false, "state": state})
 
+	nearby.sort_custom(_dust_light_nearer)
+	var checked := 0
+	for row: Dictionary in nearby:
+		if not row.eligible or checked >= DUST_CANDIDATE_LIMIT:
+			if _dust_debug_enabled:
+				_add_dust_debug_row(world, row, {"reason": "outside the dust budget" if row.eligible else "shading only"})
+			continue
+		checked += 1
+		var region := _dust_lamp_region(world.surface, world.to_local(row.origin), row.state.range)
+		if region.has("center"):
+			var center: Vector3 = region.center
+			lamps.append_array(PackedFloat32Array([center.x, center.y, center.z, region.radius]))
+			row.emits_dust = true
+		if _dust_debug_enabled:
+			_add_dust_debug_row(world, row, region, not row.emits_dust)
 	_dust_lamps = lamps.to_byte_array()
+
+	# The real light origin and radius still shade the room and the motes.
+	nearby.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.emits_dust != b.emits_dust:
+			return a.emits_dust
+		return _dust_light_nearer(a, b))
 	var positions := PackedVector4Array()
 	var colors := PackedVector3Array()
 	var attenuation := PackedVector2Array()
 	positions.resize(LIGHT_COUNT)
 	colors.resize(LIGHT_COUNT)
 	attenuation.resize(LIGHT_COUNT)
-	for index in nearest.size():
-		var point: Vector3 = nearest[index].position
-		var state: Dictionary = nearest[index].state
+	for index in mini(nearby.size(), LIGHT_COUNT):
+		var point: Vector3 = nearby[index].origin
+		var state: Dictionary = nearby[index].state
 		positions[index] = Vector4(point.x, point.y, point.z, state.range)
 		colors[index] = state.color
 		attenuation[index] = Vector2(state.get("inverse", 1.0), state.get("factor", 0.0))
 	_dust_material.set_shader_parameter(&"lamps", positions)
 	_dust_material.set_shader_parameter(&"lamp_colors", colors)
 	_dust_material.set_shader_parameter(&"lamp_attenuation", attenuation)
+
+static func _dust_light_nearer(a: Dictionary, b: Dictionary) -> bool:
+	return a.id < b.id if a.distance_squared == b.distance_squared else a.distance_squared < b.distance_squared
+
+func _dust_lamp_region(surface: Node, origin: Vector3, light_radius: float) -> Dictionary:
+	var point := origin + Vector3.UP * 0.15
+	var floor_height := DustFloor.walkable_height_below(surface, point, _dust_dark)
+	# A wall-mounted light can be just off the nearest walkable face.
+	if not is_finite(floor_height):
+		for offset: Vector2 in DUST_NEARBY_FLOOR_OFFSETS:
+			var candidate := point + Vector3(offset.x, 0.0, offset.y)
+			floor_height = DustFloor.walkable_height_below(surface, candidate, _dust_dark)
+			if is_finite(floor_height):
+				point = candidate
+				break
+	if not is_finite(floor_height):
+		return {"reason": "no nearby explored floor"}
+	var center := Vector3(point.x, clampf(origin.y, floor_height + 0.35, floor_height + DUST_MAX_CENTER_HEIGHT), point.z)
+	var offset := center.distance_to(origin)
+	var radius := minf(DUST_EMITTER_REACH, light_radius - offset)
+	if offset > DUST_MAX_CENTER_OFFSET or radius < 0.3:
+		return {"reason": "light does not reach standing air", "floor": floor_height}
+	return {"center": center, "radius": radius, "floor": floor_height}
+
+func set_dust_debug_enabled(enabled: bool) -> void:
+	if _dust_debug_enabled == enabled:
+		return
+	_dust_debug_enabled = enabled
+	_dust_debug_rows.clear()
+	if enabled:
+		_lights_due = 0.0
+
+func dust_debug_sources() -> Array[Dictionary]:
+	return _dust_debug_rows
+
+func _add_dust_debug_row(world: Node3D, row: Dictionary, region: Dictionary, placement_rejected := false) -> void:
+	var result := {"id": row.id, "origin": row.origin, "light_radius": row.state.range,
+		"emits_dust": row.emits_dust, "placement_rejected": placement_rejected, "reason": region.get("reason", "")}
+	if region.has("floor"):
+		result.floor_height = world.to_global(Vector3(0.0, region.floor, 0.0)).y
+	if row.emits_dust:
+		var center: Vector3 = region.center
+		var radius: float = region.radius
+		var extent := Vector3.ONE * radius
+		var core := radius * 0.6
+		var seed_low := Vector3(center.x - core, maxf(center.y - core, region.floor + 0.3), center.z - core)
+		var seed_high := Vector3(center.x + core, center.y + core, center.z + core)
+		result.dust_origin = world.to_global(center)
+		result.dust_radius = radius
+		result.dust_bounds = world.global_transform * AABB(center - extent, extent * 2.0)
+		result.seed_bounds = world.global_transform * AABB(seed_low, seed_high - seed_low)
+	_dust_debug_rows.append(result)
 
 func _can_seed_dust(light: Node3D, world: Node3D) -> bool:
 	var source: Node = light

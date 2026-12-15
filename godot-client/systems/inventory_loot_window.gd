@@ -1,5 +1,6 @@
 extends "res://systems/draggable_panel.gd"
 
+const Caption = preload("res://systems/server_text.gd")
 const Repository=preload("res://systems/inventory_repository.gd")
 const INVALID:=2130706432
 const TakeAllControls=preload("res://systems/inventory_take_all_controls.gd")
@@ -118,7 +119,7 @@ func refresh(container: Dictionary) -> void:
 		for button in [close_button,previous,next]:
 			button.disabled=true
 	var caption:=str(container.get("title",""))
-	set_caption((caption if not caption.is_empty() else "Loot") if connected else "No container open")
+	title = Caption.set_caption(heading, (caption if not caption.is_empty() else "Loot") if connected else "No container open")
 	var pages:=maxi(1,int(container.get("pageCount",1)))
 	pager.text="%d / %d"%[int(container.get("page",0))+1,pages] if connected else "—"
 	previous.disabled=not connected or pages==1

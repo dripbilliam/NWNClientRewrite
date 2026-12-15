@@ -13,6 +13,7 @@ var focus_owner: WeakRef
 var native_admitted:=true
 var native_fade:=1.0
 var enhanced_curve := Policy.DEFAULT_CURVE
+var focused_fixture := false
 # The normal path retains Godot lighting. Opt-in native materials use verified
 # enhanced radius/color/falloff and ambient-only response, with Godot shadows.
 # The separately selected history owner publishes admission/fade here; lens
@@ -35,6 +36,13 @@ func configure(properties: Dictionary,preserve_selected_shadow: bool=false) -> v
 		var rgb: Vector3=native_state.color
 		final_color=Color(rgb.x,rgb.y,rgb.z).linear_to_srgb()
 		final_energy=1.0
+		if focused_fixture and not native_state.ambient and radius > 0.0 and radius < 1000.0:
+			var source := Vector3(color_value[0], color_value[1], color_value[2])
+			var peak := maxf(source.x, maxf(source.y, source.z))
+			if source.is_finite() and peak > 1.0:
+				# Keep overbright fixture energy in the local pool instead of extra reach.
+				native_state.range /= sqrt(peak)
+				final_energy = 1.0 + 0.5 * (minf(peak, 2.0) - 1.0)
 		final_range=maxf(0.01,native_state.range)
 		final_attenuation=0.0
 		final_specular=float(native_slot+32)*0.5 if native_slot>=0 else light_specular
@@ -71,6 +79,15 @@ func apply_native_admission(admitted: bool,fade: float) -> void:
 	if native_admitted==admitted and native_fade==fade: return
 	native_admitted=admitted; native_fade=fade; set_meta("native_light_fade",fade)
 	configure(get_meta("native_model_light_properties",{}),true)
+
+func set_focused_fixture(enabled: bool) -> void:
+	if focused_fixture == enabled:
+		return
+	focused_fixture = enabled
+	if not native_properties.is_empty() and get_meta("native_enhanced_light", false):
+		var cached_animation := animation_cached
+		configure(native_properties, true)
+		animation_cached = cached_animation
 
 func set_enhanced_curve(curve: Vector3) -> void:
 	if not get_meta("native_enhanced_light",false) or enhanced_curve == curve:

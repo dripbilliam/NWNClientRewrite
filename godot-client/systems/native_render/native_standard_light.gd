@@ -1,4 +1,5 @@
 extends RefCounted
+const MaterialDetail := preload("res://systems/native_render/native_material_detail.gd")
 # Native retail ovr.bif fslit / material / lighting / config, ordinary unmapped
 # fragment-lit material at quality 1/2. Base archive and quality-0 vertex paths
 # are different policies; do not substitute those equations for this revision.
@@ -107,7 +108,7 @@ static func vertex_code(stock_reflection: bool=false) -> String:
 	if stock_reflection:
 		return "nwn_environment_uv=nwn_standard_environment_uv(mat3(MODELVIEW_MATRIX)*NORMAL,(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
 	return "nwn_environment_uv=nwn_standard_environment_uv(normalize(MODELVIEW_NORMAL_MATRIX*NORMAL),(MODELVIEW_MATRIX*vec4(VERTEX,1.0)).xyz);"
-static func fragment_code(weather_surface: bool = false) -> String:
+static func fragment_code(weather_surface: bool = false, material_detail: bool = false, local_probe := false) -> String:
 	# Godot requires fragment->light varying writes in fragment() itself.
 	return """
  nwn_specularity=0.04;
@@ -121,7 +122,7 @@ static func fragment_code(weather_surface: bool = false) -> String:
  nwn_roughness=mix(0.55,0.175,min(reflection*2.5,1.0));
  #endif
 #endif
-""" + ("""
+""" + (MaterialDetail.SURFACE if material_detail else "") + ("""
  if(nwn_weather_puddle>0.0)nwn_roughness=mix(nwn_roughness,0.22,nwn_weather_puddle);
  if(nwn_weather_amount.y>0.0)nwn_roughness=mix(nwn_roughness,0.88,nwn_weather_amount.y);
 """ if weather_surface else "") + """
@@ -145,11 +146,13 @@ static func fragment_code(weather_surface: bool = false) -> String:
 #else
  nwn_effective_alpha=texel.a*native_alpha;
 #endif
+""" + (MaterialDetail.SPECULAR if material_detail else "") + """
  #if NWN_STANDARD_QUALITY>1 || defined(NWN_STOCK_NORMAL_DRAW)
  vec2 nwn_sample_uv=nwn_standard_environment_uv(NORMAL,VERTEX);
  #else
  vec2 nwn_sample_uv=nwn_environment_uv;
  #endif
+""" + (MaterialDetail.ENVIRONMENT if material_detail else "") + """
 #ifdef NWN_CUBE_REFLECTION
  vec3 world_reflection=mat3(INV_VIEW_MATRIX)*reflect(-VIEW,NORMAL);
  vec3 nwn_sample_environment=texture(native_reflection_map,nwn_cube_direction(world_reflection)).rgb;
@@ -159,4 +162,4 @@ static func fragment_code(weather_surface: bool = false) -> String:
  vec3 nwn_sample_environment=nwn_sample_scene_environment(VIEW,NORMAL,mat3(INV_VIEW_MATRIX),nwn_sample_uv,clamp(nwn_roughness*30.0-1.0,0.0,10.0));
 #endif
  nwn_environment_rgb=sign(nwn_sample_environment)*pow(abs(nwn_sample_environment),vec3(2.2));
-"""
+""" + ("}\n" if material_detail else "") + (MaterialDetail.LOCAL_ENVIRONMENT if local_probe else "")

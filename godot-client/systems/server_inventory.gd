@@ -4,6 +4,7 @@ signal request(message: Dictionary)
 signal menu_requested(entry_id: int, point: Vector2)
 signal presentation_status(phase: StringName)
 signal backpack_search_changed(query: String)
+const Caption = preload("res://systems/server_text.gd")
 const Slot = preload("res://systems/inventory_slot.gd")
 const DialogFont = preload("res://systems/native_data/large_dialog_font.gd")
 const Repository = preload("res://systems/inventory_repository.gd")
@@ -592,7 +593,7 @@ func render() -> void:
 		if is_instance_valid(loot_window): wipe(loot_window.repository)
 		if is_instance_valid(overview):
 			for repo in overview.repositories: wipe(repo)
-	set_caption("Inventory" + (": " + str(state.title) if not str(state.title).is_empty() else ""))
+	title = Caption.set_caption(heading, "Inventory" + (": " + str(state.title) if not str(state.title).is_empty() else ""))
 	equipment.custom_minimum_size.y = 320 if creature_slots else 240
 	if native_equipment!=null and native_equipment.layout_ready:
 		equipment.custom_minimum_size.y=native_equipment.definition.bounds.size.y+(80 if creature_slots else 0)
@@ -608,7 +609,8 @@ func render() -> void:
 	var store: Dictionary = state.get("store", {})
 	equipment.visible = (show_overview or not opened) and not store.get("open", false)
 	for key in ["activate", "drop"]: item_controls[key].visible = not store.get("open", false)
-	container_title.text = str(container.get("title", "Container"))
+	if native_frame == null or not native_frame.layout_ready:
+		Caption.set_caption(container_title, str(container.get("title", "Container")))
 	container_page.text = "%s / %s" % [int(container.get("page", 0)) + 1, int(container.get("pageCount", 1))]
 	for key in ["previous", "next"]: container_controls[key].disabled = int(container.get("pageCount", 1)) <= 1
 	for layout in layouts:

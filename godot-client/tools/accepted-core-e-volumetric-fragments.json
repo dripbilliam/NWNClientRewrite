@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "kind": "core-e-with-alloy-volumetric-fragments",
+  "engineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+  "engineBytes": 90997248,
+  "nativeKernelSha256": "6496719589f49e67e2f00d88e176cc37db665c83016755d0b9427e921d6bae50",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "kind": "reconstructed-core-e-with-shadow-atlas",
+    "sourceCommit": "ed1daf0bf001b61586d9930840f2f1394092c079",
+    "sourceReconstruction": {
+      "sha256": "4dd766a93f0a824688e0bfea29423f9fd32ee6553faa4b9ecf5b099242b3a87f",
+      "file": ".cache/core-e-atlas-reconstruction/reconstruction.json"
+    },
+    "build": {
+      "sha256": "bc4072fbd44f6af7e4ec1f8c579b93822ce464867e28115c77394af8d1acc369",
+      "file": ".cache/core-e-atlas-reconstruction/build-1796978734551/result.json"
+    },
+    "lightResourceIdPatch": {
+      "sha256": "a62be4df7400ec01450b13627038993e2f13ea0acd33c9e092f4952bf984baef",
+      "file": "native/engine_patches/light-renderer-resource-id.patch"
+    },
+    "atlasBridge": {
+      "sha256": "9d7fe5c443ff064c2bb89e8a875028e9898c71f4183cec1597e7c33c09f6f38a",
+      "file": "native/engine_modules/nwn_particle_shadow_atlas/register_types.cpp"
+    }
+  },
+  "predecessor": {
+    "file": "tools/accepted-core-e-volumetric-lighting.json",
+    "sha256": "c0f70c67b101802475bfbbcc7bb819ae85593bcf0786a79df9f41fda505afafb",
+    "nativeKernelSha256": "a617191df422e444318a0ca8ddbfae6f7a18f5c94525431a4b61ba6722b14e4b"
+  },
+  "particleBuild": {
+    "manifest": ".cache/native-kernel/build-manifest.json",
+    "sha256": "b1ca6b0535e3509c0d652926f95a2f6730767be4680f325d0da3c4581af8b497",
+    "compiler": "14.50.35717",
+    "particleStreamRenderSha256": "36e2e80f30c953aa88d92108235cb6ffc6595e6e5654995c30b977d6f871996a"
+  },
+  "volumetricLighting": {
+    "upstreamCommit": "f95ec922b75d9b34d6577016e6deb6f0a8e84281",
+    "scope": "Per-fragment lighting and full-volume particle fog. The engine and extension API are unchanged.",
+    "sourceRecordSha256": "3bd3e33fc193abd1a5dcea978d1c9c3aa80a958981fcb3ee351d30cbae39d544",
+    "particleShaderCheckSha256": "e57c0e254e32ba50c762dc2420deb357212601a9bf55b1e19cf5531d1d8dfb92",
+    "replaySha256": {
+      "high02": "d93bb52a28e7390fdf251f94b6c81d91c3f67abfa09a6e09836c1249b0f2ac80",
+      "stress-high": "5efa89d583e597240e90fe63a42a48e16c89af98e9dc2ff7984720e94d35cf78",
+      "stress-off": "4f6694cd3a9c17c4200973b7ea77ac3fb7e9312f9ccad136d4c86adff3a5bbfd",
+      "switch01": "93d75010991e9d41849a331a38804c6080ae6bce283af135a6e162ff0d9d45c9",
+      "legacy01": "991521149b8f33c5c3003129d9a38e4979fa6e56efe4bbddbcb074deb88bb64e",
+      "off03": "2fef4045118970593481fafc4a6758973e60f92e3a665b6d3e376d246beb3e64",
+      "zero03": "db9db6c2a43ab1bc06fe9feb048191189396def4b653d668139a3b33544b8a5d"
+    }
+  }
+}

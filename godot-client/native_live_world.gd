@@ -66,6 +66,8 @@ var world_retirement
 var data_retirement
 var prepared_write_session_lease:=false
 var loading_screen
+var model_pipeline_warmup:=preload("res://systems/native_render/native_model_pipeline_warmup.gd").new()
+var glow_pipeline_warmup:=preload("res://systems/native_render/highlighting/native_glow_pipeline_warmup.gd").new()
 var camera_memory: Dictionary={}
 var active_camera_mode:=1
 var last_non_driving_camera_mode:=1
@@ -263,6 +265,8 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false";world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5));world.use_skeleton=args.get("skeleton","")=="true"
 			host.add_child(world)
 			world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
+			if is_instance_valid(world.particle_stream_group):
+				world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 			if not native_entry_snapshot_current(state):return
 			native_material_policy_ready();_native_entry_next(state,"camera")
 		"camera":
@@ -301,7 +305,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 			keyboard.set_key_bindings(gameplay_ui.key_bindings);world_input.set_key_bindings(gameplay_ui.key_bindings);controller.set_key_bindings(gameplay_ui.key_bindings)
 			keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
-			var budget:=Lights.new();world.add_child(budget);budget.camera=camera;budget.maximum=int(args.get("native-shadow-lights",1));budget.focus_query=world.shadow_focus;world.set_meta("native_point_shadow_budget",weakref(budget))
+			_install_native_point_shadow_budget()
 			_native_entry_next(state,"environment")
 		"environment":
 			configure_area_environment()
@@ -439,6 +443,17 @@ func native_clock_post_receive() -> void: pass
 func dispatch_protocol_messages(messages: Array,_wire_sizes: PackedInt32Array) -> void:
 	for message in messages:receive(message)
 func native_material_policy_ready() -> void: pass
+func native_point_shadow_limit() -> int:
+	return int(args.get("native-shadow-lights", Lights.DEFAULT_MAXIMUM))
+
+func _install_native_point_shadow_budget() -> void:
+	var budget := Lights.new()
+	budget.camera = camera
+	budget.set_limit(native_point_shadow_limit())
+	budget.focus_query = world.shadow_focus
+	world.add_child(budget)
+	world.set_meta("native_point_shadow_budget", weakref(budget))
+
 func native_scene_retiring(_owner: Node3D) -> void: pass
 func carry_area_audio_for_transition(_owner: Node3D, _next_generation: int) -> void: pass
 func configure_area_audio_transition(_opening: Node3D) -> void: pass
@@ -695,6 +710,8 @@ func receive(message: Dictionary) -> void:
 				if render_pool.native_surface_output: world.set_meta("native_surface_output",true)
 				creation_trace("snapshot:world-open-before")
 				world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false"; world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5)); world.use_skeleton=args.get("skeleton","")=="true"; host.add_child(world); world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
+				if is_instance_valid(world.particle_stream_group):
+					world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 				native_material_policy_ready()
 				creation_trace("snapshot:world-open-after")
 				FrameProfile.finish("transition_world_open",transition_began)
@@ -739,9 +756,7 @@ func receive(message: Dictionary) -> void:
 				gameplay_ui.key_bindings.set_highlight_suppressed(camera_cutscene)
 				keyboard.set_key_bindings(gameplay_ui.key_bindings); world_input.set_key_bindings(gameplay_ui.key_bindings); controller.set_key_bindings(gameplay_ui.key_bindings)
 				keyboard.set_frame_input_admission(bool(ProjectSettings.get_setting("nwn/private/keyboard_frame_admission",true)))
-				var budget:=Lights.new(); world.add_child(budget); budget.camera=camera; budget.maximum=int(args.get("native-shadow-lights",1))
-				budget.focus_query=world.shadow_focus
-				world.set_meta("native_point_shadow_budget",weakref(budget))
+				_install_native_point_shadow_budget()
 				creation_trace("snapshot:keyboard-after-environment-before")
 				FrameProfile.finish("transition_input_keyboard_ms",transition_began);transition_began=FrameProfile.begin()
 				configure_area_environment()
@@ -1067,7 +1082,7 @@ func receive_whirlwind_feedback(message: Dictionary, generation: int) -> void:
 		gameplay_ui.receive(message,generation)
 
 func flush_visuals() -> void:
-	if not is_instance_valid(world) or not is_instance_valid(world.effects): return
+	if pending_visual.is_empty() or not is_instance_valid(world) or not is_instance_valid(world.effects): return
 	var waiting: Array=[]
 	for message in pending_visual:
 		var generation:=int(message.generation)
@@ -1075,7 +1090,7 @@ func flush_visuals() -> void:
 		elif generation==epoch and int(message.areaId)==world.area_id: world.effects.receive_raw(message)
 	pending_visual=waiting
 func flush_voices() -> void:
-	if not is_instance_valid(world) or not is_instance_valid(world.effects): return
+	if pending_voice.is_empty() or not is_instance_valid(world) or not is_instance_valid(world.effects): return
 	var waiting: Array=[]
 	for message in pending_voice:
 		var generation:=int(message.generation)
@@ -1085,7 +1100,7 @@ func flush_voices() -> void:
 			world.effects.creature_voices.receive_raw(message,caption)
 	pending_voice=waiting
 func flush_script_sounds() -> void:
-	if not is_instance_valid(world) or not is_instance_valid(world.effects): return
+	if pending_script_sounds.is_empty() or not is_instance_valid(world) or not is_instance_valid(world.effects): return
 	var waiting: Array=[]
 	for message in pending_script_sounds:
 		var generation:=int(message.generation)
@@ -1199,6 +1214,7 @@ func _profile_tick() -> void:
 	var player_ready: bool=world.ready_for_control()
 	var entities_ready: bool=loading_screen.blocks_input() and load_errors.is_empty() and terrain_ready and player_ready and anchored and not loading_screen.minimum_visible_time_met() and entry_entities_complete()
 	loading_screen.advance(epoch,{"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
+	if loading_screen.blocks_input():model_pipeline_warmup.prepare(root,world,loading_screen)
 	complete_native_entry_loading(load_errors)
 	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:update_native_publication_loading(load_errors)
 	gameplay_ui.set_gameplay_visible(gameplay_presentation_allowed())
@@ -1241,7 +1257,7 @@ func _profile_tick() -> void:
 		elif is_instance_valid(frame_profile) and FrameProfile.enabled:
 			# Keep the rolling summary up to date between full observations.
 			phase_began = FrameProfile.begin()
-			frame_profile.snapshot()
+			frame_profile.refresh_summary()
 			FrameProfile.finish("root_observation_summary_ms", phase_began)
 	creation_runtime_phase("frame:end")
 func gameplay_presentation_allowed() -> bool:
@@ -1279,7 +1295,7 @@ func profile_control(command: Dictionary) -> void:
 				elif mode!="no-actor-picking" and body.get_parent()!=mesh:
 					body.reparent(mesh,false); body.transform=body.get_meta("profile_local",Transform3D.IDENTITY); body.collision_layer=Registry.TARGET_LAYER
 	for child in world.get_children():
-		if child.get_script()==Lights: child.maximum=0 if mode=="no-point-shadows" else int(args.get("native-shadow-lights",1))
+		if child.get_script()==Lights: child.set_limit(0 if mode=="no-point-shadows" else native_point_shadow_limit())
 	if mode=="capture": capture_preview.call_deferred()
 func fail(reason: String) -> void:
 	report.failure=reason; shutdown()
@@ -1434,6 +1450,7 @@ func configure_world_highlights() -> void:
 	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
 		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
 	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
+	glow_pipeline_warmup.request(root,world,registry.native_highlight,loading_screen,environment)
 func native_can_click_self() -> bool:return true
 func native_loadscreen_hints_in_chatlog() -> bool:return true
 func native_hide_quick_chat_log() -> bool:return false
@@ -1797,6 +1814,8 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 func shutdown() -> void:
 	if closing: return
 	closing=true
+	glow_pipeline_warmup.cancel()
+	model_pipeline_warmup.close()
 	if creation_runtime.enabled:creation_runtime.event("finish:shutdown-start",creation_runtime_values())
 	shutdown_stage("snapshot")
 	report.runtime_features=runtime_features_snapshot()
@@ -1804,7 +1823,12 @@ func shutdown() -> void:
 		report.performance_window.elapsed_ms=Time.get_ticks_msec()-int(report.performance_window.started_at_ms)
 		report.performance_window.view_end=runtime_features_snapshot().presentation
 	report.presentation_state={"headless":DisplayServer.get_name()=="headless","engine":Engine.get_version_info(),"method":RenderingServer.get_current_rendering_method(),"driver":RenderingServer.get_current_rendering_driver_name(),"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else -1,"focused":root.has_focus(),"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"nodes":Performance.get_monitor(Performance.OBJECT_NODE_COUNT),"draws":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"triangles":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"static_memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"texture_memory_bytes":Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED),"configured_threaded_cull_threshold":ProjectSettings.get_setting("rendering/limits/spatial_indexer/threaded_cull_minimum_instances",-1),"scope":"One cached-counter/configuration observation before shutdown captures; no forced GPU timing queries. Not a clean benchmark by itself."}
-	if is_instance_valid(frame_profile): report.frame_hitches=frame_profile.hitch_snapshot(true)
+	if is_instance_valid(frame_profile):
+		report.frame_hitches=frame_profile.hitch_snapshot(true)
+		var glow_preparation: Dictionary=glow_pipeline_warmup.snapshot()
+		if not glow_preparation.is_empty():report.glow_pipeline_warmup=glow_preparation
+		var model_preparation: Dictionary=model_pipeline_warmup.snapshot()
+		if not model_preparation.is_empty():report.model_pipeline_warmup=model_preparation
 	report.diagnostic_preview_policy={"enabled":interactive and str(args.get("capture-preview","false"))=="true" and DisplayServer.get_name()!="headless","captured":preview_captured,"scope":"Automatic ready screenshot is opt-in; explicit diagnostic and shutdown captures are separate"}
 	report.animation_validation={"compiled_available":preload("res://systems/native_data/packed_animation_keys.gd").native_available,"forced_gd":OS.get_cmdline_user_args().has("--animation-keys=gd"),"scope":"Read-only binary key finite/time/range validation; ASCII precision and playback channels unchanged"}
 	if is_instance_valid(loading_screen): report.loading_screen=loading_screen.snapshot()

@@ -3,6 +3,7 @@ extends RefCounted
 # are synchronous. The caller owns the actual world collection phase guard.
 const Math=preload("res://systems/native_render/visibility/bsp_collector.gd")
 const Tangents=preload("res://systems/native_render/visibility/camera_tangent_words.gd")
+const SpatialExtent=preload("res://systems/native_render/spatial_render_extent.gd")
 var _camera: WeakRef
 var _controller: WeakRef
 var _follow: WeakRef
@@ -15,11 +16,12 @@ var _guard:=Callable()
 var _revision:=0
 var _receipt: Dictionary={}
 var _open:=false
+var _allow_spatial:=false
 
 func unavailable(field: String,reason: String) -> Dictionary:
 	return {"available":false,"field":field,"reason":reason}
 
-func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,tangents: Tangents) -> Dictionary:
+func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,tangents: Tangents,allow_spatial: bool=false) -> Dictionary:
 	close()
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or not is_instance_valid(controller) or not is_instance_valid(clock) or not is_instance_valid(tangents) or not guard.is_valid():return unavailable("owners","native-camera-owners-unavailable")
 	for key in ["connection","generation","area_id","world_id"]:
@@ -27,7 +29,7 @@ func bind(camera: Camera3D,controller,clock,scope: Dictionary,guard: Callable,ta
 	if controller.get_script()==null or controller.get_script().resource_path!="res://systems/camera_controller.gd" or clock.get_script()==null or clock.get_script().resource_path!="res://systems/native_client_clock_runtime.gd":return unavailable("owners","native-camera-owner-type-unavailable")
 	if controller.camera!=camera or not is_instance_valid(controller.follow_state) or not is_instance_valid(clock.services):return unavailable("owners","native-camera-owner-binding-unavailable")
 	_camera=weakref(camera);_controller=weakref(controller);_follow=weakref(controller.follow_state);_clock=weakref(clock);_services=weakref(clock.services);_viewport=weakref(camera.get_viewport())
-	_scope=scope.duplicate(true);_guard=guard;_tangents=tangents;_open=true
+	_scope=scope.duplicate(true);_guard=guard;_tangents=tangents;_open=true;_allow_spatial=allow_spatial
 	return {"available":true}
 
 func _same_owners(revision: int) -> bool:
@@ -68,12 +70,11 @@ func _read(frame: int) -> Dictionary:
 		var global_presented:=presented.orthonormalized() if camera.is_scale_disabled() else presented
 		if camera.global_transform!=global_presented or camera.get_camera_transform()!=global_presented.orthonormalized():return unavailable("pose","native-camera-final-pose-no-longer-matches-follow")
 	if camera.projection!=Camera3D.PROJECTION_PERSPECTIVE or camera.keep_aspect!=Camera3D.KEEP_HEIGHT or camera.frustum_offset!=Vector2.ZERO:return unavailable("projection","native-camera-projection-mode-unavailable")
-	# RendererSceneCull uses internal_size, while Camera3D diagnostic projection
-	# uses visible_rect (which may be a 2D override). Accept only the proved
-	# common size, scale1/no-temporal/no-XR case; never infer hidden raster size.
-	if not (viewport is Window or viewport is SubViewport) or viewport.disable_3d or viewport.use_xr or viewport.use_taa or viewport.scaling_3d_scale!=1.0 or viewport.scaling_3d_mode not in [Viewport.SCALING_3D_MODE_BILINEAR,Viewport.SCALING_3D_MODE_NEAREST]:return unavailable("viewport","native-camera-effective-viewport-mode-unavailable")
-	var size: Vector2i=viewport.size
-	if size.x<=0 or size.y<=0 or size.x>16384 or size.y>16384 or viewport.get_visible_rect().size!=Vector2(size) or viewport.get_texture().get_size()!=Vector2(size) or viewport.get_stretch_transform()!=Transform2D.IDENTITY:return unavailable("viewport","native-camera-effective-viewport-size-unavailable")
+	# RendererSceneCull uses internal_size. Exact stock consumers keep the
+	# 1x guard, while normal grass can use the proved spatial dimensions.
+	if not SpatialExtent.viewport_mode_supported(viewport,_allow_spatial):return unavailable("viewport","native-camera-effective-viewport-mode-unavailable")
+	var size:=SpatialExtent.viewport_internal_size(viewport,_allow_spatial)
+	if size==Vector2i.ZERO:return unavailable("viewport","native-camera-effective-viewport-size-unavailable")
 	var angle:=Math.f(camera.fov);var near:=Math.f(camera.near);var far:=Math.f(camera.far)
 	if not Math.number(angle) or angle<=0 or angle>=180 or not Math.number(near) or not Math.number(far) or near<=0 or far<=near:return unavailable("projection","native-camera-projection-operands-unavailable")
 	var tangent:=_tangents.lookup(angle)
@@ -90,7 +91,7 @@ func _read(frame: int) -> Dictionary:
 	var primary: Dictionary=timing.snapshot_words
 	if not Math.uint(primary.get("hi")) or not Math.uint(primary.get("lo")):return unavailable("primary_words","native-camera-primary-snapshot-words-unavailable")
 	var delta:=Math.renderer_delta_t(primary)
-	return {"available":true,"camera":{"position":p,"quaternion_wxyz":q,"angle":angle,"aspect":Math.f(float(size.x)/float(size.y)),"near":near,"far":far,"half_tangent_angle_word":tangent.half_tangent_angle_word,"half_tangent_word":tangent.half_tangent_word},"primary_words":{"hi":int(primary.hi),"lo":int(primary.lo)},"delta_t_word":Math.word(delta.delta_t),"effective_viewport":[size.x,size.y],"camera_id":camera.get_instance_id(),"viewport_id":viewport.get_instance_id(),"follow_id":controller.follow_state.get_instance_id(),"clock_id":clock.get_instance_id(),"services_id":clock.services.get_instance_id(),"tangent_branch":tangent.branch,"tangent_corpus_sha256":tangent.corpus_sha256}
+	return {"available":true,"camera":{"position":p,"quaternion_wxyz":q,"angle":angle,"aspect":SpatialExtent.aspect(size),"near":near,"far":far,"half_tangent_angle_word":tangent.half_tangent_angle_word,"half_tangent_word":tangent.half_tangent_word},"primary_words":{"hi":int(primary.hi),"lo":int(primary.lo)},"delta_t_word":Math.word(delta.delta_t),"effective_viewport":[size.x,size.y],"camera_id":camera.get_instance_id(),"viewport_id":viewport.get_instance_id(),"follow_id":controller.follow_state.get_instance_id(),"clock_id":clock.get_instance_id(),"services_id":clock.services.get_instance_id(),"tangent_branch":tangent.branch,"tangent_corpus_sha256":tangent.corpus_sha256}
 
 func capture(scope: Dictionary,frame: int,collection: int) -> Dictionary:
 	_revision+=1;_receipt={};var revision:=_revision
@@ -124,5 +125,5 @@ func collect(scope: Dictionary,frame: int,collection: int,collector: Callable) -
 	return result.duplicate(true)
 
 func close() -> void:
-	_open=false;_revision+=1;_receipt={};_scope={};_guard=Callable();_tangents=null
+	_open=false;_allow_spatial=false;_revision+=1;_receipt={};_scope={};_guard=Callable();_tangents=null
 	_camera=null;_controller=null;_follow=null;_clock=null;_services=null;_viewport=null

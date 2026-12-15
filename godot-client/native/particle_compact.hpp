@@ -57,6 +57,8 @@ struct Services {
  virtual double cosine(double angle)=0;
  virtual V3 wind(const V3& position,float delta)=0;
  virtual bool collide(Particle* particle,const V3& start,V3& end,V3& normal)=0;
+ virtual bool has_visual_collision() const=0;
+ virtual bool collide_visual(const V3& start,V3& end,V3& normal)=0;
  virtual void clear_hit()=0;
  virtual void point_wind(const V3& position,float radius,float length)=0;
  virtual void created(Particle*)=0;
@@ -170,9 +172,36 @@ void remember_reference(Emitter& emitter){
   emitter.reference10c=emitter.source.position;emitter.referenceQuaternion118=emitter.source.quaternion;
  }else if(emitter.flags&1024){emitter.reference10c=emitter.position1e0;emitter.referenceQuaternion118=emitter.quaternion1d0;}
 }
+bool uses_visual_collision(const Emitter& emitter,const Services& services){
+ // Leave linked trails, target travel, model chunks and carried effects to their authored motion.
+ constexpr uint32_t authored_or_attached=1|16|64|256|1024;
+ return !(emitter.flags&authored_or_attached)&&!emitter.chunk&&emitter.renderMode1a8!=3&&
+     services.has_visual_collision();
+}
+bool slide_at_surface(Particle& part,const V3& start,Services& services){
+ if(start==part.position10)return false;
+ V3 contact=part.position10,normal{};
+ if(!services.collide_visual(start,contact,normal))return false;
+ constexpr float surface_bias=0.005f;
+ const float into_surface=std::min(0.0f,part.velocity58[0]*normal[0]+
+     part.velocity58[1]*normal[1]+part.velocity58[2]*normal[2]);
+ const float inherited_into_surface=std::min(0.0f,part.inheritedDirection24[0]*normal[0]+
+     part.inheritedDirection24[1]*normal[1]+part.inheritedDirection24[2]*normal[2]);
+ for(size_t axis=0;axis<3;++axis){
+  part.position10[axis]=contact[axis]+normal[axis]*surface_bias;
+  part.velocity58[axis]-=normal[axis]*into_surface;
+  part.inheritedDirection24[axis]-=normal[axis]*inherited_into_surface;
+ }
+ return true;
+}
+void contain_birth(Emitter& emitter,Particle& part,Services& services){
+ if(emitter.spawnType!=0||!uses_visual_collision(emitter,services))return;
+ if(slide_at_surface(part,emitter.position1e0,services))part.trail64=part.position10;
+}
 void standard(Emitter& e,Pool& pool,float delta,Services& service){
  if(pool.active.empty())return;const auto flags=e.flags;const bool bounce=(flags&16)!=0;
  const bool clear_each_particle=bounce||(flags&4)!=0;bool cleared_hit=false;
+ const bool visual_collision=uses_visual_collision(e,service);
  auto previous=e.previousQuaternion178;previous[0]=previous[0]*-1.0f;const auto turn=multiply(e.quaternion1d0,previous);
  for(auto pointer:pool.active){auto& part=*pointer;if(part.stopped70!=0)continue;const auto old=part.position10;const auto position=carry(part,e,turn);
   const float inherited=part.inheritedSpeed20;V3 moved{};
@@ -181,6 +210,7 @@ void standard(Emitter& e,Pool& pool,float delta,Services& service){
   const float damped=static_cast<float>(1.0-static_cast<double>(delta))*part.inheritedSpeed20;part.inheritedSpeed20=damped;part.velocity58[2]=part.velocity58[2]-(e.mass*9.8100004196167f)*delta;if(damped<0)part.inheritedSpeed20=damped*-1.0f;
   // With no wind or bounce, no scene service can observe the repeated clears.
   if(clear_each_particle||!cleared_hit){service.clear_hit();cleared_hit=true;}
+  if(visual_collision)slide_at_surface(part,old,service);
   if(!bounce)continue;V3 normal{};
   if(!service.collide(&part,old,part.position10,normal))continue;
   float squared=0;if(e.bounceCoefficient==0)part.velocity58={};else{
@@ -195,7 +225,7 @@ void standard(Emitter& e,Pool& pool,float delta,Services& service){
 Particle* create(Emitter& e,Pool& pool,float delta,Services& service){auto part=pool.create();initialize(*part,e,delta,1,service);service.created(part);return part;}
 Particle* spawn(Emitter& e,Pool& pool,float delta,float factor,Services& service){
  Particle* part;if(pool.free.empty())part=create(e,pool,delta,service);else{part=pool.free.back();pool.free.pop_back();}
- initialize(*part,e,delta,e.chunk?1:factor,service);service.initialized(part,factor);pool.append(part);randomize(*part,e,service);return part;
+ initialize(*part,e,delta,e.chunk?1:factor,service);service.initialized(part,factor);pool.append(part);randomize(*part,e,service);contain_birth(e,*part,service);return part;
 }
 #include "cx_particle_target_motion.hpp"
 void fountain(Emitter& e,Pool& pool,float delta,Services& service){
@@ -223,13 +253,13 @@ void explosion(Emitter& e,Pool& pool,float delta,Services& service){
  }
  cx_motion::move(e,pool,delta,service);
  if(count!=0&&e.detonate108!=0&&1>e.blastLatch1c8){if(e.blastRadius!=0)service.point_wind(e.position1e0,e.blastRadius,e.blastLength);if(count>32768)throw std::runtime_error("Compact explosion birth limit");
-  for(int64_t n=0;n<std::max(0,count);++n){const bool reuse=!pool.free.empty();Particle* part;if(reuse){part=pool.free.back();pool.free.pop_back();}else part=create(e,pool,delta,service);const float scale=reuse?1:factor;initialize(*part,e,delta,e.chunk?1:scale,service);service.initialized(part,scale);pool.append(part);randomize(*part,e,service);}
+  for(int64_t n=0;n<std::max(0,count);++n){const bool reuse=!pool.free.empty();Particle* part;if(reuse){part=pool.free.back();pool.free.pop_back();}else part=create(e,pool,delta,service);const float scale=reuse?1:factor;initialize(*part,e,delta,e.chunk?1:scale,service);service.initialized(part,scale);pool.append(part);randomize(*part,e,service);contain_birth(e,*part,service);}
  }
  e.blastLatch1c8=e.detonate108!=0?1.0f:0.0f;e.detonate108=0;
 }
 void single(Emitter& e,Pool& pool,float delta,Services& service){
  if(cvtt(e.birthRate)==0){if(!pool.active.empty()){auto part=pool.active.front();pool.active.erase(pool.active.begin());service.destroyed(part,1);pool.destroy(part);}return;}
- if(pool.active.empty()){auto part=create(e,pool,delta,service);pool.append(part);randomize(*part,e,service);return;}
+ if(pool.active.empty()){auto part=create(e,pool,delta,service);pool.append(part);randomize(*part,e,service);contain_birth(e,*part,service);return;}
  auto& part=*pool.active.front();const float age=delta+part.age,life=e.lifeExp;part.age=age;if(!(life>0)){if(age<0)part.age=0;}else if(age>life&&e.loop!=0)part.age=0;rotate(part,e,delta);
  if(e.renderMode1a8==6){const float length=e.blurLength;if(length==0)throw std::runtime_error("Original compact blur length is zero");blur(part,(delta>length?length:delta)/length);}cx_motion::move(e,pool,delta,service);
 }

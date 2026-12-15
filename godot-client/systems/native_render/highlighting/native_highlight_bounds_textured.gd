@@ -125,16 +125,20 @@ func _create_surface() -> void:
 		uvs.resize(positions.size());attributes.resize(positions.size()*12);attributes.fill(0)
 		for at in positions.size():
 			uvs[at]=UVS[at%6];attributes.encode_float(at*12+4,uvs[at].x);attributes.encode_float(at*12+8,uvs[at].y)
-	surface=ArrayMesh.new()
-	if not positions.is_empty():
-		var arrays: Array=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=positions;arrays[Mesh.ARRAY_COLOR]=colors
-		if not implicit_uv:arrays[Mesh.ARRAY_TEX_UV]=uvs
-		if uses_procedural_geometry():
+	surface=create_surface(positions,colors,uvs,implicit_uv,uses_procedural_geometry())
+	batch.mesh=surface
+
+static func create_surface(points: PackedVector3Array,tints: PackedColorArray,surface_uvs: PackedVector2Array,implicit_uv: bool,procedural: bool) -> ArrayMesh:
+	var mesh:=ArrayMesh.new()
+	if not points.is_empty():
+		var arrays: Array=[];arrays.resize(Mesh.ARRAY_MAX);arrays[Mesh.ARRAY_VERTEX]=points;arrays[Mesh.ARRAY_COLOR]=tints
+		if not implicit_uv:arrays[Mesh.ARRAY_TEX_UV]=surface_uvs
+		if procedural:
 			# The retained shader gives 2/3 and 1/4 identical UV, colour and
 			# world position. Reuse those corner IDs without reordering triangles.
 			var indices:=PackedInt32Array()
-			indices.resize(positions.size())
-			for at in range(0,positions.size(),6):
+			indices.resize(points.size())
+			for at in range(0,points.size(),6):
 				indices[at]=at
 				indices[at+1]=at+1
 				indices[at+2]=at+2
@@ -142,8 +146,8 @@ func _create_surface() -> void:
 				indices[at+4]=at+1
 				indices[at+5]=at+5
 			arrays[Mesh.ARRAY_INDEX]=indices
-		surface.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
-	batch.mesh=surface
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+	return mesh
 
 func _record_membership() -> void:
 	stats.parts=members.size()

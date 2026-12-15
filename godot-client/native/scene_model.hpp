@@ -55,13 +55,13 @@ struct Owner {
    Part part;part.node=static_cast<uint64_t>(get(row,"node").integer());part.faces=found->second->faces;part.low=values<3>(get(row,"low"));part.high=values<3>(get(row,"high"));next.push_back(std::move(part));
   }parts.swap(next);configured=true;
  }
- bool nearest_ray(const V3& start,V3& limit,V3& normal){
+ bool nearest_ray(const V3& start,V3& limit,V3& normal,bool two_sided=false){
   if(!configured)throw std::runtime_error("Native model collision before configuration");
   const auto a=engine(start);auto b=engine(limit);bool found=false;
   for(auto& part:parts){
    if(!part.update())continue;
    const auto local_start=native(transformed(part.inverse,a));auto local_end=native(transformed(part.inverse,b));if(!part.overlaps(local_start,local_end))continue;
-   V3 local_normal{};if(!scene_geometry::Owner::nearest_faces(part.faces,local_start,local_end,local_normal))continue;
+   V3 local_normal{};if(!scene_geometry::Owner::nearest_faces(part.faces,local_start,local_end,local_normal,two_sided))continue;
    b=transformed(part.pose,engine(local_end));limit=native(b);V3 transformed_normal{},unit{};const auto n=engine(local_normal);basis_point(part.normals.data(),n.data(),transformed_normal.data());vector_normalize(transformed_normal.data(),nullptr,unit.data(),0);normal=native(unit);found=true;
   }
   return found;

@@ -9,6 +9,7 @@ const Alpha=preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ShadowHooks=preload("res://systems/native_render/native_scene_shadow_hooks.gd")
 const Template=preload("res://systems/native_render/model_template.gd")
+const ShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
 const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
 const NO_ALPHA_OVERRIDE_WORD := 0xbf800000
 const HALF_ALPHA_WORD := 0x3f000000
@@ -419,12 +420,33 @@ func set_native_shadow(id: int,lifetime: Array,enabled: bool) -> Dictionary:
 	# Validate all actual endpoints before the first sparse publication.
 	for endpoint in record.parts:
 		if not endpoint.mesh.get_ref() is MeshInstance3D:return _unavailable("shadow-part-retired",id)
-	preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instance,"native-shadow-state")
+	var withdrawn := false
+	var needs_fence := not _scope_current_is_pure
 	for endpoint in record.parts:
-		if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-retired-during-publication",id)
-		var mesh: MeshInstance3D=endpoint.mesh.get_ref()
-		mesh.cast_shadow=endpoint.setting if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		preload("res://systems/native_render/actor_shadow_mesh.gd").invalidate(mesh)
+		if needs_fence:
+			if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-retired-during-publication",id)
+			needs_fence = not _scope_current_is_pure
+		var mesh: MeshInstance3D = endpoint.mesh.get_ref()
+		if not is_instance_valid(mesh): return _unavailable("shadow-part-retired",id)
+		var setting: int = endpoint.setting if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mesh.cast_shadow == setting: continue
+		if not withdrawn:
+			preload("res://systems/native_render/static_draw_invalidation.gd").withdraw(instance,"native-shadow-state")
+			withdrawn = true
+			if _source(id,lifetime).is_empty() or world.get("instances").get(id)!=instance:return _unavailable("shadow-visual-retired-during-publication",id)
+			mesh = endpoint.mesh.get_ref()
+			if not is_instance_valid(mesh): return _unavailable("shadow-part-retired",id)
+			if mesh.cast_shadow == setting: continue
+		mesh.cast_shadow = setting
+		# Exact ActorShadowMesh has no script setter. Its explicit state signal
+		# is the reentrant boundary for the plain native cast_shadow assignment.
+		if _scope_current_is_pure and mesh.get_script() == ShadowMesh:
+			var owned := mesh as ShadowMesh
+			needs_fence = owned.shadow_input_changed.has_connections()
+			if needs_fence: owned.shadow_input_changed.emit(true)
+		else:
+			ShadowMesh.invalidate(mesh)
+			needs_fence = true
 	stats.shadow_publications+=1
 	return {"available":not _source(id,lifetime).is_empty(),"parts":record.parts.size(),"native_virtual":"CNWC+210/GobTurnOnShadows" if enabled else "CNWC+218/GobTurnOffShadows"}
 

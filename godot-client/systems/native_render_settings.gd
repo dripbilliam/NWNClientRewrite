@@ -2,6 +2,7 @@ extends "res://systems/draggable_panel.gd"
 signal particles_changed(value: bool)
 signal tile_borders_changed(value: bool)
 signal show_blockers_changed(value: bool)
+signal dust_light_bounds_changed(enabled: bool)
 signal gamma_changed(value: float)
 signal fov_changed(value: float)
 signal creature_shadow_detail_changed(value: int)
@@ -39,6 +40,7 @@ signal option_applicability_filter_changed(enabled: bool)
 signal native_window_placement_changed(enabled: bool)
 signal manual_minimap_placement_changed(enabled: bool)
 signal show_world_while_loading_changed(enabled: bool)
+signal block_gameplay_input_in_options_changed(enabled: bool)
 signal second_story_mode_changed(mode: int)
 signal keyhole_preferences_changed
 signal mouseover_feedback_changed(enabled: bool)
@@ -79,12 +81,20 @@ signal postprocess_preferences_changed
 signal tone_mapping_changed
 signal maximum_dynamic_lights_changed(value: int)
 signal enhanced_light_curve_changed(value: Vector3)
+signal shadow_tuning_changed(field: String)
+signal scene_render_scale_changed
 signal shader_quality_changed(value: int)
 signal high_quality_visuals_changed(enabled: bool)
 signal stock_shiny_water_changed(enabled: bool)
+signal water_quality_changed
+signal flexible_mesh_wind_changed
+signal material_detail_changed(value: int)
+signal focused_fixture_lights_changed(enabled: bool)
 signal weather_surfaces_changed(enabled: bool)
 signal weather_surfaces_quality_changed(enabled: bool)
 signal atmosphere_changed
+signal volumetric_lighting_quality_changed(value: int)
+signal volumetric_lamp_glow_changed(value: float)
 signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
 signal anisotropy_changed(level: int)
@@ -132,9 +142,18 @@ const ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY := 1
 const ATMOSPHERE_DEFAULT_DISTANCE := 36.0
 const ATMOSPHERE_MIN_DISTANCE := 8.0
 const ATMOSPHERE_MAX_DISTANCE := 80.0
+const VOLUMETRIC_LIGHTING_DEFAULT_QUALITY := 3
+const VOLUMETRIC_LIGHTING_MAX_QUALITY := 4
+# Alloy Pass/VolumetricFog.cs publishes this value directly to uVfLocal.x.
+const VOLUMETRIC_LAMP_GLOW_DEFAULT := 0.15
+const VOLUMETRIC_LAMP_GLOW_MAX := 4.0
+const VOLUMETRIC_LIGHTING_SECTION := "graphics.volumetric-lighting"
+const VOLUMETRIC_LAMP_GLOW_KEY := "alloy-lamp-glow"
+const LEGACY_VOLUMETRIC_LAMP_GLOW_KEY := "lamp-glow"
 const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
 const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
 const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
+const PointShadowBudget = preload("res://systems/native_render/model_light_budget.gd")
 const StockGrass = preload("res://systems/native_render/native_grass_geometry.gd")
 const KEYHOLE_KEYS := {
 	"keyhole_enabled": "enabled", "keyhole_min_diameter": "min-diameter",
@@ -142,6 +161,11 @@ const KEYHOLE_KEYS := {
 	"keyhole_with_tooltip": "with-tooltip",
 	"keyhole_disables_camera_collisions": "disables-camera-collisions",
 }
+const ShadowTuning = preload("res://systems/native_render/shadow_tuning.gd")
+const SCENE_RENDER_SCALES := [100, 85, 75, 67, 50]
+const SCENE_UPSCALER_LABELS := [["Linear", 0], ["AMD FSR (spatial)", 1]]
+const SCENE_UPSCALER_DEFAULT := 1
+const StockGrassDraw = preload("res://systems/native_render/native_grass_draw_receiver.gd")
 const SELF_CAST_OPTIONS := ["confirm_self_cast_spells", "confirm_self_cast_feats", "confirm_self_cast_items"]
 const STOCK_CONFIG_KEYS := {
 	"exposure": ["graphics.exposure", "value"],
@@ -158,6 +182,7 @@ const STOCK_CONFIG_KEYS := {
 	"native_window_placement": ["interface", "native_window_placement"],
 	"manual_minimap_placement": ["interface", "manual_minimap_placement"],
 	"show_world_while_loading": ["interface", "show_world_while_loading"],
+	"block_gameplay_input_in_options": ["enhancements", "block_gameplay_input_in_options"],
 	"inventory_background": ["interface", "inventory_background"],
 	"inventory_opacity": ["interface", "inventory_opacity"],
 	"ui_scale_unconstrained": ["interface", "ui_scale_unconstrained"],
@@ -170,19 +195,36 @@ const STOCK_CONFIG_KEYS := {
 	"maximum_dynamic_lights": ["graphics.lighting", "max-lights"],
 	"stock_environment_shadows": ["graphics.shadows.environment", "enabled"],
 	"stock_shadow_light_limit": ["graphics.shadows", "max-casting-lights"],
+	"shadow_sun_distance": ["graphics.shadows", "sun-distance"],
+	"shadow_sun_angle": ["graphics.shadows", "sun-angular-size"],
+	"shadow_point_distance": ["graphics.shadows", "point-distance"],
+	"shadow_point_size": ["graphics.shadows", "point-source-radius"],
+	"shadow_filter_quality": ["graphics.shadows", "forward-filter-quality"],
 	"creature_shadow_detail": ["rendering", "creature_shadow_detail"],
 	"stock_cast_all_shadow_types": ["graphics.shadows", "all-types-can-cast-dynamic"],
 	"shader_quality": ["graphics.general", "shader-quality"],
 	"high_quality_visuals": ["graphics.effects", "high-quality"],
 	"stock_shiny_water": ["graphics.water", "shiny"],
+	"water_wave_quality": ["graphics.water", "wave-quality"],
+	"water_reflection_quality": ["graphics.water", "reflection-quality"],
 	"weather_surfaces_enabled": ["graphics.weather-surfaces", "enabled"],
 	"weather_surfaces_low_cost": ["graphics.weather-surfaces", "low-cost"],
 	"atmosphere_enabled": ["graphics.atmosphere", "enabled"],
 	"atmosphere_density": ["graphics.atmosphere", "density"],
 	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
 	"atmosphere_distance": ["graphics.atmosphere", "distance"],
+	"volumetric_lighting_quality": [VOLUMETRIC_LIGHTING_SECTION, "quality"],
+	"volumetric_lamp_glow": [VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY],
+	"scene_render_scale_percent": ["graphics.upscaling", "render-scale-percent"],
+	"scene_upscaler": ["graphics.upscaling", "mode"],
 	"stock_grass_mode": ["graphics.grass", "mode"],
 	"stock_grass_distance": ["graphics.grass", "render-distance"],
+	"grass_density_scale": ["graphics.grass", "density-scale"],
+	"grass_wind_scale": ["graphics.grass", "wind-scale"],
+	"grass_character_parting": ["graphics.grass", "character-parting"],
+	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
+	"material_detail": ["graphics.materials", "detail"],
+	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
 	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
 	"creature_environment_mapping": ["graphics.effects", "creature-environment-mapping"],
 	"creature_wind": ["graphics.creature-wind", "mode"],
@@ -193,6 +235,7 @@ const STOCK_CONFIG_KEYS := {
 	"non_interactive_fps": ["graphics.framelimiter", "non_interactive_fps"],
 	"graphics_statistics": ["graphics.stats", "enabled"],
 	"debug_selector_visible": ["debug.panel", "visible"],
+	"show_dust_light_bounds": ["debug.graphics", "torch-dust-light-bounds"],
 	"startup_splash": ["graphics.intro.splash", "enabled"],
 	"movies_enabled": ["graphics.movies", "enabled"],
 	"intro_movie_enabled": ["graphics.movies.intro", "enabled"],
@@ -306,6 +349,11 @@ var maximum_dynamic_lights_available := false
 var stock_environment_shadows := true
 var _stock_environment_shadow_receiver: Callable
 var stock_shadow_light_limit := ShadowClock.DEFAULT_LIMIT
+var shadow_light_limit_default := ShadowClock.DEFAULT_LIMIT
+var shadow_light_limit_min := ShadowClock.MIN_LIMIT
+var shadow_light_limit_max := ShadowClock.MAX_LIMIT
+var forward_plus_point_shadow_control := false
+var shadow_light_limit_overridden := false
 var _stock_shadow_light_receiver: Callable
 var stock_cast_all_shadow_types := true
 var _stock_cast_all_shadow_types_scope: Callable
@@ -318,6 +366,10 @@ var texture_animations_enabled := true
 var texture_animations_available := false
 var enhanced_light_curve_available := false
 var enhanced_light_curve_values: Dictionary = {}
+var shadow_tuning_values: Dictionary = {}
+var scene_render_scale_percent := 100
+var scene_upscaler := SCENE_UPSCALER_DEFAULT
+var scene_render_scale_unavailable_reason := "Requires the Vulkan Forward+ renderer."
 var startup_splash_enabled := true
 var movies_enabled := true
 var intro_movie_enabled := true
@@ -327,6 +379,8 @@ var generate_plt_with_shaders := true
 var plt_shaders_available := false
 var high_quality_visuals := true
 var stock_shiny_water := true
+var water_wave_quality := 0
+var water_reflection_quality := 0
 var stock_shiny_water_available := false
 var stock_shiny_water_receiver_ready := false
 var weather_surfaces_enabled := false
@@ -337,10 +391,22 @@ var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
 var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
 var atmosphere_distance := ATMOSPHERE_DEFAULT_DISTANCE
 var atmosphere_available := false
+var volumetric_lighting_quality := VOLUMETRIC_LIGHTING_DEFAULT_QUALITY
+var volumetric_lamp_glow := VOLUMETRIC_LAMP_GLOW_DEFAULT
+var volumetric_lighting_available := false
 var stock_grass_available := false
 var stock_grass_mode := StockGrass.DEFAULT_MODE
 var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
 var stock_grass_sorted := StockGrass.DEFAULT_SORTED
+var grass_density_scale := 1.0
+var grass_wind_scale := 1.0
+var grass_character_parting := false
+var flexible_mesh_wind_enabled := false
+var flexible_mesh_wind_available := false
+var material_detail := 0
+var material_detail_available := false
+var focused_fixture_lights := false
+var focused_fixture_lights_available := false
 var creature_environment_mapping := true
 var creature_wind_mode := CreatureWind.DEFAULT_MODE
 var facelifts_mode := Facelifts.DEFAULT
@@ -433,6 +499,7 @@ var manual_minimap_placement_toggle: CheckBox
 const DEFAULT_SHOW_WORLD_WHILE_LOADING := false
 var show_world_while_loading := DEFAULT_SHOW_WORLD_WHILE_LOADING
 var show_world_while_loading_toggle: CheckBox
+var block_gameplay_input_in_options := true
 var keyhole_preferences := KeyholePolicy.DEFAULTS.duplicate()
 var keyhole_available := false
 var mouseover_feedback_enabled := true
@@ -467,6 +534,7 @@ var second_story_available := false
 var second_story_mode := SecondStory.DEFAULT
 var show_blockers_enabled:=false
 var show_blockers_toggle: CheckBox
+var show_dust_light_bounds := false
 var gamma_value:=GammaPreference.DEFAULT
 var gamma_control: SpinBox
 var particle_collision_enabled:=true
@@ -584,6 +652,12 @@ var profile_toggle: CheckBox
 var performance: RichTextLabel
 var sections: VBoxContainer
 var client_option_nodes: Dictionary
+static func migrate_legacy_volumetric_lamp_glow(value: Variant) -> Variant:
+	# A newer profile can still choose 1.5 explicitly via the Alloy key.
+	if (value is int or value is float) and is_equal_approx(float(value), 1.5):
+		return VOLUMETRIC_LAMP_GLOW_DEFAULT
+	return value
+
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
 	stock_offline_replay=offline_replay
@@ -599,6 +673,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	texture_animations_enabled = saved_texture_animations if saved_texture_animations is bool else true
 	var saved_shiny_water: Variant = config.get_value("graphics.water", "shiny", true)
 	stock_shiny_water = saved_shiny_water if saved_shiny_water is bool else true
+	water_wave_quality = _water_quality(config.get_value("graphics.water", "wave-quality", 0))
+	water_reflection_quality = _water_quality(config.get_value("graphics.water", "reflection-quality", 0))
 	var saved_weather_surfaces: Variant = config.get_value("graphics.weather-surfaces", "enabled", false)
 	weather_surfaces_enabled = saved_weather_surfaces is bool and saved_weather_surfaces
 	var saved_weather_low_cost: Variant = config.get_value("graphics.weather-surfaces", "low-cost", false)
@@ -627,10 +703,36 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		atmosphere_distance = clampf(float(saved_atmosphere_distance), ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE)
 	else:
 		atmosphere_distance = ATMOSPHERE_DEFAULT_DISTANCE
+	var saved_volumetric_quality: Variant = config.get_value(VOLUMETRIC_LIGHTING_SECTION, "quality",
+		VOLUMETRIC_LIGHTING_DEFAULT_QUALITY)
+	volumetric_lighting_quality = VOLUMETRIC_LIGHTING_DEFAULT_QUALITY
+	if saved_volumetric_quality is int and saved_volumetric_quality >= 0 and saved_volumetric_quality <= VOLUMETRIC_LIGHTING_MAX_QUALITY:
+		volumetric_lighting_quality = saved_volumetric_quality
+	var saved_lamp_glow: Variant = config.get_value(VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY, VOLUMETRIC_LAMP_GLOW_DEFAULT)
+	if not config.has_section_key(VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY):
+		saved_lamp_glow = migrate_legacy_volumetric_lamp_glow(config.get_value(
+			VOLUMETRIC_LIGHTING_SECTION, LEGACY_VOLUMETRIC_LAMP_GLOW_KEY, VOLUMETRIC_LAMP_GLOW_DEFAULT))
+	volumetric_lamp_glow = VOLUMETRIC_LAMP_GLOW_DEFAULT
+	if (saved_lamp_glow is int or saved_lamp_glow is float) and is_finite(float(saved_lamp_glow)):
+		volumetric_lamp_glow = clampf(float(saved_lamp_glow), 0.0, VOLUMETRIC_LAMP_GLOW_MAX)
+	var saved_render_scale: Variant = config.get_value("graphics.upscaling", "render-scale-percent", 100)
+	scene_render_scale_percent = saved_render_scale if saved_render_scale is int and SCENE_RENDER_SCALES.has(saved_render_scale) else 100
+	var saved_upscaler: Variant = config.get_value("graphics.upscaling", "mode", SCENE_UPSCALER_DEFAULT)
+	scene_upscaler = saved_upscaler if saved_upscaler is int and saved_upscaler in [0, 1] else SCENE_UPSCALER_DEFAULT
 	var saved_grass_mode: Variant = config.get_value("graphics.grass", "mode", StockGrass.DEFAULT_MODE)
 	stock_grass_mode = saved_grass_mode if saved_grass_mode is int and saved_grass_mode in [StockGrass.DISABLED, StockGrass.FAST, StockGrass.FULL] else StockGrass.DEFAULT_MODE
 	var saved_grass_distance: Variant = config.get_value("graphics.grass", "render-distance", StockGrass.DEFAULT_FAR_SQUARED)
 	stock_grass_distance = _stock_grass_distance(saved_grass_distance)
+	grass_density_scale = _grass_scale(config.get_value("graphics.grass", "density-scale", 1.0), StockGrass.MAX_DENSITY_SCALE)
+	grass_wind_scale = _grass_scale(config.get_value("graphics.grass", "wind-scale", 1.0), StockGrass.MAX_WIND_SCALE)
+	var saved_grass_parting: Variant = config.get_value("graphics.grass", "character-parting", false)
+	grass_character_parting = saved_grass_parting is bool and saved_grass_parting
+	var saved_mesh_wind: Variant = config.get_value("graphics.wind", "flexible-meshes", false)
+	flexible_mesh_wind_enabled = saved_mesh_wind is bool and saved_mesh_wind
+	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
+	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
+	var saved_material_detail: Variant = config.get_value("graphics.materials", "detail", 0)
+	material_detail = saved_material_detail if saved_material_detail is int and saved_material_detail in [0, 1, 2, 3] else 0
 	var saved_grass_sort: Variant = config.get_value("graphics.experimental", "render-grass-sorted", StockGrass.DEFAULT_SORTED)
 	stock_grass_sorted = saved_grass_sort if saved_grass_sort is bool else StockGrass.DEFAULT_SORTED
 	texture_animations_available = TextureCycleView.native_cycle_version() == 1 and TextureArturoView.native_version() == 1
@@ -644,14 +746,17 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	if LightPolicy.valid_maximum(saved_maximum): maximum_dynamic_lights = saved_maximum
 	var saved_environment_shadows: Variant = config.get_value("graphics.shadows.environment", "enabled", true)
 	stock_environment_shadows = saved_environment_shadows if saved_environment_shadows is bool else true
-	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", ShadowClock.DEFAULT_LIMIT)
-	stock_shadow_light_limit = clampi(saved_shadow_limit, ShadowClock.MIN_LIMIT, ShadowClock.MAX_LIMIT) \
-		if saved_shadow_limit is int else ShadowClock.DEFAULT_LIMIT
+	var saved_shadow_limit: Variant = config.get_value("graphics.shadows", "max-casting-lights", shadow_light_limit_default)
+	stock_shadow_light_limit = clampi(saved_shadow_limit, shadow_light_limit_min, shadow_light_limit_max) \
+		if saved_shadow_limit is int else shadow_light_limit_default
 	var saved_cast_all: Variant = config.get_value("graphics.shadows", "all-types-can-cast-dynamic", true)
 	stock_cast_all_shadow_types = saved_cast_all if saved_cast_all is bool else true
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		var row: Dictionary = LightPolicy.CURVE_OPTIONS[field]
 		enhanced_light_curve_values[field] = LightPolicy.clean_curve_value(field, config.get_value("graphics.lighting", row.key, LightPolicy.DEFAULT_CURVE[row.axis]))
+	for field: String in ShadowTuning.ROWS:
+		var row: Dictionary = ShadowTuning.ROWS[field]
+		shadow_tuning_values[field] = ShadowTuning.clean(field, config.get_value("graphics.shadows", row.key, row.default))
 	var saved_exposure: Variant = config.get_value("graphics.exposure", "value", EXPOSURE_DEFAULT)
 	if (saved_exposure is float or saved_exposure is int) and is_finite(float(saved_exposure)):
 		exposure = clampf(float(saved_exposure), EXPOSURE_MIN, EXPOSURE_MAX)
@@ -854,6 +959,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	manual_minimap_placement = saved_minimap_placement is bool and saved_minimap_placement
 	var saved_show_world_while_loading: Variant = config.get_value("interface", "show_world_while_loading", DEFAULT_SHOW_WORLD_WHILE_LOADING)
 	show_world_while_loading = saved_show_world_while_loading if saved_show_world_while_loading is bool else DEFAULT_SHOW_WORLD_WHILE_LOADING
+	var saved_block_gameplay_input: Variant = config.get_value("enhancements", "block_gameplay_input_in_options", true)
+	block_gameplay_input_in_options = saved_block_gameplay_input if saved_block_gameplay_input is bool else true
 	gamma_value = GammaPreference.clean(config.get_value("rendering", "gamma", GammaPreference.DEFAULT))
 	var saved_fov: Variant=config.get_value("rendering","fov_degrees",CameraFov.DEFAULT_DEGREES)
 	fov_degrees=float(saved_fov) if CameraFov.valid(saved_fov) else CameraFov.DEFAULT_DEGREES
@@ -877,6 +984,8 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	second_story_mode = SecondStory.load_mode(config, installed_profile)
 	value=config.get_value("rendering","show_blockers",false)
 	show_blockers_enabled=value if value is bool else false
+	value = config.get_value("debug.graphics", "torch-dust-light-bounds", false)
+	show_dust_light_bounds = value if value is bool else false
 	value=config.get_value("rendering","particle_collision_enabled",true)
 	particle_collision_enabled=value if value is bool else true
 	value=config.get_value("rendering","profiling_enabled",false)
@@ -962,9 +1071,15 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.reparent(editor_scroll, false)
 	var built:=MenuBuilder.build(content,preload("res://systems/native_data/client_options_layout.gd").definition(combined_backpack_available,
-		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE))
+		ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE, SCENE_RENDER_SCALES, SCENE_UPSCALER_LABELS))
 	assert(str(built.error).is_empty(),str(built.error))
 	client_option_nodes = built.nodes
+	var input_block_toggle: CheckBox = built.nodes.block_gameplay_input_in_options_toggle
+	input_block_toggle.set_pressed_no_signal(block_gameplay_input_in_options)
+	input_block_toggle.toggled.connect(set_block_gameplay_input_in_options)
+	var dust_light_bounds_toggle: CheckBox = built.nodes.show_dust_light_bounds_toggle
+	dust_light_bounds_toggle.set_pressed_no_signal(show_dust_light_bounds)
+	dust_light_bounds_toggle.toggled.connect(set_show_dust_light_bounds)
 	for key in CLIENT_FEATURE_TOGGLE_SECTIONS:
 		var toggle: CheckBox = built.nodes[key + "_toggle"]
 		toggle.set_pressed_no_signal(bool(get(key)))
@@ -1296,6 +1411,16 @@ func set_manual_minimap_placement(enabled: bool) -> void:
 	if stock_edit_originals.is_empty(): persist("manual_minimap_placement", enabled, "interface")
 	manual_minimap_placement_changed.emit(enabled)
 
+func set_show_dust_light_bounds(enabled: bool) -> void:
+	if show_dust_light_bounds == enabled: return
+	show_dust_light_bounds = enabled
+	var toggle: CheckBox = client_option_nodes.get("show_dust_light_bounds_toggle")
+	if is_instance_valid(toggle):
+		toggle.set_pressed_no_signal(enabled)
+	if stock_edit_originals.is_empty():
+		persist("torch-dust-light-bounds", enabled, "debug.graphics")
+	dust_light_bounds_changed.emit(enabled)
+
 func set_show_world_while_loading(enabled: bool) -> void:
 	if show_world_while_loading == enabled:
 		return
@@ -1305,6 +1430,17 @@ func set_show_world_while_loading(enabled: bool) -> void:
 	if stock_edit_originals.is_empty():
 		persist("show_world_while_loading", enabled, "interface")
 	show_world_while_loading_changed.emit(enabled)
+
+func set_block_gameplay_input_in_options(value: bool) -> void:
+	if block_gameplay_input_in_options == value:
+		return
+	block_gameplay_input_in_options = value
+	var toggle: CheckBox = client_option_nodes.get("block_gameplay_input_in_options_toggle")
+	if is_instance_valid(toggle):
+		toggle.set_pressed_no_signal(value)
+	if stock_edit_originals.is_empty():
+		persist("block_gameplay_input_in_options", value, "enhancements")
+	block_gameplay_input_in_options_changed.emit(value)
 
 func set_keyhole_preference(value: Variant, key: String) -> void:
 	if stock_edit_originals.is_empty() or not keyhole_available: return
@@ -1520,6 +1656,8 @@ func stock_values() -> Dictionary:
 		"native_window_placement": native_window_placement,
 		"manual_minimap_placement": manual_minimap_placement,
 		"show_world_while_loading": show_world_while_loading,
+		"block_gameplay_input_in_options": block_gameplay_input_in_options,
+		"show_dust_light_bounds": show_dust_light_bounds,
 		"inventory_background": inventory_background,
 		"inventory_opacity": inventory_opacity,
 		"ui_scale_unconstrained": is_instance_valid(window_settings) and window_settings.unconstrained,
@@ -1537,15 +1675,27 @@ func stock_values() -> Dictionary:
 		"shader_quality": shader_quality,
 		"high_quality_visuals": high_quality_visuals,
 		"stock_shiny_water": stock_shiny_water,
+		"water_wave_quality": water_wave_quality,
+		"water_reflection_quality": water_reflection_quality,
 		"weather_surfaces_enabled": weather_surfaces_enabled,
 		"weather_surfaces_low_cost": weather_surfaces_low_cost,
 		"atmosphere_enabled": atmosphere_enabled,
 		"atmosphere_density": atmosphere_density,
 		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
 		"atmosphere_distance": atmosphere_distance,
+		"volumetric_lighting_quality": volumetric_lighting_quality,
+		"volumetric_lamp_glow": volumetric_lamp_glow,
+		"scene_render_scale_percent": scene_render_scale_percent,
+		"scene_upscaler": scene_upscaler,
 		"stock_grass_mode": stock_grass_mode,
 		"stock_grass_distance": stock_grass_distance,
 		"stock_grass_sorted": stock_grass_sorted,
+		"grass_density_scale": grass_density_scale,
+		"grass_wind_scale": grass_wind_scale,
+		"grass_character_parting": grass_character_parting,
+		"flexible_mesh_wind_enabled": flexible_mesh_wind_enabled,
+		"material_detail": material_detail,
+		"focused_fixture_lights": focused_fixture_lights,
 		"creature_environment_mapping": creature_environment_mapping,
 		"creature_wind": creature_wind_mode,
 		"facelifts_mode": Facelifts.VALUES.find(facelifts_mode),
@@ -1621,6 +1771,7 @@ func stock_values() -> Dictionary:
 	values.exposure = exposure
 	values.tone_mapping_mode = tone_mapping_mode
 	values.merge(enhanced_light_curve_values)
+	values.merge(shadow_tuning_values)
 	values.spell_targeting_effect_enabled = spell_targeting_effect_enabled
 	for role: String in hilite_colors:
 		values[HighlightPalette.PREFIX + role]=hilite_colors[role]
@@ -2112,6 +2263,15 @@ func _apply_stock_environment_shadows(enabled: bool, retain_request: bool = fals
 		stock_environment_shadows = enabled
 	stock_values_changed.emit()
 
+func configure_forward_plus_point_shadows(receiver: Callable, launch_override: bool) -> void:
+	forward_plus_point_shadow_control = true
+	shadow_light_limit_overridden = launch_override
+	shadow_light_limit_min = PointShadowBudget.MINIMUM
+	shadow_light_limit_max = PointShadowBudget.MAXIMUM
+	shadow_light_limit_default = PointShadowBudget.DEFAULT_MAXIMUM
+	if not launch_override:
+		bind_stock_shadow_light_limit(receiver)
+
 func bind_stock_shadow_light_limit(receiver: Callable) -> void:
 	if _stock_shadow_light_receiver == receiver:
 		return
@@ -2164,9 +2324,10 @@ func stock_shadow_light_limit_available() -> bool:
 	return _stock_shadow_light_receiver.is_valid()
 
 func set_stock_shadow_light_limit(value: int, allow_unavailable: bool = false) -> void:
-	if stock_edit_originals.is_empty() or (not allow_unavailable and not stock_shadow_light_limit_available()):
+	if shadow_light_limit_overridden or stock_edit_originals.is_empty() \
+		or (not allow_unavailable and not stock_shadow_light_limit_available()):
 		return
-	_apply_stock_shadow_light_limit(clampi(value, ShadowClock.MIN_LIMIT, ShadowClock.MAX_LIMIT), allow_unavailable)
+	_apply_stock_shadow_light_limit(clampi(value, shadow_light_limit_min, shadow_light_limit_max), allow_unavailable)
 
 func _apply_stock_shadow_light_limit(value: int, retain_request: bool = false) -> void:
 	if stock_shadow_light_limit == value:
@@ -2174,6 +2335,32 @@ func _apply_stock_shadow_light_limit(value: int, retain_request: bool = false) -
 	var applied: bool = _stock_shadow_light_receiver.is_valid() and _stock_shadow_light_receiver.call(value) == true
 	if applied or retain_request:
 		stock_shadow_light_limit = value
+	stock_values_changed.emit()
+
+func set_scene_render_scale_percent(value: int) -> void:
+	if not stock_edit_originals.is_empty() and scene_render_scale_unavailable_reason.is_empty() and SCENE_RENDER_SCALES.has(value):
+		_apply_scene_render_scale(value, scene_upscaler)
+
+func set_scene_upscaler(value: int) -> void:
+	if not stock_edit_originals.is_empty() and scene_render_scale_unavailable_reason.is_empty() and value in [0, 1]:
+		_apply_scene_render_scale(scene_render_scale_percent, value)
+
+func _apply_scene_render_scale(percent: int, upscaler: int) -> void:
+	if scene_render_scale_percent == percent and scene_upscaler == upscaler:
+		return
+	scene_render_scale_percent = percent
+	scene_upscaler = upscaler
+	scene_render_scale_changed.emit()
+	stock_values_changed.emit()
+
+func set_shadow_tuning_value(value: Variant, field: String) -> void:
+	if not forward_plus_point_shadow_control or stock_edit_originals.is_empty():
+		return
+	var accepted: Variant = ShadowTuning.clean(field, value)
+	if shadow_tuning_values[field] == accepted:
+		return
+	shadow_tuning_values[field] = accepted
+	shadow_tuning_changed.emit(field)
 	stock_values_changed.emit()
 
 func enhanced_light_curve() -> Vector3:
@@ -2230,6 +2417,39 @@ func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dus
 	atmosphere_changed.emit()
 	stock_values_changed.emit()
 
+func set_volumetric_lighting_available(available: bool) -> void:
+	if volumetric_lighting_available == available:
+		return
+	volumetric_lighting_available = available
+	stock_values_changed.emit()
+
+func set_volumetric_lighting_quality(value: int) -> void:
+	if stock_edit_originals.is_empty() or not volumetric_lighting_available:
+		return
+	if value < 0 or value > VOLUMETRIC_LIGHTING_MAX_QUALITY:
+		return
+	_apply_volumetric_lighting_quality(value)
+
+func _apply_volumetric_lighting_quality(value: int) -> void:
+	if volumetric_lighting_quality == value:
+		return
+	volumetric_lighting_quality = value
+	volumetric_lighting_quality_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_volumetric_lamp_glow(value: float) -> void:
+	if stock_edit_originals.is_empty() or not volumetric_lighting_available or volumetric_lighting_quality == 0:
+		return
+	if is_finite(value):
+		_apply_volumetric_lamp_glow(clampf(value, 0.0, VOLUMETRIC_LAMP_GLOW_MAX))
+
+func _apply_volumetric_lamp_glow(value: float) -> void:
+	if volumetric_lamp_glow == value:
+		return
+	volumetric_lamp_glow = value
+	volumetric_lamp_glow_changed.emit(value)
+	stock_values_changed.emit()
+
 func set_weather_surfaces_available(available: bool) -> void:
 	if available == weather_surfaces_available:
 		return
@@ -2260,6 +2480,25 @@ func _apply_weather_surfaces_low_cost(enabled: bool) -> void:
 	weather_surfaces_quality_changed.emit(enabled)
 	stock_values_changed.emit()
 
+func set_water_wave_quality(value: int) -> void:
+	if not stock_edit_originals.is_empty() and stock_shiny_water_available and stock_shiny_water:
+		_apply_water_quality(_water_quality(value), water_reflection_quality)
+
+func set_water_reflection_quality(value: int) -> void:
+	if not stock_edit_originals.is_empty() and stock_shiny_water_available and stock_shiny_water:
+		_apply_water_quality(water_wave_quality, _water_quality(value))
+
+static func _water_quality(value: Variant) -> int:
+	return value if value is int and 0 <= value and value <= 3 else 0
+
+func _apply_water_quality(waves: int, reflections: int) -> void:
+	if water_wave_quality == waves and water_reflection_quality == reflections:
+		return
+	water_wave_quality = waves
+	water_reflection_quality = reflections
+	water_quality_changed.emit()
+	stock_values_changed.emit()
+
 func set_stock_shiny_water(enabled: bool) -> void:
 	if stock_edit_originals.is_empty() or not stock_shiny_water_available: return
 	apply_stock_shiny_water(enabled)
@@ -2288,6 +2527,62 @@ func _apply_stock_grass(mode: int, distance: float, sorted: bool) -> void:
 	stock_grass_distance = distance
 	stock_grass_sorted = sorted
 	stock_values_changed.emit()
+
+func set_grass_density_scale(value: float) -> void:
+	if not stock_edit_originals.is_empty() and stock_grass_available:
+		_apply_grass_enhancements(_grass_scale(value, StockGrass.MAX_DENSITY_SCALE), grass_wind_scale, grass_character_parting)
+
+func set_grass_wind_scale(value: float) -> void:
+	if not stock_edit_originals.is_empty() and stock_grass_available:
+		_apply_grass_enhancements(grass_density_scale, _grass_scale(value, StockGrass.MAX_WIND_SCALE), grass_character_parting)
+
+func set_grass_character_parting(value: bool) -> void:
+	if not stock_edit_originals.is_empty() and stock_grass_available:
+		_apply_grass_enhancements(grass_density_scale, grass_wind_scale, value)
+
+func _apply_grass_enhancements(density: float, wind: float, parting: bool) -> void:
+	if density == grass_density_scale and wind == grass_wind_scale and parting == grass_character_parting:
+		return
+	grass_density_scale = density
+	grass_wind_scale = wind
+	grass_character_parting = parting
+	stock_values_changed.emit()
+
+func set_flexible_mesh_wind_enabled(enabled: bool) -> void:
+	if not stock_edit_originals.is_empty() and flexible_mesh_wind_available:
+		_apply_flexible_mesh_wind(enabled)
+
+func _apply_flexible_mesh_wind(enabled: bool) -> void:
+	if flexible_mesh_wind_enabled == enabled:
+		return
+	flexible_mesh_wind_enabled = enabled
+	flexible_mesh_wind_changed.emit()
+	stock_values_changed.emit()
+
+func set_focused_fixture_lights(enabled: bool) -> void:
+	if not stock_edit_originals.is_empty() and focused_fixture_lights_available:
+		_apply_focused_fixture_lights(enabled)
+
+func _apply_focused_fixture_lights(enabled: bool) -> void:
+	if focused_fixture_lights == enabled:
+		return
+	focused_fixture_lights = enabled
+	focused_fixture_lights_changed.emit(enabled)
+	stock_values_changed.emit()
+
+func set_material_detail(value: int) -> void:
+	if not stock_edit_originals.is_empty() and material_detail_available and value in [0, 1, 2, 3]:
+		_apply_material_detail(value)
+
+func _apply_material_detail(value: int) -> void:
+	if material_detail == value:
+		return
+	material_detail = value
+	material_detail_changed.emit(value)
+	stock_values_changed.emit()
+
+static func _grass_scale(value: Variant, maximum: float) -> float:
+	return clampf(float(value), 0.0, maximum) if (value is float or value is int) and is_finite(value) else 1.0
 
 static func _stock_grass_distance(value: Variant) -> float:
 	if (value is float or value is int) and is_finite(value):
@@ -2505,12 +2800,21 @@ func cancel_stock_edit() -> void:
 	_apply_tone_mapping(stock_edit_originals.exposure, stock_edit_originals.tone_mapping_mode)
 	apply_shader_quality(stock_edit_originals.shader_quality)
 	apply_stock_shiny_water(stock_edit_originals.stock_shiny_water)
+	_apply_water_quality(stock_edit_originals.water_wave_quality, stock_edit_originals.water_reflection_quality)
 	_apply_weather_surfaces(stock_edit_originals.weather_surfaces_enabled)
 	_apply_weather_surfaces_low_cost(stock_edit_originals.weather_surfaces_low_cost)
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
+	_apply_volumetric_lighting_quality(stock_edit_originals.volumetric_lighting_quality)
+	_apply_volumetric_lamp_glow(stock_edit_originals.volumetric_lamp_glow)
+	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
 		stock_edit_originals.stock_grass_sorted)
+	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
+		stock_edit_originals.grass_character_parting)
+	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)
+	_apply_material_detail(stock_edit_originals.material_detail)
+	_apply_focused_fixture_lights(stock_edit_originals.focused_fixture_lights)
 	var restore_postprocess := false
 	for field: String in PostprocessPreferences.ROWS:
 		if postprocess_preferences[field] != stock_edit_originals[field]:
@@ -2531,6 +2835,8 @@ func cancel_stock_edit() -> void:
 	_apply_stock_shadow_light_limit(stock_edit_originals.stock_shadow_light_limit, true)
 	set_creature_shadow_detail(stock_edit_originals.creature_shadow_detail)
 	_apply_stock_cast_all_shadow_types(stock_edit_originals.stock_cast_all_shadow_types)
+	for field: String in ShadowTuning.ROWS:
+		set_shadow_tuning_value(stock_edit_originals[field], field)
 	var old_curve := enhanced_light_curve()
 	for field: String in LightPolicy.CURVE_OPTIONS:
 		enhanced_light_curve_values[field] = stock_edit_originals[field]
@@ -2587,6 +2893,8 @@ func cancel_stock_edit() -> void:
 	set_native_window_placement(stock_edit_originals.native_window_placement)
 	set_manual_minimap_placement(stock_edit_originals.manual_minimap_placement)
 	set_show_world_while_loading(stock_edit_originals.show_world_while_loading)
+	set_block_gameplay_input_in_options(stock_edit_originals.block_gameplay_input_in_options)
+	set_show_dust_light_bounds(stock_edit_originals.show_dust_light_bounds)
 	var restore_keyhole := false
 	for field: String in KEYHOLE_KEYS:
 		var key: String = KEYHOLE_KEYS[field]

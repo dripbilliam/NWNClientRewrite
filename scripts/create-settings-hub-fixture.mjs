@@ -6,12 +6,19 @@ import { fileURLToPath } from 'node:url';
 
 import { openServerResourceContext } from '../electron/server_resource_context.mjs';
 import { buildLiveLoadRoom, liveLoadRoom } from './create-live-load-fixture.mjs';
+import { combatStressRoom, populateCombatStressRoom } from './create-combat-stress-fixture.mjs';
 import { atmosphereAssets, atmosphereRooms, atmosphereTerrain, populateAtmosphereRooms, verifyAtmosphereRooms } from './create-atmosphere-showcase-fixture.mjs';
 import { animationRoom, footPlacementRoom, populateAnimationRoom, populateFootPlacementCourse, verifyFootPlacementCourse } from './create-animation-showcase-fixture.mjs';
 import { addShowcaseRainBasin, showcaseRainBasinKeys } from './denseperf-weather-basin.mjs';
+import { addTorchPatrol, cloneTorchPatrolActor, torchPatrolVisualId, verifyTorchPatrol } from './denseperf-torch-patrol.mjs';
 import { enhancementRooms, populateEnhancementRooms } from './create-enhancement-showcase-fixture.mjs';
 import { buildNwsyncLoadRoom, syncLoadRoom, writeNwsyncServerInputs } from './create-nwsync-load-fixture.mjs';
+import { particleEdgeRoom, particleEdgeTerrain, populateParticleEdgeLab, verifyParticleEdgeLab,
+  particleObstacleRoom, particleObstacleTerrain, populateParticleObstacleCourse } from './create-particle-edge-fixture.mjs';
+import { lightingGalleryAssets, lightingGalleryRoom, lightingGalleryTerrain,
+  populateLightingGallery, verifyLightingGallery } from './create-volumetric-lighting-fixture.mjs';
 import { OracleScript, writeMod } from './native-oracle-data.mjs';
+import { convertDensePerfTravel } from './denseperf-travel.mjs';
 import { loadAreaWalkmesh, parse2da, parseTileset } from '../src/area.js';
 import { parseGff } from '../src/gff.js';
 import { gffField as field, gffRecord, typedGff, writeGff } from '../src/gff_writer.js';
@@ -45,7 +52,7 @@ const L = values => field(15, values);
 const hash = bytes => createHash('sha256').update(Buffer.from(bytes)).digest('hex');
 const call = (name, ...args) => ({call: name, args});
 const object = tag => call('GetObjectByTag', tag, 0);
-const scriptKey = name => name.replace('sh_particle', 'sh_part').replace('sh_feedback', 'sh_feed');
+const scriptKey = name => name.replace('sh_particle', 'sh_part').replace('sh_feedback', 'sh_feed').replace('sh_fxcourse', 'sh_fxo');
 const user = call('GetLastUsedBy');
 const entering = call('GetEnteringObject');
 const situation = {float: 0};
@@ -107,9 +114,10 @@ function onUse(name, body) {
 
 function script(name, actor, body) {
   const code = new HubScript(api);
-  code.ifThen(call('GetIsPC', actor), () => body(code));
+  if (actor) code.ifThen(call('GetIsPC', actor), () => body(code));
+  else body(code);
   const bytes = code.finish();
-  programMap.set(scriptKey(name), parseNcs(bytes, scriptKey(name)));
+  if (actor) programMap.set(scriptKey(name), parseNcs(bytes, scriptKey(name)));
   add(scriptKey(name), 2010, bytes);
 }
 
@@ -135,7 +143,7 @@ const specs = [
   {key: 'sh_feedback', name: 'Feedback', entry: 'sh_feedback_in',
     intro: 'The switches exercise ordinary weapon hits, a nonlethal damage event, healing, and independent scripted text.'},
   {key: 'sh_tex', name: 'Texture Animations', entry: 'sh_tex_in',
-    intro: 'Face the waterfall south of the stone bank. Toggle Enable Texture Animations in Graphics and watch the water while the nearby bench stays still. The side portal leads to lava.',
+    intro: 'Face the waterfall south of the stone bank. Toggle Enable Texture Animations in Graphics and watch the water while the nearby bench stays still. Use DensePerf Travel to visit Lava Bank.',
     start: [22.5, 30.5, 5], exit: [28, 34.5, 5], sign: [19.5, 35, 5], reset: [17.5, 39, 5],
     facing: [0, -1]},
   {key: 'sh_lava', name: 'Texture Animations - Lava', entry: 'sh_lava_in',
@@ -143,13 +151,17 @@ const specs = [
     start: [25, 27, 0], exit: [25, 20, 0], sign: [21.5, 26, 0], reset: [30.5, 24, 0],
     facing: [0, 1], returnTo: 'sh_tex_in'},
   {key: 'sh_water', name: 'Shiny Water', entry: 'sh_water_in',
-    intro: 'Look east toward the raised pool between the bench and crate. Compare Graphics > Enable Shiny Water Off and On without moving the camera. Reset returns to the same bank.',
-    start: [17.5, 25, 10], exit: [14.5, 17, 10], sign: [14, 24, 10], reset: [14.5, 29, 10],
-    facing: [1, 0]},
+    intro: 'Look north across the pond. In Graphics, compare Water wave detail and Water reflection detail at Original and High. Walk the shore to see how the reflections move. Reset returns to this bank.',
+    start: [25, 4.5, 0], exit: [25, 1.75, 0], sign: [20.5, 3, 0], reset: [29.5, 3, 0],
+    facing: [0, 1]},
   ...enhancementRooms,
   ...atmosphereRooms,
+  particleEdgeRoom,
+  particleObstacleRoom,
+  lightingGalleryRoom,
   animationRoom,
   footPlacementRoom,
+  combatStressRoom,
 ];
 
 const textureLayouts = {
@@ -165,10 +177,17 @@ const textureLayouts = {
   },
 };
 
+const waterShoreRows = [
+  [[10, 2], [11, 3], [11, 3], [11, 3], [10, 3]],
+  [[11, 2], [20, 0], [20, 0], [20, 0], [11, 0]],
+  [[11, 2], [20, 0], [20, 0], [20, 0], [11, 0]],
+  [[11, 2], [20, 0], [20, 0], [20, 0], [11, 0]],
+  [[10, 1], [11, 1], [11, 1], [11, 1], [10, 0]],
+];
 const shinyWaterLayout = {
-  tileset: 'tcm02',
-  tile: (col, row) => col === 2 ? [row === 2 ? 410 : 0, 0, 0] : [34, 0, col < 2 ? 1 : 0],
-  witness: {tileId: 410, index: 12, model: 'tcm02_a01_15', part: 'water17', texture: 'tcm02_water01'},
+  tileset: 'ttr01',
+  tile: (col, row) => [...waterShoreRows[row][col], 0],
+  witness: {tileId: 20, index: 12, model: 'ttr01_b20_01', part: 'plane165', texture: 'ttr01_water01'},
 };
 const ambientOcclusionLayout = {
   tileset: 'tds01',
@@ -176,19 +195,22 @@ const ambientOcclusionLayout = {
   witness: {tileId: 3, index: 12, model: 'tds01_a04_01', texture: 'tds01_wall01'},
 };
 const installedTerrain = {...textureLayouts, sh_water:shinyWaterLayout, sh_light:ambientOcclusionLayout,
-  sh_room:ambientOcclusionLayout, sh_foot:textureLayouts.sh_tex, ...atmosphereTerrain};
+  sh_room:ambientOcclusionLayout, sh_foot:textureLayouts.sh_tex,
+  [particleEdgeRoom.key]:particleEdgeTerrain, [particleObstacleRoom.key]:particleObstacleTerrain,
+  [lightingGalleryRoom.key]:lightingGalleryTerrain, ...atmosphereTerrain};
 
 const byKey = new Map(specs.map(room => [room.key, room]));
 const roomState = key => layouts.get(key);
 const assets = {
   ...atmosphereAssets,
+  ...lightingGalleryAssets,
   portal: [28, 'plc_d07'], sign: [87, 'plc_l05'], push: [24, 'plc_d03'],
   chest: [7, 'plc_a08'], chest2: [8, 'plc_a09'], chest3: [9, 'plc_a10'],
   corpse: [109, 'plc_o01'], bloodstain: [146, 'plc_t01'],
   fence: [324, 'plc_x0_fr1'], grate: [300, 'plc_x0_grw'], rack: [105, 'plc_n03'],
   chair: [179, 'plc_x02'], bench: [629, 'tnp_benc_a01'], wood: [18, 'plc_b09'], bag: [13, 'plc_b04'], crate: [461, 'px2_f01'],
   brazier: [57, 'plc_i05'], flame: [149, 'plc_t04'], trail: [159, 'plc_u04'],
-  mist: [791, 'tnp_gmist'], fountain: [64, 'plc_j02'],
+  mist: [791, 'tnp_gmist'], fountain: [64, 'plc_j02'], pillar: [78, 'plc_k06'], obelisk: [236, 'plc_x0_obe'],
 };
 
 function place(layout, kind, tag, label, x, y, {use = '', description = '', bearing = 0, z = 0} = {}) {
@@ -283,8 +305,8 @@ for (const room of specs) {
 
 const hub = roomState('sh_hub');
 const links = [[10,18], [17.5,26], [25,30], [32.5,26], [40,18], [25,20], [32.5,17.5], [10,35]];
-const atmosphereRoomKeys = new Set(atmosphereRooms.map(room => room.key));
-for (const [index, room] of specs.slice(1).filter(room => !room.returnTo && !room.hub && !atmosphereRoomKeys.has(room.key)).entries()) {
+const extraRoomKeys = new Set([...atmosphereRooms.map(room => room.key), particleEdgeRoom.key]);
+for (const [index, room] of specs.slice(1).filter(room => !room.returnTo && !room.hub && !extraRoomKeys.has(room.key)).entries()) {
   gate(hub, room.key + '_link', room.name, room.entry, ...links[index]);
 }
 const waterfall = roomState('sh_tex');
@@ -295,10 +317,20 @@ place(roomState('sh_lava'), 'bench', 'sh_lava_control', 'Still bench | Texture c
   {description:'The bench is a static comparison next to the lava.'});
 
 const shinyWater = roomState('sh_water');
-place(shinyWater, 'bench', 'sh_water_north', 'North bank | Bench', 18, 28.5,
-  {z:10, description:'Frame the raised water just east, between the bench and the crate.'});
-place(shinyWater, 'wood', 'sh_water_south', 'South bank | Crate', 18, 21.5,
-  {z:10, description:'The crate and the bench are stationary references for the water comparison.'});
+Object.assign(shinyWater.area.fields, {
+  Flags: D(0), DayNightCycle: B(0), IsNight: B(0), WindPower: I(1),
+  SunAmbientColor: D(0x5b5853), SunDiffuseColor: D(0xd9edff), SunShadows: B(1),
+  SunFogAmount: B(0), ChanceRain: I(0), ChanceSnow: I(0), ChanceLightning: I(0),
+});
+place(shinyWater, 'bench', 'sh_water_bench', 'South bank bench', 19.5, 4, {bearing:1.57});
+place(shinyWater, 'crate', 'sh_water_crate', 'South bank crate', 30.5, 4);
+place(shinyWater, 'pillar', 'sh_water_west', 'West shore pillar', 14, 6);
+place(shinyWater, 'pillar', 'sh_water_east', 'East shore pillar', 35.5, 6);
+place(shinyWater, 'obelisk', 'sh_water_east_ob', 'East shore obelisk', 46.5, 14.5);
+place(shinyWater, 'birch', 'sh_water_birch', 'East shore birch', 46.5, 30);
+place(shinyWater, 'birch', 'sh_water_far_w', 'North shore birch', 20.5, 46.5);
+place(shinyWater, 'obelisk', 'sh_water_far_c', 'North shore obelisk', 29.5, 46.5);
+place(shinyWater, 'birch', 'sh_water_far_e', 'North shore birch', 36.5, 46.5);
 
 const gore = roomState('sh_gore');
 place(gore, 'corpse', 'sh_gore_corpse', 'Arrow corpse | Low Gore witness', 15, 20,
@@ -339,6 +371,10 @@ for (const [weather, label, x] of [[1,'Rain',17], [0,'Clear',20]]) {
   place(particles, 'chest', name, label, x, 14, {use:name});
 }
 
+populateParticleEdgeLab({roomState, place, gate, waypoint, add, api});
+populateParticleObstacleCourse({roomState, place, waypoint, add, api});
+populateLightingGallery({layout:roomState(lightingGalleryRoom.key), place, creature, waypoint, add, api});
+
 const feedback = roomState('sh_feedback');
 creature(feedback, 'sh_feed_target', 'Feedback test target', 27, 22);
 const hit = (code, tag) => code.ifThen(call('GetIsObjectValid', object(tag)), () =>
@@ -364,7 +400,9 @@ place(feedback, 'chest2', 'sh_feed_text', 'Scripted overhead text and system lin
 
 const enhancements = await populateEnhancementRooms({roomState, place, creature, gate, onUse, add, catalog, nwscript});
 const atmosphereStations = populateAtmosphereRooms({roomState: key => key === 'dense_a' ? dense : roomState(key),
-  place, gate, waypoint, onUse, travel});
+  place, creature, gate, waypoint, onUse, travel});
+for (const [name,type,bytes] of addTorchPatrol({git:roomState('sh_dust').git,
+  actor:cloneTorchPatrolActor(baseline), api, visualId:torchPatrolVisualId(ruleTables.visualeffects.rows)})) add(name,type,bytes);
 const animationLayout = roomState(animationRoom.key);
 const animations = await populateAnimationRoom({layout: animationLayout, place, creature, waypoint, onUse, add, catalog, nwscript});
 gate(animationLayout, 'sh_foot_link', footPlacementRoom.name, footPlacementRoom.entry, 44, 35);
@@ -389,6 +427,11 @@ for (const room of specs) {
   const [x, y, z] = room.reset ?? [35, 11, 0];
   place(roomState(room.key), 'chest3', name, 'Reset ' + room.name, x, y, {use:name, z});
 }
+
+const combatStress = await populateCombatStressRoom({
+  layout: roomState(combatStressRoom.key), place, creature, onUse, catalog, nwscript,
+  onCreature: (name, body) => script(name, null, body),
+});
 
 const liveLoad = await buildLiveLoadRoom(baseline, catalog);
 const liveLayout = {...liveLoadRoom, area:liveLoad.area, git:liveLoad.git, props:[]};
@@ -474,7 +517,7 @@ for (const key of [...layouts.keys(), 'dense_a']) {
     assert.equal(git.TriggerList.find(row => row.Tag === tag + '_walk').LinkedTo, destination);
   }
 }
-assert.equal(gates.length, (syncLoad ? 24 : 22) + enhancementRooms.length*2 + 4 + 6);
+assert.equal(gates.length, (syncLoad ? 24 : 22) + enhancementRooms.length*2 + 4 + 6 + 4 + 1);
 for (const gate of gates) assert(allWaypoints.has(gate.destination), gate.destination + ' missing');
 
 const denseTiles = parseGff(baseline.get('dense_a:2012')).root.Tile_List;
@@ -558,7 +601,9 @@ for (const [key, layout] of Object.entries(textureLayouts)) {
 
 const {witness:waterWitness, tileset:waterTileset} = shinyWaterLayout;
 const {parts:waterParts, descriptor:waterDescriptor, ...waterProof} = await verifyTerrainWitness('sh_water', shinyWaterLayout);
-assert(waterParts.some(node=>node.name.toLowerCase()===waterWitness.part && node.faces.length===3));
+assert(waterParts.some(node=>node.name.toLowerCase()===waterWitness.part && node.faces.length===2));
+const fullWaterTiles = waterShoreRows.flat().filter(([tile]) => tile === waterWitness.tileId).length;
+assert.equal(fullWaterTiles, 9);
 const environmentMap = waterDescriptor.match(/^bumpyshinytexture\s+(\w+)$/im)?.[1];
 const bumpMap = waterDescriptor.match(/^bumpmaptexture\s+(\w+)$/im)?.[1];
 assert.equal(environmentMap,'ttr01__env');
@@ -733,6 +778,12 @@ for (const [name,expected] of enhancements.expected) {
 }
 for (const [name, expected] of atmosphereStations) assert.deepEqual(await execute(name), expected, name);
 const atmosphere = await verifyAtmosphereRooms(decoded, catalog);
+const torchPatrol = await verifyTorchPatrol(decoded, catalog, api);
+const particleEdges = await verifyParticleEdgeLab({resources:decoded, catalog, api, visualRows:ruleTables.visualeffects.rows});
+const lightingGallery = await verifyLightingGallery(decoded, catalog, api);
+assert.deepEqual(await execute(lightingGalleryRoom.key + '_enter'), [
+  ['chat',actorId,lightingGalleryRoom.intro],
+]);
 const animationGit = parseGff(decoded.get(animationRoom.key + ':2023')).root;
 const animationChair = animationGit['Placeable List'].find(row => row.Tag === animations.proof.chairTag);
 assert.deepEqual([animationChair.Appearance, animationChair.Static, animationChair.Useable, animationChair.OnUsed],
@@ -762,41 +813,60 @@ assert.deepEqual(await execute('sh_feed_text'), [
   ['floating','Settings hub floating text',actorId,0,1], ['chat',actorId,'Settings hub system line'],
 ]);
 
+const converted = await convertDensePerfTravel(decoded, catalog, api);
+const finalPacked = writeMod([...converted.resources].map(([key, bytes]) => {
+  const [resref, type] = key.split(':');
+  return [resref, Number(type), Buffer.from(bytes)];
+}));
+const finalDecoded = parseErf(finalPacked).entries;
+assert.equal(finalDecoded.size, converted.resources.size);
+for (const [key, bytes] of converted.resources) {
+  assert(finalDecoded.has(key) && Buffer.from(finalDecoded.get(key)).equals(Buffer.from(bytes)), key);
+}
+const retiredPortalTags = new Set(converted.travel.retired.map(row => row.portal));
+const changedBaselinePayloads = [...baseline].filter(([key, bytes]) =>
+  !Buffer.from(finalDecoded.get(key)).equals(Buffer.from(bytes))).map(([key]) => key);
 const result = {
   schema:1, scope:'Authored scratch fixture. Static archive and bytecode VM checks. Runtime acceptance pending.',
   module:'DensePerfHub',
-  archive:{relativeFile:path.basename(output), sha256:hash(packed), bytes:packed.length, resources:decoded.size},
-  baseline:{sha256:stockSha, resources:baseline.size, onlyChanged:changed, identicalPayloads:baseline.size-changed.length},
+  archive:{relativeFile:path.basename(output), sha256:hash(finalPacked), bytes:finalPacked.length, resources:finalDecoded.size},
+  baseline:{sha256:stockSha, resources:baseline.size, onlyChanged:changedBaselinePayloads, identicalPayloads:baseline.size-changedBaselinePayloads.length},
   installed:{nwscriptSha256:hash(nwscript), ruleTableSha256:Object.fromEntries(Object.entries(ruleTables).map(([name,row]) => [name,row.sha])), models:Object.fromEntries(modelProof)},
-  rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry), stations:roomState(room.key).props})),
+  rooms:specs.map(room => ({...room, tiles:25, playerArrival:allWaypoints.get(room.entry),
+    stations:roomState(room.key).props.filter(prop => !retiredPortalTags.has(prop.tag))})),
   enhancements:enhancements.proof,
   rainBasin,
   atmosphere,
+  torchPatrol,
+  particleEdges,
+  lightingGallery,
   animationRoom:{...animations.proof, footPlacement:footPlacementProof},
+  combatStress,
   textureAnimations:textureProof,
-  shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},
+  shinyWater:{...waterWitness, ...waterProof, tileset:waterTileset, fullWaterTiles, environmentMap, cubeFaceSize, bumpMap, textureSha256:hash(waterRaster)},
   ambientOcclusion:{...ambientOcclusionLayout.witness, ...aoProof, tileset:ambientOcclusionLayout.tileset,
     floorModel:aoFloorModel, floorSha256:hash(aoFloor), view:allWaypoints.get('sh_light_in'),
     facing:byKey.get('sh_light').facing, contacts:['sh_ao_bench','sh_ao_crate']},
   liveLoad:{...liveLoadRoom, tiles:48, playerArrival:allWaypoints.get(liveLoadRoom.entry),
     props:liveLoad.census, propEmitters:liveLoad.propEmitters, actors:liveLoad.actors, attachedEffectRequests:liveLoad.attachedEffectRequests},
   ...(syncLoad ? {syncLoad:syncLoad.report} : {}),
-  gates:gates.map(gate => ({...gate, landsAt:allWaypoints.get(gate.destination)})),
+  travel:converted.travel,
   resetScripts:resets,
-  verified:{parseAreaLists:layouts.size + 1, travelScripts:gates.length, resetScripts:resets.length, playerGuardScripts:programMap.size,
+  verified:{parseAreaLists:converted.travel.stations.length, travelScripts:converted.travel.dialog.destinations.length, resetScripts:resets.length, playerGuardScripts:programMap.size,
     enhancementStations:enhancements.expected.size, enhancementTravelGeometry:enhancementRooms.length,
     endpointAndSettingsOwnedBySeparateRuntimeHarness:true, duplicateBuildsExpectedByteIdentical:true, noServerLaunched:true},
 };
 assert.equal(hash(await readFile(input)),stockSha);
 const manifestBytes = Buffer.from(JSON.stringify(result, null, 2) + '\n');
-await assertOutputAvailable(output, packed);
+await assertOutputAvailable(output, finalPacked);
 await assertOutputAvailable(manifest, manifestBytes);
 await mkdir(path.dirname(output), {recursive:true});
-await outputExact(output, packed);
+await outputExact(output, finalPacked);
 await outputExact(manifest, manifestBytes);
 if (syncLoad) await writeNwsyncServerInputs(path.dirname(path.dirname(output)), syncLoad);
-console.log(JSON.stringify({output, sha256:result.archive.sha256, bytes:packed.length,
-  rooms:allRooms.map(room => room.key), gates:gates.length, scripts:programMap.size, originalPayloads:result.baseline.identicalPayloads}));
+console.log(JSON.stringify({output, sha256:result.archive.sha256, bytes:finalPacked.length,
+  rooms:allRooms.map(room => room.key), travelStations:converted.travel.stations.length, scripts:programMap.size,
+  originalPayloads:result.baseline.identicalPayloads}));
 
 async function outputExact(filename, bytes) {
   try {

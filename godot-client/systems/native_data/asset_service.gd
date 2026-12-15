@@ -8,6 +8,7 @@ const GOB_SHADOW_STATIC_DECODER="mdl-static-render-v1-class8-gob-shadow"
 const GOB_SHADOW_STATIC_DANGLY_REVISION="stock-static-dangly-shadow-1"
 const GOB_SHADOW_STATIC_ASCII_DECODER="mdl-static-render-v1-ascii-grass-stock-gob-v1"
 const HeldReflection:=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
+const EnhancedMaterialSource := preload("res://systems/native_data/enhanced_material_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 # Native worker jobs ordinarily own only data/FileAccess/RefCounted parsers.
 # The private worker-texture option creates immutable ImageTexture resources
@@ -282,7 +283,7 @@ func _work(job: Dictionary) -> void:
 	if job.memory_store!=null and not job.status_only and job.type==2002 and job.decoder in ["static-model","actor-model"] \
 			and not job.prework_write \
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
-		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION]
+		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
 		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
 		if compact_inherited: named_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
@@ -1121,6 +1122,7 @@ func publish_result(job: Dictionary,result: Dictionary) -> void:
 		var upload_phases: Dictionary=result.get("phases",{}).duplicate();var upload_stats: Dictionary=sidecar.get("stats",{}).duplicate()
 		upload_stats.merge({"enabled":true,"thread":OS.get_thread_caller_id(),"cpu_ms":upload_ms,"maximum_job_bytes":RasterUpload.MAX_JOB_BYTES});upload_phases.raster_upload_preparation=upload_stats;result.phases=upload_phases
 	if not job.status_only:
+		_publish_enhanced_material_sources(job, result)
 		if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and job.decoder=="static-model" and str(result.get("error","")).is_empty() and result.get("value") is Dictionary:
 			result.static_draw_proof=BaseStaticDrawProof.capture(result.get("bytes",PackedByteArray()),result.value,str(result.get("sha256","")))
 		if native_draw_cache_lease:
@@ -1133,6 +1135,33 @@ func publish_result(job: Dictionary,result: Dictionary) -> void:
 			if result.has(field): packet[field]=result[field]
 		result.clear() # Release unused private model/texture graphs on this worker.
 	mutex.lock(); results[job.id]=packet; mutex.unlock()
+func _publish_enhanced_material_sources(job: Dictionary, result: Dictionary) -> void:
+	if job.decoder not in ["actor-model", "static-model"] or not str(result.get("error", "")).is_empty() \
+			or job.options.has("gui_texture_info") or not job.options.get("texture_overrides", {}).is_empty() \
+			or job.catalog.recording != null or not result.get("value") is Dictionary:
+		return
+	var reader = job.catalog
+	var binding := EnhancedMaterialSource.read(result.value, result.get("textures", {}), reader,
+		func(name: String) -> Dictionary: return _enhanced_material_raster(reader, job, name))
+	if binding.is_empty():
+		return
+	result.value = binding.model
+	result.enhanced_material_textures = binding.textures
+	result.enhanced_material_identity = binding.identity
+	var dependencies: Array = result.get("dependencies", []).duplicate()
+	dependencies.append_array(binding.dependencies)
+	result.dependencies = dependencies
+
+func _enhanced_material_raster(reader, job: Dictionary, name: String) -> Dictionary:
+	if reader.has_resource(name, 2022):
+		var txi: PackedByteArray = reader.get_resource(name, 2022)
+		if not reader.failure.is_empty():
+			return {}
+		var attributes := TextureController.parse_txi(txi)
+		if attributes.cube or not attributes.controller.is_empty():
+			return {}
+	return model_raster(reader, job, name, false).get("raster", {})
+
 func bundle_content(result: Dictionary) -> Dictionary:
 	var content: Dictionary={}
 	for field in ["value","sha256","animation_sources","animation_view_identity","textures","emitter_textures","dependencies","missing_textures","prework_inputs"]:

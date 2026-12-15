@@ -227,6 +227,8 @@ func _load_program(_effect: Dictionary, id: int) -> int:
 	if type in [4, 7, 12]:
 		var resource: Variant = _program(id).get("resource")
 		state.proceduralB8 = _new_model(str(resource)) if resource != null else null
+		if type == 4 and is_instance_valid(state.proceduralB8) and manager.has_method("register_carried_light"):
+			manager.register_carried_light(state.proceduralB8)
 		return 1 if is_instance_valid(state.proceduralB8) else 0
 	if type == 5:
 		_alpha_apply(AlphaProgram.load_program(_alpha_state(),_program(id)))

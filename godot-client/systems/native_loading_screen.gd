@@ -258,6 +258,11 @@ func dismiss_early() -> void:
 		stop_visible_frame_wait()
 		modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
 func blocks_input() -> bool: return active and not dismissed
+
+func has_opaque_loading_cover(generation: int) -> bool:
+	return epoch==generation and blocks_input() and error.is_empty() and visible_started>=0 \
+		and not _show_world_while_loading and veil.is_visible_in_tree() \
+		and _backdrop.is_visible_in_tree() and _backdrop.color.a==1.0
 func clear_loading_hint() -> void:
 	hint_ref=-1
 	hint_chosen=false

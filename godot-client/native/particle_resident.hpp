@@ -37,9 +37,20 @@ float maximum_engine_pose_scale(const std::array<float,9>& basis, const V3& scal
  return maximum;
 }
 EnginePose read_engine_pose(uint64_t id,particle_pose_cache::Conversion<EnginePose>* cache=nullptr,particle_pose_handle::Endpoint* endpoint=nullptr){
- const auto convert=[](const std::array<float,12>& transform){alignas(8) std::array<float,9> basis{},orthonormal{};alignas(8) V3 origin{},scale{};alignas(8) std::array<float,4> q{};
- transform_basis(transform.data(),basis.data());transform_origin(transform.data(),origin.data());basis_orthonormal(basis.data(),nullptr,orthonormal.data(),0);basis_quaternion(orthonormal.data(),nullptr,q.data(),0);basis_scale(basis.data(),nullptr,scale.data(),0);
- EnginePose result;result.position={origin[0],-origin[2],origin[1]};result.quaternion={q[3],q[0],-q[2],q[1]};result.scale=scale[0];
+ const auto reposition=[](EnginePose& result,const particle_pose_cache::Transform& transform){
+  alignas(8) V3 origin{};
+  transform_origin(transform.data(),origin.data());
+  result.position={origin[0],-origin[2],origin[1]};
+ };
+ const auto convert=[&](const particle_pose_cache::Transform& transform){
+  alignas(8) std::array<float,9> basis{},orthonormal{};
+  alignas(8) V3 scale{};
+  alignas(8) std::array<float,4> q{};
+  EnginePose result;
+  transform_basis(transform.data(),basis.data());
+  reposition(result,transform);
+  basis_orthonormal(basis.data(),nullptr,orthonormal.data(),0);basis_quaternion(orthonormal.data(),nullptr,q.data(),0);basis_scale(basis.data(),nullptr,scale.data(),0);
+  result.quaternion={q[3],q[0],-q[2],q[1]};result.scale=scale[0];
  result.maximum_scale=maximum_engine_pose_scale(basis,scale);return result;};
  alignas(8) std::array<float,12> transform{};
  if (!particle_scene_boundary::pose(id,transform)){
@@ -47,13 +58,13 @@ EnginePose read_engine_pose(uint64_t id,particle_pose_cache::Conversion<EnginePo
   if(!object)throw std::runtime_error("Native particle pose owner is absent or no longer Node3D");
   if(cache&&endpoint&&particle_pose_handle::dirty_active()){
    if(auto* memo=endpoint->pose_memo()){
-    if(const auto* pose=particle_pose_handle::read_if_proven(id,object,*memo,*cache,transform,convert))return *pose;
+    if(const auto* pose=particle_pose_handle::read_if_proven(id,object,*memo,*cache,transform,convert,reposition))return *pose;
    }
   }
   ptrcall(node_transform,object,nullptr,transform.data());
  }
  particle_pose_handle::record_pose_read();
- return cache?cache->read(id,transform,convert):convert(transform);
+ return cache?cache->read(id,transform,convert,reposition):convert(transform);
 }
 std::string engine_string(const EngineVar& value){
  if(value.type()==GDEXTENSION_VARIANT_TYPE_STRING_NAME){EngineVar text;destroy(text.data);const GDExtensionConstVariantPtr args[]={value.data};GDExtensionCallError error{};construct(GDEXTENSION_VARIANT_TYPE_STRING,text.data,args,1,&error);if(error.error!=GDEXTENSION_CALL_OK)throw std::runtime_error("Native owner StringName conversion failed");return engine_string(text);}
@@ -193,7 +204,7 @@ EngineVar Var::publish(int depth)const{
 }
 struct ExternalCallCounts {uint64_t random=0,cosine=0,other=0;};
 thread_local ExternalCallCounts* external_call_counts=nullptr;
-struct Context {Var* state=nullptr;const EngineVar* providers=nullptr;Var pose;int64_t* allocations=nullptr;const V3* camera=nullptr;bool direct_scene=false,profile=false;uint64_t terrain_index=0,static_index=0,direct_queries=0,direct_hits=0,wind_token=0;double collision_ms=0;int64_t* missing_chunks=nullptr;const EnginePose* native_pose=nullptr;cx_particle::Random* cx_random=nullptr;};
+struct Context {Var* state=nullptr;const EngineVar* providers=nullptr;Var pose;int64_t* allocations=nullptr;const V3* camera=nullptr;bool direct_scene=false,visual_scene=false,profile=false;uint64_t terrain_index=0,static_index=0,direct_queries=0,direct_hits=0,wind_token=0;double collision_ms=0;int64_t* missing_chunks=nullptr;const EnginePose* native_pose=nullptr;cx_particle::Random* cx_random=nullptr;};
 thread_local Context* context=nullptr;
 struct ContextScope {Context* prior;explicit ContextScope(Context& next):prior(context){context=&next;}~ContextScope(){context=prior;}};
 Var create_particle(const Var& e,float delta,const Var& p);
@@ -374,7 +385,7 @@ struct Owner {
   for(auto* particle:compact_pool.active){const auto found=compact_extras.find(particle);if(found==compact_extras.end())return 3;if(!found->second.native_chunk)return 4;if(!found->second.child.nil())return 5;}
   return 2;
  }
- EngineVar pose_diagnostics(){auto out=EngineVar::dictionary();::set(out,"enabled",EngineVar::boolean(cache_engine_pose));::set(out,"hits",EngineVar::integer(pose_cache.hits+source_cache.hits));::set(out,"conversions",EngineVar::integer(pose_cache.conversions+source_cache.conversions));return out;}
+ EngineVar pose_diagnostics(){auto out=EngineVar::dictionary();::set(out,"enabled",EngineVar::boolean(cache_engine_pose));::set(out,"hits",EngineVar::integer(pose_cache.hits+source_cache.hits));::set(out,"conversions",EngineVar::integer(pose_cache.conversions+source_cache.conversions));::set(out,"basis_hits",EngineVar::integer(pose_cache.basis_hits+source_cache.basis_hits));return out;}
  struct View {int64_t stamp=-1;std::array<float,24> planes{};V3 position{};Q4 camera{};};
  static const View& view(const EngineVar& packet){
   static thread_local View cached;const auto stamp=::get(packet,"stamp").integer();if(stamp==cached.stamp)return cached;

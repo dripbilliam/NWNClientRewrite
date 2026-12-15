@@ -126,11 +126,12 @@ struct Owner {
   return out;
  }
  // Every intermediate is a FLOAT, including the distinct distance_start/distance_end dot orders.
- static bool hit(const Face& f,const V3& start,const V3& end,V3& point){
+ static bool hit(const Face& f,const V3& start,const V3& end,V3& point,bool two_sided=false){
   const auto& n=f.normal;const float distance_start=((n[1]*start[1]+n[0]*start[0])+n[2]*start[2])+f.constant;
-  if(distance_start<0)return false;
+  if(!two_sided&&distance_start<0)return false;
   const float distance_end=((n[0]*end[0]+n[1]*end[1])+n[2]*end[2])+f.constant;
-  if(distance_end>0||distance_start==distance_end)return false;
+  if(distance_start==distance_end)return false;
+  if(distance_start<0?distance_end<0:distance_end>0)return false;
   const float t=distance_start/(distance_start-distance_end),a=1.0f-t;
   point={a*start[0]+t*end[0],a*start[1]+t*end[1],t*end[2]+a*start[2]};
   for(size_t i=0;i<3;++i){V3 d{},p{};for(size_t axis=0;axis<3;++axis){d[axis]=f.vertices[(i+1)%3][axis]-f.vertices[i][axis];p[axis]=point[axis]-f.vertices[i][axis];}
@@ -138,8 +139,22 @@ struct Owner {
    if(!((y*n[1]+x*n[0])+z*n[2]>=0))return false;
   }return true;
  }
- static bool nearest_faces(const std::vector<Face>& source,const V3& start,V3& end,V3& normal){
-  bool found=false;for(const auto& face:source){if(face.excluded)continue;V3 point{};if(hit(face,start,end,point)){end=point;normal=face.normal;found=true;}}return found;
+ static bool nearest_faces(const std::vector<Face>& source,const V3& start,V3& end,V3& normal,bool two_sided=false){
+  bool found=false;
+  for(const auto& face:source){
+   if(face.excluded)continue;
+   V3 point{};
+   if(!hit(face,start,end,point,two_sided))continue;
+   normal=face.normal;
+   if(two_sided){
+    const V3 direction{end[0]-start[0],end[1]-start[1],end[2]-start[2]};
+    const float facing=normal[0]*direction[0]+normal[1]*direction[1]+normal[2]*direction[2];
+    if(facing>0)for(auto& component:normal)component=-component;
+   }
+   end=point;
+   found=true;
+  }
+  return found;
  }
  Var nearest(const Var& input) const {
   if(!configured)throw std::runtime_error("Native collision query before configuration");

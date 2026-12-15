@@ -21,6 +21,7 @@ const StockDynamicParts=preload("res://systems/native_render/stock_second_story_
 const ReferenceGraph=preload("res://systems/native_render/reference_graph.gd")
 const Keyhole=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ActorAlpha=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd")
+var publishes_nameplate_height := true
 # Explicit world-owner enrollment only. GUI/preview and ordinary actors retain
 # their existing materials until the caller opts in before install().
 var actor_alpha_enabled:=false
@@ -178,7 +179,8 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		nodes.append({"name":str(model.name)+"_owner","parent":parent,"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[scale_value,scale_value,scale_value]})
 		var converted:=asset(model); var parts: Array=[]
 		if converted.is_empty(): failure="Native worker rig preparation is absent"; holder.free(); return false
-		if model_index==0: set_meta("native_nameplate_height",NameplateAnchor.model_height(model)*scale_value)
+		if model_index==0 and publishes_nameplate_height:
+			set_meta("native_nameplate_height",NameplateAnchor.model_height(model)*scale_value)
 		for index in model.nodes.size():
 			var row: Dictionary=model.nodes[index]; var original_parent:=int(row.parent); var target:=nodes.size(); parts.append(target)
 			if original_parent>=index or original_parent< -1: failure="Original actor physical parent is invalid"; holder.free(); return false
@@ -211,7 +213,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 				if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
 				raster=bundle.textures[texture_name]
 			var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
-			var material=shared_pool.material(row,raster,true) if keyhole else shared_pool.material(row,raster)
+			var material := _source_material(shared_pool, row, raster, bundle, keyhole)
 			if material==null: failure=shared_pool.failure; holder.free(); return false
 			var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
 			if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
@@ -226,6 +228,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
 			mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_stamp_flexible_mesh(mesh, data, parts)
 			holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
 			if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
 			var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
@@ -388,7 +391,7 @@ func _install_model_part(state: Dictionary) -> bool:
 		if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
 		raster=bundle.textures[texture_name]
 	var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
-	var material=shared_pool.material(row,raster,true) if keyhole else shared_pool.material(row,raster)
+	var material := _source_material(shared_pool, row, raster, bundle, keyhole)
 	if material==null: failure=shared_pool.failure; holder.free(); return false
 	var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
 	if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
@@ -403,12 +406,25 @@ func _install_model_part(state: Dictionary) -> bool:
 	if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
 	mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
 	mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_stamp_flexible_mesh(mesh, data, parts)
 	holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
 	if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
 	var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
 	if row.has("skin"): binding.skin=skin_source(row,model_index,index)
 	bindings.append(binding)
 	return true
+func _source_material(pool, row: Dictionary, raster: Dictionary, bundle: Dictionary, keyhole: bool) -> Material:
+	if row.has("enhanced_material"):
+		return pool.material(row, raster, keyhole, {}, false, bundle.get("enhanced_material_textures", {}))
+	return pool.material(row, raster, true) if keyhole else pool.material(row, raster)
+
+func _stamp_flexible_mesh(mesh: MeshInstance3D, data: Dictionary, parts: Array) -> void:
+	const FlexibleWind = preload("res://systems/native_render/flexible_mesh_wind.gd")
+	var flexible: Dictionary = data.get("dangly", {})
+	if flexible.is_empty() or flexible.owner_part < 0 or flexible.owner_part >= parts.size():
+		return
+	FlexibleWind.stamp_source(mesh, flexible, NodePath(".."), parts[flexible.owner_part])
+
 func primary_raster_name(row: Dictionary) -> String:
 	var garment: Dictionary=row.get("garment_material",{})
 	if garment.has("raster_name"): return garment.raster_name

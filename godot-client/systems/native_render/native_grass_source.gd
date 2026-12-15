@@ -4,6 +4,7 @@ const Geometry := preload("res://systems/native_render/native_grass_geometry.gd"
 const BIN_SIZE := 2.5999999046325684
 const CENTROID_SNAP := 0.0010000000474974513
 const THIRD := 0.3333333432674408
+const DEFORMATION_FORMAT := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
 # The grass source is the tile's authored PartAABB. Its material IDs are
 # independent of display meshes and must survive even without a bitmap slot.
@@ -126,17 +127,24 @@ static func interpolated_color(colors: PackedColorArray, weights: Vector3) -> Co
 
 # Worker-safe arrays. The scene thread takes only the retained GL-equivalent
 # streams. The native-axis positions remain the input for subsequent wind.
-static func build_blades(faces: Array, material: Dictionary) -> Dictionary:
+static func build_blades(faces: Array, material: Dictionary, density_scale: float = 1.0,
+		deformation := false) -> Dictionary:
 	var positions := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var colors := PackedColorArray()
+	var roots_and_tips := PackedFloat32Array()
+	var rest_positions := PackedVector2Array()
 	var height: float = material.height
 	var weights: Vector4 = material.quadrant_weights
 	for face in faces:
 		var points: PackedVector3Array = face.vertices
 		var random := Geometry.BladeRandom.new(Geometry.seed(points[0], points[1], points[2]))
-		for _index in int(face.count):
+		# Reusing the face seed keeps all blades in the common prefix in place.
+		var count := float(face.count) * density_scale
+		if not is_finite(count) or count >= 2147483648.0:
+			continue
+		for _index in int(count):
 			var blade := Geometry.blade(points[0], points[1], points[2], height, weights, random)
 			positions.append_array(blade.vertices)
 			uvs.append_array(blade.uv)
@@ -145,10 +153,23 @@ static func build_blades(faces: Array, material: Dictionary) -> Dictionary:
 			for _corner in 6:
 				normals.append(normal)
 				colors.append(color)
+			if deformation:
+				var root := native_to_scene(blade.origin)
+				for corner in 6:
+					var tip := 0.0 if corner == 0 or corner == 1 or corner == 3 else 1.0
+					roots_and_tips.append(root.x)
+					roots_and_tips.append(root.y)
+					roots_and_tips.append(root.z)
+					roots_and_tips.append(tip)
+					var position: Vector3 = blade.vertices[corner]
+					rest_positions.append(Vector2(position.x, -position.y))
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = positions_for_upload(positions)
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = colors
+	if deformation:
+		arrays[Mesh.ARRAY_CUSTOM0] = roots_and_tips
+		arrays[Mesh.ARRAY_TEX_UV2] = rest_positions
 	return {"native_positions": positions, "arrays": arrays}

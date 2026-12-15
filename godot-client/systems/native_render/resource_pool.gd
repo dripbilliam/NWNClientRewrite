@@ -34,6 +34,9 @@ var _stock_arturo_generation := 1
 var _stock_arturo_registrations := 0
 var _stock_bumpy_shiny_cubes: Dictionary[String,WeakRef] = {}
 var _stock_bumpy_shiny_cube_registrations := 0
+const IMMUTABLE_RASTER_KEY := &"native_immutable_raster_key"
+const RASTER_UPLOAD_BYTES := &"native_raster_upload_bytes"
+const MAX_EVICTED_RASTERS := 512
 const ENVIRONMENT_SOURCE := &"nwn_creature_environment_source"
 const ENVIRONMENT_ENABLED := &"nwn_creature_environment_enabled"
 var creature_environment_mapping_enabled := EnvironmentMapping.DEFAULT
@@ -203,6 +206,7 @@ var _stock_shader_quality_available:=false
 var _stock_live_vertex_catalog: WeakRef
 var _stock_live_vertex_sources: WeakRef
 var _stock_quality_materials: Dictionary[int,WeakRef]={}
+var material_detail_supported := false
 var _stock_quality_mode:=2
 var _stock_quality_bound_mode:=2
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -259,6 +263,8 @@ class Recency:
 			var row: Dictionary=links[following];row.prev=null
 		return key
 var resource_order:={"mesh":Recency.new(),"texture":Recency.new(),"material":Recency.new()}
+var _evicted_raster_order := Recency.new()
+var _evicted_rasters: Dictionary[String, WeakRef]
 var stats := {"meshes_created":0,"textures_created":0,"materials_created":0,"mesh_hits":0,"texture_hits":0,"material_hits":0,"native_decompressions":0,"templates_created":0,"template_hits":0,"template_evictions":0,"mesh_evictions":0,"texture_evictions":0,"material_evictions":0,"prepared_mesh_uses":0,"main_mesh_preparations":0,"prepared_hidden_uses":0}
 func touch(kind: String,key: String) -> void:
 	resource_order[kind].touch(key)
@@ -268,9 +274,31 @@ func retain(kind: String,entries: Dictionary,key: String,value: Resource,limit: 
 	if limit<=0: return
 	while not resource_order[kind].is_empty() and entries.size()>=limit:
 		var oldest: String=resource_order[kind].pop_front()
+		if kind == "texture":
+			var texture := entries.get(oldest) as ImageTexture
+			if texture != null and texture.get_meta(IMMUTABLE_RASTER_KEY, "") == oldest:
+				_park_evicted_raster(oldest, texture)
 		entries.erase(oldest); stats[kind+"_evictions"]+=1
 		if kind=="mesh": pick_shapes.erase(oldest)
 	entries[key]=value; touch(kind,key)
+
+func _park_evicted_raster(key: String, texture: ImageTexture) -> void:
+	# Existing scene or material owners can keep the original GPU image alive after LRU eviction.
+	_evicted_rasters[key] = weakref(texture)
+	_evicted_raster_order.touch(key)
+	if _evicted_raster_order.size() > MAX_EVICTED_RASTERS:
+		_evicted_rasters.erase(_evicted_raster_order.pop_front())
+
+func _take_evicted_raster(key: String) -> ImageTexture:
+	var reference: WeakRef = _evicted_rasters.get(key)
+	if reference == null:
+		return null
+	_evicted_rasters.erase(key)
+	var texture := reference.get_ref() as ImageTexture
+	if texture != null and texture.get_meta(IMMUTABLE_RASTER_KEY, "") == key and texture.get_rid().is_valid():
+		return texture
+	return null
+
 func main_thread() -> bool:
 	if OS.get_thread_caller_id() != OS.get_main_thread_id(): failure = "Native render resources must be published on the main thread"; return false
 	return true
@@ -501,6 +529,11 @@ func _make_initial_environment_image(key: String,record: Dictionary) -> Image:
 	stats["environment_initial_direct_images"]=int(stats.get("environment_initial_direct_images",0))+1
 	return EnvironmentMapping.image_for_setting(record.value,false)
 func _register_environment_image(key: String,record: Dictionary,texture: ImageTexture,uploaded_mode: bool=EnvironmentMapping.DEFAULT) -> void:
+	# Environment-owned images can be rewritten when the live setting changes.
+	_evicted_rasters.erase(key)
+	if texture.has_meta(IMMUTABLE_RASTER_KEY):
+		texture.remove_meta(IMMUTABLE_RASTER_KEY)
+		texture.remove_meta(RASTER_UPLOAD_BYTES)
 	if not _environment_textures.has(key):
 		_environment_textures[key]=weakref(texture)
 		_environment_registered+=1
@@ -566,11 +599,23 @@ func _prepare_raster_texture(record: Dictionary) -> Texture2D:
 			if use_raster_upload_preparation or use_worker_texture_creation:_take_ready_raster(raw_key)
 			retain("texture",textures,key,generated,maximum_textures);stats.textures_created+=1
 		return generated
+	var immutable_raster: bool = (not environment_basic and not record.has("stock_texture_controller_identity")
+		and int(record.value.get("type", -1)) != 6)
 	if environment_basic:
 		var existing:=_environment_image(key)
 		if existing!=null:
 			_register_environment_image(key,record,existing)
 			retain("texture",textures,key,existing,maximum_textures)
+			return existing
+	elif immutable_raster and maximum_textures > 0:
+		var existing := _take_evicted_raster(key)
+		if existing != null:
+			if use_raster_upload_preparation or use_worker_texture_creation:
+				_take_ready_raster(raw_key)
+			retain("texture", textures, key, existing, maximum_textures)
+			stats.texture_hits += 1
+			stats["textures_reused_after_eviction"] = int(stats.get("textures_reused_after_eviction", 0)) + 1
+			stats["texture_upload_bytes_avoided"] = int(stats.get("texture_upload_bytes_avoided", 0)) + int(existing.get_meta(RASTER_UPLOAD_BYTES, 0))
 			return existing
 	# Worker-created texture resources can be shared across world pools. A
 	# Basic subject to live setting changes needs an instance owned by its pool.
@@ -615,7 +660,11 @@ func _prepare_raster_texture(record: Dictionary) -> Texture2D:
 		stats["prepared_raster_uses"]=int(stats.get("prepared_raster_uses",0))+1
 		if image_format==Image.FORMAT_ETC:stats.native_decompressions+=1
 	var result := ImageTexture.create_from_image(image)
-	if environment_basic:_register_environment_image(key,record,result,not initial_low_end)
+	if environment_basic:
+		_register_environment_image(key, record, result, not initial_low_end)
+	elif immutable_raster and maximum_textures > 0 and result != null:
+		result.set_meta(IMMUTABLE_RASTER_KEY, key)
+		result.set_meta(RASTER_UPLOAD_BYTES, image.get_data_size())
 	retain("texture",textures,key,result,maximum_textures); stats.textures_created += 1
 	return result
 
@@ -1009,10 +1058,12 @@ func stock_normal_binding(part: Dictionary,textures: Dictionary,_stock_keyhole_t
 		binding.reflection_texture=environment
 	return binding
 
-func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false) -> Material:
-	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal,weather_candidate)
+func material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false,
+		enhanced_textures: Dictionary={}) -> Material:
+	var began:=Timing.begin();var result:=prepare_material(part,raster,stock_keyhole_terrain,stock_normal,weather_candidate,enhanced_textures)
 	Timing.finish("publication_material_cpu_ms",began);return result
-func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false) -> Material:
+func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_terrain: bool=false, stock_normal: Dictionary={}, weather_candidate: bool=false,
+		enhanced_textures: Dictionary={}) -> Material:
 	if not main_thread(): return null
 	var sampler := Anisotropy.filter_for_raster(texture_filter,raster)
 	var opacity := clampf(float(part.get("alpha",1)),0,1); var data: Dictionary = part.mesh
@@ -1065,6 +1116,12 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		key+="|stock-normal-map:"+JSON.stringify([source.material_sha256,source.normal_sha256,stock_normal.filter])
 		if stock_normal.has("reflection"): key+="|stock-combined-map:"+source.txi_sha256
 	var quality:=2 if stock_vertex_light.is_empty() and stock_normal.is_empty() else _stock_quality_bound_mode
+	var detail_sources := {}
+	if (material_detail_supported and native_standard and native_lighting and not unshaded and not uses_godot_surface
+		and quality > 0 and garment_blend != "additive" and not part.has("stock_bumpy_shiny_identity")):
+		# Mapped stock variants can also declare separate specular or roughness channels.
+		detail_sources = _material_detail_sources(part, enhanced_textures, reflection.is_empty())
+		if not detail_sources.is_empty(): key += "|detail:" + str(detail_sources.identity)
 	var shiny_water: Dictionary=raster.get("stock_bumpy_shiny",{})
 	if not shiny_water.is_empty():
 		if not part.has("stock_bumpy_shiny_identity") or shiny_water.identity!=part.stock_bumpy_shiny_identity:shiny_water={}
@@ -1079,6 +1136,8 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		key+="|target:"+SpellTarget.source_identity()
 	if keyhole:
 		key+="|keyhole:"+Keyhole.source_identity()
+	if material_detail_supported:
+		key += "|probe-supported"
 	if materials.has(key):
 		if raster.get("stock_environment_marked",false):
 			var existing:=_environment_image(str(raster.sha256))
@@ -1099,7 +1158,7 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 		var garment_shader: Dictionary={} if garment_blend.is_empty() else {"blend":garment_blend,"godot_shading":godot_garment_shading,"authored_transparency":authored_transparency}
 		if (native_standard or uses_godot_surface) and not reflection.is_empty():
 			reflection_texture=stock_normal.reflection_texture if stock_normal.has("reflection_texture") else garment_reflection(reflection)
-		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal,weather_surface)
+		corrected.configure_values(Color(diffuse[0],diffuse[1],diffuse[2],opacity),original_texture,sampler,alpha_mode,ambient,emission,native_standard,quality,native_surface_output and not uses_godot_surface,reflection_alpha,godot_reflection,reflection_texture,garment_shader,reflection_anisotropy,keyhole,stock_vertex_light,stock_normal,weather_surface,_bind_material_detail(detail_sources),material_detail_supported)
 		if not uses_godot_surface: corrected.native_world_fog=native_surface_output
 		if not stock_vertex_light.is_empty() or not stock_normal.is_empty(): _stock_quality_materials[corrected.get_instance_id()]=weakref(corrected)
 		bind_bumpy_shiny_companion(corrected,shiny_water)
@@ -1132,6 +1191,40 @@ func prepare_material(part: Dictionary, raster: Dictionary = {}, stock_keyhole_t
 	bind_bumpy_shiny_companion(published,shiny_water)
 	retain("material",materials,key,published,maximum_materials); stats.materials_created += 1
 	return published
+# An optional map never turns a valid original material into a load failure.
+func _material_detail_sources(part: Dictionary, textures: Dictionary, allow_probe: bool) -> Dictionary:
+	var authored: Dictionary = part.get("enhanced_material", {})
+	if authored.is_empty():
+		return {}
+	var maps := {}
+	for role in authored.get("maps", {}):
+		var entry: Dictionary = authored.maps[role]
+		var raster: Dictionary = textures.get(entry.get("texture_key", ""), {})
+		if not raster.is_empty() and raster.get("sha256", "") == entry.get("sha256", "") and str(raster.get("error", "")).is_empty():
+			maps[StringName(role)] = raster
+	var factors: Dictionary = authored.get("factors", {})
+	var physical: bool = factors.has("cx_metallic") or factors.has("cx_roughness") or (factors.get("cx_orm", false) and maps.has(&"orm"))
+	var gloss := maps.has(&"spec") or maps.has(&"roughness") or factors.has("specularity") or factors.has("roughness")
+	var probe := allow_probe and (gloss or physical)
+	if maps.is_empty() and factors.is_empty() and not probe:
+		return {}
+	return {"identity": [authored.get("identity", ""), maps.keys(), probe], "maps": maps, "factors": factors, "probe": probe}
+
+func _bind_material_detail(sources: Dictionary) -> Dictionary:
+	if sources.is_empty():
+		return {}
+	var maps := {}
+	var original_failure := failure
+	for role in sources.maps:
+		var uploaded := texture(sources.maps[role])
+		if uploaded != null:
+			maps[role] = uploaded
+	failure = original_failure
+	var factors: Dictionary = sources.factors
+	if maps.is_empty() and factors.is_empty() and not sources.probe:
+		return {}
+	return {"maps": maps, "factors": factors, "probe": sources.probe}
+
 func bind_bumpy_shiny_companion(material: Material, binding: Dictionary) -> void:
 	if binding.is_empty():return
 	var cube:=garment_reflection(binding.cube_resource) as Cubemap
@@ -1145,6 +1238,7 @@ func snapshot() -> Dictionary:
 	state.native_surface_output=native_surface_output
 	state.retained={"templates":templates.size(),"meshes":meshes.size(),"textures":textures.size(),"materials":materials.size(),"pick_shapes":pick_shapes.size(),"hidden_hit_geometry":hidden_hit_geometry.size()}
 	state.limits={"templates":maximum_templates,"meshes":maximum_meshes,"textures":maximum_textures,"materials":maximum_materials}
+	state.evicted_raster_bindings = {"tracked": _evicted_rasters.size(), "limit": MAX_EVICTED_RASTERS}
 	state.mesh_preparation={"enabled":use_prepared_geometry,"revision":MeshPreparation.REVISION,"policy":"Immutable worker upload data; main-thread ArrayMesh/scene publication with legacy fallback"}
 	var publication_owner: Node=publication_world.get_ref() if publication_world!=null else null
 	state.publication_budget={"frame":publication_frame,"used_us":publication_us,"units":publications,"completion_units":completion_units,"completion_us":completion_us,"budget_us":publication_budget_us,"effective_budget_us":publication_budget_limit_us(),"entry_budget_configured_us":entry_publication_budget_us,"scenery_budget_configured_us":scenery_publication_budget_us,"scenery_loading_active":is_instance_valid(publication_owner) and publication_owner.get_meta("native_publication_loading",false),"maximum_units":maximum_publications_per_frame,"cooperative_templates":cooperative_templates,"scope":"Shared completion callback and scene/GPU submission CPU budget with nested accounting; asynchronous GPU work and indivisible API calls remain separate"}
@@ -1199,4 +1293,6 @@ func clear() -> void:
 	templates.clear(); template_order.clear(); meshes.clear(); textures.clear(); materials.clear(); pick_shapes.clear()
 	hidden_hit_geometry.clear(); hidden_hit_order.clear()
 	for order in resource_order.values(): order.clear()
+	_evicted_raster_order.clear()
+	_evicted_rasters.clear()
 	if template_diagnostic_peaks!=null:template_diagnostic_peaks.clear();template_diagnostic_peaks=null

@@ -5,6 +5,7 @@ const SupportAabbTree=preload("res://systems/native_data/native_support_aabb_tre
 # pending consumers; their headers are retained, never silently accepted.
 const Binary = preload("res://systems/native_data/binary_data.gd")
 const Emitter=preload("res://systems/native_data/emitter_data.gd")
+const DanglyMeshData = preload("res://systems/native_data/dangly_mesh_data.gd")
 var failure := ""
 var reader
 var model_size := 0
@@ -35,7 +36,10 @@ func parse(bytes: PackedByteArray, include_shadow_topology: bool = false) -> Dic
 	if not failure.is_empty(): return {}
 	# Original serialized model reader140079f90 copies model+72 to runtime+92.
 	if not model_range(0x72,1): return {}
-	return {"name": name, "nodes": nodes, "classification_flags":reader.u8(12+0x72), "model_bytes": model_size, "raw_bytes": raw_size, "scope": "Original static binary MDL data; behavioral controllers/animation/skinning not yet admitted"}
+	var result := {"name": name, "nodes": nodes, "classification_flags":reader.u8(12+0x72), "model_bytes": model_size, "raw_bytes": raw_size, "scope": "Original static binary MDL data; behavioral controllers/animation/skinning not yet admitted"}
+	if nodes.any(func(node): return node.mesh.has("dangly")):
+		result.dangly_metadata_revision = DanglyMeshData.REVISION
+	return result
 func read_node(offset: int, parent: int, depth: int) -> void:
 	if not failure.is_empty(): return
 	if depth > 128 or nodes.size() >= declared_nodes or visited.has(offset): reject("MDL hierarchy depth/count/cycle invalid"); return
@@ -62,6 +66,10 @@ func read_node(offset: int, parent: int, depth: int) -> void:
 				row.reference={"model":reader.text(cursor,64,true),"rawModel":reader.bytes(cursor,64),"reattachable":reader.i32(cursor+64)}
 			row.features.append(feature[2]); cursor += int(feature[1])
 	if flags & 32: row.mesh = read_mesh(cursor)
+	if flags == 0x121 and not row.mesh.is_empty():
+		var payload := _read_dangly_mesh(at, nodes.size(), row.mesh.vertices)
+		if not payload.is_empty():
+			row.mesh.dangly = payload
 	if (flags&0x221)==0x221 and not row.mesh.is_empty():
 		var face_count: int = row.mesh.collision_indices.size()/3
 		if face_count>0 and model_range(offset+0x270,4):
@@ -72,6 +80,35 @@ func read_node(offset: int, parent: int, depth: int) -> void:
 	if count > declared_nodes or not model_range(child_offset, count * 4): reject("MDL child table invalid"); return
 	var index := nodes.size(); nodes.append(row)
 	for child in count: read_node(reader.u32(12 + child_offset + child * 4), index, depth + 1)
+func _read_dangly_mesh(at: int, owner_part: int, vertices: PackedFloat32Array) -> Dictionary:
+	var vertex_count := int(vertices.size() / 3)
+	# The optional extension begins at full-node 0x270. Its constraint pointer
+	# is relative to the model section, unlike the raw-data vertex pointer.
+	# An absent or malformed extension leaves the still-valid base mesh rigid.
+	if vertex_count == 0 or at + 0x288 > raw_start:
+		return {}
+	var constraint_offset: int = reader.u32(at + 0x270)
+	var constraint_count: int = reader.u32(at + 0x274)
+	if constraint_count != vertex_count or constraint_offset == 0 or constraint_offset > model_size \
+			or constraint_count * 4 > model_size - constraint_offset:
+		return {}
+	var positions := PackedVector3Array()
+	var constraints := PackedFloat32Array()
+	var source_indices := PackedInt32Array()
+	positions.resize(vertex_count)
+	constraints.resize(vertex_count)
+	source_indices.resize(vertex_count)
+	for index in vertex_count:
+		var vertex := index * 3
+		positions[index] = Vector3(vertices[vertex], vertices[vertex + 2], -vertices[vertex + 1])
+		constraints[index] = reader.f32(12 + constraint_offset + index * 4)
+		source_indices[index] = index
+	var payload := DanglyMeshData.create(owner_part, positions, constraints,
+		reader.f32(at + 0x27c), reader.f32(at + 0x280), reader.f32(at + 0x284))
+	if not payload.is_empty():
+		payload.source_indices = source_indices
+	return payload
+
 func static_controllers(row: Dictionary, at: int) -> void:
 	var keys: int = reader.u32(at + 84); var count: int = reader.u32(at + 88)
 	var values: int = reader.u32(at + 96); var value_count: int = reader.u32(at + 100)

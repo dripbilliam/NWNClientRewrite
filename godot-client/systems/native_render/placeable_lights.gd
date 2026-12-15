@@ -18,6 +18,7 @@ var configurations: Dictionary={}
 var errors: Array=[]
 var closed:=false
 var dirty:=false
+var focused_fixture := false
 var created:=0
 var removed:=0
 var reconciliations:=0
@@ -112,23 +113,34 @@ func anchor(id: int) -> Node3D:
 		for part in parts:
 			if is_instance_valid(part) and int(part.get_meta("native_part_parent",-2))==-1:return part
 	return null
+func set_focused_fixture(enabled: bool) -> void:
+	if closed or focused_fixture == enabled:
+		return
+	focused_fixture = enabled
+	for model: OriginalModel in instances.values():
+		for light in _fixture_lights(model):
+			light.set_focused_fixture(enabled)
+
+func _fixture_lights(model: OriginalModel) -> Array:
+	var part: Node3D = model.node_for(0, "auroralight01")
+	return [] if part == null else part.get_children().filter(func(node): return node is OmniLight3D)
+
 func install_light(id: int,plan: Dictionary) -> bool:
 	var model:=OriginalModel.new(); add_child(model)
 	if not model.load_model(bundle,pool):
 		errors.append({"id":id,"error":model.failure});model.retire();failed[id]=true;return false
-	var part: Node3D=model.node_for(0,"auroralight01")
-	var lights: Array=[] if part==null else part.get_children().filter(func(node):return node is OmniLight3D)
+	var lights := _fixture_lights(model)
 	if lights.is_empty():
 		errors.append({"id":id,"error":"Original fx_placeable01 has no auroralight01 light Part"});model.retire();failed[id]=true;return false
+	for light in lights:
+		light.set_focused_fixture(focused_fixture)
 	model.set_meta("native_model_name","fx_placeable01"); model.set_meta("native_generated_placeable_id",id)
 	instances[id]=model;created+=1
 	return apply(id,plan)
 func apply(id: int,plan: Dictionary) -> bool:
-	var model: Node3D=instances[id]
+	var model: OriginalModel=instances[id]
 	if configurations.get(id,{})!=plan:
-		var part: Node3D=model.node_for(0,"auroralight01")
-		for light in part.get_children():
-			if not light is OmniLight3D:continue
+		for light in _fixture_lights(model):
 			var properties: Dictionary=light.get_meta("native_model_light_properties",{}).duplicate(true)
 			properties.color=plan.color; light.configure(properties)
 		var root_part: Node3D=model.node_for(0,"root")

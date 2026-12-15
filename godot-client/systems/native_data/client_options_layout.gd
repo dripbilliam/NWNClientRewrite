@@ -4,10 +4,20 @@ const NearbyOptions = preload("res://systems/native_data/nearby_interaction_opti
 const CameraProfileEditor = preload("res://systems/native_data/camera_profile_editor.gd")
 const GammaPreference = preload("res://systems/native_data/gamma_preference.gd")
 const TooltipPreferences = preload("res://systems/native_data/tooltip_preferences.gd")
+const ShadowTuning = preload("res://systems/native_render/shadow_tuning.gd")
 const VIOLENCE_LABELS := ["Low", "Full", "Special"] # Stock TLK 66092, 66194, 66195
 enum LootPlacement { DOCKED, FLOATING, INLINE }
 # Replacement-only Client Options: contents, not widget construction or actions.
-static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float) -> Array:
+static func definition(combined_backpack_available: bool, atmosphere_min_distance: float, atmosphere_max_distance: float,
+		render_scales: Array, upscalers: Array) -> Array:
+	var water_choices := [["Original", 0], ["Low", 1], ["Medium", 2], ["High", 3]]
+	var shadows: Array = [label("Soft shadows")]
+	for field: String in ShadowTuning.ROWS:
+		var row: Dictionary = ShadowTuning.ROWS[field]
+		if field == "shadow_filter_quality":
+			shadows.append(world_visual_choice(row.label, field, ShadowTuning.FILTER_CHOICES))
+		else:
+			shadows.append(world_visual_range(row.label, field, row.min, row.max, row.step, false))
 	var inventory: Array = [
 		label("Inventory"),
 		help_check("backpack_search_enabled_toggle", "Search all backpack tabs",
@@ -99,6 +109,8 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 				]),
 				control("column", "enhancements_interaction", {"name": "Interaction"}, [
 					label("Interaction"),
+					help_check("block_gameplay_input_in_options_toggle", "Block gameplay input in Options",
+						"Turn this off to move, control the camera, and interact with the world while Game Options is open. The window and its controls still capture their own input."),
 					help_check("arelith_door_checks_enabled_toggle", "Enable Arelith quarter-door checks",
 						"Shows door checks in recognized Arelith quarter-door dialogs. Check again repeats the current conversation once. Lockpicking and bashing rules are saved per character."),
 					help_check("arelith_door_block_pick_toggle", "Block Pick Lock for this character",
@@ -187,7 +199,7 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					control("label", "atmosphere_enabled_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
 					control("button", "atmosphere_enabled_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
-				atmosphere_range("Outdoor atmosphere density", "atmosphere_density", 0.0, 1.0, 0.01),
+				world_visual_range("Outdoor atmosphere density", "atmosphere_density", 0.0, 1.0, 0.01),
 				control("row", "", {}, [
 					control("label", "", {"custom_minimum_size": Vector2(14, 0)}),
 					control("label", "", {"text": "Torch dust density", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
@@ -197,7 +209,58 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
 					control("button", "atmosphere_torch_dust_density_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
-				atmosphere_range("Atmosphere distance", "atmosphere_distance", atmosphere_min_distance, atmosphere_max_distance, 1.0),
+				world_visual_range("Atmosphere distance", "atmosphere_distance", atmosphere_min_distance, atmosphere_max_distance, 1.0),
+				control("row", "", {}, [
+					control("label", "", {"text": "Focused fixture lights", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("focused_fixture_lights", ""),
+					control("label", "focused_fixture_lights_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "focused_fixture_lights_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				control("row", "", {}, [
+					control("label", "", {"text": "Shadowed volumetric lighting", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					choice("volumetric_lighting_quality", [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3], ["Ultra", 4]],
+						{"custom_minimum_size": Vector2(106, 0)}),
+					control("label", "volumetric_lighting_quality_status",
+						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "volumetric_lighting_quality_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				world_visual_range("Volumetric lamp glow", "volumetric_lamp_glow", 0.0, 4.0, 0.05),
+				control("row", "", {}, [
+					control("label", "", {"text": "Enhanced material shading", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					choice("material_detail", [["Off", 0], ["Materials", 1], ["Local reflections", 2], ["Screen-space reflections", 3]],
+						{"custom_minimum_size": Vector2(180, 0)}),
+					control("label", "material_detail_status",
+						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "material_detail_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				world_visual_range("Grass density", "grass_density_scale", 0.0, 4.0, 0.05, false),
+				world_visual_range("Grass wind strength", "grass_wind_scale", 0.0, 4.0, 0.05, false),
+				control("row", "", {}, [
+					control("label", "", {"text": "Grass parts around characters", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("grass_character_parting", ""),
+					control("label", "grass_character_parting_status",
+						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "grass_character_parting_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				control("row", "", {}, [
+					control("label", "", {"text": "Wind on flexible models", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+					check("flexible_mesh_wind_enabled", ""),
+					control("label", "flexible_mesh_wind_enabled_status",
+						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+					control("button", "flexible_mesh_wind_enabled_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+				]),
+				control("column", "enhancements_render_scale", {"name": "Render scale"}, [
+					label("Render scale"),
+					world_visual_choice("3D render scale", "scene_render_scale_percent",
+						render_scales.map(func(percent: int): return ["%d%%" % percent, percent])),
+					world_visual_choice("Upscaling", "scene_upscaler", upscalers),
+				]),
+				control("column", "enhancements_water", {"name": "Water"}, [
+					label("Water"),
+					world_visual_choice("Water wave detail", "water_wave_quality", water_choices),
+					world_visual_choice("Water reflection detail", "water_reflection_quality", water_choices),
+				]),
+				control("column", "enhancements_soft_shadows", {"name": "Soft shadows"}, shadows),
 			]),
 			control("column", "enhancements_group_audio_accessibility", {"name": "Audio and accessibility"}, [
 				label("Audio and accessibility"),
@@ -252,11 +315,13 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 				check("tile_borders_toggle","Show scenery beyond area edges"),
 				label("Applies on next load."),
 				check("particles_toggle","Enable particles"),
+				help_check("show_dust_light_bounds_toggle", "Show torch dust light bounds",
+					"Cyan marks the selected light and amber outlines its dust bounds. Dim rose marks lights with no valid dust placement."),
 				choice("gore_select",VIOLENCE_LABELS),
 				control("column", "graphics_world_loading", {"name": "World loading"}, [
 					label("World loading"),
 					help_check("recover_invalid_visuals_toggle", "Recover from damaged visuals",
-						"On the next area load, skips some damaged tile models and uses the base color for certain corrupt tile or static placeable textures. The area still needs valid walkmesh data."),
+						"On the next area load, skips some damaged tile models or held item visuals and uses the base color for certain corrupt tile or static placeable textures. The area still needs valid walkmesh data."),
 				]),
 			]),
 			control("column","diagnostics",{"name":"Performance"},[
@@ -304,10 +369,19 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 			]),
 		])])]
 
-static func atmosphere_range(caption: String, id: String, minimum: float, maximum: float, step: float) -> Dictionary:
+static func world_visual_choice(caption: String, id: String, choices: Array) -> Dictionary:
+	return control("row", "", {}, [
+		control("label", "", {"text": caption, "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
+		choice(id, choices, {"custom_minimum_size": Vector2(106, 0)}),
+		control("label", id + "_status", {"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
+		control("button", id + "_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
+	])
+
+static func world_visual_range(caption: String, id: String, minimum: float, maximum: float, step: float,
+		indent: bool = true) -> Dictionary:
 	var bounds := {"min_value": minimum, "max_value": maximum, "step": step}
 	return control("row", "", {}, [
-		control("label", "", {"custom_minimum_size": Vector2(14, 0)}),
+		control("label", "", {"custom_minimum_size": Vector2(14 if indent else 0, 0)}),
 		label(caption),
 		control("slider", id + "_slider", bounds.merged({
 			"custom_minimum_size": Vector2(140, 0), "size_flags_horizontal": Control.SIZE_EXPAND_FILL})),

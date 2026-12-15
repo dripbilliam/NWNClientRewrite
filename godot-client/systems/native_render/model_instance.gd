@@ -76,6 +76,7 @@ func install_original(bundle: Dictionary,pool) -> bool:
 		if result.status=="failed":return false
 	return true
 func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents: Dictionary,basis: Quaternion) -> bool:
+	const FlexibleWind = preload("res://systems/native_render/flexible_mesh_wind.gd")
 	var phase_began:=Time.get_ticks_usec() if _completion_diagnostics else Timing.begin()
 	var row: Dictionary = model.nodes[index]
 	# A leaf renderable can be the physical Part itself, as in a native
@@ -160,7 +161,9 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		dormant_mapped = stock_normal
 		stock_normal = {}
 	var material: Material
-	if bundle.get("weather_surface", false):
+	if row.has("enhanced_material"):
+		material = pool.material(row, raster, keyhole, stock_normal, bundle.get("weather_surface", false), bundle.get("enhanced_material_textures", {}))
+	elif bundle.get("weather_surface", false):
 		material = pool.material(row, raster, keyhole, stock_normal, true)
 	else:
 		material = pool.material(row,raster,keyhole,stock_normal) if not stock_normal.is_empty() else (pool.material(row,raster,true) if keyhole else pool.material(row,raster))
@@ -180,7 +183,12 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	geometry.set_meta("native_pick_geometry",mesh.get_meta("native_pick_geometry"))
 	geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	geometry.visible = data.render and float(row.alpha)>0
-	if not compact: part.add_child(geometry)
+	if not compact:
+		var flexible: Dictionary = data.get("dangly", {})
+		if not flexible.is_empty() and not row.has("skin") and not row.features.has("animated-mesh"):
+			var owner_path := NodePath("../" + str(part.get_path_to(self)))
+			FlexibleWind.stamp_source(geometry, flexible, owner_path, flexible.owner_part)
+		part.add_child(geometry)
 	meshes.append(geometry)
 	if phase_began>0: install_timings.mesh_nodes_ms=float(install_timings.get("mesh_nodes_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0
 	return true

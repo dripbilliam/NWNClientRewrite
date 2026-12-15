@@ -1,6 +1,7 @@
 #include "register_types.h"
 
 #include "core/object/class_db.h"
+#include "scene/3d/light_3d.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/rendering_server.h"
@@ -28,9 +29,15 @@ class NwnParticleShadowAtlas : public Object {
 protected:
 	static void _bind_methods() {
 		ClassDB::bind_static_method("NwnParticleShadowAtlas", D_METHOD("snapshot", "render_data"), &NwnParticleShadowAtlas::snapshot);
+		ClassDB::bind_static_method("NwnParticleShadowAtlas", D_METHOD("light_resource_id", "light"), &NwnParticleShadowAtlas::light_resource_id);
 	}
 
 public:
+	static int64_t light_resource_id(Light3D *light) {
+		ERR_FAIL_NULL_V(light, 0);
+		return static_cast<int64_t>(light->get_renderer_light().get_id());
+	}
+
 	static Dictionary snapshot(RenderData *render_data) {
 		ERR_FAIL_COND_V(!RenderingServer::get_singleton()->is_on_render_thread(), Dictionary());
 		const auto *data = Object::cast_to<RenderDataRD>(render_data);

@@ -138,7 +138,8 @@ func _capture(camera: Camera3D, controller: Node, clock: RefCounted, tangents: T
 		if _boundary != null:
 			_boundary.close()
 		_boundary = CameraBoundary.new()
-		var binding := _boundary.bind(camera, controller, clock, scope, _guard, tangents)
+		var binding := _boundary.bind(camera, controller, clock, scope, _guard, tangents,
+			not Draw.exact_sort_available())
 		if not binding.available:
 			_boundary = null
 			return binding
@@ -149,7 +150,8 @@ func _capture(camera: Camera3D, controller: Node, clock: RefCounted, tangents: T
 
 func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Tangents,
 		mode: int, far_squared: float, sorted: bool, animating: bool, legacy: LegacyRuntime = null,
-		stock_ambient_frame: int = -1, capture_draw_rows: bool = true) -> Dictionary:
+		stock_ambient_frame: int = -1, capture_draw_rows: bool = true,
+		enhancements: Dictionary = {}) -> Dictionary:
 	_cancel_enhanced_resume()
 	var restoring := _restored_legacy
 	_restored_legacy = false
@@ -195,7 +197,7 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 					if ready and _current_world() == world and _same_view_for_resume(camera,controller,clock,tangents) \
 						and clock.current_frame == frame and camera.get_camera_transform() == pose and lights.ready \
 						and world.pool.stock_water_light_scene(world.get_instance_id(),_generation) == lights:
-						present(camera,controller,clock,tangents,mode,far_squared,sorted,animating,legacy,-1,capture_draw_rows)
+						present(camera,controller,clock,tangents,mode,far_squared,sorted,animating,legacy,-1,capture_draw_rows,enhancements)
 				world.pool.stock_shader_quality_availability_changed.connect(_enhanced_resume,CONNECT_ONE_SHOT)
 			return _unavailable("shared-light-or-clock-unavailable")
 		lighting.stock_scene = lights.texture
@@ -212,6 +214,10 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 			_draw.queue_free()
 			_draw = null
 			return _unavailable("renderer-source-unavailable")
+	var density_scale := _enhancement_scale(enhancements, "density_scale", Geometry.MAX_DENSITY_SCALE)
+	var wind_scale := _enhancement_scale(enhancements, "wind_scale", Geometry.MAX_WIND_SCALE)
+	var parting_roots: PackedVector3Array = enhancements.get("parting_roots", PackedVector3Array())
+	_draw.set_enhancements(density_scale, wind_scale, parting_roots)
 	if not _draw.set_legacy_lighting(program, early):
 		return _unavailable("legacy-grass-material-unavailable")
 	Timing.finish("stock_grass_lighting_ms", began)
@@ -235,9 +241,11 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 		return failure
 	var delta := CameraBoundary.Math.renderer_delta_t(view.primary_words)
 	var animate := Callable()
-	if animating and delta.available:
+	if animating and delta.available and wind_scale > 0.0:
 		animate = _animate.bind(wind, delta.delta_t, source.materials, wind.grass_ambient_magnitude())
+	# The raw stock AO pass can replay the uploaded positions only.
 	var capture_ambient: bool = (stock_ambient_frame >= 0 and program == null
+		and (density_scale == 0.0 or (wind_scale == 1.0 and _draw._parting_count == 0))
 		and _current_ambient_frame(camera, stock_ambient_frame)
 		and _ambient_source_complete(world.terrain, source))
 	Timing.count("count_stock_grass_full_frames" if mode == Geometry.FULL else "count_stock_grass_fast_frames", 1)
@@ -247,6 +255,12 @@ func present(camera: Camera3D, controller: Node, clock: RefCounted, tangents: Ta
 	if capture_ambient:
 		_attach_stock_ambient_receipt(result, camera, stock_ambient_frame, mode)
 	return result
+
+static func _enhancement_scale(enhancements: Dictionary, key: String, maximum: float) -> float:
+	var value: Variant = enhancements.get(key, 1.0)
+	if (value is float or value is int) and is_finite(value):
+		return clampf(value, 0.0, maximum)
+	return 1.0
 
 func _ambient_source_complete(terrain: Node3D, source: Dictionary) -> bool:
 	var expected_tiles: Variant = terrain.definition.get("tiles")

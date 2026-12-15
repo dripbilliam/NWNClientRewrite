@@ -140,6 +140,7 @@ var plans: Array=[]
 var done:=false
 var use_skeleton:=false
 var render_cloaks_query: Callable
+var recover_invalid_visuals := false
 var admission_parent: Node3D
 var entry_publication_allowed: Callable
 var entry_resume_publication_allowed: Callable
@@ -483,11 +484,33 @@ func _profile_process(_delta: float) -> void:
 			plans.remove_at(index); stats.stale_publications=int(stats.get("stale_publications",0))+1
 			break
 		if not resolve_cloak_coverage(plan): continue
-		for piece in plan.pieces:
-			if not bundles.has(piece.key): ready=false; continue
-			if not str(bundles[piece.key].error).is_empty(): failures.append({"model":model_specs[piece.key].name,"reason":bundles[piece.key].error})
+		var rejected_held: Variant = null
+		for piece: Dictionary in plan.pieces:
+			if not bundles.has(piece.key):
+				ready = false
+				continue
+			var error := str(bundles[piece.key].error)
+			if error.is_empty():
+				continue
+			var failure := {"model": model_specs[piece.key].name, "reason": error}
+			var slot := int(piece.get("equipmentSlot", 0))
+			if recover_invalid_visuals and int(plan.kind) == 5 and slot in [16, 32] and piece.has("equipmentVisual"):
+				if rejected_held == null:
+					rejected_held = {}
+				if not rejected_held.has(slot):
+					rejected_held[slot] = failure.merged({"id": plan.id, "slot": slot, "recovered": true})
+			else:
+				failures.append(failure)
 		if not failures.is_empty():
 			object_failed(int(plan.id),str(failures[0].reason),str(failures[0].model),failures); plans.remove_at(index); break
+		if rejected_held != null:
+			# Keep the rig coherent by dropping the entire damaged held visual.
+			# Equipment and combat state remain in the received actor snapshot.
+			plan.pieces = plan.pieces.filter(func(piece: Dictionary) -> bool:
+				return not rejected_held.has(int(piece.get("equipmentSlot", 0))))
+			stats.warnings.append_array(rejected_held.values())
+			ready = plan.pieces.all(func(piece: Dictionary) -> bool:
+				return bundles.has(piece.key))
 		if not ready: continue
 		if int(plan.id)==controlled_priority and stats.has("preview_rig_handoff") and stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream == null:
 			stats.preview_rig_handoff.drawable_assets_ready_ms_after_stream = Time.get_ticks_usec()/1000.0 - float(stats.configured_ms)

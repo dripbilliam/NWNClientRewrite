@@ -35,6 +35,11 @@ const PROGRAM_HEADER := """
 const float nwn_water_pi=3.14159265359;
 const float fPixelToDistanceCoeffModifier=0.828427;
 const int WAVE_ITERATIONS=3;
+#ifdef NWN_WATER_WAVE_LEVEL
+#define NWN_WATER_WAVE_ITERATIONS state.wave_iterations
+#else
+#define NWN_WATER_WAVE_ITERATIONS WAVE_ITERATIONS
+#endif
 #define WATER_DYNAMIC_DEPTH 0
 uniform sampler2D texUnitNoise : filter_linear_mipmap,repeat_enable;
 uniform sampler2D texFBDepth : hint_depth_texture,filter_nearest,repeat_disable;
@@ -71,6 +76,9 @@ struct NwnWaterState {
  mat3 m_view_inv;
  float nearClip;
  float farClip;
+#ifdef NWN_WATER_WAVE_LEVEL
+ int wave_iterations;
+#endif
 };
 #ifdef NWN_WATER_FRAME_INPUTS
 void nwn_water_read_scene_wind(inout NwnWaterState state) {
@@ -94,17 +102,43 @@ struct NwnWaterSurface {
  float bottom_distance;
  float surface_angle;
 };
+#ifdef NWN_WATER_WAVE_LEVEL
+int nwn_water_wave_steps(float view_depth) {
+ #if NWN_WATER_WAVE_LEVEL == 1
+ return 1;
+ #elif NWN_WATER_WAVE_LEVEL == 2
+ return view_depth>25.0?1:2;
+ #else
+ return view_depth>25.0?2:3;
+ #endif
+}
+int nwn_water_displacement_steps(float view_depth) {
+ #if NWN_WATER_WAVE_LEVEL == 1
+ return 1;
+ #elif NWN_WATER_WAVE_LEVEL == 2
+ return view_depth>15.0?1:2;
+ #else
+ return view_depth>35.0?1:(view_depth>15.0?2:4);
+ #endif
+}
+#endif
 NwnWaterSurface nwn_water_surface(inout NwnWaterState state,vec3 position_view,vec3 camera_stock,vec2 screen_coords) {
  NwnWaterSurface optical;
  vec3 position_stock=state.vPosWorld;
  optical.position_view=position_view;
  optical.view_ray=normalize(position_view);
  optical.surface_angle=dot(state.vSurfaceNormal,-optical.view_ray);
-#if SHADER_QUALITY_MODE > 0
+#ifdef NWN_WATER_WAVE_LEVEL
+ state.wave_iterations=nwn_water_wave_steps(-position_view.z);
+#endif
+#if SHADER_QUALITY_MODE > 0 || defined(NWN_WATER_WAVE_LEVEL)
  float bottom_depth=GetDepth(state,screen_coords);
  state.fSurfaceNdotV=optical.surface_angle;
  SetupWind(state,bottom_depth+position_view.z);
- #if SHADER_QUALITY_MODE > 1
+ #ifdef NWN_WATER_WAVE_LEVEL
+ const float vector_limit=0.01;
+ int displacement_iterations=nwn_water_displacement_steps(-position_view.z);
+ #elif SHADER_QUALITY_MODE > 1
  const float vector_limit=0.01;
  const int displacement_iterations=4;
  #else
@@ -129,7 +163,11 @@ NwnWaterSurface nwn_water_surface(inout NwnWaterState state,vec3 position_view,v
 #else
  state.fSurfaceNdotV=0.0;
  SetupWind(state,position_view.z+1.0);
+ #ifdef NWN_WATER_REFLECTION_LEVEL
+ optical.bottom_distance=max(GetDepth(state,screen_coords)+position_view.z,0.0);
+ #else
  optical.bottom_distance=0.0;
+ #endif
 #endif
  optical.normal_view=transpose(state.m_view_inv)*GetSurfaceNormal(state,position_stock);
  return optical;
@@ -139,6 +177,80 @@ vec4 nwn_water_refraction(inout NwnWaterState state,NwnWaterSurface optical) {
    -refract(optical.view_ray,state.vSurfaceNormal,1.0/1.33333);
  return GetRayIntersectCoords(state,optical.position_view,refracted,optical.bottom_distance,4.0,5);
 }
+"""
+const REFLECTION := """
+#ifdef NWN_WATER_REFLECTION_LEVEL
+int nwn_water_reflection_steps(float view_depth) {
+ #if NWN_WATER_REFLECTION_LEVEL == 1
+ return view_depth>20.0?2:4;
+ #elif NWN_WATER_REFLECTION_LEVEL == 2
+ return view_depth>20.0?4:6;
+ #else
+ return view_depth>20.0?6:10;
+ #endif
+}
+vec2 nwn_water_project(vec3 position,vec2 focal) {
+ return vec2(0.5)+0.5*focal*position.xy/(-position.z);
+}
+float nwn_water_opaque_depth(inout NwnWaterState state,vec2 coords) {
+ float depth=texture(texFBDepth,vec2(coords.x,1.0-coords.y)).r;
+ if(depth<=0.0) { return 0.0; }
+ return state.nearClip/(depth+(1.0-depth)*(state.nearClip/state.farClip));
+}
+vec4 nwn_water_reflection_hit(inout NwnWaterState state,NwnWaterSurface optical,vec3 ray,int steps) {
+ vec3 origin=optical.position_view;
+ vec2 focal=vec2(state.m_proj[0][0],state.m_proj[1][1]);
+ float projected_depth=mix(mix(state.farClip,0.0,0.5+0.5*ray.z),100.0,0.1);
+ float ray_length=clamp(abs(projected_depth+origin.z),1.0,30.0);
+ float angle=mix(1.0,abs(ray.z),0.9);
+ float step_limit=ray_length*angle/float(steps);
+ float distance_delta=clamp(optical.bottom_distance,0.0,step_limit);
+ float distance_along=0.0;
+ float best_error=0.2;
+ vec4 hit=vec4(0.0);
+ bool crossed_surface=false;
+ for(int index=0;index<10;index++) {
+  if(index>=steps) { break; }
+  distance_along=max(0.01,distance_along+clamp(distance_delta,-step_limit,step_limit));
+  vec3 point=origin+distance_along*ray/angle;
+  if(point.z>=-state.nearClip) { break; }
+  vec2 coords=nwn_water_project(point,focal);
+  if(any(lessThanEqual(coords,state.vPixelSize)) || any(greaterThanEqual(coords,1.0-state.vPixelSize))) { break; }
+  float sample_depth=nwn_water_opaque_depth(state,coords);
+  if(sample_depth<=0.0) {
+   distance_delta=step_limit;
+   continue;
+  }
+  distance_delta=sample_depth+point.z;
+  float error=abs(distance_delta)/(distance_along+1.0);
+  if(error<best_error) {
+   best_error=error;
+   hit=vec4(coords,sample_depth,1.0-error/0.2);
+  }
+  crossed_surface=crossed_surface || distance_delta<0.0;
+  if(crossed_surface) { step_limit*=0.5; }
+ }
+ return hit;
+}
+vec3 nwn_water_view_position(vec2 coords,float depth,vec2 focal) {
+ return depth*vec3((2.0*coords-1.0)/focal,-1.0);
+}
+float nwn_water_reflection_facing(inout NwnWaterState state,vec4 hit,vec3 ray) {
+ vec2 focal=vec2(state.m_proj[0][0],state.m_proj[1][1]);
+ vec2 x=hit.xy+vec2(state.vPixelSize.x,0.0);
+ vec2 y=hit.xy+vec2(0.0,state.vPixelSize.y);
+ float depth_x=nwn_water_opaque_depth(state,x);
+ float depth_y=nwn_water_opaque_depth(state,y);
+ if(min(depth_x,depth_y)<=0.0) { return 0.0; }
+ vec3 center=nwn_water_view_position(hit.xy,hit.z,focal);
+ vec3 across=nwn_water_view_position(x,depth_x,focal)-center;
+ vec3 up=nwn_water_view_position(y,depth_y,focal)-center;
+ vec3 normal=cross(across,up);
+ float length_squared=dot(normal,normal);
+ if(length_squared<=1e-16) { return 0.0; }
+ return clamp(0.1-4.0*dot(normal*inversesqrt(length_squared),ray),0.0,1.0);
+}
+#endif
 """
 const COLOR := """
 float nwn_water_fog(float depth,vec4 fog) {
@@ -162,6 +274,28 @@ vec3 nwn_water_to_native_surface(vec3 color,float original_depth,vec4 fog,vec3 f
 vec3 nwn_water_scene_color(vec2 stock_coords) {
  return nwn_water_to_light_space(texture(texFBColor,vec2(stock_coords.x,1.0-stock_coords.y)).rgb);
 }
+#ifdef NWN_WATER_REFLECTION_LEVEL
+float nwn_water_fresnel(NwnWaterSurface optical) {
+ float facing=clamp(dot(optical.normal_view,-optical.view_ray),0.0,1.0);
+ float angle=1.0-facing;
+ float squared=angle*angle;
+ return mix(0.02,1.0,angle*squared*squared);
+}
+vec3 nwn_water_reflection_color(inout NwnWaterState state,NwnWaterSurface optical,float original_depth,
+    vec3 fallback,vec4 fog,float fresnel,float blend_strength) {
+ vec3 ray=reflect(optical.view_ray,optical.normal_view);
+ if(fresnel<0.03 || ray.z>0.7) { return fallback; }
+ vec4 hit=nwn_water_reflection_hit(state,optical,ray,nwn_water_reflection_steps(original_depth));
+ if(hit.w<=0.001) { return fallback; }
+ vec2 edge=min(hit.xy,1.0-hit.xy);
+ float edge_fade=smoothstep(0.0,0.06,min(edge.x,edge.y));
+ float weight=hit.w*edge_fade*(1.0-nwn_water_fog(hit.z,fog));
+ if(weight<=0.001) { return fallback; }
+ weight*=nwn_water_reflection_facing(state,hit,ray);
+ if(weight<=0.001) { return fallback; }
+ return mix(fallback,nwn_water_scene_color(hit.xy),weight*blend_strength);
+}
+#endif
 float nwn_water_fragment_alpha(vec4 base,NwnWaterSurface optical) {
 #if SHADER_QUALITY_MODE == 1
  if(base.a<1.0) {
@@ -186,6 +320,11 @@ vec4 nwn_water_composite(inout NwnWaterState state,NwnWaterSurface optical,vec2 
  transmitted*=pow(transmission,optical.surface_angle);
  transmission*=1.0-nwn_water_fog(original_depth,fog);
  #if SHADER_QUALITY_MODE > 1
+ #ifdef NWN_WATER_REFLECTION_LEVEL
+ float fresnel=nwn_water_fresnel(optical);
+ vec3 reflection=nwn_water_reflection_color(state,optical,original_depth,lit.rgb,fog,fresnel,1.0);
+ vec3 liquid=mix(base.rgb*subsurface,transmitted,transmission);
+ #else
  vec3 reflection_ray=reflect(optical.view_ray,optical.normal_view);
  vec4 reflected=GetReflectionCoords(state,optical.position_view,reflection_ray,optical.bottom_distance);
  float reflection_weight=clamp(1.0-reflected.w,0.0,1.0);
@@ -201,11 +340,16 @@ vec4 nwn_water_composite(inout NwnWaterState state,NwnWaterSurface optical,vec2 
  float inverse_angle=1.0-dot(optical.normal_view,-optical.view_ray);
  float angle_squared=inverse_angle*inverse_angle;
  float fresnel=mix(0.02,1.0,inverse_angle*(angle_squared*angle_squared));
+ #endif
  lit.rgb=liquid+reflection*fresnel;
  #else
  lit.rgb=mix(lit.rgb,transmitted,transmission);
  #endif
  lit.a=1.0;
+#endif
+#if SHADER_QUALITY_MODE <= 1 && defined(NWN_WATER_REFLECTION_LEVEL)
+ float fresnel=nwn_water_fresnel(optical);
+ lit.rgb=nwn_water_reflection_color(state,optical,original_depth,lit.rgb,fog,fresnel,fresnel);
 #endif
  return lit;
 }
@@ -343,8 +487,14 @@ void fragment() {
  state.vPosWorld=to_stock*(INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz;
  state.vSurfaceNormal=normalize(NORMAL);
  nwn_water_read_scene_wind(state);
+#if defined(NWN_WATER_WAVE_LEVEL) || defined(NWN_WATER_REFLECTION_LEVEL)
+ vec2 depth_size=vec2(textureSize(texFBDepth,0));
+ state.vPixelSize=1.0/depth_size;
+ state.fAspectRatio=depth_size.x/depth_size.y;
+#else
  state.vPixelSize=1.0/VIEWPORT_SIZE;
  state.fAspectRatio=VIEWPORT_SIZE.x/VIEWPORT_SIZE.y;
+#endif
  state.nearClip=PROJECTION_MATRIX[3][2]/(1.0+PROJECTION_MATRIX[2][2]);
  state.farClip=PROJECTION_MATRIX[3][2]/PROJECTION_MATRIX[2][2];
  state.m_view_inv=to_stock*mat3(INV_VIEW_MATRIX);
@@ -375,10 +525,12 @@ const KEYHOLE_COLOR := """
 
 class MaterialFactory extends RefCounted:
 	var _quality := -1
+	var _water_quality := Vector2i.ZERO
 	var _legacy_light := false
+	var _ordinary_rendering := false
 	var _program := ""
 	var _noise: ImageTexture
-	var _shaders: Dictionary[Vector3i, Shader]
+	var _shaders: Dictionary[Vector4i, Shader]
 
 	func set_quality(quality: int) -> bool:
 		if quality < 0 or quality > 2 or _quality == quality:
@@ -386,13 +538,24 @@ class MaterialFactory extends RefCounted:
 		_quality = quality
 		return true
 
+	func set_water_quality(wave: int, reflection: int) -> bool:
+		if wave < 0 or wave > 3 or reflection < 0 or reflection > 3:
+			return false
+		var quality := Vector2i(wave, reflection)
+		if _water_quality == quality:
+			return false
+		_water_quality = quality
+		return true
+
 	func update_material_quality(material: ShaderMaterial) -> void:
 		var filter_mode: int = material.get_meta("stock_water_filter", -1)
-		if filter_mode < 0 or material.get_meta("stock_water_quality", -1) == _quality:
+		if filter_mode < 0 or (material.get_meta("stock_water_quality", -1) == _quality
+			and material.get_meta("stock_water_effect_quality", Vector2i.ZERO) == _water_quality):
 			return
 		var keyhole: bool = material.shader.get_meta(CopyOffer.KEYHOLE_PROGRAM, "") == Keyhole.INSTALLED_DEPTH_PROGRAM
 		material.shader = _shader(filter_mode, keyhole)
 		material.set_meta("stock_water_quality", _quality)
+		material.set_meta("stock_water_effect_quality", _water_quality)
 
 	func make(geometry: MeshInstance3D, ordinary: Material, part: Dictionary, _angle: float,
 			inputs: WaterView.FrameInputs) -> ShaderMaterial:
@@ -412,6 +575,10 @@ class MaterialFactory extends RefCounted:
 		if shader == null:
 			return null
 		var material := ShaderMaterial.new()
+		if _ordinary_rendering:
+			# The resolved opaque color and depth are ready. Draw water before
+			# the remaining alpha surfaces, with its depth available to them.
+			material.render_priority = Material.RENDER_PRIORITY_MIN
 		material.shader = shader
 		material.set_shader_parameter("nwn_water_primary", primary)
 		material.set_shader_parameter("nwn_water_cube", cube)
@@ -435,11 +602,12 @@ class MaterialFactory extends RefCounted:
 		material.set_meta("native_surface_output", true)
 		material.set_meta("stock_water_identity", companion.identity)
 		material.set_meta("stock_water_quality", _quality)
+		material.set_meta("stock_water_effect_quality", _water_quality)
 		material.set_meta("stock_water_filter", filter_mode)
 		return material
 
 	func _shader(filter_mode: int, keyhole: bool = false) -> Shader:
-		var key := Vector3i(_quality, filter_mode, int(keyhole))
+		var key := Vector4i(_quality, filter_mode, int(keyhole), _water_quality.x + 4 * _water_quality.y)
 		if _shaders.has(key):
 			return _shaders[key]
 		var shader := Shader.new()
@@ -449,15 +617,22 @@ class MaterialFactory extends RefCounted:
 			# before color-space reversion and before fog, without changing alpha.
 			fragment = Keyhole.code() + KEYHOLE_VERTEX + fragment.replace(" ALBEDO=", KEYHOLE_COLOR)
 			shader.set_meta(CopyOffer.KEYHOLE_PROGRAM, Keyhole.INSTALLED_DEPTH_PROGRAM)
-		shader.code = ("shader_type spatial;\nrender_mode unshaded,fog_disabled,blend_mix,depth_draw_never,cull_disabled;\n"
+		var enhancement_flags := ""
+		if _water_quality.x > 0:
+			enhancement_flags += "#define NWN_WATER_WAVE_LEVEL %d\n" % _water_quality.x
+		if _water_quality.y > 0:
+			enhancement_flags += "#define NWN_WATER_REFLECTION_LEVEL %d\n" % _water_quality.y
+		var depth_mode := "depth_draw_always" if _ordinary_rendering else "depth_draw_never"
+		shader.code = ("shader_type spatial;\nrender_mode unshaded,fog_disabled,blend_mix,%s,cull_disabled;\n" % depth_mode
 			+ "#define SHADER_QUALITY_MODE %d\n" % _quality
-			+ ("#define NWN_WATER_LEGACY_LIGHT\n" if _legacy_light else "") + _program
+			+ ("#define NWN_WATER_LEGACY_LIGHT\n" if _legacy_light else "") + enhancement_flags + _program
 			+ "\nuniform sampler2D nwn_water_primary : %s,repeat_enable;\n" % ModelMaterial.filtering_name(filter_mode)
 			+ fragment)
 		_shaders[key] = shader
 		return shader
 
-static func material_factory(catalog, quality: int, legacy_light: bool = false) -> MaterialFactory:
+static func material_factory(catalog, quality: int, legacy_light: bool = false,
+		ordinary_rendering: bool = false) -> MaterialFactory:
 	if catalog == null:
 		return null
 	var program := core_program(Source.programs(catalog), quality, true)
@@ -473,6 +648,7 @@ static func material_factory(catalog, quality: int, legacy_light: bool = false) 
 		return null
 	result._quality = quality
 	result._legacy_light = legacy_light
+	result._ordinary_rendering = ordinary_rendering
 	var source: String = program.source
 	result._program = source.substr(source.find("\n") + 1) + FULL_LIGHT
 	return result
@@ -517,6 +693,10 @@ static func core_program(profile: Dictionary, quality: int, frame_inputs: bool =
 		var body := original.find("{")
 		var signature := original.substr(0, open + 1) + "inout NwnWaterState state," + original.substr(open + 1, body - open - 1)
 		var operations := original.substr(body)
+		if row[1] == "GetWavesOffset":
+			operations = operations.replace("WAVE_ITERATIONS", "NWN_WATER_WAVE_ITERATIONS")
+			operations = operations.replace("#if SHADER_QUALITY_MODE > 0",
+				"#if SHADER_QUALITY_MODE > 0 || defined(NWN_WATER_WAVE_LEVEL)")
 		if frame_inputs and row[1] == "SetupLocalWind":
 			var point_begin := operations.find("if(windPointSourcesDuration[i]")
 			if point_begin < 0:
@@ -552,4 +732,4 @@ static func core_program(profile: Dictionary, quality: int, frame_inputs: bool =
 		rewritten.append(operations.substr(begin))
 		var adapted := "".join(rewritten).replace("mat3(state.m_view_inv)", "state.m_view_inv")
 		source += adapted.replace("mat3(state.m_proj)", "state.m_proj") + "\n"
-	return {"source": source + SURFACE + COLOR, "error": ""}
+	return {"source": source + SURFACE + REFLECTION + COLOR, "error": ""}

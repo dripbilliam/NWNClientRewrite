@@ -7,6 +7,7 @@ var objects: Array=[]
 var controlled:=-1
 var metadata: Dictionary={}
 var current: Dictionary={}
+var area_effect_rows: Array[Dictionary] = []
 var phase:="idle"
 var index:=0
 var keys: Array=[]
@@ -59,6 +60,9 @@ func _unit() -> void:
 			var prepared: Dictionary=metadata.rows[index] if not metadata.is_empty() else {}
 			index+=1
 			if not prepared.is_empty():owner._boundary_received_metadata[int(object.get("id",-1))]={"source":object,"value":prepared}
+			if int(object.get("objectType",0)) == 11:
+				area_effect_rows.append(object)
+				return
 			owner.base_scenery_forget_omitted(int(object.get("id",-1)))
 			# begin() requires an empty instance map. Static-draw invalidation
 			# only withdraws an installed instance, so there is none to visit.
@@ -109,6 +113,10 @@ func _unit() -> void:
 			if owner.received_snapshot_scope_step():_next("finish")
 		"finish":
 			owner._boundary_received_metadata={}
+			if not area_effect_rows.is_empty() and is_instance_valid(owner.effects):
+				for row: Dictionary in area_effect_rows:
+					owner.effects.persistent_area_visuals.observe(row)
+			area_effect_rows.clear()
 			scope_open=false;owner.received_snapshot_scope_end(objects,controlled,true)
 			active=false;phase="done"
 			if not owner.closed and not owner.retiring:owner.process_mode=previous_mode
@@ -136,3 +144,4 @@ func cancel() -> void:
 		# A cancelled unpublished owner must be retired, not resumed half-built.
 		owner.process_mode=Node.PROCESS_MODE_DISABLED
 	objects=[];metadata={};current={};keys=[]
+	area_effect_rows.clear()

@@ -357,9 +357,9 @@ func _process(_delta: float) -> void:
 	rows.append(row)
 	if rows.size()>maximum_rows: rows.pop_front()
 	mark_scene_deferred.call_deferred(now)
-func snapshot() -> Dictionary:
+func refresh_summary() -> void:
 	poll_summary()
-	if not enabled: return {"enabled":false}
+	if not enabled: return
 	if worker_statistics:
 		if summary_task<0 and (Time.get_ticks_msec()-summary_at>=500 or last_summary.is_empty()):
 			var began:=begin(); summary_at=Time.get_ticks_msec(); summary_capture_ms=summary_at
@@ -369,13 +369,17 @@ func snapshot() -> Dictionary:
 			summary_task=WorkerThreadPool.add_task(summary_job.run.bind(rows.duplicate(),summary_generation),false,"Frame statistics")
 			summary_stats.submitted+=1; summary_stats.pending=1; summary_stats.peak_pending=1; summary_stats.closed=false
 			finish("profiler_summary_ms",began)
-		if last_summary.is_empty(): return {"enabled":true,"frames":0,"metrics":{},"worst_frame":{},"pending":true,"summary_policy":"worker","mode":mode,"control_serial":control_serial,"hitches":hitch_snapshot()}
-		return last_summary.merged({"hitches":hitch_snapshot()})
-	if Time.get_ticks_msec()-summary_at<500 and not last_summary.is_empty(): return last_summary.merged({"hitches":hitch_snapshot()})
+		return
+	if Time.get_ticks_msec()-summary_at<500 and not last_summary.is_empty(): return
 	var began:=begin(); summary_at=Time.get_ticks_msec()
 	var computed: Dictionary=SummaryJob.calculate(rows)
 	last_summary=describe_summary(computed,"main",summary_at)
 	finish("profiler_summary_ms",began)
+
+func snapshot() -> Dictionary:
+	refresh_summary()
+	if not enabled: return {"enabled":false}
+	if worker_statistics and last_summary.is_empty(): return {"enabled":true,"frames":0,"metrics":{},"worst_frame":{},"pending":true,"summary_policy":"worker","mode":mode,"control_serial":control_serial,"hitches":hitch_snapshot()}
 	return last_summary.merged({"hitches":hitch_snapshot()})
 func describe_summary(computed: Dictionary,policy: String,captured_at: int) -> Dictionary:
 	return {"enabled":true,"frames":computed.frames,"mode":mode,"control_serial":control_serial,"metrics":computed.metrics,"worst_frame":computed.worst_frame,"pending":false,"summary_policy":policy,"captured_at_ms":captured_at,"callback_owners":CALLBACKS,"pipeline_monitors":pipeline_monitors.keys(),"render_thread":render_thread_info.snapshot(),"scope":"Callback accounting covers instrumented main-thread owners, not complete engine internals. Child spans/self-time overlap. postdraw_ spans were recorded after the prior collection, belong to the next wall interval and may include asynchronous wall waits; never add them to callback CPU totals. Outside-callback time includes engine, rendering, physics, waits and scheduling; not an attribution to one of them. Pipeline counters are cumulative plus nonnegative per-frame deltas (first sample baseline zero); render counters are asynchronous. Worker summaries describe a completed captured window, not the current frame. Profiling has overhead; not clean FPS acceptance."}

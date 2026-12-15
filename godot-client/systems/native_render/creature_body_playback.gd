@@ -2,6 +2,7 @@ extends RefCounted
 # Transform-only owner for ordinary creature Parts. Scene materials, effects,
 # movement, attachments and skin dispatch remain with their existing owners.
 const Keys := preload("res://systems/native_render/clip_key_cache.gd")
+const PackedKeys := preload("res://systems/native_data/packed_animation_keys.gd")
 const Plan := preload("res://systems/native_data/model_control_plan.gd")
 const Runs := preload("res://systems/model_runs.gd")
 const NativeAnimation := preload("res://systems/model_native_animation.gd")
@@ -557,48 +558,142 @@ static func _valid_duration(value: Variant) -> bool:
 	return (value is int or value is float) and float(value) >= 0.0 and is_finite(Runs.f(float(value)))
 
 static func _append_keys(node: Dictionary, track: Dictionary, property: String) -> String:
+	if property == "quaternion" or property == "position":
+		var packed: Variant = _append_packed_transform(node, track, property)
+		if packed != null:
+			return packed
 	if not track.get("keys") is Array and not track.get("native_keys") is Dictionary:
 		return "Prepared transform track has no key storage."
 	var keys := Keys.keys(track)
-	if keys.is_empty():
+	var rows := keys.size()
+	if rows == 0:
 		return ""
-	var count: int = FIELD_WIDTHS[property]
+	var columns: int = FIELD_WIDTHS[property]
 	var original_width := 4 if property == "quaternion" else 3
 	var pool: PackedFloat32Array = node.values88
-	if pool.size() + keys.size() * (count + 1) > MAX_KEY_FLOATS:
-		return "Transform keys exceed native Part pool bounds."
 	var first_time := pool.size()
+	var first_value := first_time + rows
+	var end := first_value + rows * columns
+	if end > MAX_KEY_FLOATS:
+		return "Transform keys exceed native Part pool bounds."
+	pool.resize(end)
 	var previous_time := -1.0
-	for key: Dictionary in keys:
+	for row in rows:
+		var key: Dictionary = keys[row]
 		var at: Variant = key.get("time")
-		if not _valid_duration(at) or Runs.f(float(at)) < previous_time:
+		if not (at is int or at is float) or float(at) < 0.0:
 			return "Transform key times are invalid or unordered."
-		previous_time = Runs.f(float(at))
-		pool.append(previous_time)
+		var index := first_time + row
+		pool[index] = float(at)
+		var time := pool[index]
+		if not is_finite(time) or time < previous_time:
+			return "Transform key times are invalid or unordered."
+		previous_time = time
 
-	var first_value := pool.size()
-	for key: Dictionary in keys:
+	for row in rows:
+		var key: Dictionary = keys[row]
 		var value: Variant = key.get("value")
-		if not value is Array or value.size() != original_width or not value.all(_finite_number):
+		if not value is Array or value.size() != original_width:
 			return "Transform key has invalid coordinates."
+		for component: Variant in value:
+			if not (component is int or component is float):
+				return "Transform key has invalid coordinates."
+		var offset := first_value + row * columns
+		pool[offset] = value[0]
 		match property:
 			"position":
-				pool.append_array(PackedFloat32Array([value[0], -value[2], value[1]]))
+				pool[offset + 1] = -value[2]
+				pool[offset + 2] = value[1]
 			"quaternion":
 				# Key storage uses xyzw. The live Part seed above uses wxyz.
-				pool.append_array(PackedFloat32Array([value[0], -value[2], value[1], value[3]]))
+				pool[offset + 1] = -value[2]
+				pool[offset + 2] = value[1]
+				pool[offset + 3] = value[3]
 			"scale":
 				if value[0] != value[1] or value[0] != value[2]:
+					if not value.all(_finite_number):
+						return "Transform key has invalid coordinates."
 					return "Non-uniform authored scale requires a different pose owner."
-				pool.append(value[0])
+		for component in columns:
+			if not is_finite(pool[offset + component]):
+				return "Transform key has invalid coordinates."
+	_store_key_pool(node, pool, property, rows, first_time, first_value, columns)
+	return ""
+
+static func _store_key_pool(node: Dictionary, pool: PackedFloat32Array, property: String,
+		rows: int, first_time: int, first_value: int, columns: int) -> void:
 	node.controllers78.append({
-		"displacement0": FIELD_OFFSETS[property], "rows4": keys.size(),
-		"timeIndex6": first_time, "valueIndex8": first_value, "columnsA": count, "paddingB": 0,
+		"displacement0": FIELD_OFFSETS[property], "rows4": rows,
+		"timeIndex6": first_time, "valueIndex8": first_value, "columnsA": columns, "paddingB": 0,
 	})
 	node.controllerCount80 = node.controllers78.size()
 	node.values88 = pool
 	node.valueCount90 = pool.size()
+
+static func _append_packed_transform(node: Dictionary, track: Dictionary, property: String) -> Variant:
+	var rotation := property == "quaternion"
+	var columns := 4 if rotation else 3
+	var source_property := "orientation" if rotation else "position"
+	var data: Variant = track.get("native_keys")
+	if not data is Dictionary or track.get("property") != property \
+		or track.get("source_property") != source_property or int(data.get("components", 0)) != columns \
+		or data.get("bezier", false) or data.get("ascii_axis_angle", false):
+		return null
+	var values: Variant = data.get("values")
+	var times: Variant = data.get("time_values", values)
+	if not (values is PackedFloat32Array or values is PackedFloat64Array) \
+		or not (times is PackedFloat32Array or times is PackedFloat64Array):
+		return null
+	var rows := int(data.rows)
+	var first := int(data.first)
+	var time_offset := 0 if data.has("time_values") else int(data.times)
+	if rows <= 0 or first < 0 or time_offset < 0 or first + rows * columns > values.size() \
+		or time_offset + rows > times.size():
+		return null
+	var pool: PackedFloat32Array = node.values88
+	var first_time := pool.size()
+	var first_value := first_time + rows
+	var end := first_value + rows * columns
+	if end > MAX_KEY_FLOATS:
+		return "Transform keys exceed native Part pool bounds."
+	pool.resize(end)
+	var previous_time := -1.0
+	for row in rows:
+		var time := float(times[time_offset + row])
+		if time < 0.0:
+			return "Transform key times are invalid or unordered."
+		pool[first_time + row] = time
+		time = pool[first_time + row]
+		if not is_finite(time) or time < previous_time:
+			return "Transform key times are invalid or unordered."
+		previous_time = time
+	if rotation:
+		var normalize_authored := not bool(data.get("axis_angle_converted", false))
+		for row in rows:
+			var input := first + row * 4
+			var q := PackedKeys.client_quaternion(
+				float(values[input]), float(values[input + 1]), float(values[input + 2]),
+				float(values[input + 3]), normalize_authored)
+			if not q.is_finite():
+				return "Transform key has invalid coordinates."
+			var output := first_value + row * 4
+			pool[output] = q.x
+			pool[output + 1] = -q.z
+			pool[output + 2] = q.y
+			pool[output + 3] = q.w
+	else:
+		var position_scale := float(track.get("position_scale", 1.0))
+		for row in rows:
+			var input := first + row * 3
+			var output := first_value + row * 3
+			# Decoding to Godot axes and packing back to Part axes cancel.
+			for axis in 3:
+				pool[output + axis] = float(values[input + axis]) * position_scale
+				if not is_finite(pool[output + axis]):
+					return "Transform key has invalid coordinates."
+	_store_key_pool(node, pool, property, rows, first_time, first_value, columns)
 	return ""
+
 
 static func _finite_number(value: Variant) -> bool:
 	return (value is int or value is float) and is_finite(Runs.f(float(value)))

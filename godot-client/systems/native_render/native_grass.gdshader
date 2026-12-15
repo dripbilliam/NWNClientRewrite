@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_always, fog_disabled;
 
+#include "res://systems/native_render/native_grass_deformation.gdshaderinc"
+#include "res://systems/native_render/cx_fog_surface.gdshaderinc"
+
 uniform sampler2D grass_atlas : repeat_enable, filter_linear_mipmap;
 uniform sampler2D light_rows : repeat_disable, filter_nearest;
 uniform sampler2D stock_scene : repeat_disable, filter_nearest;
@@ -27,6 +30,7 @@ vec3 apply_color_space(vec3 color) {
 }
 
 void vertex() {
+	VERTEX = grass_deform(VERTEX, CUSTOM0, UV2);
 	vec3 view_position = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 ambient = area_ambient;
 	vec3 diffuse = area_diffuse;
@@ -88,6 +92,7 @@ void fragment() {
 	vec3 display_value = sign(value) * pow(abs(value), vec3(1.0 / gamma_exponent));
 	vec3 fog = stock_scene_available ? texelFetch(stock_scene, ivec2(1, 2), 0).rgb : fog_color;
 	vec3 display_color = mix(display_value, fog, clamp(distance_fog, 0.0, 1.0));
+	if (nwn_vfog.x > 0.0) display_color = CxFogDisplay(display_value, CxVFogAt(SCREEN_UV, -VERTEX.z));
 	ALBEDO = stock_scene_available && !OUTPUT_IS_SRGB ? apply_color_space(display_color) : display_color;
 	ALPHA = opacity;
 }

@@ -1,6 +1,7 @@
 extends "res://systems/draggable_panel.gd"
 
 signal login_profiles_requested
+signal licences_visibility_changed
 
 const Layout = preload("res://systems/native_data/stock_options_layout.gd")
 const ClientOptions = preload("res://systems/native_render_settings.gd")
@@ -15,9 +16,10 @@ const ADVANCED_GROUPS := ["advanced_game", "advanced_ruleset", "advanced_logging
 	"advanced_lighting", "advanced_multiplayer", "advanced_vault"]
 const CAPABILITY_EDITORS := ["stock_tracy_enabled", "stock_tracy_port", "stock_threaded_timers", "stock_threaded_timers_resolution",
 	"second_story_mode", "stock_environment_shadows", "creature_shadow_detail", "stock_shadow_light_limit", "stock_cast_all_shadow_types",
-	"stock_shiny_water", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
-	"exposure", "tone_mapping_mode", "weather_surfaces_enabled", "weather_surfaces_low_cost",
-	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance"]
+	"stock_shiny_water", "water_wave_quality", "water_reflection_quality", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
+	"exposure", "tone_mapping_mode", "scene_render_scale_percent", "scene_upscaler", "weather_surfaces_enabled", "weather_surfaces_low_cost",
+	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance", "volumetric_lighting_quality", "volumetric_lamp_glow",
+	"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights"]
 const UNAVAILABLE_TINT := Color(0.63, 0.63, 0.63)
 
 var preferences: ClientOptions
@@ -39,6 +41,7 @@ var saved_player_name := ""
 var cancel_waiting := false
 var window_rollback_started := false
 var licences: Licences
+var _active_dropdown: PopupMenu
 var defaults: Dictionary
 var text_fields: Array[String]=[]
 
@@ -53,6 +56,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	preferences = owner
 	preload("res://systems/native_tooltip_router.gd").acquire(get_viewport()).enable_plain_tooltips()
 	defaults=Layout.DEFAULTS.duplicate()
+	defaults.stock_shadow_light_limit = preferences.shadow_light_limit_default
 	var viewport_size := get_viewport_rect().size
 	var initial := (viewport_size - fitted_size(viewport_size)) * 0.5
 	configure("Game Options", "native-stock-options", initial, layout_path)
@@ -60,20 +64,33 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	var built := MenuBuilder.build(content, Layout.definition(pages))
 	assert(str(built.error).is_empty(), str(built.error))
 	controls = built.nodes
-	for field in ["weather_surfaces_enabled", "weather_surfaces_low_cost", "atmosphere_enabled", "atmosphere_density",
-			"atmosphere_torch_dust_density", "atmosphere_distance"]:
+	for editor: Range in [controls.stock_shadow_light_limit, controls.stock_shadow_light_limit_slider]:
+		editor.min_value = preferences.shadow_light_limit_min
+		editor.max_value = preferences.shadow_light_limit_max
+	var world_visual_fields := ["weather_surfaces_enabled", "weather_surfaces_low_cost", "atmosphere_enabled", "atmosphere_density",
+		"atmosphere_torch_dust_density", "atmosphere_distance", "volumetric_lighting_quality", "volumetric_lamp_glow",
+		"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights",
+		"scene_render_scale_percent", "scene_upscaler", "water_wave_quality", "water_reflection_quality"]
+	world_visual_fields.append_array(ClientOptions.ShadowTuning.ROWS.keys())
+	for field: String in world_visual_fields:
 		for suffix: String in ["", "_status", "_reset"]:
 			controls[field + suffix] = preferences.client_option_nodes[field + suffix]
 		if preferences.client_option_nodes.has(field + "_slider"):
 			controls[field + "_slider"] = preferences.client_option_nodes[field + "_slider"]
 	controls.exposure.suffix = "×"
 	controls.atmosphere_distance.suffix = "m"
+	controls.grass_density_scale.suffix = "×"
+	controls.grass_wind_scale.suffix = "×"
+	controls.stock_grass_distance.suffix = "m"
 	controls.host_pvp_mode.select(1)
 	controls.client_options.get_child(0).free()
 	preferences.content.reparent(controls.client_options, false)
 	var debug_sections: VBoxContainer = preferences.client_option_nodes.debug
 	debug_sections.get_child(0).free()
 	debug_sections.reparent(controls.debug_page, false)
+	for choice: OptionButton in find_children("*", "OptionButton", true, false):
+		var popup := choice.get_popup()
+		popup.visibility_changed.connect(_dropdown_visibility_changed.bind(popup))
 	for page in pages:
 		var rows: Array = []
 		collect_search_rows(page, rows)
@@ -94,6 +111,8 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"gamma": preferences.set_gamma,
 		"exposure": preferences.set_exposure,
 		"tone_mapping_mode": preferences.set_tone_mapping_mode,
+		"scene_render_scale_percent": preferences.set_scene_render_scale_percent,
+		"scene_upscaler": preferences.set_scene_upscaler,
 		"tooltip_delay": func(usec: float): preferences.set_tooltip_delay_usec(roundi(usec)),
 		"tooltip_doubletap": preferences.set_tooltip_doubletap,
 		"ui_scale_unconstrained": preferences.set_ui_scale_unconstrained,
@@ -109,15 +128,25 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"shader_quality": preferences.set_shader_quality,
 		"high_quality_visuals": preferences.set_high_quality_visuals,
 		"stock_shiny_water": preferences.set_stock_shiny_water,
+		"water_wave_quality": preferences.set_water_wave_quality,
+		"water_reflection_quality": preferences.set_water_reflection_quality,
 		"weather_surfaces_enabled": preferences.set_weather_surfaces_enabled,
 		"weather_surfaces_low_cost": preferences.set_weather_surfaces_low_cost,
 		"atmosphere_enabled": preferences.set_atmosphere_enabled,
 		"atmosphere_density": preferences.set_atmosphere_density,
 		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,
 		"atmosphere_distance": preferences.set_atmosphere_distance,
+		"volumetric_lighting_quality": preferences.set_volumetric_lighting_quality,
+		"volumetric_lamp_glow": preferences.set_volumetric_lamp_glow,
 		"stock_grass_mode": preferences.set_stock_grass_mode,
-		"stock_grass_distance": preferences.set_stock_grass_distance,
+		"stock_grass_distance": func(metres: float): preferences.set_stock_grass_distance(metres * metres),
 		"stock_grass_sorted": preferences.set_stock_grass_sorted,
+		"grass_density_scale": preferences.set_grass_density_scale,
+		"grass_wind_scale": preferences.set_grass_wind_scale,
+		"grass_character_parting": preferences.set_grass_character_parting,
+		"flexible_mesh_wind_enabled": preferences.set_flexible_mesh_wind_enabled,
+		"material_detail": preferences.set_material_detail,
+		"focused_fixture_lights": preferences.set_focused_fixture_lights,
 		"creature_environment_mapping": preferences.set_creature_environment_mapping,
 		"creature_wind": preferences.set_creature_wind_mode,
 		"facelifts_mode": preferences.set_facelifts_mode,
@@ -198,6 +227,12 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	for field: String in Layout.LightPolicy.CURVE_OPTIONS:
 		defaults[field] = Layout.LightPolicy.clean_curve_value(field,null)
 		setters[field] = preferences.set_enhanced_light_curve_value.bind(field)
+	for field: String in ClientOptions.ShadowTuning.ROWS:
+		var row: Dictionary = ClientOptions.ShadowTuning.ROWS[field]
+		defaults[field] = row.default
+		setters[field] = preferences.set_shadow_tuning_value.bind(field)
+		if row.has("unit"):
+			controls[field].suffix = row.unit
 	for field: String in ClientOptions.SELF_CAST_OPTIONS:
 		setters[field]=preferences.set_self_cast_confirmation.bind(field)
 	for role: String in Layout.HighlightPalette.DEFAULTS:
@@ -247,7 +282,8 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		var slider: HSlider = controls.get(field + "_slider")
 		if slider != null:
 			slider.value_changed.connect(setter)
-		controls[field + "_reset"].pressed.connect(setter.bind(defaults[field]))
+		var reset_value: Variant = sqrt(defaults[field]) if field == "stock_grass_distance" else defaults[field]
+		controls[field + "_reset"].pressed.connect(setter.bind(reset_value))
 	preferences.stock_values_changed.connect(refresh_values)
 	controls.player_name.max_length = 32
 	controls.player_name.text_changed.connect(refresh_player_name)
@@ -263,6 +299,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 	visibility_changed.connect(func():
 		if not visible and is_instance_valid(preferences):
 			if is_instance_valid(licences): licences.hide()
+			if is_instance_valid(_active_dropdown): _active_dropdown.hide()
 			identity_serial += 1
 			identity_loading = false
 			identity_saving = false
@@ -518,18 +555,42 @@ func open_licences() -> void:
 	if not is_instance_valid(licences):
 		licences = Licences.new()
 		add_child(licences)
+		licences.visibility_changed.connect(licences_visibility_changed.emit)
 	licences.theme = theme
 	licences.show_licences()
+
+func _dropdown_visibility_changed(popup: PopupMenu) -> void:
+	if popup.visible:
+		_active_dropdown = popup
+	elif _active_dropdown == popup:
+		_active_dropdown = null
 
 func escape() -> bool:
 	if licences_open():
 		licences.hide()
-	else:
+	elif is_instance_valid(_active_dropdown):
+		_active_dropdown.hide()
+	elif not preferences.nearby_options.cancel_capture() and not preferences.target_options.cancel_capture():
 		request_cancel()
 	return true
 
 func licences_open() -> bool:
 	return is_instance_valid(licences) and licences.is_visible_in_tree()
+
+func captures_gameplay_input() -> bool:
+	return is_visible_in_tree() and (is_instance_valid(_active_dropdown) \
+		or preferences.nearby_options.is_capturing() or preferences.target_options.is_capturing())
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or preferences.block_gameplay_input_in_options:
+		return
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+		return
+	if dragging or licences_open() or captures_gameplay_input() or get_global_rect().has_point(event.position):
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if is_instance_valid(focus) and is_ancestor_of(focus):
+		focus.release_focus()
 
 func open() -> void:
 	if visible:
@@ -572,6 +633,14 @@ func refresh_values() -> void:
 	var values := preferences.stock_values()
 	var originals := preferences.stock_edit_originals
 	refresh_graphics_presets()
+	var scene_scale_reason := preferences.scene_render_scale_unavailable_reason
+	for field: String in ["scene_render_scale_percent", "scene_upscaler"]:
+		controls[field].disabled = not scene_scale_reason.is_empty()
+		controls[field + "_reset"].disabled = not scene_scale_reason.is_empty()
+		controls[field].tooltip_text = scene_scale_reason
+	if scene_scale_reason.is_empty():
+		controls.scene_render_scale_percent.tooltip_text = "Changes the 3D scene resolution. The interface stays at display resolution."
+		controls.scene_upscaler.tooltip_text = "Sets the reconstruction filter below 100%."
 	var tone_mapping_available := preferences.tone_mapping_available
 	var unavailable_tone_mapping := "Requires a compatible Forward+ world output."
 	controls.exposure.editable = tone_mapping_available
@@ -699,9 +768,24 @@ func refresh_values() -> void:
 	controls.stock_shadow_light_limit.editable = shadow_limit_available
 	controls.stock_shadow_light_limit_slider.editable = shadow_limit_available
 	controls.stock_shadow_light_limit_reset.disabled = not shadow_limit_available
-	var shadow_limit_help := "" if shadow_limit_available else "Requires the stock shadow renderer."
+	var shadow_limit_help := "" if shadow_limit_available else "Requires a supported shadow renderer."
+	if preferences.shadow_light_limit_overridden:
+		shadow_limit_help = "A launch override controls the number of shadow-casting lights."
 	controls.stock_shadow_light_limit.tooltip_text = shadow_limit_help
 	controls.stock_shadow_light_limit_slider.tooltip_text = shadow_limit_help
+	var shadow_tuning_available := preferences.forward_plus_point_shadow_control
+	for field: String in ClientOptions.ShadowTuning.ROWS:
+		var editor: Control = controls[field]
+		controls[field + "_reset"].disabled = not shadow_tuning_available
+		if editor is OptionButton:
+			editor.disabled = not shadow_tuning_available
+		else:
+			editor.editable = shadow_tuning_available
+			controls[field + "_slider"].editable = shadow_tuning_available
+		editor.tooltip_text = (
+			"Requires Forward+ scene shadows." if not shadow_tuning_available else
+			"Zero uses the light's original range." if field == "shadow_point_distance" else
+			"Source radius in metres. Larger values soften the shadow farther from its caster." if field == "shadow_point_size" else "")
 	var detail_available := preferences.stock_creature_shadow_detail_available()
 	controls.creature_shadow_detail.disabled = not detail_available
 	controls.creature_shadow_detail_reset.disabled = not detail_available
@@ -727,11 +811,21 @@ func refresh_values() -> void:
 	controls.stock_shiny_water_reset.disabled = not water_available
 	var water_help := ""
 	if not water_available:
-		water_help = ("Shiny Water at 8× MSAA is unavailable with the current renderer and graphics adapter." if values.msaa_samples == 8
-			else "Requires the managed native water renderer and packaged scene clock.")
+		water_help = ("Shiny Water is unavailable with the current MSAA level and renderer." if values.msaa_samples > 0
+			else "Requires compatible native water materials and the packaged scene clock.")
 	elif not preferences.stock_shiny_water_receiver_ready:
 		water_help = "Applies when the active area has compatible water rendering."
 	controls.stock_shiny_water.tooltip_text = water_help
+	var water_quality_editable := water_available and preferences.stock_shiny_water
+	var water_detail_help := "Choose a detail level to enable enhanced water on supported areas."
+	if not water_available:
+		water_detail_help = water_help
+	elif not preferences.stock_shiny_water:
+		water_detail_help = "Enable Shiny Water to change water detail."
+	for field: String in ["water_wave_quality", "water_reflection_quality"]:
+		controls[field].disabled = not water_quality_editable
+		controls[field + "_reset"].disabled = not water_quality_editable
+		controls[field].tooltip_text = water_detail_help
 	var weather_surfaces_available := preferences.weather_surfaces_available
 	controls.weather_surfaces_enabled.disabled = not weather_surfaces_available
 	controls.weather_surfaces_enabled_reset.disabled = not weather_surfaces_available
@@ -748,14 +842,72 @@ func refresh_values() -> void:
 	else:
 		controls.weather_surfaces_low_cost.tooltip_text = "Use simpler shelter filtering and skip rain splashes and puddle ripples."
 	refresh_atmosphere_controls()
+	var volumetric_available := preferences.volumetric_lighting_available
+	controls.volumetric_lighting_quality.disabled = not volumetric_available
+	controls.volumetric_lighting_quality_reset.disabled = not volumetric_available
+	controls.volumetric_lighting_quality.tooltip_text = (
+		"Adds light shafts and lit haze shaped by scene shadows. Higher quality shows finer detail and uses more GPU time."
+		if volumetric_available else "Requires the Forward+ volumetric lighting renderer.")
+	var glow_editable := volumetric_available and preferences.volumetric_lighting_quality > 0
+	var glow_help := "Controls how brightly local lights illuminate the fog."
+	if not volumetric_available:
+		glow_help = "Requires the Forward+ volumetric lighting renderer."
+	elif not glow_editable:
+		glow_help = "Enable Shadowed volumetric lighting to change this setting."
+	var glow_editor: SpinBox = controls.volumetric_lamp_glow
+	var glow_slider: HSlider = controls.volumetric_lamp_glow_slider
+	glow_editor.editable = glow_editable
+	glow_editor.tooltip_text = glow_help
+	glow_editor.get_line_edit().tooltip_text = glow_help
+	glow_slider.editable = glow_editable
+	glow_slider.tooltip_text = glow_help
+	controls.volumetric_lamp_glow_reset.disabled = not glow_editable
+	controls.focused_fixture_lights.disabled = not preferences.focused_fixture_lights_available
+	controls.focused_fixture_lights_reset.disabled = not preferences.focused_fixture_lights_available
+	controls.focused_fixture_lights.tooltip_text = (
+		"Concentrates light from bright placed torches, lamps, and carried lights."
+		if preferences.focused_fixture_lights_available else "Requires compatible Forward+ model lighting.")
+	controls.material_detail.disabled = not preferences.material_detail_available
+	controls.material_detail_reset.disabled = not preferences.material_detail_available
+	controls.material_detail.tooltip_text = (
+		"Materials uses authored surface maps. Local reflections adds diffuse and reflective light from nearby scenery. Screen-space reflections also traces reflections of surfaces visible to the camera."
+		if preferences.material_detail_available else "Requires compatible Forward+ model lighting.")
 	var grass_available := preferences.stock_grass_available
 	for field in ["stock_grass_mode", "stock_grass_sorted", "stock_grass_distance"]:
 		controls[field + "_reset"].disabled = not grass_available
 		controls[field].tooltip_text = "" if grass_available else "Requires the native grass renderer and a compatible area view."
 	controls.stock_grass_mode.disabled = not grass_available
-	controls.stock_grass_sorted.disabled = not grass_available
+	var exact_grass_sort := grass_available and ClientOptions.StockGrassDraw.exact_sort_available()
+	controls.stock_grass_sorted.disabled = not exact_grass_sort
+	controls.stock_grass_sorted_reset.disabled = not exact_grass_sort
+	if grass_available and not exact_grass_sort:
+		controls.stock_grass_sorted.tooltip_text = "This renderer sorts grass by patch. Exact blade ordering is unavailable."
 	controls.stock_grass_distance.editable = grass_available
 	controls.stock_grass_distance_slider.editable = grass_available
+	if grass_available:
+		controls.stock_grass_distance.tooltip_text = "Distance from the camera where authored grass fades out."
+	var grass_help := {
+		"grass_density_scale": "Scales the area’s authored grass density. Zero hides grass.",
+		"grass_wind_scale": "Scales grass movement from the area’s wind. Zero holds grass still.",
+		"grass_character_parting": "Grass bends around nearby characters without affecting movement."
+	}
+	for field: String in grass_help:
+		var editor: Control = controls[field]
+		var explanation: String = grass_help[field] if grass_available else "Requires a compatible native grass view."
+		editor.tooltip_text = explanation
+		controls[field + "_reset"].disabled = not grass_available
+		if editor is SpinBox:
+			editor.editable = grass_available
+			editor.get_line_edit().tooltip_text = explanation
+			controls[field + "_slider"].editable = grass_available
+			controls[field + "_slider"].tooltip_text = explanation
+		else:
+			editor.disabled = not grass_available
+	controls.flexible_mesh_wind_enabled.disabled = not preferences.flexible_mesh_wind_available
+	controls.flexible_mesh_wind_enabled_reset.disabled = not preferences.flexible_mesh_wind_available
+	controls.flexible_mesh_wind_enabled.tooltip_text = (
+		"Moves compatible foliage, cloth, and hair in the area wind."
+		if preferences.flexible_mesh_wind_available else "Requires compatible Forward+ model rendering and native scene wind.")
 	controls.shader_quality.disabled = not preferences.shader_quality_editable
 	controls.shader_quality_reset.disabled = controls.shader_quality.disabled
 	var quality_status := "Applies to supported terrain materials."
@@ -825,6 +977,7 @@ func refresh_values() -> void:
 		if not controls.has(field) or not defaults.has(field): continue
 		var editor: Control = controls[field]
 		var value: Variant = values[field]
+		var display_value: Variant = sqrt(value) if field == "stock_grass_distance" else value
 		if editor is OptionButton:
 			var choices: Array = Layout.Postprocess.ROWS.get(field, {}).get("choices", [])
 			editor.select(editor.get_item_index(int(value)) if choices.is_empty() else choices.find(value))
@@ -834,10 +987,10 @@ func refresh_values() -> void:
 			if not editor.has_meta("applied_value") or str(editor.get_meta("applied_value")) != str(value):
 				reflect_color_editor(field, str(value))
 		else:
-			editor.set_value_no_signal(value)
+			editor.set_value_no_signal(display_value)
 		var slider: HSlider = controls.get(field + "_slider")
 		if slider != null:
-			slider.set_value_no_signal(value)
+			slider.set_value_no_signal(display_value)
 		var pending: bool = value != originals.get(field, value)
 		var custom: bool = value != defaults[field]
 		var refused: bool = field == "resource_memory_fraction" and memory_refused
@@ -848,7 +1001,7 @@ func refresh_values() -> void:
 		if custom: explanations.append("Value differs from default.")
 		if refused: explanations.append(memory_hint)
 		marker.tooltip_text = "\n".join(explanations)
-	for field: String in CAPABILITY_EDITORS:
+	for field: String in CAPABILITY_EDITORS + ClientOptions.ShadowTuning.ROWS.keys():
 		var editor: Control = controls[field]
 		var unavailable: bool = not editor.editable if editor is SpinBox else editor.disabled
 		editor.get_parent().modulate = UNAVAILABLE_TINT if unavailable else Color.WHITE
@@ -1042,6 +1195,18 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 		if id == "weather_surfaces_low_cost": fields.append("weather quality rain snow puddles performance")
 		if id == "atmosphere_enabled": fields.append("atmosphere haze mist dust motes pollen airborne particles")
 		if id == "atmosphere_torch_dust_density": fields.append("indoor torch lamp light dust motes airborne particles")
+		if id == "focused_fixture_lights": fields.append("point lighting torch brazier lamp attenuation falloff")
+		if id == "volumetric_lighting_quality": fields.append("volumetric fog light shafts god rays shadowed haze")
+		if id == "volumetric_lamp_glow": fields.append("volumetric fog lights lamps halo haze")
+		if id == "material_detail": fields.append("roughness metallic emissive occlusion local reflections screen space reflections environment probe")
+		match id:
+			"scene_render_scale_percent": fields.append("graphics.upscaling.render-scale-percent")
+			"scene_upscaler": fields.append("graphics.upscaling.mode fsr")
+			"water_wave_quality": fields.append("graphics.water.wave-quality")
+			"water_reflection_quality": fields.append("graphics.water.reflection-quality")
+		var shadow_field := id.trim_suffix("_slider")
+		if ClientOptions.ShadowTuning.ROWS.has(shadow_field):
+			fields.append("graphics.shadows." + str(ClientOptions.ShadowTuning.ROWS[shadow_field].key))
 		for caption in captions:
 			fields.append(caption.text.to_lower())
 		var row := {"id": id, "control": child, "fields": fields, "captions": captions,

@@ -42,7 +42,7 @@ func configure(arguments: PackedStringArray,host_request: Dictionary={}) -> bool
 			if resolved[dependency].value!=definitions[name].requires[dependency]:errors.append("Native feature --"+name+" requires --"+dependency+"="+str(definitions[name].requires[dependency]))
 	capabilities.light_input_registry=LightInputs.probe()
 	capabilities.classes={}
-	for class_name_value: String in ["NwnBuiltinLightInputRegistry","NwnParticleSceneSnapshot","NwnParticlePoseLease","NwnParticleEligibilityLease","NwnFrameProbe","NwnParticleSceneBoundary","NwnRigSkinPublisher","NwnFramePacing"]:
+	for class_name_value: String in ["NwnBuiltinLightInputRegistry","NwnParticleSceneSnapshot","NwnParticlePoseLease","NwnParticleEligibilityLease","NwnFrameProbe","NwnParticleSceneBoundary","NwnRigSkinPublisher","NwnFramePacing","NwnParticleShadowAtlas"]:
 		var present:=ClassDB.class_exists(class_name_value)
 		var methods: Dictionary={}
 		if present:

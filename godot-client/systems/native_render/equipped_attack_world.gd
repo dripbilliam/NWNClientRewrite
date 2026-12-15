@@ -15,20 +15,41 @@ func configure(owner) -> void:
 	var owner_script: Variant = owner.get_script() if owner is Object else null
 	_canonical_pose_observation = owner_script is Script and owner_script.resource_path == "res://systems/native_render/effect_world.gd"
 	if is_instance_valid(combat): combat.engine.presentation_event.connect(combat_event)
-func detail(object: Dictionary,host) -> Dictionary:
-	for entry in object.get("appearance",{}).get("equipment",[]):
-		if int(entry.get("slot",0))!=16 or entry.get("item",{}).is_empty(): continue
-		var definitions: Variant=host.get("equipment_visuals"); var definition: Dictionary=definitions.get(16,{}) if definitions is Dictionary else {}
-		if definition.is_empty(): return {"pending":true}
-		return {"pending":false,"definition":definition,"signature":[int(entry.get("id",-1)),int(definition.baseItem),str(definition.itemClass),int(definition.itemFlag2a8)]}
-	return {}
+func _held_weapon_entry(object: Dictionary) -> Variant:
+	for entry in object.get("appearance", {}).get("equipment", []):
+		if int(entry.get("slot", 0)) == 16 and not entry.get("item", {}).is_empty():
+			return entry
+	return null
+
+func _held_weapon_definition(host: Node3D) -> Dictionary:
+	var definitions: Variant = host.get("equipment_visuals")
+	return definitions.get(16, {}) if definitions is Dictionary else {}
+
+func _weapon_signature(entry: Dictionary, definition: Dictionary) -> Array:
+	return [int(entry.get("id", -1)), int(definition.baseItem), str(definition.itemClass), int(definition.itemFlag2a8)]
+
+func _matches_weapon(signature: Array, entry: Dictionary, definition: Dictionary) -> bool:
+	return (not definition.is_empty()
+		and signature[0] == int(entry.get("id", -1))
+		and signature[1] == int(definition.baseItem)
+		and signature[2] == str(definition.itemClass)
+		and signature[3] == int(definition.itemFlag2a8))
+
 func ready(id: int,object: Variant,host) -> bool:
 	return object is Dictionary and is_instance_valid(host) and not host.retired and manager.world.desired.has(id) and str(manager.world.installed.get(id,""))==str(manager.world.desired[id].key)
+
+func _matches_owner(record: Dictionary, lifetime: int, binding: int) -> bool:
+	return int(record.lifetime) == lifetime and int(record.binding) == binding
+
 func valid(record: Dictionary) -> bool:
-	var object: Variant=manager.object(int(record.id)); var host=manager.host(int(record.id))
-	if not ready(int(record.id),object,host) or int(object.get("nativeLifetime",0))!=int(record.lifetime) or host.get_instance_id()!=int(record.binding): return false
-	var next:=detail(object,host)
-	return not next.is_empty() and not next.get("pending",false) and next.signature==record.signature
+	var id := int(record.id)
+	var object: Variant = manager.object(id)
+	var host: Node3D = manager.host(id)
+	if not ready(id, object, host) or not _matches_owner(record, int(object.get("nativeLifetime", 0)), host.get_instance_id()):
+		return false
+	var entry: Variant = _held_weapon_entry(object)
+	return entry != null and _matches_weapon(record.signature, entry, _held_weapon_definition(host))
+
 func observe(object: Dictionary) -> void:
 	if closed: return
 	var id:=int(object.id)
@@ -39,19 +60,32 @@ func observe(object: Dictionary) -> void:
 		if appearance is Dictionary:
 			var equipment: Variant = appearance.get("equipment", [])
 			if equipment is Array and equipment.is_empty(): return
-	var host=manager.host(id)
-	if not ready(id,object,host): return
-	var info:=detail(object,host)
-	if info.is_empty() or info.get("pending",false):
+	var host: Node3D = manager.host(id)
+	if not ready(id, object, host): return
+	var entry: Variant = _held_weapon_entry(object)
+	var definition := _held_weapon_definition(host) if entry != null else {}
+	if definition.is_empty():
 		if records.has(id): forget(id)
-		warm.erase(id); return
-	var signature: Array=[int(object.get("nativeLifetime",0)),host.get_instance_id(),info.signature]
-	if warm.get(id,[])==signature: return
-	warm[id]=signature
-	if records.has(id) and not valid(records[id]): forget(id)
-	if int(info.definition.modelType)==2:
-		var resource:=State.resource(str(info.definition.itemClass))
-		if not resource.is_empty() and manager.world.catalog.has_resource(resource,2002): manager.ensure_models({resource:true})
+		warm.erase(id)
+		return
+	var lifetime := int(object.get("nativeLifetime", 0))
+	var binding := host.get_instance_id()
+	var prior: Variant = warm.get(id)
+	if prior != null and prior[0] == lifetime and prior[1] == binding and _matches_weapon(prior[2], entry, definition):
+		return
+	warm[id] = [lifetime, binding, _weapon_signature(entry, definition)]
+	if records.has(id):
+		var record: Dictionary = records[id]
+		# The pose observer normally holds the current World row. If an
+		# alternate caller holds another row, validate against the current one.
+		var matches := (_matches_owner(record, lifetime, binding) and _matches_weapon(record.signature, entry, definition)) \
+			if is_same(object, manager.object(id)) else valid(record)
+		if not matches: forget(id)
+	if int(definition.modelType) == 2:
+		var resource := State.resource(str(definition.itemClass))
+		if not resource.is_empty() and manager.world.catalog.has_resource(resource, 2002):
+			manager.ensure_models({resource: true})
+
 func event(kind: String,id: int,extra: Dictionary={}) -> void:
 	if history.size()>=128: history.pop_front()
 	var value:={"kind":kind,"actor":id}; value.merge(extra); history.append(value)
@@ -59,14 +93,27 @@ func combat_event(value: Dictionary) -> void:
 	if closed or value.kind not in ["weapon-start","weapon-end"]: return
 	var id:=int(value.id); var object: Variant=manager.object(id); var host=manager.host(id)
 	if not ready(id,object,host): stats.stale+=1; return
-	var info:=detail(object,host)
-	if info.is_empty():
+	var entry: Variant = _held_weapon_entry(object)
+	if entry == null:
 		if records.has(id): forget(id)
 		return
-	stats.events+=1
-	if info.get("pending",false): stats.deferred+=1; manager.diagnose("weapon.equipped-definition-unavailable","Native held-model base-item metadata is not ready",id); return
-	if records.has(id) and not valid(records[id]): forget(id); stats.stale+=1
-	if not records.has(id): records[id]={"id":id,"lifetime":int(object.get("nativeLifetime",0)),"binding":host.get_instance_id(),"host":weakref(host),"signature":info.signature.duplicate(true),"definition":info.definition.duplicate(true),"state":{"enabled":0,"attackType":0},"wanted":false,"pending":false,"model":null}
+	stats.events += 1
+	var definition := _held_weapon_definition(host)
+	if definition.is_empty():
+		stats.deferred += 1
+		manager.diagnose("weapon.equipped-definition-unavailable", "Native held-model base-item metadata is not ready", id)
+		return
+	var lifetime := int(object.get("nativeLifetime", 0))
+	var binding: int = host.get_instance_id()
+	if records.has(id):
+		var previous: Dictionary = records[id]
+		if not _matches_owner(previous, lifetime, binding) or not _matches_weapon(previous.signature, entry, definition):
+			forget(id)
+			stats.stale += 1
+	if not records.has(id):
+		records[id] = {"id": id, "lifetime": lifetime, "binding": binding, "host": weakref(host),
+			"signature": _weapon_signature(entry, definition), "definition": definition.duplicate(true),
+			"state": {"enabled": 0, "attackType": 0}, "wanted": false, "pending": false, "model": null}
 	var record: Dictionary=records[id]
 	if not record.has("colour_listener"):
 		record.colour_listener=func(slot,scope,rgb):

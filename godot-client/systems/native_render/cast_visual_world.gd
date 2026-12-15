@@ -106,13 +106,13 @@ func forget(id: int) -> void:
 	State.clear(r.visuals,"conjure",p); State.clear(r.visuals,"cast",p)
 	# Repeated release may overwrite a physical slot; scope teardown owns all
 	# private handles, including any no-longer-slotted pending allocation.
-	for h in handles.values().duplicate():
+	for h in handles.values():
 		if int(h.actor)==id: destroy_handle(h)
 	records.erase(id)
 	cast_states.erase(id)
 func pump() -> void:
 	var installed:=0
-	for h in handles.values().duplicate():
+	for h in handles.values():
 		if not is_instance_valid(h.model):
 			if installed>=2 or not manager.ensure_models({h.resource:true}): continue
 			var bundle: Dictionary=manager.bundles[h.resource]
@@ -133,6 +133,7 @@ func pump() -> void:
 		bind(h)
 func advance() -> void:
 	if closed or manager.projectiles.table.is_empty(): return
+	if cast_states.is_empty() and releases.is_empty() and records.is_empty() and handles.is_empty(): return
 	var now:=Time.get_ticks_msec(); var waiting: Array=[]
 	for id in cast_states.keys():
 		var state: Dictionary=cast_states[id]; var object: Variant=manager.object(int(id))
@@ -165,5 +166,5 @@ func close() -> void:
 	if closed: return
 	closed=true
 	for id in records.keys(): forget(int(id))
-	for h in handles.values().duplicate(): destroy_handle(h)
+	for h in handles.values(): destroy_handle(h)
 	releases.clear(); cast_states.clear(); manager=null

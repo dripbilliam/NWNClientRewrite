@@ -178,6 +178,7 @@ var captures: Array[CompositorEffect]=[]
 var moving_views: Array[SubViewport]=[]
 var moving_cameras: Array[Camera3D]=[]
 var moving_captures: Array[CompositorEffect]=[]
+var moving_requested_draw_frames := PackedInt64Array()
 var empty_fits: Array[CompositorEffect]=[]
 var centres: Array[Vector3]=[]
 var direction:=Vector3.ZERO
@@ -323,6 +324,7 @@ func _add_view(radius: float,layer: int) -> void:
 		moving_views.append(viewport)
 		moving_cameras.append(camera)
 		moving_captures.append(capture)
+		moving_requested_draw_frames.append(-1)
 
 func update(focus: Vector3,fall: Vector3) -> Array[CompositorEffect]:
 	var phase:=Profile.begin() if shadows_only else 0
@@ -396,11 +398,17 @@ func _take_moving_bakes(frame: int, bake_mask: int, changed: bool) -> int:
 	return mask
 
 func _schedule_moving_capture(index: int, pose: Transform3D) -> void:
-	var camera:=moving_cameras[index]
-	# Caster motion generally leaves the fit camera unchanged.
-	if camera.global_transform!=pose or camera.is_physics_interpolated_and_enabled():
-		camera.global_transform=pose
-	moving_views[index].render_target_update_mode=SubViewport.UPDATE_ONCE
+	var draw_frame := Engine.get_frames_drawn()
+	var already_requested := moving_requested_draw_frames[index] == draw_frame
+	var camera := moving_cameras[index]
+	if camera.global_transform != pose or (not already_requested and camera.is_physics_interpolated_and_enabled()):
+		camera.global_transform = pose
+	if already_requested:
+		return
+	# The viewport consumes ONCE on its render-server side. Both updates
+	# before this draw share a request and the flushed caster transforms.
+	RenderingServer.viewport_set_update_mode(moving_views[index].get_viewport_rid(), RenderingServer.VIEWPORT_UPDATE_ONCE)
+	moving_requested_draw_frames[index] = draw_frame
 
 func static_fits() -> Array[CompositorEffect]:
 	return captures if not renderables.is_empty() else empty_fits
@@ -421,7 +429,7 @@ func flush_observed_movers() -> bool:
 			var up:=Vector3.RIGHT if absf(direction.dot(Vector3.UP))>0.99 else Vector3.UP
 			var basis:=Basis.looking_at(direction,up)
 			for i in radii.size():
-				if mask&(1<<i) and moving_views[i].render_target_update_mode!=SubViewport.UPDATE_ONCE:
+				if mask&(1<<i):
 					_schedule_moving_capture(i,Transform3D(basis,centres[i]-direction*(radii[i]*2.0)))
 	return was_active!=moving_active
 

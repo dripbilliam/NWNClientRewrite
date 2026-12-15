@@ -6,6 +6,7 @@ const Query=preload("res://systems/native_data/visual_definition.gd")
 const Motion=preload("res://systems/network_motion.gd")
 const M=preload("res://systems/native_render/particle_math.gd")
 const HP=preload("res://systems/native_data/client_presentation_hp.gd")
+const ATTACK_WEAPON_SLOTS={1:16,2:32,3:16384,4:32768,5:65536,6:16}
 var manager
 var hp_defaults: Dictionary={}
 var hp_gain_requested:=false
@@ -77,7 +78,7 @@ func play_info(entry: Dictionary,_clip: String="impact") -> float:
 	var model: Dictionary=entry.model.rigs.entities[0].models[0]
 	return Blood.play_info(model.native_owner.gob.runsE0,"impact") if model.has("native_owner") else -1.0
 func weapon_type(object: Dictionary,kind: int) -> Variant:
-	var slot:=int({1:16,2:32,3:16384,4:32768,5:65536,6:16}.get(kind,-1))
+	var slot:=int(ATTACK_WEAPON_SLOTS.get(kind,-1))
 	for entry in object.get("appearance",{}).get("equipment",[]):
 		if int(entry.slot)==slot: return int(Query.query(manager.projectiles.ranged_tables.baseitems,int(entry.item.baseItem),"WeaponType","integer").value)
 	return null
@@ -101,7 +102,11 @@ func admit(request: Dictionary,target: Dictionary,host: Node3D) -> void:
 	var index:=Blood.slot(owner.slots,{"playInfo":play_info,"destroy":func(entry):reused[0]=true; destroy(entry)})
 	if index<0: stats.full_slots+=1; return
 	stats.reused+=int(reused[0])
-	var q:=Blood.orientation(request.facing,request.direction,int(request.animation),weapon_type(target,int(request.record.weaponAttackType)))
+	var animation:=int(request.animation)
+	var weapon: Variant=null
+	if (animation&65535) in Blood.WEAPON_OFFSET_ANIMATIONS:
+		weapon=weapon_type(target,int(request.record.weaponAttackType))
+	var q:=Blood.orientation(request.facing,request.direction,animation,weapon)
 	if not q.all(func(value):return is_finite(float(value))): manager.diagnose("blood.orientation-unavailable","Original hit pose produced non-finite values",id); stats.failed+=1; return
 	owner.slots[index]={"id":id,"index":index,"resource":str(name).to_lower(),"part":str(request.part),"quaternion":q,"model":null,"removed":false,"received":request.received}
 	manager.ensure_models({str(name).to_lower():true}); event("reserved",{"actor":id,"slot":index,"resource":str(name).to_lower(),"part":request.part,"ranged":request.ranged})
@@ -112,7 +117,9 @@ func pump() -> void:
 		for index in 3:
 			var entry: Variant=owner.slots[index]
 			if entry==null or entry.removed or is_instance_valid(entry.model) or started>=2 or not manager.ensure_models({entry.resource:true}): continue
-			if str(manager.bundles[entry.resource].get("error","")).is_empty(): entry.model=manager.create_model(int(id),entry.resource)
+			if str(manager.bundles[entry.resource].get("error","")).is_empty():
+				# The hit model attaches to a creature Part and owns no world nameplate.
+				entry.model=manager.create_model(int(id),entry.resource,false)
 			var host=manager.host(int(id)); var node: Node3D=host.physical_part(entry.part) if is_instance_valid(host) and host.has_method("physical_part") else manager.anchor(int(id),0,entry.part)
 			if not is_instance_valid(entry.model) or node==null or not entry.model.attach_to(node,3):
 				manager.diagnose("blood.model-or-anchor-unavailable",str(entry.resource)+" / "+str(entry.part),int(id)); stats.failed+=1; destroy(entry); owner.slots[index]=null; continue
@@ -126,16 +133,18 @@ func advance() -> void:
 		var owner: Dictionary=owners[id]; var target: Variant=manager.object(int(id)); var host=manager.host(int(id))
 		if target==null or int(target.get("nativeLifetime",0))!=int(owner.lifetime) or not is_instance_valid(host) or host.get_instance_id()!=int(owner.binding): forget(int(id)); stats.stale+=1
 	if not manager.tables.has("appearance") or not manager.tables.has("visualeffects") or not manager.projectiles.ranged_tables.has("baseitems") or not prepare_hp_defaults(): return
-	var waiting: Array=[]
-	for request in queue:
-		var target: Variant=manager.object(int(request.id)); var host=manager.host(int(request.id))
-		if target==null or int(target.get("nativeLifetime",0))!=int(request.lifetime) or int(request.binding)!=0 and (not is_instance_valid(host) or host.get_instance_id()!=int(request.binding)): stats.stale+=1; continue
-		if not is_instance_valid(host):
-			if Time.get_ticks_msec()-int(request.received)<5000: waiting.append(request)
-			else: stats.stale+=1
-			continue
-		admit(request,target,host)
-	queue=waiting; pump()
+	if not queue.is_empty():
+		var waiting: Array=[]
+		for request in queue:
+			var target: Variant=manager.object(int(request.id)); var host=manager.host(int(request.id))
+			if target==null or int(target.get("nativeLifetime",0))!=int(request.lifetime) or int(request.binding)!=0 and (not is_instance_valid(host) or host.get_instance_id()!=int(request.binding)): stats.stale+=1; continue
+			if not is_instance_valid(host):
+				if Time.get_ticks_msec()-int(request.received)<5000: waiting.append(request)
+				else: stats.stale+=1
+				continue
+			admit(request,target,host)
+		queue=waiting
+	pump()
 func snapshot() -> Dictionary:
 	var slots: Array=[]
 	for id in owners:

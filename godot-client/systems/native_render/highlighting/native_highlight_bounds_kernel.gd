@@ -1,4 +1,6 @@
 extends "res://systems/native_render/highlighting/native_highlight_bounds_textured.gd"
+
+const SpatialExtent=preload("res://systems/native_render/spatial_render_extent.gd")
 # The scene stream retains Part IDs, bounds and output buffers across frames.
 # Older standalone kernels retain their POD path for the parity fixtures.
 const Timing=preload("res://systems/native_render/frame_profile.gd")
@@ -26,6 +28,7 @@ var _clip_owner_refs: Dictionary={}
 var _clip_scene: WeakRef
 var _clip_transform:=Transform3D.IDENTITY
 var _clip_projection:=Projection()
+var _clip_spatial:=false
 var _clip_words:=PackedFloat32Array()
 var _procedural_rows: ImageTexture
 var _procedural_eye:=Vector3.INF
@@ -300,23 +303,32 @@ func _tick_stream(camera: Camera3D,pulse_size: float,intensity: float) -> bool:
 
 func _camera_planes(camera: Camera3D) -> PackedFloat32Array:
 	var view:=camera.get_viewport()
-	# Spatial/temporal upscaling and XR can change clip coverage. The
-	# normal unjittered one-viewport projection is the tested route.
-	if not (view is Window or view is SubViewport) or view!=get_viewport() or view.get_camera_3d()!=camera:
+	if (view != get_viewport() or view.get_camera_3d() != camera or camera.is_physics_interpolated_and_enabled()
+		or not SpatialExtent.viewport_mode_supported(view, true)):
 		return PackedFloat32Array()
-	if view.disable_3d or view.use_xr or view.use_taa or camera.is_physics_interpolated_and_enabled() or view.scaling_3d_mode not in [Viewport.SCALING_3D_MODE_BILINEAR,Viewport.SCALING_3D_MODE_NEAREST] or view.scaling_3d_scale!=1.0:
+	var size := SpatialExtent.viewport_internal_size(view, true)
+	if size == Vector2i.ZERO:
 		return PackedFloat32Array()
-	var size:=Vector2(view.size)
-	if size.x<=0 or size.y<=0 or view.get_visible_rect().size!=size or view.get_texture().get_size()!=size or view.get_stretch_transform()!=Transform2D.IDENTITY:
-		return PackedFloat32Array()
-	var pose:=camera.get_camera_transform()
-	var projection:=camera.get_camera_projection()
-	if not _clip_words.is_empty() and pose==_clip_transform and projection==_clip_projection:
+	var pose := camera.get_camera_transform()
+	var spatial := Vector2(size) != view.get_visible_rect().size
+	var projection: Projection
+	if spatial:
+		if (camera.projection != Camera3D.PROJECTION_PERSPECTIVE or not pose.is_finite()
+			or not is_finite(camera.fov) or camera.fov <= 0.0 or camera.fov >= 180.0
+			or not is_finite(camera.near) or not is_finite(camera.far) or camera.near <= 0.0 or camera.far <= camera.near):
+			return PackedFloat32Array()
+		projection = Projection.create_perspective(camera.fov, SpatialExtent.aspect(size),
+			camera.near, camera.far, camera.keep_aspect == Camera3D.KEEP_WIDTH)
+	else:
+		projection = camera.get_camera_projection()
+	if not _clip_words.is_empty() and pose == _clip_transform and projection == _clip_projection and spatial == _clip_spatial:
 		return _clip_words
-	var planes:=camera.get_frustum()
-	if planes.size()!=6:return PackedFloat32Array()
-	_clip_transform=pose
-	_clip_projection=projection
+	var planes := _spatial_planes(projection, pose) if spatial else camera.get_frustum()
+	if planes.size() != 6:
+		return PackedFloat32Array()
+	_clip_transform = pose
+	_clip_projection = projection
+	_clip_spatial = spatial
 	_clip_words.resize(24)
 	for index in planes.size():
 		var plane: Plane=planes[index]
@@ -325,6 +337,18 @@ func _camera_planes(camera: Camera3D) -> PackedFloat32Array:
 		_clip_words[index*4+2]=plane.normal.z
 		_clip_words[index*4+3]=plane.d
 	return _clip_words
+
+static func _spatial_planes(projection: Projection, pose: Transform3D) -> Array[Plane]:
+	var planes: Array[Plane] = []
+	for side in [Projection.PLANE_NEAR, Projection.PLANE_FAR, Projection.PLANE_LEFT,
+			Projection.PLANE_TOP, Projection.PLANE_RIGHT, Projection.PLANE_BOTTOM]:
+		var plane := pose * projection.get_projection_plane(side)
+		if not plane.is_finite() or plane.normal.length_squared() < 0.5:
+			return []
+		# Plane normals point outwards. Retain a small margin at the rendered edge.
+		plane.d += 0.001
+		planes.append(plane)
+	return planes
 
 func _submit_highlight_stream(camera: Camera3D,pulse_size: float,intensity: float) -> Dictionary:
 	var camera_position:=camera.global_position

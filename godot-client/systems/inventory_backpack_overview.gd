@@ -460,7 +460,8 @@ func _set_backpack_cell_size(cell: int) -> void:
 			repo.queue_redraw()
 
 func synchronize() -> void:
-	heading.text=inventory.heading.text
+	var caption = preload("res://systems/server_text.gd")
+	caption.set_caption(heading, caption.caption_source(inventory.heading))
 	var equipment_action := "Hide Equipment" if equipment_host.visible else "Show Equipment"
 	equipment_toggle.text = "Equipment" if continuous_layout else equipment_action
 	equipment_toggle.disabled = equipment_auto_collapsed

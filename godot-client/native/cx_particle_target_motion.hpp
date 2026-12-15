@@ -18,6 +18,29 @@ void finish_move(Particle& particle,const V3& next,float gravity,float delta){
  particle.velocity58[2]+=gravity;
  particle.inheritedSpeed20=std::abs((1.0f-delta)*particle.inheritedSpeed20);
 }
+// Authored point-to-point bounce follows the reference implementation's contact
+// extension and landing response. See CX-LICENSE.txt for the MIT notice.
+void bounce_target_particle(const Emitter& emitter,Particle& particle,const V3& previous,Services& services){
+ if(previous==particle.position10)return;
+ auto contact=particle.position10;
+ if(emitter.chunk&&emitter.sizeStart>0)
+  contact=add(contact,scaled(subtract(contact,previous),emitter.sizeStart));
+ V3 normal{};
+ services.clear_hit();
+ if(!services.collide(&particle,previous,contact,normal))return;
+ if(dot(normal,normal)<=1e-12f)normal={0,0,1};
+
+ const auto reflection=subtract(particle.velocity58,scaled(normal,2.0f*dot(normal,particle.velocity58)));
+ particle.velocity58=scaled(reflection,emitter.bounceCoefficient);
+ particle.position10=add(contact,scaled(normal,0.005f));
+ if(dot(particle.velocity58,particle.velocity58)<0.5f){
+  particle.stopped70=1;
+  particle.quaternion34=resident::rotation_arc({0,0,1},normal);
+  particle.direction4c=normal;
+  particle.position10=add(particle.position10,scaled(normal,0.02f));
+ }
+ if(emitter.chunk)particle.position10=add(particle.position10,scaled(normal,emitter.sizeStart));
+}
 void move(Emitter& emitter,Pool& pool,float delta,Services& services){
  if(!(emitter.flags&1)){standard(emitter,pool,delta,services);return;}
  const auto& target=emitter.target;
@@ -27,12 +50,14 @@ void move(Emitter& emitter,Pool& pool,float delta,Services& services){
  const auto turn=multiply(emitter.quaternion1d0,previous);
  const float gravity=emitter.mass*-9.81f*delta;
  const bool wind=(emitter.flags&4)!=0;
+ const bool bounce=(emitter.flags&16)!=0;
  if(emitter.flags&2){
   const auto origin=emitter.position1e0;
   const auto first=add(origin,scaled(axis_z(emitter.quaternion1d0),target.bezier2));
   const auto second=add(target.position,scaled(axis_z(target.orientation),target.bezier3));
   for(auto* particle:pool.active){
    if(particle->stopped70)continue;
+   const auto previous_position=particle->position10;
    const auto start=carry(*particle,emitter,turn);
    auto ballistic=add(start,scaled(particle->velocity58,delta));
    if(wind)ballistic=add(ballistic,services.wind(ballistic,delta));
@@ -42,12 +67,14 @@ void move(Emitter& emitter,Pool& pool,float delta,Services& services){
                         add(scaled(second,3.0f*tt*u),scaled(target.position,tt*t)));
    const auto weight=std::pow(tt*t,target.combine_time);
    finish_move(*particle,add(scaled(curve,weight),scaled(ballistic,1.0f-weight)),gravity,delta);
+   if(bounce)bounce_target_particle(emitter,*particle,previous_position,services);
   }
  }else{
   const float arrival=target.threshold*target.threshold;
   const float keep=std::pow(std::max(0.0f,target.drag),delta);
   for(auto* particle:pool.active){
    if(particle->stopped70)continue;
+   const auto previous_position=particle->position10;
    const auto start=carry(*particle,emitter,turn);
    auto next=add(start,scaled(particle->velocity58,delta));
    if(wind)next=add(next,services.wind(next,delta));
@@ -61,6 +88,7 @@ void move(Emitter& emitter,Pool& pool,float delta,Services& services){
    const auto miss=subtract(target.position,nearest_on_segment(start,next,target.position));
    if(dot(miss,miss)<=arrival)particle->age=emitter.lifeExp;
    finish_move(*particle,next,gravity,delta);
+   if(bounce)bounce_target_particle(emitter,*particle,previous_position,services);
   }
  }
  remember_reference(emitter);

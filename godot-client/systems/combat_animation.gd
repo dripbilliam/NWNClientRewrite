@@ -720,22 +720,23 @@ func update(_delta: float = 0.0, now_ms: int = -1) -> void:
 	last_ms = now_ms
 	for id in actors:
 		_publish_pivot_pose(id)
-	var waiting: Array = []
-	for item in pending:
-		var row: Dictionary = item.row
-		var id := int(row.id)
-		if row.action == "whirlwind-cue":
-			whirlwind_cue.emit(row)
-			continue
-		if not actors.has(id) or int(actors[id].lifetime) != int(row.lifetime):
-			continue
-		var s := ensure(id)
-		if s.is_empty():
-			waiting.append(item)
-			continue
-		var age := int(row.get("ageMs", 0)) + maxi(0, now_ms - int(item.received))
-		_apply_received_cue(id, s, row, age)
-	pending = waiting
+	if not pending.is_empty():
+		var waiting: Array = []
+		for item in pending:
+			var row: Dictionary = item.row
+			var id := int(row.id)
+			if row.action == "whirlwind-cue":
+				whirlwind_cue.emit(row)
+				continue
+			if not actors.has(id) or int(actors[id].lifetime) != int(row.lifetime):
+				continue
+			var s := ensure(id)
+			if s.is_empty():
+				waiting.append(item)
+				continue
+			var age := int(row.get("ageMs", 0)) + maxi(0, now_ms - int(item.received))
+			_apply_received_cue(id, s, row, age)
+		pending = waiting
 	for id in states.keys():
 		var s := ensure(id)
 		if s.is_empty():

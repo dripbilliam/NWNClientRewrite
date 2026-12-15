@@ -66,7 +66,7 @@ func bind(world: Node3D,area: Node,gamma: Node,settings: Dictionary) -> void:
 	configured=false; failed=false; error=""; waiting_frames=0; set_process(bool(settings.get("enabled",false)))
 	apply_stock_hdr_bloom()
 
-func bind_stock_water(pool, material_factory: Callable, copy_verified: bool = false) -> bool:
+func bind_stock_water(pool, material_factory: Callable, copy_verified: bool = false, allow_ordinary: bool = false) -> bool:
 	if _stock_water != null or not selected.get("enabled", false) or not material_factory.is_valid():
 		return false
 	var world: Node3D = world_ref.get_ref() if world_ref != null else null
@@ -77,7 +77,7 @@ func bind_stock_water(pool, material_factory: Callable, copy_verified: bool = fa
 	var world_id := world.get_instance_id()
 	var lights = pool.stock_water_light_scene(world_id, generation)
 	var owner := StockWaterView.new()
-	if not owner.attach_scope(gamma.camera, world_id, generation, world, copy_verified) or not owner.bind_publication(lights, material_factory):
+	if not owner.attach_scope(gamma.camera, world_id, generation, world, copy_verified, allow_ordinary) or not owner.bind_publication(lights, material_factory):
 		owner.retire()
 		return false
 	world.set_meta(StockWaterView.PART_OWNER, owner)
@@ -86,6 +86,13 @@ func bind_stock_water(pool, material_factory: Callable, copy_verified: bool = fa
 	if is_instance_valid(terrain):
 		terrain.publish_pending_stock_water_parts(owner)
 	return true
+
+func stock_water_needs_frame_inputs(requested: bool) -> bool:
+	if _stock_water == null:
+		return false
+	var gamma = gamma_ref.get_ref() if gamma_ref != null else null
+	var active_camera: Camera3D = gamma.camera if is_instance_valid(gamma) else null
+	return _stock_water.needs_frame_inputs(requested, active_camera)
 
 func publish_stock_water_frame(world_id: int, generation: int, clock: Dictionary, wind: PackedByteArray, requested: bool) -> bool:
 	if _stock_water == null:
@@ -252,14 +259,20 @@ func stock_ambient_occlusion_snapshot() -> Dictionary:
 		"effect": _stock_ao_effect.snapshot() if _stock_ao_effect != null else {}}
 
 static func stock_hdr_bloom_viewport_supported(viewport: Viewport, surface_enabled: bool) -> bool:
-	if not surface_enabled or not is_instance_valid(viewport) or not RenderingServer.has_method(SET_LDR_TARGET) or \
+	if not surface_enabled or not is_instance_valid(viewport) or \
 		RenderingServer.get_current_rendering_method() != "forward_plus" or RenderingServer.get_current_rendering_driver_name() != "vulkan":
 		return false
-	if viewport.use_hdr_2d or viewport.use_xr or viewport.use_taa or viewport.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED or \
+	var rd := RenderingServer.get_rendering_device()
+	if rd == null or viewport.use_xr:
+		return false
+	if not RenderingServer.has_method(SET_LDR_TARGET):
+		# The fixed HDR target keeps its format across spatial render scaling.
+		# The bloom pass verifies the actual target and uses its live extent.
+		return rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+			RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT)
+	if viewport.use_hdr_2d or viewport.use_taa or viewport.screen_space_aa != Viewport.SCREEN_SPACE_AA_DISABLED or \
 		absf(viewport.scaling_3d_scale - 1.0) > 0.0001 or viewport.scaling_3d_mode in [Viewport.SCALING_3D_MODE_FSR2, Viewport.SCALING_3D_MODE_METALFX_TEMPORAL]:
 		return false
-	var rd := RenderingServer.get_rendering_device()
-	if rd == null: return false
 	var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT \
 		| RenderingDevice.TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 	if viewport.msaa_3d != Viewport.MSAA_DISABLED: usage |= RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
@@ -270,7 +283,7 @@ func stock_hdr_bloom_editable(viewport: Viewport, surface_enabled: bool) -> bool
 	return bloom_profile != BloomProfile.UNSUPPORTED and stock_hdr_bloom_viewport_supported(viewport, surface_enabled)
 
 func configure_stock_hdr_bloom_profile(source) -> void:
-	bloom_profile = BloomProfile.VERIFIED if Bloom.profile_matches(source) else BloomProfile.UNSUPPORTED
+	bloom_profile = BloomProfile.VERIFIED if (not RenderingServer.has_method(SET_LDR_TARGET) or Bloom.profile_matches(source)) else BloomProfile.UNSUPPORTED
 	apply_stock_hdr_bloom()
 
 func set_reduced_flashes(value: bool) -> void:
@@ -308,8 +321,10 @@ func apply_stock_hdr_bloom() -> void:
 	var gamma = gamma_ref.get_ref() if gamma_ref != null else null
 	var camera: Camera3D = gamma.camera if is_instance_valid(gamma) else null
 	var viewport := camera.get_viewport() if is_instance_valid(camera) else null
-	if bloom_profile != BloomProfile.VERIFIED or not is_instance_valid(world) or world.closed or world.retiring or \
-		not stock_hdr_bloom_viewport_supported(viewport, selected.get("enabled", false)):
+	var supported := stock_hdr_bloom_viewport_supported(viewport, selected.get("enabled", false))
+	if supported and bloom_profile == BloomProfile.UNRESOLVED and not RenderingServer.has_method(SET_LDR_TARGET):
+		bloom_profile = BloomProfile.VERIFIED
+	if bloom_profile != BloomProfile.VERIFIED or not is_instance_valid(world) or world.closed or world.retiring or not supported:
 		clear_stock_hdr_bloom()
 		return
 	if bloom_camera != camera:
@@ -320,7 +335,7 @@ func apply_stock_hdr_bloom() -> void:
 		bloom_effect = Bloom.new()
 		bloom_effect.set_reduced_flashes(_reduced_flashes)
 		CameraEffects.install(camera, bloom_effect)
-	var use_ldr := not bloom_requested and not tone_mapping_active
+	var use_ldr := RenderingServer.has_method(SET_LDR_TARGET) and not bloom_requested and not tone_mapping_active
 	if bloom_ldr_requested != use_ldr:
 		bloom_ldr_requested = use_ldr
 		RenderingServer.call(SET_LDR_TARGET, viewport.get_viewport_rid(), bloom_ldr_requested)

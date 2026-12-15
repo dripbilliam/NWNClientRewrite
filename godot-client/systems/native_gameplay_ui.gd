@@ -334,10 +334,9 @@ func set_screenshot_gui_hidden(value: bool) -> void:
 func set_playing_options_active(value: bool) -> void:
 	if closed or value==playing_options_active: return
 	playing_options_active=value
-	gui_suspended=value
 	apply_gameplay_visibility()
 func apply_gameplay_visibility() -> void:
-	var value:=presentation_admitted and not gui_suspended and not screenshot_gui_hidden
+	var value:=presentation_admitted and not playing_options_active and not gui_suspended and not screenshot_gui_hidden
 	presentation_enabled=value
 	if is_instance_valid(modal_surfaces):modal_surfaces.set_created_visible(value)
 	# Catalog/font/art owners remain live for the independent pregame chooser,

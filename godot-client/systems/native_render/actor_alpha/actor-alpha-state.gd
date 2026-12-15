@@ -154,8 +154,9 @@ func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 		scene_glow_member=true
 		scene_glow_rgb=selected_vector
 	if old_slot!=_selected_slot or _selected_slot==channel and rgb_changed:
+		var previous_effect_rgb := revision if old_slot == 3 and _selected_slot == 3 and selected_emission != Vector3.ZERO else -1
 		revision+=1
-		if not publish():return false
+		if not publish(-1, previous_effect_rgb):return false
 	elif old_member!=scene_glow_member or old_rgb!=scene_glow_rgb:
 		highlight_state_changed.emit()
 	if not closed and old_member!=scene_glow_member:scene_glow_membership_changed.emit()
@@ -211,7 +212,7 @@ func _publish_native_opacity(previous_generation: int) -> bool:
 	native_opacity_batches += 1
 	return true
 
-func publish(previous_generation: int = -1) -> bool:
+func publish(previous_generation: int = -1, previous_effect_rgb: int = -1) -> bool:
 	plain=alpha==1.0 and presentation_draw_enabled and disclosure_opacity==1.0 and not vector_active.has(1)
 	var published := _publish_native_opacity(previous_generation)
 	_opacity_run.materials.clear()
@@ -224,7 +225,9 @@ func publish(previous_generation: int = -1) -> bool:
 	for id in materials.keys():
 		var material=materials.get(id).get_ref() if materials.has(id) else null
 		if not is_instance_valid(material) or material.get_instance_id()!=id:materials.erase(id);continue
-		if previous_generation >= 0 and material.has_method(&"refresh_actor_opacity"):
+		if previous_effect_rgb >= 0 and material.has_method(&"refresh_actor_effect_rgb"):
+			material.refresh_actor_effect_rgb(previous_effect_rgb)
+		elif previous_generation >= 0 and material.has_method(&"refresh_actor_opacity"):
 			material.refresh_actor_opacity(previous_generation)
 		else:
 			material.refresh_actor_alpha()

@@ -188,8 +188,9 @@ func refresh() -> void:
 	var container: Dictionary=inventory.state.get("container",{})
 	inventory.container_page.text="%02d/%02d"%[int(container.get("page",0))+1,maxi(1,int(container.get("pageCount",1)))]
 	var caption: Dictionary=definition.container.entries.title.get("caption",{}); var ref:=int(caption.get("Obj_StrRef",4294967295))
-	if ref>=0 and ref!=4294967295: inventory.container_title.text=text_owner.raw({"strRef":ref})
-	container_drag.tooltip_text=str(container.get("title",""))
+	var caption_text: String = str(text_owner.raw({"strRef":ref})) if ref >= 0 and ref != 4294967295 else str(container.get("title", "Container"))
+	preload("res://systems/server_text.gd").set_caption(inventory.container_title, caption_text)
+	container_drag.tooltip_text = str(preload("res://systems/native_data/rich_text.gd").parse(str(container.get("title", ""))).text)
 	labels.gplabel.text="GP: "+(str(int(summary.gold)) if summary.gold!=null else "—")
 	labels.weightlabel.text=str(int(summary.weight)) if summary.weight!=null else "—"; labels.maxweightlabel.text=str(int(summary.capacity)) if summary.capacity!=null else "—"
 	full.visible=extra==0; top.visible=extra>0; bottom.visible=extra>0; gap.visible=extra>0

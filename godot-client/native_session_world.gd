@@ -16,6 +16,7 @@ const HudLayoutStore = preload("res://systems/native_data/hud_layout_profile.gd"
 const LoadingScreen=preload("res://systems/native_loading_screen.gd")
 const ParticleVisibility=preload("res://systems/native_render/particle_visibility.gd")
 const MaterialPrewarm=preload("res://systems/native_render/material_prewarm.gd")
+const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const KeyholeShader=preload("res://systems/native_render/native_keyhole_shader.gd")
 const ParticleKernel=preload("res://systems/native_render/particle_kernel.gd")
 const AreaStream=preload("res://systems/native_render/area_stream.gd")
@@ -32,7 +33,9 @@ var stock_general_work_bridge := GeneralWorkBridge.new()
 var sqlite_trace_directory:=""
 var render_settings
 const NativeAtmosphere := preload("res://systems/native_render/native_atmosphere.gd")
+const DustLightDebug := preload("res://systems/native_render/dust_light_debug.gd")
 var _atmosphere: NativeAtmosphere
+var _dust_light_debug: DustLightDebug
 var session_telemetry: SessionTelemetry
 var graphics_statistics: GraphicsStatistics
 var screenshot_canvas_visibility: Dictionary = {}
@@ -187,8 +190,8 @@ func native_clock_startup()->void:
 		if FileAccess.file_exists(preferences_path):
 			config.load(preferences_path)
 		process_options = RenderSettings.stock_process_clock_config(config)
-	# Visibility needs the same admitted world snapshot on the ordinary engine.
-	# Its direct packaged clock does not admit the optional renderer features.
+	# Visibility and grass read the ordinary packaged scene snapshot. Passes
+	# that require the process timer retain their explicit capability checks.
 	_visibility_only_clock = (live and process_options.is_empty()
 		and args.get("native-overhead-clocks", "") != "true" and ClockSource.packaged_available())
 	native_clock_runtime.configure(self, _visibility_only_clock or not process_options.is_empty(), process_options)
@@ -251,10 +254,9 @@ func configure_stock_shader_quality_world(opening: Node3D) -> void:
 	opening.stock_shader_quality_pilot=true
 	opening.stock_shader_quality_surface_pilot=render_pool.native_surface_output
 	opening.stock_grass_source_requested = (render_pool.native_surface_output and StockGrassDraw.renderer_available()
-		and native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source.process_owned
+		and native_clock_runtime != null and native_clock_runtime.ready
 		and ClassDB.class_exists("NwnWindManager"))
-	if (not _visibility_only_clock and (stock_water_profile_factory.is_valid() or _stock_water_factory != null) and render_pool.native_surface_output
-		and native_clock_runtime != null and native_clock_runtime.enabled):
+	if ((stock_water_profile_factory.is_valid() or _stock_water_factory != null) and stock_water_profile_supported(true)):
 		opening.set_meta(StockWaterView.PREPARE_COMPANIONS, true)
 
 func configure_area_environment() -> void:
@@ -267,6 +269,11 @@ func configure_area_environment() -> void:
 		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
 		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
 		apply_atmosphere()
+		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality)
+		apply_forward_shadow_tuning()
+		apply_flexible_mesh_wind()
+		apply_material_detail(render_settings.material_detail)
+		apply_focused_fixture_lights(render_settings.focused_fixture_lights)
 	# The stock area object keeps its threshold baseline when replacing its
 	# physical scene. The session owns that baseline across area generations.
 	if _stock_shadow_projection_history == null:
@@ -282,7 +289,7 @@ func configure_area_environment() -> void:
 	if not factory.is_valid() and _stock_water_factory != null:
 		factory = _stock_water_factory.make
 	if (is_instance_valid(native_output) and is_instance_valid(world) and world.get_meta(StockWaterView.PREPARE_COMPANIONS, false)
-		and native_output.bind_stock_water(render_pool, factory, stock_water_copy_runtime_supported())):
+		and native_output.bind_stock_water(render_pool, factory, stock_water_copy_runtime_supported(), true)):
 		_stock_water_generation = epoch
 
 func stock_shadow_calendar_snapshot(area_owner: WeakRef, world_owner: WeakRef, generation: int) -> Dictionary:
@@ -322,28 +329,57 @@ func close_stock_legacy_lighting_world() -> void:
 	previous.close()
 	previous.queue_free()
 
+func _configure_scene_render_scale() -> void:
+	if (RenderingServer.get_current_rendering_method() != "forward_plus"
+			or RenderingServer.get_current_rendering_driver_name() != "vulkan"
+			or RenderingServer.get_rendering_device() == null or root.use_xr or root.use_taa):
+		return
+	var exact_surface_passes: bool = is_instance_valid(native_output) and (
+		native_output.StockAmbientOcclusion.backend_supported() or RenderingServer.has_method(native_output.SET_LDR_TARGET))
+	if (RenderSettings.StockGrassDraw.exact_sort_available() or args.get("stock-second-story-receiver") == "2"
+			or stock_water_profile_supported() or exact_surface_passes):
+		render_settings.scene_render_scale_unavailable_reason = "The current rendering profile requires full-resolution scene buffers."
+		return
+	render_settings.scene_render_scale_unavailable_reason = ""
+	render_settings.scene_render_scale_changed.connect(apply_scene_render_scale)
+	apply_scene_render_scale()
+
+func apply_scene_render_scale() -> void:
+	var percent: int = render_settings.scene_render_scale_percent
+	var mode := Viewport.SCALING_3D_MODE_BILINEAR
+	if percent < 100 and render_settings.scene_upscaler == 1:
+		mode = Viewport.SCALING_3D_MODE_FSR
+	if root.scaling_3d_mode != mode:
+		root.scaling_3d_mode = mode
+	var scale := float(percent) / 100.0
+	if not is_equal_approx(root.scaling_3d_scale, scale):
+		root.scaling_3d_scale = scale
+
 func stock_water_copy_runtime_supported() -> bool:
 	return args.get("stock-water-msaa-copy") == "1"
 
-func stock_water_profile_supported() -> bool:
-	return (not _visibility_only_clock and is_instance_valid(render_settings) and render_pool.native_surface_output and
-		StockWaterView.renderer_supported() and stock_shader_quality_profile_supported() and
+func stock_water_profile_supported(allow_ordinary: bool = false) -> bool:
+	return ((not _visibility_only_clock or StockWaterView.uses_ordinary_renderer(allow_ordinary))
+		and is_instance_valid(render_settings) and render_pool.native_surface_output
+		and StockWaterView.renderer_supported(allow_ordinary) and stock_shader_quality_profile_supported() and
 		native_clock_runtime != null and native_clock_runtime.ready and native_clock_runtime.source != null and
 		native_clock_runtime.source.packaged)
 
 func stock_water_runtime_supported() -> bool:
-	return stock_water_profile_supported() and StockWaterView.viewport_supported(root, stock_water_copy_runtime_supported())
+	return stock_water_profile_supported(true) and StockWaterView.viewport_supported(root, stock_water_copy_runtime_supported(), true)
 
 func configure_stock_water_pregame_profile(source) -> void:
-	_stock_water_installed_profile = (stock_water_profile_supported() and
+	_stock_water_installed_profile = (stock_water_profile_supported(true) and
 		StockWaterShader.material_factory(source, render_settings.shader_quality) != null)
 	set_stock_water_receiver_ready(false)
 
 func configure_stock_water_profile(source) -> void:
 	_stock_water_factory = null
-	if not stock_water_profile_supported():
+	if not stock_water_profile_supported(true):
 		return
-	_stock_water_factory = StockWaterShader.material_factory(source, render_settings.shader_quality)
+	_stock_water_factory = StockWaterShader.material_factory(source, render_settings.shader_quality, false,
+		StockWaterView.uses_ordinary_renderer(true))
+	apply_water_quality()
 
 func set_stock_water_receiver_ready(ready: bool) -> void:
 	if not is_instance_valid(render_settings):
@@ -361,7 +397,20 @@ func stock_water_msaa_changed() -> void:
 func set_stock_water_requested(enabled: bool) -> void:
 	stock_water_profile_requested = enabled
 	if is_instance_valid(native_output):
-		native_output.set_stock_water_preview(enabled)
+		native_output.set_stock_water_preview(water_effect_requested())
+
+func water_effect_requested() -> bool:
+	return stock_water_profile_requested and (not StockWaterView.uses_ordinary_renderer(true)
+		or render_settings.water_wave_quality > 0 or render_settings.water_reflection_quality > 0)
+
+func apply_water_quality() -> void:
+	if _stock_water_factory == null:
+		return
+	var changed: bool = _stock_water_factory.set_water_quality(
+		render_settings.water_wave_quality, render_settings.water_reflection_quality)
+	if changed and is_instance_valid(native_output):
+		native_output.update_stock_water_materials(_stock_water_factory.update_material_quality)
+		native_output.set_stock_water_preview(water_effect_requested())
 
 func carry_area_audio_for_transition(owner: Node3D, next_generation: int) -> void:
 	if is_instance_valid(area_audio_handoff) and native_text_connection() != null:
@@ -432,6 +481,26 @@ func refresh_stock_hdr_bloom_availability() -> void:
 	native_output.set_stock_hdr_bloom_requested(render_settings.postprocess_preferences.hdr_bloom_enabled)
 	render_settings.stock_values_changed.emit()
 
+func apply_flexible_mesh_wind() -> void:
+	if is_instance_valid(world) and is_instance_valid(render_settings):
+		world.set_flexible_mesh_wind(render_settings.flexible_mesh_wind_available and render_settings.flexible_mesh_wind_enabled, camera)
+
+func apply_focused_fixture_lights(enabled: bool) -> void:
+	if not is_instance_valid(world) or world.closed or world.retiring:
+		return
+	var focused: bool = enabled and render_settings.focused_fixture_lights_available
+	if is_instance_valid(world.placeable_lights):
+		world.placeable_lights.set_focused_fixture(focused)
+	if is_instance_valid(world.effects):
+		world.effects.set_focused_carried_lights(focused)
+
+func apply_material_detail(value: int) -> void:
+	var effective := value if render_settings.material_detail_available else MaterialDetail.ORIGINAL
+	MaterialDetail.set_quality(effective)
+	if is_instance_valid(world):
+		world.set_material_screen_reflections(effective == MaterialDetail.SCREEN_SPACE_REFLECTIONS, camera)
+		world.set_material_reflection_probe(effective >= MaterialDetail.LOCAL_REFLECTIONS)
+
 func apply_atmosphere() -> void:
 	if (not is_instance_valid(environment) or not is_instance_valid(world) or world.closed or world.retiring
 			or not render_settings.atmosphere_available or not render_settings.atmosphere_enabled
@@ -446,13 +515,43 @@ func apply_atmosphere() -> void:
 		environment.add_child(_atmosphere)
 	_atmosphere.set_quality(render_settings.atmosphere_density, render_settings.atmosphere_distance,
 		render_settings.atmosphere_torch_dust_density)
+	apply_dust_light_debug(render_settings.show_dust_light_bounds)
+
+func apply_dust_light_debug(enabled: bool) -> void:
+	if not is_instance_valid(_atmosphere):
+		return
+	if enabled == is_instance_valid(_dust_light_debug):
+		return
+	_atmosphere.set_dust_debug_enabled(enabled)
+	if enabled:
+		_dust_light_debug = DustLightDebug.new()
+		_dust_light_debug.configure(_atmosphere.dust_debug_sources)
+		_atmosphere.add_child(_dust_light_debug)
+	else:
+		_dust_light_debug.retire()
+		_dust_light_debug.queue_free()
+		_dust_light_debug = null
 
 func close_atmosphere() -> void:
 	if not is_instance_valid(_atmosphere):
 		return
+	apply_dust_light_debug(false)
 	_atmosphere.close()
 	_atmosphere.queue_free()
 	_atmosphere = null
+
+func apply_volumetric_lighting_quality(value: int) -> void:
+	if not is_instance_valid(world) or world.closed or world.retiring:
+		return
+	var group: Node
+	if world.has_meta("native_particle_stream_group"):
+		group = world.get_meta("native_particle_stream_group")
+	var available: bool = (render_pool.weather_surface_supported and is_instance_valid(group)
+		and group.supports_volumetric_lighting())
+	render_settings.set_volumetric_lighting_available(available)
+	if available:
+		group.set_volumetric_lighting_quality(value)
+		group.set_volumetric_lamp_glow(render_settings.volumetric_lamp_glow)
 
 func apply_weather_surfaces(enabled: bool) -> void:
 	if is_instance_valid(environment):
@@ -465,7 +564,8 @@ func apply_weather_surfaces_quality(low_cost: bool) -> void:
 			group.set_weather_surfaces_low_cost(low_cost)
 
 func apply_tone_mapping() -> void:
-	var available: bool = is_instance_valid(native_output) and native_output.stock_hdr_bloom_viewport_supported(
+	var available: bool = is_instance_valid(native_output) and RenderingServer.has_method(native_output.SET_LDR_TARGET) \
+		and native_output.stock_hdr_bloom_viewport_supported(
 		root, native_output_settings.get("enabled", false))
 	render_settings.set_tone_mapping_available(available)
 	var values: Dictionary = render_settings.tone_mapping_preferences() if available else {"exposure":1.0, "mode":"original"}
@@ -648,6 +748,7 @@ func native_gameplay_ui_ready() -> void:
 	apply_window_appearance()
 	gameplay_ui.desktop.quickbar.quickbar_position_changed.connect(render_settings.set_quickbar_position)
 	apply_quickbar_layout(render_settings.quickbar_banks, render_settings.quickbar_side_by_side)
+	gameplay_ui.key_bindings.gameplay_capture_query = options_capture_active
 	gameplay_ui.desktop.dm_scene_query = query_stock_dm_scene
 	gameplay_ui.desktop.dm_scene_capture_changed.connect(set_stock_dm_scene_capture)
 	if not render_settings.keyhole_available: return
@@ -974,6 +1075,37 @@ func _stock_shadow_effect_roles(eye: Camera3D, world_id: int, generation: int) -
 			effects.append(water)
 	return effects
 
+func native_point_shadow_limit() -> int:
+	if is_instance_valid(render_settings) and render_settings.forward_plus_point_shadow_control \
+		and not render_settings.shadow_light_limit_overridden:
+		return render_settings.stock_shadow_light_limit
+	return super.native_point_shadow_limit()
+
+func _native_point_shadow_budget() -> Lights:
+	if not is_instance_valid(world) or world.closed or world.retiring or not world.has_meta("native_point_shadow_budget"):
+		return null
+	var reference: WeakRef = world.get_meta("native_point_shadow_budget")
+	return reference.get_ref() as Lights if reference != null else null
+
+func _apply_native_point_shadow_limit(value: int) -> bool:
+	var budget := _native_point_shadow_budget()
+	if is_instance_valid(budget):
+		budget.set_limit(value)
+	return true
+
+func apply_forward_shadow_tuning(field := "") -> void:
+	if not render_settings.forward_plus_point_shadow_control:
+		return
+	var values: Dictionary = render_settings.shadow_tuning_values
+	if field == "shadow_filter_quality":
+		RenderSettings.ShadowTuning.apply_filter(values.shadow_filter_quality)
+		return
+	if is_instance_valid(environment):
+		environment.set_shadow_tuning(values.shadow_sun_distance, values.shadow_sun_angle)
+	var budget := _native_point_shadow_budget()
+	if is_instance_valid(budget):
+		budget.set_tuning(values.shadow_point_distance, values.shadow_point_size)
+
 func _stock_shadow_acknowledged(owner: StockShadowSessionView, ready: bool) -> void:
 	if owner != _stock_shadow_view or not is_instance_valid(render_settings):
 		return
@@ -1010,6 +1142,8 @@ func _configure_native_scene_visibility() -> void:
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
 		environment.set_weather_surfaces_enabled(false)
+		if is_instance_valid(render_settings):
+			render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
 		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
@@ -1134,10 +1268,17 @@ func _publish_stock_world_draw_order() -> int:
 		if _stock_second_story_projection == null:
 			_stock_second_story_projection = StockSecondStoryProjection.new()
 		var grass_began := FrameProfile.begin()
+		var enhancements := {
+			"density_scale": render_settings.grass_density_scale,
+			"wind_scale": render_settings.grass_wind_scale,
+		}
+		if (render_settings.grass_character_parting and render_settings.grass_density_scale > 0.0
+				and render_settings.stock_grass_mode != RenderSettings.StockGrass.DISABLED):
+			enhancements.parting_roots = world.grass_parting_roots(camera.global_position)
 		var submission: Dictionary = world.stock_grass_world.present(camera, controller, native_clock_runtime,
 			_stock_second_story_projection, render_settings.stock_grass_mode, render_settings.stock_grass_distance,
 			render_settings.stock_grass_sorted, not bool(area_audio_pause_flags & 2),_stock_legacy_lighting,
-			grass_order_frame if args.get("stock-ao-grass-depth") == "1" else -1, false)
+			grass_order_frame if args.get("stock-ao-grass-depth") == "1" else -1, false, enhancements)
 		FrameProfile.finish("stock_grass_present_ms", grass_began)
 		grass_available = submission.get("available", false)
 		_stock_ao_grass = submission.get("stock_ambient_grass",{})
@@ -1266,12 +1407,14 @@ func native_clock_post_receive()->void:
 		and not world.closed and not world.retiring and native_clock_runtime != null):
 		var admitted: bool = (snapshot_ready and native_clock_runtime.ready
 			and native_clock_runtime.current_scope == [session_connection, epoch, world.area_id])
-		var timing: Dictionary = native_clock_runtime.reveal_timing() if admitted else {}
+		var requested := admitted and water_effect_requested()
+		var timing: Dictionary = {}
 		var wind := PackedByteArray()
-		if timing.get("ready", false) and is_instance_valid(world.point_wind):
-			wind = world.point_wind.stock_render_points()
-		water_available = native_output.publish_stock_water_frame(world.get_instance_id(), epoch, timing, wind,
-			admitted and stock_water_profile_requested)
+		if admitted and native_output.stock_water_needs_frame_inputs(requested):
+			timing = native_clock_runtime.reveal_timing()
+			if timing.get("ready", false) and is_instance_valid(world.point_wind):
+				wind = world.point_wind.stock_render_points()
+		water_available = native_output.publish_stock_water_frame(world.get_instance_id(), epoch, timing, wind, requested)
 	if is_instance_valid(render_settings) and render_settings.stock_shiny_water_receiver_ready != water_available:
 		set_stock_water_receiver_ready(water_available)
 	FrameProfile.finish("root_post_receive_water_ms", phase_began)
@@ -1637,6 +1780,9 @@ func accept_connection(message: Dictionary) -> bool:
 	return true
 func run() -> void:
 	print("NATIVE_SESSION_START")
+	# Prewarmed chooser materials can reference probe globals before area entry.
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		MaterialDetail.ensure()
 	install_entity_api()
 	_configure_native_scene_visibility()
 	super.run()
@@ -1658,8 +1804,13 @@ func run() -> void:
 	login_profiles_layer=CanvasLayer.new(); login_profiles_layer.layer=60; host.add_child(login_profiles_layer)
 	login_profiles=preload("res://systems/native_login_profiles.gd").new(); login_profiles_layer.add_child(login_profiles); login_profiles.setup(str(args.get("menu-layout","user://native-menu-layout.cfg"))); login_profiles.request.connect(send)
 	render_settings=RenderSettings.new(); render_settings_layer.add_child(render_settings)
+	if RenderingServer.get_current_rendering_method() == "forward_plus" and not StockShadowSessionView.renderer_supported(args):
+		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
+	render_settings.shadow_tuning_changed.connect(apply_forward_shadow_tuning)
+	if render_settings.forward_plus_point_shadow_control and render_settings.shadow_tuning_values.shadow_filter_quality != 0:
+		apply_forward_shadow_tuning("shadow_filter_quality")
 	loading_screen.set_show_world_while_loading(render_settings.show_world_while_loading)
 	area_audio_handoff = AreaAudioHandoff.new()
 	host.add_child(area_audio_handoff)
@@ -1671,12 +1822,18 @@ func run() -> void:
 	render_settings.shader_quality_editable = stock_shader_quality_profile_supported()
 	render_settings.shader_quality_changed.connect(set_stock_shader_quality)
 	render_settings.stock_shiny_water_changed.connect(set_stock_water_requested)
+	render_settings.water_quality_changed.connect(apply_water_quality)
 	set_stock_water_requested(render_settings.stock_shiny_water)
 	render_settings.set_weather_surfaces_available(render_pool.weather_surface_supported)
 	render_settings.weather_surfaces_changed.connect(apply_weather_surfaces)
 	render_settings.weather_surfaces_quality_changed.connect(apply_weather_surfaces_quality)
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
+	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
+	render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
+	render_settings.volumetric_lighting_quality_changed.connect(apply_volumetric_lighting_quality)
+	render_settings.volumetric_lamp_glow_changed.connect(func(_value: float) -> void:
+		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality))
 	_stock_legacy_lighting_runtime_supported=render_pool.native_surface_output and stock_shader_quality_profile_supported() \
 		and StockLegacyLighting.runtime_supported()
 	render_pool.stock_shader_quality_availability_changed.connect(render_settings.set_shader_quality_available)
@@ -1739,6 +1896,7 @@ func run() -> void:
 	window_settings.changed.connect(publish_ui_scale)
 	window_settings.msaa_changed.connect(stock_water_msaa_changed)
 	render_settings.window_settings=window_settings
+	_configure_scene_render_scale()
 	graphics_statistics=GraphicsStatistics.new()
 	host.add_child(graphics_statistics)
 	graphics_statistics.configure(window_settings,func(): return closing or loading_screen.active)
@@ -1752,6 +1910,18 @@ func run() -> void:
 	loading_screen.area_loading_started.connect(func(generation: int):
 		session_telemetry.set_scope(session_connection, generation))
 	render_settings.creature_wind_available = ParticleKernel.available() and ClassDB.class_exists("NwnWindManager")
+	render_settings.flexible_mesh_wind_available = (render_settings.creature_wind_available
+		and RenderingServer.get_rendering_device() != null and RenderingServer.get_current_rendering_method() == "forward_plus"
+		and not StockShadowSessionView.renderer_supported(args))
+	render_settings.flexible_mesh_wind_changed.connect(apply_flexible_mesh_wind)
+	render_settings.material_detail_available = (render_pool.native_lighting and not render_pool.unshaded
+		and RenderingServer.get_current_rendering_method() == "forward_plus" and RenderingServer.get_rendering_device() != null
+		and not StockShadowSessionView.renderer_supported(args))
+	render_settings.focused_fixture_lights_available = render_settings.material_detail_available
+	render_settings.focused_fixture_lights_changed.connect(apply_focused_fixture_lights)
+	render_pool.material_detail_supported = render_settings.material_detail_available
+	render_settings.material_detail_changed.connect(apply_material_detail)
+	apply_material_detail(render_settings.material_detail)
 	render_settings.visible_creature_wind_available = (not _visibility_only_clock and render_settings.creature_wind_available
 		and native_clock_runtime != null and native_clock_runtime.ready)
 	render_settings.creature_wind_changed.connect(func(mode: int):
@@ -1916,7 +2086,11 @@ func run() -> void:
 		return false
 	render_menu.options_requested.connect(open_render_settings)
 	stock_options.visibility_changed.connect(func():
-		if not stock_options.visible: render_menu.child_closed())
+		if not stock_options.visible: render_menu.child_closed()
+		apply_playing_options_input())
+	stock_options.licences_visibility_changed.connect(apply_playing_options_input)
+	render_settings.block_gameplay_input_in_options_changed.connect(func(_enabled: bool):
+		apply_playing_options_input())
 	stock_options.login_profiles_requested.connect(open_login_profiles)
 	render_menu.exit_requested.connect(shutdown)
 	render_menu.disconnect_requested.connect(func(save_character: bool): return_to_main_menu=true; request_disconnect(save_character))
@@ -2107,16 +2281,39 @@ func open_game_options() -> void:
 func playing_options_key_allowed() -> bool:
 	return not closing and is_instance_valid(world) and gameplay_ui is GameplayUi and gameplay_ui.presentation_admitted and not (is_instance_valid(stock_options) and stock_options.visible and (stock_options.identity_saving or stock_options.licences_open()))
 func playing_options_changed(active: bool) -> void:
-	if active and is_instance_valid(keyboard): keyboard.stop()
-	if is_instance_valid(gameplay_ui): gameplay_ui.set_playing_options_active(active)
-	if is_instance_valid(controller): controller.set_gameplay_input_blocked(active)
+	apply_playing_options_input()
 	if not active and is_instance_valid(stock_options) and stock_options.visible: stock_options.request_cancel()
+
+func playing_options_blocks_gameplay() -> bool:
+	if not (render_menu is MainMenu and render_menu.playing_options_active): return false
+	# The parent menu and its modal children keep their normal input ownership.
+	return not is_instance_valid(stock_options) or not stock_options.is_visible_in_tree() \
+		or stock_options.licences_open() or render_settings.block_gameplay_input_in_options
+
+func apply_playing_options_input() -> void:
+	var blocked := playing_options_blocks_gameplay()
+	if blocked and is_instance_valid(keyboard) and (not is_instance_valid(gameplay_ui) or not gameplay_ui.playing_options_active):
+		# Stop while keyboard still has the movement context for the server.
+		keyboard.stop()
+	if is_instance_valid(gameplay_ui): gameplay_ui.set_playing_options_active(blocked)
+	if is_instance_valid(controller): controller.set_gameplay_input_blocked(blocked)
+
+func options_capture_active() -> bool:
+	return is_instance_valid(stock_options) and stock_options.captures_gameplay_input()
+
+func stock_options_blocks_pointer(point: Vector2) -> bool:
+	return is_instance_valid(stock_options) and stock_options.is_visible_in_tree() and ( \
+		stock_options.licences_open() or stock_options.dragging or options_capture_active() \
+		or stock_options.get_global_rect().has_point(point))
+
+
 func configure_camera_preferences() -> void:
 	super.configure_camera_preferences()
 	controller.set_camera_profile_suspended(camera_cutscene)
 	apply_camera_profiles()
 	camera_fov_binding.set_profile_controller(controller)
-	controller.set_gameplay_input_blocked(render_menu is MainMenu and render_menu.playing_options_active)
+	controller.pointer_input_block = stock_options_blocks_pointer
+	controller.set_gameplay_input_blocked(playing_options_blocks_gameplay())
 
 func set_camera_cutscene(enabled: bool) -> void:
 	super.set_camera_cutscene(enabled)
@@ -2620,12 +2817,11 @@ func receive_profiled(message: Dictionary) -> void:
 		"finish-menu-check":
 			var pregame_ready:=await probe_pregame_entry()
 			report.merge({"success":true,"native_rendering":true,"network_connections":0,"browser_ready":server_browser.view_id>=0,"full_migration":false,"scope":"Browser startup only; not world/rendering acceptance"},true)
-			report.success=report.browser_ready and pregame_ready
-			if is_instance_valid(server_browser): server_browser.close_native()
-			if is_instance_valid(render_menu): render_menu.close_pregame(); report.pregame_cleanup=render_menu.pregame_cleanup
+			if not report.browser_ready or not pregame_ready:
+				report.failure="Native pregame menu check failed"
 			if DisplayServer.get_name()!="headless": report.final_window={"screen":root.current_screen,"primary":DisplayServer.get_primary_screen(),"screens":DisplayServer.get_screen_count(),"unfocusable":root.unfocusable,"focused":root.has_focus(),"mouse_mode":Input.mouse_mode}
-			var file:=FileAccess.open(args.report,FileAccess.WRITE); file.store_string(JSON.stringify(report,"  ")+"\n"); file.close()
-			send({"kind":"finished","success":report.success}); peer.disconnect_from_host(); host.free(); quit(0 if report.success else 1)
+			# Use the same worker retirement and host acknowledgement as Main Menu Exit.
+			shutdown()
 		_: super.receive(message)
 func probe_pregame_entry() -> bool:
 	if initialized or not is_instance_valid(render_menu.pregame): report.pregame_entry={"success":false,"reason":"Pregame owner requires an unconnected entry"}; return false
@@ -2659,10 +2855,12 @@ func probe_pregame_entry() -> bool:
 			server_browser.direct_dialog.buttons.cancelbutton.pressed.emit(); checks.direct_return=server_browser.entry_menu.visible and not server_browser.direct_dialog.visible and not server_browser.panel.visible
 			server_browser.entry_menu.buttons.intjoinbutton.pressed.emit()
 			while Time.get_ticks_msec()<deadline and (server_browser.state.get("busy",false) or server_browser.state.get("tab","")!="Internet"): await process_frame
-		while Time.get_ticks_msec()<deadline and not server_browser.native_browser.layout_ready and server_browser.native_browser.failure.is_empty(): await process_frame
+		while Time.get_ticks_msec()<deadline and server_browser.native_browser.failure.is_empty() and (not server_browser.native_browser.layout_ready or not server_browser.native_browser.visible): await process_frame
 		checks.browser=server_browser.wanted and server_browser.native_browser.visible and server_browser.native_browser.layout_ready and server_browser.native_browser.failure.is_empty() and server_browser.view_id>previous and not ui.visible and not ui.wanted
+		if not checks.browser:
+			report.menu_browser_wait={"entry":server_browser.entry_stage,"wanted":server_browser.wanted,"cohort":server_browser.native_browser.cohort_snapshot(),"busy":server_browser.state.get("busy",false),"tab":server_browser.state.get("tab","")}
 		if checks.browser:
-			while Time.get_ticks_msec()<deadline and not server_browser.filter_dialog.layout_ready and server_browser.filter_dialog.failure.is_empty(): await process_frame
+			while Time.get_ticks_msec()<deadline and server_browser.filter_dialog.failure.is_empty() and (not server_browser.filter_dialog.layout_ready or require_art and not server_browser.filter_dialog.art_ready()): await process_frame
 			server_browser.open_filters(); checks.filters=server_browser.filter_dialog.visible and not server_browser.panel.visible and server_browser.modal_shield.visible
 			if checks.filters:
 				server_browser.filter_dialog.buttons.cancelbutton.pressed.emit(); checks.filters_return=server_browser.browser_visible() and not server_browser.filter_dialog.visible and not server_browser.modal_shield.visible
@@ -3006,9 +3204,8 @@ func nearby_interaction_object(id: int) -> Dictionary:
 func native_pointer_blocked(point: Vector2) -> bool:
 	if closing or snapshot_transition_waiting() or not is_instance_valid(world): return true
 	if is_instance_valid(stock_debug_selector) and stock_debug_selector.blocks_pointer(point): return true
-	if render_menu is MainMenu and render_menu.playing_options_active: return true
-	if is_instance_valid(stock_options) and stock_options.licences_open(): return true
-	return (is_instance_valid(login_profiles) and login_profiles.visible and login_profiles.get_global_rect().has_point(point)) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(stock_options) and stock_options.visible and stock_options.get_global_rect().has_point(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
+	if playing_options_blocks_gameplay() or stock_options_blocks_pointer(point): return true
+	return (is_instance_valid(login_profiles) and login_profiles.visible and login_profiles.get_global_rect().has_point(point)) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))
 func cancel_loading() -> void:
 	request_disconnect(false)
 func character_export_notice(reference: int) -> void:

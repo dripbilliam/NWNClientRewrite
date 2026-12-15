@@ -396,11 +396,13 @@ func place(update_history: bool = true) -> void:
 	if is_instance_valid(chat_enhancement):
 		chat_enhancement.place(offset_x, panes[0].container.position.y, total_width)
 	if reflow and update_history: render_history()
-func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
+func render_history(affected_panes: int = BOTH_HISTORY_PANES, received: Dictionary = {}) -> void:
 	if not layout_ready or closed or rendering_history: return
 	var retained: Dictionary = {}
 	for row in panel.rows: retained[int(row.chat_sequence)] = true
 	var trimmed_panes := 0
+	var append_panes := affected_panes if retained.has(int(received.get("chat_sequence", -1))) else 0
+	var removed: Array = [[], []]
 	for index in admitted.size():
 		var accepted: Dictionary = admitted[index]
 		for serial in accepted.keys():
@@ -408,7 +410,9 @@ func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 			accepted.erase(serial)
 			var pane_bit := 1 << index
 			trimmed_panes |= pane_bit
-			if panes[index].row_starts.has(serial): affected_panes |= pane_bit
+			if panes[index].row_starts.has(serial):
+				affected_panes |= pane_bit
+				removed[index].append(serial)
 
 	if affected_panes == 0: return
 	var activation_history_started:=Time.get_ticks_usec() if chat_activation_probe and activation_probe_active else 0
@@ -422,36 +426,21 @@ func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 		var pane: Dictionary = panes[index]
 		if capture_scroll: scroll_restore.append(scroll_snapshot(pane))
 		if trimmed_panes & (1 << index): scroll_restore[index].trimmed = true
-		if not affected_panes & (1 << index): continue
-		pane.label.clear()
-		pane.wanted_replies={}
-		pane.row_starts={}
-	for row in panel.rows:
-		if not Preferences.visible(row,preferences): continue
-		for index in (2 if separate else 1):
-			if not affected_panes & (1 << index) or not admitted[index].has(int(row.chat_sequence)): continue
-			var pane: Dictionary=panes[index]
-			var label: RichTextLabel=pane.label; var name: Dictionary=row.get("name",{})
-			var first_character:=label.get_total_character_count(); var first_line:=maxi(0,label.get_line_count()-1)
-			pane.row_starts[int(row.chat_sequence)]=first_character
-			if preferences.timestamps and not str(row.get("received_at","")).is_empty(): Text.append(label,{"text":"["+(str(row.received_at) if preferences.seconds else str(row.received_at).left(5))+"] "},Color(0.55,0.55,0.55))
-			if not str(name.get("text","")).is_empty() or row.get("nativeNameResolved")==true and not row.get("system",false): Text.append(label,name,Color(0.65,0.65,1)); Text.append(label,{"text":": "})
-			var color:=str(row.get("color","")); var fallback:=Color.html(color) if color.length()==7 and color.begins_with("#") and color.substr(1).is_valid_hex_number(false) else Color(0.9,0.88,0.78)
-			Text.append(label,row.get("rich",{"text":row.get("text","")}),fallback); Text.append(label,{"text":"\n"})
-			if row.get("reply") is Dictionary:
-				# Original879080 reserves two text lines for an attached portrait.
-				if label.get_line_count()-1-first_line<2: Text.append(label,{"text":"\n"})
-				# Smaller user-selected text must still leave the unscaled source
-				# portrait above the next row; extra whole lines avoid overlap.
-				var required: float=label.get_theme_font("normal_font").get_ascent(label.get_theme_font_size("normal_font_size"))+reply_plan.bounds.end.y
-				for padding in 8:
-					if label.get_line_offset(label.get_line_count()-1)-label.get_line_offset(first_line)>=required: break
-					Text.append(label,{"text":"\n"})
-				var serial:=int(row.chat_sequence); pane.wanted_replies[serial]=true
-				if not pane.replies.has(serial):
-					var button:=ReplyButton.new(); pane.body.add_child(button); button.configure(reply_plan,frame.art,str(row.reply.get("portrait",""))); button.button_down.connect(capture_reply.bind(index,serial)); button.pressed.connect(reply_clicked.bind(index,serial,epoch)); pane.replies[serial]={"button":button,"row":row,"character":first_character}
-					button.tooltip_provider=reply_tooltip.bind(index,serial,epoch)
-				pane.replies[serial].character=first_character
+	if not edit_retained_history(received, affected_panes, append_panes, removed, separate):
+		var character_offsets: Array[int] = [0, 0]
+		for index in panes.size():
+			if not affected_panes & (1 << index):
+				continue
+			var pane: Dictionary = panes[index]
+			pane.label.clear()
+			pane.wanted_replies = {}
+			pane.row_starts = {}
+		for row in panel.rows:
+			if not Preferences.visible(row, preferences):
+				continue
+			for index in (2 if separate else 1):
+				if affected_panes & (1 << index) and admitted[index].has(int(row.chat_sequence)):
+					character_offsets[index] = append_history_row(row, index, character_offsets[index])
 	rendering_history=false
 	for index in 2:
 		if not affected_panes & (1 << index): continue
@@ -461,6 +450,109 @@ func render_history(affected_panes: int = BOTH_HISTORY_PANES) -> void:
 		sync_content(index)
 	if not get_tree().process_frame.is_connected(restore_scroll): get_tree().process_frame.connect(restore_scroll,CONNECT_ONE_SHOT)
 	if chat_activation_probe and activation_probe_active:activation_history_us+=Time.get_ticks_usec()-activation_history_started;activation_history_calls+=1
+
+func append_history_row(row: Dictionary, index: int, first_character: int) -> int:
+	var pane: Dictionary = panes[index]
+	var label: RichTextLabel = pane.label
+	var name: Dictionary = row.get("name", {})
+	var reply := row.get("reply") is Dictionary
+	var first_line := maxi(0, label.get_line_count() - 1) if reply else 0
+	var characters := first_character
+	pane.row_starts[int(row.chat_sequence)] = first_character
+	var received_at := str(row.get("received_at", ""))
+	if preferences.timestamps and not received_at.is_empty():
+		var prefix := "[" + (received_at if preferences.seconds else received_at.left(5)) + "] "
+		characters += Text.append(label, {"text": prefix}, Color(0.55, 0.55, 0.55), true)
+	if not str(name.get("text", "")).is_empty() or row.get("nativeNameResolved") == true and not row.get("system", false):
+		characters += Text.append(label, name, Color(0.65, 0.65, 1), true) + 2
+		Text.append(label, {"text": ": "})
+	var color := str(row.get("color", ""))
+	var fallback := Color.html(color) if color.length() == 7 and color.begins_with("#") and color.substr(1).is_valid_hex_number(false) else Color(0.9, 0.88, 0.78)
+	characters += Text.append(label, row.get("rich", {"text": row.get("text", "")}), fallback, true) + 1
+	Text.append(label, {"text": "\n"})
+	if reply:
+		# Original879080 reserves two text lines for an attached portrait.
+		if label.get_line_count() - 1 - first_line < 2:
+			Text.append(label, {"text": "\n"})
+			characters += 1
+		# Smaller user-selected text still leaves the unscaled portrait above the next row.
+		var required: float = label.get_theme_font("normal_font").get_ascent(label.get_theme_font_size("normal_font_size")) + reply_plan.bounds.end.y
+		for padding in 8:
+			if label.get_line_offset(label.get_line_count() - 1) - label.get_line_offset(first_line) >= required:
+				break
+			Text.append(label, {"text": "\n"})
+			characters += 1
+		var serial := int(row.chat_sequence)
+		pane.wanted_replies[serial] = true
+		if not pane.replies.has(serial):
+			var button := ReplyButton.new()
+			pane.body.add_child(button)
+			button.configure(reply_plan, frame.art, str(row.reply.get("portrait", "")))
+			button.button_down.connect(capture_reply.bind(index, serial))
+			button.pressed.connect(reply_clicked.bind(index, serial, epoch))
+			button.tooltip_provider = reply_tooltip.bind(index, serial, epoch)
+			pane.replies[serial] = {"button": button, "row": row, "character": first_character}
+		pane.replies[serial].character = first_character
+	return characters
+
+func edit_retained_history(row: Dictionary, affected_panes: int, append_panes: int, removed: Array, separate: bool) -> bool:
+	if row.is_empty() or row.get("reply") is Dictionary or not separate and affected_panes & 2:
+		return false
+	var edits := []
+	for index in panes.size():
+		if not affected_panes & (1 << index):
+			continue
+		var pane: Dictionary = panes[index]
+		var label: RichTextLabel = pane.label
+		var starts: Dictionary = pane.row_starts
+		# Each supported row owns a single paragraph and closes all text styling.
+		if not pane.replies.is_empty() or label.get_paragraph_count() != starts.size() + 1 or not label.get_selected_text().is_empty():
+			return false
+		if removed[index].size() > 1 or starts.has(int(row.chat_sequence)):
+			return false
+		var characters := label.get_total_character_count()
+		var trim_index := -1
+		var removed_characters := 0
+		var keys := starts.keys()
+		if not removed[index].is_empty():
+			# Cache-preserving removal needs current paragraph lengths.
+			if not label.is_finished():
+				return false
+			var serial: int = removed[index][0]
+			trim_index = keys.find(serial)
+			if trim_index < 0:
+				return false
+			var next: int = int(starts[keys[trim_index + 1]]) if trim_index + 1 < keys.size() else characters
+			removed_characters = next - int(starts[serial])
+			if removed_characters <= 0:
+				return false
+		edits.append({"pane": index, "characters": characters, "trim_index": trim_index,
+			"removed_characters": removed_characters, "keys": keys})
+	for edit in edits:
+		var index: int = edit.pane
+		var pane: Dictionary = panes[index]
+		var label: RichTextLabel = pane.label
+		var starts: Dictionary = pane.row_starts
+		var characters: int = edit.characters
+		if edit.trim_index >= 0:
+			var trim_index: int = edit.trim_index
+			var keys: Array = edit.keys
+			if not label.remove_paragraph(trim_index, true):
+				return false
+			starts.erase(keys[trim_index])
+			for moved in range(trim_index + 1, keys.size()):
+				var serial: int = keys[moved]
+				starts[serial] = int(starts[serial]) - int(edit.removed_characters)
+			characters -= int(edit.removed_characters)
+			if label.get_total_character_count() != characters:
+				return false
+		if append_panes & (1 << index):
+			append_history_row(row, index, characters)
+			if label.get_paragraph_count() != starts.size() + 1:
+				return false
+	return true
+
+
 func sync_content(index: int) -> void:
 	if closed or rendering_history or index>=panes.size(): return
 	var pane: Dictionary=panes[index]; var label: RichTextLabel=pane.label
@@ -517,7 +609,7 @@ func receive_row(row: Dictionary) -> void:
 	# Full preference and layout changes rebuild both panes. A received row
 	# can change only its visible panes and any panes that lost a retained row.
 	var visible_panes := BOTH_HISTORY_PANES if history_split() else 1
-	render_history(admitted_panes & visible_panes if Preferences.visible(row,preferences) else 0)
+	render_history(admitted_panes & visible_panes if Preferences.visible(row,preferences) else 0, row)
 func pane_input(event: InputEvent,index: int) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
 		open_context(index,event.global_position); panes[index].scroll.accept_event()

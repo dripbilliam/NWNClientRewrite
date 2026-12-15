@@ -88,6 +88,18 @@ func bind(nodes: Dictionary, values: Dictionary, changed: Callable) -> void:
 		button.toggled.connect(func(value: bool): _publish(key, value))
 	_refresh()
 
+func is_capturing() -> bool:
+	if _capture.is_empty():
+		return false
+	var button: Button = _nodes.get("target_selection_" + _capture)
+	return is_instance_valid(button) and button.is_visible_in_tree() and button.has_focus()
+
+func cancel_capture() -> bool:
+	if not is_capturing():
+		return false
+	_end(_capture)
+	return true
+
 func _start(role: String) -> void:
 	if _capture == role: return
 	_end(_capture)
@@ -104,9 +116,7 @@ func _end(role: String) -> void:
 	_refresh()
 
 func _capture_mouse(event: InputEventMouseButton) -> void:
-	if _capture.is_empty(): return
-	var button: Button = _nodes.get("target_selection_" + _capture)
-	if not is_instance_valid(button) or not button.is_visible_in_tree() or not button.has_focus():
+	if not is_capturing():
 		_end(_capture)
 		return
 	_key(event, _capture)

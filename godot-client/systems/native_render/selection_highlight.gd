@@ -140,6 +140,7 @@ func set_effect_highlight(id: int,owner: Node3D,value: Variant) -> bool:
 		entry.layer=weakref(layer)
 		entry.effect_scene=true
 		if bounds.has_method("primary_layer_changed"):bounds.primary_layer_changed(id)
+		_glow_members_changed=true
 	_watch_scene_state(id,entry,state)
 	var accepted: bool=owner.set_renderer_effect_highlight(value,entry.indices)
 	_scene_membership_changed(id,entry.owner_id)
@@ -163,7 +164,12 @@ func _scene_membership_changed(id: int,owner_id: int) -> void:
 		_unwatch_scene_state(id)
 		return
 	_set_glow_membership(id,state.scene_glow_member)
-	if style == "outline": _glow_members_changed = true
+	if style == "outline" and state.scene_glow_member:
+		var entry: Dictionary = entries[id]
+		var outline_drawn := _supports_outline(entry)
+		if entry.get("glow_outline_route") != outline_drawn:
+			entry.glow_outline_route = outline_drawn
+			_glow_members_changed = true
 
 func _set_glow_membership(id: int,member: bool) -> void:
 	if member==_glow_members.has(id):return
@@ -347,7 +353,11 @@ func _refresh_glow() -> void:
 	for id in _glow_members:
 		var entry: Dictionary=entries[id]
 		if _tab_hidden_latches.has(id) and not entry.hover and not entry.get("effect_scene",false):continue
-		if style == "outline" and _supports_outline(entry): continue
+		if style == "outline":
+			var outline_drawn := _supports_outline(entry)
+			entry.glow_outline_route = outline_drawn
+			if outline_drawn:
+				continue
 		if entry.glow_registered==null:
 			entry.glow_registered=_register_glow(id)
 			if not entry.glow_registered:

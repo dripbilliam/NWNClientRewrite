@@ -4,6 +4,10 @@ extends RefCounted
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
 const Queue=preload("res://systems/animation_queue.gd")
 const ClassState=preload("res://systems/native_data/combat_class_state.gd")
+static var _hex_integer := RegEx.create_from_string("^0[xX][0-9a-fA-F]+")
+static var _decimal_integer := RegEx.create_from_string("^\\s*[+-]?\\d+")
+static var _decimal_real := RegEx.create_from_string("^\\s*[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?")
+
 static func row(tables: Dictionary,name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
@@ -12,9 +16,11 @@ static func integer(table: Dictionary,index: int,column: String) -> int:
 	var value: Variant=Rules.cell(rows[index] if index>=0 and index<rows.size() else {},column)
 	var is_default:=value==null
 	var text:=str(table.get("defaultValue","")) if is_default else str(value)
-	var hex:=not is_default and text.to_lower().begins_with("0x")
-	var pattern:=RegEx.new(); pattern.compile("^0[xX][0-9a-fA-F]+" if hex else "^\\s*[+-]?\\d+")
-	var found:=pattern.search(text)
+	return parse_integer_prefix(text, is_default)
+
+static func parse_integer_prefix(text: String, is_default: bool) -> int:
+	var hex := not is_default and text.to_lower().begins_with("0x")
+	var found := (_hex_integer if hex else _decimal_integer).search(text)
 	if found==null: return 0
 	var parsed:=found.get_string(); var number:=parsed.hex_to_int() if parsed.to_lower().begins_with("0x") else parsed.to_int()
 	number&=0xffffffff
@@ -22,9 +28,13 @@ static func integer(table: Dictionary,index: int,column: String) -> int:
 static func real(data: Dictionary,column: String) -> Variant:
 	var value: Variant=Rules.cell(data,column)
 	if value==null or str(value) in ["","****"]: return null
-	var pattern:=RegEx.new(); pattern.compile("^\\s*[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?")
-	var found:=pattern.search(str(value)); var number:=Queue.f(found.get_string().to_float() if found!=null else 0.0)
+	var number := Queue.f(parse_real_prefix(str(value)))
 	return number if is_finite(number) else null
+
+static func parse_real_prefix(text: String) -> float:
+	var found := _decimal_real.search(text)
+	return found.get_string().to_float() if found != null else 0.0
+
 static func project(object: Dictionary,tables: Dictionary) -> Dictionary:
 	var appearance: Dictionary=row(tables,"appearance",int(object.get("appearance",{}).get("appearance",-1)))
 	var equipment: Dictionary={}

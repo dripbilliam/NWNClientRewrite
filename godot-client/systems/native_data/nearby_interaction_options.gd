@@ -97,6 +97,18 @@ func bind(nodes: Dictionary, values: Dictionary, changed: Callable) -> void:
 	nodes.nearby_feedback.set_pressed_no_signal(_values.feedback)
 	nodes.nearby_feedback.toggled.connect(func(value: bool): _publish("feedback", value))
 
+func is_capturing() -> bool:
+	if _active_capture.is_empty():
+		return false
+	var button: Button = _nodes.get("nearby_" + _active_capture)
+	return is_instance_valid(button) and button.is_visible_in_tree() and button.has_focus()
+
+func cancel_capture() -> bool:
+	if not is_capturing():
+		return false
+	_cancel_capture(_active_capture)
+	return true
+
 func _start_capture(role: String) -> void:
 	if _active_capture == role: return
 	if not _active_capture.is_empty(): _cancel_capture(_active_capture)

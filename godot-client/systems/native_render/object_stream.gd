@@ -341,6 +341,38 @@ static func pose(object: Dictionary) -> Dictionary:
 	if vector is Array and vector.size()>=2: rotation=-atan2(float(vector[0]),float(vector[1]))
 	elif orientation is Dictionary: rotation=deg_to_rad(float(orientation.get("yaw",0)))
 	return {"position":Vector3(position[0],position[2],-position[1]),"rotation":rotation}
+# Compose the root model visual transform below the received object placement.
+static func placeable_visual_pose(input: Variant) -> Transform3D:
+	if not input is Dictionary:
+		return Transform3D.IDENTITY
+	var leaf: Variant = input.get("legacy")
+	if leaf == null:
+		for entry in input.get("entries", []):
+			if entry is Dictionary and entry.get("key") == 0:
+				leaf = entry.get("value")
+				break
+	if not leaf is Dictionary or leaf.get("identity", false):
+		return Transform3D.IDENTITY
+	var channels: Variant = leaf.get("channels")
+	if not channels is Array or channels.size() != 10:
+		return Transform3D.IDENTITY
+	# Root scale is uniform. Channel 9 controls animation playback.
+	for index in [0, 3, 4, 5, 6, 7, 8]:
+		var channel: Variant = channels[index]
+		if not channel is Dictionary or channel.get("duration", 0) != 0:
+			return Transform3D.IDENTITY
+		var value: Variant = channel.get("value")
+		if not (value is int or value is float) or not is_finite(float(value)):
+			return Transform3D.IDENTITY
+	var yaw := deg_to_rad(float(channels[3].value))
+	var pitch := deg_to_rad(float(channels[4].value))
+	var roll := deg_to_rad(float(channels[5].value))
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, roll)
+	var scale := float(channels[0].value)
+	var offset := Vector3(channels[6].value, channels[8].value, -float(channels[7].value))
+	var visual := Transform3D(basis.scaled(Vector3.ONE * scale), offset)
+	return visual if visual.is_finite() else Transform3D.IDENTITY
+
 func table_row(name: String, index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
@@ -764,6 +796,11 @@ func _profile_process(_delta: float) -> void:
 			if not upgrade.is_empty() and not upgrade.has("constructed_usec"):
 				upgrade.constructed_usec = Time.get_ticks_usec()
 			instance.position=placement.position; instance.rotation.y=float(placement.rotation); instance.set_meta("world_object_id",placement.id)
+			if int(placement.object.objectType) == 9:
+				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))
+				if visual != Transform3D.IDENTITY:
+					instance.transform = instance.transform * visual
+					instance.set_meta("native_placeable_visual_pose", true)
 			if stock_keyhole_base:Keyhole.bind_placement(instance, [] if placeable else instance.meshes)
 			if _stock_lod_publication!=null and is_same(entry,_stock_lod_entry):
 				_stock_lod_publication.commit(instance,stock_model_lod_preferences)

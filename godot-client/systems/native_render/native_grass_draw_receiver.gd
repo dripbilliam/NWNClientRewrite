@@ -13,6 +13,8 @@ const ORDER_METHOD := &"instance_geometry_set_stock_transparent_order"
 const GRASS_ORDER_METHOD := &"nwn_stock_grass_set_order"
 const GRASS_PHASE := 1
 const FLOAT32_POSITION_BYTES := 12
+const PARTING_RADIUS := 1.0
+const MAX_PARTING_ROOTS := 4
 
 var _terrain: WeakRef
 var _generation := -1
@@ -25,11 +27,22 @@ var _legacy_lights: Legacy.Early
 var _legacy_uncolored := false
 var _draws: Dictionary
 var _lighting: Dictionary
-var _uses_grass_order_api := false
+var _order_method: StringName
+var _density_scale := 1.0
+var _wind_scale := 1.0
+var _parting_roots: PackedVector4Array
+var _parting_count := 0
 
 static func renderer_available() -> bool:
-	return RenderingServer.get_rendering_device() != null and (RenderingServer.has_method(GRASS_ORDER_METHOD) or RenderingServer.has_method(ORDER_METHOD)) \
-		and RenderingServer.get_current_rendering_method() == "forward_plus"
+	return RenderingServer.get_rendering_device() != null and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+static func exact_sort_available() -> bool:
+	return renderer_available() and _select_order_method() != &""
+
+static func _select_order_method() -> StringName:
+	if RenderingServer.has_method(GRASS_ORDER_METHOD):
+		return GRASS_ORDER_METHOD
+	return ORDER_METHOD if RenderingServer.has_method(ORDER_METHOD) else &""
 
 func bind(terrain: AreaStream, atlases: Dictionary, baked: bool, replacement_source: Dictionary = {}) -> bool:
 	if _terrain != null or not is_inside_tree() or not is_instance_valid(terrain) or not renderer_available():
@@ -49,7 +62,7 @@ func bind(terrain: AreaStream, atlases: Dictionary, baked: bool, replacement_sou
 	var scene_bins := SceneBins.new()
 	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height, topology):
 		return false
-	_uses_grass_order_api = RenderingServer.has_method(GRASS_ORDER_METHOD)
+	_order_method = _select_order_method()
 	_terrain = weakref(terrain)
 	_generation = source.generation
 	_scene_bins = scene_bins
@@ -75,6 +88,7 @@ func set_legacy_lighting(program: Shader, lights: Legacy.Early) -> bool:
 			var material := Legacy.receiver(_materials[id], program, lights)
 			if material == null:
 				return false
+			GrassMaterial.set_deformation(material, _wind_scale, _parting_roots, _parting_count)
 			variants[id] = material
 	_legacy_materials = variants
 	_legacy_program = program
@@ -84,12 +98,35 @@ func set_legacy_lighting(program: Shader, lights: Legacy.Early) -> bool:
 		row.instance.material_override = _legacy_materials.get(id, _materials[id])
 	return true
 
+func set_enhancements(density_scale: float, wind_scale: float, world_roots: PackedVector3Array) -> void:
+	_density_scale = density_scale
+	var roots := PackedVector4Array()
+	for point in world_roots:
+		if point.is_finite():
+			var local := to_local(point)
+			roots.append(Vector4(local.x, local.y, local.z, PARTING_RADIUS))
+			if roots.size() == MAX_PARTING_ROOTS:
+				break
+	var count := roots.size()
+	_bins.set_geometry_controls(density_scale, wind_scale != 1.0 or count > 0)
+	if count > 0:
+		roots.resize(MAX_PARTING_ROOTS)
+	if wind_scale == _wind_scale and roots == _parting_roots:
+		return
+	_wind_scale = wind_scale
+	_parting_roots = roots
+	_parting_count = count
+	for material: ShaderMaterial in _materials.values():
+		GrassMaterial.set_deformation(material, wind_scale, roots, count)
+	for material: ShaderMaterial in _legacy_materials.values():
+		GrassMaterial.set_deformation(material, wind_scale, roots, count)
+
 func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode: int, sort_xy: bool,
 		animate: Callable = Callable(), capture_ambient: bool = false, capture_draw_rows: bool = true) -> Dictionary:
 	if not _current():
 		close()
 		return {"available": false, "reason": "area-retired"}
-	if mode == Geometry.DISABLED:
+	if mode == Geometry.DISABLED or _density_scale == 0.0:
 		var draws := _apply([], null, capture_draw_rows)
 		var result := {"available": true, "draw_count": 0}
 		if capture_draw_rows:
@@ -120,7 +157,7 @@ func publish(camera: Dictionary, lighting: Dictionary, far_squared: float, mode:
 	var advance := _advance_surface.bind(animate) if animate.is_valid() else Callable()
 	began = Timing.begin()
 	var surfaces := _bins.prepare_frame(admission.resident_candidates, admission.visible, eye, far_squared,
-		mode, sort_xy, advance, admission.get("plan"))
+		mode, sort_xy and _order_method != &"", advance, admission.get("plan"))
 	Timing.finish("stock_grass_bins_inclusive_ms", began)
 	Timing.count("count_stock_grass_resident_candidates", admission.resident_candidates.size())
 	Timing.count("count_stock_grass_visible_bins", admission.visible.size())
@@ -152,8 +189,8 @@ func _apply(surfaces: Array, ambient_rows: Variant = null, capture_draw_rows: bo
 			row = _publish_mesh(surface)
 			_draws[key] = row
 		var instance: MeshInstance3D = row.instance
-		if row.ordinal != ordinal:
-			if _uses_grass_order_api:
+		if row.ordinal != ordinal and _order_method != &"":
+			if _order_method == GRASS_ORDER_METHOD:
 				RenderingServer.call(GRASS_ORDER_METHOD, instance.get_instance(), ordinal)
 			else:
 				RenderingServer.call(ORDER_METHOD, instance.get_instance(), GRASS_PHASE, ordinal)
@@ -169,7 +206,7 @@ func _apply(surfaces: Array, ambient_rows: Variant = null, capture_draw_rows: bo
 		if capture_draw_rows:
 			order.append({"material": surface.material_id, "bin": surface.bin_key, "ordinal": ordinal,
 				"alpha": surface.attenuation, "vertices": surface.vertex_count})
-		if ambient_rows != null:
+		if ambient_rows != null and _order_method != &"":
 			var ambient := _ambient_row(instance, _materials[surface.material_id], ordinal)
 			if not ambient.is_empty():
 				ambient_rows.append(ambient)
@@ -266,10 +303,17 @@ func _publish_mesh(surface: Bins.GrassSurface) -> Dictionary:
 	if surface.staged_position_revision != surface.position_revision:
 		surface.stage_upload_positions(Source.positions_for_upload(surface.native_positions))
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface.arrays, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface.arrays, [], {},
+		Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE | surface.array_format)
 	var instance := MeshInstance3D.new()
 	instance.hide()
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Normal Forward+ sorts these small transparent meshes using their own
+	# geometry instead of the area origin shared by all grass instances.
+	if _order_method == &"":
+		instance.sorting_use_aabb_center = true
+	if surface.array_format != 0:
+		instance.extra_cull_margin = 1.0
 	instance.mesh = mesh
 	instance.material_override = _legacy_materials.get(surface.material_id, _materials[surface.material_id])
 	add_child(instance)

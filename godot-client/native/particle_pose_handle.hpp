@@ -185,9 +185,10 @@ bool source_exists(uint64_t identity,const Endpoint& endpoint){
 
 void record_pose_read(){if(counting&&scene_thread)++counts.pose_reads;}
 
-template<class Convert>
+template<class Convert,class Reposition>
 const EnginePose* read_if_proven(uint64_t identity,GDExtensionObjectPtr node,PoseMemo& memo,
- particle_pose_cache::Conversion<EnginePose>& owner_cache, std::array<float,12>& transform,Convert&& convert){
+ particle_pose_cache::Conversion<EnginePose>& owner_cache, std::array<float,12>& transform,
+ Convert&& convert,Reposition&& reposition){
  const auto result=dirty_probe(node,memo.valid?0U:1U,transform.data(),static_cast<uint32_t>(transform.size()));
  if(result==1){
   ++owner_cache.hits;
@@ -199,10 +200,13 @@ const EnginePose* read_if_proven(uint64_t identity,GDExtensionObjectPtr node,Pos
  if(result!=0)throw std::runtime_error("Native dirty particle pose probe violates ABI1");
  if(counting){++counts.pose_reads;++counts.dirty_reads;}
  const auto previous=memo.conversion.conversions;
- memo.pose=memo.conversion.read(identity,transform,std::forward<Convert>(convert));
+ const auto previous_basis_hits=memo.conversion.basis_hits;
+ memo.pose=memo.conversion.read(identity,transform,std::forward<Convert>(convert),std::forward<Reposition>(reposition));
  memo.valid=memo.conversion.valid();
- if(previous==memo.conversion.conversions)++owner_cache.hits;
- else ++owner_cache.conversions;
+ if(previous==memo.conversion.conversions){
+  ++owner_cache.hits;
+  owner_cache.basis_hits+=memo.conversion.basis_hits-previous_basis_hits;
+ }else ++owner_cache.conversions;
  return &memo.pose;
 }
 

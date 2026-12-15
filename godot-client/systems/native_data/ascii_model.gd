@@ -2,6 +2,8 @@ extends RefCounted
 const Emitter=preload("res://systems/native_data/emitter_data.gd")
 const Text=preload("res://systems/native_data/binary_data.gd")
 const SupportAabbTree=preload("res://systems/native_data/native_support_aabb_tree.gd")
+const DanglyMeshData = preload("res://systems/native_data/dangly_mesh_data.gd")
+const MAX_DANGLY_CONSTRAINTS := 1000000
 # Direct original ASCII MDL static hierarchy and face-corner geometry. No JS,
 # Three or scene export. Behavioral headers stay explicit pending features.
 var failure:=""
@@ -28,6 +30,7 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 	var model_name:=""; var in_geometry:=false; var current: Dictionary={}; var array_kind:=""; var remaining:=0; var supermodel:=""; var animation_scale:=1.0; var classification_flags:=0
 	var model_radius: Variant=7.0 # Original ASCII Model constructor 0x140087ca1.
 	var aabb_remaining := 0
+	var reading_dangly_constraints := false
 	for raw in text.replace("\r","").split("\n"):
 		var line:=str(raw).strip_edges()
 		if line.is_empty() or line.begins_with("#"): continue
@@ -39,6 +42,14 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 			var values:=numbers(tokens)
 			if not failure.is_empty(): return {}
 			current[array_kind].append(values); remaining-=1; continue
+		if reading_dangly_constraints:
+			if _dangly_constraint_row(tokens[0]):
+				_read_dangly_constraint(current, line.get_slice("#", 0).strip_edges())
+				continue
+			reading_dangly_constraints = false
+			if current.dangly_constraint_count == -1 and tokens[0].to_lower() == "endlist":
+				current.dangly_constraints_closed = true
+				continue
 		var command:=tokens[0].to_lower()
 		if aabb_remaining>0 or command=="aabb" and current.get("kind")=="aabb":
 			if aabb_remaining==0:
@@ -86,6 +97,17 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 			model_radius=PackedFloat32Array([tokens[1].to_float()])[0] if tokens.size()>1 and tokens[1].is_valid_float() else null
 		if current.is_empty(): continue
 		if tokens.size()>1: current.properties[command]=" ".join(tokens.slice(1))
+		if command == "constraints" and current.kind == "danglymesh":
+			var count_text := line.get_slice("#", 0).trim_prefix(tokens[0]).strip_edges()
+			var uncounted := count_text.is_empty()
+			var count := count_text.to_int() if count_text.is_valid_int() else 0
+			current.dangly_constraints_valid = not current.has("dangly_constraints") \
+				and (uncounted or count > 0 and count <= MAX_DANGLY_CONSTRAINTS)
+			current.dangly_constraints_closed = not uncounted
+			current.dangly_constraint_count = -1 if uncounted else count
+			current.dangly_constraints = []
+			reading_dangly_constraints = true
+			continue
 		if command=="tilefade":native_tilefade_field(current," ".join(tokens.slice(1)));continue
 		if command=="parent": current.parent_name=" ".join(tokens.slice(1)); continue
 		if command=="materialname" and tokens.size()>1:
@@ -111,7 +133,48 @@ func parse(text: String, retain_shadow_bounds: bool=false) -> Dictionary:
 	var result:={"name":model_name,"nodes":output,"classification_flags":classification_flags,"source_node_count":source_nodes.size(),"supermodel":supermodel,"animation_scale":animation_scale,"format":"ASCII MDL","scope":"Original static ASCII MDL; animation, skin, reference, light/emitter behavior pending"}
 	if retain_shadow_bounds and model_radius is float and is_finite(model_radius) and model_radius>=0.0:
 		result.stock_gob_shadow_model_radius=model_radius
+	if output.any(func(node): return node.mesh.has("dangly")):
+		result.dangly_metadata_revision = DanglyMeshData.REVISION
 	return result
+
+static func _dangly_constraint_row(first_token: String) -> bool:
+	# Consume only number-like rows. A truncated optional table must not steal
+	# the next mesh property, endnode, or following part's geometry.
+	return first_token.unicode_at(0) in [43, 45, 46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57] \
+		or first_token.to_lower() in ["nan", "inf", "infinity"]
+
+static func _read_dangly_constraint(source: Dictionary, row: String) -> void:
+	if not source.dangly_constraints_valid:
+		return
+	var weights: Array = source.dangly_constraints
+	var value := row.to_float() if row.is_valid_float() else NAN
+	var limit := int(source.dangly_constraint_count) if source.dangly_constraint_count >= 0 else MAX_DANGLY_CONSTRAINTS
+	if not is_finite(value) or value < 0.0 or value > 255.0 or weights.size() >= limit:
+		source.dangly_constraints_valid = false
+		return
+	weights.append(value)
+
+static func _dangly_payload(source: Dictionary, owner_part: int) -> Dictionary:
+	if not source.get("dangly_constraints_valid", false) or not source.dangly_constraints_closed:
+		return {}
+	var weights: Array = source.dangly_constraints
+	if weights.size() != source.verts.size() or (source.dangly_constraint_count >= 0 and weights.size() != source.dangly_constraint_count):
+		return {}
+	var settings := PackedFloat32Array()
+	for property in ["displacement", "tightness", "period"]:
+		var field := str(source.properties.get(property, "")).get_slice("#", 0).strip_edges()
+		if not field.is_valid_float():
+			return {}
+		settings.append(field.to_float())
+	var positions := PackedVector3Array()
+	positions.resize(source.verts.size())
+	for index in source.verts.size():
+		var vertex: Array = source.verts[index]
+		if vertex.size() < 3:
+			return {}
+		positions[index] = Vector3(vertex[0], vertex[2], -vertex[1])
+	return DanglyMeshData.create(owner_part, positions, PackedFloat32Array(weights), settings[0], settings[1], settings[2])
+
 func emit_node(index: int, depth: int) -> int:
 	if emitted.has(index): return int(emitted[index])
 	if active.has(index) or depth>128: reject("ASCII MDL hierarchy cycle/depth"); return -1
@@ -150,18 +213,21 @@ func emit_node(index: int, depth: int) -> int:
 			var values:=numbers(str(source.properties[property]).split(" ",false))
 			if not values.is_empty(): row.light[property]=values.slice(0,3) if property=="color" and values.size()>=3 else values[0]
 	var output_index:=output.size(); output.append(row); emitted[index]=output_index
-	var groups:=geometry(source)
+	var groups:=geometry(source, output_index)
 	if not groups.is_empty():
 		row.mesh=groups[0]
 		for group_index in range(1,groups.size()):
-			output.append({"name":str(source.name)+"__material_"+str(group_index),"parent":output_index,"source_index":index,"flags":0,"position":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"scale":1.0,"alpha":source.alpha,"selfillum":source.selfillum,"features":[],"mesh":groups[group_index]})
+			var material_group: Dictionary = groups[group_index]
+			var material_features := ["dangly"] if material_group.has("dangly") else []
+			output.append({"name":str(source.name)+"__material_"+str(group_index),"parent":output_index,"source_index":index,"flags":0,"position":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"scale":1.0,"alpha":source.alpha,"selfillum":source.selfillum,"features":material_features,"mesh":material_group})
 	active.erase(index); return output_index
-func geometry(source: Dictionary) -> Array:
+func geometry(source: Dictionary, owner_part: int) -> Array:
 	if source.faces.is_empty() and source.verts.is_empty(): return []
 	var normals := corner_normals(source)
 	if not failure.is_empty(): return []
 	var groups: Array=[]; var material_indices: Array=[]
 	var native_metadata:=native_mesh_metadata(source)
+	var dangly := _dangly_payload(source, owner_part) if source.kind == "danglymesh" else {}
 	# Every face group keeps the material identity of its physical source node.
 	native_metadata.material_bitmap=source.material_bitmap
 	native_metadata.material_name=source.material_name
@@ -174,6 +240,10 @@ func geometry(source: Dictionary) -> Array:
 		if material_indices.is_empty() or material_indices.back()!=material_index:
 			groups.append({"vertices":PackedFloat32Array(),"normals":PackedFloat32Array(),"uv":[PackedFloat32Array()],"indices":PackedInt32Array(),"collision_indices":PackedInt32Array(),"textures":[source.textures[material_index]] if not source.textures.is_empty() else [],"render":float(source.render)!=0 and source.kind!="aabb","shadow":float(source.shadow)!=0,"transparency_hint":float(source.transparencyhint)!=0,"diffuse":source.diffuse}); material_indices.append(material_index)
 			groups.back().merge(native_metadata,true)
+			if not dangly.is_empty():
+				var payload := dangly.duplicate()
+				payload.source_indices = PackedInt32Array()
+				groups.back().dangly = payload
 		var group: Dictionary=groups.back()
 		group.ambient=source.ambient
 		if source.kind=="aabb":
@@ -184,6 +254,9 @@ func geometry(source: Dictionary) -> Array:
 			group.stock_grass_surface_types.append(surface)
 			group.native_surface_types.append(surface)
 		if source.kind=="animmesh" and not group.has("animation_vertices"): group.animation_vertices=[]; group.animation_uv=[]
+		if not dangly.is_empty():
+			for corner in 3:
+				group.dangly.source_indices.append(int(face[corner]))
 		for corner in 3:
 			var vertex: Array = source.verts[int(face[corner])]
 			var normal := normals[face_index * 3 + corner]

@@ -1,6 +1,8 @@
 extends RefCounted
 # Data-only deferred expansion: original binary32 controller pools or ASCII
 # double-precision keys. No clip, event, binding, rule or key is discarded.
+const CLIENT_BASIS := Quaternion(Vector3.RIGHT, -PI / 2)
+static var _inverse_client_basis := CLIENT_BASIS.inverse()
 static var native_available: bool=ClassDB.class_exists(&"NwnParticleKernel") and ClassDB.class_has_method(&"NwnParticleKernel",&"animation_keys_valid")
 static func valid(data: Dictionary) -> bool:
 	if native_available and not OS.get_cmdline_user_args().has("--animation-keys=gd") and not data.has("time_values") and data.values is PackedFloat32Array:
@@ -52,10 +54,25 @@ static func axis_angle(values: Array) -> Array:
 	var factor:=sin(float(values[3])*0.5)/length
 	return [float(values[0])*factor,float(values[1])*factor,float(values[2])*factor,cos(float(values[3])*0.5)]
 static func point(values: Array) -> Array: return [float(values[0]),float(values[2]),-float(values[1])]
+static func client_quaternion(x: float, y: float, z: float, w: float, normalize_authored := false) -> Quaternion:
+	if normalize_authored:
+		var length := sqrt(x * x + y * y + z * z + w * w)
+		if length >= 1e-8:
+			x /= length
+			y /= length
+			z /= length
+			w /= length
+		else:
+			x = 0.0
+			y = 0.0
+			z = 0.0
+			w = 1.0
+	var q := Quaternion(x, y, z, w)
+	return CLIENT_BASIS * (q.normalized() if q.length_squared() > 1e-16 else Quaternion.IDENTITY) * _inverse_client_basis
+
 static func quaternion(values: Array) -> Array:
-	var basis:=Quaternion(Vector3.RIGHT,-PI/2); var q:=Quaternion(values[0],values[1],values[2],values[3])
-	q=basis*(q.normalized() if q.length_squared()>1e-16 else Quaternion.IDENTITY)*basis.inverse()
-	return [q.x,q.y,q.z,q.w]
+	var q := client_quaternion(values[0], values[1], values[2], values[3])
+	return [q.x, q.y, q.z, q.w]
 static func keys(channel: Dictionary) -> Array:
 	if not channel.has("native_keys"): return channel.keys
 	var output: Array=[]

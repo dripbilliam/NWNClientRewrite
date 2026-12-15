@@ -36,11 +36,11 @@ struct Owner {
   if(large(low,high)){for(const auto& row:roots)ids.push_back(row.first);}else{ids=global;for(auto x=low.x;x<=high.x;++x)for(auto z=low.z;z<=high.z;++z){const auto found=cells.find({x,z});if(found!=cells.end())ids.insert(ids.end(),found->second.begin(),found->second.end());}}
   std::sort(ids.begin(),ids.end(),[&](uint64_t x,uint64_t y){return roots.at(x).order<roots.at(y).order;});ids.erase(std::unique(ids.begin(),ids.end()),ids.end());if(first==last){if(cache.size()>=4096)cache.clear();cache[first]=ids;}return ids;
  }
- bool nearest_ray(const V3& start,V3& end,V3& normal){
+ bool nearest_ray(const V3& start,V3& end,V3& normal,bool two_sided=false){
   ++queries;const auto a=scene_model::engine(start);auto b=scene_model::engine(end);bool hit=false;
   for(const auto id:select(a,b)){const auto& root=roots.at(id);auto object=instance_from_id(root.node);if(!object||!cast_object(object,node_tag))continue;GDExtensionBool queued=false;ptrcall(queued_method,object,nullptr,&queued);if(queued)continue;
    if(root.bounded&&(!overlap(root.broad,a,b)||!overlap(root.exact,a,b)))continue;const auto model=scene_model::model_owners.find(root.model);if(model==scene_model::model_owners.end())continue;++candidates;
-   if(model->second->nearest_ray(start,end,normal)){hit=true;b=scene_model::engine(end);}
+   if(model->second->nearest_ray(start,end,normal,two_sided)){hit=true;b=scene_model::engine(end);}
   }
   return hit;
  }
@@ -52,13 +52,16 @@ struct Owner {
  Var snapshot(){auto out=Var::dictionary();set(out,"entries",Var::integer(static_cast<int64_t>(roots.size())));set(out,"queries",Var::integer(static_cast<int64_t>(queries)));set(out,"candidates",Var::integer(static_cast<int64_t>(candidates)));set(out,"cache_hits",Var::integer(static_cast<int64_t>(cache_hits)));return out;}
 };
 }
-bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit){
- // Zero identifies a verified empty group; stale nonzero tokens must fall back.
- // WOK vertical sampling and batched terrain retain the established GD path.
- if(start[0]==end[0]&&start[1]==end[1])return false;
+bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit,bool visual){
+ // Authored bounce measurements keep the WOK vertical sampling path.
+ // Visual particles use the two-sided geometry, including floors and ceilings.
+ if(!visual&&start[0]==end[0]&&start[1]==end[1])return false;
  const auto a=scene_index::index_owners.find(terrain),b=scene_index::index_owners.find(statics);
  if((terrain&&a==scene_index::index_owners.end())||(statics&&b==scene_index::index_owners.end()))return false;
- hit=false;if(terrain)hit=a->second->nearest_ray(start,end,normal);if(statics)hit=b->second->nearest_ray(start,end,normal)||hit;return true;
+ hit=false;
+ if(terrain)hit=a->second->nearest_ray(start,end,normal,visual);
+ if(statics)hit=b->second->nearest_ray(start,end,normal,visual)||hit;
+ return true;
 }
 GDExtensionObjectPtr scene_index_create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnSceneIndex");auto object=construct_object(base.data);set_instance(object,name.data,new scene_index::Owner());if(notify){Var value;destroy(value.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](value.data,&object);method(value,"notification",{Var::integer(0)});}return object;}
 void scene_index_free(void*,GDExtensionClassInstancePtr instance){delete static_cast<scene_index::Owner*>(instance);}

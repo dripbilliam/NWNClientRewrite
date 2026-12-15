@@ -13,6 +13,9 @@ const SOURCE := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_always, fog_disabled;
 
+#include "res://systems/native_render/native_grass_deformation.gdshaderinc"
+#include "res://systems/native_render/cx_fog_surface.gdshaderinc"
+
 uniform sampler2D grass_atlas : repeat_enable, filter_linear_mipmap;
 uniform vec3 grass_ambient;
 uniform vec3 grass_diffuse;
@@ -25,6 +28,7 @@ varying vec3 grass_vertex_light;
 varying float grass_distance_fog;
 
 void vertex() {
+	VERTEX = grass_deform(VERTEX, CUSTOM0, UV2);
 	vec3 view_position = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec4 area = texelFetch(stock_legacy_early_light, ivec2(0, 0), 0);
 	vec3 ambient = area.rgb;
@@ -55,6 +59,7 @@ void fragment() {
 	}
 	vec3 result = texel.rgb * grass_vertex_light;
 	ALBEDO = mix(result, nwn_native_fog_color, clamp(grass_distance_fog, 0.0, 1.0));
+	if (nwn_vfog.x > 0.0) ALBEDO = CxFogDisplay(result, CxVFogAt(SCREEN_UV, -VERTEX.z));
 	ALPHA = opacity;
 }
 """

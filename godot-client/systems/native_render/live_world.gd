@@ -3,6 +3,7 @@ extends Node3D
 # owners out. No scene-transfer or renderer-prepared metadata is accepted.
 const DevelopmentActorInstance=preload("res://systems/native_render/actor_instance.gd")
 const DEVELOPMENT_PREVIOUS_MODEL := &"native_development_previous_installed_key"
+const DevelopmentMeshSource := preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const Terrain=preload("res://systems/native_render/area_stream.gd")
 const Objects=preload("res://systems/native_render/object_stream.gd")
 const Creatures=preload("res://systems/native_render/creature_stream.gd")
@@ -45,6 +46,10 @@ var stock_grass_source_requested := false
 var retain_development_tile_grass_sources := false
 var recover_invalid_visuals := false
 var stock_grass_world: StockGrassWorld
+var flexible_mesh_wind: Node
+var material_reflection_probe: Node
+var material_screen_reflections: CompositorEffect
+var _material_screen_camera: Camera3D
 var point_wind
 var _creature_wind_configured := false
 var _creature_wind_mode := CreatureWind.DEFAULT_MODE
@@ -900,6 +905,8 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 	if continuous_base_stream:base_stream_schedule.clear()
 	if is_instance_valid(placeable_lights): placeable_lights.receive(objects,[],true)
 	controlled_id=controlled; var current: Dictionary={}
+	var area_visuals: RefCounted = effects.persistent_area_visuals if is_instance_valid(effects) else null
+	var area_seen: Dictionary = {}
 	var departures: Dictionary = {}
 	var prior_omitted: Dictionary=base_scenery_omitted;var prior_unaddressable:=base_scenery_unaddressable_omitted
 	base_scenery_omitted={};base_scenery_unaddressable_omitted=false
@@ -908,6 +915,9 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 		var prepared: Dictionary=prepared_rows[row_index] if not prepared_rows.is_empty() else {}
 		row_index+=1
 		if not prepared.is_empty():_boundary_received_metadata[int(object.get("id",-1))]={"source":object,"value":prepared}
+		if area_visuals != null and int(object.get("objectType",0)) == 11:
+			if area_visuals.observe(object): area_seen[int(object.get("id",-1))] = true
+			continue
 		base_scenery_forget_omitted(int(object.get("id",-1)))
 		invalidate_static_draw(int(object.get("id",-1)),"received-full-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10]:
@@ -930,6 +940,7 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 			var state: Dictionary=object.get("replicated",{})
 			motion.observe(int(object.id),state,true,state)
 		observe_facing_target(object)
+	if area_visuals != null: area_visuals.retire_missing(area_seen)
 	FrameProfile.finish("world_receive_rows_ms",rows_began);rows_began=FrameProfile.begin()
 	for id in desired:
 		if not current.has(id):
@@ -1174,10 +1185,15 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 	controlled_id=controlled
 	if is_instance_valid(drive_collision) and not drive_collision.has_method("sync_delta") and (not removed.is_empty() or objects.any(func(object):return int(object.get("objectType",0)) in [9,10])):drive_collision.warm_dirty=true
 	var remove: Dictionary={}
+	var area_visuals: RefCounted = effects.persistent_area_visuals if is_instance_valid(effects) else null
 	for id in removed:
+		if area_visuals != null: area_visuals.forget(int(id))
 		remove[int(id)]={};base_scenery_forget_omitted(int(id))
 	for object in objects:
 		var id:=int(object.id)
+		if area_visuals != null and int(object.get("objectType",0)) == 11:
+			area_visuals.observe(object)
+			continue
 		base_scenery_forget_omitted(id)
 		invalidate_static_draw(id,"received-delta-state")
 		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] or object_pose(object).is_empty():
@@ -1251,6 +1267,9 @@ func refresh_development_instance(id: int, resources: Dictionary) -> void:
 				if 2002 in resources.get(str(authored.get("resource", "")).to_lower(), []):
 					matches = true
 					break
+				if DevelopmentMeshSource.enhanced_material_changed(authored, resources, catalog):
+					matches = true
+					break
 				for reference in [authored.get("texture_name"), authored.get("material_name"), authored.get("material_texture")]:
 					if reference is String and _development_texture_changed(reference, resources):
 						matches = true
@@ -1263,6 +1282,11 @@ func refresh_development_instance(id: int, resources: Dictionary) -> void:
 		instance.set_meta(DEVELOPMENT_PREVIOUS_MODEL,installed[id])
 	installed.erase(id)
 	failed_objects.erase(id)
+	# A resident static placement must re-enter the ordinary base schedule.
+	# Its old model remains visible until the new bundle is admitted.
+	base_live_revision += 1
+	note_base_scenery_state(id)
+	base_stream_note_desired(id, desired[id])
 	if has_method("_pending_touch"): call("_pending_touch",id)
 
 func _development_texture_changed(texture: String, resources: Dictionary) -> bool:
@@ -1350,6 +1374,98 @@ func _register_creature_wind(id: int, instance: Node3D) -> void:
 func _remove_creature_wind(id: int) -> void:
 	if _creature_wind_gobs.erase(id):
 		_creature_wind_order.erase(id)
+
+func set_flexible_mesh_wind(enabled: bool, camera: Camera3D = null) -> void:
+	if not enabled:
+		if is_instance_valid(flexible_mesh_wind):
+			flexible_mesh_wind.close()
+			flexible_mesh_wind.queue_free()
+			flexible_mesh_wind = null
+		return
+	if closed or retiring or not is_instance_valid(camera) or is_instance_valid(flexible_mesh_wind):
+		return
+	flexible_mesh_wind = preload("res://systems/native_render/flexible_mesh_wind.gd").new()
+	add_child(flexible_mesh_wind)
+	flexible_mesh_wind.configure(self, camera)
+	flexible_mesh_wind.set_enabled(true)
+
+func set_material_reflection_probe(enabled: bool) -> void:
+	if not enabled:
+		if is_instance_valid(material_reflection_probe):
+			material_reflection_probe.close()
+			material_reflection_probe.queue_free()
+			material_reflection_probe = null
+		return
+	if closed or retiring or is_instance_valid(material_reflection_probe) or get_world_3d() == null:
+		return
+	material_reflection_probe = preload("res://systems/native_render/material_reflection_probe.gd").new()
+	add_child(material_reflection_probe)
+	material_reflection_probe.configure(self, _material_reflection_focus, pool.native_surface_output)
+	material_reflection_probe.probe_updated.connect(_sync_material_screen_probe)
+
+func set_material_screen_reflections(active: bool, view: Camera3D = null) -> void:
+	const Effects := preload("res://systems/native_render/camera_effects.gd")
+	const ScreenReflections := preload("res://systems/native_render/material_screen_reflections.gd")
+	var wanted := active and is_instance_valid(view) and not closed and not retiring
+	if material_screen_reflections != null:
+		if wanted and _material_screen_camera == view:
+			return
+		if is_instance_valid(_material_screen_camera):
+			Effects.remove(_material_screen_camera, material_screen_reflections)
+		material_screen_reflections.close()
+		material_screen_reflections = null
+		_material_screen_camera = null
+	if wanted:
+		material_screen_reflections = ScreenReflections.new()
+		material_screen_reflections.display_color = pool.native_surface_output
+		material_screen_reflections.set_quality(3)
+		_material_screen_camera = view
+		_sync_material_screen_probe()
+		Effects.install(view, material_screen_reflections)
+
+func _sync_material_screen_probe() -> void:
+	if material_screen_reflections != null:
+		const State := preload("res://systems/native_render/material_detail_state.gd")
+		material_screen_reflections.set_probe(State.probe_sample())
+
+func _material_reflection_focus() -> Variant:
+	if not ready_for_control():
+		return null
+	var actor: Node3D = instances.get(controlled_id)
+	if not is_instance_valid(actor) or not actor.visible:
+		return null
+	return actor.global_position + Vector3.UP * 2.15
+
+func grass_parting_roots(focus: Vector3) -> PackedVector3Array:
+	const MAX_ACTORS := 4
+	const REACH_SQUARED := 32.0 * 32.0
+	var roots := PackedVector3Array()
+	var distances := PackedFloat32Array()
+	if closed or retiring:
+		return roots
+	for id: int in _creature_wind_order:
+		var gob: Dictionary = _creature_wind_gobs[id]
+		var instance: Node3D = gob.instance.get_ref()
+		if (not is_instance_valid(instance) or instances.get(id) != instance or instance.is_queued_for_deletion()
+				or hidden.has(id) or not instance.is_visible_in_tree()):
+			continue
+		var position := instance.global_position
+		var distance := focus.distance_squared_to(position)
+		if not is_finite(distance) or distance > REACH_SQUARED:
+			continue
+		var received: Dictionary = desired.get(id, {}).get("object", {})
+		if (received.get("areaId", -1) != area_id or received.get("replicationRemoved", false)
+				or not EntityLifetime.matches(received, gob.lifetime)):
+			continue
+		var index := distances.bsearch(distance, false)
+		if index >= MAX_ACTORS:
+			continue
+		roots.insert(index, position)
+		distances.insert(index, distance)
+		if roots.size() > MAX_ACTORS:
+			roots.resize(MAX_ACTORS)
+			distances.resize(MAX_ACTORS)
+	return roots
 
 func _animate_creature_wind() -> void:
 	if _creature_wind_order.is_empty() or not is_instance_valid(point_wind) or point_wind.closed:
@@ -1792,7 +1908,22 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			rotation = float(pose.rotation)
 			stats.static_pose_evaluations += 1
 		stats.pose_evaluations += 1
-		if not instance.position.is_equal_approx(position) or not is_equal_approx(instance.rotation.y, rotation):
+		var visual := Transform3D.IDENTITY
+		var has_visual_pose := false
+		if not creature and int(object.objectType) == 9:
+			visual = Objects.placeable_visual_pose(state.get("visualTransform"))
+			has_visual_pose = instance.has_meta("native_placeable_visual_pose")
+		if visual != Transform3D.IDENTITY or has_visual_pose:
+			var rendered := Transform3D(Basis(Vector3.UP, rotation), position) * visual
+			if not instance.transform.is_equal_approx(rendered):
+				invalidate_static_draw(id, "world-pose-change")
+				instance.transform = rendered
+				stats.pose_updates += 1
+			if visual == Transform3D.IDENTITY:
+				instance.remove_meta("native_placeable_visual_pose")
+			elif not has_visual_pose:
+				instance.set_meta("native_placeable_visual_pose", true)
+		elif not instance.position.is_equal_approx(position) or not is_equal_approx(instance.rotation.y, rotation):
 			invalidate_static_draw(id, "world-pose-change")
 			instance.position = position
 			instance.rotation.y = rotation
@@ -2096,6 +2227,7 @@ func _profile_process(delta: float) -> void:
 		var owner:=Creatures.new()
 		owner.publication_keys=actor_keys;owner.use_skeleton=use_skeleton;owner.admission_parent=self
 		owner.render_cloaks_query=render_cloaks_query
+		owner.recover_invalid_visuals = recover_invalid_visuals
 		owner.entry_publication_allowed=can_publish_entry_object
 		if not npc_prep.is_empty():
 			owner.entry_publication_allowed=_entry_npc_publication_allowed
@@ -2712,6 +2844,11 @@ func begin_retirement() -> void:
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
+	if is_instance_valid(particle_stream_group):
+		particle_stream_group.cancel_loading_pipeline_preparation()
+	set_material_screen_reflections(false)
+	set_material_reflection_probe(false)
+	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(stock_grass_world): stock_grass_world.close()
@@ -2824,6 +2961,10 @@ func snapshot(details: bool=true) -> Dictionary:
 	FrameProfile.finish("snapshot_preparation_cache",snapshot_began)
 	if is_instance_valid(surface): state.errors.append_array(surface.stats.errors)
 	state.merge({"area_id":area_id,"generation":generation,"controlled_id":controlled_id,"entities":instances.size(),"hidden":hidden.size(),"desired":desired.size(),"pending_batches":batches.size(),"admission_ready":ready_for_admission(),"ready":ready_for_control(),"terrain":terrain.snapshot() if is_instance_valid(terrain) else {},"pool":pool.snapshot(),"owns_pool":owns_pool,"native_rendering":true,"full_migration":false})
+	if is_instance_valid(material_reflection_probe):
+		state.material_reflection_probe = material_reflection_probe.status()
+	if material_screen_reflections != null:
+		state.material_screen_reflections = material_screen_reflections.snapshot()
 	state.area_border=borders.snapshot() if is_instance_valid(borders) else {"started":false,"enabled":tile_borders_enabled,"area_disabled":border_disabled}
 	return state
 func close() -> void:
@@ -2834,6 +2975,9 @@ func close() -> void:
 	if is_instance_valid(native_sky): native_sky.close()
 	if closed: return
 	closed=true
+	set_material_screen_reflections(false)
+	set_material_reflection_probe(false)
+	set_flexible_mesh_wind(false)
 	_atmosphere_dust_observer = Callable()
 	_clear_departing_creatures()
 	if is_instance_valid(stock_grass_world): stock_grass_world.close()

@@ -212,6 +212,11 @@ func stock_projection_light() -> Dictionary:
 	# Authored order breaks equal depths, matching Gob::CollectLights BFS.
 	return {"available": true, "light": selected}
 
+func set_focused_fixture_lights(enabled: bool) -> void:
+	for light in find_children("*", "OmniLight3D", true, false):
+		if light is ProjectionLight:
+			light.set_focused_fixture(enabled)
+
 func set_part_local_pose(name: String,p: Array,q: Array) -> bool:
 	var node:=node_for(0,name)
 	return node!=null and rigs.set_manual_pose(0,node,Vector3(p[0],p[2],-p[1]),Quaternion(q[1],q[3],-q[2],q[0]))

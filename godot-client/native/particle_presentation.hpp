@@ -14,7 +14,7 @@ std::mutex registry_mutex;std::unordered_map<GDExtensionObjectPtr,Owner*> regist
 struct Controls {
  std::string clip;float time=0,delta=0;int64_t source_flags=-1;
  bool culling=true,draw_enabled=true,detonate=false,profile=false,original_admission=false,animate=true,childless_chunk_admission=false,wind_service=false;
- uint64_t wind_token=0,terrain_index=0,static_index=0;bool direct_scene=false;
+ uint64_t wind_token=0,terrain_index=0,static_index=0;bool direct_scene=false,visual_scene=false;
  EngineVar patch;float explicit_radius=-1;
 };
 struct Step {
@@ -26,7 +26,7 @@ struct Step {
  void context(resident::Context& value){
   value.state=&owner->state;value.providers=providers;value.allocations=&owner->allocations;value.camera=camera?&camera->position:nullptr;value.native_pose=&pose;
   value.cx_random=cx_random;
-  value.profile=controls.profile;value.missing_chunks=&owner->missing_chunks;value.wind_token=(owner->kind!=3&&(owner->compact_state.flags&4))?controls.wind_token:0;value.direct_scene=controls.direct_scene;value.terrain_index=controls.terrain_index;value.static_index=controls.static_index;
+  value.profile=controls.profile;value.missing_chunks=&owner->missing_chunks;value.wind_token=(owner->kind!=3&&(owner->compact_state.flags&4))?controls.wind_token:0;value.direct_scene=controls.direct_scene;value.visual_scene=controls.visual_scene;value.terrain_index=controls.terrain_index;value.static_index=controls.static_index;
  }
  void test_view(size_t& reject_plane,const V3& wind,bool reuse_authored_bounds=false){
   checked=true;
@@ -361,7 +361,11 @@ struct Owner {
    if(actor_clock){if(sampler.coarse_phases&&sampling_context)++sampling_context->clocks;if(entry.clock_binding&&particle_clock_binding::read(*entry.clock_binding,next.clip,time))++clock_native_reads;else{if(entry.clock_binding)++clock_native_fallbacks;auto sampled=::method(entry.clock,"call");if(sampled.type()!=GDEXTENSION_VARIANT_TYPE_DICTIONARY)throw std::runtime_error("Native presentation clock must return a dictionary");next.clip=::has(sampled,"clip")?engine_string(::get(sampled,"clip")):"";time=::has(sampled,"time")?::get(sampled,"time").number():0;}}
    else if(entry.clip_length>0){time=std::fmod(time,entry.clip_length);if(time<0)time+=entry.clip_length;}
    if(profile)boundary_ms[2]+=std::chrono::duration<double,std::milli>(Clock::now()-clock_begin).count();
-   next.time=static_cast<float>(time);next.direct_scene=direct_scene&&entry.use_world_collision;next.terrain_index=terrain;next.static_index=statics;
+   next.time=static_cast<float>(time);
+   next.direct_scene=direct_scene&&entry.use_world_collision;
+   next.visual_scene=cx_records&&direct_scene&&(terrain||statics)&&entry.material&&!entry.material->punch_through;
+   next.terrain_index=terrain;
+   next.static_index=statics;
    entry.step.advance(*entry.owner,entry.providers,camera,reject_plane,entry.target_provider,cx_records);
    if(!cx_records||entry.controls_dirty){entry.controls.patch=EngineVar();entry.controls.detonate=false;}
    ++prepared;

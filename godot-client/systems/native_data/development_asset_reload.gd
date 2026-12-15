@@ -5,6 +5,8 @@ signal status_changed(message: String)
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const SafeLoose = preload("res://systems/native_data/loose_index.gd")
 const MaterialRecipe = preload("res://systems/native_data/programmed_material_recipe.gd")
+const EnhancedMaterialSource = preload("res://systems/native_data/enhanced_material_source.gd")
+const TextureController = preload("res://systems/native_data/native_texture_controller.gd")
 const Types = {"tga":3, "dds":2033, "ktx":2073, "mdl":2002, "mtr":2072, "txi":2022, "ttf":2074}
 const Rasters = [3, 2033, 2073]
 const RASTER_EXTENSIONS = ["tga", "dds", "ktx"]
@@ -24,6 +26,7 @@ var retained_raster_removals: Dictionary = {}
 var waiting_materials: Dictionary = {}
 var entries: Dictionary = {}
 var scan_results: Array[Dictionary] = []
+var sampler_preflight: Dictionary = {}
 var revisions := 0
 var task := -1
 var resident_bytes := 0
@@ -91,10 +94,11 @@ func _process(_delta: float) -> void:
 		task = -1
 		_publish(scan_results)
 		scan_results = []
-	if task < 0 and not pending.is_empty():
-		_prepare_next()
+	if task < 0:
+		if not sampler_preflight.is_empty(): _continue_sampler_preflight()
+		elif not pending.is_empty(): _prepare_next()
 	_refresh_scene()
-	if task < 0 and pending.is_empty() and not _has_scene_work():
+	if task < 0 and pending.is_empty() and sampler_preflight.is_empty() and not _has_scene_work():
 		set_process(false)
 
 func _prepare_next() -> void:
@@ -116,6 +120,58 @@ func _prepare_next() -> void:
 				revisions += 1
 				versions[sibling] = revisions
 			requests.append({"filename":siblings[sibling], "version":versions[sibling]})
+	var requested := {}
+	for request: Dictionary in requests:
+		var type: int = Types[request.filename.get_extension().to_lower()]
+		if type in Rasters or type == 2022:
+			var alias: String = catalog.resolve_resource_alias(request.filename.get_basename().to_lower(), type)
+			requested[alias] = type
+	if requested.is_empty():
+		_start_scan(requests)
+		return
+	var companions := {}
+	for entry: Dictionary in entries.values():
+		var inputs: Dictionary = entry.get("material_inputs", {})
+		_check_companion_names(inputs.get("auxiliary", PackedStringArray()), requested, companions)
+	var placements: Array = world.instances.values() if _has_live_world() else []
+	if _has_live_world() and is_instance_valid(world.terrain): placements.append_array(world.terrain.instances.values())
+	sampler_preflight = {"requests":requests,"requested":requested,"companions":companions,"placements":placements,"cursor":0}
+	_continue_sampler_preflight()
+
+func _continue_sampler_preflight() -> void:
+	var state := sampler_preflight
+	var requested: Dictionary = state.requested
+	var companions: Dictionary = state.companions
+	var placements: Array = state.placements
+	var until := mini(state.cursor + REFRESH_BATCH, placements.size())
+	while companions.size() < requested.size() and state.cursor < until:
+		var instance: Variant = placements[state.cursor]
+		state.cursor += 1
+		if not is_instance_valid(instance) or instance.is_queued_for_deletion(): continue
+		var meshes: Variant = instance.get("meshes")
+		if not meshes is Array: continue
+		for mesh in meshes:
+			if not is_instance_valid(mesh): continue
+			var facts: Dictionary = mesh.get_meta("native_mesh_source", {})
+			var sources: Dictionary = facts.get("enhanced_material_sources", {})
+			_check_companion_names(sources.get("rasters", PackedStringArray()), requested, companions)
+	if companions.size() != requested.size() and state.cursor < placements.size(): return
+	var requests: Array[Dictionary] = state.requests
+	for request: Dictionary in requests:
+		var type: int = Types[request.filename.get_extension().to_lower()]
+		request.enhanced_companion = type in Rasters or type == 2022
+		if request.enhanced_companion:
+			request.enhanced_companion = companions.has(catalog.resolve_resource_alias(request.filename.get_basename().to_lower(), type))
+	sampler_preflight = {}
+	_start_scan(requests)
+
+func _check_companion_names(names: PackedStringArray, requested: Dictionary, found: Dictionary) -> void:
+	for name: String in names:
+		for selected: String in requested:
+			if not found.has(selected) and selected == catalog.resolve_resource_alias(name, int(requested[selected])):
+				found[selected] = true
+
+func _start_scan(requests: Array[Dictionary]) -> void:
 	var selected := directory
 	var prior := entries.duplicate()
 	var baseline = catalog.development_candidate({})
@@ -152,9 +208,8 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 		result.error = baseline.failure if not baseline.failure.is_empty() else _validate(decoder, fallback, type)
 		if result.error.is_empty():
 			if type == 2074: result.font_fallback = fallback
-			if type == 2072:
-				var recipe := MaterialRecipe.parse(fallback.get_string_from_ascii())
-				result.fallback_material_texture = str(recipe.textures.get(0, "null"))
+			if type == 2072: result.fallback_material_inputs = _material_inputs(fallback)
+			if type == 2022 and row.get("enhanced_companion", false): result.error = _companion_txi_error(fallback)
 		return result
 	var handle := FileAccess.open(path, FileAccess.READ)
 	if handle == null or handle.get_length() <= 0 or handle.get_length() > MAX_ASSET_BYTES:
@@ -167,15 +222,13 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 	if bytes.size() != size or stamp != FileAccess.get_modified_time(path):
 		result.error = "The file changed during the read."
 		return result
-	result.error = _validate(decoder, bytes, type)
+	result.error = _validate_companion(decoder, bytes, type) if row.get("enhanced_companion", false) else _validate(decoder, bytes, type)
 	if result.error.is_empty():
 		var digest := HashingContext.new()
 		digest.start(HashingContext.HASH_SHA256)
 		digest.update(bytes)
 		result.entry = {"bytes":bytes, "identity":digest.finish().hex_encode()}
-		if type == 2072:
-			var recipe := MaterialRecipe.parse(bytes.get_string_from_ascii())
-			result.entry.material_texture = str(recipe.textures.get(0,"null"))
+		if type == 2072: result.entry.material_inputs = _material_inputs(bytes)
 	return result
 
 static func _validate_raster_removals(output: Array[Dictionary], prior: Dictionary, baseline, decoder: Node) -> void:
@@ -218,29 +271,68 @@ static func _validate_material_inputs(output: Array[Dictionary], prior: Dictiona
 		if not row.error.is_empty(): continue
 		if row.entry.is_empty(): proposed.erase(row.key)
 		else: proposed[row.key] = row.entry
-		if row.type != 2072: continue
-		var texture: String = row.entry.get("material_texture", row.get("fallback_material_texture", "null"))
-		if texture != "null": pending_materials.append({"row":row, "texture":texture})
+		if row.type == 2072: pending_materials.append(row)
 	if pending_materials.is_empty(): return
 	var candidate = baseline.development_candidate(proposed)
-	for material in pending_materials:
-		var row: Dictionary = material.row
-		var target: String = material.texture
-		row.material_raster_target = target
-		var location: Dictionary = candidate.raster_location(target)
-		if location.is_empty():
-			row.error = "Material texture " + target + " is unavailable."
-			continue
-		var type := int(location.type)
-		var bytes: PackedByteArray = candidate.get_resource(target, type)
-		var error: String = candidate.failure if not candidate.failure.is_empty() else _validate(decoder, bytes, type)
-		if not error.is_empty():
-			row.error = "Material texture " + target + " could not be prepared."
-			continue
-		row.material_raster = {
-			"texture": target,
-			"binding": _material_raster_binding(candidate, target, type),
-		}
+	var checked: Dictionary = {}
+	for row in pending_materials:
+		var inputs: Dictionary = row.entry.get("material_inputs", row.get("fallback_material_inputs", {}))
+		var required: PackedStringArray = inputs.get("rasters", PackedStringArray())
+		if required.is_empty(): continue
+		row.material_raster_targets = required
+		var proof: Dictionary = {}
+		for name in required:
+			var target: String = name
+			var companion: bool = target in inputs.get("auxiliary", PackedStringArray())
+			var key := [target, companion]
+			if not checked.has(key): checked[key] = _validate_material_raster(candidate, decoder, target, companion)
+			var prepared: Dictionary = checked[key]
+			if prepared.has("error"):
+				row.error = prepared.error
+				break
+			proof[target] = prepared
+		if row.error.is_empty(): row.material_rasters = proof
+
+static func _validate_material_raster(candidate, decoder: Node, name: String, companion: bool) -> Dictionary:
+	var location: Dictionary = candidate.raster_location(name)
+	if location.is_empty(): return {"error":"Material texture " + name + " is unavailable."}
+	var type: int = location.type
+	var bytes: PackedByteArray = candidate.get_resource(name, type)
+	var error: String = candidate.failure if not candidate.failure.is_empty() else (_validate_companion(decoder, bytes, type) if companion else _validate(decoder, bytes, type))
+	if not error.is_empty(): return {"error":"Material texture " + name + " could not be prepared."}
+	var profile := {"raster":_material_raster_binding(candidate, name, type)}
+	if companion:
+		profile.txi = _material_raster_binding(candidate, name, 2022)
+		if not profile.txi.is_empty():
+			var metadata: PackedByteArray = candidate.get_resource(name, 2022)
+			if not candidate.failure.is_empty() or not _companion_txi_error(metadata).is_empty():
+				return {"error":"Material texture " + name + " requires an unsupported sampler."}
+	return profile
+
+static func _material_inputs(bytes: PackedByteArray) -> Dictionary:
+	var detail := EnhancedMaterialSource.parse(bytes, true)
+	if detail.is_empty():
+		var recipe := MaterialRecipe.parse(bytes.get_string_from_ascii())
+		if recipe.textures.is_empty() or not MaterialRecipe.unavailable(recipe).is_empty() or _has_orm_declaration(bytes): return {}
+		var primary: String = str(recipe.textures.get(0,"null"))
+		return {"rasters":PackedStringArray([primary]) if primary != "null" else PackedStringArray()}
+	var names := PackedStringArray()
+	var bitmap: String = detail.get("bitmap", "")
+	if not bitmap.is_empty(): names.append(bitmap)
+	var auxiliary := PackedStringArray()
+	for name: String in detail.maps.values():
+		if not auxiliary.has(name): auxiliary.append(name)
+		if not names.has(name): names.append(name)
+	return {"rasters":names,"auxiliary":auxiliary,"enhanced":true}
+
+static func _has_orm_declaration(bytes: PackedByteArray) -> bool:
+	var active := false
+	for row in bytes.get_string_from_ascii().split("\n"):
+		var trimmed := row.get_slice("#", 0).get_slice("//", 0).strip_edges().to_lower().replace("\t", " ")
+		var words := trimmed.split(" ", false)
+		if not words.is_empty() and words[0] == "texture11":
+			active = words.size() < 2 or words[1] != "null"
+	return active
 
 static func _material_raster_binding(source, name: String, type: int) -> Dictionary:
 	if type == 0: return {}
@@ -257,15 +349,26 @@ static func _material_raster_binding(source, name: String, type: int) -> Diction
 		"entry": entry.identity if layer.kind == "development" else entry,
 	}
 
+static func _companion_txi_error(bytes: PackedByteArray) -> String:
+	var attributes := TextureController.parse_txi(bytes)
+	return "An authored material map requires a static two-dimensional texture." if attributes.cube or not attributes.controller.is_empty() else ""
+
+static func _validate_companion(decoder: Node, bytes: PackedByteArray, type: int) -> String:
+	if type == 2022:
+		var validation := _validate(decoder, bytes, type)
+		return _companion_txi_error(bytes) if validation.is_empty() else validation
+	var decoded: Dictionary = decoder.decode_uncached(bytes, type, "raster", "")
+	if not str(decoded.error).is_empty(): return str(decoded.error)
+	return "" if decoded.value.get("format", "") in EnhancedMaterialSource.RASTER_FORMATS else "The authored map's texture format is unsupported."
+
 static func _validate(decoder: Node, bytes: PackedByteArray, type: int) -> String:
 	if bytes.is_empty(): return "The resource is empty."
 	if type == 2072 or type == 2022:
 		for byte in bytes:
 			if byte < 32 and byte not in [9,10,13]: return "The material metadata contains invalid text."
 		if type == 2072:
-			var recipe := MaterialRecipe.parse(bytes.get_string_from_ascii())
-			if recipe.textures.is_empty(): return "The material has no supported texture entry."
-			return MaterialRecipe.unavailable(recipe)
+			if not _material_inputs(bytes).is_empty(): return ""
+			return "The material has no valid supported recipe or authored material channels."
 		return ""
 	var method := "mdl-original" if type == 2002 else "font-v1" if type == 2074 else "raster"
 	var parsed: Dictionary = decoder.decode_uncached(bytes, type, method, "")
@@ -282,7 +385,7 @@ func _publish(results: Array[Dictionary]) -> void:
 	var dependent_materials: Array[Dictionary] = []
 	for result in results:
 		if result.has("raster_fallback"): dependent_removals.append(result)
-		elif result.has("material_raster"): dependent_materials.append(result)
+		elif result.has("material_rasters"): dependent_materials.append(result)
 		else: ordered.append(result)
 	ordered.append_array(dependent_removals)
 	ordered.append_array(dependent_materials)
@@ -304,16 +407,20 @@ func _publish(results: Array[Dictionary]) -> void:
 			if entries.get(fallback.key, {}).get("identity") != fallback.identity:
 				failed.append(filename + "  The replacement raster could not be admitted.")
 				continue
-		if result.has("material_raster"):
-			# Check the resource that will actually win after this batch.
-			# A worker may have validated a raster that was superseded or refused.
+		if result.has("material_rasters"):
+			# A worker may have validated a sampler superseded by a newer edit.
 			if accepted_rasters == null: accepted_rasters = catalog.development_candidate(entries)
-			var proof: Dictionary = result.material_raster
-			var raster: Dictionary = accepted_rasters.raster_location(proof.texture)
-			var binding := _material_raster_binding(accepted_rasters, proof.texture, int(raster.get("type", 0)))
-			if binding != proof.binding:
+			var current := true
+			for name: String in result.material_rasters:
+				var proof: Dictionary = result.material_rasters[name]
+				var raster: Dictionary = accepted_rasters.raster_location(name)
+				if _material_raster_binding(accepted_rasters, name, int(raster.get("type", 0))) != proof.raster \
+						or (proof.has("txi") and _material_raster_binding(accepted_rasters, name, 2022) != proof.txi):
+					current = false
+					break
+			if not current:
 				_wait_for_material_raster(result)
-				failed.append(filename + "  The validated material texture was superseded or could not be admitted.")
+				failed.append(filename + "  A validated material texture was superseded or could not be admitted.")
 				continue
 		var key := str(result.key)
 		var previous: Dictionary = entries.get(key, {})
@@ -343,7 +450,7 @@ func _publish(results: Array[Dictionary]) -> void:
 	if not accepted.is_empty():
 		catalog.install_development_entries(entries)
 		for change in accepted.values():
-			if change.type in Rasters: _retry_material_raster(change.name, change.type)
+			if change.type in Rasters or change.type == 2022: _retry_material_raster(change.name, change.type)
 			var active_binding: Dictionary = catalog.location(change.name,change.type)
 			if change.was_visible or active_binding.get("layer",{}).get("kind")=="development":
 				_refresh_dependencies(change.name, change.type)
@@ -353,20 +460,20 @@ func _publish(results: Array[Dictionary]) -> void:
 		_report("Accepted %d development asset change%s." % [accepted.size(), "" if accepted.size()==1 else "s"])
 
 func _wait_for_material_raster(result: Dictionary) -> void:
-	if not result.has("material_raster_target") or waiting_materials.size() >= MAX_FILES:
+	if not result.has("material_raster_targets") or waiting_materials.size() >= MAX_FILES:
 		return
 	var filename: String = result.filename
-	waiting_materials[filename.to_lower()] = {
-		"filename": filename, "texture": result.material_raster_target,
-	}
+	waiting_materials[filename.to_lower()] = {"filename":filename, "textures":result.material_raster_targets}
 
 func _retry_material_raster(name: String, type: int) -> void:
 	for key: String in waiting_materials:
 		if pending.has(key): continue
 		if pending.size() >= MAX_FILES: return
 		var material: Dictionary = waiting_materials[key]
-		if material.texture == name or catalog.resolve_resource_alias(material.texture, type) == name:
-			_queue([material.filename])
+		for texture: String in material.textures:
+			if texture == name or catalog.resolve_resource_alias(texture, type) == name:
+				_queue([material.filename])
+				break
 
 func _refresh_dependencies(name: String, type: int) -> void:
 	get_tree().call_group(FONT_OWNERS, "refresh_development_font", catalog, name, type)
@@ -374,9 +481,11 @@ func _refresh_dependencies(name: String, type: int) -> void:
 	_queue_world_refresh(name, type)
 	if type in Rasters:
 		for key in entries:
-			var texture: String = entries[key].get("material_texture", "")
-			if not texture.is_empty() and catalog.resolve_resource_alias(texture, type) == name:
-				_queue_world_refresh(str(key).trim_suffix(":2072"), 2072)
+			var inputs: Dictionary = entries[key].get("material_inputs", {})
+			if inputs.get("enhanced", false): continue # Mesh owners track these separately.
+			for texture: String in inputs.get("rasters", PackedStringArray()):
+				if catalog.resolve_resource_alias(texture, type) == name:
+					_queue_world_refresh(str(key).trim_suffix(":2072"), 2072)
 
 func _queue_world_refresh(name: String, type: int) -> void:
 	if not queued_refresh.has(name): queued_refresh[name] = []
@@ -442,6 +551,7 @@ func stop_reading() -> void:
 	pending.clear()
 	versions.clear()
 	retained_raster_removals.clear()
+	sampler_preflight.clear()
 	waiting_materials.clear()
 	scan_results.clear()
 	set_process(_has_scene_work())
@@ -461,13 +571,17 @@ func _restore_installed_except(carried: Dictionary) -> void:
 		# validated for it. The new watch will prepare the material again.
 		var remaining = catalog.development_candidate(preserved)
 		for key: String in preserved.keys():
-			var texture: String = preserved[key].get("material_texture", "null")
-			if texture == "null": continue
-			var current: Dictionary = catalog.raster_location(texture)
-			var next: Dictionary = remaining.raster_location(texture)
-			if _material_raster_binding(catalog, texture, int(current.get("type", 0))) != \
-				_material_raster_binding(remaining, texture, int(next.get("type", 0))):
-				preserved.erase(key)
+			var inputs: Dictionary = preserved[key].get("material_inputs", {})
+			for texture: String in inputs.get("rasters", PackedStringArray()):
+				var current: Dictionary = catalog.raster_location(texture)
+				var next: Dictionary = remaining.raster_location(texture)
+				var raster_changed := _material_raster_binding(catalog, texture, int(current.get("type", 0))) != \
+					_material_raster_binding(remaining, texture, int(next.get("type", 0)))
+				var txi_changed: bool = texture in inputs.get("auxiliary", PackedStringArray()) and \
+					_material_raster_binding(catalog, texture, 2022) != _material_raster_binding(remaining, texture, 2022)
+				if raster_changed or txi_changed:
+					preserved.erase(key)
+					break
 	var removed: Array[Dictionary] = []
 	for key: String in entries.keys():
 		if preserved.has(key): continue

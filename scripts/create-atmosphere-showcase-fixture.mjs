@@ -5,6 +5,7 @@ import { parseGff } from '../src/gff.js';
 import { parseModel } from '../src/model_parser.js';
 import { gffField as field, gffRecord, typedGff, writeGff } from '../src/gff_writer.js';
 import { decodeResourceText, RESOURCE_TYPE } from '../src/resource_archive.js';
+import { torchPatrolIntro } from './denseperf-torch-patrol.mjs';
 
 export const atmosphereRooms = [
   { key: 'sh_air', name: 'Atmospheric Effects - Woodland', entry: 'sh_air_in',
@@ -13,7 +14,7 @@ export const atmosphereRooms = [
   { key: 'sh_dust', name: 'Atmospheric Effects - Torch Corridor', entry: 'sh_dust_in',
     start: [20, 16, 0], facing: [0, 1], exit: [20, 10, 0], sign: [16, 15, 0], reset: [24, 12, 0],
     returnTo: 'sh_air_return', returnLabel: 'Atmospheric Effects - Woodland',
-    intro: 'Compare softly lit dust near the braziers with the Far Corridor station. Toggle Atmospheric effects under Client Options > Enhancements > World visuals to compare the same view. The south gate returns to the woodland; the north gate returns to the Settings Test Hub.' },
+    intro: torchPatrolIntro },
 ];
 
 export const atmosphereTerrain = {
@@ -32,6 +33,9 @@ export const atmosphereAssets = {
   birch: [539, 'tnp_tree_b03'],
   boulder: [187, 'plc_c05'],
   awning: [15378, 'ds_market_16'],
+  windBush: [516, 'tnp_bush_001'],
+  windPalm: [362, 'plc_palm01'],
+  windFlag: [122, 'plc_q01'],
 };
 
 const hubLinks = [
@@ -46,8 +50,9 @@ const waypointPositions = {
 };
 const call = (name, ...args) => ({ call: name, args });
 const user = call('GetLastUsedBy');
+const windElf = 'sh_air_wind_elf';
 
-export function populateAtmosphereRooms({ roomState, place, gate, waypoint, onUse, travel }) {
+export function populateAtmosphereRooms({ roomState, place, creature, gate, waypoint, onUse, travel }) {
   const outdoor = roomState('sh_air');
   const indoor = roomState('sh_dust');
   Object.assign(outdoor.area.fields, { Flags: field(4, 0), WindPower: field(5, 1) });
@@ -58,6 +63,10 @@ export function populateAtmosphereRooms({ roomState, place, gate, waypoint, onUs
     MoonAmbientColor: field(4, 0x31343a),
     SunDiffuseColor: field(4, 0),
     MoonDiffuseColor: field(4, 0),
+    SunFogAmount: field(0, 18),
+    MoonFogAmount: field(0, 18),
+    SunFogColor: field(4, 0x181818),
+    MoonFogColor: field(4, 0x181818),
   });
 
   for (const { key, tag, x, y } of hubLinks)
@@ -71,6 +80,18 @@ export function populateAtmosphereRooms({ roomState, place, gate, waypoint, onUs
   place(outdoor, 'boulder', 'sh_air_farstone', 'Granite boulder', 30.5, 31.5);
   place(outdoor, 'awning', 'sh_air_cover', 'Weather shelter', 35, 25.5);
   place(outdoor, 'bench', 'sh_air_bench', 'Sheltered bench', 36.5, 26.5, { bearing: Math.PI / 2 });
+  place(outdoor, 'sign', 'sh_air_wind_sign', 'Flexible foliage, flag, and hair', 26.25, 16,
+    { description: 'Toggle Wind on flexible models under Client Options > Enhancements > World visuals. Watch the bush, palm, flag, and elven hair from this lane.' });
+  place(outdoor, 'windBush', 'sh_air_wind_bush', 'Flexible leaf bush', 20, 18);
+  place(outdoor, 'windPalm', 'sh_air_wind_palm', 'Flexible palm', 28.5, 18.5);
+  place(outdoor, 'windFlag', 'sh_air_wind_flag', 'Flexible flag', 29.25, 22);
+  creature(outdoor, windElf, 'Wind comparison elf', 23.5, 22);
+  const windActor = outdoor.git.fields['Creature List'].value.at(-1);
+  Object.assign(windActor.fields, {
+    Appearance_Type: field(2, 1), Appearance_Head: field(0, 1), Race: field(0, 1), Gender: field(0, 1),
+    Phenotype: field(0, 0), BodyPart_Robe: field(0, 0),
+    Color_Hair: field(0, 28), Color_Cloth1: field(0, 42), Color_Cloth2: field(0, 30),
+  });
 
   waypoint(outdoor, 'sh_air_open', 'Open woodland view', ...waypointPositions.sh_air_open, 0, [0, 1]);
   waypoint(outdoor, 'sh_air_shelter', 'Sheltered woodland view', ...waypointPositions.sh_air_shelter, 0, [-1, 0]);
@@ -129,6 +150,8 @@ export async function verifyAtmosphereRooms(resources, catalog) {
     assert.equal(area.WindPower, indoor ? 0 : 1, room.key);
     const set = parseTileset(decodeResourceText(await catalog.getResource(area.Tileset, RESOURCE_TYPE.SET)));
     if (indoor) {
+      assert.deepEqual([area.SunFogAmount, area.MoonFogAmount, area.SunFogColor, area.MoonFogColor],
+        [18, 18, 0x181818, 0x181818]);
       const braziers = git['Placeable List'].filter(prop => prop.Tag.startsWith('sh_dust_torch_'));
       assert.equal(braziers.length, 3);
       assert.equal(git['Placeable List'].find(prop => prop.Tag === 'sh_dust_far')?.OnUsed, 'sh_dust_far');
@@ -153,6 +176,14 @@ export async function verifyAtmosphereRooms(resources, catalog) {
       return signs.every(n => n >= -1e-5) || signs.every(n => n <= 1e-5);
     };
     const onWalkmesh = point => mesh.triangles.some(face => inTriangle(point, face));
+    if (!indoor) {
+      const actor = git['Creature List'].find(entry => entry.Tag === windElf);
+      const sign = git['Placeable List'].find(entry => entry.Tag === 'sh_air_wind_sign');
+      assert(sign && !sign.OnUsed && sign.Useable === 0 && sign.Static === 1);
+      assert(actor && onWalkmesh([actor.XPosition, actor.YPosition]));
+      assert.deepEqual([actor.Appearance_Type, actor.Appearance_Head, actor.Gender, actor.BodyPart_Robe], [1, 1, 1, 0]);
+      assert(catalog.hasResource('pfe0_head001', RESOURCE_TYPE.MDL));
+    }
     for (const prop of git['Placeable List']) {
       assert(onWalkmesh([prop.X, prop.Y]), prop.Tag + ' is off the walkmesh');
       if (prop.OnUsed) assert(resources.has(prop.OnUsed + ':2010'), prop.OnUsed);
@@ -200,6 +231,11 @@ export function mergeAtmosphereRooms(active, generated) {
     const git = parseGff(generated.get(gitKey)).root;
     for (const key of [areaKey, gitKey, area.OnEnter + ':2010']) resources.add(key);
     for (const prop of git['Placeable List']) if (prop.OnUsed) resources.add(prop.OnUsed + ':2010');
+    for (const actor of git['Creature List']) {
+      for (const [key, script] of Object.entries(actor)) {
+        if (key.startsWith('Script') && script && generated.has(script + ':2010')) resources.add(script + ':2010');
+      }
+    }
   }
   for (const { key, tag } of hubLinks) {
     const resourceKey = key + ':2023';

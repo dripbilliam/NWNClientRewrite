@@ -3,7 +3,7 @@
   "kind": "core-e-movement-with-torch-dust",
   "engineSha256": "753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b",
   "engineBytes": 90976256,
-  "nativeKernelSha256": "984a580303e9a50ee99fbe3beff21a6a52368b8ed270af5b5c88138b3129f4d2",
+  "nativeKernelSha256": "20b19b4278f8f8823ab4530888d22b444626626e07b37827ba7a27a573bc7dff",
   "originalGameAssetsPacked": false,
   "engineBuildProof": {
     "file": ".tools/native-core/accepted-core-e.json",
@@ -11,7 +11,7 @@
   },
   "nativeBuild": {
     "file": ".cache/native-kernel/build-manifest.json",
-    "sha256": "4c9c469f80131a3dc79047701024ddd39ab193d027ee24abb0e2647c509a3ff6",
+    "sha256": "82f668ee8140b709723170700323c3f103c1373aac562fa8235acc68c3fbe33f",
     "sourceCount": 68
   },
   "movementReference": {
@@ -22,5 +22,16 @@
     "upstreamCommit": "f95ec922b75d9b34d6577016e6deb6f0a8e84281",
     "nativeChecks": 25,
     "priorMovementTimingAppliesToReferenceBundleOnly": true
+  },
+  "particleEdgeQuality": {
+    "default": "high",
+    "userSelectable": false,
+    "settingsChecks": 21
+  },
+  "particleWorldCollision": {
+    "headlessScenarios": 10,
+    "headlessChecks": 47,
+    "priorBuildCollisionFailures": 8,
+    "privateDensePerfChecks": 10
   }
 }

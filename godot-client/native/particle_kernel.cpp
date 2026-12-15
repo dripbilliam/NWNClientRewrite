@@ -142,7 +142,7 @@ void call_streams(void*,GDExtensionClassInstancePtr,const GDExtensionConstVarian
  if(count!=4){error->error=count<4?GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;error->expected=4;new_nil(result);return;}
  try{Var emitter(args[0]),input(args[1]),atlas(args[2]),retained(args[3]);thread_local ParticleStreams staging;auto out=build(emitter,input,atlas.boolean(),&staging,retained.integer());new_copy(result,out.data);}catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
-bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit);
+bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit,bool visual=false);
 GDExtensionInterfaceClassdbConstructObject3 construct_object;
 GDExtensionInterfaceObjectSetInstance set_instance;
 #include "scene_wind.hpp"

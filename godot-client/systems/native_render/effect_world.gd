@@ -8,6 +8,7 @@ const StockShadowModel=preload("res://systems/native_render/native_stock_gob_sha
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Routing=preload("res://systems/native_data/object_visual_route.gd")
 const AreaDefinition=preload("res://systems/native_data/area_visual_definition.gd")
+const PersistentAreaVisuals = preload("res://systems/native_render/area_effect_visuals.gd")
 const PresentationLifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const ActorGoreProgram=preload("res://systems/native_data/actor_gore_program.gd")
 const GoreModel=preload("res://systems/native_render/actor_gore_model.gd")
@@ -25,8 +26,11 @@ var selection_owner_projections:=0
 var selection_presentation_projections:=0
 var world
 var high_quality_visuals := true
+var _focused_carried_lights := false
 var assets
 var tables: Dictionary={}
+var persistent_area_visuals := PersistentAreaVisuals.new()
+var persistent_area_table_requested := false
 var jobs: Dictionary={}
 var bundles: Dictionary={}
 var requested: Dictionary={}
@@ -77,6 +81,7 @@ func tables_ready() -> bool:
 	return ["visualeffects","progfx","appearance"].all(func(name):return tables.has(name))
 func configure(owner) -> void:
 	world=owner; client=self; world_scope={"ticket":world.generation}; process_priority=45
+	persistent_area_visuals.configure(self)
 	phase_admissions.clear()
 	phase_admission_cache_enabled=get_script().resource_path=="res://systems/native_render/effect_world.gd"
 	# This owner uses the canonical type reader and ordered stock selector.
@@ -219,7 +224,9 @@ func prepared(id: int,result: Dictionary) -> void:
 		if str(result.get("error","")).is_empty():
 			tables[job.name]=result.value
 			if job.name == "prioritygroups": _load_footstep_profiles(result.value)
-		else: diagnose("visual.table-unavailable",str(job.name)+": "+str(result.error),0)
+		else:
+			if job.name == "vfx_persistent": tables[job.name] = {}
+			diagnose("visual.table-unavailable",str(job.name)+": "+str(result.error),0)
 		if attack_sounds != null: attack_sounds.table_finished(job.name)
 	elif job.kind=="model":
 		if requested.get(job.name) != id or _development_model_requests.has(job.name): return
@@ -815,6 +822,16 @@ func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,toke
 	if token==0 and not body_parts_receipt.is_empty():records[next_effect].bodyPartsReceipt=body_parts_receipt
 var next_effect:=0
 func object(id: int) -> Variant: return world.desired[id].object if world.desired.has(id) else null
+func request_persistent_area_table() -> void:
+	if closed or persistent_area_table_requested or tables.has("vfx_persistent"):
+		return
+	persistent_area_table_requested = true
+	var job: int = assets.request("vfx_persistent", 2017, "2da")
+	if job >= 0:
+		jobs[job] = {"kind":"table", "name":"vfx_persistent"}
+	else:
+		tables["vfx_persistent"] = {}
+
 func ensure_models(resources: Dictionary) -> bool:
 	for name: String in resources:
 		if not requested.has(name): _request_effect_model(name, false)
@@ -915,6 +932,7 @@ func observe_source(id: int) -> void:
 	elif known.has(id): removed_states[id]=true
 func advance(delta: float) -> void:
 	if closed: return
+	persistent_area_visuals.advance()
 	advance_gore_models()
 	var phase:=Timing.begin()
 	casts.advance()
@@ -1090,10 +1108,26 @@ func capture_stock_shadow_projectile(id: int, token: int, model: Node3D) -> void
 	# live model independently of recipient and area record membership.
 	if _stock_shadow_terminal_particles(model.bundle_data.value):
 		_stock_shadow_projectile_models[model_id]=true
-func create_model(effect_id: int,resource: String):
+func register_carried_light(model: NativeModel) -> void:
+	model.set_meta(&"native_carried_light", true)
+	if _focused_carried_lights:
+		model.set_focused_fixture_lights(true)
+
+func set_focused_carried_lights(enabled: bool) -> void:
+	if closed or _focused_carried_lights == enabled:
+		return
+	_focused_carried_lights = enabled
+	for record: Dictionary in models.values():
+		var model: NativeModel = record.model
+		if is_instance_valid(model) and model.get_meta(&"native_carried_light", false):
+			model.set_focused_fixture_lights(enabled)
+
+func create_model(effect_id: int,resource: String,publishes_nameplate_height: bool=true):
 	if not bundles.has(resource): return null
 	var began:=Timing.begin(); Timing.count("count_effect_models_created",1)
-	var instance:=NativeModel.new(); add_child(instance)
+	var instance:=NativeModel.new()
+	instance.publishes_nameplate_height=publishes_nameplate_height
+	add_child(instance)
 	Timing.finish("effect_model_node_attach_ms",began)
 	var load_began:=Timing.begin()
 	var loaded:=instance.load_model(bundles[resource],world.pool)
@@ -1119,7 +1153,7 @@ func release_model(model) -> void:
 	_stock_shadow_projectile_models.erase(id)
 	models.erase(id); model.retire()
 func sample() -> Dictionary:
-	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
+	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
 func detach_prepared_data() -> Dictionary:
 	# Worker outputs/rule tables contain only decoded data. Definitions, live
 	# effect records, physical models and audio/scene owners stay on this thread.
@@ -1134,6 +1168,7 @@ func close_controller(owner,phase: String) -> void:
 	var began:=Timing.begin(); owner.close(); Timing.finish("retirement_effect_"+phase,began)
 func close() -> void:
 	if closed: return
+	persistent_area_visuals.close()
 	close_controller(perception_visuals,"perception")
 	close_controller(projectiles,"projectiles"); close_controller(casts,"casts")
 	close_controller(blood,"blood"); close_controller(parries,"parries")

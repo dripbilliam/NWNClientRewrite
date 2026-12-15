@@ -1,2 +1,4 @@
 godot-client/tools/accepted-core-e-movement.json text eol=lf
 godot-client/tools/accepted-core-e-torch-dust.json text eol=lf
+godot-client/tools/accepted-core-e-volumetric-lighting.json text eol=lf
+godot-client/tools/accepted-core-e-volumetric-fragments.json text eol=lf

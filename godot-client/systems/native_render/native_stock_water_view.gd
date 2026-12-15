@@ -12,6 +12,7 @@ const SET_WATER_PHASE := &"nwn_stock_water_set_order"
 const SET_TEXTURE_HOLD := &"nwn_stock_water_set_texture_hold"
 const PART_OWNER := &"native_stock_water_part_owner"
 const PREPARE_COMPANIONS := &"native_stock_water_prepare_companions"
+const SpatialRenderExtent := preload("res://systems/native_render/spatial_render_extent.gd")
 const POINT_LIMIT := 128
 
 class FrameInputs extends RefCounted:
@@ -26,7 +27,7 @@ class FrameInputs extends RefCounted:
 	var _image: Image
 	var _last: Dictionary
 
-	func bind(id: int, epoch: int, lights: LightScene) -> void:
+	func bind(id: int, epoch: int, lights: LightScene, defer_texture: bool = false) -> void:
 		if id == world_id and epoch == generation and lights == light_scene:
 			return
 		light_scene = lights
@@ -36,7 +37,7 @@ class FrameInputs extends RefCounted:
 		_frame = -1
 		_required_light_revision = 0
 		_last.clear()
-		if texture == null:
+		if texture == null and not defer_texture:
 			_image = Image.create_empty(2, POINT_LIMIT + 1, false, Image.FORMAT_RGBAF)
 			texture = ImageTexture.create_from_image(_image)
 
@@ -80,6 +81,8 @@ class FrameInputs extends RefCounted:
 		var direction: Vector3 = wind.direction
 		var points: PackedVector4Array = packed.points
 		var clocks: PackedVector4Array = packed.clocks
+		if _image == null:
+			_image = Image.create_empty(2, POINT_LIMIT + 1, false, Image.FORMAT_RGBAF)
 		_image.set_pixel(0, 0, Color(direction.x, direction.y, direction.z, wind.force))
 		_image.set_pixel(1, 0, Color(wind.time, points.size(), 0.0, 0.0))
 		for index in points.size():
@@ -88,7 +91,10 @@ class FrameInputs extends RefCounted:
 			_image.set_pixel(0, index + 1, Color(shape.x, shape.y, shape.z, shape.w))
 			_image.set_pixel(1, index + 1, Color(clock.x, clock.y, clock.z, 0.0))
 		var image := Image.create_from_data(2, _image.get_height(), false, Image.FORMAT_RGBAF, _image.get_data())
-		texture.update(image)
+		if texture == null:
+			texture = ImageTexture.create_from_image(image)
+		else:
+			texture.update(image)
 		writes += 1
 
 	static func prepare_inputs(raw_wind: Vector3, world_time_ms: int, points: Array) -> Dictionary:
@@ -164,12 +170,27 @@ var _copy_world: WeakRef
 var _copy_verified := false
 var _copy_parts: Array
 var _copy_failed_samples := 0
+var _ordinary_material := false
 
-static func renderer_supported() -> bool:
-	return (ClassDB.class_has_integer_constant(&"CompositorEffect", PHASE) and RenderingServer.has_method(_set_phase_method)
-		and RenderingServer.get_current_rendering_method() == "forward_plus" and RenderingServer.get_current_rendering_driver_name() == "vulkan")
+static func _forward_vulkan() -> bool:
+	return (RenderingServer.get_current_rendering_method() == "forward_plus"
+		and RenderingServer.get_current_rendering_driver_name() == "vulkan")
 
-static func viewport_supported(viewport: Viewport, copy_verified: bool = false) -> bool:
+static func _ordered_phase_supported() -> bool:
+	return ClassDB.class_has_integer_constant(&"CompositorEffect", PHASE) and RenderingServer.has_method(_set_phase_method)
+
+static func renderer_supported(allow_ordinary: bool = false) -> bool:
+	return _forward_vulkan() and (allow_ordinary or _ordered_phase_supported())
+
+static func uses_ordinary_renderer(allow_ordinary: bool) -> bool:
+	return allow_ordinary and _forward_vulkan() and not _ordered_phase_supported()
+
+static func viewport_supported(viewport: Viewport, copy_verified: bool = false, allow_ordinary: bool = false) -> bool:
+	if uses_ordinary_renderer(allow_ordinary):
+		return (is_instance_valid(viewport)
+			and viewport.vrs_mode == Viewport.VRS_DISABLED and viewport.screen_space_aa == Viewport.SCREEN_SPACE_AA_DISABLED
+			and SpatialRenderExtent.viewport_mode_supported(viewport, true)
+			and SpatialRenderExtent.viewport_internal_size(viewport, true) != Vector2i.ZERO)
 	return (renderer_supported() and is_instance_valid(viewport) and not viewport.use_xr and not viewport.use_taa and
 		(viewport.msaa_3d == Viewport.MSAA_DISABLED or CopyOffer.supports_viewport(viewport,copy_verified) > 0)
 		and viewport.scaling_3d_scale == 1.0)
@@ -178,21 +199,24 @@ static func current_perspective_camera(camera: Camera3D) -> bool:
 	return (is_instance_valid(camera) and camera.is_inside_tree() and camera.projection == Camera3D.PROJECTION_PERSPECTIVE
 		and camera.get_viewport().get_camera_3d() == camera)
 
-static func supported(camera: Camera3D, copy_verified: bool = false) -> bool:
-	return current_perspective_camera(camera) and viewport_supported(camera.get_viewport(), copy_verified)
+static func supported(camera: Camera3D, copy_verified: bool = false, allow_ordinary: bool = false) -> bool:
+	return current_perspective_camera(camera) and viewport_supported(camera.get_viewport(), copy_verified, allow_ordinary)
 
-func attach_scope(camera: Camera3D, world_id: int, generation: int, copy_world: Node3D = null, copy_verified: bool = false) -> bool:
-	var multi := copy_verified and is_instance_valid(copy_world) and copy_world.get_instance_id() == world_id
+func attach_scope(camera: Camera3D, world_id: int, generation: int, copy_world: Node3D = null,
+		copy_verified: bool = false, allow_ordinary: bool = false) -> bool:
+	var ordinary_material := uses_ordinary_renderer(allow_ordinary)
+	var multi := not ordinary_material and copy_verified and is_instance_valid(copy_world) and copy_world.get_instance_id() == world_id
 	# Keep the installed area inputs while an unsupported sample layout
 	# temporarily prevents publishing a physical Water draw.
-	if world_id < 0 or generation < 0 or not renderer_supported() or not current_perspective_camera(camera):
+	if world_id < 0 or generation < 0 or not renderer_supported(allow_ordinary) or not current_perspective_camera(camera):
 		retire()
 		return false
-	if _camera == camera and _scope == [world_id, generation]:
+	if _camera == camera and _scope == [world_id, generation] and _ordinary_material == ordinary_material:
 		return true
 	retire()
 	_camera = camera
 	_scope = [world_id, generation]
+	_ordinary_material = ordinary_material
 	_copy_verified = multi
 	_copy_world = weakref(copy_world) if multi else null
 	return true
@@ -204,13 +228,23 @@ func bind_publication(lights: LightScene, factory: Callable) -> bool:
 		return false
 	_factory = factory
 	_frame_inputs = FrameInputs.new()
-	_frame_inputs.bind(_scope[0], _scope[1], lights)
+	_frame_inputs.bind(_scope[0], _scope[1], lights, _ordinary_material)
 	return true
+
+func needs_frame_inputs(requested: bool, active_camera: Camera3D) -> bool:
+	return (not _ordinary_material or (requested and (not _parts.is_empty() or not _pending_parts.is_empty())
+		and supported(active_camera, false, true)))
 
 func receive_frame(id: int, epoch: int, clock: Dictionary, wind: PackedByteArray, requested: bool, active_camera: Camera3D) -> bool:
 	if _frame_inputs == null or _scope != [id, epoch]:
 		return false
-	if not supported(active_camera,_copy_verified):
+	if _ordinary_material and (not requested or (_parts.is_empty() and _pending_parts.is_empty())):
+		_frame_inputs.ready = false
+		set_requested(false)
+		return not requested and not _parts.is_empty()
+	if not supported(active_camera, _copy_verified, _ordinary_material):
+		if _ordinary_material:
+			_frame_inputs.ready = false
 		set_requested(false)
 		return false
 	if active_camera != _camera:
@@ -257,7 +291,7 @@ func offer_part(geometry: MeshInstance3D, ordinary: Material, part: Dictionary, 
 	# additional receiver ordering and tile-cap/fade ownership to their own gates.
 	if not part.has("stock_bumpy_shiny_identity"):
 		return false
-	if not _frame_inputs.ready or not supported(_camera, _copy_verified):
+	if not _frame_inputs.ready or not supported(_camera, _copy_verified, _ordinary_material):
 		_pending_parts[geometry.get_instance_id()] = {"geometry": weakref(geometry), "ordinary": ordinary,
 			"part": part, "orientation": orientation}
 		return true
@@ -268,7 +302,7 @@ func offer_part(geometry: MeshInstance3D, ordinary: Material, part: Dictionary, 
 
 func register_part(geometry: MeshInstance3D, ordinary: Material, shiny: ShaderMaterial, ordinal: int,
 		ordinary_phase: Vector2i = Vector2i.ZERO) -> bool:
-	if (_scope.is_empty() or not supported(_camera,_copy_verified) or not is_instance_valid(geometry) or not geometry.is_inside_tree()
+	if (_scope.is_empty() or not supported(_camera, _copy_verified, _ordinary_material) or not is_instance_valid(geometry) or not geometry.is_inside_tree()
 		or geometry.get_viewport() != _camera.get_viewport() or ordinal < 0 or not is_instance_valid(ordinary)
 		or not is_instance_valid(shiny) or shiny.shader == null):
 		return false
@@ -293,7 +327,7 @@ func register_part(geometry: MeshInstance3D, ordinary: Material, shiny: ShaderMa
 	return true
 
 func current_effect(world_id: int, generation: int, eye: Camera3D) -> CompositorEffect:
-	if (_scope != [world_id, generation] or not _requested or not is_instance_valid(eye) or eye != _camera
+	if (_ordinary_material or _scope != [world_id, generation] or not _requested or not is_instance_valid(eye) or eye != _camera
 		or not supported(eye, _copy_verified)):
 		return null
 	return _effect
@@ -310,7 +344,7 @@ func set_preview_requested(enabled: bool) -> void:
 		set_requested(false)
 
 func set_requested(enabled: bool) -> void:
-	var requested := enabled and supported(_camera,_copy_verified)
+	var requested := enabled and supported(_camera, _copy_verified, _ordinary_material)
 	if requested and _copy_verified:
 		var samples := CopyOffer.supports_viewport(_camera.get_viewport(),true)
 		requested = samples == 0 or samples != _copy_failed_samples
@@ -327,6 +361,8 @@ func snapshot() -> Dictionary:
 	var copy := _effect as CopyEffect
 	return {
 		"requested": _requested,
+		"route": "forward_material" if _ordinary_material else "ordered_copy",
+		"frame_input_writes": _frame_inputs.writes if _frame_inputs != null else 0,
 		"registered_parts": _parts.size(),
 		"active_parts": _active_parts,
 		"pending_parts": _pending_parts.size(),
@@ -378,8 +414,9 @@ func _apply_part(part: Dictionary, enable: bool) -> void:
 	var previous: Material = part.active if was_active else part.ordinary
 	if geometry.material_override != previous:
 		if was_active:
-			var restored: Vector2i = part.ordinary_phase
-			RenderingServer.call(_set_phase_method, geometry.get_instance(), restored.x, restored.y)
+			if not _ordinary_material:
+				var restored: Vector2i = part.ordinary_phase
+				RenderingServer.call(_set_phase_method, geometry.get_instance(), restored.x, restored.y)
 			_release_active_part(part)
 		return
 	var next: Material = part.shiny if enable else part.ordinary
@@ -388,8 +425,9 @@ func _apply_part(part: Dictionary, enable: bool) -> void:
 	if enable and _texture_hold_supported:
 		var primary := (next as ShaderMaterial).get_shader_parameter("nwn_water_primary") as Texture2D
 		_set_part_texture_hold(part, primary.get_rid() if primary != null else RID())
-	var phase: Vector2i = Vector2i(DrawPhase.PHASE_WATER, part.ordinal) if enable else part.ordinary_phase
-	RenderingServer.call(_set_phase_method, geometry.get_instance(), phase.x, phase.y)
+	if not _ordinary_material:
+		var phase: Vector2i = Vector2i(DrawPhase.PHASE_WATER, part.ordinal) if enable else part.ordinary_phase
+		RenderingServer.call(_set_phase_method, geometry.get_instance(), phase.x, phase.y)
 	geometry.material_override = next
 	if enable:
 		part.active = next
@@ -412,6 +450,8 @@ func _close_effect() -> void:
 	_copy_parts = []
 
 func _sync_effect() -> void:
+	if _ordinary_material:
+		return
 	if not _requested or _parts.is_empty():
 		_close_effect()
 		return
@@ -470,6 +510,7 @@ func retire() -> void:
 	_close_effect()
 	_copy_verified = false
 	_copy_failed_samples = 0
+	_ordinary_material = false
 	_copy_world = null
 	_camera = null
 	_factory = Callable()

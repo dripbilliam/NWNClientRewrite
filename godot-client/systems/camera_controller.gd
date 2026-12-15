@@ -25,6 +25,7 @@ var home: Transform3D
 var home_target: Vector3
 var old_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var gameplay_input_blocked := false
+var pointer_input_block: Callable
 var keyboard_pan := true
 var edge_turning := false
 var turn_speed := DEFAULT_TURN_SPEED:
@@ -387,6 +388,8 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		if event.pressed and pointer_input_block.is_valid() and pointer_input_block.call(event.position): return
+		if not event.pressed and not dragging: return
 		dragging = event.pressed
 		if dragging:
 			old_mouse_mode = Input.mouse_mode
@@ -406,6 +409,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			if pointer_input_block.is_valid() and pointer_input_block.call(event.position): return
 			var ticks: float=event.factor if event.button_index==MOUSE_BUTTON_WHEEL_UP else -event.factor
 			# Stock 0x1406f1480 multiplies wheel movement by 7.5 and the
 			# configured wheel factor. Keyboard zoom has its own fixed rate.

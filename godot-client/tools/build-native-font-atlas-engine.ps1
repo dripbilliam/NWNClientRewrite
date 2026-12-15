@@ -130,7 +130,7 @@ if ((Test-Path -LiteralPath $receiptFile) -or (Test-Path -LiteralPath $logFile))
     throw 'Preserve existing build evidence. Use a new stage to repeat this action.'
 }
 $arguments = @('-m', 'SCons', 'platform=windows', 'target=template_release', 'arch=x86_64',
-    'use_mingw=yes', 'disable_path_overrides=no', 'd3d12=no', 'debug_symbols=no',
+    'use_mingw=yes', 'disable_path_overrides=no', 'd3d12=no', 'debug_symbols=yes', 'separate_debug_symbols=yes',
     'optimize=speed', 'lto=none', "-j$Jobs")
 if ($Action -eq 'Plan') { $arguments += '-n' }
 $receipt = [ordered]@{
@@ -162,6 +162,7 @@ try {
         $executable = Join-Path $source $template
         $receipt.executable = $executable
         $receipt.executableSha256 = Get-Sha256 $executable
+        $receipt.crashSymbols = & (Join-Path $PSScriptRoot 'save-native-crash-symbols.ps1') -Binary $executable -Symbols ($executable + '.debugsymbols')
         if ($receipt.executableSha256 -eq $seedEngineHash) { throw 'Staged executable still matches the unpatched seed' }
     }
     $receipt.success = $true

@@ -1,6 +1,12 @@
 extends RefCounted
 
-const Program := preload("res://systems/native_render/native_grass.gdshader")
+# The volume sampler must exist when the grass program is compiled.
+static var Program: Shader:
+	get:
+		if Program == null:
+			preload("res://systems/native_render/native_surface_state.gd").ensure()
+			Program = load("res://systems/native_render/native_grass.gdshader")
+		return Program
 const Geometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const Source := preload("res://systems/native_render/native_grass_source.gd")
 
@@ -14,6 +20,13 @@ static func create(atlas: Texture2D, authored: Dictionary, baked: bool) -> Shade
 	material.set_shader_parameter("grass_diffuse", authored.diffuse)
 	material.set_shader_parameter("baked_vertex_light", baked)
 	return material
+
+static func set_deformation(material: ShaderMaterial, wind_scale: float, parting_roots: PackedVector4Array,
+		parting_count: int) -> void:
+	material.set_shader_parameter(&"grass_wind_scale", wind_scale)
+	if parting_count > 0:
+		material.set_shader_parameter(&"grass_parting_roots", parting_roots)
+	material.set_shader_parameter(&"grass_parting_count", parting_count)
 
 static func set_lighting(material: ShaderMaterial, light_inputs: Dictionary) -> void:
 	var stock_scene: Texture2D = light_inputs.get("stock_scene")

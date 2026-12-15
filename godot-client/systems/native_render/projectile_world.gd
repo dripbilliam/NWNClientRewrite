@@ -13,6 +13,7 @@ const Query=preload("res://systems/native_data/visual_definition.gd")
 const SceneQuery=preload("res://systems/native_render/projectile_scene.gd")
 var manager
 var table: Dictionary={}
+var spell_table_revision:=0
 var queue: Array=[]
 var active: Dictionary={}
 var history: Array=[]
@@ -59,7 +60,9 @@ func configure(owner) -> void:
 		"itemModel":func(item,_part,_flags):return {"actor":item.equipmentActor,"slot":item.equipmentSlot},"random":p.random,"attach":attach_impact,
 		"nodePose":local_node_pose,"setNodePose":func(model,part,position,q):model.set_part_local_pose(part,position,q),"impactQuaternion":Orientation.impact,"rangedImpact":ranged_impact}
 func accept_table(name: String,data: Dictionary) -> void:
-	if name=="spells": table=data
+	if name=="spells":
+		table=data
+		spell_table_revision+=1
 	else: ranged_tables[name]=data
 func scene_trace(a: Array,b: Array) -> Dictionary:
 	var began:=Time.get_ticks_usec(); var result:=SceneQuery.trace(manager.world,a,b); var elapsed:=Time.get_ticks_usec()-began
@@ -160,7 +163,9 @@ func object_view(id: int) -> Variant:
 	if row==null and manager.client_dummies.entries.has(id): row=manager.client_dummies.entries[id].object
 	if row==null: return null
 	var result: Dictionary=row.duplicate(); var model=model_view(result)
-	if is_instance_valid(model): result.position=[model.global_position.x,-model.global_position.z,model.global_position.y]
+	if is_instance_valid(model):
+		var position: Vector3=model.global_position
+		result.position=[position.x,-position.z,position.y]
 	else: result.position=row.get("replicated",{}).get("position",row.get("position",[0,0,0])).duplicate()
 	return result
 func model_view(object: Dictionary,_part: int=255,_flags: int=1) -> Variant:
@@ -174,8 +179,10 @@ func node_pose(model: Node3D,name: String,point: Array,q: Array) -> int:
 		for part in model.get("parts") if model.get("parts") is Array else []:
 			if str(part.get_meta("native_part_name","" )).to_lower()==name.to_lower(): node=part; break
 	if node==null: return 0
-	var rotation:=node.global_basis.orthonormalized().get_rotation_quaternion()
-	point.assign([M.f(node.global_position.x),M.f(-node.global_position.z),M.f(node.global_position.y)]); q.assign([rotation.w,rotation.x,-rotation.z,rotation.y]); return 1
+	var transform:=node.global_transform
+	var rotation:=transform.basis.orthonormalized().get_rotation_quaternion()
+	var position:=transform.origin
+	point.assign([M.f(position.x),M.f(-position.z),M.f(position.y)]); q.assign([rotation.w,rotation.x,-rotation.z,rotation.y]); return 1
 func set_position(s: Dictionary,point: Array) -> void:
 	s.position=M.values(point)
 	if is_instance_valid(s.model): s.model.position=Vector3(s.position[0],s.position[2],-s.position[1])
@@ -237,16 +244,25 @@ func prepare_ranged(event_data: Dictionary,received: int) -> bool:
 		if dummy==null: stats.failed+=1; return true
 		header.targetId=int(dummy.id)
 	receiving={"event":event_data,"header":header,"received":received}; Ranged.receive(header,p); receiving.clear(); return true
-func prepare(event_data: Dictionary,received: int) -> bool:
+func prepare(event_data: Dictionary,received: int,queued_entry: Variant=null) -> bool:
 	var header: Dictionary=event_data.message.header
 	if int(header.appearance) not in [6,7]: return prepare_ranged(event_data,received)
 	if table.is_empty(): return false
-	var spell:=Spell.prepare(table,int(header.spellId))
+	var spell: Dictionary
+	if queued_entry!=null and int(queued_entry.get("preparedSpellRevision",-1))==spell_table_revision:
+		spell=queued_entry.preparedSpell
+	else:
+		spell=Spell.prepare(table,int(header.spellId))
+		if queued_entry!=null:
+			queued_entry.preparedSpell=spell
+			queued_entry.preparedSpellRevision=spell_table_revision
 	if spell.is_empty(): manager.diagnose("projectile.spell-unavailable",str(header.spellId),0); stats.failed+=1; return true
-	var source: Variant=object_view(int(header.sourceId)) if int(event_data.get("sourceLifetime",0))>0 else null
+	var source: Variant=null
+	var release_now: bool=not event_data.get("nativeCastReleased",false)
 	# Original 7ac670 releases caster visuals and sound before the Proj gate.
 	# Worker retries must not replay either operation for one received packet.
-	if not event_data.get("nativeCastReleased",false):
+	if release_now:
+		source=object_view(int(header.sourceId)) if int(event_data.get("sourceLifetime",0))>0 else null
 		event_data.nativeCastReleased=true
 		if source!=null and int(source.objectType)==5 and manager.casts!=null: manager.casts.release(source,[spell.castHead,spell.castHand,spell.castGround],received)
 		if not str(spell.castSound).is_empty(): manager.world_audio.one_shot(spell.castSound,source.position if source!=null else header.from,1.5,11)
@@ -262,6 +278,8 @@ func prepare(event_data: Dictionary,received: int) -> bool:
 	if not manager.ensure_models(resources): return false
 	for name in resources:
 		if not str(manager.bundles[name].get("error","")).is_empty(): manager.diagnose("projectile.model-unavailable",name,0); stats.failed+=1; return true
+	if not release_now:
+		source=object_view(int(header.sourceId)) if int(event_data.get("sourceLifetime",0))>0 else null
 	var target_id:=int(header.targetId)
 	if missing_target:
 		var dummy: Variant=manager.client_dummies.create("target",header.to,(int(header.duration)+500)&0xffffffff)
@@ -307,16 +325,18 @@ func _process(delta: float) -> void:
 func advance(_delta: float) -> void:
 	if closed: return
 	prefetch_equipment()
-	var waiting: Array=[]; var started:=0
-	for entry in queue:
-		var admitted:=admissible(entry.event,int(entry.received))
-		if admitted<0: stats.stale+=1
-		elif admitted==0 or started>=2: waiting.append(entry)
-		elif not prepare(entry.event,int(entry.received)): waiting.append(entry)
-		else: started+=1
-	queue=waiting
+	if not queue.is_empty():
+		var waiting: Array=[]; var started:=0
+		for entry in queue:
+			var admitted:=admissible(entry.event,int(entry.received))
+			if admitted<0: stats.stale+=1
+			elif admitted==0 or started>=2: waiting.append(entry)
+			elif not prepare(entry.event,int(entry.received),entry): waiting.append(entry)
+			else: started+=1
+		queue=waiting
+	if active.is_empty(): return
 	var now:={"time":Time.get_ticks_msec()}
-	for s in active.values().duplicate():
+	for s in active.values():
 		if int(s.get("trackedByTarget",0))==1 and not manager.world.desired.has(int(s.targetId)): destroy(s); continue
 		if int(s.targetLifetime)>0 and manager.world.desired.has(int(s.targetId)) and int(manager.world.desired[int(s.targetId)].object.get("nativeLifetime",0))!=int(s.targetLifetime): stats.stale+=1; destroy(s); continue
 		if int(s.path)==7 and int(s.phase)==0: bind_references(s)
@@ -329,6 +349,6 @@ func detach_prepared_data() -> Dictionary:
 func close() -> void:
 	if closed: return
 	closed=true; set_process(false); queue.clear()
-	for s in active.values().duplicate(): destroy(s)
+	for s in active.values(): destroy(s)
 	p.clear(); impact_providers.clear(); table.clear(); ranged_tables.clear(); receiving.clear(); tracking.clear(); preload_models.clear()
 func _exit_tree() -> void: close()

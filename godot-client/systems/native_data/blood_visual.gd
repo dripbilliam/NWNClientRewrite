@@ -4,6 +4,9 @@ extends RefCounted
 const M=preload("res://systems/native_render/particle_math.gd")
 const Trig=preload("res://systems/native_data/projectile_orientation.gd")
 const ROWS={"R":[109,112,115],"G":[110,113,116],"Y":[111,114,117],"W":[237,238,239]}
+const WEAPON_OFFSET_ANIMATIONS=[200,201]
+static var _x_cosine:=Trig.trig(M.f(0.5),true)
+static var _x_sine:=Trig.trig(M.f(0.5),false)
 static func signed16(value: int) -> int:
 	value&=65535
 	return value-65536 if value>=32768 else value
@@ -70,10 +73,10 @@ static func orientation(facing: Array,direction: Array,animation: int,weapon_typ
 	var angle:=acosf(1.0 if dot>=1 else dot); var norm_face:=normalize(face)
 	var cross:=M.f(M.f(M.f(direction[0])*norm_face[1])-M.f(norm_face[0]*M.f(direction[1]))); var negative:=cross<0
 	var slash:=weapon_type!=null and int(weapon_type) in [1,3,4]; var pierce:=weapon_type!=null and int(weapon_type) in [2,5]
-	if (animation&65535) in [200,201]:
+	if (animation&65535) in WEAPON_OFFSET_ANIMATIONS:
 		var offset: int=(-1 if negative else 1) if slash else (1 if negative else -1) if pierce else 0
 		if (animation&65535)==201: offset=-offset
 		if offset!=0: angle=M.f(angle+M.f(offset*M.f(PI/4)))
 	if not negative: angle=M.f(-angle)
-	var half:=M.f(angle*M.f(0.5)); var cx:=Trig.trig(M.f(0.5),true); var sx:=Trig.trig(M.f(0.5),false); var cz:=Trig.trig(half,true); var sz:=Trig.trig(half,false)
-	return [M.f(cz*cx),M.f(sx*cz),M.f(sz*sx),M.f(sz*cx)]
+	var half:=M.f(angle*M.f(0.5)); var cz:=Trig.trig(half,true); var sz:=Trig.trig(half,false)
+	return [M.f(cz*_x_cosine),M.f(_x_sine*cz),M.f(sz*_x_sine),M.f(sz*_x_cosine)]

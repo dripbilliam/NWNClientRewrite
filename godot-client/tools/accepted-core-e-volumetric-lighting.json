@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "kind": "core-e-with-shadowed-volumetric-lighting",
+  "engineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+  "engineBytes": 90997248,
+  "nativeKernelSha256": "a617191df422e444318a0ca8ddbfae6f7a18f5c94525431a4b61ba6722b14e4b",
+  "particleBasisReuse": {
+    "buildSha256": "4784c8ecfd07313518317534572ac0a740361b535adf3fc5ccaa99c67c3301c4",
+    "nativePathProofSha256": "21b304c6edd7bb395c664ed86c3aea97b51b0498a2c6d59d044eaee060f22988",
+    "matchedComparisonSha256": "fcda069fe465af6295f26065ebd0ade1d88c2994cf4cfb3247c99d97e676870b",
+    "pixelComparisonSha256": "467a0a8e094bb4a0f9e487c97c70ec7365c53d4b9f6b3fccf42ba5174fb5453e"
+  },
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "kind": "reconstructed-core-e-with-shadow-atlas",
+    "sourceCommit": "ed1daf0bf001b61586d9930840f2f1394092c079",
+    "sourceReconstruction": {
+      "sha256": "4dd766a93f0a824688e0bfea29423f9fd32ee6553faa4b9ecf5b099242b3a87f",
+      "file": ".cache/core-e-atlas-reconstruction/reconstruction.json"
+    },
+    "build": {
+      "sha256": "bc4072fbd44f6af7e4ec1f8c579b93822ce464867e28115c77394af8d1acc369",
+      "file": ".cache/core-e-atlas-reconstruction/build-1796978734551/result.json"
+    },
+    "lightResourceIdPatch": {
+      "sha256": "a62be4df7400ec01450b13627038993e2f13ea0acd33c9e092f4952bf984baef",
+      "file": "native/engine_patches/light-renderer-resource-id.patch"
+    },
+    "atlasBridge": {
+      "sha256": "9d7fe5c443ff064c2bb89e8a875028e9898c71f4183cec1597e7c33c09f6f38a",
+      "file": "native/engine_modules/nwn_particle_shadow_atlas/register_types.cpp"
+    }
+  },
+  "predecessor": {
+    "sha256": "753b3e188068efaf865bda3abd6322ebe44e3a98ef2f5d199c8af1a78624c98b",
+    "acceptanceProof": {
+      "sha256": "9c1c72e5345f7d06a559cd0e7aa354bd531ec976bbf1d2d672fe838d652a9c55",
+      "file": "tools/accepted-core-e-torch-dust.json"
+    },
+    "file": ".tools/native-core/Godot_native_core_e_win64.exe"
+  },
+  "volumetricLighting": {
+    "defaultQuality": "off",
+    "upstreamCommit": "f95ec922b75d9b34d6577016e6deb6f0a8e84281",
+    "shaderSha256": "f9b68e5a165e841134edc3004a0c27e93b94416371c30da1e7a1c4357e5f5184",
+    "cutawayComposite": {
+      "scope": "Offscreen Forward+ Vulkan samples with foreground depth, dry and wet empty pixels, and pixels above a point source",
+      "compositeSha256": "f812dbc3782391f951394179a9df7fc38c3753a034d6123f1f346438e50e917e",
+      "gpuReportSha256": "2908341ca04757ab2ef70ff5a3a4b53f30eb3eac75b66aed9b39e784445123be",
+      "shaderSha256": "912b6f22eae1de40a0e1737a8102a79ad815e41135bd8bd23b83b0ebb6c6b7ef"
+    },
+    "priorVisualAndTimingShaderSha256": "3d8762d91414af30cea504bc45e2184e2142631818b7b8ea8826112e509d6971",
+    "localScatterBounds": {
+      "scope": "Headless light selection, compact local reach, and preservation of authored surface range",
+      "sha256": "103626c21b3cccaaa4b18549438717202a9a853ef8598b8e59a5a15a18fdeb2c",
+      "checksPassed": 8
+    },
+    "gallery": {
+      "sha256": "55d9d6d104f1abb06825e58e9d63c1bc088ddc4c429ca0dba30f3e2995ef2a88",
+      "run": "run-5827ee2b75ac"
+    },
+    "weather": {
+      "sha256": "cb7f96d701adf86e7984feb98f17014da18f75ca4b760f2e1524e49cb14f55a5",
+      "run": "run-166c8c5e3443"
+    },
+    "pointAtlas": {
+      "sha256": "759a579c5d0691984ed77c4fcd7ac7430f077d41d3d5c16f3d49e0886a185fa9",
+      "run": "strict-two-light-atlas-1796979873490"
+    },
+    "integratedGalleryAndDust": {
+      "sha256": "d48905e2a66af1f24236ab5fb672107df3ab6873ba707c5324e6cb007409542a",
+      "moduleSha256": "1bf6105d900535bdafb98f967da305d4e1aedbf7523c1c47b5be4f746228592e",
+      "run": "run-6b95645dbba1"
+    },
+    "performanceAcceptance": {
+      "scope": "Matched private cave, two lights, root viewport GPU, Vulkan at 1280x800 on RTX 5070 Ti",
+      "sha256": "ed836115db1a219315e00d27ba52b8244be59673946a246c6690dfd31ec96de8",
+      "run": "run-2f743fb538a2",
+      "measuredKernelSha256": "20b19b4278f8f8823ab4530888d22b444626626e07b37827ba7a27a573bc7dff",
+      "medianPairedMilliseconds": {
+        "low": 0.036,
+        "high": 0.052
+      }
+    },
+    "authoredMedium": {
+      "scope": "Offscreen Forward+ Vulkan: unchanged clear indoor pixels, localized authored fog, rain-only background and lower light scattering in rain",
+      "gpuReportSha256": "f14c8e08cf38e66f1ac341ebfa743c133e5ef8cbfff4901c9e4c4825f077d35e",
+      "gallery": {
+        "run": "run-76eb6dd8d4ed",
+        "reportSha256": "4af76624434774270cc48f1b29afec9f6dc20550eca0f00081612621dd3d43e8",
+        "moduleSha256": "8812333b2011c8f01df262343bc35a1fc0d41de518edf185bc5b4ca5b2320f09",
+        "fogAmount": 18
+      }
+    }
+  },
+  "cxLitPreparation": {
+    "scope": "Opaque area-entry cover prepares ordinary native CX transparent lit-sheet pipelines",
+    "productionAccepted": true,
+    "predecessor": {
+      "nativeKernelSha256": "710a121eaa9782001cb31a708751fc424432d37729e975061a203e9597c7d250",
+      "proofSha256": "8036808c8396b5c8e84c86d0edcc7ebf91be515027c021c30efcd3956057c9d3",
+      "buildManifestSha256": "e8d20783b4d2e24c4038a2a6e13033f0c265c19ea8ca9c30278dfb539d798533"
+    },
+    "buildReceiptSha256": "f01497655b84913dde1c9989e2a8359640320b802db7bbec1a6769e08549a9cf",
+    "nativeHeaderSha256": "ed450f1fd03b77856de6a13832c9ced6132068c21ae1565dc2ab200b3d1d5664",
+    "compilerVersion": "14.50.35717",
+    "compilerSha256": "5b0741ee910ac72235cc0b6cef1b1d0e79aeedf4fe761fa439a7d3b157747cd7",
+    "sdkVersion": "10.0.26100.0",
+    "primaryValidation": {
+      "nativeKernelSha256": "5ec92b4cc155f93b14b7673dfdeabd531d06abcbdd8ab69c8c0afde8f0060ee7",
+      "buildReceiptSha256": "f2da81e461d0f510da5ab3ee5ff96a45f999b1897d89031f68ef92c3aef37daf",
+      "nativeHeaderSha256": "fe1feedfc37863bcd24fd7785ef34c5708f25ba414082c7c9ad60012204522e0"
+    },
+    "sustainedReplay": {
+      "scope": "Private synthetic offline 72-window separate Vulkan CX at 0× with matched fixed-view work",
+      "candidateSourceGraphSha256": "21ffdbfda7cdee62c74d93c5ed814dcdb817781bc9d19a616a3c27f0fa4de522",
+      "baselineSourceGraphSha256": "682e6ecebf355c8f677de2ec11542e97435531e8a7703fbc6cf86d3b87837cf1",
+      "comparisonSha256": "76737282ec1c44add8f379e2bb3b6fb26e7b1713136de1460c0be78cc024d0a8",
+      "candidateResultSha256": "baeb5ade6f59ddb84b633eadff8d0835466ca5c1d0a096dffce6bdd566dc5a5d",
+      "candidateNativeSha256": "11623a6d32921f3dd6ff60b2160e0afa54942ddb0e4947b2e2c3c6ceb22317c6",
+      "durationMs": 900000,
+      "windows": 72,
+      "firstWindowWorstWallMs": 32.141,
+      "steadyWallP95Ms": 5.76,
+      "steadyWallP99Ms": 16.8
+    }
+  }
+}
