@@ -4,7 +4,6 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 signal progress(state: Dictionary)
 signal finished(state: Dictionary)
 signal tile_published(index: int,instance)
-var volumetric_tiles := preload("res://systems/native_render/cx_fog_tiles.gd").new()
 signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dictionary, selected_tile_gob: bool)
 signal definition_ready(value: Dictionary)
 signal development_tile_reload_finished(name: String, success: bool, reason: String)
@@ -372,7 +371,6 @@ func _commit_development_tiles(job: Dictionary) -> String:
 	var replacements: Array = job.replacements
 	job.replacements = []
 	bundles[job.name] = bundle
-	volumetric_tiles.accept_model(job.name, bundle.value)
 	var new_light_rows: Dictionary = {}
 	for row_index in job.previous.size():
 		var row: Dictionary = job.previous[row_index]
@@ -473,7 +471,6 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if diagnostics.rejected_tile_textures.size() >= 32: break
 		diagnostics.rejected_tile_textures.append({"model":model_name, "texture":warning.texture, "reason":warning.reason})
 	if result.cache_hit: diagnostics.cache_hits+=1
-	volumetric_tiles.accept_model(model_name, result.value)
 	if _stock_grass_source != null:
 		_stock_grass_source.accept_model(model_name, result.value, generation)
 	if pool.get("weather_surface_supported") == true:

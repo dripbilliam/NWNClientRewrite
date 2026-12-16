@@ -16,7 +16,7 @@ import { buildNwsyncLoadRoom, syncLoadRoom, writeNwsyncServerInputs } from './cr
 import { particleEdgeRoom, particleEdgeTerrain, populateParticleEdgeLab, verifyParticleEdgeLab,
   particleObstacleRoom, particleObstacleTerrain, populateParticleObstacleCourse } from './create-particle-edge-fixture.mjs';
 import { lightingGalleryAssets, lightingGalleryRoom, lightingGalleryTerrain,
-  populateLightingGallery, verifyLightingGallery } from './create-volumetric-lighting-fixture.mjs';
+  populateLightingGallery, verifyLightingGallery } from './create-lighting-gallery-fixture.mjs';
 import { OracleScript, writeMod } from './native-oracle-data.mjs';
 import { convertDensePerfTravel } from './denseperf-travel.mjs';
 import { loadAreaWalkmesh, parse2da, parseTileset } from '../src/area.js';

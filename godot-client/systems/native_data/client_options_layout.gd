@@ -217,15 +217,6 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 					control("button", "focused_fixture_lights_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
 				]),
 				control("row", "", {}, [
-					control("label", "", {"text": "Shadowed volumetric lighting", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
-					choice("volumetric_lighting_quality", [["Off", 0], ["Low", 1], ["Medium", 2], ["High", 3], ["Ultra", 4]],
-						{"custom_minimum_size": Vector2(106, 0)}),
-					control("label", "volumetric_lighting_quality_status",
-						{"custom_minimum_size": Vector2(18, 0), "mouse_filter": Control.MOUSE_FILTER_PASS}),
-					control("button", "volumetric_lighting_quality_reset", {"text": "Reset", "tooltip_text": "Reset to default"}),
-				]),
-				world_visual_range("Volumetric lamp glow", "volumetric_lamp_glow", 0.0, 4.0, 0.05),
-				control("row", "", {}, [
 					control("label", "", {"text": "Enhanced material shading", "size_flags_horizontal": Control.SIZE_EXPAND_FILL}),
 					choice("material_detail", [["Off", 0], ["Materials", 1], ["Local reflections", 2], ["Screen-space reflections", 3]],
 						{"custom_minimum_size": Vector2(180, 0)}),

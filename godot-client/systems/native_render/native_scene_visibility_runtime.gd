@@ -22,8 +22,6 @@ var _placeable_shadows: PlaceableShadows
 var _late_creature_scope_enabled := false
 var _late_creature_shadows := false
 var _fog
-const VolumetricTiles = preload("res://systems/native_render/cx_fog_tiles.gd")
-var _volumetric_tiles: VolumetricTiles
 var _scope: Dictionary={}
 var _area_scope: Array=[]
 var _states: Array=[] # Native CNWCTile map states; no copied entity store.
@@ -104,9 +102,6 @@ func _retire_world() -> void:
 		var client:=_live_client()
 		if client!=null and is_instance_valid(retired_world) and client.has_method("native_tab_reveal_scope_retired"):
 			client.call("native_tab_reveal_scope_retired",retired_world)
-	if _volumetric_tiles != null:
-		_volumetric_tiles.bind_visibility([])
-		_volumetric_tiles = null
 	if _fog!=null:_fog.close()
 	_bridge=null;_fog=null;_world=null;_scope={};_references.clear()
 	if notify_creature_scope and is_instance_valid(retired_world):
@@ -216,9 +211,6 @@ func _fade_timing() -> Dictionary:
 	var result: Variant=clock.call("reveal_timing")
 	return result if result is Dictionary else {"available":false}
 func _tile_fog(event: Dictionary) -> bool:
-	# Native setter stores into the shared states array immediately after this callback.
-	if _volumetric_tiles != null:
-		_volumetric_tiles.visibility_changed()
 	if _fog==null:_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1");return false
 	return _fog.receive(event)
 func _tile_center(_index: int,x: int,y: int) -> Array:return [float(x*10+5),float(y*10+5)]
@@ -398,11 +390,6 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			bridge_ports.shadowblob = _shadowblob
 		var bound: Dictionary=_bridge.configure(world,scope,{"width":_width,"height":_height,"flags":_flags,"states":_states},bridge_ports)
 		if not bound.available:_bridge.close();_bridge=null;return bound
-		var tile_owner: Variant = world.get("terrain")
-		if (_flags & 3) != 0 and is_instance_valid(tile_owner):
-			_volumetric_tiles = tile_owner.get("volumetric_tiles")
-			if _volumetric_tiles != null:
-				_volumetric_tiles.bind_visibility(_states)
 		if placeable_shadows or creature_shadows:
 			_placeable_shadows = PlaceableShadows.new()
 			var initial_mode: Variant = _shadow_detail()

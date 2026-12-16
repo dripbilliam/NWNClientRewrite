@@ -23,7 +23,7 @@ export const lightingGalleryRoom = {
   sign: [22, 27, 0],
   returnTo: 'sh_light_in',
   returnLabel: 'Light & Shadow',
-  intro: 'Look toward the cyan light behind the gate and the amber light in the open. Keep the camera still while you switch Shadowed Volumetric Lighting between Off and High. Watch the gaps between the bars and the patrol as it crosses the lights.',
+  intro: 'Watch the patrol walk between the cyan light behind the gate and the amber light in the open. Compare the shadows cast by the bars with the shadows around the amber light.',
 };
 
 const northReceiverColumns = [1, 2, 3];
@@ -220,10 +220,10 @@ function comparePointLightPaths({cave, props, iron}, viewProfile) {
     (blocked ? occluded : open).push({point, view, receiver});
   }
   assert(open.length >= 2 && occluded.length >= 2,
-    'The gallery view must expose illuminated air and a gate shadow against visible cave geometry');
+    'The gallery view must show both open and blocked paths from the cyan light through the gate');
   const amberPoint = [25.5, 22.25, 1.70];
   const amberRay = [lamps[1].position, vectorMinus(amberPoint, lamps[1].position)];
-  assert(nearestHit(amberRay, [...obstacles, ...iron]) > 1, 'The amber comparison has an open air path');
+  assert(nearestHit(amberRay, [...obstacles, ...iron]) > 1, 'The amber light must have a clear path to its sample point');
   return {eye, cyan:{open, occluded}, amber:{receiver:amberPoint, clearAir:true}};
 }
 export async function verifyLightingGallery(resources, catalog, api) {

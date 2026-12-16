@@ -27,29 +27,6 @@ var bundles: Dictionary={}
 var templates: Dictionary={}
 var ready_models: Array=[]
 var instances: Dictionary={}
-const FogTiles := preload("res://systems/native_render/cx_fog_tiles.gd")
-var _fog_blanks := {}
-var _fog_walk_requests := {}
-var _fog_ring := 0 # 0 absent, 1 all blank, 2 at least one lit tile.
-
-func volumetric_border() -> int:
-	# Missing PartAABB uses the original WOK, just as TileBuild.BlankTile does.
-	# Only a volume that needs the border asks for the fallback, after the
-	# decorative stream has finished. It never gates area or border readiness.
-	if _fog_ring != 1 or not done or closed or retiring:
-		return _fog_ring
-	for resource in _fog_blanks:
-		if _fog_blanks[resource] != null:
-			continue
-		if not _fog_walk_requests.has(resource):
-			var id: int = assets.request(resource, 2016, "tile-surface-v1")
-			if id < 0:
-				return 2
-			_fog_walk_requests[resource] = id
-			assets.set_process(true)
-		return 2
-	return _fog_ring
-
 var planning_data: Dictionary={}
 var priority_origin:=Vector3.ZERO
 var has_priority_origin:=false
@@ -131,15 +108,6 @@ func pump_models()->void:
 	update_asset_processing()
 func model_prepared(id: int,result: Dictionary)->void:
 	update_asset_processing()
-	if not closed and not retiring and not _fog_walk_requests.is_empty():
-		var resource: Variant = _fog_walk_requests.find_key(id)
-		if resource != null:
-			_fog_walk_requests.erase(resource)
-			var blank := str(result.get("error", "")).is_empty() and FogTiles.blank_walk(result.get("value", {}).get("materials", []))
-			_fog_blanks[resource] = blank
-			if not blank:
-				_fog_ring = 2
-			return
 	if closed or retiring or not requests.has(id):stats.stale+=1;return
 	var request: Dictionary=requests[id];requests.erase(id)
 	if int(request.generation)!=generation or request.scope!=scope:stats.stale+=1;return
@@ -183,9 +151,6 @@ func publish()->void:
 		if not is_instance_valid(instance):stats.failed+=1
 		else:
 			add_child(instance);instance.position=row.position;instance.rotation.y=float(row.orientation)*PI/2
-			if _fog_ring != 2 and not _fog_blanks.has(name):
-				_fog_blanks[name] = FogTiles.blank_model(bundles[name].value)
-				_fog_ring = 2 if _fog_blanks[name] == false else 1
 			if environment_shadow_casters!=null:
 				environment_shadow_casters.track_border_model(instance,bundles[name].value)
 			instance.set_meta("native_area_border_index",index);instance.set_meta("native_area_border_scope",scope.duplicate());instances[index]=instance;stats.published+=1

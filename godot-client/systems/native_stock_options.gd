@@ -18,7 +18,7 @@ const CAPABILITY_EDITORS := ["stock_tracy_enabled", "stock_tracy_port", "stock_t
 	"second_story_mode", "stock_environment_shadows", "creature_shadow_detail", "stock_shadow_light_limit", "stock_cast_all_shadow_types",
 	"stock_shiny_water", "water_wave_quality", "water_reflection_quality", "stock_grass_mode", "stock_grass_distance", "stock_grass_sorted", "texture_animations", "ssao_enabled", "hdr_bloom_enabled",
 	"exposure", "tone_mapping_mode", "scene_render_scale_percent", "scene_upscaler", "weather_surfaces_enabled", "weather_surfaces_low_cost",
-	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance", "volumetric_lighting_quality", "volumetric_lamp_glow",
+	"atmosphere_enabled", "atmosphere_density", "atmosphere_torch_dust_density", "atmosphere_distance",
 	"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights"]
 const UNAVAILABLE_TINT := Color(0.63, 0.63, 0.63)
 
@@ -68,7 +68,7 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		editor.min_value = preferences.shadow_light_limit_min
 		editor.max_value = preferences.shadow_light_limit_max
 	var world_visual_fields := ["weather_surfaces_enabled", "weather_surfaces_low_cost", "atmosphere_enabled", "atmosphere_density",
-		"atmosphere_torch_dust_density", "atmosphere_distance", "volumetric_lighting_quality", "volumetric_lamp_glow",
+		"atmosphere_torch_dust_density", "atmosphere_distance",
 		"grass_density_scale", "grass_wind_scale", "grass_character_parting", "flexible_mesh_wind_enabled", "material_detail", "focused_fixture_lights",
 		"scene_render_scale_percent", "scene_upscaler", "water_wave_quality", "water_reflection_quality"]
 	world_visual_fields.append_array(ClientOptions.ShadowTuning.ROWS.keys())
@@ -136,8 +136,6 @@ func setup(owner: ClientOptions, layout_path: String) -> void:
 		"atmosphere_density": preferences.set_atmosphere_density,
 		"atmosphere_torch_dust_density": preferences.set_atmosphere_torch_dust_density,
 		"atmosphere_distance": preferences.set_atmosphere_distance,
-		"volumetric_lighting_quality": preferences.set_volumetric_lighting_quality,
-		"volumetric_lamp_glow": preferences.set_volumetric_lamp_glow,
 		"stock_grass_mode": preferences.set_stock_grass_mode,
 		"stock_grass_distance": func(metres: float): preferences.set_stock_grass_distance(metres * metres),
 		"stock_grass_sorted": preferences.set_stock_grass_sorted,
@@ -842,26 +840,6 @@ func refresh_values() -> void:
 	else:
 		controls.weather_surfaces_low_cost.tooltip_text = "Use simpler shelter filtering and skip rain splashes and puddle ripples."
 	refresh_atmosphere_controls()
-	var volumetric_available := preferences.volumetric_lighting_available
-	controls.volumetric_lighting_quality.disabled = not volumetric_available
-	controls.volumetric_lighting_quality_reset.disabled = not volumetric_available
-	controls.volumetric_lighting_quality.tooltip_text = (
-		"Adds light shafts and lit haze shaped by scene shadows. Higher quality shows finer detail and uses more GPU time."
-		if volumetric_available else "Requires the Forward+ volumetric lighting renderer.")
-	var glow_editable := volumetric_available and preferences.volumetric_lighting_quality > 0
-	var glow_help := "Controls how brightly local lights illuminate the fog."
-	if not volumetric_available:
-		glow_help = "Requires the Forward+ volumetric lighting renderer."
-	elif not glow_editable:
-		glow_help = "Enable Shadowed volumetric lighting to change this setting."
-	var glow_editor: SpinBox = controls.volumetric_lamp_glow
-	var glow_slider: HSlider = controls.volumetric_lamp_glow_slider
-	glow_editor.editable = glow_editable
-	glow_editor.tooltip_text = glow_help
-	glow_editor.get_line_edit().tooltip_text = glow_help
-	glow_slider.editable = glow_editable
-	glow_slider.tooltip_text = glow_help
-	controls.volumetric_lamp_glow_reset.disabled = not glow_editable
 	controls.focused_fixture_lights.disabled = not preferences.focused_fixture_lights_available
 	controls.focused_fixture_lights_reset.disabled = not preferences.focused_fixture_lights_available
 	controls.focused_fixture_lights.tooltip_text = (
@@ -1196,8 +1174,6 @@ func collect_client_section_rows(section: VBoxContainer, rows: Array, widget_ids
 		if id == "atmosphere_enabled": fields.append("atmosphere haze mist dust motes pollen airborne particles")
 		if id == "atmosphere_torch_dust_density": fields.append("indoor torch lamp light dust motes airborne particles")
 		if id == "focused_fixture_lights": fields.append("point lighting torch brazier lamp attenuation falloff")
-		if id == "volumetric_lighting_quality": fields.append("volumetric fog light shafts god rays shadowed haze")
-		if id == "volumetric_lamp_glow": fields.append("volumetric fog lights lamps halo haze")
 		if id == "material_detail": fields.append("roughness metallic emissive occlusion local reflections screen space reflections environment probe")
 		match id:
 			"scene_render_scale_percent": fields.append("graphics.upscaling.render-scale-percent")

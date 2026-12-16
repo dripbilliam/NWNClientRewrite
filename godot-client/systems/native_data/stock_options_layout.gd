@@ -86,8 +86,6 @@ const DEFAULTS := {
 	"atmosphere_enabled": false,
 	"atmosphere_density": RenderSettings.ATMOSPHERE_DEFAULT_DENSITY,
 	"atmosphere_torch_dust_density": RenderSettings.ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY,
-	"volumetric_lighting_quality": RenderSettings.VOLUMETRIC_LIGHTING_DEFAULT_QUALITY,
-	"volumetric_lamp_glow": RenderSettings.VOLUMETRIC_LAMP_GLOW_DEFAULT,
 	"atmosphere_distance": RenderSettings.ATMOSPHERE_DEFAULT_DISTANCE,
 	"stock_grass_mode": Grass.DEFAULT_MODE,
 	"stock_grass_distance": Grass.DEFAULT_FAR_SQUARED,
