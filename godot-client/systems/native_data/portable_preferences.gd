@@ -7,13 +7,7 @@ const VERSION := 1
 const MAX_BYTES := 512 * 1024
 const CONFIG_GROUPS := ["settings", "layout"]
 const VALUE_GROUPS := ["settings", "layout", "hud_layouts"]
-# Validate older bundles and backups without restoring or exporting retired options.
-const RETIRED_SETTINGS := {
-	"graphics.particles/edge-quality": ["int", 0, 4],
-	"graphics.volumetric-lighting/quality": ["int", 0, 4],
-	"graphics.volumetric-lighting/alloy-lamp-glow": ["num", 0, 4],
-	"graphics.volumetric-lighting/lamp-glow": ["num", 0, 4],
-}
+const RETIRED_PARTICLE_EDGE_QUALITY := "graphics.particles/edge-quality"
 
 var paths: Dictionary = {}
 var prefix := ""
@@ -99,6 +93,7 @@ func export_bundle(character: String = "") -> Dictionary:
 			if not _has_value(config, field): continue
 			var encoded: Variant = Schema.canonical(rules[group][field], _read_value(config, field), false)
 			if encoded != null: bundle[group][field] = encoded
+	Schema.migrate_lamp_glow(bundle.settings)
 	if Hud.valid_identity(character):
 		var named: Variant = Schema.encode_hud_profiles(hud.load_profiles(character), false)
 		if named != null: bundle.hud_layouts = named
@@ -113,6 +108,7 @@ func validate_bundle(bundle: Dictionary) -> Dictionary:
 		return {"ok":false, "message":"The bundle contains unsupported sections."}
 	var values := _normalized_groups(bundle, false)
 	if values.is_empty(): return {"ok":false, "message":"One or more preference values are invalid or unsupported."}
+	Schema.migrate_lamp_glow(values.settings)
 	return {"ok":true, "values":values}
 
 func _normalized_groups(source: Dictionary, allow_removal: bool) -> Dictionary:
@@ -121,12 +117,12 @@ func _normalized_groups(source: Dictionary, allow_removal: bool) -> Dictionary:
 	for group in CONFIG_GROUPS:
 		var entries: Variant = source.get(group)
 		if not entries is Dictionary: return {}
-		var retired: Dictionary = RETIRED_SETTINGS if group == "settings" else {}
-		if entries.size() > rules[group].size() + retired.size(): return {}
+		var has_retired_edge_quality: bool = group == "settings" and entries.has(RETIRED_PARTICLE_EDGE_QUALITY)
+		if entries.size() > rules[group].size() + int(has_retired_edge_quality): return {}
 		result[group] = {}
 		for field in entries:
-			if retired.has(field):
-				if not (allow_removal and entries[field] == null) and Schema.canonical(retired[field], entries[field], true) == null: return {}
+			if has_retired_edge_quality and field == RETIRED_PARTICLE_EDGE_QUALITY:
+				if not Schema.number(entries[field], 0, 4, true) and not (allow_removal and entries[field] == null): return {}
 				continue
 			if not rules[group].has(field): return {}
 			if entries[field] == null and allow_removal:

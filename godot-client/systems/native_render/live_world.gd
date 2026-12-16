@@ -1400,8 +1400,7 @@ func set_material_reflection_probe(enabled: bool) -> void:
 		return
 	material_reflection_probe = preload("res://systems/native_render/material_reflection_probe.gd").new()
 	add_child(material_reflection_probe)
-	material_reflection_probe.configure(self, _material_reflection_focus,
-		pool.native_surface_output and not preload("res://systems/native_render/material_detail_state.gd").hdr_pbr)
+	material_reflection_probe.configure(self, _material_reflection_focus, pool.native_surface_output)
 	material_reflection_probe.probe_updated.connect(_sync_material_screen_probe)
 
 func set_material_screen_reflections(active: bool, view: Camera3D = null) -> void:
@@ -1418,7 +1417,7 @@ func set_material_screen_reflections(active: bool, view: Camera3D = null) -> voi
 		_material_screen_camera = null
 	if wanted:
 		material_screen_reflections = ScreenReflections.new()
-		material_screen_reflections.display_color = pool.native_surface_output and not preload("res://systems/native_render/material_detail_state.gd").hdr_pbr
+		material_screen_reflections.display_color = pool.native_surface_output
 		material_screen_reflections.set_quality(3)
 		_material_screen_camera = view
 		_sync_material_screen_probe()

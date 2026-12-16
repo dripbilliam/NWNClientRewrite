@@ -20,7 +20,6 @@ var waiting_frames:=0
 var bloom_profile := BloomProfile.UNRESOLVED
 var bloom_requested := true
 var tone_mapping_active := false
-var _linear_hdr := false
 var _reduced_flashes := false
 var bloom_effect: Bloom
 var bloom_camera: Camera3D
@@ -296,12 +295,8 @@ func set_stock_hdr_bloom_requested(value: bool) -> void:
 	bloom_requested = value
 	apply_stock_hdr_bloom()
 
-func set_tone_mapping_active(value: bool, linear_hdr: bool = false) -> void:
-	if value == tone_mapping_active and linear_hdr == _linear_hdr: return
-	if linear_hdr != _linear_hdr:
-		# The bloom input and its compiled resolve must agree for the entire frame.
-		clear_stock_hdr_bloom()
-		_linear_hdr = linear_hdr
+func set_tone_mapping_active(value: bool) -> void:
+	if value == tone_mapping_active: return
 	tone_mapping_active = value
 	apply_stock_hdr_bloom()
 
@@ -337,10 +332,10 @@ func apply_stock_hdr_bloom() -> void:
 		bloom_camera = camera
 		bloom_viewport = viewport
 		_bloom_target = RenderingServer.viewport_get_render_target(viewport.get_viewport_rid())
-		bloom_effect = Bloom.new(_linear_hdr)
+		bloom_effect = Bloom.new()
 		bloom_effect.set_reduced_flashes(_reduced_flashes)
 		CameraEffects.install(camera, bloom_effect)
-	var use_ldr := RenderingServer.has_method(SET_LDR_TARGET) and not bloom_requested and not tone_mapping_active and not _linear_hdr
+	var use_ldr := RenderingServer.has_method(SET_LDR_TARGET) and not bloom_requested and not tone_mapping_active
 	if bloom_ldr_requested != use_ldr:
 		bloom_ldr_requested = use_ldr
 		RenderingServer.call(SET_LDR_TARGET, viewport.get_viewport_rid(), bloom_ldr_requested)

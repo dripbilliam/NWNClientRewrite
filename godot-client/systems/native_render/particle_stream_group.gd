@@ -13,7 +13,6 @@ const WeatherSurface=preload("res://systems/native_render/native_weather_surface
 const SnowFootsteps=preload("res://systems/native_render/native_snow_footsteps.gd")
 const RainSplashes=preload("res://systems/native_render/native_weather_rain_splashes.gd")
 const Anisotropy=preload("res://systems/native_render/native_texture_anisotropy.gd")
-const MaterialDetail=preload("res://systems/native_render/material_detail_state.gd")
 var pooled_lighting:=OS.get_cmdline_user_args().has("--particle-lighting=pooled") or OS.get_environment("NWN_PARTICLE_LIGHTING")=="pooled"
 var geometry_worker:=OS.get_cmdline_user_args().has("--particle-geometry-worker=on")
 var animation_snapshot:=OS.get_cmdline_user_args().has("--particle-animation-snapshot=on")
@@ -34,12 +33,16 @@ var weather_surfaces_enabled:=false
 var weather_surfaces_low_cost := false
 var weather_surface_published:=false
 var weather_particles_active:=false
+var rain_particles_active := false
 var snow_footsteps: SnowFootsteps
 var rain_splashes: RainSplashes
 var rain_impact_density := 0.0
 var rain_impact_focus := Vector3.INF
 var snow_track_visibility: Callable
 var shadows_enabled:=true
+var volumetric_lighting_quality := 0
+var _volumetric_lamp_glow := -1.0
+var volumetric_point_shadows := false
 var sun_depth: Node
 var sun_update_pending:=false
 var sun_focus:=Vector3.ZERO
@@ -77,9 +80,7 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	# preparation. Retain the existing order for the ordinary renderer.
 	if native_surface_output: process_priority=110
 	var result: Dictionary=native.call("dispatch",8,{"counters":metrics.native_counters})
-	if not result.has("error"):
-		result=renderer.call("dispatch",0,{"presentation":native,"native_surface_output":native_surface_output,
-			"cx_records":cx_records,"hdr_pbr":MaterialDetail.hdr_pbr})
+	if not result.has("error"): result=renderer.call("dispatch",0,{"presentation":native,"native_surface_output":native_surface_output,"cx_records":cx_records})
 	if result.has("error"): failure=str(result.error); close(); return false
 	if renderer.has_method("set_anisotropy"):
 		add_to_group(Anisotropy.PARTICLE_SAMPLERS)
@@ -92,6 +93,8 @@ func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 		var sampled: Dictionary=native.call("dispatch",15,{"enabled":sparse_enabled,"stride":120,"min_members":1800,"coarse_phases":coarse_enabled,"setup_boundary":setup_enabled,"reset":true})
 		if sampled.has("error"):failure=str(sampled.error);close();return false
 	effect=Effect.new(); effect.configure(renderer,cx_records); root_node.set_meta("native_particle_stream_group",self)
+	volumetric_point_shadows = cx_records and ClassDB.class_exists(&"NwnParticleShadowAtlas") \
+		and ClassDB.class_has_method(&"NwnParticleShadowAtlas", &"light_resource_id")
 	if cx_records:
 		var ancestor: Node=root_node
 		while ancestor!=null:
@@ -260,11 +263,19 @@ func control(emitter: Node3D,patch: Dictionary) -> void:
 		pending_controls[id].merge(command,true)
 	else: native.call("dispatch",4,command)
 func detach_camera() -> void:
+	if effect != null and effect.volume_build != null:
+		CameraEffects.remove(camera, effect.volume_build)
+		CameraEffects.remove(camera, effect.volume_sky)
+		if is_instance_valid(scope_root):
+			preload("res://systems/native_render/native_surface_state.gd").publish_volume(scope_root, null, Vector4.ZERO)
 	CameraEffects.remove(camera,effect)
 	camera=null
 func attach_camera(next: Camera3D) -> void:
 	if camera==next: return
 	detach_camera(); camera=next
+	if effect.volume_build != null and volumetric_lighting_quality > 0:
+		CameraEffects.install(camera, effect.volume_build)
+		CameraEffects.install(camera, effect.volume_sky)
 	CameraEffects.install(camera,effect)
 static func frame_fog(current: Camera3D,owner: Node,native_output: bool) -> Array:
 	if not native_output:return Fog.sample(current,false,owner)
@@ -307,15 +318,34 @@ func step(delta: float) -> void:
 	if cx_records or animation_snapshot: input.animation_snapshot=true
 	Profile.finish("particle_frame_inputs_ms",phase)
 	var sun: DirectionalLight3D
+	var volume_uses_sun := false
 	if native_surface_output:
 		phase=Profile.begin()
 		var reference: WeakRef=scope_root.get_meta("native_focus_light_owner") if scope_root.has_meta("native_focus_light_owner") else null
 		var owner=reference.get_ref() if reference!=null else null
 		if cx_records:
+			var volume_fog: Dictionary = {}
+			var volume_lights := PackedByteArray()
 			if is_instance_valid(owner):
+				if volumetric_lighting_quality > 0:
+					volume_fog = owner.cx_volumetric_fog_state()
+					if _volumetric_lamp_glow >= 0.0 and float(volume_fog.get("lamp_strength", 0.0)) > 0.0:
+						volume_fog.lamp_strength = _volumetric_lamp_glow
+					var sun_share: Vector4 = volume_fog.get("sun_share", Vector4.ZERO)
+					volume_uses_sun = sun_share.w > 0.0
+					if float(volume_fog.get("lamp_strength", 0.0)) > 0.0 \
+							and (bool(volume_fog.get("enabled", false)) or float(volume_fog.get("haze", 0.0)) > 0.0 or rain_particles_active):
+						volume_lights = owner.cx_volumetric_lights(volume_fog, volumetric_point_shadows)
 				input.cx_lighting = owner.cx_particle_lighting()
-				if shadows_enabled:
+				if shadows_enabled or volume_uses_sun:
 					sun = owner.cx_particle_sun()
+			if volumetric_lighting_quality > 0:
+				var sun_direction := Vector3.ZERO
+				if volume_uses_sun and is_instance_valid(sun):
+					sun_direction = sun.global_basis.z.normalized()
+				var focus: Dictionary = scope_root.shadow_focus() if not volume_fog.is_empty() else {}
+				effect.set_volumetric_lights(volume_lights, sun_direction, volume_fog, focus.get("position", Vector3.INF))
+				effect.publish_volume(scope_root, current)
 			var cx_fog: Array=preload("res://systems/native_render/native_surface_state.gd").cx_packet(scope_root)
 			if not cx_fog.is_empty(): input.cx_fog=cx_fog
 		else:
@@ -332,9 +362,12 @@ func step(delta: float) -> void:
 	# construction. This span does not claim an exclusive simulation CPU cost.
 	Profile.finish("particle_frame_native_presentation_ms",phase)
 	if last.has("error"): failure=str(last.error); close(); return
-	if cx_records and shadows_enabled:
+	if cx_records and (shadows_enabled or volume_uses_sun or is_instance_valid(sun_depth)):
 		phase=Profile.begin()
-		_update_sun(current,sun)
+		if shadows_enabled or volume_uses_sun:
+			_update_sun(current,sun, volume_uses_sun)
+		else:
+			_release_sun_depth()
 		Profile.finish("particle_cx_shadow_ms",phase)
 	if Profile.enabled:
 		for name in last.get("phases",{}): Profile.record(str(name),float(last.phases[name]))
@@ -364,11 +397,34 @@ func _process(delta: float) -> void:
 		var impact_start := Profile.begin()
 		rain_splashes.advance(delta, rain_impact_focus, rain_impact_density)
 		Profile.finish("weather_rain_splashes_ms", impact_start)
+func supports_volumetric_lighting() -> bool:
+	return cx_records and native_surface_output and not closed and effect != null \
+		and RenderingServer.get_current_rendering_method() == "forward_plus"
+
+func set_volumetric_lamp_glow(value: float) -> void:
+	if is_finite(value):
+		_volumetric_lamp_glow = clampf(value, 0.0, 4.0)
+
+func set_volumetric_lighting_quality(value: int) -> void:
+	var quality := clampi(value, 0, 4) if supports_volumetric_lighting() else 0
+	if volumetric_lighting_quality == quality:
+		return
+	if effect != null and effect.volume_build != null and camera != null:
+		detach_camera()
+	volumetric_lighting_quality = quality
+	if effect != null:
+		effect.set_volumetric_lighting_quality(quality)
+	_release_unused_sun_depth()
+
 func set_shadows_enabled(value: bool) -> void:
 	if closed or value==shadows_enabled: return
 	shadows_enabled=value
 	effect.set_shadows_enabled(value)
-	if not shadows_enabled: _release_sun_depth()
+	_release_unused_sun_depth()
+
+func _release_unused_sun_depth() -> void:
+	if shadows_enabled or volumetric_lighting_quality > 0: return
+	_release_sun_depth()
 
 func _release_sun_depth() -> void:
 	if effect != null: effect.clear_sun_shadow()
@@ -389,10 +445,10 @@ func _flush_sun_update() -> void:
 	if sun_depth.flush_observed_movers():
 		effect.set_sun_shadow(sun_depth.static_fits(),sun_depth.moving_fits(),sun_focus,sun_depth.radii,sun_strength)
 	Profile.finish("particle_cx_shadow_late_ms",phase)
-func _update_sun(view: Camera3D,sun: DirectionalLight3D) -> void:
+func _update_sun(view: Camera3D,sun: DirectionalLight3D, volume_uses_sun: bool) -> void:
 	sun_update_pending=false
 	var fits: Array[CompositorEffect]=[]
-	if last.get("cx_lit_draw",false) and is_instance_valid(sun) and sun.shadow_enabled and sun.shadow_opacity>0.0 and sun.light_energy>0.0:
+	if (last.get("cx_lit_draw",false) or volume_uses_sun) and is_instance_valid(sun) and sun.shadow_enabled and sun.shadow_opacity>0.0 and sun.light_energy>0.0:
 		if sun_depth==null:
 			sun_depth=DirectionalDepth.new()
 			add_child(sun_depth)
@@ -521,6 +577,7 @@ func set_weather(value: Dictionary) -> void:
 	elif is_instance_valid(weather_cover):
 		weather_cover.set_surface_export(false)
 	var rain := density if draw_weather and int(value.get("kind", 0)) == 1 else 0.0
+	rain_particles_active = rain > 0.0
 	if weather_surfaces_enabled:
 		_publish_weather_surface(wetness, snow, puddle_fill, cover, value.get("surface_sky", Vector3.ZERO), rain, surface_focus)
 	if draw_weather and (cover!=null or density>0.0):

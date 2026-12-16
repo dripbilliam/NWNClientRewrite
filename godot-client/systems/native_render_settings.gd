@@ -93,6 +93,8 @@ signal focused_fixture_lights_changed(enabled: bool)
 signal weather_surfaces_changed(enabled: bool)
 signal weather_surfaces_quality_changed(enabled: bool)
 signal atmosphere_changed
+signal volumetric_lighting_quality_changed(value: int)
+signal volumetric_lamp_glow_changed(value: float)
 signal creature_environment_mapping_changed(enabled: bool)
 signal creature_wind_changed(mode: int)
 signal anisotropy_changed(level: int)
@@ -140,6 +142,14 @@ const ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY := 1
 const ATMOSPHERE_DEFAULT_DISTANCE := 36.0
 const ATMOSPHERE_MIN_DISTANCE := 8.0
 const ATMOSPHERE_MAX_DISTANCE := 80.0
+const VOLUMETRIC_LIGHTING_DEFAULT_QUALITY := 3
+const VOLUMETRIC_LIGHTING_MAX_QUALITY := 4
+# Alloy Pass/VolumetricFog.cs publishes this value directly to uVfLocal.x.
+const VOLUMETRIC_LAMP_GLOW_DEFAULT := 0.15
+const VOLUMETRIC_LAMP_GLOW_MAX := 4.0
+const VOLUMETRIC_LIGHTING_SECTION := "graphics.volumetric-lighting"
+const VOLUMETRIC_LAMP_GLOW_KEY := "alloy-lamp-glow"
+const LEGACY_VOLUMETRIC_LAMP_GLOW_KEY := "lamp-glow"
 const STOCK_PRESET_MSAA := "graphics.video.anti-aliasing.mode"
 const STOCK_PRESET_AO := "graphics.fbo.ssao.enabled"
 const ShadowClock = preload("res://systems/native_render/stock_shadow_area_clock.gd")
@@ -203,6 +213,8 @@ const STOCK_CONFIG_KEYS := {
 	"atmosphere_density": ["graphics.atmosphere", "density"],
 	"atmosphere_torch_dust_density": ["graphics.atmosphere", "torch-dust-density"],
 	"atmosphere_distance": ["graphics.atmosphere", "distance"],
+	"volumetric_lighting_quality": [VOLUMETRIC_LIGHTING_SECTION, "quality"],
+	"volumetric_lamp_glow": [VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY],
 	"scene_render_scale_percent": ["graphics.upscaling", "render-scale-percent"],
 	"scene_upscaler": ["graphics.upscaling", "mode"],
 	"stock_grass_mode": ["graphics.grass", "mode"],
@@ -211,7 +223,6 @@ const STOCK_CONFIG_KEYS := {
 	"grass_wind_scale": ["graphics.grass", "wind-scale"],
 	"grass_character_parting": ["graphics.grass", "character-parting"],
 	"flexible_mesh_wind_enabled": ["graphics.wind", "flexible-meshes"],
-	"hdr_pbr": ["graphics.materials", "hdr-pbr"],
 	"material_detail": ["graphics.materials", "detail"],
 	"focused_fixture_lights": ["graphics.lighting", "focused-fixture-lights"],
 	"stock_grass_sorted": ["graphics.experimental", "render-grass-sorted"],
@@ -380,6 +391,9 @@ var atmosphere_density := ATMOSPHERE_DEFAULT_DENSITY
 var atmosphere_torch_dust_density := ATMOSPHERE_DEFAULT_TORCH_DUST_DENSITY
 var atmosphere_distance := ATMOSPHERE_DEFAULT_DISTANCE
 var atmosphere_available := false
+var volumetric_lighting_quality := VOLUMETRIC_LIGHTING_DEFAULT_QUALITY
+var volumetric_lamp_glow := VOLUMETRIC_LAMP_GLOW_DEFAULT
+var volumetric_lighting_available := false
 var stock_grass_available := false
 var stock_grass_mode := StockGrass.DEFAULT_MODE
 var stock_grass_distance := StockGrass.DEFAULT_FAR_SQUARED
@@ -389,9 +403,6 @@ var grass_wind_scale := 1.0
 var grass_character_parting := false
 var flexible_mesh_wind_enabled := false
 var flexible_mesh_wind_available := false
-# Hold the renderer's choice for this launch, including during area changes.
-var hdr_pbr := false
-var pending_hdr_pbr := false
 var material_detail := 0
 var material_detail_available := false
 var focused_fixture_lights := false
@@ -641,6 +652,11 @@ var profile_toggle: CheckBox
 var performance: RichTextLabel
 var sections: VBoxContainer
 var client_option_nodes: Dictionary
+static func migrate_legacy_volumetric_lamp_glow(value: Variant) -> Variant:
+	# A newer profile can still choose 1.5 explicitly via the Alloy key.
+	if (value is int or value is float) and is_equal_approx(float(value), 1.5):
+		return VOLUMETRIC_LAMP_GLOW_DEFAULT
+	return value
 
 func setup(preferences: String="user://native-options.cfg",layout: String="user://native-menu-layout.cfg",profile_requested: bool=false,static_parts_requested: String="",profiling_override: String="",installed_profile: String="",offline_replay: bool=false) -> void:
 	preference_path=preferences
@@ -687,6 +703,18 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 		atmosphere_distance = clampf(float(saved_atmosphere_distance), ATMOSPHERE_MIN_DISTANCE, ATMOSPHERE_MAX_DISTANCE)
 	else:
 		atmosphere_distance = ATMOSPHERE_DEFAULT_DISTANCE
+	var saved_volumetric_quality: Variant = config.get_value(VOLUMETRIC_LIGHTING_SECTION, "quality",
+		VOLUMETRIC_LIGHTING_DEFAULT_QUALITY)
+	volumetric_lighting_quality = VOLUMETRIC_LIGHTING_DEFAULT_QUALITY
+	if saved_volumetric_quality is int and saved_volumetric_quality >= 0 and saved_volumetric_quality <= VOLUMETRIC_LIGHTING_MAX_QUALITY:
+		volumetric_lighting_quality = saved_volumetric_quality
+	var saved_lamp_glow: Variant = config.get_value(VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY, VOLUMETRIC_LAMP_GLOW_DEFAULT)
+	if not config.has_section_key(VOLUMETRIC_LIGHTING_SECTION, VOLUMETRIC_LAMP_GLOW_KEY):
+		saved_lamp_glow = migrate_legacy_volumetric_lamp_glow(config.get_value(
+			VOLUMETRIC_LIGHTING_SECTION, LEGACY_VOLUMETRIC_LAMP_GLOW_KEY, VOLUMETRIC_LAMP_GLOW_DEFAULT))
+	volumetric_lamp_glow = VOLUMETRIC_LAMP_GLOW_DEFAULT
+	if (saved_lamp_glow is int or saved_lamp_glow is float) and is_finite(float(saved_lamp_glow)):
+		volumetric_lamp_glow = clampf(float(saved_lamp_glow), 0.0, VOLUMETRIC_LAMP_GLOW_MAX)
 	var saved_render_scale: Variant = config.get_value("graphics.upscaling", "render-scale-percent", 100)
 	scene_render_scale_percent = saved_render_scale if saved_render_scale is int and SCENE_RENDER_SCALES.has(saved_render_scale) else 100
 	var saved_upscaler: Variant = config.get_value("graphics.upscaling", "mode", SCENE_UPSCALER_DEFAULT)
@@ -703,9 +731,6 @@ func setup(preferences: String="user://native-options.cfg",layout: String="user:
 	flexible_mesh_wind_enabled = saved_mesh_wind is bool and saved_mesh_wind
 	var saved_focused_fixtures: Variant = config.get_value("graphics.lighting", "focused-fixture-lights", false)
 	focused_fixture_lights = saved_focused_fixtures is bool and saved_focused_fixtures
-	var saved_hdr_pbr: Variant = config.get_value("graphics.materials", "hdr-pbr", false)
-	hdr_pbr = saved_hdr_pbr is bool and saved_hdr_pbr
-	pending_hdr_pbr = hdr_pbr
 	var saved_material_detail: Variant = config.get_value("graphics.materials", "detail", 0)
 	material_detail = saved_material_detail if saved_material_detail is int and saved_material_detail in [0, 1, 2, 3] else 0
 	var saved_grass_sort: Variant = config.get_value("graphics.experimental", "render-grass-sorted", StockGrass.DEFAULT_SORTED)
@@ -1658,6 +1683,8 @@ func stock_values() -> Dictionary:
 		"atmosphere_density": atmosphere_density,
 		"atmosphere_torch_dust_density": atmosphere_torch_dust_density,
 		"atmosphere_distance": atmosphere_distance,
+		"volumetric_lighting_quality": volumetric_lighting_quality,
+		"volumetric_lamp_glow": volumetric_lamp_glow,
 		"scene_render_scale_percent": scene_render_scale_percent,
 		"scene_upscaler": scene_upscaler,
 		"stock_grass_mode": stock_grass_mode,
@@ -1667,7 +1694,6 @@ func stock_values() -> Dictionary:
 		"grass_wind_scale": grass_wind_scale,
 		"grass_character_parting": grass_character_parting,
 		"flexible_mesh_wind_enabled": flexible_mesh_wind_enabled,
-		"hdr_pbr": pending_hdr_pbr,
 		"material_detail": material_detail,
 		"focused_fixture_lights": focused_fixture_lights,
 		"creature_environment_mapping": creature_environment_mapping,
@@ -2391,6 +2417,39 @@ func _apply_atmosphere(enabled: bool, density: float, distance: float, torch_dus
 	atmosphere_changed.emit()
 	stock_values_changed.emit()
 
+func set_volumetric_lighting_available(available: bool) -> void:
+	if volumetric_lighting_available == available:
+		return
+	volumetric_lighting_available = available
+	stock_values_changed.emit()
+
+func set_volumetric_lighting_quality(value: int) -> void:
+	if stock_edit_originals.is_empty() or not volumetric_lighting_available:
+		return
+	if value < 0 or value > VOLUMETRIC_LIGHTING_MAX_QUALITY:
+		return
+	_apply_volumetric_lighting_quality(value)
+
+func _apply_volumetric_lighting_quality(value: int) -> void:
+	if volumetric_lighting_quality == value:
+		return
+	volumetric_lighting_quality = value
+	volumetric_lighting_quality_changed.emit(value)
+	stock_values_changed.emit()
+
+func set_volumetric_lamp_glow(value: float) -> void:
+	if stock_edit_originals.is_empty() or not volumetric_lighting_available or volumetric_lighting_quality == 0:
+		return
+	if is_finite(value):
+		_apply_volumetric_lamp_glow(clampf(value, 0.0, VOLUMETRIC_LAMP_GLOW_MAX))
+
+func _apply_volumetric_lamp_glow(value: float) -> void:
+	if volumetric_lamp_glow == value:
+		return
+	volumetric_lamp_glow = value
+	volumetric_lamp_glow_changed.emit(value)
+	stock_values_changed.emit()
+
 func set_weather_surfaces_available(available: bool) -> void:
 	if available == weather_surfaces_available:
 		return
@@ -2509,11 +2568,6 @@ func _apply_focused_fixture_lights(enabled: bool) -> void:
 		return
 	focused_fixture_lights = enabled
 	focused_fixture_lights_changed.emit(enabled)
-	stock_values_changed.emit()
-
-func set_hdr_pbr(enabled: bool) -> void:
-	if stock_edit_originals.is_empty() or not material_detail_available or pending_hdr_pbr == enabled: return
-	pending_hdr_pbr = enabled
 	stock_values_changed.emit()
 
 func set_material_detail(value: int) -> void:
@@ -2751,13 +2805,14 @@ func cancel_stock_edit() -> void:
 	_apply_weather_surfaces_low_cost(stock_edit_originals.weather_surfaces_low_cost)
 	_apply_atmosphere(stock_edit_originals.atmosphere_enabled, stock_edit_originals.atmosphere_density,
 		stock_edit_originals.atmosphere_distance, stock_edit_originals.atmosphere_torch_dust_density)
+	_apply_volumetric_lighting_quality(stock_edit_originals.volumetric_lighting_quality)
+	_apply_volumetric_lamp_glow(stock_edit_originals.volumetric_lamp_glow)
 	_apply_scene_render_scale(stock_edit_originals.scene_render_scale_percent, stock_edit_originals.scene_upscaler)
 	_apply_stock_grass(stock_edit_originals.stock_grass_mode, stock_edit_originals.stock_grass_distance,
 		stock_edit_originals.stock_grass_sorted)
 	_apply_grass_enhancements(stock_edit_originals.grass_density_scale, stock_edit_originals.grass_wind_scale,
 		stock_edit_originals.grass_character_parting)
 	_apply_flexible_mesh_wind(stock_edit_originals.flexible_mesh_wind_enabled)
-	pending_hdr_pbr = stock_edit_originals.hdr_pbr
 	_apply_material_detail(stock_edit_originals.material_detail)
 	_apply_focused_fixture_lights(stock_edit_originals.focused_fixture_lights)
 	var restore_postprocess := false

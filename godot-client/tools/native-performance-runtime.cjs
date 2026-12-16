@@ -2,8 +2,8 @@
 const fs=require('node:fs/promises'),{createReadStream}=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const relative=".tools/native-core/Godot_native_core_e_atlas_win64.exe";
 const sha256="ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",bytes=90997248;
-const proofRelative="tools/accepted-core-e-hdr-particles.json",proofSha256="b15f0ef821c37da1b4ce50a269515f33d57ab41a7cc0cafdb95a0a71b238a1d5";
-const nativeSha256="55a3cd18c71361ab33840cac383f482459adfc74de686f58eec3c83e832a85ea";
+const proofRelative="tools/accepted-core-e-volumetric-fragments.json",proofSha256="feb23c66ef5876c0d9ab4c78f010dcd92a4e1e6ff0887a6abfb1cd08c94e076b";
+const nativeSha256="6496719589f49e67e2f00d88e176cc37db665c83016755d0b9427e921d6bae50";
 function resolveRenderThread(requested='default'){
  if(!['default','safe','separate'].includes(requested))throw Error('Invalid native render thread selection');
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};

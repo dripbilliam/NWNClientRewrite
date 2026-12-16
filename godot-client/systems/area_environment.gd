@@ -54,6 +54,8 @@ var cx_surface_snow:=0.0
 var cx_surface_cover_kind:=0
 var cx_weather_surfaces_enabled:=false
 var cx_weather_surfaces_running:=false
+var _volumetric_fog_drift := Vector3.ZERO
+var _volumetric_fog_day := 1.0
 var _stock_shadow_area_light: StockShadowAreaLight
 var _stock_shadow_generation := -1
 var _stock_shadow_header_generation := -1
@@ -291,6 +293,8 @@ func receive_sky(message: Dictionary) -> bool:
 
 func configure(metadata: Dictionary,room: Node) -> void:
 	lighting_world=weakref(room)
+	_volumetric_fog_drift = Vector3.ZERO
+	_volumetric_fog_day = 1.0
 	stock_shadow_calendar_source = Callable()
 	stock_shadow_projection_history = null
 	_stock_shadow_area_light = null
@@ -399,7 +403,7 @@ func advance(delta: float) -> void:
 		var fog := rgb(sample.fog)
 		# Godot decodes the color property into its linear framebuffer. The
 		# candidate framebuffer instead carries native gamma-space values.
-		environment.background_color = fog.linear_to_srgb() if native_surface_output and not preload("res://systems/native_render/material_detail_state.gd").hdr_pbr else fog
+		environment.background_color = fog.linear_to_srgb() if native_surface_output else fog
 		environment.ambient_light_color = rgb(sample.ambient)
 		if native_enhanced_lighting: preload("res://systems/native_render/native_light_palette.gd").ambient(preload("res://systems/native_render/native_light_policy.gd").linear_rgb(sample.ambient))
 		environment.fog_light_color = fog
@@ -408,6 +412,7 @@ func advance(delta: float) -> void:
 	var room=lighting_world.get_ref() if lighting_world!=null else null
 	var reference: WeakRef=room.get_meta("native_focus_light_owner") if is_instance_valid(room) and room.has_meta("native_focus_light_owner") else null
 	var focus_owner=reference.get_ref() if reference!=null else null
+	_advance_volumetric_fog(delta, room)
 	# Original Scene::DoFog replaces only the geometry fog RGB while m_pOnlyGob
 	# is set. The clear color and sky/horizon still use the area's authored RGB.
 	var blind: bool=is_instance_valid(focus_owner) and focus_owner.only_light_owner()!=0
@@ -421,6 +426,8 @@ func advance(delta: float) -> void:
 	if is_instance_valid(controller) and controller.follow_state != null: distance = controller.follow_state.state.distance
 	range_state = Core.fog_range(camera.near,fields["108"],distance,sample.amount,int(fields.e0) != 0,sky_boxes_enabled)
 	if native_surface_output and is_instance_valid(room):
+		# Keep the authored ramp available. Each surface and the particle pass
+		# select their current volume instead when the integral is bound.
 		Surface.publish(room, Vector3(geometry_fog.r, geometry_fog.g, geometry_fog.b),
 			true, range_state.start, range_state.end)
 	if is_instance_valid(focus_owner): focus_owner.history_radius=range_state.end
@@ -437,6 +444,96 @@ func advance(delta: float) -> void:
 		_publish_cx_particle_fog(room,blind)
 	if camera.far!=range_state.far: camera.far=range_state.far
 	updates += 1
+
+func _advance_volumetric_fog(delta: float, room: Node) -> void:
+	if delta <= 0.0 or not is_finite(delta):
+		return
+	var dt := minf(delta, 0.10)
+	var day := 0.0 if bool(sample.get("isNight", false)) else 1.0
+	_volumetric_fog_day = lerpf(_volumetric_fog_day, day, dt / 2.0)
+	var wind := Vector2(0.8, 0.6)
+	var owner: Node = room.get("point_wind") if is_instance_valid(room) else null
+	if is_instance_valid(owner):
+		var values: Array = owner.parameters.get("wind", [])
+		if values.size() >= 2:
+			var authored := Vector2(values[0], values[1])
+			if authored.is_finite() and authored.length_squared() > 1e-6:
+				wind = authored.normalized()
+	_volumetric_fog_drift += Vector3(wind.x, 0.10, -wind.y) * (1.5 * dt)
+
+# AlloyLights.DayDim and Lighting.DayLow, DayHigh, Daylight. DbLights.AreaTerm
+# publishes the linear area diffuse before camera, shadow or exposure effects.
+static func volumetric_day_dim(interior: bool, area_diffuse: Array) -> float:
+	if interior or area_diffuse.size() < 3:
+		return 1.0
+	var diffuse := LightPolicy.linear_rgb(area_diffuse).max(Vector3.ZERO)
+	var lum := diffuse.dot(Vector3(0.2126, 0.7152, 0.0722))
+	var lo := 0.1
+	var hi := maxf(0.6, lo + 1e-3)
+	var t := clampf((lum - lo) / (hi - lo), 0.0, 1.0)
+	return 1.0 / (1.0 + (3.0 - 1.0) * t * t * (3.0 - 2.0 * t))
+
+func _volumetric_tile_mask(interior: bool) -> PackedByteArray:
+	var room: Node = lighting_world.get_ref() if lighting_world != null else null
+	var terrain: Variant = room.get("terrain") if is_instance_valid(room) else null
+	if not is_instance_valid(terrain) or terrain.get("volumetric_tiles") == null:
+		return PackedByteArray()
+	var surface: Variant = room.get("surface")
+	var borders: Variant = room.get("borders")
+	var ring: int = borders.volumetric_border() if is_instance_valid(borders) else 0
+	return terrain.volumetric_tiles.packet(terrain.definition, surface.meshes if is_instance_valid(surface) else {}, ring, interior)
+
+func volumetric_fog_state(blind: bool = false) -> Dictionary:
+	if source.is_empty() or sample.is_empty() or range_state.is_empty():
+		return {}
+	var start := float(range_state.get("start", NAN))
+	var end := float(range_state.get("end", NAN))
+	if not is_finite(start) or not is_finite(end) or end <= start or end <= 0.0:
+		return {}
+	var authored := float(sample.get("amount", 0)) > 0.0
+	var interior := (int(source.get("fields", {}).get("8", 0)) & 1) != 0
+	var sky_color := Vector4.ZERO
+	if not interior and not blind and sky_boxes_enabled and is_instance_valid(sky) and sky.has_method("cx_fog_sky_color"):
+		sky_color = sky.cx_fog_sky_color()
+	var have_sky := sky_color.w > 0.0
+	var sky_rgb := Vector3(sky_color.x, sky_color.y, sky_color.z)
+	var ambient := Vector3.ZERO
+	if not blind:
+		if authored:
+			var fog_display := Vector3(sample.fog[0], sample.fog[1], sample.fog[2])
+			if have_sky:
+				# Alloy mixes the fog and average sky in display space.
+				var sky_display := Vector3(pow(sky_rgb.x, 1.0 / 2.2), pow(sky_rgb.y, 1.0 / 2.2), pow(sky_rgb.z, 1.0 / 2.2))
+				fog_display = fog_display.lerp(sky_display, 0.5)
+			ambient = LightPolicy.linear_vector(fog_display)
+		else:
+			ambient = sky_rgb if have_sky else LightPolicy.linear_rgb(sample.ambient)
+	var sun_share := Vector4.ZERO
+	if not interior and not blind and not bool(sample.get("isNight", false)) and is_instance_valid(sunlight) \
+			and sunlight.is_visible_in_tree() and sunlight.light_energy > 0.0:
+		var color := sunlight.light_color.srgb_to_linear()
+		var diffuse := Vector3(color.r, color.g, color.b) * sunlight.light_energy
+		var luminance := diffuse.dot(Vector3(0.2126, 0.7152, 0.0722))
+		if luminance > 1e-4:
+			var share := 0.5 * _volumetric_fog_day * minf(luminance, 1.0)
+			var hue := (diffuse / luminance).min(Vector3.ONE * 2.0) * share
+			sun_share = Vector4(hue.x, hue.y, hue.z, share)
+	return {
+		"enabled": authored, "begin": start, "end": end,
+		"ambient": ambient, "sky": sky_color, "sun_share": sun_share,
+		"day_dim": volumetric_day_dim(interior, sample.get("diffuse", [])),
+		"tile_mask": _volumetric_tile_mask(interior),
+		"drift": _volumetric_fog_drift, "haze": 0.0, "lamp_strength": 0.0 if blind else 0.15,
+	}
+
+func volumetric_sun_density() -> float:
+	if sample.is_empty() or sample.get("isNight", false) or (int(source.get("fields", {}).get("8", 0)) & 1) != 0:
+		return 0.0
+	return 0.004 * clampf(float(sample.get("amount", 0)) / 100.0, 0.0, 1.0)
+
+func volumetric_point_fog() -> float:
+	# Scale the local scatter with the area's current sun/moon fog amount.
+	return smoothstep(0.0, 24.0, float(sample.get("amount", 0)))
 
 func _publish_cx_particle_fog(room: Node,blind: bool) -> void:
 	var focus: Dictionary=room.shadow_focus() if room.has_method("shadow_focus") else {}

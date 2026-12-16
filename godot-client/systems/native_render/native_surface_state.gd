@@ -3,6 +3,11 @@ extends RefCounted
 # or clear their successor. Raw native fog remains separate from Godot's color
 # properties, which must carry different values for its linear background path.
 const F=preload("res://systems/area_environment_state.gd")
+# The texture belongs to the current world's fog pass. The 1x1 identity
+# keeps the global sampler valid before the first volume and when Off.
+static var empty_volume: ImageTexture3D
+static var volume_texture: Texture3DRD
+static var volume_terms := Vector4.ZERO
 static var registered:=false
 static var active_id:=0
 static var active_owner: WeakRef
@@ -16,9 +21,26 @@ static func ensure() -> void:
 	RenderingServer.global_shader_parameter_add("nwn_native_fog_color",RenderingServer.GLOBAL_VAR_TYPE_VEC3,Vector3.ZERO)
 	RenderingServer.global_shader_parameter_add("nwn_native_fog_params",RenderingServer.GLOBAL_VAR_TYPE_VEC3,Vector3.ZERO)
 	RenderingServer.global_shader_parameter_add("nwn_native_fog_range",RenderingServer.GLOBAL_VAR_TYPE_VEC2,Vector2.ZERO)
+	empty_volume = ImageTexture3D.new()
+	var identity := Image.create(1, 1, false, Image.FORMAT_RGBAH)
+	identity.fill(Color(0, 0, 0, 1))
+	empty_volume.create(Image.FORMAT_RGBAH, 1, 1, 1, false, [identity])
+	RenderingServer.global_shader_parameter_add("nwn_vfog_volume", RenderingServer.GLOBAL_VAR_TYPE_SAMPLER3D, empty_volume)
+	RenderingServer.global_shader_parameter_add("nwn_vfog", RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO)
 	registered=true
+
+static func publish_volume(owner: Node, texture: Texture3DRD, terms: Vector4) -> void:
+	if not owns(owner): return
+	if texture != volume_texture:
+		volume_texture = texture
+		RenderingServer.global_shader_parameter_set("nwn_vfog_volume", texture if texture != null else empty_volume)
+	if terms != volume_terms:
+		volume_terms = terms
+		RenderingServer.global_shader_parameter_set("nwn_vfog", terms)
+
 static func bind(owner: Node) -> void:
 	ensure(); active_id=owner.get_instance_id(); active_owner=weakref(owner); current=[]; cx_current=[]; area_source=false; failure=""
+	publish_volume(owner, null, Vector4.ZERO)
 	RenderingServer.global_shader_parameter_set("nwn_native_fog_color",Vector3.ZERO)
 	RenderingServer.global_shader_parameter_set("nwn_native_fog_params",Vector3.ZERO)
 	RenderingServer.global_shader_parameter_set("nwn_native_fog_range",Vector2.ZERO)
@@ -55,6 +77,7 @@ static func publish_camera(owner: Node,packet_value: Array) -> void:
 	publish(owner,Vector3(packet_value[0],packet_value[1],packet_value[2]),packet_value[7]!=0,packet_value[4],packet_value[5],false)
 static func retire(owner: Node) -> void:
 	if not owns(owner): return
+	publish_volume(owner, null, Vector4.ZERO)
 	active_id=0; active_owner=null; current=[]; cx_current=[]; area_source=false
 	RenderingServer.global_shader_parameter_set("nwn_native_fog_color",Vector3.ZERO)
 	RenderingServer.global_shader_parameter_set("nwn_native_fog_params",Vector3.ZERO)

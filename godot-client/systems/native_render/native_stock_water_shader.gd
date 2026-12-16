@@ -4,7 +4,6 @@ const Source := preload("res://systems/native_render/native_stock_water_source.g
 const Policy := preload("res://systems/native_render/native_light_policy.gd")
 const Digest := preload("res://systems/native_data/prepared_cache.gd")
 const WaterView := preload("res://systems/native_render/native_stock_water_view.gd")
-const MaterialDetail := preload("res://systems/native_render/material_detail_state.gd")
 const ModelMaterial := preload("res://systems/native_render/native_model_material.gd")
 const LegacyLight := preload("res://systems/native_render/native_stock_water_legacy_light.gd")
 const Keyhole := preload("res://systems/native_render/native_keyhole_shader.gd")
@@ -265,23 +264,15 @@ vec3 nwn_water_to_light_space(vec3 color) {
 #endif
 }
 vec3 nwn_water_to_native_surface(vec3 color,float original_depth,vec4 fog,vec3 fog_rgb) {
-#ifdef SCENE_LINEAR_HDR
- return mix(color,nwn_water_to_light_space(fog_rgb),nwn_water_fog(original_depth,fog));
-#else
 #ifdef NWN_WATER_LEGACY_LIGHT
  vec3 display=color;
 #else
  vec3 display=sign(color)*pow(abs(color),vec3(0.45454545));
 #endif
  return mix(display,fog_rgb,nwn_water_fog(original_depth,fog));
-#endif
 }
 vec3 nwn_water_scene_color(vec2 stock_coords) {
-#ifdef SCENE_LINEAR_HDR
- return texture(texFBColor,vec2(stock_coords.x,1.0-stock_coords.y)).rgb;
-#else
  return nwn_water_to_light_space(texture(texFBColor,vec2(stock_coords.x,1.0-stock_coords.y)).rgb);
-#endif
 }
 #ifdef NWN_WATER_REFLECTION_LEVEL
 float nwn_water_fresnel(NwnWaterSurface optical) {
@@ -627,8 +618,6 @@ class MaterialFactory extends RefCounted:
 			fragment = Keyhole.code() + KEYHOLE_VERTEX + fragment.replace(" ALBEDO=", KEYHOLE_COLOR)
 			shader.set_meta(CopyOffer.KEYHOLE_PROGRAM, Keyhole.INSTALLED_DEPTH_PROGRAM)
 		var enhancement_flags := ""
-		if MaterialDetail.hdr_pbr and not _legacy_light:
-			enhancement_flags += "#define SCENE_LINEAR_HDR\n"
 		if _water_quality.x > 0:
 			enhancement_flags += "#define NWN_WATER_WAVE_LEVEL %d\n" % _water_quality.x
 		if _water_quality.y > 0:

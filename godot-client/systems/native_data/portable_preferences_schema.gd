@@ -16,6 +16,8 @@ const ShaderPolicy = preload("res://systems/native_render/native_stock_vertex_li
 const Render = preload("res://systems/native_render_settings.gd")
 const WindowPolicy = preload("res://systems/native_window_settings.gd")
 const Language = preload("res://systems/native_data/game_language.gd")
+const LAMP_GLOW := Render.VOLUMETRIC_LIGHTING_SECTION + "/" + Render.VOLUMETRIC_LAMP_GLOW_KEY
+const LEGACY_LAMP_GLOW := Render.VOLUMETRIC_LIGHTING_SECTION + "/" + Render.LEGACY_VOLUMETRIC_LAMP_GLOW_KEY
 
 # Accept the old graphics.lighting/enhanced key in portable profiles for compatibility;
 # the runtime ignores it and always uses Enhanced Lighting.
@@ -29,7 +31,7 @@ const SETTINGS_FLAGS := [
 	"graphics.shadows.environment/enabled", "graphics.shadows/all-types-can-cast-dynamic",
 	"graphics.effects/high-quality", "graphics.effects/creature-environment-mapping", "graphics.water/shiny",
 	"graphics.weather-surfaces/enabled", "graphics.weather-surfaces/low-cost", "graphics.atmosphere/enabled",
-	"graphics.lighting/focused-fixture-lights", "graphics.materials/hdr-pbr",
+	"graphics.lighting/focused-fixture-lights",
 	"graphics.grass/character-parting", "graphics.wind/flexible-meshes", "graphics.experimental/render-grass-sorted", "graphics.experimental/render-cloaks", "graphics.experimental/generate-plt-with-shaders",
 	"graphics.framelimiter/frame_limiter_enabled", "graphics.stats/enabled", "graphics.intro.splash/enabled",
 	"graphics.movies/enabled", "graphics.movies.intro/enabled", "graphics.hilite/enabled", "graphics.hilite/glow",
@@ -51,6 +53,7 @@ const SETTINGS_VALUES := {
 	"graphics.tonemap/mode":["choice",Render.TONE_MAPPING_MODES],
 	"graphics.atmosphere/density":["num",0.0,1.0],
 	"graphics.atmosphere/torch-dust-density":["int",0,3],
+	"graphics.volumetric-lighting/quality":["int",0,Render.VOLUMETRIC_LIGHTING_MAX_QUALITY],
 	"graphics.materials/detail":["int",0,2],
 	"graphics.atmosphere/distance":["num",Render.ATMOSPHERE_MIN_DISTANCE,Render.ATMOSPHERE_MAX_DISTANCE],
 	"rendering/creature_shadow_detail":["int",0,2], "game.language/override":["choice",Language.NAMES],
@@ -107,9 +110,17 @@ const CHAT_RANGES := {
 }
 static var cached: Dictionary = {}
 
+static func migrate_lamp_glow(settings: Dictionary) -> void:
+	if settings.has(LEGACY_LAMP_GLOW):
+		if not settings.has(LAMP_GLOW):
+			settings[LAMP_GLOW] = Render.migrate_legacy_volumetric_lamp_glow(settings[LEGACY_LAMP_GLOW])
+		settings.erase(LEGACY_LAMP_GLOW)
+
 static func rules() -> Dictionary:
 	if not cached.is_empty(): return cached
 	var settings := SETTINGS_VALUES.duplicate()
+	for field in [LAMP_GLOW, LEGACY_LAMP_GLOW]:
+		settings[field] = ["num", 0.0, Render.VOLUMETRIC_LAMP_GLOW_MAX]
 	for key in SETTINGS_FLAGS: settings[key] = "bool"
 	for key in Render.CLIENT_FEATURE_TOGGLE_SECTIONS:
 		var section: String = Render.CLIENT_FEATURE_TOGGLE_SECTIONS[key]

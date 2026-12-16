@@ -214,10 +214,9 @@ func _bind_stock_vertex_parameters() -> void:
 static func filtering_name(value: int) -> String:
 	return {BaseMaterial3D.TEXTURE_FILTER_NEAREST:"filter_nearest",BaseMaterial3D.TEXTURE_FILTER_LINEAR:"filter_linear",BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS:"filter_nearest_mipmap",BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS:"filter_linear_mipmap",BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC:"filter_nearest_mipmap_anisotropic",BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC:"filter_linear_mipmap_anisotropic"}.get(value,"filter_linear_mipmap")
 static func variant_key(blended: bool,cutout: bool,filter_value: int,standard: bool,quality: int,surface: bool,tile_fog: bool) -> String:
-	# Startup warmup and actual materials must request the same shader family.
-	var key := str(blended)+str(cutout)+filtering_name(filter_value)+str(standard)+str(quality)+str(surface)+str(tile_fog)
-	if surface and MaterialDetailState.hdr_pbr: key+=":hdr-pbr"
-	return key
+	# Pure final-policy identity shared with the bounded startup warmup. Preserve
+	# the existing key bytes and every filtering/quality/surface combination.
+	return str(blended)+str(cutout)+filtering_name(filter_value)+str(standard)+str(quality)+str(surface)+str(tile_fog)
 func has_material_detail() -> bool:
 	return (not _authored_detail.is_empty() and standard_specular and standard_quality > 0
 		and not uses_godot_surface() and _stock_legacy_actor_lights == null and garment_blend != "additive")
@@ -633,41 +632,7 @@ func refresh_shader() -> void:
 			diffuse_ambient += "*nwn_material_ambient_shape(normalize(mat3(INV_VIEW_MATRIX)*NORMAL),nwn_world_vertex,CAMERA_VISIBLE_LAYERS)"
 		var material_ambient := "if(nwn_material_detail>0) EMISSION=ALBEDO*(%s*nwn_detail_terms.x*%s+(native_emission_enabled?native_emission:vec3(0.0)))+nwn_detail_emission;" % [diffuse_ambient, diffuse_weight] if material_detail else ""
 		var ambient_light_ao := "if(nwn_material_detail>0 && lighting.y>0.5) response*=nwn_detail_terms.x;" if material_detail else ""
-		var indirect: String
-		var light_body: String
-		var transfer: String
-		var surface_code := ""
-		if native_surface_output and MaterialDetailState.hdr_pbr and standard_specular:
-			surface_code = SurfaceTransfer.fog_code(native_tile_fog_enabled)
-			if not material_detail: light_source += "\n#define NWN_HDR_LEGACY 1\n"
-			light_source += StandardLight.HDR_DECLARATIONS
-			var ao := "*nwn_detail_terms.x" if material_detail else ""
-			indirect = StandardLight.hdr_fragment(material_detail) % [
-				diffuse_ambient, ao, "EMISSION+=nwn_detail_emission;" if material_detail else ""]
-			var retain := "incident=nwn_model_target_retain(incident);" if target_preview else ("incident*=nwn_keyhole_color_factor;" if keyhole else "")
-			var horizon := "incident*=clamp(10.0*dot(nwn_stock_surface_normal,LIGHT),0.0,1.0);" if stock_normal and standard_quality==2 else ""
-			light_body = StandardLight.HDR_LIGHT % [retain, ao, horizon]
-			transfer = SurfaceTransfer.fog_fragment_code()+"EMISSION=nwn_surface_transfer(EMISSION);"
-		else:
-			indirect = """ EMISSION=ALBEDO*(%s*%s+(native_emission_enabled?native_emission:vec3(0.0)));
- %s%s""" % [
-				diffuse_ambient,"(1.0-nwn_environment_specularity)" if standard_specular else "1.0",
-				material_ambient,"EMISSION+=nwn_specular_color*nwn_environment_rgb*nwn_native_ambient*native_ambient*nwn_standard_environment_scale();" if standard_specular else "",]
-			light_body = """ vec2 lighting=nwn_local_light(ATTENUATION,SPECULAR_AMOUNT,LIGHT_IS_DIRECTIONAL);
- float cosine=lighting.y>0.5?1.0:%s;
- float diffuse_cosine=cosine%s;
- vec3 response=lighting.y>0.5?native_ambient:native_diffuse;
- %s%s%s;
- %s
- %s""" % [
-				"("+cosine_term+")" if stock_normal and standard_quality==2 else cosine_term,
-				"+(lighting.y>0.5?0.0:nwn_standard_translucence(dot(NORMAL,LIGHT)))" if standard_specular else "",
-				ambient_light_ao,"vec3 nwn_surface_diffuse=" if native_surface_output else "DIFFUSE_LIGHT+=",diffuse_result,specular_output,
-				SurfaceTransfer.light_code() if native_surface_output else "",]
-			if native_surface_output:
-				surface_code = SurfaceTransfer.code(native_tile_fog_enabled)
-				transfer = SurfaceTransfer.fragment_code()
-		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,target_preview,programmed_two_sided,weather_surface) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+surface_code+target_source+keyhole_source+"""
+		var shader_code: String=godot_surface_code(filtering,godot_modes,reflection_define,alpha_code,reflected_sampler,target_preview,programmed_two_sided,weather_surface) if godot_surface else ("shader_type spatial;\nrender_mode diffuse_lambert,"+("" if standard_specular or native_surface_output else "specular_disabled,")+"ambient_light_disabled,"+culling+draw_modes+(",fog_disabled" if native_surface_output else "")+";\n"+reflection_define+light_source+(StandardLight.code(standard_quality,reflected_sampler,stock_normal,stock_normal and native_surface_output) if standard_specular else "")+(SurfaceTransfer.code(native_tile_fog_enabled) if native_surface_output else "")+target_source+keyhole_source+"""
 uniform sampler2D native_texture : repeat_enable,%s;
 uniform bool native_has_texture=false;
 uniform vec3 native_ambient=vec3(1.0);
@@ -682,21 +647,32 @@ void fragment(){
  ALBEDO=sign(texel.rgb)*pow(abs(texel.rgb),vec3(2.2));
  %s
  %s
-%s
+ EMISSION=ALBEDO*(%s*%s+(native_emission_enabled?native_emission:vec3(0.0)));
+ %s%s
  %s
  %s
 }
 void light(){
-%s
+ vec2 lighting=nwn_local_light(ATTENUATION,SPECULAR_AMOUNT,LIGHT_IS_DIRECTIONAL);
+ float cosine=lighting.y>0.5?1.0:%s;
+ float diffuse_cosine=cosine%s;
+ vec3 response=lighting.y>0.5?native_ambient:native_diffuse;
+ %s%s%s;
+ %s
+ %s
 }
 """ % [
 	filtering,texture_matrix_vertex+(StandardLight.vertex_code(stock_reflection) if standard_specular else "")+(SurfaceTransfer.vertex_code() if native_surface_output else "")+(KEYHOLE_VERTEX_STAGE if keyhole else ""),
 	primary_reflection, WeatherSurface.fragment("ALBEDO", false, scissor) if weather_surface else "",
 	(StockNormalDraw.FRAGMENT if stock_normal else "")+(StandardLight.fragment_code(weather_surface,material_detail,local_probe) if standard_specular else "")+
 		("nwn_specular_color*=1.0+0.18*nwn_weather_amount.x*(1.0-nwn_weather_amount.y);" if weather_surface and standard_specular else "")
-		+(SCREEN_REFLECTION_RECEIVER if screen_receiver else ""),indirect,
-	alpha_code+(TARGET_MODEL_FRAGMENT if target_preview else "")+keyhole_fragment,transfer,
-	light_body,
+		+(SCREEN_REFLECTION_RECEIVER if screen_receiver else ""),diffuse_ambient,"(1.0-nwn_environment_specularity)" if standard_specular else "1.0",
+	material_ambient,"EMISSION+=nwn_specular_color*nwn_environment_rgb*nwn_native_ambient*native_ambient*nwn_standard_environment_scale();" if standard_specular else "",
+	alpha_code+(TARGET_MODEL_FRAGMENT if target_preview else "")+keyhole_fragment,SurfaceTransfer.fragment_code() if native_surface_output else "",
+	"("+cosine_term+")" if stock_normal and standard_quality==2 else cosine_term,
+	"+(lighting.y>0.5?0.0:nwn_standard_translucence(dot(NORMAL,LIGHT)))" if standard_specular else "",
+	ambient_light_ao,"vec3 nwn_surface_diffuse=" if native_surface_output else "DIFFUSE_LIGHT+=",diffuse_result,specular_output,
+	SurfaceTransfer.light_code() if native_surface_output else "",
 ]
 		)
 		var code_began:=Timing.begin()

@@ -269,6 +269,7 @@ func configure_area_environment() -> void:
 		apply_weather_surfaces_quality(render_settings.weather_surfaces_low_cost)
 		apply_weather_surfaces(render_settings.weather_surfaces_enabled)
 		apply_atmosphere()
+		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality)
 		apply_forward_shadow_tuning()
 		apply_flexible_mesh_wind()
 		apply_material_detail(render_settings.material_detail)
@@ -495,9 +496,6 @@ func apply_focused_fixture_lights(enabled: bool) -> void:
 
 func apply_material_detail(value: int) -> void:
 	var effective := value if render_settings.material_detail_available else MaterialDetail.ORIGINAL
-	# The HDR material path consumes authored ORM and emissive inputs even
-	# without the optional reflection probe or screen-space pass.
-	if MaterialDetail.hdr_pbr: effective = maxi(effective, MaterialDetail.MATERIALS)
 	MaterialDetail.set_quality(effective)
 	if is_instance_valid(world):
 		world.set_material_screen_reflections(effective == MaterialDetail.SCREEN_SPACE_REFLECTIONS, camera)
@@ -542,6 +540,19 @@ func close_atmosphere() -> void:
 	_atmosphere.queue_free()
 	_atmosphere = null
 
+func apply_volumetric_lighting_quality(value: int) -> void:
+	if not is_instance_valid(world) or world.closed or world.retiring:
+		return
+	var group: Node
+	if world.has_meta("native_particle_stream_group"):
+		group = world.get_meta("native_particle_stream_group")
+	var available: bool = (render_pool.weather_surface_supported and is_instance_valid(group)
+		and group.supports_volumetric_lighting())
+	render_settings.set_volumetric_lighting_available(available)
+	if available:
+		group.set_volumetric_lighting_quality(value)
+		group.set_volumetric_lamp_glow(render_settings.volumetric_lamp_glow)
+
 func apply_weather_surfaces(enabled: bool) -> void:
 	if is_instance_valid(environment):
 		environment.set_weather_surfaces_enabled(enabled and render_settings.weather_surfaces_available)
@@ -553,16 +564,14 @@ func apply_weather_surfaces_quality(low_cost: bool) -> void:
 			group.set_weather_surfaces_low_cost(low_cost)
 
 func apply_tone_mapping() -> void:
-	# A fixed RGBA16F target already supports the HDR tone pass.
-	var available: bool = is_instance_valid(native_output) \
-		and (MaterialDetail.hdr_pbr or RenderingServer.has_method(native_output.SET_LDR_TARGET)) \
+	var available: bool = is_instance_valid(native_output) and RenderingServer.has_method(native_output.SET_LDR_TARGET) \
 		and native_output.stock_hdr_bloom_viewport_supported(
 		root, native_output_settings.get("enabled", false))
 	render_settings.set_tone_mapping_available(available)
 	var values: Dictionary = render_settings.tone_mapping_preferences() if available else {"exposure":1.0, "mode":"original"}
-	gamma_controller.effect.set_tone_mapping(values.exposure, values.mode, MaterialDetail.hdr_pbr)
+	gamma_controller.effect.set_tone_mapping(values.exposure, values.mode)
 	if is_instance_valid(native_output):
-		native_output.set_tone_mapping_active(values.exposure != 1.0 or values.mode != "original", MaterialDetail.hdr_pbr)
+		native_output.set_tone_mapping_active(values.exposure != 1.0 or values.mode != "original")
 
 func bind_stock_hdr_bloom_option_events() -> void:
 	stock_options.visibility_changed.connect(func():
@@ -1133,6 +1142,8 @@ func _configure_native_scene_visibility() -> void:
 func native_scene_retiring(owner: Node3D) -> void:
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
 		environment.set_weather_surfaces_enabled(false)
+		if is_instance_valid(render_settings):
+			render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
 		close_atmosphere()
 	if is_instance_valid(development_assets) and development_assets.world == owner:
 		development_assets.set_world(null)
@@ -1797,12 +1808,6 @@ func run() -> void:
 		render_settings.configure_forward_plus_point_shadows(_apply_native_point_shadow_limit, args.has("native-shadow-lights"))
 	var sound_profile := str(ticket.get("preworkSources", {}).get("profileDirectory", ""))
 	render_settings.setup(str(args.get("render-preferences","user://native-options.cfg")),str(args.get("menu-layout","user://native-menu-layout.cfg")),args.get("profile","")=="true",str(args.get("static-parts","")),str(args.get("profile","")),sound_profile,args.get("offline-replay","")=="true")
-	# Pick the scene color contract before any model, world or warmup is published.
-	MaterialDetail.hdr_pbr = (render_settings.hdr_pbr and render_pool.native_surface_output
-		and render_pool.native_lighting and not render_pool.unshaded
-		and is_instance_valid(native_output) and native_output_settings.get("enabled", false)
-		and not StockShadowSessionView.renderer_supported(args)
-		and native_output.stock_hdr_bloom_viewport_supported(root, true))
 	render_settings.shadow_tuning_changed.connect(apply_forward_shadow_tuning)
 	if render_settings.forward_plus_point_shadow_control and render_settings.shadow_tuning_values.shadow_filter_quality != 0:
 		apply_forward_shadow_tuning("shadow_filter_quality")
@@ -1825,6 +1830,10 @@ func run() -> void:
 	render_settings.set_atmosphere_available(NativeAtmosphere.supported())
 	render_settings.atmosphere_changed.connect(apply_atmosphere)
 	render_settings.dust_light_bounds_changed.connect(apply_dust_light_debug)
+	render_settings.set_volumetric_lighting_available(render_pool.weather_surface_supported)
+	render_settings.volumetric_lighting_quality_changed.connect(apply_volumetric_lighting_quality)
+	render_settings.volumetric_lamp_glow_changed.connect(func(_value: float) -> void:
+		apply_volumetric_lighting_quality(render_settings.volumetric_lighting_quality))
 	_stock_legacy_lighting_runtime_supported=render_pool.native_surface_output and stock_shader_quality_profile_supported() \
 		and StockLegacyLighting.runtime_supported()
 	render_pool.stock_shader_quality_availability_changed.connect(render_settings.set_shader_quality_available)

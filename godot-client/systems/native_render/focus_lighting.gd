@@ -650,6 +650,16 @@ func particle_lighting() -> Dictionary:
 func cx_particle_sun() -> DirectionalLight3D:
 	var environment=history_environment.get_ref() if history_environment!=null else null
 	return environment.sunlight if is_instance_valid(environment) else null
+func cx_volumetric_fog_state() -> Dictionary:
+	var environment = history_environment.get_ref() if not closed and history_environment != null else null
+	return environment.volumetric_fog_state(only_light_owner() != 0) if is_instance_valid(environment) else {}
+func cx_volumetric_sun_density() -> float:
+	var environment = history_environment.get_ref() if history_environment != null else null
+	return environment.volumetric_sun_density() if is_instance_valid(environment) else 0.0
+
+func cx_volumetric_point_fog() -> float:
+	var environment = history_environment.get_ref() if history_environment != null else null
+	return environment.volumetric_point_fog() if is_instance_valid(environment) else 0.0
 
 func _clear_draw_sources() -> void:
 	_draw_source_calls=[]
@@ -685,6 +695,10 @@ func admitted_render_light_sources() -> Array[WeakRef]:
 	_draw_source_calls=calls
 	_draw_sources=sources
 	return _draw_sources
+
+func cx_volumetric_lights(fog_state: Dictionary, atlas_available: bool) -> PackedByteArray:
+	return preload("res://systems/native_render/cx_fog_light_clusters.gd").stage(
+		members, only_light_owner(), enhanced_curve, atlas_available, fog_state)
 
 func cx_particle_lighting() -> PackedByteArray:
 	var packed:=PackedFloat32Array()
