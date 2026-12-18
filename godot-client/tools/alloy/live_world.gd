@@ -192,15 +192,23 @@ func _sync_playback(id: int, current: Dictionary, playback: Dictionary) -> bool:
 	# animation replacements, attack sides, signed rates and gait changes.
 	var clip := str(playback.get("clip", ""))
 	if clip == "null": clip = ""
-	var loop := bool(playback.get("loop", false))
+	if not clip.is_empty() and not playback.has("base_run_flags"):
+		return _accept("Missing base run flags for actor " + str(id))
+	var requested := int(playback.get("base_run_flags", 0))
+	var flags := requested
 	var speed := float(playback.get("speed", 1.0))
 	var serial := int(playback.get("play_serial", 0))
+	var start := float(playback.get("base_run_start", 0.0))
 	if current.clip == clip:
 		if clip.is_empty(): return true
-		if current.loop == loop and current.speed == speed and (loop or current.serial == serial): return true
-	if not _accept(ClassDB.class_call_static(BACKEND, &"play", _generation, id, clip, int(loop), speed)): return false
+		if current.serial == serial:
+			# NoReuse applies to the original request, never a rate update.
+			if current.flags == flags and current.speed == speed: return true
+			flags &= ~64
+			start = 0.0
+	if not _accept(ClassDB.class_call_static(BACKEND, &"play", _generation, id, clip, flags, speed, start)): return false
 	current.clip = clip
-	current.loop = loop
+	current.flags = requested
 	current.speed = speed
 	current.serial = serial
 	return true

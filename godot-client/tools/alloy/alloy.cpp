@@ -37,7 +37,7 @@ struct Client {
  int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
  int (*remove_actor)(int, int64_t);
- int (*play)(int, int64_t, const char*, int, double);
+ int (*play)(int, int64_t, const char*, int, double, double);
  int (*highlight)(int, int64_t, int, double, double, double);
  int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double, double, int64_t, int, double, double, double);
  int (*retire)();
@@ -199,7 +199,7 @@ Method methods[] = {
  {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
- {Op::Play, "play", "iusif", {"generation", "id", "clip", "loop", "speed"}},
+ {Op::Play, "play", "iusiff", {"generation", "id", "clip", "flags", "speed", "start"}},
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
  {Op::Draw, "draw", "iifffffffffffuifff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
                                       "fovy", "focus_x", "focus_y", "focus_z", "delta", "controlled_id",
@@ -293,7 +293,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
-  case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4]); break;
+  case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4], numbers[5]); break;
   case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],

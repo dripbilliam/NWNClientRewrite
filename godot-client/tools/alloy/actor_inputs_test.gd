@@ -1,6 +1,27 @@
 extends SceneTree
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 
+func _check_playback() -> bool:
+	var rigs := preload("res://systems/model_rigs.gd").new()
+	root.add_child(rigs)
+	var player := AnimationPlayer.new()
+	rigs.add_child(player)
+	var library := AnimationLibrary.new()
+	library.add_animation("cast", Animation.new())
+	player.add_animation_library("", library)
+	var model := {"names":{"cast":"cast"}, "player":player, "loop":false, "clip":"", "speed":1.0}
+	rigs._play(model, "cast", false, 1.0, 0.25, false, false, true)
+	var passed: bool = model.base_run_flags == 3 and model.base_run_start == 0.25
+	var serial: int = model.play_serial
+	rigs._play(model, "cast", false, -1.0)
+	passed = passed and model.play_serial == serial and model.speed == -1.0
+	rigs._play(model, "cast", false, -1.0, 0.125, true)
+	passed = passed and model.play_serial == serial + 1 and model.base_run_flags == 65 and model.base_run_start == 0.125
+	rigs._play(model, "cast", true, -1.0)
+	passed = passed and model.base_run_flags == 0
+	rigs.free()
+	return passed
+
 # The right hand is absent. The cloak uses an anchor in an earlier body
 # piece. Two held models share their resource name, so filtering by name
 # would either admit a floating item or discard the equipped one.
@@ -27,6 +48,7 @@ func _initialize() -> void:
 	actor.sync_creature_visual_scale(null)
 	passed = passed and actor.renderer_visual_scale() == 1.0
 	actor.free()
+	passed = _check_playback() and passed
 	if passed: print("Alloy actor inputs verified")
-	else: push_error("Alloy model admission or wearer scale failed")
+	else: push_error("Alloy model admission, wearer scale or playback failed")
 	quit(0 if passed else 1)

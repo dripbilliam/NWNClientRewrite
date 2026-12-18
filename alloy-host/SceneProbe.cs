@@ -29,6 +29,27 @@ internal static class SceneProbe
         }
     }
 
+    private static void CheckPlayback(DbId scene, DbId root)
+    {
+        foreach (float speed in new[] { 1f, -1f })
+        {
+            foreach (bool loop in new[] { false, true })
+            {
+                int flags = (loop ? 0 : RunFlags.FadeOut) | RunFlags.NoFadeIn;
+                LiveArea.PlayClip(root, "probe", speed, flags, 0);
+                DbAnim.Animate(scene, .1f);
+                if (DbAnim.CurrentAnimation(root) != "probe")
+                    throw new InvalidOperationException("Actor animation never started.");
+                for (int n = 0; n < 7; n++) DbAnim.Animate(scene, .1f);
+                if ((DbAnim.CurrentAnimation(root) == "probe") != loop)
+                    throw new InvalidOperationException($"Incorrect actor lifetime at rate {speed} flags {flags}.");
+                LiveArea.PlayClip(root, "", speed, 0, 0);
+                if (DbAnim.CurrentAnimation(root) != null)
+                    throw new InvalidOperationException("Actor animation did not stop.");
+            }
+        }
+    }
+
     // Exercise a stationary root and an attached piece through CX's actual
     // material and transform paths. Never alter a live character for a test.
     private static void CheckActorVisuals(DbId scene, DbId root, ModelDef model, int anchor, int quad)
@@ -70,6 +91,7 @@ internal static class SceneProbe
                     SceneDb.ObjScale[c] != .75f || SceneDb.ObjWorld[c].M11 != .75f * scale)
                     throw new InvalidOperationException($"Incorrect composed actor at scale {factor}, opacity {opacity}.");
             }
+            CheckPlayback(scene, root);
         }
         finally
         {
@@ -107,6 +129,14 @@ internal static class SceneProbe
         mesh.Uv[0] = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
         var model = new ModelDef
         {
+            Anims = [new AnimDef
+            {
+                Name = "probe", Length = .5f, AnimRoot = "root",
+                Nodes = [new AnimNode { Name = "root", Parent = -1 },
+                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
+                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
+                                Values = [0f, 0f, 0f, 1f, 0f, 0f] }] }]
+            }],
             Name = "nwa_probe", BMin = mesh.BMin, BMax = mesh.BMax, Radius = mesh.Radius,
             Nodes =
             [
@@ -243,6 +273,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, actor scale + graft fade, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, actor scale + graft fade, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

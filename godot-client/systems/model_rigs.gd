@@ -431,6 +431,8 @@ func _native_clock(model: Dictionary) -> void:
 		model.speed = float(runs[0].speed8)
 		model.last_time = float(runs[0].time14)
 		model.loop = not (int(runs[0].flagsC) & 1)
+		model.base_run_flags = int(runs[0].flagsC) & 7
+		model.base_run_start = 0.0
 
 func adopt_entities(source, ids: Array) -> void:
 	for id in ids:
@@ -575,6 +577,10 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 	if keep_cursor:
 		model.erase("playback_event_origin")
 	if not keep_cursor and (clip_changed or model.loop != loop or restart or (speed < 0.0 and not player.is_playing())):
+		# A restart explicitly accepted by the ordinary player creates a new
+		# run. Changing only the rate keeps the current cursor in both owners.
+		model.base_run_flags = (0 if loop else 1) | (2 if immediate else 0) | (64 if restart and not resume else 0)
+		model.base_run_start = time
 		if not resume:
 			model.play_serial = int(model.get("play_serial", 0)) + 1
 		# Ordinary Gob::PlayAnimation changes admit the incoming clip's authored
@@ -758,6 +764,8 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 	model.clip = owner.clip
 	model.speed = rate
 	model.loop = loop
+	model.base_run_flags = flags
+	model.base_run_start = start
 	model.last_time = owner.time
 	model.dormant_finished = false
 	if not same_run:
@@ -920,6 +928,8 @@ func clear_attack_overlays(id: int) -> void:
 				model.last_time = owner.time
 				model.speed = owner.speed
 				model.loop = owner.loop
+				model.base_run_flags = 0 if owner.loop else 1
+				model.base_run_start = owner.time
 			model.dormant_finished = not owner.active
 			var cue: String = owner.lifecycle_events.back()
 			owner.lifecycle_events.clear()

@@ -256,10 +256,19 @@ internal sealed partial class LiveArea
         body.Posed = true;
     }
 
-    internal void Play(uint id, string clip, bool loop, float speed)
+    internal static void PlayClip(DbId obj, string name, float speed, int flags, float start)
+    {
+        // DbAnim.Advance wraps whenever FadeOut (bit 0) is clear. Loop (bit 2)
+        // requests a lifecycle event on wrap. Preserve the accepted NWN flags.
+        if (DbAnim.PlayAnimation(obj, name, speed, flags, start) == 0)
+            throw new InvalidOperationException($"Alloy rejected '{name}' on {SceneDb.ObjModel[obj.Index]?.Name}.");
+    }
+
+    internal void Play(uint id, string clip, int flags, float speed, float start)
     {
         Body body = BodyOf(id);
-        if (!SceneDb.Objects.Valid(body.Root) || !float.IsFinite(speed))
+        if (!SceneDb.Objects.Valid(body.Root) || !float.IsFinite(speed) || !float.IsFinite(start) ||
+            (flags & ~(RunFlags.FadeOut | RunFlags.NoFadeIn | RunFlags.Loop | RunFlags.NoReuse)) != 0)
             throw new InvalidDataException($"Invalid Alloy actor playback {id}.");
         bool stop = clip.Length == 0 || clip.Equals("null", StringComparison.OrdinalIgnoreCase);
         foreach (var (obj, follow) in body.Pieces)
@@ -274,16 +283,14 @@ internal sealed partial class LiveArea
                 {
                     if (obj == body.Root)
                         throw new InvalidDataException($"Actor {id} cannot bind {clip} on {model.Name}.");
-                    // The root's PoseComposition drives grafts without an own
-                    // matching run. Clear a previous independent follower run.
-                    if (DbAnim.CurrentAnimation(obj) == null) continue;
-                    name = "";
+                    // A follower without the requested clip keeps its own run.
+                    // Explicit stops still reach every synchronized object.
+                    continue;
                 }
             }
             // CX reuses the running clip's time and blend when only rate
             // changes. A negative rate starts a new run at the end of the clip.
-            if (DbAnim.PlayAnimation(obj, name, speed, loop ? RunFlags.Loop : 0, 0f) == 0)
-                throw new InvalidOperationException($"Alloy rejected {clip} on {id} ({model.Name}).");
+            PlayClip(obj, name, speed, flags, start);
         }
     }
 
