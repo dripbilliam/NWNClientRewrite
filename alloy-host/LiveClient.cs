@@ -28,6 +28,7 @@ public static unsafe partial class LiveClient
     private static SecondaryWindow? _window;
     private static int _width, _height, _frames, _retired;
     private static long _areaStart;
+    private static int _shadowLimit;
 
     private static int Fail(Exception error)
     {
@@ -69,9 +70,11 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
+                placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
+                renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
                 textures = TexRegistry.InstalledCount, width = _width, height = _height
             }));
         }
@@ -93,6 +96,8 @@ public static unsafe partial class LiveClient
             _log = new ExtenderLog { Tap = _file.WriteLine };
             _resources = new KeyBif(Text(keyPath));
             _vk = AlloyRenderer.StartHost(_log);
+            // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
+            Post.Scale.V = 1f;
             _commands = new CommandList("NWNAnalog live world", 4 << 20, _log);
             MtrDef.Bytes = name =>
             {
@@ -106,12 +111,15 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int BeginArea(int generation, int width, int height, double transition)
+    public static int BeginArea(int generation, int width, int height, double transition, int shadowLights)
     {
         try
         {
             RequireOwner();
             if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
+            if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
+            if (shadowLights != 0) CasterPass.HostShadows.Initialize(_log!, shadowLights);
+            _shadowLimit = shadowLights;
             _areaStart = _vk!.Presents;
             _frames = 0;
             _area = new LiveArea(_resources!, generation, width, height, transition);
@@ -136,7 +144,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int Draw(int width, int height, double x, double y, double z,
-                           double tx, double ty, double tz, double fovy)
+                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz)
     {
         try
         {
@@ -159,10 +167,12 @@ public static unsafe partial class LiveClient
             area.PrepareProps();
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
                            new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
+            var focus = new Vector3((float)fx, (float)fy, (float)fz);
+            SceneDb.SceneFocus[area.Scene.Index] = focus;
             var target = vk.Screen();
             if (target.IsNull || !vk.AcquiredHostImage)
                 throw new InvalidOperationException("Could not acquire the client Vulkan image.");
-            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!);
+            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, _shadowLimit > 0 ? focus : null);
             long previous = vk.Presents;
             if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
@@ -180,7 +190,11 @@ public static unsafe partial class LiveClient
     {
         _window?.Hide();
         if (_area == null) return;
-        try { _area.Dispose(); }
+        try
+        {
+            try { CasterPass.HostShadows.ReleaseArea(); }
+            finally { _area.Dispose(); }
+        }
         finally
         {
             _area = null;

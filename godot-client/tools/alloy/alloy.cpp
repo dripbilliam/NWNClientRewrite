@@ -21,12 +21,15 @@ namespace fs = std::filesystem;
 
 struct Client {
  int (*start)(const char*, int64_t);
- int (*begin_area)(int, int, int, double);
+ int (*begin_area)(int, int, int, double, int);
  int (*tile)(int, const char*, int, int);
+ int (*tile_lights)(int, int, double, double, double, double, double, double);
+ int (*light)(int, int64_t, int, double, double, double, double, double, double);
+ int (*unlight)(int, int64_t);
  int (*place)(int, int64_t, const char*, int);
  int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
  int (*remove)(int, int64_t);
- int (*draw)(int, int, double, double, double, double, double, double, double);
+ int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double);
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
@@ -90,6 +93,9 @@ void bind_client() {
  bind("Start", api.start);
  bind("BeginArea", api.begin_area);
  bind("Tile", api.tile);
+ bind("TileLights", api.tile_lights);
+ bind("Light", api.light);
+ bind("Unlight", api.unlight);
  bind("Place", api.place);
  bind("Pose", api.pose);
  bind("Remove", api.remove);
@@ -143,8 +149,8 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, Tile, Place, Pose, Remove, Draw, Retire, Shutdown, Stats };
-constexpr uint32_t MaxArgs = 10;
+enum class Op { Start, BeginArea, Tile, TileLights, Light, Unlight, Place, Pose, Remove, Draw, Retire, Shutdown, Stats };
+constexpr uint32_t MaxArgs = 12;
 struct Method {
  Op op;
  const char* name;
@@ -153,12 +159,16 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "sl", {"key_path", "window_handle"}},
- {Op::BeginArea, "begin_area", "iiif", {"generation", "width", "height", "transition"}},
+ {Op::BeginArea, "begin_area", "iiifi", {"generation", "width", "height", "transition", "shadow_lights"}},
  {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
+ {Op::TileLights, "tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
+ {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
+ {Op::Unlight, "unlight", "iu", {"generation", "id"}},
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
- {Op::Draw, "draw", "iifffffff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z", "fovy"}},
+ {Op::Draw, "draw", "iiffffffffff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
+                                     "fovy", "focus_x", "focus_y", "focus_z"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
  {Op::Stats, "stats", "", {}}
@@ -206,8 +216,17 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start(text.c_str(), hwnd);
    if (!rc) started = true;
    break;
-  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3]); break;
+  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4]); break;
   case Op::Tile: rc = client.tile(integers[0], text.c_str(), integers[2], integers[3]); break;
+  case Op::TileLights:
+   rc = client.tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4],
+                           numbers[5], numbers[6], numbers[7]);
+   break;
+  case Op::Light:
+   rc = client.light(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5],
+                     numbers[6], numbers[7], numbers[8]);
+   break;
+  case Op::Unlight: rc = client.unlight(integers[0], id); break;
   case Op::Place: rc = client.place(integers[0], id, text.c_str(), integers[3]); break;
   case Op::Pose:
    rc = client.pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5],
@@ -216,7 +235,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Remove: rc = client.remove(integers[0], id); break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
-                    numbers[6], numbers[7], numbers[8]);
+                    numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11]);
    break;
   case Op::Retire: rc = client.retire(); break;
   case Op::Shutdown:

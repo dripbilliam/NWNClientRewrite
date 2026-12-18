@@ -178,6 +178,7 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        ClearLights();
         ClearProps();
         if (SceneDb.Objects.Valid(_cameraObject))
         {

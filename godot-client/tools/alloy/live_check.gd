@@ -15,6 +15,16 @@ var _first_axis := Vector3.ZERO
 var _peak := 0.0
 var _start_frames := 0
 var _ready_at := 0
+var _walker := ""
+var _world_id := 0
+var _start_server := Vector3.ZERO
+var _start_client := Vector3.ZERO
+var _presents_before_walk := 0
+var _lit_frames_before_walk := 0
+var _last_change := 0
+var _prior_position := Vector3.ZERO
+var _shadow_min := 0
+var _shadow_samples := 0
 
 func _ready() -> void:
 	session = get_tree()
@@ -135,6 +145,13 @@ func _process(_delta: float) -> void:
 			if not session.root.transparent or not session.root.transparent_bg or not is_instance_valid(session.gameplay_ui):
 				_fail("The normal UI is not active over the Alloy view")
 				return
+			if int(current.renderWidth) != int(current.width) or int(current.renderHeight) != int(current.height):
+				_fail("The internal scene resolution differs from the game viewport")
+				return
+			# DensePerf authors 80 placements with 48 enabled light objects.
+			if int(current.props) != 80 or int(current.placeableLights) != 48 or int(current.localLights) != 48: return
+			_shadow_min = session.native_point_shadow_limit()
+			_shadow_samples = 0
 			_start_frames = int(current.frames)
 			_first_axis = session.camera.global_basis.z
 			_peak = 0
@@ -146,6 +163,10 @@ func _process(_delta: float) -> void:
 				return
 			var current: Dictionary = renderer.stats()
 			var samples := int(current.frames) - _start_frames
+			var requested: int = session.native_point_shadow_limit()
+			if samples > 0:
+				_shadow_min = mini(_shadow_min, mini(int(current.shadowLights), int(current.shadows.boundMaps)))
+				_shadow_samples += 1
 			_peak = maxf(_peak, _first_axis.angle_to(session.camera.global_basis.z))
 			if samples < 45:
 				session.controller.orbit(Vector2(3.0, 0.0))
@@ -153,6 +174,14 @@ func _process(_delta: float) -> void:
 			if _peak < 0.025 or int(current.faults) != 0 or int(current.skipped) != 0 or int(current.draws) <= 0 or int(current.presents) != int(current.frames):
 				_fail("Camera motion or Vulkan presentation check failed")
 				return
+			var shadows: Dictionary = current.shadows
+			if int(shadows.requested) != requested or _shadow_min != requested or _shadow_samples < 120 \
+					or (requested > 0 and (int(shadows.areaViews) <= 0 or int(shadows.areaDispatches) <= 0 \
+					or int(shadows.areaDrawCalls) <= 0 or int(shadows.staged) <= 0 or not shadows.gatherActive)):
+				_fail("Alloy failed to record and maintain the requested point shadows")
+				return
+			current.shadowMin = _shadow_min
+			current.shadowSamples = _shadow_samples
 			current.published = renderer.prop_count()
 			if int(current.props) <= 0 or int(current.propParts) <= 0 or int(current.props) != current.published:
 				_fail("The live object set has no resident parts or disagrees with the session")
@@ -161,6 +190,62 @@ func _process(_delta: float) -> void:
 			current.connection = session.session_connection
 			current.area_id = session.world.area_id
 			result.visits.append(current)
+			if result.visits.size() == 1:
+				_advance("walk setup", 30)
+			else:
+				_advance("disconnect")
+		"walk setup":
+			var initial: Dictionary = session.keyboard_context()
+			if initial.is_empty() or not session.world.instances.has(initial.id): return
+			_walker = initial.identity
+			_world_id = session.world.get_instance_id()
+			_start_server = initial.position
+			_start_client = session.world.instances[initial.id].position
+			var before: Dictionary = renderer.stats()
+			_presents_before_walk = int(before.presents)
+			_lit_frames_before_walk = int(before.shadows.framesAtBudget)
+			var commands := int(session.report.get("pointer_commands", 0))
+			_advance("ground click", 20)
+			await session.probe_walk({"generation": session.epoch,
+				"position": [_start_server.x + 1.5, _start_server.y, _start_server.z]})
+			if session.closing or not is_processing(): return
+			if not session.report.get("pointer_probe", {}).get("terrain_hit", false) \
+					or int(session.report.get("pointer_commands", 0)) != commands + 1:
+				_fail("The normal ground click was not dispatched")
+				return
+			_prior_position = Vector3.ZERO
+			_last_change = Time.get_ticks_msec()
+			_advance("walk", 20)
+		"walk":
+			var ctx: Dictionary = session.keyboard_context()
+			if ctx.get("identity") != _walker or session.world.get_instance_id() != _world_id \
+					or session.session_connection != previous_connection or not session.world.instances.has(ctx.id):
+				_fail("Lost controlled actor or connection during the walk")
+				return
+			var server: Vector3 = ctx.position - _start_server
+			var client: Vector3 = session.world.instances[ctx.id].position - _start_client
+			var distance := Vector2(server.x, server.y).length()
+			var predicted := Vector2(client.x, client.z).length()
+			if client.distance_squared_to(_prior_position) > 0.00000001:
+				_prior_position = client
+				_last_change = Time.get_ticks_msec()
+			if distance >= 2.0 or predicted >= 2.0:
+				_fail("Unexpected displacement after a short ground click")
+				return
+			var current: Dictionary = renderer.stats()
+			if Time.get_ticks_msec() - _last_change < 300: return
+			var presented := int(current.presents) - _presents_before_walk
+			if distance <= 0.2 or predicted <= 0.2 or presented < 2: return
+			if Vector2(server.x - client.x, server.y + client.z).length() > 0.05: return
+			if int(current.faults) != 0 or int(current.skipped) != 0 or int(current.frames) != int(current.presents):
+				_fail("Alloy stopped presenting during the walk")
+				return
+			var lit_frames := int(current.shadows.framesAtBudget) - _lit_frames_before_walk
+			if session.native_point_shadow_limit() > 0 and lit_frames != presented:
+				_fail("Point shadows dropped during the walk (%d/%d presents at budget)" % [lit_frames, presented])
+				return
+			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames,
+				"client_distance": predicted, "presents": presented}
 			_advance("disconnect")
 		"disconnect":
 			if not menu.modal_lease.admits() or lobby.state.get("phase") != "playing": return
@@ -170,6 +255,9 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
+			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0:
+				_fail("Alloy retained lights from the previous visit")
+				return
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return

@@ -13,6 +13,8 @@ public sealed unsafe partial class AlloyRenderer
 {
     internal static long HostDraws => _vkc.Drawn;
     internal static long HostSkipped => _vkc.Skipped;
+    internal static int RenderWidth { get; private set; }
+    internal static int RenderHeight { get; private set; }
     internal static VkBackend StartHost(ExtenderLog log)
     {
         _log = log;
@@ -76,7 +78,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     internal static void DrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
-                                       int width, int height, ImageId target, ExtenderLog log)
+                                       int width, int height, ImageId target, ExtenderLog log,
+                                       System.Numerics.Vector3? shadowFocus = null)
     {
         if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
             || !view.Valid || !view.Perspective)
@@ -106,12 +109,15 @@ public sealed unsafe partial class AlloyRenderer
             FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
             FrameInputs.HasAreaAmbient = true;
             LatchFrameTarget();
+            if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value);
 
             _inColourPass = true;
             int* display = stackalloc int[4];
             int* viewport = stackalloc int[4];
             if (!BeginOwnedFrame(display, viewport, out var f))
                 throw new InvalidOperationException("Alloy refused the world frame. " + DbPassNote());
+            RenderWidth = viewport[2];
+            RenderHeight = viewport[3];
             DecalLayer.SetCamera(in f.Proj);
             VkFrameCamera(in f.View, in f.Proj);
             commands.Reset();
@@ -119,6 +125,7 @@ public sealed unsafe partial class AlloyRenderer
                 || !VkRecordFrame(vk, commands, target, f.Vp, f.VpClean, f.View, f.Proj,
                                   viewport, display, f.Near, f.Far, f.LightingOn, f.Perspective, f.Groups, log))
                 throw new InvalidOperationException("Alloy world recording failed.");
+            if (shadowFocus.HasValue) CasterPass.HostShadows.VerifyRecorded();
             if (_vkc.Drawn <= 0 || _vkc.Skipped > 0 || AlloyGate.Failed)
                 throw new InvalidOperationException($"Alloy drew {_vkc.Drawn} and skipped {_vkc.Skipped}. {AlloyGate.CapabilityReason}");
         }
