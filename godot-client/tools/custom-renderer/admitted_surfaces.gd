@@ -9,23 +9,93 @@ var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
 
-func collect(world, camera: Camera3D) -> Dictionary:
+# AreaStream publishes immutable tile placements. Keep the exact source list
+# only when every tile and mesh was admitted. A partial admission always goes
+# through the full checks, including visibility restoration on the next frame.
+class Tile:
+	var index: int
+	var placement: Node3D
+	var parts: Array
+
+var _published: Array[Tile] = []
+var _mask := -1
+
+func _unchanged(terrain: Node, mask: int) -> bool:
+	if _mask != mask or _published.is_empty() or terrain.instances.size() != _published.size():
+		return false
+	for entry in _published:
+		var tile := entry.placement
+		if not is_instance_valid(tile) or terrain.instances.get(entry.index) != tile or tile.get_parent() != terrain \
+				or tile.is_queued_for_deletion() or not tile.is_visible_in_tree() or tile.get("retired") == true \
+				or tile.meshes != entry.parts:
+			return false
+		if tile.has_method("renderer_disclosure_opacity") and tile.renderer_disclosure_opacity() <= 0.0:
+			return false
+	# The mask, visibility and parentage can change independently of the tile.
+	# Mesh, material, transparency and world transform checks stay in Cache.
+	for mesh in tiles:
+		if not is_instance_valid(mesh) or mesh.is_queued_for_deletion() or not mesh.is_visible_in_tree() \
+				or (mesh.layers & mask) == 0 or mesh.transparency >= 1.0 \
+				or mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			return false
+	return true
+
+func _retire_tiles() -> void:
+	_mask = -1
+
+func _collect_tiles(terrain: Node, mask: int, seen: Dictionary) -> int:
+	if _unchanged(terrain, mask):
+		return _published.size()
 	tiles.clear()
+	_published.clear()
+	var count := 0
+	var complete := true
+	for index in terrain.instances:
+		var tile: Variant = terrain.instances[index]
+		var start := tiles.size()
+		if not tile is Node3D or not _submit_placement(tile, terrain, mask, seen, tiles):
+			complete = false
+			continue
+		count += 1
+		if tiles.size() - start != tile.meshes.size():
+			complete = false
+		if complete:
+			var entry := Tile.new()
+			entry.index = index
+			entry.placement = tile
+			entry.parts = tile.meshes.duplicate()
+			_published.append(entry)
+	if not complete:
+		_published.clear()
+	else:
+		# Reparenting a mesh tears down the original ancestry certificate.
+		for mesh in tiles:
+			if not mesh.tree_exiting.is_connected(_retire_tiles):
+				mesh.tree_exiting.connect(_retire_tiles, CONNECT_ONE_SHOT)
+	_mask = mask
+	return count
+
+func collect(world, camera: Camera3D) -> Dictionary:
 	props.clear()
 	actors.clear()
-	var counts := {"tiles": 0, "placeables": 0}
+	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
 	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion():
+		tiles.clear()
+		_published.clear()
 		return counts
 	if not is_instance_valid(camera):
+		tiles.clear()
+		_published.clear()
 		return counts
 	var seen := {}
 	var mask := camera.cull_mask
 	var terrain: Node = world.terrain
 	if is_instance_valid(terrain) and not terrain.is_queued_for_deletion():
-		for index in terrain.instances:
-			var tile: Variant = terrain.instances[index]
-			if tile is Node3D and _submit_placement(tile, terrain, mask, seen, tiles):
-				counts.tiles += 1
+		counts.tiles = _collect_tiles(terrain, mask, seen)
+	else:
+		tiles.clear()
+		_published.clear()
+	var planes := camera.get_frustum()
 	for id in world.instances:
 		if world.hidden.has(id) or not world.desired.has(id):
 			continue
@@ -34,13 +104,48 @@ func collect(world, camera: Camera3D) -> Dictionary:
 		if not key is String or key.is_empty() or world.installed.get(id) != key:
 			continue
 		var source: Dictionary = wanted.get("object", {})
-		if source.get("objectType") != 9 or source.get("id") != id or source.get("areaId") != world.area_id:
+		if source.get("id") != id or source.get("areaId") != world.area_id:
 			continue
 		if source.get("replicationRemoved", false) or source.get("destroyed", false):
 			continue
-		if _submit_placement(world.instances[id], world, mask, seen, props):
-			counts.placeables += 1
+		# JSON numbers from the live client are floats. Match is type-strict.
+		match int(source.get("objectType", -1)):
+			9:
+				if _submit_placement(world.instances[id], world, mask, seen, props):
+					counts.placeables += 1
+			5:
+				var actor: Node3D = world.instances[id]
+				if not is_instance_valid(actor) or actor.get("object_id") != id or actor.get("failure") != "" \
+						or actor.get("installation_complete") != true or actor.get("rigs") == null:
+					continue
+				var first := actors.size()
+				if not _submit_placement(actor, world, mask, seen, actors):
+					continue
+				if id != world.controlled_id and _outside_view(first, planes):
+					actors.resize(first)
+					counts.outside_view += 1
+					continue
+				counts.actors += 1
+				if world.controlled_id == id:
+					counts.player = true
 	return counts
+
+# Cull only the color pass. A rigid actor's current box includes its moving
+# attachments. Bind-pose bounds cannot exclude a skinned actor safely.
+func _outside_view(first: int, planes: Array[Plane]) -> bool:
+	var bounds := AABB()
+	for i in range(first, actors.size()):
+		var node := actors[i]
+		if node.skin != null:
+			return false
+		var part := node.global_transform * node.get_aabb()
+		bounds = part if i == first else bounds.merge(part)
+	var center := bounds.get_center()
+	var half := bounds.size * 0.5
+	for plane in planes:
+		if plane.distance_to(center) > plane.normal.abs().dot(half) + 0.01:
+			return true
+	return false
 
 func _submit_placement(placement: Node3D, owner: Node, mask: int, seen: Dictionary, nodes: Array[MeshInstance3D]) -> bool:
 	if not is_instance_valid(placement) or placement.get_parent() != owner or placement.is_queued_for_deletion():

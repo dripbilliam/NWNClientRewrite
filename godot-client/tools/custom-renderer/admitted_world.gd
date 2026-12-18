@@ -5,16 +5,27 @@ signal failed(reason: String)
 
 const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
 const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
+const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
 
 var screen := TextureRect.new()
 var counts := {}
 var prepare_usec := 0
+var timing := {}
+var sample_id := 0
+var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
 var _source := Surfaces.new()
 var _terrain_cache := Cache.new()
 var _prop_cache := Cache.new()
+var _actor_cache := Cache.new()
+var _pose_order: Array[MeshInstance3D] = []
+var _poses := PackedFloat32Array()
+
+class Group:
+	var poses := PackedFloat32Array()
+	var parts: Array[MeshInstance3D] = []
 var _pass: WorldPass
 var _size: Vector2i
 var _world_id := 0
@@ -23,6 +34,8 @@ var _white: ImageTexture
 var _meshes := {}
 var _uploads := {}
 var _next_id := 0
+var _stride: Array[int] = []
+var _had_actors := false
 var _groups: Array[Dictionary] = [{}, {}, {}]
 var _error := ""
 
@@ -36,7 +49,7 @@ func _ready() -> void:
 	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	image.fill(Color.WHITE)
 	_white = ImageTexture.create_from_image(image)
-	print("Custom world • terrain and placeables only • basic diffuse lighting • no actors, effects or shadows yet")
+	print("Custom world • terrain, placeables and actors • basic diffuse lighting • no effects or shadows yet")
 	RenderingServer.frame_pre_draw.connect(_submit)
 
 func _exit_tree() -> void:
@@ -56,8 +69,14 @@ func _clear() -> void:
 	_source = Surfaces.new()
 	_terrain_cache = Cache.new()
 	_prop_cache = Cache.new()
+	_actor_cache = Cache.new()
+	_pose_order.clear()
+	_poses.clear()
 	_uploads = {}
 	_next_id = 0
+	_stride.clear()
+	_had_actors = false
+	timing.clear()
 	for groups in _groups:
 		groups.clear()
 	counts = {}
@@ -134,6 +153,13 @@ func _submit() -> void:
 	counts.reused = updates.is_empty()
 	counts.terrain_reused = not updates.has(0)
 	counts.props_reused = not updates.has(1)
+	# Actors own a separate instance stream. The final empty update removes
+	# all actor draws even when the remaining world has not changed.
+	counts.skinned = 0
+	counts.actor_parts = _source.actors.size()
+	if _had_actors or not _source.actors.is_empty():
+		_prepare(updates, 2, _source.actors, _actor_cache)
+	_had_actors = not _source.actors.is_empty()
 	collect_usec = Time.get_ticks_usec() - started
 	if not _error.is_empty():
 		_fail(_error, _pass)
@@ -145,42 +171,103 @@ func _submit() -> void:
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
 	counts.uploads = _uploads.size()
 	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	if _measure:
+		sample_id += 1
+		frame.tag = sample_id
+		frame.receive = _receive.bind(_pass)
 	_uploads = {}
 	prepare_usec = Time.get_ticks_usec() - started
 	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
 
+func _receive(tag: int, cpu_usec: int, gpu_usec: int, sender: WorldPass) -> void:
+	if sender == _pass and is_inside_tree():
+		timing[tag] = [cpu_usec, gpu_usec]
+
+# Draw order is stable across pose changes. Keep the material and surface
+# groups on the render thread and refresh only the rows animation owns.
+func _animate() -> PackedByteArray:
+	var i := 0
+	for node in _pose_order:
+		var pose := node.global_transform
+		var b := pose.basis
+		var p := pose.origin
+		_poses[i] = b.x.x
+		_poses[i+1] = b.y.x
+		_poses[i+2] = b.z.x
+		_poses[i+3] = p.x
+		_poses[i+4] = b.x.y
+		_poses[i+5] = b.y.y
+		_poses[i+6] = b.z.y
+		_poses[i+7] = p.y
+		_poses[i+8] = b.x.z
+		_poses[i+9] = b.y.z
+		_poses[i+10] = b.z.z
+		_poses[i+11] = p.z
+		i += 16
+		if node.skin != null:
+			var palette := SkinData.palette(node)
+			if palette.is_empty():
+				_error = "Invalid skin palette in " + str(node.name)
+				return PackedByteArray()
+			for value in palette:
+				_poses[i] = value
+				i += 1
+			counts.skinned += 1
+	return _poses.to_byte_array()
+
 func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
-	if cache != null and cache.matches(nodes):
+	var animated := index == 2
+	if cache.matches(nodes, animated):
+		if animated:
+			updates[index] = {"poses": _animate()}
+			counts.pose_only = true
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
+	if animated:
+		_pose_order.clear()
+		counts.pose_only = false
 	for node in nodes:
-		_append_instance(node)
+		_append_instance(node, animated)
 		if not _error.is_empty():
 			return
 	var poses := PackedFloat32Array()
+	var surfaces := 0
 	var batches: Array[Dictionary] = []
 	# Opaque and cutout surfaces establish depth before water and other blends.
 	for mode in [0, 2, 1]:
 		var groups := _groups[mode]
 		for id in groups:
 			for texture in groups[id]:
-				var group: PackedFloat32Array = groups[id][texture]
-				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 16, "count": group.size() / 16})
-				poses.append_array(group)
+				var group: Group = groups[id][texture]
+				var stride := _stride[id]
+				var instances := group.poses.size() / (4 * stride)
+				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances})
+				surfaces += instances
+				poses.append_array(group.poses)
+				if animated:
+					_pose_order.append_array(group.parts)
 		groups.clear()
-	var surfaces := poses.size() / 16
-	if cache != null:
-		cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
+	if animated:
+		_poses = poses
+	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
 	updates[index] = {"batches": batches, "poses": poses.to_byte_array()}
 
-func _append_instance(node: MeshInstance3D) -> void:
+func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 	var mesh := node.mesh as ArrayMesh
 	if mesh == null:
 		_error = "Expected an ArrayMesh for " + str(node.name)
 		return
+	var palette := PackedFloat32Array()
+	if node.skin != null:
+		palette = SkinData.palette(node)
+		if palette.is_empty():
+			_error = "Invalid skin palette in " + str(node.name)
+			return
+		counts.skinned += 1
+	var stride := 4 + palette.size() / 4
 	if not _meshes.has(mesh):
 		var ids: Array[int] = []
 		for i in mesh.get_surface_count():
@@ -191,7 +278,14 @@ func _append_instance(node: MeshInstance3D) -> void:
 				return
 			var id := _next_id
 			_next_id += 1
-			_uploads[id] = arrays
+			var weights := PackedByteArray()
+			if node.skin != null:
+				weights = SkinData.weights(arrays, node.skin.get_bind_count())
+				if weights.is_empty():
+					_error = "Unsupported skin weights in " + str(node.name)
+					return
+			_stride.append(stride)
+			_uploads[id] = {"arrays": arrays, "weights": weights}
 			ids.append(id)
 		_meshes[mesh] = ids
 	var pose := node.global_transform
@@ -221,11 +315,19 @@ func _append_instance(node: MeshInstance3D) -> void:
 		if tint.a < 1.0:
 			mode = 1
 		var id: int = _meshes[mesh][i]
+		if stride != _stride[id]:
+			_error = "Mesh reused with an incompatible skin in " + str(node.name)
+			return
 		var groups := _groups[mode]
 		if not groups.has(id):
 			groups[id] = {}
 		if not groups[id].has(texture):
-			groups[id][texture] = PackedFloat32Array()
-		groups[id][texture].append_array(PackedFloat32Array([
+			groups[id][texture] = Group.new()
+		var group: Group = groups[id][texture]
+		if animated:
+			group.parts.append(node)
+		group.poses.append_array(PackedFloat32Array([
 			b.x.x, b.y.x, b.z.x, p.x, b.x.y, b.y.y, b.z.y, p.y, b.x.z, b.y.z, b.z.z, p.z,
 			tint.r, tint.g, tint.b, tint.a]))
+		if not palette.is_empty():
+			group.poses.append_array(palette)

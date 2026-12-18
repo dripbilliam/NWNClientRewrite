@@ -8,16 +8,31 @@ layout(location=2) in vec2 uv;
 layout(location=0) out vec2 texcoord;
 layout(location=1) out vec4 tint;
 layout(location=2) flat out uint alpha_mode;
-struct Instance { vec4 x; vec4 y; vec4 z; vec4 diffuse; };
-layout(set=1,binding=0,std430) readonly buffer Poses { Instance poses[]; };
+layout(set=1,binding=0,std430) readonly buffer Poses { vec4 rows[]; };
+struct Skin { uvec4 slots; vec4 weights; };
+layout(set=2,binding=0,std430) readonly buffer SkinData { Skin skin[]; };
 layout(push_constant,std430) uniform View { mat4 clip; uvec4 batch; };
 void main() {
-    Instance p = poses[batch.x + gl_InstanceIndex];
+    uint base = batch.x + uint(gl_InstanceIndex) * batch.z;
+    vec4 x = rows[base], y = rows[base+1u], z = rows[base+2u], diffuse = rows[base+3u];
     vec4 v = vec4(position, 1.0);
-    vec3 world = vec3(dot(p.x,v), dot(p.y,v), dot(p.z,v));
-    vec3 n = normalize(inverse(mat3(p.x.xyz, p.y.xyz, p.z.xyz)) * normal);
+    vec3 local_normal = normal;
+    if (batch.z > 4u) {
+        Skin s = skin[gl_VertexIndex];
+        vec4 a = vec4(0), b = vec4(0), c = vec4(0);
+        for (int i = 0; i < 4; ++i) {
+            uint slot = base + 4u + s.slots[i] * 3u;
+            a += rows[slot] * s.weights[i];
+            b += rows[slot+1u] * s.weights[i];
+            c += rows[slot+2u] * s.weights[i];
+        }
+        v = vec4(dot(a,v), dot(b,v), dot(c,v), 1.0);
+        local_normal = vec3(dot(a.xyz,normal), dot(b.xyz,normal), dot(c.xyz,normal));
+    }
+    vec3 world = vec3(dot(x,v), dot(y,v), dot(z,v));
+    vec3 n = normalize(inverse(mat3(x.xyz, y.xyz, z.xyz)) * local_normal);
     float fill = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 1.0, 0.3))), 0.0);
-    tint = vec4(p.diffuse.rgb * fill, p.diffuse.a);
+    tint = vec4(diffuse.rgb * fill, diffuse.a);
     alpha_mode = batch.y;
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
@@ -46,6 +61,7 @@ var _shader: RID
 var _pipeline: RID
 var _transparent: RID
 var _sampler: RID
+var _rigid: RID
 var _layout: int
 var _meshes := {}
 # Keep terrain, placeables and actors independent. A moving character must
@@ -59,6 +75,7 @@ class Stream:
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _sets := {}
 var _failed := false
+var _marker := "custom_world_%d_" % get_instance_id()
 
 func _own(handle: RID) -> RID:
 	if handle.is_valid():
@@ -111,7 +128,9 @@ func _initialize(size: Vector2i) -> String:
 	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
 	_sampler = _own(_rd.sampler_create(state))
-	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid():
+	# Rigid draws skip the palette branch but share the same pipeline layout.
+	_rigid = _weight_binding(PackedByteArray())
+	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
 	return ""
 
@@ -133,7 +152,18 @@ func _make_pipeline(transparent: bool) -> RID:
 	return _own(_rd.render_pipeline_create(_shader, _rd.framebuffer_get_format(_framebuffer),
 		_layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES, raster, RDPipelineMultisampleState.new(), test, blend))
 
-func _upload(id: int, arrays: Array) -> bool:
+func _weight_binding(data: PackedByteArray) -> RID:
+	var buffer := _own(_rd.storage_buffer_create(maxi(32, data.size()), data))
+	if not buffer.is_valid():
+		return RID()
+	var binding := RDUniform.new()
+	binding.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	binding.binding = 0
+	binding.add_id(buffer)
+	return _own(_rd.uniform_set_create([binding], _shader, 2))
+
+func _upload(id: int, upload: Dictionary) -> bool:
+	var arrays: Array = upload.arrays
 	var buffers: Array[RID] = []
 	for slot in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV]:
 		var data: PackedByteArray = arrays[slot].to_byte_array()
@@ -151,8 +181,9 @@ func _upload(id: int, arrays: Array) -> bool:
 		indices = _own(_rd.index_array_create(buffer, 0, list.size()))
 		if not indices.is_valid():
 			return false
-	_meshes[id] = [vertices, indices]
-	return vertices.is_valid()
+	var skin := _rigid if upload.weights.is_empty() else _weight_binding(upload.weights)
+	_meshes[id] = [vertices, indices, skin]
+	return vertices.is_valid() and skin.is_valid()
 
 func _bind_texture(texture: Texture2D) -> RID:
 	# The source owns the texture. Only the descriptor set belongs to us.
@@ -189,12 +220,37 @@ func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
 	var first := _rd == null
 	var error := _initialize(frame.size) if first else ""
 	if error.is_empty():
+		if frame.has("tag"):
+			_read_timing(frame.receive)
+			_rd.capture_timestamp(_marker + str(frame.tag))
 		error = _render(frame)
+		if frame.has("tag"):
+			_rd.capture_timestamp(_marker + "end")
 	if not error.is_empty():
 		_failed = true
 		fail.call_deferred(error)
 	elif first:
 		ready.call_deferred(_color)
+
+# Vulkan returns timestamp pairs a few submissions later. Attribute each
+# pair to the ID embedded at submission, never the current simulation frame.
+func _read_timing(receive: Callable) -> void:
+	var first := -1
+	var tag := -1
+	for i in _rd.get_captured_timestamps_count():
+		var label := _rd.get_captured_timestamp_name(i)
+		if not label.begins_with(_marker):
+			continue
+		var suffix := label.trim_prefix(_marker)
+		if suffix.is_valid_int():
+			first = i
+			tag = int(suffix)
+		elif suffix == "end" and first >= 0:
+			var cpu := _rd.get_captured_timestamp_cpu_time(i) - _rd.get_captured_timestamp_cpu_time(first)
+			var gpu := _rd.get_captured_timestamp_gpu_time(i) - _rd.get_captured_timestamp_gpu_time(first)
+			if cpu > 0 and gpu > 0:
+				receive.call_deferred(tag, cpu, roundi(gpu / 1000.0))
+			return
 
 func _render(frame: Dictionary) -> String:
 	# Render-thread FIFO preserves submission order. A camera-only update
@@ -205,9 +261,10 @@ func _render(frame: Dictionary) -> String:
 	for index in frame.updates:
 		var update: Dictionary = frame.updates[index]
 		var stream := _streams[index]
-		if not update.batches.is_empty() and not _update_instances(stream, update.poses):
+		if update.has("batches"):
+			stream.batches = update.batches
+		if not stream.batches.is_empty() and not _update_instances(stream, update.poses):
 			return "Instance upload failed"
-		stream.batches = update.batches
 	for stream in _streams:
 		for batch in stream.batches:
 			batch.binding = _bind_texture(batch.texture)
@@ -218,6 +275,7 @@ func _render(frame: Dictionary) -> String:
 	var params: PackedByteArray = frame.view
 	for blend in [false, true]:
 		var bound := false
+		var active_skin := RID()
 		for stream in _streams:
 			var have_instances := false
 			for batch in stream.batches:
@@ -232,6 +290,10 @@ func _render(frame: Dictionary) -> String:
 				var mesh: Array = _meshes[batch.id]
 				params.encode_u32(64, batch.offset)
 				params.encode_u32(68, batch.mode)
+				params.encode_u32(72, batch.stride)
+				if mesh[2] != active_skin:
+					active_skin = mesh[2]
+					_rd.draw_list_bind_uniform_set(draw_list, active_skin, 2)
 				_rd.draw_list_set_push_constant(draw_list, params, params.size())
 				_rd.draw_list_bind_uniform_set(draw_list, batch.binding, 0)
 				_rd.draw_list_bind_vertex_array(draw_list, mesh[0])

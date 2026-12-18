@@ -8,6 +8,8 @@ class Part:
 	var pose: Transform3D
 	var transparency: float
 	var override: Material
+	var skin: Skin
+	var binds: int
 	var materials: Array[Material] = []
 
 	func capture(source: MeshInstance3D) -> void:
@@ -16,6 +18,8 @@ class Part:
 		pose = source.global_transform
 		transparency = source.transparency
 		override = source.material_override
+		skin = source.skin
+		binds = 0 if skin == null else skin.get_bind_count()
 		materials.clear()
 		if override == null:
 			for i in geometry.get_surface_count():
@@ -39,13 +43,14 @@ var _valid := false
 var draws := 0
 var surfaces := 0
 
-func matches(nodes: Array[MeshInstance3D]) -> bool:
+func matches(nodes: Array[MeshInstance3D], animated := false) -> bool:
 	if not _valid or _parts.size() != nodes.size():
 		return false
 	for i in nodes.size():
 		var node := nodes[i]
 		var part := _parts[i]
-		if node != part.node or node.mesh != part.geometry or node.global_transform != part.pose \
+		if node != part.node or node.mesh != part.geometry or (not animated and node.global_transform != part.pose) \
+				or node.skin != part.skin or (part.skin != null and (not animated or part.skin.get_bind_count() != part.binds)) \
 				or node.transparency != part.transparency or node.material_override != part.override:
 			return false
 		if part.override == null:

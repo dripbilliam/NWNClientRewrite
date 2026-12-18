@@ -5,6 +5,7 @@ const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Placeables = preload("res://tools/custom-renderer/offline_placeables.gd")
 const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
+const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 
 class FixtureWorld:
 	extends "res://tools/custom-renderer/client_terrain.gd"
@@ -12,6 +13,7 @@ class FixtureWorld:
 	var retiring := false
 	var generation := 1
 	var area_id := 1
+	var controlled_id := -1
 	var terrain := stream
 	var instances := {}
 	var desired := {}
@@ -100,6 +102,10 @@ func _run() -> void:
 		return
 	if args.get("bench") == "submit":
 		await _measure_submission()
+	error = await SkinCheck.run(world, renderer, camera)
+	if not error.is_empty():
+		_fail(error)
+		return
 	if not renderer.counts.reused:
 		_fail("Idle frame rebuilt the static draw data")
 		return
@@ -204,7 +210,7 @@ func _run() -> void:
 		_fail("Material failure did not stop custom rendering safely • " + rejection)
 		return
 	print("Admitted world OK • ", area, " • ", tested.keys(),
-		" • hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
+		" • skin pose, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
 	quit()
 
 func _on_failure(message: String) -> void:
