@@ -448,7 +448,21 @@ async function finish(reason){
     interaction.picked===interaction.examined;
    const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&rendered(travel,1)&&
     travel.connection===first.connection&&travel.generation>first.generation&&travel.area_id!==first.area_id;
-   const complete=walked&&examined&&traveled&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const timings=phase=>{
+    const t=phase?.window_totals,n=phase?.window_presents;
+    return t&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
+     t.gpu_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&phase.end_particles>0&&
+     phase.shadow_min===requestedShadows&&phase.point_frames===(requestedShadows>0?n:0)&&
+     phase.instances_min>0&&phase.instances_max>=phase.instances_min&&
+     ['wall_ms','draw_ms','publication_ms'].every(field=>['mean','p95','p99'].every(k=>{
+      const x=phase[field]?.[k];return Number.isFinite(x)&&x>0;
+     })&&phase[field].p95<=phase[field].p99);
+   };
+   const swept=phase=>phase?.peak_degrees>1&&phase.end_degrees>=0&&phase.end_degrees<phase.peak_degrees*0.5;
+   const timed=['idle','walk','orbit','busy'].every(k=>timings(first?.[k]))&&
+    first.idle.frames===120&&first.orbit.frames===120&&swept(first.orbit)&&swept(first.busy)&&
+    first.busy.frames>=15&&[first.busy.server_distance,first.busy.display_distance].every(d=>d>=2.75&&d<3.5);
+   const complete=walked&&examined&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
     last?.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&

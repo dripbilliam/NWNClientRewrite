@@ -1,6 +1,7 @@
 extends Node
 ## Local integration check using the normal browser, character chooser and
 ## disconnect controls. The only terrain input comes from the live area.
+const Phases = preload("res://tools/alloy/live_phases.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
@@ -34,6 +35,8 @@ var _target := -1
 var _target_owner: Node3D
 var _examines := 0
 var _traveling := false
+var _phases: Phases
+var _walk_started := false
 
 func _ready() -> void:
 	session = get_tree()
@@ -184,8 +187,8 @@ func _process(_delta: float) -> void:
 				_shadow_min = mini(_shadow_min, mini(int(current.shadowLights), int(current.shadows.boundMaps)))
 				_shadow_samples += 1
 			_peak = maxf(_peak, _first_axis.angle_to(session.camera.global_basis.z))
-			if samples < 45:
-				session.controller.orbit(Vector2(3.0, 0.0))
+			if samples < 90:
+				session.controller.orbit(Vector2(3.0 if samples < 45 else -3.0, 0.0))
 			if samples < 120 or Time.get_ticks_msec() - _ready_at < 1500: return
 			if _peak < 0.025 or int(current.faults) != 0 or int(current.skipped) != 0 or int(current.draws) <= 0 or int(current.presents) != int(current.frames):
 				_fail("Camera motion or Vulkan presentation check failed")
@@ -226,6 +229,14 @@ func _process(_delta: float) -> void:
 				return
 			result.visits.append(current)
 			if result.visits.size() == 1:
+				_phases = Phases.new(session)
+				_advance("idle", 30)
+				var idle := await _phases.idle()
+				if session.closing or not is_processing(): return
+				if idle.is_empty():
+					_fail(_phases.failure)
+					return
+				result.visits[0].idle = idle
 				_advance("walk setup", 30)
 			else:
 				_advance("disconnect")
@@ -266,7 +277,16 @@ func _process(_delta: float) -> void:
 			var client: Vector3 = session.world.instances[ctx.id].position - _start_client
 			var distance := Vector2(server.x, server.y).length()
 			var predicted := Vector2(client.x, client.z).length()
-			if client.distance_squared_to(_prior_position) > 0.00000001:
+			var moving := Vector2(client.x - _prior_position.x, client.z - _prior_position.z).length_squared() > 0.00000001
+			if not _walk_started:
+				_phases.begin()
+				_walk_started = true
+			else:
+				_phases.sample(moving)
+				if not _phases.failure.is_empty():
+					_fail(_phases.failure)
+					return
+			if moving:
 				_prior_position = client
 				_last_change = Time.get_ticks_msec()
 			if distance >= 2.0 or predicted >= 2.0:
@@ -282,7 +302,7 @@ func _process(_delta: float) -> void:
 			if predicted > 0.01 and Time.get_ticks_msec() - _last_change < 100:
 				_walk_poses[int(avatar.pose)] = true
 				if avatar.clip is String and not avatar.clip.is_empty(): _walk_clips[avatar.clip] = true
-			if Time.get_ticks_msec() - _last_change < 300: return
+			if Time.get_ticks_msec() - _last_change < 300 or _phases.elapsed_usec() < 2000000: return
 			var presented := int(current.presents) - _presents_before_walk
 			if distance <= 0.2 or predicted <= 0.2 or presented < 2: return
 			if Vector2(server.x - client.x, server.y + client.z).length() > 0.05: return
@@ -304,6 +324,26 @@ func _process(_delta: float) -> void:
 			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames, "sun_frames": sun_frames,
 				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
 				"joint_poses": _walk_poses.size(), "clips": _walk_clips.keys()}
+			var measured := _phases.finish()
+			if measured.is_empty():
+				_fail(_phases.failure)
+				return
+			result.visits[0].walk.merge(measured)
+			_advance("orbit", 30)
+			var orbit := await _phases.orbit()
+			if session.closing or not is_processing(): return
+			if orbit.is_empty():
+				_fail(_phases.failure)
+				return
+			result.visits[0].orbit = orbit
+			_advance("busy", 30)
+			var busy := await _phases.busy()
+			if session.closing or not is_processing(): return
+			if busy.is_empty():
+				_fail(_phases.failure)
+				return
+			result.visits[0].busy = busy
+			_phases = null
 			_advance("pick", 15)
 		"pick", "examine", "examine visible":
 			var world = session.world

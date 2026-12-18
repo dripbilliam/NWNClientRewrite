@@ -1,0 +1,218 @@
+extends RefCounted
+## Loopback-only DensePerf measurements. Wall and CPU samples are synchronized
+## with the game frame. Vulkan totals are delayed by command slot reuse. Never
+## interpret these aggregates as individual GPU frame times.
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
+const DRAIN := 6
+const DISTANCE := 3.0
+var session
+var world
+var renderer
+var camera: Camera3D
+var _connection: int
+var _prior := 0
+var _frame := 0
+var _baseline: Dictionary
+var _wall: Array[int] = []
+var _publication: Array[int] = []
+var _draw: Array[int] = []
+var _min_instances := 0
+var _max_instances := 0
+var _profile_rows: Array[Dictionary] = []
+var _profile_frame := -1
+var _intervals := 0
+var _started := 0
+var failure := ""
+
+func _init(tree) -> void:
+	session = tree
+	world = session.world
+	renderer = session._alloy_renderer
+	camera = session.camera
+	_connection = session.session_connection
+
+func _same() -> bool:
+	return not session.closing and is_instance_valid(world) and world == session.world \
+		and not world.retiring and not world.closed and world.generation == session.epoch \
+		and session.session_connection == _connection and is_instance_valid(renderer) \
+		and renderer == session._alloy_renderer and is_instance_valid(camera) \
+		and camera == session.camera and camera == session.root.get_camera_3d()
+
+func _drain() -> bool:
+	for i in DRAIN:
+		await session.process_frame
+		if not _same():
+			failure = "World changed while draining frames"
+			return false
+	return true
+
+func begin() -> void:
+	_profile_rows.clear()
+	_wall.clear()
+	_publication.clear()
+	_draw.clear()
+	_min_instances = world.instances.size()
+	_max_instances = _min_instances
+	_intervals = 0
+	_baseline = renderer.stats()
+	_frame = int(renderer.frame_count)
+	_started = Time.get_ticks_usec()
+	_prior = _started
+
+func sample(include: bool) -> void:
+	var tick := Time.get_ticks_usec()
+	if not _same() or renderer.frame_count != _frame + 1:
+		failure = "Missed an Alloy present or changed worlds during timing"
+		return
+	_frame += 1
+	_intervals += 1
+	if include:
+		_wall.append(tick - _prior)
+		_publication.append(renderer.publication_us)
+		_draw.append(renderer.draw_us)
+		if FrameProfile.enabled and _profile_frame != FrameProfile.collected_frame:
+			var profiler = session.frame_profile
+			if is_instance_valid(profiler) and not profiler.rows.is_empty():
+				_profile_frame = FrameProfile.collected_frame
+				_profile_rows.append(profiler.rows.back())
+		_min_instances = mini(_min_instances, world.instances.size())
+		_max_instances = maxi(_max_instances, world.instances.size())
+	_prior = tick
+
+static func _summary(values: Array[int]) -> Dictionary:
+	var total := 0
+	for value in values: total += value
+	values.sort()
+	return {"mean": total / (1000.0 * values.size()), "p95": values[ceili(values.size() * .95) - 1] / 1000.0,
+		"p99": values[ceili(values.size() * .99) - 1] / 1000.0}
+
+func elapsed_usec() -> int:
+	return Time.get_ticks_usec() - _started
+
+# Summarize immutable, collected engine rows only after the timed window.
+# These are overlapping phase costs. Missing work in a collected row costs zero.
+func _profile() -> Dictionary:
+	var totals := {}
+	var keys := FrameProfile.CALLBACKS.duplicate()
+	keys.append_array(["wall_ms", "process_ms", "callback_envelope_ms", "accounted_callback_ms",
+		"unattributed_callback_ms", "outside_callback_ms", "physics_ms", "render_setup_cpu_ms",
+		"submit_to_physics_ms", "profiler_collect_ms", "profiler_record_ms"])
+	for row in _profile_rows:
+		for key in keys:
+			totals[key] = float(totals.get(key, 0.0)) + float(row.get(key, 0.0))
+	for key in totals: totals[key] /= _profile_rows.size()
+	return {"rows": _profile_rows.size(), "mean_ms": totals}
+
+func finish() -> Dictionary:
+	if not _same() or not failure.is_empty(): return {}
+	var end: Dictionary = renderer.stats()
+	var presents := int(end.presents) - int(_baseline.presents)
+	var budget: int = session.native_point_shadow_limit()
+	var lit := int(end.shadows.framesAtBudget) - int(_baseline.shadows.framesAtBudget)
+	var sun := int(end.shadows.sunFrames) - int(_baseline.shadows.sunFrames)
+	if presents != _intervals or _wall.size() < 2 or end.faults or end.skipped \
+			or sun != presents or lit != (presents if budget > 0 else 0) or not end.timing is Dictionary:
+		failure = "Incomplete timing window (%d frames, %d presents, %d sun, %d local)" % [_intervals, presents, sun, lit]
+		return {}
+	var totals := {}
+	for key in end.timing:
+		totals[key] = end.timing[key] - _baseline.timing[key]
+	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "publication_ms": _summary(_publication),
+		"draw_ms": _summary(_draw), "instances_min": _min_instances, "instances_max": _max_instances,
+		"window_presents": presents, "window_ms": (_prior - _started) / 1000.0, "window_totals": totals,
+		"shadow_min": budget, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
+	if not _profile_rows.is_empty(): report.profile = _profile()
+	return report
+
+func idle() -> Dictionary:
+	if not await _drain(): return {}
+	begin()
+	for i in 120:
+		await session.process_frame
+		sample(true)
+		if not failure.is_empty(): return {}
+	return finish()
+
+func orbit() -> Dictionary:
+	if not await _drain(): return {}
+	var axis := camera.get_camera_transform().basis.x
+	var peak := 0.0
+	begin()
+	for i in 120:
+		session.controller.orbit(Vector2(4.0 if i < 60 else -4.0, 0.0))
+		await session.process_frame
+		sample(true)
+		if not failure.is_empty(): return {}
+		peak = maxf(peak, axis.angle_to(camera.get_camera_transform().basis.x))
+	var report := finish()
+	if report.is_empty(): return {}
+	report.peak_degrees = rad_to_deg(peak)
+	report.end_degrees = rad_to_deg(axis.angle_to(camera.get_camera_transform().basis.x))
+	if report.peak_degrees < 1.0 or report.end_degrees >= report.peak_degrees * 0.5:
+		failure = "The measured camera orbit did not reverse"
+		return {}
+	return report
+
+func busy() -> Dictionary:
+	# Same 3-unit return trip and distance-based 240-pixel sweep as the
+	# ordinary renderer's live check. Count intervals with BOTH motions.
+	if not await _drain(): return {}
+	var initial: Dictionary = session.keyboard_context()
+	if initial.is_empty() or not world.instances.has(initial.id):
+		failure = "No controlled actor for the busy phase"
+		return {}
+	var start: Vector3 = initial.position
+	var origin: Vector3 = world.instances[initial.id].position
+	var prior := origin
+	var initial_axis := camera.get_camera_transform().basis.x
+	var previous_axis := initial_axis
+	var peak := 0.0
+	var progress := 0.0
+	var pixels := 0.0
+	var commands := int(session.report.get("pointer_commands", 0))
+	var hit := {"position": Vector3(start.x - DISTANCE, start.z, -start.y), "shift_pressed": not session.invert_shift_walk}
+	if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != commands + 1:
+		failure = "Busy walk waypoint rejected"
+		return {}
+	begin()
+	var last_motion := _started
+	var settled := 0
+	while not session.closing:
+		await session.process_frame
+		if not _same():
+			failure = "The world changed during the busy phase"
+			return {}
+		var current: Dictionary = session.keyboard_context()
+		if current.get("identity") != initial.identity or not world.instances.has(initial.id):
+			failure = "The player changed during the busy phase"
+			return {}
+		var pose: Vector3 = world.instances[initial.id].position
+		var axis := camera.get_camera_transform().basis.x
+		peak = maxf(peak, initial_axis.angle_to(axis))
+		var moving := Vector2(pose.x - prior.x, pose.z - prior.z).length_squared() > 0.00000001
+		sample(moving and previous_axis.angle_to(axis) > 0.00001)
+		if not failure.is_empty(): return {}
+		if moving:
+			last_motion = _prior
+			settled = 0
+			progress = clampf((origin.x - pose.x) / DISTANCE, progress, 1.0)
+			var next := 240.0 * (1.0 - absf(2.0 * progress - 1.0))
+			session.controller.orbit(Vector2(next - pixels, 0.0))
+			pixels = next
+		previous_axis = axis
+		prior = pose
+		var received: Vector3 = current.position
+		settled += 1
+		if settled <= DRAIN or _prior - last_motion < 300000 or start.x - received.x < DISTANCE - 0.25 or origin.x - pose.x < DISTANCE - 0.25:
+			continue
+		var report := finish()
+		if report.is_empty(): return {}
+		report.server_distance = Vector2(received.x - start.x, received.y - start.y).length()
+		report.display_distance = Vector2(pose.x - origin.x, pose.z - origin.z).length()
+		report.peak_degrees = rad_to_deg(peak)
+		report.end_degrees = rad_to_deg(initial_axis.angle_to(axis))
+		if report.frames < 15 or report.peak_degrees < 1.0 or report.end_degrees >= report.peak_degrees * 0.5:
+			failure = "Insufficient joint walk and camera motion"
+			return {}
+		return report
+	return {}

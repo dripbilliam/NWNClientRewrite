@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 
 struct Client {
  int (*start)(const char*, int64_t);
- int (*begin_area)(int, int, int, double, int);
+ int (*begin_area)(int, int, int, double, int, int);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
  int (*tile)(int, const char*, int, int);
@@ -176,7 +176,7 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "sl", {"key_path", "window_handle"}},
- {Op::BeginArea, "begin_area", "iiifi", {"generation", "width", "height", "transition", "shadow_lights"}},
+ {Op::BeginArea, "begin_area", "iiifii", {"generation", "width", "height", "transition", "shadow_lights", "profile"}},
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "interior", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
@@ -246,7 +246,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.start(text[0].c_str(), hwnd);
    if (!rc) started = true;
    break;
-  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4]); break;
+  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5]); break;
   case Op::Tile: rc = client.tile(integers[0], text[0].c_str(), integers[2], integers[3]); break;
   case Op::AreaLights:
    rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],

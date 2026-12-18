@@ -62,6 +62,10 @@ test('Alloy refuses mixed renderers and headless, and its smoke check is loopbac
 });
 
 function completeCheck(){
+ const stats={mean:17,p95:21,p99:27};
+ const phase={frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
+  shadow_min:4,point_frames:120,instances_min:128,instances_max:129,wall_ms:stats,draw_ms:stats,publication_ms:stats};
+ const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
@@ -72,7 +76,8 @@ function completeCheck(){
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),interaction:{picked:42,examined:42,resident:true},trigger:37,
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
-    walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
+    idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
+    walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
   final:{particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
 }
 
@@ -126,6 +131,17 @@ test('a picked Alloy object must be examined before traveling on the same connec
  for(const fault of [{area_id:first.area_id},{connection:3},{generation:1},{retired:0},{tiles:99},
   {props:79,published:79},{player:false},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
+});
+
+test('Alloy timings require the full camera sweep and the server-confirmed busy walk',()=>{
+ for(const [key,patch] of [['idle',{frames:119}],['walk',{publication_ms:null}],['orbit',{end_degrees:50}],
+  ['busy',{frames:14}],['busy',{server_distance:0}],['busy',{display_distance:0}],['busy',{shadow_min:3}],
+  ['idle',{window_totals:{gpu_frames:119}}],['busy',{wall_ms:{mean:5,p95:15,p99:10}}]]){
+  const check=completeCheck();
+  const first=check.visits[0];
+  first[key]={...first[key],...patch};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
 });
 
 test('both Alloy visits need camera movement, active area, visible draws and fault-free presents',()=>{

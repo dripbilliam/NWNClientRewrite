@@ -26,6 +26,7 @@ public static unsafe partial class LiveClient
     private static VkBackend? _vk;
     private static CommandList? _commands;
     private static SecondaryWindow? _window;
+    private static LiveTiming? _timing;
     private static int _width, _height, _frames, _retired;
     private static long _areaStart;
 
@@ -74,6 +75,7 @@ public static unsafe partial class LiveClient
                 playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(),
                 lighting = area?.LightStats(), particles = EmitterSim.HostStats,
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
+                timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
@@ -116,17 +118,20 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int BeginArea(int generation, int width, int height, double transition, int shadowLights)
+    public static int BeginArea(int generation, int width, int height, double transition, int shadowLights, int profile)
     {
         try
         {
             RequireOwner();
             if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
+            if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
             _areaStart = _vk!.Presents;
             _frames = 0;
+            var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(_resources!, generation, width, height, transition);
+            _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
             return 0;
         }
@@ -150,12 +155,15 @@ public static unsafe partial class LiveClient
     public static int Draw(int width, int height, double x, double y, double z,
                            double tx, double ty, double tz, double fovy, double fx, double fy, double fz, double delta, long controlled)
     {
+        LiveTiming? timing = null;
         try
         {
             RequireOwner();
             var area = _area;
             if (area == null || !area.Ready) throw new InvalidOperationException("The current area is incomplete.");
             var vk = _vk!;
+            timing = _timing;
+            timing?.Begin();
             if (_window == null)
             {
                 _window = new SecondaryWindow(width, height);
@@ -168,28 +176,40 @@ public static unsafe partial class LiveClient
                 _width = width;
                 _height = height;
             }
+            timing?.Animation();
             area.ControlledId = checked((uint)controlled);
             area.PrepareProps();
             area.Animate((float)delta);
+            timing?.Camera();
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
                            new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
             SceneDb.SceneFocus[area.Scene.Index] = focus;
+            timing?.Acquire();
             var target = vk.Screen();
             if (target.IsNull || !vk.AcquiredHostImage)
                 throw new InvalidOperationException("Could not acquire the client Vulkan image.");
+            timing?.Record();
             AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, focus, area, (float)delta);
+            timing?.Present();
             long previous = vk.Presents;
             if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            timing?.Presented();
             PostChain.Painted();
             FramePump.OnFrame();
+            timing?.Window();
             _window.PlaceBelow(width, height, true);
+            timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
             return 0;
         }
-        catch (Exception error) { return Fail(error); }
+        catch (Exception error)
+        {
+            timing?.Cancel();
+            return Fail(error);
+        }
     }
 
     private static void ReleaseArea()
@@ -207,6 +227,7 @@ public static unsafe partial class LiveClient
         }
         finally
         {
+            _timing = null;
             _area = null;
             TexRegistry.ReleaseInstalled();
             TexRegistry.Drain();

@@ -89,3 +89,20 @@ The host loads the installed emitter atlases and advances EmitterSim.StepDb with
 The first live attempt failed on particle birth. The standalone process had no particle record layout. The host now uses CX's build-table reader for the pinned 8193.37-17 particle fields only. It validates all field ranges and overlaps before allocating the pool. The CPU scene test also checks adjacent 120-byte slots through the original typed particle view. Executable detection is unchanged and no engine hooks are installed.
 
 A full live run registered 336 emitters per area and drew 2,420–2,479 GPU particles at the camera checkpoints with no missing textures or lost births. The two continuous brazier sources produced visible flame and smoke. Wind, destruction chunks and triggered effects still need work or verification.
+
+## Live frame measurements
+
+The live check warms the scene and measures 120 idle intervals, a 1.5-unit ground click, a reversible 120-frame orbit and a three-unit return walk with a simultaneous camera sweep. The first walk samples moving intervals. The busy phase samples only simultaneous camera and actor movement. The session writes mean, p95 and p99 wall, publication and draw times in ms under each phase of the first visit. Publication includes direct session updates to Alloy. Draw includes the host animation, recording, waits and presentation. The walk check reads the player pose on each frame.
+
+Divide window_totals by window_presents for averages over each whole phase including any settling frames. Vulkan query pairs arrive late on slot reuse and exclude async compute. Their phase estimates can include work near a boundary. gpu_intervals and gpu_shadow_intervals count positive readings. A missing reading is not a zero-cost frame. GPU and CPU work overlap. The shadow, command and wait costs are subsets. Optional -DetailedProfiling on adds the ordinary client profiler's callback measurements.
+
+First diagnostic run at 1280×800 with four active point maps and four sun cascades. The Godot and Alloy scenes were not equivalent in appearance or exact replicated populations. This is not a matched speed claim.
+
+| Phase | Godot mean / p95 / p99 ms | Alloy mean / p95 / p99 ms |
+| --- | --- | --- |
+| Idle | 13.61 / 16.71 / 19.20 | 19.17 / 23.31 / 27.89 |
+| Walk | 15.22 / 19.98 / 20.47 | 20.69 / 26.70 / 30.45 |
+| Orbit | 15.32 / 17.33 / 20.57 | 19.45 / 23.15 / 25.40 |
+| Busy | 16.66 / 21.08 / 21.97 | 19.73 / 23.58 / 29.69 |
+
+The first Alloy busy sample spent 1.02 ms publishing and 2.71 ms in Draw. The graphics queue estimate was 3.11 ms per present including 0.13 ms of shadow baking. The remaining client work merits separate profiling. One detailed run exited during the second area teardown with 0xc0000374 after invalid Unicode warnings. The next identical run and the detailed Godot reference exited cleanly. The cause of that intermittent failure remains unconfirmed.

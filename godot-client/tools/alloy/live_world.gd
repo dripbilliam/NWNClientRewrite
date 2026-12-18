@@ -14,6 +14,11 @@ var _fault := ""
 var _owner_id := 0
 var _generation := -1
 var _frames := 0
+var _profile := false
+var publication_us := 0
+var draw_us := 0
+var frame_count: int:
+	get: return _frames
 var _next_tile := 0
 var _root: Window
 # Only object-stream publications enter this set. A hidden prop stays a candidate
@@ -36,6 +41,7 @@ func configure(viewport: Window) -> String:
 			&"light", &"unlight", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
+	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
 	_root = viewport
 	_root.disable_3d = true
 	process_priority = 999999
@@ -80,7 +86,7 @@ func _begin(world, definition: Dictionary) -> bool:
 		return _accept("Expected the active server's complete tile grid")
 	if not _accept(ClassDB.class_call_static(BACKEND, &"begin_area", _generation,
 			int(definition.width), int(definition.height), float(definition.transition),
-			int(get_tree().native_point_shadow_limit()))):
+			int(get_tree().native_point_shadow_limit()), int(_profile))):
 		return false
 	world.instance_ready.connect(_object_changed)
 	world.instance_state_changed.connect(_object_changed)
@@ -389,6 +395,7 @@ func _process(delta: float) -> void:
 				colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])): return
 		_next_tile += 1
 		if Time.get_ticks_usec() >= until: return
+	var publication_start := Time.get_ticks_usec() if _profile else 0
 	if not _area_lights(world): return
 	if not _sync_props(world) or not _sync_actors(world) or not _sync_lights(world): return
 	var camera: Camera3D = session.get("camera")
@@ -414,9 +421,13 @@ func _process(delta: float) -> void:
 	var vertical := camera.fov
 	if camera.keep_aspect == Camera3D.KEEP_WIDTH:
 		vertical = rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical) * .5) * size.y / size.x))
+	var draw_start := Time.get_ticks_usec() if _profile else 0
 	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", size.x, size.y,
 			eye.x, -eye.z, eye.y, target.x, -target.z, target.y, vertical,
 			focus.x, -focus.z, focus.y, delta, int(world.controlled_id))): return
+	if _profile:
+		publication_us = draw_start - publication_start
+		draw_us = Time.get_ticks_usec() - draw_start
 	if _frames == 0:
 		_root.transparent_bg = true
 		print("ALLOY first world present ", stats())
