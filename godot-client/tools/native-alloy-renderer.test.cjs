@@ -68,7 +68,9 @@ function completeCheck(){
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
-  player:true,actorVerified:true,controlled:{pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
+  map:{success:true,marker:true,view:1,prior_view:0,tiles:3,explored:3,presents:4,
+   scope:retired===1?[2,2147483780,21]:[1,2147483649,21]},
+  player:true,actorVerified:true,controlled:{id:21,pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
   fogVerified:true,environmentVerified:true,startWorldMs:43000,
   lighting:{timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
@@ -147,6 +149,17 @@ test('a picked Alloy object must be examined before traveling on the same connec
   {lighting:{...first.lighting,windX:NaN}},{lighting:{...first.lighting,areaFlags:2**31}},{controlled:{...first.controlled,scale:0}},
   {controlled:{...first.controlled,opacity:0.5}},{controlled:{...first.controlled,hitAlpha:0}},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
+});
+
+test('all three area maps require current player and area scope, revealed tiles and ongoing Vulkan presents',()=>{
+ for(const select of [c=>c.visits[0],c=>c.visits[0].travel,c=>c.visits[1]]){
+  for(const fault of [null,{success:false},{marker:false},{view:0},{tiles:2},{explored:4},{presents:1},
+   {scope:[]},{scope:[1,2147483649,22]},{scope:[2,2147483649,21]}]){
+   const check=completeCheck(),v=select(check);
+   v.map=fault&&{...v.map,...fault};
+   assert.equal(receipt({alloy_live_check:check}).success,false);
+  }
+ }
 });
 
 test('hover must match the examined object, Tab must draw multiple highlights and all glow must retire',()=>{

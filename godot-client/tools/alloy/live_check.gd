@@ -3,6 +3,7 @@ extends Node
 ## disconnect controls. The only terrain input comes from the live area.
 const Creatures = preload("res://systems/native_render/creature_stream.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
+const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
@@ -81,6 +82,35 @@ func _fail(reason: String) -> void:
 	result.failure = reason
 	_record()
 	session.fail("Alloy live check • " + step + " • " + reason)
+
+func _same_visit(world, visit: Dictionary) -> bool:
+	return is_processing() and session.root.disable_3d and is_instance_valid(session._alloy_renderer) \
+		and session.root.current_screen == result.screen and session.root.current_screen != DisplayServer.get_primary_screen() \
+		and is_instance_valid(world) and world == session.world and not world.closed and not world.retiring \
+		and session.session_connection == visit.connection and session.epoch == visit.epoch \
+		and world.generation == visit.epoch and world.area_id == visit.area_id \
+		and world.controlled_id == int(visit.controlled.id)
+
+func _check_map(visit: Dictionary, suffix: String) -> bool:
+	var renderer = session._alloy_renderer
+	var world = session.world
+	visit.epoch = int(visit.generation)
+	_advance("map", 15)
+	var before: int = renderer.stats().presents
+	var issue: String = await MapCheck.run(self, world, visit, suffix)
+	if session.closing or not is_processing(): return false
+	if not issue.is_empty():
+		_fail(issue)
+		return false
+	if not _same_visit(world, visit) or renderer != session._alloy_renderer:
+		_fail("Alloy ownership changed while displaying the area map")
+		return false
+	var after: Dictionary = renderer.stats()
+	visit.map.presents = int(after.presents) - before
+	if after.generation != visit.generation or visit.map.presents < 2 or after.faults != 0:
+		_fail("Alloy stopped presenting behind the area map")
+		return false
+	return true
 
 func _fog_matches(frame: Dictionary) -> bool:
 	var source = session.world.focus_lighting
@@ -326,6 +356,7 @@ func _process(_delta: float) -> void:
 					_fail("Alloy did not retire the previous area on the original connection")
 					return
 				result.visits[0].travel = current
+				if not await _check_map(current, ".travel.map.png"): return
 				_traveling = false
 				_advance("disconnect")
 				return
@@ -346,6 +377,7 @@ func _process(_delta: float) -> void:
 				result.visits[0].idle = idle
 				_advance("walk setup", 30)
 			else:
+				if not await _check_map(current, ".rejoined.map.png"): return
 				_advance("disconnect")
 		"walk setup":
 			var initial: Dictionary = session.keyboard_context()
@@ -542,6 +574,7 @@ func _process(_delta: float) -> void:
 			if Time.get_ticks_msec() - _ready_at < 1500: return
 			ui.examine.hide()
 			_target_owner = null
+			if not await _check_map(result.visits[0], ".map.png"): return
 			_advance("trigger", 15)
 		"trigger":
 			if not is_instance_valid(session.transition_targets): return

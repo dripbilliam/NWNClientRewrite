@@ -436,7 +436,14 @@ async function finish(reason){
    const particles=p=>p&&['emitters','visible','liveEmitters','particles','gpuParticles','gpuGroups','additive','blended']
     .every(k=>Number.isSafeInteger(p[k])&&p[k]>0)&&p.emitters>=240&&p.gpuGroups>=2&&
     p.additive+p.blended===p.gpuParticles&&p.gpuParticles===p.particles&&p.missingTextures===0&&p.lostBirths===0;
-   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&
+   const mapped=visit=>{
+    const m=visit.map;
+    return m?.success===true&&m.marker===true&&Array.isArray(m.scope)&&m.scope.length===3&&
+     [visit.controlled?.id,m.view,m.prior_view,m.tiles,m.explored,m.presents].every(Number.isSafeInteger)&&
+     m.view>m.prior_view&&m.view>=0&&m.tiles===m.explored&&m.tiles>0&&m.tiles<=100&&m.presents>=2&&
+     m.scope[0]===visit.generation&&m.scope[1]===visit.area_id&&m.scope[2]===visit.controlled.id;
+   };
+   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&

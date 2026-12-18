@@ -166,3 +166,26 @@ On alloy-live-b31 the whole walk window held four point maps and four sun cascad
 The old release queue handed new payloads to workers as soon as 12 were waiting. This bypassed the required two process-frame boundaries 51 times in alloy-live-b21. The shared backend now groups detached data by frame, limits pending worker jobs independently and clears unexpired data on the scene thread at shutdown. The headless native_data_retirement_test.gd exercised 288 payloads with a one-worker limit. The first detailed rerun released 111 deferred payloads after at least two frames, cleared 46 at shutdown, and joined all 79 worker jobs. The live check now verifies the minimum delay, totals and clean drain.
 
 The earlier profiler crash remains unresolved. Three different Unicode surrogate warnings occurred during the first area load in alloy-live-b30. That run completed all phases and exited successfully. The repeat b31 had no Unicode warnings. The release fix corrects a confirmed lifetime issue, while the source of these warnings remains unknown.
+
+## Live actor and map checks
+
+Alloy sessions retain the backend's authored actor poses, gameplay cues, visibility decisions and hit anchors. Only Godot sessions install the cosmetic leg solver and emit the per-creature displacement points for Godot effects. Alloy still needs separate validation on slopes. Its visible legs use the original DbAnim pose. A headless script at godot-client/tools/alloy/actor_inputs_test.gd checks missing hand and optional anchors, attachment order and wearer scale. The backend now publishes only admitted model inputs. Scale and partial disclosure go to ObjectSlots.ApplyScale and ObjectSlots.Shift on the actor root, including on stationary frames. The isolated --check-scene probe verifies a graft receives the root scale once and follows the absolute fade without changing part alpha or world position.
+
+The live trial ray-picks the lower leg of an active NPC and then its upper body after the same owner has moved at least 0.1 units. Both probes run after timing. In b44 the HUD map button showed 15 of 15 explored tiles before travel, 9 of 9 after travel and 9 of 9 on rejoin. The actor marker and current area matched each time. Alloy presented 15, 9 and 16 frames during those checks. The .map.png files record the UI plane alone. The full idle capture is godot-client/reports/alloy-live-b44.native.alloy.png. The matching Godot viewpoint in godot-live-b34.native.world.png has different NPCs, lighter terrain and less intense flame cores. Both captures show the riverbank gap.
+
+The session supplies the current scoped world timer's millisecond value, the complete area flag word and the accepted NWN area wind vector to the original shader runtime. It clears them with the camera. The b44 trial observed a progressing clock on all three visits. DensePerf used zero flags and calm wind. Only the isolated test exercises high flag bits, a stationary clock and changing nonzero wind. These checks do not establish synchronization with the server down to the millisecond or prove weather effects.
+
+## Duplicate work measurements
+
+Use node godot-client/tools/alloy/compare_live.cjs --alloy-only before.json after.json with additional alternating pairs to compare two Alloy builds. Both inputs must satisfy the same live report, dimensions and point shadow checks. Detailed runs b36 and b37 reported rig time of 3.38 to 3.62 ms before and 2.46 to 2.64 ms after. The leg solver accounted for 0.65–0.76 ms per frame before the change and zero afterward.
+
+The comparison below uses three unprofiled runs per side at 1280×800 with four active point shadows. Runs b30, b31 and b35 preceded the leg and wind change. Runs b38, b39 and b40 followed it and preceded the actor visual and shader clock changes. The offline report is alloy-live-before-after-b40.json. Each row matches instance count and active NPC count.
+
+| Phase | Equivalent frames | Before mean / p95 / p99 ms | After mean / p95 / p99 ms |
+| --- | ---: | ---: | ---: |
+| Idle | 94 | 18.28 / 22.60 / 27.77 | 17.35 / 21.54 / 22.50 |
+| Walk | 46 | 19.37 / 23.50 / 24.94 | 17.43 / 19.87 / 21.13 |
+| Orbit | 124 | 18.39 / 23.22 / 24.21 | 16.91 / 19.43 / 22.65 |
+| Busy | 83 | 18.85 / 22.71 / 23.45 | 18.30 / 23.80 / 26.49 |
+
+The mean improved in all four samples. Busy p95 and p99 regressed. Limited overlap and different positions make the tails especially uncertain. In a separate match against Godot b29, b33 and b34, Godot still led in every phase. That walk comparison had 58 equivalent frames and means of 14.09 ms for Godot and 17.77 ms for Alloy. The different shared populations explain the different Alloy mean. In b43, a later single walk with the shader clock connected, publication averaged 1.05 ms and host draw averaged 2.70 ms. GPU graphics averaged 3.11 ms across 114 presents including 0.13 ms of shadow work. These overlapping times exclude UI and asynchronous compute from the GPU figure.
