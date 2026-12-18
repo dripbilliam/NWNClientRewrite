@@ -71,19 +71,31 @@ class Probe:
 			errors.append(label + " differs from exact pose, tint, skin or AABB bytes")
 		return actual
 
-# Both native readers acquire the same mesh, material and skin references.
-# A success or an early rejection must release every temporary reference.
+# Read both counts in the same scope. Temporary Resource values from a
+# property access must not live across one end of the measurement.
+static func _reference_counts(part: MeshInstance3D) -> Vector3i:
+	var mesh := part.mesh
+	var mat := part.material_override
+	var skin := part.skin
+	return Vector3i(mesh.get_reference_count(), mat.get_reference_count() if mat else 0,
+		skin.get_reference_count() if skin else 0)
+
+# Every completed or rejected read must release all temporary references.
 static func _references(probe: Probe, parts: Array[MeshInstance3D], label: String, accepted: bool) -> void:
 	var ids := PackedInt64Array()
 	for part in parts:
 		ids.append(part.get_instance_id())
-	var mesh := parts[1].mesh
-	var mat := parts[1].material_override
-	var skin := parts[1].skin
-	var before := Vector3i(mesh.get_reference_count(), mat.get_reference_count() if mat else 0,
-		skin.get_reference_count() if skin else 0)
+	# For rejection, make the invalid node the first row inspected.
+	var invalid := PackedInt64Array([ids[1]])
+	var blank := PackedByteArray()
+	blank.resize(88)
+	var before := _reference_counts(parts[1])
 	for i in 32:
 		var snapshot: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		if ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_matches",
+				ids if accepted else invalid, snapshot if accepted else blank) != accepted:
+			probe.errors.append(label + " failed the rigid comparison")
+			break
 		if accepted:
 			if snapshot.size() != ids.size() * 88 or probe.query(label).is_empty():
 				probe.errors.append(label + " failed a rigid read")
@@ -98,8 +110,7 @@ static func _references(probe: Probe, parts: Array[MeshInstance3D], label: Strin
 		elif not snapshot.is_empty() or not probe.query(label).is_empty():
 			probe.errors.append(label + " accepted a non-rigid or incomplete part")
 			break
-	var after := Vector3i(mesh.get_reference_count(), mat.get_reference_count() if mat else 0,
-		skin.get_reference_count() if skin else 0)
+	var after := _reference_counts(parts[1])
 	if before != after:
 		probe.errors.append("%s changed resource reference counts %s -> %s" % [label, before, after])
 
@@ -191,7 +202,15 @@ static func run(root: Node) -> String:
 	probe.reject("overlapping pose offsets")
 	probe.plan[15] = 0
 	probe.verify("restored", parts)
+	var ids := PackedInt64Array([target.get_instance_id()])
+	var retained: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+	target.queue_free()
+	if retained.is_empty() or ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_matches", ids, retained):
+		probe.errors.append("Accepted a queued part for reuse")
+	probe.reject("queued part")
 	target.free()
+	if ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_matches", ids, retained):
+		probe.errors.append("Accepted a retired part for reuse")
 	probe.reject("retired part ID")
 	fixture.free()
 	_membership(root, probe.errors)

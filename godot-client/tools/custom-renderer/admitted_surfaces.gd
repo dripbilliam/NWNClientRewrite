@@ -35,6 +35,9 @@ func _snapshot_parts(ids: PackedInt64Array) -> PackedByteArray:
 	var packed: Variant = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
 	return packed if packed is PackedByteArray else PackedByteArray()
 
+func _matches_parts(ids: PackedInt64Array, previous: PackedByteArray) -> bool:
+	return ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_matches", ids, previous) == true
+
 func _unchanged(terrain: Node, mask: int) -> bool:
 	if _mask != mask or _published.is_empty() or terrain.instances.size() != _published.size():
 		return false
@@ -47,8 +50,8 @@ func _unchanged(terrain: Node, mask: int) -> bool:
 		if tile.has_method("renderer_disclosure_opacity") and tile.renderer_disclosure_opacity() <= 0.0:
 			return false
 	# Compare the entire ordered state, without a hash. A missing part,
-	# visibility change or unsupported layout returns an empty snapshot.
-	verified_tiles = not _snapshot.is_empty() and _snapshot_parts(_ids) == _snapshot
+	# visibility change or unsupported layout requires fresh admission.
+	verified_tiles = _matches_parts(_ids, _snapshot)
 	return verified_tiles
 
 func _retire_tiles() -> void:
@@ -112,7 +115,7 @@ func _same_props(placements: Array[Node3D], mask: int) -> bool:
 	for i in placements.size():
 		if placements[i].meshes != _prop_parts[i]:
 			return false
-	return _snapshot_parts(_prop_ids) == _prop_snapshot
+	return _matches_parts(_prop_ids, _prop_snapshot)
 
 func _collect_props(placements: Array[Node3D], mask: int, seen: Dictionary) -> int:
 	verified_props = _same_props(placements, mask)

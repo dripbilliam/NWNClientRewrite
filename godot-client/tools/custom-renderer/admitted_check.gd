@@ -146,7 +146,10 @@ func _run() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
-	error = PacketCheck.run(root)
+	if args.get("bench") == "scenery":
+		error = _measure_scenery()
+	if error.is_empty():
+		error = PacketCheck.run(root)
 	if error.is_empty() and args.get("bench") == "actors":
 		error = PacketCheck.measure(root, _timings)
 	if error.is_empty() and args.get("bench") == "props":
@@ -397,14 +400,27 @@ func _check_terrain(original: Image) -> String:
 	if accelerated:
 		var ids := PackedInt64Array([part.get_instance_id()])
 		var state: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		var source = renderer._source
+		if state.is_empty() or not source._matches_parts(ids, state):
+			return "Rigid terrain did not match its own snapshot"
+		if source._matches_parts(ids, PackedByteArray()) or source._matches_parts(ids, state.slice(1)) \
+				or source._matches_parts(PackedInt64Array(), state) or source._matches_parts(ids, state + state):
+			return "Rigid terrain accepted a mismatched snapshot size"
+		var damaged := state.duplicate()
+		for i in state.size():
+			damaged[i] = state[i] ^ 1
+			if source._matches_parts(ids, damaged):
+				return "Terrain reader ignored byte %d" % i
+			damaged[i] = state[i]
 		var mat := part.material_override
 		part.material_override = StandardMaterial3D.new()
 		var replacement: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		var stale: bool = source._matches_parts(ids, state)
 		part.material_override = mat
-		if state.is_empty() or replacement.is_empty() or state == replacement:
+		if stale or replacement.is_empty() or state == replacement or not source._matches_parts(ids, state):
 			return "A replacement material did not invalidate native terrain state"
 		ids[0] = tile.get_instance_id()
-		if not ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids).is_empty():
+		if source._matches_parts(ids, state) or not ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids).is_empty():
 			return "Native terrain accepted a non-mesh node"
 	return ""
 
@@ -421,6 +437,38 @@ func _capture() -> Image:
 	for i in 3:
 		await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
+
+# Alternate the two exact checks on the same frozen, fully admitted lists.
+# Do not include any GPU work, camera changes or image captures in either time.
+func _measure_scenery() -> String:
+	var source = renderer._source
+	var copied: Array[int] = []
+	var direct: Array[int] = []
+	if not source.verified_tiles or not source.verified_props:
+		return "Scenery comparison requires two complete rigid streams"
+	for i in 220:
+		for method in 2:
+			var reuse := (i + method) % 2 == 0
+			var start := Time.get_ticks_usec()
+			var ok: bool
+			if reuse:
+				ok = source._matches_parts(source._ids, source._snapshot) \
+						and source._matches_parts(source._prop_ids, source._prop_snapshot)
+			else:
+				ok = source._snapshot_parts(source._ids) == source._snapshot \
+						and source._snapshot_parts(source._prop_ids) == source._prop_snapshot
+			var elapsed := Time.get_ticks_usec() - start
+			if not ok:
+				return "Scenery changed during the rigid comparison"
+			if i >= 20:
+				if reuse:
+					direct.append(elapsed)
+				else:
+					copied.append(elapsed)
+	print("SCENERY_TIMING ", JSON.stringify({"terrain": source._ids.size(), "props": source._prop_ids.size(),
+			"bytes": source._snapshot.size() + source._prop_snapshot.size(),
+			"snapshot_ms": _timings(copied), "direct_ms": _timings(direct)}))
+	return ""
 
 func _measure_submission() -> void:
 	# Keep the simulation frozen during both runs. Only the camera moves.

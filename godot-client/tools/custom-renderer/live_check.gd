@@ -28,6 +28,48 @@ class FrameSamples extends RefCounted:
 	var reused_frames := 0
 	var viewport_cpu_us: Array[int] = []
 	var viewport_gpu_us: Array[int] = []
+	var slowest: Array[Dictionary] = []
+
+	# Keep a bounded set of complete intervals before sorting the individual
+	# timing arrays. Per-phase maxima need not come from the same frame.
+	func observe(span: Vector4i, wall: int, load: Vector4i, renderer, tag: int) -> void:
+		var total := span.x + span.y + span.z + span.w
+		var index := 0
+		while index < slowest.size() and slowest[index].interval_us >= total:
+			index += 1
+		if index >= 3:
+			return
+		var row := {"sample": wall_us.size() + 1, "wall_us": wall, "interval_us": total,
+				"process_us": span.x, "late_to_pre_us": span.y, "pre_to_physics_us": span.z,
+				"physics_to_process_us": span.w, "instances": load.x, "shadows": load.z}
+		if renderer != null:
+			row.tag = tag
+			row.prepare_us = renderer.prepare_usec
+			row.admission_us = renderer.admission_usec
+			row.actor_us = renderer.actor_usec
+			row.actor_rebuild = renderer.counts.has("reused_actor_parts")
+			row.scenery_reuse = renderer.counts.get("reused", false)
+		slowest.insert(index, row)
+		if slowest.size() > 3:
+			slowest.pop_back()
+
+	func slow_frames(renderer) -> Array[Dictionary]:
+		# Join delayed render-thread callbacks by submission ID only. Viewport
+		# timings carry no ID and remain aggregate measurements.
+		for row in slowest:
+			if not row.has("tag"):
+				continue
+			if renderer.timing.has(row.tag):
+				var costs: Array = renderer.timing[row.tag]
+				row.world_cpu_us = costs[0]
+				row.world_gpu_us = costs[1]
+			if renderer.shadow_work.has(row.tag):
+				var work: Vector4i = renderer.shadow_work[row.tag]
+				row.static_faces = work.x
+				row.actor_faces = work.y
+				row.static_draws = work.z
+				row.actor_draws = work.w
+		return slowest
 
 	# Never stall the scene thread for a rendering-server query. Late replies
 	# belong to this window only, even if loading has since interrupted it.
@@ -191,6 +233,7 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 		samples.before_draw_us.append(_interval.y)
 		samples.after_pre_us.append(_interval.z)
 		samples.physics_us.append(_interval.w)
+		samples.observe(_interval, wall_us, key, renderer, tag)
 	if fresh:
 		for stage in renderer.counts.admission_us:
 			if not samples.admission_stages.has(stage):
@@ -244,6 +287,7 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 	if not samples.wall_us.is_empty():
 		target.wall_ms = _timing(samples.wall_us)
 	if not samples.before_draw_us.is_empty():
+		target.slowest_intervals = samples.slow_frames(session._custom_renderer if custom else null)
 		target.boundaries = {"frames": samples.process_us.size(), "process_ms": _timing(samples.process_us),
 			"late_to_pre_ms": _timing(samples.before_draw_us), "pre_to_physics_ms": _timing(samples.after_pre_us),
 			"physics_to_process_ms": _timing(samples.physics_us)}

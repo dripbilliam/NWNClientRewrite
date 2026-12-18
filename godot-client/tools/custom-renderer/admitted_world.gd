@@ -22,6 +22,7 @@ var counts := {}
 var prepare_usec := 0
 var audit_materials := false
 var timing := {}
+var shadow_work := {}
 var sample_id := 0
 var particle_probe := Callable()
 var grass_probe := Callable()
@@ -92,7 +93,8 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_submit)
 	if not GDExtensionManager.is_extension_loaded(Surfaces.READER):
 		GDExtensionManager.load_extension(Surfaces.READER)
-	if not ClassDB.class_exists(&"NwnCustomTerrain") or not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot"):
+	if not ClassDB.class_exists(&"NwnCustomTerrain") or not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot") \
+			or not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_matches"):
 		_fail("Custom terrain extension is unavailable", _pass)
 	elif not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_actor_packet"):
 		_fail("Custom actor reader is unavailable", _pass)
@@ -144,6 +146,7 @@ func _clear() -> void:
 	_stride.clear()
 	_had_actors = false
 	timing.clear()
+	shadow_work.clear()
 	for groups in _groups:
 		groups.clear()
 	counts = {}
@@ -347,17 +350,19 @@ func _submit() -> void:
 	frame.batch_scenery_shadows = batch_scenery_shadows
 	frame.solid_uploads = _solid_uploads
 	_solid_uploads = {}
-	frame.report_faces = _report_faces.bind(_pass)
 	if _measure:
 		sample_id += 1
 		frame.tag = sample_id
 		frame.receive = _receive.bind(_pass)
+	frame.report_faces = _report_faces.bind(_pass, sample_id)
 	_uploads = {}
 	prepare_usec = Time.get_ticks_usec() - started
 	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
 
-func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i, retained: int, sender: WorldPass) -> void:
+func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i, retained: int, sender: WorldPass, tag: int) -> void:
 	if sender == _pass and is_inside_tree():
+		if _measure:
+			shadow_work[tag] = Vector4i(scenery, movers, draws.x, draws.y)
 		shadow_draws += draws
 		static_faces += scenery
 		actor_faces += movers

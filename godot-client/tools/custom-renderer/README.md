@@ -61,6 +61,30 @@ At `e252462` each point light keeps six projection matrices. Slot acquisition, m
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
 
+## December 18 scenery checks and slow frame details
+
+In Alloy, `AlloyRenderer.Batches.cs` separates stable scenery from changing slots. Here we keep checking ownership, replicated visibility, mesh lists, camera masks, material changes and exact per-part state. The native reader compares one 88-byte row at a time against retained data. It rejects the first mismatch and only builds another snapshot during full admission. No scene pointers survive the call.
+
+Run `run.ps1 -Admitted -Verified -Separate -Options @('--check','--bench=scenery','--area=dense_a')` from this directory. Repeat for `dense_b`. The test alternates which method runs first for each pair on 2,500 terrain parts and 512 prop parts. After 20 warmups it times 200 pairs. The direct check avoids allocating and copying 265,056 bytes per complete validation. Timings in ms are mean / p95 / p99 of the two mesh checks combined.
+
+| Area | Recreate and compare | Compare in place |
+| --- | --- | --- |
+| A | 0.315 / 0.326 / 0.333 | 0.297 / 0.307 / 0.324 |
+| B | 0.323 / 0.393 / 0.484 | 0.309 / 0.385 / 0.463 |
+
+Both areas retained the five image comparison results below. The fixture checks each byte of a saved row, short and oversized inputs, resource lifetimes, invalid IDs, queued deletion and replacement of a material. A reparent preserving world position must still withdraw the draw. This small saving cannot explain multi-millisecond walk spikes.
+
+The opt-in live check now reports the three longest complete process-to-process intervals per phase in `slowest_intervals`. All times there are microseconds. The wall sample and callback boundaries have slightly different endpoints. Each custom submission ID joins its delayed world recording, GPU and shadow work. Untagged viewport timings remain aggregate. The interval from the start of process callbacks through the late callback includes engine work and potential waits. It does not identify which subsystem caused a stall.
+
+One four-shadow run per renderer on secondary screen 2 completed join, interaction, travel, disconnect and rejoin. Both walks had 128 instances, 32 lights and 336 emitters throughout at 1280 × 800, full grass, VSync off and a 160 FPS cap. Both had their longest walk interval on sample 3. Of 30 retained slow intervals, all 15 custom records included matching submission timings and shadow counts. The single-pair result varied from the repeated comparison and does not establish a speed advantage.
+
+| Client | Walk wall ms, mean / p95 / p99 | Process in slowest interval (ms) | Late to pre-draw (ms) | Remaining time (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Custom `6ee17a49861a4aa2a7e7ce8da6469fda` | 14.436 / 16.842 / 30.631 | 24.410 | 3.952 | 2.244 |
+| Godot `94a02a6ce2934ed0845eeaa99b71a0bf` | 15.122 / 18.358 / 31.495 | 28.021 | 1.480 | 1.991 |
+
+Custom submission 528 recorded 6 scenery faces and 23 actor faces in that walk interval. Preparation took 2.692 ms with no actor rebuild, world recording 1.647 ms and the world GPU pass 1.078 ms. A different event occurred during walking and turning. Submission 860 rebuilt actor draws in 6.705 ms despite retaining 752 of 779 parts. Its 33.049 ms interval included 12.839 ms from late process to pre-draw. Costs can overlap and are not additive.
+
 ## December 18 lit materials and water
 
 The ordinary BaseMaterial3D path now samples albedo in linear light, applies tint, evaluates the diffuse and specular responses with scalar roughness and metallic values, and adds emission. The energy table for GGX is integrated on the GPU on first use of lit standard materials in a pass. Resizing or replacing that pass can incur this cost again. Standard scenes now blend transparent surfaces through an sRGB view of the color target. The native output mode keeps its display-space blend. Changing modes recreates the pass. The fixture requires a new texture and checks that switching back recovers the original image.

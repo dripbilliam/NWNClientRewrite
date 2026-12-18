@@ -193,6 +193,6 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		return false
 	for job: Array in jobs:
 		actor_draws += int(draw.call(actors.framebuffers[job[0]], actors.pipeline, job[1], job[2], job[3]))
-	if static_faces or actor_faces or retained:
+	if static_faces or actor_faces or retained or frame.has("tag"):
 		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes, Vector2i(static_draws, actor_draws), retained)
 	return true

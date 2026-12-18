@@ -40,6 +40,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Compare changing actor membership to full reconstruction and verify unchanged shadow commands survive another actor's blend changes.
 - [x] Exercise a fast opacity change through two independent material caches. Check retained color, shader type, emission flag, texture and blend against the original materials in both fixtures and during live interactions.
 - [x] Track native surface changes independently per stream. Compare complete material responses after shared-owner changes with reconstruction, verify removal of subscriptions and [count work on live walks](README.md#december-18-material-changes-during-movement).
+- [x] Verify [scenery checks and slow frame details](README.md#december-18-scenery-checks-and-slow-frame-details) across both areas and join delayed shadow work to the measured custom submissions.
 - [ ] Reduce the extra time before drawing and the spikes on actor arrival and departure. Keep checking the complete frame, including long process intervals without a roster change.
 - [x] Check independent ambient, diffuse and emissive colors in a mixed draw. Exercise stationary prop uniform changes, fast opacity writes, texture swaps, direct highlights and flat and cube scene reflections in the GPU fixture.
 - [x] Verify full and partial scene reflection masks, opacity changes and mask removal against expected fixture pixels.
