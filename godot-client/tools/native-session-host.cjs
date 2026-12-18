@@ -436,7 +436,9 @@ async function finish(reason){
    const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
-    visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&
+    visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&
+    Number.isFinite(visit.controlled.scale)&&visit.controlled.scale>0&&visit.controlled.opacity>0&&visit.controlled.opacity<=1&&
+    Number.isFinite(visit.controlled.opacity)&&visit.controlled.hitAlpha===visit.controlled.opacity&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&
     visit.actorParts>=visit.actors&&visit.plt>0&&visit.published===visit.props&&visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
     visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
    const movement=visits?.[0]?.walk;

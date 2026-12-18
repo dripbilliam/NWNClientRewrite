@@ -68,7 +68,7 @@ function completeCheck(){
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
-  player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
+  player:true,actorVerified:true,controlled:{pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
   fogVerified:true,lighting:{fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
@@ -142,7 +142,8 @@ test('a picked Alloy object must be examined before traveling on the same connec
   invalid({actor_pick:{...first.actor_pick,...fault}});
  for(const fault of [{picked:0},{examined:43},{resident:false}])invalid({interaction:{...first.interaction,...fault}});
  for(const fault of [{area_id:first.area_id},{connection:3},{generation:1},{retired:0},{tiles:99},
-  {props:79,published:79},{player:false},{shadowMin:3},{presents:0},{faults:1}])
+  {props:79,published:79},{player:false},{actorVerified:false},{controlled:{...first.controlled,scale:0}},
+  {controlled:{...first.controlled,opacity:0.5}},{controlled:{...first.controlled,hitAlpha:0}},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
 });
 

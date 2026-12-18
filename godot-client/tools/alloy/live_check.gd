@@ -1,6 +1,7 @@
 extends Node
 ## Local integration check using the normal browser, character chooser and
 ## disconnect controls. The only terrain input comes from the live area.
+const Creatures = preload("res://systems/native_render/creature_stream.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINT := "127.0.0.1:5123"
@@ -293,6 +294,16 @@ func _process(_delta: float) -> void:
 					or int(current.actorParts) < int(current.actors) or int(current.plt) <= 0:
 				_fail("Missing live player, crowd or dyed actor geometry")
 				return
+			var wearer = session.world.instances.get(session.world.controlled_id)
+			var pieces: Array = wearer.get_meta(Creatures.MODEL_PLAN_META, [])
+			var body: Dictionary = current.controlled
+			if pieces.is_empty() or int(body.pieces) != pieces.size() \
+					or not is_equal_approx(body.scale, float(pieces[0].get("scale", 1.0)) * wearer.renderer_visual_scale()) \
+					or not is_equal_approx(body.opacity, wearer.renderer_disclosure_opacity()) \
+					or body.hitAlpha != body.opacity:
+				_fail("Alloy player parts, scale or opacity differ from the admitted actor")
+				return
+			current.actorVerified = true
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
 			current.area_id = session.world.area_id

@@ -45,11 +45,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int ActorPose(int generation, long id, double x, double y, double z, double yaw)
+    public static int ActorPose(int generation, long id, double x, double y, double z, double yaw,
+                                double visualScale, double opacity)
     {
         try
         {
-            CurrentArea(generation, id).ActorPose((uint)id, new Vector3((float)x, (float)y, (float)z), (float)yaw);
+            CurrentArea(generation, id).ActorPose((uint)id, new Vector3((float)x, (float)y, (float)z), (float)yaw,
+                (float)visualScale, (float)opacity);
             return 0;
         }
         catch (Exception error) { return Fail(error); }

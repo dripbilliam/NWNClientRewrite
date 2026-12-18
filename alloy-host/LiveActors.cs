@@ -13,6 +13,7 @@ internal sealed partial class LiveArea
         internal readonly List<(DbId Obj, bool Follow)> Pieces = new();
         internal DbId Root => Pieces.Count == 0 ? default : Pieces[0].Obj;
         internal bool Posed, Dyed;
+        internal float BaseScale;
     }
 
     private readonly Dictionary<uint, Body> _actors = new();
@@ -43,7 +44,8 @@ internal sealed partial class LiveArea
         {
             id = ControlledId, x = pos.X, y = pos.Y, z = pos.Z,
             clip = DbAnim.CurrentAnimation(body.Root), pose = joints.ToHashCode(),
-            pieces = body.Pieces.Count
+            pieces = body.Pieces.Count, scale = SceneDb.ObjScale[root],
+            opacity = SceneDb.ObjTint[root].W, hitAlpha = SceneDb.HitObjAlpha[root]
         };
     }
 
@@ -146,6 +148,7 @@ internal sealed partial class LiveArea
         SceneDb.ObjPos[o] = Vector3.Zero;
         SceneDb.ObjRot[o] = Quaternion.Identity;
         SceneDb.ObjScale[o] = scale;
+        if (root.IsNull) body.BaseScale = scale;
         SceneDb.SetAttachTo(o, default);
         SceneDb.SetAttachPart(o, -1);
         DbScene.JoinNew(Scene, obj);
@@ -209,7 +212,25 @@ internal sealed partial class LiveArea
         body.Dyed = true;
     }
 
-    internal void ActorPose(uint id, Vector3 position, float yaw)
+    // Absolute wearer channels. CX propagates a colour shift to grafts, while
+    // the attachment fold takes their scale from the composed anchor once.
+    internal static bool ActorVisuals(DbId root, float baseScale, float visualScale, float opacity)
+    {
+        float scale = baseScale * visualScale;
+        if (!SceneDb.Objects.Valid(root) || !float.IsFinite(scale) ||
+            !float.IsFinite(opacity) || opacity <= 0f || opacity > 1f)
+            throw new InvalidDataException("Invalid Alloy actor visual channels.");
+        int i = root.Index;
+        bool resized = SceneDb.ObjScale[i] != scale;
+        if (resized && ObjectSlots.ApplyScale(root, 0, scale, 0) == 0)
+            throw new InvalidOperationException("Alloy rejected the actor's root scale.");
+        Vector4 tint = SceneDb.ObjTint[i];
+        if (tint.W != opacity)
+            ObjectSlots.Shift(root, 0, 0, new Vector3(tint.X, tint.Y, tint.Z), opacity, false, false, 0);
+        return resized;
+    }
+
+    internal void ActorPose(uint id, Vector3 position, float yaw, float visualScale, float opacity)
     {
         Body body = BodyOf(id);
         DbId root = body.Root;
@@ -217,7 +238,8 @@ internal sealed partial class LiveArea
             throw new InvalidDataException($"Invalid Alloy actor pose {id}.");
         int i = root.Index;
         Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw);
-        if (body.Posed && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
+        bool resized = ActorVisuals(root, body.BaseScale, visualScale, opacity);
+        if (body.Posed && !resized && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
         if (!body.Posed)
         {
             PartGate.Reflow(root);

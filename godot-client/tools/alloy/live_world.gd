@@ -227,11 +227,16 @@ func _sync_actors(world) -> bool:
 		var point: Vector3 = motion.render
 		var facing: Vector3 = motion.orientation
 		var yaw := -atan2(facing.x, facing.y)
-		if not current.has("position") or current.position != point or current.yaw != yaw:
+		var visual_scale: float = instance.renderer_visual_scale()
+		var opacity: float = instance.renderer_disclosure_opacity()
+		if not current.has("position") or current.position != point or current.yaw != yaw \
+				or current.visual_scale != visual_scale or current.opacity != opacity:
 			if not _accept(ClassDB.class_call_static(BACKEND, &"actor_pose", _generation, id,
-					point.x, point.y, point.z, yaw)): return false
+					point.x, point.y, point.z, yaw, visual_scale, opacity)): return false
 			current.position = point
 			current.yaw = yaw
+			current.visual_scale = visual_scale
+			current.opacity = opacity
 		if is_instance_valid(combat) and combat.rigs.targets.get(id) == instance.rigs:
 			var models: Array = combat.rigs.entities[id].models
 			if not models.is_empty() and not _sync_playback(id, current, models[0]): return false

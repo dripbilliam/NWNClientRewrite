@@ -29,6 +29,61 @@ internal static class SceneProbe
         }
     }
 
+    // Exercise a stationary root and an attached piece through CX's actual
+    // material and transform paths. Never alter a live character for a test.
+    private static void CheckActorVisuals(DbId scene, DbId root, ModelDef model, int anchor, int quad)
+    {
+        int r = root.Index;
+        Vector3 position = SceneDb.ObjPos[r];
+        float partAlpha = SceneDb.PartAlpha[quad], partFade = SceneDb.PartFade[quad];
+        DbId piece = SceneDb.Objects.Alloc();
+        if (piece.IsNull) throw new InvalidOperationException("No slot for the Alloy actor probe.");
+        int c = piece.Index;
+        DbFeed.InitObject(c);
+        SceneDb.ObjKindOf[c] = ObjKind.Model;
+        SceneDb.ObjModel[c] = model;
+        SceneDb.ObjSeamFlags[c] = (uint)SeamFlag.Composed;
+        SceneDb.ObjScale[c] = 0.75f;
+        SceneDb.ObjPos[c] = position;
+        SceneDb.ObjRot[c] = Quaternion.Identity;
+        DbScene.JoinNew(scene, piece);
+        DbAnim.ObjectCreated(root);
+        DbAnim.ObjectCreated(piece);
+        try
+        {
+            SceneDb.SetAttachTo(c, root);
+            SceneDb.SetAttachPart(c, anchor);
+            if (!SceneDb.PieceLink(root, piece)) throw new InvalidOperationException("Actor probe graft failed.");
+            foreach (var (factor, opacity) in new[] { (1f, 1f), (1f, .25f), (.5f, .5f), (.5f, .5f), (1f, 1f) })
+            {
+                float scale = 1.25f * factor;
+                bool changed = SceneDb.ObjScale[r] != scale;
+                if (LiveArea.ActorVisuals(root, 1.25f, factor, opacity) != changed)
+                    throw new InvalidOperationException("Incorrect actor scale invalidation.");
+                DbAnim.ComposeFor(root);
+                DbAnim.ComposeFor(piece);
+                var tint = new Vector4(Vector3.One, opacity);
+                if (SceneDb.ObjTint[r] != tint || SceneDb.ObjTint[c] != tint ||
+                    SceneDb.HitObjAlpha[r] != opacity || SceneDb.HitObjAlpha[c] != opacity ||
+                    SceneDb.PartAlpha[quad] != partAlpha || SceneDb.PartFade[quad] != partFade ||
+                    SceneDb.ObjWorld[r].Translation != position || SceneDb.ObjWorld[r].M11 != scale ||
+                    SceneDb.ObjScale[c] != .75f || SceneDb.ObjWorld[c].M11 != .75f * scale)
+                    throw new InvalidOperationException($"Incorrect composed actor at scale {factor}, opacity {opacity}.");
+            }
+        }
+        finally
+        {
+            SceneDb.PieceDropAll(root);
+            DbScene.ObjectDied(piece);
+            DbAnim.ObjectRetired(piece);
+            DbAnim.ObjectRetired(root);
+            SceneDb.SetAttachTo(c, default);
+            SceneDb.SetAttachPart(c, -1);
+            SceneDb.ObjModel[c] = null;
+            SceneDb.Objects.Free(piece);
+        }
+    }
+
     // TakeFrame consumes the entire process's dirty lists. Run only in an isolated host.
     internal static string Run()
     {
@@ -151,6 +206,7 @@ internal static class SceneProbe
             SceneDb.Touch(obj, Dirty.Visible);
             Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 1 &&
                     DbFeed.VisibleSlot(0) == slot, "show retained slot");
+            CheckActorVisuals(scene, obj, model, root, quad);
         }
         finally
         {
@@ -179,6 +235,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, actor scale + graft fade, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

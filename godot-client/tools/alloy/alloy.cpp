@@ -35,7 +35,7 @@ struct Client {
  int (*actor)(int, int64_t);
  int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*);
  int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
- int (*actor_pose)(int, int64_t, double, double, double, double);
+ int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
  int (*remove_actor)(int, int64_t);
  int (*play)(int, int64_t, const char*, int, double);
  int (*highlight)(int, int64_t, int, double, double, double);
@@ -197,7 +197,7 @@ Method methods[] = {
  {Op::Actor, "actor", "iu", {"generation", "id"}},
  {Op::Piece, "piece", "iussfisis", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap"}},
  {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
- {Op::ActorPose, "actor_pose", "iuffff", {"generation", "id", "x", "y", "z", "yaw"}},
+ {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::Play, "play", "iusif", {"generation", "id", "clip", "loop", "speed"}},
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
@@ -290,7 +290,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.dye(integers[0], id, integers[2], integers[3], integers[4], integers[5], integers[6],
                    integers[7], integers[8], integers[9], integers[10], integers[11], integers[12]);
    break;
-  case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5]); break;
+  case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
   case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4]); break;
   case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;

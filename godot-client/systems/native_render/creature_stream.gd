@@ -13,7 +13,7 @@ const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Template=preload("res://systems/native_render/model_template.gd")
 const LiveCatalog=preload("res://systems/native_data/resource_catalog.gd")
 const ACTOR_RULES_META:=&"native_actor_stream_rules"
-const MODEL_PLAN_META := &"native_creature_model_plan"
+const MODEL_PLAN_META := Actor.MODEL_PLAN_META
 const ACTOR_RULE_TABLES: Array[String]=[
 	"appearance","racialtypes","gender","phenotype","capart","parts_robe",
 	"tailmodel","wingmodel","cloakmodel","baseitems","parts_chest",

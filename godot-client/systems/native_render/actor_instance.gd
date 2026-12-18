@@ -1,5 +1,6 @@
 extends Node3D
 signal equipment_colour_changed(slot: int,scope: int,rgb: Variant)
+const MODEL_PLAN_META := &"native_creature_model_plan"
 const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
 const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
@@ -62,6 +63,9 @@ var _visual_scale_curve: Dictionary={}
 var _visual_base_scale:=Vector3.ONE
 var _visual_scale:=1.0
 
+func renderer_visual_scale() -> float:
+	return _visual_scale
+
 func sync_creature_visual_scale(input: Variant,world_timer: Variant=null) -> void:
 	if is_same(input,_visual_scale_input):
 		if _visual_scale_curve.is_empty() or int(_visual_scale_curve.kind)==0:return
@@ -123,6 +127,10 @@ static func _earlier_body_anchor(admitted: Array, anchor: String) -> Array[int]:
 	return []
 
 func admitted_pieces(pieces: Array) -> Array:
+	# The unbundled model inputs follow exactly the same attachment decisions
+	# as the actor. Preserve order, including repeated models on distinct parts.
+	var original_plan: Array = get_meta(MODEL_PLAN_META, [])
+	var kept: Array = []
 	var accepted: Array=[]; var anchors: Dictionary={}
 	for index in pieces.size():
 		var piece: Dictionary=pieces[index]
@@ -145,6 +153,8 @@ func admitted_pieces(pieces: Array) -> Array:
 			piece = piece.duplicate()
 			piece.earlier_body_anchor = source
 		accepted.append(piece)
+		if not original_plan.is_empty(): kept.append(original_plan[index])
+	if kept.size() != original_plan.size(): set_meta(MODEL_PLAN_META, kept)
 	return accepted
 func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
 	if rigs!=null or retired or pieces.is_empty(): failure="Native actor owner is unavailable/already used"; return false
