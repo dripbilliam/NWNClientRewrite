@@ -49,7 +49,7 @@ func _ready() -> void:
 	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	image.fill(Color.WHITE)
 	_white = ImageTexture.create_from_image(image)
-	print("Custom world • terrain, placeables and actors • basic diffuse lighting • no effects or shadows yet")
+	print("Custom world • terrain, placeables and actors • area and local light • no effects or shadows yet")
 	RenderingServer.frame_pre_draw.connect(_submit)
 
 func _exit_tree() -> void:
@@ -171,6 +171,20 @@ func _submit() -> void:
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
 	counts.uploads = _uploads.size()
 	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	# Share the client's ordered, faded light data. The world shader reads
+	# only the lighting values. The last 8 bytes per lamp are opaque IDs.
+	var focus = world.get("focus_lighting")
+	var lights := PackedByteArray()
+	if is_instance_valid(focus) and not focus.closed and focus.world == world:
+		lights = focus.cx_particle_lighting()
+	if lights.is_empty():
+		lights.resize(48)
+	if lights.size() < 48 or lights.size() % 48 != 0 or lights.decode_float(44) != float(lights.size() / 48 - 1):
+		_fail("Invalid area light data", _pass)
+		return
+	counts.lights = lights.size() / 48 - 1
+	counts.shadow_sources = int(lights.decode_float(28))
+	frame.lights = lights
 	if _measure:
 		sample_id += 1
 		frame.tag = sample_id

@@ -8,9 +8,41 @@ Select the custom renderer once, at startup. The flag is optional. Leaving it ou
 .\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123 -CustomRenderer
 ```
 
-The command opens the normal client for a local DensePerf server. It does not join automatically. The client uses the existing game camera, controls, 2D UI and session. This first world pass only draws published terrain and placeable meshes. It has basic diffuse lighting, alpha cutouts and blending. Actors, effects, world shadows, fog, accurate lighting and complete material support are still missing from this path. Gameplay and live visibility have not been verified. The separate static preview below exercises the experimental shadow passes.
+The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables and actors, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending and basic diffuse shading. Lighting, shadows, flames, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
+
+## Live DensePerf check
+
+Start the local DensePerf server on port 5123 first. The following two commands open separate self-closing runs on a secondary screen. Each uses the normal menu, loopback browser and installed test wizard. Run them one at a time.
+
+```powershell
+$join = '.\godot-client\join-native.ps1'
+& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -CustomRenderer -Run ('dense-custom-' + [guid]::NewGuid().ToString('N'))
+& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -Run ('dense-godot-' + [guid]::NewGuid().ToString('N'))
+```
+
+The first visit samples 120 frames after loading, clicks the ground, checks server and displayed displacement, then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
+
+The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
+
+## December 18 live lighting checkpoint
+
+Three alternating runs per startup mode completed a walk, trigger crossing, disconnect, rejoin and clean exit on display 2. Each first capture had 128 instances at 1280×800 with the same test wizard. The window was unfocused with VSync off and a 160 FPS limit. These are the medians of the three first-visit means, p95s and p99s, in milliseconds. Each idle sample had 120 frames. The short walks included 73–76 frames in custom mode and 115–119 in Godot. The custom p99 is effectively the slowest walking frame in each run.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 17.65 | 20.24 | 21.51 |
+| Godot idle | 10.92 | 12.36 | 12.76 |
+| Custom walk | 18.98 | 23.77 | 34.62 |
+| Godot walk | 12.02 | 14.26 | 16.86 |
+| Custom walk, CPU preparation | 7.62 | 11.41 | 12.14 |
+| Custom walk, render thread recording | 1.45 | 1.77 | 2.19 |
+| Custom walk, world GPU | 0.216 | 0.223 | 0.227 |
+
+The custom shader consumed the focus lighting owner's area and point-light data. Each capture reported 32 lamps, zero active point shadow sources, 100 terrain tiles, 80 placeables, 40 actors submitted, eight rigid actors outside the camera, one skinned part and 694 draws. It lacks shadow maps and the reference's fire, vegetation, fog and postprocessing. This is a performance diagnosis with different visual coverage. The requested four-shadow comparison is pending.
+
+The custom world timer matched 222 of 225 walking frames by submission ID. The other three were omitted from world timings. The root viewport timers cover UI and composition alone in custom mode (0.29 ms CPU, 0.09 ms GPU) and the world plus UI in Godot (3.45 ms CPU, 4.12 ms GPU). CPU and GPU intervals can overlap. The custom walk was 6.96 ms slower on average. That gap warrants reducing CPU preparation before attributing the slowdown to the engine.
 
 ## Client mesh checks
 
@@ -20,12 +52,15 @@ Run from the repository root with a secondary monitor attached. Each run closes 
 $preview = '.\godot-client\tools\custom-renderer\run.ps1'
 & $preview -Admitted -Options @('--area=dense_a', '--check')
 & $preview -Admitted -Options @('--area=dense_b', '--check')
+& $preview -Admitted -Options @('--area=dense_a', '--check', '--bench=submit')
 & $preview -Admitted -Options @('--area=dense_a', '--client', '--check')
 ```
 
 The fixture loads the local DensePerf module into the client's AreaStream and ObjectStream, supplies test admission records and uses a perspective camera. Each area has 100 tiles and 80 placeables with 3,012 surfaces and 42,748 triangles. The custom pass groups them into 59 draws and reuses all uploaded geometry on the next frame. The test compares pixels after hiding, revoking and restoring placeables, moving the camera, changing the generation and clearing the world. It deliberately submits an unsupported material at the end. A passing test reports the rejected material and verifies that the custom texture was cleared while the viewport's 3D scene stayed disabled.
 
-Both paths show a gap beside the water in the initial camera view. Materials and lighting differ, especially on the braziers and the water. The test counts draws and checks images. It does not establish speed or live gameplay parity.
+The skinning check projects a triangle to known pixels. It moves one weighted bone with a nonidentity bind transform and verifies exact image restoration on retirement. Both paths show a gap beside the water in the initial camera view. Materials and lighting differ, especially on the braziers and the water. The test counts draws and checks images. It does not establish speed or live gameplay parity.
+
+The optional `-Separate` fixture switch exercises the experimental render thread. Godot 4.7.2 logged a RenderingDevice finalization error and two leaked objects at standalone shutdown in both custom and reference runs. Full client trials with the separate thread exited cleanly. Keep that fixture shutdown issue open.
 
 ## Static preview
 

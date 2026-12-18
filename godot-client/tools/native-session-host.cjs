@@ -395,10 +395,20 @@ async function finish(reason){
    // A normal close from the menu can succeed without completing the trial.
    const check=value.dense_renderer_check??null,visits=check?.visits,custom=process.argv.includes('--custom-renderer');
    report.denseRendererCheck=check;
-   const complete=check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const walk=visits?.[0]?.walk;
+   // The first visit issues one 1.5-unit click. Compare settled displacements in world units.
+   const walked=walk?.success===true&&Number.isSafeInteger(walk.frames)&&walk.frames>0&&
+    [walk.server_distance,walk.display_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
+    Math.abs(walk.server_distance-walk.display_distance)<=0.25;
+   const first=visits?.[0],travel=first?.travel;
+   const rendered=visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
+    (!custom||visit.draw?.player===true&&['tiles','placeables','draws','actors','actor_parts'].every(key=>Number.isSafeInteger(visit.draw[key])&&visit.draw[key]>0));
+   const changedArea=travel?.success===true&&travel.connection===first.connection&&
+    [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&
+    travel.epoch>first.epoch&&travel.area_id!==first.area_id&&rendered(travel);
+   const complete=walked&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     check.custom===custom&&(value.custom_renderer===true)===custom&&Array.isArray(visits)&&visits.length===2&&
-    visits.every(visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
-     (!custom||['tiles','placeables','draws'].every(key=>Number.isSafeInteger(visit.draw?.[key])&&visit.draw[key]>0)))&&
+    visits.every(rendered)&&
     visits[0].connection!==visits[1].connection;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||value.protocol_finish_ack!==true||
       value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){

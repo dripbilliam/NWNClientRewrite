@@ -62,7 +62,10 @@ test('DensePerf rejects any other endpoint, missing gating options and mixed mod
 });
 
 function completeTrial(custom=true){
- const visits=[1,2].map(connection=>({connection,disabled_3d:custom,...(custom?{draw:{tiles:100,placeables:80,draws:90}}:{})}));
+ const visits=[1,2].map(connection=>({connection,disabled_3d:custom,...(custom?{draw:{tiles:100,placeables:80,draws:90,actors:49,actor_parts:120,player:true}}:{})}));
+ visits[0].walk={success:true,frames:30,server_distance:1.5,display_distance:1.48};
+ Object.assign(visits[0],{epoch:1,area_id:23});
+ visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
   dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
 }
@@ -74,6 +77,17 @@ function finishTrial(value,{enabled=true,custom=true,...prior}={}){
  runInNewContext(guard[0],{report,value,denseRendererTrial:enabled,nativeScreen:'1',process:{argv:custom?['--custom-renderer']:[]}});
  return report;
 }
+test('DensePerf needs a new area on the same connection before rejoining',()=>{
+ for(const custom of [true,false])for(const change of [
+  v=>delete v.travel,v=>v.travel.success=false,v=>v.travel.connection=2,v=>v.travel.area_id=v.area_id,
+  v=>v.travel.epoch=v.epoch,v=>delete v.epoch,v=>v.travel.disabled_3d=!custom,
+ ]){
+  const value=completeTrial(custom);change(value.dense_renderer_check.visits[0]);
+  assert.equal(finishTrial(value,{custom}).success,false);
+ }
+ const value=completeTrial();value.dense_renderer_check.visits[0].travel.draw.player=false;
+ assert.equal(finishTrial(value).success,false);
+});
 test('DensePerf requires two independent visits with the requested renderer and a clean shutdown',()=>{
  for(const custom of [false,true]){
   const value=completeTrial(custom),report=finishTrial(value,{custom});
@@ -92,8 +106,25 @@ test('DensePerf requires two independent visits with the requested renderer and 
   assert.equal(finishTrial(value).success,false);
  }
 });
-test('a custom world needs positive tile, placeable and draw counts at both captures',()=>{
- for(const i of [0,1])for(const field of ['tiles','placeables','draws'])for(const n of [0,undefined,'1']){
+test('both renderers require a measured first-visit walk with matching server and display distances',()=>{
+ for(const custom of [false,true]){
+  const misplaced=completeTrial(custom),visits=misplaced.dense_renderer_check.visits;
+  visits[1].walk=visits[0].walk;delete visits[0].walk;
+  assert.equal(finishTrial(misplaced,{custom}).success,false);
+  for(const override of [{success:false},{frames:0},{frames:1.5},{frames:'1'},{server_distance:0.2},{display_distance:2},
+   {server_distance:'1.5'},{display_distance:NaN},{server_distance:Infinity},{display_distance:1.24}]){
+   const value=completeTrial(custom);
+   Object.assign(value.dense_renderer_check.visits[0].walk,override);
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+ }
+});
+test('custom captures require the player, actor geometry and positive scene draw counts on both visits',()=>{
+ for(const i of [0,1])for(const player of [false,undefined,1]){
+  const value=completeTrial();value.dense_renderer_check.visits[i].draw.player=player;
+  assert.equal(finishTrial(value).success,false);
+ }
+ for(const i of [0,1])for(const field of ['tiles','placeables','draws','actors','actor_parts'])for(const n of [0,undefined,'1']){
   const value=completeTrial();value.dense_renderer_check.visits[i].draw[field]=n;
   assert.equal(finishTrial(value).success,false);
  }

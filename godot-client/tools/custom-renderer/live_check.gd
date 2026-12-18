@@ -3,6 +3,29 @@ extends Node
 ## object source, synthetic world snapshots, custom login or network commands.
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
+const DRAIN_FRAMES := 6
+
+class FrameSamples extends RefCounted:
+	var wall_us: Array[int] = []
+	var submit_us: Array[int] = []
+	var tags: Array[int] = []
+	var reused_frames := 0
+	var viewport_cpu_us: Array[int] = []
+	var viewport_gpu_us: Array[int] = []
+
+	# Never stall the scene thread for a rendering-server query. Late replies
+	# belong to this window only, even if loading has since interrupted it.
+	func read_viewport(rid: RID, _keep_alive: RefCounted) -> void:
+		var cpu := RenderingServer.viewport_get_measured_render_time_cpu(rid)
+		var gpu := RenderingServer.viewport_get_measured_render_time_gpu(rid)
+		_receive.call_deferred(cpu, gpu)
+
+	func _receive(cpu_ms: float, gpu_ms: float) -> void:
+		if cpu_ms > 0.0 and is_finite(cpu_ms):
+			viewport_cpu_us.append(roundi(cpu_ms * 1000.0))
+		if gpu_ms > 0.0 and is_finite(gpu_ms):
+			viewport_gpu_us.append(roundi(gpu_ms * 1000.0))
+
 var session
 var step := ""
 var deadline := 0
@@ -14,9 +37,10 @@ var previous_connection := -1
 var visit_number := 0
 var ready_at := 0
 var last_tick := 0
-var frame_us: Array[int] = []
-var submit_us: Array[int] = []
-var reused_frames := 0
+var warmup_frames := 0
+var idle_scope := {}
+var idle := FrameSamples.new()
+var viewport_rid := RID()
 var filter_connection := -1
 var profile_submitted := false
 
@@ -29,11 +53,21 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless" or result.screen == DisplayServer.get_primary_screen():
 		_fail("Secondary display required")
 		return
+	if not OS.get_cmdline_user_args().has("--dense-renderer-check"):
+		_fail("Dense renderer trial required")
+		return
+	viewport_rid = session.root.get_viewport_rid()
 	_advance("main menu")
+
+func _exit_tree() -> void:
+	if viewport_rid.is_valid():
+		RenderingServer.viewport_set_measure_render_time(viewport_rid, false)
 
 func _advance(next: String, seconds := 45) -> void:
 	if next == "main menu":
 		visit_number += 1
+	if next == "enter world":
+		_reset_idle()
 	step = next
 	changed_at = Time.get_ticks_msec()
 	deadline = changed_at + seconds * 1000
@@ -56,10 +90,74 @@ func _fail(reason: String) -> void:
 	_record()
 	session.fail("DensePerf client check • " + step + " • " + reason)
 
+func _reset_idle() -> void:
+	ready_at = 0
+	last_tick = 0
+	warmup_frames = 0
+	idle_scope = {}
+	idle = FrameSamples.new()
+
+func _world_ready(world) -> bool:
+	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch or not world.ready_for_control():
+		return false
+	if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input():
+		return false
+	if custom:
+		var renderer = session._custom_renderer
+		if not renderer.screen.texture is Texture2DRD or renderer.counts.get("tiles", 0) == 0 or renderer.counts.get("placeables", 0) == 0:
+			return false
+	return world.object_visuals_complete() and world.terrain.done
+
+func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
+	samples.wall_us.append(wall_us)
+	RenderingServer.call_on_render_thread(samples.read_viewport.bind(viewport_rid, samples))
+	if custom:
+		var renderer = session._custom_renderer
+		var tag: int = renderer.sample_id
+		if tag > 0 and (samples.tags.is_empty() or samples.tags.back() != tag):
+			samples.tags.append(tag)
+			samples.submit_us.append(renderer.prepare_usec)
+		if renderer.counts.get("reused", false):
+			samples.reused_frames += 1
+
+func _summarize(target: Dictionary, samples: FrameSamples) -> void:
+	target.frames = samples.wall_us.size()
+	if not samples.wall_us.is_empty():
+		target.wall_ms = _timing(samples.wall_us)
+	# Viewport readings can lag. They include the world in the reference
+	# renderer and only composition + UI in the custom renderer.
+	target.viewport_scope = "composition + UI" if custom else "Godot world + UI"
+	target.viewport_cpu_samples = samples.viewport_cpu_us.size()
+	target.viewport_gpu_samples = samples.viewport_gpu_us.size()
+	if not samples.viewport_cpu_us.is_empty():
+		target.viewport_cpu_ms = _timing(samples.viewport_cpu_us)
+	if not samples.viewport_gpu_us.is_empty():
+		target.viewport_gpu_ms = _timing(samples.viewport_gpu_us)
+	if not custom:
+		return
+	target.reused_frames = samples.reused_frames
+	target.world_submissions = samples.tags.size()
+	if not samples.submit_us.is_empty():
+		target.prepare_ms = _timing(samples.submit_us)
+	var world_cpu_us: Array[int] = []
+	var world_gpu_us: Array[int] = []
+	var timing: Dictionary = session._custom_renderer.timing
+	for tag in samples.tags:
+		if timing.has(tag):
+			var pair: Array = timing[tag]
+			world_cpu_us.append(pair[0])
+			world_gpu_us.append(pair[1])
+	target.world_samples = world_cpu_us.size()
+	if not world_cpu_us.is_empty():
+		target.world_cpu_ms = _timing(world_cpu_us)
+		target.world_gpu_ms = _timing(world_gpu_us)
+
 func _process(_delta: float) -> void:
 	if session.closing:
 		return
 	if Time.get_ticks_msec() >= deadline:
+		if custom and is_instance_valid(session._custom_renderer):
+			result.last_draw = session._custom_renderer.counts.duplicate()
 		_fail("Timed out")
 		return
 	if session.root.current_screen == DisplayServer.get_primary_screen():
@@ -130,31 +228,31 @@ func _process(_delta: float) -> void:
 				_fail("Reused the previous connection")
 				return
 			previous_connection = lobby.connection
-			_advance("enter world", 90)
+			_advance("enter world", 45)
 			lobby.choose_native(CHARACTER, true)
 		"enter world":
 			var world = session.world
-			if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch or not world.ready_for_control():
+			if not _world_ready(world):
+				if not idle_scope.is_empty():
+					_reset_idle()
 				return
-			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input():
-				return
-			if custom:
-				var renderer = session._custom_renderer
-				if not renderer.screen.texture is Texture2DRD or renderer.counts.get("tiles", 0) == 0 or renderer.counts.get("placeables", 0) == 0:
-					return
+			if not idle_scope.is_empty() and (world.get_instance_id() != idle_scope.instance_id or not _same_visit(world, idle_scope)):
+				_reset_idle()
 			if ready_at == 0:
+				idle_scope = {"connection": session.session_connection, "epoch": session.epoch,
+					"area_id": world.area_id, "instance_id": world.get_instance_id()}
+				RenderingServer.viewport_set_measure_render_time(viewport_rid, true)
+				if custom:
+					print("DENSE_RENDER • initial draw • ", session._custom_renderer.counts)
 				ready_at = Time.get_ticks_msec()
-			if Time.get_ticks_msec() - ready_at < 1500:
+			warmup_frames += 1
+			if Time.get_ticks_msec() - ready_at < 1500 or warmup_frames <= DRAIN_FRAMES:
 				return
 			var tick := Time.get_ticks_usec()
 			if last_tick > 0:
-				frame_us.append(tick - last_tick)
-				if custom:
-					submit_us.append(session._custom_renderer.prepare_usec)
-					if session._custom_renderer.counts.get("reused", false):
-						reused_frames += 1
+				_sample_frame(idle, tick - last_tick)
 			last_tick = tick
-			if frame_us.size() < 120:
+			if idle.wall_us.size() < 120:
 				return
 			_advance("capture")
 			_capture(world)
@@ -172,11 +270,6 @@ func _process(_delta: float) -> void:
 				_fail("A retired world is still visible")
 				return
 			if result.visits.size() < 2:
-				ready_at = 0
-				last_tick = 0
-				frame_us.clear()
-				submit_us.clear()
-				reused_frames = 0
 				_advance("main menu")
 				return
 			result.success = true
@@ -187,10 +280,18 @@ func _process(_delta: float) -> void:
 			session.shutdown()
 
 func _capture(world) -> void:
-	await RenderingServer.frame_post_draw
-	if not is_instance_valid(world) or world != session.world or world.generation != session.epoch or session.root.disable_3d != custom:
-		_fail("World or renderer changed before capture")
-		return
+	# Drain deferred viewport observations and tagged GPU timestamps without
+	# admitting these extra frames to the sample.
+	for i in DRAIN_FRAMES:
+		await RenderingServer.frame_post_draw
+		if session.closing:
+			return
+		if not _same_visit(world, idle_scope) or session.root.disable_3d != custom:
+			_fail("World or renderer changed before capture")
+			return
+		if not _world_ready(world):
+			_advance("enter world")
+			return
 	var image: Image = session.root.get_texture().get_image()
 	var suffix := ".world.png" if result.visits.is_empty() else ".rejoined.png"
 	if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + suffix) != OK:
@@ -199,14 +300,11 @@ func _capture(world) -> void:
 	var visit := {"connection": session.session_connection, "epoch": session.epoch, "area_id": world.area_id,
 		"width": image.get_width(), "height": image.get_height(), "disabled_3d": session.root.disable_3d,
 		"instances": world.instances.size(), "terrain": world.terrain.instances.size()}
-	visit.frames = frame_us.size()
-	visit.wall_ms = _timing(frame_us)
+	_summarize(visit, idle)
 	visit.max_fps = Engine.max_fps
 	visit.vsync = DisplayServer.window_get_vsync_mode()
 	visit.focused = session.root.has_focus()
 	if custom:
-		visit.reused_frames = reused_frames
-		visit.prepare_ms = _timing(submit_us)
 		var renderer = session._custom_renderer
 		if not renderer.screen.is_visible_in_tree() or not renderer.screen.texture is Texture2DRD or not renderer.screen.texture.texture_rd_rid.is_valid():
 			_fail("Custom world is missing a presented GPU texture")
@@ -219,8 +317,69 @@ func _capture(world) -> void:
 		await _walk(world, visit)
 		if session.closing or not visit.get("walk", {}).get("success", false):
 			return
+		_advance("area transition", 60)
+		await _travel(visit)
+		if session.closing or not visit.get("travel", {}).get("success", false):
+			return
 	_advance("disconnect")
 	session.render_menu.open(true)
+
+func _travel(visit: Dictionary) -> void:
+	# The stock DensePerf module has one linked trigger in each area. Prefer
+	# the registered trigger click. Walking into its footprint also uses
+	# normal client input if the trigger has not yet entered replication.
+	var previous_texture := 0
+	if custom:
+		previous_texture = session._custom_renderer.screen.texture.get_instance_id()
+	var hit := {"double_click": true, "position": Vector3(50, 0, -20)}
+	if is_instance_valid(session.transition_targets):
+		for id in session.transition_targets.objects:
+			var entity: Dictionary = session.registry.entities.get(id, {})
+			if int(entity.get("type", -1)) == 7 and entity.get("destination") is Array:
+				hit = {"double_click": true, "id": id, "entity": entity}
+				break
+	if not session.world_action(hit):
+		_fail("Area transition click rejected")
+		return
+	visit.travel = {"success": false, "trigger": hit.has("id")}
+	_record()
+	while not session.closing:
+		await get_tree().process_frame
+		if session.closing:
+			return
+		if session.session_connection != visit.connection:
+			_fail("Lost the connection during travel")
+			return
+		var next = session.world
+		if session.epoch <= visit.epoch or not is_instance_valid(next) or next.retiring or next.closed \
+				or next.generation != session.epoch or next.area_id == visit.area_id:
+			continue
+		if not next.ready_for_control() or not next.object_visuals_complete() or not next.terrain.done:
+			continue
+		if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input():
+			continue
+		if custom:
+			var renderer = session._custom_renderer
+			if not renderer.screen.texture is Texture2DRD or renderer.screen.texture.get_instance_id() == previous_texture \
+					or not renderer.counts.get("player", false) or renderer.counts.get("tiles", 0) == 0 or renderer.counts.get("placeables", 0) == 0:
+				continue
+			visit.travel.draw = renderer.counts.duplicate()
+		var next_id: int = next.area_id
+		await RenderingServer.frame_post_draw
+		if session.closing:
+			return
+		if not is_instance_valid(next) or next != session.world or next.area_id != next_id or session.root.disable_3d != custom:
+			_fail("World changed during area capture")
+			return
+		var image: Image = session.root.get_texture().get_image()
+		if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + ".travel.png") != OK:
+			_fail("Area capture failed")
+			return
+		visit.travel.merge({"success": true, "connection": session.session_connection, "area_id": next_id,
+			"epoch": session.epoch, "disabled_3d": session.root.disable_3d, "instances": next.instances.size()}, true)
+		_record()
+		print("DENSE_RENDER • area transition • ", visit.travel)
+		return
 
 func _same_visit(world, visit: Dictionary) -> bool:
 	return is_instance_valid(world) and world == session.world and not world.closed and not world.retiring \
@@ -229,9 +388,10 @@ func _same_visit(world, visit: Dictionary) -> bool:
 
 func _walk(world, visit: Dictionary) -> void:
 	# Leave the idle screenshot and file write outside the movement sample.
-	await get_tree().process_frame
-	if session.closing:
-		return
+	for i in DRAIN_FRAMES:
+		await get_tree().process_frame
+		if session.closing:
+			return
 	var initial: Dictionary = session.keyboard_context()
 	if not _same_visit(world, visit) or initial.is_empty() or not world.instances.has(initial.id):
 		_fail("No current controlled actor for the walk")
@@ -248,8 +408,7 @@ func _walk(world, visit: Dictionary) -> void:
 			or int(session.report.get("pointer_commands", 0)) != commands + 1:
 		_fail("Ground click was not dispatched in the captured world")
 		return
-	var moving_us: Array[int] = []
-	var moving_submit_us: Array[int] = []
+	var moving := FrameSamples.new()
 	var started := Time.get_ticks_usec()
 	var last_motion := started
 	var prior := origin
@@ -267,9 +426,7 @@ func _walk(world, visit: Dictionary) -> void:
 		if Vector2(pose.x - prior.x, pose.z - prior.z).length_squared() > 0.00000001:
 			last_motion = tick
 			if prior_tick > 0:
-				moving_us.append(tick - prior_tick)
-				if custom:
-					moving_submit_us.append(session._custom_renderer.prepare_usec)
+				_sample_frame(moving, tick - prior_tick)
 		prior = pose
 		prior_tick = tick
 		if tick - started < 2000000 or tick - last_motion < 300000:
@@ -282,12 +439,16 @@ func _walk(world, visit: Dictionary) -> void:
 		if server_distance >= 2.0 or display_distance >= 2.0:
 			_fail("Unexpected displacement after short ground click")
 			return
+		for i in DRAIN_FRAMES:
+			await get_tree().process_frame
+			if session.closing:
+				return
+			if not _same_visit(world, visit):
+				_fail("World changed before walk timing completed")
+				return
 		var walk := {"success": true, "requested_distance": 1.5, "server_distance": server_distance,
-			"display_distance": display_distance, "frames": moving_us.size()}
-		if not moving_us.is_empty():
-			walk.wall_ms = _timing(moving_us)
-		if not moving_submit_us.is_empty():
-			walk.prepare_ms = _timing(moving_submit_us)
+			"display_distance": display_distance}
+		_summarize(walk, moving)
 		visit.walk = walk
 		print("DENSE_RENDER • walk • ", walk)
 		return

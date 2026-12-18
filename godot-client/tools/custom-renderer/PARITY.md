@@ -12,7 +12,9 @@ The standalone preview draws original terrain, cached directional shadows and fo
 
 Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are usable objects shown in a frozen pose. Local light emission, particles, animation, interaction, nonzero rotations and live visibility still need coverage.
 
-The regular launcher accepts `-CustomRenderer` for the session. Both startup choices passed the main menu check on the secondary display. The custom world pass consumes the current camera and published terrain and placeable instances. It has been tested with client streams and simulated admission records. Its lighting remains approximate, and the preview shadow passes have yet to be connected. A normal server join, area changes, disconnect and rejoin remain unverified.
+The regular launcher accepts `-CustomRenderer` for the session. On December 18 the live custom trial used the menu, joined the stock local DensePerf module, walked 1.49 units, activated the registered travel trigger, rendered the second area on the same connection and rejoined through the menu. Both areas reported 100 terrain tiles, 80 placeables and the controlled player with viewport 3D disabled. In the first visit 41 of 48 actors were submitted and seven were outside the camera. The second area received a new render target. Disconnect returned to the menu, retired the texture and left zero workers on final exit.
+
+The GPU pose test covers a synthetic four-weight skin, movement and retirement. Live screenshots show the player and surrounding creatures. Equipment changes, attachment accuracy across poses, palette and material fidelity, shadows, hidden creature transitions and interactions still need direct comparisons. The standalone preview's shadow passes have yet to be connected to the live path.
 
 ## Coverage to verify
 
@@ -21,6 +23,8 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Draw the 80 offline DensePerf placeables, verify their poses and caster counts against the client, and check visible geometry and shadow contributions in each path.
 - [x] Select custom rendering at normal client startup and verify the main menu opens and closes with each selection.
 - [x] Check custom rendering from real client meshes in a local fixture. Verify camera response, hidden and stale placeables, world retirement and explicit material failure with viewport 3D disabled.
+- [x] Draw live actors and verify a weighted GPU bone pose against expected pixels.
+- [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.
 - [ ] Render characters, equipment, attachments, animation and moving shadow casters.

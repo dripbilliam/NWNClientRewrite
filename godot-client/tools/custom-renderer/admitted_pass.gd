@@ -8,6 +8,9 @@ layout(location=2) in vec2 uv;
 layout(location=0) out vec2 texcoord;
 layout(location=1) out vec4 tint;
 layout(location=2) flat out uint alpha_mode;
+layout(location=3) out vec3 world_position;
+layout(location=4) out vec3 world_normal;
+layout(location=5) out vec3 diffuse_color;
 layout(set=1,binding=0,std430) readonly buffer Poses { vec4 rows[]; };
 struct Skin { uvec4 slots; vec4 weights; };
 layout(set=2,binding=0,std430) readonly buffer SkinData { Skin skin[]; };
@@ -33,6 +36,9 @@ void main() {
     vec3 n = normalize(inverse(mat3(x.xyz, y.xyz, z.xyz)) * local_normal);
     float fill = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 1.0, 0.3))), 0.0);
     tint = vec4(diffuse.rgb * fill, diffuse.a);
+    world_position = world;
+    world_normal = n;
+    diffuse_color = diffuse.rgb;
     alpha_mode = batch.y;
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
@@ -45,10 +51,41 @@ layout(set=0,binding=0) uniform sampler2D albedo;
 layout(location=0) in vec2 texcoord;
 layout(location=1) in vec4 tint;
 layout(location=2) flat in uint alpha_mode;
+layout(location=3) in vec3 world_position;
+layout(location=4) in vec3 world_normal;
+layout(location=5) in vec3 diffuse_color;
+struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
+layout(set=3,binding=0,std430) readonly buffer Lighting {
+    vec4 ambient;
+    vec4 sun_color;
+    vec4 sun_count;
+    Lamp lamps[];
+};
 layout(location=0) out vec4 color;
+vec3 illumination(vec3 n) {
+    vec3 light = ambient.xyz + sun_color.xyz * max(dot(n, sun_count.xyz), 0.0);
+    for (uint i = 0u; i < uint(sun_count.w); ++i) {
+        vec4 source = lamps[i].position_range;
+        vec3 toward = source.xyz - world_position;
+        float d2 = dot(toward, toward);
+        if (d2 >= source.w * source.w) continue;
+        float q = d2 / (source.w * source.w);
+        vec2 curve = lamps[i].curve;
+        float attenuation = (1.0 - q) / (curve.x + curve.y * q);
+        vec4 rgb = lamps[i].rgb_ambient;
+        float cosine = max(dot(n, toward) * inversesqrt(max(1e-8, d2)), 0.0);
+        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? 1.0 : cosine);
+    }
+    return max(light, vec3(0.0));
+}
 void main() {
-    vec4 pixel = texture(albedo, texcoord) * tint;
+    vec4 texel = texture(albedo, texcoord);
+    vec4 pixel = texel * tint;
     if (alpha_mode == 2u && pixel.a <= 0.2) discard;
+    if (ambient.w > 0.5) {
+        vec3 linear_light = illumination(normalize(world_normal));
+        pixel.rgb = texel.rgb * diffuse_color * pow(linear_light, vec3(1.0 / 2.2));
+    }
     color = vec4(pixel.rgb, alpha_mode == 1u ? pixel.a : 1.0);
 }
 """
@@ -73,6 +110,7 @@ class Stream:
 	var capacity := 0
 
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
+var _lighting := Stream.new()
 var _sets := {}
 var _failed := false
 var _marker := "custom_world_%d_" % get_instance_id()
@@ -199,7 +237,7 @@ func _bind_texture(texture: Texture2D) -> RID:
 		_sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
 	return _sets[handle]
 
-func _update_instances(stream: Stream, data: PackedByteArray) -> bool:
+func _update_storage(stream: Stream, data: PackedByteArray, set_index: int) -> bool:
 	if data.size() > stream.capacity:
 		if stream.storage.is_valid():
 			_rd.free_rid(stream.storage)
@@ -211,7 +249,7 @@ func _update_instances(stream: Stream, data: PackedByteArray) -> bool:
 		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 		binding.binding = 0
 		binding.add_id(stream.storage)
-		stream.instances = _rd.uniform_set_create([binding], _shader, 1)
+		stream.instances = _rd.uniform_set_create([binding], _shader, set_index)
 	return stream.instances.is_valid() and _rd.buffer_update(stream.storage, 0, data.size(), data) == OK
 
 func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
@@ -258,12 +296,14 @@ func _render(frame: Dictionary) -> String:
 	for id in frame.uploads:
 		if not _upload(id, frame.uploads[id]):
 			return "Mesh upload failed"
+	if not _update_storage(_lighting, frame.lights, 3):
+		return "Light upload failed"
 	for index in frame.updates:
 		var update: Dictionary = frame.updates[index]
 		var stream := _streams[index]
 		if update.has("batches"):
 			stream.batches = update.batches
-		if not stream.batches.is_empty() and not _update_instances(stream, update.poses):
+		if not stream.batches.is_empty() and not _update_storage(stream, update.poses, 1):
 			return "Instance upload failed"
 	for stream in _streams:
 		for batch in stream.batches:
@@ -283,6 +323,7 @@ func _render(frame: Dictionary) -> String:
 					continue
 				if not bound:
 					_rd.draw_list_bind_render_pipeline(draw_list, _transparent if blend else _pipeline)
+					_rd.draw_list_bind_uniform_set(draw_list, _lighting.instances, 3)
 					bound = true
 				if not have_instances:
 					_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
@@ -304,6 +345,8 @@ func _render(frame: Dictionary) -> String:
 	return ""
 
 func release() -> void:
+	if _lighting.storage.is_valid():
+		_rd.free_rid(_lighting.storage)
 	for stream in _streams:
 		if stream.storage.is_valid():
 			_rd.free_rid(stream.storage)
