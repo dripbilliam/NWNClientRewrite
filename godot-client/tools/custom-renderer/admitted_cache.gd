@@ -67,11 +67,13 @@ class Surface:
 			if not godot_surface:
 				read_lighting()
 
+	func read_emission() -> Vector3:
+		var value: Variant = native.get_shader_parameter(&"native_emission")
+		return value if value is Vector3 else Vector3.ZERO
+
 	func read_lighting() -> bool:
 		var next_ambient := native.ambient_color
-		# Hover can publish this parameter without changing the emission property.
-		var value: Variant = native.get_shader_parameter(&"native_emission") if native.emission_enabled else null
-		var next_emission: Vector3 = value if value is Vector3 else Vector3.ZERO
+		var next_emission := read_emission() if poll_emission else Vector3.ZERO
 		# An ordinary reflection mask lives in the existing diffuse texture.
 		# Named environments and mapped normals need additional bindings.
 		var standard := native.standard_specular and native._stock_normal.is_empty() and not native.named_reflection()
@@ -92,6 +94,7 @@ var _valid := false
 var native_materials := 0
 var standard_materials := 0
 var anisotropic_materials := 0
+var emission_readers := 0
 var _lighting := PackedFloat32Array()
 var _light_changes: Array[Surface] = []
 var draws := 0
@@ -151,12 +154,21 @@ func materials_match(can_tint := false) -> bool:
 		var texture: Texture2D
 		var transparency: int
 		if native != null:
-			if not surface.poll_emission and surface.revision == native.surface_revision:
+			if surface.revision == native.surface_revision:
+				# Uniform-only writes can change emission without changing
+				# the sampler, texture, tint or any other surface property.
+				if surface.poll_emission and not surface.godot_surface:
+					var emission := surface.read_emission()
+					if emission != surface.emission:
+						surface.emission = emission
+						_light_changes.append(surface)
 				continue
 			if surface.sampling != Sampling.policy(native, native.albedo_texture):
 				miss = "sampler"
 				return false
 			color = native.albedo_color
+			if not surface.godot_surface:
+				emission_readers += int(native.emission_enabled) - int(surface.poll_emission)
 			surface.poll_emission = native.emission_enabled
 			if native.uses_godot_surface() != surface.godot_surface:
 				miss = "shader"
@@ -192,17 +204,22 @@ func materials_match(can_tint := false) -> bool:
 
 # Test-only check against the values behind the revision, after preparation.
 func verify_materials() -> bool:
+	var readers := 0
 	for surface in _materials:
 		var native := surface.native
 		if surface.sampling != Sampling.policy(surface.material, surface.texture):
 			return false
 		if native == null:
 			continue
+		if surface.poll_emission and not surface.godot_surface:
+			readers += 1
+			if surface.read_emission() != surface.emission:
+				return false
 		if surface.revision != native.surface_revision or surface.color != native.albedo_color \
 				or surface.poll_emission != native.emission_enabled or surface.texture != native.albedo_texture \
 				or surface.transparency != native.transparency or surface.godot_surface != native.uses_godot_surface():
 			return false
-	return true
+	return readers == emission_readers
 
 func track_tint(material: Material, offset: int, opacity: float, mode: int) -> void:
 	if material != null:
@@ -284,6 +301,7 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 	native_materials = 0
 	standard_materials = 0
 	anisotropic_materials = 0
+	emission_readers = 0
 	_light_changes.clear()
 	_lighting.clear()
 	_changed.clear()
@@ -332,6 +350,7 @@ func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> 
 func _register(surface: Surface) -> void:
 	if surface.native != null and not surface.godot_surface:
 		native_materials += 1
+		emission_readers += int(surface.poll_emission)
 		standard_materials += int(surface.quality > 0)
 	anisotropic_materials += int(Sampling.anisotropic(surface.sampling))
 	_materials.append(surface)

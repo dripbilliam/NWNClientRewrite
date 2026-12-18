@@ -241,6 +241,9 @@ func _submit() -> void:
 	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
 	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials
 	counts.actor_rebuilds = actor_rebuilds
+	if _measure:
+		counts.actor_materials = _actor_cache._materials.size()
+		counts.actor_emission_readers = _actor_cache.emission_readers
 	counts.visibility_updates = visibility_updates
 	collect_usec = Time.get_ticks_usec() - started
 	if not _error.is_empty():

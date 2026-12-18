@@ -262,8 +262,11 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		error = await _check(camera, "emission", Color.RED)
 	if error.is_empty():
 		# A uniform-only edit while emission remains enabled must be observed.
+		var revision := material.surface_revision
 		material.set_shader_parameter(&"native_emission", Vector3.UP)
 		error = await _check(camera, "actor uniform", Color.GREEN)
+		if error.is_empty() and (material.surface_revision != revision or renderer._actor_cache.emission_readers != 1):
+			error = "Expected one enabled uniform reader and an unchanged material revision"
 	if error.is_empty():
 		error = await _standard(camera, light, material)
 	if error.is_empty() and renderer.actor_rebuilds != rebuilds:
@@ -281,6 +284,8 @@ static func run(world, renderer, camera: Camera3D) -> String:
 	if error.is_empty():
 		material.emission_enabled = false
 		error = await _check(camera, "disabled", Color.BLACK)
+		if error.is_empty() and renderer._prop_cache.emission_readers != 0:
+			error = "Disabled prop emission still requested uniform reads"
 	if error.is_empty():
 		material.ambient_color = Vector3.ONE
 		var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
