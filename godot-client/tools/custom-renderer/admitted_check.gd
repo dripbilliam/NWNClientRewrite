@@ -39,6 +39,7 @@ class FixtureWorld:
 			desired[id] = {"key": str(id), "object": object}
 
 var epoch := 1
+var environment: RefCounted
 var closing := false
 var world: FixtureWorld
 var camera: Camera3D
@@ -65,6 +66,16 @@ func _run() -> void:
 	var catalog := Catalog.new()
 	if not catalog.mount_install(str(args.get("install", install))) or not catalog.mount_erf(str(args.get("module", module)), 4000000):
 		_fail(catalog.failure)
+		return
+	if OS.get_cmdline_user_args().has("--stream-joins"):
+		world = FixtureWorld.new()
+		root.add_child(world)
+		var check := preload("res://tools/custom-renderer/stream_join_check.gd").new()
+		var issue: String = await check.run(self, catalog, area, str(args.get("png", "")))
+		if issue.is_empty():
+			quit()
+		else:
+			_fail(issue)
 		return
 	var props := Placeables.new()
 	var error := props.read_area(catalog.fork(), area)

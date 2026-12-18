@@ -689,6 +689,27 @@ The custom shader consumed the focus lighting owner's area and point-light data.
 
 The custom world timer matched 222 of 225 walking frames by submission ID. The other three were omitted from world timings. The root viewport timers cover UI and composition alone in custom mode (0.29 ms CPU, 0.09 ms GPU) and the world plus UI in Godot (3.45 ms CPU, 4.12 ms GPU). CPU and GPU intervals can overlap. The custom walk was 6.96 ms slower on average. That gap warrants reducing CPU preparation before attributing the slowdown to the engine.
 
+## December 18 DensePerf stream gaps
+
+The black wedges at stream ends are exposed background. Both areas use 100 copies of rural tile 50 (`ttr01_g01_01`) with orientation equal to the tile index modulo four. Every second internal column boundary pairs a stream mouth with a flat edge, for 40 mismatches per area. The water is one unit below the grass. Both live clients show the same visible gap near two braziers.
+
+The terrain-only test aims the camera at (40, 0, −45) at 960 × 720. It counts pixels that follow both black and magenta clear colors. It then changes only the in-memory rotations, alternating rows of 0/1 and 2/3 quarter turns to pair the streams while retaining 25 tiles of each rotation. Finally it restores the original transforms and compares the image bytes. The server, module, live clients and timed workload retain the original layout.
+
+| Renderer | Areas | Original | Joined | Restored |
+| --- | --- | --- | --- | --- |
+| Custom | Each of dense_a and dense_b | 9,950 | 0 | 9,950 |
+| Godot | Each of dense_a and dense_b | 9,949 | 0 | 9,949 |
+
+Run these commands from the repository root. Add `--png=<absolute path>.png` to either options array to save separate `.authored.png` and `.joined.png` captures.
+
+```powershell
+$run = '.\godot-client\tools\custom-renderer\run.ps1'
+foreach ($area in 'dense_a','dense_b') {
+    & $run -Admitted -Options @('--check','--stream-joins',"--area=$area")
+    & $run -Admitted -Options @('--check','--stream-joins',"--area=$area",'--client')
+}
+```
+
 ## Client mesh checks
 
 Run from the repository root with a secondary monitor attached. Each run closes itself. The last command is a separate Godot reference capture.

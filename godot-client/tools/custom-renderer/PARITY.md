@@ -46,6 +46,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Compare overlapping props under tint, blend and cutout changes against full reconstruction with four shadowed lights. Check that a tint-only change leaves the scenery shadow maps intact.
 - [ ] Exercise live door opening, transition hover, ground item pickup, equipment updates and alternate selection styles.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
+- [x] Confirm exposed background at the authored DensePerf stream joins on both clients. Reorient the same tiles in memory and verify zero exposed pixels in the test view, then restore the original image.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.
 - [ ] Render characters, equipment, attachments, animation and moving shadow casters.
 - [ ] Match lighting, shadow selection, environment, effects, particles and postprocessing.
