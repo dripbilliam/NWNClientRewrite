@@ -3,6 +3,7 @@ extends RefCounted
 ## Camera exclusion alone leaves a rigid actor's pose slots resident.
 
 const Native = preload("res://systems/native_render/native_model_material.gd")
+const Sampling = preload("res://tools/custom-renderer/admitted_sampling.gd")
 
 class Part:
 	var node: MeshInstance3D
@@ -45,6 +46,7 @@ class Surface:
 	var poll_emission := false
 	var color: Color
 	var texture: Texture2D
+	var sampling: int
 	var transparency: int
 	var offsets := PackedInt32Array()
 	var opacity := PackedFloat32Array()
@@ -55,6 +57,7 @@ class Surface:
 		material = source
 		color = source.get("albedo_color")
 		texture = source.get("albedo_texture")
+		sampling = Sampling.policy(source, texture)
 		transparency = source.get("transparency")
 		native = source as Native
 		if native != null:
@@ -88,6 +91,7 @@ var _changed: Array[Surface] = []
 var _valid := false
 var native_materials := 0
 var standard_materials := 0
+var anisotropic_materials := 0
 var _lighting := PackedFloat32Array()
 var _light_changes: Array[Surface] = []
 var draws := 0
@@ -149,6 +153,9 @@ func materials_match(can_tint := false) -> bool:
 		if native != null:
 			if not surface.poll_emission and surface.revision == native.surface_revision:
 				continue
+			if surface.sampling != Sampling.policy(native, native.albedo_texture):
+				miss = "sampler"
+				return false
 			color = native.albedo_color
 			surface.poll_emission = native.emission_enabled
 			if native.uses_godot_surface() != surface.godot_surface:
@@ -165,6 +172,9 @@ func materials_match(can_tint := false) -> bool:
 			color = surface.material.get("albedo_color")
 			transparency = surface.material.get("transparency")
 			texture = surface.material.get("albedo_texture")
+			if surface.sampling != Sampling.policy(surface.material, texture):
+				miss = "sampler"
+				return false
 		if color != surface.color or transparency != surface.transparency:
 			if not can_tint or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
 					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
@@ -184,6 +194,8 @@ func materials_match(can_tint := false) -> bool:
 func verify_materials() -> bool:
 	for surface in _materials:
 		var native := surface.native
+		if surface.sampling != Sampling.policy(surface.material, surface.texture):
+			return false
 		if native == null:
 			continue
 		if surface.revision != native.surface_revision or surface.color != native.albedo_color \
@@ -271,6 +283,7 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 	_materials.clear()
 	native_materials = 0
 	standard_materials = 0
+	anisotropic_materials = 0
 	_light_changes.clear()
 	_lighting.clear()
 	_changed.clear()
@@ -287,10 +300,7 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 				var surface := survivor.surface
 				surface.used = 0
 				_tints[survivor.override] = surface
-				_materials.append(surface)
-				if surface.native != null and not surface.godot_surface:
-					native_materials += 1
-					standard_materials += int(surface.quality > 0)
+				_register(surface)
 				continue
 		else:
 			if _parts[i] == null:
@@ -316,8 +326,15 @@ func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> 
 	else:
 		# Reuse the slot arrays. Only freshly registered destinations are live.
 		surface.used = 0
+	_register(surface)
+	_tints[material] = surface
+
+func _register(surface: Surface) -> void:
 	if surface.native != null and not surface.godot_surface:
 		native_materials += 1
 		standard_materials += int(surface.quality > 0)
+	anisotropic_materials += int(Sampling.anisotropic(surface.sampling))
 	_materials.append(surface)
-	_tints[material] = surface
+
+func sampling_for(material: Material) -> int:
+	return _tints[material].sampling if material != null else Sampling.DEFAULT

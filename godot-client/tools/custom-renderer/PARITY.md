@@ -42,6 +42,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Check independent ambient, diffuse and emissive colors in a mixed draw. Exercise stationary prop uniform changes, fast opacity writes, texture swaps, direct highlights and flat and cube scene reflections in the GPU fixture.
 - [x] Verify full and partial scene reflection masks, opacity changes and mask removal against expected fixture pixels.
 - [x] Verify quality 1 vertex and quality 2 fragment reflection coordinates, footprint-based mip bias and a filter change on the same scene texture against the two area fixtures.
+- [x] Compare oblique albedo detail, mip bias and live filter and addressing changes with Godot on two shared panels. Verify a stationary off-camera masked caster refreshes on a sampler change.
 - [ ] Verify mapped materials, reflection masks, named environment maps, anisotropic sampling, water, weather and HDR against the Godot reference.
 - [x] Compare overlapping props under tint, blend and cutout changes against full reconstruction with four shadowed lights. Check that a tint-only change leaves the scenery shadow maps intact.
 - [ ] Exercise live door opening, transition hover, ground item pickup, equipment updates and alternate selection styles.

@@ -16,7 +16,7 @@ static func _logical(layout: Layout) -> Array:
 	for batch in layout.batches:
 		for i in batch.count:
 			var base: int = (batch.offset + batch.stride * i) * 4
-			rows.append([batch.id, batch.texture, batch.mode, layout.poses.slice(base, base + 16)])
+			rows.append([batch.id, batch.texture, batch.sampling, batch.mode, layout.poses.slice(base, base + 16)])
 	return rows
 
 static func measure(source: Renderer, timings: Callable) -> String:

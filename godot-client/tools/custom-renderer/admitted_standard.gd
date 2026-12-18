@@ -1,6 +1,6 @@
 extends RefCounted
 ## Ordinary unmapped material terms from native_standard_light.gd. The scene
-## palette owns the textures. This pass owns its sampler and descriptor set.
+## palette owns the textures. The world pass supplies the viewport sampler.
 const LIGHTING := """
 struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
 layout(set=3,binding=0,std430) readonly buffer Lighting {
@@ -120,40 +120,22 @@ vec3 shaded_color(Surface s, vec3 texel, vec3 light, vec3 highlight) {
 """
 
 var _sampler: RID
-var _anisotropy := 0
 var _flat: RID
 var _cube: RID
 var binding: RID
 
-func _make_sampler(rd: RenderingDevice, level: int) -> RID:
-	var state := RDSamplerState.new()
-	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	# Global scene maps inherit the spatial shader's repeat policy.
-	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-	state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-	state.use_anisotropy = level > 1
-	state.anisotropy_max = float(level)
-	return rd.sampler_create(state)
-
-func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, level: int) -> bool:
+func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, sampler: RID) -> bool:
+	if not sampler.is_valid():
+		return false
 	var a := RenderingServer.texture_get_rd_texture(flat.get_rid())
 	var b := RenderingServer.texture_get_rd_texture(cube.get_rid())
 	if not a.is_valid() or not b.is_valid():
 		return false
 	if binding.is_valid() and rd.uniform_set_is_valid(binding):
-		if a == _flat and b == _cube and level == _anisotropy:
+		if a == _flat and b == _cube and sampler == _sampler:
 			return true
 		rd.free_rid(binding)
-	if level != _anisotropy:
-		if _sampler.is_valid():
-			rd.free_rid(_sampler)
-		_sampler = _make_sampler(rd, level)
-		if not _sampler.is_valid():
-			return false
-		_anisotropy = level
+	_sampler = sampler
 	_flat = a
 	_cube = b
 	var uniforms: Array[RDUniform] = []
@@ -170,7 +152,4 @@ func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, l
 func release(rd: RenderingDevice) -> void:
 	if binding.is_valid() and rd.uniform_set_is_valid(binding):
 		rd.free_rid(binding)
-	if _sampler.is_valid():
-		rd.free_rid(_sampler)
-	_sampler = RID()
-	_anisotropy = 0
+	binding = RID()

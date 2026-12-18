@@ -47,7 +47,7 @@ func regroup(modes: PackedInt32Array) -> void:
 		var runs: Array = textures[base.texture]
 		if not runs.is_empty():
 			var last: Dictionary = runs.back()
-			if last.offset + last.count * 4 == slot * 4:
+			if last.sampling == base.sampling and last.offset + last.count * 4 == slot * 4:
 				last.count += 1
 				continue
 		var row := base.duplicate()

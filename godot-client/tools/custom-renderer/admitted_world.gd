@@ -8,6 +8,7 @@ const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
 const PropLayout = preload("res://tools/custom-renderer/admitted_props.gd")
 const Palette = preload("res://systems/native_render/native_light_palette.gd")
 const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
+const Sampling = preload("res://tools/custom-renderer/admitted_sampling.gd")
 const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
@@ -277,8 +278,12 @@ func _submit() -> void:
 	# Retain the exact pair used by this frame through render-thread submission.
 	frame.environment_map = Palette.environment_texture
 	frame.environment_cube = Palette.environment_cube
-	frame.environment_anisotropy = Anisotropy.LEVELS[root.anisotropic_filtering_level] if Palette.environment_anisotropic else 1
-	counts.environment_anisotropy = frame.environment_anisotropy
+	frame.anisotropy = Anisotropy.LEVELS[root.anisotropic_filtering_level]
+	frame.mip_bias = Sampling.bias(root)
+	frame.environment_filtered = Palette.environment_anisotropic
+	counts.environment_anisotropy = frame.anisotropy if frame.environment_filtered else 1
+	counts.albedo_anisotropy = frame.anisotropy
+	counts.anisotropic_materials = _terrain_cache.anisotropic_materials + _prop_cache.anisotropic_materials + _actor_cache.anisotropic_materials
 	var environment_kind := 2 if Palette.environment_cube != Palette.empty_environment_cube else int(Palette.environment_texture != Palette.empty_environment)
 	counts.environment_kind = environment_kind
 	var p := eye.origin
@@ -610,7 +615,17 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 						slots.append(0)
 					else:
 						slots.append(-node.get_instance_id() if node.skin != null else owners[node])
-				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances, "stream": index})
+				# Keep the existing instance order (especially for blends). A
+				# shared albedo needs a new draw only at a sampler boundary.
+				var first := 0
+				while first < instances:
+					var sampling := cache.sampling_for(group.materials[first])
+					var end := first + 1
+					while end < instances and cache.sampling_for(group.materials[end]) == sampling:
+						end += 1
+					batches.append({"id": id, "texture": texture, "sampling": sampling, "mode": mode,
+						"offset": poses.size() / 4 + first * stride, "stride": stride, "count": end - first, "stream": index})
+					first = end
 				if track:
 					for i in instances:
 						var opacity := 1.0 - group.parts[i].transparency if index != 0 else 1.0

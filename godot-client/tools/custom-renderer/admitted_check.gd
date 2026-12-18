@@ -7,6 +7,7 @@ const Placeables = preload("res://tools/custom-renderer/offline_placeables.gd")
 const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 const MaterialCheck = preload("res://tools/custom-renderer/material_response_check.gd")
+const SamplingCheck = preload("res://tools/custom-renderer/sampling_check.gd")
 const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 const ParticleCheck = preload("res://tools/custom-renderer/particle_admission_check.gd")
 const PacketCheck = preload("res://tools/custom-renderer/actor_packet_check.gd")
@@ -105,6 +106,8 @@ func _run() -> void:
 			_fail("Client reference capture failed")
 			return
 		error = await InstalledCheck.run(world, null, camera, catalog, pool, str(args.get("png", "")))
+		if error.is_empty():
+			error = await SamplingCheck.run(world, null, camera, str(args.get("png", "")))
 		if not error.is_empty():
 			_fail(error)
 			return
@@ -145,6 +148,8 @@ func _run() -> void:
 		error = await InstalledCheck.run(world, renderer, camera, catalog, pool, str(args.get("png", "")))
 	if error.is_empty():
 		error = await MaterialCheck.run(world, renderer, camera)
+	if error.is_empty():
+		error = await SamplingCheck.run(world, renderer, camera, str(args.get("png", "")))
 	if error.is_empty():
 		error = await ParticleCheck.run(world, renderer, camera)
 	if error.is_empty():

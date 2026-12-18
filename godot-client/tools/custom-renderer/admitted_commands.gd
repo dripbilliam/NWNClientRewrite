@@ -16,12 +16,24 @@ class Group:
 
 var _batches: Array[Dictionary] = []
 var _casters := {}
+# The same texture may appear with different filters even within a mesh.
+class Textures:
+	var bindings := {}
+	var masked := {}
+
 var _textures := {}
 var color: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
 var shadow := {}
 var shadow_changed := false
 var _solid_enabled := false
-var _masked := {}
+
+func _register(active: Dictionary, row: Dictionary) -> void:
+	var key: int = row.sampling
+	if not active.has(key):
+		active[key] = Textures.new()
+	var old: Textures = _textures.get(key)
+	var group: Textures = active[key]
+	group.bindings[row.texture] = old.bindings.get(row.texture, RID()) if old != null else RID()
 
 # Translate the immutable batch description once. Mesh IDs and buffers
 # live until the world is retired. The pose set is bound by the caller
@@ -35,7 +47,7 @@ func _pack(rows: Array, meshes: Dictionary) -> PackedInt64Array:
 		data[i] = mesh[0].get_id()
 		data[i+1] = mesh[1].get_id()
 		data[i+2] = mesh[2].get_id()
-		data[i+3] = _textures[row.texture].get_id()
+		data[i+3] = _textures[row.sampling].bindings[row.texture].get_id()
 		data[i+4] = row.offset
 		data[i+5] = row.mode
 		data[i+6] = row.stride
@@ -56,29 +68,30 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, sol
 		_casters = update.casters
 	if visible or shadow_changed:
 		var active := {}
-		_masked.clear()
 		for row in _batches:
-			active[row.texture] = _textures.get(row.texture, RID())
+			_register(active, row)
 		for rows: Array in _casters.values():
 			for row: Dictionary in rows:
-				if row.mode == 2:
-					_masked[row.texture] = true
-				elif _solid_enabled and row.stride == 4:
+				if row.mode == 0 and _solid_enabled and row.stride == 4:
 					continue
-				active[row.texture] = _textures.get(row.texture, RID())
+				_register(active, row)
+				if row.mode == 2:
+					active[row.sampling].masked[row.texture] = true
 		_textures = active
-	for texture: Texture2D in _textures:
-		var binding: RID = bind_texture.call(texture)
-		if not binding.is_valid():
-			return false
-		var previous: RID = _textures[texture]
-		if previous != binding:
-			if previous.is_valid():
-				visible = true
-				casters = true
-				reuse_groups = false
-				shadow_changed = shadow_changed or _masked.has(texture)
-			_textures[texture] = binding
+	for key: int in _textures:
+		var textures: Textures = _textures[key]
+		for texture: Texture2D in textures.bindings:
+			var binding: RID = bind_texture.call(texture, key)
+			if not binding.is_valid():
+				return false
+			var previous: RID = textures.bindings[texture]
+			if previous != binding:
+				if previous.is_valid():
+					visible = true
+					casters = true
+					reuse_groups = false
+					shadow_changed = shadow_changed or textures.masked.has(texture)
+				textures.bindings[texture] = binding
 	if visible:
 		var opaque := []
 		var blended := []

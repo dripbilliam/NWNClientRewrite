@@ -73,10 +73,62 @@ static func run(world, renderer, camera: Camera3D, focus: Vector3) -> String:
 	var error := await _check(lighting, renderer, camera)
 	if error.is_empty():
 		error = await _prop_fades(lighting, renderer, camera)
+	if error.is_empty():
+		error = await _masked_filter(lighting, renderer, camera)
 	world.focus_lighting = null
 	var cleaned := await _capture(camera)
 	if error.is_empty() and (renderer.counts.shadow_sources != 0 or cleaned.get_data() != original.get_data()):
 		return "Retiring the fixture lights left stale shading"
+	return error
+
+# Only the shadow pass can see this textured, masked triangle. Changing a
+# viewport sampler must invalidate its recorded commands with no pose change.
+static func _masked_filter(light: FixtureLighting, renderer, camera: Camera3D) -> String:
+	var previous := camera.global_transform
+	var viewport := camera.get_viewport()
+	var level := viewport.anisotropic_filtering_level
+	viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_DISABLED
+	light.shadows = true
+	light.skip = -1
+	var actor := SkinCheck.FixtureActor.new()
+	actor.object_id = 90163
+	var part := MeshInstance3D.new()
+	var material := StandardMaterial3D.new()
+	var image := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	image.fill(Color.WHITE)
+	image.fill_rect(Rect2i(0, 0, 16, 32), Color.TRANSPARENT)
+	image.generate_mipmaps()
+	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	part.mesh = SkinCheck._mesh(0.7, false)
+	part.material_override = material
+	actor.add_child(part)
+	actor.meshes.append(part)
+	SkinCheck._admit(light.world, actor, Transform3D(Basis.IDENTITY, light.focus + Vector3(1.5, 1, 1)))
+	camera.look_at(camera.global_position * 2.0 - light.focus)
+	await _capture(camera)
+	var faces: int = renderer.actor_faces
+	var rebuilds: int = renderer.actor_rebuilds
+	var error := ""
+	for setting in [Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_DISABLED]:
+		viewport.anisotropic_filtering_level = setting
+		await _capture(camera)
+		if renderer.counts.outside_view != 1 or renderer.counts.actor_parts != 0 or renderer.actor_rebuilds != rebuilds:
+			error = "Expected one off-camera caster with stable geometry"
+			break
+		if renderer.actor_faces <= faces:
+			error = "Sampler change left an off-camera cutout shadow stale"
+			break
+		faces = renderer.actor_faces
+		await _capture(camera)
+		if renderer.actor_faces != faces:
+			error = "Stationary cutout shadow kept refreshing"
+			break
+	SkinCheck._remove(light.world, actor)
+	camera.global_transform = previous
+	viewport.anisotropic_filtering_level = level
+	await _capture(camera)
 	return error
 
 # Three overlapping props share one mesh. The middle prop enters the
@@ -87,11 +139,17 @@ static func _prop_fades(light: FixtureLighting, renderer, camera: Camera3D) -> S
 	var mesh := SkinCheck._mesh(0.12, false)
 	var objects := []
 	var materials: Array[StandardMaterial3D] = []
+	var shared := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	shared.fill(Color.WHITE)
+	shared.set_pixel(1, 1, Color(0.3, 0.3, 0.3))
+	var texture := ImageTexture.create_from_image(shared)
 	for i in 3:
 		var actor := SkinCheck.FixtureActor.new()
 		actor.object_id = 90021 + i
 		var part := MeshInstance3D.new()
 		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = texture
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR if i == 1 else BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		mat.albedo_color = [Color(1, 0, 0, 0.3), Color.GREEN, Color(0, 0, 1, 0.6)][i]
 		part.mesh = mesh
 		part.material_override = mat

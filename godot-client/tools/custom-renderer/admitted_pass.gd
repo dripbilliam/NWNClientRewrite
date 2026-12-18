@@ -7,6 +7,7 @@ const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 const Standard = preload("res://tools/custom-renderer/admitted_standard.gd")
+const Sampling = preload("res://tools/custom-renderer/admitted_sampling.gd")
 const TRANSFORM := """
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -157,7 +158,7 @@ var _framebuffer: RID
 var _shader: RID
 var _pipeline: RID
 var _transparent: RID
-var _sampler: RID
+var _sampling := Sampling.new()
 var _rigid: RID
 var _layout: int
 var _meshes := {}
@@ -176,7 +177,6 @@ class Stream:
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
 var _standard := Standard.new()
-var _sets := {}
 var _failed := false
 var _marker := "custom_world_%d_" % get_instance_id()
 
@@ -227,16 +227,9 @@ func _initialize(size: Vector2i) -> String:
 	_layout = _rd.vertex_format_create(attributes)
 	_pipeline = _make_pipeline(false)
 	_transparent = _make_pipeline(true)
-	var state := RDSamplerState.new()
-	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
-	_sampler = _own(_rd.sampler_create(state))
 	# Rigid draws skip the palette branch but share the same pipeline layout.
 	_rigid = _weight_binding(PackedByteArray())
-	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
+	if not _pipeline.is_valid() or not _transparent.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
 	var glow_error := _highlight.setup(_rd, _framebuffer, _own)
 	if not glow_error.is_empty():
@@ -293,20 +286,6 @@ func _upload(id: int, upload: Dictionary) -> bool:
 	var skin := _rigid if upload.weights.is_empty() else _weight_binding(upload.weights)
 	_meshes[id] = [vertices, indices, skin]
 	return vertices.is_valid() and skin.is_valid()
-
-func _bind_texture(texture: Texture2D) -> RID:
-	# The source owns the texture. Only the descriptor set belongs to us.
-	var handle := RenderingServer.texture_get_rd_texture(texture.get_rid())
-	if not handle.is_valid():
-		return RID()
-	if not _sets.has(handle) or not _rd.uniform_set_is_valid(_sets[handle]):
-		var binding := RDUniform.new()
-		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
-		binding.binding = 0
-		binding.add_id(_sampler)
-		binding.add_id(handle)
-		_sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
-	return _sets[handle]
 
 func _update_storage(stream: Stream, data: PackedByteArray, set_index: int, extra := 0) -> bool:
 	if data.size() + extra > stream.capacity:
@@ -423,7 +402,9 @@ func _render(frame: Dictionary) -> String:
 			return "Mesh upload failed"
 	if not _shadows.solid.upload(frame.solid_uploads):
 		return "Rigid shadow geometry upload failed"
-	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube, frame.environment_anisotropy):
+	_sampling.configure(_rd, _shader, frame.anisotropy, frame.mip_bias)
+	var environment_sampler := _sampling.sampler(Sampling.ANISO if frame.environment_filtered else Sampling.DEFAULT)
+	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube, environment_sampler):
 		return "Cannot bind the active area environment"
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():
@@ -440,7 +421,7 @@ func _render(frame: Dictionary) -> String:
 			return "Instance upload failed"
 		var batch: bool = frame.batch_actor_shadows if index == 2 else frame.batch_scenery_shadows
 		var solid = _shadows.solid if batch else null
-		if not stream.commands.refresh(update, _meshes, _bind_texture, solid):
+		if not stream.commands.refresh(update, _meshes, _sampling.bind_texture, solid):
 			return "Missing GPU texture or caster geometry"
 		if index != 2 and batch and stream.commands.shadow_changed:
 			var group: Commands.Group = stream.commands.shadow.get(0)
@@ -509,10 +490,7 @@ func release() -> void:
 	for stream in _streams:
 		if stream.storage.is_valid():
 			_rd.free_rid(stream.storage)
-	for binding: RID in _sets.values():
-		if binding.is_valid() and _rd.uniform_set_is_valid(binding):
-			_rd.free_rid(binding)
-	_sets.clear()
+	_sampling.release()
 	_streams.clear()
 	_owned.reverse()
 	for handle in _owned:
