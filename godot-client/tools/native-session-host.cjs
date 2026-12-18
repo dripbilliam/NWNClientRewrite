@@ -493,6 +493,8 @@ async function finish(reason){
    const timings=phase=>{
     const t=phase?.window_totals,n=phase?.window_presents;
     return t&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
+     phase.player_frames===n&&Number.isFinite(phase.max_position_error)&&phase.max_position_error>=0&&phase.max_position_error<=0.001&&
+     Number.isFinite(phase.max_facing_error_deg)&&phase.max_facing_error_deg>=0&&phase.max_facing_error_deg<=0.05&&
      t.gpu_frames===n&&phase.grass_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&phase.end_particles>0&&
      phase.shadow_min===requestedShadows&&phase.point_frames===(requestedShadows>0?n:0)&&
      phase.instances_min>0&&phase.instances_max>=phase.instances_min&&

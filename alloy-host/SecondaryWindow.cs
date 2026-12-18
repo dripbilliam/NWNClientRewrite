@@ -10,7 +10,7 @@ namespace CX.Graphics.Rhi
         // MakeSurface obtains its HWND exclusively through NWN's SDL. Supply the
         // host HWND to the same Win32 Vulkan entry point before the first Screen().
         // EnsureSwapchain, acquire, presentation and ReleaseWindow stay upstream.
-        internal void AttachHostWindow(nint hwnd)
+        internal void AttachHostWindow(nint hwnd, int interval)
         {
             if (!Win || hwnd == 0 || !OnThread("attach host window") ||
                 _swap.Surface.IsNotNull || _swap.Chain.IsNotNull || !_scr.Now.IsNull)
@@ -28,6 +28,9 @@ namespace CX.Graphics.Rhi
                 _vki.vkDestroySurfaceKHR(surface, null);
                 throw new InvalidOperationException($"Queue family {_family} cannot present to the host HWND ({result}).");
             }
+            // TakeScreen chooses a swapchain mode before the first Present.
+            // Match each caller's presentation interval from its first acquire.
+            _scr.Interval = interval;
             _swap.Surface = surface;
         }
 
@@ -102,7 +105,7 @@ namespace NWNAnalog.AlloyHost
                 throw new InvalidOperationException("Expected the game's own window.");
             _ui = ui;
             PlaceBelow(_width, _height, false);
-            vk.AttachHostWindow(_hwnd);
+            vk.AttachHostWindow(_hwnd, 0);
             _backend = vk;
         }
 
@@ -149,7 +152,7 @@ namespace NWNAnalog.AlloyHost
             RequireOwner();
             if (_backend != null) throw new InvalidOperationException("Window already attached.");
             VerifyPlacement();
-            vk.AttachHostWindow(_hwnd);
+            vk.AttachHostWindow(_hwnd, 1);
             _backend = vk;
             VerifyPlacement();
             ShowWindow(_hwnd, 4); // SW_SHOWNOACTIVATE

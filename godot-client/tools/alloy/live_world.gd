@@ -17,6 +17,11 @@ var _owner_id := 0
 var _generation := -1
 var _frames := 0
 var _profile := false
+# Live check only. Match the actor's backend coordinates to the exact
+# presented frame, even when the next simulation step precedes the probe.
+var checked_player := -1
+var checked_position := Vector3.INF
+var checked_direction := Vector2.INF
 var publication_us := 0
 var draw_us := 0
 var published_world_ms := -1
@@ -477,6 +482,7 @@ func retire(owner: Node = null) -> void:
 	_generation = -1
 	published_world_ms = -1
 	_target_visible = false
+	checked_player = -1
 	_grass_mode = -1
 	_grass_distance = -1.0
 	_frames = 0
@@ -611,6 +617,13 @@ func _process(delta: float) -> void:
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start
+		checked_player = -1
+		var player: Node3D = world.instances.get(world.controlled_id)
+		if is_instance_valid(player) and world.motion.objects.has(world.controlled_id):
+			var facing: Vector3 = world.motion.objects[world.controlled_id].orientation
+			checked_position = Vector3(player.position.x, -player.position.z, player.position.y)
+			checked_direction = Vector2(facing.x, facing.y)
+			checked_player = int(world.controlled_id)
 	if _frames == 0:
 		_root.transparent_bg = true
 		print("ALLOY first world present ", stats())

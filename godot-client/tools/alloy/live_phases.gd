@@ -26,6 +26,28 @@ var _intervals := 0
 var _started := 0
 var failure := ""
 
+# Read the composed CX object for this exact present. The regular scene can
+# advance before our next callback, so compare to inputs saved at submission.
+const MAX_POSITION_ERROR := 0.001
+const MAX_ANGLE_ERROR_DEG := 0.05
+var _max_position_error := 0.0
+var _max_angle_error := 0.0
+var _actor_id := -1
+var last_avatar: Dictionary
+
+static func pose_error(avatar: Dictionary, generation: int, frame: int, id: int, point: Vector3, direction: Vector2) -> Vector2:
+	if avatar.get("generation") != generation or avatar.get("frame") != frame or avatar.get("id") != id:
+		return Vector2.INF
+	for key in ["x", "y", "z", "forwardX", "forwardY"]:
+		if not (avatar.get(key) is float or avatar.get(key) is int) or not is_finite(avatar[key]):
+			return Vector2.INF
+	var position := Vector3(avatar.x, avatar.y, avatar.z)
+	var forward := Vector2(avatar.forwardX, avatar.forwardY)
+	if not point.is_finite() or not direction.is_finite() or direction.is_zero_approx() or forward.is_zero_approx():
+		return Vector2.INF
+	return Vector2(position.distance_to(point), absf(rad_to_deg(direction.angle_to(forward))))
+
+
 func _init(tree) -> void:
 	session = tree
 	world = session.world
@@ -66,6 +88,10 @@ func begin() -> void:
 	_min_instances = world.instances.size()
 	_max_instances = _min_instances
 	_intervals = 0
+	_max_position_error = 0.0
+	_max_angle_error = 0.0
+	_actor_id = int(world.controlled_id)
+	last_avatar = {}
 	_baseline = renderer.stats()
 	_frame = int(renderer.frame_count)
 	_started = Time.get_ticks_usec()
@@ -78,6 +104,16 @@ func sample(include: bool) -> void:
 		return
 	_frame += 1
 	_intervals += 1
+	if _actor_id != world.controlled_id or _actor_id != renderer.checked_player:
+		failure = "Controlled actor changed during the measured window"
+		return
+	last_avatar = renderer.player_sample()
+	var error := pose_error(last_avatar, session.epoch, _frame, _actor_id, renderer.checked_position, renderer.checked_direction)
+	if not error.is_finite() or error.x > MAX_POSITION_ERROR or error.y > MAX_ANGLE_ERROR_DEG:
+		failure = "Player transform mismatch on frame %d (distance %.6f, angle %.6f degrees)" % [_frame, error.x, error.y]
+		return
+	_max_position_error = maxf(_max_position_error, error.x)
+	_max_angle_error = maxf(_max_angle_error, error.y)
 	if include:
 		_crowd.observe(world, tick - _prior)
 		_wall.append(tick - _prior)
@@ -110,7 +146,15 @@ func _profile() -> Dictionary:
 	keys.append_array(["wall_ms", "process_ms", "callback_envelope_ms", "accounted_callback_ms",
 		"unattributed_callback_ms", "outside_callback_ms", "physics_ms", "render_setup_cpu_ms",
 		"submit_to_physics_ms", "profiler_collect_ms", "profiler_record_ms",
-		"actor_animation_body_ms", "actor_animation_feet_ms", "world_pose_inputs_ms"])
+		"actor_animation_body_ms", "actor_animation_body_manual_ms", "actor_animation_body_evaluate_ms",
+		"actor_animation_body_publish_ms", "actor_animation_feet_ms", "actor_animation_bounds_ms",
+		"actor_attachments", "actor_skin", "world_pose_inputs_ms", "world_motion_update_ms",
+		"world_stream_priority_ms", "world_adoption", "world_inflight_capture_ms", "world_pending_plan_ms",
+		"world_combat_update_ms", "world_motion_finish_ms", "world_readiness_and_borders_ms",
+		"light_history_registry", "light_history_solver", "light_history_publication",
+		"asset_completion_draw_cache_poll_ms", "asset_completion_worker_join_ms",
+		"asset_completion_consumer_ms", "asset_completion_pump_ms",
+		"effect_sources_ms", "effect_records_ms", "effect_queue_ms", "effect_visual_update_ms"])
 	for row in _profile_rows:
 		for key in keys:
 			totals[key] = float(totals.get(key, 0.0)) + float(row.get(key, 0.0))
@@ -134,6 +178,7 @@ func finish() -> Dictionary:
 		totals[key] = end.timing[key] - _baseline.timing[key]
 	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "crowd": _crowd.samples, "publication_ms": _summary(_publication),
 		"draw_ms": _summary(_draw), "instances_min": _min_instances, "instances_max": _max_instances,
+		"player_frames": _intervals, "max_position_error": _max_position_error, "max_facing_error_deg": _max_angle_error,
 		"window_presents": presents, "window_ms": (_prior - _started) / 1000.0, "window_totals": totals,
 		"shadow_min": budget, "grass_frames": grass, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
 	if not _profile_rows.is_empty(): report.profile = _profile()

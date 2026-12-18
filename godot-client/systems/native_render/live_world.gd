@@ -1395,7 +1395,9 @@ func set_flexible_mesh_wind(enabled: bool, camera: Camera3D = null) -> void:
 	flexible_mesh_wind.set_enabled(true)
 
 func set_material_reflection_probe(enabled: bool) -> void:
-	if not enabled:
+	# The probe owns a separate SubViewport sharing this world. Disabling
+	# the main viewport's 3D draws alone cannot prevent its six captures.
+	if not enabled or get_meta("alloy_world_output", false):
 		if is_instance_valid(material_reflection_probe):
 			material_reflection_probe.close()
 			material_reflection_probe.queue_free()
@@ -1411,7 +1413,7 @@ func set_material_reflection_probe(enabled: bool) -> void:
 func set_material_screen_reflections(active: bool, view: Camera3D = null) -> void:
 	const Effects := preload("res://systems/native_render/camera_effects.gd")
 	const ScreenReflections := preload("res://systems/native_render/material_screen_reflections.gd")
-	var wanted := active and is_instance_valid(view) and not closed and not retiring
+	var wanted: bool = active and is_instance_valid(view) and not closed and not retiring and not get_meta("alloy_world_output", false)
 	if material_screen_reflections != null:
 		if wanted and _material_screen_camera == view:
 			return

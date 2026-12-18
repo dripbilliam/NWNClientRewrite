@@ -333,7 +333,8 @@ func _process(_delta: float) -> void:
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
 					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
-					or is_instance_valid(world.stock_grass_world):
+					or is_instance_valid(world.stock_grass_world) or is_instance_valid(world.material_reflection_probe) \
+					or world.material_screen_reflections != null:
 				_fail("Duplicate world renderer resources in the Alloy session")
 				return
 			for id in world.motion.objects:
@@ -529,7 +530,7 @@ func _process(_delta: float) -> void:
 			if distance >= 2.0 or predicted >= 2.0:
 				_fail("Unexpected displacement after a short ground click")
 				return
-			var avatar: Dictionary = renderer.player_sample()
+			var avatar: Dictionary = renderer.player_sample() if _phases.last_avatar.is_empty() else _phases.last_avatar
 			if int(avatar.get("id", -1)) != int(ctx.id):
 				_fail("Alloy lost the player during the walk")
 				return

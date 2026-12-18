@@ -27,7 +27,7 @@ internal sealed partial class LiveArea
 
     // Read the composed model, after Alloy has applied the actor's motion. The
     // joint signature intentionally excludes the world transform and camera.
-    internal object? ControlledPose()
+    internal object? ControlledPose(int frame)
     {
         if (!_actors.TryGetValue(ControlledId, out var body) || !body.Posed) return null;
         int root = body.Root.Index;
@@ -39,10 +39,13 @@ internal sealed partial class LiveArea
             joints.Add(SceneDb.PartRot[p]);
             joints.Add(SceneDb.PartPos[p]);
         }
-        Vector3 pos = SceneDb.ObjWorld[root].Translation;
+        // Measure the composed transform in the same database the world pass reads.
+        ref readonly Matrix4x4 transform = ref SceneDb.ObjWorld[root];
+        Vector3 pos = transform.Translation;
         return new
         {
-            id = ControlledId, x = pos.X, y = pos.Y, z = pos.Z,
+            id = ControlledId, generation = Generation, frame, x = pos.X, y = pos.Y, z = pos.Z,
+            forwardX = transform.M21, forwardY = transform.M22,
             clip = DbAnim.CurrentAnimation(body.Root), pose = joints.ToHashCode(),
             pieces = body.Pieces.Count, scale = SceneDb.ObjScale[root],
             opacity = SceneDb.ObjTint[root].W, hitAlpha = SceneDb.HitObjAlpha[root]

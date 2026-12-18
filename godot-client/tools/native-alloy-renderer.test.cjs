@@ -63,7 +63,7 @@ test('Alloy refuses mixed renderers and headless, and its smoke check is loopbac
 
 function completeCheck(){
  const stats={mean:17,p95:21,p99:27};
- const phase={frames:120,grass_frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
+ const phase={frames:120,player_frames:120,max_position_error:0,max_facing_error_deg:0,grass_frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
   shadow_min:4,point_frames:120,instances_min:128,instances_max:129,wall_ms:stats,draw_ms:stats,publication_ms:stats};
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
@@ -223,6 +223,17 @@ test('DensePerf requires live grass on all visits, every measured present and no
   const check=completeCheck();
   Object.assign(check.final.grass,fault);
   assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+});
+
+test('Alloy measurements reject a missing or divergent player transform in any phase',()=>{
+ for(const phase of ['idle','walk','orbit','busy']){
+  for(const fault of [{player_frames:119},{max_position_error:0.01},{max_position_error:null},
+   {max_facing_error_deg:0.2},{max_facing_error_deg:-1},{max_facing_error_deg:undefined}]){
+   const check=completeCheck();
+   check.visits[0][phase]={...check.visits[0][phase],...fault};
+   assert.equal(receipt({alloy_live_check:check}).success,false);
+  }
  }
 });
 
