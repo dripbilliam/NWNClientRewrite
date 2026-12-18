@@ -55,7 +55,7 @@ var mode_changed := false
 
 func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> bool:
 	miss = "membership"
-	if not _valid or _parts.size() != nodes.size():
+	if not _valid or _parts.size() != nodes.size() or (packet != null and packet.membership_changed):
 		return false
 	var partial: bool = packet != null and packet.valid
 	for index in (packet.manual_parts.size() if partial else nodes.size()):
@@ -129,14 +129,24 @@ func update_tints(poses: PackedFloat32Array) -> int:
 				mode_changed = true
 	return _changed.size()
 
-func capture(nodes: Array[MeshInstance3D], counts: Dictionary) -> void:
+func part_at(index: int) -> Part:
+	return _parts[index]
+
+func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}) -> void:
+	var previous := _parts
+	if not retained.is_empty():
+		# Never overwrite a survivor needed later in the new source order.
+		_parts = []
 	_parts.resize(nodes.size())
 	var unique := {}
 	for i in nodes.size():
-		if _parts[i] == null:
-			_parts[i] = Part.new()
+		if retained.has(nodes[i]):
+			_parts[i] = previous[retained[nodes[i]].x]
+		else:
+			if _parts[i] == null:
+				_parts[i] = Part.new()
+			_parts[i].capture(nodes[i])
 		var part := _parts[i]
-		part.capture(nodes[i])
 		if part.override != null:
 			unique[part.override] = true
 		else:

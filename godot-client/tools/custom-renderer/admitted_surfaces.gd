@@ -229,7 +229,7 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 		counts.actors += 1
 		if player:
 			counts.player = true
-	counts.batched_parts = packet.finish(actors)
+	counts.batched_parts = packet.finish(actors, _actor_ids, _actor_ends)
 	return counts
 
 func capture_actors(order: Array[MeshInstance3D], batches: Array[Dictionary]) -> void:

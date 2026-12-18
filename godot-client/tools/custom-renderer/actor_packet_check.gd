@@ -1,5 +1,19 @@
 extends RefCounted
 ## Synchronous fixture. Run after loading the custom terrain extension.
+const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
+const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
+
+class TrialWorld:
+	extends Node3D
+	var closed := false
+	var retiring := false
+	var area_id := 77
+	var controlled_id := -1
+	var terrain: Node
+	var instances := {}
+	var desired := {}
+	var installed := {}
+	var hidden := {}
 
 class Probe:
 	var plan := PackedInt64Array()
@@ -146,4 +160,95 @@ static func run(root: Node) -> String:
 	target.free()
 	probe.reject("retired part ID")
 	fixture.free()
+	_membership(root, probe.errors)
 	return ", ".join(probe.errors)
+
+static func _add(world: TrialWorld, mesh: ArrayMesh, id: int) -> SkinCheck.FixtureActor:
+	var actor := SkinCheck.FixtureActor.new()
+	actor.object_id = id
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.material_override = StandardMaterial3D.new()
+	actor.add_child(part)
+	actor.meshes.append(part)
+	SkinCheck._admit(world, actor, Transform3D(Basis.IDENTITY, Vector3(id - 2, 0, -10)))
+	return actor
+
+# Keep both renderers detached. Only exercise admission and CPU preparation.
+static func _prepare(renderer: Renderer, world: TrialWorld, camera: Camera3D) -> Dictionary:
+	renderer.counts = renderer._source.collect(world, camera, renderer._poses)
+	renderer.counts.merge({"draws": 0, "surfaces": 0, "skinned": 0})
+	var updates := {}
+	renderer._prepare(updates, 2, renderer._source.actors, renderer._actor_cache)
+	return updates.get(2, {})
+
+static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, errors: PackedStringArray,
+		label: String, reused: int) -> void:
+	var cold := Renderer.new()
+	cold._white = renderer._white
+	var result := _prepare(renderer, world, camera)
+	var expected := _prepare(cold, world, camera)
+	if not renderer._error.is_empty() or not cold._error.is_empty() or expected.is_empty():
+		errors.append(label + " prepare failed " + renderer._error + cold._error)
+	elif renderer.counts.get("reused_actor_parts", -1) != reused:
+		errors.append(label + " unexpected survivor count")
+	elif result.get("poses") != expected.poses or renderer._pose_order != cold._pose_order \
+			or renderer._source.actor_bounds != cold._source.actor_bounds or renderer._source.outside != cold._source.outside \
+			or renderer._actor_cache.modes != cold._actor_cache.modes or renderer._actor_batches != cold._actor_batches:
+		errors.append(label + " differs from cold poses, bounds, modes or grouping")
+	elif reused >= 0 and (result.get("batches") != expected.batches or result.get("casters") != expected.casters):
+		errors.append(label + " differs from cold visible draws or shadow owners")
+	cold.screen.free()
+	cold.free()
+
+static func _membership(root: Node, errors: PackedStringArray) -> void:
+	var world := TrialWorld.new()
+	root.add_child(world)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	var renderer := Renderer.new()
+	renderer._white = ImageTexture.new()
+	var mesh := SkinCheck._mesh(0.2, false)
+	var first := _add(world, mesh, 1)
+	var middle := _add(world, mesh, 2)
+	var last := _add(world, mesh, 3)
+	_compare(renderer, world, camera, errors, "initial trio", 0)
+	if renderer._actor_batches.size() != 1 or renderer._pose_order.size() != 3:
+		errors.append("Shared geometry did not form one three-instance draw")
+	world.hidden[2] = true
+	var mat := first.meshes[0].material_override as StandardMaterial3D
+	mat.albedo_color = Color(0, 1, 0, 0.5)
+	last.position.z = 10
+	_compare(renderer, world, camera, errors, "leave plus fade and cull", 2)
+	if renderer.counts.outside_view != 1 or renderer.counts.surfaces != 1:
+		errors.append("Leaving owner corrupted color visibility")
+	mat.albedo_color = Color.BLUE
+	last.position.z = -9
+	world.hidden.clear()
+	_compare(renderer, world, camera, errors, "return plus color restore", 2)
+	# Same replicated ID, same mesh and even the same part, but a new caster owner.
+	var replacement := SkinCheck.FixtureActor.new()
+	replacement.object_id = 2
+	SkinCheck._admit(world, replacement, middle.global_transform)
+	middle.meshes[0].reparent(replacement)
+	replacement.meshes.append(middle.meshes[0])
+	middle.free()
+	_compare(renderer, world, camera, errors, "replace owner", 2)
+	var mixed := _add(world, mesh, 4)
+	SkinCheck._triangle(mixed, 0.2)
+	_compare(renderer, world, camera, errors, "mixed enter", 3)
+	mixed.rigs.set_bone_pose_position(0, Vector3.RIGHT)
+	mixed.rigs.force_update_all_bone_transforms()
+	world.hidden[2] = true
+	_compare(renderer, world, camera, errors, "mixed during rigid leave", 2)
+	last.translate(Vector3.UP)
+	_compare(renderer, world, camera, errors, "remapped stable poses", -1)
+	if renderer.counts.batched_parts != 2 or renderer.counts.skinned != 1:
+		errors.append("Mixed actor entered the rigid plan or lost its palette")
+	# Reject the remaining packet even though another owner was filtered out.
+	world.hidden[1] = true
+	last.meshes[0].material_override = StandardMaterial3D.new()
+	_compare(renderer, world, camera, errors, "invalid survivor packet", 0)
+	renderer.screen.free()
+	renderer.free()
+	world.free()

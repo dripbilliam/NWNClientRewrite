@@ -415,14 +415,20 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
+	var retained: Dictionary = packet.retained() if animated else {}
 	if animated:
+		counts.reused_actor_parts = retained.size()
 		_pose_order.clear()
 		actor_rebuilds += 1
 		if _measure:
 			rebuild_reasons[cache.miss] = int(rebuild_reasons.get(cache.miss, 0)) + 1
 		counts.pose_only = false
 	for node in nodes:
-		_append_instance(node, animated)
+		if retained.has(node):
+			var old: Vector2i = retained[node]
+			_append_instance(node, true, cache.part_at(old.x), old.y)
+		else:
+			_append_instance(node, animated)
 		if not _error.is_empty():
 			return
 	var poses := PackedFloat32Array()
@@ -450,7 +456,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		_pose_order = parts
 		_actor_batches = batches
 		_source.capture_actors(parts, batches)
-	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
+	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained)
 	if animated:
 		var part := 0
 		for batch in _actor_batches:
@@ -499,13 +505,14 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			previous = owner
 	return by_owner
 
-func _append_instance(node: MeshInstance3D, animated: bool) -> void:
-	var mesh := node.mesh as ArrayMesh
+func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part = null, offset := 0) -> void:
+	var mesh := (previous.geometry if previous != null else node.mesh) as ArrayMesh
 	if mesh == null:
 		_error = "Expected an ArrayMesh for " + str(node.name)
 		return
 	var palette := PackedFloat32Array()
-	if node.skin != null:
+	var skinned := previous == null and node.skin != null
+	if skinned:
 		palette = SkinData.palette(node)
 		if palette.is_empty():
 			_error = "Invalid skin palette in " + str(node.name)
@@ -514,7 +521,7 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 	var stride := 4 + palette.size() / 4
 	if not _meshes.has(mesh):
 		var ids: Array[int] = []
-		if node.skin != null:
+		if skinned:
 			_skin_support[mesh] = SkinData.Support.new()
 		for i in mesh.get_surface_count():
 			var arrays := mesh.surface_get_arrays(i)
@@ -525,7 +532,7 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 			var id := _next_id
 			_next_id += 1
 			var weights := PackedByteArray()
-			if node.skin != null:
+			if skinned:
 				weights = SkinData.weights(arrays, node.skin.get_bind_count(), _skin_support[mesh])
 				if weights.is_empty():
 					_error = "Unsupported skin weights in " + str(node.name)
@@ -534,13 +541,12 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 			_uploads[id] = {"arrays": arrays, "weights": weights}
 			ids.append(id)
 		_meshes[mesh] = ids
-	if node.skin != null and not _meshes[mesh].is_empty() and _stride[_meshes[mesh][0]] == stride:
+	if skinned and not _meshes[mesh].is_empty() and _stride[_meshes[mesh][0]] == stride:
 		_bound_skin(node, palette)
-	var pose := node.global_transform
-	var b := pose.basis
-	var p := pose.origin
+	var pose := node.global_transform if previous == null else Transform3D.IDENTITY
 	for i in mesh.get_surface_count():
-		var mat := node.get_active_material(i)
+		# The packet validates material identity, never its mutable properties.
+		var mat := previous.override if previous != null else node.get_active_material(i)
 		var tint := Color.WHITE
 		var texture: Texture2D
 		var mode := 0
@@ -559,7 +565,7 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 					return
 		if texture == null:
 			texture = _white
-		tint.a *= 1.0 - node.transparency
+		tint.a *= 1.0 - (previous.transparency if previous != null else node.transparency)
 		if tint.a < 1.0:
 			mode = 1
 		var id: int = _meshes[mesh][i]
@@ -581,6 +587,16 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 		group.parts.append(node)
 		if animated:
 			group.materials.append(mat)
+		if previous != null:
+			var row := _source.packet.poses.slice(offset, offset + 16)
+			row[12] = tint.r
+			row[13] = tint.g
+			row[14] = tint.b
+			row[15] = tint.a
+			group.poses.append_array(row)
+			continue
+		var b := pose.basis
+		var p := pose.origin
 		group.poses.append_array(PackedFloat32Array([
 			b.x.x, b.y.x, b.z.x, p.x, b.x.y, b.y.y, b.z.y, p.y, b.x.z, b.y.z, b.z.z, p.z,
 			tint.r, tint.g, tint.b, tint.a]))

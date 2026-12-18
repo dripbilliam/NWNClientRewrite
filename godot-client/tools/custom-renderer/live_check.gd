@@ -14,6 +14,7 @@ class FrameSamples extends RefCounted:
 	var admission_us: Array[int] = []
 	var actor_us: Array[int] = []
 	var actor_match_us: Array[int] = []
+	var rebuilds: Array[Dictionary] = []
 	var by_load := {}
 	var reused_frames := 0
 	var viewport_cpu_us: Array[int] = []
@@ -142,6 +143,9 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 			window.admission_us.append(renderer.admission_usec)
 			window.actor_us.append(renderer.actor_usec)
 			window.actor_match_us.append(renderer.actor_match_usec)
+			if renderer.counts.has("reused_actor_parts"):
+				window.rebuilds.append({"retained": renderer.counts.reused_actor_parts,
+					"actor_us": renderer.actor_usec, "prepare_us": renderer.prepare_usec, "frame_us": wall_us})
 		if custom and renderer.counts.get("reused", false):
 			window.reused_frames += 1
 
@@ -177,6 +181,8 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 		target.admission_ms = _timing(samples.admission_us)
 		target.actor_ms = _timing(samples.actor_us)
 		target.actor_match_ms = _timing(samples.actor_match_us)
+		if not samples.rebuilds.is_empty():
+			target.actor_changes = samples.rebuilds
 	var world_cpu_us: Array[int] = []
 	var world_gpu_us: Array[int] = []
 	var timing: Dictionary = session._custom_renderer.timing
