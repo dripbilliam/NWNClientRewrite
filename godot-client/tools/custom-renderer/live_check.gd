@@ -20,6 +20,8 @@ class FrameSamples extends RefCounted:
 	var admission_stages := {}
 	var actor_us: Array[int] = []
 	var actor_match_us: Array[int] = []
+	var actor_material_checks := 0
+	var resident_actor_materials := 0
 	var rebuilds: Array[Dictionary] = []
 	var scenery := {}
 	var by_load := {}
@@ -204,6 +206,9 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 			window.admission_us.append(renderer.admission_usec)
 			window.actor_us.append(renderer.actor_usec)
 			window.actor_match_us.append(renderer.actor_match_usec)
+			if renderer.counts.has("actor_material_checks"):
+				window.actor_material_checks += renderer.counts.actor_material_checks
+				window.resident_actor_materials += renderer.counts.actor_materials
 			if renderer.counts.has("scenery_misses") or renderer.counts.has("prop_update"):
 				var changes: Dictionary = renderer.counts.get("scenery_misses", {})
 				if renderer.counts.has("prop_update"):
@@ -265,6 +270,8 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 				target.admission_stages_ms[stage] = _timing(samples.admission_stages[stage])
 		target.actor_ms = _timing(samples.actor_us)
 		target.actor_match_ms = _timing(samples.actor_match_us)
+		target.actor_material_checks = samples.actor_material_checks
+		target.resident_actor_materials = samples.resident_actor_materials
 		if not samples.scenery.is_empty():
 			target.scenery_changes = samples.scenery
 		if not samples.rebuilds.is_empty():

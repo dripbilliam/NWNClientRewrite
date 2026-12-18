@@ -200,17 +200,33 @@ static func _shared_fade(renderer, part: MeshInstance3D, material: Native) -> St
 	var mirror := Cache.new()
 	mirror.capture(nodes)
 	mirror.track_tint(material, 12, 1.0, 0)
+	if not mirror._pending.is_empty() or not mirror.materials_match(true):
+		return "A quiet native surface needed polling"
 	var before := material.albedo_revision
 	var revision := material.surface_revision
+	material.publish_native_opacity(0.5)
 	material.publish_native_opacity(0.0)
+	if mirror._pending.size() != 1 or not renderer._actor_cache._pending.has(material):
+		return "Fade writes were not coalesced independently per stream"
 	if material.albedo_revision != before or material.surface_revision == revision:
 		return "A fast opacity write did not advance the independent surface revision"
 	if mirror.verify_materials() or renderer._actor_cache.verify_materials():
 		return "Unconsumed direct opacity change escaped the material audit"
 	if not mirror.materials_match(true) or mirror._changed.size() != 1 or not mirror.verify_materials():
 		return "Second material cache missed the fast opacity update"
-	if renderer._actor_cache.verify_materials():
+	if renderer._actor_cache.verify_materials() or not renderer._actor_cache._pending.has(material):
 		return "Reading one stream consumed the other stream's material update"
+	if not mirror._pending.is_empty() or not mirror.materials_match(true) or not mirror._changed.is_empty():
+		return "A consumed fade was scheduled twice"
+	mirror.capture(nodes)
+	material.publish_native_opacity(0.25)
+	if mirror._pending.size() != 1:
+		return "A recaptured material lost its revision subscription"
+	var empty: Array[MeshInstance3D] = []
+	mirror.capture(empty)
+	material.publish_native_opacity(0.0)
+	if not mirror._pending.is_empty() or material.surface_revised.is_connected(mirror._on_surface_revised):
+		return "A departed material kept updating the stream"
 	return ""
 
 static func run(world, renderer, camera: Camera3D) -> String:

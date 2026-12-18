@@ -1,6 +1,7 @@
 extends RefCounted
 ## Synchronous fixture. Run after loading the custom terrain extension.
 const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
+const Native = preload("res://systems/native_render/native_model_material.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 
 class TrialWorld:
@@ -194,7 +195,8 @@ static func run(root: Node) -> String:
 	probe.reject("retired part ID")
 	fixture.free()
 	_membership(root, probe.errors)
-	_singles(root, probe.errors)
+	_singles(root, probe.errors, false)
+	_singles(root, probe.errors, true)
 	_reordered(root, probe.errors)
 	return ", ".join(probe.errors)
 
@@ -239,6 +241,8 @@ static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, er
 			or renderer._source.actor_bounds != cold._source.actor_bounds or renderer._source.outside != cold._source.outside \
 			or renderer._actor_cache.modes != cold._actor_cache.modes or renderer._actor_batches != cold._actor_batches:
 		errors.append(label + " differs from cold poses, bounds, modes or grouping")
+	elif renderer._actor_cache._lighting != cold._actor_cache._lighting or not renderer._actor_cache.verify_materials():
+		errors.append(label + " differs from cold material responses")
 	elif reused >= 0 and (result.get("batches") != expected.batches or result.get("casters") != expected.casters):
 		errors.append(label + " differs from cold visible draws or shadow owners")
 	cold.screen.free()
@@ -352,7 +356,7 @@ static func _fades(renderer: Renderer, world: TrialWorld, camera: Camera3D, erro
 # DensePerf creatures have private palette materials. Check that a new
 # member can still share a draw or a material, and that old frames stay
 # immutable while color order and pose offsets change.
-static func _singles(root: Node, errors: PackedStringArray) -> void:
+static func _singles(root: Node, errors: PackedStringArray, native: bool) -> void:
 	var world := TrialWorld.new()
 	root.add_child(world)
 	var camera := Camera3D.new()
@@ -362,8 +366,15 @@ static func _singles(root: Node, errors: PackedStringArray) -> void:
 	var mesh := SkinCheck._mesh(0.2, false)
 	var first := _add(world, mesh, 1)
 	var second := _add(world, mesh, 2)
-	var a := first.meshes[0].material_override as StandardMaterial3D
-	var b := second.meshes[0].material_override as StandardMaterial3D
+	# Repeat the same membership transitions with per-frame polling and
+	# with revision notifications, including a shared palette and new slots.
+	if native:
+		for actor in [first, second]:
+			var source := Native.new()
+			source.configure(actor.meshes[0].material_override, [0.2, 0.3, 0.4], [0, 0, 0])
+			actor.meshes[0].material_override = source
+	var a = first.meshes[0].material_override
+	var b = second.meshes[0].material_override
 	a.albedo_texture = ImageTexture.new()
 	b.albedo_texture = ImageTexture.new()
 	_compare(renderer, world, camera, errors, "private palette pair", 0)
@@ -377,6 +388,10 @@ static func _singles(root: Node, errors: PackedStringArray) -> void:
 	world.hidden[1] = true
 	_compare(renderer, world, camera, errors, "new first material", 2)
 	a.albedo_color = Color.MAGENTA
+	if native:
+		a.ambient_color = Vector3(0.5, 0.3, 0.75)
+		if renderer._actor_cache._pending.size() != 1 or a.surface_revised.get_connections().size() != 1:
+			errors.append("Reused shared surface did not queue exactly one update")
 	_compare(renderer, world, camera, errors, "shrunken tint membership", -1)
 	world.hidden.clear()
 	b.albedo_color = Color(1, 0, 0, 0.5)
@@ -398,6 +413,8 @@ static func _singles(root: Node, errors: PackedStringArray) -> void:
 	world.hidden[1] = true
 	world.hidden[2] = true
 	_compare(renderer, world, camera, errors, "all actors revoked", 0)
+	if native and (not a.surface_revised.get_connections().is_empty() or not b.surface_revised.get_connections().is_empty()):
+		errors.append("Revoked actors kept material subscriptions")
 	renderer.screen.free()
 	renderer.free()
 	world.free()

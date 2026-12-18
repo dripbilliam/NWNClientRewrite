@@ -455,9 +455,12 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var verified := (index == 0 and _source.verified_tiles) or (index == 1 and _source.verified_props)
 	var before_match := Time.get_ticks_usec() if _measure and animated else 0
 	var prop_tints := index == 1 and not _prop_layout.poses.is_empty()
+	var checks := cache._pending.size() if _measure and animated else 0
 	var reuse := cache.materials_match(prop_tints) if verified else cache.matches(nodes, animated, packet, prop_tints)
 	if _measure and animated:
 		actor_match_usec = Time.get_ticks_usec() - before_match
+		if reuse:
+			counts.actor_material_checks = checks
 	if reuse:
 		if animated:
 			if packet.valid:

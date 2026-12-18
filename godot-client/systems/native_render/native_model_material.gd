@@ -1,4 +1,9 @@
 extends ShaderMaterial
+
+# Render caches observe a revision without consuming another stream's update.
+# The notification only marks work. Read values after the setter has finished.
+signal surface_revised(material: ShaderMaterial)
+
 const HeldReflection=preload("res://systems/native_render/native_stock_held_weapon_reflection.gd")
 const Policy=preload("res://systems/native_render/native_light_policy.gd")
 const Palette=preload("res://systems/native_render/native_light_palette.gd")
@@ -68,7 +73,10 @@ var _stock_normal: Dictionary={}
 # Keep this independent of albedo_revision, which certifies the native
 # alpha batch. Its direct Color.a writes must invalidate every reader,
 # including two streams sharing a material, without revoking that batch.
-var surface_revision := 0
+var surface_revision := 0:
+	set(value):
+		surface_revision = value
+		surface_revised.emit(self)
 var albedo_revision := 0
 var _albedo_color := Color.WHITE:
 	set(value):

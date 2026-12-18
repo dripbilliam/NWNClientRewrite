@@ -108,6 +108,9 @@ class Surface:
 var _parts: Array[Part] = []
 var _materials: Array[Surface] = []
 var _tints := {}
+# One entry per changed native material, plus the surfaces that always
+# need polling. The retained draw order is independent of update order.
+var _pending := {}
 var _changed: Array[Surface] = []
 var _valid := false
 var native_materials := 0
@@ -159,15 +162,20 @@ func matches(nodes: Array[MeshInstance3D], animated := false, packet = null, pro
 					return false
 	return materials_match(animated or prop_tints)
 
+func _on_surface_revised(material: ShaderMaterial) -> void:
+	_pending[material] = _tints[material]
+
 func materials_match(can_tint := false) -> bool:
 	_changed.clear()
 	_light_changes.clear()
 	mode_changes.clear()
 	if not _valid:
 		return false
-	# Each stream consumes a shared material's revision independently.
-	# Hover can change enabled emission through a raw shader uniform.
-	for surface in _materials:
+	if _pending.is_empty():
+		return true
+	# Snapshot the small work list. Retire a notification only after validating
+	# its whole surface. Keep polling enabled emission for raw uniform writes.
+	for surface: Surface in _pending.values():
 		var native := surface.native
 		var color: Color
 		var texture: Texture2D
@@ -199,7 +207,6 @@ func materials_match(can_tint := false) -> bool:
 			if not surface.godot_surface and surface.read_lighting():
 				_light_changes.append(surface)
 				standard_materials += int(surface.quality > 0) - int(previous > 0)
-			surface.revision = native.surface_revision
 			transparency = native.transparency
 			texture = native.albedo_texture
 		else:
@@ -229,6 +236,10 @@ func materials_match(can_tint := false) -> bool:
 		if texture != surface.texture:
 			miss = "texture"
 			return false
+		if native != null:
+			surface.revision = native.surface_revision
+			if surface.godot_surface or not surface.poll_emission:
+				_pending.erase(native)
 	return true
 
 # Test-only check against the values behind the revision, after preparation.
@@ -242,6 +253,8 @@ func verify_materials() -> bool:
 			if surface.unshaded != surface.is_unshaded():
 				return false
 			continue
+		if not native.surface_revised.is_connected(_on_surface_revised):
+			return false
 		if surface.poll_emission and not surface.godot_surface:
 			readers += 1
 			if surface.read_emission() != surface.emission:
@@ -331,6 +344,7 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 	_parts.resize(nodes.size())
 	var previous_tints := _tints
 	_tints = {}
+	_pending.clear()
 	_materials.clear()
 	native_materials = 0
 	standard_materials = 0
@@ -352,7 +366,7 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 				var surface := survivor.surface
 				surface.used = 0
 				_tints[survivor.override] = surface
-				_register(surface)
+				_register(surface, previous_tints)
 				continue
 		else:
 			if _parts[i] == null:
@@ -367,6 +381,10 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 			for material in part.materials:
 				if material != null and not _tints.has(material):
 					_add_surface(material, previous_tints, refreshed)
+	# Only departures remain. Retained records keep their original subscription.
+	for material in previous_tints:
+		if material is Native:
+			material.surface_revised.disconnect(_on_surface_revised)
 	_valid = true
 
 func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> void:
@@ -378,10 +396,15 @@ func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> 
 	else:
 		# Reuse the slot arrays. Only freshly registered destinations are live.
 		surface.used = 0
-	_register(surface)
 	_tints[material] = surface
+	_register(surface, previous)
 
-func _register(surface: Surface) -> void:
+func _register(surface: Surface, previous: Dictionary) -> void:
+	var retained := previous.erase(surface.material)
+	if surface.native != null and not retained:
+		surface.native.surface_revised.connect(_on_surface_revised)
+	if surface.native == null or (surface.poll_emission and not surface.godot_surface):
+		_pending[surface.material] = surface
 	if surface.native != null and not surface.godot_surface:
 		native_materials += 1
 		emission_readers += int(surface.poll_emission)
