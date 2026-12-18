@@ -1,33 +1,6 @@
 extends RefCounted
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
-## Only the loopback DensePerf check calls this. Pick through the normal
-## physics registry and publish the same hover as WorldInput. The test does
-## not warp the system pointer or send a use action to the selected object.
-
-static func _pick(session, world) -> int:
-	var registry = session.registry
-	var camera: Camera3D = session.camera
-	var rect: Rect2 = session.root.get_visible_rect()
-	var closest := INF
-	var target := -1
-	for id: int in registry.eligible_ids():
-		var entry: Dictionary = registry.entities.get(id, {})
-		if int(entry.get("type", -1)) != 9 or not registry.bounds.has(id) or not world.instances.has(id):
-			continue
-		if not registry.target_reveal_admitted(id, world.instances[id]):
-			continue
-		var center: Vector3 = registry.bounds[id].get_center()
-		if camera.is_position_behind(center):
-			continue
-		var point := camera.unproject_position(center)
-		var distance := point.distance_squared_to(rect.get_center())
-		if not rect.has_point(point) or distance >= closest or session.hud.blocks_pointer(point):
-			continue
-		var hit: Dictionary = registry.pick(camera, point)
-		if hit.get("id", -1) == id:
-			closest = distance
-			target = id
-	return target
+const DenseTarget = preload("res://tools/dense_target.gd")
 
 static func _save(session, suffix: String) -> bool:
 	var image: Image = session.root.get_texture().get_image()
@@ -151,7 +124,7 @@ static func run(check, world, visit: Dictionary) -> String:
 	var selection = registry.native_highlight
 	if not is_instance_valid(selection) or not registry.hilite_enabled or not selection.glow_enabled or selection.style != "glow":
 		return "DensePerf glow check requires enabled native glow"
-	var id := _pick(session, world)
+	var id := DenseTarget.pick(session, world)
 	if id < 0:
 		return "No eligible placeable under a visible physics hit"
 	var owner: Node3D = world.instances[id]

@@ -1,6 +1,7 @@
 extends Node
 ## Local integration check using the normal browser, character chooser and
 ## disconnect controls. The only terrain input comes from the live area.
+const DenseTarget = preload("res://tools/dense_target.gd")
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
 var session
@@ -28,6 +29,10 @@ var _last_change := 0
 var _prior_position := Vector3.ZERO
 var _shadow_min := 0
 var _shadow_samples := 0
+var _target := -1
+var _target_owner: Node3D
+var _examines := 0
+var _traveling := false
 
 func _ready() -> void:
 	session = get_tree()
@@ -135,9 +140,13 @@ func _process(_delta: float) -> void:
 			_advance("enter world", 100)
 			lobby.choose_native(CHARACTER, true)
 
-		"enter world":
+		"enter world", "travel":
+			if _traveling and session.session_connection != previous_connection:
+				_fail("Lost the connection during area travel")
+				return
 			var world = session.world
 			if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch: return
+			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
 			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
 			var current: Dictionary = renderer.stats()
@@ -201,6 +210,15 @@ func _process(_delta: float) -> void:
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
 			current.area_id = session.world.area_id
+			if _traveling:
+				if current.connection != previous_connection or int(current.retired) != 1 \
+						or current.area_id == result.visits[0].area_id or int(current.generation) <= result.visits[0].generation:
+					_fail("Alloy did not retire the previous area on the original connection")
+					return
+				result.visits[0].travel = current
+				_traveling = false
+				_advance("disconnect")
+				return
 			result.visits.append(current)
 			if result.visits.size() == 1:
 				_advance("walk setup", 30)
@@ -276,7 +294,53 @@ func _process(_delta: float) -> void:
 			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames,
 				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
 				"joint_poses": _walk_poses.size(), "clips": _walk_clips.keys()}
-			_advance("disconnect")
+			_advance("pick", 15)
+		"pick", "examine", "examine visible":
+			var world = session.world
+			if session.session_connection != previous_connection or not is_instance_valid(world) \
+					or world.get_instance_id() != _world_id or world.retiring or world.closed:
+				_fail("Changed world while examining a target")
+				return
+			var ui = session.gameplay_ui
+			if step == "pick":
+				_target = DenseTarget.pick(session, world)
+				if _target < 0: return
+				_target_owner = world.instances.get(_target)
+			if not is_instance_valid(_target_owner) or world.instances.get(_target) != _target_owner \
+					or not renderer.owns_prop(_target, _target_owner):
+				_fail("The picked placeable is missing or changed owners in Alloy")
+				return
+			if step == "pick":
+				_examines = int(ui.stats.examines)
+				_advance("examine", 15)
+				session.hud.inspect_entity(_target)
+				return
+			if int(ui.stats.examines) <= _examines or not ui.examine.is_visible_in_tree(): return
+			var examined := int(ui.examine.state.get("targetId", -1))
+			if examined != _target:
+				_fail("The examine response was for a different object")
+				return
+			if step == "examine":
+				result.visits[0].interaction = {"picked": _target, "examined": examined, "resident": true}
+				_ready_at = Time.get_ticks_msec()
+				_advance("examine visible", 10)
+				return
+			if Time.get_ticks_msec() - _ready_at < 1500: return
+			ui.examine.hide()
+			_target_owner = null
+			_advance("trigger", 15)
+		"trigger":
+			if not is_instance_valid(session.transition_targets): return
+			for id in session.transition_targets.objects:
+				var entity: Dictionary = session.registry.entities.get(id, {})
+				if int(entity.get("type", -1)) != 7 or not entity.get("destination") is Array: continue
+				if not session.world_action({"double_click": true, "id": id, "entity": entity}):
+					_fail("Area trigger click was rejected")
+					return
+				result.visits[0].trigger = id
+				_traveling = true
+				_advance("travel", 90)
+				return
 		"disconnect":
 			if not menu.modal_lease.admits() or lobby.state.get("phase") != "playing": return
 			_advance("return to menu")
@@ -295,7 +359,7 @@ func _process(_delta: float) -> void:
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return
-			if session.root.transparent_bg or int(current.generation) != -1 or int(current.retired) != result.visits.size():
+			if session.root.transparent_bg or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1:
 				_fail("Previous area was not retired")
 				return
 			if result.visits.size() < 2:

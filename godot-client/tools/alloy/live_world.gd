@@ -93,6 +93,9 @@ func _begin(world, definition: Dictionary) -> bool:
 func prop_count() -> int:
 	return _placed.size()
 
+func owns_prop(id: int, owner: Node3D) -> bool:
+	return is_instance_valid(owner) and _placed.get(id, 0) == owner.get_instance_id()
+
 func actor_count() -> int:
 	return _actors.size()
 
