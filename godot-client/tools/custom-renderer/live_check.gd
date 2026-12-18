@@ -10,16 +10,21 @@ class FrameSamples extends RefCounted:
 	var submit_us: Array[int] = []
 	var collect_us: Array[int] = []
 	var tags: Array[int] = []
+	var admission_us: Array[int] = []
+	var actor_us: Array[int] = []
+	var actor_match_us: Array[int] = []
+	var by_load := {}
 	var reused_frames := 0
 	var viewport_cpu_us: Array[int] = []
 	var viewport_gpu_us: Array[int] = []
 
 	# Never stall the scene thread for a rendering-server query. Late replies
 	# belong to this window only, even if loading has since interrupted it.
-	func read_viewport(rid: RID, _keep_alive: RefCounted) -> void:
+	func read_viewport(rid: RID, _keep_alive: RefCounted, cohort: FrameSamples) -> void:
 		var cpu := RenderingServer.viewport_get_measured_render_time_cpu(rid)
 		var gpu := RenderingServer.viewport_get_measured_render_time_gpu(rid)
 		_receive.call_deferred(cpu, gpu)
+		cohort._receive.call_deferred(cpu, gpu)
 
 	func _receive(cpu_ms: float, gpu_ms: float) -> void:
 		if cpu_ms > 0.0 and is_finite(cpu_ms):
@@ -110,19 +115,45 @@ func _world_ready(world) -> bool:
 	return world.object_visuals_complete() and world.terrain.done
 
 func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
-	samples.wall_us.append(wall_us)
-	RenderingServer.call_on_render_thread(samples.read_viewport.bind(viewport_rid, samples))
+	# Roaming creatures enter and leave replication during a single walk.
+	# Retain the complete phase and matching subsets of actual sampled frames.
+	var world = session.world
+	var budget = session._native_point_shadow_budget()
+	var active: int = budget.active if is_instance_valid(budget) else 0
 	if custom:
-		var renderer = session._custom_renderer
-		var tag: int = renderer.sample_id
-		if tag > 0 and (samples.tags.is_empty() or samples.tags.back() != tag):
-			samples.tags.append(tag)
-			samples.submit_us.append(renderer.prepare_usec)
-			samples.collect_us.append(renderer.collect_usec)
-		if renderer.counts.get("reused", false):
-			samples.reused_frames += 1
+		active = session._custom_renderer.counts.get("shadow_sources", 0)
+	var lights: int = world.focus_lighting.history_draw_ids.size() if is_instance_valid(world.focus_lighting) else 0
+	var emitters: int = world.particle_stream_group.members.size() if is_instance_valid(world.particle_stream_group) else 0
+	var key := Vector4i(world.instances.size(), lights, active, emitters)
+	if not samples.by_load.has(key):
+		samples.by_load[key] = FrameSamples.new()
+	var cohort: FrameSamples = samples.by_load[key]
+	RenderingServer.call_on_render_thread(samples.read_viewport.bind(viewport_rid, samples, cohort))
+	var renderer = session._custom_renderer if custom else null
+	var tag: int = renderer.sample_id if custom else 0
+	var fresh: bool = tag > 0 and (samples.tags.is_empty() or samples.tags.back() != tag)
+	for window: FrameSamples in [samples, cohort]:
+		window.wall_us.append(wall_us)
+		if fresh:
+			window.tags.append(tag)
+			window.submit_us.append(renderer.prepare_usec)
+			window.collect_us.append(renderer.collect_usec)
+			window.admission_us.append(renderer.admission_usec)
+			window.actor_us.append(renderer.actor_usec)
+			window.actor_match_us.append(renderer.actor_match_usec)
+		if custom and renderer.counts.get("reused", false):
+			window.reused_frames += 1
 
 func _summarize(target: Dictionary, samples: FrameSamples) -> void:
+	if not samples.by_load.is_empty():
+		target.loads = []
+		for key: Vector4i in samples.by_load:
+			var cohort: FrameSamples = samples.by_load[key]
+			var subset := {"instances": key.x, "admitted_lights": key.y, "shadows": key.z, "emitters": key.w, "frames": cohort.wall_us.size()}
+			# For a uniform load the enclosing statistics already describe every frame.
+			if samples.by_load.size() > 1:
+				_summarize(subset, cohort)
+			target.loads.append(subset)
 	target.frames = samples.wall_us.size()
 	if not samples.wall_us.is_empty():
 		target.wall_ms = _timing(samples.wall_us)
@@ -142,6 +173,9 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 	if not samples.submit_us.is_empty():
 		target.prepare_ms = _timing(samples.submit_us)
 		target.collect_ms = _timing(samples.collect_us)
+		target.admission_ms = _timing(samples.admission_us)
+		target.actor_ms = _timing(samples.actor_us)
+		target.actor_match_ms = _timing(samples.actor_match_us)
 	var world_cpu_us: Array[int] = []
 	var world_gpu_us: Array[int] = []
 	var timing: Dictionary = session._custom_renderer.timing

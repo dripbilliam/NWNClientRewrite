@@ -21,6 +21,9 @@ var particle_probe := Callable()
 var grass_probe := Callable()
 var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
+var admission_usec := 0
+var actor_usec := 0
+var actor_match_usec := 0
 var _source := Surfaces.new()
 var _terrain_cache := Cache.new()
 var _prop_cache := Cache.new()
@@ -187,6 +190,8 @@ func _submit() -> void:
 		_epoch = world.generation
 	var started := Time.get_ticks_usec()
 	counts = _source.collect(world, camera, _poses)
+	if _measure:
+		admission_usec = Time.get_ticks_usec() - started
 	var updates := {}
 	counts.surfaces = 0
 	counts.draws = 0
@@ -199,8 +204,12 @@ func _submit() -> void:
 	# all actor draws even when the remaining world has not changed.
 	counts.skinned = 0
 	counts.actor_parts = _source.actors.size() - _source.outside.size()
+	var begin_actor := Time.get_ticks_usec() if _measure else 0
+	actor_match_usec = 0
 	if _had_actors or not _source.actors.is_empty():
 		_prepare(updates, 2, _source.actors, _actor_cache)
+	if _measure:
+		actor_usec = Time.get_ticks_usec() - begin_actor
 	_had_actors = not _source.actors.is_empty()
 	counts.actor_rebuilds = actor_rebuilds
 	counts.visibility_updates = visibility_updates
@@ -373,7 +382,10 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var animated := index == 2
 	var packet := _source.packet if animated else null
 	var verified := (index == 0 and _source.verified_tiles) or (index == 1 and _source.verified_props)
+	var before_match := Time.get_ticks_usec() if _measure and animated else 0
 	var reuse := cache.materials_match() if verified else cache.matches(nodes, animated, packet)
+	if _measure and animated:
+		actor_match_usec = Time.get_ticks_usec() - before_match
 	if reuse:
 		if animated:
 			if packet.valid:
