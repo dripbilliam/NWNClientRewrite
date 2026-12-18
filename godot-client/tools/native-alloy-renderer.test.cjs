@@ -65,6 +65,7 @@ function completeCheck(){
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
+  particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
   lighting:{latched:true,ambient:true,diffuse:true,sun:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
@@ -72,7 +73,7 @@ function completeCheck(){
    {...visit(1,243,0),interaction:{picked:42,examined:42,resident:true},trigger:37,
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,lit_frames:17}},visit(3,368,2)],
-  final:{retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0},faults:0}};
+  final:{particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -109,7 +110,7 @@ test('Alloy needs two independently presented visits on the requested screen and
  for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16},{alloy_distance:0.5},{joint_poses:1},{clips:[]}]){
   assert.equal(accepted({visits:[{...visits[0],walk:{...visits[0].walk,...fault}},visits[1]]}),false);
  }
- for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
+ for(const fault of [{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
 });
 
@@ -131,6 +132,9 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
  const {visits}=completeCheck();
  for(const index of [0,1]){
   for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{shadowMin:3},{shadowSamples:119},{renderWidth:1152},
+   {particles:null},{particles:{...visits[index].particles,emitters:239}},{particles:{...visits[index].particles,additive:0}},
+   {particles:{...visits[index].particles,missingTextures:1}},{particles:{...visits[index].particles,gpuParticles:2419}},
+   {particles:{...visits[index].particles,lostBirths:1}},{particles:{...visits[index].particles,gpuGroups:0}},
    {lighting:null},{lighting:{...visits[index].lighting,latched:false}},{lighting:{...visits[index].lighting,sun:false}},
    {lighting:{...visits[index].lighting,dayDim:1}},{lighting:{...visits[index].lighting,diffuseR:0}},
    {shadows:{...visits[index].shadows,areaDrawCalls:0}},{shadows:{...visits[index].shadows,boundMaps:0}},{height:0},{width:0},

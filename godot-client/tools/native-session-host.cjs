@@ -426,7 +426,10 @@ async function finish(reason){
      (n===0?(visit.shadowLights===0&&s.boundMaps===0):
        (s.gatherActive===true&&s.staged>0&&s.areaViews>0&&s.areaDispatches>0&&s.areaDrawCalls>0));
    };
-   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&
+   const particles=p=>p&&['emitters','visible','liveEmitters','particles','gpuParticles','gpuGroups','additive','blended']
+    .every(k=>Number.isSafeInteger(p[k])&&p[k]>0)&&p.emitters>=240&&p.gpuGroups>=2&&
+    p.additive+p.blended===p.gpuParticles&&p.gpuParticles===p.particles&&p.missingTextures===0&&p.lostBirths===0;
+   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&
@@ -446,7 +449,9 @@ async function finish(reason){
     travel.connection===first.connection&&travel.generation>first.generation&&travel.area_id!==first.area_id;
    const complete=walked&&examined&&traveled&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
-    last?.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
+    last?.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
+    last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
+    last.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.shadows?.boundMaps===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){

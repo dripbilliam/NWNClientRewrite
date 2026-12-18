@@ -8,6 +8,27 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class SceneProbe
 {
+    private static unsafe void CheckParticleRecords()
+    {
+        CX.Framework.EngineLayout.RequireParticleLayout();
+        int bytes = CX.Framework.EngineLayout.ParticleStride;
+        Span<byte> arena = stackalloc byte[3 * bytes];
+        arena.Fill(0x5a);
+        fixed (byte* first = arena)
+        {
+            var middle = new CX.Engine.Particle((nint)(first + bytes));
+            middle.Pos = Vector3.UnitY;
+            middle.PrevPos = Vector3.UnitX;
+            middle.Vel = Vector3.UnitZ;
+            middle.Age = 0.75f;
+            middle.Frame = 41;
+            if (middle.Pos != Vector3.UnitY || middle.PrevPos != Vector3.UnitX || middle.Vel != Vector3.UnitZ ||
+                middle.Age != 0.75f || middle.Frame != 41 || arena[..bytes].ContainsAnyExcept((byte)0x5a) ||
+                arena[(bytes * 2)..].ContainsAnyExcept((byte)0x5a))
+                throw new InvalidOperationException("The Alloy particle record overlaps an adjacent slot.");
+        }
+    }
+
     // TakeFrame consumes the entire process's dirty lists. Run only in an isolated host.
     internal static string Run()
     {
@@ -16,6 +37,7 @@ internal static class SceneProbe
             if (!ok) throw new InvalidOperationException($"Alloy scene probe failed at {step}");
         }
 
+        CheckParticleRecords();
         Require(SceneDb.Scenes.Live == 0 && SceneDb.Cameras.Live == 0 &&
                 SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 DbFeed.Retrying == 0 && DbGrid.Filed == 0, "empty database");
@@ -140,6 +162,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU scene + camera, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, scene + camera, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

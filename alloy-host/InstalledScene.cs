@@ -139,6 +139,7 @@ internal sealed class InstalledScene : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        EmitterSim.HostReset();
         try
         {
             if (!_cameraObject.IsNull && SceneDb.Objects.Valid(_cameraObject))

@@ -57,6 +57,10 @@ internal static unsafe partial class TexRegistry
         var names = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in model.Nodes)
         {
+            // EmitterSim acquires these atlases by name on the first live
+            // particle. Chunk emitters spawn models and never use an atlas.
+            if (node.Emitter is { IsChunk: false, Texture.Length: > 0 } emitter)
+                names.TryAdd(emitter.Texture, false);
             if (node.Mesh is not { Render: true } mesh) continue;
             MtrDef? material = MtrDef.Of(mesh);
             bool additive = node.ContentFlags != 0 && mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);

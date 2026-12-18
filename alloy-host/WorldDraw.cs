@@ -91,7 +91,7 @@ public sealed unsafe partial class AlloyRenderer
                 var target = vk.Screen();
                 if (target.IsNull || !vk.AcquiredHostImage)
                     throw new InvalidOperationException("Alloy could not acquire the secondary window image.");
-                DrawHostFrame(vk, commands, model.Scene, model.Camera, width, height, target, log);
+                DrawHostFrame(vk, commands, model.Scene, model.Camera, width, height, target, log, delta: 1f / 60f);
                 long before = vk.Presents;
                 if (!vk.HoldForPresent(commands) || !vk.Present(1, log) || vk.Presents != before + 1)
                     throw new InvalidOperationException($"Alloy did not present frame {i}.");
@@ -99,6 +99,8 @@ public sealed unsafe partial class AlloyRenderer
                 PostChain.Painted();
                 FramePump.OnFrame();
             }
+            if (resref.Equals("plc_i05", StringComparison.OrdinalIgnoreCase))
+                EmitterSim.CheckBrazier();
             return $"Alloy Vulkan {resref}.mdl | {width}x{height} | {textures} textures | {vk.Presents} presents on secondary display | {_vkc.Drawn} draws | {_vkc.Skipped} skipped";
         }
         finally
@@ -110,7 +112,8 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void DrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
                                        int width, int height, ImageId target, ExtenderLog log,
-                                       System.Numerics.Vector3? shadowFocus = null, LiveArea? live = null)
+                                       System.Numerics.Vector3? shadowFocus = null, LiveArea? live = null,
+                                       float delta = 0f)
     {
         if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
             || !view.Valid || !view.Perspective)
@@ -145,6 +148,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             LatchFrameTarget();
             if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value);
+            if (live != null || delta > 0f) EmitterSim.HostStep(scene, delta);
 
             _inColourPass = true;
             int* display = stackalloc int[4];

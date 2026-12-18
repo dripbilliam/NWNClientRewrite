@@ -73,7 +73,7 @@ public static unsafe partial class LiveClient
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
                 plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
                 playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(),
-                lighting = area?.LightStats(),
+                lighting = area?.LightStats(), particles = EmitterSim.HostStats,
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
@@ -180,7 +180,7 @@ public static unsafe partial class LiveClient
             var target = vk.Screen();
             if (target.IsNull || !vk.AcquiredHostImage)
                 throw new InvalidOperationException("Could not acquire the client Vulkan image.");
-            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, _shadowLimit > 0 ? focus : null, area);
+            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, _shadowLimit > 0 ? focus : null, area, (float)delta);
             long previous = vk.Presents;
             if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
@@ -201,7 +201,11 @@ public static unsafe partial class LiveClient
         try
         {
             try { CasterPass.HostShadows.ReleaseArea(); }
-            finally { _area.Dispose(); }
+            finally
+            {
+                try { EmitterSim.HostReset(); }
+                finally { _area.Dispose(); }
+            }
         }
         finally
         {
