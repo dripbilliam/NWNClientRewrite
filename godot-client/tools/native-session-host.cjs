@@ -417,8 +417,10 @@ async function finish(reason){
    // after the last world's retirement, even when its generation is reused.
    const requestedShadows=Number(arg('native-shadow-lights')??1);
    const lighting=visit=>{
-    const s=visit.shadows,n=s?.requested;
-    return Number.isInteger(n)&&n>=0&&n<=4&&n===requestedShadows&&visit.shadowMin===n&&
+    const s=visit.shadows,n=s?.requested,l=visit.lighting;
+    return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&
+     [l.ambientR,l.diffuseR,l.directionZ,l.radius,l.inverse,l.factor,l.dayDim].every(x=>Number.isFinite(x)&&x>0)&&
+     l.dayDim<1&&Number.isInteger(n)&&n>=0&&n<=4&&n===requestedShadows&&visit.shadowMin===n&&
      Number.isSafeInteger(visit.shadowSamples)&&visit.shadowSamples>=120&&
      visit.shadowLights>=n&&s.boundMaps>=n&&visit.placeableLights===48&&visit.localLights===48&&
      (n===0?(visit.shadowLights===0&&s.boundMaps===0):

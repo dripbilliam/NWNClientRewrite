@@ -65,6 +65,7 @@ function completeCheck(){
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
+  lighting:{latched:true,ambient:true,diffuse:true,sun:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
@@ -130,6 +131,8 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
  const {visits}=completeCheck();
  for(const index of [0,1]){
   for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{shadowMin:3},{shadowSamples:119},{renderWidth:1152},
+   {lighting:null},{lighting:{...visits[index].lighting,latched:false}},{lighting:{...visits[index].lighting,sun:false}},
+   {lighting:{...visits[index].lighting,dayDim:1}},{lighting:{...visits[index].lighting,diffuseR:0}},
    {shadows:{...visits[index].shadows,areaDrawCalls:0}},{shadows:{...visits[index].shadows,boundMaps:0}},{height:0},{width:0},
    {player:false},{controlled:null},{playingActors:0},{actors:0},{publishedActors:0},{actorParts:2},{pieces:0},{plt:0},
    {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},

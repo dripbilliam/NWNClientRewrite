@@ -44,7 +44,6 @@ internal sealed partial class LiveArea : IDisposable
         try
         {
             SceneDb.SceneIsWorld[Scene.Index] = true;
-            SceneDb.SceneAmbient[Scene.Index] = new Vector3(.26f);
             TileBuild.InitGrid(Scene, width, height, 0, TileBuild.TileSize);
             TileBuild.SetTileset(step);
 
@@ -180,6 +179,7 @@ internal sealed partial class LiveArea : IDisposable
         Ready = false;
         ClearActors();
         ClearLights();
+        ClearAreaLights();
         ClearProps();
         if (SceneDb.Objects.Valid(_cameraObject))
         {

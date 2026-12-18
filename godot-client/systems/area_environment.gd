@@ -755,9 +755,15 @@ func set_shadow_tuning(distance: float, angle: float) -> void:
 		sunlight.directional_shadow_max_distance = distance
 		sunlight.light_angular_distance = angle
 
+func area_to_light() -> Vector3:
+	var moon: bool = sample.isNight
+	var fields: Dictionary = source.fields
+	return Vector3(float(fields.get("ac" if moon else "cc",0)),float(fields.get("b0" if moon else "d0",0)),float(fields.get("b4" if moon else "d4",0)))
+
 func _apply_sun(fields: Dictionary) -> void:
 	var moon: bool = sample.isNight
-	var direction := Vector3(float(fields.get("ac" if moon else "cc",0)),float(fields.get("b4" if moon else "d4",0)),-float(fields.get("b0" if moon else "d0",0)))
+	var raw := area_to_light()
+	var direction := Vector3(raw.x,raw.z,-raw.y)
 	if not direction.is_zero_approx():
 		var z := direction.normalized()
 		sunlight.global_basis = Basis.looking_at(-z,Vector3.RIGHT if absf(z.dot(Vector3.UP)) > .999 else Vector3.UP)

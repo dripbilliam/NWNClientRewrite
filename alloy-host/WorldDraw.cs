@@ -110,7 +110,7 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void DrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
                                        int width, int height, ImageId target, ExtenderLog log,
-                                       System.Numerics.Vector3? shadowFocus = null)
+                                       System.Numerics.Vector3? shadowFocus = null, LiveArea? live = null)
     {
         if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
             || !view.Valid || !view.Perspective)
@@ -130,6 +130,7 @@ public sealed unsafe partial class AlloyRenderer
         try
         {
             ++_frameSeq;
+            live?.FoldLighting(ref frame.Hoist);
             SceneFeed.TickFromView(scene, camera, in frame.Views[0], in frame.Hoist);
             DbView = view;
             DbViewValid = true;
@@ -137,8 +138,11 @@ public sealed unsafe partial class AlloyRenderer
             PassGen++;
             if (DbOrder() == 0) throw new InvalidOperationException("No world geometry in Alloy draw order.");
             DbLights.Walk(scene, in frame.Hoist);
-            FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
-            FrameInputs.HasAreaAmbient = true;
+            if (live == null)
+            {
+                FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
+                FrameInputs.HasAreaAmbient = true;
+            }
             LatchFrameTarget();
             if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value);
 

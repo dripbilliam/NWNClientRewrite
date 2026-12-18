@@ -1795,6 +1795,14 @@ func probe_walk(message: Dictionary) -> void:
 	if closing or epoch != generation or world != probe_world:
 		return
 	var hit: Dictionary=registry.pick(camera,camera.unproject_position(point))
+	# The dense fixture's wandering NPCs can cross the requested test point.
+	# Wait before dispatch, preserving the requested ray, distance and hit checks.
+	if message.get("wait_for_creature", false):
+		var until := Time.get_ticks_msec() + 10000
+		while int(registry.entities.get(hit.get("id",-1),{}).get("type",-1)) == 5 and Time.get_ticks_msec() < until:
+			await physics_frame
+			if closing or epoch != generation or world != probe_world: return
+			hit = registry.pick(camera,camera.unproject_position(point))
 	report.pointer_probe={"terrain_hit":int(hit.get("id",-2))==-1,"hit_id":int(hit.get("id",-2)),"error":hit.position.distance_to(point) if hit.has("position") else INF,"runtime_geometry_reads":registry.stats.runtime_geometry_reads,"colliders":registry.stats.colliders,"source":"Native CPU-decoded original mesh shapes through physics ray and normal world-action callback"}
 	if hit.is_empty() or int(hit.get("id",-2))!=-1 or float(report.pointer_probe.error)>0.25: camera.global_transform=previous_camera; fail("Native pointer probe did not hit the requested ground"); return
 	var dispatched := world_action(hit)

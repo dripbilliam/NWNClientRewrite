@@ -22,6 +22,8 @@ namespace fs = std::filesystem;
 struct Client {
  int (*start)(const char*, int64_t);
  int (*begin_area)(int, int, int, double, int);
+ int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
+                    double, double, double, double, double, double);
  int (*tile)(int, const char*, int, int);
  int (*tile_lights)(int, int, double, double, double, double, double, double);
  int (*light)(int, int64_t, int, double, double, double, double, double, double);
@@ -98,6 +100,7 @@ void bind_client() {
  Client api{};
  bind("Start", api.start);
  bind("BeginArea", api.begin_area);
+ bind("AreaLights", api.area_lights);
  bind("Tile", api.tile);
  bind("TileLights", api.tile_lights);
  bind("Light", api.light);
@@ -162,9 +165,9 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
+enum class Op { Start, BeginArea, AreaLights, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
                 Actor, Piece, Dye, ActorPose, RemoveActor, Play, Draw, Retire, Shutdown, Stats };
-constexpr uint32_t MaxArgs = 14;
+constexpr uint32_t MaxArgs = 16;
 struct Method {
  Op op;
  const char* name;
@@ -174,6 +177,9 @@ struct Method {
 Method methods[] = {
  {Op::Start, "start", "sl", {"key_path", "window_handle"}},
  {Op::BeginArea, "begin_area", "iiifi", {"generation", "width", "height", "transition", "shadow_lights"}},
+ {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "interior", "night", "shadows",
+    "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
+    "radius_multiplier", "at_range", "maximum"}},
  {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
  {Op::TileLights, "tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
  {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
@@ -242,6 +248,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4]); break;
   case Op::Tile: rc = client.tile(integers[0], text[0].c_str(), integers[2], integers[3]); break;
+  case Op::AreaLights:
+   rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],
+                           numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
+                           numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
+   break;
   case Op::TileLights:
    rc = client.tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4],
                            numbers[5], numbers[6], numbers[7]);

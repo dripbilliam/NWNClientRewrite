@@ -263,6 +263,25 @@ func _sync_props(world) -> bool:
 		_prop_dirty[id] = false
 	return true
 
+# Use the same network environment sample as the rest of the client. The
+# authored vector is already in NWN coordinates and both colours are raw RGB.
+func _area_lights(world) -> bool:
+	var lighting = world.focus_lighting
+	if not is_instance_valid(lighting) or lighting.history_environment == null: return false
+	var environment = lighting.history_environment.get_ref()
+	if not is_instance_valid(environment) or environment.sample.is_empty(): return false
+	var sample: Dictionary = environment.sample
+	var fields: Dictionary = environment.source.fields
+	var night: bool = sample.isNight
+	var ambient: Array = sample.ambient
+	var diffuse: Array = sample.diffuse
+	var curve: Vector3 = lighting.enhanced_curve
+	var direction: Vector3 = environment.area_to_light()
+	return _accept(ClassDB.class_call_static(BACKEND, &"area_lights", _generation,
+			int(fields["8"]) & 1, int(night), int(bool(fields.a8 if night else fields.c8)),
+			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
+			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z))
+
 func _unlight(id: int) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"unlight", _generation, id)): return false
 	_lights.erase(id)
@@ -370,6 +389,7 @@ func _process(delta: float) -> void:
 				colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])): return
 		_next_tile += 1
 		if Time.get_ticks_usec() >= until: return
+	if not _area_lights(world): return
 	if not _sync_props(world) or not _sync_actors(world) or not _sync_lights(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return

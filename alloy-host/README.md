@@ -68,7 +68,9 @@ The host schedules Alloy's caster gather, point-light cube bake and receiver bin
 
 The live path sets Alloy's render scale to 1.0. Two visits at 1280×800 showed 48 active placeable lights and four bound point-shadow maps through each 120-frame camera sample. Both server and client measured a 1.50-unit walk after the ground click, with four maps bound for all 134 presents during that check. An explicit zero-shadow control produced no shadow draw calls. That initial light check predates the live player.
 
-The image is visibly brighter than the stored Godot reference. The change in the world image between four and zero shadows is subtle. Verify receiver coverage, moving actors and sunlight before judging shadow quality. The session still uses provisional area ambient lighting. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
+The first captures were too bright. The host now gives Alloy the active NWN ambient and diffuse pair in SceneDb.Lights, the area's original sun vector and the three enhanced falloff settings. DbLights.Walk, AlloyLights.LatchAtten and the original shader compute the result. The matched DensePerf scene on first join, travel and rejoin reported ambient red 0.187, diffuse red 0.730 and lamp scale 0.333. The four point maps remained bound. The change removed much of the washout without changing exposure or shaders. The ground probe can wait for a wandering creature to clear its target before dispatching the same click.
+
+Sun direction and diffuse light are active. Sun shadow cascades, fog, light fades and the point shadow receiver coverage still need work or verification. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
 
 ## Live creatures
 

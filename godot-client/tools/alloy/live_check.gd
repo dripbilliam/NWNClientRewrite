@@ -240,7 +240,7 @@ func _process(_delta: float) -> void:
 			_lit_frames_before_walk = int(before.shadows.framesAtBudget)
 			var commands := int(session.report.get("pointer_commands", 0))
 			_advance("ground click", 20)
-			await session.probe_walk({"generation": session.epoch,
+			await session.probe_walk({"generation": session.epoch, "wait_for_creature": true,
 				"position": [_start_server.x + 1.5, _start_server.y, _start_server.z]})
 			if session.closing or not is_processing(): return
 			if not session.report.get("pointer_probe", {}).get("terrain_hit", false) \
