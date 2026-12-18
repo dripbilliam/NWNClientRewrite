@@ -31,7 +31,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"tile", &"tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"begin_area", &"area_lights", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
 			&"light", &"unlight", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):

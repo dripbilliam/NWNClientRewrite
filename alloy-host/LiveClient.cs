@@ -28,7 +28,6 @@ public static unsafe partial class LiveClient
     private static SecondaryWindow? _window;
     private static int _width, _height, _frames, _retired;
     private static long _areaStart;
-    private static int _shadowLimit;
 
     private static int Fail(Exception error)
     {
@@ -124,8 +123,7 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
-            if (shadowLights != 0) CasterPass.HostShadows.Initialize(_log!, shadowLights);
-            _shadowLimit = shadowLights;
+            CasterPass.HostShadows.Initialize(_log!, shadowLights);
             _areaStart = _vk!.Presents;
             _frames = 0;
             _area = new LiveArea(_resources!, generation, width, height, transition);
@@ -180,7 +178,7 @@ public static unsafe partial class LiveClient
             var target = vk.Screen();
             if (target.IsNull || !vk.AcquiredHostImage)
                 throw new InvalidOperationException("Could not acquire the client Vulkan image.");
-            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, _shadowLimit > 0 ? focus : null, area, (float)delta);
+            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, focus, area, (float)delta);
             long previous = vk.Presents;
             if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");

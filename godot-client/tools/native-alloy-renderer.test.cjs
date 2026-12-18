@@ -66,14 +66,14 @@ function completeCheck(){
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
-  lighting:{latched:true,ambient:true,diffuse:true,sun:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
+  lighting:{latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
-  shadows:{requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+  shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),interaction:{picked:42,examined:42,resident:true},trigger:37,
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
-    walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,lit_frames:17}},visit(3,368,2)],
-  final:{particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0},faults:0}};
+    walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
+  final:{particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -107,7 +107,7 @@ test('Alloy needs two independently presented visits on the requested screen and
  for(const invalid of [{step:'enter world'},{screen:2},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
   {visits:[...visits,visits[1]]},{visits:[null,visits[1]]},{visits:[visits[0],{...visits[1],connection:visits[0].connection}]},
   {final:null}])assert.equal(accepted(invalid),false);
- for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16},{alloy_distance:0.5},{joint_poses:1},{clips:[]}]){
+ for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16},{sun_frames:16},{alloy_distance:0.5},{joint_poses:1},{clips:[]}]){
   assert.equal(accepted({visits:[{...visits[0],walk:{...visits[0].walk,...fault}},visits[1]]}),false);
  }
  for(const fault of [{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
@@ -137,6 +137,8 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
    {particles:{...visits[index].particles,lostBirths:1}},{particles:{...visits[index].particles,gpuGroups:0}},
    {lighting:null},{lighting:{...visits[index].lighting,latched:false}},{lighting:{...visits[index].lighting,sun:false}},
    {lighting:{...visits[index].lighting,dayDim:1}},{lighting:{...visits[index].lighting,diffuseR:0}},
+   {shadows:{...visits[index].shadows,cascades:3}},{shadows:{...visits[index].shadows,sunViews:0}},
+   {shadows:{...visits[index].shadows,sunFrames:visits[index].frames-2}},
    {shadows:{...visits[index].shadows,areaDrawCalls:0}},{shadows:{...visits[index].shadows,boundMaps:0}},{height:0},{width:0},
    {player:false},{controlled:null},{playingActors:0},{actors:0},{publishedActors:0},{actorParts:2},{pieces:0},{plt:0},
    {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},

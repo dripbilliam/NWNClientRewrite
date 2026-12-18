@@ -22,6 +22,7 @@ var _start_server := Vector3.ZERO
 var _start_client := Vector3.ZERO
 var _presents_before_walk := 0
 var _lit_frames_before_walk := 0
+var _sun_frames_before_walk := 0
 var _start_alloy := Vector3.ZERO
 var _walk_poses := {}
 var _walk_clips := {}
@@ -190,6 +191,10 @@ func _process(_delta: float) -> void:
 				_fail("Camera motion or Vulkan presentation check failed")
 				return
 			var shadows: Dictionary = current.shadows
+			if not current.lighting.sunShadows or int(shadows.cascades) != 4 or int(shadows.sunViews) <= 0 \
+					or int(shadows.sunFrames) != int(current.frames) - 1:
+				_fail("Expected all DensePerf sun cascades after the first bounds upload")
+				return
 			if int(shadows.requested) != requested or _shadow_min != requested or _shadow_samples < 120 \
 					or (requested > 0 and (int(shadows.areaViews) <= 0 or int(shadows.areaDispatches) <= 0 \
 					or int(shadows.areaDrawCalls) <= 0 or int(shadows.staged) <= 0 or not shadows.gatherActive)):
@@ -238,6 +243,7 @@ func _process(_delta: float) -> void:
 			_start_alloy = Vector3(before.controlled.x, before.controlled.y, before.controlled.z)
 			_presents_before_walk = int(before.presents)
 			_lit_frames_before_walk = int(before.shadows.framesAtBudget)
+			_sun_frames_before_walk = int(before.shadows.sunFrames)
 			var commands := int(session.report.get("pointer_commands", 0))
 			_advance("ground click", 20)
 			await session.probe_walk({"generation": session.epoch, "wait_for_creature": true,
@@ -287,11 +293,15 @@ func _process(_delta: float) -> void:
 			if int(current.faults) != 0 or int(current.skipped) != 0 or int(current.frames) != int(current.presents):
 				_fail("Alloy stopped presenting during the walk")
 				return
+			var sun_frames := int(current.shadows.sunFrames) - _sun_frames_before_walk
+			if sun_frames != presented:
+				_fail("Sun shadow coverage dropped during the walk")
+				return
 			var lit_frames := int(current.shadows.framesAtBudget) - _lit_frames_before_walk
 			if session.native_point_shadow_limit() > 0 and lit_frames != presented:
 				_fail("Point shadows dropped during the walk (%d/%d presents at budget)" % [lit_frames, presented])
 				return
-			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames,
+			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames, "sun_frames": sun_frames,
 				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
 				"joint_poses": _walk_poses.size(), "clips": _walk_clips.keys()}
 			_advance("pick", 15)

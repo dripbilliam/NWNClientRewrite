@@ -147,7 +147,7 @@ public sealed unsafe partial class AlloyRenderer
                 FrameInputs.HasAreaAmbient = true;
             }
             LatchFrameTarget();
-            if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value);
+            if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value, live!.SunShadows);
             if (live != null || delta > 0f) EmitterSim.HostStep(scene, delta);
 
             _inColourPass = true;

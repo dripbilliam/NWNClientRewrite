@@ -35,7 +35,7 @@ public sealed unsafe partial class CasterPass
         private static int _owner, _slots, _orderGen, _recorded, _queued, _bound, _pages, _locals;
         private static long _dispatchStart, _drawStart;
         private static long _viewsRecorded, _dispatches, _drawCalls;
-        private static int _framesAtBudget;
+        private static int _framesAtBudget, _sunFrames, _sunViews;
         private static DbId _scene;
         private static bool _warming;
 
@@ -52,14 +52,14 @@ public sealed unsafe partial class CasterPass
                 throw new InvalidOperationException("Alloy's shadow pass or caster gather is disabled.");
             // CubePass holds back fade slots before ranking, even with no departing lights.
             int reserve = _fadeFrames > 0 ? _fadeSlots : 0;
-            if (slots < 1 || slots > Math.Min(Shadows.Cubes.Boot, MaxCubes) - reserve)
+            if (slots < 0 || slots > Math.Min(Shadows.Cubes.Boot, MaxCubes) - reserve)
                 throw new ArgumentOutOfRangeException(nameof(slots), "Insufficient cube budget including the fade reserve.");
             _log = log;
             if (!SelfCheck(log)) throw new InvalidOperationException("Alloy caster self-check failed.");
             _mapSize = Shadows.Size.Boot;
             _cascades = Shadows.Cascades.Boot;
             _sunSplitCfg = Shadows.SunDyn.Boot;
-            _cubeLights = slots + reserve;
+            _cubeLights = slots == 0 ? 0 : slots + reserve;
             _cubeSize = Shadows.CubeSize.Boot;
             _cubeDynSize = Shadows.DynSize.Boot;
             _cubeDynPages = Math.Min(Shadows.DynCount.Boot, _cubeLights);
@@ -81,7 +81,7 @@ public sealed unsafe partial class CasterPass
 
         // Called once after LatchFrameTarget. The ordinary VkRecordFrame appends the
         // uploads and runs VkFlush after the world records and bones have been uploaded.
-        internal static void Record(DbId scene, DbId camera, Vector3 focus)
+        internal static void Record(DbId scene, DbId camera, Vector3 focus, bool sunShadows)
         {
             RequireOwner();
             if (_armed || AlloyGate.Failed || AlloyDevice.VulkanMade is not { Faults: 0 }
@@ -120,7 +120,7 @@ public sealed unsafe partial class CasterPass
                 AlloyRenderer.PoseHostCasters();
                 OwnedTextures.DropDeadHandles();
                 CasterGatherVk.Stand();
-                _gStaged = _sunRan = _cubeRan = _cubeScanned = false;
+                _gStaged = _sunRan = _sunScanned = _cubeRan = _cubeScanned = false;
                 _qN = CascadeCount = CubeCount = 0;
                 Array.Clear(SunDynMask);
                 if (!VkBegin(_log!) || !VkArmed)
@@ -129,7 +129,12 @@ public sealed unsafe partial class CasterPass
 
                 // Bounds are the previous colour build's. Never consume another area's
                 // generation on rejoin, even if its buffer still exists on the device.
-                if (!_warming && _locals > 0)
+                bool sun = sunShadows && FrameInputs.HasSun && !FrameInputs.Interior && FrameInputs.HasAreaDiffuse
+                    && MathF.Max(FrameInputs.AreaDiffuse.X, MathF.Max(FrameInputs.AreaDiffuse.Y, FrameInputs.AreaDiffuse.Z)) > SunDarkBelow;
+                if (sun && _was.SunDark) _invalidate = true;
+                _was.SunDark = !sun;
+                bool local = _cubeLights > 0 && _locals > 0;
+                if (!_warming && (local || sun))
                 {
                     if (!CasterGatherVk.BoundsStanding)
                         throw new InvalidOperationException("The previous Alloy colour pass published no caster bounds.");
@@ -150,15 +155,29 @@ public sealed unsafe partial class CasterPass
                         if (program == null || VkCastPipeline(program, format, clamp: false).IsNull)
                             throw new InvalidOperationException($"Alloy refused caster pipeline for batch {g}.");
                     }
-                    CubePass(focus);
-                    if (!_cubeRan || !_cubeScanned || BakeStoodDown)
+                    // Follow the original pass order. Both light types share the
+                    // staged caster records, pose and frame invalidation state.
+                    foreach ((PassId id, Bracket bracket) in FrameGraph.Passes)
+                    {
+                        if (bracket != Bracket.Shadow) continue;
+                        if (id == PassId.SunCascades && sun)
+                        {
+                            int before = LastViews;
+                            SunPass(focus);
+                            _sunViews += LastViews - before;
+                        }
+                        if (id == PassId.LocalLightCubes && local) CubePass(focus);
+                    }
+                    if ((local && (!_cubeRan || !_cubeScanned)) || BakeStoodDown)
                         throw new InvalidOperationException("Incomplete Alloy point-light shadow scan.");
+                    if (sun && (!_sunRan || !_sunScanned || CascadeCount != _cascades))
+                        throw new InvalidOperationException($"Incomplete Alloy sun shadow scan ({CascadeCount}/{_cascades}).");
                 }
 
                 if (!FlushLayered()) throw new InvalidOperationException("Alloy refused the layered caster queue.");
                 _queued = _vk.Queued;
-                _invalidate = !_cubeRan;
-                if (_cubeRan) _rxPending = false;
+                _invalidate = !(_sunRan || _cubeRan);
+                if (!_invalidate) _rxPending = false;
                 SceneInputs.BindHostCubes(camera);
                 ulong seen = 0;
                 for (int i = 0; i < FrameInputs.LightCount; ++i)
@@ -188,18 +207,21 @@ public sealed unsafe partial class CasterPass
         {
             RequireOwner();
             if (_scene == default || _recorded != AlloyRenderer.FrameSeq || _vk.Queued != 0
+                || (_sunRan && (!CascadesFresh || CascadeCount != _cascades))
                 || _queued != _vk.Baked || BakeStoodDown || (_pages > 0 && VkCubeDynMap.IsNull)
                 || (_queued > 0 && CasterGather.LayerDispatches == _dispatchStart))
-                throw new InvalidOperationException("Alloy did not record all queued point-light shadow views.");
+                throw new InvalidOperationException("Alloy did not record all requested shadow views.");
             _viewsRecorded += _vk.Baked;
             _dispatches += CasterGather.LayerDispatches - _dispatchStart;
             _drawCalls += _mdiCalls - _drawStart;
-            if (!_warming && _bound >= _slots) ++_framesAtBudget;
+            if (_sunRan && CascadesFresh) ++_sunFrames;
+            if (!_warming && _slots > 0 && _bound >= _slots) ++_framesAtBudget;
         }
 
         internal static object Stats => new
         {
             requested = _slots, warming = _warming, localLights = _locals, boundMaps = _bound,
+            cascades = CascadesFresh ? CascadeCount : 0, sunFrames = _sunFrames, sunViews = _sunViews,
             movingPages = _pages, casters = _gStaged ? _liveCount : 0,
             gatherActive = _gStaged && CasterGatherVk.Active, staged = _gStaged ? _gDrawN : 0,
             dispatches = _scene == default ? 0 : CasterGather.LayerDispatches - _dispatchStart,
@@ -219,7 +241,7 @@ public sealed unsafe partial class CasterPass
             _vk.Queued = _qN = _queued = _bound = _pages = _locals = LastViews = 0;
             LastShadowMs = 0;
             _warming = _gStaged = AlloyRenderer.PosedByShadow = false;
-            _viewsRecorded = _dispatches = _drawCalls = _framesAtBudget = 0;
+            _viewsRecorded = _dispatches = _drawCalls = _framesAtBudget = _sunFrames = _sunViews = 0;
             _scene = default;
             _collectedAt = -1;
             Array.Clear(_dynPageValid);

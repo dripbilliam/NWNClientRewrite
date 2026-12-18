@@ -110,12 +110,14 @@ internal sealed partial class LiveArea
         if (!AlloyLights.AttenLatched) throw new InvalidOperationException("Alloy rejected lamp falloff.");
     }
 
+    internal bool SunShadows => SceneDb.Lights.Valid(_diffuse) && SceneDb.LitShadow[_diffuse.Index];
+
     internal object LightStats() => new
     {
         latched = AlloyLights.AttenLatched, radius = _lighting.RadiusMult,
         inverse = AlloyLights.Atten.X, factor = AlloyLights.Atten.Y, dayDim = AlloyLights.DayDim,
         ambient = FrameInputs.HasAreaAmbient, diffuse = FrameInputs.HasAreaDiffuse, sun = FrameInputs.HasSun,
-        ambientR = FrameInputs.AreaAmbient.X, diffuseR = FrameInputs.AreaDiffuse.X,
+        sunShadows = SunShadows, ambientR = FrameInputs.AreaAmbient.X, diffuseR = FrameInputs.AreaDiffuse.X,
         directionZ = FrameInputs.AreaDiffuseDir.Z
     };
 

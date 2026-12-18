@@ -70,7 +70,7 @@ The live path sets Alloy's render scale to 1.0. Two visits at 1280×800 showed 4
 
 The first captures were too bright. The host now gives Alloy the active NWN ambient and diffuse pair in SceneDb.Lights, the area's original sun vector and the three enhanced falloff settings. DbLights.Walk, AlloyLights.LatchAtten and the original shader compute the result. The matched DensePerf scene on first join, travel and rejoin reported ambient red 0.187, diffuse red 0.730 and lamp scale 0.333. The four point maps remained bound. The change removed much of the washout without changing exposure or shaders. The ground probe can wait for a wandering creature to clear its target before dispatching the same click.
 
-Sun direction and diffuse light are active. Sun shadow cascades, fog, light fades and the point shadow receiver coverage still need work or verification. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
+Alloy now runs SunPass and CubePass in frame-graph order with the same staged caster set. The four 2048-pixel sun cascades follow the authored sun or moon shadow flag independently of the point budget. The first frame publishes new scene bounds. Each frame after that had fresh cascades on both visits and through travel. With four point maps the moving sample maintained the full budget for 106 presents. An explicit zero-point-light run kept the four cascades during all 89 walking presents and bound no cubes. Fog, light fades, shadow opacity and point shadow receiver coverage still need work or verification. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
 
 ## Live creatures
 
