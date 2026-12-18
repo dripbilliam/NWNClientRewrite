@@ -8,9 +8,11 @@ Select the custom renderer once, at startup. The flag is optional. Leaving it ou
 .\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123 -CustomRenderer
 ```
 
-The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables, creatures, doors and ground items, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending, basic diffuse shading and the native particle stream. Lighting, shadows, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
+The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables, creatures, doors and ground items, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending, native ambient and emissive response, direct highlights and area reflections on ordinary unmapped materials, and the native particle stream. Lighting, shadows, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
+
+The [latest live comparison](#december-18-prop-tint-and-blend-changes) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
 
 ## Live DensePerf check
 
@@ -41,7 +43,7 @@ $run = '.\godot-client\tools\custom-renderer\run.ps1'
 & $run -Admitted -Options @('--check','--area=dense_a','--bench=actors')
 ```
 
-At 960 × 720 against a black background, the intersection divided by union of the nonblack masks (maximum RGB channel above 5) was 99.82% closed, 99.78% opening and 99.91% open for `t_door01`, and over 99.99% for `gi_armor01`. The door was darker on custom. Mean absolute per-channel error on the mask union was respectively 22.08, 22.48, 23.38 and 8.60 out of 255. These fixtures use different lighting formulas on the two paths. They isolate pose and coverage more effectively than live color accuracy. Equipping the item removed all its independent pixels and restoring it returned the exact original frame. Removing its position also cleared the model.
+In the first check at 960 × 720 against a black background, the intersection divided by union of the nonblack masks (maximum RGB channel above 5) was 99.82% closed, 99.78% opening and 99.91% open for `t_door01`, and over 99.99% for `gi_armor01`. The door was darker on custom. Mean absolute per-channel error on the mask union was respectively 22.08, 22.48, 23.38 and 8.60 out of 255. That first fixture used different lighting formulas on the two paths. See the equal lighting comparison below. Equipping the item removed all its independent pixels and restoring it returned the exact original frame. Removing its position also cleared the model.
 
 ## December 18 actor preparation and shadow reuse
 
@@ -58,6 +60,124 @@ Tail costs still matter. In live run `6a8987337dc64c25964e8ffa5d11e8a6`, three m
 At `e252462` each point light keeps six projection matrices. Slot acquisition, movement or radius changes replace them. The rigid pass compares all geometry ranges and pose addresses before skipping a repeated upload. Changing a pose still redraws the affected map. Both area checks exercised movement with an unchanged list, restoration, changes in light radius and casting flags, and comparison to individual draws.
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
+
+## December 18 prop tint and blend changes
+
+The diagnostic custom run `ae0c4fa8bd454befb18d33c94e82af27` identified 29 full prop rebuilds during 120 idle frames. On the 19 tint changes, preparing terrain and props averaged 4.70 ms. On the 10 blend changes it averaged 4.72 ms. Six more tint changes in the busy phase averaged 4.61 ms. These timings include both scenery streams and exclude scene admission and actor preparation.
+
+At `fa55b58`, a validated rigid prop retains its pose address while its material fades. Tint-only changes upload the revised pose data without touching shadow commands. A blend change regroups color draws and casters using original source order and the existing geometry and texture identities. Only adjacent pose rows can share one run. Mesh, texture, transform, visibility or owner changes still go through full validation. The GPU check compares five transitions on three overlapping instances with cold draws in both areas. The full images were identical. Color-only changes refreshed zero scenery shadow faces. Changes involving the caster mode refreshed 24.
+
+Run `.\run.ps1 -Admitted -Options @('--check','--area=dense_a','--bench=props')` from this directory, then repeat with `dense_b`. The benchmark changes one opaque part of the 512-part fixture. It alternates which path runs first, verifies ordered effective draw inputs against reconstruction, discards eight warmup pairs and times 100 pairs. Values show mean / p95 / p99 in ms for prop preparation alone. Neither render submission nor GPU time is included.
+
+| Change | Complete reconstruction | Retained layout |
+| --- | --- | --- |
+| Dense A tint | 3.328 / 3.537 / 3.642 | 0.023 / 0.031 / 0.038 |
+| Dense A blend | 3.341 / 3.578 / 3.934 | 0.592 / 0.630 / 0.645 |
+| Dense B tint | 3.341 / 3.515 / 3.577 | 0.023 / 0.030 / 0.033 |
+| Dense B blend | 3.364 / 3.600 / 3.760 | 0.602 / 0.647 / 0.693 |
+
+The host rejected custom run `f610dd9b299e468898c6a365a0e0a98a` because the offline benchmark source changed during the check. The comparison excludes the rejected visit.
+
+Across the three accepted custom runs, ten measured busy frames contained a tint update. Terrain and prop preparation on those frames averaged 0.371 ms and peaked at 0.404 ms. No complete scenery rebuild occurred in any of the four timed phases. No live blend transition fell within those windows, so the blend comparison above is controlled only. Roster changes still cost time. Four walk samples with a recorded actor layout change took 7.12–7.90 ms in actor preparation and 27.52–34.89 ms for the whole frame.
+
+The full windows retain population changes. A matched window needs at least 30 frames and at least half of the phase at the indicated population, 32 admitted lights, four active shadows and 336 emitters. The table reports medians of run means, p95s and p99s in milliseconds. Counts in parentheses show how many runs qualified. All six runs used 1280 × 800 on secondary screen 2, full grass, verified native runtime, VSync off, a 160 FPS cap and four active shadows. A separate menu client remained open. Each visit checked interaction, travel, disconnect and rejoin.
+
+| Phase | Full custom | Full Godot | 128 custom | 128 Godot | 129 custom | 129 Godot |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle | 17.279 / 20.551 / 21.449 | 14.084 / 16.982 / 19.020 | 15.941 / 18.319 / 19.335 (2) | 14.017 / 17.266 / 19.721 (2) | 17.279 / 20.551 / 21.449 (1) | 14.084 / 16.982 / 18.837 (1) |
+| Walk | 19.201 / 24.046 / 34.888 | 15.854 / 19.874 / 30.515 | 17.490 / 21.252 / 34.618 (2) | 15.813 / 19.421 / 23.135 (3) | 21.690 / 25.620 / 36.195 (1) | — |
+| Orbit | 19.036 / 21.439 / 23.325 | 15.035 / 18.679 / 20.459 | 17.231 / 19.054 / 20.166 (2) | 14.320 / 17.199 / 19.780 (2) | — | 15.759 / 19.792 / 20.459 (1) |
+| Busy | 19.350 / 23.090 / 28.469 | 15.274 / 18.584 / 20.694 | 18.194 / 23.090 / 28.469 (1) | 15.192 / 18.976 / 20.139 (1) | 19.350 / 23.034 / 27.289 (1) | 14.936 / 18.188 / 22.231 (2) |
+
+From full idle to walk the change was 1.922 ms on custom and 1.770 ms on Godot. These times describe the current clients with remaining image and feature differences.
+
+| Phase | Custom preparation | Of which admission | Of which actor checks | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 3.798 / 4.211 / 5.232 | 2.281 / 2.536 / 2.677 | 0.544 / 0.600 / 0.694 | 1.432 / 2.121 / 2.450 | 0.934 / 0.956 / 0.965 | 0.283 / 0.310 / 0.372 | 0.110 / 0.312 / 0.387 | 3.483 / 4.158 / 4.352 | 4.043 / 4.262 / 4.310 |
+| Walk | 3.964 / 4.408 / 10.949 | 2.319 / 2.677 / 3.002 | 0.534 / 0.582 / 0.635 | 1.622 / 2.547 / 3.094 | 1.093 / 1.255 / 1.318 | 0.286 / 0.314 / 0.389 | 0.085 / 0.086 / 0.322 | 3.477 / 4.152 / 4.522 | 4.152 / 4.386 / 4.618 |
+| Orbit | 3.895 / 4.368 / 4.635 | 2.350 / 2.598 / 2.784 | 0.542 / 0.582 / 0.614 | 1.756 / 2.639 / 2.822 | 1.014 / 1.238 / 1.319 | 0.281 / 0.302 / 0.317 | 0.121 / 0.300 / 0.332 | 3.555 / 4.201 / 4.312 | 4.114 / 4.381 / 4.509 |
+| Busy | 4.020 / 4.532 / 4.664 | 2.387 / 2.651 / 2.789 | 0.550 / 0.616 / 0.663 | 1.899 / 2.714 / 3.184 | 1.098 / 1.265 / 1.311 | 0.285 / 0.307 / 0.348 | 0.076 / 0.081 / 0.082 | 3.434 / 4.039 / 4.273 | 4.175 / 4.476 / 4.545 |
+
+These are full-window measurements in milliseconds. The custom viewport covers composition and UI. The Godot viewport includes its world. Preparation includes both admission and actor checks. CPU and GPU work overlaps, so the columns cannot be added to obtain wall time.
+
+For each phase the sample counts show 128 instances / 129 instances / all frames. To reproduce both summaries, pass these final reports to `node godot-client/tools/custom-renderer/compare_dense.cjs` with `--instances=128` and again with `--instances=129`. Use paths of the form `godot-client/reports/dense-client-<custom or godot>-<suffix>.json`.
+
+| Renderer | Report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `5e5962abe58447528404e2031d245d9c` | 120 / 0 / 120 | 92 / 0 / 92 | 120 / 0 / 120 | 126 / 0 / 126 |
+| Godot | `9fce6bf9d44e48d78670323e9218bb56` | 120 / 0 / 120 | 72 / 13 / 85 | 120 / 0 / 120 | 99 / 43 / 142 |
+| Custom | `5ccfe8a20f7b45e88c8e408451a9b76b` | 0 / 120 / 120 | 19 / 31 / 62 | 0 / 0 / 120 | 19 / 34 / 98 |
+| Godot | `1572a3cc85d64854a3c5c93b5c9353a8` | 0 / 120 / 120 | 53 / 32 / 85 | 6 / 114 / 120 | 0 / 142 / 142 |
+| Custom | `2ee32158dad24bb0ad0d766289cff49c` | 108 / 0 / 120 | 76 / 0 / 76 | 120 / 0 / 120 | 0 / 116 / 116 |
+| Godot | `b32053f213a94e0ab06de12ad1c97eca` | 120 / 0 / 120 | 71 / 16 / 87 | 98 / 0 / 120 | 59 / 95 / 154 |
+
+For matched 128-instance walks the two qualifying custom trials spent 3.825 ms preparing the frame, 1.597 ms recording world draws and 1.080 ms on the world GPU pass by the same median-of-means measure. The three Godot trials spent 3.465 ms CPU and 4.168 ms GPU on the viewport including the world. The custom mean wall time was 1.677 ms longer, with a p99 gap of 11.483 ms. One busy run per client qualified at 128 instances. A long walk tail, roster changes and incomplete image parity remain open.
+
+## December 18 retained actor draws and material lighting
+
+The actor stream now follows Alloy's separation of resident draw records from per-view submission. On an arrival or departure the packet reader first validates the remaining actors against this frame's allowed list. A part can borrow its previous draw only after geometry, material identity, pose offset and live material checks. A second instance joining the same group converts a borrowed draw back into a group. Actors that leave the roster lose their records. The regression compares the resulting pose bytes, batches and caster lists against reconstruction.
+
+| Actor preparation test | Mean / p95 / p99 in ms |
+| --- | --- |
+| Prior retained path, 752 surviving parts | 11.477 / 12.309 / 15.936 |
+| Retained draws at `75e600c`, Dense A | 7.000 / 7.575 / 7.816 |
+| Reconstruct every actor, same Dense A run | 12.233 / 12.868 / 13.536 |
+| Retained draws at `75e600c`, Dense B | 6.937 / 7.384 / 7.955 |
+| Reconstruct every actor, same Dense B run | 12.071 / 12.665 / 13.232 |
+
+Each test alternated 100 pairs after warmup. This synthetic workload assigns 16 private materials per actor. It measures collection and layout preparation, excluding GPU work. In live runs `d34e7f1072a14d43aee3374329eb2e9d` and `fdb71ad570424323b71e39af4947b900` six roster changes each took 8.77–10.47 ms and 6.62–7.22 ms respectively in actor preparation. These events had different populations. Full frames still took 26.24–35.86 ms in the latter run.
+
+At `936aba0` the installed object check supplies the same ambient and directional light to both renderers. The original check used a fixed vertex fill on custom. That mismatch affected the test itself. Repeating the comparison after the material changes gave the following results against Godot at 960 × 720. The error is the average absolute difference per RGB channel over the union of the two masks.
+
+| Installed object | Mask intersection / union | Earlier error out of 255 | Equal lighting error out of 255 |
+| --- | --- | --- | --- |
+| Closed door | 99.87% | 22.08 | 5.81 |
+| Opening door | 99.85% | 22.48 | 5.92 |
+| Open door | 99.92% | 23.38 | 9.80 |
+| Dropped armor | >99.99% | 8.60 | 5.20 |
+
+The live color pass at `b98067c` stores the native ambient and emission terms after the pose buffer. A mixed draw can use different materials on the same mesh and texture. A stationary prop can update only its lighting data. Shader selection, texture changes and scene retirement invalidate the appropriate records. Enabled emission is read from the actual shader parameter, including hover changes. Opacity is checked directly because a batched fade can bypass the albedo setter.
+
+At `d1f8680` ordinary unmapped native surfaces also use direct highlights, the two fragment quality levels, translucent lighting, and the area environment texture or cubemap. The Dense A and Dense B pixel checks exercise mixed instancing, ambient versus direct diffuse, uniform-only emission, red and blue environment swaps and direct highlights on a channel with zero diffuse. The live draw in `dcbca4ebc8124ef9b3e44686950de309` used 1,285 native materials including 570 on the standard shading path, and a 2D scene environment. The black gap beside the water is visible in both clients. Masked and named reflections, normal and detail maps, anisotropic sampling, weather, water, full HDR, directional shadows and differences in grass shading still need work. Quality 1 currently computes environment UVs per fragment.
+
+## December 18 live comparison with native materials
+
+At `75a64a3` a surface revision lets the client skip repeated texture, shading and material reads while the tint is unchanged and emission is disabled. In two 128-instance walks without roster changes, the time checking actor materials fell from 0.916 ms at `d1f8680` to 0.540 ms. These are individual walks. The runs below include the full scene and roster changes. The last pair also records scenery invalidation reasons at `e11ed99`.
+
+The two launch choices used 1280 × 800 on secondary screen 2, full grass, VSync off, 160 FPS cap, four active point shadows, 32 admitted lights and the verified native runtime. A separate client remained at its menu. Each final report confirmed a walk, camera turn, walk while turning, hover and Examine, travel, disconnect, rejoin and clean shutdown. The table gives medians of per-run mean / p95 / p99 in milliseconds. Full windows include population changes. Each populated matched cell gives the number of qualifying runs in parentheses. A match requires the indicated instance count, 32 lights, four shadows and 336 emitters for at least 30 frames and at least half the phase. A dash means no qualifying run. Single runs provide limited evidence.
+
+| Phase | Full custom | Full Godot | 128 custom | 128 Godot | 129 custom | 129 Godot |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle | 17.755 / 21.518 / 23.984 | 13.353 / 15.774 / 17.762 | 17.518 / 20.584 / 22.617 (3) | 13.230 / 16.000 / 17.288 (3) | 19.348 / 23.559 / 25.213 (1) | — |
+| Walk | 19.040 / 23.190 / 34.733 | 15.673 / 19.542 / 34.915 | 18.751 / 22.966 / 36.799 (3) | 12.006 / 14.311 / 17.489 (1) | — | — |
+| Orbit | 19.748 / 23.590 / 25.138 | 14.788 / 17.515 / 19.870 | 20.301 / 24.001 / 26.666 (2) | 14.641 / 17.756 / 19.953 (3) | — | — |
+| Busy | 20.962 / 26.087 / 34.639 | 15.296 / 19.715 / 22.354 | — | 14.854 / 19.574 / 20.766 (3) | 19.705 / 23.293 / 24.970 (1) | — |
+
+From full idle to walk the change was 1.285 ms on custom and 2.320 ms on Godot. Only one reference walk passed the 128-instance threshold, and no custom busy run did. The full windows show the cost with changing populations and remaining feature differences.
+
+| Phase | Custom preparation | Of which admission | Of which actor checks | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 4.192 / 8.085 / 8.361 | 2.265 / 2.523 / 2.816 | 0.554 / 0.599 / 0.633 | 1.518 / 2.188 / 2.528 | 0.948 / 1.024 / 1.240 | 0.266 / 0.284 / 0.358 | 0.089 / 0.191 / 0.314 | 3.514 / 4.210 / 4.595 | 4.041 / 4.281 / 4.337 |
+| Walk | 3.870 / 4.383 / 4.774 | 2.298 / 2.531 / 2.878 | 0.547 / 0.591 / 0.611 | 1.645 / 2.456 / 2.790 | 1.080 / 1.265 / 1.315 | 0.272 / 0.318 / 0.408 | 0.088 / 0.184 / 0.345 | 3.480 / 4.188 / 5.000 | 4.151 / 4.396 / 4.508 |
+| Orbit | 3.998 / 4.490 / 4.847 | 2.369 / 2.614 / 2.867 | 0.541 / 0.595 / 0.635 | 1.749 / 2.585 / 3.033 | 1.023 / 1.225 / 1.292 | 0.268 / 0.286 / 0.347 | 0.123 / 0.311 / 0.390 | 3.517 / 4.132 / 4.361 | 4.142 / 4.395 / 4.503 |
+| Busy | 4.337 / 8.008 / 10.848 | 2.395 / 2.627 / 2.852 | 0.548 / 0.623 / 0.657 | 1.865 / 2.745 / 3.244 | 1.103 / 1.292 / 1.353 | 0.272 / 0.296 / 0.371 | 0.076 / 0.080 / 0.081 | 3.469 / 4.040 / 4.284 | 4.158 / 4.415 / 4.492 |
+
+These are full-window measurements in milliseconds. The custom viewport covers composition and UI. The Godot viewport includes its world. Preparation includes both admission and actor checks. CPU and GPU work overlaps, so the columns cannot be added to obtain wall time.
+
+For each phase the sample counts show 128 instances / 129 instances / all frames. To reproduce both summaries, pass these final reports to `node godot-client/tools/custom-renderer/compare_dense.cjs` with `--instances=128` and again with `--instances=129`. Use paths of the form `godot-client/reports/dense-client-<custom or godot>-<suffix>.json`.
+
+| Renderer | Report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `1a45bf0371f647c697e0a20fc80f057d` | 120 / 0 / 120 | 91 / 0 / 91 | 97 / 0 / 120 | 22 / 10 / 107 |
+| Godot | `ebf08328f19c41978449acc182b29b65` | 0 / 0 / 120 | 0 / 0 / 75 | 117 / 0 / 120 | 113 / 32 / 145 |
+| Godot | `fef845bb64c9469dbbc35fe9abacfe5e` | 120 / 0 / 120 | 30 / 0 / 86 | 0 / 0 / 120 | 2 / 0 / 138 |
+| Custom | `419498f5e6a1428bb4c7a2a5be93cb45` | 11 / 109 / 120 | 71 / 0 / 71 | 94 / 26 / 120 | 0 / 109 / 109 |
+| Custom | `d564e0d932464b4b98d3210197044fe1` | 120 / 0 / 120 | 0 / 0 / 68 | 0 / 0 / 120 | 19 / 10 / 104 |
+| Godot | `6e664d14104140e1b55905916d5cba74` | 120 / 0 / 120 | 0 / 0 / 95 | 118 / 0 / 120 | 143 / 0 / 153 |
+| Custom | `ae0c4fa8bd454befb18d33c94e82af27` | 120 / 0 / 120 | 77 / 0 / 77 | 15 / 0 / 120 | 42 / 0 / 105 |
+| Godot | `b8d7957cc97d4e548782ae1bbe6245fc` | 120 / 0 / 120 | 113 / 0 / 113 | 120 / 0 / 120 | 142 / 17 / 159 |
+
+To check live color, compare the first three custom and Godot world captures in the table with earlier custom captures `d34e7f1072a14d43aee3374329eb2e9d`, `c85209dbb0294e6abe0c654fd50f4fd7` and `fdb71ad570424323b71e39af4947b900`. Use the median RGB image of each group in the HUD-free region x = 0–1199 and y = 90–367. Across the crop, average absolute RGB channel error from Godot fell from 5.03 to 4.50 out of 255. Requiring every channel to vary by at most five within each group left 211,189 of 333,600 pixels. On that subset the error fell from 4.61 to 3.91. This checks stationary scenery at a fixed viewpoint. It cannot establish animation or effect parity.
 
 ## December 18 follow-up with per-owner shadow updates
 

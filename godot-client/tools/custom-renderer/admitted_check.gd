@@ -10,6 +10,7 @@ const MaterialCheck = preload("res://tools/custom-renderer/material_response_che
 const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 const ParticleCheck = preload("res://tools/custom-renderer/particle_admission_check.gd")
 const PacketCheck = preload("res://tools/custom-renderer/actor_packet_check.gd")
+const PropCheck = preload("res://tools/custom-renderer/prop_update_check.gd")
 const InstalledCheck = preload("res://tools/custom-renderer/installed_object_check.gd")
 const Gamma = preload("res://systems/native_render/native_gamma.gd")
 const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
@@ -122,6 +123,8 @@ func _run() -> void:
 	error = PacketCheck.run(root)
 	if error.is_empty() and args.get("bench") == "actors":
 		error = PacketCheck.measure(root, _timings)
+	if error.is_empty() and args.get("bench") == "props":
+		error = PropCheck.measure(renderer, _timings)
 	if error.is_empty():
 		error = await _check_output(original)
 	if error.is_empty():
