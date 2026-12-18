@@ -19,6 +19,7 @@ const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 var screen := TextureRect.new()
 var counts := {}
 var prepare_usec := 0
+var audit_materials := false
 var timing := {}
 var sample_id := 0
 var particle_probe := Callable()
@@ -231,6 +232,11 @@ func _submit() -> void:
 	if _measure:
 		actor_usec = Time.get_ticks_usec() - begin_actor
 	_had_actors = not _source.actors.is_empty()
+	if audit_materials and _error.is_empty():
+		for stream in [_terrain_cache, _prop_cache, _actor_cache]:
+			if not stream.verify_materials():
+				_fail("Stale custom surface after material update", _pass)
+				return
 	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
 	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials
 	counts.actor_rebuilds = actor_rebuilds

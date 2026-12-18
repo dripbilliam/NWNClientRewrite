@@ -65,12 +65,16 @@ var _stock_normal: Dictionary={}
 	set(value):
 		standard_quality=clampi(value,1 if _stock_vertex_light.is_empty() and _stock_normal.is_empty() else 0,2)
 		refresh_shader()
-var _albedo_color := Color.WHITE
-var albedo_revision := 0
-# The custom pass also compares the actual albedo (batched fades can
-# update alpha directly) and reads enabled emission uniforms every frame.
-# This revision covers the remaining surface and shader inputs.
+# Keep this independent of albedo_revision, which certifies the native
+# alpha batch. Its direct Color.a writes must invalidate every reader,
+# including two streams sharing a material, without revoking that batch.
 var surface_revision := 0
+var albedo_revision := 0
+var _albedo_color := Color.WHITE:
+	set(value):
+		if value != _albedo_color:
+			surface_revision += 1
+		_albedo_color = value
 @export var albedo_color := Color.WHITE:
 	get: return _albedo_color
 	set(value):

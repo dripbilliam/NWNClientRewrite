@@ -42,6 +42,7 @@ class Surface:
 	var quality := 0
 	var reflection_mask := false
 	var revision := -1
+	var poll_emission := false
 	var color: Color
 	var texture: Texture2D
 	var transparency: int
@@ -58,6 +59,7 @@ class Surface:
 		native = source as Native
 		if native != null:
 			revision = native.surface_revision
+			poll_emission = native.emission_enabled
 			godot_surface = native.uses_godot_surface()
 			if not godot_surface:
 				read_lighting()
@@ -137,19 +139,18 @@ func materials_match(can_tint := false) -> bool:
 	mode_changes.clear()
 	if not _valid:
 		return false
-	# Native shaders can change properties in place without emitting changed.
-	# Test each shared material once rather than reading it on every placement.
+	# Each stream consumes a shared material's revision independently.
+	# Hover can change enabled emission through a raw shader uniform.
 	for surface in _materials:
 		var native := surface.native
 		var color: Color
 		var texture: Texture2D
 		var transparency: int
 		if native != null:
-			# Check tint independently because a batched fade updates alpha
-			# directly. Hover may write the emission uniform at any time.
-			color = native.albedo_color
-			if surface.revision == native.surface_revision and color == surface.color and not native.emission_enabled:
+			if not surface.poll_emission and surface.revision == native.surface_revision:
 				continue
+			color = native.albedo_color
+			surface.poll_emission = native.emission_enabled
 			if native.uses_godot_surface() != surface.godot_surface:
 				miss = "shader"
 				return false
@@ -176,6 +177,18 @@ func materials_match(can_tint := false) -> bool:
 			_changed.append(surface)
 		if texture != surface.texture:
 			miss = "texture"
+			return false
+	return true
+
+# Test-only check against the values behind the revision, after preparation.
+func verify_materials() -> bool:
+	for surface in _materials:
+		var native := surface.native
+		if native == null:
+			continue
+		if surface.revision != native.surface_revision or surface.color != native.albedo_color \
+				or surface.poll_emission != native.emission_enabled or surface.texture != native.albedo_texture \
+				or surface.transparency != native.transparency or surface.godot_surface != native.uses_godot_surface():
 			return false
 	return true
 

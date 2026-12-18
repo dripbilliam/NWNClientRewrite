@@ -546,12 +546,17 @@ func _capture(world) -> void:
 		await _busy(world, visit)
 		if session.closing or not visit.get("busy", {}).get("success", false):
 			return
+		# Perform full material comparisons outside the timed phases.
+		if custom:
+			session._custom_renderer.audit_materials = true
 		_advance("pick and examine", 20)
 		var issue: String = await Interaction.run(self, world, visit)
 		if session.closing: return
 		if not issue.is_empty():
 			_fail(issue)
 			return
+	if custom and visit_number != 1:
+		session._custom_renderer.audit_materials = true
 	_advance("area map", 15)
 	var map_issue: String = await MapCheck.run(self, world, visit, ".map.png" if visit_number == 1 else ".rejoined.map.png")
 	if session.closing: return
@@ -569,6 +574,8 @@ func _capture(world) -> void:
 		if not map_issue.is_empty():
 			_fail(map_issue)
 			return
+	if custom:
+		session._custom_renderer.audit_materials = false
 	_advance("disconnect")
 	session.render_menu.open(true)
 

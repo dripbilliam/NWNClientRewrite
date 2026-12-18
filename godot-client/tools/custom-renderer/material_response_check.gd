@@ -1,6 +1,7 @@
 extends RefCounted
 ## Exercise a native and a standard surface in the same GPU draw.
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
+const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
 const Palette = preload("res://systems/native_render/native_light_palette.gd")
 const Native = preload("res://systems/native_render/native_model_material.gd")
 
@@ -192,6 +193,26 @@ static func _sampling(camera: Camera3D, renderer, material: Native, part: MeshIn
 	Palette.environment(saved, filtered)
 	return error
 
+# A fade can write alpha in place, bypassing albedo_revision. Reading
+# one stream must leave the same update visible to the other stream.
+static func _shared_fade(renderer, part: MeshInstance3D, material: Native) -> String:
+	var nodes: Array[MeshInstance3D] = [part]
+	var mirror := Cache.new()
+	mirror.capture(nodes)
+	mirror.track_tint(material, 12, 1.0, 0)
+	var before := material.albedo_revision
+	var revision := material.surface_revision
+	material.publish_native_opacity(0.0)
+	if material.albedo_revision != before or material.surface_revision == revision:
+		return "A fast opacity write did not advance the independent surface revision"
+	if mirror.verify_materials() or renderer._actor_cache.verify_materials():
+		return "Unconsumed direct opacity change escaped the material audit"
+	if not mirror.materials_match(true) or mirror._changed.size() != 1 or not mirror.verify_materials():
+		return "Second material cache missed the fast opacity update"
+	if renderer._actor_cache.verify_materials():
+		return "Reading one stream consumed the other stream's material update"
+	return ""
+
 static func run(world, renderer, camera: Camera3D) -> String:
 	var previous = world.focus_lighting
 	var light := Lighting.new()
@@ -225,8 +246,8 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		light.sun = true
 		error = await _check(camera, "sun", source.albedo_color)
 	if error.is_empty():
-		# The native opacity batch changes alpha without an albedo revision.
-		material.publish_native_opacity(0.0)
+		error = _shared_fade(renderer, actors[0].meshes[0], material)
+	if error.is_empty():
 		await SkinCheck._capture(camera)
 		if renderer._actor_cache.modes[0] != 1 or renderer._poses[15] != 0.0:
 			error = "Batched opacity change skipped material validation"

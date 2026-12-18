@@ -12,7 +12,7 @@ The command opens the normal client for a local DensePerf server. Select a chara
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
 
-The [latest live comparison](#december-18-area-map-and-live-comparison) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
+The [latest live comparison](#december-18-material-updates-and-live-comparison) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
 
 ## Live DensePerf check
 
@@ -60,6 +60,74 @@ Tail costs still matter. In live run `6a8987337dc64c25964e8ffa5d11e8a6`, three m
 At `e252462` each point light keeps six projection matrices. Slot acquisition, movement or radius changes replace them. The rigid pass compares all geometry ranges and pose addresses before skipping a repeated upload. Changing a pose still redraws the affected map. Both area checks exercised movement with an unchanged list, restoration, changes in light radius and casting flags, and comparison to individual draws.
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
+
+## December 18 material updates and live comparison
+
+Alloy's `Scene/AlloyRenderer.DbStage.cs` tracks surface changes before updating resident records. In this client each drawing stream keeps its own last observed revision. Writing the backing albedo, including an in-place alpha fade, advances the surface revision independently of the native opacity batch's certificate. Native materials with enabled emission still read the live uniform. Other material classes keep the full property checks. Mesh identity, area membership, camera masks, ownership, disclosure and visibility are checked as before.
+
+Both area fixtures exercise an independent second reader on the same material, detect the pending opacity change in each cache and check the resulting blend and pose on the next frame. The isolated native opacity test passed 402 checks with extra revision assertions for scalar and batched fades. The live checks compare the cached values with current materials during interactions, maps and travel outside the sampled intervals.
+
+The first table compares three full custom runs at `7f81de5` with three after the revision change. All tables give the median of per-run mean / p95 / p99 in milliseconds. The scene population and the number of changes vary. On walks, actor checks fell from 0.553 to 0.464 ms and overall preparation from 3.861 to 3.655 ms. Average walk wall time barely changed. The p99 of preparation rose from 5.150 to 9.176 ms. Two revised walks included changes to the actor roster, compared with one before.
+
+| Phase | Check | Actor matching | All actor work | Preparation | Recording CPU | World GPU | Wall |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| idle | Before | 0.547 / 0.606 / 0.680 | 0.677 / 1.065 / 1.286 | 3.617 / 4.470 / 4.845 | 1.605 / 2.468 / 2.863 | 0.933 / 0.962 / 1.176 | 16.847 / 20.410 / 21.921 |
+| idle | Revised | 0.478 / 0.524 / 0.586 | 0.557 / 0.626 / 1.151 | 3.510 / 4.027 / 4.366 | 1.559 / 2.234 / 2.537 | 0.933 / 0.967 / 0.996 | 16.999 / 19.403 / 21.341 |
+| walk | Before | 0.553 / 0.623 / 0.687 | 0.697 / 1.239 / 1.405 | 3.861 / 4.365 / 5.150 | 1.685 / 2.583 / 3.029 | 1.035 / 1.243 / 1.348 | 19.570 / 24.618 / 35.142 |
+| walk | Revised | 0.464 / 0.529 / 0.695 | 0.675 / 1.149 / 5.966 | 3.655 / 4.097 / 9.176 | 1.738 / 2.546 / 3.053 | 0.996 / 1.186 / 1.273 | 19.563 / 23.315 / 35.108 |
+| orbit | Before | 0.549 / 0.607 / 0.715 | 0.793 / 1.255 / 1.421 | 3.982 / 4.663 / 5.127 | 1.825 / 2.721 / 3.094 | 1.000 / 1.216 / 1.307 | 19.961 / 24.023 / 27.559 |
+| orbit | Revised | 0.462 / 0.517 / 0.548 | 0.652 / 0.976 / 1.280 | 3.654 / 4.155 / 4.385 | 1.737 / 2.730 / 3.077 | 0.997 / 1.173 / 1.246 | 18.904 / 21.907 / 24.191 |
+| busy | Before | 0.574 / 0.679 / 0.771 | 0.878 / 1.411 / 6.144 | 4.134 / 4.893 / 9.276 | 1.943 / 3.064 / 3.358 | 1.086 / 1.260 / 1.293 | 21.282 / 25.422 / 28.693 |
+| busy | Revised | 0.466 / 0.528 / 0.575 | 0.736 / 1.228 / 5.510 | 3.782 / 4.447 / 8.802 | 1.847 / 2.700 / 3.294 | 1.062 / 1.257 / 1.274 | 20.109 / 25.034 / 27.422 |
+
+Custom report suffixes in order of execution, three before and three after the revision change, were `3466b9b9ce1d49a18ea0b6ec89314899`, `a07477dd21914dc7988cf7214f13f1d9`, `6c79f93d8c3e4aa897bcd56139d97fee`, `b7a52f18967e4f5ca5f82b903f6a379b`, `c23601424e5e48ada87f2b7480adfcb1`, `ceca8133aedd4ba5861ecccbd9412739`.
+Walks recorded 192, 128, 944, 112, 208, 240 material updates and 0, 0, 2, 0, 1, 1 actor membership rebuilds, respectively.
+
+All six final live reports in this comparison passed the ground click, orbit, walk while turning, selection, Tab, Examine, HUD maps, travel, disconnect, rejoin and shutdown. The clients used 1280 × 800 on secondary screen 2 with the verified native runtime, separate render thread, full grass, four point shadows, VSync off and a 160 FPS cap. A separate client stayed at the menu. The first pair's images show the same stream gap near the braziers. Distant grass appears softer in the custom image. Lighting and material equivalence remain open.
+
+Full windows include all populations. Matched columns require the indicated instance count, 32 lights, four active shadows and 336 emitters in at least 30 frames and half the phase. Parentheses give the number of qualifying runs. A dash means no run qualified. Two runs per renderer qualified for each phase at 128 instances. Each renderer had one qualifying 129-instance walk. The custom client took longer on average in both walk comparisons.
+
+| Phase | Full custom | Full Godot | 128 custom | 128 Godot | 129 custom | 129 Godot |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle | 16.999 / 19.403 / 21.341 | 13.647 / 16.201 / 17.479 | 16.586 / 19.371 / 21.881 (2) | 12.143 / 14.183 / 15.697 (2) | 17.299 / 19.661 / 22.604 (2) | 13.647 / 16.201 / 17.479 (1) |
+| Walk | 19.563 / 23.315 / 35.108 | 15.524 / 18.744 / 33.066 | 17.716 / 20.730 / 29.931 (2) | 14.794 / 18.440 / 28.566 (2) | 19.146 / 22.596 / 33.165 (1) | 15.524 / 18.918 / 33.188 (1) |
+| Orbit | 18.904 / 21.907 / 24.191 | 14.396 / 17.933 / 20.977 | 17.216 / 19.854 / 21.439 (2) | 14.148 / 17.865 / 21.712 (2) | — | 14.918 / 17.984 / 19.721 (1) |
+| Busy | 20.109 / 25.034 / 27.422 | 15.295 / 18.572 / 21.201 | 20.603 / 25.115 / 30.520 (2) | 15.079 / 18.572 / 20.891 (2) | — | 15.315 / 18.343 / 20.863 (1) |
+
+From full idle to walk the change was 2.564 ms on custom and 1.877 ms on Godot. These times describe the current clients with remaining image and feature differences.
+
+| Phase | Custom preparation | Of which admission | Of which actor checks | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 3.510 / 4.027 / 4.366 | 2.117 / 2.389 / 2.649 | 0.478 / 0.524 / 0.586 | 1.559 / 2.234 / 2.537 | 0.933 / 0.967 / 0.996 | 0.270 / 0.323 / 0.363 | 0.085 / 0.251 / 0.290 | 3.466 / 4.179 / 4.329 | 4.047 / 4.275 / 4.334 |
+| Walk | 3.655 / 4.097 / 9.176 | 2.156 / 2.419 / 3.040 | 0.464 / 0.529 / 0.695 | 1.738 / 2.546 / 3.053 | 0.996 / 1.186 / 1.273 | 0.270 / 0.296 / 0.395 | 0.134 / 0.246 / 0.330 | 3.576 / 4.203 / 5.018 | 4.113 / 4.350 / 4.446 |
+| Orbit | 3.654 / 4.155 / 4.385 | 2.206 / 2.392 / 2.704 | 0.462 / 0.517 / 0.548 | 1.737 / 2.730 / 3.077 | 0.997 / 1.173 / 1.246 | 0.266 / 0.288 / 0.333 | 0.138 / 0.315 / 0.375 | 3.614 / 4.233 / 4.734 | 4.114 / 4.380 / 4.430 |
+| Busy | 3.782 / 4.447 / 8.802 | 2.236 / 2.443 / 2.534 | 0.466 / 0.528 / 0.575 | 1.847 / 2.700 / 3.294 | 1.062 / 1.257 / 1.274 | 0.268 / 0.292 / 0.319 | 0.081 / 0.208 / 0.299 | 3.530 / 4.209 / 4.450 | 4.123 / 4.412 / 4.470 |
+
+These are full-window measurements in milliseconds. The custom viewport covers composition and UI. The Godot viewport includes its world. Preparation includes both admission and actor checks. CPU and GPU work overlaps, so the columns cannot be added to obtain wall time.
+
+For each phase the sample counts show 128 instances / 129 instances / all frames. To reproduce both summaries, pass these final reports to `node godot-client/tools/custom-renderer/compare_dense.cjs` with `--instances=128` and again with `--instances=129`. Use paths of the form `godot-client/reports/dense-client-<custom or godot>-<suffix>.json`.
+
+| Renderer | Report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `b7a52f18967e4f5ca5f82b903f6a379b` | 120 / 0 / 120 | 89 / 0 / 89 | 120 / 0 / 120 | 62 / 14 / 104 |
+| Godot | `0b84190f004f47dab8a362f2c9462bdb` | 120 / 0 / 120 | 101 / 0 / 101 | 120 / 0 / 120 | 80 / 64 / 144 |
+| Godot | `c238994d00e0406fa3a1dbd71a8d94ed` | 120 / 0 / 120 | 85 / 0 / 85 | 120 / 0 / 120 | 125 / 3 / 143 |
+| Custom | `c23601424e5e48ada87f2b7480adfcb1` | 60 / 60 / 120 | 27 / 46 / 73 | 90 / 30 / 120 | 104 / 0 / 113 |
+| Custom | `ceca8133aedd4ba5861ecccbd9412739` | 0 / 120 / 120 | 44 / 26 / 70 | 48 / 0 / 120 | 29 / 0 / 105 |
+| Godot | `af0d3f54bf0f45bc86f72e19f7c90109` | 0 / 120 / 120 | 0 / 86 / 86 | 0 / 120 / 120 | 0 / 134 / 134 |
+
+The four timing intervals below cover the full windows. Late process to pre-draw includes the custom scene preparation on the main thread. The interval from pre-draw to physics ends at the next physics tick or process callback, whichever occurs first. These intervals overlap the CPU and GPU measurements above.
+
+| Phase | Client | Physics to process | Process | Late process to pre-draw | Pre-draw to physics |
+| --- | --- | --- | --- | --- | --- |
+| idle | Custom | 1.776 / 3.987 / 5.380 | 10.506 / 11.612 / 12.210 | 4.719 / 5.393 / 5.767 | 0.027 / 0.038 / 0.078 |
+| idle | Godot | 1.455 / 2.847 / 4.755 | 10.674 / 12.386 / 13.130 | 1.150 / 1.256 / 1.445 | 0.329 / 1.198 / 4.130 |
+| walk | Custom | 2.306 / 5.456 / 7.357 | 12.131 / 13.902 / 27.420 | 4.928 / 5.758 / 10.897 | 0.027 / 0.037 / 0.056 |
+| walk | Godot | 1.888 / 4.351 / 7.627 | 12.178 / 13.814 / 29.561 | 1.228 / 1.529 / 2.016 | 0.188 / 1.377 / 5.381 |
+| orbit | Custom | 2.422 / 5.214 / 6.187 | 11.342 / 12.371 / 12.836 | 5.112 / 5.712 / 7.251 | 0.027 / 0.035 / 0.050 |
+| orbit | Godot | 2.054 / 4.678 / 7.291 | 10.824 / 12.981 / 14.229 | 1.227 / 1.639 / 1.977 | 0.292 / 1.719 / 2.170 |
+| busy | Custom | 2.796 / 6.471 / 8.810 | 12.192 / 14.371 / 15.602 | 5.239 / 6.611 / 11.083 | 0.029 / 0.037 / 0.083 |
+| busy | Godot | 2.348 / 5.844 / 8.468 | 11.394 / 13.252 / 14.748 | 1.308 / 2.072 / 2.779 | 0.207 / 1.635 / 2.243 |
 
 ## December 18 scene reflection sampling
 

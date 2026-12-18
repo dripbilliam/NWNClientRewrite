@@ -101,6 +101,7 @@ func _run() -> void:
 		quit()
 		return
 	renderer = Renderer.new()
+	renderer.audit_materials = true
 	renderer.failed.connect(_on_failure, CONNECT_DEFERRED)
 	root.add_child(renderer)
 	await _wait_for_present()
