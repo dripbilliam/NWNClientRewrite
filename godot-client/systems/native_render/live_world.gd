@@ -403,7 +403,7 @@ func _enter_tree() -> void:
 	set_meta("native_particle_collision_indices",particle_collision_indices)
 	point_wind=PointWind.new(); add_child(point_wind); set_meta("native_point_wind_owner",point_wind)
 	var particle_mode := particle_presentation_mode()
-	if particle_mode in ["shared","cx"]:
+	if particle_mode in ["shared","cx"] and not get_meta("alloy_world_output",false):
 		set_meta("native_cx_particles",particle_mode=="cx")
 		particle_stream_group=preload("res://systems/native_render/particle_stream_group.gd").new(); add_child(particle_stream_group)
 		if not particle_stream_group.configure(self,particle_mode=="cx"):
@@ -3008,7 +3008,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.combat=combat.snapshot() if is_instance_valid(combat) else {}
 	state.effects=effects.sample() if is_instance_valid(effects) else {}
 	state.focus_lighting=focus_lighting.snapshot() if is_instance_valid(focus_lighting) else {}
-	var shadow_reference: WeakRef=get_meta("native_point_shadow_budget",null)
+	var shadow_reference: WeakRef=get_meta("native_point_shadow_budget") if has_meta("native_point_shadow_budget") else null
 	var shadow_owner: Node=shadow_reference.get_ref() if shadow_reference!=null else null
 	state.point_shadows=shadow_owner.snapshot() if is_instance_valid(shadow_owner) else {}
 	state.model_environment=model_environment.snapshot() if is_instance_valid(model_environment) else {}

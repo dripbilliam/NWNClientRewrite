@@ -458,6 +458,7 @@ func native_point_shadow_limit() -> int:
 	return int(args.get("native-shadow-lights", Lights.DEFAULT_MAXIMUM))
 
 func _install_native_point_shadow_budget() -> void:
+	if is_instance_valid(_alloy_renderer): return
 	var budget := Lights.new()
 	budget.camera = camera
 	budget.set_limit(native_point_shadow_limit())

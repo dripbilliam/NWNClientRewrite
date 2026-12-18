@@ -153,6 +153,10 @@ func _process(_delta: float) -> void:
 			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
 			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
+			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
+					or world.has_meta("native_point_shadow_budget"):
+				_fail("Duplicate world renderer resources in the Alloy session")
+				return
 			var current: Dictionary = renderer.stats()
 			if int(current.get("frames", 0)) < 8: return
 			if not renderer.has_actor(int(world.controlled_id)) or int(current.actors) != renderer.actor_count(): return

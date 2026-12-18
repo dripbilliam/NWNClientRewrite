@@ -95,6 +95,7 @@ var last_radius:=0.0
 var metrics_owner
 var visibility_owner
 var particles_enabled:=true
+var _alloy_world := false
 var collision_enabled:=true
 var collision_flags_pending:=false
 var collision_indices_provider: Callable
@@ -108,6 +109,15 @@ var cx_target_motion:=false
 var native_surface_world: WeakRef
 var native_light_reference: WeakRef
 func _ready() -> void:
+	# A scene owned by Alloy steps these same MDL nodes in EmitterSim.
+	# Do not register a second simulation when there is no Godot stream.
+	var owner_node := get_parent()
+	while owner_node != null:
+		if owner_node.has_meta("alloy_world_output"):
+			_alloy_world = true
+			set_process(false)
+			return
+		owner_node = owner_node.get_parent()
 	process_priority=20; add_to_group("native_original_particle_emitters")
 	var lighting_ancestor:=get_parent()
 	while lighting_ancestor!=null:
@@ -576,6 +586,7 @@ func set_collision_enabled(value: bool) -> void:
 	if is_instance_valid(native_stream_group): native_stream_group.control(self,{"flags":effective_flags()})
 func set_particles_enabled(value: bool) -> void:
 	particles_enabled=value; visible=value
+	if _alloy_world: return
 	process_mode=Node.PROCESS_MODE_INHERIT if value else Node.PROCESS_MODE_DISABLED
 	set_process(value and not cx_required and not strict_geometry_worker and not retired and failure.is_empty() and (not is_instance_valid(native_frame_group) or native_frame_group.engine_ordered))
 	if is_instance_valid(native_frame_group): native_frame_group.control(self,{"enabled":value})

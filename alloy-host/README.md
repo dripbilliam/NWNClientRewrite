@@ -106,3 +106,18 @@ First diagnostic run at 1280×800 with four active point maps and four sun casca
 | Busy | 16.66 / 21.08 / 21.97 | 19.73 / 23.58 / 29.69 |
 
 The first Alloy busy sample spent 1.02 ms publishing and 2.71 ms in Draw. The graphics queue estimate was 3.11 ms per present including 0.13 ms of shadow baking. The remaining client work merits separate profiling. One detailed run exited during the second area teardown with 0xc0000374 after invalid Unicode warnings. The next identical run and the detailed Godot reference exited cleanly. The cause of that intermittent failure remains unconfirmed.
+
+## World presentation ownership
+
+An Alloy world no longer installs the Godot particle stream, individual Godot emitter simulations, the Forward+ point-light budget or the legacy lighting and environment caster passes. The normal Godot startup still owns these resources. The scene's original light plans, camera, visibility, motion, collision and interaction logic stay in the backend. Game UI previews are outside this world. A detailed rerun measured no Godot particle callback time while Alloy's flame and smoke remained active. The live check rejects the duplicate particle stream and point budget.
+
+Fresh runs godot-live-b17 and alloy-live-b18 with detailed profiling off both exited successfully. The server replicated 125–127 instances during Godot's combined sweep and 128–129 during Alloy's. Light response, fog, material appearance and entity populations still differ. The dark riverbank gap is visible in both captures from the same camera.
+
+| Phase | Godot mean / p95 / p99 ms | Alloy mean / p95 / p99 ms |
+| --- | --- | --- |
+| Idle | 15.08 / 18.29 / 19.78 | 15.86 / 20.48 / 23.86 |
+| Walk | 15.75 / 18.48 / 21.69 | 20.24 / 25.34 / 28.07 |
+| Orbit | 16.19 / 19.45 / 21.05 | 18.79 / 22.45 / 24.49 |
+| Busy | 16.61 / 20.77 / 22.20 | 19.41 / 25.24 / 32.34 |
+
+Alloy retained all four point maps and four sun cascades during the 107-present ground click and 159-present busy window. The busy window contained 117 samples with both movements. The estimated graphics-queue cost varied from 3.04 to 3.12 ms per present across the four windows. The detailed client profile identified world motion and pose updates, creature animation and continued asset preparation as significant CPU costs. UI composition, session logic and gameplay still run in Godot.

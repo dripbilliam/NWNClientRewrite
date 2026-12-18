@@ -247,7 +247,11 @@ func stock_shader_quality_profile_supported() -> bool:
 func configure_stock_shader_quality_world(opening: Node3D) -> void:
 	opening.retain_development_tile_grass_sources = is_instance_valid(render_settings) and render_settings.development_assets_enabled
 	opening.recover_invalid_visuals = not is_instance_valid(render_settings) or render_settings.recover_invalid_visuals
-	if (StockShadowSessionView.renderer_supported(args) and native_clock_runtime != null
+	# Keep normal session state and asset publication. Only the owning world
+	# renderer schedules GPU particle presentation and shadow resources.
+	if is_instance_valid(_alloy_renderer):
+		opening.set_meta("alloy_world_output", true)
+	elif (StockShadowSessionView.renderer_supported(args) and native_clock_runtime != null
 			and native_clock_runtime.ready and native_clock_runtime.source.process_owned):
 		opening.configure_environment_shadows(true, true)
 	if not stock_shader_quality_profile_supported(): return
@@ -314,6 +318,7 @@ func configure_stock_legacy_lighting_profile(source, installed: bool = false) ->
 
 func prepare_stock_legacy_lighting_world() -> void:
 	close_stock_legacy_lighting_world()
+	if is_instance_valid(_alloy_renderer): return
 	if not _stock_legacy_lighting_catalog_supported or not is_instance_valid(world) \
 		or not world.get_meta("native_enhanced_lighting",false) or not world.get_meta("native_surface_output",false):return
 	_stock_legacy_lighting=StockLegacyLighting.new()
@@ -1084,7 +1089,7 @@ func _apply_native_point_shadow_limit(value: int) -> bool:
 	return true
 
 func apply_forward_shadow_tuning(field := "") -> void:
-	if not render_settings.forward_plus_point_shadow_control:
+	if is_instance_valid(_alloy_renderer) or not render_settings.forward_plus_point_shadow_control:
 		return
 	var values: Dictionary = render_settings.shadow_tuning_values
 	if field == "shadow_filter_quality":
