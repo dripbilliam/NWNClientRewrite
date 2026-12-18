@@ -10,7 +10,8 @@ var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
 var outside := {}
-var owners := {}
+var _actor_ends := PackedInt32Array()
+var _actor_ids := PackedInt64Array()
 var admitted := {}
 var actor_bounds := {}
 
@@ -94,7 +95,8 @@ func collect(world, camera: Camera3D) -> Dictionary:
 	props.clear()
 	actors.clear()
 	outside.clear()
-	owners.clear()
+	_actor_ends.clear()
+	_actor_ids.clear()
 	admitted.clear()
 	# A submitted frame owns the previous dictionary until the GPU work is recorded.
 	actor_bounds = {}
@@ -141,19 +143,19 @@ func collect(world, camera: Camera3D) -> Dictionary:
 		# JSON numbers from the live client are floats. Match is type-strict.
 		match int(source.get("objectType", -1)):
 			9:
-				if _submit_placement(world.instances[id], world, mask, seen, props):
+				if _submit_meshes(instance, mask, seen, props):
 					counts.placeables += 1
 			5:
-				var actor: Node3D = world.instances[id]
-				if not is_instance_valid(actor) or actor.get("object_id") != id or actor.get("failure") != "" \
+				var actor := instance
+				if actor.get("object_id") != id or actor.get("failure") != "" \
 						or actor.get("installation_complete") != true or actor.get("rigs") == null:
 					continue
 				var first := actors.size()
-				if not _submit_placement(actor, world, mask, seen, actors):
+				if not _submit_meshes(actor, mask, seen, actors):
 					continue
 				var owner := actor.get_instance_id()
-				for i in range(first, actors.size()):
-					owners[actors[i]] = owner
+				_actor_ends.append(actors.size())
+				_actor_ids.append(owner)
 				var outside_camera := _outside_view(owner, first, planes)
 				if id != world.controlled_id and outside_camera:
 					# Retain the admitted pose slots. Only the color pass loses
@@ -166,6 +168,20 @@ func collect(world, camera: Camera3D) -> Dictionary:
 				if world.controlled_id == id:
 					counts.player = true
 	return counts
+
+# Caster batches are rebuilt only after a structural or blend change.
+# Expand this frame's admitted ranges only when a rebuild actually needs
+# the part-to-owner lookup, retaining actors outside the camera as well.
+func caster_owners() -> Dictionary:
+	var owners := {}
+	var first := 0
+	for index in _actor_ids.size():
+		var owner := _actor_ids[index]
+		var end := _actor_ends[index]
+		for i in range(first, end):
+			owners[actors[i]] = owner
+		first = end
+	return owners
 
 # Cull only the color pass. A rigid actor's current box includes its moving
 # attachments. Bind-pose bounds cannot exclude a skinned actor safely.
@@ -201,6 +217,9 @@ func _submit_placement(placement: Node3D, owner: Node, mask: int, seen: Dictiona
 		return false
 	if placement.has_method("renderer_disclosure_opacity") and placement.renderer_disclosure_opacity() <= 0.0:
 		return false
+	return _submit_meshes(placement, mask, seen, nodes)
+
+func _submit_meshes(placement: Node3D, mask: int, seen: Dictionary, nodes: Array[MeshInstance3D]) -> bool:
 	var submitted := false
 	# Only published model surfaces. Descendants can also include effects,
 	# selection overlays and private hit geometry with independent lifetimes.

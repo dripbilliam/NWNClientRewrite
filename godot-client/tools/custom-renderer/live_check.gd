@@ -8,6 +8,7 @@ const DRAIN_FRAMES := 6
 class FrameSamples extends RefCounted:
 	var wall_us: Array[int] = []
 	var submit_us: Array[int] = []
+	var collect_us: Array[int] = []
 	var tags: Array[int] = []
 	var reused_frames := 0
 	var viewport_cpu_us: Array[int] = []
@@ -117,6 +118,7 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 		if tag > 0 and (samples.tags.is_empty() or samples.tags.back() != tag):
 			samples.tags.append(tag)
 			samples.submit_us.append(renderer.prepare_usec)
+			samples.collect_us.append(renderer.collect_usec)
 		if renderer.counts.get("reused", false):
 			samples.reused_frames += 1
 
@@ -139,6 +141,7 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 	target.world_submissions = samples.tags.size()
 	if not samples.submit_us.is_empty():
 		target.prepare_ms = _timing(samples.submit_us)
+		target.collect_ms = _timing(samples.collect_us)
 	var world_cpu_us: Array[int] = []
 	var world_gpu_us: Array[int] = []
 	var timing: Dictionary = session._custom_renderer.timing

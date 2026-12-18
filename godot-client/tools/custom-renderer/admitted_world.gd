@@ -401,6 +401,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 # instance/skin rows and mesh buffers as the corresponding color draw.
 func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: int) -> Dictionary:
 	var by_owner := {}
+	var owners := _source.caster_owners() if stream == 2 else {}
 	var part := 0
 	for batch in batches:
 		var run := {}
@@ -416,7 +417,7 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			# deforming parts independently of the rigid equipment group.
 			var owner := 0
 			if stream == 2:
-				owner = -node.get_instance_id() if node.skin != null else _source.owners[node]
+				owner = -node.get_instance_id() if node.skin != null else owners[node]
 			if previous == owner and run.mode == mode:
 				run.count += 1
 				continue
