@@ -89,6 +89,7 @@ function receipt(overrides={},active=true,hostState={}){
  assert.ok(check);
  const report={success:true,nativeExit:0,...hostState};
  const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
+  data_retirement:{pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2},
   workers_remaining:0,protocol_finish_ack:true,...overrides};
  runInNewContext(check[0],{alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg:k=>k==='native-shadow-lights'?'4':undefined,report,value});
  return report;
@@ -106,6 +107,14 @@ test('ordinary close cannot satisfy an Alloy smoke check, and Alloy cannot claim
  for(const fault of [{nativeExit:1},{forcedNativeStop:true}])assert.equal(receipt({},true,fault).success,false);
  assert.equal(receipt({alloy_live_check:null},false).success,true);
  assert.equal(receipt({alloy_renderer:false},false).success,false);
+});
+
+test('DensePerf requires the two-frame data hold and a drained worker queue after travel',()=>{
+ const clean={pending:0,waiting_frames:0,submitted:5,completed:5,deferred:97,worker_payloads:95,shutdown_payloads:2,min_release_frames:2};
+ for(const fault of [null,{pending:1},{waiting_frames:1},{completed:4},{min_release_frames:1},
+  {worker_payloads:94},{shutdown_payloads:-1},{deferred:0}]){
+  assert.equal(receipt({data_retirement:fault&&{...clean,...fault}}).success,false);
+ }
 });
 
 test('Alloy needs two independently presented visits on the requested screen and complete area retirement',()=>{

@@ -469,7 +469,12 @@ async function finish(reason){
    const timed=['idle','walk','orbit','busy'].every(k=>timings(first?.[k]))&&
     first.idle.frames===120&&first.orbit.frames===120&&swept(first.orbit)&&swept(first.busy)&&
     first.busy.frames>=15&&[first.busy.server_distance,first.busy.display_distance].every(d=>d>=2.75&&d<3.5);
-   const complete=walked&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const data=value.data_retirement;
+   const released=data?.pending===0&&data.waiting_frames===0&&data.submitted===data.completed&&
+    [data.submitted,data.deferred,data.worker_payloads,data.shutdown_payloads,data.min_release_frames]
+     .every(n=>Number.isSafeInteger(n)&&n>=0)&&data.submitted>0&&data.worker_payloads>0&&
+    data.min_release_frames>=2&&data.deferred===data.worker_payloads+data.shutdown_payloads;
+   const complete=released&&walked&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
     last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
