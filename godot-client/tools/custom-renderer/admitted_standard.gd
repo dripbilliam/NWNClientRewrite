@@ -124,8 +124,11 @@ var _flat: RID
 var _cube: RID
 var binding: RID
 
-func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, sampler: RID) -> bool:
-	if not sampler.is_valid():
+# The pass owns one energy table and one linear clamp sampler for its
+# lifetime. Unlike the environment sampler, neither uses mip or anisotropy.
+func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, sampler: RID,
+		energy: RID, linear_clamp: RID) -> bool:
+	if not sampler.is_valid() or not linear_clamp.is_valid():
 		return false
 	var a := RenderingServer.texture_get_rd_texture(flat.get_rid())
 	var b := RenderingServer.texture_get_rd_texture(cube.get_rid())
@@ -139,11 +142,11 @@ func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, s
 	_flat = a
 	_cube = b
 	var uniforms: Array[RDUniform] = []
-	for handle in [a, b]:
+	for handle in [a, b, energy]:
 		var entry := RDUniform.new()
 		entry.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 		entry.binding = uniforms.size()
-		entry.add_id(_sampler)
+		entry.add_id(linear_clamp if entry.binding == 2 else _sampler)
 		entry.add_id(handle)
 		uniforms.append(entry)
 	binding = rd.uniform_set_create(uniforms, shader, 6)

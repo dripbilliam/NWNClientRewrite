@@ -61,6 +61,37 @@ At `e252462` each point light keeps six projection matrices. Slot acquisition, m
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
 
+## December 18 lit materials and water
+
+The ordinary BaseMaterial3D path now samples albedo in linear light, applies tint, evaluates the diffuse and specular responses with scalar roughness and metallic values, and adds emission. The energy table for GGX is integrated on the GPU on first use of lit standard materials in a pass. Resizing or replacing that pass can incur this cost again. Standard scenes now blend transparent surfaces through an sRGB view of the color target. The native output mode keeps its display-space blend. Changing modes recreates the pass. The fixture requires a new texture and checks that switching back recovers the original image.
+
+For each of `dense_a` and `dense_b`, capture the two clients with a common camera, white ambient at 0.25 and a directional light at 0.75. Run from the repository root on a system with a secondary display.
+
+```powershell
+$run = '.\godot-client\tools\custom-renderer\run.ps1'
+foreach ($area in 'dense_a', 'dense_b') {
+    $folder = New-Item -ItemType Directory -Path (Join-Path '.cache' ([guid]::NewGuid().ToString('N')))
+    $ref = Join-Path $folder.FullName 'godot.png'
+    $out = Join-Path $folder.FullName 'custom.png'
+    & $run -Admitted -Verified -Separate -Options @('--check', "--area=$area", '--client', "--png=$ref")
+    & $run -Admitted -Verified -Separate -Options @('--check', "--area=$area", "--png=$out", "--reference=$ref")
+}
+```
+
+Both areas returned the same results at 960 × 720. Mean absolute RGB error is in byte values averaged over three channels at all pixels where either frame has visible color. The test rejects empty frames and requires a mean at most 0.5 and at most 0.2% of those pixels differing by more than 3 in any channel. These fixture thresholds allow for rasterization differences. The peak column shows remaining individual differences.
+
+| Frame | Pixels | Initial mean | New mean | Peak | Pixels over 3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Area | 685166 | 11.7541 | 0.1536 | 76 | 497 |
+| Closed door | 111687 | 5.8145 | 0.0624 | 36 | 1 |
+| Opening door | 113519 | 5.9198 | 0.0659 | 67 | 2 |
+| Open door | 67810 | 9.7967 | 0.0632 | 76 | 3 |
+| Armor on ground | 120944 | 5.2039 | 0.0753 | 131 | 10 |
+
+Matching the fixture lighting and material response first brought the area mean to 1.8495. Correcting the blend for transparent water reduced it to 0.1536. The backlit sample now matches at RGB (62, 37, 78). Seven front-lit changes on adjacent instances of one mesh matched the Godot samples without geometry rebuilds. Red at half opacity over black differed by one byte. The verified client executable passed on the separate thread and shut down cleanly. The stock editor executable with the separate thread reported a RenderingDevice finalization error and two leaked ObjectDB instances at exit even with the Godot reference alone.
+
+Live verification used 1280 × 800 on screen 2 with 32 lights, four active point shadows, full grass and 336 emitters. The custom run `c002c1fc76694e009680135b51b99355` completed interaction, travel and rejoin with viewport 3D disabled and native output active. All three snapshots had zero ordinary lit or unshaded materials. The 128-instance walk measured 17.910 / 25.254 / 32.581 ms wall time, 2.741 / 3.543 / 3.701 ms preparation, 1.813 / 3.137 / 3.650 ms world recording and 1.195 / 1.384 / 1.427 ms world GPU time (mean / p95 / p99). This is a smoke test. Use the repeated live comparison below for performance. These image checks do not establish parity for enhanced live water, point lights, mapped materials or weather.
+
 ## December 18 material changes during movement
 
 The custom path follows the changed-record approach in Alloy's `Scene/AlloyRenderer.DbStage.cs`. The native material now notifies its observers when its surface revision advances. Each drawing stream queues that material once, even when a fade and a color edit touch it together. Only the next preparation reads the final values. Retained materials keep their subscriptions when an actor arrives. Departures drop their subscriptions. Standard materials and enabled native emission uniforms stay on the polling list because they can change without advancing this revision. Mesh validation, camera exclusions, server visibility and the shadow roster remain independent.
@@ -125,7 +156,7 @@ Visible and shadow draws now read the same per-instance alpha rule from the exis
 
 The old fixed threshold discarded a 10% sample on the native surface. In both Dense A and Dense B, the corrected client and Godot returned 1/0, 1/1, 0/0 and 0/1 on the two red panels while the alpha and standard threshold changed. Both panels stayed in a single custom draw. For a stationary actor, switching 0.035 → 0.5 → 0.035 reproduced the opaque, actor-free and original images byte for byte, including the shadow.
 
-The first cutout fix exposed a second problem. An unshaded surface reached red 0.533 instead of 1.000. With the unshaded correction, both clients also matched on a filtered black/white midpoint, 0.737 gray, and on a tinted result of (0.475, 0.302, 0.584). The lit control returned to its initial value without a layout rebuild. **The lit standard control still differs** at (0.173, 0.114, 0.212) on custom versus (0.243, 0.145, 0.306) on Godot. The narrow checks cover ordinary scissor and unshaded albedo. They do not establish equivalence for lit standard materials, garment shading or layered effects.
+The first cutout fix exposed a second problem. An unshaded surface reached red 0.533 instead of 1.000. With the unshaded correction, both clients also matched on a filtered black/white midpoint, 0.737 gray, and on a tinted result of (0.475, 0.302, 0.584). The lit control returned to its initial value without a layout rebuild. At this stage the [lit standard control](#december-18-lit-materials-and-water) differed at (0.173, 0.114, 0.212) on custom versus (0.243, 0.145, 0.306) on Godot. The narrow checks cover ordinary scissor and unshaded albedo. They do not establish equivalence for lit standard materials, garment shading or layered effects.
 
 Live trials `2b433b6cc42c474c8026118897d16530` (custom) and `9a44a025cf3c46058efcc23137ac0d16` (Godot) both passed the local join, interaction, travel and rejoin sequence with four selected point shadows. The walks had 128 and 129 instances respectively, so these runs are functional checks. The custom walk took 18.982 / 22.723 / 37.489 ms (mean / p95 / p99) with 0.483 / 0.565 / 0.653 ms spent checking actor state. It recorded 224 tint changes in 74 frames and no actor rebuilds.
 

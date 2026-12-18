@@ -238,6 +238,11 @@ static func run(world, renderer, camera: Camera3D) -> String:
 	var size := camera.get_viewport().get_visible_rect().size
 	var step := camera.project_position(size * Vector2(0.625, 0.5), 1.0).distance_to(camera.project_position(size * 0.5, 1.0))
 	var mesh := SkinCheck._mesh(step * 0.45, false)
+	# A diffuse-only reference stays magenta when the test switches
+	# from unit ambient to a white sun facing the panel.
+	var reference := mesh.surface_get_material(0) as StandardMaterial3D
+	reference.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+	reference.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	var source := StandardMaterial3D.new()
 	source.albedo_color = Color(0.55, 0.3, 0.1)
 	var material := Native.new()

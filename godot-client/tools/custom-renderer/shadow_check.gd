@@ -66,6 +66,7 @@ static func _darkened(before: Image, after: Image) -> int:
 
 static func run(world, renderer, camera: Camera3D, focus: Vector3) -> String:
 	var original := await _capture(camera)
+	var previous = world.focus_lighting
 	var lighting := FixtureLighting.new()
 	lighting.world = world
 	lighting.focus = focus
@@ -75,7 +76,7 @@ static func run(world, renderer, camera: Camera3D, focus: Vector3) -> String:
 		error = await _prop_fades(lighting, renderer, camera)
 	if error.is_empty():
 		error = await _masked_filter(lighting, renderer, camera)
-	world.focus_lighting = null
+	world.focus_lighting = previous
 	var cleaned := await _capture(camera)
 	if error.is_empty() and (renderer.counts.shadow_sources != 0 or cleaned.get_data() != original.get_data()):
 		return "Retiring the fixture lights left stale shading"

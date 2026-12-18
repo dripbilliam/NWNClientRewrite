@@ -4,7 +4,8 @@ param(
     [switch]$Admitted,
     [switch]$Separate,
     [string[]]$Options = @(),
-    [string]$LogFile
+    [string]$LogFile,
+    [switch]$Verified
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../native-window-screen.ps1')
@@ -13,7 +14,15 @@ if ($screen -lt 0) { throw 'Connect a secondary monitor to run the graphical pre
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $start = [Diagnostics.ProcessStartInfo]::new()
-$start.FileName = Join-Path $root '.tools/Godot_v4.7.2-stable_win64.exe'
+if ($Verified) {
+    # Resolve exactly the binary and kernel used by the live client.
+    $selector = Join-Path $root 'tools/native-performance-runtime.cjs'
+    $executable = & node -e "require(process.argv[1]).selectPerformanceRuntime(process.argv[2], 'verified-native').then(r => console.log(r.executable))" $selector $root
+    if ($LASTEXITCODE -ne 0 -or -not $executable) { throw 'Cannot verify the native client runtime.' }
+    $start.FileName = $executable
+} else {
+    $start.FileName = Join-Path $root '.tools/Godot_v4.7.2-stable_win64.exe'
+}
 $start.WorkingDirectory = $root
 $start.UseShellExecute = $false
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal

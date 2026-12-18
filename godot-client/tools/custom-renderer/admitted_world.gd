@@ -204,9 +204,14 @@ func _submit() -> void:
 		if root.size.x > 0 and root.size.y > 0:
 			_fail("Unsupported viewport size or scaling", _pass)
 		return
-	if _pass == null or size != _size or _world_id != world.get_instance_id() or _epoch != world.generation:
+	# Native surface output already transfers lighting into display space.
+	# Standard scenes use a linear-light attachment for mesh blending.
+	var linear_blend := not bool(world.get_meta("native_surface_output", false))
+	if _pass == null or size != _size or _world_id != world.get_instance_id() or _epoch != world.generation \
+			or _pass.linear_blend != linear_blend:
 		_clear()
 		_pass = WorldPass.new()
+		_pass.linear_blend = linear_blend
 		_size = size
 		_world_id = world.get_instance_id()
 		_epoch = world.generation
@@ -240,6 +245,9 @@ func _submit() -> void:
 				return
 	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
 	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials
+	counts.base_lit_materials = _terrain_cache.base_lit_materials + _prop_cache.base_lit_materials + _actor_cache.base_lit_materials
+	counts.base_unshaded_materials = _terrain_cache.base_unshaded_materials + _prop_cache.base_unshaded_materials + _actor_cache.base_unshaded_materials
+	counts.linear_blend = linear_blend
 	counts.actor_rebuilds = actor_rebuilds
 	if _measure:
 		counts.actor_materials = _actor_cache._materials.size()
@@ -267,7 +275,7 @@ func _submit() -> void:
 			and environment.lighting_world.get_ref() == world and environment.environment != null:
 		var area: Environment = environment.environment
 		if area.background_mode == Environment.BG_COLOR:
-			frame.background = area.background_color.srgb_to_linear() if environment.native_surface_output else area.background_color
+			frame.background = area.background_color.srgb_to_linear() if environment.native_surface_output or linear_blend else area.background_color
 	var gamma = session.get("gamma_controller")
 	if is_instance_valid(gamma) and gamma.camera == camera:
 		frame.output_effect = gamma.effect
@@ -332,6 +340,7 @@ func _submit() -> void:
 	counts.lights = lights.size() / 48 - 1
 	counts.shadow_sources = int(lights.decode_float(28))
 	frame.lights = lights
+	frame.base_lighting = counts.base_lit_materials > 0 and lights.decode_float(12) > 0.5
 	frame.bounds = _source.actor_bounds if shadow_bounds_enabled else {}
 	frame.cull = shadow_bounds_enabled
 	frame.batch_actor_shadows = batch_actor_shadows

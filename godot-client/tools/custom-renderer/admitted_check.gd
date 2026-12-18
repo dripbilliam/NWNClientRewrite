@@ -8,6 +8,7 @@ const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 const MaterialCheck = preload("res://tools/custom-renderer/material_response_check.gd")
 const SamplingCheck = preload("res://tools/custom-renderer/sampling_check.gd")
+const SurfaceImageCheck = preload("res://tools/custom-renderer/surface_image_check.gd")
 const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 const ParticleCheck = preload("res://tools/custom-renderer/particle_admission_check.gd")
 const PacketCheck = preload("res://tools/custom-renderer/actor_packet_check.gd")
@@ -60,6 +61,13 @@ func _run() -> void:
 		var pair := arg.trim_prefix("--").split("=", true, 1)
 		if pair.size() == 2:
 			args[pair[0]] = pair[1]
+	var reference := str(args.get("reference", ""))
+	var png := str(args.get("png", ""))
+	if args.has("reference"):
+		if OS.get_cmdline_user_args().has("--client") or OS.get_cmdline_user_args().has("--stream-joins") \
+				or not SurfaceImageCheck.separate_captures(reference, png):
+			_fail("Compare an admitted custom --png with a separate --reference PNG stem")
+			return
 	var area := str(args.get("area", "dense_a"))
 	var project := ProjectSettings.globalize_path("res://")
 	var install := project.path_join("../../FullDecomp/NwnRootInstall").simplify_path()
@@ -100,6 +108,9 @@ func _run() -> void:
 	var focus: Vector3 = world.instances[focus_id].global_position
 	camera.position = focus + Vector3(3, 5, 6)
 	camera.look_at(focus)
+	# Match the reference camera and its actual light even before the
+	# isolated door and item checks install their temporary scene rows.
+	world.focus_lighting = InstalledCheck.InstalledLighting.new(world, camera.environment, world.sunlight)
 	if OS.get_cmdline_user_args().has("--client"):
 		var control := await _capture()
 		if root.disable_3d or (args.has("png") and control.save_png(args.png) != OK):
@@ -147,7 +158,22 @@ func _run() -> void:
 	if error.is_empty():
 		error = await InstalledCheck.run(world, renderer, camera, catalog, pool, str(args.get("png", "")))
 	if error.is_empty():
-		error = await MaterialCheck.run(world, renderer, camera)
+		# The native response fixture opts into the display-space output
+		# policy. Its masked fade must retain that policy's blend equation.
+		var previous: int = renderer.screen.texture.get_instance_id()
+		world.set_meta("native_surface_output", true)
+		await _wait_for_present(previous)
+		if renderer.screen.texture == null or renderer.screen.texture.get_instance_id() == previous or renderer.counts.linear_blend:
+			error = "Native surface output still uses the linear attachment"
+		else:
+			error = await MaterialCheck.run(world, renderer, camera)
+		previous = renderer.screen.texture.get_instance_id() if renderer.screen.texture != null else 0
+		world.remove_meta("native_surface_output")
+		await _wait_for_present(previous)
+		var restored := await _capture()
+		if error.is_empty() and (renderer.screen.texture == null or renderer.screen.texture.get_instance_id() == previous \
+				or not renderer.counts.linear_blend or restored.get_data() != original.get_data()):
+			error = "Standard lighting did not survive a surface-output switch"
 	if error.is_empty():
 		error = await SamplingCheck.run(world, renderer, camera, str(args.get("png", "")))
 	if error.is_empty():
@@ -275,6 +301,11 @@ func _run() -> void:
 	if (await _capture()).get_data() != original.get_data():
 		_fail("Restoring the world did not restore the image")
 		return
+	if not reference.is_empty():
+		error = SurfaceImageCheck.compare(reference, png)
+		if not error.is_empty():
+			_fail(error)
+			return
 	# Force a material failure while a real frame is on screen.
 	var part: MeshInstance3D = world.instances[focus_id].meshes[0]
 	part.material_override = ShaderMaterial.new()
@@ -377,12 +408,13 @@ func _check_terrain(original: Image) -> String:
 			return "Native terrain accepted a non-mesh node"
 	return ""
 
-func _wait_for_present() -> void:
+func _wait_for_present(previous_id := 0) -> void:
 	# A separate render thread may need another frame before the texture
 	# reaches the canvas. Bound the wait so a dropped callback fails the test.
 	for i in 100:
 		await RenderingServer.frame_post_draw
-		if renderer.screen.texture != null or not rejection.is_empty():
+		if not rejection.is_empty() or (renderer.screen.texture != null \
+				and renderer.screen.texture.get_instance_id() != previous_id):
 			return
 
 func _capture() -> Image:

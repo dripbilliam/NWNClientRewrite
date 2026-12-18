@@ -7,6 +7,7 @@ const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 const Standard = preload("res://tools/custom-renderer/admitted_standard.gd")
+const Base = preload("res://tools/custom-renderer/admitted_base.gd")
 const Sampling = preload("res://tools/custom-renderer/admitted_sampling.gd")
 const TRANSFORM := """
 layout(location=0) in vec3 position;
@@ -61,26 +62,31 @@ void main() {
         uint flags = uint(b.w);
         ambient_response = vec4(a.rgb, float(flags & 3u));
         self_light = vec4(b.rgb, float((flags >> 2u) & 3u));
-        coverage = vec3(a.w, float((flags >> 4u) & 3u), float((flags >> 6u) & 1u));
+        coverage = vec3(a.w, float((flags >> 4u) & 3u), float((flags >> 6u) & 3u));
     }
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
 """
 # Main camera matrices are already corrected for Vulkan and reverse Z.
 # The two lamp maps retain the original forward depth convention.
+const DECODE := """
+vec3 linear_rgb(vec3 value) {
+    return mix(pow((max(value, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)),
+        value / 12.92, lessThan(value, vec3(0.04045)));
+}
+"""
 const VERTEX := """#version 450
 const bool color_pass = true;
 layout(location=8) out vec2 vertex_environment_uv;
-""" + Standard.LIGHTING + TRANSFORM + """
+""" + Standard.LIGHTING + DECODE + TRANSFORM + """
     vertex_environment_uv = vec2(0.0);
-    if (eye.w == 1.0 && self_light.w == 1.0)
+    if (eye.w == 1.0 && self_light.w == 1.0 && coverage.z == 0.0)
         vertex_environment_uv = environment_uv(n, world);
     // NativeLightPolicy.linear leaves nonpositive channels unchanged.
     diffuse_color = diffuse.rgb;
     if (coverage.z > 0.5) {
         // Standard albedo tint is a source_color uniform.
-        diffuse_color = mix(pow((max(diffuse.rgb, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)),
-            diffuse.rgb / 12.92, lessThan(diffuse.rgb, vec3(0.04045)));
+        diffuse_color = linear_rgb(diffuse.rgb);
     } else if (ambient_response.w > 0.5) {
         diffuse_color = mix(diffuse.rgb, pow(max(diffuse.rgb, vec3(0.0)), vec3(2.2)),
             greaterThan(diffuse.rgb, vec3(0.0)));
@@ -103,7 +109,38 @@ layout(location=6) flat in vec4 ambient_response;
 layout(location=7) flat in vec4 self_light;
 layout(location=8) in vec2 vertex_environment_uv;
 layout(location=0) out vec4 color;
-""" + Standard.LIGHTING + Shadows.COVERAGE + Shadows.SAMPLE + Standard.SOURCE + """
+""" + Standard.LIGHTING + DECODE + Shadows.COVERAGE + Shadows.SAMPLE + Standard.SOURCE + Base.SOURCE + """
+const bool linear_blend = LINEAR_BLEND;
+bool lamp_at(uint i, vec3 normal, inout vec3 fill, out vec3 l, out vec3 radiance) {
+    vec4 source = lamps[i].position_range;
+    vec3 toward = source.xyz - world_position;
+    float d2 = dot(toward, toward);
+    if (d2 >= source.w * source.w) return false;
+    float q = d2 / (source.w * source.w);
+    vec2 curve = lamps[i].curve;
+    float attenuation = (1.0 - q) / (curve.x + curve.y * q);
+    vec4 rgb = lamps[i].rgb_ambient;
+    if (rgb.w > 0.5) {
+        fill += rgb.xyz * attenuation;
+        return false;
+    }
+    l = toward * inversesqrt(max(1e-8, d2));
+    float shadow = visibility(lamps[i].identity.x, -toward, source.w, dot(normal, l));
+    radiance = rgb.xyz * (attenuation * shadow);
+    return true;
+}
+vec3 base_illumination(vec3 albedo) {
+    BaseSurface s = base_surface(albedo);
+    vec3 fill = ambient.xyz;
+    vec3 lit = self_light.rgb;
+    if (dot(sun_count.xyz, sun_count.xyz) > 0.0)
+        lit += sun_color.rgb * base_direct(s, sun_count.xyz);
+    for (uint i = 0u; i < uint(sun_count.w); ++i) {
+        vec3 l, radiance;
+        if (lamp_at(i, s.n, fill, l, radiance)) lit += radiance * base_direct(s, l);
+    }
+    return lit + fill * s.diffuse;
+}
 vec3 illumination(Surface s, vec3 texel) {
     bool native_material = ambient_response.w > 0.5;
     vec3 indirect = native_material ? ambient_response.rgb : vec3(1.0);
@@ -114,21 +151,9 @@ vec3 illumination(Surface s, vec3 texel) {
     if (dot(sun_count.xyz, sun_count.xyz) > 0.0)
         direct_light(s, sun_count.xyz, sun_color.xyz, diffuse, highlight);
     for (uint i = 0u; i < uint(sun_count.w); ++i) {
-        vec4 source = lamps[i].position_range;
-        vec3 toward = source.xyz - world_position;
-        float d2 = dot(toward, toward);
-        if (d2 >= source.w * source.w) continue;
-        float q = d2 / (source.w * source.w);
-        vec2 curve = lamps[i].curve;
-        float attenuation = (1.0 - q) / (curve.x + curve.y * q);
-        vec4 rgb = lamps[i].rgb_ambient;
-        if (rgb.w > 0.5) {
-            ambient_light += rgb.xyz * attenuation;
-            continue;
-        }
-        vec3 l = toward * inversesqrt(max(1e-8, d2));
-        float shadow = visibility(lamps[i].identity.x, -toward, source.w, dot(s.normal, l));
-        direct_light(s, l, rgb.xyz * (attenuation * shadow), diffuse, highlight);
+        vec3 l, radiance;
+        if (lamp_at(i, s.normal, ambient_light, l, radiance))
+            direct_light(s, l, radiance, diffuse, highlight);
     }
     return shaded_color(s, texel, ambient_light * indirect + diffuse * direct, highlight);
 }
@@ -141,20 +166,26 @@ void main() {
     bool masked = ambient_response.w > 1.5;
     float reflection = masked ? 1.0 - texel.a : 0.0;
     if (masked) pixel.a = tint.a;
-    if (coverage.z > 0.5) {
+    bool linear_source = coverage.z == 1.0 || (coverage.z == 2.0 && ambient.w > 0.5);
+    if (linear_source) {
         vec3 linear = texel.rgb * diffuse_color;
-        pixel.rgb = mix(1.055 * pow(max(linear, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
-            12.92 * linear, lessThan(linear, vec3(0.0031308)));
+        if (coverage.z == 2.0) linear = base_illumination(linear);
+        pixel.rgb = linear_blend ? linear : display_rgb(linear);
+    } else if (coverage.z == 2.0) {
+        pixel.rgb = display_rgb(texel.rgb) * tint.rgb;
     } else if (ambient.w > 0.5) {
         if (masked && self_light.w > 0.5) texel.rgb = mix(texel.rgb, vec3(0.666667), reflection);
         pixel.rgb = illumination(surface_terms(normalize(world_normal), pixel.a, reflection), texel.rgb);
     }
+    if (linear_blend && !linear_source) pixel.rgb = linear_rgb(pixel.rgb);
     // Mesh fog is planar, in display space. The particle stream has a
     // different world-space fog contract and applies it in its own pass.
     if (fog_range.w != 0.0) {
         float distance_to_eye = dot(camera_depth, vec4(world_position, 1.0));
         float amount = clamp((distance_to_eye - fog_range.x) * fog_range.z, 0.0, 1.0);
-        pixel.rgb = mix(pixel.rgb, fog_color.rgb, amount);
+        vec3 display = linear_blend ? display_rgb(pixel.rgb) : pixel.rgb;
+        display = mix(display, fog_color.rgb, amount);
+        pixel.rgb = linear_blend ? linear_rgb(display) : display;
     }
     color = vec4(pixel.rgb, alpha_mode == 1u ? pixel.a : 1.0);
 }
@@ -167,7 +198,9 @@ var _depth: RID
 var _particles := Particles.new()
 var _grass := Grass.new()
 var _highlight := Highlight.new()
+var linear_blend := false
 var _framebuffer: RID
+var _world_framebuffer: RID
 var _shader: RID
 var _pipeline: RID
 var _transparent: RID
@@ -190,6 +223,7 @@ class Stream:
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
 var _standard := Standard.new()
+var _base := Base.new()
 var _failed := false
 var _marker := "custom_world_%d_" % get_instance_id()
 
@@ -208,6 +242,9 @@ func _target(size: Vector2i, depth: bool) -> RID:
 		format.usage_bits |= RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
 	else:
 		format.usage_bits |= RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		if linear_blend:
+			format.add_shareable_format(RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM)
+			format.add_shareable_format(RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB)
 	return _own(_rd.texture_create(format, RDTextureView.new()))
 
 func _initialize(size: Vector2i) -> String:
@@ -216,7 +253,7 @@ func _initialize(size: Vector2i) -> String:
 		return "RenderingDevice is unavailable"
 	var source := RDShaderSource.new()
 	source.source_vertex = VERTEX
-	source.source_fragment = FRAGMENT
+	source.source_fragment = FRAGMENT.replace("LINEAR_BLEND", "true" if linear_blend else "false")
 	var code := _rd.shader_compile_spirv_from_source(source)
 	for stage in [RenderingDevice.SHADER_STAGE_VERTEX, RenderingDevice.SHADER_STAGE_FRAGMENT]:
 		var error := code.get_stage_compile_error(stage)
@@ -230,6 +267,19 @@ func _initialize(size: Vector2i) -> String:
 	_framebuffer = _own(_rd.framebuffer_create([_color, _depth]))
 	if not _framebuffer.is_valid():
 		return "Cannot create world framebuffer"
+	_world_framebuffer = _framebuffer
+	if linear_blend:
+		# Blending reads a linear destination and stores encoded RGB.
+		# Overlay, postprocess and presentation keep the original UNORM
+		# view of the same storage. No color copy or extra draw is needed.
+		var view := RDTextureView.new()
+		view.format_override = RenderingDevice.DATA_FORMAT_R8G8B8A8_SRGB
+		var srgb := _own(_rd.texture_create_shared(view, _color))
+		if not srgb.is_valid():
+			return "Cannot create the sRGB world color view"
+		_world_framebuffer = _own(_rd.framebuffer_create([srgb, _depth]))
+		if not _world_framebuffer.is_valid():
+			return "Cannot bind the sRGB world color view"
 	var attributes: Array[RDVertexAttribute] = []
 	for i in 3:
 		var attr := RDVertexAttribute.new()
@@ -264,7 +314,7 @@ func _make_pipeline(transparent: bool) -> RID:
 	test.depth_compare_operator = RenderingDevice.COMPARE_OP_GREATER_OR_EQUAL if transparent else RenderingDevice.COMPARE_OP_GREATER
 	var raster := RDPipelineRasterizationState.new()
 	raster.cull_mode = RenderingDevice.POLYGON_CULL_DISABLED
-	return _own(_rd.render_pipeline_create(_shader, _rd.framebuffer_get_format(_framebuffer),
+	return _own(_rd.render_pipeline_create(_shader, _rd.framebuffer_get_format(_world_framebuffer),
 		_layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES, raster, RDPipelineMultisampleState.new(), test, blend))
 
 func _weight_binding(data: PackedByteArray) -> RID:
@@ -418,7 +468,12 @@ func _render(frame: Dictionary) -> String:
 		return "Rigid shadow geometry upload failed"
 	_sampling.configure(_rd, _shader, frame.anisotropy, frame.mip_bias)
 	var environment_sampler := _sampling.sampler(Sampling.ANISO if frame.environment_filtered else Sampling.DEFAULT)
-	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube, environment_sampler):
+	var base_error := _base.prepare(_rd, frame.base_lighting, _own)
+	if not base_error.is_empty():
+		return base_error
+	var linear_clamp := _sampling.sampler(BaseMaterial3D.TEXTURE_FILTER_LINEAR | Sampling.CLAMP)
+	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube, environment_sampler,
+			_base.texture, linear_clamp):
 		return "Cannot bind the active area environment"
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():
@@ -445,7 +500,7 @@ func _render(frame: Dictionary) -> String:
 		return "Rigid shadow span upload failed"
 	if _draw_failed:
 		return "Invalid custom shadow draw batch"
-	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
+	var draw_list := _rd.draw_list_begin(_world_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([frame.background]), 0.0)
 	var view: PackedByteArray = frame.view.duplicate()
 	for blend in 2:

@@ -37,6 +37,8 @@ class Part:
 class Surface:
 	var material: Material
 	var native: Native
+	var base: BaseMaterial3D
+	var base_terms := Vector3.ZERO
 	var godot_surface := false
 	var ambient := Vector3.ONE
 	var emission := Vector3.ZERO
@@ -62,8 +64,10 @@ class Surface:
 		sampling = Sampling.policy(source, texture)
 		transparency = source.get("transparency")
 		native = source as Native
+		base = source as BaseMaterial3D
 		coverage = coverage_input()
-		unshaded = is_unshaded()
+		if base != null:
+			read_base_lighting()
 		if native != null:
 			revision = native.surface_revision
 			poll_emission = native.emission_enabled
@@ -83,8 +87,29 @@ class Surface:
 			return Vector2(material.alpha_scissor_threshold, 0)
 		return Vector2(0.2, 2)
 
-	func is_unshaded() -> bool:
-		return material is BaseMaterial3D and material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
+	func base_parameters() -> Vector3:
+		var specular := base.metallic_specular
+		if base.specular_mode == BaseMaterial3D.SPECULAR_DISABLED: specular = -1.0
+		if base.specular_mode == BaseMaterial3D.SPECULAR_TOON: specular = -2.0
+		return Vector3(base.roughness, base.metallic, specular)
+
+	func base_emission() -> Vector3:
+		if not base.emission_enabled:
+			return Vector3.ZERO
+		var linear := base.emission.srgb_to_linear()
+		return Vector3(linear.r, linear.g, linear.b) * base.emission_energy_multiplier
+
+	func read_base_lighting() -> bool:
+		var next_unshaded := base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
+		var next_terms := base_parameters()
+		var next_emission := base_emission()
+		var changed := next_unshaded != unshaded or next_terms != base_terms or next_emission != emission \
+				or quality != base.diffuse_mode
+		unshaded = next_unshaded
+		base_terms = next_terms
+		emission = next_emission
+		quality = base.diffuse_mode
+		return changed
 
 	func read_emission() -> Vector3:
 		var value: Variant = native.get_shader_parameter(&"native_emission")
@@ -114,7 +139,9 @@ var _pending := {}
 var _changed: Array[Surface] = []
 var _valid := false
 var native_materials := 0
-var standard_materials := 0
+var standard_materials := 0 # Enhanced native materials with specular enabled.
+var base_lit_materials := 0
+var base_unshaded_materials := 0
 var anisotropic_materials := 0
 var emission_readers := 0
 var _lighting := PackedFloat32Array()
@@ -213,9 +240,11 @@ func materials_match(can_tint := false) -> bool:
 			color = surface.material.get("albedo_color")
 			transparency = surface.material.get("transparency")
 			texture = surface.material.get("albedo_texture")
-			var unshaded := surface.is_unshaded()
-			if surface.unshaded != unshaded:
-				surface.unshaded = unshaded
+			var old_unshaded := surface.unshaded
+			if surface.base != null and surface.read_base_lighting():
+				var delta := int(surface.unshaded) - int(old_unshaded)
+				base_unshaded_materials += delta
+				base_lit_materials -= delta
 				_light_changes.append(surface)
 			if surface.coverage != surface.coverage_input():
 				miss = "coverage"
@@ -250,7 +279,10 @@ func verify_materials() -> bool:
 		if surface.coverage != surface.coverage_input() or surface.sampling != Sampling.policy(surface.material, surface.texture):
 			return false
 		if native == null:
-			if surface.unshaded != surface.is_unshaded():
+			var base := surface.base
+			if base != null and (surface.unshaded != (base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED) \
+					or surface.quality != base.diffuse_mode or surface.base_terms != surface.base_parameters() \
+					or surface.emission != surface.base_emission()):
 				return false
 			continue
 		if not native.surface_revised.is_connected(_on_surface_revised):
@@ -282,21 +314,25 @@ func track_tint(material: Material, offset: int, opacity: float, mode: int) -> v
 
 # Keep the existing two vec4s per material instance. Store the threshold
 # alongside ambient and an exact small integer alongside emission. Flags
-# are the shading model in bits 0–1, quality in 2–3, cutout rule in 4–5
-# and the unshaded standard material switch in bit 6.
+# are the native model in bits 0–1, quality or diffuse mode in 2–3,
+# cutout rule in 4–5 and standard shading (1 unshaded, 2 lit) in 6–7.
 func _write_response(surface: Surface) -> void:
 	var shaded := surface.native != null and not surface.godot_surface
-	var flags := (int(surface.coverage.y) << 4) | (int(surface.unshaded) << 6)
-	if shaded:
-		flags |= (surface.quality << 2) | (2 if surface.reflection_mask else 1)
+	var flags := (int(surface.coverage.y) << 4) | (surface.quality << 2)
+	var terms := surface.ambient
+	if surface.base != null:
+		flags |= (1 if surface.unshaded else 2) << 6
+		terms = surface.base_terms
+	elif shaded:
+		flags |= 2 if surface.reflection_mask else 1
 	for i in surface.used:
 		var offset := ((surface.offsets[i] - 12) >> 4) * 8
 		_lighting[offset + 3] = surface.coverage.x
 		_lighting[offset + 7] = float(flags)
-		if shaded:
-			_lighting[offset] = surface.ambient.x
-			_lighting[offset + 1] = surface.ambient.y
-			_lighting[offset + 2] = surface.ambient.z
+		if shaded or surface.base != null:
+			_lighting[offset] = terms.x
+			_lighting[offset + 1] = terms.y
+			_lighting[offset + 2] = terms.z
 			_lighting[offset + 4] = surface.emission.x
 			_lighting[offset + 5] = surface.emission.y
 			_lighting[offset + 6] = surface.emission.z
@@ -348,6 +384,8 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 	_materials.clear()
 	native_materials = 0
 	standard_materials = 0
+	base_lit_materials = 0
+	base_unshaded_materials = 0
 	anisotropic_materials = 0
 	emission_readers = 0
 	_light_changes.clear()
@@ -409,6 +447,9 @@ func _register(surface: Surface, previous: Dictionary) -> void:
 		native_materials += 1
 		emission_readers += int(surface.poll_emission)
 		standard_materials += int(surface.quality > 0)
+	elif surface.base != null:
+		base_unshaded_materials += int(surface.unshaded)
+		base_lit_materials += int(not surface.unshaded)
 	anisotropic_materials += int(Sampling.anisotropic(surface.sampling))
 	_materials.append(surface)
 

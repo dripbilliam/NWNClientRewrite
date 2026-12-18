@@ -189,15 +189,103 @@ static func _unshaded(camera: Camera3D, renderer, actors: Array) -> String:
 		for i in 2:
 			var sample := capture.get_pixelv(capture.get_size() / 2 + Vector2i(320 * i - 160, 0))
 			var actual := Vector3(sample.r, sample.g, sample.b)
-			var color := (materials[i].albedo_color.srgb_to_linear() * 0.5).linear_to_srgb()
+			# The slanted normal faces away from the sun, leaving only
+			# the environment's quarter-strength white ambient.
+			var lit_panel := i == 0 and step != 1
+			var energy := camera.environment.ambient_light_energy if lit_panel else 1.0
+			var color := (materials[i].albedo_color.srgb_to_linear() * (0.5 * energy)).linear_to_srgb()
 			var expected := Vector3(color.r, color.g, color.b)
 			print("Unshaded sample • ", "custom" if renderer != null else "Godot", " • ", step, " / ", i, " • ", actual)
-			if i == 0 and step != 1:
+			if actual.distance_to(expected) > 0.012:
+				return "Albedo or ambient response mismatch %s versus %s" % [actual, expected]
+			if lit_panel:
 				if step == 0: lit = actual
-				if actual.distance_to(lit) > 0.02 or actual.distance_to(expected) < 0.04:
+				if actual != lit:
 					return "Unshaded switch did not restore the lit panel"
-			elif actual.distance_to(expected) > 0.02:
-				return "Unshaded albedo mismatch %s versus %s" % [actual, expected]
+	return await _lit(camera, renderer, actors, materials)
+
+# Two front-facing surfaces share a mesh, a texture and an instanced draw.
+# Keep the left panel on the default Burley and GGX modes. Change the right
+# material in place, including its smoothness, metal response and emission.
+static func _lit(camera: Camera3D, renderer, actors: Array, materials: Array[StandardMaterial3D]) -> String:
+	var source := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	source.set_pixel(0, 0, Color(0.25, 0.75, 0.45))
+	source.set_pixel(1, 0, Color(0.90, 0.15, 0.65))
+	var texture := ImageTexture.create_from_image(source)
+	for i in 2:
+		actors[i].global_basis = Basis.IDENTITY
+		materials[i].albedo_texture = texture
+		materials[i].shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		materials[i].albedo_color = Color(0.65, 0.42, 0.8)
+	# Godot 4.7.2 Forward+ capture at these exact texel centers. Check
+	# both renderers against it, including the unchanged neighbor.
+	var reference := [
+		Vector3i(87, 46, 89), Vector3i(84, 41, 85), Vector3i(86, 46, 88),
+		Vector3i(53, 25, 54), Vector3i(139, 42, 76), Vector3i(199, 67, 116), Vector3i(87, 46, 89)]
+	var right := materials[1]
+	var rebuilds := -1
+	for step in 7:
+		match step:
+			1:
+				right.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+				right.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			2:
+				right.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+				right.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+				right.roughness = 0.55
+			3:
+				right.metallic = 0.8
+			4:
+				right.emission = Color(0.6, 0.15, 0.25)
+				right.emission_energy_multiplier = 0.7
+				right.emission_enabled = true
+			5:
+				right.emission_energy_multiplier = 1.5
+				right.metallic = 0.0
+			6:
+				right.roughness = 1.0
+				right.emission_enabled = false
+		var image := await SkinCheck._capture(camera)
+		if renderer != null:
+			if step == 0: rebuilds = renderer.actor_rebuilds
+			if renderer.actor_rebuilds != rebuilds or renderer._actor_batches.size() != 1:
+				return "Lighting response rebuilt or split a shared mesh draw"
+		var center := image.get_size() / 2
+		var left := image.get_pixelv(center + Vector2i(-160, 0))
+		var sample := image.get_pixelv(center + Vector2i(160, 0))
+		print("Lit sample • ", "custom" if renderer != null else "Godot", " • ", step, " • ", left, " / ", sample)
+		var control := Vector3i(left.r8, left.g8, left.b8)
+		var actual := Vector3i(sample.r8, sample.g8, sample.b8)
+		if control.distance_to(reference[0]) > 2.0 or actual.distance_to(reference[step]) > 2.0:
+			return "Lit standard mismatch at step %d, got %s / %s" % [step, control, actual]
+		if renderer != null and (renderer._actor_cache.base_lit_materials != 2 or renderer._actor_cache.base_unshaded_materials != 0):
+			return "Standard lighting counters missed a shading or membership change"
+	return await _blend(camera, renderer, actors, materials)
+
+# Ordinary scene transparency is blended in linear space. Check two
+# independent layers on black, then an overlap with an opaque back plate.
+static func _blend(camera: Camera3D, renderer, actors: Array, materials: Array[StandardMaterial3D]) -> String:
+	for mat in materials:
+		mat.albedo_texture = null
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	materials[0].albedo_color = Color(1, 0, 0, 0.5)
+	materials[1].albedo_color = Color(0, 1, 0, 0.25)
+	var first := await SkinCheck._capture(camera)
+	var center := first.get_size() / 2
+	var red := first.get_pixelv(center + Vector2i(-160, 0))
+	var green := first.get_pixelv(center + Vector2i(160, 0))
+	materials[0].transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	materials[0].albedo_color = Color.BLUE
+	materials[1].albedo_color = Color(1, 0, 0, 0.5)
+	actors[0].global_position = camera.global_position + Vector3(0, 0, -5)
+	actors[1].global_position = camera.global_position + Vector3(0, 0, -4)
+	var layered := (await SkinCheck._capture(camera)).get_pixelv(center)
+	print("Blend sample • ", "custom" if renderer != null else "Godot", " • ", red, " / ", green, " / ", layered)
+	var half := Color(0.5, 0.25, 0.0).linear_to_srgb()
+	if absf(red.r - half.r) > 0.01 or absf(green.g - half.g) > 0.01 or layered.g > 0.01 \
+			or absf(layered.r - half.r) > 0.01 or absf(layered.b - half.r) > 0.01:
+		return "Standard material transparency did not blend in linear light"
 	return ""
 
 static func _exercise(viewport: Viewport, camera: Camera3D, renderer, materials: Array[Native], path: String) -> String:
