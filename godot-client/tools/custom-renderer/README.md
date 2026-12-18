@@ -86,3 +86,27 @@ On December 18, 2026 the graveyard had 64 tiles, 1,062 placed surfaces and 17,60
 The custom orbit mean was 0.223 ms lower. Orbit means ranged from 1.690 to 1.724 ms for the client and 1.380 to 1.621 ms for the custom renderer. Neither path reproduced a consistent movement penalty. The materials and lighting still differ, and these timings cover terrain only.
 
 The first comparison revealed dark outlines around the custom foliage. The fragment shader now sets the output alpha of surviving cutout pixels to one, keeping partial alpha for blended surfaces. Comparing the first unshadowed frame before and after this change, 10,114 of 10,130 changed pixels came closer to the client. Mean absolute RGB error on those changed pixels fell from 22.84 to 10.16 per channel on a 0–255 scale. The table uses fresh timings after the correction. The sun checks also passed again.
+
+## Four point lights on static terrain
+
+Run this preview on the secondary display. Drag left to orbit, use the wheel to zoom and drag right to move the first lamp. The four warm test lamps have fixed offsets from the terrain bounds. This lighting setup is independent of the gameplay client's light selection.
+
+```powershell
+$preview = '.\godot-client\tools\custom-renderer\run.ps1'
+$area = @('--module=Z:/FullDecomp/NwnRootInstall/data/nwm/Chapter1.nwm', '--area=graveyard')
+& $preview -Options ($area + @('--points=cached'))
+& $preview -Options ($area + @('--points=cached', '--check'))
+& $preview -Options ($area + @('--points=redraw', '--bench=grouped'))
+& $preview -Options ($area + @('--points=cached', '--bench=grouped'))
+```
+
+Each lamp uses six 512×512 perspective depth views in a shared D32 array. The 24 slices take 24 MiB before allocation overhead. The cached pass builds all faces once, retains them across camera changes and updates six faces when the first lamp moves. Both modes submit every static caster to each refreshed face. The image check compares against a full rebuild after a camera turn and after moving a lamp five units. It also confirms that shadowing affects the image and that returning the lamp restores the original frame.
+
+On December 18, 2026 six runs used the same graveyard, hardware, resolution and sampling procedure as the client comparison. The order was redraw, cached, cached, redraw, redraw, cached. All six first frames had identical PNG hashes. Values are medians of the three runs per mode in milliseconds. Face counts include both warmups and exclude the preceding image checks.
+
+| Custom point shadows | Faces drawn | Idle mean | p95 | p99 | Orbit mean | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Redraw every frame | 17,280 | 5.190 | 5.840 | 6.222 | 5.128 | 5.569 | 6.425 |
+| Cached | 0 | 1.571 | 2.743 | 3.085 | 1.505 | 2.888 | 3.231 |
+
+These timings compare two custom passes with stationary lights. Moving the first lamp was a separate image check. The reference forces a full rebuild even when nothing changes. Godot may reuse its own shadow maps, so this difference cannot establish a speedup over the client. Animated casters, combined sun and point shadows, live light admission, and gameplay integration remain outside this preview.

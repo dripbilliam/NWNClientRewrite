@@ -6,12 +6,14 @@ extends SceneTree
 ## --bench=grouped or --bench=individual follows the checks with two timed views.
 ## --client or --bench=client uses the gameplay client's unshadowed AreaStream.
 ## --sun=cached keeps terrain depth across camera changes. --sun=redraw is the control.
+## --points=cached or --points=redraw uses four test lamps. Right drag moves one.
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Geometry = preload("res://tools/custom-renderer/tile_geometry.gd")
 const TerrainSun = preload("res://tools/custom-renderer/terrain_sun.gd")
+const TerrainPoints = preload("res://tools/custom-renderer/terrain_points.gd")
 const ClientTerrain = preload("res://tools/custom-renderer/client_terrain.gd")
 const SIZE := Vector2i(960, 720)
 const CLEAR := Color(0.025, 0.04, 0.075, 1.0)
@@ -30,6 +32,8 @@ layout(push_constant, std430) uniform Camera {
     vec4 sun_right;
     vec4 sun_down;
     vec4 sun_forward;
+#elif defined(TERRAIN_POINTS)
+    vec4 lamps[4];
 #endif
 } camera;
 layout(location=0) out vec2 texcoord;
@@ -38,13 +42,28 @@ layout(location=2) out float opacity;
 #ifdef TERRAIN_SUN
 layout(location=3) out vec3 shadow_coord;
 layout(location=4) out float shadow_strength;
+#elif defined(TERRAIN_POINTS)
+layout(location=3) out vec3 world_position;
+layout(location=4) out vec3 world_normal;
 #endif
 void main() {
     Placement tile = tiles[gl_InstanceIndex + int(camera.material.y)];
     float c = tile.rotation.x, s = tile.rotation.y;
     mat3 basis = mat3(c,0,-s, 0,1,0, s,0,c);
     vec4 p = vec4(basis * position + tile.origin.xyz, 1.0);
+#ifdef POINT_DEPTH
+    vec3 v = p.xyz - camera.right.xyz;
+    vec3 r = camera.down.xyz, d = camera.forward.xyz;
+    float z = dot(cross(r, d), v);
+    float near_z = camera.down.w, far_z = camera.right.w;
+    gl_Position = vec4(dot(r, v), dot(d, v), far_z * (z - near_z) / (far_z - near_z), z);
+#else
     gl_Position = vec4(dot(camera.right,p),dot(camera.down,p),dot(camera.forward,p),1.0);
+#endif
+#ifdef TERRAIN_POINTS
+    world_position = p.xyz;
+    world_normal = basis * normal;
+#endif
 #ifdef TERRAIN_SUN
     vec3 to_sun = -normalize(camera.sun_forward.xyz);
     shadow_coord = vec3(dot(camera.sun_right,p)*0.5+0.5,dot(camera.sun_down,p)*0.5+0.5,
@@ -68,6 +87,7 @@ layout(set=2,binding=0) uniform sampler2DShadow sun_depth;
 layout(location=3) in vec3 shadow_coord;
 layout(location=4) in float shadow_strength;
 #endif
+// POINT_LIGHTING
 layout(location=0) out vec4 color;
 void main() {
     vec4 texel = texture(bitmap, texcoord);
@@ -82,7 +102,11 @@ void main() {
 #endif
     // A cutout that passed the discard covers the full pixel. Only source
     // blended surfaces need to contribute partial alpha.
-    color = vec4(texel.rgb * lighting, opacity < 0.0 ? 1.0 : texel.a * opacity);
+    vec3 radiance = vec3(lighting);
+#ifdef TERRAIN_POINTS
+    radiance = vec3(0.42 * lighting) + point_lighting();
+#endif
+    color = vec4(texel.rgb * radiance, opacity < 0.0 ? 1.0 : texel.a * opacity);
 }
 """
 
@@ -110,6 +134,9 @@ var batches: Array[Dictionary] = []
 var sun: TerrainSun
 var sun_angle := 0.0
 var redraw_sun := false
+var points: TerrainPoints
+var redraw_points := false
+var lamp_offset := 0.0
 var client: ClientTerrain
 
 func _initialize() -> void:
@@ -128,8 +155,14 @@ func _load_tile() -> void:
 		_:
 			_fail("Expected --sun=off, --sun=cached or --sun=redraw")
 			return
+	if options.get("points", "off") != "off":
+		if options.points not in ["cached", "redraw"] or sun != null:
+			_fail("Choose --points=cached or --points=redraw with sun shadows off")
+			return
+		points = TerrainPoints.new()
+		redraw_points = options.points == "redraw"
 	if options.has("client") or options.get("bench") == "client":
-		if not options.has("area") or sun != null or options.get("bench", "client") != "client":
+		if not options.has("area") or sun != null or points != null or options.get("bench", "client") != "client":
 			_fail("Client comparison needs --area, shadows off and optionally --bench=client")
 			return
 		client = ClientTerrain.new()
@@ -316,7 +349,11 @@ func _draw_tile() -> void:
 		return
 	var version := "#version 450"
 	var shaded := version + "\n#define TERRAIN_SUN" if sun != null else version
-	var shader := _shader(VERTEX.replace(version, shaded), FRAGMENT.replace(version, shaded))
+	var fragment := FRAGMENT
+	if points != null:
+		shaded = version + "\n#define TERRAIN_POINTS\n#define LAMP_NEAR " + str(TerrainPoints.NEAR)
+		fragment = fragment.replace("// POINT_LIGHTING", TerrainPoints.LIGHTING)
+	var shader := _shader(VERTEX.replace(version, shaded), fragment.replace(version, shaded))
 	var color := _target(false)
 	var depth := _target(true)
 	if not shader.is_valid() or not color.is_valid() or not depth.is_valid():
@@ -339,6 +376,11 @@ func _draw_tile() -> void:
 		var depth_shader := _shader(VERTEX, TerrainSun.DEPTH_FRAGMENT)
 		if not depth_shader.is_valid() or not sun.setup(rd, _own, shader, depth_shader, layout, world_bounds):
 			_fail.call_deferred("Sun shadow setup failed")
+			return
+	if points != null:
+		var depth_shader := _shader(VERTEX.replace(version, version + "\n#define POINT_DEPTH"), TerrainSun.DEPTH_FRAGMENT)
+		if not depth_shader.is_valid() or not points.setup(rd, _own, shader, depth_shader, layout, world_bounds):
+			_fail.call_deferred("Point shadow setup failed")
 			return
 	opaque = _pipeline(shader, framebuffer, layout, false)
 	transparent = _pipeline(shader, framebuffer, layout, true)
@@ -402,11 +444,9 @@ func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: i
 		"surfaces":geometry.surfaces, "casters":casters, "count":placements.size()})
 	return true
 
-func _shadow_pass() -> void:
-	var params := sun.light_rows.duplicate()
-	params.append_array(PackedFloat32Array([1.0, 0.0, 0.0, 0.0]).to_byte_array())
-	var draw := rd.draw_list_begin(sun.framebuffer, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
-	rd.draw_list_bind_render_pipeline(draw, sun.pipeline)
+func _draw_depth(target: RID, pipeline: RID, params: PackedByteArray) -> void:
+	var draw := rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
+	rd.draw_list_bind_render_pipeline(draw, pipeline)
 	for batch in batches:
 		if batch.casters.is_empty():
 			continue
@@ -420,21 +460,29 @@ func _shadow_pass() -> void:
 			rd.draw_list_set_push_constant(draw, params, params.size())
 			rd.draw_list_draw(draw, true, batch.count)
 	rd.draw_list_end()
-	sun.valid = true
-	sun.redraws += 1
 
 func _render(camera: PackedByteArray, grouped: bool = true, refresh := false, strength := 1.0) -> void:
 	if sun != null:
 		if not sun.valid or redraw_sun or refresh:
-			_shadow_pass()
+			var params := sun.light_rows.duplicate()
+			params.append_array(PackedFloat32Array([1.0, 0.0, 0.0, 0.0]).to_byte_array())
+			_draw_depth(sun.framebuffer, sun.pipeline, params)
+			sun.valid = true
+			sun.redraws += 1
 		camera.encode_float(56, strength)
 		camera.append_array(sun.light_rows)
+	if points != null:
+		points.update_depth(_draw_depth, redraw_points or refresh)
+		camera.encode_float(56, strength)
+		camera.append_array(points.light_rows)
 	var draw := rd.draw_list_begin(framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray([CLEAR]), 1.0)
 	# Preserve authored order within each pass. Decals blend over solid terrain.
 	for blended in [false, true]:
 		rd.draw_list_bind_render_pipeline(draw, transparent if blended else opaque)
 		if sun != null:
 			rd.draw_list_bind_uniform_set(draw, sun.binding, 2)
+		elif points != null:
+			rd.draw_list_bind_uniform_set(draw, points.target.binding, 2)
 		for batch in batches:
 			rd.draw_list_bind_vertex_array(draw, batch.vertices)
 			rd.draw_list_bind_uniform_set(draw, batch.poses, 1)
@@ -455,6 +503,9 @@ func _orbit(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		yaw -= event.relative.x * 0.008
 		pitch = clampf(pitch + event.relative.y * 0.005, -0.84, 0.56)
+	elif points != null and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		lamp_offset += event.relative.x * 0.05
+		RenderingServer.call_on_render_thread(points.move_first.bind(lamp_offset))
 	elif sun != null and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		sun_angle -= event.relative.x * 0.008
 		_set_sun(sun_angle)
@@ -529,6 +580,8 @@ func _present(color: RID) -> void:
 	if restored == null or restored.get_data() != original:
 		_fail("Camera return did not restore the original frame")
 		return
+	if points != null and not await _check_points(original, turned):
+		return
 	if sun != null:
 		var camera_passes := sun.redraws
 		if camera_passes != (5 if redraw_sun else 1):
@@ -571,6 +624,40 @@ func _present(color: RID) -> void:
 		return
 	quit()
 
+func _check_points(original: PackedByteArray, turned: Image) -> bool:
+	var faces := TerrainPoints.COUNT * TerrainPoints.FACES
+	var camera_faces := points.faces_drawn
+	if camera_faces != faces * (5 if redraw_points else 1):
+		_fail("Unexpected point depth pass count while orbiting")
+		return false
+	var fresh := await _capture(0.7, true, true)
+	if fresh.get_data() != turned.get_data():
+		_fail("Fresh point shadows differ after orbit")
+		return false
+	var unshadowed := await _capture(0.0, true, false, 0.0)
+	if unshadowed.get_data() == original:
+		_fail("Point shadows made no visible difference")
+		return false
+	var before_move := points.faces_drawn
+	RenderingServer.call_on_render_thread(points.move_first.bind(5.0))
+	var moved := await _capture(0.0, true)
+	var moved_faces := points.faces_drawn - before_move
+	if moved.get_data() == original or moved_faces != (faces if redraw_points else TerrainPoints.FACES):
+		_fail("Moving the first light did not update the expected depth faces")
+		return false
+	var rebuilt := await _capture(0.0, true, true)
+	if moved.get_data() != rebuilt.get_data():
+		_fail("Selective point light refresh differs from a full rebuild")
+		return false
+	RenderingServer.call_on_render_thread(points.move_first.bind(0.0))
+	var reset := await _capture(0.0, true)
+	if reset.get_data() != original:
+		_fail("Point light return did not restore the image")
+		return false
+	print("Points OK • %d lamps • %d camera faces including initial draw • %d after moving one • fresh maps matched" % [
+		TerrainPoints.COUNT, camera_faces, moved_faces])
+	return true
+
 func _benchmark(grouped: bool) -> void:
 	# Time the same terrain pass every frame, even at rest. No image reads here.
 	# The interval between post-draw callbacks includes waits and engine work.
@@ -578,6 +665,7 @@ func _benchmark(grouped: bool) -> void:
 	const COUNT := 300
 	var results := {}
 	var start_redraws := sun.redraws if sun != null else 0
+	var start_faces := points.faces_drawn if points != null else 0
 	for phase in ["idle", "orbit"]:
 		var intervals := PackedFloat64Array()
 		var previous := Time.get_ticks_usec()
@@ -599,7 +687,12 @@ func _benchmark(grouped: bool) -> void:
 	if redraws != (2 * (COUNT + WARMUP) if redraw_sun else 0):
 		_fail("Unexpected terrain shadow pass count")
 		return
+	var point_faces := points.faces_drawn - start_faces if points != null else 0
+	if point_faces != (2 * (COUNT + WARMUP) * TerrainPoints.COUNT * TerrainPoints.FACES if redraw_points else 0):
+		_fail("Unexpected point shadow pass count")
+		return
 	print("TERRAIN_BENCH ", JSON.stringify({"mode": options.bench, "name":options.get("area", tile),
+		"points":options.get("points","off"), "point_faces_with_warmup":point_faces,
 		"sun":options.get("sun","off"), "sun_passes_with_warmup":redraws,
 		"tiles":tile_count, "models":models.size(), "window":[root.size.x, root.size.y],
 		"warmup": WARMUP, "samples": COUNT, "frame_post_draw_ms": results}))
