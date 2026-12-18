@@ -410,6 +410,10 @@ func plan_object_rows(objects: Array,exclude_retired_snapshot_rows: bool=false) 
 		# the reserved row through late publication and continuous refills.
 		var group := construction_group(name,object) if _stock_lod_requests!=null else name
 		placement.merge({"id":int(object.id),"object":object,"model":group}); stats.planned+=1
+		# Retain the actual appearance-table classification through publication.
+		# The same model or display name can also belong to ordinary scenery.
+		if kind == 9 and str(row.get("BodyBag","0")) == "1":
+			placement["body_bag"] = true
 		if not groups.has(group): groups[group]=[]
 		groups[group].append(placement)
 		if _indexed_base_retirement and continuous_base_stream:
@@ -797,6 +801,7 @@ func _profile_process(_delta: float) -> void:
 				upgrade.constructed_usec = Time.get_ticks_usec()
 			instance.position=placement.position; instance.rotation.y=float(placement.rotation); instance.set_meta("world_object_id",placement.id)
 			if int(placement.object.objectType) == 9:
+				if placement.get("body_bag",false): instance.set_meta("native_body_bag",true)
 				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))
 				if visual != Transform3D.IDENTITY:
 					instance.transform = instance.transform * visual

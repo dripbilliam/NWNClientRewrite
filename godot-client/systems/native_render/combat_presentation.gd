@@ -1,5 +1,7 @@
 extends Node
 const Combat=preload("res://systems/combat_animation.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
+static var profile_base := OS.get_cmdline_user_args().has("--rig-base-profile") or OS.get_cmdline_user_args().has("--rig-body-profile")
 const AnimationLookup=preload("res://systems/native_data/animation_lookup.gd")
 const Facade=preload("res://systems/native_render/combat_rigs.gd")
 const Actor=preload("res://systems/native_data/combat_actor.gd")
@@ -15,6 +17,7 @@ var closed:=false
 var stats:={"received":0,"delivered":0,"stale":0,"overflow":0,"model_replacements":0}
 func _ready() -> void:
 	rigs=Facade.new(); add_child(rigs); engine.configure(rigs,pivots,true)
+	if profile_base: engine.base_profile = FrameProfile
 func sync(id: int,object: Dictionary,instance) -> void:
 	if closed or not is_instance_valid(instance) or not instance.has_meta("native_combat_actor"): return
 	var metadata: Dictionary=instance.get_meta("native_combat_actor").duplicate(true); Actor.refresh(metadata,object,engine.actors.get(id,{}))
@@ -126,12 +129,17 @@ func receive(message: Dictionary) -> void:
 		if row.get("action","") not in ["cast-animation","attack-animation","whirlwind-reaction","whirlwind-cue"]: continue
 		if pending.size()>=512: stats.overflow+=1; continue
 		pending.append({"row":row.duplicate(true),"received":Time.get_ticks_msec()}); stats.received+=1
-func base_frame(id: int,animation: int,speed: float,remaining_path: Variant=null,combat_mode: Variant=null,gait: Dictionary={},path_tick_finished: bool=false) -> void:
+func base_frame(id: int,animation: int,speed: float,remaining_path: Variant=null,combat_mode: Variant=null,gait: Dictionary=Combat.NO_GAIT,path_tick_finished: bool=false) -> void:
 	if closed: return
+	var began := FrameProfile.begin() if profile_base else 0
 	# A just-received cue is still owned here until update hands it off.
 	if combat_mode!=null and not pending.is_empty() and (animation==9 or Combat.resting_stance(animation,combat_mode)!=animation):
 		if pending.any(func(entry): return int(entry.row.id)==id): combat_mode=null
 	engine.base_frame(id,animation,speed,remaining_path,true,combat_mode,gait,path_tick_finished)
+	if began > 0:
+		FrameProfile.finish("rig_base_observe_ms", began)
+		FrameProfile.count("count_rig_base_observations", 1)
+		if speed == 0.0: FrameProfile.count("count_rig_base_zero_rates", 1)
 func visual_animation(id: int,fallback: int) -> int:
 	return int(engine.states[id].visual) if not closed and engine.states.has(id) else fallback
 func movement_cue(id: int,request: Dictionary) -> bool:

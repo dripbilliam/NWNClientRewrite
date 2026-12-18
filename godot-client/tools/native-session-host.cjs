@@ -749,6 +749,26 @@ async function finish(reason){
    if(controlledSnapshotRequest&&state.phase==='playing')retryControlledSnapshotWake();if(levelSourceCheck){try{levelSourceHarness.observe(current,connection);}catch{levelSourceHarness.failure??='Received class observation was incomplete';}}if(['playing','area-loading'].includes(state.phase))lobby.creating=false;report.states.push({connection,phase:state.phase});crashContext.phase(state.phase,connection);});
   current.on('message',({message,areaGeneration,nuiLayoutSerial})=>{if(ending||current!==session||connection!==lobby.connection)return;if(levelSourceCheck){try{levelSourceHarness.disclosure(current,connection,message);}catch{levelSourceHarness.failure??='Received disclosure observation was incomplete';}}
    if(inventoryReopen?.owner===current)current.observePrimaryInventoryReopen(inventoryReopen.scope,message,areaGeneration);
+   // Keep the last inventory changes alongside the action journal. Record
+   // identifiers and cell changes only, never item text or packet contents.
+   if(message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory')){
+    const rows=[];
+    let total=0;
+    for(const row of message.records){
+     if(row.action!=='inventory'||!['I','R','C'].includes(row.channel))continue;
+     total++;
+     if(rows.length<32)rows.push({channel:row.channel,op:row.operation,id:row.id,x:row.x,y:row.y,slot:row.slot,stack:row.stackSize??row.item?.stackSize});
+    }
+    if(total){
+     const history=report.inventoryReceipts??=[];
+     if(history.length>=128)history.shift();
+     const views=current.world.inventories;
+     history.push({at:Date.now(),connection,areaGeneration,actor:current.world.localObjectId,
+      container:current.world.containers.get('C'),receipt:views.get('C')?.receipt,
+      combinedRequest:current.combinedInventoryRequest,complete:message.complete,
+      counts:['I','R','C'].map(channel=>views.get(channel)?.entries?.length??0),total,rows});
+    }
+   }
    if(actionQuickbarCheck&&message.kind==='inventory-window-status'){report.quickbarAssociateWindows??=[];if(report.quickbarAssociateWindows.length<32)report.quickbarAssociateWindows.push({at:Date.now(),...structuredClone(message),windows:current.world.inventoryWindows.snapshot()});report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-window-message',at:Date.now(),owner:message.ownerId,open:message.open});}
    if(actionQuickbarCheck&&message.kind==='object-updates'&&message.records?.some(row=>row.action==='inventory'&&['r','i'].includes(row.channel))){quickbarInventoryRevision++;report.quickbarInventoryTimings??=[];if(report.quickbarInventoryTimings.length<128)report.quickbarInventoryTimings.push({phase:'accepted-inventory-message',at:Date.now(),revision:quickbarInventoryRevision});}
    if(actionQuickbarCheck&&message.kind==='object-updates')for(const row of message.records??[])if(row.action==='inventory'&&['r','i'].includes(row.channel)){report.quickbarAssociateInventory??=[];if(report.quickbarAssociateInventory.length<64)report.quickbarAssociateInventory.push({at:Date.now(),id:row.id,operation:row.operation,channel:row.channel,slot:row.slot,x:row.x,y:row.y,panel:row.panel,pageCount:row.pageCount,ownerId:current.world.inventories.get(row.channel)?.ownerId,entries:current.world.inventories.get(row.channel)?.entries?.length});}
@@ -967,7 +987,7 @@ async function finish(reason){
   send({kind:'nearby-interaction-result',connection,generation,areaId,actorId,targetId,requestId,sent,text});
  }
  let lastTellNotice = -Infinity;
- async function command(message,sessionAtDispatch=session,sendAtDispatch=send){
+ async function command(message,sessionAtDispatch=session,sendAtDispatch=send,scanSignal){
   if(message.kind==='native-player-dm-login'||message.kind==='native-player-dm-logout'){
    await submitNativePlayerDmInput(message,sessionAtDispatch,lobby,authenticated&&!ending&&ownsConnection(message));
    return;
@@ -1455,7 +1475,7 @@ async function finish(reason){
     result=await session[method](input);}
     if(levelSourceObservation)levelSourceHarness.result(levelSourceObservation,session,lobby.connection,result,levelReply);
     if(partyTrace){partyTrace.accepted=true;partyTrace.sent=result?.sent===true;}
-    send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,accepted:true,result}});
+    send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,...(message.kind==='native-item-ability'?{itemId:input.itemId}:{}),accepted:true,result}});
    }catch(error){if(levelSourceObservation)levelSourceHarness.refused(levelSourceObservation,error,levelReply);if(partyTrace){partyTrace.accepted=false;partyTrace.error=error.message;}send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:message.kind,operation:message.operation,...preparationReply,...levelReply,accepted:false,text:error.message}});}
   }
   else if(message.kind==='walk'){
@@ -1485,8 +1505,8 @@ async function finish(reason){
    if(scriptFloatingCheck&&message.text==='-native-script-floating'){try{scriptFloatingHarness.arm(session,lobby.connection);}catch{void finish('ScriptFloating admitted source retired before stimulus');return;}}
    if(ordinarySpeechCheck)scriptFloatingHarness.command(message,session,lobby.connection);
    if(actionNpcCombatCheck&&['-native-npc-start','-native-npc-stop'].includes(message.text)){report.npcCombatStimuli??=[];if(report.npcCombatStimuli.length<8)report.npcCombatStimuli.push({at:Date.now(),text:message.text});}
-   try{await(await import('./chat-input.mjs')).submitNativeChat(session,scope,message);}
-   catch(error){send({kind:'ui-protocol',generation:message.generation,message:{kind:'native-action-result',action:'native-chat',generation:message.generation,areaId:message.areaId,actorId:message.actorId,accepted:false,text:error.message}});}
+   const receipt=await(await import('./chat-input.mjs')).nativeChatReceipt(session,scope,message);
+   if(receipt)send({kind:'ui-protocol',generation:message.generation,message:receipt});
   }
   else if(message.kind==='reply'){
    if(actionQuickbarCheck){report.quickbarDialogTimeline??=[];if(report.quickbarDialogTimeline.length<64)report.quickbarDialogTimeline.push({at:Date.now(),direction:'client',kind:'reply',entryId:message.entryId,replyId:message.replyId,abort:message.abort});}
@@ -1510,12 +1530,12 @@ async function finish(reason){
     // has committed fresh rows (or the bounded no-row fallback).
     return;
    }
-   await session.inventoryWindow({...scope,...view,open:true});
-   if(!message.windowOnly)await session.inventoryPanel({...scope,...view,panel:message.page,allBackpackPages:message.allBackpackPages===true,retainBackpackRows:message.retainBackpackRows===true});
+   if(message.windowOnly)await session.inventoryWindow({...scope,...view,open:true});
+   else await session.openInventoryView({...scope,...view,scanSignal,requestId:message.requestId,panel:message.page,allBackpackPages:message.allBackpackPages===true,combinedPageOnly:message.combinedPageOnly===true,retainBackpackRows:message.retainBackpackRows===true});
   }
   else if(message.kind==='inventory-close')await session.inventoryWindow({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),open:false});
   else if(message.kind==='inventory-page'){
-   const result=await session.inventoryPanel({...scope,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),panel:message.page,allBackpackPages:message.allBackpackPages===true,retainBackpackRows:message.retainBackpackRows===true,backpackSearchRestorePage:message.backpackSearchRestorePage});
+   const result=await session.inventoryPanel({...scope,scanSignal,...Object.fromEntries(['ownerId','inventoryRole','windowSerial','inventoryReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]])),panel:message.page,allBackpackPages:message.allBackpackPages===true,combinedPageOnly:message.combinedPageOnly===true,retainBackpackRows:message.retainBackpackRows===true,backpackSearchRestorePage:message.backpackSearchRestorePage});
    send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,
     inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,
     accepted:true,...(typeof result?.backpackSearchObserved==='boolean'?{backpackSearchObserved:result.backpackSearchObserved}:{}),
@@ -1524,12 +1544,12 @@ async function finish(reason){
   }
   else if(message.kind==='inventory-container')await session.containerInput({...scope,actorId:session.world.localObjectId,targetId:message.targetId,operation:message.operation,containerReceipt:message.containerReceipt});
   else if(message.kind==='inventory-gold')await session.transferGold({...scope,actorId:message.actorId,targetId:message.targetId,amount:message.amount,position:message.position,placement:message.placement??false,x:message.x??0,y:message.y??0,barterSerial:message.barterSerial});
-  else if(message.kind==='item-use')await session.interact({...scope,targetId:message.itemId,action:'object.use'});
-  else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,allBackpackPages:message.allBackpackPages===true,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});}
+  else if(message.kind==='item-use')await session.useInventoryItem({...scope,itemId:message.itemId,allBackpackPages:message.allBackpackPages===true,backpackCell:message.backpackCell,sourceCell:message.sourceCell});
+  else if(message.kind==='item-action'){if(actionQuickbarCheck){report.quickbarItemTrace??=[];if(report.quickbarItemTrace.length<128)report.quickbarItemTrace.push({at:Date.now(),direction:'client-preflight',kind:message.kind,operation:message.operation,item:quickbarTestItemState(session.world,message.itemId)});}await session.itemAction({...scope,itemId:message.itemId,operation:message.operation,allBackpackPages:message.allBackpackPages===true,...Object.fromEntries(['slot','x','y','destinationId','amount','containerReceipt','targetItemId','sourceCell','targetCell','destinationReceipt'].filter(key=>message[key]!==undefined).map(key=>[key,message[key]]))});}
   else throw Error('Unsupported native protocol command');
   if(['inventory-open','inventory-close','inventory-container','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:true}});
  }
- const commandPump=new NativeCommandPump(command,(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
+ const commandPump=new NativeCommandPump((message,scanSignal)=>command(message,session,send,scanSignal),(error,message)=>{if(directHandoffCheck)directHandoffHarness.fail(error.message);if(message.connection!==undefined&&message.connection!==lobby.connection)return;if(actionCheck){report.commandErrors??=[];if(report.commandErrors.length>=32)report.commandErrors.shift();report.commandErrors.push({at:Date.now(),kind:message.kind,operation:message.operation,error:error.message});}if(['inventory-open','inventory-close','inventory-page','inventory-container','inventory-gold','item-use','item-action'].includes(message.kind))send({kind:'ui-protocol',generation:message.generation,message:{kind:'inventory-command-result',requestId:message.requestId,inventoryRole:message.inventoryRole??'primary',ownerId:message.ownerId,windowSerial:message.windowSerial,accepted:false,reason:error.message}});if(message.nearbyRequestId!==undefined)nearbyInteractionReceipt(message,false,error.message);send({kind:'notice',text:error.message});lobby.error=error.message;lobby.emit();});
  const token=crypto.randomBytes(32).toString('hex');temporary=await fs.mkdtemp(path.join(os.tmpdir(),'nwn-native-session-'));
  server=net.createServer(client=>{
   if(socket){client.destroy();return;}
@@ -1595,6 +1615,9 @@ async function finish(reason){
  nativeArgs.push(...renderConfiguration.arguments);
  nativeArgs.unshift(...performanceOptions.engineArguments);
  nativeArgs.push(...performanceOptions.nativeArguments);
+ // The engine latches the timing ring at launch. Only explicitly profiled
+ // starts pay its cost. In-game toggles still record the wall interval.
+ if(runtimeSelection.kind==='verified-native'&&nativeArgs.includes('--profile=true'))nativeArgs.push('--frame-pacing-metrics=on');
  if(lightFadeView!==undefined)nativeArgs.push('--light-fade-view='+lightFadeView);
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
  nativeArgs.push(...loadingPipeline.arguments);
@@ -1796,6 +1819,9 @@ async function finish(reason){
   if(interruptedInventoryReopen&&!currentInventoryReopen(interruptedInventoryReopen))interruptedInventoryReopen=null;
   const sampledReopen=inventoryReopen&&session.primaryInventoryReopenReady(inventoryReopen.scope)?inventoryReopen:null;
   const serial=++rawSerial,generation=session.areaGeneration,data={area,controlledId:session.world.localObjectId,actorNameHistory:session.world.nativeActorNameHistory(),entry:session.world.entry,time:session.world.time,module:session.world.module,inventory:{inventories:[...session.world.inventories],containers:[...session.world.containers],store:session.world.store,windows:session.world.inventoryWindows.snapshot()},ui:{...playerRosterHeader(session.world),guiPanelAccess:guiPanelHeaderForHost(session.world,generation),scriptTargeting:session.world.scriptTargeting,scriptTargetingData:session.world.scriptTargetingData,party:session.world.party,quickbar:session.world.quickbar,journal:{entries:[...session.world.journal.entries],worldEntries:[...session.world.journal.worldEntries],loaded:session.world.journal.loaded},barter:session.world.barter,mapPins:[...session.world.mapPins]}};
+  // Publish the opening together with its actual repository rows. A command
+  // acknowledgement can overtake a world snapshot or arrive after six pages.
+  data.inventory.combinedInventoryRequest=session.combinedInventoryRequest??-1;
   data.ui.partyInviteNotice=session.world.partyInviteNotice;
   data.ui.playerAttitudes=[...session.world.playerAttitudes];
   data.ui.partyListRevision=session.world.partyListRevision;

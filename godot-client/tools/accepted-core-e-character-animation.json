@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "kind": "core-e-with-character-animation",
+  "engineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+  "engineBytes": 90997248,
+  "nativeKernelSha256": "4a19522306634d6fe1e52d36c8d7a6675b3c0d65724a7deec48cd45f1ebaa3ac",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "kind": "reconstructed-core-e-with-shadow-atlas",
+    "sourceCommit": "ed1daf0bf001b61586d9930840f2f1394092c079",
+    "sourceReconstruction": {
+      "sha256": "4dd766a93f0a824688e0bfea29423f9fd32ee6553faa4b9ecf5b099242b3a87f",
+      "file": ".cache/core-e-atlas-reconstruction/reconstruction.json"
+    },
+    "build": {
+      "sha256": "bc4072fbd44f6af7e4ec1f8c579b93822ce464867e28115c77394af8d1acc369",
+      "file": ".cache/core-e-atlas-reconstruction/build-1796978734551/result.json"
+    },
+    "lightResourceIdPatch": {
+      "sha256": "a62be4df7400ec01450b13627038993e2f13ea0acd33c9e092f4952bf984baef",
+      "file": "native/engine_patches/light-renderer-resource-id.patch"
+    },
+    "atlasBridge": {
+      "sha256": "9d7fe5c443ff064c2bb89e8a875028e9898c71f4183cec1597e7c33c09f6f38a",
+      "file": "native/engine_modules/nwn_particle_shadow_atlas/register_types.cpp"
+    }
+  },
+  "predecessor": {
+    "file": "tools/accepted-core-e-particle-registration.json",
+    "sha256": "f68bf85755bffe1c1331767c2a52e8cc5df3c80e6224031ca1d2d6090a9594c2",
+    "nativeKernelSha256": "f5c72f5b3f8248a225db4137b2f834894c71f0869064dde715029bc15fe015f3"
+  },
+  "particleBuild": {
+    "manifest": ".cache/native-kernel/build-manifest.json",
+    "sha256": "9cc4d35036625dd1472632ce608abcc35766f061ea8fbd87067f9276ce05cff0",
+    "compiler": "14.50.35717",
+    "flags": "/O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD",
+    "sourceCount": 69,
+    "particleKernelSha256": "cf2810eb3d05ad57b7366890bae4633bf2f37785decf333818044598647e27f8",
+    "particlePresentationSha256": "23c663e6c9a2d343103a34e57378a6e45bfb6264e8f624f6e32fdd95b77bc9e4",
+    "particleStreamRenderSha256": "36e2e80f30c953aa88d92108235cb6ffc6595e6e5654995c30b977d6f871996a",
+    "modelControlSha256": "1b2ca00a383d90c6795ca66dc8c90a236cf1324f164af13398590db02cd5e89a",
+    "modelPoseStorageSha256": "6b69307902735cbc217211fa91448eefb54e1f11802364ddaedba82cff797a62",
+    "characterFlexSha256": "be661c325a2ca38ef9244d96b04c87bc7d7617250b2759cd8adbc19aabb3b530"
+  },
+  "characterAnimation": {
+    "evidence": "tools/native_parity/native-rig-processing-2026-12-16.md",
+    "bodyFixture": "tools/native_parity/rig_parity_pair.gd",
+    "bodySteps": 240,
+    "bodyStateSha256": "8d633bdc745027524cd608e3806f565d533f0074f6ce0bed97b5aa5034f80682",
+    "shaderSlots": 1300,
+    "bakedVertices": 313920,
+    "bakedVertexSha256": "05826a866ee8c6e42c99087368c9c282bed57de734824cd54033a548d4a4a033",
+    "deformationCheck": "tools/native_parity/rig_dangly_check.gd",
+    "stockEngineCombinedPoseSetter": false
+  }
+}

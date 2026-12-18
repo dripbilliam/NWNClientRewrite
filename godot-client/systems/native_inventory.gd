@@ -48,6 +48,9 @@ var window_serial:=0
 var window_receipt:=0
 var page:=0
 var asked_for_all_backpack_pages:=false
+const BackpackRefresh = preload("res://systems/native_backpack_refresh.gd")
+var combined_pages: BackpackRefresh
+var feedback_page_due := -1
 var backpack_search_enabled := false
 var item_comparison_enabled := false
 var item_comparison_key: Array = []
@@ -84,6 +87,7 @@ var container_serial:=0
 var view_serial:=0
 var request_serial:=0
 var retained_reopen_request := -1
+var combined_open_request := -1
 var views: Dictionary={}
 var pending: Dictionary={}
 var signature:=""
@@ -95,6 +99,10 @@ var icon_failures: Dictionary={}
 var prewarm_dirty:=true
 var prewarm_items: Array=[]
 var prewarm_cursor:=0
+# Current page membership. True means queued, false means consumed, even
+# when the server has not yet provided the item's appearance.
+var prewarm_members: Dictionary={}
+var prewarm_gender:=0
 var closed:=false
 var notice_text:=""
 var detailed_timings:=false
@@ -134,6 +142,7 @@ func configure(parent: Control,catalog,cache_path: String,text,layout_storage: S
 	ui.presentation_status.connect(func(phase):
 		if phase == &"server-close":
 			_stop_take_all()
+			combined_pages = null
 			take_all_status = ""
 			retained_reopen_request = -1
 			_reset_backpack_search()
@@ -476,8 +485,7 @@ func _update_backpack_search() -> void:
 	if backpack_search_text_revision != int(text_owner.revision): backpack_search_dirty = true
 	if backpack_search_dirty: _publish_backpack_search()
 	if backpack_search_request >= 0 or use_combined_backpack() or not _backpack_search_probe_allowed(): return
-	# One bounded probe in the normal request lane. A later explicit tab
-	# selection stays ordered after the probe and its panel restoration.
+	# A newer explicit tab can interrupt this probe before restoration.
 	for offset in 6:
 		var target := (page + offset) % 6
 		if backpack_search_pages.has(target): continue
@@ -502,6 +510,7 @@ func _refresh_backpack_search_rows() -> void:
 		var id := int(location.get("id", -1))
 		var object: Dictionary = objects.get(id, {})
 		if object.get("replicationRemoved", false) or not object.get("item") is Dictionary: continue
+		if object.get("equipmentOwnerId") != null: continue
 		# Only names and locations are needed. Item views and icon jobs remain
 		# gated by the pages actually displayed.
 		var name := str(RichText.parse(text_owner.resolve(object.item.get("name", {}), controlled_id)).text).to_lower()
@@ -538,6 +547,8 @@ func set_world(epoch: int,area: int,controlled: int,source: Array,raw: Dictionar
 		backpack_search_restore_pending = false
 		if generation != epoch or area_id != area: backpack_search_request = -1
 		retained_reopen_request = -1
+		combined_open_request = -1
+		combined_pages = null
 		gold.cancel()
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	generation=epoch; area_id=area; controlled_id=controlled; objects={}; prewarm_dirty=true
@@ -553,6 +564,8 @@ func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Ar
 		_reset_backpack_search()
 		backpack_search_restore_pending = false
 		retained_reopen_request = -1
+		combined_open_request = -1
+		combined_pages = null
 		ui.reset(); item_context.cancel(); stack_dialog.cancel(); signature=""; views.clear(); pending.clear(); icon_bindings.clear(); page=0; container_page=0; notice_text=""
 	if controlled_id!=controlled: prewarm_dirty=true
 	controlled_id=controlled
@@ -582,12 +595,25 @@ func update_world(epoch: int,area: int,controlled: int,source: Array,removed: Ar
 		if backpack_search_enabled and not ui.backpack_search_query.is_empty() and object.get("item") is Dictionary:
 			var previous: Dictionary = objects.get(int(object.id), {})
 			var previous_item: Variant = previous.get("item")
-			if not previous_item is Dictionary or previous_item.get("name") != object.item.get("name") or previous.get("replicationRemoved", false) != object.get("replicationRemoved", false):
+			if not previous_item is Dictionary or previous_item.get("name") != object.item.get("name") or previous.get("equipmentOwnerId") != object.get("equipmentOwnerId") or previous.get("replicationRemoved", false) != object.get("replicationRemoved", false):
 				backpack_search_dirty = true
-		objects[int(object.id)]=object
-		if object.get("item") is Dictionary or int(object.id)==displayed_owner(): prewarm_dirty=true
+		if not prewarm_dirty and prewarm_members.get(id)==false and object.get("item") is Dictionary and not object.get("replicationRemoved",false):
+			var previous: Dictionary=objects.get(id,{})
+			if previous.get("replicationRemoved",false) or previous.get("item")!=object.item:
+				# Retry just this item, keeping in-flight work and bounding queue
+				# storage even if items change faster than requests can drain.
+				if prewarm_cursor>=prewarm_members.size():
+					prewarm_items=prewarm_items.slice(prewarm_cursor)
+					prewarm_cursor=0
+				prewarm_members[id]=true
+				prewarm_items.append(id)
+		objects[id]=object
 	update_inventory(raw)
 func update_inventory(raw: Dictionary) -> void:
+	# Keep a cached grid read-only until its own opening reaches the world
+	# snapshot. A late snapshot from the previous opening cannot release it.
+	if combined_open_request >= 0 and (not raw.has("combinedInventoryRequest") or int(raw.combinedInventoryRequest) == combined_open_request):
+		combined_open_request = -1
 	if detailed_timings:data_received_us=Time.get_ticks_usec();data_received_wall_ms=Time.get_unix_time_from_system()*1000.0
 	var was_in_store := bool(store.get("open", false))
 	var old_container:=int(containers.get("C",INVALID)); var old_inventories:=inventories; inventories={}; containers={}; store=raw.get("store",{}) if raw.get("store") is Dictionary else {}
@@ -599,6 +625,8 @@ func update_inventory(raw: Dictionary) -> void:
 	for row in raw.get("containers",[]):
 		if str(row[0])==("C" if window_role=="primary" else "c"):containers["C"]=int(row[1])
 	if window_role=="alternate":store={}
+	if combined_pages != null and ui.wanted and use_combined_backpack():
+		combined_pages.observe(objects.get(controlled_id, {}), inventories, int(containers.get("C", INVALID)), objects)
 	# A new shop or container replaces the waiting backpack view immediately.
 	if retained_reopen_request >= 0 and (store.get("open", false) or int(containers.get("C", INVALID)) != INVALID):
 		retained_reopen_request = -1
@@ -620,9 +648,14 @@ func icon_tables_ready() -> bool:
 		if not text_owner.tables.has(name): return false
 	return true
 func prewarm_icons() -> void:
-	if prewarm_dirty:
+	# Gender is the only owner field used by icon selection. Ordinary motion
+	# updates must not restart this queue or discard partially warmed pages.
+	var actor: Dictionary=objects.get(displayed_owner(),{})
+	var gender:=int(actor.get("appearance",{}).get("gender",0))
+	if prewarm_dirty or prewarm_gender!=gender:
+		prewarm_gender=gender
 		prewarm_items.clear(); prewarm_cursor=0
-		var seen: Dictionary={}
+		prewarm_members.clear()
 		for channel in ["I","R","C","M"]:
 			for location in inventories.get(channel,{}).get("entries",[]):
 				if channel == "R":
@@ -630,17 +663,15 @@ func prewarm_icons() -> void:
 					if use_continuous_backpack() and not (int(ui.continuous_visible_pages()) & (1 << item_page)): continue
 					if not use_combined_backpack() and item_page != page: continue
 				var id:=int(location.get("id",-1))
-				if seen.has(id) or not objects.has(id): continue
-				var object: Dictionary=objects[id]
-				if object.get("replicationRemoved",false) or not object.get("item") is Dictionary: continue
-				seen[id]=true; prewarm_items.append(id)
+				if id<0 or prewarm_members.has(id): continue
+				prewarm_members[id]=true
+				prewarm_items.append(id)
 		prewarm_dirty=false
-	var actor: Dictionary=objects.get(displayed_owner(),{})
-	var gender:=int(actor.get("appearance",{}).get("gender",0))
 	var issued:=0
 	while prewarm_cursor<prewarm_items.size() and issued<16:
 		if icons.assets.pending.size()+icons.assets.running.size()>=32 or icons.pending.size()>=48: break
 		var id: int=prewarm_items[prewarm_cursor]; prewarm_cursor+=1
+		prewarm_members[id]=false
 		var object: Dictionary=objects.get(id,{})
 		if object.get("replicationRemoved",false) or not object.get("item") is Dictionary: continue
 		icons.request(object.item,text_owner.tables,gender); issued+=1
@@ -704,14 +735,28 @@ func _profile_process(_delta: float) -> void:
 		scene_layout_ready_seen=true
 		if ui.wanted: ui.sync_scene_icon_host()
 	if not ui.wanted:
+		feedback_page_due = -1
 		retained_reopen_request = -1
 		asked_for_all_backpack_pages=false
+		combined_pages = null
 		# Item updates can prepare their original GUI_ICON model/texture bundle
 		# before the inventory panel is opened. The retained backend keeps that
 		# bundle; it still creates no panel model or finished icon bitmap here.
 		if icon_tables_ready(): prewarm_icons()
 		return
+	_settle_pending_items()
+	refresh()
+	var now := Time.get_ticks_msec()
+	if not _update_feedback_page(now): _update_backpack_search()
+	_update_combined_pages(now)
+	if not retained_item_icons and not use_combined_backpack() and icon_tables_ready(): prewarm_icons()
+
+func _settle_pending_items() -> void:
 	for id in pending.keys():
+		if pending[id].get("accepted", false) and _source_departed(id, pending[id].departing):
+			pending.erase(id)
+			signature = ""
+			continue
 		if pending[id].operation in ["split", "merge"]:
 			var object: Dictionary = objects.get(id, {})
 			var item: Dictionary = object.get("item", {})
@@ -721,13 +766,22 @@ func _profile_process(_delta: float) -> void:
 				signature = ""
 				continue
 		if pending[id].operation=="equip-pickup":
-			var location: Dictionary=objects.get(id,{}).get("inventoryLocation",{})
-			if location.get("channel","")=="R" and int(location.get("ownerId",-1))==controlled_id:
+			# A C delete and an R add need not arrive together.
+			var location: Variant = objects.get(id, {}).get("inventoryLocation")
+			if location is Dictionary and location.get("channel") == "R" and int(location.get("ownerId", -1)) == controlled_id:
 				pending[id].operation="equip"; pending[id].at=Time.get_ticks_msec(); send_command({"kind":"item-action","itemId":id,"operation":"equip","slot":int(pending[id].slot)})
-		if Time.get_ticks_msec()-int(pending[id].at)>6000: pending.erase(id); signature=""; notice_text="The server has not confirmed that item action."
-	refresh()
-	_update_backpack_search()
-	if not retained_item_icons and not use_combined_backpack() and icon_tables_ready(): prewarm_icons()
+		if Time.get_ticks_msec()-int(pending[id].at)>6000:
+			if combined_pages != null: combined_pages.touch(int(pending[id].get("source_page", -1)), Time.get_ticks_msec(), true)
+			pending.erase(id); signature=""; notice_text="The server has not confirmed that item action."
+
+func _source_departed(id: int, source: Dictionary) -> bool:
+	var item: Dictionary = objects.get(id, {})
+	var where: Variant = item.get("inventoryLocation")
+	if item.get("replicationRemoved", false) or not where is Dictionary: return true
+	if where.get("channel") != source.channel or where.get("ownerId") != source.ownerId: return true
+	if source.channel == "I": return where.get("slot") != source.slot
+	if source.channel == "C" and inventories.get("C", {}).get("receipt") != source.receipt: return true
+	return where.get("x") != source.x or where.get("y") != source.y
 
 func _text_context_key() -> Array:
 	# Item and container names use the controlled creature's named-token
@@ -770,12 +824,75 @@ func refresh_open_window() -> void:
 	send_command({"kind":"inventory-open","windowOnly":true})
 
 func request_backpack(kind: String, combined: bool, warm_reopen: bool = false) -> void:
+	feedback_page_due = -1
 	asked_for_all_backpack_pages=combined
+	if kind == "inventory-open":
+		combined_open_request = request_serial + 1 if combined else -1
+	elif not combined:
+		combined_open_request = -1
 	var message:={"kind":kind,"page":page}
-	if combined: message.allBackpackPages=true
+	combined_pages = null
+	if combined:
+		combined_pages = BackpackRefresh.new()
+		var mask := int(ui.continuous_visible_pages()) if use_continuous_backpack() else BackpackRefresh.ALL
+		message.page = combined_pages.start(mask, request_serial + 1, Time.get_ticks_msec())
+		message.allBackpackPages = true
+		message.combinedPageOnly = true
+		message.ownerId = controlled_id
 	if backpack_search_enabled and not store.get("open", false) and not warm_reopen: message.retainBackpackRows = true
 	if warm_reopen: message.retainBackpackPage = true
 	send_command(message)
+
+# Scripted item changes can happen long after an item's special power
+# opened a dialogue. The feedback has no item ID. Group the burst and
+# ask for fresh rows without guessing from names, weight or chat text.
+func observe_item_feedback(now: int) -> void:
+	if closed or window_role != "primary" or controlled_id < 0 or not ui.wanted or store.get("open", false): return
+	if combined_pages != null:
+		combined_pages.touch(-1, now, true)
+	else:
+		feedback_page_due = now + BackpackRefresh.DWELL_MS
+
+func _update_feedback_page(now: int) -> bool:
+	if feedback_page_due < 0: return false
+	if not ui.wanted or use_combined_backpack() or store.get("open", false):
+		feedback_page_due = -1
+		return false
+	if now < feedback_page_due or ui.backpack_reopen_pending or backpack_search_request >= 0: return true
+	if not take_all_scope.is_empty() or not ui.active_item_drag().is_empty(): return true
+	if is_instance_valid(ui.barter_owner) and ui.barter_owner.state.get("open", false): return true
+	feedback_page_due = -1
+	backpack_search_restore_pending = false
+	send_command({"kind":"inventory-page","page":page,"retainBackpackRows":true})
+	return true
+
+func _update_combined_pages(now: int) -> void:
+	if combined_pages == null or not ui.wanted or not use_combined_backpack(): return
+	if not take_all_scope.is_empty() or not ui.active_item_drag().is_empty(): return
+	if is_instance_valid(ui.barter_owner) and ui.barter_owner.state.get("open", false): return
+	var mask := int(ui.continuous_visible_pages()) if use_continuous_backpack() else BackpackRefresh.ALL
+	var target := combined_pages.want(mask, now, _backpack_search_active())
+	if target < 0: return
+	combined_pages.claim(target, request_serial + 1)
+	send_command({"kind":"inventory-page","page":target,"allBackpackPages":true,
+		"ownerId":controlled_id,"combinedPageOnly":true})
+
+func _touch_combined_action(value: Dictionary) -> void:
+	var now := Time.get_ticks_msec()
+	var id := int(value.get("itemId", -1))
+	var location: Variant = objects.get(id, {}).get("inventoryLocation")
+	var source := -1
+	if location is Dictionary and location.get("channel") == "R": source = int(location.y) / 6
+	if pending.has(id): pending[id].source_page = source
+	var operation := str(value.get("operation", "use"))
+	var destination := int(value.get("y", 255))
+	var explicit_cell := int(value.get("destinationId", controlled_id)) == controlled_id and destination >= 0 and destination < 36
+	var placed := operation in ["move", "unequip", "pickup"] and explicit_cell
+	combined_pages.touch(source, now, not placed and operation != "drop")
+	if placed: combined_pages.touch(destination / 6, now, false)
+	if operation == "merge":
+		var target: Variant = objects.get(int(value.get("targetItemId", -1)), {}).get("inventoryLocation")
+		if target is Dictionary and target.get("channel") == "R": combined_pages.touch(int(target.y) / 6, now, false)
 
 func refresh() -> void:
 	var owner_id := displayed_owner()
@@ -819,6 +936,9 @@ func refresh() -> void:
 			if off_page and (id!=dragged_id or previous_drag.is_empty() or store_open): continue
 			var object: Dictionary=objects.get(id,{})
 			if object.get("replicationRemoved",false) or not object.get("item") is Dictionary: continue
+			# A received equip can precede the R delete. Retain the native
+			# repository information without drawing a second, usable copy.
+			if channel == "R" and object.get("equipmentOwnerId") != null: continue
 			var item: Dictionary=object.item; var base:=IconPlan.row(text_owner.tables,"baseitems",int(item.get("baseItem",-1)))
 			if base.is_empty(): continue
 			if id==dragged_id and not previous_drag.is_empty():
@@ -900,7 +1020,10 @@ func refresh() -> void:
 	var offscreen_icon_keys: Dictionary={}
 	var layout_rows := layout()
 	var displayed_slots: Dictionary = {}
-	if not equipment_access.is_empty():
+	# Ordinary containers replace the equipment panel. Keep authority rows,
+	# but a delayed equipped model must not block the loot and backpack draw.
+	var hide_equipped_icons := not equipment_access.is_empty() and not combined and container_id != INVALID
+	if not equipment_access.is_empty() and not hide_equipped_icons:
 		for entry: Dictionary in inventory_ui.equipment_layout(layout_rows):
 			displayed_slots[int(entry.slot)] = true
 	var waiting:=false
@@ -977,8 +1100,15 @@ func refresh() -> void:
 	if combined or not loot_icon_priority.is_empty(): update_loot_icon_priority(combined)
 	var expected_scene_icons:=0
 	for row in rows:
+		if hide_equipped_icons and row.channel == "I": continue
 		if (combined or retained_item_icons and inventory_ui != null) and not ui.buttons.has(int(row.entryId)): continue
 		var key: String=str(ready_icons.get(int(row.entryId),""))
+		# Ordinary views have already waited for pending assets above. An
+		# unavailable model can use its slot's text, without turning a failed
+		# asset into a missing binding that hides every healthy icon.
+		if retained_item_icons and inventory_ui != null and not combined and (key.is_empty() or icons.failed.has(key) or icon_failures.has(key)):
+			ui.buttons[int(row.entryId)].caption.show()
+			continue
 		if retained_item_icons and (not combined or icons.bundles.has(key)): expected_scene_icons+=1
 		bind_item_icon(int(row.entryId),key)
 	if retained_item_icons:
@@ -1040,16 +1170,64 @@ func scene_icon_ready(key: String,bundle: Dictionary,error: String) -> void:
 		icon_failures[key]=error; notice_text="Item icon unavailable: "+error; ui.notice.text=notice_text; return
 	for row in icon_bindings.get(key,[]):
 		if ui.install_scene_icon(int(row.view),int(row.entry),key,bundle): stats.icons_bound+=1
+func _action_cell(id: int) -> Dictionary:
+	var object: Dictionary = objects.get(id, {})
+	var raw: Variant = object.get("inventoryLocation")
+	if not raw is Dictionary or raw.get("channel") not in ["R", "C", "I"]: return {}
+	var cell := {"channel":raw.channel, "ownerId":raw.get("ownerId", INVALID)}
+	if raw.channel == "I": cell.slot = raw.get("slot", -1)
+	else:
+		cell.x = raw.get("x", -1)
+		cell.y = raw.get("y", -1)
+	var item: Dictionary = object.get("item", {})
+	cell.stack = int(item.get("stackSize", item.get("field454", 1)))
+	if raw.channel == "C": cell.receipt = inventories.get("C", {}).get("receipt", -1)
+	return cell
+
 func send_command(value: Dictionary) -> void:
+	if window_role == "primary" and value.get("kind") in ["item-action", "item-use"]:
+		var source := _action_cell(int(value.get("itemId", -1)))
+		if not source.is_empty(): value.sourceCell = source
+		if value.has("targetItemId"): value.targetCell = _action_cell(int(value.targetItemId))
+		if value.has("destinationId") and int(value.destinationId) == int(containers.get("C", INVALID)) and int(value.destinationId) != INVALID:
+			value.destinationReceipt = inventories.get("C", {}).get("receipt", -1)
+	if combined_pages != null and value.get("kind") in ["item-use", "item-action"]:
+		_touch_combined_action(value)
 	if window_role=="alternate":
 		if value.get("kind","") not in ["inventory-open","inventory-close","inventory-page"]:stats["unported_alternate_commands"]=int(stats.get("unported_alternate_commands",0))+1;return
 		value.merge({"inventoryRole":"alternate","ownerId":displayed_owner(),"windowSerial":window_serial,"inventoryReceipt":window_receipt},true)
-	request_serial+=1; value.requestId=request_serial; stats.commands+=1; request.emit(value)
+	request_serial += 1
+	value.requestId = request_serial
+	if value.kind == "item-action" and pending.has(int(value.itemId)):
+		var action: Dictionary = pending[int(value.itemId)]
+		action.request_id = request_serial
+		var cell: Dictionary = value.get("sourceCell", {})
+		# The server can accept a transfer before it publishes the changed
+		# repository row. Keep the old source disabled until both arrive.
+		if not cell.is_empty() and (action.operation == "drop" or
+				action.operation == "move" and (value.get("destinationId", controlled_id) != cell.ownerId or
+				value.get("y", 255) != 255 and (value.y != cell.y or value.get("x", 255) != cell.x))):
+			action.departing = cell
+	stats.commands += 1
+	request.emit(value)
 func valid_item(message: Dictionary) -> Dictionary:
 	var id:=int(message.get("entryId",-1))
 	if not ui.wanted or ui is Inventory and ui.backpack_reopen_pending or int(message.get("viewId",-1))!=view_serial or not views.has(id) or not objects.has(id): stats.stale_input+=1; return {}
 	var previous: Dictionary=views[id].object; var current: Dictionary=objects[id]
 	if current.get("replicationRemoved",false) or previous.get("item")!=current.get("item") or previous.get("inventoryLocation")!=current.get("inventoryLocation"): stats.stale_input+=1; return {}
+	if views[id].row.get("channel", "") == "R" and current.get("equipmentOwnerId") != null: return {}
+	if views[id].row.get("channel", "") == "C" and ui is Inventory:
+		if int(ui.state.get("container", {}).get("serial", -1)) != container_serial: return {}
+	# The last canonical object can survive a repository clear. A retained
+	# icon is actionable only if its exact cell still belongs to this item.
+	if asked_for_all_backpack_pages and views[id].row.get("channel", "") == "R":
+		if combined_open_request >= 0: return {}
+		var location: Variant = current.get("inventoryLocation")
+		if not location is Dictionary or location.get("channel") != "R" or int(location.get("ownerId", -1)) != controlled_id: return {}
+		for cell in inventories.get("R", {}).get("entries", []):
+			if int(cell.id) == id and int(cell.x) == int(location.x) and int(cell.y) == int(location.y):
+				return views[id].row
+		return {}
 	return views[id].row
 func input_request(message: Dictionary) -> void:
 	if closed or controlled_id<0: return
@@ -1074,6 +1252,9 @@ func input_request(message: Dictionary) -> void:
 					ui.discard_retained_backpack()
 			request_backpack("inventory-open", combined, retained_reopen_request >= 0)
 		"inventory-close":
+			feedback_page_due = -1
+			combined_open_request = -1
+			combined_pages = null
 			_stop_take_all()
 			take_all_status = ""
 			retained_reopen_request = -1
@@ -1118,27 +1299,28 @@ func item_action(message: Dictionary) -> void:
 	if operation=="power": ability_requested.emit(id); return
 	if operation=="examine": send_command({"kind":"examine","targetId":id}); return
 	if pending.has(id): return
-	if operation=="open": send_command({"kind":"item-use","itemId":id}); return
+	if operation=="open": _send_item_use(id,row); return
 	if operation == "merge":
 		if not use_continuous_backpack(): return
 		var target := valid_item({"entryId": message.get("targetEntryId", -1), "viewId": message.viewId})
 		if target.is_empty() or pending.has(int(target.itemId)) or not Inventory.stack_merge_available(row, target): return
 		pending[id] = {"at": Time.get_ticks_msec(), "operation": operation, "previous_stack": int(row.stack)}
 		signature = ""
-		send_command({"kind": "item-action", "itemId": id, "operation": operation, "targetItemId": int(target.itemId)})
+		send_command({"kind": "item-action", "itemId": id, "operation": operation, "targetItemId": int(target.itemId), "allBackpackPages": true})
 		return
 	if operation in ["split","learn"]:
 		var parent_owned: bool=int(objects.get(int(containers.get("C",INVALID)),{}).get("inventoryLocation",{}).get("ownerId",-1))==controlled_id
 		if row.channel not in ["R","I"] and not (operation=="split" and row.channel=="C" and parent_owned) or operation=="split" and (int(message.get("amount",0))<=0 or int(message.amount)>mini(65535,int(row.stack))): return
 		pending[id]={"at":Time.get_ticks_msec(),"operation":operation,"previous_stack":int(row.stack)}; signature=""
 		var request:={"kind":"item-action","itemId":id,"operation":operation}
+		if use_combined_backpack() and row.channel == "R": request.allBackpackPages = true
 		if operation=="split": request.amount=int(message.amount)
 		send_command(request); return
 	if operation=="pickup" and row.channel=="C": operation="move"; message.destination="backpack"
 	if operation=="activate":
 		var base:=IconPlan.row(text_owner.tables,"baseitems",int(objects[id].item.baseItem))
 		if row.channel=="C": operation="move"; message.destination="backpack"
-		elif IconPlan.number(base.get("Container"))!=0: send_command({"kind":"item-use","itemId":id}); return
+		elif IconPlan.number(base.get("Container"))!=0: _send_item_use(id,row); return
 		elif int(row.slotMask)!=0: operation="toggle"
 		else: ability_requested.emit(id); return
 	if operation not in ["equip","unequip","toggle","move","drop"]: return
@@ -1156,7 +1338,21 @@ func item_action(message: Dictionary) -> void:
 		if value.destinationId==INVALID: return
 	for field in ["x","y"]:
 		if message.has(field): value[field]=int(message[field])
+	if operation == "move" and row.channel == "C" and int(value.get("destinationId", controlled_id)) == controlled_id:
+		var receipt := int(inventories.get("C", {}).get("receipt", -1))
+		if receipt > 0: value.containerReceipt = receipt
 	_queue_item_action(id, value)
+func _send_item_use(id: int, row: Dictionary) -> void:
+	var command := {"kind":"item-use","itemId":id}
+	if use_combined_backpack() and row.channel == "R":
+		# Display rows can have a page-relative Y. Bind the queued action to
+		# the authoritative absolute repository cell checked by valid_item.
+		var location: Variant = objects.get(id,{}).get("inventoryLocation")
+		if not location is Dictionary or location.get("channel") != "R" or location.get("ownerId") != controlled_id: return
+		command.allBackpackPages = true
+		command.backpackCell = {"ownerId":controlled_id,"x":location.x,"y":location.y}
+	send_command(command)
+
 func _queue_item_action(id: int, value: Dictionary) -> void:
 	pending[id] = {"at":Time.get_ticks_msec(), "operation":value.operation}
 	signature = ""
@@ -1166,6 +1362,18 @@ func item_menu(id: int,point: Vector2) -> void:
 func blocks_pointer(point: Vector2) -> bool:
 	return gold.blocks_pointer(point) or stack_dialog.blocks_pointer(point) or item_context.blocks_pointer(point) or ui.blocks_pointer(point)
 func receive(message: Dictionary) -> void:
+	# Powers are dispatched by the targeting system, outside item_action.
+	# Refresh on dispatch without interpreting it as a successful use.
+	if message.kind == "native-action-result" and message.get("action") == "native-item-ability":
+		if combined_pages != null and ui.wanted and message.get("accepted", false) and message.has("itemId"):
+			_touch_combined_action({"itemId":message.itemId})
+		return
+	if message.kind == "inventory-command-result" and combined_pages != null and combined_pages.release(int(message.get("requestId", -1))):
+		if not bool(message.get("accepted", false)):
+			notice_text = str(message.get("reason", "Inventory page request was rejected."))
+			ui.notice.text = notice_text
+			stats.rejected_results += 1
+		return
 	if take_all_unconfirmed >= 0 and message.kind == "inventory-result" and not bool(message.get("alternate", false)) \
 			and message.get("operation", "") == "move" and int(message.get("itemId", -1)) == take_all_unconfirmed:
 		if bool(message.get("success", false)):
@@ -1212,12 +1420,34 @@ func receive(message: Dictionary) -> void:
 			if str(pending[id].operation).begins_with("store-"): pending.erase(id)
 		signature=""; return
 	if message.kind=="inventory-result" and not bool(message.get("alternate",false)):
-		if pending.get(int(message.itemId),{}).get("operation","")=="equip-pickup" and bool(message.success): return
-		pending.erase(int(message.itemId)); signature=""
+		var id := int(message.itemId)
+		var action: Dictionary = pending.get(id, {})
+		var operation := str(message.get("operation", ""))
+		var expected := str(action.get("operation", ""))
+		if expected == "equip-pickup": expected = "pickup"
+		if not expected.is_empty() and not operation.is_empty() and expected != operation \
+				and not (expected == "toggle" and operation in ["equip", "unequip"]): return
+		if bool(message.success):
+			if action.get("operation") == "equip-pickup": return
+			if action.has("departing") and not _source_departed(id, action.departing):
+				action.accepted = true
+				return
+		pending.erase(id)
+		signature = ""
 		if not bool(message.success): stats.rejected_results+=1; notice_text="The server rejected that item action."; ui.notice.text=notice_text
 	elif message.kind=="inventory-command-result" and not bool(message.accepted):
 		record_presentation(&"request-rejected")
-		pending.clear(); signature=""; notice_text=str(message.get("reason","Inventory request was rejected.")); ui.notice.text=notice_text; stats.rejected_results+=1
+		# A rejected selection or panel request cannot acknowledge other
+		# in-flight transfers. Request IDs also separate retries of one item.
+		var rejected := int(message.get("requestId", -1))
+		for id in pending.keys():
+			if rejected >= 0 and int(pending[id].get("request_id", -1)) == rejected:
+				pending.erase(id)
+				signature = ""
+				break
+		notice_text = str(message.get("reason", "Inventory request was rejected."))
+		ui.notice.text = notice_text
+		stats.rejected_results += 1
 func snapshot() -> Dictionary:
 	stats.item_context=item_context.snapshot(); stats.stack_dialog=stack_dialog.snapshot()
 	if detailed_timings:stats.timings=timing_rows.duplicate(true)

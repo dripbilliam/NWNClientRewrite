@@ -210,8 +210,11 @@ func _ready() -> void:
 		Target.initialize_lightning(state,{"baseInitialize":func(_e):pass,"listen":func(_source,_callback,_event,_owner):target_listener_active=true; return 1})
 		parameters.lifeexp=state.lifeExp
 		limitations.append("Reference target notification is projected after bounded native model publication; complete Gob event order/reattachment remain incomplete")
-	elif update=="Lightning" and not parameters.has("lifeexp"):
-		parameters.lifeexp=1.0
+	elif update=="Lightning":
+		# LightningEmitter::Initialize (0x140061d6c) selects index / live count.
+		# The atlas still advances by age, and authored lifetime controls win.
+		_state.ageMode1cc=0
+		if not parameters.has("lifeexp"): parameters.lifeexp=1.0
 	if flags&8 and not native_surface_output: limitations.append("Particle tint uses Godot scene lighting; original point-sampled tint/fog/soft depth remain incomplete")
 	limitations.append("Instance opacity/fade bindings remain incomplete" if cx_required else "Local visual RNG seed/draw ordering and instance opacity/fade bindings remain incomplete")
 	for candidate in ["pause","default"]:

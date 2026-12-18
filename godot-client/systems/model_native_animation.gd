@@ -130,8 +130,38 @@ func play(name: Variant, speed: float, flags: int, time: float) -> bool:
 	return Runs.play(gob, name, speed, flags, time, providers) != 0
 
 func advance(delta: float) -> void:
-	Runs.advance(gob, delta, providers)
+	if not _advance_single(delta):
+		Runs.advance(gob, delta, providers)
 	for message in pose.diagnostics: diagnose(message)
+
+func _advance_single(delta: float) -> bool:
+	# A native model's root and periodic hooks are empty. A single fully
+	# blended loop has no queue transitions, but still publishes every pose
+	# and advances its own period. Wraps stay on the full event path.
+	var runs: Array = gob.runsE0
+	if runs.size() > 1:
+		return false
+	if not runs.is_empty():
+		var run: Dictionary = runs[0]
+		if int(run.flagsC) & ~6 or run.weight18 != 1.0:
+			return false
+		var clip: Dictionary = run.clip0
+		var previous: float = run.time14
+		var rate: float = run.speed8
+		var step := Runs.f(delta)
+		var current := Runs.f(previous + (step if rate == 1.0 else Runs.f(rate * step)))
+		if current < 0.0 or current > Runs.f(clip.length90):
+			return false
+		run.previous10 = previous
+		run.time14 = current
+		var reverse := int(rate < 0.0)
+		_apply(clip, previous, current, 1.0, run.scale20, null, reverse)
+		if not clip.events.is_empty():
+			_animate_events(clip, previous, current, reverse)
+	if gob.get("root90") != null:
+		var old := (int(gob.period188) + 32768) % 65536 - 32768
+		gob.period188 = (old + 1) % 5
+	return true
 
 func _event(name: String, _data: Variant) -> void:
 	events.append(name)

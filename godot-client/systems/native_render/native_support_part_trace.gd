@@ -38,6 +38,9 @@ func model_hit(instance,start: Array,end: Array) -> Dictionary:
 			normal=M.values(Query.native((inverse.basis.transposed()*Query.engine(hit.normal)).normalized()))
 	return {"available":true,"hit":best!=null,"position":best,"normal":normal}
 
+func trace_vectors(world,start: Vector3,end: Vector3) -> Dictionary:
+	return trace(world,[start.x,start.y,start.z],[end.x,end.y,end.z])
+
 func trace(world,start: Array,end: Array) -> Dictionary:
 	stats.rays+=1
 	var best: Variant=null;var normal: Array=[];var limit: Array=M.values(end)

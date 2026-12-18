@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "kind": "core-e-with-indexed-particle-registration",
+  "engineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+  "engineBytes": 90997248,
+  "nativeKernelSha256": "f5c72f5b3f8248a225db4137b2f834894c71f0869064dde715029bc15fe015f3",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "kind": "reconstructed-core-e-with-shadow-atlas",
+    "sourceCommit": "ed1daf0bf001b61586d9930840f2f1394092c079",
+    "sourceReconstruction": {
+      "sha256": "4dd766a93f0a824688e0bfea29423f9fd32ee6553faa4b9ecf5b099242b3a87f",
+      "file": ".cache/core-e-atlas-reconstruction/reconstruction.json"
+    },
+    "build": {
+      "sha256": "bc4072fbd44f6af7e4ec1f8c579b93822ce464867e28115c77394af8d1acc369",
+      "file": ".cache/core-e-atlas-reconstruction/build-1796978734551/result.json"
+    },
+    "lightResourceIdPatch": {
+      "sha256": "a62be4df7400ec01450b13627038993e2f13ea0acd33c9e092f4952bf984baef",
+      "file": "native/engine_patches/light-renderer-resource-id.patch"
+    },
+    "atlasBridge": {
+      "sha256": "9d7fe5c443ff064c2bb89e8a875028e9898c71f4183cec1597e7c33c09f6f38a",
+      "file": "native/engine_modules/nwn_particle_shadow_atlas/register_types.cpp"
+    }
+  },
+  "predecessor": {
+    "file": "tools/accepted-core-e-volumetric-fragments.json",
+    "sha256": "feb23c66ef5876c0d9ab4c78f010dcd92a4e1e6ff0887a6abfb1cd08c94e076b",
+    "nativeKernelSha256": "6496719589f49e67e2f00d88e176cc37db665c83016755d0b9427e921d6bae50"
+  },
+  "particleBuild": {
+    "manifest": ".cache/native-kernel/build-manifest.json",
+    "sha256": "5435f08aff48fbb004d3b2de682bcb97f80c3cd8a5c194424c824251cd52059f",
+    "compiler": "14.50.35717",
+    "flags": "/O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD",
+    "sourceCount": 68,
+    "particleKernelSha256": "d03b76a998364e3a95be03115ee72d467c0a4381b927c8f11dfa71d9d6cbf376",
+    "particlePresentationSha256": "23c663e6c9a2d343103a34e57378a6e45bfb6264e8f624f6e32fdd95b77bc9e4",
+    "particleStreamRenderSha256": "36e2e80f30c953aa88d92108235cb6ffc6595e6e5654995c30b977d6f871996a"
+  },
+  "particleRegistration": {
+    "probe": "tools/native_parity/particle_registration_probe.gd",
+    "probeSha256": "ed3771b24acf0ab3638f9fd22ddd113d2c8605febead7111f63604aa41b2a237",
+    "headlessChecks": {
+      "native_particle_frame_group_test": 2834,
+      "native_particle_presentation_lifetime_test": 12080,
+      "native_particle_presentation_order_test": 25810,
+      "native_particle_presentation_profile_split_test": 82,
+      "native_particle_presentation_scene_test": 5126,
+      "native_particle_presentation_test": 6871
+    }
+  }
+}

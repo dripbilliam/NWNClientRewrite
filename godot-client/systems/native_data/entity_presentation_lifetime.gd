@@ -19,6 +19,9 @@ static func matches(source: Dictionary, expected: Variant) -> bool:
 	return _matches_field(expected[1],"disclosureLifetime",source.get("clientKnownLifetime",source.get("disclosureLifetime")))
 static func _matches_field(row: Variant,key: String,value: Variant) -> bool:
 	if not row is Array or row.size()!=3 or not is_same(row[0],key):return false
+	# Live packets usually already have canonical integer fields.
+	if value is int and value >= 0:
+		return is_same(row[1], true) and is_same(row[2], value)
 	var result: Variant=_normalized(value)
 	return is_same(row[1],result!=null) and is_same(row[2],result)
 static func _normalized(value: Variant) -> Variant:

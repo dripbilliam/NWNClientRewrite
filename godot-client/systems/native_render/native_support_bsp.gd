@@ -17,6 +17,11 @@ var _references: Dictionary
 var _next_placement := 0
 var visited_nodes := 0
 var slot_tests := 0
+var vertical_reuses := 0
+var reused_nodes := 0
+var _routes: Dictionary = {}
+var _route_nodes: Array = []
+var _route_root := -1
 
 func bind(topology: Bsp) -> bool:
 	clear()
@@ -25,6 +30,9 @@ func bind(topology: Bsp) -> bool:
 
 func clear() -> void:
 	_topology = null
+	_routes.clear()
+	_route_nodes = []
+	_route_root = -1
 	_slots.clear()
 	_placements.clear()
 	_placement_order.clear()
@@ -217,6 +225,64 @@ func publish(placement: int, parts: Array) -> bool:
 	if not fitted.is_empty():
 		_placements[placement] = fitted.keys()
 	return true
+
+# An upright client-height segment inside the shell cannot cross any
+# of the grid's X/Y splits. Remember the leaf and its path length only.
+# The slots themselves are live, including after replacement or withdrawal.
+func trace_vectors(start: Vector3, limit: Vector3, hit_part: Callable) -> Dictionary:
+	if _topology == null:
+		return {"available":false,"reason":"Stock scene BSP unavailable"}
+	var nodes := _topology._nodes
+	var root := _topology._root
+	if start.x != limit.x or start.y != limit.y or _topology._cell != 10.0 \
+			or not start.is_finite() or not limit.is_finite() or root < 0:
+		return _walk(root, start, limit, hit_part)
+	if not is_same(_route_nodes, nodes) or _route_root != root:
+		_routes.clear()
+		_route_nodes = nodes
+		_route_root = root
+	var shell: Dictionary = nodes[root]
+	var low: Array = shell.low
+	var high: Array = shell.high
+	if start.x <= low[0] or start.y <= low[1] or start.x > high[0] or start.y > high[1] \
+			or minf(start.z, limit.z) < low[2] or maxf(start.z, limit.z) > high[2]:
+		return _walk(root, start, limit, hit_part)
+	# A point on a plane follows the non-positive branch. Both axes
+	# therefore use (low, high], including the negative padding cells.
+	var cell := Vector2i(ceili(start.x / 10.0), ceili(start.y / 10.0))
+	var route: Vector2i = _routes.get(cell, Vector2i(-1, 0))
+	if route.x < 0:
+		var index := root
+		var depth := 1
+		while index >= 0 and nodes[index].leaf == 0:
+			var node: Dictionary = nodes[index]
+			var plane: Array = node.plane
+			var axis := 0 if plane[0] != 0.0 else (1 if plane[1] != 0.0 else 2)
+			var direction: float = plane[axis]
+			var divider: float = -direction * float(plane[3])
+			var positive := start[axis] > divider if direction > 0.0 else start[axis] < divider
+			index = node.positive if positive else node.negative
+			depth += 1
+		if index < 0 or nodes[index].leaf != 2:
+			return _walk(root, start, limit, hit_part)
+		var leaf: Dictionary = nodes[index]
+		if leaf.low[0] != (cell.x - 1) * 10.0 or leaf.high[0] != cell.x * 10.0 \
+				or leaf.low[1] != (cell.y - 1) * 10.0 or leaf.high[1] != cell.y * 10.0:
+			return _walk(root, start, limit, hit_part)
+		route = Vector2i(index, depth)
+		_routes[cell] = route
+	else:
+		vertical_reuses += 1
+		reused_nodes += route.y - 1
+	visited_nodes += route.y
+	# publish() fits every Part with radius zero. An interior node cannot
+	# own a support slot. Footstep lanes use the full ordered walker.
+	var slot: Variant = _slots.get(route.x)
+	if slot == null: return MISS
+	slot_tests += 1
+	var result: Dictionary = hit_part.call(slot.parts,
+		Vector3(start.x, start.z, -start.y), Vector3(limit.x, limit.z, -limit.y))
+	return result if not result.available or result.hit else MISS
 
 func trace(start: Array, limit: Array, hit_part: Callable) -> Dictionary:
 	if _topology == null:

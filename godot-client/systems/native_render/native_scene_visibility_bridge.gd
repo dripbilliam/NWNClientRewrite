@@ -11,6 +11,9 @@ const ShadowHooks=preload("res://systems/native_render/native_scene_shadow_hooks
 const Template=preload("res://systems/native_render/model_template.gd")
 const ShadowMesh=preload("res://systems/native_render/actor_shadow_mesh.gd")
 const EFFECT_OWNER="res://systems/native_render/effect_world.gd"
+const LiveWorld = preload("res://systems/native_render/live_world.gd")
+const SessionWorld = preload("res://systems/native_render/live_world_pending_appearances.gd")
+const StockRuntime = preload("res://systems/visual_runtime.gd")
 const NO_ALPHA_OVERRIDE_WORD := 0xbf800000
 const HALF_ALPHA_WORD := 0x3f000000
 # Paired with the upper DWORD of scene_visibility_fade.hpp.
@@ -25,8 +28,11 @@ var _scope: Dictionary={}
 var _ports: Dictionary={}
 var _scope_current_reads_only := false
 var _scope_current_is_pure := false
+var _checked_scope: Callable
 var _fade_perception: Callable
 var _fade_creature_state: Callable
+var _fade_objects: Callable
+var _checked_fade_state: Callable
 var _perception_inputs: Dictionary = {}
 var _owner
 var _shadow_models: Dictionary={} # Weak visual endpoints/Part baselines only.
@@ -36,7 +42,8 @@ var _issues: Array=[]
 var stats:={"targets":0,"fade_direct_targets":0,"fade_perception_reuses":0,"fade_empty_effect_reads":0,"effect_queries":0,"effect_members":0,"alpha_publications":0,"shadow_publications":0,"scene_publications":0,"fog_publications":0,"unavailable":0,"stale":0,"timing_unavailable":0}
 
 static func _uint(value: Variant,maximum: int=4294967295) -> bool:
-	return (value is int or value is float) and is_finite(float(value)) and value>=0 and value<=maximum and float(value)==floor(float(value))
+	if value is int: return value >= 0 and value <= maximum
+	return value is float and is_finite(value) and value >= 0 and value <= maximum and value == floor(value)
 
 func _unavailable(reason: String,id: int=-1) -> Dictionary:
 	stats.unavailable+=1
@@ -64,33 +71,57 @@ func configure(world: Node,scope: Dictionary,area: Dictionary,ports: Dictionary)
 		callbacks.target_alpha_word = target_alpha_word
 		callbacks.target_alpha_facts = target_alpha_facts
 		callbacks.target_effect_word = target_effect_word
+		var checked_scope: Variant = ports.get("checked_scope")
+		if checked_scope is Callable and checked_scope.is_valid():
+			_checked_scope = checked_scope
+			if ports.get("fade_objects") is Callable and ports.get("checked_fade_state") is Callable:
+				_fade_objects = ports.fade_objects
+				_checked_fade_state = ports.checked_fade_state
+			callbacks.stock_fade_inputs = true
+			callbacks.checked_alpha_facts = _checked_alpha_facts
+			callbacks.publish_checked_alpha = _publish_checked_alpha
 	var result: Dictionary=_owner.configure(world,_scope,area,callbacks)
 	if not result.available:
 		_owner.close();_owner=null;_world=null;_scope={};_ports={};_closed=true
+		_checked_scope = Callable()
+		_fade_perception = Callable()
+		_fade_creature_state = Callable()
+	else:
+		# The owner froze the scope and its nested lifetime at configuration.
+		_scope = _owner._scope
 	return result
 
 func _current() -> Node:
 	var world: Node=_world.get_ref() if _world!=null else null
-	if _closed or not is_instance_valid(world) or world.get("closed")==true or world.get("retiring")==true:return null
-	if world.get("generation")!=_scope.area_generation or world.get("area_id")!=_scope.area_id or world.get("controlled_id")!=_scope.controlled_id:return null
-	var desired: Variant=world.get("desired")
-	if not desired is Dictionary or not desired.get(_scope.controlled_id) is Dictionary or not desired[_scope.controlled_id].get("object") is Dictionary:return null
-	if not Lifetime.matches(desired[_scope.controlled_id].object,_scope.controlled_lifetime):return null
+	if _closed or not is_instance_valid(world) or world.get(&"closed")==true or world.get(&"retiring")==true:return null
+	if world.get(&"generation")!=_scope.area_generation or world.get(&"area_id")!=_scope.area_id or world.get(&"controlled_id")!=_scope.controlled_id:return null
+	var desired: Variant=world.get(&"desired")
+	if not desired is Dictionary:return null
+	var row: Variant=desired.get(_scope.controlled_id)
+	if not row is Dictionary:return null
+	var source: Variant=row.get("object")
+	if not source is Dictionary or not Lifetime.matches(source,_scope.controlled_lifetime):return null
+	# The session can borrow this world's validated generation and IDs,
+	# but must still check its own connection and UI-side lifetime.
+	if _checked_scope.is_valid():
+		var accepted_world: bool = _checked_scope.call(_scope,world) == true
+		return world if accepted_world and not _closed and _world != null and _world.get_ref() == world else null
 	# Only the runtime-owned check borrows the immutable scope.
 	var scope := _scope if _scope_current_reads_only else _scope.duplicate(true)
 	var accepted: Variant=_ports.scope_current.call(scope)
 	return world if accepted==true and not _closed and _world!=null and _world.get_ref()==world else null
 
 func _scope_current(scope: Dictionary) -> bool:
-	return scope==_scope and _current()!=null
+	return (is_same(scope,_scope) or scope==_scope) and _current()!=null
 
 func _source(id: int,lifetime: Array,checked_world: Node = null) -> Dictionary:
 	var world := checked_world if checked_world != null else _current()
 	if world==null:return {}
 	var desired: Variant=world.get("desired")
 	var row: Variant=desired.get(id)
-	if not row is Dictionary or not row.get("object") is Dictionary:return {}
-	var source: Dictionary=row.object
+	if not row is Dictionary:return {}
+	var source: Variant=row.get("object")
+	if not source is Dictionary:return {}
 	if source.get("replicationRemoved",false) or source.get("areaId")!=_scope.area_id or source.get("id")!=id or not Lifetime.matches(source,lifetime):return {}
 	return source
 
@@ -110,7 +141,9 @@ func effect_override(id: int,lifetime: Array) -> Dictionary:
 	# Original763420 iterates the existing native effect list backwards. Do not
 	# infer this from rendered opacity or reuse the general attach selector.
 	var world := _current() if _scope_current_is_pure else null
-	if (_scope_current_is_pure and world == null) or _source(id,lifetime,world).is_empty():
+	if _scope_current_is_pure and world == null: return _unavailable("effect-target-lifetime-retired",id)
+	var source := _source(id,lifetime,world)
+	if source.is_empty():
 		return _unavailable("effect-target-lifetime-retired",id)
 	if world == null:
 		world = _current()
@@ -119,40 +152,100 @@ func effect_override(id: int,lifetime: Array) -> Dictionary:
 	var effects: Variant = world.get("effects")
 	if not is_instance_valid(effects) or effects.get("closed")==true or effects.get_script()==null or effects.get_script().resource_path!=EFFECT_OWNER:return _unavailable("native-effect-owner-unavailable",id)
 	if not effects.has_method("_member_entries") or not effects.has_method("_bound"):return _unavailable("native-effect-list-unavailable",id)
-	# The exact indexed effect owner exposes a callback-free membership read.
-	# Keep the snapshot and full fences once any member can reach its runtime.
+	# The indexed owner exposes a callback-free membership read. Unknown
+	# runtime getters still need a snapshot and the per-member checks below.
 	var borrowed: bool = _scope_current_is_pure and effects.get("indexed_membership") == true
 	var members: Variant=effects.call("_member_entries",id,0,not borrowed)
 	if not members is Array:return _unavailable("native-effect-list-unavailable",id)
 	stats.effect_queries+=1
 	if borrowed:
 		if members.is_empty():
-			return {"available":true,"alpha_word":NO_ALPHA_OVERRIDE_WORD,"selected":false,"scope":null,"source":"native-reverse-attached-type5-selector763420"}
+			return _effect_metadata(255, NO_ALPHA_OVERRIDE_WORD)
+		if _plain_effect_owner(world,effects):
+			var direct: Variant = _select_effect_alpha(id,lifetime,world,effects,members,source)
+			if direct is int: return _effect_metadata(direct >> 32, direct & Alpha.UINT32_MAX)
 		members = members.duplicate()
-	var priority:=255;var selected: Variant=null
+	return _select_effect_alpha(id,lifetime,world,effects,members)
+
+static func _effect_metadata(priority: int, word: int) -> Dictionary:
+	return {"available":true,"alpha_word":word,"selected":priority!=255,"scope":priority if priority!=255 else null,
+		"source":"native-reverse-attached-type5-selector763420"}
+
+func _plain_effect_owner(world: Node, effects: Node) -> bool:
+	# Both the base world and the session's pending-appearance planner
+	# inherit the same plain desired dictionary. Never borrow custom getters.
+	var script: Variant = world.get_script()
+	return _checked_scope.is_valid() and (script == SessionWorld or script == LiveWorld) and effects.world == world
+
+func _select_effect_alpha(id: int, lifetime: Array, world: Node, effects: Node, members: Array,
+		source: Dictionary = Reveal.MISSING_RECORD) -> Variant:
+	# nwmain 0x140763420. Walk the actor list from the tail once. The first
+	# reverse encounter wins ties. The native loop continues even at scope 0.
+	var plain := not source.is_empty()
+	var records: Dictionary = effects.records if plain else Reveal.MISSING_RECORD
+	var native_lifetime: Variant = source.get("nativeLifetime",0)
+	var priority := 255
+	var selected: Variant = null
 	for at in range(members.size()-1,-1,-1):
-		if _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:return _unavailable("effect-owner-retired-during-query",id)
-		var entry: Variant=members[at];stats.effect_members+=1
-		if not entry is Dictionary:return _unavailable("malformed-native-effect-member",id)
-		if entry.get("actor")!=id or entry.get("privateToken")!=0 or entry.get("areaVisual")==true:continue
-		# The original knows program/type synchronously. Our async definition
-		# arrival is not proof that an unprepared effect has no Type5 alpha.
-		if not effects.call("_bound",entry):continue
-		var runtime: Variant=entry.get("runtime")
-		if not is_instance_valid(runtime) or runtime.get("closed")==true:return _unavailable("native-effect-not-prepared",id)
-		var state: Variant=runtime.get("state")
-		if not state is Dictionary or not _uint(state.get("finishedF4")) or not _uint(state.get("programType10d"),255):return _unavailable("native-effect-state-unavailable",id)
-		if int(state.finishedF4)!=0 or int(state.programType10d)!=5:continue
-		if not _uint(state.get("attached114")) or not _uint(state.get("scope10c"),255):return _unavailable("native-alpha-effect-state-unavailable",id)
-		if int(state.attached114)==0 or int(state.scope10c)>=priority:continue
-		var alpha: Variant=state.get("field100")
-		if not alpha is int and not alpha is float:return _unavailable("native-alpha-effect-word-unavailable",id)
-		selected=Alpha.word(float(alpha));priority=int(state.scope10c)
-	if _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:return _unavailable("effect-owner-retired-during-query",id)
-	return {"available":true,"alpha_word":NO_ALPHA_OVERRIDE_WORD if selected==null else selected,"selected":selected!=null,"scope":priority if selected!=null else null,"source":"native-reverse-attached-type5-selector763420"}
+		if not plain:
+			if _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:
+				return _unavailable("effect-owner-retired-during-query",id)
+			stats.effect_members += 1
+		var entry: Variant = members[at]
+		var key: Variant = entry.get("id") if entry is Dictionary else null
+		if not key is int:
+			return Reveal.MISSING_RECORD if plain else _unavailable("malformed-native-effect-member",id)
+		if entry.get("actor")!=id or entry.get("privateToken")!=0 or entry.get("areaVisual")==true: continue
+		if not plain and not effects.call("_bound",entry): continue
+		var runtime: Variant = entry.get("runtime")
+		# Check identity at the point of use. Only a custom getter needs a
+		# snapshot before it can run, so do not pre-scan the stock list.
+		if not is_instance_valid(runtime) or (plain and runtime.get_script() != StockRuntime) or runtime.get("closed")==true:
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-effect-not-prepared",id)
+		var state: Variant = runtime.get("state")
+		# Match the conditional loads at 0x14076346c..0x140763496. Fields
+		# behind an untaken branch are irrelevant, even during preparation.
+		var program: Variant = state.get("programType10d") if state is Dictionary else null
+		if not _uint(program,255):
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-effect-state-unavailable",id)
+		if program != 5: continue
+		var finished: Variant = state.get("finishedF4")
+		if not _uint(finished):
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-effect-state-unavailable",id)
+		if finished != 0: continue
+		var attached: Variant = state.get("attached114")
+		if not _uint(attached):
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-alpha-effect-state-unavailable",id)
+		if attached == 0: continue
+		var scope: Variant = state.get("scope10c")
+		if not _uint(scope,255):
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-alpha-effect-state-unavailable",id)
+		if scope >= priority: continue
+		if plain:
+			# The binary owns a list per physical actor. Our bucket uses IDs.
+			# Only a potential winner needs to prove it still belongs to this actor.
+			var record: Variant = records.get(key)
+			if record == null: continue
+			if not record is Dictionary or not record.has("lifetime"): return Reveal.MISSING_RECORD
+			if record.lifetime != native_lifetime: continue
+			if record.has("presentation_lifetime") and not Lifetime.matches(source,record.presentation_lifetime): continue
+		var alpha: Variant = state.get("field100")
+		if not alpha is int and not alpha is float:
+			return Reveal.MISSING_RECORD if plain else _unavailable("native-alpha-effect-word-unavailable",id)
+		selected = alpha
+		priority = int(scope)
+	if plain:
+		stats.effect_members += members.size()
+	elif _source(id,lifetime).is_empty() or _current()!=world or world.get("effects")!=effects:
+		return _unavailable("effect-owner-retired-during-query",id)
+	var word := NO_ALPHA_OVERRIDE_WORD if selected == null else Alpha.word(float(selected))
+	# Only the public API needs the dictionary. Scope 255 denotes no selection,
+	# distinct from a winning effect whose own alpha is the -1.0 sentinel.
+	if plain: return (priority << 32) | word
+	return _effect_metadata(priority,word)
 
 func _fade_flags(id: int, visibility: Dictionary) -> int:
-	var record: Dictionary = _perception_inputs.get(id, {})
+	var record: Dictionary = _perception_inputs.get(id, Reveal.MISSING_RECORD)
 	if record.is_empty():
 		record = {"key":str(id), "flags":[], "word":0}
 		_perception_inputs[id] = record
@@ -183,22 +276,70 @@ func target_alpha_facts(id: int, lifetime: Array, revealed: int) -> int:
 	var world := _current()
 	if world == null or (revealed != 0 and revealed != 1): return -1
 	var source := _source(id,lifetime,world)
+	return _live_alpha_facts(world,id,lifetime,revealed,source)
+
+func _checked_alpha_facts(id: int, lifetime: Array, revealed: int, source: Dictionary) -> int:
+	# The visibility owner has checked the live source immediately before
+	# this call. Read current perception, creature fields and effects in order.
+	var world: Node = _world.get_ref() if _world != null else null
+	if _closed or world == null or (revealed != 0 and revealed != 1): return -1
+	return _live_alpha_facts(world,id,lifetime,revealed,source)
+
+func _creature_facts(id: int, lifetime: Array, source: Dictionary) -> int:
+	# The stock readers use a single current UI table per target. Do not
+	# retain it over a callback, a second terminal read or another entity.
+	var objects: Dictionary = Reveal.MISSING_RECORD
+	var visibility: Variant
+	var borrowed := _fade_objects.is_valid() and _checked_fade_state.is_valid()
+	if borrowed:
+		objects = _fade_objects.call()
+		var controlled: Variant = objects.get(_scope.controlled_id)
+		if not controlled is Dictionary: return -1
+		var player: Variant = controlled.get("playerState")
+		if not player is Dictionary: return -1
+		visibility = player.get("visibility")
+	else:
+		visibility = _fade_perception.call()
+	if not visibility is Dictionary: return -1
+	var perception := _fade_flags(id,visibility)
+	if perception < 0: return -1
+	var flags := FACT_CREATURE | FACT_PLAYER_PRESENT | FACT_PERCEPTION | (perception << 12)
+	if _flags_detected(perception): return flags
+	var fields: Variant
+	if borrowed:
+		var actor: Variant = objects.get(id)
+		if not is_same(actor,source) and (not actor is Dictionary or actor.get("id") != id \
+				or not Lifetime.matches(actor,lifetime)): return -1
+		fields = _checked_fade_state.call(id,lifetime)
+	else:
+		fields = _fade_creature_state.call(id,lifetime)
+	if not fields is int or (fields != 0 and fields != 1): return -1
+	return flags | FACT_FIELDS | (FACT_FIELDS_HALF if fields == 1 else 0)
+
+func _live_alpha_facts(world: Node, id: int, lifetime: Array, revealed: int, source: Dictionary) -> int:
 	if not _uint(source.get("objectType"),255): return -1
 	var flags := revealed
 	if int(source.objectType) == 5:
-		var visibility: Variant = _fade_perception.call()
-		if not visibility is Dictionary: return -1
-		var perception := _fade_flags(id,visibility)
-		if perception < 0: return -1
-		flags |= FACT_CREATURE | FACT_PLAYER_PRESENT | FACT_PERCEPTION | (perception << 12)
-		if _flags_detected(perception): return flags << 32
-		var fields: Variant = _fade_creature_state.call(id,lifetime)
-		if not fields is int or (fields != 0 and fields != 1): return -1
-		flags |= FACT_FIELDS
-		if fields == 1: return (flags | FACT_FIELDS_HALF) << 32
+		var creature := _creature_facts(id,lifetime,source)
+		if creature < 0: return -1
+		flags |= creature
+		if (flags & FACT_FIELDS) == 0 or (flags & FACT_FIELDS_HALF) != 0: return flags << 32
 	if revealed == 0: return flags << 32
-	if not _empty_public_effects(world,id): return flags << 32
-	return ((flags | FACT_EFFECT) << 32) | NO_ALPHA_OVERRIDE_WORD
+	# Read the actor bucket once. A custom getter must run at the guarded
+	# resolver below this facts pass, never while borrowing the live list.
+	var effects: Variant = world.get(&"effects")
+	if is_instance_valid(effects) and effects.get_script() != null \
+			and effects.get_script().resource_path == EFFECT_OWNER and effects.indexed_membership and not effects.closed:
+		var members: Array = effects._member_entries(id,0,false)
+		if members.is_empty(): return ((flags | FACT_EFFECT) << 32) | NO_ALPHA_OVERRIDE_WORD
+		if _plain_effect_owner(world,effects):
+			var result: Variant = _select_effect_alpha(id,lifetime,world,effects,members,source)
+			if result is int:
+				stats.effect_queries += 1
+				stats.targets += 1
+				stats.fade_direct_targets += 1
+				return ((flags | FACT_EFFECT) << 32) | (result & Alpha.UINT32_MAX)
+	return flags << 32
 
 func target_effect_word(id: int, lifetime: Array) -> int:
 	stats.targets += 1
@@ -221,13 +362,9 @@ func target_alpha_word(id: int, lifetime: Array, revealed: int) -> int:
 	if not _uint(source.get("objectType"),255):
 		return _full_target_word(id,lifetime,revealed)
 	if int(source.objectType) == 5:
-		var visibility: Variant = _fade_perception.call()
-		if not visibility is Dictionary: return _full_target_word(id,lifetime,revealed)
-		var flags := _fade_flags(id,visibility)
+		var flags := _creature_facts(id,lifetime,source)
 		if flags < 0: return _full_target_word(id,lifetime,revealed)
-		var state: Variant = 1 if _flags_detected(flags) else _fade_creature_state.call(id,lifetime)
-		if not state is int or (state != 0 and state != 1): return _full_target_word(id,lifetime,revealed)
-		if state > 0:
+		if (flags & FACT_FIELDS) == 0 or (flags & FACT_FIELDS_HALF) != 0:
 			stats.targets += 1
 			stats.fade_direct_targets += 1
 			return HALF_ALPHA_WORD
@@ -292,6 +429,16 @@ func publish_alpha_word(id: int,lifetime: Array,word: int) -> bool:
 		return false
 	if world == null: world = _current()
 	if word < 0 or word > Alpha.UINT32_MAX or world == null: return false
+	return _publish_alpha_instance(world,id,lifetime,word)
+
+func _publish_checked_alpha(id: int,lifetime: Array,word: int) -> bool:
+	# Private scene-fade owner has validated this world and lifetime at
+	# this exact step. Never borrow across the physical setter below.
+	var world: Node = _world.get_ref() if _world != null else null
+	if _closed or world == null or word < 0 or word > Alpha.UINT32_MAX: return false
+	return _publish_alpha_instance(world,id,lifetime,word)
+
+func _publish_alpha_instance(world: Node,id: int,lifetime: Array,word: int) -> bool:
 	var desired: Dictionary = world.get("desired")
 	var installed: Variant = world.get("installed")
 	var instances: Variant = world.get("instances")
@@ -305,6 +452,16 @@ func publish_alpha_word(id: int,lifetime: Array,word: int) -> bool:
 		if not instance.has_method("set_renderer_alpha") or not instance.has_method("renderer_alpha_model_indices"): return false
 		var indices: Variant = instance.call("renderer_alpha_model_indices")
 		if not indices is Array or indices.is_empty(): return false
+		# Legacy model enumeration can synchronously replace the actor or
+		# retire its session. Never apply its list to a stale binding.
+		if not is_instance_valid(instance) or instance.is_queued_for_deletion() or instance.get(&"retired") == true:
+			return false
+		if _current() != world or _source(id,lifetime,world).is_empty(): return false
+		installed = world.get(&"installed")
+		instances = world.get(&"instances")
+		if not instances is Dictionary or instances.get(id) != instance or not installed is Dictionary \
+				or not installed.has(id) or str(installed[id]) != str(world.get(&"desired")[id].get("key","")):
+			return false
 		accepted = instance.call("set_renderer_alpha",Alpha.scalar(word),indices)
 	if accepted != true or _source(id,lifetime).is_empty() or world.get("instances").get(id) != instance: return false
 	stats.alpha_publications+=1
@@ -461,7 +618,7 @@ func observe(source: Dictionary,position_native: Variant,reason: String,motion_p
 	if not _uint(id):return _unavailable("object-id-unavailable")
 	var world:=_current();var instance: Node3D=null
 	if world!=null and world.get("instances") is Dictionary:instance=world.get("instances").get(int(id))
-	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,9,10]:
+	if instance != null and reason in ["create","area-entry"] and source.get("objectType") in [5,6,9,10]:
 		if not _installed_visual_current(world,int(id),instance): instance = null
 	if motion_position and world != null:
 		return _owner.observe_object(source,position_native,instance,reason,true,world)
@@ -548,10 +705,35 @@ func set_area_flags(flags: Variant) -> Dictionary:
 
 func advance() -> Dictionary:
 	if _closed or _owner==null or _current()==null:return _unavailable("visibility-bridge-not-configured")
-	var timing: Variant=_port("fade_timing",[])
+	var timing: Variant
+	var stock := _checked_scope.is_valid()
+	if stock:
+		# _current above already validated both lifetimes. A clock callback
+		# can retire either owner, so renew the check after it returns.
+		var reader: Variant = _ports.get("scene_fade_timing")
+		var scene_reader: bool = reader is Callable and reader.is_valid()
+		if not scene_reader: reader = _ports.get("fade_timing")
+		if reader is Callable and reader.is_valid():
+			var settled: bool = scene_reader and _owner._active.is_empty()
+			timing = reader.call(settled) if scene_reader else reader.call()
+			if _current() == null:
+				timing = null
+			elif settled and timing is Dictionary and timing.get("settled_only") == true \
+					and timing.get("available") == true and _owner._active.is_empty():
+				if not _owner._item_positions.is_empty():
+					_owner._advance_checked(timing)
+					return {"available":_current()!=null}
+				if _owner._active_order_dirty: _owner._advance_checked(timing)
+				return {"available":true}
+	else:
+		timing = _port("fade_timing",[])
 	if not timing is Dictionary or timing.get("available")!=true or not _uint(timing.get("snapshot_us"),9223372036854775807):
 		stats.timing_unavailable+=1;return _unavailable("native-world-snapshot-time-unavailable")
-	_owner.advance(timing)
+	if stock:
+		if _owner._active.is_empty() and not _owner._active_order_dirty and _owner._item_positions.is_empty(): return {"available":true}
+		_owner._advance_checked(timing)
+	else:
+		_owner.advance(timing)
 	return {"available":_current()!=null}
 
 func remove(id: int,lifetime: Array) -> Dictionary:
@@ -569,5 +751,8 @@ func close() -> void:
 	if _owner!=null:_owner.close()
 	_shadow_models.clear();_reveal_shadow.clear();_ports.clear();_scope={};_world=null
 	_perception_inputs.clear()
+	_checked_scope = Callable()
 	_fade_perception = Callable()
 	_fade_creature_state = Callable()
+	_fade_objects = Callable()
+	_checked_fade_state = Callable()

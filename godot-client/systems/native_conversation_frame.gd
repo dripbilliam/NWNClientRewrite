@@ -58,7 +58,7 @@ func set_dialogue_enhancements(values: Dictionary) -> void:
 		return
 	var was_anchored := int(design.get("placement", 0)) != 0
 	var will_anchor := int(next.get("placement", 0)) != 0
-	if is_instance_valid(view) and not view.door_panel_active():
+	if is_instance_valid(view) and not view.custom_panel_active():
 		if not was_anchored and will_anchor and pre_anchor_position == null:
 			pre_anchor_position = view.manual_window_position()
 		elif was_anchored and not will_anchor and pre_anchor_position is Vector2:
@@ -110,13 +110,13 @@ func _stop_open_transition() -> void:
 
 func _on_visibility() -> void:
 	_stop_open_transition()
-	if not closed and view.opened and not view.door_panel_active() and view.is_visible_in_tree() and design.get("transition", false):
+	if not closed and view.opened and not view.custom_panel_active() and view.is_visible_in_tree() and design.get("transition", false):
 		stage.modulate.a = 0.0
 		open_transition = stage.create_tween()
 		open_transition.tween_property(stage, "modulate:a", 1.0, 0.15)
 
 func _design_position() -> void:
-	if canvas_space.is_empty() or view.stock_window_position or view.door_panel_active():
+	if canvas_space.is_empty() or view.stock_window_position or view.custom_panel_active():
 		return
 	var mode := int(design.get("placement", 0)) if not view._stock_window_drag_locked and not view.dragging else 0
 	var next := ViewportFit.placement(canvas_space, view.size, mode, view.position)
@@ -158,7 +158,7 @@ func configure(owner,catalog,cache_path: String) -> void:
 	frame.art.bind(fallback_portrait_preload,frame.art.portrait_resource(FALLBACK_PORTRAIT))
 func _process(_delta: float) -> void:
 	if closed: return
-	if not view.opened or view.door_panel_active(): return
+	if not view.opened or view.custom_panel_active(): return
 	if not failure.is_empty():
 		if not view.visible: view.present_if_ready()
 		return
@@ -204,10 +204,10 @@ func scroll(parent: Control) -> ScrollContainer:
 	var value:=ScrollContainer.new(); parent.add_child(value); value.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_NEVER; value.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_NEVER; return value
 func activate() -> void:
 	layout_ready=true; view.window_column.hide(); view.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
-	if not view.door_panel_active():
+	if not view.custom_panel_active():
 		view.custom_minimum_size=Vector2(360,258); view.size=view.custom_minimum_size
 	stage=control(view); stage.clip_contents=true
-	if view.door_panel_active():
+	if view.custom_panel_active():
 		stage.hide()
 	background=TextureRect.new(); stage.add_child(background); background.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; background.stretch_mode=TextureRect.STRETCH_SCALE; background.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	portrait=TextureRect.new(); stage.add_child(portrait); portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED; portrait.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -222,7 +222,7 @@ func activate() -> void:
 	apply_text_shadows()
 	changed("dialog-replies")
 func changed(kind: String) -> void:
-	if closed or not layout_ready or view.door_panel_active(): return
+	if closed or not layout_ready or view.custom_panel_active(): return
 	if view.opened and not dialog_font_pinned:
 		dialog_font_pinned=true
 		var options=ui.get("popup_options")

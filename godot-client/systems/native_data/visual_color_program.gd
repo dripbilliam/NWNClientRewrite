@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Phases = preload("res://systems/visual_phases.gd")
+static var _single_precision := Vector3(16777217.0, 0.0, 0.0).x == 16777216.0
 
 # Stock 0x1409720e0 has distinct scalar MULSS and ADDSS instructions.
 static func _channel(first: float, first_weight: float, second: float, second_weight: float) -> float:
@@ -21,7 +22,13 @@ static func sample(state: Dictionary, first: Vector3, second: Vector3, period: i
 	var fraction := Phases.f32(Phases.f32(float(elapsed)) / Phases.f32(float(signed_period))) if signed_period != 0 else (NAN if elapsed == 0 else INF)
 	var complement := Phases.f32(1.0 - fraction)
 	var rgb: Vector3
-	if returning:
+	if Phases.scalar_values and _single_precision and is_finite(fraction):
+		# Each Vector3 operator rounds its result to three binary32 lanes.
+		# Keep the two multiplies separate from the final add, as in _channel.
+		var a := first * (fraction if returning else complement)
+		var b := second * (complement if returning else fraction)
+		rgb = a + b
+	elif returning:
 		rgb = Vector3(_channel(first.x, fraction, second.x, complement),
 			_channel(second.y, complement, first.y, fraction),
 			_channel(second.z, complement, first.z, fraction))

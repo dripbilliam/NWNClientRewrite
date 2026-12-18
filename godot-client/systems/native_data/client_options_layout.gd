@@ -117,6 +117,8 @@ static func definition(combined_backpack_available: bool, atmosphere_min_distanc
 						"Prevents this character from choosing Pick Lock in recognized Arelith quarter-door dialogs."),
 					help_check("arelith_door_block_bash_toggle", "Block Bash Door for this character",
 						"Prevents this character from choosing Bash Door in recognized Arelith quarter-door dialogs."),
+					help_check("arelith_crafting_enabled_toggle", "Enable Arelith crafting menu",
+						"Search all recipes at Arelith workstations. Choosing a result sends its ID to you in a private Tell, then selects Create new production by ID."),
 					help_check("nearby_interaction_enabled_toggle", "Enable nearby interaction shortcuts",
 						"Bind keys or Mouse 4/5 to use or cycle nearby targets. Using a target sends the same request as a click."),
 				] + NearbyOptions.definition()),

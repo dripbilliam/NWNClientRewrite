@@ -4,7 +4,38 @@ extends RefCounted
 const Phases=preload("res://systems/visual_phases.gd")
 const Numbers=preload("res://systems/native_data/combat_actor.gd")
 const Rules=preload("res://systems/native_data/game_ui_rules.gd")
+const EffectTransform=preload("res://systems/native_data/effect_transform.gd")
 var failure:=""
+# Scoped to the world's decoded ProgFX table. Only parsed table cells are
+# shared. Every prepare() still builds its own slots, hosts and phase state.
+var _program_table: Dictionary
+var _programs: Dictionary = {}
+
+func _program(table: Dictionary, id: int) -> Dictionary:
+	if not is_same(_program_table, table):
+		_program_table = table
+		_programs.clear()
+	if _programs.has(id):
+		return _programs[id]
+	var kind := query(table, id, "Type", "integer")
+	kind.make_read_only()
+	var data := {"id":id, "type":kind}
+	for format in ["integer", "float", "string"]:
+		var parameters := {}
+		for column in 7:
+			var name := "param" + str(column + 1)
+			var cell := query(table, id, name, format)
+			cell.make_read_only()
+			parameters[name] = cell
+		parameters.make_read_only()
+		data[format] = parameters
+	var resource_column: String = {4:"param7", 7:"param1", 12:"param2"}.get(int(kind.value) & 255, "")
+	if not resource_column.is_empty():
+		data.resource = str(data.string[resource_column].value).to_lower()
+	data.make_read_only()
+	_programs[id] = data
+	return data
+
 static func query(table: Dictionary,index: int,column: String,kind: String) -> Dictionary:
 	var rows: Array=table.get("orderedRows",[]); var value: Variant=null
 	if index>=0 and index<rows.size(): value=Rules.cell(rows[index],column)
@@ -33,7 +64,8 @@ static func anchor(model: Dictionary,name: String) -> String:
 	return name if name=="root" or model.get("parts",[]).any(func(part):return str(part).to_lower()==name.to_lower()) else "root"
 func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dictionary,settings: Dictionary={"quality64":1,"violence40":2}) -> Dictionary:
 	failure=""
-	if not identity(record.get("networkTransform")): failure="Native nonidentity effect controller maps remain pending"; return {}
+	var channels: Variant=EffectTransform.root_channels(record.get("networkTransform"))
+	if channels==null: failure="Invalid root visual transform"; return {}
 	if int(record.get("bodyPart",0))!=0: failure="Native nondefault looping effect body-part routing remains pending"; return {}
 	var id:=int(actor.id); var type:=int(actor.objectType)
 	if type not in [5,9,10] or not hosts.has(id): failure="Original visual target model is unavailable"; return {}
@@ -89,15 +121,11 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 	state.programRemainingCc=1000 if state.programsD0[0]!=65535 else 0 if state.programsD0[1]!=65535 else 1000 if state.programsD0[2]!=65535 else 0
 	state.closedEc=1; state.controllers128={"scale":1,"translate":[0,0,0],"rotate":[0,0,0]}
 	var definition:={"state":state,"programs":{},"visual":{"integer":{},"float":{},"string":{}},"hosts":{},"resources":resources}
+	if not channels.is_empty(): definition.effect_channels=channels
 	for program in state.programsD0:
 		if int(program)==65535 or definition.programs.has(str(program)): continue
-		var data:={"id":program,"type":query(tables.get("progfx",{}),program,"Type","integer"),"integer":{},"float":{},"string":{}}
-		for column in 7:
-			for kind in ["integer","float","string"]: data[kind]["param"+str(column+1)]=query(tables.get("progfx",{}),program,"param"+str(column+1),kind)
-		var resource_column: String={4:"param7",7:"param1",12:"param2"}.get(int(data.type.value)&255,"")
-		if not resource_column.is_empty():
-			data.resource=str(data.string[resource_column].value).to_lower()
-			if not data.resource.is_empty(): resources[data.resource]=true
+		var data := _program(tables.get("progfx", {}), program)
+		if not data.get("resource", "").is_empty(): resources[data.resource]=true
 		definition.programs[str(program)]=data
 	definition.visual.integer.ShakeType=integer.call("ShakeType")
 	for column in ["ShakeDuration","ShakeDelay"]: definition.visual.float[column]=query(table,visual,column,"float")

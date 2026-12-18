@@ -51,26 +51,22 @@ static func _triangle_blocks(triangle: Dictionary, entry: Vector2, ux: float, uy
 	var a: Vector3 = triangle.a
 	var b: Vector3 = triangle.b
 	var c: Vector3 = triangle.c
-	var vertices := [a,b,c]
-	var offsets: Array[Vector2] = []
+	# Project all three vertices in parallel, with the same float32 product
+	# and sum boundaries as the scalar checks. Preserve the edge test order.
+	var dx := Vector3(a.x,b.x,c.x) - Vector3(entry.x,entry.x,entry.x)
+	var dy := Vector3(a.y,b.y,c.y) - Vector3(entry.y,entry.y,entry.y)
+	var side := dx * -uy + dy * ux
+	var along := dy * uy + dx * ux
 	var masks := [0,0,0,0]
-	var middle := 0
 	for index in 3:
-		var p: Vector3 = vertices[index]
-		var offset := Vector2(Surface.f(p.x - entry.x),Surface.f(p.y - entry.y))
-		offsets.append(offset)
-		var distance := Surface.f(Surface.f(offset.x * -uy) + Surface.f(offset.y * ux))
-		if distance > radius: masks[0] |= 1 << index
-		elif distance < -radius: masks[2] |= 1 << index
-		else: middle |= 1 << index
-	if masks[0] == 7 or masks[2] == 7: return false
-	for index in 3:
-		var offset := offsets[index]
-		var forward := Surface.f(Surface.f(uy * offset.y) + Surface.f(ux * offset.x))
-		if forward > reach: masks[1] |= 1 << index
-		elif forward < 0.0: masks[3] |= 1 << index
-		elif middle & (1 << index): return true
-	if masks[1] == 7 or masks[3] == 7: return false
+		var bit := 1 << index
+		if side[index] > radius: masks[0] |= bit
+		elif side[index] < -radius: masks[2] |= bit
+		if along[index] > reach: masks[1] |= bit
+		elif along[index] < 0.0: masks[3] |= bit
+		elif not ((masks[0] | masks[2]) & bit): return true
+	if 7 in masks: return false
+	var vertices := [a,b,c]
 	for index in 3:
 		var next := (index + 1) % 3
 		var bits := (1 << index) ^ (1 << next)
@@ -78,7 +74,9 @@ static func _triangle_blocks(triangle: Dictionary, entry: Vector2, ux: float, uy
 			if not masks[edge] & bits: continue
 			var from: Vector3 = vertices[index]
 			var to: Vector3 = vertices[next]
-			if intersect_area_segments([from.x,from.y],[to.x,to.y],rectangle[edge],rectangle[(edge + 1) & 3]) != null: return true
+			var p: Vector2 = rectangle[edge]
+			var q: Vector2 = rectangle[(edge + 1) & 3]
+			if intersect_area_segments([from.x,from.y],[to.x,to.y],[p.x,p.y],[q.x,q.y]) != null: return true
 	var x := float(rectangle[0][0])
 	var y := float(rectangle[0][1])
 	return _point_inside_edge(a,b,x,y) and _point_inside_edge(b,c,x,y) and _point_inside_edge(c,a,x,y)
@@ -90,27 +88,21 @@ static func no_non_walk_polys(entry: Vector2, exit: Vector2, low: float, high: f
 	if not entry.is_finite() or not exit.is_finite() or not is_finite(low) or not is_finite(high) or not is_finite(radius) or radius < 0.0: return -1
 	if entry == exit or low > high: return 1
 	if radius > Surface.f(0.1) and radius <= Surface.f(0.65): radius = Surface.f(0.1)
-	var dx := Surface.f(exit.x - entry.x)
-	var dy := Surface.f(exit.y - entry.y)
-	var length := Surface.f(sqrt(Surface.f(Surface.f(dx * dx) + Surface.f(dy * dy))))
+	var delta := exit - entry
+	var squares := delta * delta
+	var length := Surface.f(sqrt(Surface.f(squares.x + squares.y)))
 	if not is_finite(length) or length == 0.0: return -1
-	var ux := Surface.f(dx / length)
-	var uy := Surface.f(dy / length)
-	var sx := Surface.f(ux * radius)
-	var sy := Surface.f(uy * radius)
+	var unit := Vector2(delta.x / length, delta.y / length)
+	var forward := unit * radius
+	var side := Vector2(-forward.y,forward.x)
 	var reach := Surface.f(length + radius)
-	var rectangle := [
-		[Surface.f(entry.x - sy),Surface.f(sx + entry.y)],
-		[Surface.f(Surface.f(exit.x - sy) + sx),Surface.f(Surface.f(sx + exit.y) + sy)],
-		[Surface.f(Surface.f(sy + exit.x) + sx),Surface.f(Surface.f(exit.y - sx) + sy)],
-		[Surface.f(sy + entry.x),Surface.f(entry.y - sx)]
-	]
+	var rectangle := [entry + side, (exit + side) + forward, (exit - side) + forward, entry - side]
 	var quadrant := int(entry.y <= exit.y)
 	if exit.x < entry.x: quadrant = 3 if exit.y < entry.y else 2
 	var placeable_min := Vector3(rectangle[(quadrant - 1) & 3][0],rectangle[(quadrant - 2) & 3][1],low)
 	var placeable_max := Vector3(rectangle[(quadrant + 1) & 3][0],rectangle[quadrant][1],high)
-	var door_min := Vector3(Surface.f(minf(entry.x,exit.x) - radius),Surface.f(minf(entry.y,exit.y) - radius),low)
-	var door_max := Vector3(Surface.f(maxf(entry.x,exit.x) + radius),Surface.f(maxf(entry.y,exit.y) + radius),high)
+	var door_min := Vector3(minf(entry.x,exit.x) - radius,minf(entry.y,exit.y) - radius,low)
+	var door_max := Vector3(maxf(entry.x,exit.x) + radius,maxf(entry.y,exit.y) + radius,high)
 	var selected: Dictionary = candidates.call(placeable_min.min(door_min),placeable_max.max(door_max))
 	if not selected.ready: return -1
 	for shape: Dictionary in selected.placeables:
@@ -119,7 +111,7 @@ static func no_non_walk_polys(entry: Vector2, exit: Vector2, low: float, high: f
 			var a: Vector3 = triangle.a
 			var b: Vector3 = triangle.b
 			var c: Vector3 = triangle.c
-			if _overlaps(a.min(b).min(c),a.max(b).max(c),placeable_min,placeable_max) and _triangle_blocks(triangle,entry,ux,uy,radius,reach,rectangle): return 0
+			if _overlaps(a.min(b).min(c),a.max(b).max(c),placeable_min,placeable_max) and _triangle_blocks(triangle,entry,unit.x,unit.y,radius,reach,rectangle): return 0
 	for door: Dictionary in selected.doors:
 		if not _overlaps(door.min,door.max,door_min,door_max): continue
 		var result: int = door.clear.call(entry,exit,low,high,radius)

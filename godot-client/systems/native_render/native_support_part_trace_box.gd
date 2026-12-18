@@ -7,7 +7,11 @@ const SceneIndex=preload("res://systems/native_render/scene_query_index.gd")
 const KernelPolicy=preload("res://systems/native_render/particle_kernel.gd")
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const StockBsp=preload("res://systems/native_render/native_support_bsp.gd")
+const SupportGeometry = preload("res://systems/native_render/scene_geometry.gd")
 var _stock_bsp: StockBsp
+var vector_queries := 0
+var _vector_support := not OS.get_cmdline_user_args().has("--rig-support=route")
+var vertical_support := not OS.get_cmdline_user_args().has("--rig-support=walk")
 var _world_part_box:=OS.get_cmdline_user_args().has("--client-support-world-part-box")
 var _retain_part_candidates:=not OS.get_cmdline_user_args().has("--client-support-part-candidates=exact")
 var _use_native_fixed_support:=not OS.get_cmdline_user_args().has("--scene-geometry=gd") and KernelPolicy.enabled()
@@ -262,6 +266,61 @@ func admit_stock_reference(reference: Node3D, model: Node3D, bundle: Dictionary,
 func clear_stock_scene() -> void:
 	if _stock_bsp!=null:
 		_stock_bsp.clear()
+
+func trace_vectors(world,start: Vector3,end: Vector3) -> Dictionary:
+	if _stock_bsp == null or not vertical_support:
+		return trace(world,[start.x,start.y,start.z],[end.x,end.y,end.z])
+	stats.rays += 1
+	if _vector_support and not _world_part_box and start.x == end.x and start.y == end.y:
+		return _stock_bsp.trace_vectors(start,end,_vertical_hit)
+	return _stock_bsp.trace_vectors(start,end,_parts_hit)
+
+# A published floor slot holds a single AABB Part. Preserve the complete
+# admission and array walk for cold geometry, other subtypes and older kernels.
+func _vertical_hit(parts: Array, world_start: Vector3, world_limit: Vector3) -> Dictionary:
+	if parts.size() != 1 or not world_start.is_finite() or not world_limit.is_finite():
+		return _parts_hit(parts, world_start, world_limit)
+	var part: Dictionary = parts[0]
+	if not is_instance_valid(part.node) or part.node.is_queued_for_deletion():
+		return _parts_hit(parts, world_start, world_limit)
+	var node: Node3D = part.node
+	var source: Variant = node.get_meta(&"native_mesh_source", false)
+	if not source is Dictionary or source.get("node_is_aabb") != true \
+			or source.get("native_tilefade_available") != true or not source.get("native_tilefade") is int \
+			or source.native_tilefade == 2 or source.native_tilefade == 4:
+		return _parts_hit(parts, world_start, world_limit)
+	var data := part.get("data") as SupportGeometry
+	if data == null or not data.native_aabb_authored or not data.native_aabb_compiled \
+			or data.native_aabb_tree.is_empty() or data.native_geometry == null \
+			or not data.native_geometry.has_method(&"trace_support") \
+			or data.indices.size() != data.surface_types.size() * 3 \
+			or data.planes.size() != data.surface_types.size() * 4:
+		return _parts_hit(parts, world_start, world_limit)
+	var pose := node.global_transform
+	if not pose.is_finite(): return _parts_hit(parts, world_start, world_limit)
+	var reuse: bool = part.get("support_cached_pose") == pose
+	var inverse: Transform3D = part.support_cached_inverse if reuse else pose.affine_inverse()
+	var a := inverse * world_start
+	var b := inverse * world_limit
+	if not a.is_finite() or not b.is_finite(): return _parts_hit(parts, world_start, world_limit)
+	if reuse:
+		stats.inverse_reuses += 1
+	else:
+		part.support_cached_pose = pose
+		part.support_cached_inverse = inverse
+		stats.inverse_builds += 1
+	if FrameProfile.enabled: _profile_script_parts += 1
+	stats.parts += 1
+	stats.aabb_box_retained += 1
+	vector_queries += 1
+	var hit: Dictionary = data.native_geometry.call(&"trace_support", a, b)
+	if hit.has("error"): return unavailable(str(hit.error))
+	stats.triangle_tests += hit.triangle_tests
+	stats.compiled_queries += 1
+	if not hit.hit: return {"available":true, "hit":false, "position":null, "normal":[]}
+	var normal: Vector3 = inverse.basis.transposed() * hit.normal
+	return {"available":true, "hit":true, "position":Query.native(pose * hit.position),
+		"normal":Query.native(normal.normalized())}
 
 func trace(world,start: Array,end: Array) -> Dictionary:
 	if _stock_bsp!=null:

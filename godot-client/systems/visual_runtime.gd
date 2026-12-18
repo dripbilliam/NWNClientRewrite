@@ -17,9 +17,17 @@ var clock
 var models: Dictionary = {}
 var closed := false
 var beam_signature: Array = []
+var pending_geometry := 0
+var _geometry_anchors: Dictionary = {}
 var color_first := Vector3.ZERO
 var color_second := Vector3.ZERO
 var _ordinary_phase_host_read := false
+var _target_id := -1
+var _target_token := 0
+var _duration_id := -1
+var _duration_type := 0
+var _color_period := 0
+var _alpha_parameters: Dictionary = {}
 
 func configure(owner, id: int, data: Dictionary) -> bool:
 	manager = owner
@@ -71,6 +79,20 @@ func configure(owner, id: int, data: Dictionary) -> bool:
 		"updateSound": func(sound, position, _flags): manager.client.world_audio.move(sound,position),
 	}
 	phase = Phases.new(state, p)
+	if _ordinary_phase_host_read:
+		# These values come from immutable native definitions. The clock and
+		# the host lookup itself remain private to this target and lifetime.
+		_target_id = int(state.target54)
+		_target_token = int(definition.hosts.get(str(_target_id), {}).get("privateToken", 0))
+		_duration_id = int(state.programsD0[1]) & 65535
+		_duration_type = _type(_duration_id)
+		_color_period = int(_query(_duration_id, "integer", "param7"))
+		if _duration_type == 5:
+			var duration := _program(_duration_id)
+			if duration.is_read_only():
+				_alpha_parameters = AlphaProgram.duration_parameters(duration)
+		if _duration_type != 5 and _duration_type != 6:
+			phase.passive_duration_id = _duration_id
 	var audio = manager.client.world_audio
 	if is_instance_valid(audio) and audio.get_script() == NativeEffectAudio:
 		phase.clock_host_position = _phase_host_position
@@ -89,6 +111,8 @@ func _diagnose(code: String, detail: String) -> void:
 func _new_model(resource: String):
 	var model = manager.create_model(effect_id, resource)
 	if model != null:
+		if _ordinary_phase_host_read and definition.has("effect_channels"):
+			model.configure_effect_transform(definition.effect_channels, null)
 		models[model.get_instance_id()] = model
 		model.visible = false
 	return model
@@ -118,29 +142,38 @@ func _view(id: int) -> Variant:
 	var position: Vector3 = pivot.global_position
 	return {"id": id, "privateToken":token, "type": int(row.get("type", 5)), "prefix": str(row.get("prefix", "")), "position38": [position.x, -position.z, position.y]}
 
+func _host_token(id: int) -> int:
+	if _ordinary_phase_host_read and id == _target_id:
+		return _target_token
+	return int(definition.get("hosts", {}).get(str(id), {}).get("privateToken", 0))
+
 func _phase_host_position(id: int) -> Variant:
-	var row: Dictionary = definition.get("hosts", {}).get(str(id), {})
-	var pivot: Node3D = manager.host(id, int(row.get("privateToken", 0)))
+	var pivot: Node3D = manager.host(id, _host_token(id))
+	# 0x140971a80 resolves the render object before program dispatch. Its
+	# coordinates are consumed later, after the model callbacks. Keep the
+	# live handle for native audio and avoid sampling silent objects.
+	if _ordinary_phase_host_read: return pivot
 	return pivot.global_position if pivot != null else null
 
 func _phase_host_available(id: int) -> bool:
-	var row: Dictionary = definition.get("hosts", {}).get(str(id), {})
-	return manager.host(id,int(row.get("privateToken",0)))!=null
+	return manager.host(id, _host_token(id)) != null
 
 func _anchor(view: Dictionary, name: String) -> Node3D:
 	return manager.anchor(int(view.id),int(view.get("privateToken",0)),name)
 
-func _attach(model, view: Dictionary, name: String, flags: int) -> void:
+func _attach(model, view: Dictionary, name: String, flags: int, retry: bool = false) -> Node3D:
 	if not is_instance_valid(model):
-		return
+		return null
 	var anchor := _anchor(view, name)
-	if anchor == null:
+	if not is_instance_valid(anchor) or not anchor.is_inside_tree() or anchor.is_queued_for_deletion():
+		if retry: return null
 		model.detach()
 		model.visible = false
 		_diagnose("visual.native-anchor-unavailable", "%s/%s" % [view.id, name])
-		return
+		return null
 	model.attach_to(anchor, flags)
 	model.visible = true
+	return anchor
 
 func _slot_anchor(view: Dictionary, index: int) -> String:
 	if view.type == 9:
@@ -149,12 +182,44 @@ func _slot_anchor(view: Dictionary, index: int) -> String:
 		return view.prefix + ["grnd", "impc", "hhit"][index]
 	return ["root", "impact", "head"][index]
 
-func _geometry(view: Dictionary) -> void:
+# The player can retain its identity while the rig replaces individual Parts.
+# Invalidate only the affected slot. The next ordinary effect walk re-resolves
+# it under the current owner and disclosure, without restarting its program.
+func _part_exiting(index: int) -> void:
+	_geometry_anchors.erase(index)
+	if closed or not state.attached114: return
+	var model = state.models88[index]
+	if not is_instance_valid(model): return
+	model.detach()
+	model.visible = false
+	pending_geometry |= 1 << index
+	manager.record_player_effect(effect_id, "anchor-lost", index)
+
+func _clear_geometry_anchors() -> void:
+	for index in _geometry_anchors:
+		var anchor: Node3D = _geometry_anchors[index]
+		if is_instance_valid(anchor):
+			anchor.tree_exiting.disconnect(_part_exiting.bind(index))
+	_geometry_anchors.clear()
+	pending_geometry = 0
+
+func _geometry(view: Dictionary, retry: bool = false) -> void:
+	if not retry: _clear_geometry_anchors()
 	for index in 3:
+		if retry and not (pending_geometry & (1 << index)): continue
+		pending_geometry &= ~(1 << index)
 		var model = state.models88[index]
 		if not is_instance_valid(model):
 			continue
-		_attach(model, view, _slot_anchor(view, index), 0 if state.orient120 else 3)
+		var part := _attach(model, view, _slot_anchor(view, index), 0 if state.orient120 else 3, retry)
+		if _ordinary_phase_host_read and _target_token == 0:
+			if part == null:
+				pending_geometry |= 1 << index
+				if not retry: manager.record_player_effect(effect_id, "anchor-missing", index)
+				continue
+			_geometry_anchors[index] = part
+			if retry: manager.record_player_effect(effect_id, "anchor-restored", index)
+			part.tree_exiting.connect(_part_exiting.bind(index), CONNECT_ONE_SHOT)
 		if not state.orient120:
 			model.reset_part_world_orientation("root")
 
@@ -181,6 +246,8 @@ func attach_models() -> void:
 	var view: Variant = _view(int(state.target54))
 	if view == null or _anchor(view, "root") == null:
 		return
+	if _ordinary_phase_host_read and not state.attached114:
+		manager.phase_admissions.erase(_target_id)
 	state.attached114 = 1
 	_geometry(view)
 	var type := _type(current_program())
@@ -201,13 +268,29 @@ func attach_models() -> void:
 	elif is_instance_valid(state.proceduralB8):
 		_attach(state.proceduralB8, view, str(state.targetAnchor38), 0)
 
-func detach_models() -> void:
-	state.attached114 = 0
+func _detach_geometry() -> void:
+	_clear_geometry_anchors()
 	for model in state.models88:
 		_unparent(model)
 		_unscene(model)
 	_unparent(state.proceduralB8)
 	_unscene(state.proceduralB8)
+
+func detach_models() -> void:
+	if _ordinary_phase_host_read and state.attached114:
+		manager.phase_admissions.erase(_target_id)
+	state.attached114 = 0
+	_detach_geometry()
+
+func suspend_presentation() -> void:
+	# 0x14096c4e0 detaches the render objects first, calls the current
+	# program stop with D8 still set, then clears both admission fields.
+	if not state.updateProgramD8: return
+	_detach_geometry()
+	_stop_program(state, current_program())
+	state.updateProgramD8 = 0
+	state.attached114 = 0
+	manager.phase_admissions.erase(_target_id)
 
 func current_program() -> int:
 	var active := int(state.programPhaseFa) & 255
@@ -248,7 +331,7 @@ func _alpha_apply(result: Dictionary, publication: AlphaPublication = AlphaPubli
 	if not result.get("commands",[]).is_empty():
 		if manager.has_method("alpha_commands"):
 			var target := int(state.target54)
-			var token := int(definition.get("hosts",{}).get(str(target),{}).get("privateToken",0))
+			var token := _host_token(target)
 			var published: Dictionary
 			if publication==AlphaPublication.STOP and manager.has_method("stop_alpha_commands"):
 				published = manager.stop_alpha_commands(effect_id,target,token,result.commands)
@@ -269,7 +352,7 @@ func _publish_program_color(value: Variant) -> void:
 		_diagnose("visual.color-renderer-unavailable", "Missing native color endpoint")
 		return
 	var target := int(state.target54)
-	var token := int(definition.get("hosts", {}).get(str(target), {}).get("privateToken", 0))
+	var token := _host_token(target)
 	manager.color_highlight_command(effect_id, target, token, value)
 
 func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
@@ -297,8 +380,7 @@ func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
 	if alpha != canonical.r or minimum != canonical.g:
 		return false
 	var target := int(state.target54)
-	var binding: Dictionary = definition.get("hosts", {}).get(str(target), {})
-	if int(binding.get("privateToken", 0)) != 0:
+	if _host_token(target) != 0:
 		return false
 	if manager.host(target, 0) != null:
 		_alpha_apply({"available": true, "commands": [{"kind": "set_alpha", "scope": 255,
@@ -306,19 +388,43 @@ func _constant_alpha_update(program: Dictionary, delta_ms: int) -> bool:
 	return true
 
 func _update_program(_effect: Dictionary,id: int,delta_ms: int) -> void:
-	var type := _type(id)
+	var type := _duration_type if id == _duration_id else _type(id)
 	if type == 5:
-		var program := _program(id)
+		# The dispatcher chooses a type using the current program. Both
+		# parameter lookups inside 0x140971e10 use the duration word at D2,
+		# including when this tick belongs to impact or cessation.
+		var duration := (int(state.programsD0[1]) & 65535) if _ordinary_phase_host_read else id
+		var program := _program(duration)
+		if _ordinary_phase_host_read and duration == 65535:
+			# An absent duration row leaves the period initialized to zero.
+			program = {"integer":{}}
 		if not _ordinary_phase_host_read or not _constant_alpha_update(program, delta_ms):
 			_alpha_apply(AlphaProgram.update(_alpha_state(),program,delta_ms,_phase_host_available(int(state.target54))),AlphaPublication.UPDATE)
 	elif type == 6 and _phase_host_available(int(state.target54)):
 		# The stock update reads Param7 from the duration row, even when
 		# the current phase selected type 6 through its impact/stop row.
-		var period := int(_query(int(state.programsD0[1]), "integer", "param7"))
+		var duration := int(state.programsD0[1])
+		var period := _color_period if duration == _duration_id else int(_query(duration, "integer", "param7"))
 		var rgb := ColorProgram.sample(state, color_first, color_second, period)
 		_publish_program_color(rgb)
 		# The model callback can reenter before the DWORD ADD at 0x1409722df.
 		state.programRemainingCc = (int(state.programRemainingCc) + delta_ms) & 0xffffffff
+
+func update_bound_alpha(step: int) -> void:
+	# Bound, public phase 2 only. The owner resolved the current target.
+	# Table cells belong to the immutable duration row. Keep only decoded
+	# constants here, never a command, mutable clock or presentation result.
+	if _alpha_parameters.is_empty() or not state.alphaPhaseFb is int or state.alphaPhaseFb < 0 or state.alphaPhaseFb > 255:
+		_update_program(state, _duration_id, step)
+		return
+	var result: Dictionary = {"available":true}
+	var current := _alpha_state()
+	if _alpha_parameters.period != 0:
+		AlphaProgram.advance_pulse(current, _alpha_parameters.period, _alpha_parameters.maximum)
+		result.counter_delta_after_publish = step
+	result.state = current
+	result.commands = [{"kind":"set_alpha", "scope":255, "alpha_word":current.alpha_word}]
+	_alpha_apply(result, AlphaPublication.UPDATE)
 
 func _clear_program(_effect: Dictionary) -> void:
 	beam_signature.clear()
@@ -361,6 +467,8 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 		var view: Variant = _view(int(state.target54))
 		if view == null:
 			return
+		if _ordinary_phase_host_read:
+			manager.phase_admissions.erase(_target_id)
 		state.field110 = int(_query(id, "integer", "param5"))
 		state.scope10c = int(_query(id, "integer", "param4")) & 255
 		state.shadow108 = 1 if int(_query(id, "integer", "param3")) != 0 else 0
@@ -444,6 +552,9 @@ func _attach_beam() -> void:
 	Beam.attach(state,_beam_providers());beam_signature = _beam_signature()
 
 func refresh_bindings() -> void:
+	if pending_geometry and state.attached114 and state.updateProgramD8 and not state.finishedF4:
+		var view: Variant = _view(_target_id)
+		if view != null: _geometry(view, true)
 	if not state.attached114 or not is_instance_valid(state.proceduralB8) or _type(current_program()) != 7:return
 	var signature := _beam_signature()
 	if signature.is_empty():
@@ -454,6 +565,7 @@ func close() -> void:
 	if closed:
 		return
 	closed = true
+	_clear_geometry_anchors()
 	if clock != null:
 		clock.close()
 	for model in models.values().duplicate():

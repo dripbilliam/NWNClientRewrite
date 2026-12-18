@@ -11,7 +11,9 @@ GDExtensionInterfaceObjectMethodBindPtrcall ptrcall;
 GDExtensionInterfaceClassdbGetClassTag class_tag;
 GDExtensionInterfaceObjectCastTo cast_object;
 GDExtensionInterfaceVariantGetPtrGetter member_getter;
-GDExtensionMethodBindPtr node_transform;
+GDExtensionMethodBindPtr node_transform,node_scale;
+GDExtensionMethodBindPtr bone_get_skeleton,bone_get_index,skeleton_get_count,skeleton_get_scale;
+void* bone_tag;
 void* node_tag;
 GDExtensionPtrBuiltInMethod basis_orthonormal,basis_quaternion,basis_scale;
 GDExtensionPtrGetter transform_basis,transform_origin,basis_columns[3];
@@ -204,7 +206,7 @@ EngineVar Var::publish(int depth)const{
 }
 struct ExternalCallCounts {uint64_t random=0,cosine=0,other=0;};
 thread_local ExternalCallCounts* external_call_counts=nullptr;
-struct Context {Var* state=nullptr;const EngineVar* providers=nullptr;Var pose;int64_t* allocations=nullptr;const V3* camera=nullptr;bool direct_scene=false,visual_scene=false,profile=false;uint64_t terrain_index=0,static_index=0,direct_queries=0,direct_hits=0,wind_token=0;double collision_ms=0;int64_t* missing_chunks=nullptr;const EnginePose* native_pose=nullptr;cx_particle::Random* cx_random=nullptr;};
+struct Context {Var* state=nullptr;const EngineVar* providers=nullptr;Var pose;int64_t* allocations=nullptr;const V3* camera=nullptr;bool direct_scene=false,profile=false;uint64_t terrain_index=0,static_index=0,direct_queries=0,direct_hits=0,wind_token=0;double collision_ms=0;int64_t* missing_chunks=nullptr;const EnginePose* native_pose=nullptr;cx_particle::Random* cx_random=nullptr;};
 thread_local Context* context=nullptr;
 struct ContextScope {Context* prior;explicit ContextScope(Context& next):prior(context){context=&next;}~ContextScope(){context=prior;}};
 Var create_particle(const Var& e,float delta,const Var& p);
@@ -323,7 +325,9 @@ struct Owner {
  uint64_t pose_id=0,source_id=0;bool cache_engine_pose=true,cx_target_motion=false;
  particle_pose_cache::Conversion<EnginePose> pose_cache,source_cache,target_cache;
  particle_pose_handle::Endpoint pose_handle,source_handle,target_handle;
- bool skip_empty_clip_lookups=false,has_any_clip_channels=true,empty_clip_map_sealed=false;uint64_t clip_configure_depth=0;
+ bool skip_empty_clip_lookups=false,has_any_clip_channels=true,empty_clip_map_sealed=false;
+ bool idle_hit_present=false;
+ uint64_t clip_configure_depth=0;
  struct AuthoredBounds {
   float radius=0,maximum_size=0,extent_margin=0;
   bool radius_valid=false,padding_valid=false;
@@ -346,33 +350,71 @@ struct Owner {
  EngineVar hot_parameter_info()const{auto out=EngineVar::dictionary();::set(out,"enabled",EngineVar::boolean(hot_bindings!=nullptr));auto rows=::array_empty();if(hot_bindings)for(size_t index=0;index<hot_parameters::COUNT;++index){const auto& field=hot_bindings->fields[index];auto row=EngineVar::dictionary();::set(row,"name",EngineVar::text(hot_parameters::names[index]));::set(row,"reads",EngineVar::integer(static_cast<int64_t>(field.reads)));::set(row,"hits",EngineVar::integer(static_cast<int64_t>(field.hits)));::set(row,"rebinds",EngineVar::integer(static_cast<int64_t>(field.rebinds)));::set(row,"absent",EngineVar::integer(static_cast<int64_t>(field.absent)));::set(row,"uncacheable",EngineVar::integer(static_cast<int64_t>(field.uncacheable)));::method(rows,"append",{row});}::set(out,"fields",rows);return out;}
  EnginePose read_pose(bool source=false){return read_engine_pose(source?source_id:pose_id,cache_engine_pose?(source?&source_cache:&pose_cache):nullptr,source?&source_handle:&pose_handle);}
  bool source_exists()const{return particle_pose_handle::source_exists(source_id,source_handle);}
+ // Stock samples typed target controls. Bind only their field locations.
+ // The existing weak bindings handle dictionary replacement, insertion and
+ // mode changes. Re-read every value after controller sampling on every tick.
+ using TargetFields=std::array<hot_parameters::Field,3>;
+ std::unique_ptr<TargetFields> target_fields;
+ // Lightning longitudinal jitter uses the emitter Part's own +2c scalar.
+ // BoneAttachment3D's transform includes ancestor bones. Ask for the local
+ // pose of its bone instead. No scene pointers cross the snapshot boundary.
+ float lightning_part_scale(){
+     if(!particle_pose_handle::scene_thread)throw std::runtime_error("Lightning pose read outside scene thread");
+     auto node_ptr=particle_pose_handle::pose_node(pose_id,&pose_handle);
+     if(!node_ptr)throw std::runtime_error("Missing Lightning pose node");
+     alignas(8) V3 scale{};
+     if(auto attachment=cast_object(node_ptr,bone_tag)){
+         GDExtensionObjectPtr skeleton=nullptr;
+         ptrcall(bone_get_skeleton,attachment,nullptr,&skeleton);
+         int64_t index=-1,count=0;
+         if(skeleton){
+             ptrcall(bone_get_index,attachment,nullptr,&index);
+             ptrcall(skeleton_get_count,skeleton,nullptr,&count);
+         }
+         if(index>=0&&index<count){
+             const GDExtensionConstTypePtr arguments[]={&index};
+             ptrcall(skeleton_get_scale,skeleton,arguments,scale.data());
+             return scale[0];
+         }
+     }
+     ptrcall(node_scale,node_ptr,nullptr,scale.data());
+     return scale[0];
+ }
  void update_cx_target(const EngineVar& provider,const EnginePose& pose){
   auto callable=provider;
   const auto identity=static_cast<uint64_t>(::method(callable,"call").integer());
   auto& target=compact_state.target;
-  if(identity!=target.identity){target.bolt_ready=false;target.bolt_elapsed=0;}
+  const bool changed=identity!=target.identity;
+  if(changed)target.bolt_ready=false;
   target.identity=identity;
   if(!identity)return;
   const auto endpoint=read_engine_pose(identity,&target_cache,&target_handle);
   target.position=endpoint.position;
   target.orientation=endpoint.quaternion;
-  const auto parameter=[this](const char* name){
-   const auto value=field_value(parameters,name);
+  if(!target_fields)target_fields=std::make_unique<TargetFields>();
+  const auto parameter=[this](size_t slot,const char* name){
+   const auto* value=(*target_fields)[slot].read(parameters,name);
    return value?static_cast<float>(value->number()):0.0f;
   };
   if(kind==3){
-   target.bolt_delay=parameter("lightningdelay");
-   target.bolt_radius=parameter("lightningradius");
-   target.zigzag=parameter("lightningscale");
-   target.part_scale=pose.scale;
+   target.bolt_delay=parameter(0,"lightningdelay");
+   target.bolt_radius=parameter(1,"lightningradius");
+   target.zigzag=parameter(2,"lightningscale");
+   if(changed){
+    // Target discovery seeds the previous reference without clearing
+    // time accumulated while waiting for the model (0x1400643c0).
+    target.previous_bolt_origin=compact_state.initialized208?compact_state.position1e0:pose.position;
+    target.previous_bolt_span=subtract(target.position,target.previous_bolt_origin);
+   }
+   target.part_scale=target.zigzag!=0?lightning_part_scale():1.0f;
   }else if(compact_state.flags&2){
-   target.bezier2=parameter("p2p_bezier2");
-   target.bezier3=parameter("p2p_bezier3");
-   target.combine_time=parameter("combinetime");
+   target.bezier2=parameter(0,"p2p_bezier2");
+   target.bezier3=parameter(1,"p2p_bezier3");
+   target.combine_time=parameter(2,"combinetime");
   }else{
-   target.drag=parameter("drag");
-   target.gravity=parameter("grav");
-   target.threshold=parameter("threshold");
+   target.drag=parameter(0,"drag");
+   target.gravity=parameter(1,"grav");
+   target.threshold=parameter(2,"threshold");
   }
  }
  // Original CalculateRadius inspects current active chunk views BEFORE this
@@ -443,6 +485,7 @@ struct Owner {
  }
  void configure(const EngineVar& config){
   if(configured)throw std::runtime_error("Native particle owner already configured");
+  idle_hit_present=false;
   invalidate_authored_bounds();
   if(clip_configure_depth==UINT64_MAX)throw std::runtime_error("Native particle configure depth overflow");
   struct ConfigureScope {Owner& owner;explicit ConfigureScope(Owner& value):owner(value){++owner.clip_configure_depth;owner.empty_clip_map_sealed=false;}~ConfigureScope(){--owner.clip_configure_depth;}} configure_scope(*this);

@@ -9,6 +9,8 @@ const Selector = preload("res://systems/attack_animation.gd")
 const MovementCue=preload("res://systems/native_data/movement_cue.gd")
 const RELEASE = {17: 250, 18: 251, 19: 252, 20: 253, 61: 261}
 const APPEARANCE_CUES := {63: 267, 95: 273}
+const NO_GAIT := {}
+const EMPTY_MODELS := []
 const GAITS = [2, 3, 4, 78, 79, 84, 85, 86, 87]
 const MOVING_MELEE_CLIPS := {
 	1: "nwslasho", 2: "nwslasho", 3: "1hslasho", 4: "1hslasho",
@@ -18,6 +20,8 @@ const INVALID_TARGET := 0x7f000000
 const OWNED_PIVOT_YAW := &"_owned_combat_pivot_yaw"
 var rigs
 var _can_check_playback := false
+# Only the presentation facade installs this optional frame recorder.
+var base_profile
 var _owns_actor_metadata := false
 var pivots: Dictionary = {}
 var actors: Dictionary = {}
@@ -49,6 +53,7 @@ static func category(type: int, animation: int) -> int:
 static func base_loop(type: int,animation: int) -> bool:
 	# Animation category is an action-queue classification, not a loop flag.
 	# A repeated locomotion observation must retain its initial looping gait.
+	if type == 5 and (animation == 0 or animation == 1): return true
 	return type==5 and (animation&65535) in GAITS or category(type,animation)==1
 
 static func clock(ms: int) -> Dictionary:
@@ -102,18 +107,19 @@ func failure(id: int, reason: String) -> void:
 		if failures.size() > 100:
 			failures.pop_front()
 
+const EMPTY_ACTOR := {}
 func ensure(id: int) -> Dictionary:
-	if not actors.has(id) or not is_instance_valid(rigs):
+	var actor: Dictionary = actors.get(id, EMPTY_ACTOR)
+	if is_same(actor, EMPTY_ACTOR) or not is_instance_valid(rigs):
 		return {}
 	var rig_entries: Dictionary = rigs.entities
-	if not rig_entries.has(id):
+	var model: Dictionary = rig_entries.get(id, EMPTY_ACTOR)
+	if is_same(model, EMPTY_ACTOR):
 		return {}
-	var model: Dictionary = rig_entries[id]
 	var root: Variant = model.root
 	if not is_instance_valid(root):
 		return {}
 	var identity: int = root.get_instance_id()
-	var actor: Dictionary = actors[id]
 	var lifetime: Variant = actor.lifetime
 	var state: Variant = states.get(id)
 	if state != null and (int(state.model_identity) != identity or int(state.lifetime) != int(lifetime)):
@@ -162,12 +168,12 @@ func _publish_pivot_pose(id: Variant) -> void:
 	# presentation owns this actor Dictionary and replaces it on sync.
 	if _owns_actor_metadata and yaw != 0.0 and actor.get(OWNED_PIVOT_YAW) == yaw:
 		return
-	actor.orientation = Vector3(-sin(yaw), 0, -cos(yaw))
+	actor.orientation = Vector3(-yaw, 0, -1.0) if yaw == 0.0 else Vector3(-sin(yaw), 0, -cos(yaw))
 	if _owns_actor_metadata:
 		# Recompute zero in either sign, and never admit a nonfinite cache hit.
 		actor[OWNED_PIVOT_YAW] = yaw if is_finite(yaw) else NAN
 
-func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = {}, path_tick_finished: bool = false) -> void:
+func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = NO_GAIT, path_tick_finished: bool = false) -> void:
 	var s := ensure(id)
 	if s.is_empty():
 		if is_instance_valid(rigs):
@@ -179,9 +185,9 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 		if path_tick_finished:
 			s.pathTickFinished = true
 	if (animation == 0 or animation == 1 or animation == 9) and remaining_path is bool and not remaining_path:
-		if int(actors[id].objectType) == 5 and _valid_combat_mode(combat_mode):
+		if combat_mode != null and int(actors[id].objectType) == 5 and _valid_combat_mode(combat_mode):
 			var base := int(s.base) if animation == 9 else animation
-			var stance := resting_stance(base, combat_mode)
+			var stance := _resting_stance_validated(base, int(combat_mode))
 			if s.pending == null and s.queue.entries.is_empty():
 				s.erase("resting_stance_recheck")
 				# The wire can retain the attack marker after its cues drain.
@@ -197,27 +203,47 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	_publish_pivot_pose(id)
 	if actors[id].has("stock_admission") and _prime_appearance(id, s, animation, speed, gait):
 		return
-	var gait_animation := int(gait.get("animation", animation))
-	var gait_start := float(gait.get("start_seconds", 0.0))
-	# CNWCAnimBase substitutes 1.0 before sending an exact-zero rate to the Gob.
-	if not gait.is_empty() and speed == 0.0:
-		speed = 1.0
+	var gait_animation := animation
+	var gait_start := 0.0
+	if not gait.is_empty():
+		gait_animation = int(gait.get("animation", animation))
+		gait_start = float(gait.get("start_seconds", 0.0))
+		# Retain the incoming rate for Parts, which reverses garments
+		# before zero substitution. Other gait providers expect unit speed.
+		if speed == 0.0 and not _uses_body_rate(id): speed = 1.0
 	if int(s.observed) == animation:
-		if gait.is_empty() and animation in GAITS and s.has("motionPathActive") and not s.motionPathActive:
+		if animation >= 2 and gait.is_empty() and animation in GAITS and s.has("motionPathActive") and not s.motionPathActive:
 			return
 		if s.current.is_empty() and s.queue.entries.is_empty() and animation != 9 and not RELEASE.has(animation):
-			var loop := base_loop(int(actors[id].objectType), animation)
+			var kind := int(actors[id].objectType)
+			var loop := true if kind == 5 and animation >= 0 and animation <= 4 else base_loop(kind, animation)
 			var loop_map: Dictionary = rigs.entities[id].loop_map
 			if not loop_map.is_empty():
 				var rule: Variant = loop_map.get(str(animation))
 				# A null rule uses the base behavior, like an absent rule.
 				if rule != null:
 					loop = bool(rule)
+			# CNWCAnimBase::PlayAnimation 0x140966bfa–c01 resolves either
+			# sign of zero to 1. Compare the rate the active body will receive.
+			# An outstanding immediate admission still needs the actual call.
+			var effective_speed := speed
+			if speed == 0.0 and _uses_body_rate(id):
+				var admission: Variant = actors[id].get("stock_admission")
+				if admission == null or int(admission.word) <= 0 or APPEARANCE_CUES.has(int(admission.word)):
+					effective_speed = 1.0
 			# The playback owner can prove this request would have no effect
 			# even after an external player write or a follower replacement.
-			if _can_check_playback and int(s.visual) == gait_animation and float(s.speed) == speed and rigs.has_current_playback(id, gait_animation, speed, loop, int(s.context.get("fieldE0", 0))):
+			if _can_check_playback and int(s.visual) == gait_animation and float(s.speed) == effective_speed and rigs.has_current_playback(id, gait_animation, speed, loop, int(s.context.get("fieldE0", 0))):
+				if base_profile != null: base_profile.count("count_rig_base_reused", 1)
 				return
-			play(id, gait_animation, speed, loop, false, gait_start)
+			if base_profile == null:
+				play(id, gait_animation, speed, loop, false, gait_start)
+			else:
+				var began: int = base_profile.begin()
+				var accepted := play(id, gait_animation, speed, loop, false, gait_start)
+				base_profile.finish("rig_base_repeat_play_ms", began)
+				base_profile.count("count_rig_base_repeat_plays", 1)
+				if accepted: base_profile.count("count_rig_base_repeat_accepted", 1)
 		return
 	var previous_base := int(s.base)
 	var had_base: bool = int(s.observed) >= 0
@@ -259,10 +285,13 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 func _prime_appearance(id: int, state: Dictionary, animation: int, speed: float, gait: Dictionary) -> bool:
 	var actor: Dictionary = actors[id]
 	var admission: Dictionary = actor.stock_admission
+	# A rebuilt body can carry a numeric pose even without an appearance cue.
+	var code := int(admission.appearance_cue)
+	if code < 0 and not admission.has("appearance_numeric"):
+		return false
 	var prior: Dictionary = admission.get("appearance_numeric", {})
 	admission.erase("appearance_numeric")
 	var same_observation := not prior.is_empty() and animation == int(prior.observed) and int(gait.get("animation", animation)) == animation and float(gait.get("start_seconds", 0.0)) == 0.0
-	var code := int(admission.appearance_cue)
 	if code < 0:
 		if same_observation and _reprime_body_animation(id, state, admission, prior, animation, speed):
 			return true
@@ -296,7 +325,7 @@ func _prime_appearance(id: int, state: Dictionary, animation: int, speed: float,
 	return true
 
 func _reprime_body_animation(id: int, state: Dictionary, admission: Dictionary, prior: Dictionary, animation: int, speed: float) -> bool:
-	var rate := 1.0 if speed == 0.0 else speed
+	var rate := 1.0 if speed == 0.0 and not _uses_body_rate(id) else speed
 	var base := int(prior.base)
 	var current := int(prior.current)
 	var selected := current if category(5, current) == 1 or current in GAITS else base
@@ -386,9 +415,13 @@ func _queue_base_pose_transition(id: int, state: Dictionary, previous: int, requ
 static func resting_stance(animation: int, combat_mode: Variant) -> int:
 	# Stock creature tick 1407fcd70 reads +0x37e, the field8D6 update byte.
 	# An omitted or malformed byte provides no authority to change stance.
-	if (animation != 0 and animation != 1) or not _valid_combat_mode(combat_mode):
+	if not _valid_combat_mode(combat_mode):
 		return animation
-	return 1 if int(combat_mode) in [2, 3, 14] else 0
+	return _resting_stance_validated(animation, int(combat_mode))
+
+static func _resting_stance_validated(animation: int, combat_mode: int) -> int:
+	if animation != 0 and animation != 1: return animation
+	return 1 if combat_mode == 2 or combat_mode == 3 or combat_mode == 14 else 0
 
 static func _valid_combat_mode(value: Variant) -> bool:
 	return (value is int or value is float) and value >= 0 and value <= 255 and value == floorf(float(value))
@@ -430,6 +463,15 @@ func cast_base(id: int,s: Dictionary,animation: int) -> void:
 	if category(int(actors[id].objectType),visual)==1 or visual in GAITS or int(s.current.get("remaining",0))<1:
 		play(id,int(s.base),float(actors[id].get("animationSpeed",1.0)),bool(rigs.entities[id].loop_map.get(str(s.base),base_loop(int(actors[id].objectType),int(s.base)))),false)
 
+func _uses_body_rate(id: int) -> bool:
+	if int(actors[id].objectType) != 5: return false
+	var models: Array = rigs.entities[id].get("models", EMPTY_MODELS)
+	if models.is_empty(): return false
+	if models[0].has("stock_body_owner"): return true
+	# SetBaseAnimation (0x14076543B) can be the first call to the
+	# primary Gob. The facade initially owns a player awaiting adoption.
+	return rigs.has_method("can_adopt_body") and rigs.can_adopt_body(id)
+
 func play(id: int, animation: int, speed: float, loop: bool, restart: bool = true, start_time: float = 0.0, immediate: bool = false, queued_base_pose: bool = false) -> bool:
 	var s := ensure(id)
 	if s.is_empty():
@@ -439,10 +481,8 @@ func play(id: int, animation: int, speed: float, loop: bool, restart: bool = tru
 	# Leave queued one-shots and other playback owners on their own rate rules.
 	if queued_base_pose and speed == 0.0:
 		speed = 1.0
-	if speed == 0.0 and not restart and int(actors[id].objectType) == 5:
-		var models: Array = rigs.entities[id].get("models", [])
-		if not models.is_empty() and models[0].has("stock_body_owner"):
-			speed = 1.0
+	var zero_base := speed == 0.0 and not restart and _uses_body_rate(id)
+	if zero_base: speed = 1.0
 	var valid_speed := is_finite(speed) and speed > 0
 	var can_play: bool = valid_speed and (
 		queued_base_pose or rigs.clip_length(id, animation, side) > 0 or
@@ -470,7 +510,9 @@ func play(id: int, animation: int, speed: float, loop: bool, restart: bool = tru
 	# synchronously finish a weapon effect or admit a different animation.
 	s.visual = animation
 	s.speed = speed
-	if immediate:
+	if zero_base and rigs.has_method("set_zero_base"):
+		rigs.set_zero_base(id, animation, loop or start_time > 0.0, side, start_time, immediate)
+	elif immediate:
 		rigs.set_admission_playback(id, animation, speed, loop, side)
 	elif start_time > 0.0:
 		rigs.set_path_gait(id, animation, speed, side, start_time)

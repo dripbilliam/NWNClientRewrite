@@ -365,11 +365,31 @@ func queue_delta_for_physical(id_value: Variant,physical_token: Variant,where: A
 func gui_delta(frame_value: Variant)->Dictionary:
 	if not _constructed or _phase!="complete" or frame_value!=_frame:return unavailable("GUI delta is available only after this frame's conceptual AI phase.")
 	return _gui_result.duplicate(true)
+func _reveal_frame_ready(frame_value: Variant) -> bool:
+	return _constructed and _connection >= 0 and ObjectClocks.natural(frame_value) and frame_value == _frame \
+		and (_phase == "receive" or _phase == "complete") and _clock_complete and _transport_complete
+
+# Scene records have no expiry. Departures use reveal_timing() separately.
+# 0x140762e50 jumps past GetSnapshotTimeDifference when status == desired.
+const SETTLED_SCENE := {"available":true, "settled_only":true}
+func scene_fade_timing(frame_value: int, settled: bool) -> Dictionary:
+	if not _reveal_frame_ready(frame_value): return unavailable("Current native world snapshot phase/history is unavailable.")
+	var clock: Variant = _timers.get("world")
+	if not is_instance_valid(clock): return unavailable("Existing primary world timer is unavailable.")
+	if clock.get_script() != WorldClock: return reveal_timing(frame_value)
+	if not clock.initialized: return unavailable("Existing world snapshot counter difference is unavailable.")
+	if settled: return SETTLED_SCENE
+	# 0x140597050 subtracts the two stored unsigned counters. Preserve the
+	# DWORD borrow and the signed63 limit on the existing snapshot_us carrier.
+	var words := WorldClock.subtract_counter(clock.counter,clock.previous_counter)
+	if words.hi >= 0x80000000: return unavailable("World snapshot exceeds the current signed63 fade carrier.")
+	return {"available":true, "snapshot_us":(int(words.hi) << 32) | int(words.lo)}
+
 func reveal_timing(frame_value: Variant)->Dictionary:
 	# CNWC fade762e40 calls AppManager6ac330 (Client+50) then WorldTimer597050.
 	# Read the existing primary world snapshot, never sample the absolute source,
 	# choose an object pause timer, borrow GUI T2 or advance another clock here.
-	if not _constructed or _connection<0 or not ObjectClocks.natural(frame_value) or frame_value!=_frame or _phase not in ["receive","complete"] or not _clock_complete or not _transport_complete:return unavailable("Current native world snapshot phase/history is unavailable.")
+	if not _reveal_frame_ready(frame_value):return unavailable("Current native world snapshot phase/history is unavailable.")
 	var clock: Variant=_timers.get("world")
 	if not is_instance_valid(clock):return unavailable("Existing primary world timer is unavailable.")
 	var difference: Dictionary=clock.snapshot_difference()

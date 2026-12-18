@@ -30,6 +30,10 @@ var selection_contexts: Array=[]
 var selection_ports: Dictionary={}
 var phase_admission_cache_enabled:=false
 var phase_admissions: Dictionary={}
+var blocked_effect_owners: Dictionary = {}
+
+func _effect_owner_blocked(_actor: int) -> bool:
+	return false
 var competing_ports: Dictionary={}
 var compiled_snapshot:=OS.get_cmdline_user_args().has("--visual-snapshot=compiled") or OS.get_environment("NWN_VISUAL_SNAPSHOT")=="compiled"
 var compiled_snapshot_available:=ClassDB.class_exists("NwnParticleKernel") and ClassDB.class_has_method("NwnParticleKernel","visual_snapshot")
@@ -90,7 +94,7 @@ func receive(message: Dictionary) -> void:
 				else:
 					detach_competing(entry)
 					runtime.clock.stop(1)
-					select_actor(entry.actor,entry.privateToken)
+					_select_after_transition(entry, runtime)
 				break
 		"visual-cancel":
 			var id := int(message.effectId)
@@ -127,10 +131,29 @@ func _begin(entry: Dictionary) -> void:
 	if int(entry.privateToken)==0: phase_admissions.erase(int(entry.actor))
 	entry.binding = host(entry.actor,entry.privateToken)
 	runtime.configure(self, entry.id, entry.definition)
-	runtime.begin()
+	# 0x1407622c6 appends first. Ordinary blocked effects retain their
+	# unstarted state until the owner unblocks. Row 355 still begins.
+	var deferred: bool = entry.privateToken == 0 and not blocked_effect_owners.is_empty() \
+			and _effect_owner_blocked(entry.actor) and (int(runtime.state.visualF8) & 65535) != 355
+	if not deferred:
+		runtime.begin()
+		if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime): return
 	stats.started += 1
-	select_actor(entry.actor,entry.privateToken)
+	if not deferred:
+		_select_after_transition(entry, runtime)
+		if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime): return
 	_status(entry, "started")
+
+func _select_after_transition(entry: Dictionary, runtime) -> void:
+	# Both 0x140762309 (add) and 0x140762b7b (remove) read the *new*
+	# type after the phase callback. Other program types are untouched.
+	if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime): return
+	if not _type_scoped_phase_selection():
+		select_actor(entry.actor, entry.privateToken)
+		return
+	var began := SelectionTiming.begin()
+	_select_actor(entry.actor, entry.privateToken, _selection_type(runtime.state))
+	SelectionTiming.finish("effect_selection_total", began)
 
 func _index_effect(entry: Dictionary) -> void:
 	var actor:=int(entry.actor); var token:=int(entry.privateToken)
@@ -159,11 +182,42 @@ func _member_entries(actor: int,token: int,snapshot: bool=true) -> Array:
 	return members.duplicate() if snapshot else members
 func select_actor(actor: int,token: int = 0) -> void:
 	var began:=SelectionTiming.begin(); _select_actor(actor,token); SelectionTiming.finish("effect_selection_total",began)
+static func _needs_selection(candidates: Array, program_type: int) -> bool:
+	# 0x140761d90 visits this type twice. The candidate list already omits
+	# attached, ungated scope-zero rows. Only prove an idle result here.
+	# If any action or provider is possible, use the full ordered selector.
+	var winner: Variant = null
+	var priority := 255
+	var attached: Variant = null
+	for state in candidates:
+		if state.finishedF4 or (int(state.programType10d) & 255) != program_type: continue
+		var visual := int(state.visualF8) & 65535
+		if visual == 182 or (visual >= 242 and visual <= 244) or state.field110: return true
+		var scope := int(state.scope10c) & 255
+		if scope == 0:
+			if not state.attached114: return true
+			continue
+		if scope <= priority:
+			winner = state
+			priority = scope
+		if state.attached114:
+			if attached != null: return true
+			attached = state
+	if not is_same(winner, attached): return true
+	return winner != null and program_type == 4 and bool(winner.closedEc)
 func _select_actor(actor: int,token: int,program_type: int = -1) -> void:
+	# The owner +0x108 check at 0x140761d90 also applies to explicit refreshes.
+	if token == 0 and not blocked_effect_owners.is_empty() and _effect_owner_blocked(actor): return
 	var setup:=SelectionTiming.begin()
 	var snapshot: Variant=_selection_snapshot(actor,token) if compiled_snapshot else null
 	if program_type>=0 and phase_admission_cache_enabled and (snapshot==null or snapshot.is_empty()):
 		snapshot=_phase_admission(actor,token)
+		var candidates: Variant = snapshot.get("selection_candidates") if snapshot != null else null
+		if candidates != null and not _needs_selection(candidates, program_type):
+			if SelectionTiming.enabled:
+				SelectionTiming.count("count_effect_selection_settled", 1)
+				SelectionTiming.finish("effect_selection_setup", setup)
+			return
 	if snapshot!=null and snapshot.has("error"):
 		compiled_snapshot_failures+=1;push_error("Native visual snapshot failed: "+str(snapshot.error));SelectionTiming.finish("effect_selection_setup",setup);return
 	var prepared: bool=snapshot!=null and not snapshot.is_empty()
@@ -297,18 +351,48 @@ func detach_competing(current: Dictionary) -> void:
 func _type_scoped_phase_selection() -> bool:
 	return false
 
+enum DurationStep { DECLINED, PASSIVE, UPDATED, SETTLED }
+
+func _advance_bound_duration(_entry: Dictionary, _delta: float) -> int:
+	return DurationStep.DECLINED
+
+# Status publication can reenter. A contiguous run may only cross rows
+# whose last published status still matches every observable field.
+static func _duration_status_current(entry: Dictionary, state: Dictionary) -> bool:
+	var previous: Variant = entry.get("status_fields")
+	return previous != null and previous[0] == 2 and is_same(previous[1], state.finishedF4) \
+		and is_same(previous[2], state.closedEc) and is_same(previous[3], state.attached114)
+
+func _passive_followers(_entry: Dictionary, _ids: Array, _next: int, _delta: float) -> int:
+	return 0
+
 func _process(delta: float) -> void:
-	if closed:
-		return
+	if closed or entries.is_empty(): return
 	var profiling := SelectionTiming.enabled
 	var type_scoped := _type_scoped_phase_selection()
-	# Match the retained local presenter: active entries first, retiring entries
-	# second; select after each individual phase update, preserving list order.
-	for retiring in [false, true]:
-		for id in entries.keys():
-			if not entries.has(id): continue
-			var entry: Dictionary = entries[id]
-			if bool(entry.removed) != retiring: continue
+	var durations := type_scoped and phase_admission_cache_enabled and not compiled_snapshot and is_finite(delta) and delta >= 0.0
+	# 0x140767240 advances the retained list once, including cessation. Keep
+	# the old two-pass contract for custom presenters. Snapshot keys because
+	# lifecycle callbacks may remove entries while the list is being walked.
+	const STOCK_ORDER := [-1]
+	const PRESENTER_ORDER := [0, 1]
+	# A change made by a program inside the current owner's walk affects
+	# selection immediately, and its next list walk (0x140767246).
+	var block_at_entry := {}
+	var previous_owner := -1
+	var suppressed := false
+	for pass_index in STOCK_ORDER if type_scoped else PRESENTER_ORDER:
+		if entries.is_empty(): break
+		var ids := entries.keys()
+		var cursor := 0
+		while cursor < ids.size():
+			var id: int = ids[cursor]
+			cursor += 1
+			const MISSING := {}
+			var entry: Dictionary = entries.get(id, MISSING)
+			if entry.is_empty(): continue
+			var retiring := bool(entry.removed)
+			if pass_index >= 0 and retiring != (pass_index == 1): continue
 			var phase_started := SelectionTiming.begin() if profiling else 0
 			if entry.areaVisual:
 				_begin(entry)
@@ -325,41 +409,108 @@ func _process(delta: float) -> void:
 				if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
 				if entry.runtime.state.destroyed: _forget(id,"retired")
 				continue
-			if (entry.privateToken == 0 and client.removed_states.get(entry.actor, false)) or ((entry.privateToken != 0 or entry.runtime != null) and not _bound(entry)):
-				if profiling: SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
-				_forget(id, "retired")
-				continue
-			_begin(entry)
+			if type_scoped and entry.privateToken == 0:
+				if previous_owner != entry.actor:
+					previous_owner = entry.actor
+					# Remember false too. A callback can set the very first
+					# block while its owner's walk is already in progress.
+					if not block_at_entry.has(previous_owner):
+						block_at_entry[previous_owner] = not blocked_effect_owners.is_empty() and _effect_owner_blocked(previous_owner)
+					suppressed = block_at_entry[previous_owner]
+				if suppressed:
+					if entry.runtime == null and not entry.definition.is_empty(): _begin(entry)
+					continue
 			var runtime = entry.runtime
-			if runtime == null:
-				if profiling: SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
+			var duration: int = DurationStep.DECLINED
+			if durations and not retiring and not entry.transient and entry.privateToken == 0:
+				duration = _advance_bound_duration(entry, delta)
+			if duration == DurationStep.PASSIVE:
+				var followers := 0
+				var unchanged := _duration_status_current(entry, runtime.state)
+				if unchanged and cursor < ids.size():
+					followers = _passive_followers(entry, ids, cursor, delta)
+					cursor += followers
+				if profiling:
+					SelectionTiming.count("count_effect_passive_updates", 1 + followers)
+					SelectionTiming.count("count_effect_passive_followers", followers)
+					SelectionTiming.count("count_effect_phase_admission_reused", 1 + followers)
+					SelectionTiming.count("count_effect_selection_settled", 1 + followers)
+					SelectionTiming.finish("effect_passive_update_ms", phase_started)
+					phase_started = SelectionTiming.begin()
+				if not unchanged: _status(entry, "phase")
+				if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
 				continue
-			var current_host := host(entry.actor,entry.privateToken)
-			if entry.binding != current_host:
-				entry.binding = current_host
-				if runtime.state.attached114: runtime.attach_models()
-				stats.rebound += 1
-			runtime.refresh_bindings()
-			if profiling:
-				SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
-				phase_started = SelectionTiming.begin()
-			runtime.clock.advance(delta)
+			if duration == DurationStep.DECLINED:
+				if (entry.privateToken == 0 and client.removed_states.get(entry.actor, false)) or ((entry.privateToken != 0 or runtime != null) and not _bound(entry)):
+					if profiling: SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
+					_forget(id, "retired")
+					continue
+				if runtime == null:
+					_begin(entry)
+					if not is_same(entries.get(id), entry): continue
+					runtime = entry.runtime
+					if runtime == null:
+						if profiling: SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
+						continue
+				var current_host := host(entry.actor,entry.privateToken)
+				if entry.binding != current_host:
+					entry.binding = current_host
+					# 0x140763ce0..0x140763cf5 rebinds unfinished, placed effects.
+					# Losing the old host may already have cleared attached114.
+					if type_scoped and entry.privateToken == 0 and runtime is Runtime:
+						if current_host != null and not runtime.state.finishedF4 and runtime.state.updateProgramD8:
+							runtime.attach_models()
+						if is_instance_valid(runtime) and runtime._ordinary_phase_host_read and is_same(entries.get(id),entry):
+							runtime.manager.record_player_effect(id, "host-changed")
+					elif runtime.state.attached114: runtime.attach_models()
+					if not is_same(entries.get(id), entry) or not is_same(entry.runtime, runtime): continue
+					stats.rebound += 1
+				runtime.refresh_bindings()
+				if profiling:
+					SelectionTiming.finish("effect_visual_bindings_ms", phase_started)
+					phase_started = SelectionTiming.begin()
+				runtime.clock.advance(delta)
+			elif profiling:
+				SelectionTiming.count("count_effect_duration_steps", 1)
 			if profiling:
 				SelectionTiming.finish("effect_visual_clock_ms", phase_started)
 				if runtime.clock.last_native_quiet: SelectionTiming.count("count_effect_native_quiet_clocks",1)
+			if duration == DurationStep.SETTLED:
+				if profiling:
+					SelectionTiming.count("count_effect_selection_settled", 1)
+					SelectionTiming.count("count_effect_phase_admission_reused", 1)
+				if not _duration_status_current(entry, runtime.state): _status(entry, "phase")
+				continue
 			# Stock 767240 selects the current entry's type after its clock.
 			# If the clock replaced or retired this entry, keep the existing
 			# owner refresh and do not read state from the displaced runtime.
-			if type_scoped and is_instance_valid(runtime) and is_same(entries.get(id),entry) and is_same(entry.runtime,runtime):
+			if type_scoped and (not is_instance_valid(runtime) or not is_same(entries.get(id),entry) or not is_same(entry.runtime,runtime)):
+				# Cancellation can synchronously recycle this ID. The old owner
+				# can be refreshed but no further writes belong to its old entry.
+				select_actor(entry.actor,entry.privateToken)
+				continue
+			if type_scoped:
 				var selection_started := SelectionTiming.begin()
 				_select_actor(entry.actor,entry.privateToken,_selection_type(runtime.state))
 				SelectionTiming.finish("effect_selection_total",selection_started)
 			else:
 				select_actor(entry.actor,entry.privateToken)
+			if type_scoped and (not is_same(entries.get(id), entry) or not is_same(entry.runtime, runtime)): continue
 			if profiling: phase_started = SelectionTiming.begin()
 			_status(entry, "phase")
 			if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
-			if (entry.transient or retiring) and runtime.phase.is_retired():
+			if type_scoped and runtime is Runtime:
+				# 0x14096c5d0 is independent of the network reservation flags.
+				# 0x1407672e8 reselects only the current type, before unlinking.
+				if not is_same(entries.get(id), entry) or not is_same(entry.runtime, runtime): continue
+				if not runtime.phase.is_retired(): continue
+				if (int(runtime.state.durationFc) & 255) == 0:
+					detach_competing(entry)
+					if not is_same(entries.get(id), entry) or not is_same(entry.runtime, runtime): continue
+					_select_actor(entry.actor, entry.privateToken, _selection_type(runtime.state))
+				if is_same(entries.get(id), entry) and is_same(entry.runtime, runtime):
+					_forget(id, "retired")
+			elif (entry.transient or retiring) and runtime.phase.is_retired():
 				if entry.transient and runtime.state.durationFc == 0:
 					detach_competing(entry)
 					select_actor(entry.actor,entry.privateToken)

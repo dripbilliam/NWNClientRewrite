@@ -1,10 +1,15 @@
 extends Node
 signal control(command: Dictionary)
 const RenderThreadInfo=preload("res://systems/native_render/render_thread_info.gd")
+const FrameGap=preload("res://systems/native_render/frame_gap.gd")
 const SummaryJob=preload("res://systems/native_render/frame_summary_job.gd")
 const ProtocolLabels=preload("res://systems/native_render/protocol_profile_labels.gd")
 
 class ViewportTiming extends RefCounted:
+	# These are renderer list statistics. A depth prepass may reuse a list,
+	# and GPU timing may refer to an older frame. Never infer commands or
+	# subtract this sample from the all-viewport Performance monitors.
+	const LIST_SCOPE := "Profiled viewport, sampled asynchronously on the render thread. Visible, shadow and canvas are renderer list counters. Depth reuse and instancing can differ from executed commands. Counts and GPU timings may refer to different frames. Missing samples are omitted from viewport_* statistics."
 	var pending := false
 	var requested_at := 0
 	var generation := 0
@@ -23,14 +28,23 @@ class ViewportTiming extends RefCounted:
 		var sampled_at := Time.get_ticks_usec()
 		var cpu := RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid)
 		var gpu := RenderingServer.viewport_get_measured_render_time_gpu(viewport_rid)
-		_publish.call_deferred(request_generation, cpu, gpu, request_usec, sampled_at)
+		var counts := {
+			"viewport_visible_draws": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			"viewport_shadow_draws": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			"viewport_canvas_draws": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			"viewport_visible_primitives": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
+			"viewport_shadow_primitives": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
+			"viewport_canvas_primitives": RenderingServer.viewport_get_render_info(viewport_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_CANVAS, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
+		}
+		_publish.call_deferred(request_generation, cpu, gpu, request_usec, sampled_at, counts)
 
-	func _publish(request_generation: int, cpu: float, gpu: float, request_usec: int, sampled_at: int) -> void:
+	func _publish(request_generation: int, cpu: float, gpu: float, request_usec: int, sampled_at: int, counts: Dictionary = {}) -> void:
 		pending = false
 		if request_generation == generation:
 			latest = {"render_cpu_ms": cpu, "render_gpu_ms": gpu,
 				"render_sampler_queue_ms": (sampled_at - request_usec) / 1000.0,
 				"render_sampler_delivery_ms": (Time.get_ticks_usec() - sampled_at) / 1000.0}
+			latest.merge(counts)
 
 	func take() -> Dictionary:
 		var value := latest
@@ -278,6 +292,15 @@ func retain_hitch(row: Dictionary, interval_start: int, now: int, threshold_ms: 
 		"phases": phases_by_cost, "mode": mode, "control_serial": control_serial,
 		"context": hitch_context.call() if hitch_context.is_valid() else {},
 	}
+	if row.has("viewport_visible_draws"):
+		var viewport_lists := {}
+		for key: String in row:
+			if key.begins_with("viewport_"): viewport_lists[key] = row[key]
+		hitch.viewport_lists = viewport_lists
+	if render_submit_at > interval_start and physics_first_at > render_submit_at:
+		hitch.submit_to_physics = FrameGap.capture(render_submit_at,physics_first_at)
+		hitch.fps_limit = Engine.max_fps
+		hitch.post_draw_before_physics = render_post_draw_at >= render_submit_at and render_post_draw_at <= physics_first_at
 	# These spans include nested listener work. Keep the original names and frame phase.
 	if not registration.is_empty(): hitch.instance_registration = registration
 	var outgoing: Dictionary = {}
@@ -313,6 +336,8 @@ func collect(now: int) -> Dictionary:
 	row.unattributed_callback_ms=maxf(0.0,float(row.callback_envelope_ms)-accounted)
 	row.callback_overlap_ms=maxf(0.0,accounted-float(row.callback_envelope_ms))
 	row.outside_callback_ms=maxf(0.0,float(row.wall_ms)-float(row.callback_envelope_ms))
+	if render_submit_at > interval_start and physics_first_at > render_submit_at:
+		row.submit_to_physics_ms = (physics_first_at - render_submit_at) / 1000.0
 	row.profiler_record_ms=record_usec/1000.0
 	row.process_ms=Performance.get_monitor(Performance.TIME_PROCESS)*1000.0
 	row.physics_ms=Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0
@@ -380,7 +405,7 @@ func snapshot() -> Dictionary:
 	refresh_summary()
 	if not enabled: return {"enabled":false}
 	if worker_statistics and last_summary.is_empty(): return {"enabled":true,"frames":0,"metrics":{},"worst_frame":{},"pending":true,"summary_policy":"worker","mode":mode,"control_serial":control_serial,"hitches":hitch_snapshot()}
-	return last_summary.merged({"hitches":hitch_snapshot()})
+	return last_summary.merged({"hitches":hitch_snapshot(), "viewport_list_scope":ViewportTiming.LIST_SCOPE})
 func describe_summary(computed: Dictionary,policy: String,captured_at: int) -> Dictionary:
 	return {"enabled":true,"frames":computed.frames,"mode":mode,"control_serial":control_serial,"metrics":computed.metrics,"worst_frame":computed.worst_frame,"pending":false,"summary_policy":policy,"captured_at_ms":captured_at,"callback_owners":CALLBACKS,"pipeline_monitors":pipeline_monitors.keys(),"render_thread":render_thread_info.snapshot(),"scope":"Callback accounting covers instrumented main-thread owners, not complete engine internals. Child spans/self-time overlap. postdraw_ spans were recorded after the prior collection, belong to the next wall interval and may include asynchronous wall waits; never add them to callback CPU totals. Outside-callback time includes engine, rendering, physics, waits and scheduling; not an attribution to one of them. Pipeline counters are cumulative plus nonnegative per-frame deltas (first sample baseline zero); render counters are asynchronous. Worker summaries describe a completed captured window, not the current frame. Profiling has overhead; not clean FPS acceptance."}
 func poll_summary() -> void:

@@ -95,6 +95,12 @@ func _mesh()->void:
 			if is_instance_valid(body):
 				restores.append({"body":body,"parent":weakref(body.get_parent()) if body.get_parent()!=null else null,"transform":body.transform});body.reparent(target,true)
 func _finish_entity()->void:
+	if not skeletal:
+		# Only the rig's private copies are immutable. Parents and nodes stay live.
+		entry.authored_names.make_read_only()
+		for parts in entry.model_parts:
+			if parts is Array:parts.make_read_only()
+		entry.named_parts={}
 	if skeletal and entry.has_bounds:
 		var bounds: AABB=entry.conservative.grow(maxf(1.0,entry.conservative.size.length()))
 		for mesh in entry.gpu_meshes:mesh.custom_aabb=bounds

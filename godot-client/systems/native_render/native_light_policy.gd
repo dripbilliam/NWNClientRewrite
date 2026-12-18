@@ -26,7 +26,13 @@ static func clean_curve_value(field: String, value: Variant) -> float:
 static func requested() -> bool: return OS.get_cmdline_user_args().has("--native-lighting=enhanced")
 static func linear(value: float) -> float: return f(pow(f(value),GAMMA_EXPONENT)) if value>0 and value!=1 else f(value)
 static func linear_rgb(value: Array) -> Vector3: return Vector3(linear(value[0]),linear(value[1]),linear(value[2]))
-static func linear_color(value: Color) -> Vector3: return Vector3(linear(value.r),linear(value.g),linear(value.b))
+static func linear_color(value: Color) -> Vector3:
+	# A Color has already rounded its inputs to binary32. The result vector
+	# applies the same real_t rounding as f() to all three channels at once.
+	return Vector3(
+		pow(value.r, GAMMA_EXPONENT) if value.r > 0.0 and value.r != 1.0 else value.r,
+		pow(value.g, GAMMA_EXPONENT) if value.g > 0.0 and value.g != 1.0 else value.g,
+		pow(value.b, GAMMA_EXPONENT) if value.b > 0.0 and value.b != 1.0 else value.b)
 static func linear_vector(value: Vector3) -> Vector3: return Vector3(linear(value.x),linear(value.y),linear(value.z))
 static func point(properties: Dictionary,cutoff: float=DEFAULT_CURVE.x,at_range: float=DEFAULT_CURVE.y,maximum: float=DEFAULT_CURVE.z,fade: float=1.0) -> Dictionary:
 	var source: Array=properties.get("color",[1.0,1.0,1.0]); var color:=Vector3(source[0],source[1],source[2])

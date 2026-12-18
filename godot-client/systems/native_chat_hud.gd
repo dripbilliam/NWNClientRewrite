@@ -496,7 +496,12 @@ func append_history_row(row: Dictionary, index: int, first_character: int) -> in
 	return characters
 
 func edit_retained_history(row: Dictionary, affected_panes: int, append_panes: int, removed: Array, separate: bool) -> bool:
-	if row.is_empty() or row.get("reply") is Dictionary or not separate and affected_panes & 2:
+	if row.is_empty() or not separate and affected_panes & 2:
+		return false
+	# Appending after the final newline leaves every earlier character and
+	# portrait in place. Only trimming needs a one-row-to-one-paragraph map.
+	var append_only: bool = affected_panes == append_panes and removed[0].is_empty() and removed[1].is_empty()
+	if not append_only and row.get("reply") is Dictionary:
 		return false
 	var edits := []
 	for index in panes.size():
@@ -505,16 +510,18 @@ func edit_retained_history(row: Dictionary, affected_panes: int, append_panes: i
 		var pane: Dictionary = panes[index]
 		var label: RichTextLabel = pane.label
 		var starts: Dictionary = pane.row_starts
-		# Each supported row owns a single paragraph and closes all text styling.
-		if not pane.replies.is_empty() or label.get_paragraph_count() != starts.size() + 1 or not label.get_selected_text().is_empty():
+		if not append_only and (not pane.replies.is_empty() or label.get_paragraph_count() != starts.size() + 1):
+			return false
+		if not label.get_selected_text().is_empty():
 			return false
 		if removed[index].size() > 1 or starts.has(int(row.chat_sequence)):
 			return false
 		var characters := label.get_total_character_count()
 		var trim_index := -1
 		var removed_characters := 0
-		var keys := starts.keys()
+		var keys := []
 		if not removed[index].is_empty():
+			keys = starts.keys()
 			# Cache-preserving removal needs current paragraph lengths.
 			if not label.is_finished():
 				return false
@@ -548,7 +555,7 @@ func edit_retained_history(row: Dictionary, affected_panes: int, append_panes: i
 				return false
 		if append_panes & (1 << index):
 			append_history_row(row, index, characters)
-			if label.get_paragraph_count() != starts.size() + 1:
+			if not append_only and label.get_paragraph_count() != starts.size() + 1:
 				return false
 	return true
 

@@ -5,12 +5,22 @@ const Keys := preload("res://systems/native_render/clip_key_cache.gd")
 const PackedKeys := preload("res://systems/native_data/packed_animation_keys.gd")
 const Plan := preload("res://systems/native_data/model_control_plan.gd")
 const Runs := preload("res://systems/model_runs.gd")
+const LookRun := preload("res://systems/native_render/creature_look_run.gd")
 const NativeAnimation := preload("res://systems/model_native_animation.gd")
+const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
 const STORAGE := &"NwnModelPoseStorage"
 const RUN_FLAGS := 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 512
 const FIELD_OFFSETS := {"position": 16, "quaternion": 28, "scale": 44}
 const FIELD_WIDTHS := {"position": 3, "quaternion": 4, "scale": 1}
 const STORAGE_FIELDS := {16: 3, 28: 4, 44: 1}
+const BINDING_STRIDE := 48
+static var packed_binding_enabled := ClassDB.class_exists(STORAGE) and ClassDB.class_has_method(STORAGE, &"configure_body") \
+	and not OS.get_cmdline_user_args().has("--rig-body-binding=records")
+# Replay the pre-correction arithmetic for comparisons with frozen builds.
+static var inherited_run_scale := not OS.get_cmdline_user_args().has("--rig-inherited-scale=keys")
+static var packed_compiler_enabled := ClassDB.class_exists(&"NwnParticleKernel") \
+	and ClassDB.class_has_method(&"NwnParticleKernel", &"model_body_prepare") \
+	and not OS.get_cmdline_user_args().has("--rig-clip-compiler=records")
 const MAX_KEY_FLOATS := 65535
 const WEAPON_COMPLETIONS := ["doneattack01", "doneattack02"]
 const OVERLAY_FLAGS := 9
@@ -38,6 +48,13 @@ class OverlayDiagnostics extends RefCounted:
 	var serial := 0
 	var inline_cursor := 0
 
+# Per-run native spans and counters add overhead even to ordinary frame profiling.
+static var direct_body_enabled := not OS.get_cmdline_user_args().has("--rig-body-call=dispatch")
+static var body_profile_enabled := OS.get_cmdline_user_args().has("--rig-body-profile")
+static var batch_pose_enabled := (ClassDB.class_has_method(&"Node3D", &"nwn_try_apply_body_batch")
+	and not OS.get_cmdline_user_args().has("--rig-body-setters=separate"))
+static var combined_pose_enabled := (ClassDB.class_has_method(&"Node3D", &"nwn_try_apply_body_pose")
+	and not OS.get_cmdline_user_args().has("--rig-body-setters=separate"))
 static var _libraries: Array[WeakRef] = []
 
 var clip := ""
@@ -58,9 +75,18 @@ var replacement_weapon_completions: Array[String] = []
 
 var _library: ClipLibrary
 var _storage: RefCounted
+var _direct_body := false
+# A single, full-weight, cue-free loop has no live transition or event
+# metadata to search between wraps. Retain its public run clock and the
+# immutable plan only until the next change to the run list.
+static var retain_loop := not OS.get_cmdline_user_args().has("--rig-loop-plan=lookup")
+var _plain_run: Dictionary
+var _plain_plan: PackedByteArray
+var _plain_end := -1.0
+var _plain_scale := 1.0
 var _gob: Dictionary = {}
 var _providers: Dictionary = {}
-var _manual: Dictionary = {}
+var _apply_input: Dictionary = {}
 var _part_slots: Dictionary = {}
 var _weapon_callbacks := false
 var _overlay_diagnostics: OverlayDiagnostics
@@ -69,6 +95,7 @@ var _cue_depth := 0
 var _ending_named_run := false
 var _advancing := false
 var _closed := false
+var _look: LookRun
 
 func bind(asset: Dictionary, part_indices: Variant, nodes: Array, parents: Variant, manual_poses: Dictionary, weapon_callbacks: bool = false) -> bool:
 	if _closed or _storage != null:
@@ -87,8 +114,14 @@ func bind(asset: Dictionary, part_indices: Variant, nodes: Array, parents: Varia
 	var local_parents := PackedInt32Array()
 	var children: Array[Array] = []
 	var parts: Array[Dictionary] = []
+	var packed := packed_binding_enabled
+	var rows := PackedByteArray()
+	if packed and (part_indices.size() > 1000000 or rows.resize(BINDING_STRIDE * part_indices.size()) != OK):
+		return _reject("Creature body binding size is invalid.")
 	for slot in part_indices.size():
-		var rig_index := int(part_indices[slot])
+		if not part_indices[slot] is int:
+			return _reject("Creature body Part indices must be integers.")
+		var rig_index: int = part_indices[slot]
 		if rig_index < 0 or rig_index >= nodes.size() or slots.has(rig_index):
 			return _reject("Creature body Part indices are invalid or repeated.")
 		var node: Variant = nodes[rig_index]
@@ -98,15 +131,29 @@ func bind(asset: Dictionary, part_indices: Variant, nodes: Array, parents: Varia
 		var local_parent: int = slots.get(parent_index, -1)
 		if slot > 0 and local_parent < 0:
 			return _reject("Creature body playback requires one ordered, rooted hierarchy.")
-		if not _valid_pose(node.position, node.quaternion, node.scale):
+		var position: Vector3 = node.position
+		var rotation: Quaternion = node.quaternion
+		var part_scale: Vector3 = node.scale
+		if not _valid_pose(position, rotation, part_scale):
 			return _reject("Creature body playback cannot seed a non-finite or non-uniform Part pose.")
 
 		slots[rig_index] = slot
 		local_parents.append(local_parent)
+		if packed:
+			# The cold bind keeps only IDs and the same initial native pose
+			# bytes. The parent slot reconstructs the ordered child lists.
+			var row: int = slot * BINDING_STRIDE
+			rows.encode_u64(row, node.get_instance_id())
+			rows.encode_s32(row + 8, rig_index)
+			rows.encode_s32(row + 12, local_parent)
+			_encode_pose(rows, row, position, rotation, part_scale.x)
+			continue
 		children.append([])
 		if local_parent >= 0:
 			children[local_parent].append(slot)
-		var seed := _packed_pose(node.position, node.quaternion, node.scale.x)
+		var seed := PackedByteArray()
+		seed.resize(0x240)
+		_encode_pose(seed, 0, position, rotation, part_scale.x)
 		parts.append({
 			"id30": slot, "object": node, "view": seed, "fields": STORAGE_FIELDS,
 			"source": {"type": "dummy", "children": children[slot]},
@@ -114,16 +161,27 @@ func bind(asset: Dictionary, part_indices: Variant, nodes: Array, parents: Varia
 		})
 
 	var storage: RefCounted = ClassDB.instantiate(STORAGE)
-	var configured: Dictionary = storage.call(&"dispatch", 0, {
-		"parts": parts, "binding": part_indices, "root": 0, "emitter_fields": {}, "sparse_channels": true,
-	})
+	var configured: Dictionary
+	if packed:
+		configured = storage.call(&"configure_body", {"rows":rows, "manual":manual_poses,
+			"combined_pose":combined_pose_enabled, "body_batch":batch_pose_enabled})
+	else:
+		configured = storage.call(&"dispatch", 0, {
+			"parts":parts, "binding":part_indices if part_indices is Array else Array(part_indices),
+			"root":0, "emitter_fields":{}, "sparse_channels":true, "errors_only":true,
+			"combined_pose":combined_pose_enabled, "body_batch":batch_pose_enabled,
+		})
 	if configured.has("error"):
 		storage.call(&"dispatch", 8, {})
 		return _reject(str(configured.error))
 
 	_storage = storage
+	_direct_body = direct_body_enabled and storage.has_method(&"apply_body")
 	_part_slots = slots
-	_manual = manual_poses
+	_apply_input = {
+		"plan": null, "time": 0.0, "weight": 1.0, "scale": 1.0,
+		"manual": manual_poses, "scope": null, "profile": false,
+	}
 	_weapon_callbacks = weapon_callbacks
 	_library = _clip_library(asset, local_parents)
 	_gob = {"model68": _library.ready, "model80": null, "runsE0": [], "root90": null}
@@ -131,7 +189,7 @@ func bind(asset: Dictionary, part_indices: Variant, nodes: Array, parents: Varia
 		"findAnimation": _find_prepared_clip,
 		"createRun": func(_clip): return {},
 		"destroyRun": func(_run, _bytes): pass,
-		"animationScale": func(_asset, _clip): return 1.0,
+		"animationScale": _animation_scale,
 		"playbackScale": func(_owner): return 1.0,
 		"applyClip": _apply,
 		"animateEvents": _authored_events,
@@ -161,12 +219,28 @@ func prepare_clip(name: String) -> bool:
 		var reason := "Creature body clip %s: %s" % [key, result.error]
 		_library.rejected[key] = reason
 		return _reject(reason)
+	# Index the immutable clip's binary32 event times for empty-window checks.
+	# The original rows still define order, including coincident cues.
+	var event_times := PackedFloat32Array()
+	for event in source.get("events", []):
+		var at := Runs.f(event.time)
+		if is_finite(at):
+			event_times.append(at)
+	event_times.sort()
 	_library.ready[key] = {
-		"name": str(source.name), "length90": float(source.length), "transition94": float(source.get("transition", 0.0)),
+		"event_times": event_times, "body_scale": source.get("body_scale", 1.0) if inherited_run_scale else 1.0,
+		"name": str(source.name), "length90": Runs.f(source.length), "transition94": float(source.get("transition", 0.0)),
 		"events": source.get("events", []), "plan": result.get("plan"),
 	}
 	failure = ""
 	return true
+
+# Only an immutable clip compiler rejection can be remembered across a
+# switch to AnimationPlayer. A dead owner or a failed bind has no such key.
+func rejected_prepared_clip(name: String) -> bool:
+	if _closed or failed or _library == null or failure.is_empty():
+		return false
+	return _library.rejected.get(Runs.lower(name), "") == failure
 
 # The sink belongs to this physical Gob and can replace/stop its runs while
 # handling a cue. A false result means the original Gob has been retired.
@@ -267,23 +341,131 @@ func take_overlay_events() -> Array[Dictionary]:
 	_overlay_diagnostics.events = []
 	return batch
 
+func begin_look(rig_index: int, actor: Node3D, head: Node3D, target: Node3D,
+		aim: Node3D, arcs: Vector2, radius: float) -> bool:
+	if not _can_change_runs() or not _part_slots.has(rig_index) or actor == target:
+		return false
+	if not LookRun.live(actor) or not LookRun.live(head) or not LookRun.live(target) or not LookRun.live(aim):
+		return false
+	var runs: Array = _gob.runsE0
+	# Begin replaces the previous private run only if both physical Parts
+	# resolved. Reuse its allocation for an identical request already at the
+	# front. Control resets the two keys and clock on every admitted tick.
+	if _look != null:
+		if not _look.ending and _look.target == target and _look.aim == aim and _look.head == head \
+				and _look.source == actor and not runs.is_empty() and is_same(runs[0], _look.run):
+			_look.distance = radius
+			_look.limits = arcs
+			return true
+		Runs.remove(runs, _look.run)
+	_look = LookRun.new(_part_slots[rig_index], _apply_input.manual, actor, head, target, aim, arcs, radius)
+	runs.push_front(_look.run)
+	_update_clock()
+	return true
+
+func end_look() -> void:
+	if _look != null:
+		_look.ending = true
+
+func _control_look() -> void:
+	# Gob::Animate 14004dbd0 checks IsActive before the ordinary Done
+	# dispatch. A completed private clip never emits a named event.
+	if _look.run.done24 == 0:
+		var error := _look.control(_storage)
+		if not error.is_empty():
+			_fail(error)
+			return
+	if _look.run.done24 != 0:
+		Runs.remove(_gob.runsE0, _look.run)
+		_look = null
+		_update_clock()
+
 func advance(delta: float) -> void:
-	if _closed or failed or not active or _advancing or not is_finite(Runs.f(delta)) or delta < 0.0:
+	if _closed or failed or not active or _advancing or delta < 0.0:
+		return
+	var step := Runs.f(delta)
+	if not is_finite(step):
 		return
 	_advancing = true
+	if _look != null:
+		_control_look()
+		if not active:
+			_advancing = false
+			return
 	if _overlay_diagnostics != null and _cue_sink.is_valid():
 		_overlay_diagnostics.inline_cursor = 0
-	Runs.advance(_gob, delta, _providers)
+	var old_window := authored_window
+	var steady := _advance_steady_loop(step)
+	if not steady:
+		Runs.advance(_gob, step, _providers)
 	_advancing = false
 	if _closed:
 		_release()
-	else:
+	elif not steady or failed or authored_window != old_window:
+		# An inline cue can replace or cancel the current run.
 		_update_clock()
+
+func _advance_steady_loop(step: float) -> bool:
+	if _plain_end >= 0.0 and not (body_profile_enabled and FrameProfile.enabled):
+		var last: float = _plain_run.time14
+		var next := Runs.f(last + step)
+		if next > _plain_end or next < 0.0: return false
+		_plain_run.previous10 = last
+		_plain_run.time14 = next
+		var error: String = _storage.call(&"apply_body", _plain_plan, next, 1.0, _plain_scale, _apply_input.manual)
+		if not _closed:
+			if error.is_empty(): time = next
+			else: _fail(error)
+		return true
+	# One steady base and an optional private, freshly keyed look run.
+	# Leave transitions, wraps and competing overlays to Runs.advance.
+	var runs: Array = _gob.runsE0
+	var base := 0
+	if runs.size() != 1:
+		if runs.size() != 2 or _look == null or _look.ending or step > LookRun.DURATION \
+				or not is_same(runs[0], _look.run):
+			return false
+		base = 1
+	var run: Dictionary = runs[base]
+	if int(run.flagsC) & ~2 or run.weight18 != 1.0:
+		return false
+	var source: Dictionary = run.clip0
+	var previous: float = run.time14
+	var rate: float = run.speed8
+	# The stored clock and rate are already binary32. Round product and sum separately.
+	var current := Runs.f(previous + (step if rate == 1.0 else Runs.f(rate * step)))
+	if current < 0.0 or current > source.length90:
+		return false
+	var reverse := int(rate < 0.0)
+	if base == 1 and not source.events.is_empty():
+		# When an inline cue can reorder runs, execute both through the
+		# general walker. It rereads the queue after callback dispatch.
+		var cues: PackedFloat32Array = source.event_times
+		var next := cues.bsearch(previous, reverse != 0) - reverse
+		if next >= 0 and next < cues.size() and (cues[next] >= current if reverse else cues[next] <= current):
+			return false
+	run.previous10 = previous
+	run.time14 = current
+	_apply(source, previous, current, 1.0, run.scale20, null, reverse)
+	if _closed or failed:
+		return true
+	time = current
+	if base == 1:
+		_look.run.time14 = step
+		_apply(_look.clip, 0.0, step, 1.0, 1.0, null, 0)
+	elif not source.events.is_empty():
+		# Search (previous, current] forward or [current, previous) backward.
+		var times: PackedFloat32Array = source.event_times
+		var index := times.bsearch(previous, reverse != 0) - reverse
+		if index >= 0 and index < times.size() and (times[index] >= current if reverse else times[index] <= current):
+			_authored_events(source, previous, current, reverse)
+	return true
 
 func cancel() -> void:
 	if _closed or _storage == null or (_advancing and _cue_depth == 0):
 		return
 	Runs.play(_gob, null, 1.0, 0, 0.0, _providers)
+	_look = null
 	events.clear()
 	if _cue_depth == 0:
 		_clear_overlay_diagnostics()
@@ -312,6 +494,13 @@ func seed_manual(rig_index: int, position: Vector3, rotation: Quaternion, part_s
 		})
 		if result.has("error"):
 			_fail(str(result.error))
+			return false
+	return true
+
+func has_only_overlay(name: String) -> bool:
+	if not overlay_active: return false
+	for run: Dictionary in _gob.runsE0:
+		if (int(run.flagsC) & 8) != 0 and run.clip0.name != name and (_look == null or not is_same(run, _look.run)):
 			return false
 	return true
 
@@ -346,10 +535,12 @@ func close() -> void:
 		_release()
 
 func _release() -> void:
+	_forget_plain_run()
+	_look = null
 	_gob.clear()
 	_providers.clear()
 	_cue_sink = Callable()
-	_manual = {}
+	_apply_input.clear()
 	_library = null
 	_storage = null
 	_part_slots.clear()
@@ -358,7 +549,15 @@ func _release() -> void:
 	lifecycle_events.clear()
 	replacement_weapon_completions.clear()
 
+func _forget_plain_run() -> void:
+	if _plain_end < 0.0: return
+	_plain_end = -1.0
+	_plain_scale = 1.0
+	_plain_run = {}
+	_plain_plan = PackedByteArray()
+
 func _update_clock() -> void:
+	_forget_plain_run()
 	var runs: Array = _gob.runsE0
 	active = not failed and not runs.is_empty()
 	base_active = false
@@ -368,11 +567,22 @@ func _update_clock() -> void:
 	var current: Dictionary = runs[0]
 	if (int(current.flagsC) & 40) == 0:
 		_read_base_clock(current)
+		if retain_loop and _direct_body and runs.size() == 1 and _look == null \
+				and (int(current.flagsC) & ~2) == 0 and current.weight18 == 1.0 \
+				and speed == 1.0:
+			var source: Dictionary = current.clip0
+			if source.events.is_empty() and source.plan != null and source.length90 > 0.0:
+				_plain_run = current
+				_plain_plan = source.plan.blob
+				_plain_scale = current.scale20
+				_plain_end = source.length90
 		return
 	for run: Dictionary in runs:
 		var flags := int(run.flagsC)
 		if (flags & 8) != 0:
-			overlay_active = true
+			# Only authored overlays affect attack and leg placement gates.
+			if _look == null or not is_same(run, _look.run):
+				overlay_active = true
 		elif not base_active and (flags & 40) == 0:
 			_read_base_clock(run)
 
@@ -382,6 +592,13 @@ func _read_base_clock(run: Dictionary) -> void:
 	time = float(run.time14)
 	speed = float(run.speed8)
 	loop = (int(run.flagsC) & 1) == 0
+
+func _animation_scale(available: Dictionary, selected: Variant) -> float:
+	# Reusing "current" can remove the base from runs before the name
+	# lookup. Its clock still names the resolved clip until the new start.
+	if selected == null:
+		selected = available.get(Runs.lower(clip), {})
+	return selected.get("body_scale", 1.0)
 
 func _find_prepared_clip(available: Dictionary, name: String) -> Variant:
 	return available.get(Runs.lower(name))
@@ -448,14 +665,58 @@ func _record_authored_overlay(name: String, key: String, run_id: int, event_inde
 		"run": run_id, "event_index": event_index})
 
 func _apply(source: Dictionary, _previous: float, phase: float, weight: float, position_scale: float, _motion: Variant, _reverse: int) -> void:
-	if _closed or failed or source.plan == null:
+	if _closed or failed:
 		return
-	var result: Dictionary = _storage.call(&"dispatch", 1, {
-		"plan": source.plan.blob, "time": phase, "weight": weight, "scale": position_scale,
-		"manual": _manual, "scope": null, "profile": false,
-	})
+	if source.plan == null:
+		if _look != null and is_same(source, _look.clip):
+			var profile_look := body_profile_enabled and FrameProfile.enabled
+			var applied := _look.apply(_storage, phase, weight, profile_look)
+			if applied.has("error") and not _closed:
+				_fail(str(applied.error))
+			elif profile_look and FrameProfile.enabled:
+				_record_body_profile(applied)
+		return
+	# Keep the full dispatch for optional profiling and older kernels.
+	# The direct method uses the same live manual dictionary and can close
+	# this owner synchronously when a Part setter emits a notification.
+	if _direct_body and not (body_profile_enabled and FrameProfile.enabled):
+		var error: String = _storage.call(&"apply_body", source.plan.blob, phase, weight, position_scale, _apply_input.manual)
+		if not error.is_empty() and not _closed:
+			_fail(error)
+		return
+	# advance() prevents nested ticks. Reuse the private input, retaining
+	# the live manual pose dictionary and releasing each plan after dispatch.
+	_apply_input.plan = source.plan.blob
+	_apply_input.time = phase
+	_apply_input.weight = weight
+	_apply_input.scale = position_scale
+	var detailed := body_profile_enabled and FrameProfile.enabled
+	if detailed: _apply_input.profile = true
+	var result: Dictionary = _storage.call(&"dispatch", 1, _apply_input)
+	_apply_input.plan = null
+	if detailed:
+		# A synchronous pose notification can turn off profiling. Always
+		# restore the reused input, even after cancellation or an error.
+		_apply_input.profile = false
+		if body_profile_enabled and FrameProfile.enabled and not result.has("error"):
+			_record_body_profile(result)
 	if result.has("error") and not _closed:
 		_fail(str(result.error))
+
+static func _record_body_profile(result: Dictionary) -> void:
+	# Each run can publish before its own cue. The native spans include
+	# input/override setup, plan binding + evaluation, and scene publication
+	# respectively. Empty control visits are a subset of all control visits.
+	const FIELDS := ["manual_ms", "evaluate_ms", "publish_ms", "controls", "empty_controls"]
+	if not result.has_all(FIELDS):
+		FrameProfile.count("count_actor_animation_body_profile_unavailable", 1)
+		return
+	FrameProfile.record("actor_animation_body_manual_ms", result.manual_ms)
+	FrameProfile.record("actor_animation_body_evaluate_ms", result.evaluate_ms)
+	FrameProfile.record("actor_animation_body_publish_ms", result.publish_ms)
+	FrameProfile.count("count_actor_animation_body_applications", 1)
+	FrameProfile.count("count_actor_animation_body_controls", result.controls)
+	FrameProfile.count("count_actor_animation_body_empty_controls", result.empty_controls)
 
 func _reject(reason: String) -> bool:
 	if not failed:
@@ -486,18 +747,15 @@ static func _valid_pose(position: Vector3, rotation: Quaternion, part_scale: Vec
 	return position.is_finite() and rotation.is_finite() and rotation.length_squared() > 0.0 \
 		and part_scale.is_finite() and part_scale.is_equal_approx(Vector3.ONE * part_scale.x)
 
-static func _packed_pose(position: Vector3, rotation: Quaternion, part_scale: float) -> PackedByteArray:
-	var view := PackedByteArray()
-	view.resize(0x240)
-	view.encode_float(16, position.x)
-	view.encode_float(20, -position.z)
-	view.encode_float(24, position.y)
-	view.encode_float(28, rotation.w)
-	view.encode_float(32, rotation.x)
-	view.encode_float(36, -rotation.z)
-	view.encode_float(40, rotation.y)
-	view.encode_float(44, part_scale)
-	return view
+static func _encode_pose(view: PackedByteArray, offset: int, position: Vector3, rotation: Quaternion, part_scale: float) -> void:
+	view.encode_float(offset + 16, position.x)
+	view.encode_float(offset + 20, -position.z)
+	view.encode_float(offset + 24, position.y)
+	view.encode_float(offset + 28, rotation.w)
+	view.encode_float(offset + 32, rotation.x)
+	view.encode_float(offset + 36, -rotation.z)
+	view.encode_float(offset + 40, rotation.y)
+	view.encode_float(offset + 44, part_scale)
 
 static func _clip_library(asset: Dictionary, parents: PackedInt32Array) -> ClipLibrary:
 	for index in range(_libraries.size() - 1, -1, -1):
@@ -516,6 +774,35 @@ static func _compile(clip: Dictionary, parents: PackedInt32Array) -> Dictionary:
 	if not clip.get("meshTracks", []).is_empty() or not clip.get("emitterTracks", []).is_empty():
 		return {"error": "Animated mesh and emitter controls require their original playback owners."}
 
+	# The player retains baked position_scale. The body owner has original
+	# key pools and scales the interpolated vector in GetVectorValue order.
+	var tracks: Array = clip.tracks
+	if inherited_run_scale and clip.has("body_scale"):
+		if not _valid_duration(clip.body_scale):
+			return {"error": "Invalid inherited position scale."}
+		var copied := false
+		for i in tracks.size():
+			var track: Dictionary = tracks[i]
+			if track.get("property") != "position": continue
+			if not track.get("native_keys") is Dictionary:
+				return {"error": "Inherited positions require original keys."}
+			if track.get("position_scale", 1.0) == 1.0: continue
+			if not copied:
+				tracks = tracks.duplicate()
+				copied = true
+			tracks[i] = track.duplicate()
+			tracks[i].position_scale = 1.0
+
+	# Binary body keys are already typed. Build the same immutable, routed
+	# plan directly and leave every other format to the general compiler.
+	if packed_compiler_enabled and not tracks.is_empty():
+		var direct: Dictionary = ClassDB.class_call_static(&"NwnParticleKernel", &"model_body_prepare", {
+			"parents":parents.to_byte_array(), "tracks":tracks,
+			"basis":PackedKeys.CLIENT_BASIS, "inverse":PackedKeys._inverse_client_basis,
+		})
+		if direct.has("plan"):
+			return {"plan":Plan.from_body(direct).value}
+
 	var hierarchy: Array[Dictionary] = []
 	for index in parents.size():
 		hierarchy.append({
@@ -523,7 +810,7 @@ static func _compile(clip: Dictionary, parents: PackedInt32Array) -> Dictionary:
 			"values88": PackedFloat32Array(), "valueCount90": 0, "children68": [], "childCount70": 0,
 		})
 	var seen: Dictionary = {}
-	for track: Dictionary in clip.tracks:
+	for track: Dictionary in tracks:
 		var part := int(track.get("part", -1))
 		var property := str(track.get("property", ""))
 		if part < 0 or part >= hierarchy.size() or not FIELD_OFFSETS.has(property):

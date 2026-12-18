@@ -4,6 +4,8 @@ const ProjectionLight = preload("res://systems/native_render/model_point_light.g
 const MeshSource = preload("res://systems/native_render/visibility/mesh_provenance.gd")
 const ShadowSource = preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const EffectMaterial = preload("res://systems/native_render/native_model_material.gd")
+const EffectTransform = preload("res://systems/native_data/effect_transform.gd")
+var _effect_transform: EffectTransform
 const RELOAD_MATERIAL_FIELDS := ["diffuse", "ambient", "textures", "material_bitmap"]
 const RELOAD_ASCII_MATERIAL_FIELDS := ["diffuse", "ambient", "bitmap"]
 const RELOAD_GEOMETRY_FIELDS := ["vertices", "normals", "uv", "native_upload", "native_draw_buffers",
@@ -165,7 +167,16 @@ static func _same_except(old: Dictionary, next: Dictionary, excluded: Array) -> 
 		b.erase(field)
 	return a == b
 
+func configure_effect_transform(channels: Array, world_timer: Variant) -> void:
+	_effect_transform = EffectTransform.new(channels, scale, world_timer)
+
+func _publish_adjusted_pose() -> void:
+	var inherited := anchor_node.global_basis.get_scale() if anchor_inherit_scale else Vector3.ONE
+	var pose := _effect_transform.pose(anchor_node.global_position, inherited)
+	if pose.is_finite(): global_transform = pose
+
 func play_effect_clip(clip: Variant,speed: float,flags: int,time: float) -> bool:
+	if _effect_transform != null: speed *= _effect_transform.sample(9)
 	return installed and not retired and rigs.play_native(0,0,clip,speed,flags,time)
 func clip_length(clip: String) -> float:
 	for row in bundle_data.get("value",{}).get("rig_asset",{}).get("clips",[]):
@@ -231,7 +242,13 @@ func attach_to(target: Node3D,flags: int=0,inherit_scale: bool=false) -> bool:
 	anchor_node=target; anchor_flags=flags; anchor_scale=scale; anchor_inherit_scale=inherit_scale
 	binding_valid=false
 	set_meta("native_light_anchor",weakref(target))
-	global_transform=Transform3D(Basis(target.global_basis.orthonormalized().get_rotation_quaternion()).scaled(anchor_scale*(target.global_basis.get_scale() if anchor_inherit_scale else Vector3.ONE)),target.global_position)
+	var raw := Basis(target.global_basis.orthonormalized().get_rotation_quaternion())
+	if _effect_transform != null:
+		anchor_scale = _effect_transform.base_scale
+		_effect_transform.orientation = raw
+		_publish_adjusted_pose()
+	else:
+		global_transform=Transform3D(raw.scaled(anchor_scale*(target.global_basis.get_scale() if anchor_inherit_scale else Vector3.ONE)),target.global_position)
 	if reuse_binding_inputs:set_process(true)
 	return true
 func detach() -> void:
@@ -260,6 +277,13 @@ func stock_shadow_gob_pose() -> Dictionary:
 func _process(_delta: float) -> void:
 	if not is_instance_valid(anchor_node):
 		if reuse_binding_inputs:binding_valid=false;set_process(false)
+		return
+	if _effect_transform != null:
+		# In mode 3 the Gob retains its original raw orientation. Feeding
+		# the previous adjusted basis back in would accumulate rotation.
+		if anchor_flags == 0:
+			_effect_transform.orientation = Basis(anchor_node.global_basis.orthonormalized().get_rotation_quaternion())
+		_publish_adjusted_pose()
 		return
 	var source_transform:=anchor_node.global_transform
 	# Mode3 intentionally consumes this model's rotation each update. Retain its

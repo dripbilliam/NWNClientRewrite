@@ -45,6 +45,13 @@ var transition_targets
 var hud
 var world_input
 var gameplay_ui
+var _look_selector_id := 0
+var _look_controlled := -1
+var _look_hovered := -1
+var _look_speaker := -1
+var _look_speaking: Array = []
+var _look_speech_marks: Dictionary = {}
+var _look_speech_epoch := 0
 const StockMovementSequence = preload("res://systems/native_data/stock_movement_sequence.gd")
 const MovementMotion = preload("res://systems/network_motion.gd")
 const MovementPreview = preload("res://systems/native_data/drive_preview.gd")
@@ -288,6 +295,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 		"input":
 			world_input=InputOwner.new();host.add_child(world_input);world_input.configure(registry,camera,hud);world_input.camera_controller=controller;world_input.action=world_action
 			world_input.left_click_exclusion=pointer_click_excluded_actor
+			world_input.ground_miss=project_missed_ground_click
 			var hover=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover);hover.configure(world,registry);world_input.hover_presentation=hover.select
 			world_input.extra_pointer_block=func(point):return native_snapshot_transition_waiting() or gameplay_ui.blocks_pointer(point)
 			world_input.context_action=gameplay_ui.desktop.open_radial;world_input.cursor_action=gameplay_ui.mouse_cursor.world_pointer
@@ -338,6 +346,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 		"wind_voice":
 			if is_instance_valid(world.point_wind):world.point_wind.set_area(data.area.get("fields",{}))
 			if data.get("ui",{}).has("players"):world.effects.creature_voices.set_players(data.ui.players)
+			_sync_creature_look(true)
 			_native_entry_next(state,"targets")
 		"targets":
 			if transition_targets.receive(data.objects,data.get("removedObjectIds",[]),false):hud.queue_refresh_entities()
@@ -738,6 +747,7 @@ func receive(message: Dictionary) -> void:
 				FrameProfile.finish("transition_registry_hud_ms",transition_began);transition_began=FrameProfile.begin()
 				world_input=InputOwner.new(); host.add_child(world_input); world_input.configure(registry,camera,hud); world_input.camera_controller=controller; world_input.action=world_action
 				world_input.left_click_exclusion=pointer_click_excluded_actor
+				world_input.ground_miss=project_missed_ground_click
 				var hover_presentation=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover_presentation);hover_presentation.configure(world,registry);world_input.hover_presentation=hover_presentation.select
 				world_input.extra_pointer_block=gameplay_ui.blocks_pointer; world_input.context_action=gameplay_ui.desktop.open_radial
 				world_input.cursor_action=gameplay_ui.mouse_cursor.world_pointer
@@ -790,6 +800,7 @@ func receive(message: Dictionary) -> void:
 			var post_began:=FrameProfile.begin()
 			if is_instance_valid(world.point_wind): world.point_wind.set_area(data.area.get("fields",{}))
 			if data.get("ui",{}).has("players"): world.effects.creature_voices.set_players(data.ui.players)
+			_sync_creature_look(true)
 			FrameProfile.finish("snapshot_wind_voice_ms",post_began)
 			creation_trace("snapshot:transition-targets-before")
 			post_began=FrameProfile.begin()
@@ -864,6 +875,84 @@ func receive_ui_protocol(message: Dictionary) -> void:
 		if payload.get("kind") == "dialog-close" and message.get("wireDialogClose") == true:
 			payload = payload.merged({"wireDialogClose": true})
 		gameplay_ui.receive(payload,int(message.generation),message.get("connection") if native_text_connection()!=null else null)
+		if payload.get("kind") in ["dialog-entry", "dialog-close"]:
+			_sync_creature_look()
+
+func _sync_creature_look(received_snapshot: bool = false) -> void:
+	# Use the UI's admitted generation and current conversation, including
+	# local closes. Standalone scene probes can have no live world or UI.
+	if not is_instance_valid(world) or not is_instance_valid(gameplay_ui): return
+	var selector: Variant = world.get(&"look_targets")
+	if not is_instance_valid(selector) or not is_instance_valid(gameplay_ui.desktop): return
+	if gameplay_ui.generation != world.generation or gameplay_ui.area_id != world.area_id: return
+	var selector_id: int = selector.get_instance_id()
+	var fresh := selector_id != _look_selector_id
+	_look_selector_id = selector_id
+	# The selector caches only object IDs and DM bits. Avoid retaining UI
+	# records or scanning the roster on frames with no world snapshot.
+	if fresh or received_snapshot:
+		var header: Dictionary = gameplay_ui.desktop.state
+		var rows: Variant = header.get("players")
+		var known: bool = rows is Array and header.get("playerRosterKnown") == true
+		selector.set_roster(rows if known else [], known)
+	var controlled: int = world.controlled_id
+	var hovered: int = world_input.presented_hover if is_instance_valid(world_input) else -1
+	var dialog = gameplay_ui.conversation
+	var speaker: int = dialog.speaker_id if is_instance_valid(dialog) and dialog.opened else -1
+	if fresh or controlled != _look_controlled or hovered != _look_hovered or speaker != _look_speaker:
+		_look_controlled = controlled
+		_look_hovered = hovered
+		_look_speaker = speaker
+		selector.set_focus(controlled, hovered, speaker)
+	_sync_look_speech(selector, fresh)
+
+func _sync_look_speech(selector: RefCounted, fresh: bool) -> void:
+	# 14077eb6f writes actor +e0 on publication. 140767119..123 clears
+	# it against the caption clock, independently of screen projection.
+	var overhead = gameplay_ui.get(&"overhead")
+	if not is_instance_valid(overhead) or overhead.closed or overhead.state.speakers.is_empty():
+		if not _look_speaking.is_empty():
+			_look_speaking.clear()
+			_look_speech_marks.clear()
+			selector.set_speaking(_look_speaking)
+		return
+	var connection: Variant = native_text_connection()
+	var count := 0
+	var last := -1
+	var changed := fresh
+	_look_speech_epoch += 1
+	var speakers: Dictionary = overhead.state.speakers
+	for id in speakers:
+		var entry: Dictionary = speakers[id]
+		if not entry.sourceBound or entry.popup.timedFlag == 0 or not entry.popup.remaining > 0.0:
+			continue
+		var scope: Array = entry.scope
+		if connection == null or scope[0] != connection or scope[1] != world.generation or scope[2] != world.area_id:
+			continue
+		if not world.desired.has(id): continue
+		var source: Dictionary = world.desired[id].object
+		var witness: Array = entry.witness
+		if witness[0] != id or witness[1] != source.get("nativeLifetime") or witness[2] != source.get("clientKnownLifetime") \
+				or source.get("areaId") != world.area_id or source.get("destroyed", false) or source.get("replicationRemoved", false):
+			continue
+		changed = changed or not _look_speech_marks.has(id)
+		_look_speech_marks[id] = _look_speech_epoch
+		count += 1
+		last = id
+	if not changed and count == _look_speaking.size(): return
+	for id in _look_speaking:
+		if _look_speech_marks[id] != _look_speech_epoch: _look_speech_marks.erase(id)
+	_look_speaking.clear()
+	if count == 1:
+		_look_speaking.append(last)
+	elif count > 1:
+		# Use received area order for ties. Only walk the area when multiple
+		# speakers become active or their membership changes.
+		for id in world.desired:
+			if _look_speech_marks.has(id):
+				_look_speaking.append(id)
+				if _look_speaking.size() == count: break
+	selector.set_speaking(_look_speaking)
 
 func configure_area_environment() -> void:
 	environment=AreaEnvironment.new()
@@ -1156,6 +1245,7 @@ func _profile_tick() -> void:
 	native_clock_post_receive()
 	FrameProfile.finish("root_post_receive_ms", phase_began)
 	if closing or not is_instance_valid(world) or native_snapshot_transition_waiting(): return
+	_sync_creature_look()
 	phase_began = FrameProfile.begin()
 	var now:=Time.get_ticks_usec()
 	if previous>0:
@@ -1510,7 +1600,36 @@ func sync_stock_group_selection() -> bool:
 func toggle_stock_group_member(id: int) -> bool:
 	return sync_stock_group_selection() and stock_group_selection.toggle(id)
 
+static func missed_ground_hit(origin: Vector3, direction: Vector3, height: float) -> Dictionary:
+	# PerformLButtonDownAction 0x1406f0509–0x1406f058f. On a scene miss,
+	# project onto the controlled actor's native Z plane (Godot Y).
+	if not origin.is_finite() or not direction.is_finite() or not is_finite(height) or direction.y >= 0.0: return {}
+	var distance := MovementMotion.f(MovementMotion.f(height-origin.y)/direction.y)
+	if not is_finite(distance) or distance <= 0.0: return {}
+	var point := origin + direction * distance
+	if not point.is_finite() or point.length() < 0.0001: return {}
+	return {"id":-1,"position":point,"projected_miss":true}
+
+func project_missed_ground_click(screen: Vector2) -> Dictionary:
+	if not is_instance_valid(camera) or not is_instance_valid(world) or not world.ready_for_control(): return {}
+	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) and not gameplay_ui.desktop.target.is_empty(): return {}
+	var state: Dictionary = world.motion.objects.get(world.controlled_id,{})
+	if not state.get("render") is Vector3: return {}
+	if not walkmesh_registered or not is_instance_valid(world.surface): return {}
+	if not camera.is_inside_tree() or not camera.get_viewport().get_visible_rect().has_point(screen): return {}
+	var pixel := Vector2(Vector2i(screen))
+	var hit := missed_ground_hit(camera.project_ray_origin(pixel),camera.project_ray_normal(pixel),state.render.z)
+	if hit.is_empty(): return {}
+	# Never turn a miss beyond the area into a fabricated destination.
+	var area: Dictionary = world.surface.definition
+	var point: Vector3 = hit.position
+	if point.x < 0.0 or point.x > 10.0*int(area.get("width",0)) or point.z > 0.0 or -point.z > 10.0*int(area.get("height",0)): return {}
+	return hit
+
 func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> bool:
+	# 0x1406f058f clears R15D on a miss. It is the gui_walkto argument for
+	# both the group and ordinary paths (0x1406f0ccd, 0x1406f0cee).
+	var show_marker := not bool(hit.get("projected_miss",false))
 	if hit.get("shift_pressed",false) and sync_stock_group_selection() and stock_group_selection.has_members():
 		command.kind = "walk-group"
 		command.selectionIds = stock_group_selection.raw_ids()
@@ -1519,13 +1638,15 @@ func dispatch_pointer_waypoint(command: Dictionary, hit: Dictionary) -> bool:
 		if not stamp_stock_movement(command): return false
 		report.pointer_commands = int(report.get("pointer_commands",0)) + 1
 		send(command)
-		if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+		if show_marker and is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
 		return true
-	return dispatch_ground_waypoint(command)
+	return dispatch_ground_waypoint(command,show_marker)
 
-func dispatch_ground_waypoint(command: Dictionary) -> bool:
+func dispatch_ground_waypoint(command: Dictionary, show_marker: bool = true) -> bool:
 	var point: Vector3 = MovementMotion.vector(command.position)
-	if is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
+	# Stock 0x1406f36c6 displays real ground hits before duplicate and
+	# clearance checks. A marker alone does not confirm a sent waypoint.
+	if show_marker and is_instance_valid(world.targeting_feedback): world.targeting_feedback.begin_walk(command.position)
 	if duplicate_ground_click(Vector2(point.x,point.y),ground_click_ticks_ms()): return false
 
 	var actor_id: int = world.controlled_id

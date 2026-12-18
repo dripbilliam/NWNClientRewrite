@@ -50,6 +50,8 @@ var registry
 var camera: Camera3D
 var hud
 var hovered := -1
+# The world-facing target after the hover presenter has applied suppression.
+var presented_hover := -1
 var selected := -1
 var tab := false
 var pending_button := 0
@@ -64,6 +66,7 @@ var context_action: Callable
 var cursor_action: Callable
 var hover_presentation: Callable
 var left_click_exclusion: Callable
+var ground_miss: Callable
 var pending_point := Vector2.ZERO
 var pending_shift := false
 var pending_ctrl := false
@@ -275,6 +278,7 @@ func _clear_pointer_state() -> void:
 	previous_left_ms = -1
 	since_pick = 1.0
 	hovered = -1
+	presented_hover = -1
 	last_hit = {}
 
 func _detached_mouse_mode() -> Input.MouseMode:
@@ -690,8 +694,12 @@ func _pointer_step(delta: float) -> void:
 		if pending_button != 0:
 			if pending_button == MOUSE_BUTTON_LEFT and _target_selection != null and _target_selection.values.get("enabled", false):
 				_target_selection.queue("mouse", hovered)
-			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid() and not hit.is_empty():
-				action.call(hit.merged({"shift_pressed":pending_shift,"ctrl_pressed":pending_ctrl,"double_click":pending_double_click},true))
+			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid():
+				# A miss can supply a movement destination, never a hover, spell or
+				# context target. Keep the original pick for all other consumers.
+				var click: Dictionary = ground_miss.call(point) if hit.is_empty() and ground_miss.is_valid() else hit
+				if not click.is_empty():
+					action.call(click.merged({"shift_pressed":pending_shift,"ctrl_pressed":pending_ctrl,"double_click":pending_double_click},true))
 			selected = hovered
 			hud.current_id = selected
 			if pending_button == MOUSE_BUTTON_RIGHT:
@@ -708,6 +716,7 @@ func _pointer_step(delta: float) -> void:
 	if hover_presentation.is_valid():
 		var presentation: Variant=hover_presentation.call(last_hit,blocked)
 		if presentation is Dictionary and presentation.get("suppress_hover",false):selection_hover=-1
+	presented_hover = selection_hover
 	var target_began:=FrameProfile.begin()
 	var stock_cadence:=_stock_tab_cadence and is_instance_valid(key_bindings)
 	var tab_sweep:=false
@@ -779,6 +788,7 @@ func _exit_tree() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_DISABLED:
+		presented_hover = -1
 		_clear_nearby_interaction()
 		_clear_target_selection()
 		stop_detached_camera()
@@ -788,5 +798,6 @@ func _notification(what: int) -> void:
 		clear_binding_keys()
 		last_ctrl_state = -1
 		hovered = -1
+		presented_hover = -1
 		pending_button = 0
 		previous_left_ms = -1

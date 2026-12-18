@@ -188,8 +188,19 @@ func ai(id: int,token: Array,context: Dictionary) -> Dictionary:
 # a binding result and a field response on each fade step.
 func fade_state(source: Dictionary, token: Array) -> int:
 	var id := int(source.id)
-	var record := _record(id, token)
-	if record.is_empty():
+	if not _current(): return -1
+	return _admitted_fade_state(id, token)
+
+func checked_fade_state(id: int, token: Array, connection: int, guard: Callable) -> int:
+	# The runtime has checked this exact connection since the last callback.
+	# Other guards still get their normal opportunity to reject the read.
+	if _closed or connection != _connection: return -1
+	if _guard != guard and not _current(): return -1
+	return _admitted_fade_state(id,token)
+
+func _admitted_fade_state(id: int, token: Array) -> int:
+	var record: Variant = _records.get(id)
+	if not record is Dictionary or token.size() != 2 or record.lifetime != token:
 		return -1
 	if record.needs_ai or (_controlled == id and _controlled_lifetime == token and _permission == null):
 		return -1

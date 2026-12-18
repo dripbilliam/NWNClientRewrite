@@ -118,6 +118,29 @@ func parse(text: String) -> Dictionary:
 static func walkable(table: Dictionary,material: int) -> bool:
 	var rows: Array=table.get("orderedRows",[]); var value: Variant=rows[material].get("Walk",table.get("defaultValue","0")) if material>=0 and material<rows.size() else table.get("defaultValue","0")
 	var text:=str(value); return int(float(text))!=0 if text.is_valid_float() else false
+
+# One vector lane per directed edge, in the same order as adjacency. Keep
+# the subtractions and products separate to preserve stock float32 rounding.
+static func _walk_edges(vertices: Array, faces: Array) -> PackedVector3Array:
+	var edges := PackedVector3Array()
+	edges.resize(faces.size() * 4)
+	for i in faces.size():
+		var indices: Array = faces[i]
+		var a: Array = vertices[indices[0]]
+		var b: Array = vertices[indices[1]]
+		var c: Array = vertices[indices[2]]
+		var xs := Vector3(a[0],b[0],c[0])
+		var ys := Vector3(a[1],b[1],c[1])
+		# The WOK parser produces float32 coordinates. For other sources
+		# with higher precision, keep rounding after the subtraction.
+		if xs.x != a[0] or xs.y != b[0] or xs.z != c[0] or ys.x != a[1] or ys.y != b[1] or ys.z != c[1]:
+			return PackedVector3Array()
+		edges[i*4] = xs
+		edges[i*4+1] = ys
+		edges[i*4+2] = Vector3(xs.y,xs.z,xs.x) - xs
+		edges[i*4+3] = ys - Vector3(ys.y,ys.z,ys.x)
+	return edges
+
 # Stock ComputeTriangleAdjacency (1402bc850). Classify before matching edges,
 # preserve walkable face order and default to the last later face at shared edges.
 static func stock_walkable_mesh(mesh: Dictionary, table: Dictionary) -> Dictionary:
@@ -172,9 +195,23 @@ static func stock_walkable_mesh(mesh: Dictionary, table: Dictionary) -> Dictiona
 	normals.make_read_only()
 	constants.make_read_only()
 	denied_faces.make_read_only()
-	var denied := {"vertices":vertices,"faces":denied_faces}
+	# Every movement probe uses the same local bounds. Keep the extrema
+	# as doubles, just like the original per-vertex comparisons. The six
+	# values follow face order and are shared by every placement of this WOK.
+	var bounds := PackedFloat64Array()
+	bounds.resize(denied_faces.size() * 6)
+	for i in denied_faces.size():
+		var indices: Array = denied_faces[i]
+		var a: Array = vertices[indices[0]]
+		var b: Array = vertices[indices[1]]
+		var c: Array = vertices[indices[2]]
+		for axis in 3:
+			bounds[i*6+axis] = minf(a[axis],minf(b[axis],c[axis]))
+			bounds[i*6+3+axis] = maxf(a[axis],maxf(b[axis],c[axis]))
+	var denied := {"vertices":vertices,"faces":denied_faces,"bounds":bounds}
 	denied.make_read_only()
-	var result := {"vertices":vertices,"faces":faces,"normals":normals,"constants":constants,"adjacency":adjacency,"denied":denied}
+	var result := {"vertices":vertices,"faces":faces,"normals":normals,"constants":constants,"adjacency":adjacency,"denied":denied,
+		"walk_edges":_walk_edges(vertices,faces)}
 	result.make_read_only()
 	return result
 

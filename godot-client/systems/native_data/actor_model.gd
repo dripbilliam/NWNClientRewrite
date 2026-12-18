@@ -1,6 +1,7 @@
 extends RefCounted
 const SOURCE_DECODER:="mdl-actor-packed-ascii-native-v5"
 const INHERITED_CONTROLLER_STORAGE_REVISION:="inherited-controller-storage-v1"
+const BODY_SCALE_REVISION:="body-position-scale-v1"
 # Original MDL geometry plus original clips, controller storage and skin arrays.
 # Data only: safe on workers. Physical node order is retained for bone slots.
 const Binary=preload("res://systems/native_data/binary_data.gd")
@@ -467,15 +468,19 @@ func rig_asset(model: Dictionary) -> Dictionary:
 		for track in original.get("mesh_tracks",[]):
 			if names.has(str(track.node).to_lower()): clip.meshTracks.append({"part":names[str(track.node).to_lower()],"data":track.data})
 		var emitter_storage: Dictionary={}
+		var packed_positions:=false
+		var expanded_positions:=false
 		for track in original.tracks:
 			var name:=str(track.node).to_lower()
 			if not names.has(name): continue
 			var property: String="quaternion" if str(track.property)=="orientation" else str(track.property); var keys: Array=[]
 			if track.has("packed_frames"):
+				if property=="position": packed_positions=true
 				clip.tracks.append({"part":names[name],"property":property,"source_property":str(track.property),"native_keys":track.packed_frames,"position_scale":float(track.get("position_scale",1.0)),"sourceInterpolation":track.interpolation})
 				var channel_key:=str(names[name])+":"+property; var previous: Dictionary=controlled.get(channel_key,{})
 				controlled[channel_key]={"part":names[name],"property":property,"bezier":bool(previous.get("bezier",false)) or str(track.interpolation)=="bezier"}
 				continue
+			if property=="position": expanded_positions=true
 			for frame in track.frames:
 				var values: Array=frame.value; var value: Array=render_point(values) if property=="position" else (render_quaternion(values) if property=="quaternion" else [values[0],values[0],values[0]])
 				var key:={"time":frame.time,"value":value}
@@ -485,6 +490,13 @@ func rig_asset(model: Dictionary) -> Dictionary:
 			clip.tracks.append({"part":names[name],"property":property,"keys":keys,"sourceInterpolation":track.interpolation})
 			var channel_key:=str(names[name])+":"+property; var previous: Dictionary=controlled.get(channel_key,{})
 			controlled[channel_key]={"part":names[name],"property":property,"bezier":bool(previous.get("bezier",false)) or str(track.interpolation)=="bezier"}
+		# Unpacked positions already contain inherited factors. Only packed
+		# positions retain the original samples for the body run to scale.
+		if packed_positions and not expanded_positions and original.has("body_scale_chain"):
+			var factor:=1.0
+			for step in original.body_scale_chain:
+				factor=Color(factor*step,0,0,0).r
+			if is_finite(factor): clip.body_scale=factor
 		for track in original.get("emitter_tracks",[]):
 			var name:=str(track.node).to_lower()
 			if names.has(name):

@@ -10,10 +10,20 @@ static func acquire(root_node: Dictionary) -> Dictionary:
 	for index in range(live.size()-1,-1,-1):
 		var item=live[index].get_ref()
 		if item==null: live.remove_at(index)
-		elif is_same(item.source,root_node): return {"value":item,"hit":true}
+		elif is_same(item.source,root_node) and not item.statistics.get("direct_body",false): return {"value":item,"hit":true}
 	if not ClassDB.class_exists("NwnParticleKernel") or not ClassDB.class_has_method("NwnParticleKernel","model_prepare"): return {"error":"Native model plan preparation unavailable"}
 	var result: Dictionary=ClassDB.class_call_static("NwnParticleKernel","model_prepare",root_node)
 	if result.has("error"): return result
+	return _store(root_node, result)
+
+# A body plan is already owned by the (asset, parents) clip library. It
+# has no temporary dictionary tree to look up or keep alive after admission.
+static func from_body(result: Dictionary) -> Dictionary:
+	for index in range(live.size()-1,-1,-1):
+		if live[index].get_ref() == null: live.remove_at(index)
+	return _store({}, result)
+
+static func _store(root_node: Dictionary, result: Dictionary) -> Dictionary:
 	var item=load("res://systems/native_data/model_control_plan.gd").new()
 	item.source=root_node;item.blob=result.plan;result.erase("plan");item.statistics=result
 	live.append(weakref(item));return {"value":item,"hit":false}

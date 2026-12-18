@@ -1301,7 +1301,9 @@ func input_request(message: Dictionary) -> void:
 			var source: Dictionary=message.duplicate(); source.kind="item-radial-entry"
 			var binding: Dictionary=owner_ui.inventory.item_context.binding(source)
 			if int(message.get("quickbarId",-1))==quickbar.quickbar_id and not binding.is_empty(): assign(int(message.index),binding)
-		"radial-cancel": radial_stack.clear(); pending_shortcuts.clear(); world_context.clear()
+		"radial-cancel":
+			if int(message.get("requestId",-1))==radial.request_id:
+				radial_stack.clear(); pending_shortcuts.clear(); shortcut_context.clear(); world_context.clear()
 func prepare_spell(message: Dictionary) -> void:
 	if int(message.get("viewId",-1))!=book.view_id or not book.rows.has(int(message.entryId)): return
 	var entry: Dictionary=book.rows[int(message.entryId)]
@@ -1449,10 +1451,28 @@ func capture_world_scope(id: int) -> Dictionary:
 	var actor_lifetime: Variant=world_member_lifetime(actor_id);var target_lifetime: Variant=world_member_lifetime(id)
 	if closed or actor_lifetime==null or target_lifetime==null:return {}
 	return {"owner":get_instance_id(),"generation":generation,"area":area_id,"actor":actor_id,"target":id,"actorLifetime":actor_lifetime,"targetLifetime":target_lifetime}
+func radial_door_open(source: Dictionary) -> bool:
+	return preload("res://systems/native_data/object_animation.gd").door_state(source.get("replicated",{}))>0
+func world_action_target(id: int) -> Dictionary:
+	if id<0:return {"ground":true}
+	var source: Variant=objects.get(id)
+	if not source is Dictionary or source.get("id")!=id or source.get("areaId",area_id)!=area_id or source.get("replicationRemoved")==true or source.get("destroyed")==true:return {}
+	var kind:=int(source.get("objectType",-1))
+	if kind not in [5,6,7,9,10]:return {}
+	if kind==6 and source.get("equipmentOwnerId")!=null:return {}
+	# Retain only identity and state that affects these actions. Movement,
+	# hover animation and changes on other rows must not retire a submenu.
+	var result:={"type":kind,"area":source.get("areaId"),"lifetime":source.get("clientKnownLifetime"),"native":source.get("nativeLifetime")}
+	if kind in [6,7,9]:
+		result.eligible=preload("res://systems/native_interaction_policy.gd").eligible(source,area_id)
+	if kind==10:result.open=radial_door_open(source)
+	return result
 func world_scope_valid() -> bool:
 	if world_context.is_empty():return true
 	if closed or world_context.get("owner")!=get_instance_id() or world_context.get("generation")!=generation or world_context.get("area")!=area_id or world_context.get("actor")!=actor_id or world_context.get("target")!=radial_target:
 		return false
+	if world_context.has("actionTarget"):
+		return world_context.actionTarget.get("eligible",true) and world_action_target(actor_id)==world_context.actionActor and world_action_target(radial_target)==world_context.actionTarget
 	if world_member_lifetime(actor_id)!=world_context.get("actorLifetime") or world_member_lifetime(radial_target)!=world_context.get("targetLifetime"):
 		return false
 	if not world_context.get("ownedAssociate",false):
@@ -1565,6 +1585,11 @@ func open_radial(hit: Dictionary,point: Vector2) -> void:
 			world_radial_coverage={"coverage":"portrait-canonical-creature-unavailable","missing":["clicked.canonical-creature"],"pending":[]};retire_current_radial(radial.request_id);return
 	if origin in ["world","portrait"] and kind==5 and radial_target!=actor_id and owned_associate_creature(object,portrait,origin):return
 	if origin=="world" and kind==5 and radial_target!=actor_id and normal_other_creature(object,portrait):return
+	var action_actor:=world_action_target(actor_id)
+	var action_target:=world_action_target(radial_target)
+	if action_actor.get("type")!=5 or action_target.is_empty():
+		retire_current_radial(radial.request_id);return
+	world_context={"owner":get_instance_id(),"generation":generation,"area":area_id,"actor":actor_id,"target":radial_target,"actionActor":action_actor,"actionTarget":action_target}
 	if radial_target==actor_id:
 		creature_radial.rules=rules
 		var model:=creature_radial.normal_self(actor(),{"partyOwnerPresent":is_instance_valid(party)})
@@ -1581,8 +1606,7 @@ func open_radial(hit: Dictionary,point: Vector2) -> void:
 			entries.append(entry(7,owner_ui.text.raw({"strRef":0x107}),"barter","ir_barter") if player_target(radial_target) else entry(7,"Talk","interact","ir_dialog",{"interaction":"conversation.start"})); entries.append(entry(2,"Attack","interact","ir_attack",{"interaction":"combat.attack"}))
 			if int(object.get("replicated",{}).get("master",-1))==actor_id: entries.append(entry(5,"Companion commands","branch","IR_COMMAND",{"children":party_commands(radial_target)}))
 		elif kind==10:
-			var door: Dictionary=object.get("replicated",{})
-			var open: bool=int(door.get("doorOpenState",{22:0,50:1,51:2,72:3}.get(int(door.get("animation",22)),0)))!=0
+			var open:=radial_door_open(object)
 			entries.append(entry(2,"Close" if open else "Open","interact","ir_use",{"interaction":"door.close" if open else "door.open"}))
 		elif kind==9: entries.append(entry(2,"Use","interact","ir_use",{"interaction":"object.use"}))
 		elif kind==6: entries.append(entry(2,"Pick up","pickup","ir_pickup"))

@@ -93,6 +93,16 @@ static func attach(previous: Variant, program: Dictionary, target_available: boo
 		result.commands.append({"kind": "set_vector_channel", "channel": 3, "vector_words": vector, "flags": [0, 1]})
 	return result
 
+# A native duration row is immutable. Resolve its two update parameters
+# once, including the native defaults for missing cells.
+static func duration_parameters(program: Dictionary) -> Dictionary:
+	var period := _parameter(program, "integer", "param5", 0)
+	if not period.available: return {}
+	if period.value == 0: return {"period": 0, "maximum": ONE_WORD}
+	var maximum := _parameter(program, "float", "param6", 1.0)
+	if not maximum.available: return {}
+	return {"period": int(period.value), "maximum": int(maximum.word) if maximum.found else ONE_WORD}
+
 static func update(previous: Variant, program: Dictionary, elapsed_ms: Variant, target_available: bool) -> Dictionary:
 	var result := _result(previous)
 	if not result.available: return result
@@ -105,37 +115,40 @@ static func update(previous: Variant, program: Dictionary, elapsed_ms: Variant, 
 		return result # Native constant-alpha branch does not advance counter.
 	var maximum := _parameter(program, "float", "param6", 1.0)
 	if not maximum.available: return _unavailable(result, "param6_unavailable")
-	var divisor := int(period.value) & UINT32_MAX
-	var old_counter := int(result.state.counter_ms)
-	# Unsigned integer DIV, then a signed int32 CVTDQ2PS denominator.
-	var quotient := old_counter / divisor
-	var remainder := old_counter % divisor
-	var phase := (int(result.state.phase) + (quotient & 255)) & 3
-	result.state.phase = phase
-	result.state.counter_ms = remainder
-	var alpha_word := int(result.state.alpha_word)
-	var maximum_word := int(maximum.word) if maximum.found else ONE_WORD
-	if phase == 0 or phase == 2:
-		var fraction := f32(f32(float(remainder)) / f32(float(period.value)))
-		alpha_word = word(f32(1.0 - fraction)) if phase == 0 else word(fraction)
-	elif phase == 1: alpha_word = int(result.state.minimum_word)
-	else: alpha_word = maximum_word
-	var alpha := scalar(alpha_word)
-	var upper := scalar(maximum_word)
-	var lower := scalar(int(result.state.minimum_word))
-	# COMISS/JBE then COMISS/CMOVA: unordered first comparison follows the
-	# lower test; equal/unordered lower test retains the computed word.
-	if not is_nan(alpha) and not is_nan(upper) and alpha > upper:
-		alpha_word = maximum_word
-	elif not is_nan(lower) and not is_nan(alpha) and lower > alpha:
-		alpha_word = int(result.state.minimum_word)
-	result.state.alpha_word = alpha_word
-	result.commands.append(_publish(alpha_word))
+	advance_pulse(result.state, int(period.value), int(maximum.word) if maximum.found else ONE_WORD)
+	result.commands.append(_publish(result.state.alpha_word))
 	# Integration must add this to the LIVE counter after executing set_alpha.
 	# A callback may mutate the counter. Never overwrite it with a precomputed
 	# final counter after publication. state here is the pre-publication state.
 	result.counter_delta_after_publish = int(elapsed_ms)
 	return result
+
+# Mutates only a private validated alpha state, before renderer callbacks.
+static func advance_pulse(state: Dictionary, period: int, maximum_word: int) -> void:
+	var divisor := period & UINT32_MAX
+	var old_counter := int(state.counter_ms)
+	# Unsigned integer DIV, then a signed int32 CVTDQ2PS denominator.
+	var quotient := old_counter / divisor
+	var remainder := old_counter % divisor
+	var phase := (int(state.phase) + (quotient & 255)) & 3
+	state.phase = phase
+	state.counter_ms = remainder
+	var alpha_word := int(state.alpha_word)
+	if phase == 0 or phase == 2:
+		var fraction := f32(f32(float(remainder)) / f32(float(period)))
+		alpha_word = word(f32(1.0 - fraction)) if phase == 0 else word(fraction)
+	elif phase == 1: alpha_word = int(state.minimum_word)
+	else: alpha_word = maximum_word
+	var alpha := scalar(alpha_word)
+	var upper := scalar(maximum_word)
+	var lower := scalar(int(state.minimum_word))
+	# COMISS/JBE then COMISS/CMOVA: unordered first comparison follows the
+	# lower test; equal/unordered lower test retains the computed word.
+	if not is_nan(alpha) and not is_nan(upper) and alpha > upper:
+		alpha_word = maximum_word
+	elif not is_nan(lower) and not is_nan(alpha) and lower > alpha:
+		alpha_word = int(state.minimum_word)
+	state.alpha_word = alpha_word
 
 static func complete_update(pre_publish_state: Variant, elapsed_ms: Variant) -> Dictionary:
 	var state := state_value(pre_publish_state)

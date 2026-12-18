@@ -13,10 +13,14 @@ static func calculate(rows: Array) -> Dictionary:
 	for name in fields:
 		var values: Array=fields[name]; var present:=values.size(); var total:=0.0
 		for value in values: total+=value
-		while values.size()<rows.size(): values.append(0.0)
+		# An undelivered viewport sample is unknown. A delivered zero (for
+		# example a frame without a shadow pass) is a real observation.
+		var viewport_sample := str(name).begins_with("viewport_")
+		if not viewport_sample:
+			while values.size()<rows.size(): values.append(0.0)
 		values.sort()
 		output[name]={"mean":total/values.size(),"when_present_mean":total/present,"p95":values[mini(values.size()-1,ceili(values.size()*0.95)-1)],"max":values[-1],"samples":values.size(),"active_samples":present}
-		if name=="wall_ms":output[name].p99=values[mini(values.size()-1,ceili(values.size()*0.99)-1)]
+		if name=="wall_ms" or viewport_sample:output[name].p99=values[mini(values.size()-1,ceili(values.size()*0.99)-1)]
 	return {"metrics":output,"worst_frame":worst.duplicate(),"frames":rows.size()}
 func run(owned_rows: Array,generation: int) -> void:
 	var began:=Time.get_ticks_usec()

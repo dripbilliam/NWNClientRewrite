@@ -32,7 +32,7 @@ func create_label(entry: Dictionary,parent: Control,value: String="") -> Label:
 	return Builder.source_label(self,parent,entry,value)
 func create_edit(entry: Dictionary,parent: Control) -> LineEdit:
 	return Builder.source_edit(self,parent,entry)
-func relocate(control: Control,parent: Control,rect: Rect2) -> void:
+func reparent_control(control: Control,parent: Control) -> void:
 	if control.get_parent()!=parent:
 		# Godot reparenting emits tree_exiting for live descendants. Preserve
 		# only this exact subtree's painter leases during the synchronous move;
@@ -43,6 +43,8 @@ func relocate(control: Control,parent: Control,rect: Rect2) -> void:
 			var depth:=int(relocating_buttons.get(id,0))-1
 			if depth>0:relocating_buttons[id]=depth
 			else:relocating_buttons.erase(id)
+func relocate(control: Control,parent: Control,rect: Rect2) -> void:
+	reparent_control(control,parent)
 	control.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT); control.custom_minimum_size=Vector2.ZERO
 	control.position=rect.position; control.size=rect.size
 func guard_relocation(node: Node,moved: Array) -> void:

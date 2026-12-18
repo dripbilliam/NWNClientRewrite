@@ -30,8 +30,19 @@ struct View {
   if(index>=controllers)throw std::runtime_error("Prepared model controller index is invalid");const auto* p=bytes+control_at+static_cast<size_t>(index)*20;const auto rows=read32(p),flags=read32(p+4),times=read32(p+8),first=read32(p+12);int32_t offset;std::memcpy(&offset,p+16,4);
   if(rows>65535||flags>255||times>65535||first>65535)throw std::runtime_error("Prepared model controller fields are invalid");return {rows,flags,times,first,offset};
  }
+ bool try_keys(uint32_t index,Keys& result)const{
+  if(index>=pools)return false;
+  const auto* p=bytes+pool_at+static_cast<size_t>(index)*8;
+  const auto first=read32(p),count=read32(p+4);
+  if(first>floats||count>floats-first)return false;
+  result={bytes+float_at+static_cast<size_t>(first)*4,count};
+  return true;
+ }
  Keys keys(uint32_t index)const{
-  if(index>=pools)throw std::runtime_error("Prepared model pool identity is invalid");const auto* p=bytes+pool_at+static_cast<size_t>(index)*8;const auto first=read32(p),count=read32(p+4);if(first>floats||count>floats-first)throw std::runtime_error("Prepared model pool bounds are invalid");return {bytes+float_at+static_cast<size_t>(first)*4,count};
+  if(index>=pools)throw std::runtime_error("Prepared model pool identity is invalid");
+  Keys result{};
+  if(!try_keys(index,result))throw std::runtime_error("Prepared model pool bounds are invalid");
+  return result;
  }
 };
 struct BuildPool {Var source;const float* identity=nullptr;std::vector<float> values;explicit BuildPool(const Var& v):source(v){}};
@@ -65,12 +76,17 @@ struct Builder {
   for(size_t n=0;n<children.size();++n)write32(output.data+child_at+n*4,children[n]);return output.publish();
  }
 };
-template<class Validate>void update(const View& plan,const Node& node,uint8_t* output,float time,float weight,float scale,Validate validate){
- const auto pool=plan.keys(node.pool);
- for(uint32_t n=0;n<node.control_count;++n){const auto c=plan.controller(node.control_first+n);const auto kind=c.flags&15;if(kind!=1&&kind!=3&&kind!=4)continue;validate(c.offset,kind);
+// The checked decoder and bound body rows use the same sampling and blend order.
+template<class Pool>inline void update_channel(const model_control::Controller& c,const Pool& pool,uint8_t* output,float time,float weight,float scale){
+  const auto kind=c.flags&15;
   if(kind==1){const auto value=model_control::scalar(c,time,pool);model_control::write(output,c.offset,(1.0f-weight)*model_control::read(output,c.offset)+value*weight);}
   else if(kind==3){const auto value=model_control::vector(c,time,pool,scale);for(size_t axis=0;axis<3;++axis){const auto offset=c.offset+static_cast<int64_t>(axis)*4;model_control::write(output,offset,(1.0f-weight)*model_control::read(output,offset)+value[axis]*weight);}}
   else{Q4 previous{};for(size_t axis=0;axis<4;++axis)previous[axis]=model_control::read(output,c.offset+static_cast<int64_t>(axis)*4);const auto value=model_control::slerp(previous,model_control::quaternion(c,time,pool),weight);for(size_t axis=0;axis<4;++axis)model_control::write(output,c.offset+static_cast<int64_t>(axis)*4,value[axis]);}
+}
+template<class Validate>void update(const View& plan,const Node& node,uint8_t* output,float time,float weight,float scale,Validate validate){
+ const auto pool=plan.keys(node.pool);
+ for(uint32_t n=0;n<node.control_count;++n){const auto c=plan.controller(node.control_first+n);const auto kind=c.flags&15;if(kind!=1&&kind!=3&&kind!=4)continue;validate(c.offset,kind);
+  update_channel(c,pool,output,time,weight,scale);
  }
 }
 Var apply(const View& plan,const Node& node,const Var& bytes,const Var& fields,float time,float weight,float scale,model_control::Allocations* allocations=nullptr){
@@ -79,10 +95,30 @@ Var apply(const View& plan,const Node& node,const Var& bytes,const Var& fields,f
  if(allocations){++allocations->arrays;allocations->bytes+=static_cast<int64_t>(output.length);}
  update(plan,node,output.data,time,weight,scale,[&](int64_t offset,int64_t kind){model_control::field(fields,offset,kind,output.length);});return output.publish();
 }
-void call_prepare(void*,GDExtensionClassInstancePtr,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
+#include "model_body_plan.hpp"
+void call_prepare(void* body,GDExtensionClassInstancePtr,const GDExtensionConstVariantPtr* args,GDExtensionInt count,GDExtensionVariantPtr result,GDExtensionCallError* error){
  error->error=GDEXTENSION_CALL_OK;if(count!=1){error->error=count<1?GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;error->expected=1;new_nil(result);return;}
- try{const auto began=std::chrono::steady_clock::now();Builder builder;builder.visit(Var(args[0]),1);auto out=Var::dictionary();set(out,"plan",builder.publish());set(out,"nodes",Var::integer(static_cast<int64_t>(builder.nodes.size())));set(out,"controllers",Var::integer(static_cast<int64_t>(builder.controllers.size())));set(out,"pools",Var::integer(static_cast<int64_t>(builder.pools.size())));set(out,"key_floats",Var::integer(builder.total_keys));set(out,"packed_pools",Var::integer(builder.packed_pools));set(out,"array_pools",Var::integer(builder.array_pools));set(out,"prepare_ms",Var::number(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()));new_copy(result,out.data);}
+ try{
+  const auto began=std::chrono::steady_clock::now();
+  Builder builder;
+  if(body){
+   if(!BodyCompiler(builder).compile(Var(args[0]))){
+    auto miss=Var::dictionary();
+    new_copy(result,miss.data);
+    return;
+   }
+  }else builder.visit(Var(args[0]),1);
+  auto out=Var::dictionary();set(out,"plan",builder.publish());set(out,"nodes",Var::integer(static_cast<int64_t>(builder.nodes.size())));set(out,"controllers",Var::integer(static_cast<int64_t>(builder.controllers.size())));set(out,"pools",Var::integer(static_cast<int64_t>(builder.pools.size())));set(out,"key_floats",Var::integer(builder.total_keys));set(out,"packed_pools",Var::integer(builder.packed_pools));set(out,"array_pools",Var::integer(builder.array_pools));set(out,"prepare_ms",Var::number(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count()));
+  if(body)set(out,"direct_body",Var::boolean(true));
+  new_copy(result,out.data);
+ }
  catch(const std::exception& reason){auto out=Var::dictionary();set(out,"error",Var::text(reason.what()));new_copy(result,out.data);}
 }
-template<class Property>void register_method_info(const Name& name,Property property){Name method_name("model_prepare"),empty(""),source("source");auto ret=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,empty);auto arg=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,source);GDExtensionClassMethodArgumentMetadata metadata{};GDExtensionClassMethodInfo method{};method.name=method_name.data;method.call_func=call_prepare;method.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL|GDEXTENSION_METHOD_FLAG_STATIC;method.has_return_value=true;method.return_value_info=&ret;method.argument_count=1;method.arguments_info=&arg;method.arguments_metadata=&metadata;register_method(library,name.data,&method);}
+template<class Property>void register_method_info(const Name& name,Property property){Name method_name("model_prepare"),empty(""),source("source");auto ret=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,empty);auto arg=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,source);GDExtensionClassMethodArgumentMetadata metadata{};GDExtensionClassMethodInfo method{};method.name=method_name.data;method.call_func=call_prepare;method.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL|GDEXTENSION_METHOD_FLAG_STATIC;method.has_return_value=true;method.return_value_info=&ret;method.argument_count=1;method.arguments_info=&arg;method.arguments_metadata=&metadata;register_method(library,name.data,&method);
+ static int body_tag;
+ Name body_name("model_body_prepare");
+ method.name=body_name.data;
+ method.method_userdata=&body_tag;
+ register_method(library,name.data,&method);
+}
 }

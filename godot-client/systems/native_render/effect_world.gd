@@ -6,6 +6,9 @@ const Definition=preload("res://systems/native_data/visual_definition.gd")
 const NativeModel=preload("res://systems/native_render/effect_model.gd")
 const StockShadowModel=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const EffectClock = preload("res://systems/visual_clock.gd")
+const EffectPhases = preload("res://systems/visual_phases.gd")
+const EffectColor = preload("res://systems/native_data/visual_color_program.gd")
 const Routing=preload("res://systems/native_data/object_visual_route.gd")
 const AreaDefinition=preload("res://systems/native_data/area_visual_definition.gd")
 const PersistentAreaVisuals = preload("res://systems/native_render/area_effect_visuals.gd")
@@ -29,6 +32,9 @@ var high_quality_visuals := true
 var _focused_carried_lights := false
 var assets
 var tables: Dictionary={}
+var _visual_loader := Definition.new()
+var _appearance_table: Dictionary
+var _targetable: Dictionary = {}
 var persistent_area_visuals := PersistentAreaVisuals.new()
 var persistent_area_table_requested := false
 var jobs: Dictionary={}
@@ -63,6 +69,7 @@ var creature_voices
 var script_sounds
 var history: Array=[]
 var delivery:={"received":0,"stale":0,"overflow":0,"prepared":0}
+var player_effect_history: Array[Dictionary] = []
 var perception_visuals
 var actor_gore_profiles: Dictionary={}
 var actor_chunk_requests: Array[Dictionary]=[]
@@ -78,7 +85,7 @@ func _selection_view_gate() -> bool:
 func tables_ready() -> bool:
 	# Blood/voice controllers may add rules tables to this shared cache. Their
 	# arrival must not stop ordinary effects that already have their dependencies.
-	return ["visualeffects","progfx","appearance"].all(func(name):return tables.has(name))
+	return tables.has("visualeffects") and tables.has("progfx") and tables.has("appearance")
 func configure(owner) -> void:
 	world=owner; client=self; world_scope={"ticket":world.generation}; process_priority=45
 	persistent_area_visuals.configure(self)
@@ -191,8 +198,29 @@ func _load_footstep_profiles(table: Dictionary) -> void:
 		_footstep_profiles[priority] = {"volume":volume,"distance_range":Vector2(near,far),
 			"voice_limits":Vector2i(max_playing,interrupt)}
 
+# Keep the controlled character's loop transitions separate from the short
+# shared audio/effect history. Never include actor names or inventory contents.
+func record_player_effect(effect_id: int, event: String, slot: int = -1) -> void:
+	if closed or not entries.has(effect_id) or not records.has(effect_id): return
+	var entry: Dictionary = entries[effect_id]
+	if entry.get("actor") != controlled_id or entry.get("privateToken",0) != 0 or entry.get("areaVisual",false) or entry.get("transient",false): return
+	var row: Dictionary = records[effect_id]
+	var runtime = entry.runtime
+	var binding: Variant = entry.get("binding")
+	var item := {"ticks_ms":Time.get_ticks_msec(), "event":event, "effect":effect_id,
+		"visual":entry.visual, "actor":entry.actor, "lifetime":row.lifetime,
+		"host":binding.get_instance_id() if is_instance_valid(binding) else 0,
+		"slot":slot, "transform":row.get("definition",{}).has("effect_channels")}
+	if runtime is Runtime and is_instance_valid(runtime):
+		item.attached = runtime.state.attached114
+		item.missing_slots = runtime.pending_geometry
+		item.phase = runtime.state.programPhaseFa
+	if player_effect_history.size() >= 128: player_effect_history.pop_front()
+	player_effect_history.append(item)
+
 func command(value: Dictionary) -> void:
 	if closed: return
+	if value.kind == "visual-status": record_player_effect(value.effectId, value.stage)
 	if value.kind=="world-audio-resource":
 		var job: int=assets.request(str(value.name),4,"wave-native-v1")
 		if job<0: world_audio.resource_ready(int(value.resourceId),{"error":assets.failure}); return
@@ -281,11 +309,18 @@ func color_highlight_command(effect_id: int,actor_id: int,token: int,value: Vari
 func _write_effect_highlight(actor_id: int,instance: Node3D,value: Variant) -> Dictionary:
 	var actor: Dictionary=world.desired[actor_id].object
 	if int(actor.get("objectType",0))!=5:return {"available":false,"reason":"Unsupported stock type 6 target object"}
-	var appearance_id:=int(actor.get("appearance",{}).get("appearance",65535))&65535
-	var targetable:=Definition.query(tables.get("appearance",{}),appearance_id,"Targetable","integer")
+	const EMPTY := {}
+	var appearance_id:=int(actor.get("appearance",EMPTY).get("appearance",65535))&65535
+	var table: Dictionary = tables.get("appearance", EMPTY)
+	if not is_same(table, _appearance_table):
+		_appearance_table = table
+		_targetable.clear()
+	if not _targetable.has(appearance_id):
+		var targetable := Definition.query(table,appearance_id,"Targetable","integer")
+		_targetable[appearance_id] = targetable.found and int(targetable.value) != 0
 	# Creature SetHilite routes Targetable models to AnimBase +0x78. The
 	# alternate +0x318/+0x31c typed item route needs its own model proof.
-	if not targetable.found or int(targetable.value)==0:
+	if not _targetable[appearance_id]:
 		return {"available":false,"reason":"Stock type 6 alternate item model unavailable"}
 	if not _effect_highlight_writer.is_valid():
 		return {"available":false,"reason":"Current effect target has no admitted highlight owner"}
@@ -392,7 +427,7 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 			"set_blocked":
 				_mark_actor_program_touched(instance)
 				var lifetime:=PresentationLifetime.token(world.desired[actor_id].object)
-				instance.set_meta("native_fade_blocked",bool(command.value))
+				_set_effect_blocked(actor_id, instance, bool(command.value), effect_id)
 				native_reveal_written.emit(actor_id,lifetime,instance,&"block765760",int(bool(command.value)))
 			"refresh_visibility":pass # The mesh gate above retains root/selection membership.
 			_:accepted=false
@@ -404,6 +439,61 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 		if binding_changed:
 			effect_entry.alpha_lease={"model":instance,"key":target.installed_key}
 	return {"available":true,"attachment_scope":"base model; child propagation remains explicit","scene_detach_parity":false}
+var _waiting_effect_resumes: Dictionary = {}
+
+func _resume_bound_owners() -> void:
+	# A cancellation can arrive between unloading a model and installing
+	# its replacement. Resume only the same disclosed actor once bound.
+	for actor: int in _waiting_effect_resumes.keys():
+		if closed: return
+		var token: Variant = _waiting_effect_resumes.get(actor)
+		if token == null: continue
+		var source: Variant = world.desired.get(actor)
+		if source == null or not PresentationLifetime.matches(source.object, token) or not actor_effects.has(actor) and indexed_membership:
+			_waiting_effect_resumes.erase(actor)
+			continue
+		var current: Node3D = host(actor)
+		if is_instance_valid(current) and current == world.instances.get(actor):
+			_set_effect_blocked(actor, current, false, -1)
+
+func _effect_owner_blocked(actor: int) -> bool:
+	var block: Variant = blocked_effect_owners.get(actor)
+	if block == null: return false
+	var source: Variant = world.desired.get(actor)
+	if source == null or not PresentationLifetime.matches(source.object, block.lifetime):
+		blocked_effect_owners.erase(actor)
+		return false
+	return true
+
+func _set_effect_blocked(actor: int, instance: Node3D, blocked: bool, effect_id: int) -> void:
+	# 0x140765760 stores the object flag before notifying other effects.
+	# Only the explicit program command sets it. Ordinary hidden objects
+	# and offscreen models do not suspend their clocks.
+	_waiting_effect_resumes.erase(actor)
+	instance.set_meta("native_fade_blocked", blocked)
+	if not world.desired.has(actor): return
+	if blocked:
+		blocked_effect_owners[actor] = {"lifetime":PresentationLifetime.token(world.desired[actor].object), "effect":effect_id}
+	else:
+		blocked_effect_owners.erase(actor)
+	phase_admissions.erase(actor)
+	for entry in _member_entries(actor, 0):
+		if closed or instance != world.instances.get(actor) or _effect_owner_blocked(actor) != blocked: break
+		if entry.actor != actor or entry.privateToken != 0 or entry.areaVisual \
+				or not is_same(entries.get(entry.id), entry) or not _bound(entry): continue
+		var runtime := entry.runtime as Runtime
+		if runtime == null or (int(runtime.state.visualF8) & 65535) == 355: continue
+		if blocked:
+			runtime.suspend_presentation()
+			# A stop writer may synchronously remove the blocker before
+			# suspend clears D8. In that case finish restoring this row.
+			if closed or runtime.closed or not is_same(entries.get(entry.id), entry) \
+					or instance != world.instances.get(actor) or _effect_owner_blocked(actor) or not _bound(entry): continue
+		if not runtime.closed:
+			if not runtime.state.startedF0: runtime.clock.start()
+			if not runtime.closed and is_same(entries.get(entry.id), entry): runtime.place_models()
+	phase_admissions.erase(actor)
+
 func retire_actor_gore_profile(actor_id: int) -> void:
 	if not actor_gore_profiles.has(actor_id): return
 	var object_value: Variant=object(actor_id)
@@ -605,8 +695,10 @@ func advance_gore_models() -> void:
 			published[id]={"source":original.expected.get_ref(),"replacement":replacement,"lifetime":lease.lifetime,"key":lease.key,"body_parts_revision":lease.body_parts_revision}
 func _bound(entry: Dictionary) -> bool:
 	if int(entry.privateToken)!=0: return is_instance_valid(client_dummies) and client_dummies.has(int(entry.actor),int(entry.privateToken))
-	if not world.desired.has(int(entry.actor)) or not records.has(int(entry.id)):return false
-	var source: Dictionary=world.desired[int(entry.actor)].object;var record: Dictionary=records[int(entry.id)]
+	var received: Variant = world.desired.get(int(entry.actor))
+	var record: Variant = records.get(int(entry.id))
+	if received == null or record == null: return false
+	var source: Dictionary = received.object
 	if int(source.get("nativeLifetime",0))!=int(record.lifetime):return false
 	return not record.has("presentation_lifetime") or PresentationLifetime.matches(source,record.presentation_lifetime)
 func _selection_entries(actor: int,token: int) -> Array:
@@ -758,6 +850,132 @@ static func _effect_event_mentions_actor(event: Dictionary,id: int) -> bool:
 		return packet.get("sourceId") == id or packet.get("targetId") == id
 	return false
 
+func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
+	# The public owner already admitted every member of this lifetime. Check
+	# the current actor, disclosure and model once, before any effect callback.
+	if not indexed_membership or not reuse_selection_inputs: return DurationStep.DECLINED
+	var actor: int = entry.actor
+	var cached: Variant = phase_admissions.get(actor)
+	if cached == null or cached.selection_candidates == null:
+		return DurationStep.DECLINED
+	if removed_states.get(actor, false) or cached.selected.size() != actor_effects[actor][0].size():
+		return DurationStep.DECLINED
+	var pivot: Node3D = world.instances.get(actor)
+	if pivot == null or entry.binding != pivot: return DurationStep.DECLINED
+	var runtime := entry.runtime as Runtime
+	if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0:
+		return DurationStep.DECLINED
+	var state := runtime.state
+	if state.target54 != actor or state.programPhaseFa != 2 or not state.updateProgramD8 \
+			or not state.attached114 or is_instance_valid(state.proceduralB8):
+		return DurationStep.DECLINED
+	var received: Variant = world.desired.get(actor)
+	if received == null: return DurationStep.DECLINED
+	var source: Dictionary = received.object
+	if not is_same(cached.lifetime, source.get("nativeLifetime")) \
+			or not is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
+		return DurationStep.DECLINED
+	var clock: EffectClock = runtime.clock
+	# 0x140972090 has exactly two ticking program types. A passive duration
+	# with no timer or observable selection still advances its own clock.
+	if runtime._duration_type != 5 and runtime._duration_type != 6:
+		# Never extend a shared admission past an arbitrary sound writer.
+		# Even an empty SoundDuration usually has a live +0x118 handle.
+		if state.sound118 != null and (not is_instance_valid(world_audio) \
+				or world_audio.get_script() != Runtime.NativeEffectAudio \
+				or runtime.phase.clock_sound_position != world_audio.move_visual_clock):
+			return DurationStep.DECLINED
+		if not clock.advance_passive(delta, pivot): return DurationStep.DECLINED
+		if not cached.selection_candidates.is_empty() and _needs_selection(cached.selection_candidates, _selection_type(state)):
+			return DurationStep.UPDATED
+		return DurationStep.PASSIVE
+
+	var phase: EffectPhases = runtime.phase
+	if not clock.started or clock.closed or phase.disposed or not is_same(clock.runtime, phase) \
+			or not phase.clock_sound_position.is_valid() or not phase.clock_host_position.is_valid() \
+			or (int(state.programsD0[1]) & 65535) != runtime._duration_id:
+		return DurationStep.DECLINED
+	# Commit exactly once. No fallback or replay after invoking a writer.
+	clock.last_native_quiet = false
+	var step := clock.begin_step(delta)
+	if runtime._duration_type == 6:
+		var rgb := EffectColor.sample(state, runtime.color_first, runtime.color_second, runtime._color_period)
+		_publish_duration_color(entry.id, actor, pivot, received, rgb)
+		# 0x1409722df adds to the *live* counter after the model callback.
+		state.programRemainingCc = (int(state.programRemainingCc) + step) & 0xffffffff
+	else:
+		runtime.update_bound_alpha(step)
+	if phase.disposed or clock.closed: return DurationStep.UPDATED
+	# Keep the three model slots, positional sound and retirement after the
+	# program, including any timers armed by its synchronous callback.
+	var timers: Array = state.modelRemaining5c
+	if state.programPhaseFa == 2 and not state.retiringE8 \
+			and timers[0] == 0 and timers[1] == 0 and timers[2] == 0 \
+			and (state.sound118 == null or (is_instance_valid(pivot) and is_instance_valid(world_audio) \
+				and world_audio.get_script() == Runtime.NativeEffectAudio and phase.clock_sound_position == world_audio.move_visual_clock)):
+		if state.sound118 != null: world_audio.move_visual_clock(int(state.sound118), pivot.global_position)
+		clock.frames += 1
+		# After a callback, only a still-live, completely attached owner can
+		# have no selection work for any type. Phase 2 cannot be retired.
+		if cached.selection_candidates.is_empty() and is_same(phase_admissions.get(actor), cached) \
+				and is_same(entries.get(entry.id), entry) and is_same(runtime, entry.runtime) \
+				and is_same(world.desired.get(actor), received) and is_same(source, received.object) \
+				and is_same(cached.lifetime, source.get("nativeLifetime")) \
+				and is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
+			return DurationStep.SETTLED
+		return DurationStep.UPDATED
+	phase.finish_program_step(step, pivot, true)
+	clock.finish_step()
+	return DurationStep.UPDATED
+
+func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) -> int:
+	# The owner and all its public members were admitted at the start of
+	# this run. Reuse that proof only until the next possible side effect.
+	# No reordering across actors, callbacks, status changes or phase edges.
+	var actor: int = first.actor
+	var cached: Variant = phase_admissions.get(actor)
+	if cached == null or cached.selection_candidates == null: return 0
+	# An unrelated view-gated light need not split a run of passive
+	# effects. The lead already proved no action for its own live type.
+	# Other types need a new proof unless every candidate was settled.
+	var proven_type: int = -1 if cached.selection_candidates.is_empty() else _selection_type(first.runtime.state)
+	var pivot: Node3D = first.binding
+	var sound_writer: Callable
+	if is_instance_valid(world_audio) and world_audio.get_script() == Runtime.NativeEffectAudio:
+		sound_writer = world_audio.move_visual_clock
+	var index := next
+	while index < ids.size():
+		var entry: Variant = entries.get(ids[index])
+		if entry == null or entry.actor != actor or entry.privateToken != 0 or entry.removed \
+				or entry.transient or entry.areaVisual or entry.binding != pivot: break
+		var runtime := entry.runtime as Runtime
+		if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0: break
+		var state := runtime.state
+		if state.target54 != actor or not state.attached114 \
+				or not state.updateProgramD8 or is_instance_valid(state.proceduralB8) \
+				or not _duration_status_current(entry, state): break
+		if state.sound118 != null and runtime.phase.clock_sound_position != sound_writer: break
+		if proven_type >= 0 and _selection_type(state) != proven_type: break
+		var clock: EffectClock = runtime.clock
+		if not clock.advance_passive(delta, pivot): break
+		index += 1
+	return index - next
+
+func _publish_duration_color(id: int, actor: int, pivot: Node3D, received: Dictionary, rgb: Vector3) -> void:
+	# The same actor, effect record and live host were just validated. No
+	# callback intervenes before this check. Retain the renderer and model
+	# gates, including targetability, and never cache a write across programs.
+	var started := Timing.begin()
+	var result: Dictionary
+	if closed or str(world.installed.get(actor, "")) != str(received.key):
+		result = {"available":false, "reason":"Current target model is not admitted"}
+	elif pivot.get("retired") == true:
+		result = {"available":false, "reason":"Effect renderer is retired"}
+	else:
+		result = _write_effect_highlight(actor, pivot, rgb)
+	Timing.finish("effect_color_highlight_publish_ms", started)
+	if not result.available: diagnose("visual.color-renderer-unavailable", str(result.reason), id)
+
 func _phase_admission(actor: int,token: int) -> Variant:
 	if token!=0 or not indexed_membership or not reuse_selection_inputs: return null
 	var received: Variant=world.desired.get(actor)
@@ -778,9 +996,25 @@ func _phase_admission(actor: int,token: int) -> Variant:
 	# A cache hit still checks both received lifetime fields. The cached arrays
 	# retain physical order, and their state dictionaries remain live.
 	var selected:=_selection_entries(actor,token)
-	cached={"selected":selected,"states":_selection_states(selected),"lifetime":lifetime,"disclosure":disclosure}
+	cached={"selected":selected,"states":_selection_states(selected),"lifetime":lifetime,"disclosure":disclosure,
+		"selection_candidates":_selection_candidates(selected)}
 	phase_admissions[actor]=cached
 	return cached
+
+# An attached, ungated scope-zero entry cannot produce a selector action.
+# Keep the other states live: a light with a view gate must still arbitrate
+# its own type, even when the rest of the actor's effects are settled.
+# Runtime attachment and scope writes evict this list before any callbacks.
+func _selection_candidates(selected: Array) -> Variant:
+	var candidates := []
+	for entry in selected:
+		var runtime = entry.runtime
+		if runtime.get_script() != Runtime: return null
+		var state: Dictionary = runtime.state
+		var visual := int(state.visualF8) & 65535
+		if not state.attached114 or state.scope10c or state.field110 or visual == 182 or (visual >= 242 and visual <= 244):
+			candidates.append(state)
+	return candidates
 
 func _selection_snapshot(actor: int,token: int) -> Dictionary:
 	# This private schema has no custom bound/property providers. Subclasses
@@ -820,6 +1054,7 @@ func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,toke
 	records[next_effect]={"actor":actor_id,"lifetime":lifetime,"privateToken":token,"area":false,"record":record,"definition":{}}
 	if token==0 and world.desired.has(actor_id):records[next_effect].presentation_lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd").token(world.desired[actor_id].object)
 	if token==0 and not body_parts_receipt.is_empty():records[next_effect].bodyPartsReceipt=body_parts_receipt
+	if not transient: record_player_effect(next_effect, "reserved")
 var next_effect:=0
 func object(id: int) -> Variant: return world.desired[id].object if world.desired.has(id) else null
 func request_persistent_area_table() -> void:
@@ -884,6 +1119,12 @@ func route(event: Dictionary) -> bool:
 		# NativeLifetime can survive D/A. A newer disclosure must wait for
 		# its own snapshot rather than binding to the retained old proxy.
 		if disclosure>=0 and disclosure>current: return false
+		# An older loop belongs to a retired disclosure of this same proxy.
+		# In particular a D identifies only the visual, so routing it against
+		# the new owner could remove that owner's first matching loop.
+		if event.kind=="loop" and disclosure>=0 and disclosure<current:
+			delivery.stale+=1
+			return true
 	if event.kind=="loop":
 		for change in event.changes:
 			if change.action=="A": reserve(int(event.id),int(event.lifetime),{"visualId":change.visualId,"sourceId":change.get("target",0x7f000000),"bodyPart":0,"networkTransform":change.get("visualTransform"),"delivery":{"instant":0,"sourcePart":change.get("field8",0),"targetPart":0,"point":[0,0,0]}},false,0,receipt)
@@ -927,9 +1168,42 @@ func _reserve_area_visual(definition: Dictionary) -> int:
 func _process(delta: float) -> void:
 	var began:=Timing.begin(); advance(delta); Timing.finish("callback_effects",began)
 func observe_source(id: int) -> void:
-	if world.desired.has(id):
-		known[id]=int(world.desired[id].object.get("nativeLifetime",0)); removed_states.erase(id)
+	var source: Variant = world.desired.get(id)
+	if source != null:
+		known[id]=int(source.object.get("nativeLifetime",0)); removed_states.erase(id)
 	elif known.has(id): removed_states[id]=true
+
+# The record pass only prepares missing definitions, retires obsolete records
+# and detaches lost hosts. Runtime clocks and binding checks still run below.
+func _records_settled() -> bool:
+	if not reuse_selection_inputs or records.is_empty() or records.size() != entries.size() \
+			or get_script().resource_path != "res://systems/native_render/effect_world.gd":
+		return false
+	var admitted := 0
+	for actor in actor_effects:
+		var tokens: Dictionary = actor_effects[actor]
+		if tokens.size() != 1 or not tokens.has(0) or removed_states.get(actor, false):
+			return false
+		var members: Array = tokens[0]
+		var received: Variant = world.desired.get(actor)
+		var cached: Variant = phase_admissions.get(actor)
+		if received != null and is_instance_valid(world.instances.get(actor)):
+			if cached == null or cached.selection_candidates == null or cached.selected.size() != members.size():
+				return false
+			var source: Dictionary = received.object
+			if known.get(actor) != int(source.get("nativeLifetime", 0)) \
+					or not is_same(cached.lifetime, source.get("nativeLifetime")) \
+					or not is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
+				return false
+		else:
+			# A waiting reservation cannot start before its host arrives. A
+			# previously active one must still visit detach_models in order.
+			for entry in members:
+				if entry.runtime != null or not _bound(entry) or known.get(actor) != int(records[entry.id].lifetime):
+					return false
+		admitted += members.size()
+	return admitted == records.size()
+
 func advance(delta: float) -> void:
 	if closed: return
 	persistent_area_visuals.advance()
@@ -954,18 +1228,31 @@ func advance(delta: float) -> void:
 	Timing.finish("effect_creature_voice_ms",phase)
 	phase=Timing.begin()
 	controlled_id=world.controlled_id; pivots=world.instances; owner_scene.camera=get_viewport().get_camera_3d()
-	# Only actors referenced by pending/active effects participate. Static scenery
-	# and unrelated creatures never acquire an extra per-frame registry scan.
-	var sources: Dictionary={}
-	for event in queue:
-		if event.kind!="area" and int(event.id)!=0x7f000000: sources[int(event.id)]=true
-	for record in records.values():
-		if int(record.privateToken)==0: sources[int(record.actor)]=true
-	for id in sources: observe_source(int(id))
+	# Unresolved events can wait for a different character for many frames.
+	# They still need source observation, but do not invalidate a prepared
+	# character until routing actually changes membership or a lifetime.
+	var indexed_sources: bool = indexed_membership and phase_admission_cache_enabled and (
+			queue.is_empty() or get_script().resource_path == "res://systems/native_render/effect_world.gd")
+	if indexed_sources:
+		# Token zero is public. A waiting target may have no active effects yet.
+		for id in actor_effects:
+			if actor_effects[id].has(0): observe_source(id)
+		for event in queue:
+			if event.kind == "area" or int(event.id) == 0x7f000000: continue
+			var target := int(event.id)
+			if not actor_effects.has(target) or not actor_effects[target].has(0):
+				observe_source(target)
+	else:
+		var sources: Dictionary={}
+		for event in queue:
+			if event.kind!="area" and int(event.id)!=0x7f000000: sources[int(event.id)]=true
+		for record in records.values():
+			if int(record.privateToken)==0: sources[int(record.actor)]=true
+		for id in sources: observe_source(int(id))
 	Timing.finish("effect_sources_ms",phase)
 	phase=Timing.begin()
 	var visual_tables_ready:=tables_ready()
-	if visual_tables_ready:
+	if visual_tables_ready and not queue.is_empty():
 		var waiting: Array=[]
 		for event in queue:
 			var id:=int(event.id); var lifetime:=int(event.lifetime)
@@ -979,7 +1266,10 @@ func advance(delta: float) -> void:
 	Timing.finish("effect_queue_ms",phase)
 	phase=Timing.begin()
 	var started:=0
-	for effect_id in records.keys():
+	const NO_RECORDS := []
+	var settled: bool = indexed_sources and _records_settled()
+	if settled and Timing.enabled: Timing.count("count_effect_prepared_records_reused", records.size())
+	for effect_id in NO_RECORDS if settled else records.keys():
 		if not entries.has(effect_id):
 			_forget_stock_shadow_model(effect_id)
 			records.erase(effect_id)
@@ -998,10 +1288,9 @@ func advance(delta: float) -> void:
 				if not data.is_empty(): hosts[actor_id]=data
 			if not hosts.has(int(row.actor)): continue
 			var actor: Dictionary=client_dummies.entries[row.actor].object if int(row.privateToken)!=0 else world.desired[row.actor].object
-			var loader:=Definition.new()
 			var violence: int=blood.gore() if is_instance_valid(blood) else 2
-			row.definition=loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence})
-			if row.definition.is_empty(): diagnose("visual.native-definition-unavailable",loader.failure,effect_id); _forget(effect_id,"failed"); continue
+			row.definition=_visual_loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence})
+			if row.definition.is_empty(): diagnose("visual.native-definition-unavailable",_visual_loader.failure,effect_id); _forget(effect_id,"failed"); continue
 		if not ensure_models(row.definition.resources): continue
 		if started>=2: continue
 		if row.area:
@@ -1014,9 +1303,25 @@ func advance(delta: float) -> void:
 		entry.definition=row.definition; delivery.prepared+=1; started+=1
 	Timing.finish("effect_records_ms",phase)
 	phase=Timing.begin()
+	if not _waiting_effect_resumes.is_empty(): _resume_bound_owners()
 	super._process(delta)
 	Timing.finish("effect_visual_update_ms",phase)
 func _forget(id: int,reason: String) -> void:
+	record_player_effect(id, reason)
+	# Explicit cancellation can bypass the normal program stop. Do not
+	# strand a live actor under the block of a discarded record.
+	if not closed and not blocked_effect_owners.is_empty() and entries.has(id):
+		var actor: int = entries[id].actor
+		var block: Variant = blocked_effect_owners.get(actor)
+		if block != null and block.effect == id and _effect_owner_blocked(actor):
+			var current: Node3D = world.instances.get(actor)
+			if is_instance_valid(current):
+				var prior: Dictionary = entries[id]
+				_set_effect_blocked(actor, current, false, id)
+				if not is_same(entries.get(id), prior): return
+			else:
+				_waiting_effect_resumes[actor] = block.lifetime
+				blocked_effect_owners.erase(actor)
 	if entries.has(id) and reason=="failed": stats.failed+=1
 	if records.has(id) and records[id].area and is_instance_valid(client_dummies): client_dummies.remove(int(records[id].actor))
 	_forget_stock_shadow_model(id)
@@ -1153,7 +1458,7 @@ func release_model(model) -> void:
 	_stock_shadow_projectile_models.erase(id)
 	models.erase(id); model.retire()
 func sample() -> Dictionary:
-	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
+	return {"stats":stats.duplicate(true),"delivery":delivery.duplicate(),"entries":entries.size(),"models":models.size(),"pending":queue.size(),"jobs":jobs.size(),"resources":bundles.keys(),"persistent_area_visuals":persistent_area_visuals.snapshot(),"history":history.duplicate(true),"player_effect_history":player_effect_history.duplicate(true),"diagnostics":diagnostics.keys(),"dummies":client_dummies.sample() if is_instance_valid(client_dummies) else {},"projectiles":projectiles.snapshot() if is_instance_valid(projectiles) else {},"casts":casts.snapshot() if casts!=null else {},"blood":blood.snapshot() if blood!=null else {},"parries":parries.snapshot() if parries!=null else {},"special_attacks":special_attacks.snapshot() if special_attacks!=null else {},"equipped_attacks":equipped_attacks.snapshot() if equipped_attacks!=null else {},"attack_sounds":attack_sounds.snapshot() if attack_sounds!=null else {},"creature_voices":creature_voices.snapshot() if creature_voices!=null else {},"script_sounds":script_sounds.snapshot() if script_sounds!=null else {},"audio":world_audio.snapshot() if is_instance_valid(world_audio) else {}}
 func detach_prepared_data() -> Dictionary:
 	# Worker outputs/rule tables contain only decoded data. Definitions, live
 	# effect records, physical models and audio/scene owners stay on this thread.
@@ -1162,11 +1467,18 @@ func detach_prepared_data() -> Dictionary:
 	var payload:={"bundles":bundles.duplicate(),"tables":tables.duplicate()}
 	if is_instance_valid(projectiles): payload.projectiles=projectiles.detach_prepared_data()
 	if creature_voices!=null: payload.creature_voices=creature_voices.detach_prepared_data()
+	_clear_visual_tables()
 	bundles={}; tables={}; return payload
+func _clear_visual_tables() -> void:
+	_visual_loader = Definition.new()
+	_appearance_table = {}
+	_targetable.clear()
 func close_controller(owner,phase: String) -> void:
 	if not is_instance_valid(owner): return
 	var began:=Timing.begin(); owner.close(); Timing.finish("retirement_effect_"+phase,began)
 func close() -> void:
+	_waiting_effect_resumes.clear()
+	blocked_effect_owners.clear()
 	if closed: return
 	persistent_area_visuals.close()
 	close_controller(perception_visuals,"perception")
@@ -1190,6 +1502,7 @@ func close() -> void:
 	_stock_shadow_area_models.clear()
 	_stock_shadow_no_caster_models.clear()
 	_stock_shadow_projectile_models.clear()
+	_clear_visual_tables()
 	records.clear(); queue.clear(); bundles.clear(); tables.clear(); jobs.clear(); requested.clear(); _development_model_requests.clear(); pivots={}; known.clear(); actor_gore_profiles.clear(); actor_chunk_requests.clear();actor_gore_waiters.clear()
 	actor_program_materials.clear(); actor_program_waiters.clear()
 	Timing.finish("retirement_effect_data_clear",began)

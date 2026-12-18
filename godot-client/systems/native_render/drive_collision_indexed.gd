@@ -789,7 +789,12 @@ static func preview_inside(point: Vector3,minimum: Vector3,maximum: Vector3)->bo
 	return point.is_finite() and point.x>=minimum.x and point.x<=maximum.x and point.y>=minimum.y and point.y<=maximum.y
 func query_preview(id: int,from: Vector3,target: Vector3,render: Vector3,radius_override: float=-1)->Callable:
 	if _stock_enabled:
-		var stock_query := query(id, radius_override)
+		# Each synchronous path search can reuse its start face and a small
+		# ordered set of placed shapes. Creature queries still run per probe.
+		var preview := StockWorldDrive.new()
+		preview.entry_hint = {}
+		preview.configure(_stock_preview_candidates.bind({}), _stock_creature_clearance)
+		var stock_query := _indexed_query(id, radius_override, preview)
 		if not stock_query.is_valid(): return Callable()
 		return func(start: Vector3, end: Vector3) -> bool:
 			preview_stats.probes += 1
@@ -985,16 +990,19 @@ func collect_preview_geometry(ticket: Dictionary,id: int,minimum: Vector3,maximu
 	return {"ready":true,"obstacles":obstacles,"creatures":creatures,"pending":pending}
 
 func query(id: int,radius_override: float=-1) -> Callable:
+	return _indexed_query(id, radius_override, null)
+
+func _indexed_query(id: int, radius_override: float, preview: StockWorldDrive) -> Callable:
 	if not ready() or not source_rows.has(id): return Callable()
 	var dims:=dimensions(id); var radius:=dims.x if radius_override<0 else radius_override
 	var ticket:=spatial_ticket.duplicate(true)
 	var witness: Array=source_rows[id].witness.duplicate()
 	return func(from: Vector3,to: Vector3):
-		return indexed_clear(ticket,id,witness,from,to,radius,dims.y if radius_override<0 else radius_override,radius_override<0)
-func indexed_clear(ticket: Dictionary,id: int,witness: Array,from: Vector3,to: Vector3,radius: float,height: float,include_creatures: bool,keyboard: bool=false)->bool:
+		return indexed_clear(ticket,id,witness,from,to,radius,dims.y if radius_override<0 else radius_override,radius_override<0,false,preview)
+func indexed_clear(ticket: Dictionary,id: int,witness: Array,from: Vector3,to: Vector3,radius: float,height: float,include_creatures: bool,keyboard: bool=false,preview: StockWorldDrive=null)->bool:
 	if not ready() or ticket!=spatial_ticket or not source_rows.has(id) or source_rows[id].witness!=witness:return false
 	if _stock_enabled:
-		var result := _stock_indexed_clear(id, from, to, radius, height, include_creatures)
+		var result := _stock_indexed_clear(id, from, to, radius, height, include_creatures, preview)
 		if result == 1:
 			return true
 		return deny("stock_geometry_pending" if result < 0 else "stock_collision", from, to)
@@ -1076,6 +1084,47 @@ func _remove_stock_object(binding: Dictionary, retired: bool) -> void:
 		_stock_placed.withdraw(_stock_placed_ticket, int(binding.id), binding.witness, _stock_placed_revision)
 	binding.erase("stock_shape")
 
+func _stock_preview_candidates(minimum: Vector3, maximum: Vector3, window: Dictionary) -> Dictionary:
+	# Free movement uses one probe. Only pay for a wider tree query if a
+	# second probe actually needs it. This is an envelope, never a result
+	# cache: every probe repeats the exact XYZ filter and narrow phase.
+	if window.is_empty():
+		window.frame = Engine.get_process_frames()
+		window.revision = _stock_placed_revision
+		window.ticket = _stock_placed_ticket
+		return _stock_area_candidates(minimum, maximum)
+	if window.frame != Engine.get_process_frames() or window.revision != _stock_placed_revision \
+			or not is_same(window.ticket, _stock_placed_ticket) or not _stock_placed_errors.is_empty() \
+			or not _placed_model_refresh.is_empty():
+		return _stock_area_candidates(minimum, maximum)
+	if not window.has("rows"):
+		# The margin only affects hit rate. Long steps or different floors
+		# outside it fall back to an ordinary query with their actual bounds.
+		window.low = minimum - Vector3(2,2,1)
+		window.high = maximum + Vector3(2,2,1)
+		var selected := _stock_placed.query(_stock_placed_ticket, window.low, window.high, 0.0, -1, false, Vector2(window.low.z, window.high.z))
+		if not selected.ready or selected.rows.size() > 64:
+			window.revision = -1
+			return _stock_area_candidates(minimum, maximum)
+		DriveProfile.count("count_drive_stock_area_blocker_nodes", int(selected.visited_nodes))
+		DriveProfile.count("count_drive_stock_area_blocker_leaves", int(selected.tested_leaves))
+		window.rows = selected.rows
+	var low: Vector3 = window.low
+	var high: Vector3 = window.high
+	if minimum.x < low.x or minimum.y < low.y or minimum.z < low.z \
+			or maximum.x > high.x or maximum.y > high.y or maximum.z > high.z:
+		return _stock_area_candidates(minimum, maximum)
+	DriveProfile.count("count_drive_preview_area_reuse", 1)
+	var rows: Array = []
+	for row in window.rows:
+		var b: Dictionary = row.bounds
+		if b.min_x > maximum.x or b.max_x < minimum.x or b.min_y > maximum.y or b.max_y < minimum.y:
+			continue
+		if row.kind != "pending" and (b.max_z < minimum.z or b.min_z > maximum.z):
+			continue
+		rows.append(row)
+	return _stock_area_shapes(rows)
+
 func _stock_area_candidates(minimum: Vector3, maximum: Vector3) -> Dictionary:
 	if not _stock_placed_errors.is_empty() or not _placed_model_refresh.is_empty():
 		return {"ready":false}
@@ -1084,9 +1133,12 @@ func _stock_area_candidates(minimum: Vector3, maximum: Vector3) -> Dictionary:
 		return {"ready":false}
 	DriveProfile.count("count_drive_stock_area_blocker_nodes", int(selected.visited_nodes))
 	DriveProfile.count("count_drive_stock_area_blocker_leaves", int(selected.tested_leaves))
+	return _stock_area_shapes(selected.rows)
+
+func _stock_area_shapes(rows: Array) -> Dictionary:
 	var placeables: Array[Dictionary] = []
 	var doors: Array[Dictionary] = []
-	for row in selected.rows:
+	for row in rows:
 		var binding: Dictionary = source_rows.get(int(row.id),{})
 		if binding.is_empty() or binding.witness != row.witness or row.kind == "pending":
 			return {"ready":false}
@@ -1122,12 +1174,14 @@ func stock_click_clearance(id: int, from: Vector3, to: Vector3) -> int:
 	var dims := dimensions(id)
 	return _stock_indexed_clear(id, from, to, dims.x, dims.y, true)
 
-func _stock_indexed_clear(id: int, from: Vector3, to: Vector3, radius: float, height: float, include_creatures: bool) -> int:
+func _stock_indexed_clear(id: int, from: Vector3, to: Vector3, radius: float, height: float, include_creatures: bool, preview: StockWorldDrive = null) -> int:
 	if not _stock_area_query.is_valid() or not world.surface.has_method("stock_walkable_mesh"):
 		return -1
 	if source_batch or _motion_resync_pending:
 		return -1
 	DriveProfile.count("count_drive_stock_clearance_queries", 1)
+	if preview != null and _stock_area_query == _stock_area_candidates:
+		return preview.clearance(world.surface, id, from, to, radius, height, include_creatures)
 	return _stock_world_drive.clearance(world.surface, id, from, to, radius, height, include_creatures)
 
 func _reset_stock_creatures() -> void:

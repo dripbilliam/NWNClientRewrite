@@ -29,6 +29,37 @@ func stop(requested: int = 1) -> void:
 	if not closed and runtime != null:
 		runtime.stop(requested)
 
+# With no tick callback or model timers, keep the same fractional clock
+# and follow the host. Phase 2 cannot announce retirement.
+func advance_passive(delta: float, host: Node3D) -> bool:
+	if closed or not started or runtime == null or runtime.disposed or not runtime.passive_duration():
+		return false
+	var sound: Variant = runtime.state.sound118
+	if sound != null and (not runtime.clock_sound_position.is_valid() or not runtime.clock_host_position.is_valid()):
+		return false
+	last_native_quiet = false
+	elapsed_ms += delta * 1000.0
+	previous_ms = floor(elapsed_ms)
+	if sound != null: runtime.clock_sound_position.call(int(sound), host.global_position)
+	frames += 1
+	return true
+
+# The caller must check the live phase and host before committing a step.
+# No callback may run between this commit and updating the selected program.
+func begin_step(delta: float) -> int:
+	elapsed_ms += delta * 1000.0
+	var now := floorf(elapsed_ms)
+	var step := int(fmod(now - previous_ms, 4294967296.0)) & 0xffffffff
+	previous_ms = now
+	return step
+
+func finish_step() -> void:
+	if closed or runtime == null or runtime.disposed: return
+	frames += 1
+	if not announced and runtime.is_retired():
+		announced = true
+		retired.emit()
+
 func advance(delta: float) -> bool:
 	last_native_quiet=false
 	if closed or not started or runtime == null or not is_finite(delta) or delta < 0.0:
@@ -38,21 +69,19 @@ func advance(delta: float) -> bool:
 	# existing scene adapter's elapsed/previous whole-millisecond conversion.
 	var quiet_elapsed: Variant=null
 	if quiet_host_available.is_valid() and not runtime.disposed and runtime.state.sound118==null:
-		quiet_elapsed=ClassDB.class_call_static("NwnParticleKernel","advance_quiet_visual_clock",runtime.state,delta,elapsed_ms,previous_ms,quiet_host_available)
+		# The native quiet clock always declines attached program updates.
+		# Avoid a round trip through the extension only for that exact case.
+		var state: Dictionary = runtime.state
+		var phase := int(state.programPhaseFa) & 255
+		if phase < 1 or phase > 3 or not state.updateProgramD8 or not state.attached114:
+			quiet_elapsed=ClassDB.class_call_static("NwnParticleKernel","advance_quiet_visual_clock",state,delta,elapsed_ms,previous_ms,quiet_host_available)
 	if quiet_elapsed is float:
 		last_native_quiet=true
 		elapsed_ms=quiet_elapsed
 		previous_ms=floor(elapsed_ms)
 	else:
-		elapsed_ms += delta * 1000.0
-		var now: float = floor(elapsed_ms)
-		var step := int(fmod(now - previous_ms, 4294967296.0)) & 0xffffffff
-		previous_ms = now
-		runtime.update_milliseconds(step)
-	frames += 1
-	if not announced and runtime.is_retired():
-		announced = true
-		retired.emit()
+		runtime.update_milliseconds(begin_step(delta))
+	finish_step()
 	return true
 
 func _process(delta: float) -> void:

@@ -8,6 +8,7 @@ signal gui_sound_requested(resource: String)
 const Desktop=preload("res://systems/native_game_desktop.gd")
 const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
 var door_checks := preload("res://systems/arelith_door_checks.gd").new()
+var crafting_dialog := preload("res://systems/arelith_crafting_dialog.gd").new()
 var desktop
 var gui_panel_access
 var modal_order
@@ -576,6 +577,7 @@ func show_dm_object_debug(message: Dictionary) -> void:
 func set_world(epoch: int,area: int,controlled: int,objects: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	var began:=Timing.begin()
 	if generation != epoch or area_id != area or controlled_id != controlled:
+		crafting_dialog.reset()
 		stock_window_slots.end_gameplay_scope()
 	if inventory_revealed() and [generation,area_id,controlled_id]!=[epoch,area,controlled]:
 		restore_inventory_parent()
@@ -620,21 +622,32 @@ func mirror_world_movement(epoch: int, area: int, rows: Array) -> void:
 
 func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	if epoch!=generation or area!=area_id: return
+	var began:=Timing.begin()
+	if controlled_id != controlled: crafting_dialog.reset()
 	if inventory_revealed() and controlled_id!=controlled:
 		restore_inventory_parent()
 		project_inventory_visibility()
 	controlled_id=controlled
 	for id in removed: text.objects.erase(int(id))
-	for object in objects: text.objects[int(object.id)]=object
+	var changed_ids: Array=[]
+	for object in objects:
+		var id:=int(object.id)
+		text.objects[id]=object
+		changed_ids.append(id)
+	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
 	observe_actor_names(header,objects,removed)
-	if is_instance_valid(overhead):overhead.observe_sources(objects.map(func(object):return int(object.id)),removed)
-	if is_instance_valid(script_floating):script_floating.observe_sources(objects.map(func(object):return int(object.id)),removed)
-	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.observe(objects.map(func(object):return int(object.id)),removed)
+	Timing.finish("snapshot_ui_actor_names_ms",began); began=Timing.begin()
+	if is_instance_valid(overhead):overhead.observe_sources(changed_ids,removed)
+	if is_instance_valid(script_floating):script_floating.observe_sources(changed_ids,removed)
+	if is_instance_valid(overhead_popup_registry):overhead_popup_registry.observe(changed_ids,removed)
 	drain_speech_logs()
+	Timing.finish("snapshot_ui_speech_ms",began); began=Timing.begin()
 	inventory.update_world(epoch,area,controlled,objects,removed,raw_inventory)
 	if is_instance_valid(inventory_windows): inventory_windows.synchronize(epoch,area,controlled,raw_inventory)
+	Timing.finish("snapshot_ui_inventory_ms",began); began=Timing.begin()
 	desktop.set_world(epoch,area,controlled,text.objects,desktop_world_header(header))
 	if not dm_debug_waiting.is_empty() and desktop.dm_creator_scope().is_empty(): dm_debug_waiting.clear()
+	Timing.finish("snapshot_ui_desktop_ms",began)
 	if is_instance_valid(gui_panel_access): gui_panel_access.observe_header(header.get("ui",{}).get("guiPanelAccess"))
 	barter.set_world(epoch,area,controlled,text.objects,header.get("ui",{}).get("barter",{}))
 	examine_skin.sync()
@@ -687,6 +700,9 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 		if message.kind!="barter-reject": return
 	if str(message.kind).begins_with("nui-"): nui.receive(message); return
 	if message.kind=="native-action-result":
+		if message.get("action") == "native-chat" and message.has("craftingRequestId"):
+			if epoch == generation: crafting_dialog.chat_result(message)
+			return
 		if message.get("action","") in ["native-chat","native-chat-party"]:
 			if epoch==generation and int(message.get("areaId",-1))==area_id and int(message.get("actorId",-1))==controlled_id and not message.get("accepted",false):
 				chat.append_message({"system":true,"category":"client-notice","text":str(message.get("text","Chat request could not be sent."))})
@@ -697,6 +713,11 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 			examine_skin.receive(message)
 			stock_window_slots.resume_pending_placement()
 		return
+	# Native CC/11 types 50 and 51 announce acquired and lost items.
+	# Invalidate at receipt, before presentation can spread a burst over
+	# many frames. Continue through the normal chat queue unmodified.
+	if epoch == generation and message.kind == "combat-feedback" and int(message.get("type", -1)) in [50, 51] and is_instance_valid(inventory):
+		inventory.observe_item_feedback(Time.get_ticks_msec())
 	if message.kind in ["inventory-result","inventory-ack","inventory-command-result","store-transaction","store-close"]:
 		if epoch==generation:
 			if message.get("inventoryRole","")=="alternate" or bool(message.get("alternate",false)):
@@ -733,8 +754,7 @@ func observe_actor_names(header: Dictionary,objects: Array,removed: Array=[]) ->
 	actor_name_history_complete=history is Dictionary and preload("res://systems/native_data/overhead_speech_scope.gd").integer(history.get("version"),1,1) and history.get("complete") is bool and history.complete
 	var current:=actor_name_context()
 	for id in removed:actor_names.retire(int(id))
-	for object in objects:
-		if object.get("objectType")==5:actor_names.observe(object,object.get("nativeActorNameState"),text,current)
+	actor_names.observe_world(objects,text,current)
 func overhead_context() -> Dictionary:
 	return {"connection":native_connection_query.call() if native_connection_query.is_valid() else null,"generation":generation if generation>=0 else null,"areaId":area_id if area_id>=0 else null,"enabled":not closed and presentation_enabled}
 func overhead_source(id: int) -> Dictionary:return text.objects.get(id,{})
@@ -1082,6 +1102,14 @@ func update_floating() -> void:
 			var bounds: AABB=world_registry.bounds[int(row.id)]; point.y=maxf(point.y,bounds.end.y+0.3)
 		row.label.visible=not world_camera.is_position_behind(point)
 		var screen:=world_camera.unproject_position(point); row.label.position=screen-Vector2(250,elapsed*14+(floating_rows.size()-index-1)*20); row.label.modulate.a=minf(1.0,(4.5-elapsed)*2)
+func dialogue_change_queued() -> bool:
+	# The host may already have replaced the conversation while the UI
+	# is still presenting one queued message per frame.
+	for frame in queue:
+		if frame.generation == generation and frame.message.kind in ["dialog-entry", "dialog-replies", "dialog-close", "dialog-error"]:
+			return true
+	return false
+
 func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 	match str(message.kind):
 		"barter-reject":
@@ -1106,12 +1134,16 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				if pending_speech_logs.size()<512:pending_speech_logs.append({"generation":generation,"connection":overhead_context().connection,"message":message.duplicate(true),"receipt":speech_receipt if not speech_receipt.is_empty() else capture_speech_text(message)})
 			elif not row.is_empty():publish_speech_row(row)
 		"dialog-close":
+			crafting_dialog.cancel()
 			conversation.reset()
 			door_checks.confirmed_close(message.get("wireDialogClose") == true)
 		"dialog-entry","dialog-selected":
+			var row:=message.duplicate(true); row.rich=text.rich(message.text,int(message.tokenObjectId))
+			stats.dialogs+=1
 			if message.kind == "dialog-entry":
+				crafting_dialog.observe_entry(row)
 				door_checks.entry(message)
-			var row:=message.duplicate(true); row.rich=text.rich(message.text,int(message.tokenObjectId)); conversation.present(row); stats.dialogs+=1
+			conversation.present(row)
 		"dialog-replies":
 			var choices: Array=message.replies if not message.replies.is_empty() else [{"id":4294967295,"text":{"text":""}}]; var replies: Array=[]
 			for index in choices.size():
@@ -1121,13 +1153,16 @@ func present(message: Dictionary,speech_receipt: Dictionary={}) -> void:
 				replies.append({"id":row.id,"rich":Rich.parse(label),"available":message.replies.is_empty() or index<int(message.get("firstCount",message.replies.size()-int(message.get("secondCount",0))))})
 			var presented := {"kind":"dialog-replies","entryId":message.entryId,"end":message.end,
 				"localEnd":message.replies.is_empty(),"replies":replies}
+			stats.dialogs+=1
+			crafting_dialog.cancel()
 			if conversation.opened:
 				var door_controls := door_checks.presented_replies(conversation.entry_rich, replies, int(message.entryId))
 				if not door_controls.is_empty():
 					presented.door_checks = door_controls
-			conversation.present(presented); stats.dialogs+=1
+			conversation.present(presented)
 		"examine": present_examine(message)
 		"dialog-error":
+			if int(message.get("entryId", -1)) == conversation.entry_id: crafting_dialog.cancel()
 			conversation.present(message)
 			door_checks.rejected_reply(int(message.get("entryId", -1)))
 func clear_examine_requests() -> void:
@@ -1250,6 +1285,7 @@ func snapshot() -> Dictionary:
 	var state:=stats.duplicate(true); state.merge({"startup":startup_snapshot(),"queued":queue.size(),"pending_tables":table_jobs.size(),"pending_portraits":portrait_jobs.size(),"tables_ready":tables_ready,"tlk_reads":text.base.reads+text.female.reads+text.custom.reads+text.custom_female.reads,"token_diagnostics":text.diagnostics.duplicate(),"feedback_diagnostics":feedback.diagnostics.duplicate(),"floating":floating_rows.size(),"nui":nui.snapshot(),"skin":skin_owner.snapshot() if is_instance_valid(skin_owner) else {},"inventory":inventory.snapshot() if is_instance_valid(inventory) else {},"barter":barter.snapshot() if is_instance_valid(barter) else {},"examine":examine_skin.snapshot() if is_instance_valid(examine_skin) else {},"desktop":desktop.snapshot() if is_instance_valid(desktop) else {},"creation":{"phase":creator.phase,"native_only":true},"scope":"Native gameplay desktop, character creation and original-data UI projection. Full binary visual parity and public-server transfers remain incomplete; native NUI is locally verified."}); state.window_layers=window_layers.snapshot() if is_instance_valid(window_layers) else {}; return state
 func close() -> void:
 	if closed: return
+	crafting_dialog.reset()
 	closed=true; world_camera_yaw=Callable(); clear_floating()
 	dm_debug_waiting.clear()
 	speech_text_logging_enabled=Callable()

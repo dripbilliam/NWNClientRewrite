@@ -463,12 +463,46 @@ export class NetworkGameSession extends EventEmitter {
   if(inventoryRole==='primary')this.primaryInventoryOpen=open;
   return{sent:true};
  }
- async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,repositoryReopen=null,retainBackpackRows=false,backpackSearchRestorePage}){
+ async openInventoryView(options){
+  const {inventoryRole='primary',allBackpackPages=false}=options;
+  // Search can keep rows between tab selections, never between openings.
+  if(inventoryRole==='primary'&&!allBackpackPages){
+   // Opening loot can disclose R rows before the window send resolves. Use
+   // the same clear-before-open ordering as a retained backpack, even when
+   // the GUI has no previous page to retain. Keep C and equipment intact.
+   const refresh=this.preparePrimaryInventoryReopen(options);
+   await this.sendPrimaryInventoryReopen(refresh);
+   return {sent:true};
+  }
+  let openingBackpack=false;
+  if(inventoryRole==='primary'&&allBackpackPages){
+   // Only a new opening resets membership. While scanning six pages the
+   // player can still see and act on rows received earlier in this opening.
+   const {areaId,areaGeneration,actorId}=this.preparePrimaryInventoryReopen(options);
+   const last=this.primaryInventoryPageScope;
+   openingBackpack=!this.primaryInventoryOpen||last?.actorId!==actorId||last.areaId!==areaId||last.areaGeneration!==areaGeneration;
+   if(openingBackpack)this.world.clearRepositoryView();
+   this.combinedInventoryRequest=options.requestId;
+  }
+  await this.inventoryWindow({...options,open:true});
+  return this.inventoryPanel({...options,openingBackpack});
+ }
+ async inventoryPanel({areaId,areaGeneration,panel,ownerId=this.world.localObjectId,inventoryRole='primary',windowSerial,inventoryReceipt,allBackpackPages=false,combinedPageOnly=false,openingBackpack=false,repositoryReopen=null,retainBackpackRows=false,backpackSearchRestorePage,scanSignal}){
+  if(combinedPageOnly){
+   if(!allBackpackPages||inventoryRole!=='primary'||repositoryReopen||backpackSearchRestorePage!==undefined||
+      !Number.isInteger(panel)||panel<0||panel>=6)throw Error('Invalid combined backpack page');
+   return this.refreshRetainedPage({areaId,areaGeneration,ownerId,panel,scanSignal,openingBackpack});
+  }
   const actor=this.controlledActor(areaId,areaGeneration),alternate=inventoryRole==='alternate';
   const token=alternate?this.world.inventoryWindows.requireAlternate(this.world,actor,ownerId,windowSerial,inventoryReceipt):null;
   if(!alternate&&(inventoryRole!=='primary'||ownerId!==actor.id))throw Error('Native inventory panel owner is unavailable');
   if(allBackpackPages&&alternate)throw new Error('Combined backpack requires the primary inventory');
   if(retainBackpackRows&&alternate)throw new Error('Retained backpack pages require the primary inventory');
+  // The search feature keeps off-screen rows in the same repository.
+  // A returning tab must renew its own rows without discarding its peers.
+  if(retainBackpackRows&&scanSignal?.aborted)return {sent:false,superseded:true};
+  const renewTab=retainBackpackRows&&!allBackpackPages&&!repositoryReopen&&this.primaryInventoryOpen&&
+   (this.world.inventories.get('R')?.entries??[]).some(row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel);
   if(backpackSearchRestorePage!==undefined){
    if(!retainBackpackRows||allBackpackPages||repositoryReopen||
     !Number.isInteger(panel)||panel<0||panel>5||
@@ -476,7 +510,16 @@ export class NetworkGameSession extends EventEmitter {
     throw new Error('Backpack search page is unavailable');
    }
    if(!this.ordinaryPrimaryInventoryContext())return{sent:false};
-   const observed=await this.requestBackpackPage(inventoryPanelRequest({panel}),panel,areaGeneration);
+   const observed=renewTab?
+    (await this.refreshRetainedPage({areaId,areaGeneration,ownerId,panel,scanSignal,ordinary:true})).backpackPageObserved===true:
+    await this.requestBackpackPage(inventoryPanelRequest({panel}),panel,areaGeneration,scanSignal);
+   // A newer selection owns restoration. Never issue the old return
+   // after cancellation, including cancellation during the detour.
+   if(scanSignal?.aborted){
+    this.primaryInventoryPageScope=null;
+    if(!renewTab)this.primaryInventoryPanel=panel;
+    return {sent:true,superseded:true};
+   }
    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
    this.primaryInventoryPanel=panel;
    if(backpackSearchRestorePage!==panel){
@@ -495,6 +538,10 @@ export class NetworkGameSession extends EventEmitter {
   }
   const panels=allBackpackPages?[0,1,2,3,4,5]:[panel];
   const packets=panels.map(page=>inventoryPanelRequest({panel:page,self:!alternate}));
+  if(renewTab){
+   const result=await this.refreshRetainedPage({areaId,areaGeneration,ownerId,panel,scanSignal,ordinary:true});
+   return result.superseded?result:{sent:true};
+  }
   // Combined views retain known absolute positions and apply each server
   // disclosure as it arrives. Ordinary page views still start fresh.
   if(repositoryReopen){
@@ -504,10 +551,26 @@ export class NetworkGameSession extends EventEmitter {
    const view=this.world.inventories.get('R');
    if(view)view.entries=view.entries.filter(row=>Math.floor(row.y/6)===panel);
   }else if(!allBackpackPages&&!retainBackpackRows)this.world.clearRepositoryView(!alternate);
+  // Stock SetPanel ignores a select for the live panel. When an open
+  // repeats (including loot), an already cleared view needs a real resend.
+  // A closed inventory has its own fresh disclosure on Status(true).
+  if(!alternate&&!allBackpackPages&&this.primaryInventoryOpen&&this.primaryInventoryPanel===panel&&
+     (!repositoryReopen||repositoryReopen.alreadyOpen)){
+   const away=panel===0?1:0;
+   await this.peer.sendGameMessage(inventoryPanelRequest({panel:away}));
+   if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw Error('Native inventory controlled actor changed');
+   this.primaryInventoryPanel=away;
+  }
   for(const [index,packet] of packets.entries()){
    if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
-   if(allBackpackPages)await this.requestBackpackPage(packet,panels[index],areaGeneration);
-   else await this.peer.sendGameMessage(packet);
+   if(allBackpackPages){
+    if(!scanSignal?.aborted)await this.requestBackpackPage(packet,panels[index],areaGeneration,scanSignal);
+    if(scanSignal?.aborted){
+     this.primaryInventoryPageScope=null;
+     this.primaryInventoryPanel=undefined;
+     return {sent:true,superseded:true};
+    }
+   }else await this.peer.sendGameMessage(packet);
   }
   const current=this.controlledActor(areaId,areaGeneration);if(current.id!==actor.id)throw Error('Native inventory controlled actor changed');
   if(token)this.world.inventoryWindows.requireAlternate(this.world,current,ownerId,token.serial,token.receiptSerial);
@@ -538,7 +601,7 @@ export class NetworkGameSession extends EventEmitter {
    previous.actorId===actor.id&&previous.panel===panel;
   const visualIds=sameRetainedPage?previous.expected:rows.filter(row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel).map(row=>row.id);
   const expected=new Set(visualIds);
-  return {...scope,samePage,ordinary,expected,remaining:new Set(expected),observed:false,deadline:Infinity};
+  return {...scope,alreadyOpen:this.primaryInventoryOpen===true,samePage,ordinary,expected,remaining:new Set(expected),observed:false,deadline:Infinity};
  }
  async sendPrimaryInventoryReopen(refresh){
   if(!this.primaryInventoryReopenCurrent(refresh)||Number.isFinite(refresh.deadline))throw Error('Native inventory reopen scope retired');
@@ -568,22 +631,91 @@ export class NetworkGameSession extends EventEmitter {
    if(accounted&&refresh.remaining.delete(record.id)||onPage&&record.operation==='A')refresh.observed=true;
   }
  }
- async requestBackpackPage(packet,panel,areaGeneration){
+ // CX's BagStream requests one page at a time. Keep the old view while
+ // receiving the replacement. An R add is evidence for one item. If old
+ // IDs are missing, allow the rest of the update to arrive before pruning.
+ async refreshRetainedPage({areaId,areaGeneration,ownerId,panel,scanSignal,openingBackpack=false,ordinary=false}){
+  const actor=this.controlledActor(areaId,areaGeneration);
+  if(ownerId!==actor.id||!this.primaryInventoryOpen)throw Error('Retained inventory is unavailable');
+  const current=()=>!scanSignal?.aborted&&this.primaryInventoryOpen&&
+   this.primaryInventoryReopenCurrent({areaId,areaGeneration,actorId:actor.id});
+  const retired=()=>({sent:false,superseded:true});
+  if(!current())return retired();
+  // SetPanel ignores reselecting the same panel. A close would also
+  // dismiss a live loot window. Switch away and back without closing it.
+  if(this.primaryInventoryPanel==null||this.primaryInventoryPanel===panel){
+   const other=panel===0?1:0;
+   await this.peer.sendGameMessage(inventoryPanelRequest({panel:other}));
+   this.primaryInventoryPanel=other;
+   if(!current())return retired();
+  }
+  const onPage=row=>Number.isInteger(row.y)&&Math.floor(row.y/6)===panel;
+  const entries=()=>this.world.inventories.get('R')?.entries??[];
+  // Fast opening disclosures may precede the panel request. They already
+  // belong to this opening, so never treat those as a previous display.
+  const old=new Map(openingBackpack?[]:entries().filter(onPage).map(row=>[row.id,{x:row.x,y:row.y}]));
+  let finish,timer,added=false,partial=false;
+  const done=new Promise(resolve=>{finish=resolve;});
+  const cancel=()=>finish(false);
+  const observe=({areaGeneration:g,message})=>{
+   if(g!==areaGeneration||message.kind!=='object-updates'||!current())return;
+   if(message.complete!==true){partial=true;return;}
+   for(const row of message.records){
+    if(row.action!=='inventory'||row.channel!=='R')continue;
+    if(row.operation==='A'&&onPage(row))added=true;
+    // Keep any row with positive evidence since the request, including
+    // quantity updates and moves. They do not signal a full page resend.
+    if(['A','M','D','U'].includes(row.operation))old.delete(row.id);
+   }
+   if(added&&!old.size)finish(true);
+  };
+  this.on('message',observe);
+  scanSignal?.addEventListener('abort',cancel,{once:true});
+  try{
+   await this.peer.sendGameMessage(inventoryPanelRequest({panel}));
+   this.primaryInventoryPanel=panel;
+   if(!current())return retired();
+   this.primaryInventoryPageScope={areaId,areaGeneration,actorId:actor.id,ordinary};
+   timer=setTimeout(()=>finish(true),1000);
+   if(!await done||!current())return retired();
+   let pruned=0;
+   // An entirely silent reply or an undecoded update is ambiguous. Only
+   // reconcile a positively redisclosed page. Never destroy game objects.
+   const view=this.world.inventories.get('R');
+   if(added&&!partial&&old.size&&view){
+    view.entries=view.entries.filter(row=>{
+     const before=old.get(row.id);
+     if(!before||row.x!==before.x||row.y!==before.y)return true;
+     pruned++;
+     return false;
+    });
+   }
+   return {sent:true,backpackPageObserved:added,backpackPagePruned:pruned};
+  }finally{
+   clearTimeout(timer);
+   scanSignal?.removeEventListener('abort',cancel);
+   this.off('message',observe);
+  }
+ }
+ async requestBackpackPage(packet,panel,areaGeneration,scanSignal){
   // Sending a packet only queues it on the reliable transport. The server
   // writes inventory updates for its one selected panel on a later pass.
   // Empty panels have no R rows or end-of-page marker, so bound the wait.
   let disclosed,timer;
   const response=new Promise(resolve=>{disclosed=resolve;});
   const onMessage=event=>{
-   if(event.areaGeneration!==areaGeneration||event.message.kind!=='object-updates')return;
+   if(event.areaGeneration!==areaGeneration||event.message.kind!=='object-updates'||event.message.complete===false)return;
    if(event.message.records.some(row=>row.action==='inventory'&&row.channel==='R'&&
     Number.isInteger(row.y)&&Math.floor(row.y/6)===panel))disclosed(true);
   };
+  const cancel=()=>disclosed(false);
+  scanSignal?.addEventListener('abort',cancel,{once:true});
   this.on('message',onMessage);
   try{
    await this.peer.sendGameMessage(packet);
    return await Promise.race([response,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),BACKPACK_PAGE_DISCLOSURE_MS);})]);
   }finally{
+   scanSignal?.removeEventListener('abort',cancel);
    clearTimeout(timer);
    this.off('message',onMessage);
   }
@@ -974,9 +1106,71 @@ export class NetworkGameSession extends EventEmitter {
  currentContainerReceipt(receipt){
   return Number.isSafeInteger(receipt)&&receipt>0&&this.world.inventories.get('C')?.receipt===receipt;
  }
- async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId}){
+ async useInventoryItem({areaId,areaGeneration,itemId,allBackpackPages=false,backpackCell,sourceCell}){
+  if(sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,this.controlledActor(areaId,areaGeneration).id);
+  const use=()=>this.interact({areaId,areaGeneration,targetId:itemId,action:'object.use'});
+  if(!allBackpackPages&&backpackCell===undefined)return use();
+  // A combined-grid open may have waited behind a page scan. Revalidate
+  // the original absolute cell in the serial command lane. The object.use
+  // branch below sends synchronously up to the transport await, without
+  // changing the selected inventory panel.
+  const {ownerId,x,y}=backpackCell??{};
+  if(!allBackpackPages||!Number.isInteger(x)||x<0||x>=10||!Number.isInteger(y)||y<0||y>=36)
+   throw Error('Invalid backpack selection');
+  const actor=this.controlledActor(areaId,areaGeneration);
+  const item=this.world.registry.get(itemId),where=item?.inventoryLocation;
+  const rows=this.world.inventories.get('R')?.entries??[];
+  if(this.primaryInventoryOpen===false||actor.id!==ownerId||item?.objectType!==6||item.replicationRemoved||
+     item.equipmentOwnerId!=null||where?.channel!=='R'||where.ownerId!==ownerId||where.x!==x||where.y!==y||
+     !rows.some(row=>row.id===itemId&&row.x===x&&row.y===y)||
+     rows.some(row=>row.id!==itemId&&row.x===x&&row.y===y))throw Error('Backpack selection changed');
+  return use();
+ }
+ // Selection checks run in the serialized command lane. The click can
+ // predate a sort, stack update or a new opening of the same chest.
+ requireInventoryCell(id,expected,actorId,allowCarriedDrag=false){
+  const item=this.world.registry.get(id),where=item?.inventoryLocation;
+  const {channel,ownerId,x,y,slot,stack,receipt}=expected??{};
+  const container=channel==='C',equipment=channel==='I';
+  const rows=this.world.inventories.get(channel)?.entries??[];
+  const sameCell=row=>equipment?row.slot===slot:row.x===x&&row.y===y;
+  if(this.primaryInventoryOpen===false||!['R','C','I'].includes(channel)||
+     item?.objectType!==6||item.replicationRemoved||item.inventoryLocationStatus==='last-disclosed'||
+     channel==='R'&&item.equipmentOwnerId!=null||
+     where?.channel!==channel||where.ownerId!==ownerId||!sameCell(where)||
+     (container?this.world.containers.get('C')!==ownerId||!this.currentContainerReceipt(receipt):ownerId!==actorId)||
+     (equipment?!Number.isInteger(slot):!Number.isInteger(x)||!Number.isInteger(y))||
+     (stack!==undefined&&stack!==(item.item?.stackSize??item.item?.field454??1))||
+     rows.some(row=>row.id!==id&&sameCell(row)))throw Error('Inventory selection changed');
+  if(rows.some(row=>row.id===id&&sameCell(row)))return;
+  // An ordinary drag may outlive the original single-page GUI grid.
+  if(allowCarriedDrag&&channel==='R'&&Number.isInteger(this.primaryInventoryPanel)&&
+     Math.floor(y/6)!==this.primaryInventoryPanel&&!rows.some(row=>row.id===id))return;
+  throw Error('Inventory selection changed');
+ }
+ async itemAction({areaId,areaGeneration,itemId,operation,slot,x=255,y=255,position,destinationId,amount,allBackpackPages=false,containerReceipt,targetItemId,sourceCell,targetCell,destinationReceipt}){
   const actor=this.controlledActor(areaId,areaGeneration),item=this.world.registry.get(itemId),location=item?.inventoryLocation;
   if(item?.objectType!==6||item.replicationRemoved)throw new Error('Native item is unavailable');
+  const checkSelection=()=>{
+   if(sourceCell!==undefined)this.requireInventoryCell(itemId,sourceCell,actor.id,!allBackpackPages&&operation==='move'&&destinationId===actor.id);
+   if(targetCell!==undefined)this.requireInventoryCell(targetItemId,targetCell,actor.id);
+   if(destinationReceipt!==undefined&&(this.world.containers.get('C')!==destinationId||!this.currentContainerReceipt(destinationReceipt)))
+    throw Error('Loot container changed');
+  };
+  checkSelection();
+  // Canonical objects outlive grid membership. A cached object alone cannot
+  // authorize a combined-grid action after closing and reopening the window.
+  const requireBackpackRow=(id,expected)=>{
+   const current=this.world.registry.get(id),where=current?.inventoryLocation;
+   const rows=this.world.inventories.get('R')?.entries??[];
+   if(!current||current.replicationRemoved||current.equipmentOwnerId!=null||where?.channel!=='R'||where.ownerId!==actor.id||
+      where.x!==expected.x||where.y!==expected.y||
+      !rows.some(row=>row.id===id&&row.x===where.x&&row.y===where.y)||
+      rows.some(row=>row.id!==id&&row.x===where.x&&row.y===where.y))
+    throw Error('Backpack selection changed');
+  };
+  let mergeLocation;
+  if(allBackpackPages&&location?.channel==='R')requireBackpackRow(itemId,location);
   const equipped=item.equipmentOwnerId===actor.id,owned=equipped||location?.ownerId===actor.id&&['R','I'].includes(location.channel),container=this.world.containers.get('C'),fromContainer=container!==undefined&&container!==OBJECT_INVALID&&location?.channel==='C'&&location.ownerId===container;destinationId??=actor.id;if(destinationId!==actor.id&&(destinationId!==container||container===OBJECT_INVALID||container===undefined))throw new Error('Native destination container is not open');let packet;
   if(containerReceipt!==undefined&&(operation!=='move'||destinationId!==actor.id||!fromContainer||
      !this.currentContainerReceipt(containerReceipt)||!this.world.inventories.get('C').entries.some(row=>row.id===itemId)))throw new Error('Loot container changed');
@@ -992,6 +1186,10 @@ export class NetworkGameSession extends EventEmitter {
     if(location?.channel!=='R'||location.ownerId!==actor.id||target?.objectType!==6||target.replicationRemoved||
        targetLocation?.channel!=='R'||targetLocation.ownerId!==actor.id||!Number.isInteger(item.item?.baseItem)||item.item.baseItem!==target.item?.baseItem)
      throw Error('Native merge requires two matching backpack items');
+    if(allBackpackPages){
+     mergeLocation=targetLocation;
+     requireBackpackRow(targetItemId,mergeLocation);
+    }
     packet=mergeItemRequest({targetItemId,itemId});
    }else if(operation==='split'){
     if(!Number.isInteger(amount)||amount<1||amount>Math.min(65535,item.item.stackSize??item.item.field454??0))throw Error('Native item split amount is unavailable');
@@ -1023,7 +1221,12 @@ export class NetworkGameSession extends EventEmitter {
    if(page>=0&&page<6&&page!==this.primaryInventoryPanel){
     await this.peer.sendGameMessage(inventoryPanelRequest({panel:page}));
     if(this.controlledActor(areaId,areaGeneration).id!==actor.id)throw new Error('Native inventory controlled actor changed');
-    this.primaryInventoryPanel=page;
+     this.primaryInventoryPanel=page;
+     checkSelection();
+     if(location?.channel==='R')requireBackpackRow(itemId,location);
+    if(mergeLocation)requireBackpackRow(targetItemId,mergeLocation);
+    if(containerReceipt!==undefined&&(!this.currentContainerReceipt(containerReceipt)||
+       !this.world.inventories.get('C')?.entries.some(row=>row.id===itemId)))throw Error('Loot container changed');
    }
   }
   // Native server455f50 queues the action. No local CanUseItem, cursed-item,

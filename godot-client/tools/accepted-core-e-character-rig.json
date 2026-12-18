@@ -1,0 +1,662 @@
+{
+  "version": 1,
+  "kind": "core-e-with-character-rig",
+  "engineSha256": "b0c0789aa404215f1009a55ea118a1474622709a3c94b477b18b1e3f4a4d381b",
+  "engineBytes": 91127296,
+  "nativeKernelSha256": "d6ab6777375f14b2b793e88ee534f42f7c8e49a822916dac2ba0acbf9d7cfee9",
+  "originalGameAssetsPacked": false,
+  "engineBuildProof": {
+    "kind": "reconstructed-core-e-with-shadow-atlas-and-rig-feet",
+    "sourceCommit": "ed1daf0bf001b61586d9930840f2f1394092c079",
+    "sourceReconstruction": {
+      "sha256": "4dd766a93f0a824688e0bfea29423f9fd32ee6553faa4b9ecf5b099242b3a87f",
+      "file": ".cache/core-e-atlas-reconstruction/reconstruction.json"
+    },
+    "build": {
+      "sha256": "bc4072fbd44f6af7e4ec1f8c579b93822ce464867e28115c77394af8d1acc369",
+      "file": ".cache/core-e-atlas-reconstruction/build-1796978734551/result.json"
+    },
+    "lightResourceIdPatch": {
+      "sha256": "a62be4df7400ec01450b13627038993e2f13ea0acd33c9e092f4952bf984baef",
+      "file": "native/engine_patches/light-renderer-resource-id.patch"
+    },
+    "atlasBridge": {
+      "sha256": "9d7fe5c443ff064c2bb89e8a875028e9898c71f4183cec1597e7c33c09f6f38a",
+      "file": "native/engine_modules/nwn_particle_shadow_atlas/register_types.cpp"
+    },
+    "rigRelink": {
+      "baseEngineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/skin-engine/build.json",
+        "sha256": "b0d01c0523c988f8c29e520458a8ebf78064cade78d5999fbe151886ecaae6d4"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/rig_skin_publisher.cpp",
+          "sha256": "b560eaa1e0fb4cae249e74d1a4e3d37720db52392a563369821f42f050c9e587"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/rig_skin_publisher.h",
+          "sha256": "121fc9927df96b3d938606c03de8f4457912e98476357620640f73e19b7827cc"
+        }
+      ],
+      "rebuiltUnits": [
+        "rig_skin_publisher.cpp",
+        "register_types.cpp"
+      ],
+      "publisherAbi": 2
+    },
+    "batchRelink": {
+      "skinEngineSha256": "94ed0edba9c6754b7a405d894590924497514eb7e274fadc1c685a34316b115a",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/batch-engine/build.json",
+        "sha256": "e89f880c7f5976489792a923bb28cb9cc5b299c3a6e7d33c6b44c329c7853013"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_batch_engine.py",
+          "sha256": "1ff2b27a98ee2d4507e38c04bb8f0c7d0bc8692de638eb6bf0a9df7f9110c6b7"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-previous/tools/native_parity/rig_body_batch.inc",
+          "sha256": "a3da616bac13a3d9b22bfa647f71fa23f2be6444a643df04551223bb44df3888"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/register_types.o",
+          "sha256": "44275b0065be88f9802fe01fc2e4cae7756995d74bfc429b7b9f13ab9d163aa5"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/rig_skin_publisher.o",
+          "sha256": "77a5d370958e8102376a38230a0b91a57f2899dd0125d3608441c978a6a13ebb"
+        }
+      ],
+      "rebuiltUnits": [
+        "node_3d.cpp"
+      ],
+      "method": "Node3D.nwn_try_apply_body_batch",
+      "methodHash": 114037665
+    },
+    "legRelink": {
+      "batchEngineSha256": "65cd136000ed1f02cfb8beb86a5fc0529d7b79e29651bb660c59b079e3065548",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/leg-engine/build.json",
+        "sha256": "5fe613b64faef8d6541b45eb405f0b9001f516c2955349fc7c7da4b29f8c36c3"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_leg_engine.py",
+          "sha256": "af48aa25e531405a916d167d2bd632d069cf9b4b509354c407093a10c555afcf"
+        },
+        {
+          "file": "tools/native_parity/rig_leg_solver.inc",
+          "sha256": "36b7cccbe007420fd2f1aa02ed6b93018956e16a2ac79f1d878bb496b24759d5"
+        },
+        {
+          "file": "tools/native_parity/build_rig_batch_engine.py",
+          "sha256": "1ff2b27a98ee2d4507e38c04bb8f0c7d0bc8692de638eb6bf0a9df7f9110c6b7"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-previous/tools/native_parity/rig_body_batch.inc",
+          "sha256": "a3da616bac13a3d9b22bfa647f71fa23f2be6444a643df04551223bb44df3888"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/register_types.o",
+          "sha256": "44275b0065be88f9802fe01fc2e4cae7756995d74bfc429b7b9f13ab9d163aa5"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/skin-engine/rig_skin_publisher.o",
+          "sha256": "77a5d370958e8102376a38230a0b91a57f2899dd0125d3608441c978a6a13ebb"
+        }
+      ],
+      "rebuiltUnits": [
+        "node_3d.cpp"
+      ],
+      "method": "Node3D.nwn_try_solve_leg",
+      "methodHash": 3175179809
+    },
+    "gatherRelink": {
+      "previousEngineSha256": "1a27c9cc39a88a363c6d61965901dcb51449ac63dd30cd151ca23d41d6414da8",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/gather-checked/build.json",
+        "sha256": "6f3728931f2348a9ada23bde5ab7c3defb9d77b7ad0d808dee7ff78bfa0ae699"
+      },
+      "skinBuild": {
+        "file": ".cache/rig-parity-dec16/gather-checked/skin/build.json",
+        "sha256": "4fedcd7f1bf9a71506b9a04df9754f1d616d845acc4da7e4a1201b8661005292"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_gather_engine.py",
+          "sha256": "c6c93fc6f805b09bbc0625ef16c1c539767d56ecebe3e9cee60c88dbccff1caa"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-previous/tools/native_parity/rig_body_batch.inc",
+          "sha256": "a3da616bac13a3d9b22bfa647f71fa23f2be6444a643df04551223bb44df3888"
+        },
+        {
+          "file": "tools/native_parity/rig_leg_solver.inc",
+          "sha256": "36b7cccbe007420fd2f1aa02ed6b93018956e16a2ac79f1d878bb496b24759d5"
+        },
+        {
+          "file": "tools/native_parity/build_rig_batch_engine.py",
+          "sha256": "1ff2b27a98ee2d4507e38c04bb8f0c7d0bc8692de638eb6bf0a9df7f9110c6b7"
+        },
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/gather-checked/skin/rig_skin_publisher.cpp",
+          "sha256": "30ebf99bdb5c7802095e1b415ef1a31a16927a758934841458dcbb3a5134d604"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/gather-checked/skin/rig_skin_publisher.h",
+          "sha256": "991e0e72320b4f830d3592072bb94a4146b3a21ffeb02bd5aac925aa8060c70d"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/gather-checked/skin/rig_skin_publisher.o",
+          "sha256": "380bedc5255766b3a7319d5e4b396ba7a200959a5c58317c7d2a777576c4e3f1"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/gather-checked/skin/register_types.o",
+          "sha256": "a2c86d330d379c6e3b9290de17b8eac0d8ee374e67fff31624d2661479cc173b"
+        }
+      ],
+      "rebuiltUnits": [
+        "rig_skin_publisher.cpp",
+        "register_types.cpp",
+        "node_3d.cpp"
+      ],
+      "publisherAbi": 2
+    },
+    "attachmentRelink": {
+      "previousEngineSha256": "58bcccf0106350c527d5b0140704da1952d9df664e2fb92ea0480348f5dc3691",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/attach-checked/build.json",
+        "sha256": "0814b3034fe5e6959f2ef39de324b9f132e1d3dda099985f699f8493142063f6"
+      },
+      "skinBuild": {
+        "file": ".cache/rig-parity-dec16/attach-checked/skin/build.json",
+        "sha256": "5a2e51c820758d323914823d3bf38cc0431eceb8c0d93c717d05e87b99335563"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_attachment_engine.py",
+          "sha256": "838019cef0e635a7fc5eb6de635d7862c0fd0d065081c9d0bf29fa0598e7ba12"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-previous/tools/native_parity/rig_body_batch.inc",
+          "sha256": "a3da616bac13a3d9b22bfa647f71fa23f2be6444a643df04551223bb44df3888"
+        },
+        {
+          "file": "tools/native_parity/rig_leg_solver.inc",
+          "sha256": "36b7cccbe007420fd2f1aa02ed6b93018956e16a2ac79f1d878bb496b24759d5"
+        },
+        {
+          "file": "tools/native_parity/build_rig_batch_engine.py",
+          "sha256": "1ff2b27a98ee2d4507e38c04bb8f0c7d0bc8692de638eb6bf0a9df7f9110c6b7"
+        },
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": "tools/native-render-gap/particles/engine-module-v2/rig_skin_publisher.cpp",
+          "sha256": "f99fae9a0c4fab0df17f70f2c948295afba71434ec9deff0bf4c26346af05291"
+        },
+        {
+          "file": "tools/native-render-gap/particles/engine-module-v2/rig_skin_publisher.h",
+          "sha256": "bc24c03e05e4c14839adbb5bb7c56b36c37c46b66339e5cbe70f7592665a3f39"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.o",
+          "sha256": "61788d62a603397b0c6ed848b159d92b00ed936658de10f893325a26a11ec595"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.o",
+          "sha256": "4410423166bfeec96f1c83e9299e674973d28e96c671bf8a729a6c2b84fb6b73"
+        }
+      ],
+      "rebuiltUnits": [
+        "rig_skin_publisher.cpp",
+        "register_types.cpp",
+        "node_3d.cpp"
+      ],
+      "publisherAbi": 2
+    },
+    "rotationRelink": {
+      "previousEngineSha256": "44ee93a564d1cae30e3ae8d3577f42c125e99ff120575e9906bd9140fdfd2719",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/rotation-test/build.json",
+        "sha256": "eda1c661075fd3065c481034e8d40042a48274c3fcfb96c6a5d73f92856b3009"
+      },
+      "sources": [
+        {
+          "file": "tools/native_parity/build_rig_rotation_engine.py",
+          "sha256": "609479792de040408b111fd3660eae7b07b2cc0c932cd875f2c19154f28672da"
+        },
+        {
+          "file": "tools/native_parity/rig_body_batch.inc",
+          "sha256": "8897fde44824c3f2e9253abc4dbb3a8f35174f7c1cd7b1302e6b42b89bbebf01"
+        },
+        {
+          "file": "tools/native_parity/rig_leg_solver.inc",
+          "sha256": "36b7cccbe007420fd2f1aa02ed6b93018956e16a2ac79f1d878bb496b24759d5"
+        },
+        {
+          "file": "tools/native_parity/build_rig_batch_engine.py",
+          "sha256": "1ff2b27a98ee2d4507e38c04bb8f0c7d0bc8692de638eb6bf0a9df7f9110c6b7"
+        },
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.o",
+          "sha256": "61788d62a603397b0c6ed848b159d92b00ed936658de10f893325a26a11ec595"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.o",
+          "sha256": "4410423166bfeec96f1c83e9299e674973d28e96c671bf8a729a6c2b84fb6b73"
+        }
+      ],
+      "rebuiltUnits": [
+        "node_3d.cpp"
+      ]
+    },
+    "bindRelink": {
+      "previousEngineSha256": "a5f7b649c1b8c62991490e89e0b165fb39e904c17e2d785ebe3cfe60d7e24574",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/remap-test/build.json",
+        "sha256": "a6e786af65d8762d4b978fc26474e5c1f2ab71f0af3efeeb90996f3041e18020"
+      },
+      "sources": [
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/node_3d.o",
+          "sha256": "9cf2694e6b3f3631d1214f985fd45f6510bfd73b2fe666cea058fa06f2eceded"
+        },
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/node_3d.cpp",
+          "sha256": "6558b2e14a72a5001d15d72cbbcbb4dc16c6c527e02e217bbf33a25d91259c45"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/rig_methods.inc",
+          "sha256": "8b6a29135384a912c17d19be9fce45cd7b9b65c1769896cdcf4a9845618ba24e"
+        },
+        {
+          "file": ".cache/core-e-atlas-reconstruction/ready/scene/3d/node_3d.h",
+          "sha256": "6d15bde6e5e664f950c56ca9468e79bec844e1d129d731193ab7ee1a5ced45f8"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.o",
+          "sha256": "61788d62a603397b0c6ed848b159d92b00ed936658de10f893325a26a11ec595"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.o",
+          "sha256": "4410423166bfeec96f1c83e9299e674973d28e96c671bf8a729a6c2b84fb6b73"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.cpp",
+          "sha256": "f99fae9a0c4fab0df17f70f2c948295afba71434ec9deff0bf4c26346af05291"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.h",
+          "sha256": "bc24c03e05e4c14839adbb5bb7c56b36c37c46b66339e5cbe70f7592665a3f39"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.cpp",
+          "sha256": "799c2f55b17e8380b4cf8255297cb100993da42cfd1c9c770d8a093fa534c195"
+        },
+        {
+          "file": "tools/native_parity/build_rig_render_bind_engine.py",
+          "sha256": "de335dbcfa0cae9897c1969856c2201dd6187308ac2977b25018f43996248897"
+        },
+        {
+          "file": "tools/native_parity/rig_render_bind_remap.inc",
+          "sha256": "7db87d05fc01b17a4487a5b314b1010363de80a4c5bce0ec0ff7835ecb87eca1"
+        }
+      ],
+      "generated": [
+        {
+          "file": ".cache/rig-parity-dec16/remap-test/rig_skin_publisher.cpp",
+          "sha256": "2c998743d8a1d740d7c4f7763fa19a50d682ab0b07c8a129dcd54bf748164ff5"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/remap-test/rig_skin_publisher.h",
+          "sha256": "bc24c03e05e4c14839adbb5bb7c56b36c37c46b66339e5cbe70f7592665a3f39"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/remap-test/rig_skin_publisher.o",
+          "sha256": "9624e133c7b60bbbcc6b6fd495e35c2785a0243b964fd565b4cbe0704fa518c5"
+        }
+      ],
+      "rebuiltUnits": [
+        "rig_skin_publisher.cpp"
+      ],
+      "publisherAbi": 2
+    },
+    "feetRelink": {
+      "previousEngineSha256": "4abcc201c64b60d94de2d3594a8c399f38b89a326ca40565366697464a71679f",
+      "compileAndLink": {
+        "file": ".cache/rig-parity-dec16/visit-feet-retry1/build.json",
+        "sha256": "bdbd6e0e94b404be913ee521c8b88d22adad4fd0a32f493199ababb52faf2375"
+      },
+      "sources": [
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/node_3d.o",
+          "sha256": "9cf2694e6b3f3631d1214f985fd45f6510bfd73b2fe666cea058fa06f2eceded"
+        },
+        {
+          "file": "tools/native_parity/build_rig_skin_engine.py",
+          "sha256": "715bfb0834038ebe7486541622f63d01f0f54bfc91ed8d4bf50a5d5eb75e6a63"
+        },
+        {
+          "file": "tools/native_parity/build_rig_body_engine.py",
+          "sha256": "ddaa4f5934967e15aff7261d8ef88698eda4dc3db39156daea0a6ced62bf3f9c"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/node_3d.cpp",
+          "sha256": "6558b2e14a72a5001d15d72cbbcbb4dc16c6c527e02e217bbf33a25d91259c45"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/rotation-test/rig_methods.inc",
+          "sha256": "8b6a29135384a912c17d19be9fce45cd7b9b65c1769896cdcf4a9845618ba24e"
+        },
+        {
+          "file": ".cache/core-e-atlas-reconstruction/ready/scene/3d/node_3d.h",
+          "sha256": "6d15bde6e5e664f950c56ca9468e79bec844e1d129d731193ab7ee1a5ced45f8"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/remap-test/rig_skin_publisher.o",
+          "sha256": "9624e133c7b60bbbcc6b6fd495e35c2785a0243b964fd565b4cbe0704fa518c5"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.o",
+          "sha256": "4410423166bfeec96f1c83e9299e674973d28e96c671bf8a729a6c2b84fb6b73"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.cpp",
+          "sha256": "f99fae9a0c4fab0df17f70f2c948295afba71434ec9deff0bf4c26346af05291"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/rig_skin_publisher.h",
+          "sha256": "bc24c03e05e4c14839adbb5bb7c56b36c37c46b66339e5cbe70f7592665a3f39"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/attach-checked/skin/register_types.cpp",
+          "sha256": "799c2f55b17e8380b4cf8255297cb100993da42cfd1c9c770d8a093fa534c195"
+        },
+        {
+          "file": "tools/native_parity/build_rig_render_bind_engine.py",
+          "sha256": "de335dbcfa0cae9897c1969856c2201dd6187308ac2977b25018f43996248897"
+        },
+        {
+          "file": "tools/native_parity/rig_render_bind_remap.inc",
+          "sha256": "7db87d05fc01b17a4487a5b314b1010363de80a4c5bce0ec0ff7835ecb87eca1"
+        },
+        {
+          "file": "tools/native_parity/build_rig_deferred_engine.py",
+          "sha256": "dda18a12bb7a5f197dfe48555c14c9e9493ef731fd3cc92a7938f223120d58a7"
+        },
+        {
+          "file": ".cache/core-e-atlas-reconstruction/ready/scene/3d/camera_3d.h",
+          "sha256": "72537c4fd6c603fb006f877922b84cbc8b5e3d0e6d39aaefc07a1af5a7808b6e"
+        },
+        {
+          "file": ".cache/core-e-atlas-reconstruction/ready/scene/main/viewport.h",
+          "sha256": "c5b5f88521fa0e28eb7ad8bdef31b0217b8e4a1ea095fe670b2e0fc94d91edb7"
+        },
+        {
+          "file": "tools/native_parity/build_rig_feet_engine.py",
+          "sha256": "52931b60ae614b2d9c2f7ad28cb8fb733ec9a612777710392ec03a98b1cb8349"
+        },
+        {
+          "file": "tools/native_parity/rig_feet_session.inc",
+          "sha256": "9a25ceebd949d3d5b63579ed084becbb6ad0d21b0cc08425b61a0ef92632ae3c"
+        }
+      ],
+      "generated": [
+        {
+          "file": ".cache/rig-parity-dec16/visit-feet-retry1/node_3d.cpp",
+          "sha256": "36fd9d0d67344e2f26dd5daffbb70e36c545c3afbcb39d03757af647784f6313"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/visit-feet-retry1/rig_methods.inc",
+          "sha256": "72c0569b1327e06071a3ae29b55bdebc9282ac6e6b4b4a4f596bea2d281e9765"
+        },
+        {
+          "file": ".cache/rig-parity-dec16/visit-feet-retry1/node_3d.o",
+          "sha256": "1299a7a64ab67735f095df925eb5306abe33bdc778c18168e7be82eeb3e2720d"
+        }
+      ],
+      "rebuiltUnits": [
+        "node_3d.cpp"
+      ]
+    }
+  },
+  "predecessor": {
+    "file": "tools/accepted-core-e-character-animation.json",
+    "sha256": "7d8d16161c175c62932969e69baa13cb95028e08a4250f3c21d2d19486b9b25d",
+    "engineSha256": "ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",
+    "nativeKernelSha256": "4a19522306634d6fe1e52d36c8d7a6675b3c0d65724a7deec48cd45f1ebaa3ac"
+  },
+  "particleBuild": {
+    "manifest": ".cache/native-kernel/build-manifest.json",
+    "sha256": "a1211f22fd6d321ca293b288c89db1d369359050afba500754115c69aea53edf",
+    "compiler": "14.50.35717",
+    "flags": "/O2 /fp:strict /EHsc /W4 /WX /std:c++17 /MD /LD",
+    "sourceCount": 71,
+    "particleKernelSha256": "2443d8c54fbe839340175f1a49a2557914e3dd0a31d0a6e9ef88589ef95f81b8",
+    "particlePresentationSha256": "11a020c302c1ddcbe6bb7604bea2901cc381e7f659a27499d48393a91a2a9cb4",
+    "particleStreamRenderSha256": "36e2e80f30c953aa88d92108235cb6ffc6595e6e5654995c30b977d6f871996a",
+    "modelControlSha256": "1b2ca00a383d90c6795ca66dc8c90a236cf1324f164af13398590db02cd5e89a",
+    "modelPoseStorageSha256": "235e894668b54e00221b37725126198eb4fdd62e75d83210f29ca6571377f072",
+    "characterFlexSha256": "be661c325a2ca38ef9244d96b04c87bc7d7617250b2759cd8adbc19aabb3b530",
+    "modelPlanSha256": "e2e42f0122c2d03e17d83e58557e28e47b0f8aa86f761418d4e68495d4412990",
+    "rigBoundsSha256": "834ed18968f331fb9896597da0cf3f5fbb532fa8e898bacee898fd383b6ca74e",
+    "sceneGeometrySha256": "8aca00bc36d23bd3a7ea07131eaefb0bc2372c274873c2b5e1997c50bbabc70b",
+    "modelBodyPlanSha256": "04ff90f8d1d8489ed7735383ed266987210101af0432eee2e92a611bc24bfcd5"
+  },
+  "characterAnimation": {
+    "evidence": "tools/native_parity/native-rig-processing-2026-12-16.md",
+    "bodyFixture": "tools/native_parity/rig_native_scale_pair.gd",
+    "bodySteps": 240,
+    "bodyStateSha256": "bf6896311eb8d0a9fd05f3f31d05e6d60cdb74905182da817ce09a5665974607",
+    "shaderSlots": 1300,
+    "bakedVertices": 313920,
+    "bakedVertexSha256": "57106815e6ee679edcdeb7d89fbf59ec021da7a26f942542db814d621fd5f474",
+    "deformationCheck": "tools/native_parity/rig_dangly_check.gd",
+    "stockEngineCombinedPoseSetter": false,
+    "frameCount": 12,
+    "imageSha256": "2b6a7bae6bac0a79e9cf59653a99bc67942a10061f76a33e090c254c4b66c1ec",
+    "skinNodeReads": 369600,
+    "skinCompositions": 73920,
+    "skinForces": 4800,
+    "skinWrites": 52800,
+    "remappingTest": "tools/native_parity/rig_callback_remap.gd",
+    "headTracking": {
+      "storageOperations": [
+        9,
+        10
+      ],
+      "source": "systems/native_render/creature_look_run.gd",
+      "fixture": "tools/native_parity/rig_look_scene.gd",
+      "controlCheck": "tools/native_parity/rig_look_keys_check.gd",
+      "appliedFramesPerActor": 80,
+      "actors": 12,
+      "comparedImages": 24,
+      "bakedVertexSamples": 289944
+    },
+    "periodicBounds": {
+      "fixture": "tools/native_parity/rig_bounds_fixture.gd",
+      "check": "tools/native_parity/rig_bounds_check.gd",
+      "assertions": 895,
+      "period": 5,
+      "optionalStockShadowSource": true
+    },
+    "bodyBatch": {
+      "checks": {
+        "rig_typed_controls_check.gd": 55,
+        "rig_batch_pose_check.gd": 251,
+        "rig_batch_refusal_check.gd": 50
+      },
+      "fixture": "tools/native_parity/rig_batch_replay.gd",
+      "comparedImages": 24,
+      "bakedVertexSamples": 289944,
+      "phaseExportSha256": "b49ee9c78cde2fbd7ba6676e8318aef4d5c099dcbc923cb29bc467642b2a7f8f"
+    },
+    "floorSupport": {
+      "fixture": "tools/native_parity/rig_support_replay.gd",
+      "check": "tools/native_parity/rig_vertical_support_check.gd",
+      "assertions": 3997,
+      "compiledCheck": "tools/native_parity/rig_support_vectors_check.gd",
+      "rayPairs": 1551,
+      "method": "NwnSceneGeometry.trace_support"
+    },
+    "legSolver": {
+      "check": "tools/native_parity/rig_leg_solver_check.gd",
+      "comparisons": 159,
+      "refusals": 23,
+      "fixture": "tools/native_parity/rig_support_replay.gd",
+      "comparedImages": 24,
+      "bakedVertexSamples": 289944
+    },
+    "directBody": {
+      "check": "tools/native_parity/rig_body_direct_check.gd",
+      "assertions": 60,
+      "teardownCheck": "tools/native_parity/rig_body_direct_close_check.gd",
+      "teardownAssertions": 28,
+      "method": "NwnModelPoseStorage.apply_body"
+    },
+    "retainedLoop": {
+      "check": "tools/native_parity/rig_plain_loop_check.gd",
+      "assertions": 651
+    },
+    "rotationSegment": {
+      "check": "tools/native_parity/rig_segment_check.gd",
+      "assertions": 4106
+    },
+    "liveSkinFields": {
+      "check": "tools/native_parity/rig_gather_live_check.gd",
+      "args": [
+        "--validated-objects"
+      ],
+      "assertions": 104,
+      "comparedImages": 72,
+      "bakedVertexSamples": 1022904
+    },
+    "attachments": {
+      "check": "tools/native_parity/rig_attachment_live_check.gd",
+      "args": [
+        "--rig-skin-publisher=native",
+        "--require-native-attachments"
+      ],
+      "assertions": 56,
+      "scriptAssertions": 40,
+      "resumeAssertions": 74,
+      "comparedImages": 84,
+      "bakedVertexSamples": 1225080,
+      "lanternFixture": "tools/native_parity/rig_modular_held.mjs",
+      "lanternImageSha256": "29487423386080cce95497c71db5a6ee4eb653496a2cf3c1b838480081580fba"
+    },
+    "batchRotations": {
+      "check": "tools/native_parity/rig_batch_repeat_check.gd",
+      "publications": 206,
+      "observations": 182,
+      "slots": 1024,
+      "comparedImages": 84,
+      "bakedVertexSamples": 1225080
+    },
+    "packedBinding": {
+      "method": "NwnModelPoseStorage.configure_body",
+      "bytesPerPart": 48,
+      "check": "tools/native_parity/rig_bind_check.gd",
+      "assertions": 169
+    },
+    "clipReadmission": {
+      "check": "tools/native_parity/rig_clip_readmission_check.gd",
+      "assertions": 239
+    },
+    "packedCompiler": {
+      "method": "NwnParticleKernel.model_body_prepare",
+      "check": "tools/native_parity/rig_compile_check.gd",
+      "assertions": 336,
+      "originalPlanSha256": "2ed63a333907a902a752e0544e0ee10697dbe490da62e4fa8478153936421315",
+      "runScalePlanSha256": "6872da6afaa7e71fe4d6f189f37e8cdc362ecde70926677a4f68b4acb683fc9d"
+    },
+    "inheritedPositionScale": {
+      "method": "GetVectorValue 140051750",
+      "checks": "tools/native_parity/rig_inherited_scale_check.gd",
+      "cacheCheck": "tools/native_parity/rig_scale_cache_check.gd",
+      "componentsPerArm": 2160,
+      "differFromBaked": 843,
+      "legacy": {
+        "bodyFixture": "tools/native_parity/rig_parity_pair.gd",
+        "bodyStateSha256": "8d633bdc745027524cd608e3806f565d533f0074f6ce0bed97b5aa5034f80682",
+        "bakedVertexSha256": "05826a866ee8c6e42c99087368c9c282bed57de734824cd54033a548d4a4a033",
+        "imageSha256": "89cff10757580b235e98333de6105eba8608119514f78b5fe17e8304ca9d1d65",
+        "comparisonFlag": "--rig-inherited-scale=keys"
+      }
+    },
+    "renderBinds": {
+      "method": "NwnRigSkinPublisher.remap_skin_indices",
+      "check": "tools/native_parity/rig_render_bind_method_check.gd",
+      "logicalSlots": 1300,
+      "renderSlots": 240,
+      "preparedSkins": 20,
+      "cacheRevision": "skin-upload-v1",
+      "cacheCheck": "tools/native_parity/rig_render_bind_cache_check.gd",
+      "geometryCheck": "tools/native_parity/rig_render_bind_check.gd",
+      "comparisonFlag": "--rig-render-binds=full"
+    },
+    "footPlacement": {
+      "script": {
+        "file": "systems/native_render/foot_placement.gd",
+        "sha256": "a6563561d720c1bd87f69dbab82e3f6ab6c79813e684e047f0dd0b05ce6627cf"
+      },
+      "methods": [
+        "Node3D.nwn_place_feet",
+        "Node3D.nwn_restore_feet"
+      ],
+      "check": "tools/native_parity/rig_foot_admission_check.gd",
+      "checks": 15201,
+      "steps": 156,
+      "callbackCheck": "tools/native_parity/rig_foot_callback_check.gd",
+      "callbackAssertionsPerPath": 120,
+      "supportQueries": 122,
+      "scriptSolverFallbacks": 1,
+      "renderedFrames": 84,
+      "vertexSamples": 1225080,
+      "referenceEngineSha256": "4abcc201c64b60d94de2d3594a8c399f38b89a326ca40565366697464a71679f",
+      "referenceScriptSha256": "3c82886cbcf40e4dbb2cc952380ed430d8adb5631c443df403e96383f311ea43"
+    }
+  }
+}

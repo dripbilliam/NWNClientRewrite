@@ -17,6 +17,9 @@ var _visibility_models_dirty := false
 var _visibility_opacity_run := State.OpacityRun.new()
 var _visibility_opacity_models: Array[State] = []
 var _visibility_opacity_ends := PackedInt32Array()
+var _tint_transfer := State.TintTransfer.new()
+var _tint_targets: Array[State] = []
+var tint_target_snapshots := 0
 var visibility_opacity_calls := 0
 var visibility_opacity_writes := 0
 
@@ -37,6 +40,7 @@ func begin_model(model_index: int) -> bool:
 	if closed or model_index<0:return false
 	if not models.has(model_index):
 		var state := State.new()
+		state.tint_transfer = _tint_transfer
 		if disclosure_opacity != 1.0: state.set_disclosure_opacity(disclosure_opacity)
 		models[model_index] = state
 		_visibility_models_dirty = true
@@ -53,7 +57,7 @@ func enroll(mesh: MeshInstance3D,model_index: int) -> bool:
 			target.set_script(StandardAlpha)
 	if target == null:
 		target = EnhancedAlpha.new() if source is Enhanced else StandardAlpha.new()
-		Publication.copy_storage(source,target)
+		Publication.copy_storage(source,target,source.get_script()==Enhanced)
 	begin_model(model_index)
 	var endpoint:=Endpoint.new();endpoint.configure(mesh);endpoints.append(endpoint)
 	target.actor_part_color=source.albedo_color;target.actor_part_emission=source.emission;target.actor_part_emission_enabled=source.emission_enabled;target.actor_part_blended=source.transparency==BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -116,8 +120,12 @@ func set_visibility_fade_word(word: int) -> bool:
 	if material_script == null:
 		return _apply_alpha_word(_visibility_models,word,value,false,true)
 	for state: State in _visibility_models:
-		if state.can_stage_visibility_opacity(word) \
-				and _visibility_opacity_run.collect(state, material_script, state.revision, state.revision):
+		if (state.can_stage_visibility_opacity(word) \
+				and _visibility_opacity_run.collect(state, material_script, state.revision, state.revision)) \
+				or (not _visibility_opacity_models.is_empty() and state.get_script() == State \
+				and state.can_defer_visibility_step(word)):
+			# Keep zero-width steps in the ordered retry list. A failed native
+			# submission may take the ordinary path and change later inputs.
 			_visibility_opacity_models.append(state)
 			_visibility_opacity_ends.append(_visibility_opacity_run.materials.size())
 			continue
@@ -141,8 +149,13 @@ func _flush_visibility_opacity(word: int, value: float) -> bool:
 	var first := 0
 	for at in _visibility_opacity_models.size():
 		var state := _visibility_opacity_models[at]
-		state.commit_unobserved_visibility_opacity(word,value)
 		var end := _visibility_opacity_ends[at]
+		if end == first:
+			# Exact stock no-op or empty model without a signal listener.
+			# Preserve its normal state transition and leave batch counts alone.
+			state.apply_alpha_word(word, value)
+			continue
+		state.commit_unobserved_visibility_opacity(word,value)
 		for index in range(first,end):
 			_visibility_opacity_run.materials[index].commit_actor_opacity_run(values[index],state.revision)
 		first = end
@@ -165,6 +178,42 @@ func snapshot() -> Dictionary:
 	return {"enabled":true,"closed":closed,"models":states,"endpoints":endpoints.size(),"failure":failure,"visibility_opacity_calls":visibility_opacity_calls,"visibility_opacity_writes":visibility_opacity_writes,"attachment_propagation":"explicit model list; native child flag mapping pending","generic_static_support":false}
 func set_vector(channel: int,value: Variant,model_indices: Array=[0],request_glow: Variant=null) -> bool:
 	if closed or channel<0 or channel>=5 or value!=null and State.vector_input(value)==null:return false
+	# The same actor usually receives several slot-3 writes per frame. Preserve
+	# the caller's explicit order, including duplicates. Neither the index
+	# array nor the model dictionary is immutable, even across nested writes.
+	if channel == 3 and value is Vector3 and request_glow is bool and request_glow:
+		if _tint_targets_match(model_indices):
+			return _publish_tint(_tint_targets, value)
+		var targets: Array[State] = []
+		for index in model_indices:
+			if not index is int: return false
+			var target: Variant = models.get(index)
+			if not target is State:
+				return _publish_vector(channel, value, model_indices, request_glow)
+			targets.append(target)
+		# Replace the snapshot, never edit one an interrupted call still owns.
+		_tint_targets = targets
+		tint_target_snapshots += 1
+		return _publish_tint(targets, value)
+	return _publish_vector(channel, value, model_indices, request_glow)
+
+func _tint_targets_match(indices: Array) -> bool:
+	if indices.size() != _tint_targets.size(): return false
+	for at in indices.size():
+		var index: Variant = indices[at]
+		if not index is int or models.get(index) != _tint_targets[at]: return false
+	return true
+
+func _publish_tint(targets: Array[State], value: Vector3) -> bool:
+	for state in targets:
+		if closed: return false
+		if state.get_script() == State:
+			if not state._set_validated_effect_tint(value): return false
+		elif not state.set_vector(3, value, true):
+			return false
+	return true
+
+func _publish_vector(channel: int,value: Variant,model_indices: Array,request_glow: Variant) -> bool:
 	var selected: Array=[]
 	for index in model_indices:
 		if not index is int or not models.has(index):return false
@@ -187,5 +236,6 @@ func close() -> void:
 	for endpoint in endpoints:endpoint.close()
 	for state in models.values():state.close()
 	endpoints.clear();models.clear()
+	_tint_targets = []
 	_visibility_models = []
 	_visibility_models_dirty = false

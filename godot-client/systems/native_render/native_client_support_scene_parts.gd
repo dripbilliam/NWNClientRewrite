@@ -8,7 +8,7 @@ func _trace(start: Vector3,end: Vector3) -> Dictionary:
 	var owner:=_checked_world(_query_revision)
 	if owner==null:return _unavailable()
 	_stats.rays+=1
-	var hit: Dictionary=_part_trace.trace(owner,[start.x,start.y,start.z],[end.x,end.y,end.z])
+	var hit: Dictionary=_part_trace.trace_vectors(owner,start,end)
 	if _checked_world(_query_revision)==null:return _unavailable()
 	if not hit.available:return hit
 	if not hit.hit:return {"available":true,"hit":false}

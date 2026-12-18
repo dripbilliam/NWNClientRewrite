@@ -173,7 +173,61 @@ void scene_geometry_call(void*,GDExtensionClassInstancePtr instance,const GDExte
  try{auto& owner=*static_cast<scene_geometry::Owner*>(instance);Var operation(args[0]),input(args[1]),out;switch(operation.integer()){case 0:owner.configure(input);out=Var::boolean(!owner.aabb_tree.empty());break;case 3:out=owner.nearest_aabb(input);break;case 1:out=owner.nearest(input);break;case 2:if(!owner.configured)throw std::runtime_error("Native collision identity before configuration");out=Var::integer(static_cast<int64_t>(owner.token));break;default:throw std::runtime_error("Unknown native collision operation");}new_copy(result,out.data);}
  catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
+// The character floor adapter already has Godot vectors in the hit Part's
+// local frame. Use the very same authored tree, short ray and material mask
+// as dispatch(3), without packing and reading four temporary script Arrays.
+void scene_geometry_support(void*, GDExtensionClassInstancePtr instance,
+    const GDExtensionConstVariantPtr* args, GDExtensionInt count, GDExtensionVariantPtr result,
+    GDExtensionCallError* error) {
+ error->error=GDEXTENSION_CALL_OK;
+ if(count!=2){
+  error->error=count<2?GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;
+  error->expected=2;
+  new_nil(result);
+  return;
+ }
+ auto out=Var::dictionary();
+ try {
+  const auto& owner=*static_cast<scene_geometry::Owner*>(instance);
+  if(!owner.configured||owner.aabb_tree.empty())throw std::runtime_error("Native authored AABB tree unavailable");
+  const auto read=[](GDExtensionConstVariantPtr input)->V3{
+   if(get_type(input)!=GDEXTENSION_VARIANT_TYPE_VECTOR3)throw std::runtime_error("Expected a local support Vector3");
+   V3 local{};
+   to[GDEXTENSION_VARIANT_TYPE_VECTOR3](local.data(),const_cast<void*>(input));
+   for(auto component:local)if(!std::isfinite(component))throw std::runtime_error("Nonfinite support segment");
+   return {local[0],-local[2],local[1]};
+  };
+  const auto engine=[](const V3& native){
+   V3 value{native[0],native[2],-native[1]};
+   Var output;
+   destroy(output.data);
+   from[GDEXTENSION_VARIANT_TYPE_VECTOR3](output.data,value.data());
+   return output;
+  };
+  const V3 start=read(args[0]);
+  V3 limit=read(args[1]),normal{};
+  size_t tested=0;
+  const bool found=owner.aabb_hit(0,start,limit,normal,~(uint64_t{1}<<30),tested);
+  set(out,"hit",Var::boolean(found));
+  set(out,"triangle_tests",Var::integer(static_cast<int64_t>(tested)));
+  if(found){
+   set(out,"position",engine(limit));
+   set(out,"normal",engine(normal));
+  }
+ }catch(const std::exception& reason){
+  set(out,"error",Var::text(reason.what()));
+ }
+ new_copy(result,out.data);
+}
 template<typename Property>void register_scene_geometry(const Property& property){
  Name name("NwnSceneGeometry"),base("RefCounted"),method_name("dispatch"),empty(""),operation("operation"),input("input");GDExtensionClassCreationInfo6 info{};info.is_exposed=true;info.is_runtime=true;info.create_instance_func=scene_geometry_create;info.free_instance_func=scene_geometry_free;register_class(library,name.data,base.data,&info);
  auto ret=property(GDEXTENSION_VARIANT_TYPE_NIL,empty);ret.usage|=131072;GDExtensionPropertyInfo args[]={property(GDEXTENSION_VARIANT_TYPE_INT,operation),property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,input)};GDExtensionClassMethodArgumentMetadata metadata[2]{};GDExtensionClassMethodInfo m{};m.name=method_name.data;m.call_func=scene_geometry_call;m.method_flags=GDEXTENSION_METHOD_FLAG_NORMAL;m.has_return_value=true;m.return_value_info=&ret;m.argument_count=2;m.arguments_info=args;m.arguments_metadata=metadata;register_method(library,name.data,&m);
+ Name support("trace_support"),start_name("local_start"),limit_name("local_limit");
+ GDExtensionPropertyInfo support_args[]={property(GDEXTENSION_VARIANT_TYPE_VECTOR3,start_name),property(GDEXTENSION_VARIANT_TYPE_VECTOR3,limit_name)};
+ auto support_result=property(GDEXTENSION_VARIANT_TYPE_DICTIONARY,empty);
+ m.name=support.data;
+ m.call_func=scene_geometry_support;
+ m.return_value_info=&support_result;
+ m.arguments_info=support_args;
+ register_method(library,name.data,&m);
 }

@@ -53,6 +53,8 @@ var _draw_sources: Array[WeakRef]=[]
 var _draw_source_ids: Variant=null
 var history_static_ids: Dictionary={}
 var history_publication_owner: Variant=null
+var _custom_light_writers: Dictionary = {}
+var _light_input_revision := 0
 var member_order_serial:=0
 var dirty_light_inputs: Dictionary={}
 var light_bounds: Dictionary={}
@@ -166,6 +168,7 @@ func disable_history() -> void:
 	light_bounds.clear(); mobile_light_inputs.clear()
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
 func mark_light_input_changed(id: int) -> void:
+	_light_input_revision += 1
 	if _stock_shadow_ingress != null and members.has(id):
 		_stock_shadow_ingress.lamp_changed(id)
 	if not closed and _input_registry.effective=="script" and members.has(id):
@@ -256,6 +259,7 @@ func history_frame(delta: float) -> void:
 	var planes: Array=camera.get_frustum() if is_instance_valid(camera) else []
 	var view_changed:=planes!=history_planes
 	history_planes=planes
+	var input_revision := _light_input_revision
 	Timing.finish("light_history_view_ms",view_began)
 	if _input_registry.effective=="builtin":
 		var poll_began:=Timing.begin()
@@ -268,6 +272,7 @@ func history_frame(delta: float) -> void:
 			if _stock_shadow_ingress != null and members.has(id):
 				_stock_shadow_ingress.membership_changed(id)
 			members.erase(id)
+			_custom_light_writers.erase(id)
 		for id in removed:history_rows.erase(id)
 		for row in rows:history_rows[int(row.id)]=row
 		history_view_tests+=int(update.view_tests);history_input_rows+=rows.size();history_input_reused+=int(update.reused)
@@ -361,10 +366,18 @@ func history_frame(delta: float) -> void:
 		history_static_fallbacks=history_static_ids.size() if only_owner==0 else 0
 		history_static_suppressed=history_static_ids.size() if only_owner!=0 else 0
 	else:
-		# Revisit only previous/current draws and changed/new rows. Nonselected
-		# unchanged lamps already retain their last admission in the physical owner.
-		var publication_ids: Dictionary=history_draw_ids.duplicate()
-		for id in selected: publication_ids[id]=true
+		var publication_ids: Dictionary = {}
+		if _custom_light_writers.is_empty():
+			# The stock setter exits immediately when admission and fade match.
+			# Sort only transitions and dirty rows in physical registration order.
+			for id in history_draw_ids:
+				if not selected.has(id): publication_ids[id] = true
+			for id in selected:
+				if history_draw_ids.get(id) != selected[id]: publication_ids[id] = true
+		else:
+			# An override may observe every setter or touch another lamp.
+			publication_ids = history_draw_ids.duplicate()
+			for id in selected: publication_ids[id] = true
 		for id in removed: history_static_ids.erase(id)
 		for row in rows:
 			var id:=int(row.id); publication_ids[id]=true
@@ -409,7 +422,12 @@ func history_frame(delta: float) -> void:
 		if _stock_full_light_slots!=null:
 			var slots:=_stock_full_light_slots
 			var scene: Dictionary=environment.stock_full_light_area_inputs(slots.world_id,slots.generation,camera,_area_ambient_linear,_area_diffuse_linear)
-			slots.publish(scene,history_result.calls,members,history_rows,planes,enhanced_curve,not rows.is_empty() or not removed.is_empty())
+			# The built-in poll tests every eligible sphere against these exact
+			# planes when the view changes. Never trust an old hidden row, a
+			# custom getter, or a radius changed by a publication callback.
+			var fresh_view: bool = view_changed and _input_registry.effective == "builtin" \
+				and _custom_light_writers.is_empty() and input_revision == _light_input_revision
+			slots.publish(scene,history_result.calls,members,history_rows,planes,enhanced_curve,not rows.is_empty() or not removed.is_empty(),fresh_view)
 	elif _stock_full_light_slots!=null:
 		_stock_full_light_slots.clear_frame()
 	Timing.finish("light_history_publication",publish_began)
@@ -550,6 +568,11 @@ func register(light: Node3D) -> void:
 	var source:=parent
 	while source!=null and source!=world and not source.get_meta("native_light_source",false): source=source.get_parent()
 	var id:=light.get_instance_id(); var order: int
+	_light_input_revision += 1
+	if light.get_script() == InputRegistry.CanonicalWriter:
+		_custom_light_writers.erase(id)
+	else:
+		_custom_light_writers[id] = true
 	var existing := members.has(id)
 	if existing: order=int(members[id].publication_order)
 	else: order=member_order_serial; member_order_serial+=1
@@ -577,6 +600,8 @@ func _disconnect_light_parent(entry: Dictionary) -> void:
 		parent.visibility_changed.disconnect(entry.changed)
 func unregister(light: Node3D) -> void:
 	var id:=light.get_instance_id()
+	_light_input_revision += 1
+	_custom_light_writers.erase(id)
 	if _stock_shadow_ingress != null and members.has(id):
 		_stock_shadow_ingress.membership_changed(id)
 	if not closed and _input_registry.effective=="builtin":
@@ -759,7 +784,10 @@ func refresh() -> void:
 	for id in ids:
 		if not members.has(id): continue
 		var entry: Dictionary=members[id]; var light: Node3D=entry.light.get_ref()
-		if not is_instance_valid(light): members.erase(id); continue
+		if not is_instance_valid(light):
+			members.erase(id)
+			_custom_light_writers.erase(id)
+			continue
 		if not light.is_inside_tree() or not light.is_visible_in_tree(): continue
 		var properties: Dictionary=light.get_meta("native_model_light_properties",{})
 		if properties.is_empty(): continue
@@ -796,6 +824,7 @@ func close() -> void:
 	if history!=null: history.dispatch(8,{}); history=null
 	for entry in members.values(): _disconnect_light_parent(entry)
 	closed=true; requested=false; members.clear(); controlled=null; blind_light_owner=null; set_process(false)
+	_custom_light_writers.clear()
 	dirty_light_inputs.clear(); light_bounds.clear(); mobile_light_inputs.clear(); history_rows.clear()
 	history_draw_ids.clear(); history_static_ids.clear(); history_publication_owner=null
 	_draw_admission_calls=[]

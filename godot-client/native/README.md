@@ -39,9 +39,15 @@ Build manifests identify source, API/header, compiler, engine, and resulting DLL
 
 [client-runtime-lock.json](../client-runtime-lock.json) defines the reproducible Standard engine recipe. [runtime-lock.json](../runtime-lock.json) pins the official editor/API input. The accepted Core E executable is a separate custom build checked by [native-performance-runtime.cjs](../tools/native-performance-runtime.cjs).
 
-Ordinary gameplay requires the **exact accepted Core E engine/movement DLL pair** in [the current bundle pin](../tools/accepted-core-e-torch-dust.json). A rebuilt DLL requires a matching runtime and new acceptance record. Keep existing proof hashes unchanged; use the prepared accepted bundle or explicit Standard route while developing a replacement.
+Ordinary gameplay requires the **exact accepted Core E engine and native DLL pair** in [the current bundle pin](../tools/accepted-core-e-particle-registration.json). A rebuilt DLL requires a matching runtime and a new acceptance record. Preserve earlier proof files and hashes. Use the prepared accepted bundle or explicit Standard route while developing a replacement.
 
 Do not rebuild shared outputs beneath a running retained client. Both primary GDExtensions declare `reloadable = false`. Keep ABI compatibility, registration, engine features, runtime identity, and actual world-owner observations separate.
+
+### Investigating frame delays
+
+Launch with `./godot-client/join-native.ps1 -DetailedProfiling On` from the repository root to enable the verified engine's frame timing ring. Toggling profiling in-game records the elapsed time between render submission and physics, but the engine only enables its detailed timestamps at startup.
+
+In the session's `.native.json` report, inspect `frame_hitches.recent[].submit_to_physics`. A matched entry splits the main thread's elapsed time into draw return, audio, frame delay and the gap to the next physics callback. Completed render spans overlap that interval and must be read separately. A missing render span can mean the render frame was still in flight when the hitch was captured.
 
 ## Threading, arithmetic, and ownership
 

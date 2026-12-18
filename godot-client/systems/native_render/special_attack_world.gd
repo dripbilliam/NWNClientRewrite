@@ -12,6 +12,8 @@ var serial:=0
 var closed:=false
 var _canonical_pose_observation:=false
 var warm_signature: Array=[]
+var _controlled_feat_sources: Array = []
+var _controlled_feats: Array = []
 var history: Array=[]
 var stats:={"events":0,"created":0,"loaded":0,"destroyed":0,"failed":0,"stale":0,"overflow":0,"equipped_events":0,"initializations":0,"eye_updates":0,"missing_clip_requests":0}
 func configure(owner) -> void:
@@ -38,6 +40,18 @@ static func _single_class_rows_cannot_admit(rows: Variant) -> bool:
 static func remote_without_record_is_inert(object: Dictionary) -> bool:
 	return _single_class_rows_cannot_admit(_single_class_rows(object))
 
+func _observed_feats(object: Dictionary) -> Array:
+	if int(object.id) != int(manager.world.controlled_id):
+		return Rules.collect_feats(object)
+	# The controlled actor checks resource readiness on every pose. A deep
+	# snapshot also notices in-place edits to a feat's nested id. Only the
+	# derived feat IDs are reusable across actor and lifetime changes.
+	var sources := Rules.feat_sources(object)
+	if sources != _controlled_feat_sources:
+		_controlled_feat_sources = sources.duplicate(true)
+		_controlled_feats = Rules.collect_feats(object)
+	return _controlled_feats
+
 func observe(object: Dictionary) -> void:
 	if closed: return
 	var id:=int(object.get("id",-1))
@@ -53,7 +67,7 @@ func observe(object: Dictionary) -> void:
 	if is_instance_valid(host) and not host.retired and manager.world.desired.has(id) and str(manager.world.installed.get(id,""))==str(manager.world.desired[id].key):
 		var classes: Array=single_monk if single_monk != null else object.get("replicated",{}).get("stats",{}).get("classes",[])
 		var existing:=records.has(id)
-		if existing or single_monk != null or classes.any(State.is_monk_class): feats=Rules.collect_feats(object)
+		if existing or single_monk != null or classes.any(State.is_monk_class): feats=_observed_feats(object)
 		if feats!=null and (existing or State.gate(classes,[feats],0)==1 or State.gate(classes,[feats],1)==1):
 			if not records.has(id): records[id]=new_record(object,host)
 			var r: Dictionary=records[id]; r.source=object
@@ -61,7 +75,7 @@ func observe(object: Dictionary) -> void:
 			var signature: Array=[classes,feats,object.get("appearance",{}).get("appearance",-1),object.get("appearance",{}).get("gender",0),object.get("appearance",{}).get("phenotype",0),object.get("replicated",{}).get("stats",{}).get("fieldDE4"),context.get("fieldDD",0),manager.tables.has("appearance")]
 			if r.initial_signature!=signature and initialize_record(r): r.initial_signature=signature.duplicate(true); r.initialize_elapsed=0.0
 	if id!=int(manager.world.controlled_id): return
-	if feats==null: feats=Rules.collect_feats(object)
+	if feats==null: feats=_observed_feats(object)
 	var signature: Array=[int(object.id),int(object.get("nativeLifetime",0)),feats.has(213),feats.has(39),feats.has(296)]
 	if signature==warm_signature: return
 	warm_signature=signature
@@ -196,4 +210,6 @@ func close() -> void:
 	if is_instance_valid(combat) and combat.engine.presentation_event.is_connected(combat_event): combat.engine.presentation_event.disconnect(combat_event)
 	for id in records.keys(): forget(int(id))
 	for h in handles.values().duplicate(): destroy_handle(h)
+	_controlled_feat_sources.clear()
+	_controlled_feats.clear()
 	warm_signature.clear(); combat=null; manager=null

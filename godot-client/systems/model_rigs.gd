@@ -4,6 +4,9 @@ const NativeAnimation = preload("res://systems/model_native_animation.gd")
 const CreatureBodyPlayback := preload("res://systems/native_render/creature_body_playback.gd")
 const FootPlacement := preload("res://systems/native_render/foot_placement.gd")
 const REVERSE_BODY_ANIMATIONS := [3, 81, 83, 212, 238, 240, 256, 258]
+# CNWCAnimBaseParts playback, 0x14099f8d0. These requests bypass both
+# clothing Gobs before continuing into the body dispatcher.
+const SKIP_GARMENT_ANIMATIONS := [0x1d, 0x1e, 0x22, 0x26, 0x27, 0x28, 0x29, 0x46, 0x47]
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const SkinPreparation=preload("res://systems/native_data/skin_preparation.gd")
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
@@ -18,6 +21,9 @@ var registry
 static func configured_native_skin_publisher() -> bool:
 	return ClassDB.class_exists("NwnRigSkinPublisher") and OS.get_cmdline_user_args().has("--rig-skin-publisher=native")
 var use_native_skin_publisher: bool=configured_native_skin_publisher()
+var compact_skin_palette := not OS.get_cmdline_user_args().has("--rig-skin-palette=full")
+static var compact_render_binds := not OS.get_cmdline_user_args().has("--rig-render-binds=full")
+static var native_bind_remap := ClassDB.class_exists(&"NwnRigSkinPublisher") and ClassDB.class_has_method(&"NwnRigSkinPublisher", &"remap_skin_indices")
 var use_combined_skin_setter: bool=not OS.get_cmdline_user_args().has("--rig-script-skin-combined=off")
 var use_identity_skin_setter: bool=OS.get_cmdline_user_args().has("--rig-script-skin-identity=on")
 var use_skip_identity_skin_setter: bool=not OS.get_cmdline_user_args().has("--rig-script-skin-sparse-skip=off")
@@ -25,10 +31,16 @@ var use_skip_unchanged_skin_setter: bool=not OS.get_cmdline_user_args().has("--r
 var skin_unchanged_setter_skips: int=0
 var native_skin_publishers: Dictionary={}
 var native_skin_reentrant_fallbacks: int=0
+# Optional single-owner profiling. Include publisher selection, the
+# synchronous update and its return status. No clock reads by default.
+var sample_skin_boundary := false
+var last_skin_usec := -1
 var idle_suspended: bool=true
 var _pose_advancement_suspended := false
 var _foot_placement: FootPlacement
 var stock_gob_bounds_after_pose := Callable()
+var _bound_admissions: Dictionary
+var _tracks_bound_admission := false
 var stock_creature_pose := ClassDB.class_exists(CreatureBodyPlayback.STORAGE) and ClassDB.class_has_method(CreatureBodyPlayback.STORAGE, &"dispatch")
 var _event_batches: Array=[]
 var event_batch_counts:={"allocated":0,"reused":0}
@@ -69,10 +81,32 @@ func set_pose_advancement_suspended(value: bool) -> void:
 	_pose_advancement_suspended = value
 	_refresh_processing()
 
+# An admitted character Gob still advances its fifth-visit counter after
+# the last run ends. A single rig can have independently admitted children.
+func track_character_bounds(after_pose: Callable) -> void:
+	stock_gob_bounds_after_pose = after_pose
+	_tracks_bound_admission = after_pose.is_valid()
+	_bound_admissions.clear()
+	_refresh_processing()
+
+func set_bound_admission(admitted: bool, owner: int) -> void:
+	if not _tracks_bound_admission:
+		return
+	if admitted:
+		_bound_admissions[owner] = true
+	elif not _bound_admissions.erase(owner):
+		return
+	_refresh_processing()
+
 func _refresh_processing() -> void:
 	if _pose_advancement_suspended:
 		set_process(false)
 		idle_suspended = true
+		return
+	if not _bound_admissions.is_empty() and not entities.is_empty() and stock_gob_bounds_after_pose.is_valid():
+		if idle_suspended:
+			set_process(true)
+			idle_suspended = false
 		return
 	# A rigid, unanimated model has no per-frame rig work. Its Node3D parts
 	# still follow their parent normally. A completed one-shot with no skin,
@@ -138,7 +172,8 @@ func _bind_animation_lifecycle(player: AnimationPlayer,source: Node=null) -> voi
 
 func _publish_skin_native(id: int,entry: Dictionary) -> Variant:
 	if not use_native_skin_publisher:return 1
-	var binding: Array=native_skin_publishers.get(id,[])
+	const EMPTY_BINDING := []
+	var binding: Array=native_skin_publishers.get(id,EMPTY_BINDING)
 	if binding.is_empty() or not is_same(binding[0],entry):
 		var publisher: RefCounted=ClassDB.instantiate("NwnRigSkinPublisher")
 		if not bool(publisher.call("configure",entry)):return 1
@@ -216,11 +251,24 @@ func forget_entity(id: int) -> void:
 	entities.erase(id)
 	_refresh_processing()
 
+# Stateless between calls, including recursive updates. Older engines keep
+# the same script implementation and external anchors still run in script.
+static var _attachment_writer: RefCounted = ClassDB.instantiate("NwnRigSkinPublisher") \
+	if ClassDB.class_exists("NwnRigSkinPublisher") and ClassDB.class_has_method("NwnRigSkinPublisher", &"sync_attachments") else null
+
 func sync_attachments(id: int) -> void:
 	if not entities.has(id):return
 	var entry: Dictionary = entities[id]
 	var wearer_scale:=float(entry.get("wearer_visual_scale",1.0))
-	for attachment in entry.attachments:
+	var rows: Array = entry.attachments
+	var next := 0
+	if use_native_skin_publisher and _attachment_writer != null:
+		next = _attachment_writer.call(&"sync_attachments", entry, rows, wearer_scale)
+	# A setter can change later rows or replace entry.nodes. Continue in
+	# the original live Array from the first row that has not been written.
+	while next < rows.size():
+		var attachment = rows[next]
+		next += 1
 		var held: Node3D = entry.nodes[int(attachment.node)]
 		var external: bool = attachment.has("external_anchor")
 		var anchor = attachment.external_anchor if external else entry.nodes[int(attachment.anchor)]
@@ -239,16 +287,40 @@ func sync_attachments(id: int) -> void:
 		if held.global_transform!=target:held.global_transform=target
 
 func node_for(id: int, model_index: int, part_name: String = "root") -> Node3D:
-	if not entities.has(id) or model_index < 0 or model_index >= entities[id].model_parts.size():
+	var entry: Variant = entities.get(id)
+	if entry == null or model_index < 0 or model_index >= entry.model_parts.size():
 		return null
-	var entry: Dictionary = entities[id]
 	var parts: Array = entry.model_parts[model_index]
+	var requested := part_name.to_lower()
+	var root := requested == "root"
+	var fields: Variant = entry.get("parents" if root else "authored_names")
 	var chosen := -1
+	# Only index immutable construction data, and only for models actually queried.
+	# Resolve the physical index against the current nodes on every call.
+	if not root and entry.has("named_parts") and parts.is_read_only() and fields is Array and fields.is_read_only():
+		var binding: Variant = entry.named_parts.get(model_index)
+		if binding == null or not is_same(binding.parts, parts) or not is_same(binding.names, fields):
+			var lookup := {}
+			for part in parts:
+				var index := int(part)
+				var key := str(fields[index]).to_lower()
+				if index < int(lookup.get(key, 0x7fffffff)):
+					lookup[key] = index
+			binding = {"parts": parts, "names": fields, "lookup": lookup}
+			entry.named_parts[model_index] = binding
+		chosen = binding.lookup.get(requested, -1)
+		return entry.nodes[chosen] if chosen >= 0 else null
+	# Model parts can be unordered and names can repeat. Only a lower
+	# physical index can change the result, even if its parent changed.
 	for part in parts:
 		var index := int(part)
-		var matches: bool = not parts.has(int(entry.parents[index])) if part_name.to_lower() == "root" else str(entry.authored_names[index]).to_lower() == part_name.to_lower()
-		if matches and (chosen < 0 or index < chosen):
+		if chosen >= 0 and index >= chosen:
+			continue
+		var matches: bool = not parts.has(int(fields[index])) if root else str(fields[index]).to_lower() == requested
+		if matches:
 			chosen = index
+			if chosen == 0:
+				break
 	return entry.nodes[chosen] if chosen >= 0 else null
 func node_at(id: int,index: int) -> Node3D:
 	return entities[id].nodes[index] if entities.has(id) and index>=0 and index<entities[id].nodes.size() else null
@@ -257,6 +329,19 @@ func playback_state(id: int,model_index: int) -> Dictionary:
 	if not entities.has(id) or model_index<0 or model_index>=entities[id].models.size(): return {}
 	var model: Dictionary=entities[id].models[model_index]
 	return {"clip":str(model.get("clip","")),"time":float(model.get("last_time",0.0)),"serial":int(model.get("play_serial",0))}
+
+# The native particle stream consumes clip and time synchronously before
+# calling another emitter. Reuse the container only, never the sampled values.
+var _particle_clock_sample := {"clip":"", "time":0.0}
+
+func _particle_playback(id: int, model_index: int) -> Dictionary:
+	const EMPTY := {}
+	var entity: Variant = entities.get(id)
+	if entity == null or model_index < 0 or model_index >= entity.models.size(): return EMPTY
+	var model: Dictionary = entity.models[model_index]
+	_particle_clock_sample.clip = str(model.get("clip", ""))
+	_particle_clock_sample.time = float(model.get("last_time", 0.0))
+	return _particle_clock_sample
 
 func set_manual_pose(id: int, node: Node3D, position: Vector3, quaternion: Quaternion) -> bool:
 	if not entities.has(id) or not is_instance_valid(node):
@@ -457,10 +542,11 @@ func _clip_resource(root: Node3D, nodes: Array[Node3D], source: Dictionary, defa
 	return animation
 
 func _deferred_clip(model: Dictionary,name: String) -> Dictionary:
+	const EMPTY := {}
 	if model.has("indexed_asset"):
 		var asset: Dictionary=model.indexed_asset
-		return asset.clips[int(asset.clipIndex[name])] if asset.clipIndex.has(name) else {}
-	return model.get("deferred",{}).get(name,{})
+		return asset.clips[int(asset.clipIndex[name])] if asset.clipIndex.has(name) else EMPTY
+	return model.get("deferred", EMPTY).get(name, EMPTY)
 
 func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false, blend_clip_change: bool = false, immediate: bool = false, resume: bool = false) -> void:
 	var deferred_clip: Dictionary=_deferred_clip(model,name) if not model.names.has(name) else {}
@@ -536,9 +622,13 @@ func clip_name(id: int, animation: int, side: int = -1) -> String:
 	var entry: Dictionary = entities[id]
 	return _remapped_animation_name(entry, _base_animation_name(entry, animation, side))
 
+# Reuse the common numeric keys, never the mapping or its result.
+const COMMON_KEYS := ["0", "1", "2", "3", "4"]
 static func _base_animation_name(entry: Dictionary, animation: int, side: int) -> String:
 	var chosen := int(entry.side) if side < 0 else side
-	return str(entry.side_maps.get(str(chosen), entry.clip_map).get(str(animation), ""))
+	var side_key: String = COMMON_KEYS[chosen] if chosen >= 0 and chosen < COMMON_KEYS.size() else str(chosen)
+	var key: String = COMMON_KEYS[animation] if animation >= 0 and animation < COMMON_KEYS.size() else str(animation)
+	return str(entry.side_maps.get(side_key, entry.clip_map).get(key, ""))
 
 func has_animation_stop_replacement(id: int, animation: int, side: int) -> bool:
 	if not entities.has(id):
@@ -558,7 +648,58 @@ static func _body_playback_speed(entry: Dictionary, model: Dictionary, animation
 			return -absf(speed)
 	return speed
 
-func _play_stock_body(id: int, model_index: int, name: String, rate: float, loop: bool, start_time: float, immediate: bool) -> bool:
+static func _playback_scope(model: Dictionary) -> int:
+	const EMPTY := {}
+	return int(model.get("part_source", EMPTY).get("moving_melee_scope", -1))
+
+func _auxiliary_clip(model: Dictionary, name: String) -> String:
+	if model.names.has(name) or not _deferred_clip(model, name).is_empty():
+		return name
+	# Robe and cloak (0x14099fadf/0x14099fb64) and tail and wing
+	# (0x14099a3b4/0x14099a409) retry only the affected Gob.
+	if model.names.has("default") or not _deferred_clip(model, "default").is_empty():
+		return "default"
+	return ""
+
+func _play_garments(id: int, entry: Dictionary, animated: Array, animation: int, name: String,
+		speed: float, loop: bool, start_time: float, restart: bool, immediate: bool) -> void:
+	if animation in SKIP_GARMENT_ANIMATIONS:
+		return
+	# Parts sends the robe (18), then the worn cloak (243), before Wield
+	# and the primary body. Their skip list and signed body rate are specific to garments.
+	for scope in [18, 243]:
+		for index in animated:
+			if index == 0: continue
+			var model: Dictionary = entry.models[index]
+			if not model.get("follow", false) or _playback_scope(model) != scope: continue
+			var chosen := _auxiliary_clip(model, name)
+			if chosen.is_empty(): continue
+			var rate := _body_playback_speed(entry, model, animation, speed)
+			if rate == 0.0: rate = 1.0
+			if not _play_stock_body(id, index, animation, chosen, rate, loop, start_time, immediate):
+				_play(model, chosen, loop, rate, start_time, restart, true, immediate)
+			if not is_same(entities.get(id), entry): return
+			if model.has("stock_body_owner"):
+				# Only the authoritative body forwards replacement cues.
+				model.stock_body_owner.replacement_weapon_completions.clear()
+
+# plpause1 only authors the right arm and cloak. Keep the full body pause
+# underneath it and release just this run when the next base takes over.
+func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPlayback, animation: int, immediate: bool) -> void:
+	var desired := ""
+	if animation == 0 and owner.loop and owner.clip == "pause1" and (int(entry.get("context", {}).get("fieldDD", 0)) & 0xff) in [7, 8]:
+		var name := _remapped_animation_name(entry, "plpause1")
+		if name not in ["", "null", "current", owner.clip] and (model.names.has(name) or not _deferred_clip(model, name).is_empty()):
+			desired = name
+	var previous: String = model.get("pole_idle", "")
+	if not previous.is_empty() and previous != desired:
+		if previous != owner.clip:
+			owner.end_named_run(previous)
+		model.erase("pole_idle")
+	if not desired.is_empty() and owner.play(desired, owner.speed, 8 | (2 if immediate else 0), owner.time):
+		model.pole_idle = desired
+
+func _play_stock_body(id: int, model_index: int, animation: int, name: String, rate: float, loop: bool, start_time: float, immediate: bool) -> bool:
 	var entry: Dictionary = entities[id]
 	var model: Dictionary = entry.models[model_index]
 	if model.has("stock_body_rejected") or model.has("native_owner") or not model.has("asset_source") or model.part_source.has("skeleton_target"):
@@ -567,6 +708,10 @@ func _play_stock_body(id: int, model_index: int, name: String, rate: float, loop
 	var owner: CreatureBodyPlayback = model.get("stock_body_owner")
 	var adopting := owner == null
 	if adopting:
+		# The player can own a mesh or material clip between two ordinary
+		# body runs. Repeated requests keep its current cursor and serial.
+		if model.has("stock_player_clips") and model.stock_player_clips.has(name):
+			return false
 		owner = CreatureBodyPlayback.new()
 		if not owner.bind(model.asset_source, model.part_source.parts, entry.nodes, entry.parents, entry.manual_poses, model.get("event_source", false)):
 			model.stock_body_rejected = owner.failure
@@ -581,9 +726,20 @@ func _play_stock_body(id: int, model_index: int, name: String, rate: float, loop
 		start = player.current_animation_position
 		flags |= 2
 	if not owner.play(name, rate, flags, start):
-		model.stock_body_rejected = owner.failure
+		# Gob::PlayAnimation searches the selected name on every request.
+		# The prepared clip can be unsupported even on a valid rig. Keep
+		# structural, binding and interrupted playback failures model-wide.
+		if owner.rejected_prepared_clip(name):
+			if not model.has("stock_player_clips"):
+				model.stock_player_clips = {}
+			model.stock_player_clips[name] = owner.failure
+		else:
+			model.stock_body_rejected = owner.failure
 		if not adopting:
 			model.erase("stock_body_owner")
+			model.erase("pole_idle")
+			model.erase("stock_cue_window")
+			model.erase("stock_cue_serial")
 			# The following compatibility request keeps the physical pose and
 			# deliberately selects the requested clip in the ordinary player.
 			model.clip = ""
@@ -593,10 +749,12 @@ func _play_stock_body(id: int, model_index: int, name: String, rate: float, loop
 		return true
 	if adopting:
 		model.stock_body_owner = owner
+		model.erase("playback_event_origin")
 		model.erase("stock_cue_window")
 		model.erase("stock_cue_serial")
 		owner.set_cue_sink(_deliver_stock_body_cue.bind(id, model_index, owner.get_instance_id()))
 		player.stop(true)
+	_sync_pole_idle(entry, model, owner, animation, immediate)
 	model.clip = owner.clip
 	model.speed = rate
 	model.loop = loop
@@ -626,36 +784,64 @@ func _close_playback(model: Dictionary) -> void:
 	if model.has("native_owner"): model.native_owner.close()
 	if model.has("stock_body_owner"): model.stock_body_owner.close()
 
-func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int) -> bool:
-	if not is_finite(speed) or speed <= 0.0 or not entities.has(id):
+func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int, zero_base: bool = false) -> bool:
+	if not is_finite(speed) or speed <= 0.0:
 		return false
-	var entry: Dictionary = entities[id]
+	const EMPTY_ENTRY := {}
+	var entry: Dictionary = entities.get(id, EMPTY_ENTRY)
+	if is_same(entry, EMPTY_ENTRY): return false
 	if (side >= 0 and int(entry.side) != side) or int(entry.get("animation", -1)) != animation:
 		return false
-	var name := clip_name(id, animation, side)
-	if name in ["", "null"]:
+	var name := _base_animation_name(entry, animation, side)
+	if entry.has("animation_replacements"): name = _remapped_animation_name(entry, name)
+	if name.is_empty() or name == "null":
 		var primary: Dictionary = entry.models[0]
 		return has_animation_stop_replacement(id, animation, side) and primary.get("dormant_finished", false) and primary.clip == ""
 	if idle_suspended or not is_processing():
 		return false
 	var found := false
-	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
-		var model: Dictionary = entry.models[int(model_index)]
+	# Only a reverse animation needs each follower's body-rate flag. Its
+	# magnitude is unchanged, so round once at the AnimationPlayer precision.
+	var reverse := animation >= 3 and animation in REVERSE_BODY_ANIMATIONS
+	var player_speed := 1.0 if speed == 1.0 else Color(speed, 0.0, 0.0, 0.0).r
+	var parts: bool = stock_creature_pose and entry.get("creature_playback", false)
+	var models: Array = entry.models
+	var animated: Array = entry.animated_models if entry.has("animated_models") else range(models.size())
+	for model_index in animated:
+		var model: Dictionary = models[int(model_index)]
 		if not model.get("follow", false):
 			continue
-		var rate := _body_playback_speed(entry, model, animation, speed)
-		if model.has("native_owner") or model.clip != name or model.loop != loop or model.speed != rate or model.get("dormant_finished", false):
+		var chosen := name
+		if parts and model_index != 0:
+			var scope := _playback_scope(model)
+			if scope == 18 or scope == 243:
+				if animation in SKIP_GARMENT_ANIMATIONS: continue
+				chosen = _auxiliary_clip(model, name)
+				if chosen.is_empty(): continue
+			elif (scope == 253 or scope == 252) and not model.names.has(name):
+				# Check both live libraries every time. A new deferred or indexed
+				# clip must displace a fallback even on an unchanged base request.
+				if not _deferred_clip(model, name).is_empty(): return false
+				if not model.names.has("default"):
+					if not _deferred_clip(model, "default").is_empty(): return false
+					if not model.names.is_empty() and model.get("missing_tw_clip", "") != name:
+						return false
+					continue
+				chosen = "default"
+		var rate := _body_playback_speed(entry, model, animation, speed) if reverse else speed
+		if zero_base and reverse and parts and model_index != 0 and _playback_scope(model) in [18, 243]:
+			rate = 1.0
+		if model.has("native_owner") or model.clip != chosen or model.loop != loop or model.speed != rate or model.get("dormant_finished", false):
 			return false
 		if model.has("stock_body_owner"):
 			if not model.stock_body_owner.base_active: return false
 			found = true
 			continue
-		# Compare at the precision used by the AnimationPlayer setter.
-		var player_speed := Color(rate, 0.0, 0.0).r
+		var required_speed := -player_speed if rate < 0.0 else player_speed
 		var player: AnimationPlayer = model.player
 		# A currently playing, materialized clip also proves the clip-length
 		# validation. Godot clamps authored Animation lengths above zero.
-		if not is_instance_valid(player) or not player.is_playing() or player.current_animation != model.names.get(name, "") or player.speed_scale != player_speed:
+		if not is_instance_valid(player) or not player.is_playing() or player.current_animation != model.names.get(chosen, "") or player.speed_scale != required_speed:
 			return false
 		found = true
 	return found
@@ -663,6 +849,7 @@ func has_current_playback(id: int, animation: int, speed: float, loop: bool, sid
 static func _stop_model_playback(model: Dictionary) -> void:
 	if model.has("stock_body_owner"):
 		model.stock_body_owner.cancel()
+		model.erase("pole_idle")
 	elif model.has("native_owner"):
 		model.native_owner.play(null, 1.0, 0, 0.0)
 		model.native_owner.events.clear()
@@ -686,6 +873,25 @@ static func _attack_overlay_models(entry: Dictionary) -> Array[int]:
 	members.append(0)
 	return members
 
+func begin_look(id: int, actor: Node3D, index: int, target: Node3D, aim: Node3D, arcs: Vector2, radius: float) -> bool:
+	if not entities.has(id) or entities[id].models.is_empty():
+		return false
+	var model: Dictionary = entities[id].models[0]
+	var body: CreatureBodyPlayback = model.get("stock_body_owner")
+	if body == null or not body.begin_look(index, actor, node_at(id, index), target, aim, arcs, radius):
+		return false
+	model.dormant_finished = false
+	if idle_suspended and not _pose_advancement_suspended:
+		_refresh_processing()
+	return true
+
+func end_look(id: int) -> void:
+	if not entities.has(id) or entities[id].models.is_empty():
+		return
+	var body: CreatureBodyPlayback = entities[id].models[0].get("stock_body_owner")
+	if body != null:
+		body.end_look()
+
 func clear_attack_overlays(id: int) -> void:
 	var entry: Dictionary = entities.get(id, {})
 	if not stock_creature_pose or not entry.get("creature_playback", false):
@@ -706,6 +912,8 @@ func clear_attack_overlays(id: int) -> void:
 			var owner: CreatureBodyPlayback = model.get("stock_body_owner")
 			if owner == null or not owner.end_named_run(name):
 				continue
+			if model.get("pole_idle") == name:
+				model.erase("pole_idle")
 			var serial := int(model.get("play_serial", 0))
 			if owner.base_active and model.clip != owner.clip:
 				model.clip = owner.clip
@@ -747,10 +955,16 @@ func request_moving_melee(id: int, name: String) -> bool:
 	# Parts sends the primary Gob's active phase to the robe and cloak first.
 	# The inherited body request retains its existing run or starts at zero.
 	var start := primary.retained_clip_time(name)
+	var admitted := false
 	for index in _attack_overlay_models(entry):
-		var member: CreatureBodyPlayback = entry.models[index].get("stock_body_owner")
-		if member != null:
-			member.play_overlay(name, 1.0, 0.0 if index == 0 else start)
+		var model: Dictionary = entry.models[index]
+		var member: CreatureBodyPlayback = model.get("stock_body_owner")
+		if member != null and member.play_overlay(name, 1.0, 0.0 if index == 0 else start):
+			# Flags 9 can create the only live run on a stopped Gob.
+			model.dormant_finished = false
+			admitted = true
+	if admitted and idle_suspended:
+		_refresh_processing()
 	return true
 
 func retained_animation_time(id: int, animation: int) -> float:
@@ -765,7 +979,41 @@ func retained_animation_time(id: int, animation: int) -> float:
 		break
 	return 0.0
 
+func _report_missing_clip(id: int, animation: int, name: String) -> void:
+	var missing := "%s/%s/%s" % [id, animation, name]
+	if not stats.missing_requested_clips.has(missing):
+		stats.missing_requested_clips.append(missing)
+
+func _play_tail_and_wing(id: int, entry: Dictionary, animated: Array, animation: int, name: String,
+		speed: float, loop: bool, start_time: float, restart: bool, immediate: bool) -> void:
+	# 0x14099a300 visits +1f0 (FD), then +1f8 (FC), then the primary.
+	# Each attachment keeps the incoming rate, even on a reversed gait.
+	var rate := 1.0 if speed == 0.0 else speed
+	for scope in [253, 252]:
+		for index in animated:
+			if index == 0: continue
+			var model: Dictionary = entry.models[index]
+			if not model.get("follow", false) or _playback_scope(model) != scope: continue
+			var chosen := _auxiliary_clip(model, name)
+			if chosen.is_empty():
+				# Both lookups failed. Leave this player's prior run untouched.
+				if not model.names.is_empty():
+					_report_missing_clip(id, animation, name)
+					model.missing_tw_clip = name
+				continue
+			model.erase("missing_tw_clip")
+			_play(model, chosen, loop, rate, start_time, restart, true, immediate)
+			if not is_same(entities.get(id), entry): return
+
 func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Variant = null, restart: bool = false, side: int = -1, start_time: float = 0.0, immediate: bool = false) -> void:
+	_dispatch_playback(id, animation, speed, loop_override, restart, side, start_time, immediate, speed)
+
+# Parts (0x14099F9A4-C5) reverses before zero substitution. Wield
+# (0x14099CC7E) substitutes first, before the primary reverses at 0x140966CD5.
+func set_reverse_zero_base(id: int, animation: int, loop: bool, side: int, start_time: float, immediate: bool) -> void:
+	_dispatch_playback(id, animation, 1.0, loop, false, side, start_time, immediate, 0.0)
+
+func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Variant, restart: bool, side: int, start_time: float, immediate: bool, garment_speed: float) -> void:
 	if not entities.has(id):
 		return
 	var entry: Dictionary = entities[id]
@@ -781,21 +1029,30 @@ func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Va
 			_refresh_processing()
 		return
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
+	var animated: Array = entry.animated_models if entry.has("animated_models") else range(entry.models.size())
+	var parts: bool = stock_creature_pose and entry.get("creature_playback", false)
+	var followers: bool = parts and (animated.size() > 1 or (animated.size() == 1 and animated[0] != 0))
+	if followers:
+		_play_garments(id, entry, animated, animation, name, garment_speed, loop, start_time, restart, immediate)
+		if not is_same(entities.get(id), entry): return
 	# Stock Wield requests the selected clip on the separate item Gobs
 	# before the body. An absent item clip leaves its current run alone.
 	for model_index in entry.get("compound_item_models",[]):
 		_play(entry.models[model_index], name, loop, speed, start_time, restart, true, immediate)
+	if followers:
+		_play_tail_and_wing(id, entry, animated, animation, name, speed, loop, start_time, restart, immediate)
+		if not is_same(entities.get(id), entry): return
 	var replacement_completions: Variant = null
 	var replaced_serial := 0
-	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
+	for model_index in animated:
 		var model: Dictionary=entry.models[int(model_index)]
 		if not model.get("follow", false):
 			continue
+		if parts and model_index != 0 and _playback_scope(model) in [18, 243, 253, 252]:
+			continue
 		if not model.names.has(name) and _deferred_clip(model, name).is_empty():
 			if not model.names.is_empty():
-				var missing := "%s/%s/%s" % [id, animation, name]
-				if not stats.missing_requested_clips.has(missing):
-					stats.missing_requested_clips.append(missing)
+				_report_missing_clip(id, animation, name)
 			# A missing clip on a follower leaves that Gob's current run intact.
 			continue
 		var rate := _body_playback_speed(entry, model, animation, speed)
@@ -803,7 +1060,7 @@ func set_playback(id: int, animation: int, speed: float = 1.0, loop_override: Va
 			# The independent Wield and wing/tail players keep their own owners.
 			if model.get("part_source", {}).get("body_playback_rate", model.get("event_source", false)):
 				var previous_serial := int(model.get("play_serial", 0))
-				if _play_stock_body(id, int(model_index), name, rate, loop, start_time, immediate):
+				if _play_stock_body(id, int(model_index), animation, name, rate, loop, start_time, immediate):
 					if not is_same(entities.get(id), entry):
 						return
 					var owner: CreatureBodyPlayback = model.stock_body_owner
@@ -856,8 +1113,6 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 	var root_seen := false
 	var stopped := false
 	for slot in 64:
-		skeleton.add_bone("slot_%s" % slot)
-		skeleton.set_bone_rest(slot, Transform3D.IDENTITY)
 		var part := int(source.slots[slot]) if slot < source.slots.size() else -1
 		if stopped:
 			part = -1
@@ -869,6 +1124,9 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 				root_seen = true
 		var inverse := Transform3D.IDENTITY
 		if part >= 0 and part < parts.size():
+			if part >= source.inverseQuaternions.size() or part >= source.inversePositions.size():
+				_fail("Native skin part is missing an inverse transform")
+				return {}
 			var q: Array = source.inverseQuaternions[part]
 			var p: Array = source.inversePositions[part]
 			var step := Transform3D(Basis(Quaternion(float(q[1]), float(q[3]), -float(q[2]), float(q[0]))), Vector3(float(p[0]), float(p[2]), -float(p[1])))
@@ -876,10 +1134,35 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 			accumulated[part] = inverse
 		bones.append(int(parts[part]) if part >= 0 and part < parts.size() else -1)
 		inverses.append(inverse)
-		bind.add_bind(slot, inverse)
+	# ExecuteSkinGPU (1400deb90) skips missing palette entries. Preserve all
+	# authored slots for CPU consumers. The renderer needs one bind per real
+	# slot, including repeated parts, and the final unweighted identity.
+	var compact := use_native_skin_publisher and compact_skin_palette and not construction_skeletal()
+	var dense := compact and compact_render_binds
+	var published_bones: Array[int] = []
+	var slot_to_bone := PackedInt32Array()
+	for slot in bones.size():
+		if compact and bones[slot] < 0:
+			slot_to_bone.append(-1)
+			continue
+		var bone := published_bones.size()
+		slot_to_bone.append(bone)
+		published_bones.append(bones[slot])
+		skeleton.add_bone("slot_%s" % slot)
+		skeleton.set_bone_rest(bone, Transform3D.IDENTITY)
+	var identity := published_bones.size()
 	skeleton.add_bone("unweighted")
-	skeleton.set_bone_rest(64, Transform3D.IDENTITY)
-	bind.add_bind(64, Transform3D.IDENTITY)
+	skeleton.set_bone_rest(identity, Transform3D.IDENTITY)
+	var render_binds := PackedInt32Array()
+	render_binds.resize(65)
+	for slot in bones.size():
+		var mapped := slot_to_bone[slot]
+		render_binds[slot] = (mapped if mapped >= 0 else identity) if dense else slot
+		if dense and mapped < 0:
+			continue
+		bind.add_bind(mapped if mapped >= 0 else identity, inverses[slot])
+	render_binds[64] = identity if dense else 64
+	bind.add_bind(identity, Transform3D.IDENTITY)
 	var rebuilt := ArrayMesh.new()
 	var groups: Array = source.groups if not source.groups.is_empty() else [{"start": 0, "count": source.position.size() / 3, "materialIndex": 0}]
 	var vertex_count := int(source.position.size() / 3)
@@ -904,6 +1187,22 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 		var weights := PackedFloat32Array()
 		if use_prepared:
 			positions=prepared.positions; normals=prepared.normals; uv=prepared.uv; indices=prepared.bones; weights=prepared.weights
+			if dense and identity < 64:
+				# Upload a private, translated index stream. Prepared meshes
+				# are immutable and may be reused with different skeletons.
+				if native_bind_remap:
+					indices = ClassDB.class_call_static(&"NwnRigSkinPublisher", &"remap_skin_indices", indices, render_binds)
+					if indices.size() != positions.size() * 4:
+						_fail("Invalid prepared skin slot stream")
+						return {}
+				else:
+					indices = indices.duplicate()
+					for i in indices.size():
+						var slot := indices[i]
+						if slot < 0 or slot > 64:
+							_fail("Invalid prepared skin slot")
+							return {}
+						indices[i] = render_binds[slot]
 		for vertex in ([] if use_prepared else range(int(group.start), int(group.start + group.count))):
 			positions.append(Vector3(float(source.position[vertex * 3]), float(source.position[vertex * 3 + 1]), float(source.position[vertex * 3 + 2])))
 			normals.append(Vector3(float(source.normal[vertex * 3]), float(source.normal[vertex * 3 + 1]), float(source.normal[vertex * 3 + 2])))
@@ -917,7 +1216,7 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 				if weight > 1.0 or weight > 0.0 and (index < 0 or index >= bones.size() or bones[index] < 0):
 					_fail("A native skin weight/slot needs an explicit nonstandard-weight adapter")
 					return {}
-				indices.append(64 if total == 0.0 or weight == 0.0 else index)
+				indices.append(render_binds[64 if total == 0.0 or weight == 0.0 else index])
 				weights.append((1.0 if component == 0 else 0.0) if total == 0.0 else weight)
 		arrays[Mesh.ARRAY_VERTEX] = positions
 		arrays[Mesh.ARRAY_NORMAL] = normals
@@ -933,7 +1232,10 @@ func _skin(mesh: MeshInstance3D, source: Dictionary, parts: Array) -> Dictionary
 	mesh.custom_aabb = rebuilt.get_aabb().grow(maxf(1.0, rebuilt.get_aabb().size.length()))
 	stats.skin_meshes += 1
 	stats.skin_vertices += vertex_count
-	return {"mesh": mesh, "skeleton": skeleton, "bones": bones, "inverse": inverses, "part": int(parts[int(source.part)]), "source": source}
+	# bones is indexed by the publisher's physical bone. slot_bones and
+	# inverse retain the authored 64-slot table, including holes and repeats.
+	return {"mesh": mesh, "skeleton": skeleton, "bones": published_bones, "slot_bones": bones, "render_binds": render_binds,
+		"inverse": inverses, "part": int(parts[int(source.part)]), "source": source}
 
 func _process(delta: float) -> void:
 	if not FrameProfile.enabled:
@@ -1035,6 +1337,34 @@ func _deliver_buffered_cues(id: int, entry: Dictionary, batch: Array) -> void:
 		if model.get("event_source", false):
 			animation_event.emit(id, name, serial)
 
+# The rig callback also runs for non-character models. Split those
+# populations only on detailed runs, without changing the parent total.
+static func _record_rig_population(entry: Dictionary) -> void:
+	var creature := bool(entry.get("creature_playback", false))
+	var body := 0
+	var native := 0
+	var players := 0
+	for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
+		var model: Dictionary = entry.models[model_index]
+		if model.has("native_owner"):
+			native += 1
+		elif model.has("stock_body_owner"):
+			body += 1
+		elif model.get("player") != null:
+			players += 1
+	var prefix := "count_character_rig_" if creature else "count_other_rig_"
+	FrameProfile.count(prefix + "entries", 1)
+	if body: FrameProfile.count(prefix + "bodies", body)
+	if native: FrameProfile.count(prefix + "native_models", native)
+	if players: FrameProfile.count(prefix + "players", players)
+
+static func _finish_animation(entry: Dictionary, began: int) -> void:
+	var elapsed := (Time.get_ticks_usec() - began) / 1000.0
+	FrameProfile.record("actor_animation", elapsed)
+	if CreatureBodyPlayback.body_profile_enabled:
+		FrameProfile.record("character_rig_animation_ms" if entry.get("creature_playback", false)
+			else "other_rig_animation_ms", elapsed)
+
 func _update(delta: float) -> void:
 	if _pose_advancement_suspended:
 		return
@@ -1044,12 +1374,16 @@ func _update(delta: float) -> void:
 		var entry: Variant = entities.get(id)
 		if entry == null:
 			continue
+		if FrameProfile.enabled and CreatureBodyPlayback.body_profile_enabled:
+			_record_rig_population(entry)
 		var phase_began:=FrameProfile.begin() if FrameProfile.enabled else 0
 		var emitted: Variant=null
 		for model_index in entry.animated_models if entry.has("animated_models") else range(entry.models.size()):
 			var model: Dictionary = entry.models[model_index]
 			if model.has("native_owner"):
+				var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
 				model.native_owner.advance(delta)
+				if step_began > 0: FrameProfile.finish("actor_animation_native_ms", step_began)
 				_native_clock(model)
 				var native_events: Array=model.native_owner.events
 				if not native_events.is_empty():
@@ -1061,14 +1395,22 @@ func _update(delta: float) -> void:
 				continue
 			if model.has("stock_body_owner"):
 				var owner: CreatureBodyPlayback = model.stock_body_owner
+				var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
 				owner.advance(delta)
+				if step_began > 0: FrameProfile.finish("actor_animation_body_ms", step_began)
 				if not owner.active and not _cue_actor_is_live(int(id), entry):
 					break
 				if not is_same(model.get("stock_body_owner"), owner):
 					continue
 				if not owner.failed:
 					model.last_time = owner.time
-					model.dormant_finished = not owner.active
+					# The final sample still owns its run. Only the subsequent
+					# removal and Done callback can retire it. Check all other
+					# work before sleeping, including the periodic bounds hook.
+					if not owner.active and not model.get("dormant_finished", false):
+						model.dormant_finished = true
+						if _tracks_bound_admission or not stock_gob_bounds_after_pose.is_valid():
+							_refresh_processing()
 					owner.lifecycle_events.clear()
 					continue
 				if not _recover_stock_body(model, owner):
@@ -1076,7 +1418,9 @@ func _update(delta: float) -> void:
 			if model.player != null:
 				var player: AnimationPlayer = model.player
 				if not player.is_playing() or player.current_animation.is_empty():
+					var stopped_began := Time.get_ticks_usec() if phase_began > 0 else 0
 					player.advance(delta)
+					if stopped_began > 0: FrameProfile.finish("actor_animation_player_ms", stopped_began)
 					continue
 				var before: float = player.current_animation_position
 				if delta > 0.0 and model.has("playback_event_origin"):
@@ -1084,7 +1428,9 @@ func _update(delta: float) -> void:
 					model.erase("playback_event_origin")
 				var length: float = player.current_animation_length
 				var serial := int(model.get("play_serial", 0))
+				var player_began := Time.get_ticks_usec() if phase_began > 0 else 0
 				player.advance(delta)
+				if player_began > 0: FrameProfile.finish("actor_animation_player_ms", player_began)
 				var after: float = player.current_animation_position if player.is_playing() and not player.current_animation.is_empty() else (length if model.speed >= 0 else 0.0)
 				model.last_time = after
 				# Read AFTER advance exactly as before: property callbacks can
@@ -1099,7 +1445,7 @@ func _update(delta: float) -> void:
 						event_batch_rows+=1
 		if not _cue_actor_is_live(int(id), entry):
 			if emitted != null: _release_event_batch(emitted)
-			if phase_began > 0: FrameProfile.finish("actor_animation", phase_began)
+			if phase_began > 0: _finish_animation(entry, phase_began)
 			continue
 		# Native Part60 gates the entire part's control while its children still
 		# animate. Apply saved manual fields before events/attachments/skin work.
@@ -1116,16 +1462,23 @@ func _update(delta: float) -> void:
 			_deliver_buffered_cues(int(id), entry, emitted)
 			_release_event_batch(emitted)
 			if not _cue_actor_is_live(int(id), entry):
-				if phase_began > 0: FrameProfile.finish("actor_animation", phase_began)
+				if phase_began > 0: _finish_animation(entry, phase_began)
 				continue
 		if _foot_placement != null and not entry.models.is_empty():
 			var primary: Dictionary = entry.models[0]
 			var body: CreatureBodyPlayback = primary.get("stock_body_owner")
-			if (body == null and primary.loop) or (body != null and body.base_active and body.loop and not body.overlay_active):
+			# The staff idle leaves the legs on the looping base. Other overlays
+			# and custom replacement clips retain the usual placement gate.
+			if (body == null and primary.loop) or (body != null and body.base_active and body.loop and (
+					not body.overlay_active or (primary.get("pole_idle") == "plpause1" and body.has_only_overlay("plpause1")))):
+				var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
 				_foot_placement.apply(delta)
+				if step_began > 0: FrameProfile.finish("actor_animation_feet_ms", step_began)
 		if stock_gob_bounds_after_pose.is_valid():
+			var step_began := Time.get_ticks_usec() if phase_began > 0 else 0
 			stock_gob_bounds_after_pose.call(int(id))
-		if phase_began>0:FrameProfile.finish("actor_animation",phase_began)
+			if step_began > 0: FrameProfile.finish("actor_animation_bounds_ms", step_began)
+		if phase_began>0: _finish_animation(entry, phase_began)
 		if not entry.attachments.is_empty():
 			phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 			sync_attachments(int(id))
@@ -1133,7 +1486,9 @@ func _update(delta: float) -> void:
 		if entry.skins.is_empty():
 			continue
 		phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
+		var skin_start_usec := Time.get_ticks_usec() if sample_skin_boundary else -1
 		var native_skin_result: Variant=_publish_skin_native(int(id),entry)
+		if skin_start_usec >= 0: last_skin_usec = Time.get_ticks_usec() - skin_start_usec
 		if native_skin_result is int and int(native_skin_result)!=1:
 			if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
 			if int(native_skin_result)>1:return
@@ -1145,15 +1500,26 @@ func _update(delta: float) -> void:
 			rigid.assign(native_skin_result.rigid);skin_rows=native_skin_result.skins;skin_start=int(native_skin_result.start)
 		else:
 			for index in entry.nodes.size():
+				# A listener may retire a node before the owner replaces its
+				# entry. Partial transforms cannot be used to build a palette.
+				if not is_instance_valid(entry.nodes[index]):
+					rigid.clear()
+					break
 				var node: Node3D = entry.nodes[index]
 				var local := Transform3D(Basis(node.quaternion), node.position)
 				var parent := int(entry.parents[index])
 				rigid.append(local if parent == -1 else rigid[parent] * local)
+			if rigid.size() != entry.nodes.size():
+				if phase_began>0:FrameProfile.finish("actor_skin",phase_began)
+				continue
 		var skin_cursor: int=0
 		for skin in skin_rows:
 			if skin_cursor<skin_start:
 				skin_cursor+=1;continue
 			skin_cursor+=1
+			# A force callback can free a later target in the same live list.
+			# Continue with later skins using the original pose snapshot.
+			if not is_instance_valid(skin.skeleton): continue
 			var inverse: Transform3D = rigid[skin.part].affine_inverse()
 			var skeleton: Skeleton3D = skin.skeleton
 			for slot in skin.bones.size():

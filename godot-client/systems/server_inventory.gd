@@ -414,8 +414,17 @@ func set_visibility_parent(parent: Control) -> void:
 	if parent == get_parent(): return
 	# A GUI reveal changes presentation without ending the inventory lifetime.
 	changing_visibility_parent = true
-	reparent(parent, false)
+	# Retain the frame's painted buttons through their temporary tree exit
+	# without resetting this draggable window's position or minimum size.
+	if is_instance_valid(native_frame):
+		native_frame.reparent_control(self, parent)
+	else:
+		reparent(parent, false)
 	changing_visibility_parent = false
+	# Icon hosts clear their models on tree exit. A reveal can move a
+	# sealed view without a resize or another inventory update to rebuild it.
+	if scene_icon_backend_selected:
+		sync_scene_icon_host()
 
 func open() -> void:
 	wanted = true
@@ -852,7 +861,7 @@ func position_scene_icon(entry: int) -> bool:
 	if not buttons.has(entry) or not scene_icon_bindings.has(entry): return false
 	var host=scene_icon_host_for(entry)
 	if not is_instance_valid(host): return false
-	if _overview_equipment_hidden(entry) or _continuous_backpack_item_hidden(entry):
+	if _equipment_icon_hidden(entry) or _continuous_backpack_item_hidden(entry):
 		host.unbind_slot(str(entry))
 		return true
 	var row: Dictionary=scene_icon_bindings[entry]
@@ -891,7 +900,7 @@ func try_admit_scene_icons() -> void:
 		if not visible: presentation_status.emit(&"icon-bindings-unavailable")
 		return
 	for id in scene_icon_bindings:
-		if not buttons.has(id) or _overview_equipment_hidden(id) or _continuous_backpack_item_hidden(id): continue
+		if not buttons.has(id) or _equipment_icon_hidden(id) or _continuous_backpack_item_hidden(id): continue
 		var host=scene_icon_host_for(id)
 		if not is_instance_valid(host) or not host.binding_ready(str(id)):
 			if not visible: presentation_status.emit(&"waiting-for-icon-draw")
@@ -902,8 +911,11 @@ func try_admit_scene_icons() -> void:
 	backpack_reopen_pending = false
 	if not has_combined_view(): show(); move_to_front()
 
-func _overview_equipment_hidden(entry: int) -> bool:
-	return is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible and buttons.has(entry) and buttons[entry].slot>0
+func _equipment_icon_hidden(entry: int) -> bool:
+	if not buttons.has(entry) or buttons[entry].slot <= 0: return false
+	# The icon viewport is a sibling of the equipment controls. Follow the
+	# panel's local visibility even while the inventory awaits its first draw.
+	return not equipment.visible or (is_instance_valid(overview) and overview.visible and not overview.equipment_host.visible)
 
 func select_item(id: int) -> void:
 	if backpack_reopen_pending: return

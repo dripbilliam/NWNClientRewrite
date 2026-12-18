@@ -7,8 +7,10 @@ const Fade = preload("res://systems/native_render/visibility/reveal_fade.gd")
 const Alpha = preload("res://systems/native_render/visibility/alpha_program.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const GoreModel = preload("res://systems/native_render/actor_gore_model.gd")
+const Template = preload("res://systems/native_render/model_template.gd")
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const MAX_ENTITIES := 8192
+const MISSING_RECORD := {}
 signal tab_reveal_phase_changed(id: int,lifetime: Array,instance: Node3D,phase: int)
 var _world: WeakRef
 var _scope: Dictionary = {}
@@ -24,19 +26,26 @@ var _stock_axis_bounds := {}
 var _records: Dictionary = {}
 var _buckets: Dictionary = {}
 var _active: Dictionary = {}
+# CNWCItem +0x26c. Settled items with a position write still have an AI
+# visit, without becoming fades or requesting a new snapshot delta.
+var _item_positions: Dictionary = {}
 var _active_order: Array = []
 var _active_order_dirty := false
+var _active_order_added := false
 var _profiling_advance := false
 var _fade_batch_available := false
 var _publish_alpha: Callable
+var _publish_checked_alpha: Callable
+var _stock_fade_inputs := false
 var _resolve_alpha: Callable
 var _resolve_alpha_facts: Callable
+var _resolve_checked_facts: Callable
 var _resolve_effect_word: Callable
 var _serial := -1
 var _order := 0
 var _closed := true
 var _issues: Array = []
-var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"query_transitions":0,"fade_steps":0,"fade_order_rebuilds":0,"fade_native_batches":0,"fade_native_steps":0,"fade_native_targets":0,"fade_native_target_refreshes":0,"fade_native_terminal_reads":0,"publications":0,"disclosure_presentation_fades":0,"publication_failures":0,"unavailable":0,"retired":0}
+var stats := {"raw_events":0,"stale_events":0,"scope_rejections":0,"tile_operations":0,"object_notifications":0,"position_updates":0,"item_position_queries":0,"item_position_reveals":0,"query_transitions":0,"fade_steps":0,"fade_order_rebuilds":0,"fade_order_filters":0,"fade_native_batches":0,"fade_native_steps":0,"fade_native_targets":0,"fade_native_target_refreshes":0,"fade_native_terminal_reads":0,"publications":0,"disclosure_presentation_fades":0,"publication_failures":0,"unavailable":0,"retired":0}
 
 static func scope_value(value: Variant, read_only: bool = false) -> Dictionary:
 	if not value is Dictionary: return {}
@@ -112,6 +121,13 @@ func configure(world: Node, scope: Variant, area: Dictionary, callbacks: Diction
 	var publish_alpha: Variant = callbacks.get("publish_alpha_word")
 	if _scope_current_is_pure and publish_alpha is Callable and publish_alpha.is_valid():
 		_publish_alpha = publish_alpha
+		var checked: Variant = callbacks.get("publish_checked_alpha")
+		if checked is Callable and checked.is_valid():
+			_publish_checked_alpha = checked
+			_stock_fade_inputs = _resolve_alpha_facts.is_valid() and callbacks.get("stock_fade_inputs") == true
+			var checked_facts: Variant = callbacks.get("checked_alpha_facts")
+			if _stock_fade_inputs and checked_facts is Callable and checked_facts.is_valid():
+				_resolve_checked_facts = checked_facts
 	_fade_batch_available = _scope_current_is_pure and ClassDB.class_exists(&"NwnParticleKernel") and ClassDB.class_has_method(&"NwnParticleKernel", &"scene_fade_step_batch")
 	_serial = -1
 	_order = 0
@@ -127,17 +143,29 @@ func _current() -> bool:
 	return accepted is bool and accepted and not _closed
 
 func _source_current(id: int, lifetime: Array, checked_motion_world: Node = null) -> bool:
-	var world := checked_motion_world
+	return not _current_source(id,lifetime,checked_motion_world).is_empty()
+
+func _current_source(id: int, lifetime: Array, world: Node = null) -> Dictionary:
 	if world == null:
-		if not _current(): return false
+		if not _current(): return MISSING_RECORD
 		world = _world.get_ref()
-	var desired: Variant = world.get("desired")
-	if not desired is Dictionary or not desired.has(id) or not desired[id] is Dictionary or not desired[id].get("object") is Dictionary: return false
-	var source: Dictionary = desired[id].object
-	return not source.get("replicationRemoved",false) and Tiles._integer(source.get("id"),0,4294967295) and int(source.id) == id and Tiles._integer(source.get("areaId"),0,4294967295) and int(source.areaId) == int(_scope.area_id) and Lifetime.matches(source,lifetime)
+	var desired: Variant = world.get(&"desired")
+	if not desired is Dictionary: return MISSING_RECORD
+	var row: Variant = desired.get(id)
+	if not row is Dictionary: return MISSING_RECORD
+	var source: Variant = row.get("object")
+	if not source is Dictionary or source.get("replicationRemoved",false): return MISSING_RECORD
+	# The expected IDs are uint32, exactly representable by JSON doubles.
+	# Comparing to them also rejects fractional and non-finite values.
+	var source_id: Variant = source.get("id")
+	if id < 0 or id > 4294967295 or not (source_id is int or source_id is float) or source_id != id: return MISSING_RECORD
+	var area_id: Variant = source.get("areaId")
+	if (area_id is int or area_id is float) and area_id == _scope.area_id and Lifetime.matches(source,lifetime):
+		return source
+	return MISSING_RECORD
 
 func _record_current(id: int, record: Dictionary) -> bool:
-	return _records.has(id) and is_same(_records[id],record) and _source_current(id,record.lifetime)
+	return is_same(_records.get(id),record) and _source_current(id,record.lifetime)
 
 func _instance(record: Dictionary) -> Node3D:
 	var instance: Node3D = record.instance.get_ref() if record.instance is WeakRef else null
@@ -153,18 +181,27 @@ func _publish(id: int, record: Dictionary, command: Dictionary) -> bool:
 		return false
 	return _record_current(id,record)
 
-func _publish_alpha_word(id: int, record: Dictionary, word: int) -> bool:
+func _publish_alpha_word(id: int, record: Dictionary, word: int, checked: bool = false) -> bool:
 	if not _publish_alpha.is_valid():
 		return _publish(id,record,{"kind":"set_alpha","scope":255,"alpha_word":word})
-	if not _record_current(id,record): return false
-	# The private typed bridge only reads the retained lifetime.
-	var accepted: Variant = _publish_alpha.call(id,record.lifetime,word)
+	# A native interpolating step has just checked the complete scope and
+	# object lifetime. Only local stores separate that fence from the setter.
+	var borrowed := checked and _publish_checked_alpha.is_valid()
+	var accepted: Variant
+	if borrowed:
+		accepted = _publish_checked_alpha.call(id,record.lifetime,word)
+	else:
+		if not _record_current(id,record): return false
+		accepted = _publish_alpha.call(id,record.lifetime,word)
 	stats.publications += 1
 	if accepted != true:
 		stats.publication_failures += 1
 		_issue("native-visibility-command-unavailable/set_alpha",id)
 		return false
-	return _record_current(id,record)
+	# Both bridge paths revalidate after the setter. The checked bridge
+	# also guarantees source validity, but a nested callback might have
+	# replaced this record even if the lifetime matches again.
+	return is_same(_records.get(id),record) if borrowed else _record_current(id,record)
 
 func _target(id: int, record: Dictionary, revealed: int) -> Variant:
 	var revision: int = record.revision
@@ -184,6 +221,7 @@ func _update_active(id: int, record: Dictionary) -> void:
 		if not _active.has(id):
 			_active[id] = true
 			_active_order_dirty = true
+			_active_order_added = true
 	elif _active.erase(id):
 		_active_order_dirty = true
 
@@ -292,7 +330,12 @@ func _begin_ready_disclosure(id: int, record: Dictionary) -> bool:
 	# Stock has a model before its Add/area-entry setters. The confirmed
 	# target and the actual installed binding can now start the fade.
 	var was_hidden: bool = record.fade.status == 0
-	var initial_opacity := 0 if revealed else int(target)
+	# Creature Add calls immediate(0) before scheduling the reveal (14077fc89).
+	# Resolve that hidden word after the scene hooks. Perception or local
+	# creature fields can yield 0.5 there, while a 0.5 effect alone cannot.
+	var initial_opacity: Variant = 0 if revealed else int(target)
+	if revealed and record.kind == 5:
+		initial_opacity = null
 	if revealed and record.kind == 5 and visual.has_meta(&"native_disclosure_handoff_opacity"):
 		if not _current_disclosure_visual(id,visual):
 			return true
@@ -425,7 +468,11 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 	var kind := int(source.objectType)
 	if kind not in [5,6,9,10]: return {"available":true,"accepted":false,"reason":"native-object-type-not-in-tile-notifications"}
 	if reason not in ["create","area-entry","position","mode"]: return _issue("unproven-reveal-entry",id)
-	var token := Lifetime.token(source)
+	# A motion update normally keeps the same identity. Validate all carriers
+	# in place before reusing the saved token. A later lifetime still gets a
+	# freshly built token and follows the ordinary replacement path.
+	var current: Dictionary = _records.get(id,MISSING_RECORD) if checked_motion_world != null else MISSING_RECORD
+	var token: Array = current.lifetime if not current.is_empty() and Lifetime.matches(source,current.lifetime) else Lifetime.token(source)
 	if not _source_current(id,token,checked_motion_world): return _issue("canonical-object-lifetime-changed",id)
 	var position: Array
 	if typed_motion:
@@ -438,14 +485,28 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		position = [coordinates.r,coordinates.g,coordinates.b]
 	else:
 		if not native_position is Array or native_position.size() < 3: return _issue("native-client-position-unavailable",id)
-		position = []
-		for axis in 3:
-			var value: Variant = native_position[axis]
-			if not (value is int or value is float) or not is_finite(float(value)): return _issue("native-client-position-unavailable",id)
-			var component: float = PackedFloat32Array([float(value)])[0]
-			if not is_finite(component): return _issue("native-client-position-unavailable",id)
-			position.append(component)
-	var keys: Variant = _keys(position)
+		var px: Variant = native_position[0]
+		var py: Variant = native_position[1]
+		var pz: Variant = native_position[2]
+		if not (px is int or px is float) or not (py is int or py is float) or not (pz is int or pz is float):
+			return _issue("native-client-position-unavailable",id)
+		var coordinates := Color(float(px),float(py),float(pz))
+		if not is_finite(coordinates.r) or not is_finite(coordinates.g) or not is_finite(coordinates.b):
+			return _issue("native-client-position-unavailable",id)
+		position = [coordinates.r,coordinates.g,coordinates.b]
+	var keys: Variant = null
+	if not current.is_empty() and current.tiles.size() == 1 and is_same(token,current.lifetime):
+		# A single tile still contains an interior point unless it touches a
+		# neighbor's inclusive edge (140850120). Use those exact f32 bounds.
+		# A seam or crossing still runs the full ordered candidate search.
+		var tile: int = current.tiles[0]
+		var x := tile % _width
+		@warning_ignore("integer_division")
+		var y := tile / _width
+		if position[0] > _stock_grid_bounds(x-1).y and position[0] < _stock_grid_bounds(x+1).x \
+				and position[1] > _stock_grid_bounds(y-1).y and position[1] < _stock_grid_bounds(y+1).x:
+			keys = current.tiles
+	if keys == null: keys = _keys(position)
 	if keys == null: return _issue("native-tile-center-unavailable",id)
 	if _records.has(id) and _records[id].lifetime != token: _retire(id)
 	var retained := _records.has(id)
@@ -465,8 +526,23 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		for key in keys:
 			if not _buckets.has(key): _buckets[key] = {}
 			_buckets[key][id] = true
-	record.position = position
+	# A state signal and accepted-world snapshot can describe the same
+	# position write. 14079cbb4 also dispatches on a repeated XYZ when the
+	# generic update's bit 0 is present. Older captures only have coordinates.
+	var moved_prop := false
 	var entry_boundary := reason in ["create","area-entry"]
+	if kind == 6 or kind == 9 or kind == 10:
+		var previous: int = record.get("reveal_position_revision",0)
+		var received: Variant = source.get("nativeRevealPositionRevision")
+		var fresh := Tiles._integer(received,1,Tiles.MAX_SAFE_SERIAL) and int(received) > previous
+		if fresh: record.reveal_position_revision = int(received)
+		moved_prop = reason == "position" and (motion_position or (retained and (fresh or record.position != position)))
+		# A changed, non-null area calls the same virtual setter at
+		# 14083ef34. Coalesce it with a position in the same snapshot.
+		# A mode rebind only seeds the last observed revision.
+		if kind == 6 and (moved_prop or (not retained and entry_boundary) or (fresh and reason == "position")):
+			_item_positions[id] = record
+	record.position = position
 	var opening_disclosure: bool = not retained and entry_boundary and id != _scope.controlled_id and kind in [5,9,10]
 	if opening_disclosure:
 		record.disclosure_fade_pending = true
@@ -478,6 +554,9 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 		if not previous is WeakRef or previous.get_ref() != instance:
 			record.instance = weakref(instance)
 	stats.position_updates += 1
+	if kind == 6 and reason == "position":
+		# The virtual setter at 14083f170 only stores XYZ and marks dirty.
+		return {"available":true,"accepted":true,"id":id,"reason":"item-position-observed"}
 	var query := Query.read(_flags,_width,_height,_tiles,position)
 	if not query.available: return _issue("native-area-query-unavailable",id)
 	if opening_disclosure and _begin_ready_disclosure(id,record):
@@ -492,6 +571,14 @@ func observe_object(source: Dictionary, native_position: Variant, instance: Node
 			_set_target(id,record,prior != 1,not awaiting_visual)
 			if _record_current(id,record): record.prior_query230 = next
 			stats.query_transitions += 1
+	elif moved_prop and query.revealed:
+		# 140766813 / 140766823. No zero-vector exclusion or prior-query
+		# latch here. CNWCItem overrides this slot at 14083f170.
+		recheck = true
+		var revision: int = record.revision
+		_immediate(id,record,false,not awaiting_visual)
+		if record.revision == revision + 1:
+			_set_target(id,record,true,not awaiting_visual)
 	elif reason in ["create","area-entry","mode"]:
 		var revealed: bool = query.revealed and position != [0.0,0.0,0.0]
 		_immediate(id,record,revealed and kind == 6,not awaiting_visual)
@@ -563,9 +650,8 @@ func _tile_objects(event: Dictionary, center: Array) -> void:
 	var candidates: Array = _buckets.get(int(event.tile_index),{}).keys()
 	candidates.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
 	for id in candidates:
-		if not _records.has(id): continue
-		var record: Dictionary = _records[id]
-		if not _record_current(id,record): continue
+		var record: Dictionary = _records.get(id, MISSING_RECORD)
+		if record.is_empty() or not _source_current(id,record.lifetime): continue
 		if not Tiles.contains_native_xy(center,record.position).contains: continue
 		stats.object_notifications += 1
 		_set_target(id,record,bool(event.revealed),not record.get("disclosure_fade_pending",false))
@@ -610,6 +696,36 @@ func receive_wire(frame: Dictionary) -> Dictionary:
 	if scope.is_empty(): return _issue("wire-scope-or-native-lifetime-unavailable")
 	return receive({"scope":scope,"serial":frame.get("serial"),"change":frame.get("change")})
 
+# 14083cc05 follows the item's fade at 14083cb8d. Re-read the tile at
+# this boundary because mask updates can land between the setter and AI.
+func _finish_item_position(id: int, record: Dictionary) -> void:
+	if not is_same(_item_positions.get(id),record) or not _record_current(id,record): return
+	# Clear before callbacks. A setter during the immediate reveal must
+	# remain pending for the next visit, even when it repeats the same XYZ.
+	_item_positions.erase(id)
+	stats.item_position_queries += 1
+	var query := Query.read(_flags,_width,_height,_tiles,record.position)
+	if not query.available:
+		_issue("native-area-query-unavailable",id)
+		return
+	if not query.revealed: return
+	# 140766813 passes true only for the item. No origin exclusion.
+	var revision: int = record.revision
+	_immediate(id,record,true)
+	if record.revision == revision + 1 and is_same(_records.get(id),record):
+		stats.item_position_reveals += 1
+		_set_target(id,record,true)
+
+func _visits_with_items(fades: Array) -> Array:
+	# Sort only the sparse union. The cached fade list is shared with
+	# any outer visit and must survive the one-shot item update intact.
+	var visits := fades.duplicate()
+	for id in _item_positions:
+		if not _active.has(id): visits.append(id)
+	if visits.size() > fades.size() and visits.size() > 1:
+		visits.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
+	return visits
+
 func _fade_batch_input(record: Dictionary) -> int:
 	if record.is_empty() or record.opacity_pending != null: return -1
 	var fade: Dictionary = record.fade
@@ -623,19 +739,37 @@ func _fade_batch_input(record: Dictionary) -> int:
 
 func advance(existing_timing: Dictionary) -> void:
 	if not _current(): return
+	_advance_checked(existing_timing)
+
+func _advance_checked(existing_timing: Dictionary) -> void:
 	if _active_order_dirty:
-		var ordered := _active.keys()
-		ordered.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
+		var ordered: Array
+		var count := _active.size()
+		# Removing members preserves the admission order of every survivor.
+		# Bound the scan after mass retirements. A reactivation or reused ID
+		# always takes the original sort, even if the count did not increase.
+		if not _active_order_added and count > 1 and _active_order.size() <= count * 2:
+			ordered = []
+			for id in _active_order:
+				if _active.has(id): ordered.append(id)
+			stats.fade_order_filters += 1
+		else:
+			ordered = _active.keys()
+			if count > 1:
+				ordered.sort_custom(func(a,b):return int(_records[a].order) < int(_records[b].order))
 		ordered.make_read_only()
 		_active_order = ordered
 		_active_order_dirty = false
+		_active_order_added = false
 		stats.fade_order_rebuilds += 1
 	# A nested advance may replace the cache. This pass retains its starting
 	# IDs and resolves each record again after any earlier callbacks.
-	var ids := _active_order
+	var fades := _active_order
+	var with_items := not _item_positions.is_empty()
+	var ids := _visits_with_items(fades) if with_items else fades
 	if ids.is_empty(): return
 	# Nested work is already charged to the callback that reentered advance.
-	var profile := FrameProfile.enabled and not ids.is_empty() and not _profiling_advance
+	var profile := FrameProfile.enabled and not _profiling_advance
 	var began := 0
 	var target_usec := 0
 	var calculation_usec := 0
@@ -652,12 +786,12 @@ func advance(existing_timing: Dictionary) -> void:
 	var native_targets := 0
 	var plan_targets := _resolve_alpha_facts.is_valid()
 	var stride := 2 if plan_targets else 1
-	if _fade_batch_available and ids.size() > 1 and batch_clock is int and batch_clock >= 0:
+	if _fade_batch_available and fades.size() > 1 and batch_clock is int and batch_clock >= 0:
 		if profile: began = Time.get_ticks_usec()
 		batch_inputs.resize(ids.size() * stride)
 		var eligible := 0
 		for index in ids.size():
-			var record: Dictionary = _records.get(ids[index], {})
+			var record: Dictionary = _records.get(ids[index], MISSING_RECORD)
 			var input := _fade_batch_input(record)
 			var offset := index * stride
 			batch_inputs[offset] = input
@@ -673,12 +807,22 @@ func advance(existing_timing: Dictionary) -> void:
 				batch_steps = result
 				stats.fade_native_batches += 1
 		if profile: calculation_usec += Time.get_ticks_usec() - began
+	# Only the stock bridge can lend its just-validated scope. No script
+	# callbacks run in the batch arithmetic. Consume this once per row.
+	var checked_world: Node = _world.get_ref() if _resolve_checked_facts.is_valid() else null
 	for index in ids.size():
 		var id: int = ids[index]
-		if not _records.has(id): continue
-		var record: Dictionary = _records[id]
-		if not _record_current(id,record): _retire(id); continue
+		var record: Dictionary = _records.get(id, MISSING_RECORD)
+		if record.is_empty(): continue
+		var source := _current_source(id,record.lifetime,checked_world)
+		checked_world = null
+		if source.is_empty(): _retire(id); continue
+		if with_items and not _active.has(id):
+			_finish_item_position(id,record)
+			continue
 		if record.opacity_pending != null:
+			# Target resolution and publication below can both reenter.
+			source = MISSING_RECORD
 			var pending_revision: int = record.revision
 			if profile:
 				target_requests += 1
@@ -696,7 +840,16 @@ func advance(existing_timing: Dictionary) -> void:
 				_publish_alpha_word(id,record,pending)
 				if profile: publication_usec += Time.get_ticks_usec() - began
 			if not _record_current(id,record): continue
-		var present := _instance(record) != null
+		# Stock actors and models store retired as a plain field. Other instances may
+		# implement a getter, so they require the regular target lookup.
+		var visual: Node3D = record.instance.get_ref() if record.instance is WeakRef else null
+		var present := is_instance_valid(visual)
+		var checked_facts := _resolve_checked_facts.is_valid() and not source.is_empty()
+		if present:
+			if checked_facts:
+				var script: Script = visual.get_script()
+				checked_facts = script == GoreModel.Actor or script == Template.Placement or script == Template.Instance
+			present = visual.get(&"retired") != true
 		var target_revision: int = record.revision
 		var first: Variant = null
 		var planned_word := -1
@@ -708,8 +861,18 @@ func advance(existing_timing: Dictionary) -> void:
 			var attempted_facts := false
 			var input := _fade_batch_input(record) if plan_targets else -1
 			if input >= 0:
-				var facts: Variant = _resolve_alpha_facts.call(id,record.lifetime,int(record.fade.desired))
-				if not _record_current(id,record) or record.revision != target_revision: continue
+				var facts: Variant
+				if checked_facts:
+					facts = _resolve_checked_facts.call(id,record.lifetime,int(record.fade.desired),source)
+				else:
+					facts = _resolve_alpha_facts.call(id,record.lifetime,int(record.fade.desired))
+				# A successful stock facts read includes the bridge's live scope,
+				# lifetime and perception checks. It only reads constructor data
+				# and effect membership. A live effect selector below can reenter.
+				if _stock_fade_inputs and facts is int and facts >= 0:
+					if not is_same(_records.get(id),record): continue
+				elif not _record_current(id,record): continue
+				if record.revision != target_revision: continue
 				record.fade_target_facts = -1
 				if facts is int and facts >= 0:
 					var offset := index * stride
@@ -768,7 +931,8 @@ func advance(existing_timing: Dictionary) -> void:
 				var opacity := input & Alpha.UINT32_MAX
 				if (rising and opacity < first) or (not rising and first < opacity):
 					native_word = batch_steps[index]
-		var output: Dictionary
+		# The batched path never needs to allocate a scalar result.
+		var output: Dictionary = MISSING_RECORD
 		if native_word < 0:
 			var targets: Array = [] if first == null else [first]
 			if not native_terminal:
@@ -793,7 +957,8 @@ func advance(existing_timing: Dictionary) -> void:
 			if not output.available: _issue(str(output.reason),id); continue
 		elif profile:
 			calculation_usec += Time.get_ticks_usec() - began
-		if not _record_current(id,record): continue
+		# No callbacks run between a checked native target and its step.
+		if (planned_word < 0 or not _stock_fade_inputs) and not _record_current(id,record): continue
 		var was_hidden: bool=record.fade.status==0
 		var bookkeeping_current := false
 		if native_word >= 0:
@@ -807,7 +972,7 @@ func advance(existing_timing: Dictionary) -> void:
 					publication_attempts += 1
 					alpha_write_attempts += 1
 					began = Time.get_ticks_usec()
-				bookkeeping_current = _publish_alpha_word(id,record,native_word) and bookkeeping_current
+				bookkeeping_current = _publish_alpha_word(id,record,native_word,true) and bookkeeping_current
 				if profile: publication_usec += Time.get_ticks_usec() - began
 			native_steps += 1
 		else:
@@ -824,13 +989,21 @@ func advance(existing_timing: Dictionary) -> void:
 			if profile and not commands.is_empty(): publication_usec += Time.get_ticks_usec() - began
 		if bookkeeping_current or _record_current(id,record):
 			_update_active(id,record)
-			if was_hidden!=(record.fade.status==0):_notify_tab_reveal_phase(id,record)
+			if was_hidden!=(record.fade.status==0):
+				_notify_tab_reveal_phase(id,record)
+			elif bookkeeping_current and present and _resolve_checked_facts.is_valid():
+				# A successful checked publication revalidated the world after
+				# the setter. The next ID still needs its own source and token.
+				checked_world = _world.get_ref()
 		stats.fade_steps += 1
+		if with_items and record.kind == 6:
+			checked_world = null
+			_finish_item_position(id,record)
 	stats.fade_native_steps += native_steps
 	stats.fade_native_targets += native_targets
 	if profile:
 		_profiling_advance = false
-		FrameProfile.count("count_visibility_fade_active_rows",ids.size())
+		FrameProfile.count("count_visibility_fade_active_rows",fades.size())
 		if target_requests > 0:
 			FrameProfile.record("visibility_fade_target_lookup_ms",target_usec / 1000.0)
 			FrameProfile.count("count_visibility_fade_target_requests",target_requests)
@@ -848,6 +1021,7 @@ func _retire(id: int) -> void:
 	if not _records.has(id): return
 	_unindex(id,_records[id])
 	_records.erase(id)
+	_item_positions.erase(id)
 	if _active.erase(id): _active_order_dirty = true
 	stats.retired += 1
 
@@ -871,12 +1045,17 @@ func close() -> void:
 	_buckets.clear()
 	_stock_axis_bounds.clear()
 	_active.clear()
+	_item_positions.clear()
 	_active_order = []
 	_active_order_dirty = false
+	_active_order_added = false
 	_callbacks.clear()
 	_publish_alpha = Callable()
+	_publish_checked_alpha = Callable()
+	_stock_fade_inputs = false
 	_resolve_alpha = Callable()
 	_resolve_alpha_facts = Callable()
+	_resolve_checked_facts = Callable()
 	_resolve_effect_word = Callable()
 	_tiles = [] # Do not clear the caller's canonical Array.
 	_world = null

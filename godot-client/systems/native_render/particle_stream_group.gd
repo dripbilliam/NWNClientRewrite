@@ -2,6 +2,8 @@ extends Node
 # World owner for shared particle presentation. CX requires a native owner
 # for every emitter in its world.
 const Emitter=preload("res://systems/native_render/particle_emitter.gd")
+const ModelRigs=preload("res://systems/model_rigs.gd")
+const SkeletalRigs=preload("res://systems/native_render/skeletal_rigs.gd")
 const Bounds=preload("res://systems/native_render/particle_bounds.gd")
 const Profile=preload("res://systems/native_render/frame_profile.gd")
 const Effect=preload("res://systems/native_render/particle_stream_effect.gd")
@@ -54,6 +56,10 @@ var close_requested:=false
 var failure:=""
 var last: Dictionary={}
 var fast_members:=0
+var channel_free_rig_clocks:=0
+var _rig_clocks: Dictionary={}
+var _reference_clocks:=OS.get_cmdline_user_args().has("--particle-clock-read=reference") \
+	or OS.get_cmdline_user_args().has("--particle-clock-read=native")
 var fallback_reasons: Dictionary={}
 func suppressed_fallback_tick(_delta: float) -> void: pass
 var visibility_dirty:=false
@@ -171,6 +177,57 @@ func reason(emitter: Node3D) -> String:
 		var wind: Variant=emitter.services.get("wind")
 		if not cx_records or not wind is Callable or not wind.is_valid(): return "wind owner unavailable"
 	return ""
+# Only the two built-in rig implementations use this pure clock getter.
+# Custom providers can have side effects even if no clip is sampled.
+static func _stream_clock(emitter: Node3D, clock: Callable) -> Callable:
+	if not clock.is_valid() or clock.get_method()!=&"playback_state" or emitter.get_script()!=Emitter:
+		return clock
+	var rig:=clock.get_object()
+	if not is_instance_valid(rig) or (rig.get_script()!=ModelRigs and rig.get_script()!=SkeletalRigs):
+		return clock
+	var args:=clock.get_bound_arguments()
+	if args.size()!=2 or not args[0] is int or not args[1] is int or clock.get_unbound_arguments_count()!=0:
+		return clock
+	# Query the resident copy after configuration. The script's original clip
+	# list is mutable, and a failed configuration can leave partial channels.
+	var clips: Dictionary=emitter.native_owner.call("dispatch",10,{},{})
+	if clips.get("enabled")!=true or clips.get("configured")!=true or clips.get("map_sealed")!=true \
+			or clips.get("configure_depth")!=0 or not clips.get("has_any_channels") is bool:
+		return clock
+	if not clips.has_any_channels: return Callable()
+	return Callable(rig,&"_particle_playback").bind(args[0],args[1])
+
+func _restore_clocks(rig_id: int) -> void:
+	if closed or not _rig_clocks.has(rig_id): return
+	var bindings: Dictionary=_rig_clocks[rig_id]
+	_rig_clocks.erase(rig_id)
+	for id in bindings:
+		var member: Variant=members.get(id)
+		if member==null or member.get("rig_id")!=rig_id: continue
+		var emitter: Node3D=member.emitter.get_ref()
+		if is_instance_valid(emitter):
+			control(emitter,{"clock":bindings[id]})
+		else:
+			_release_clock(id,member)
+
+func _disconnect_rig(rig_id: int) -> void:
+	if not is_instance_id_valid(rig_id): return
+	var rig:=instance_from_id(rig_id)
+	var restore:=_restore_clocks.bind(rig_id)
+	if rig.script_changed.is_connected(restore): rig.script_changed.disconnect(restore)
+
+func _release_clock(id: int, member: Dictionary) -> void:
+	if not member.has("rig_id"): return
+	var rig_id: int=member.rig_id
+	member.erase("rig_id")
+	if member.erase("omitted_rig_clock"): channel_free_rig_clocks-=1
+	if not _rig_clocks.has(rig_id): return
+	var bindings: Dictionary=_rig_clocks[rig_id]
+	bindings.erase(id)
+	if bindings.is_empty():
+		_disconnect_rig(rig_id)
+		_rig_clocks.erase(rig_id)
+
 func register(emitter: Node3D) -> bool:
 	if closed or native==null or emitter.retired or not emitter.failure.is_empty() or not scope_root.is_ancestor_of(emitter) or emitter.get_viewport()!=get_viewport(): return false
 	var id:=emitter.get_instance_id()
@@ -185,11 +242,17 @@ func register(emitter: Node3D) -> bool:
 		emitter.reject_cx_presentation(fallback)
 		return false
 	var config:={"id":id,"enabled":emitter.particles_enabled}
+	var provider: Callable
 	if fast:
 		config.childless_chunk_admission=OS.get_cmdline_user_args().has("--particle-chunk-admission=childless")
 		config.merge({"owner":emitter.native_owner,"providers":emitter.providers,"source_flags":emitter.source_model_flags,"culling":emitter.frustum_enabled,"draw_enabled":emitter.original_texture!=null,"clip":emitter.static_clip,"clip_length":float(emitter.channels.clips.get(emitter.static_clip,{}).get("length",0.0)),"clock":emitter.clock_provider,"elapsed":emitter.elapsed})
 		if emitter.cx_target_motion: config.target=emitter.cx_target_id
 		if cx_records:
+			# Elapsed time, source pose, simulation and RNG still run normally.
+			# Preserve the emitter's provider for unregister and re-registration.
+			if not _reference_clocks:
+				provider=config.clock
+				config.clock=_stream_clock(emitter,provider)
 			config.scene_status=scene_status(emitter)
 			# This emitter guarantees synchronous unregister on tree exit.
 			if emitter.get_script()==Emitter and is_instance_valid(emitter.source):
@@ -211,6 +274,18 @@ func register(emitter: Node3D) -> bool:
 		elif geometry_worker and is_instance_valid(emitter.surface): emitter.surface.retire()
 		return false
 	members[id]={"emitter":weakref(emitter),"fast":fast,"reason":fallback}; emitter.native_stream_group=self; emitter.set_process(false)
+	if provider.is_valid() and provider!=config.clock:
+		# Script replacement invalidates the pure-getter proof. Restore the
+		# original provider at the same boundary as any other clock change.
+		var rig_id:=provider.get_object_id()
+		if not _rig_clocks.has(rig_id):
+			_rig_clocks[rig_id]={}
+			provider.get_object().script_changed.connect(_restore_clocks.bind(rig_id),CONNECT_ONE_SHOT)
+		_rig_clocks[rig_id][id]=provider
+		members[id].rig_id=rig_id
+		if config.clock.is_null():
+			members[id].omitted_rig_clock=true
+			channel_free_rig_clocks+=1
 	if not emitter.visibility_changed.is_connected(visibility_changed): emitter.visibility_changed.connect(visibility_changed)
 	if fast:
 		fast_members+=1; emitter.native_compact_records=true; emitter.native_typed_frame=true; emitter.surface.retire()
@@ -230,6 +305,7 @@ func unregister(emitter: Node3D) -> void:
 		if emitter.native_stream_group==self: emitter.native_stream_group=null; emitter.set_process(emitter.particles_enabled and not exclusive and not emitter.retired and emitter.failure.is_empty())
 		return
 	var member: Dictionary=members[id]
+	_release_clock(id,member)
 	if member.fast:
 		if not running and pending_controls.has(id): native.call("dispatch",4,pending_controls[id])
 		emitter.sync_stream_diagnostics(); fast_members-=1
@@ -250,6 +326,7 @@ func control(emitter: Node3D,patch: Dictionary) -> void:
 	var id:=emitter.get_instance_id()
 	if closed or native==null or not members.has(id): return
 	if patch.has("enabled"): visibility_dirty=true
+	if patch.has("clock"): _release_clock(id,members[id])
 	var command: Dictionary=patch.duplicate(); command.id=id
 	if command.has("flags"): command.patch={"flags":command.flags}; command.erase("flags")
 	if running:
@@ -336,6 +413,8 @@ func step(delta: float) -> void:
 	if Profile.enabled:
 		for name in last.get("phases",{}): Profile.record(str(name),float(last.phases[name]))
 		Profile.count("count_particle_early_culled",int(last.get("early_culled",0)))
+		Profile.count("count_particle_direct_scene_queries",int(last.get("direct_scene_queries",0)))
+		Profile.count("count_particle_direct_scene_hits",int(last.get("direct_scene_hits",0)))
 		if last.has("source_scene_proven"):
 			Profile.count("count_particle_source_scene_proven",int(last.source_scene_proven))
 			Profile.count("count_particle_source_checks",int(last.source_checks))
@@ -527,7 +606,7 @@ func set_weather(value: Dictionary) -> void:
 		effect.set_weather({})
 		weather_particles_active=false
 func snapshot() -> Dictionary:
-	return {"closed":closed,"failure":failure,"members":members.size(),"fast_members":fast_members,"pending_registrations":pending_registrations.size(),"fallback_reasons":fallback_reasons.duplicate(),"geometry_worker":geometry_worker,"animation_snapshot":animation_snapshot,"suppressed_fallbacks":members.size()-fast_members if geometry_worker else 0,"native":native.call("dispatch",7,{}) if native!=null else {},"renderer":renderer.call("dispatch",2,{}) if renderer!=null else {},"scene_batches":scene_batches.snapshot() if scene_batches!=null else {}}
+	return {"closed":closed,"failure":failure,"members":members.size(),"fast_members":fast_members,"channel_free_rig_clocks":channel_free_rig_clocks,"pending_registrations":pending_registrations.size(),"fallback_reasons":fallback_reasons.duplicate(),"geometry_worker":geometry_worker,"animation_snapshot":animation_snapshot,"suppressed_fallbacks":members.size()-fast_members if geometry_worker else 0,"native":native.call("dispatch",7,{}) if native!=null else {},"renderer":renderer.call("dispatch",2,{}) if renderer!=null else {},"scene_batches":scene_batches.snapshot() if scene_batches!=null else {}}
 func close() -> void:
 	if closed: return
 	set_weather_surfaces_enabled(false)
@@ -544,6 +623,11 @@ func close() -> void:
 	for reference: WeakRef in pending_registrations.values().duplicate():
 		var emitter: Object=reference.get_ref()
 		if is_instance_valid(emitter): unregister(emitter)
+	# A dead weak member cannot unregister itself during shutdown.
+	for rig_id in _rig_clocks: _disconnect_rig(rig_id)
+	_rig_clocks.clear()
+	channel_free_rig_clocks=0
+	fast_members=0
 	if native!=null: native.call("dispatch",5,{})
 	if scene_batches!=null: scene_batches.close()
 	if is_instance_valid(scope_root) and scope_root.get_meta("native_particle_stream_group",null)==self: scope_root.remove_meta("native_particle_stream_group")

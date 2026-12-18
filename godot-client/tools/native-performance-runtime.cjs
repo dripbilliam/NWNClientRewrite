@@ -1,9 +1,9 @@
 // Exact accepted engine/native bundle selection; no scene/assets/credentials or subprocesses.
 const fs=require('node:fs/promises'),{createReadStream}=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const relative=".tools/native-core/Godot_native_core_e_atlas_win64.exe";
-const sha256="ea74521216f072f13d837c671c64c1b470e07d11ebac746181e16ac3daee5518",bytes=90997248;
-const proofRelative="tools/accepted-core-e-volumetric-fragments.json",proofSha256="feb23c66ef5876c0d9ab4c78f010dcd92a4e1e6ff0887a6abfb1cd08c94e076b";
-const nativeSha256="6496719589f49e67e2f00d88e176cc37db665c83016755d0b9427e921d6bae50";
+const relative=".tools/native-core/Godot_native_core_e_atlas_feet_chain_win64.exe";
+const sha256="b0c0789aa404215f1009a55ea118a1474622709a3c94b477b18b1e3f4a4d381b",bytes=91127296;
+const proofRelative="tools/accepted-core-e-character-rig.json",proofSha256="2fa4c27ca6ea8acf1aa6e91bfbf9a1af214423107623d12ab36161f76cfca7e2";
+const nativeSha256="d6ab6777375f14b2b793e88ee534f42f7c8e49a822916dac2ba0acbf9d7cfee9";
 function resolveRenderThread(requested='default'){
  if(!['default','safe','separate'].includes(requested))throw Error('Invalid native render thread selection');
  return {requested,arguments:requested==='default'?[]:['--render-thread',requested],scope:'Engine argument only; actual rendering thread IDs are verified separately.'};
@@ -36,12 +36,12 @@ async function selectPerformanceRuntime(project,requested='standard'){
    {class:'NwnBuiltinLightInputRegistry',parent:'RefCounted',instantiable:true,methods:[{name:'dispatch',arguments:2,returns:'Dictionary'}],operations:[0,1,2,3,4,6,8,9]},
    {class:'NwnParticleSceneSnapshot',parent:'RefCounted',methods:[{name:'snapshot_nodes',arguments:2,static:true},{name:'abi_version',arguments:0,static:true}],abiVersions:{abi_version:1}},
    {class:'NwnParticleSceneBoundary',parent:'RefCounted',methods:[{name:'abi_version',arguments:0,static:true},{name:'eligibility_flags',arguments:1,static:true},{name:'global_transform',arguments:1,static:true},{name:'pose_status',arguments:0,static:true},{name:'direct_abi_version',arguments:0,static:true}],abiVersions:{abi_version:1,direct_abi_version:1}},
-   {class:'NwnRigSkinPublisher',parent:'RefCounted',instantiable:true,methods:[{name:'abi_version',arguments:0,static:true},{name:'configure',arguments:1},{name:'publish',arguments:0},{name:'take_continuation',arguments:0,returns:'Dictionary'},{name:'inspect',arguments:0,returns:'Dictionary'}],abiVersions:{abi_version:2}},
+   {class:'NwnRigSkinPublisher',parent:'RefCounted',instantiable:true,methods:[{name:'abi_version',arguments:0,static:true},{name:'configure',arguments:1},{name:'publish',arguments:0},{name:'remap_skin_indices',arguments:2,static:true,returns:'PackedInt32Array'},{name:'take_continuation',arguments:0,returns:'Dictionary'},{name:'inspect',arguments:0,returns:'Dictionary'}],abiVersions:{abi_version:2}},
    {class:'NwnFrameProbe',parent:'RefCounted',methods:[{name:'feature_totals',arguments:0,static:true,returns:'Dictionary'}]},
    {class:'NwnFramePacing',parent:'RefCounted',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'}]},
    {class:'NwnParticleShadowAtlas',parent:'Object',methods:[{name:'snapshot',arguments:1,static:true,returns:'Dictionary'},{name:'light_resource_id',arguments:1,static:true}]}
   ],
-  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:'verified-native-normal-bundle-e-shadow-atlas',verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact Core E and native DLL with compiled movement and world effects',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
+  selectionEvidence:{sourceClosure:artifact.engineBuildProof,revision:'verified-native-normal-bundle-e-shadow-atlas-rig',verification:'Exact engine/native SHA256, engine byte count and accepted component proof',executableBytes:bytes,sourceCommit:'ed1daf0bf001b61586d9930840f2f1394092c079',engineVersion:{major:4,minor:7,patch:2,status:'stable',build:'custom_build',hash:'unknown'},pathOverridesEnabled:true,sourcePolicy:'Caller current project supplied with --path and --script; normal-preset validation remains distinct from installed promotion',particleExtensionPolicy:'Exact Core E and native DLL with compiled movement and world effects',referenceEngineDescriptor:{relative:proofRelative,sha256:proofSha256}}
  };
 }
 module.exports={selectPerformanceRuntime,resolveRenderThread,acceptedRenderCore};

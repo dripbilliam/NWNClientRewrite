@@ -121,6 +121,10 @@ func set_show_blockers(enabled: bool) -> void:
 	for instance in instances.values():
 		if is_instance_valid(instance) and instance.has_method("set_show_blockers"):instance.set_show_blockers(enabled)
 var motion:=Motion.new()
+const LookPart := preload("res://systems/native_render/creature_look_part.gd")
+const LookTargets := preload("res://systems/native_render/creature_look_targets.gd")
+var look_targets := LookTargets.new()
+var look_enabled := not OS.get_cmdline_user_args().has("--rig-look=off")
 var motion_revisions: Dictionary={}
 var _stock_pending_path_repairs: Dictionary = {}
 const RAW_MOTION_FIELDS = [
@@ -1179,6 +1183,7 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 	if is_instance_valid(trap_presentation): trap_presentation.receive(objects, removed, true)
 func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controlled: int,proofs: Dictionary={}) -> void:
 	if closed or retiring: return
+	look_targets.begin_frame()
 	if not objects.is_empty() or not removed.is_empty():base_live_revision+=1
 	if is_instance_valid(placeable_lights): placeable_lights.receive(objects,removed)
 	var receive_began:=FrameProfile.begin()
@@ -1651,15 +1656,31 @@ func advance_creature_animation_departures(timing: Dictionary) -> void:
 			_animating_creature_removals.erase(id)
 	if _stock_departing_creature_count == 0:
 		return
-	for id in _departing_creature_visuals.keys():
-		var departing: Dictionary = _departing_creature_visuals[id]
+	# A hide or opacity callback may return this actor, clear the world, or
+	# replace another entry with the same object ID before its turn.
+	for departing: Dictionary in _departing_creature_visuals.values():
+		if closed or retiring:
+			return
 		var witness: Dictionary = departing.animation_return
 		if not witness.has("stock_fade"):
 			continue
-		var instance: Node3D = departing.instance
-		if not is_instance_valid(instance) or not _advance_stock_creature_departure(witness,timing) \
-				or not _publish_stock_creature_departure(departing):
-			_finish_departing_creature(id,instance)
+		var id: int = departing.id
+		if not is_same(_departing_creature_visuals.get(id),departing):
+			continue
+		var instance: Variant = departing.instance
+		if not is_instance_valid(instance) or witness.instance.get_ref() != instance:
+			_forget_departing_creature(id)
+			continue
+		var previous: Dictionary = witness.stock_fade
+		if _advance_stock_creature_departure(witness,timing):
+			# Only a mismatched visit produces a new state and a SetAlpha call.
+			if is_same(previous,witness.stock_fade) or _publish_stock_creature_departure(departing):
+				continue
+		if _owns_stock_departure(id,departing,witness,instance):
+			_forget_departing_creature(id)
+			if is_instance_valid(instance) and instance.get_parent() == self and not instance.retired \
+					and not instance.is_queued_for_deletion() and instances.get(id) != instance:
+				_retire_instance_visual(instance)
 
 static func _advance_stock_creature_departure(witness: Dictionary, timing: Dictionary) -> bool:
 	if witness.has("accepted_add"):
@@ -1672,32 +1693,65 @@ static func _advance_stock_creature_departure(witness: Dictionary, timing: Dicti
 	if frame != int(witness.last_fade_frame) + 1 or timing.get("day_length") != witness.timing.get("day_length"):
 		return false
 	var fade: Dictionary = witness.stock_fade
-	var elapsed := AnimationWorldTimer.subtract_world_times(
-		{"day":timing.get("now_day"), "time":timing.get("now_ms")},
-		{"day":fade.start_day, "time":fade.start_ms}, timing.get("day_length"))
-	var input := timing.duplicate()
-	if elapsed.get("outputsDefined") == true:
-		input.elapsed_world_ms = elapsed.time
-	var result := AnimationDepartureFade.update(fade,input,[0,0],true)
+	if fade.status == fade.desired:
+		# 140762fe9..140763068 checks only the elapsed millisecond output.
+		# The private witness already owns the settled state, unchanged.
+		if fade.expiry_enabled != 0:
+			var elapsed := AnimationWorldTimer.subtract_world_times(
+				{"day":timing.get("now_day"), "time":timing.get("now_ms")},
+				{"day":fade.start_day, "time":fade.start_ms}, timing.get("day_length"))
+			if elapsed.get("outputsDefined") != true or elapsed.time >= fade.expiry_ms:
+				return false
+		witness.last_fade_frame = frame
+		return true
+	var result := AnimationDepartureFade.update(fade,timing,[0,0],true)
 	if not result.available or result.completion_requested:
 		return false
 	witness.stock_fade = result.state
 	witness.last_fade_frame = frame
 	return true
 
+func _owns_stock_departure(id: int, departing: Dictionary, witness: Dictionary, instance: Variant) -> bool:
+	return is_same(_departing_creature_visuals.get(id),departing) \
+		and is_same(departing.animation_return,witness) and is_same(departing.instance,instance)
+
+func _stock_departure_current(id: int, departing: Dictionary, witness: Dictionary, instance: Variant) -> bool:
+	return not closed and not retiring and departing.generation == generation and witness.areaId == area_id \
+		and _owns_stock_departure(id,departing,witness,instance) and is_instance_valid(instance) \
+		and witness.instance.get_ref() == instance and instance.get_parent() == self \
+		and not instance.is_queued_for_deletion() and not instance.retired \
+		and EntityLifetime.matches(departing.source,witness.lifetime)
+
 func _publish_stock_creature_departure(departing: Dictionary) -> bool:
-	var instance: Node3D = departing.instance
-	var state: Dictionary = departing.animation_return.stock_fade
+	var id: int = departing.id
+	var instance: Variant = departing.instance
+	var witness: Dictionary = departing.animation_return
+	var state: Dictionary = witness.stock_fade
+	if not _stock_departure_current(id,departing,witness,instance):
+		return false
 	if departing.get("detached", false):
 		return true
+	# An add already pending when a delayed visual catches up still needs
+	# its initial opacity. A new add inside a setter owns the next write.
+	var pending := witness.has("accepted_add")
+	if state.status == 0:
+		# 140762f64 detaches before 140762fdb submits the final alpha.
+		# A synchronous return in visibility_changed must see the detached row.
+		departing.detached = true
+		instance.hide()
+		if not _stock_departure_current(id,departing,witness,instance):
+			return false
+		if pending != witness.has("accepted_add") or not is_same(state,witness.stock_fade):
+			return true
 	if not instance.set_renderer_disclosure_opacity(AnimationFadeAlpha.scalar(state.opacity_word)):
 		return false
-	if state.status == 0:
-		instance.hide()
-		if not instance.set_retained_animation_suspended(true):
-			return false
-		departing.detached = true
-	return true
+	if state.status != 0:
+		return true
+	if not _stock_departure_current(id,departing,witness,instance):
+		return false
+	if pending != witness.has("accepted_add") or not is_same(state,witness.stock_fade):
+		return true
+	return instance.set_retained_animation_suspended(true)
 
 func _forget_departing_creature(id: int) -> void:
 	var departing: Dictionary = _departing_creature_visuals.get(id, {})
@@ -1823,12 +1877,14 @@ func _start_departing_creature(id: int, instance: Node3D, source: Dictionary) ->
 	if witness.has("stock_fade"):
 		if _departing_creature_visuals.has(id):
 			_finish_departing_creature(id,_departing_creature_visuals[id].instance)
-		var departing := {"instance":instance, "source":source.source, "animation_return":witness}
+		var departing := {"id":id, "generation":generation, "instance":instance, "source":source.source, "animation_return":witness}
 		_departing_creature_visuals[id] = departing
 		_stock_departing_creature_count += 1
 		if not _publish_stock_creature_departure(departing):
+			if not _owns_stock_departure(id,departing,witness,instance):
+				return true
 			_forget_departing_creature(id)
-			return false
+			return not is_instance_valid(instance) or instance.get_parent() != self or instance.is_queued_for_deletion() or instance.retired
 		_creature_departure_fades += 1
 		return true
 	var fade: Tween = instance.start_renderer_disclosure_fade(0.0)
@@ -1879,12 +1935,39 @@ func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {})
 static func object_pose(object: Dictionary) -> Dictionary:
 	return Creatures.pose(object) if int(object.get("objectType",0)) in [5,6] else Objects.pose(object)
 func apply_poses(include_statics: bool=false, dirty_transforms_only: bool=false) -> void:
+	look_targets.begin_frame()
 	# Keep animation and effect input order. Transform publication can be
 	# narrower because all writers report changes before this frame pass.
 	var changed_poses := motion.take_display_pose_changes() if dirty_transforms_only else {}
 	var filter_transforms := dirty_transforms_only and motion.has_complete_display_changes
 	for id in instances if include_statics else motion.objects:
 		apply_pose(int(id), not filter_transforms or changed_poses.has(id))
+
+func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, movement: Dictionary) -> void:
+	var selected := look_targets.select(self, id, state, movement)
+	if selected == LookTargets.END:
+		if actor.look_requested:
+			actor.rigs.end_look(id)
+			actor.look_requested = false
+		return
+	if selected == LookTargets.KEEP:
+		return
+	var target: Variant = instances.get(selected)
+	var wanted: Dictionary = desired[selected]
+	if installed.get(selected) != wanted.get("key"):
+		return
+	var aim: Node3D
+	if int(wanted.object.objectType) == 5:
+		if not target is DevelopmentActorInstance or target.retired or target.object_id != selected \
+				or target.look_index < 0 or not is_instance_valid(target.rigs):
+			return
+		aim = target.rigs.node_at(selected, target.look_index)
+	else:
+		aim = LookPart.resolve(self, selected, target)
+	if not is_instance_valid(aim):
+		return
+	if actor.rigs.begin_look(id, actor, actor.look_index, target, aim, actor.look_arcs, look_targets.range_limit):
+		actor.look_requested = true
 
 func apply_pose(id: int, publish_transform: bool=true) -> void:
 	if not instances.has(id) or not desired.has(id): return
@@ -1959,6 +2042,8 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			elif movement.get("facingTurn")!=null and not movement.active: combat.movement_cue(id,{"animation":int(movement.facingTurn)})
 			movement.visualAnimation=combat.visual_animation(id,code)
 		else: instance.set_animation(code,speed)
+		if look_enabled and instance is DevelopmentActorInstance and instance.look_enabled and not instance.retired:
+			_request_look(id, instance, state, movement)
 		if is_instance_valid(effects) and effects.casts!=null: effects.casts.observe(object,code)
 		if is_instance_valid(effects) and effects.special_attacks!=null:
 			var special: Variant=effects.special_attacks
@@ -2968,6 +3053,7 @@ func snapshot(details: bool=true) -> Dictionary:
 	state.area_border=borders.snapshot() if is_instance_valid(borders) else {"started":false,"enabled":tile_borders_enabled,"area_disabled":border_disabled}
 	return state
 func close() -> void:
+	look_targets.reset()
 	cancel_received_snapshot()
 	if is_instance_valid(base_draw_merge):base_draw_merge.close()
 	preload("res://systems/native_render/native_surface_state.gd").retire(self)

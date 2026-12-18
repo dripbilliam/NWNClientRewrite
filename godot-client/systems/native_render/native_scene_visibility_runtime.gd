@@ -5,6 +5,7 @@ const MotionFrameProfile=preload("res://systems/native_render/frame_profile.gd")
 # and World.desired; local constructor fields stay in their physical cache.
 # No per-frame world enumeration, renderer-driven construction or room hiding.
 const Bridge=preload("res://systems/native_render/native_scene_visibility_bridge.gd")
+const SessionClock = preload("res://systems/native_client_clock_runtime.gd")
 const LocalFields=preload("res://systems/native_render/native_creature_visibility_fields.gd")
 const Fog=preload("res://systems/native_render/native_tile_fog.gd")
 const Lifetime=preload("res://systems/native_data/entity_presentation_lifetime.gd")
@@ -59,23 +60,46 @@ func _ensure_connection() -> bool:
 	if int(connection)==_connection:return _fields!=null
 	cleanup_connection();_connection=int(connection);_fields=LocalFields.new()
 	return _fields.configure(_connection,_connection_current).available
-func _known(id: int) -> Dictionary:
-	var client:=_live_client()
-	if client==null:return {}
-	var ui: Variant=client.get("gameplay_ui")
-	if not is_instance_valid(ui):return {}
-	var text: Variant=ui.get("text")
-	if not is_instance_valid(text) or not text.get("objects") is Dictionary:return {}
-	var source: Variant=text.get("objects").get(id)
+func _known_objects(client: Object = null) -> Dictionary:
+	if client == null: client = _live_client()
+	if client == null: return Scope.MISSING_RECORD
+	var ui: Variant = client.get(&"gameplay_ui")
+	if not is_instance_valid(ui): return Scope.MISSING_RECORD
+	var text: Variant = ui.get(&"text")
+	if not is_instance_valid(text): return Scope.MISSING_RECORD
+	var objects: Variant = text.get(&"objects")
+	return objects if objects is Dictionary else Scope.MISSING_RECORD
+
+func _known(id: int, client: Object = null) -> Dictionary:
+	var source: Variant = _known_objects(client).get(id)
 	return source if source is Dictionary else {}
-func _world_current() -> Node:
-	var client:=_live_client();var world: Node=_world.get_ref() if _world!=null else null
-	if client==null or not is_instance_valid(world) or client.get("world")!=world or world.get("closed")==true or world.get("retiring")==true or not _connection_current(_connection):return null
+func _world_current(client: Object = null) -> Node:
+	var borrowed := client != null
+	if not borrowed: client = _live_client()
+	var world: Node=_world.get_ref() if _world!=null else null
+	if client==null or not is_instance_valid(world) or client.get("world")!=world or world.get("closed")==true or world.get("retiring")==true:return null
+	if borrowed: return world if client.call("native_text_connection") == _connection else null
+	if not _connection_current(_connection):return null
 	return world
+func _checked_scope(scope: Dictionary,world: Node) -> bool:
+	# The bridge has validated its own world and controlled lifetime.
+	# The client and UI object store can independently change underneath it.
+	if _world == null or _world.get_ref() != world or not is_same(scope,_scope): return false
+	var client := _live_client()
+	if client == null or client.get("world") != world or client.call("native_text_connection") != _connection: return false
+	return Lifetime.matches(_known(int(scope.controlled_id),client),scope.controlled_lifetime)
+
 func _scope_current(scope: Dictionary,world: Node=null) -> bool:
-	if world==null:world=_world_current()
-	if world==null or scope!=_scope or world.get("generation")!=scope.area_generation or world.get("area_id")!=scope.area_id or world.get("controlled_id")!=scope.controlled_id:return false
-	return Lifetime.matches(_known(int(scope.controlled_id)),scope.controlled_lifetime)
+	# Only the session's pure connection reader lets us reuse the same client
+	# through this check. Reentrant ports still reacquire after callbacks.
+	var client: Object
+	if world==null:
+		if _ports.get("scope_current_is_pure") == true:
+			client = _live_client()
+			if client == null: return false
+		world = _world_current(client)
+	if world==null or (not is_same(scope,_scope) and scope!=_scope) or world.get("generation")!=scope.area_generation or world.get("area_id")!=scope.area_id or world.get("controlled_id")!=scope.controlled_id:return false
+	return Lifetime.matches(_known(int(scope.controlled_id),client),scope.controlled_lifetime)
 func _link(owner: Object,signal_name: String,callback: Callable) -> void:
 	if is_instance_valid(owner) and owner.has_signal(signal_name) and not owner.is_connected(signal_name,callback):
 		owner.connect(signal_name,callback);_links.append({"owner":weakref(owner),"signal":signal_name,"callback":callback})
@@ -197,6 +221,11 @@ func _fade_creature_state(id: int, lifetime: Array) -> int:
 	if _fields == null or not Lifetime.matches(source,lifetime): return -1
 	return _fields.fade_state(source,lifetime)
 
+func _checked_fade_state(id: int, lifetime: Array) -> int:
+	if _fields == null: return -1
+	if _fields.get_script() != LocalFields: return _fade_creature_state(id,lifetime)
+	return _fields.checked_fade_state(id,lifetime,_connection,_connection_current)
+
 func _creature_fields(id: int,lifetime: Array) -> Dictionary:
 	var source:=_known(id)
 	if _fields==null or Lifetime.token(source)!=lifetime:return {"available":false}
@@ -205,9 +234,14 @@ func _creature_fields(id: int,lifetime: Array) -> Dictionary:
 func _shadow_detail() -> Variant:
 	var client:=_live_client();var settings: Variant=client.get("render_settings") if client!=null else null
 	return settings.get("creature_shadow_detail") if is_instance_valid(settings) else null
-func _fade_timing() -> Dictionary:
+func _fade_timing(settled: bool = false) -> Dictionary:
 	var client:=_live_client();var clock: Variant=client.get("native_clock_runtime") if client!=null else null
 	if not is_instance_valid(clock) or not clock.has_method("reveal_timing"):return {"available":false}
+	# Only these concrete owners have callback-free primary snapshot reads.
+	# A custom runtime or service keeps its original, observable clock call.
+	if clock.get_script() == SessionClock and clock.ready and is_instance_valid(clock.services) \
+			and clock.services.get_script() == SessionClock.Services:
+		return clock.services.scene_fade_timing(clock.current_frame,settled)
 	var result: Variant=clock.call("reveal_timing")
 	return result if result is Dictionary else {"available":false}
 func _tile_fog(event: Dictionary) -> bool:
@@ -231,7 +265,7 @@ func _observe(source: Dictionary,reason: String) -> Dictionary:
 	if source.get("objectType")==5:
 		_fields.bind(source)
 	# A state signal can precede accepted-world-end on initial disclosure.
-	if source.get("objectType") in [5,9,10] and reason == "position" and _references.get(id) != lifetime:
+	if source.get("objectType") in [5,6,9,10] and reason == "position" and _references.get(id) != lifetime:
 		reason = "create"
 	var result: Dictionary=_bridge.observe(source,_native_position(source),reason)
 	if result.get("available")==true:_references[id]=lifetime;stats.observations+=1
@@ -379,8 +413,12 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		_bridge=Bridge.new()
 		var bridge_ports := {"scope_current":_scope_current,"scope_current_reads_only":true,"scope_current_is_pure":_ports.get("scope_current_is_pure") == true,"tile_center":_tile_center,"stock_tile_grid":true,"tab_reveal_phase_changed":_tab_reveal_phase_changed,"player_info":_player_info,"creature_fields":_creature_fields,"native_shadow_detail":_shadow_detail,"fade_timing":_fade_timing,"tile_fog":_tile_fog}
 		if bridge_ports.scope_current_is_pure:
+			bridge_ports.checked_scope = _checked_scope
+			bridge_ports.scene_fade_timing = _fade_timing
 			bridge_ports.fade_perception = _fade_perception
 			bridge_ports.fade_creature_state = _fade_creature_state
+			bridge_ports.fade_objects = _known_objects
+			bridge_ports.checked_fade_state = _checked_fade_state
 		var placeable_shadows: bool = _ports.get("stock_placeable_shadowblobs") == true
 		var creature_shadows: bool = _ports.get("stock_creature_shadowblobs") == true
 		var late_option: Variant = _ports.get("stock_late_creature_shadowblobs")
@@ -390,6 +428,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			bridge_ports.shadowblob = _shadowblob
 		var bound: Dictionary=_bridge.configure(world,scope,{"width":_width,"height":_height,"flags":_flags,"states":_states},bridge_ports)
 		if not bound.available:_bridge.close();_bridge=null;return bound
+		_scope = _bridge._scope
 		if placeable_shadows or creature_shadows:
 			_placeable_shadows = PlaceableShadows.new()
 			var initial_mode: Variant = _shadow_detail()
@@ -432,11 +471,11 @@ func accepted_world(data: Dictionary) -> Dictionary:
 		if _late_creature_scope_enabled and _scope_current(scope):
 			_notify_stock_creature_shadow_scope(world, scope.area_generation, true)
 	stats.accepted_worlds+=1;return {"available":true,"bound":true,"scope":_scope.duplicate(true),"fog_available":false}
-func position_changed(id: int,native_position: Array) -> void:
+func position_changed(id: int,native_position: Array,explicit_setter: bool=true) -> void:
 	if _bridge==null or not _scope_current(_scope):return
 	var source:=_known(id)
 	if source.is_empty():return
-	_bridge.observe(source,native_position,"position");stats.position_events+=1
+	_bridge.observe(source,native_position,"position",explicit_setter);stats.position_events+=1
 func receive_movement(message: Dictionary) -> Dictionary:
 	if _bridge==null or not _scope_current(_scope) or message.get("kind")!="movement" or message.get("connection")!=_connection or message.get("generation")!=_scope.area_generation or message.get("areaId")!=_scope.area_id or not message.get("records") is Array:return _issue("native-movement-visibility-scope-unavailable")
 	var observed:=0
@@ -446,12 +485,19 @@ func receive_movement(message: Dictionary) -> Dictionary:
 		# The existing World.observe_movement already admitted this record.
 		# Canonical received DTO may still lag until raw-world-end; resolve its
 		# lifetime now, but read its native local position from the motion owner.
-		var source:=_known(int(record.id))
-		if source.is_empty() or not _references.has(int(record.id)) or Lifetime.token(source)!=_references[int(record.id)]:continue
-		position_changed(int(record.id),_native_position(source));observed+=1
+		var id:=int(record.id)
+		var source:=_known(id)
+		if source.is_empty() or not Lifetime.matches(source,_references.get(id)):continue
+		# A received row can echo an earlier local setter. Only a change
+		# in the admitted position establishes a second move here.
+		position_changed(id,_native_position(source),false);observed+=1
 	return {"available":true,"observed":observed,"source":"existing-admitted-movement-native-position-boundary"}
 func advance() -> Dictionary:
-	if _bridge==null or not _scope_current(_scope):return {"available":false}
+	if _bridge == null: return {"available":false}
+	# The stock bridge checks both its controlled entity and this session's
+	# client and UI lifetime before consulting the clock.
+	if not _bridge._checked_scope.is_valid() and not _scope_current(_scope):
+		return {"available":false}
 	return _bridge.advance()
 
 func creature_wind_phase(id: int, instance: Node3D) -> int:

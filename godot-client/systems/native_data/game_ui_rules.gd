@@ -115,9 +115,12 @@ func party(objects: Dictionary,controlled: int,members: Array,players: Array=[])
 	return result
 func feats(actor: Dictionary) -> Array:
 	return collect_feats(actor)
+static func feat_sources(actor: Dictionary) -> Array:
+	var player: Dictionary=actor.get("playerState",{}); var stats: Dictionary=actor.get("inventoryStats",{})
+	return [player.get("feats",[]),player.get("bonusFeats",[]),stats.get("feats",[]),stats.get("fields118",[]),stats.get("fields128",[])]
 static func collect_feats(actor: Dictionary) -> Array:
-	var result: Array=[]; var player: Dictionary=actor.get("playerState",{}); var stats: Dictionary=actor.get("inventoryStats",{})
-	for source in [player.get("feats",[]),player.get("bonusFeats",[]),stats.get("feats",[]),stats.get("fields118",[]),stats.get("fields128",[])]:
+	var result: Array=[]
+	for source in feat_sources(actor):
 		for entry in source:
 			var id:=number(entry.get("id") if entry is Dictionary else entry)
 			if id>=0 and not result.has(id): result.append(id)

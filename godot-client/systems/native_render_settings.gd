@@ -57,6 +57,7 @@ signal camera_limit_changed(field: String,value: float)
 signal camera_profiles_changed
 signal nearby_interaction_changed
 signal arelith_door_checks_changed(enabled: bool)
+signal arelith_crafting_changed(enabled: bool)
 signal arelith_door_character_rules_changed(block_pick: bool, block_bash: bool)
 signal target_selection_changed
 signal chat_enhancements_changed
@@ -550,6 +551,7 @@ const CLIENT_FEATURE_TOGGLE_SECTIONS := {
 	"camera_profiles_enabled": "enhancements",
 	"nearby_interaction_enabled": "enhancements",
 	"arelith_door_checks_enabled": "enhancements",
+	"arelith_crafting_enabled": "enhancements",
 	"target_selection_enabled": "enhancements",
 	"chat_enhancements_enabled": "enhancements",
 	"spellbook_enhancements_enabled": "enhancements",
@@ -581,6 +583,7 @@ var context_drawer_customization_enabled := false
 var context_drawer_hover_enabled := false
 var nearby_interaction_enabled := false
 var arelith_door_checks_enabled := false
+var arelith_crafting_enabled := false
 var arelith_door_block_pick := false
 var arelith_door_block_bash := false
 var _arelith_door_character := ""
@@ -2996,6 +2999,8 @@ func _set_client_feature_toggle(enabled: bool, key: String) -> void:
 		"arelith_door_checks_enabled":
 			_refresh_arelith_door_character_controls()
 			arelith_door_checks_changed.emit(enabled)
+		"arelith_crafting_enabled":
+			arelith_crafting_changed.emit(enabled)
 		"camera_profiles_enabled":
 			camera_profiles_changed.emit()
 		"audio_crossfade_enabled", "audio_ducking_enabled", "audio_source_loudness_enabled":
@@ -3113,6 +3118,13 @@ func update_performance(profile: Dictionary) -> void:
 			["particle_cx_shadow_schedule_ms", "    Depth view scheduling"],
 			["callback_rigs", "Creature/model animation"],
 			["actor_animation", "  Animation updates"],
+			["actor_animation_native_ms", "    Native model playback"],
+			["actor_animation_body_ms", "    Creature body playback"],
+			["actor_animation_player_ms", "    Godot AnimationPlayer"],
+			["actor_animation_feet_ms", "    Foot placement"],
+			["actor_animation_bounds_ms", "    Model bounds"],
+			["actor_attachments", "  Attachments"],
+			["actor_skin", "  Skinning"],
 			["callback_effects", "Other visual effects"],
 			["effect_cast_ms", "  Spell casts"],
 			["effect_blood_ms", "  Blood"],

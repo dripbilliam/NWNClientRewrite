@@ -6,6 +6,7 @@ const Binary=preload("res://systems/native_data/binary_data.gd")
 const NativeParser=preload("res://systems/native_data/native_talk_parser.gd")
 const SOURCE="native_actor_name_state_v1"
 const RECEIVED_SOURCE="native_actor_name_received_v1"
+const MAX_REPLAY_BYTES:=4096
 var records: Dictionary={}
 var pending: Dictionary={}
 var connection:=-1
@@ -93,15 +94,39 @@ static func fresh_slots()->Dictionary:
 	return {"first":{"ready":true,"text":"","source":"constructor"},"last":{"ready":true,"text":"","source":"constructor"}}
 func observe(row: Dictionary,protocol_metadata: Variant,text,current: Dictionary)->Dictionary:
 	if closed:return unavailable("Native actor-name owner is closed.")
+	return _observe(row,protocol_metadata,text,context(current),current,true)
+
+func observe_world(rows: Array,text,current: Dictionary)->void:
+	# Snapshot consumers only publish state. They do not need a fresh display
+	# result, copied witnesses and constructor facts for every received actor.
 	var admitted:=context(current)
-	if Scope.current_context(admitted):
+	if not admitted.ready:return
+	for row in rows:
+		if closed:return
+		if row.get("objectType")==5:
+			_observe(row,row.get("nativeActorNameState"),text,admitted,current,false)
+
+func _observe(row: Dictionary,protocol_metadata: Variant,text,admitted: Dictionary,current: Dictionary,read_back: bool)->Dictionary:
+	if admitted.ready:
 		if retired_connections.has(int(admitted.connection)):return unavailable("Native actor-name connection is retired.")
 		if connection==int(admitted.connection) and int(admitted.generation)<generation:return unavailable("Native actor-name state update belongs to a retired generation.")
 	var identity:=witness(row,admitted)
 	if identity.is_empty():
 		if Scope.current_context(admitted) and connection==int(admitted.connection) and generation==int(admitted.generation) and Scope.integer(row.get("id"),0,Scope.MAX_ID) and records.has(int(row.id)) and Scope.integer(row.get("nativeLifetime"),1,Scope.MAX_SAFE) and int(row.nativeLifetime)==int(records[int(row.id)].witness[1]):retire(int(row.id))
 		return unavailable("Native actor-name scope/history/source witness is unavailable.")
-	var id:=int(row.id);var next:=metadata(protocol_metadata,id)
+	var id:=int(row.id)
+	var encoded:=PackedByteArray()
+	if not read_back and protocol_metadata is Dictionary:
+		# Wire metadata contains JSON values. Preserve exact types and nested
+		# parser/token inputs, even if the caller edits a dictionary in place.
+		encoded=var_to_bytes(protocol_metadata)
+		if encoded.size()>MAX_REPLAY_BYTES:encoded=PackedByteArray()
+		if not encoded.is_empty() and generation==admitted.generation and connection==admitted.connection and records.has(id) and not pending.has(id):
+			var cached: Dictionary=records[id]
+			if cached.active and not cached.blocked and cached.witness==identity and cached.scope==scope_tuple(admitted) \
+					and cached.get("wire")==encoded and is_instance_valid(text) and cached.reader==text.get_instance_id() and complete_slots(cached.slots):
+				return {}
+	var next:=metadata(protocol_metadata,id)
 	if next.is_empty():retire(id);return unavailable("Native actor-name protocol provenance is unavailable.")
 	if connection!=int(admitted.connection):
 		if connection>=0:retired_connections[connection]=true
@@ -125,9 +150,10 @@ func observe(row: Dictionary,protocol_metadata: Variant,text,current: Dictionary
 	else:record.slots={"first":{"ready":false},"last":{"ready":false}}
 	if next.publication is Dictionary and not next.publication.current:record.blocked=true
 	records[id]=record
+	if record.active and not record.blocked and not encoded.is_empty():record.wire=encoded
 	if record.active and not record.blocked:resolve_record(id,text,admitted)
 	else:pending.erase(id)
-	return name(row,current)
+	return name(row,current) if read_back else {}
 static func complete_slots(slots: Dictionary)->bool:return slots.get("first",{}).get("ready",false) and slots.get("last",{}).get("ready",false)
 func resolve_slot(record: Dictionary,key: String,text)->Dictionary:
 	if record.slots.get(key,{}).get("ready",false):return record.slots[key]
@@ -237,6 +263,8 @@ func resolve_received(receipt: Dictionary,text,current: Dictionary)->Dictionary:
 	return resolved
 func retire(id: int)->void:
 	pending.erase(id)
-	if records.has(id):records[id].active=false
+	if records.has(id):
+		records[id].active=false
+		records[id].erase("wire")
 func reset()->void:records.clear();pending.clear();retired_connections.clear();connection=-1;generation=-1
 func close()->void:reset();closed=true

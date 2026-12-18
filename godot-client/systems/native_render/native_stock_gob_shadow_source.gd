@@ -150,7 +150,14 @@ func _capture(actor: Node3D, pieces: Array) -> void:
 	gob.attachments=attachments
 	gob.make_read_only()
 	actor.set_meta(SOURCE,gob)
-	actor.rigs.stock_gob_bounds_after_pose=_after_pose.bind(weakref(actor))
+	var after_pose := _after_pose.bind(weakref(actor))
+	if gob.bounds.character_pose:
+		actor.rigs.track_character_bounds(after_pose)
+		_track_admission(actor.rigs, gob.bounds)
+		for attachment: Dictionary in attachments.values():
+			_track_admission(actor.rigs, attachment.bounds)
+	else:
+		actor.rigs.stock_gob_bounds_after_pose=after_pose
 	_registered[actor.get_instance_id()]=weakref(actor)
 	if fixed_effect:
 		var owner_ref: WeakRef = weakref(self)
@@ -227,6 +234,8 @@ func _capture_tree(pieces: Array, tree: Dictionary, source_meshes: Dictionary, s
 		shape_rows.append({"mesh":null if caster_only else weakref(mesh),"index":index,"helper":helper,
 			"fixed_material":weakref(material) if fixed_effect else null,"fixed_alpha":original_alpha})
 	var cached := Bounds.new()
+	cached.character_pose = (flags & 4) != 0
+	cached.use_native = cached.character_pose and not OS.get_cmdline_user_args().has("--rig-bounds=script")
 	var original_root: Array[Dictionary] = []
 	if append:original_root.assign(model.stock_gob_shadow_definitions)
 	if not cached.seed(tree.definitions,tree.parts,authored_radius,original_root):return {}
@@ -243,6 +252,9 @@ static func _authored_part_alpha_changes(model: Dictionary, name: String) -> boo
 			if controller.controller==128 and int(controller.flags)&32!=0 and str(controller.node).to_lower()==key:return true
 	return false
 
+static func _track_admission(rigs: Node, bounds: Bounds) -> void:
+	bounds.admission_changed = Callable(rigs, &"set_bound_admission").bind(bounds.get_instance_id())
+
 func _after_pose(id: int, actor_ref: WeakRef) -> void:
 	var actor:=actor_ref.get_ref() as Node3D
 	var world:=_current()
@@ -256,7 +268,10 @@ func _after_pose(id: int, actor_ref: WeakRef) -> void:
 		retained=attachment.bounds.after_pose(actor) and retained
 	if not retained:
 		actor.remove_meta(SOURCE)
-		actor.rigs.stock_gob_bounds_after_pose=Callable()
+		if source.bounds.character_pose:
+			actor.rigs.track_character_bounds(Callable())
+		else:
+			actor.rigs.stock_gob_bounds_after_pose=Callable()
 
 func register_visible_bounds(serial: int, gobs: Array) -> bool:
 	var world:=_current()
@@ -396,7 +411,7 @@ func _snapshot(world: Node3D, actor: Node3D, attached_model: Dictionary={}) -> D
 		if effect_pose.is_empty():return {}
 		pose=effect_pose.adjusted
 		raw_pose=effect_pose.raw
-	if not pose.is_finite() or not raw_pose.is_finite() or actor.scale!=Vector3.ONE or world.global_transform.basis!=Basis.IDENTITY:return {}
+	if not pose.is_finite() or not raw_pose.is_finite() or not _unit_scale(actor.scale, source) or world.global_transform.basis!=Basis.IDENTITY:return {}
 	var bounds: Bounds=source.bounds
 	var retained_center:=bounds.center
 	var retained_radius:=bounds.radius
@@ -434,6 +449,9 @@ static func _local_inputs(gob: Dictionary, source: Vector3) -> PackedVector3Arra
 		local.append(Sphere.rotate(part.rotation.inverse(),current-part.position))
 	return local
 
+static func _unit_scale(value: Vector3, source: Dictionary) -> bool:
+	return value == Vector3.ONE or ((int(source.get("flags", 0)) & 4) != 0 and Vector3.ONE.is_equal_approx(value))
+
 static func _capture_current_parts(gob: Dictionary) -> bool:
 	if gob.has("parts"):return true
 	var source: Dictionary=gob.source
@@ -441,7 +459,7 @@ static func _capture_current_parts(gob: Dictionary) -> bool:
 	var parts: Array[Dictionary]=[]
 	for index in source.parts.size():
 		var physical: Node3D=source.parts[index].get_ref()
-		if not is_instance_valid(physical) or not actor.is_ancestor_of(physical) or physical.scale!=Vector3.ONE:return false
+		if not is_instance_valid(physical) or not actor.is_ancestor_of(physical) or not _unit_scale(physical.scale, source):return false
 		parts.append({"pose":NWN_TO_GODOT.inverse()*physical.global_transform*NWN_TO_GODOT,"visible":physical.is_visible_in_tree(),
 			"position":Sphere.to_native(physical.position),"rotation":Sphere.to_native_orientation(physical.quaternion),"parent":source.parents[index]})
 	gob.parts=parts

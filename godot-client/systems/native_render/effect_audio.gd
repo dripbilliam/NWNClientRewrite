@@ -2,10 +2,19 @@ extends "res://systems/world_audio.gd"
 # Native catalog bytes feed the retained listener/source owner directly.
 # Other NWN audio encodings remain explicit diagnostics, never JS preparation.
 # Phase start/stop and voice ownership use the ordinary sound provider. Its
-# per-tick input is a Godot-space position captured before phase callbacks.
+# per-tick input is the live Godot-space position after the program callback.
 func move_visual_clock(id: int, point: Vector3) -> void:
-	if voices.has(id):
-		voices[id].position = [State.f(point.x), State.f(-point.z), State.f(State.f(point.y) + 0.0)]
+	var voice: Variant = voices.get(id)
+	if voice == null: return
+	# Colour components are binary32 even on a double-precision build.
+	# Round the three world coordinates together and preserve the zero height offset.
+	var xyz := Color(point.x, -point.z, point.y)
+	# 0x1401e15a0 writes a fixed XYZ even for blank SoundDuration.
+	# create_sound owns the triple. Public history and snapshots copy it.
+	var position: Array = voice.position
+	position[0] = xyz.r
+	position[1] = xyz.g
+	position[2] = xyz.b + 0.0
 
 func resource_ready(id: int,result: Dictionary) -> void:
 	if closed or not resources.has(id): return

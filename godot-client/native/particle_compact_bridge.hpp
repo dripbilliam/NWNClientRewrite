@@ -101,6 +101,28 @@ EngineVar publish_particle(const Particle& part){auto out=EngineVar::dictionary(
 #undef PUBLISH_FLOAT
  ::set(out,particle_field::quaternion34,::array(part.quaternion34));::set(out,particle_field::frame44,EngineVar::integer(part.frame44));::set(out,particle_field::stopped70,EngineVar::integer(part.stopped70));return out;
 }
+// A Standard Fountain with no external callbacks requires only the live
+// registration's generator, output scratch and allocation counter. Keep the
+// existing simulation body, including both initializations for new slots.
+struct FountainServices final:Services {
+ Var hit;
+ cx_particle::Random& generator;
+ int64_t& allocations;
+ FountainServices(const Var& scratch,cx_particle::Random& rng,int64_t& total):
+     hit(scratch),generator(rng),allocations(total){}
+ int64_t random()override{return generator.next();}
+ void clear_hit()override{set(hit,particle_field::normal,array(V3{}));}
+ void created(Particle*)override{++allocations;}
+ void initialized(Particle*,float)override{} // no child metadata under this gate
+ [[noreturn]] static void unexpected(){throw std::logic_error("Unexpected external Fountain service");}
+ V3 camera()override{unexpected();}
+ double cosine(double)override{unexpected();}
+ V3 wind(const V3&,float)override{unexpected();}
+ bool collide(Particle*,const V3&,V3&,V3&)override{unexpected();}
+ void point_wind(const V3&,float,float)override{unexpected();}
+ void detached(Particle*)override{unexpected();}
+ void destroyed(Particle*,int)override{unexpected();}
+};
 struct Bridge final:Services {
  Var providers,hit;Var* state;Context* ctx;const Var* resource;bool chunk;
  std::optional<Name> random_call_name;
@@ -133,19 +155,6 @@ struct Bridge final:Services {
    if(direct_scene_trace(ctx->terrain_index,ctx->static_index,start,end,normal,found)){++ctx->direct_queries;ctx->direct_hits+=found?1:0;if(found)set(hit,particle_field::normal,array(normal));if(ctx->profile)ctx->collision_ms+=std::chrono::duration<double,std::milli>(Clock::now()-began).count();return found;}
   }
   auto point=static_cast<Var>(array(end));const bool found=invoke(providers,"collide",{array(start),array(end),point,hit}).boolean();end=values<3>(point);normal=values<3>(get(hit,particle_field::normal));return found;
- }
- bool has_visual_collision() const override{return ctx->visual_scene;}
- bool collide_visual(const V3& start,V3& end,V3& normal)override{
-  const auto finite=[](float value){return std::isfinite(value);};
-  if(!std::all_of(start.begin(),start.end(),finite)||!std::all_of(end.begin(),end.end(),finite))return false;
-  using Clock=std::chrono::steady_clock;
-  const auto began=ctx->profile?Clock::now():Clock::time_point{};
-  bool found=false;
-  if(!direct_scene_trace(ctx->terrain_index,ctx->static_index,start,end,normal,found,true))return false;
-  ++ctx->direct_queries;
-  if(found)++ctx->direct_hits;
-  if(ctx->profile)ctx->collision_ms+=std::chrono::duration<double,std::milli>(Clock::now()-began).count();
-  return found;
  }
  void point_wind(const V3& position,float radius,float length)override{invoke(providers,"addPointSourceWind",{array(position),Var::number(radius),Var::number(length),Var::integer(1)});}
  void created(Particle* part)override{

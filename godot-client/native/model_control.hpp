@@ -57,6 +57,15 @@ float dot(const Q4& left,const Q4& right){return ((right[0]*left[0]+right[1]*lef
 Q4 slerp(Q4 left,const Q4& right,float t){
  if(dot(left,right)<0.0f)for(auto& value:left)value=-value;
  const float cosine=dot(left,right);if(std::abs(cosine)>=1.0f)return left;
+ // Native 0x140231cd0 returns the sign-adjusted left endpoint above even
+ // at full weight. For finite |cosine| < 1 the denominator is nonzero,
+ // so sin(angle)/sin(angle) is 1 and sin(angle-angle)/sin(angle) is +0.
+ // Retain the multiply/add for signed zero. NaNs follow the general path.
+ if(t==1.0f&&std::isfinite(cosine)){
+  Q4 result{};
+  for(size_t axis=0;axis<4;++axis)result[axis]=right[axis]*1.0f+left[axis]*0.0f;
+  return result;
+ }
  const float angle=static_cast<float>(std::acos(static_cast<double>(cosine)));if(angle==0.0f)return left;
  const float scaled=angle*t,denominator=static_cast<float>(std::sin(static_cast<double>(angle)));
  const float b=static_cast<float>(std::sin(static_cast<double>(scaled)))/denominator;

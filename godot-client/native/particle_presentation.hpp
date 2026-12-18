@@ -14,7 +14,7 @@ std::mutex registry_mutex;std::unordered_map<GDExtensionObjectPtr,Owner*> regist
 struct Controls {
  std::string clip;float time=0,delta=0;int64_t source_flags=-1;
  bool culling=true,draw_enabled=true,detonate=false,profile=false,original_admission=false,animate=true,childless_chunk_admission=false,wind_service=false;
- uint64_t wind_token=0,terrain_index=0,static_index=0;bool direct_scene=false,visual_scene=false;
+ uint64_t wind_token=0,terrain_index=0,static_index=0;bool direct_scene=false;
  EngineVar patch;float explicit_radius=-1;
 };
 struct Step {
@@ -26,7 +26,7 @@ struct Step {
  void context(resident::Context& value){
   value.state=&owner->state;value.providers=providers;value.allocations=&owner->allocations;value.camera=camera?&camera->position:nullptr;value.native_pose=&pose;
   value.cx_random=cx_random;
-  value.profile=controls.profile;value.missing_chunks=&owner->missing_chunks;value.wind_token=(owner->kind!=3&&(owner->compact_state.flags&4))?controls.wind_token:0;value.direct_scene=controls.direct_scene;value.visual_scene=controls.visual_scene;value.terrain_index=controls.terrain_index;value.static_index=controls.static_index;
+  value.profile=controls.profile;value.missing_chunks=&owner->missing_chunks;value.wind_token=(owner->kind!=3&&(owner->compact_state.flags&4))?controls.wind_token:0;value.direct_scene=controls.direct_scene;value.terrain_index=controls.terrain_index;value.static_index=controls.static_index;
  }
  void test_view(size_t& reject_plane,const V3& wind,bool reuse_authored_bounds=false){
   checked=true;
@@ -44,6 +44,25 @@ struct Step {
    const float distance=((point[0]*p[at]-p[at+3])+point[1]*p[at+1])+point[2]*p[at+2];
    if(distance-radius>0){culled=true;reject_plane=index;break;}
   }
+ }
+ bool advance_plain_fountain(){
+  auto& emitter=owner->compact_state;
+  if(!cx_random||owner->cx_target_motion||emitter.chunk||!owner->compact_extras.empty()
+       ||(emitter.flags&0x15)||emitter.spread!=0)return false;
+  // Read current frame data after patches. A failed controller or shadow
+  // write must not let a malformed chunk name through this shortcut.
+  const auto& scratch=resident::get(owner->state,particle_field::hit1f0);
+  const auto& name=resident::get(owner->state,particle_field::chunkName);
+  if(name.type()!=GDEXTENSION_VARIANT_TYPE_STRING||!name.string.empty())return false;
+  // Replacing an imported array can release an opaque child and invoke
+  // user code mid-update. Keep the general context alive on that tick.
+  if(scratch.type()!=GDEXTENSION_VARIANT_TYPE_DICTIONARY||!scratch.container)return false;
+  const auto* normal=resident::field_value(scratch,particle_field::normal);
+  if(!normal||normal->type()!=GDEXTENSION_VARIANT_TYPE_ARRAY||!normal->container
+       ||normal->container->number_count!=3||!normal->container->items.empty())return false;
+  resident::compact_particle::FountainServices services(scratch,*cx_random,owner->allocations);
+  resident::compact_particle::animate(emitter,owner->compact_pool,controls.delta,pose.position,pose.quaternion,0,services);
+  return true;
  }
  void advance(NativeOwner& value,const EngineVar& services,const std::optional<NativeOwner::View>& view,size_t& reject_plane,const EngineVar& target_provider,bool reuse_static_bounds){
   if(!value.configured||!value.compact_records||!value.typed_frame||!value.pose_id)throw std::runtime_error("Native presentation requires a configured typed owner with native poses");
@@ -81,10 +100,9 @@ struct Step {
   if(owner->cx_target_motion)owner->update_cx_target(target_provider,pose);
   if(std::abs(emitter.birthRate)>32768||owner->allocations>32768)throw std::runtime_error("Native particle instance exceeds explicit allocation limit");
   double source_pose_ms=0;finish(source_pose_ms);pose_ms+=source_pose_ms;
-  resident::Context ctx;context(ctx);resident::ContextScope scope(ctx);
   const bool takes_wind=owner->kind!=3&&(emitter.flags&4);
   if(takes_wind&&!controls.wind_token&&!controls.wind_service)throw std::runtime_error("Particle scene wind binding is absent");
-  const auto* wind=ctx.wind_token?&scene_wind::owner(ctx.wind_token):nullptr;
+  const auto* wind=takes_wind&&controls.wind_token?&scene_wind::owner(controls.wind_token):nullptr;
   const bool known_wind=!takes_wind||(wind&&wind->points.empty());
   if(controls.childless_chunk_admission&&emitter.chunk&&known_wind&&camera&&controls.culling&&controls.source_flags>=0)chunk_proof=owner->childless_chunk_proof();
   const bool childless=chunk_proof==1||chunk_proof==2;
@@ -95,10 +113,35 @@ struct Step {
   double remaining_admission_ms=0;finish(remaining_admission_ms);admission_ms+=remaining_admission_ms;
   if(!culled&&controls.animate){
    animation_invoked=true;updated=!((emitter.source.present&&emitter.source.instance.present&&1>emitter.source.instance.fade)||(emitter.instance.present&&1>emitter.instance.fade));
-   resident::compact_particle::Bridge bridge(owner->state,owner->compact_extras);
-   resident::compact_particle::animate(emitter,owner->compact_pool,controls.delta,pose.position,pose.quaternion,owner->kind,bridge);owner->typed_simulated=true;
+   // ExplosionEmitter::Update (0x1400647c0) visits no records or scene
+   // services on an empty, untriggered Standard tick. It still releases
+   // the previous detonation latch. Keep pose history for the next burst.
+   if(updated&&owner->kind==1&&emitter.detonate108==0&&owner->compact_pool.active.empty()
+      &&!(emitter.flags&1)&&!owner->cx_target_motion&&emitter.renderMode1a8!=6){
+    // Empty Standard motion returns at 0x140068036 before touching +1f0.
+    // Preserve the first missing-field error here, after patches. Once setup
+    // has sealed the private record, writes replace values but never erase keys.
+    if(!owner->idle_hit_present){
+     (void)resident::get(owner->state,particle_field::hit1f0);
+     owner->idle_hit_present=owner->configured&&owner->empty_clip_map_sealed&&owner->clip_configure_depth==0;
+    }
+    resident::compact_particle::advance_pose(emitter,pose.position,pose.quaternion);
+    emitter.blastLatch1c8=0.0f;
+   }else if(updated&&owner->kind==3&&cx_random&&resident::compact_particle::cx_motion::stable_bolt(emitter,owner->compact_pool)){
+    // Steady Lightning has no contact or child callbacks. The same update
+    // and draw sequence can run against the entry's typed generator.
+    (void)resident::get(owner->state,particle_field::hit1f0);
+    resident::compact_particle::advance_pose(emitter,pose.position,pose.quaternion);
+    resident::compact_particle::cx_motion::advance_bolt(emitter,owner->compact_pool,std::min(0.5f,controls.delta),*cx_random);
+   }else if(!(updated&&owner->kind==0&&advance_plain_fountain())){
+    resident::Context ctx;context(ctx);resident::ContextScope scope(ctx);
+    resident::compact_particle::Bridge bridge(owner->state,owner->compact_extras);
+    resident::compact_particle::animate(emitter,owner->compact_pool,controls.delta,pose.position,pose.quaternion,owner->kind,bridge);
+    direct_queries=ctx.direct_queries;direct_hits=ctx.direct_hits;collision_ms=ctx.collision_ms;
+   }
+   owner->typed_simulated=true;
   }
-  finish(simulation_ms);direct_queries=ctx.direct_queries;direct_hits=ctx.direct_hits;collision_ms=ctx.collision_ms;prepared=true;
+  finish(simulation_ms);prepared=true;
  }
  int64_t vertices()const{
   const auto& emitter=owner->compact_state;if(!prepared||culled||emitter.chunk||!controls.draw_enabled)return 0;
@@ -129,6 +172,7 @@ struct Step {
  }
 };
 struct Entry {
+ size_t order_slot=0;
  int64_t id=0;EngineVar retained,providers,clock,fallback,readiness,target_provider;uint8_t clock_route=0;NativeOwner* owner=nullptr;Controls controls;Step step;
  std::unique_ptr<particle_clock_binding::Binding> clock_binding;
  cx_particle::Random random;
@@ -207,10 +251,21 @@ struct Owner {
  FrameSampler sampler;FrameSampler::Invocation* sampling_context=nullptr;bool setup_boundary=false;uint64_t animating_key_binds=0,clock_validity_dispatches=0,static_noncallable_uses=0,static_null_callable_uses=0,clock_native_reads=0,clock_native_fallbacks=0;
  uint64_t control_snapshots=0;
  GDExtensionObjectPtr identity=nullptr;
- std::unordered_map<int64_t,std::unique_ptr<Entry>> entries;std::vector<int64_t> order;
- std::vector<Entry*> frame_entries;bool order_dirty=true;
+ std::unordered_map<int64_t,std::unique_ptr<Entry>> entries;
+ // Entry::retained owns the engine reference. Only non-null private owners
+ // participate, and identities are local to this presentation.
+ std::unordered_set<const NativeOwner*> private_owners;
+ // The frame and inspection paths share one ordered roster. Retiring a
+ // member leaves a hole, so a batch of removals never shifts every tail.
+ std::vector<Entry*> frame_entries;
  void refresh_order(){
-  if(!order_dirty)return;std::vector<Entry*> next;next.reserve(order.size());for(const auto id:order)next.push_back(entries.at(id).get());frame_entries.swap(next);order_dirty=false;
+  if(frame_entries.size()==entries.size())return;
+  size_t slot=0;
+  for(auto* entry:frame_entries)if(entry){
+   entry->order_slot=slot;
+   frame_entries[slot++]=entry;
+  }
+  frame_entries.resize(slot);
  }std::shared_ptr<const Packet> packet,canonical_packet;
  EngineVar retained_counters;particle_counters::Owner* counters=nullptr;
  bool closed=false,running=false;int64_t generation=0;size_t reject_plane=0;int64_t prepared=0,culled=0,active=0,fallbacks=0;
@@ -225,11 +280,12 @@ struct Owner {
  }
  void add(const EngineVar& config){
   if(closed||running)throw std::runtime_error("Native presentation registration requires an open frame boundary");const auto id=::get(config,"id").integer();if(entries.find(id)!=entries.end())throw std::runtime_error("Native presentation identity is already registered");
-  order_dirty=true;auto entry=std::make_unique<Entry>();entry->id=id;
+  auto entry=std::make_unique<Entry>();entry->id=id;
   if(cx_records){entry->random.seed(static_cast<uint64_t>(id));entry->step.cx_random=&entry->random;}
   if(!::has(config,"owner")||::get(config,"owner").nil()){
    if(cx_records)throw std::runtime_error("CX particle mode requires a native emitter owner");
-   entry->fallback=::get(config,"fallback");if(!particle_frame_group::valid_callable(entry->fallback))throw std::runtime_error("Native presentation fallback requires a callable");entries.emplace(id,std::move(entry));order.push_back(id);control(config);return;
+   entry->fallback=::get(config,"fallback");if(!particle_frame_group::valid_callable(entry->fallback))throw std::runtime_error("Native presentation fallback requires a callable");
+   register_entry(std::move(entry),config);return;
   }
   entry->retained=::get(config,"owner");entry->providers=::get(config,"providers");
   if(entry->retained.type()!=GDEXTENSION_VARIANT_TYPE_OBJECT)throw std::runtime_error("Native presentation owner is not an object");GDExtensionObjectPtr object=nullptr;to[GDEXTENSION_VARIANT_TYPE_OBJECT](&object,entry->retained.data);
@@ -246,13 +302,33 @@ struct Owner {
    entry->target_provider=::get(config,"target");
    if(!particle_frame_group::valid_callable(entry->target_provider))throw std::runtime_error("CX target binding must be callable");
   }
-  for(const auto& current:entries)if(current.second->owner==entry->owner)throw std::runtime_error("Native presentation requires private emitter owners");
+  if(private_owners.count(entry->owner))throw std::runtime_error("Native presentation requires private emitter owners");
   entry->source_key=entry->owner->source_id;if(::has(config,"source_key"))entry->source_key=static_cast<uint64_t>(::get(config,"source_key").integer());
   if(::has(config,"node_order"))entry->node_order=static_cast<int16_t>(::get(config,"node_order").integer());
   if(::has(config,"clip"))entry->static_clip=engine_string(::get(config,"clip"));entry->controls.clip=entry->static_clip;
-  if(::has(config,"clip_length"))entry->clip_length=::get(config,"clip_length").number();if(::has(config,"clock")){entry->clock=::get(config,"clock");entry->clock_route=setup_clock_route::classify(entry->clock);}
+  if(::has(config,"clip_length"))entry->clip_length=::get(config,"clip_length").number();
   if(::has(config,"ready")){entry->readiness=::get(config,"ready");if(!particle_frame_group::valid_callable(entry->readiness))throw std::runtime_error("Native particle readiness requires a callable");}
-  if(::has(config,"elapsed"))entry->elapsed=::get(config,"elapsed").number();entries.emplace(id,std::move(entry));order.push_back(id);control(config);
+  if(::has(config,"elapsed"))entry->elapsed=::get(config,"elapsed").number();
+  register_entry(std::move(entry),config);
+ }
+ void register_entry(std::unique_ptr<Entry> entry,const EngineVar& config){
+  // Resolve controls (including the texture RID) before publishing anything.
+  // A rejected registration must not reserve either identity or a draw slot.
+  apply_controls(*entry,config);
+  if(closed||running)throw std::runtime_error("Native presentation registration requires an open frame boundary");
+  const auto id=entry->id;
+  const auto* owner=entry->owner;
+  if(owner&&!private_owners.insert(owner).second)throw std::runtime_error("Native presentation requires private emitter owners");
+  const auto slot=frame_entries.size();
+  entry->order_slot=slot;
+  try{
+   frame_entries.push_back(entry.get());
+   if(!entries.try_emplace(id,std::move(entry)).second)throw std::runtime_error("Native presentation identity is already registered");
+  }catch(...){
+   if(frame_entries.size()!=slot)frame_entries.pop_back();
+   if(owner)private_owners.erase(owner);
+   throw;
+  }
  }
  void update_scene_status(int64_t id,int64_t status){
   // Notifications from reference and chunk callbacks can arrive while the
@@ -262,7 +338,11 @@ struct Owner {
   if(found!=entries.end()&&found->second->scene_status>=0)found->second->scene_status=static_cast<int8_t>(status);
  }
  void control(const EngineVar& config){
-  if(running)throw std::runtime_error("Native presentation controls require a frame boundary");auto found=entries.find(::get(config,"id").integer());if(found==entries.end())return;auto& entry=*found->second;auto& c=entry.controls;
+  if(running)throw std::runtime_error("Native presentation controls require a frame boundary");auto found=entries.find(::get(config,"id").integer());if(found==entries.end())return;
+  apply_controls(*found->second,config);
+ }
+ void apply_controls(Entry& entry,const EngineVar& config){
+  auto& c=entry.controls;
   entry.controls_dirty=true;
   if(::has(config,"enabled"))entry.enabled=::get(config,"enabled").boolean();if(::has(config,"culling"))c.culling=::get(config,"culling").boolean();if(::has(config,"draw_enabled"))c.draw_enabled=::get(config,"draw_enabled").boolean();
   if(::has(config,"childless_chunk_admission"))c.childless_chunk_admission=::get(config,"childless_chunk_admission").boolean();
@@ -289,10 +369,29 @@ struct Owner {
    entry.material=std::move(material);
   }
  }
- void erase(int64_t id){if(running)throw std::runtime_error("Native presentation removal requires a frame boundary");order_dirty=true;frame_entries.clear();entries.erase(id);order.erase(std::remove(order.begin(),order.end(),id),order.end());}
+ void erase(int64_t id){
+  if(running)throw std::runtime_error("Native presentation removal requires a frame boundary");
+  auto found=entries.find(id);if(found==entries.end())return;
+  frame_entries[found->second->order_slot]=nullptr;
+  if(found->second->owner)private_owners.erase(found->second->owner);
+  entries.erase(found);
+  // Bound churn even if a group never receives another frame.
+  if(frame_entries.size()>entries.size()*2)refresh_order();
+ }
  void set_order(const EngineVar& input){
-  if(running)throw std::runtime_error("Native presentation order requires a frame boundary");auto ids=::get(input,"ids");if(::size(ids)!=static_cast<int64_t>(entries.size()))throw std::runtime_error("Native presentation order must cover every identity");std::vector<int64_t> next;std::unordered_map<int64_t,bool> seen;
-  for(int64_t n=0;n<::size(ids);++n){const auto id=::at(ids,n).integer();if(entries.find(id)==entries.end()||!seen.emplace(id,true).second)throw std::runtime_error("Native presentation order has an absent or duplicate identity");next.push_back(id);}order=std::move(next);order_dirty=true;
+  if(running)throw std::runtime_error("Native presentation order requires a frame boundary");
+  auto ids=::get(input,"ids");
+  if(::size(ids)!=static_cast<int64_t>(entries.size()))throw std::runtime_error("Native presentation order must cover every identity");
+  std::vector<Entry*> next;next.reserve(entries.size());
+  std::vector<bool> seen(frame_entries.size());
+  for(int64_t n=0;n<static_cast<int64_t>(entries.size());++n){
+   const auto found=entries.find(::at(ids,n).integer());
+   if(found==entries.end()||seen[found->second->order_slot])throw std::runtime_error("Native presentation order has an absent or duplicate identity");
+   seen[found->second->order_slot]=true;
+   next.push_back(found->second.get());
+  }
+  frame_entries.swap(next);
+  for(size_t slot=0;slot<frame_entries.size();++slot)frame_entries[slot]->order_slot=slot;
  }
  static bool less(const Entry* a,const Entry* b){
   if(a->distance<=b->distance){if(a->distance<b->distance)return true;if(a->source_key&&a->source_key==b->source_key)return a->node_order<b->node_order;}return false;
@@ -310,6 +409,9 @@ struct Owner {
   sparse_phase(0);
   std::array<double,3> boundary_ms{};int64_t early_culled=0;
   int64_t source_checks=0,source_scene_proven=0;
+  // Indexed scene traces are a subset of simulation. Only count steps advanced this frame.
+  double direct_scene_ms=0;
+  int64_t direct_scene_queries=0,direct_scene_hits=0;
   std::array<double,7> phases{};const auto loop_begin=profile?Clock::now():Clock::time_point{};
   // The caller may promise that its frame-local dictionary cannot be changed
   // by an emitter callback. Keep the live per-entry read for all other callers.
@@ -363,13 +465,17 @@ struct Owner {
    if(profile)boundary_ms[2]+=std::chrono::duration<double,std::milli>(Clock::now()-clock_begin).count();
    next.time=static_cast<float>(time);
    next.direct_scene=direct_scene&&entry.use_world_collision;
-   next.visual_scene=cx_records&&direct_scene&&(terrain||statics)&&entry.material&&!entry.material->punch_through;
    next.terrain_index=terrain;
    next.static_index=statics;
    entry.step.advance(*entry.owner,entry.providers,camera,reject_plane,entry.target_provider,cx_records);
    if(!cx_records||entry.controls_dirty){entry.controls.patch=EngineVar();entry.controls.detonate=false;}
    ++prepared;
-   if(profile){phases[1]+=entry.step.controls_ms;phases[2]+=entry.step.pose_ms;phases[3]+=entry.step.admission_ms;phases[4]+=entry.step.simulation_ms;}
+   if(profile){
+    phases[1]+=entry.step.controls_ms;phases[2]+=entry.step.pose_ms;phases[3]+=entry.step.admission_ms;phases[4]+=entry.step.simulation_ms;
+    direct_scene_ms+=entry.step.collision_ms;
+    direct_scene_queries+=static_cast<int64_t>(entry.step.direct_queries);
+    direct_scene_hits+=static_cast<int64_t>(entry.step.direct_hits);
+   }
    entry.direct_queries+=static_cast<int64_t>(entry.step.direct_queries);entry.direct_hits+=static_cast<int64_t>(entry.step.direct_hits);
    if(entry.step.checked)++entry.culling_checks;else if(next.culling)++entry.culling_fallbacks;
    if(entry.step.culled){++entry.culled_frames;++culled;early_culled+=entry.step.early_culled;entry.published_vertices=0;continue;}++entry.frames;entry.published_vertices=entry.step.vertices();
@@ -473,6 +579,9 @@ struct Owner {
    const std::array<const char*,7> names{"particle_native_eligibility_clock_ms","particle_native_controls_ms","particle_native_pose_ms","particle_native_admission_ms","particle_native_simulation_ms","particle_native_geometry_ms","particle_native_pack_sort_ms"};
    phases[6]=std::chrono::duration<double,std::milli>(counters_begin-packing_begin).count()-phases[5];
    for(size_t n=0;n<phases.size();++n)::set(measured,names[n],EngineVar::number(phases[n]));
+   ::set(measured,"particle_native_direct_scene_ms",EngineVar::number(direct_scene_ms));
+   ::set(result,"direct_scene_queries",EngineVar::integer(direct_scene_queries));
+   ::set(result,"direct_scene_hits",EngineVar::integer(direct_scene_hits));
    if(geometry_worker_used)::set(measured,"particle_native_geometry_cpu_ms",EngineVar::number(geometry_worker_cpu_ms));
    ::set(measured,"particle_native_eligibility_checks_ms",EngineVar::number(boundary_ms[0]));
    ::set(measured,"particle_native_source_checks_ms",EngineVar::number(boundary_ms[1]));
@@ -547,7 +656,7 @@ struct Owner {
  }
  EngineVar chunk_census()const{
   auto out=EngineVar::dictionary(),rows=::array_empty();int64_t counts[6]{};
-  for(const auto id:order){const auto& entry=*entries.at(id);if(!entry.owner||!entry.owner->compact_state.chunk)continue;const auto proof=entry.owner->childless_chunk_proof();++counts[proof];auto row=EngineVar::dictionary();
+  for(const auto* current:frame_entries){if(!current)continue;const auto& entry=*current;const auto id=entry.id;if(!entry.owner||!entry.owner->compact_state.chunk)continue;const auto proof=entry.owner->childless_chunk_proof();++counts[proof];auto row=EngineVar::dictionary();
    ::set(row,"id",EngineVar::integer(id));::set(row,"resource",EngineVar::text(resident::get(entry.owner->state,particle_field::chunkName).string.c_str()));::set(row,"proof",EngineVar::integer(proof));::set(row,"active",EngineVar::integer(static_cast<int64_t>(entry.owner->compact_pool.active.size())));::set(row,"free",EngineVar::integer(static_cast<int64_t>(entry.owner->compact_pool.free.size())));::set(row,"source_flags",EngineVar::integer(entry.controls.source_flags));::set(row,"requested",EngineVar::boolean(entry.controls.childless_chunk_admission));::set(row,"last_checked",EngineVar::boolean(entry.step.checked));::set(row,"last_culled",EngineVar::boolean(entry.step.culled));::set(row,"last_proof",EngineVar::integer(entry.step.chunk_proof));::method(rows,"append",{row});}
   ::set(out,"entries",rows);const char* names[]={"unsupported","empty_active","all_active_children_nil","missing_metadata","unknown_view","nonnull_child"};for(size_t index=0;index<6;++index)::set(out,names[index],EngineVar::integer(counts[index]));return out;
  }
@@ -572,9 +681,11 @@ struct Owner {
    auto bytes=packet->vertices;::set(out,"buffer",::method(bytes,"duplicate"));
    auto ranges=::array_empty();for(const auto& range:packet->ranges){auto row=EngineVar::dictionary();::set(row,"id",EngineVar::integer(range.id));::set(row,"first",EngineVar::integer(range.first));::set(row,"count",EngineVar::integer(range.count));::set(row,"distance",EngineVar::number(range.distance));::set(row,"chunk",EngineVar::boolean(range.chunk));::set(row,"bounds",::array(std::array<float,6>{range.minimum[0],range.minimum[1],range.minimum[2],range.maximum[0]-range.minimum[0],range.maximum[1]-range.minimum[1],range.maximum[2]-range.minimum[2]}));::method(ranges,"append",{row});}::set(out,"ranges",ranges);
   }
-  auto diagnostics=::array_empty();for(const auto id:order){
-   if(!entries.at(id)->owner){auto row=entry_info(id);::set(row,"id",EngineVar::integer(id));::method(diagnostics,"append",{row});continue;}
-   const auto& entry=*entries.at(id);auto row=EngineVar::dictionary();::set(row,"id",EngineVar::integer(id));::set(row,"elapsed",EngineVar::number(entry.elapsed));::set(row,"frames",EngineVar::integer(entry.frames));
+  auto diagnostics=::array_empty();for(const auto* current:frame_entries){
+   if(!current)continue;
+   const auto& entry=*current;const auto id=entry.id;
+   if(!entry.owner){auto row=entry_info(id);::set(row,"id",EngineVar::integer(id));::method(diagnostics,"append",{row});continue;}
+   auto row=EngineVar::dictionary();::set(row,"id",EngineVar::integer(id));::set(row,"elapsed",EngineVar::number(entry.elapsed));::set(row,"frames",EngineVar::integer(entry.frames));
    ::set(row,"active",EngineVar::integer(static_cast<int64_t>(entry.owner->compact_pool.active.size())));::set(row,"free",EngineVar::integer(static_cast<int64_t>(entry.owner->compact_pool.free.size())));::set(row,"allocated",EngineVar::integer(entry.owner->allocations));
    ::set(row,"constant_hits",EngineVar::integer(entry.owner->constant_hits));::set(row,"sampled_channels",EngineVar::integer(entry.owner->sampled_channels));::set(row,"culling_checks",EngineVar::integer(entry.culling_checks));::set(row,"culled_frames",EngineVar::integer(entry.culled_frames));::set(row,"culling_fallbacks",EngineVar::integer(entry.culling_fallbacks));
    ::set(row,"culled",EngineVar::boolean(entry.step.culled));::set(row,"radius",EngineVar::number(entry.step.radius));::set(row,"animation_invoked",EngineVar::boolean(entry.step.animation_invoked));::set(row,"updated",EngineVar::boolean(entry.step.updated));
@@ -588,8 +699,9 @@ struct Owner {
   if(running)throw std::runtime_error("Cold admission survey requires a frame boundary");
   auto out=EngineVar::dictionary(),rows=::array_empty();
   int64_t examined=0,prepared_count=0,current_culled=0,native_current_rejects=0,scaled_rejects=0,conservative_rejects=0,extra_current=0,extra_scaled=0,negative_life=0,negative_radius=0,scale_expanded=0;
-  for(const auto id:order){
-   const auto& entry=*entries.at(id);auto row=EngineVar::dictionary();
+  for(const auto* current:frame_entries){
+   if(!current)continue;
+   const auto& entry=*current;const auto id=entry.id;auto row=EngineVar::dictionary();
    const auto integer=[&](const char* name,int64_t value){::set(row,name,EngineVar::integer(value));};
    const auto boolean=[&](const char* name,bool value){::set(row,name,EngineVar::boolean(value));};
    const auto number=[&](const char* name,float value){if(std::isfinite(value))::set(row,name,EngineVar::number(value));else ::set(row,name,EngineVar::text(std::isnan(value)?"NaN":value<0?"-Infinity":"Infinity"));};
@@ -634,7 +746,7 @@ struct Owner {
   ::set(out,"scope",EngineVar::text("Cold retained last-Step/current-state policy survey; no Node/controller/clock/simulation calls or cache writes. Last Step radius precedes its simulation; recomputed policies use the current post-simulation pool. Native-current comparisons are hypothetical: they do not reconstruct original cached +0x20c, prior model view/controller gates, live child-Gob spheres or BSP leaf traversal. Unknown/live-child chunk metadata is excluded from policy comparisons."));return out;
  }
 
- void close(){if(running)throw std::runtime_error("Native presentation close requires a frame boundary");closed=true;packet.reset();canonical_packet.reset();frame_entries.clear();order_dirty=true;entries.clear();order.clear();counters=nullptr;retained_counters=EngineVar();}
+ void close(){if(running)throw std::runtime_error("Native presentation close requires a frame boundary");closed=true;packet.reset();canonical_packet.reset();frame_entries.clear();private_owners.clear();entries.clear();counters=nullptr;retained_counters=EngineVar();}
 };
 GDExtensionObjectPtr create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnParticlePresentation");auto object=construct_object(base.data);auto owner=new Owner();owner->identity=object;set_instance(object,name.data,owner);{std::lock_guard<std::mutex> lock(registry_mutex);registry.emplace(object,owner);}if(notify){EngineVar value;destroy(value.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](value.data,&object);method(value,"notification",{EngineVar::integer(0)});}return object;}
 void free(void*,GDExtensionClassInstancePtr instance){auto* owner=static_cast<Owner*>(instance);{std::lock_guard<std::mutex> lock(registry_mutex);registry.erase(owner->identity);}delete owner;}

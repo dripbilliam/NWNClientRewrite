@@ -7,15 +7,15 @@ if(fs.existsSync(folder))throw Error('Previous evidence is preserved');
 fs.mkdirSync(folder,{recursive:true});
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const negative=process.argv.includes('--unsupported');
-const cases=negative?[{name:'unsupported',options:['--performance-runtime=standard','--render-thread=safe','--drive-collision=legacy','--light-input-registry=builtin','--detailed-profiling=off'],expectedReject:true}]:[
- {name:'ordinary',options:['--performance-runtime=standard','--render-thread=safe','--drive-collision=legacy','--light-input-registry=script','--detailed-profiling=off'],expected:{runtime:'editor',collision:'legacy',lighting:'script'}},
+const cases=negative?[{name:'unsupported',options:['--native-runtime=editor','--performance-runtime=standard','--render-thread=safe','--drive-collision=legacy','--light-input-registry=builtin','--detailed-profiling=off'],expectedReject:true}]:[
+ {name:'ordinary',options:['--native-runtime=editor','--performance-runtime=standard','--render-thread=safe','--drive-collision=legacy','--light-input-registry=script','--detailed-profiling=off'],expected:{runtime:'editor',collision:'legacy',lighting:'script'}},
  {name:'candidate',options:['--performance-runtime=verified-native','--render-thread=separate','--drive-collision=indexed','--light-input-registry=builtin','--detailed-profiling=off'],expected:{runtime:'verified-native',collision:'indexed',lighting:'builtin'}}
 ];
 const summary={version:1,started:new Date().toISOString(),runs:[],graphics:false,serverConnections:0,publicConnections:0,builds:0,scope:'Actual ordinary protected bootstrap, current source, native startup/main-menu and manifest handshake. Headless cannot prove a GPU render thread or FPS.'};
 for(const row of cases){
  const run=label+'-'+row.name,report=path.join(project,'reports',run+'.json'),startup=path.join(project,'reports',run+'.startup.json');
  if(fs.existsSync(report)||fs.existsSync(startup))throw Error('Prior host run preserved');
- const args=[path.join(project,'tools/native-session-bootstrap.cjs'),'--run='+run,'--native-runtime=editor','--startup-feature-check','--native-headless','--render-profile=gameplay',...row.options];
+ const args=[path.join(project,'tools/native-session-bootstrap.cjs'),'--run='+run,'--startup-feature-check','--native-headless','--render-profile=gameplay',...row.options];
  const env={...process.env,NWN_PARTICLE_KERNEL:'compiled',NWN_ENTITY_API_REST:'false'};delete env.ELECTRON_RUN_AS_NODE;
  const child=spawnSync(path.resolve('node_modules/electron/dist/electron.exe'),args,{cwd:path.dirname(project),windowsHide:true,env,encoding:'utf8',timeout:90000,maxBuffer:3*1024*1024});
  fs.writeFileSync(path.join(folder,row.name+'.stdout.log'),child.stdout??'');fs.writeFileSync(path.join(folder,row.name+'.stderr.log'),child.stderr??'');

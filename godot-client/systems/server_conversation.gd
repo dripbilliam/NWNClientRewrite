@@ -2,10 +2,16 @@ extends "res://systems/draggable_panel.gd"
 
 signal request(message: Dictionary)
 signal rendered(kind: String)
+signal recipe_selected(id: int)
 signal door_check_again_requested
 signal door_override_requested
 const Text = preload("res://systems/server_text.gd")
 const DoorPanel = preload("res://systems/arelith_door_panel.gd")
+const DialogPanel = preload("res://systems/arelith_dialog_panel.gd")
+const CraftPanel = preload("res://systems/arelith_crafting_panel.gd")
+const CraftPolicy = preload("res://systems/native_data/arelith_crafting_policy.gd")
+const CRAFT_PREFERRED_SIZE := Vector2(504, 484)
+const CRAFT_SIZE_KEY := "local-dialog-crafting"
 const DOOR_PREFERRED_SIZE := Vector2(440, 552)
 const DOOR_SIZE_KEY := "local-dialog-door-checks"
 var body: RichTextLabel
@@ -23,17 +29,22 @@ var speaker_id:=-1
 var native_skin
 var modal_order
 var entry_rich: Dictionary={}
+var crafting: Dictionary = {}
 var failure_notice: RichTextLabel
 var door_reply_allowed: Callable
 var _door_state: Dictionary = {}
 var _door_panel: DoorPanel
+var _craft_panel: CraftPanel
+var _custom_panel: DialogPanel
+var _size_key := ""
+var _saved_sizes := {}
 var _stock_dialog_minimum_size := Vector2.ZERO
 var _stock_dialog_size := Vector2.ZERO
 var _stock_dialog_position := Vector2.ZERO
-var _door_preferred_size := DOOR_PREFERRED_SIZE
-var _door_resize_origin := Vector2.ZERO
-var _door_resize_previous := Vector2.ZERO
-var _door_resizing := false
+var _custom_preferred_size := DOOR_PREFERRED_SIZE
+var _custom_resize_origin := Vector2.ZERO
+var _custom_resize_previous := Vector2.ZERO
+var _custom_resizing := false
 
 func setup(storage: String = "user://native-menu-layout.cfg") -> void:
 	close_hides = false
@@ -69,6 +80,7 @@ func reset_scroll(child: Control) -> void:
 		scroller.scroll_vertical = 0
 
 func reset() -> void:
+	_set_crafting({})
 	serial+=1; local_end=false; speaker_id=-1
 	opened = false
 	entry_id = -1
@@ -82,11 +94,11 @@ func reset() -> void:
 
 func present_if_ready() -> void:
 	if not opened: hide(); return
-	if door_panel_active():
+	if custom_panel_active():
 		window_column.hide()
 		if is_instance_valid(native_skin) and is_instance_valid(native_skin.stage):
 			native_skin.stage.hide()
-		_door_panel.show()
+		_custom_panel.show()
 		show()
 		move_to_front()
 		return
@@ -116,6 +128,7 @@ func present(message: Dictionary) -> void:
 			_set_door_state({})
 			entry_rich=message.get("rich", {"text": message.get("text", "")}).duplicate(true)
 			Text.set_text(body, entry_rich)
+			_set_crafting(message.get("crafting", {}))
 			reset_scroll(body)
 			reset_scroll(replies)
 			present_if_ready()
@@ -145,11 +158,20 @@ func present(message: Dictionary) -> void:
 				button.disabled=not server_available
 				var handle: WeakRef=weakref(button)
 				button.pressed.connect(func():
-					if bound==serial and index<reply_ids.size() and reply_available[index] and replies.get_child(index)==handle.get_ref(): choose(reply_id))
+					if bound==serial and index<reply_ids.size() and reply_available[index] and replies.get_child(index)==handle.get_ref(): choose(reply_ids[index]))
 				replies.add_child(button)
 			_set_door_state(message.get("door_checks", {}))
+			if crafting_panel_active():
+				# Verify the workstation once. Only show search on pages where
+				# production by ID is currently offered and usable.
+				crafting.root = CraftPolicy.production_reply(entry_rich, rows) >= 0
+				if not crafting.root and not crafting.confirmed:
+					_set_crafting({})
+				else:
+					crafting.confirmed = true
+					_craft_panel.render(crafting, entry_rich, rows, false)
 			rendered.emit(str(message.kind))
-			if door_panel_active():
+			if custom_panel_active():
 				present_if_ready()
 		"dialog-error":
 			if int(message.get("entryId", -1)) != entry_id:
@@ -161,6 +183,8 @@ func present(message: Dictionary) -> void:
 				var failure := str(message.get("text", "")).strip_edges()
 				_door_state["error"] = tr("The server did not accept that choice.") if failure.is_empty() else failure
 				_render_door_panel()
+			if crafting_panel_active():
+				_craft_panel.set_busy(false, str(message.get("text", tr("Choice unavailable."))))
 			end_button.disabled = entry_id < 0
 			rendered.emit(str(message.kind))
 		"dialog-selected":
@@ -176,7 +200,37 @@ func present(message: Dictionary) -> void:
 					var button:=Text.reply_button(message.get("rich",{}),reply_ids.size()); button.disabled=true; replies.add_child(button)
 				if door_panel_active():
 					_render_door_panel()
+				elif crafting_panel_active() and not pending:
+					_craft_panel.render(crafting, entry_rich, rows, pending)
 				rendered.emit(str(message.kind))
+
+func custom_panel_active() -> bool:
+	return is_instance_valid(_custom_panel)
+
+func crafting_panel_active() -> bool:
+	return not crafting.is_empty()
+
+func release_crafting_panel() -> void:
+	if not crafting_panel_active(): return
+	_set_crafting({})
+	rendered.emit("dialog-replies")
+	present_if_ready()
+
+func _set_crafting(details: Dictionary) -> void:
+	var was_active := crafting_panel_active()
+	crafting = details.duplicate()
+	if crafting.is_empty():
+		if was_active: _close_custom_panel()
+		return
+	if not is_instance_valid(_craft_panel):
+		_craft_panel = CraftPanel.new()
+		_craft_panel.setup()
+		_craft_panel.header.gui_input.connect(_title_input)
+		_craft_panel.recipe_selected.connect(recipe_selected.emit)
+		_attach_custom_panel(_craft_panel)
+	_craft_panel.render(crafting, entry_rich, [], true)
+	if not was_active:
+		_open_custom_panel(_craft_panel, CRAFT_SIZE_KEY, CRAFT_PREFERRED_SIZE)
 
 func door_panel_active() -> bool:
 	return not _door_state.is_empty()
@@ -208,23 +262,35 @@ func _set_door_state(state: Dictionary) -> void:
 		replies.get_child(index).disabled = pending or not enabled
 	if active:
 		if not was_active:
+			_set_crafting({})
 			_open_door_panel()
 		_render_door_panel()
 	else:
-		_close_door_panel()
+		_close_custom_panel()
 
 func _open_door_panel() -> void:
 	if not is_instance_valid(_door_panel):
 		_door_panel = DoorPanel.new()
 		_door_panel.setup()
-		_door_panel.requested.connect(choose)
 		_door_panel.check_again_requested.connect(door_check_again_requested.emit)
 		_door_panel.override_requested.connect(door_override_requested.emit)
-		_door_panel.resize_started.connect(_begin_door_resize)
-		_door_panel.resize_changed.connect(_resize_door_panel)
-		_door_panel.resize_finished.connect(_finish_door_resize)
-		add_child(_door_panel)
-		_load_door_size()
+		_attach_custom_panel(_door_panel)
+	_open_custom_panel(_door_panel, DOOR_SIZE_KEY, DOOR_PREFERRED_SIZE)
+
+func _attach_custom_panel(panel: DialogPanel) -> void:
+	panel.requested.connect(choose)
+	panel.resize_started.connect(_begin_custom_resize)
+	panel.resize_changed.connect(_resize_custom_panel)
+	panel.resize_finished.connect(_finish_custom_resize)
+	add_child(panel)
+
+func _open_custom_panel(panel: DialogPanel, key: String, preferred: Vector2) -> void:
+	_custom_panel = panel
+	_size_key = key
+	_custom_preferred_size = _saved_sizes.get(key, preferred)
+	if not _saved_sizes.has(key):
+		_load_custom_size()
+		_saved_sizes[key] = _custom_preferred_size
 	_stock_dialog_minimum_size = custom_minimum_size
 	_stock_dialog_size = size
 	_stock_dialog_position = position
@@ -232,11 +298,13 @@ func _open_door_panel() -> void:
 	window_column.hide()
 	if is_instance_valid(native_skin) and is_instance_valid(native_skin.stage):
 		native_skin.stage.hide()
-	_door_panel.show()
+	_custom_panel.show()
+	_clamp()
 	call_deferred("_clamp")
 
-func _close_door_panel() -> void:
-	_door_panel.hide()
+func _close_custom_panel() -> void:
+	_custom_panel.hide()
+	_custom_panel = null
 	custom_minimum_size = _stock_dialog_minimum_size
 	size = _stock_dialog_size
 	if not stock_window_position:
@@ -266,24 +334,24 @@ func _render_door_panel() -> void:
 	_door_panel.render(entry_rich, panel_state)
 
 func _clamp() -> void:
-	if not door_panel_active():
+	if not custom_panel_active():
 		super._clamp()
 		return
-	_fit_door_panel(_door_preferred_size)
-	if stock_window_position or _door_resizing:
+	_fit_custom_panel(_custom_preferred_size)
+	if stock_window_position or _custom_resizing:
 		return
 	if hud_layout_active:
 		super._clamp()
-	var bounds := _door_viewport_bounds()
+	var bounds := _custom_viewport_bounds()
 	var scaled_size := size * scale.abs()
 	position = position.clamp(bounds.position, bounds.position + (bounds.size - scaled_size).max(Vector2.ZERO))
 
 func apply_stock_window_position(value: Vector2) -> void:
 	super.apply_stock_window_position(value)
-	if door_panel_active():
-		_fit_door_panel(_door_preferred_size)
+	if custom_panel_active():
+		_fit_custom_panel(_custom_preferred_size)
 
-func _door_viewport_bounds() -> Rect2:
+func _custom_viewport_bounds() -> Rect2:
 	var bounds := get_viewport_rect()
 	var parent_canvas := get_parent() as CanvasItem
 	if not is_instance_valid(parent_canvas):
@@ -292,50 +360,51 @@ func _door_viewport_bounds() -> Rect2:
 	var start := inverse * bounds.position
 	return Rect2(start, inverse * bounds.end - start).abs()
 
-func _fit_door_panel(requested_size: Vector2) -> void:
-	var bounds := _door_viewport_bounds()
+func _fit_custom_panel(requested_size: Vector2) -> void:
+	var bounds := _custom_viewport_bounds()
 	var extent := bounds.size
-	if stock_window_position or _door_resizing:
+	if stock_window_position or _custom_resizing:
 		extent = bounds.end - position.max(bounds.position)
 	var fit := (extent - Vector2(4, 4)).max(Vector2.ONE) / scale.abs().max(Vector2(0.01, 0.01))
-	var minimum := DoorPanel.MINIMUM_SIZE.min(fit)
-	if _door_panel.custom_minimum_size != minimum:
-		_door_panel.custom_minimum_size = minimum
+	var minimum := DialogPanel.MINIMUM_SIZE.min(fit)
+	if _custom_panel.custom_minimum_size != minimum:
+		_custom_panel.custom_minimum_size = minimum
 	var target := requested_size.clamp(minimum, fit)
 	if not size.is_equal_approx(target):
 		size = target
 
-func _begin_door_resize() -> void:
-	_door_resize_origin = size
-	_door_resize_previous = _door_preferred_size
-	_door_resizing = true
+func _begin_custom_resize() -> void:
+	_custom_resize_origin = size
+	_custom_resize_previous = _custom_preferred_size
+	_custom_resizing = true
 	move_to_front()
 
-func _resize_door_panel(offset: Vector2) -> void:
-	if not door_panel_active() or not _door_resizing or not offset.is_finite():
+func _resize_custom_panel(offset: Vector2) -> void:
+	if not custom_panel_active() or not _custom_resizing or not offset.is_finite():
 		return
-	_fit_door_panel(_door_resize_origin + offset)
-	_door_preferred_size = _door_resize_previous if size.is_equal_approx(_door_resize_origin) else size
+	_fit_custom_panel(_custom_resize_origin + offset)
+	_custom_preferred_size = _custom_resize_previous if size.is_equal_approx(_custom_resize_origin) else size
 
-func _finish_door_resize() -> void:
-	_door_resizing = false
-	if _door_preferred_size.is_equal_approx(_door_resize_previous) or settings_path.is_empty():
+func _finish_custom_resize() -> void:
+	_custom_resizing = false
+	_saved_sizes[_size_key] = _custom_preferred_size
+	if _custom_preferred_size.is_equal_approx(_custom_resize_previous) or settings_path.is_empty():
 		return
 	var config := ConfigFile.new()
 	if config.load(settings_path) not in [OK, ERR_FILE_NOT_FOUND]:
 		return
-	config.set_value("sizes", DOOR_SIZE_KEY, _door_preferred_size)
+	config.set_value("sizes", _size_key, _custom_preferred_size)
 	config.save(settings_path)
 
-func _load_door_size() -> void:
+func _load_custom_size() -> void:
 	if settings_path.is_empty():
 		return
 	var config := ConfigFile.new()
 	if config.load(settings_path) != OK:
 		return
-	var saved: Variant = config.get_value("sizes", DOOR_SIZE_KEY, DOOR_PREFERRED_SIZE)
+	var saved: Variant = config.get_value("sizes", _size_key, _custom_preferred_size)
 	if saved is Vector2 and saved.is_finite() and saved.x > 0.0 and saved.y > 0.0:
-		_door_preferred_size = saved
+		_custom_preferred_size = saved
 
 func available(reply_id: int) -> bool:
 	for index in reply_ids.size():
@@ -347,15 +416,19 @@ func choose(reply_id: int, abort: bool = false) -> void:
 	if not abort and door_reply_allowed.is_valid() and not door_reply_allowed.call(reply_id):
 		return
 	if local_end: reset(); return
+	mark_reply_pending()
+	request.emit({"kind": "reply", "entryId": entry_id, "replyId": reply_id, "abort": abort})
+
+func mark_reply_pending() -> void:
 	pending = true
 	for button in replies.get_children():
 		button.disabled = true
 	if door_panel_active():
 		_door_state.erase("error")
 		_render_door_panel()
+	if crafting_panel_active(): _craft_panel.set_busy(true)
 	end_button.disabled = true
 	rendered.emit("dialog-pending")
-	request.emit({"kind": "reply", "entryId": entry_id, "replyId": reply_id, "abort": abort})
 
 func _title_input(event: InputEvent) -> void:
 	if is_instance_valid(native_skin) and int(native_skin.design.get("placement", 0)) != 0:
@@ -388,6 +461,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if is_instance_valid(modal_order) and modal_order.has_live_top():
 			return
 		var index: int = 9 if event.keycode == KEY_0 else int(event.keycode) - KEY_1
-		if index < reply_ids.size() and reply_available[index]:
+		if crafting_panel_active():
+			if _craft_panel.activate_shortcut(index): get_viewport().set_input_as_handled()
+		elif index < reply_ids.size() and reply_available[index]:
 			choose(reply_ids[index])
 			get_viewport().set_input_as_handled()

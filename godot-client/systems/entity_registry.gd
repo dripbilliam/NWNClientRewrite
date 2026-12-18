@@ -591,6 +591,13 @@ func _mark_mesh_overlays(ids: Array) -> void:
 func highlight_snapshot() -> Dictionary:
 	return native_highlight.snapshot() if native_highlight!=null else {"enabled":false,"legacy":true}
 
+func _owner_pickable(id: int) -> bool:
+	# Invisible hit Parts on a *visible* object are intentional. A hidden or
+	# retired owner, on the other hand, can still have live physics bodies.
+	var owner: Node3D = native_owners.get(id) as Node3D
+	return is_instance_valid(owner) and owner.is_inside_tree() and owner.is_visible_in_tree() \
+		and not owner.is_queued_for_deletion() and owner.get("retired") != true and entities.get(id,{}).get("eligible",false)
+
 func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_surface: bool = false) -> Dictionary:
 	var origin := camera.project_ray_origin(screen)
 	var layers := TARGET_LAYER | WALK_LAYER if nearest_surface else TARGET_LAYER
@@ -604,6 +611,18 @@ func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_
 		if not excluded.is_empty():
 			query.exclude = excluded
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	while not hit.is_empty():
+		var candidate := int(hit.collider.get_meta("entity_id",-1))
+		if not native_owners.has(candidate) or int(entities.get(candidate,{}).get("type",-1))==7 or _owner_pickable(candidate): break
+		var ignored: Array[RID] = query.exclude
+		if ignored.has(hit.rid):
+			hit = {}
+			break
+		ignored.append(hit.rid)
+		for body in native_bodies.get(candidate,[]):
+			if is_instance_valid(body) and body!=hit.collider: ignored.append(body.get_rid())
+		query.exclude = ignored
+		hit = get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty() and not nearest_surface:
 		query.collision_mask=WALK_LAYER; hit=get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():

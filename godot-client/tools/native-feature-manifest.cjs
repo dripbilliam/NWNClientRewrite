@@ -64,7 +64,7 @@ function verifyNativeObservation(manifest,observation,{requireObservedThread=fal
   if(!actual?.present){errors.push('Selected engine capability is absent: '+expected.class);continue;}
   if(expected.instantiable===true&&!actual.instantiable)errors.push('Engine capability is not instantiable: '+expected.class);
   if(expected.parent==='RefCounted'&&!actual.ref_counted)errors.push('Engine capability parent differs: '+expected.class);
-  for(const method of expected.methods??[]){const observed=actual.methods?.[method.name];if(!observed||observed.arguments!==method.arguments||method.static!==undefined&&observed.static!==method.static||method.returns==='Dictionary'&&observed.return_type!==27)errors.push('Engine capability method differs: '+expected.class+'.'+method.name);}
+  for(const method of expected.methods??[]){const observed=actual.methods?.[method.name];if(!observed||observed.arguments!==method.arguments||method.static!==undefined&&observed.static!==method.static||method.returns==='Dictionary'&&observed.return_type!==27||method.returns==='PackedInt32Array'&&observed.return_type!==30)errors.push('Engine capability method differs: '+expected.class+'.'+method.name);}
   for(const [method,wanted]of Object.entries(expected.abiVersions??{}))if(actual.abi_versions?.[method]!==wanted)errors.push('Selected engine ABI differs: '+expected.class+'.'+method);
  }
  const profile=requested['detailed-profiling']?.value;

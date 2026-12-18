@@ -748,6 +748,21 @@ export class NetworkWorld {
       }
       events.push(event);delete state.visualEffects;
      }
+     // The generic SetPosition call at 14079cbb4 depends on mask bit 0,
+     // even when the transmitted coordinates equal the previous ones.
+     // A merged snapshot alone cannot distinguish that call from a repaint.
+     // A world item enters the area on A. Its position can arrive in the
+     // very next U, before this staged packet is committed to the registry.
+     // Require A's explicit null owners. An unmatched U can create a bare
+     // proxy in this area without admitting the item to the world.
+     if(record.action==='update'&&hadProxy&&!o.replicationRemoved&&!o.staticState&&
+        (o.objectType===GAME_OBJECT_TYPE.placeable||o.objectType===GAME_OBJECT_TYPE.door||
+         (o.objectType===GAME_OBJECT_TYPE.item&&this.areaId!==OBJECT_INVALID&&o.areaId===this.areaId&&
+          o.inventoryLocation===null&&o.equipmentOwnerId===null))&&
+        Number.isInteger(record.mask)&&(record.mask&1)&&Array.isArray(state.position)&&
+        state.position.length===3&&state.position.every(Number.isFinite)){
+      o.nativeRevealPositionRevision=Math.min(Number.MAX_SAFE_INTEGER,(o.nativeRevealPositionRevision??0)+1);
+     }
      // Attack groups are delivered on every update, even when the base WORD
      // and speed FLOAT match the preceding round. Presentation consumes these
      // events; retaining a group as ordinary state would replay stale attacks.

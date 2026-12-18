@@ -84,8 +84,9 @@ func _sync_viewport() -> void:
 	viewport.size=pixels
 	camera.size=float(pixels.y)*UNITS_PER_PIXEL
 	var center:=Vector3(float(pixels.x)*UNITS_PER_PIXEL*0.5,0.0,-float(pixels.y)*UNITS_PER_PIXEL*0.5)
-	camera.position=center+Vector3(0,100,0)
-	camera.look_at(center,Vector3(0,0,-1))
+	# Moving loot between window hosts can resize this panel mid-reparent.
+	# The orthographic camera always faces down in the icon stage's local space.
+	camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), center + Vector3.UP * 100.0)
 	if not slots.is_empty():
 		for slot in slots.values():_update_slot(slot,slot.anchor,float(slot.alpha))
 		_mark_dirty()

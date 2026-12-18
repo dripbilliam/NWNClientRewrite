@@ -8,6 +8,7 @@ var providers: Dictionary
 var disposed := false
 var clock_host_position: Callable
 var clock_sound_position: Callable
+var passive_duration_id := -1
 static var scalar_values:=preload("res://systems/native_data/scalar_representation.gd").configured()
 
 func _init(value: Dictionary, services: Dictionary) -> void:
@@ -164,14 +165,24 @@ func stop(requested: int = 1) -> void:
 	if state.attached114:
 		_call("detach", [state])
 
+func passive_duration() -> bool:
+	# Native duration programs other than alpha and colour have no tick
+	# callback. Sound follows the owner separately. Keep timers and retirement live.
+	if passive_duration_id >= 0 and state.programPhaseFa == 2 \
+			and not state.retiringE8 and _word(1) == passive_duration_id:
+		var timers: Array = state.modelRemaining5c
+		return timers[0] == 0 and timers[1] == 0 and timers[2] == 0
+	return false
+
 # Update140971a80..140971e10. Unsigned milliseconds and physical pointer alias
 # comparisons are retained, including callback-driven field replacement.
 func update_milliseconds(delta: int) -> void:
 	assert(delta >= 0 and delta <= 0xffffffff, "Visual phase delta must be a DWORD")
 	if disposed:
 		return
-	# A native effect owns its sound endpoint. Capture the same pre-callback
-	# pose without constructing the attachment view for every clock update.
+	if state.sound118 == null and passive_duration(): return
+	# Resolve the host before updating the program. The native path keeps
+	# the render handle so sound reads the post-callback position.
 	var direct_sound_position := clock_host_position.is_valid() and clock_sound_position.is_valid()
 	var render: Variant = clock_host_position.call(state.target54) if direct_sound_position else _render()
 	if render == null:
@@ -205,6 +216,12 @@ func update_milliseconds(delta: int) -> void:
 				_call("updateProgram", [state, _call("currentProgram", [state]), delta])
 	elif phase == 2 and state.updateProgramD8 and state.attached114:
 		_call("updateProgram", [state, _word(1), delta])
+	finish_program_step(delta, render, direct_sound_position)
+
+# 0x140971c3b onwards. The program can change any of these slots during
+# publication. Both the direct duration path and ordinary clocks read them
+# only afterwards. The native render object stays the same through the call.
+func finish_program_step(delta: int, render: Variant, direct_sound_position: bool) -> void:
 	for index in 3:
 		var remaining := int(state.modelRemaining5c[index]) & 0xffffffff
 		if remaining == 0:
@@ -227,7 +244,10 @@ func update_milliseconds(delta: int) -> void:
 			state.retiringE8 = 1
 	if state.sound118 != null:
 		if direct_sound_position:
-			clock_sound_position.call(int(state.sound118), render)
+			if render is Vector3:
+				clock_sound_position.call(int(state.sound118), render)
+			elif is_instance_valid(render):
+				clock_sound_position.call(int(state.sound118), render.global_position)
 		else:
 			_call("updateSound", [state.sound118, render.position38.map(func(value): return f32(float(value))), 0])
 	if state.retiringE8:

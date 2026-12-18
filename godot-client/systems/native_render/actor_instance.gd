@@ -46,6 +46,11 @@ var unattached_equipment: Array=[]
 var unattached_appearance: Array = []
 var impact_parts: Array=[]
 var impact_lookup: Dictionary={}
+var look_index := -1
+var primary_resource_name := ""
+var look_enabled := false
+var look_arcs := Vector2.ZERO
+var look_requested := false
 var random_part_model: Dictionary={}
 var equipment_models: Dictionary={}
 var equipment_visuals: Dictionary={}
@@ -163,6 +168,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if piece.has("equipmentVisual"): equipment_visuals[slot]=piece.equipmentVisual.duplicate(true)
 		if not str(bundle.get("error","")).is_empty(): failure=bundle.error; holder.free(); return false
 		var model: Dictionary=bundle.value; model_names.append(model.name); source_dependencies.append_array(bundle.get("animation_sources",[]))
+		if model_index == 0: primary_resource_name = str(bundle.get("resource_name", model.name))
 		var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 		if model_index>0:
 			if anchor_name.is_empty(): parent=0
@@ -237,6 +243,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		assets.append(converted)
 		models.append(_rig_model_source(piece, converted, parts, model_index, maps, initial_animation))
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
+	_configure_look(animation_context)
 	Timing.finish("actor_install_bindings_ms",began); began=Timing.begin()
 	rigs=SkeletalRigs.new() if use_skeleton else Rigs.new()
 	if not use_skeleton:
@@ -323,6 +330,7 @@ func _install_model_begin(state: Dictionary) -> bool:
 		if piece.has("equipmentVisual"): equipment_visuals[slot]=piece.equipmentVisual.duplicate(true)
 	if not str(bundle.get("error","")).is_empty(): failure=bundle.error; holder.free(); return false
 	var model: Dictionary=bundle.value; model_names.append(model.name); source_dependencies.append_array(bundle.get("animation_sources",[]))
+	if model_index == 0: primary_resource_name = str(bundle.get("resource_name", model.name))
 	var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 	if model_index>0:
 		if anchor_name.is_empty(): parent=0
@@ -423,6 +431,7 @@ func _stamp_flexible_mesh(mesh: MeshInstance3D, data: Dictionary, parts: Array) 
 	var flexible: Dictionary = data.get("dangly", {})
 	if flexible.is_empty() or flexible.owner_part < 0 or flexible.owner_part >= parts.size():
 		return
+	mesh.set_meta(&"native_flexible_character", true)
 	FlexibleWind.stamp_source(mesh, flexible, NodePath(".."), parts[flexible.owner_part])
 
 func primary_raster_name(row: Dictionary) -> String:
@@ -461,6 +470,7 @@ func _install_rigs_begin(state: Dictionary) -> bool:
 	var id:=int(state.id)
 	var maps: Dictionary=state.maps
 	var animation_context: Dictionary=state.animation_context
+	_configure_look(animation_context)
 	var nodes: Array=state.nodes
 	var models: Array=state.models
 	var assets: Array=state.assets
@@ -614,6 +624,12 @@ func _exit_tree() -> void:
 
 func reattach_references(target: Node3D,model_index: int=0) -> bool:
 	return not retired and model_index>=0 and model_index<reference_graphs.size() and (reference_graphs[model_index]==null or reference_graphs[model_index].reattach(target))
+func _configure_look(context: Dictionary) -> void:
+	look_index = impact_lookup.get(context.get("look_part", "head_g"), -1)
+	look_enabled = look_index >= 0 and context.has("look_arcs") and not use_skeleton
+	look_arcs = context.get("look_arcs", Vector2.ZERO)
+	look_requested = false
+
 func physical_part(name_value: String) -> Node3D:
 	return rigs.node_at(object_id,int(impact_lookup[name_value.to_lower()])) if not retired and rigs!=null and impact_lookup.has(name_value.to_lower()) else null
 func impact_model() -> Dictionary:

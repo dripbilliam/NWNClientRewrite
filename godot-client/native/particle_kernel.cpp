@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "experimental/particle_pose_cache.hpp"
@@ -142,7 +143,7 @@ void call_streams(void*,GDExtensionClassInstancePtr,const GDExtensionConstVarian
  if(count!=4){error->error=count<4?GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;error->expected=4;new_nil(result);return;}
  try{Var emitter(args[0]),input(args[1]),atlas(args[2]),retained(args[3]);thread_local ParticleStreams staging;auto out=build(emitter,input,atlas.boolean(),&staging,retained.integer());new_copy(result,out.data);}catch(const std::exception& err){auto out=Var::dictionary();set(out,"error",Var::text(err.what()));new_copy(result,out.data);}
 }
-bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit,bool visual=false);
+bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit);
 GDExtensionInterfaceClassdbConstructObject3 construct_object;
 GDExtensionInterfaceObjectSetInstance set_instance;
 #include "scene_wind.hpp"
@@ -168,6 +169,8 @@ GDExtensionInterfaceObjectSetInstance set_instance;
 #include "model_plan.hpp"
 #include "model_hierarchy.hpp"
 #include "model_pose_storage.hpp"
+#include "character_flex.hpp"
+#include "rig_bounds.hpp"
 #include "light_history.hpp"
 #include "torch_dust.hpp"
 #include "world_motion_batch.hpp"
@@ -325,6 +328,15 @@ void register_collector(const Name& owner, Property property) {
 } // namespace grass_bsp_api
 
 bool bind_pose_api(){ {Name node("Node3D"),global("get_global_transform"),ortho("orthonormalized"),quaternion("get_rotation_quaternion"),scale("get_scale"),basis("basis"),origin("origin"),x("x"),y("y"),z("z");
+    Name bone("BoneAttachment3D"),skeleton("Skeleton3D"),skeleton_getter("get_skeleton"),
+        bone_index("get_bone_idx"),bone_count("get_bone_count"),bone_scale("get_bone_pose_scale");
+    node_scale=class_method(node.data,scale.data,3360562783);
+    bone_tag=class_tag(bone.data);
+    bone_get_skeleton=class_method(bone.data,skeleton_getter.data,1814733083);
+    bone_get_index=class_method(bone.data,bone_index.data,3905245786);
+    skeleton_get_count=class_method(skeleton.data,bone_count.data,3905245786);
+    skeleton_get_scale=class_method(skeleton.data,bone_scale.data,711720468);
+    if(!node_scale||!bone_tag||!bone_get_skeleton||!bone_get_index||!skeleton_get_count||!skeleton_get_scale)return false;
  node_transform=class_method(node.data,global.data,3229777777);node_tag=class_tag(node.data);basis_orthonormal=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,ortho.data,594669093);basis_quaternion=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,quaternion.data,4274879941);basis_scale=builtin_method(GDEXTENSION_VARIANT_TYPE_BASIS,scale.data,1776574132);transform_basis=member_getter(GDEXTENSION_VARIANT_TYPE_TRANSFORM3D,basis.data);transform_origin=member_getter(GDEXTENSION_VARIANT_TYPE_TRANSFORM3D,origin.data);basis_columns[0]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,x.data);basis_columns[1]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,y.data);basis_columns[2]=member_getter(GDEXTENSION_VARIANT_TYPE_BASIS,z.data);
  if(!node_transform||!node_tag||!basis_orthonormal||!basis_quaternion||!basis_scale||!transform_basis||!transform_origin||!basis_columns[0]||!basis_columns[1]||!basis_columns[2])return false;}return true;}
 void initialize(void*,GDExtensionInitializationLevel level){
@@ -358,6 +370,8 @@ void initialize(void*,GDExtensionInitializationLevel level){
  model_control::register_methods(name,property);
  model_plan::register_method_info(name,property);
  model_pose_storage::register_owner(property);
+ character_flex::register_owner(property);
+ rig_bounds::register_owner(property);
  light_history::register_owner(property);
  torch_dust::register_owner(property);
  model_hierarchy::register_method_info(name,property);
@@ -371,7 +385,7 @@ void initialize(void*,GDExtensionInitializationLevel level){
  GDExtensionClassMethodArgumentMetadata stream_metadata[4]{};m.name=stream_method.data;m.call_func=call_streams;m.argument_count=4;m.arguments_info=stream_args;m.arguments_metadata=stream_metadata;register_method(library,name.data,&m);
  ptr_destructor(GDEXTENSION_VARIANT_TYPE_STRING)(hint);
 }
-void deinitialize(void*,GDExtensionInitializationLevel level){if(level!=GDEXTENSION_INITIALIZATION_SCENE)return;actor_opacity_batch::unbind();particle_pose_handle::unbind();torch_dust::unregister_owner();light_history::unregister_owner();model_pose_storage::unregister_owner();keys.clear();particle_stream_render::unregister_owner();particle_presentation::unregister_owner();particle_frame_group::unregister_owner();particle_counters::unregister_owner();particle_upload::unregister_owner();Name wind("NwnWindManager");unregister_class(library,wind.data);fixed_terrain_support::unregister_owner();Name index("NwnSceneIndex");unregister_class(library,index.data);Name scene("NwnSceneModel");unregister_class(library,scene.data);Name geometry("NwnSceneGeometry");unregister_class(library,geometry.data);Name owner("NwnParticleOwner");unregister_class(library,owner.data);Name name("NwnParticleKernel");unregister_class(library,name.data);}
+void deinitialize(void*,GDExtensionInitializationLevel level){if(level!=GDEXTENSION_INITIALIZATION_SCENE)return;actor_opacity_batch::unbind();particle_pose_handle::unbind();torch_dust::unregister_owner();light_history::unregister_owner();rig_bounds::unregister_owner();character_flex::unregister_owner();model_pose_storage::unregister_owner();keys.clear();particle_stream_render::unregister_owner();particle_presentation::unregister_owner();particle_frame_group::unregister_owner();particle_counters::unregister_owner();particle_upload::unregister_owner();Name wind("NwnWindManager");unregister_class(library,wind.data);fixed_terrain_support::unregister_owner();Name index("NwnSceneIndex");unregister_class(library,index.data);Name scene("NwnSceneModel");unregister_class(library,scene.data);Name geometry("NwnSceneGeometry");unregister_class(library,geometry.data);Name owner("NwnParticleOwner");unregister_class(library,owner.data);Name name("NwnParticleKernel");unregister_class(library,name.data);}
 }
 extern "C" __declspec(dllexport) GDExtensionBool nwn_particle_kernel_init(GDExtensionInterfaceGetProcAddress address,GDExtensionClassLibraryPtr lib,GDExtensionInitialization* init){
  library=lib;particle_scene_boundary::direct_address=address;

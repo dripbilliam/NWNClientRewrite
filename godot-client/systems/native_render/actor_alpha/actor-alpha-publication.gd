@@ -5,7 +5,7 @@ static func compose(part_alpha: float,global_alpha: float,count: int) -> float:
 	var word:=PackedFloat32Array([part_alpha])
 	for index in count:word[0]=word[0]*global_alpha
 	return word[0]
-static func refresh(material, previous_generation: int = -1, previous_effect_rgb: int = -1) -> void:
+static func refresh(material, previous_generation: int = -1) -> void:
 	if material.actor_publishing:material.actor_again=true;return
 	material.actor_publishing=true
 	while true:
@@ -15,34 +15,6 @@ static func refresh(material, previous_generation: int = -1, previous_effect_rgb
 		var generation: int=context.revision;var local_revision: int=material.actor_revision
 		var color: Color=material.actor_part_color
 		var vector: Vector3=context.selected_vector
-		# Slot 3 can change only the tint and self-illumination. The preceding
-		# publication certifies this shader's opacity and all authored inputs.
-		if previous_effect_rgb >= 0 and generation == previous_effect_rgb + 1 \
-				and material.actor_published_generation == previous_effect_rgb \
-				and material.shader != null and material.shader == material.actor_published_shader \
-				and material.albedo_revision == material.actor_published_albedo_revision \
-				and not material.uses_godot_surface() and material.selection_outline_color == null \
-				and material.selection_hull_pass == null and material.emission_enabled \
-				and material.emission == material.actor_part_emission:
-			previous_effect_rgb = -1
-			var alpha: float = material.albedo_color.a
-			var diffuse := Color(color.r * vector.x, color.g * vector.y, color.b * vector.z, alpha)
-			var raw: Color = material.actor_part_emission.linear_to_srgb()
-			var addition: Vector3 = context.selected_emission
-			var sum := Color(raw.r + addition.x, raw.g + addition.y, raw.b + addition.z)
-			var albedo_revision: int = material.albedo_revision + 1
-			material._albedo_color = diffuse
-			material.albedo_revision = albedo_revision
-			material.set_shader_parameter(&"native_diffuse", NativeLightPolicy.linear_color(diffuse))
-			material.set_shader_parameter(&"native_emission", NativeLightPolicy.linear_color(sum))
-			if material.actor_alpha_endpoint != null:
-				material.actor_alpha_endpoint.publish(material,
-					context.presentation_draw_enabled and context.alpha > 0.0 and alpha > 0.0)
-			if changed(material,context,generation,local_revision): continue
-			material.actor_published_generation = generation
-			material.actor_published_albedo_revision = albedo_revision
-			break
-		previous_effect_rgb = -1
 		var alpha:=compose(color.a,context.alpha,context.multiplications)
 		# Native GetIsOpaque tests Part and Gob alpha independently. A Part .5
 		# with global2 remains blended even though its product equals1.
@@ -134,15 +106,67 @@ static func refresh(material, previous_generation: int = -1, previous_effect_rgb
 	material.actor_publishing=false
 static func changed(material,context,generation: int,local_revision: int) -> bool:
 	return material.actor_again or material.actor_revision!=local_revision or material.actor_alpha_context!=context or context.revision!=generation
-static func copy_storage(source: Material,target: Material) -> void:
+
+# Stock parts often share a shader. Keep a single layout, without retaining
+# the actor, source material or any of its uniform and metadata values.
+static var _last_layout: Dictionary = {}
+
+static func _uniforms_ready(source: ShaderMaterial, uniforms: Array) -> bool:
+	for item: Dictionary in uniforms:
+		var current: Variant = source.get_shader_parameter(item.key)
+		if typeof(current) != item.type:
+			return false
+		if item.type == TYPE_OBJECT and (not is_instance_valid(current) or not current.is_class(item.hint)):
+			return false
+	return true
+
+static func _stock_layout(source: ShaderMaterial) -> Dictionary:
+	var program: Shader = source.shader
+	if program == null:
+		return {}
+	var metadata := source.get_meta_list()
+	var prior := _last_layout
+	if not prior.is_empty() and prior.program.get_ref() == program \
+			and prior.code == program.code and prior.metadata == metadata:
+		# Godot initializes missing defaults and repairs incompatible uniforms
+		# during reflection. Each new material must still get that side effect.
+		if not _uniforms_ready(source, prior.uniforms):
+			source.get_property_list()
+		return prior
+	var reflected := source.get_property_list()
+	var names: Array[StringName] = []
+	var uniforms: Array[Dictionary] = []
+	for property in reflected:
+		var name: StringName = property.name
+		if name.begins_with("shader_parameter/"):
+			uniforms.append({
+				"key": StringName(String(name).trim_prefix("shader_parameter/")),
+				"type": property.type, "hint": property.hint_string
+			})
+		if (int(property.usage) & PROPERTY_USAGE_STORAGE) == 0 or name in [&"script", &"resource_path", &"resource_name"] or name.begins_with("actor_"):
+			continue
+		names.append(name)
+	# A setter may trigger a nested copy. Leave the outer copy's entry intact.
+	var layout := {
+		"program": weakref(program), "code": program.code, "metadata": metadata,
+		"properties": reflected, "names": names, "uniforms": uniforms
+	}
+	_last_layout = layout
+	return layout
+
+static func copy_storage(source: Material,target: Material, stock_script: bool = false) -> void:
 	# Preserve shader/TXI/render state and share immutable texture/shader inputs.
 	# The target Material is new and never enters ResourcePool.materials.
 	var batched: bool=target.has_method("begin_actor_storage_copy") and target.begin_actor_storage_copy(source)
-	var reflected:=source.get_property_list()
+	var layout: Dictionary = _stock_layout(source as ShaderMaterial) if batched and stock_script else {}
+	var reflected: Array[Dictionary] = layout.properties if not layout.is_empty() else source.get_property_list()
 	var copied:=false
 	if batched and ClassDB.class_exists(&"NwnHighlightGeometry") and ClassDB.class_has_method(&"NwnHighlightGeometry",&"copy_actor_material_storage"):
 		copied=ClassDB.class_call_static(&"NwnHighlightGeometry",&"copy_actor_material_storage",source,target,reflected)
-	if not copied:
+	if not copied and not layout.is_empty():
+		for name in layout.names:
+			target.set(name,source.get(name))
+	elif not copied:
 		for property in reflected:
 			var name:=str(property.name)
 			if (int(property.usage)&PROPERTY_USAGE_STORAGE)==0 or name in ["script","resource_path","resource_name"] or name.begins_with("actor_"):continue

@@ -13,6 +13,7 @@ var rules:=Rules.new()
 var spell_entries: Callable
 var spell_menu: Callable
 var selection: Dictionary={}
+var inventory_subject: Dictionary={}
 var trade
 var lifetime: Array=[]
 var history: Array=[]
@@ -33,9 +34,39 @@ func configure(owner) -> void:
 	if is_instance_valid(view): wheel.configure_count_font(view.get("item_count_font_options"),inventory.frame_skin.fonts)
 func cancel() -> void:
 	if is_instance_valid(wheel): wheel.reset()
+	inventory_subject.clear()
 	selection.clear(); lifetime.clear(); history.clear(); entries.clear(); trade=null; trade_lock.clear()
 	quickbar_valid=Callable();quickbar_clear=Callable();quickbar_owned=false;quickbar_binding.clear();quickbar_texture=null
 func item() -> Dictionary: return inventory.objects.get(int(selection.get("entryId",-1)),{}).get("item",{})
+func _inventory_subject(row: Dictionary) -> Dictionary:
+	# A repaint replaces every view ID. Only carry a menu across that change
+	# when the item, its repository and the inputs to the action policy agree.
+	var source: Dictionary=inventory.objects[int(row.itemId)]
+	var actions:=context(row)
+	if (int(actions.slots)&(128|256))==0: actions.erase("ring_filled")
+	if row.channel!="C": actions.erase("container_owned")
+	return {"cell":[row.get("slot"),row.get("x"),row.get("y")],"price":row.get("price"),
+		"item":source.get("item"),"location":source.get("inventoryLocation"),
+		"actorLifetime":inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime"),
+		"lifetime":source.get("clientKnownLifetime"),"equipmentOwner":source.get("equipmentOwnerId"),
+		"container":inventory.container_serial if row.channel=="C" else -1,"actions":actions}
+func _inventory_row() -> Dictionary:
+	if not selection.has("viewId"): return {}
+	var id:=int(selection.entryId)
+	var view:=int(inventory.view_serial)
+	var row: Dictionary=inventory.valid_item(selection if selection.viewId==view else {"entryId":id,"viewId":view})
+	if row.is_empty() or row.get("itemId")!=id: return {}
+	if row.get("pending",false)!=inventory.pending.has(id): return {}
+	if inventory_subject.is_empty(): return row
+	if inventory.objects[id].get("clientKnownLifetime")!=inventory_subject.lifetime: return {}
+	if inventory.objects.get(inventory.controlled_id,{}).get("clientKnownLifetime")!=inventory_subject.actorLifetime: return {}
+	if row.channel=="C" and inventory.container_serial!=inventory_subject.container: return {}
+	if selection.viewId!=view:
+		if _inventory_subject(row)!=inventory_subject: return {}
+		# Keep the active request, submenu, and hover state. Commands must
+		# still pass the inventory's strict view check at dispatch.
+		selection.viewId=view
+	return row
 func current_row() -> Dictionary:
 	if closed or selection.is_empty() or lifetime!=[inventory.generation,inventory.area_id,inventory.controlled_id]: return {}
 	if quickbar_owned:
@@ -49,12 +80,13 @@ func current_row() -> Dictionary:
 		if not trade.active() or int(trade.state.serial)!=int(selection.serial) or value.get("signature")!=selection.get("signature"): return {}
 		return value
 	if inventory.store.get("generation",-1)!=selection.get("storeGeneration",-1): return {}
-	return inventory.valid_item(selection)
+	return _inventory_row()
 func open_inventory(id: int,point: Vector2,powers_only: bool=false) -> void:
 	cancel()
 	selection={"entryId":id,"viewId":inventory.view_serial,"storeGeneration":inventory.store.get("generation",-1)}; lifetime=[inventory.generation,inventory.area_id,inventory.controlled_id]
 	var row := current_row()
 	if row.is_empty(): cancel(); return
+	inventory_subject=_inventory_subject(row).duplicate(true)
 	wheel.set_drawer_context("item:powers" if powers_only else "item:%s" % str(row.get("channel", "")))
 	inventory.ui.select_item(id); opened.emit(); wheel.open_at(point,id,Vector3.ZERO,false)
 	history=[{"kind":"powers" if powers_only else "root"}]; refresh()
@@ -143,7 +175,9 @@ func binding(data: Dictionary) -> Dictionary:
 	return entries[int(data.slot)].binding.duplicate(true) if can_shortcut(data) else {}
 func input(message: Dictionary) -> void:
 	if closed: return
-	if message.kind=="radial-cancel": cancel(); return
+	if message.kind=="radial-cancel":
+		if int(message.get("requestId",wheel.request_id))==wheel.request_id: cancel()
+		return
 	if int(message.get("requestId",-1))!=wheel.request_id or int(message.get("menuId",-1))!=wheel.menu_id: return
 	if current_row().is_empty(): cancel(); return
 	if message.kind=="radial-back":

@@ -51,10 +51,7 @@ var catalog_stats: Dictionary={}
 var startup_status_cache: Dictionary={}
 var started_at:=0
 var layout_ready_ms:=-1.0
-func configure(source: Dictionary,cache: String,layout: String,settings,splash_setting: Variant=null) -> void:
-	sources=source.duplicate(true); cache_path=cache; layout_path=layout; window_settings=settings
-	started_at=Time.get_ticks_usec()
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_IGNORE; hide()
+func _ready() -> void:
 	client_tools_button = Button.new()
 	client_tools_button.name = "ClientTools"
 	client_tools_button.text = "Client Tools"
@@ -63,6 +60,11 @@ func configure(source: Dictionary,cache: String,layout: String,settings,splash_s
 	client_tools_button.pressed.connect(open_client_tools)
 	add_child(client_tools_button)
 	client_tools_button.hide()
+
+func configure(source: Dictionary,cache: String,layout: String,settings,splash_setting: Variant=null) -> void:
+	sources=source.duplicate(true); cache_path=cache; layout_path=layout; window_settings=settings
+	started_at=Time.get_ticks_usec()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); mouse_filter=Control.MOUSE_FILTER_IGNORE; hide()
 	status=Label.new(); add_child(status); status.text="Preparing menu resources…"; status.position=Vector2(24,24); status.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	icon_loading_bar=ProgressBar.new(); add_child(icon_loading_bar); icon_loading_bar.position=Vector2(24,54); icon_loading_bar.custom_minimum_size=Vector2(320,18); icon_loading_bar.size=Vector2(320,18); icon_loading_bar.show_percentage=false; icon_loading_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE; icon_loading_bar.hide()
 	var show_splash: bool=splash_setting if splash_setting is bool else Splash.enabled(str(sources.get("profileDirectory","")))

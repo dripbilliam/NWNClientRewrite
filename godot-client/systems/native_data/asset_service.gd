@@ -102,7 +102,7 @@ var capture_preview_model_ticket := false
 func preview_model_policy() -> Array:
 	return [mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,
 		compact_inherited_controller_storage,ancestor_preparation_enabled,mesh_revision(),
-		EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
+		EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION,ActorModel.BODY_SCALE_REVISION]
 
 func preview_model_result(job: Dictionary,proof: Dictionary,began: int) -> Dictionary:
 	if proof.is_empty() or job.memory_store == null or job.status_only or job.prework_write:
@@ -284,6 +284,7 @@ func _work(job: Dictionary) -> void:
 			and not job.prework_write \
 			and reader.has_method("has_installed_model_binding") and reader.has_installed_model_binding(job.name):
 		var named_policy: Array=[job.name,job.decoder,job.options,mesh_preparation_enabled,skin_preparation_enabled,shared_animation_preparation_enabled,EnvironmentMapping.REVISION,Prework.MODEL_METADATA_REVISION]
+		if job.decoder=="actor-model": named_policy.append(ActorModel.BODY_SCALE_REVISION)
 		if not stock_quality_revision.is_empty(): named_policy.append(stock_quality_revision)
 		if compact_inherited: named_policy.append(ActorModel.INHERITED_CONTROLLER_STORAGE_REVISION)
 		named_key="model-name:"+Cache.digest(var_to_bytes(named_policy))
@@ -315,6 +316,7 @@ func _work(job: Dictionary) -> void:
 	if eligible and prework.configure(str(job.cache_directory)):
 		var preparation_policy: Array=[mesh_preparation_enabled,skin_preparation_enabled,mesh_revision()]
 		if job.decoder in ["actor-model","static-model"]:preparation_policy.append(EnvironmentMapping.REVISION)
+		if job.decoder=="actor-model":preparation_policy.append(ActorModel.BODY_SCALE_REVISION)
 		if job.options.get("stock_texture_controllers",false):preparation_policy.append(ArturoSource.LAYOUT_REVISION)
 		if job.options.get("stock_bumpy_shiny_companions",false):preparation_policy.append(BumpyShinySource.REVISION)
 		if not stock_quality_revision.is_empty():preparation_policy.append(stock_quality_revision)
@@ -342,6 +344,7 @@ func _work(job: Dictionary) -> void:
 		if not named_hit:
 			var preparation_revision:="native-preparation-5-vertex-colors"
 			if job.decoder in ["actor-model","static-model"]:preparation_revision+=":"+Prework.MODEL_METADATA_REVISION+":"+EnvironmentMapping.REVISION
+			if job.decoder=="actor-model":preparation_revision+=":"+ActorModel.BODY_SCALE_REVISION
 			if ascii_model: preparation_revision += ":"+AsciiAnimation.REVISION
 			if ascii_static_grass: preparation_revision += ":ascii-static-grass-surfaces-1"
 			if stock_static_ascii: preparation_revision += ":"+GOB_SHADOW_STATIC_ASCII_DECODER
@@ -457,6 +460,8 @@ func _work(job: Dictionary) -> void:
 					palette_override=GuiTextureInfo.attach_stock_anisotropy(reader,str(candidate),palette_override)
 				if not str(palette_override.get("error","")).is_empty(): result.error=palette_override.error
 				break
+			if job.options.has("item_plt"):
+				result.value=bind_item_palette(result.value, job.options.item_plt)
 			if job.options.get("garment_material_txi",false) and str(result.error).is_empty():
 				result.value=prepare_garment_materials(reader,job,result.value,textures,dependencies)
 			for part in result.value.nodes:
@@ -862,6 +867,28 @@ func mark_environment_images(reader,model: Dictionary,textures: Dictionary) -> v
 		var selected := raster.duplicate()
 		selected.stock_environment_marked = true
 		textures[name] = selected
+
+# Type-1 item meshes can supply UVs and a same-name PLT with an empty
+# bitmap slot. Bind it on the request's copy, never on cached MDL nodes.
+static func bind_item_palette(model: Dictionary, name: String) -> Dictionary:
+	var prepared: Dictionary = {}
+	for index in model.nodes.size():
+		var part: Dictionary = model.nodes[index]
+		var mesh: Dictionary = part.mesh
+		if not mesh.get("render", false) or mesh.get("uv", []).is_empty(): continue
+		var slots: Array = mesh.get("textures", [])
+		if slots.is_empty() or slots[0] != "" or mesh.uv[0].is_empty(): continue
+		if not str(mesh.get("material_name", "")).is_empty(): continue
+		if prepared.is_empty():
+			prepared = model.duplicate()
+			prepared.nodes = model.nodes.duplicate()
+		var row := part.duplicate()
+		row.mesh = mesh.duplicate()
+		row.mesh.textures = slots.duplicate()
+		row.mesh.textures[0] = name
+		prepared.nodes[index] = row
+	return model if prepared.is_empty() else prepared
+
 func prepare_garment_materials(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> Dictionary:
 	var materials: Dictionary={}
 	var bitmap_materials: Dictionary={}
@@ -1178,6 +1205,12 @@ func bundle_content(result: Dictionary) -> Dictionary:
 	return content
 func attach_shared_rig(job: Dictionary,result: Dictionary,phases: Dictionary) -> void:
 	if not shared_animation_preparation_enabled or not result.get("value",{}).has("animations"): return
+	# Static bundles may predate the actor revision. They still serve their
+	# original consumers, but cannot seed a shared actor rig with baked keys.
+	if job.get("decoder")=="static-model" and result.value.has("rig_asset"):
+		for source in result.value.animations:
+			if source.has("inheritedFrom") and not source.has("body_scale_chain"):
+				return
 	# Complete bundle hits already contain calculated rig data. Seed from that
 	# immutable candidate instead of re-reading/reconstructing it after eviction.
 	var prepared_rig:=shared_rig_data(result.value,result.get("animation_sources",[]),str(job.cache_directory),job.decoder_store,str(result.get("animation_view_identity","")),result.value.get("rig_asset",{}))
@@ -1334,6 +1367,11 @@ func _compose_inherited_clips(model: Dictionary,parent: Dictionary,parent_name: 
 	for source in parent.animations:
 		if own.has(source.name): continue
 		var clip: Dictionary=source.duplicate(); clip.inheritedFrom=parent_name; clip.tracks=[]
+		# Composition unwinds from parent to child. FindAnimScale (140050f66)
+		# multiplies in the other order, rounding after each model on the way up.
+		var chain:=PackedFloat32Array([scale_value])
+		if source.has("body_scale_chain"): chain.append_array(source.body_scale_chain)
+		clip.body_scale_chain=chain
 		clip.emitter_tracks=[]
 		for original in source.get("emitter_tracks",[]):
 			var track: Dictionary=original.duplicate()
@@ -1358,11 +1396,11 @@ func _compose_inherited_clips(model: Dictionary,parent: Dictionary,parent_name: 
 func shared_rig_data(model: Dictionary,sources: Array,cache_path: String,store,view_identity: String,seed: Dictionary={}) -> Dictionary:
 	# Source-chain bytes plus selected node names distinguish filtered skeleton
 	# views. In particular, a filtered derivative must never satisfy a full rig.
-	var identity:=Cache.digest(var_to_bytes([sources,view_identity]))
+	var identity:=Cache.digest(var_to_bytes([sources,view_identity,ActorModel.BODY_SCALE_REVISION]))
 	if model.has("native_ascii_preparation"):identity=Cache.key(identity,AsciiAnimation.REVISION)
 	return SharedAnimation.acquire(store,"rig:"+identity,build_shared_rig.bind(model,identity,cache_path),seed)
 func build_shared_rig(model: Dictionary,identity: String,cache_path: String) -> Dictionary:
-	var decoder:="actor-rig-shared-v1"; var key:=Cache.key(identity,decoder)
+	var decoder:="actor-rig-shared-v1:"+ActorModel.BODY_SCALE_REVISION; var key:=Cache.key(identity,decoder)
 	var cache:=Cache.new(); var enabled:=not cache_path.is_empty() and cache.configure(cache_path)
 	if enabled:
 		var saved:=cache.load_data(key,identity,decoder)
@@ -1372,7 +1410,7 @@ func build_shared_rig(model: Dictionary,identity: String,cache_path: String) -> 
 	return result
 func rig_data(model: Dictionary,sources: Array,cache_path: String) -> Dictionary:
 	var identity:=Cache.digest(var_to_bytes(sources))
-	var decoder:="actor-rig-emitter-v12-ascii-native"
+	var decoder:="actor-rig-emitter-v12-ascii-native:"+ActorModel.BODY_SCALE_REVISION
 	if model.has("native_ascii_preparation"):decoder+=":"+AsciiAnimation.REVISION
 	var key:=Cache.key(identity,decoder)
 	var cache:=Cache.new(); var enabled:=not cache_path.is_empty() and cache.configure(cache_path)

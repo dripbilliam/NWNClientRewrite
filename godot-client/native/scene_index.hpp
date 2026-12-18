@@ -52,15 +52,14 @@ struct Owner {
  Var snapshot(){auto out=Var::dictionary();set(out,"entries",Var::integer(static_cast<int64_t>(roots.size())));set(out,"queries",Var::integer(static_cast<int64_t>(queries)));set(out,"candidates",Var::integer(static_cast<int64_t>(candidates)));set(out,"cache_hits",Var::integer(static_cast<int64_t>(cache_hits)));return out;}
 };
 }
-bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit,bool visual){
- // Authored bounce measurements keep the WOK vertical sampling path.
- // Visual particles use the two-sided geometry, including floors and ceilings.
- if(!visual&&start[0]==end[0]&&start[1]==end[1])return false;
+bool direct_scene_trace(uint64_t terrain,uint64_t statics,const V3& start,V3& end,V3& normal,bool& hit){
+ // Vertical authored bounces use the scene callback for WOK sampling.
+ if(start[0]==end[0]&&start[1]==end[1])return false;
  const auto a=scene_index::index_owners.find(terrain),b=scene_index::index_owners.find(statics);
  if((terrain&&a==scene_index::index_owners.end())||(statics&&b==scene_index::index_owners.end()))return false;
  hit=false;
- if(terrain)hit=a->second->nearest_ray(start,end,normal,visual);
- if(statics)hit=b->second->nearest_ray(start,end,normal,visual)||hit;
+ if(terrain)hit=a->second->nearest_ray(start,end,normal);
+ if(statics)hit=b->second->nearest_ray(start,end,normal)||hit;
  return true;
 }
 GDExtensionObjectPtr scene_index_create(void*,GDExtensionBool notify){Name base("RefCounted"),name("NwnSceneIndex");auto object=construct_object(base.data);set_instance(object,name.data,new scene_index::Owner());if(notify){Var value;destroy(value.data);from[GDEXTENSION_VARIANT_TYPE_OBJECT](value.data,&object);method(value,"notification",{Var::integer(0)});}return object;}

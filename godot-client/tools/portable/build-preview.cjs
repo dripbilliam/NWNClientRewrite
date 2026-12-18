@@ -106,7 +106,7 @@ async function build() {
  }
  const engineHome = runtimeName === 'verified-native' ? 'runtime/godot-client/.tools/native-core' : 'runtime/engine';
  if (runtimeName === 'verified-native') {
-  copy(runtime.executable, engineHome + '/Godot_native_core_e_win64.exe');
+  copy(runtime.executable, engineHome + '/' + path.basename(runtime.executable));
   const descriptor = runtime.selectionEvidence.referenceEngineDescriptor.relative;
   copy(path.join(project, descriptor), 'runtime/godot-client/' + descriptor);
   const stagedProject = path.join(bundle, 'runtime', 'godot-client');

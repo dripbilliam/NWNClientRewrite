@@ -157,12 +157,17 @@ func _assign_cached_shader(key: String, cache_hit: bool) -> void:
 		cached if _selection_outline_bound else cache_hit)
 	if _selection_outline_bound: _publish_selection_outline()
 
-func prepare_actor_opacity_run(context: AlphaState, previous_generation: int, desired_draw: bool) -> float:
+func prepare_actor_opacity_run(context: AlphaState, previous_generation: int, desired_draw: bool, tinted: bool = false) -> float:
 	if actor_alpha_context != context or actor_publishing or actor_published_generation != previous_generation \
 			or shader == null or shader != actor_published_shader \
 			or actor_published_albedo_revision != albedo_revision or uses_godot_surface() \
 			or emission != actor_part_emission \
-			or emission_enabled != actor_part_emission_enabled: return -1.0
+			or emission_enabled != (tinted or actor_part_emission_enabled): return -1.0
+	# The generation and albedo revision certify the retained diffuse and
+	# additive RGB exactly as in refresh_actor_opacity. Never change shaders.
+	if tinted and (context.get_script() != AlphaState or selection_outline_color != null \
+			or selection_hull_pass != null or transparency != BaseMaterial3D.TRANSPARENCY_ALPHA \
+			or not garment_blend.is_empty()): return -1.0
 	var part := actor_part_color.a
 	if not is_finite(part) or part < 0.000001 or part > 1.0: return -1.0
 	var endpoint := actor_alpha_endpoint
@@ -180,7 +185,94 @@ func commit_actor_opacity_run(value: float, generation: int) -> void:
 
 func refresh_actor_alpha() -> void:Publication.refresh(self)
 func refresh_actor_opacity(previous_generation: int) -> void:
-	Publication.refresh(self, previous_generation)
+	# Only the stock material can retain the previous effect colour during a
+	# fade. Overrides may observe the full compositor or change its inputs.
+	var context := actor_alpha_context
+	if get_script() != AlphaState.opacity_material_script() or actor_publishing \
+			or context == null or context.closed or previous_generation < 0 \
+			or context.revision != previous_generation + 1 or actor_published_generation != previous_generation \
+			or shader == null or shader != actor_published_shader or albedo_revision != actor_published_albedo_revision \
+			or uses_godot_surface() or selection_outline_color != null or selection_hull_pass != null \
+			or transparency != BaseMaterial3D.TRANSPARENCY_ALPHA or not garment_blend.is_empty() \
+			or context.alpha <= 0.0 or context.alpha >= 1.0 or context.disclosure_opacity != 1.0 \
+			or context.gob_flag18 or not context.colour_shift_active or (context.selected_emission != Vector3.ZERO and context._selected_slot != 3) \
+			or emission_enabled != (actor_part_emission_enabled or context.selected_emission != Vector3.ZERO) \
+			or emission != actor_part_emission:
+		Publication.refresh(self, previous_generation)
+		return
+	actor_publishing = true
+	actor_again = false
+	var generation := context.revision
+	var local_revision := actor_revision
+	var opacity := Color(0, 0, 0, actor_part_color.a * context.alpha).a
+	publish_native_opacity(opacity)
+	if actor_alpha_endpoint != null:
+		actor_alpha_endpoint.publish(self, context.presentation_draw_enabled and opacity > 0.0)
+	actor_publishing = false
+	if actor_again or actor_revision != local_revision or actor_alpha_context != context or context.revision != generation:
+		Publication.refresh(self)
+		return
+	actor_published_generation = generation
 
 func refresh_actor_effect_rgb(previous_generation: int) -> void:
-	Publication.refresh(self, -1, previous_generation)
+	# A continuous slot-3 tint changes only diffuse and self-illumination.
+	# Keep the hot loop on the typed material. A changed shader, authored
+	# input or interrupted publication needs the full compositor.
+	var context := actor_alpha_context
+	if actor_publishing or context == null or context.closed or previous_generation < 0 \
+			or context.revision != previous_generation + 1 or actor_published_generation != previous_generation \
+			or shader == null or shader != actor_published_shader or albedo_revision != actor_published_albedo_revision \
+			or uses_godot_surface() or selection_outline_color != null or selection_hull_pass != null \
+			or not emission_enabled or emission != actor_part_emission:
+		Publication.refresh(self)
+		return
+	actor_publishing = true
+	actor_again = false
+	var generation := context.revision
+	var local_revision := actor_revision
+	var vector := context.selected_vector
+	var color := actor_part_color
+	var addition := context.selected_emission
+	var transfer := context.tint_transfer
+	var diffuse: Color
+	var linear_diffuse: Vector3
+	var linear_emission: Vector3
+	# Copy all results before touching the material. A visibility callback can
+	# immediately replace the winning slot and reuse this actor's transfer.
+	if transfer != null and transfer.conversions > 0 and transfer.tint == vector and addition == vector \
+			and transfer.part == color and transfer.emission == actor_part_emission:
+		diffuse = transfer.diffuse
+		diffuse.a = _albedo_color.a
+		linear_diffuse = transfer.linear_diffuse
+		linear_emission = transfer.linear_emission
+	else:
+		diffuse = Color(color.r * vector.x, color.g * vector.y, color.b * vector.z, _albedo_color.a)
+		var raw := actor_part_emission.linear_to_srgb()
+		var sum := Color(raw.r + addition.x, raw.g + addition.y, raw.b + addition.z)
+		linear_diffuse = Policy.linear_color(diffuse)
+		linear_emission = Policy.linear_color(sum)
+		# Equality cannot distinguish signed zeros. Only admit nonzero
+		# multipliers and factors. A signed zero in the authored emission
+		# is added to a nonzero component and cannot affect its sign.
+		if transfer != null and vector == addition and vector.x != 0.0 and vector.y != 0.0 and vector.z != 0.0 \
+				and color.r != 0.0 and color.g != 0.0 and color.b != 0.0:
+			transfer.tint = vector
+			transfer.part = color
+			transfer.emission = actor_part_emission
+			transfer.diffuse = diffuse
+			transfer.linear_diffuse = linear_diffuse
+			transfer.linear_emission = linear_emission
+			transfer.conversions += 1
+	var written_revision := albedo_revision + 1
+	_albedo_color = diffuse
+	albedo_revision = written_revision
+	set_shader_parameter(&"native_diffuse", linear_diffuse)
+	set_shader_parameter(&"native_emission", linear_emission)
+	if actor_alpha_endpoint != null:
+		actor_alpha_endpoint.publish(self, context.presentation_draw_enabled and context.alpha > 0.0 and diffuse.a > 0.0)
+	actor_publishing = false
+	if actor_again or actor_revision != local_revision or actor_alpha_context != context or context.revision != generation:
+		Publication.refresh(self)
+		return
+	actor_published_generation = generation
+	actor_published_albedo_revision = written_revision

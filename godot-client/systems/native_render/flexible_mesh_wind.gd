@@ -27,6 +27,7 @@ class Surface extends RefCounted:
 	var source: ArrayMesh
 	var mutable: ArrayMesh
 	var mapping: PackedInt32Array
+	var mapping_bytes: PackedByteArray
 	var exiting: Callable
 
 	func geometry() -> MeshInstance3D:
@@ -46,6 +47,10 @@ class FlexibleGroup extends RefCounted:
 	var tightness: float
 	var period: float
 	var solver: Solver
+	var character := false
+	var character_solver: RefCounted
+	var single: Surface
+	var direct_upload := false
 	var previous_pose: Transform3D
 	var has_pose := false
 	var draw_vertices := 0
@@ -56,6 +61,8 @@ class FlexibleGroup extends RefCounted:
 		for surface: Surface in members.values():
 			surface.restore()
 		solver = null
+		character_solver = null
+		direct_upload = false
 		has_pose = false
 		dirty = false
 
@@ -154,6 +161,8 @@ func _on_node_added(node: Node) -> void:
 		group = _make_group(payload, rest, constraints)
 		if group == null:
 			return
+		group.character = (geometry.has_meta(&"native_flexible_character")
+			and ClassDB.class_exists(&"NwnCharacterFlex"))
 	elif (group.members.size() >= MAX_SURFACES_PER_GROUP or group.rest != rest or group.constraints != constraints
 		or group.displacement != payload.get("displacement") or group.tightness != payload.get("tightness")
 		or group.period != payload.get("period")):
@@ -169,9 +178,11 @@ func _on_node_added(node: Node) -> void:
 	member.instance = weakref(geometry)
 	member.source = source
 	member.mapping = draw_mapping
+	if group.character: member.mapping_bytes = draw_mapping.to_byte_array()
 	member.exiting = _on_surface_exiting.bind(id)
 	geometry.tree_exiting.connect(member.exiting, CONNECT_ONE_SHOT)
 	group.members[id] = member
+	group.single = member if group.members.size() == 1 else null
 	group.draw_vertices += count
 	_groups[key] = group
 	_surface_groups[id] = key
@@ -243,7 +254,7 @@ func _process(delta: float) -> void:
 	FrameProfile.finish("flexible_mesh_wind_ms", began)
 
 func advance(delta: float, camera: Camera3D) -> void:
-	if not _enabled or _groups.is_empty() or not is_finite(delta) or delta <= 0.0:
+	if not _enabled or _groups.is_empty() or not is_finite(delta) or delta < 0.0:
 		return
 	var world: Node3D = _world.get_ref() if _world != null else null
 	if world == null or not is_instance_valid(camera) or not camera.is_inside_tree() or not camera.is_current():
@@ -257,14 +268,14 @@ func advance(delta: float, camera: Camera3D) -> void:
 	if _selection_wait <= 0.0:
 		_select_nearby(camera.global_position)
 		_selection_wait = SELECTION_INTERVAL
-	var wind_owner := world.get_meta(WORLD_WIND_META, false) as Node
+	var wind_owner := world.get_meta(WORLD_WIND_META) as Node if world.has_meta(WORLD_WIND_META) else null
 	if wind_owner is SceneWind and (wind_owner.closed
 		or (wind_owner.point_count == 0 and wind_owner.grass_ambient_magnitude() == 0.0)):
 		wind_owner = null
 	var mesh_budget := MAX_NEW_SURFACES
 	for key in _active:
 		var group: FlexibleGroup = _groups.get(key)
-		if group != null:
+		if group != null and (delta > 0.0 or group.character):
 			mesh_budget -= _advance_group(group, delta, camera.global_position, wind_owner, mesh_budget)
 
 func _select_nearby(eye: Vector3) -> void:
@@ -301,12 +312,19 @@ func _select_nearby(eye: Vector3) -> void:
 	_active = selected
 
 static func _visible_member(group: FlexibleGroup) -> MeshInstance3D:
+	if group.single != null:
+		return _visible_surface(group.single)
 	for member: Surface in group.members.values():
-		var geometry := member.geometry()
-		if (geometry != null and geometry.is_inside_tree() and geometry.is_visible_in_tree()
-			and not geometry.is_queued_for_deletion()
-			and (geometry.mesh == member.source or (member.mutable != null and geometry.mesh == member.mutable))):
-			return geometry
+		var geometry := _visible_surface(member)
+		if geometry != null: return geometry
+	return null
+
+static func _visible_surface(member: Surface) -> MeshInstance3D:
+	var geometry := member.geometry()
+	if (geometry != null and geometry.is_inside_tree() and geometry.is_visible_in_tree()
+		and not geometry.is_queued_for_deletion()
+		and (geometry.mesh == member.source or (member.mutable != null and geometry.mesh == member.mutable))):
+		return geometry
 	return null
 
 func _advance_group(group: FlexibleGroup, delta: float, eye: Vector3, wind_owner: Node, budget: int) -> int:
@@ -318,6 +336,8 @@ func _advance_group(group: FlexibleGroup, delta: float, eye: Vector3, wind_owner
 	if not pose.is_finite() or pose.basis.determinant() <= 0.000001:
 		group.clear_motion()
 		return 0
+	if group.character:
+		return _advance_character(group, anchor, pose, delta, wind_owner, budget)
 	var moved := group.has_pose and not pose.is_equal_approx(group.previous_pose)
 	var wind := _wind(wind_owner, pose.origin, delta)
 	if group.solver == null:
@@ -339,6 +359,52 @@ func _advance_group(group: FlexibleGroup, delta: float, eye: Vector3, wind_owner
 	group.dirty = group.dirty or change > UPLOAD_EPSILON
 	if not group.dirty:
 		return 0
+	return _publish_group(group, pose, budget)
+
+# Character PartDanglyMesh::Animate (14004ef50) commits a single clamped
+# step per admitted visit. Static world props keep their existing solver.
+func _advance_character(group: FlexibleGroup, anchor: MeshInstance3D, pose: Transform3D,
+		delta: float, wind_owner: Node, budget: int) -> int:
+	if group.character_solver == null:
+		group.character_solver = ClassDB.instantiate(&"NwnCharacterFlex")
+		if not group.character_solver.configure(group.rest, group.constraints, group.displacement, group.tightness, group.period):
+			group.clear_motion()
+			group.unsupported_mesh = true
+			return 0
+		group.direct_upload = group.character_solver.has_method(&"advance_surface")
+	var origin := group.previous_pose.origin if group.has_pose else Vector3.ZERO
+	var sample := wind_owner != null and pose.origin.distance_to(origin) <= 1.0
+	# A single live private surface has already been checked at admission.
+	# Keep initial allocation, custom wind callbacks and split surfaces on
+	# the general path, where source and pose are checked again after calls.
+	var member := group.single
+	if (group.direct_upload and member != null and member.mutable != null and anchor.mesh == member.mutable
+			and (not sample or (wind_owner.get_script() == SceneWind and wind_owner.token != 0))):
+		var token: int = wind_owner.token if sample else 0
+		var vertices: PackedByteArray = group.character_solver.advance_surface(
+			pose.origin, pose.basis.get_rotation_quaternion(), token, delta, member.mapping_bytes)
+		if vertices.size() == VERTEX_BYTES * member.mapping.size():
+			if sample:
+				_wind_samples += 1
+				wind_owner.stats.samples += 1
+			group.previous_pose = pose
+			group.has_pose = true
+			member.mutable.surface_update_vertex_region(0, 0, vertices)
+			_uploads += 1
+			return 0
+		# Rejection occurs before simulation. Preserve the external wind
+		# owner's normal diagnostics and fallback on the same tick.
+		group.direct_upload = false
+	var wind := Vector3.ZERO
+	if sample:
+		wind = _wind(wind_owner, pose.origin, delta)
+	var positions: PackedByteArray = group.character_solver.advance(
+		pose.origin, pose.basis.get_rotation_quaternion(), wind, delta)
+	if positions.size() != VERTEX_BYTES * group.rest.size():
+		group.clear_motion()
+		return 0
+	group.previous_pose = pose
+	group.has_pose = true
 	return _publish_group(group, pose, budget)
 
 func _wind(owner: Node, position: Vector3, delta: float) -> Vector3:
@@ -365,8 +431,13 @@ func _publish_group(group: FlexibleGroup, pose: Transform3D, budget: int) -> int
 		return 0
 	var created := 0
 	for member: Surface in group.members.values():
+		var vertices: PackedByteArray = (group.character_solver.project(member.mapping) if group.character
+			else _project(group.solver.drawn, member.mapping).to_byte_array())
+		if vertices.size() != member.mapping.size() * VERTEX_BYTES:
+			group.clear_motion()
+			return created
 		if member.mutable == null:
-			member.mutable = _private_mesh(member, group.rest, group.displacement, group.solver.drawn)
+			member.mutable = _private_mesh(member, group.rest, group.displacement, vertices)
 			if member.mutable == null:
 				group.clear_motion()
 				group.unsupported_mesh = true
@@ -375,8 +446,7 @@ func _publish_group(group: FlexibleGroup, pose: Transform3D, budget: int) -> int
 			created += 1
 			_meshes_created += 1
 		else:
-			var positions := _project(group.solver.drawn, member.mapping)
-			member.mutable.surface_update_vertex_region(0, 0, positions.to_byte_array())
+			member.mutable.surface_update_vertex_region(0, 0, vertices)
 			_uploads += 1
 	group.dirty = false
 	return created
@@ -389,7 +459,7 @@ static func _project(points: PackedVector3Array, mapping: PackedInt32Array) -> P
 	return positions
 
 static func _private_mesh(member: Surface, rest: PackedVector3Array, displacement: float,
-		points: PackedVector3Array) -> ArrayMesh:
+		vertices: PackedByteArray) -> ArrayMesh:
 	var source := member.source
 	var surfaces: Array = source.get("_surfaces")
 	if surfaces.size() != 1:
@@ -400,7 +470,6 @@ static func _private_mesh(member: Surface, rest: PackedVector3Array, displacemen
 	var rest_bytes := _project(rest, member.mapping).to_byte_array()
 	if data.size() < count * VERTEX_BYTES or rest_bytes != data.slice(0, count * VERTEX_BYTES):
 		return null
-	var vertices := _project(points, member.mapping).to_byte_array()
 	vertices.append_array(data.slice(vertices.size()))
 	surface.vertex_data = vertices
 	surface.format = int(surface.format) | Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
@@ -426,6 +495,7 @@ func _on_surface_exiting(id: int) -> void:
 	member.restore()
 	group.draw_vertices -= member.mapping.size()
 	group.members.erase(id)
+	group.single = group.members.values()[0] if group.members.size() == 1 else null
 	if group.members.is_empty():
 		_groups.erase(key)
 		_active.erase(key)

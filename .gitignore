@@ -53,6 +53,58 @@ spec[._-]*
 /godot-client/tools/native_parity/performance/first-placement/fixtures/
 /godot-client/tools/native_parity/performance/support/fixtures/
 
+# Local Godot checks, probes and replay fixtures. Keep runtime scripts in systems/ visible.
+/godot-client/tools/check_*.gd
+/godot-client/tools/check-crafting-*.mjs
+/godot-client/tools/native_parity/check_*.cjs
+/godot-client/tools/native_parity/*_check.*
+/godot-client/tools/native_parity/*_probe.*
+/godot-client/tools/native_parity/*_replay.mjs
+/godot-client/tools/native_parity/inventory_loot_icons_rendered.gd
+/godot-client/tools/native_parity/rig_*.gd
+/godot-client/tools/native_parity/rig_*.mjs
+/godot-client/tools/native_parity/rig_*_oracle.json
+/godot-client/tools/native_parity/run_*rig*.ps1
+/godot-client/tools/native_parity/run_foot_session.ps1
+
+rig_
+
+# Local Tracy profiling and experimental rig builds.
+/godot-client/tools/native_parity/nwn_tracy_*
+/godot-client/tools/native_parity/build_rig_*
+/godot-client/tools/native_parity/rig_*
+/godot-client/tools/native_parity/particle_simulation/
+/godot-client/tools/native_parity/render_submission/
+# Particle fixtures and standalone simulation tests. Keep research notes visible.
+/godot-client/tools/native_parity/particle_collision/*.gd
+/godot-client/tools/native_parity/particle_visual_collision_edges.gd
+/godot-client/tools/native_parity/particle_simulation/*.gd
+/godot-client/tools/native_parity/particle_simulation/*_motion.cpp
+/godot-client/tools/native_parity/particle_simulation/target_cases.json
+/godot-client/tools/native_parity/particle_simulation/audit_*.py
+/godot-client/tools/native_parity/particle_simulation/check_*.py
+/godot-client/tools/native_parity/particle_simulation/compare_*_motion.*
+/godot-client/tools/native_parity/particle_simulation/run_*.py
+/godot-client/tools/native_parity/particle_simulation/stage_*.py
+/godot-client/tools/native_parity/particle_simulation/build_marker_module.mjs
+
+# Render submission and visibility test drivers and local results.
+/godot-client/tools/native_parity/render_submission/check_*.*
+/godot-client/tools/native_parity/render_submission/*_fixture.*
+/godot-client/tools/native_parity/render_submission/stage_*_replay.mjs
+/godot-client/tools/native_parity/render_submission/verify_shadow_depth.py
+/godot-client/tools/native_parity/render_submission/run_*_replay.*
+/godot-client/tools/native_parity/render_submission/run_shadow_*
+/godot-client/tools/native_parity/visibility/fade_*.gd
+/godot-client/tools/native_parity/visibility/fade*-results-*.json
+/godot-client/tools/native_parity/visibility/opacity_run_order.gd
+/godot-client/tools/native_parity/visibility/reveal_position_check.mjs
+/godot-client/tools/native_parity/visibility/tile_query_check.gd
+/godot-client/tools/native_parity/visibility/check_replay_inputs.py
+/godot-client/tools/native_parity/visibility/item_query_equivalence.py
+/godot-client/tools/native_parity/visibility/run_fade_batch.ps1
+/godot-client/tools/native_parity/visibility/stage_fade_pair.py
+
 # Legacy browser fixtures. The server builders and standalone tools below
 # are used independently of those test pages.
 /scripts/*-fixture.html

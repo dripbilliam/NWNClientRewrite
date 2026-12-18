@@ -1,6 +1,7 @@
 extends Node
 # One facade over private per-creature rig owners. Retains the existing native
 # selector/queue/event contracts without copying models into a second renderer.
+const ModelRigs := preload("res://systems/model_rigs.gd")
 signal animation_event(id: int,name: String,serial: int)
 var entities: Dictionary={}
 var targets: Dictionary={}
@@ -38,9 +39,38 @@ func clear_attack_overlays(id: int) -> void:
 func request_moving_melee(id: int, name: String) -> bool:
 	var target: Variant = targets.get(id)
 	return is_instance_valid(target) and target.has_method("request_moving_melee") and target.request_moving_melee(id, name)
+func set_zero_base(id: int, animation: int, loop: bool, side: int, start_time: float, immediate: bool) -> void:
+	var target: Variant = targets.get(id)
+	if not is_instance_valid(target): return
+	if animation in ModelRigs.REVERSE_BODY_ANIMATIONS and target is ModelRigs:
+		target.set_reverse_zero_base(id, animation, loop, side, start_time, immediate)
+	else:
+		target.set_playback(id, animation, 1.0, loop, false, side, start_time, immediate)
+
+func can_adopt_body(id: int) -> bool:
+	var target: Variant = targets.get(id)
+	if not is_instance_valid(target) or target.get("stock_creature_pose") != true: return false
+	var entry: Dictionary = entities[id]
+	if not is_same(target.entities.get(id), entry) or not entry.get("creature_playback", false): return false
+	var model: Dictionary = entry.models[0]
+	if not model.get("follow", false) or not model.has("asset_source") or model.has("native_owner") or model.has("stock_body_rejected"):
+		return false
+	var source: Dictionary = model.get("part_source", {})
+	if source.has("skeleton_target") or not source.get("body_playback_rate", model.get("event_source", false)):
+		return false
+	# A new player may have no initial clip. After a stock handoff the
+	# stopped player alone cannot stand in for an owner that was removed.
+	var player: AnimationPlayer = model.get("player")
+	return is_instance_valid(player) and (player.is_playing() or model.get("play_serial", 0) == 0)
+
 func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int) -> bool:
 	var target: Variant = targets.get(id)
-	return is_instance_valid(target) and target.has_method("has_current_playback") and target.has_current_playback(id, animation, speed, loop, side)
+	if not is_instance_valid(target): return false
+	if target is ModelRigs:
+		var owner: ModelRigs = target
+		if speed == 0.0: return owner.has_current_playback(id, animation, 1.0, loop, side, true)
+		return owner.has_current_playback(id, animation, speed, loop, side)
+	return target.has_method("has_current_playback") and target.has_current_playback(id, animation, speed, loop, side)
 func close() -> void:
 	for id in targets.keys(): forget(id)
 func _exit_tree() -> void: close()

@@ -333,7 +333,10 @@ async function finish(reason,nativeFinished=false){
    report.productionWindowVerification=verifyProductionReplayWindow(report.native,currentDisplay);
    report.secondaryMonitorVerified=report.productionWindowVerification.status==='observed';
   }else{
-   const begin=report.native?.performance_window?.view_begin,end=report.native?.perf140_view_end,start=report.native?.startup_window;
+   // Current native_live_world writes both observations on performance_window.
+   // Retain the old location for sealed clients that predate this change.
+   const window=report.native?.performance_window;
+   const begin=window?.view_begin,end=window?.view_end??report.native?.perf140_view_end,start=report.native?.startup_window;
    report.secondaryMonitorVerified=Number.isInteger(begin?.screen)&&Number.isInteger(end?.screen)&&Number.isInteger(start?.screen)&&Number.isInteger(start?.primary)&&begin.screen===end.screen&&end.screen===start.screen&&end.screen!==start.primary;
   }
   if(!report.secondaryMonitorVerified){report.success=false;report.failure??='Offline benchmark did not remain on its secondary monitor';}

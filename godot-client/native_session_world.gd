@@ -449,6 +449,7 @@ func apply_spell_targeting_preferences() -> void:
 func configure_spell_targeting_profile(source) -> void:
 	var preview := preload("res://systems/native_render/native_target_preview_shader.gd")
 	var available := preview.load_profile(source) and render_pool.native_lighting
+	if is_instance_valid(material_prewarm):material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
 	if render_settings.spell_targeting_available != available:
 		render_settings.spell_targeting_available = available
 		render_settings.stock_values_changed.emit()
@@ -715,6 +716,8 @@ var arelith_door_skill_idle: Timer
 func native_gameplay_ui_ready() -> void:
 	gameplay_ui.door_checks.configure(gameplay_ui.conversation, arelith_door_scope, arelith_door_target,
 		reopen_arelith_door, refresh_arelith_door_skills)
+	gameplay_ui.crafting_dialog.configure(gameplay_ui, arelith_door_character)
+	gameplay_ui.crafting_dialog.set_enabled(render_settings.arelith_crafting_enabled)
 	gameplay_ui.request.connect(observe_arelith_skill_owner)
 	gameplay_ui.set_manual_minimap_placement(render_settings.manual_minimap_placement)
 	gameplay_ui.set_native_window_placement(render_settings.native_window_placement)
@@ -2002,6 +2005,9 @@ func run() -> void:
 		if is_instance_valid(gameplay_ui): gameplay_ui.set_context_drawer_enabled(enabled))
 	render_settings.context_drawer_customization_changed.connect(apply_drawer_customization_preferences)
 	render_settings.arelith_door_checks_changed.connect(arelith_door_option_changed)
+	render_settings.arelith_crafting_changed.connect(func(enabled: bool):
+		if is_instance_valid(gameplay_ui):
+			gameplay_ui.crafting_dialog.set_enabled(enabled))
 	render_settings.arelith_door_character_rules_changed.connect(func(_pick: bool, _bash: bool):
 		if is_instance_valid(gameplay_ui):
 			gameplay_ui.door_checks.refresh_display())
@@ -2027,7 +2033,7 @@ func run() -> void:
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	render_menu.client_theme_changed.connect(func(value):
 		if is_instance_valid(server_browser): server_browser.panel.theme=value
-		if is_instance_valid(render_menu.pregame): render_menu.pregame.client_tools_button.theme = value
+		if is_instance_valid(render_menu.pregame): render_menu.pregame.tool_row.theme = value
 		stock_options.stage_native_theme(value, render_menu.get_instance_id())
 		if render_settings.window_appearance.enabled: apply_window_appearance())
 	render_menu.window_settings=window_settings

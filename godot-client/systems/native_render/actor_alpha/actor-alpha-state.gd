@@ -29,6 +29,19 @@ var selection_outline_drawn := false
 var selection_outline_hulls: RefCounted
 var plain:=true
 var materials: Dictionary={}
+# RefreshHilite (0x140966170) sends the winning colour through the Gob.
+# Parts on the same actor often have identical authored RGB. Share only
+# the last numeric conversion, never a material, a binding or a phase.
+class TintTransfer:
+	var tint := Vector3.ZERO
+	var part := Color.WHITE
+	var emission := Color.BLACK
+	var diffuse := Color.WHITE
+	var linear_diffuse := Vector3.ZERO
+	var linear_emission := Vector3.ZERO
+	var conversions := 0
+
+var tint_transfer: TintTransfer
 var native_opacity_batches := 0
 var _opacity_run := OpacityRun.new()
 static var _enhanced_alpha_script: WeakRef
@@ -41,7 +54,15 @@ class OpacityRun:
 	func collect(model: Resource, material_script: Script, previous: int, generation: int) -> bool:
 		# Collection borrows the exact model and material owners. The admitted
 		# reads below cannot run observers or change this model's inputs.
-		if model.revision != generation or model.selected_emission != Vector3.ZERO: return false
+		if model.revision != generation: return false
+		# The scalar opacity setter can retain a completed slot-3 publication.
+		# Owner staging visits before the revision bump, local runs after it.
+		var tinted: bool = model.selected_emission != Vector3.ZERO
+		if tinted and (model._selected_slot != 3 or model.selected_vector != model.selected_emission \
+				or model.closed or model.selection_outline_drawn or model.disclosure_opacity != 1.0 \
+				or model.gob_flag18 or not model.colour_shift_active or model.alpha <= 0.0 or model.alpha >= 1.0 \
+				or previous < 0 or (generation != previous and generation != previous + 1)):
+			return false
 		var enrolled: Dictionary = model.materials
 		var desired_draw: bool = model.presentation_draw_enabled
 		var start := materials.size()
@@ -53,8 +74,10 @@ class OpacityRun:
 		for id in enrolled:
 			var material: Material = enrolled[id].get_ref()
 			var part := -1.0
-			if is_instance_valid(material) and material.get_script() == material_script:
-				part = material.prepare_actor_opacity_run(model, previous, desired_draw)
+			# The setter addresses the key. The CPU commit uses the WeakRef.
+			# Require the same material for both, as in the scalar publisher.
+			if is_instance_valid(material) and material.get_instance_id() == id and material.get_script() == material_script:
+				part = material.prepare_actor_opacity_run(model, previous, desired_draw, tinted)
 			if part < 0.0:
 				materials.resize(start)
 				return false
@@ -113,6 +136,27 @@ static func vector_input(value: Variant) -> Variant:
 	var result:=Vector3(value[0],value[1],value[2]);return result if result.is_finite() else null
 func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 	if closed or channel<0 or channel>=5:return false
+	if channel == 3 and request_glow is bool and request_glow and value is Vector3 and value.is_finite():
+		return _set_validated_effect_tint(value)
+	return _set_vector(channel, value, request_glow)
+
+# The actor layer already validated the shared RGB. Slot priority, closure
+# and signals are still per model and can change during a preceding write.
+func _set_validated_effect_tint(value: Vector3) -> bool:
+	if closed: return false
+	# An already winning glow keeps its slot and membership on an RGB tick.
+	# Equal values take the regular path for signed-zero comparisons.
+	if _selected_slot == 3 and _vector_glow[3] and value != vectors[3]:
+		vectors[3] = value
+		selected_vector = value
+		selected_emission = value
+		scene_glow_rgb = value
+		var previous := revision
+		revision += 1
+		return publish(-1, previous if value != Vector3.ZERO else -1)
+	return _set_vector(3, value, true)
+
+func _set_vector(channel: int,value: Variant,request_glow: Variant) -> bool:
 	var old_slot:=_selected_slot
 	var old_member:=scene_glow_member
 	var old_rgb:=scene_glow_rgb
@@ -122,12 +166,12 @@ func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 		vector_active[channel]=0
 		_vector_glow[channel]=0
 	else:
-		var decoded=vector_input(value)
+		var decoded: Variant = value if value is Vector3 and value.is_finite() else vector_input(value)
 		if decoded==null:return false
-		var glow:=int(channel in [1,2] if request_glow==null else bool(request_glow))
+		var glow:=int((channel == 1 or channel == 2) if request_glow==null else bool(request_glow))
 		var prior: Vector3=vectors[channel]
 		rgb_changed=decoded!=prior
-		if not rgb_changed:
+		if not rgb_changed and (prior.x == 0.0 or prior.y == 0.0 or prior.z == 0.0):
 			# Equal float values can still differ in their stored signed-zero bits.
 			var words:=PackedFloat32Array([decoded.x,decoded.y,decoded.z])
 			rgb_changed=words.to_byte_array()!=PackedFloat32Array([prior.x,prior.y,prior.z]).to_byte_array()
@@ -138,11 +182,9 @@ func set_vector(channel: int,value: Variant,request_glow: Variant=null) -> bool:
 	# A lower-priority write owns its slot, but cannot change the current
 	# Gob tint, retained Scene entry, or material publication.
 	if old_slot>=0 and old_slot<channel:return true
-	_selected_slot=-1
-	for index in 5:
-		if vector_active[index]!=0:
-			_selected_slot=index
-			break
+	# Higher-priority slots were ruled out above. A live write wins
+	# immediately. Only removal needs to find the next active channel.
+	_selected_slot = channel if value != null else vector_active.find(1)
 	selected_vector=Vector3.ONE if _selected_slot<0 else vectors[_selected_slot]
 	selected_emission=Vector3.ZERO if _selected_slot<0 else vectors[_selected_slot]
 	# RefreshHilite retains the Scene RGB when the winning slot does not
@@ -193,6 +235,12 @@ func can_stage_visibility_opacity(word: int) -> bool:
 		and not gob_flag18 and colour_shift_active and not materials.is_empty() \
 		and not has_connections(&"highlight_state_changed")
 
+func can_defer_visibility_step(word: int) -> bool:
+	# apply_alpha_word returns before publishing for an exact no-op. A
+	# changing empty model still updates its revision and may notify listeners.
+	return not closed and ((alpha_word == word and not gob_flag18 and colour_shift_active) \
+		or (materials.is_empty() and not has_connections(&"highlight_state_changed")))
+
 func commit_unobserved_visibility_opacity(word: int, value: float) -> void:
 	alpha_word = word
 	alpha = value
@@ -214,24 +262,30 @@ func _publish_native_opacity(previous_generation: int) -> bool:
 
 func publish(previous_generation: int = -1, previous_effect_rgb: int = -1) -> bool:
 	plain=alpha==1.0 and presentation_draw_enabled and disclosure_opacity==1.0 and not vector_active.has(1)
-	var published := _publish_native_opacity(previous_generation)
-	_opacity_run.materials.clear()
-	if published:
-		highlight_state_changed.emit()
-		return not closed
+	if previous_generation >= 0 and materials.size() >= 2:
+		var published := _publish_native_opacity(previous_generation)
+		_opacity_run.materials.clear()
+		if published:
+			highlight_state_changed.emit()
+			return not closed
 	selection_outline_drawn = false
-	# Changes are sparse and explicit; no per-frame scene/world scan. A strong
-	# local retains each Resource through synchronous setter callbacks.
-	for id in materials.keys():
-		var material=materials.get(id).get_ref() if materials.has(id) else null
-		if not is_instance_valid(material) or material.get_instance_id()!=id:materials.erase(id);continue
+	# Empty and single-surface models need no allocation. Multiple surfaces
+	# need a fresh ordered snapshot because a callback may rebind a sibling.
+	var direct := materials.size() <= 1
+	for id in materials if direct else materials.keys():
+		var reference: WeakRef = materials.get(id)
+		var material = reference.get_ref() if reference != null else null
+		if not is_instance_valid(material) or material.get_instance_id()!=id:
+			materials.erase(id)
+			if direct: break
+			continue
 		if previous_effect_rgb >= 0 and material.has_method(&"refresh_actor_effect_rgb"):
 			material.refresh_actor_effect_rgb(previous_effect_rgb)
 		elif previous_generation >= 0 and material.has_method(&"refresh_actor_opacity"):
 			material.refresh_actor_opacity(previous_generation)
 		else:
 			material.refresh_actor_alpha()
-		if closed:break
+		if direct or closed:break
 	if not closed:highlight_state_changed.emit()
 	return not closed
 func snapshot() -> Dictionary:

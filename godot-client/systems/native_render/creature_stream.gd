@@ -292,6 +292,7 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 			if plan.modelType==2:piece.nativeCompoundFallback=selection.fallback
 		if not anchor.is_empty(): piece.attachment="pq"
 		if plan.palette!=null: piece.paletteColors=plan.palette
+		if plan.modelType==1 and catalog.has_resource(selection.name,6): piece.itemPalette=selection.name
 		output.append(piece)
 	return output
 func equipment(object: Dictionary,appearance_row: Dictionary,planner) -> Array:
@@ -334,14 +335,21 @@ func _plan_object(object: Dictionary) -> void:
 				# A missing worn model leaves the original body and attachments intact.
 				cloak_hidden_scopes=piece.hiddenScopes
 			pieces.append(piece)
-		pieces.append_array(equipment(object,row("appearance",int(object.appearance.appearance)),planner))
+		var original: Dictionary=row("appearance",int(object.appearance.appearance))
+		pieces.append_array(equipment(object,original,planner))
 		if stats.object_failures.has(int(object.id)): return
 		var lookup:=Lookup.new(); var context:=lookup.context(object,tables)
 		if context.is_empty(): object_failed(int(object.id),lookup.failure); return
 		maps=lookup.maps(context)
+		# 140803f20 resolves both actors' head names independently. Even
+		# creatures that never turn their own heads can be looked at.
+		var head_name := str(original.get("HEAD_NAME", "")).strip_edges().to_lower()
+		context.look_part = "head_g" if head_name in ["", "****", "<null>"] else head_name
+		if int(planner.number(original.get("HEADTRACK", "0"), 0.0)) != 0:
+			context.look_arcs = Vector2(planner.number(original.get("HEAD_ARC_H"), 60.0),
+				planner.number(original.get("HEAD_ARC_V"), 30.0))
 		placement.animation_context=context
 		placement.combat_actor=preload("res://systems/native_data/combat_actor.gd").project(object,tables)
-		var original: Dictionary=row("appearance",int(object.appearance.appearance))
 		placement.movement={"modelType":int(context.fieldDE),"walkDistance":Vector3(planner.number(original.get("WALKDIST","0"),0),0,0).x,"runDistance":Vector3(planner.number(original.get("RUNDIST","0"),0),0,0).x}
 	else:
 		stats.planned_items+=1; pieces=item_descriptors(object.get("item",object.get("replicated",{}).get("item",{})),"",1.0,0,int(object.id))
@@ -365,6 +373,7 @@ func _plan_object(object: Dictionary) -> void:
 			return
 		var options:={"plt_candidates":piece.get("pltCandidates",[]),"relevant_tracks":true}
 		if piece.has("paletteColors"): options.palette_colors=piece.paletteColors
+		if piece.has("itemPalette"): options.item_plt=piece.itemPalette
 		if piece.has("metalPalette"): options.metal_palette=piece.metalPalette
 		if piece.get("reflectionAlpha",false):
 			options.reflection_alpha=true
