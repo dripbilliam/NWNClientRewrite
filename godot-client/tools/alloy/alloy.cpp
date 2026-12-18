@@ -23,6 +23,9 @@ struct Client {
  int (*start)(const char*, int64_t);
  int (*begin_area)(int, int, int, double);
  int (*tile)(int, const char*, int, int);
+ int (*place)(int, int64_t, const char*, int);
+ int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
+ int (*remove)(int, int64_t);
  int (*draw)(int, int, double, double, double, double, double, double, double);
  int (*retire)();
  int (*shutdown)();
@@ -87,6 +90,9 @@ void bind_client() {
  bind("Start", api.start);
  bind("BeginArea", api.begin_area);
  bind("Tile", api.tile);
+ bind("Place", api.place);
+ bind("Pose", api.pose);
+ bind("Remove", api.remove);
  bind("Draw", api.draw);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -137,17 +143,21 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, Tile, Draw, Retire, Shutdown, Stats };
+enum class Op { Start, BeginArea, Tile, Place, Pose, Remove, Draw, Retire, Shutdown, Stats };
+constexpr uint32_t MaxArgs = 10;
 struct Method {
  Op op;
  const char* name;
- const char* signature;
- const char* args[9];
+ char signature[MaxArgs + 1];
+ const char* args[MaxArgs];
 };
 Method methods[] = {
  {Op::Start, "start", "sl", {"key_path", "window_handle"}},
  {Op::BeginArea, "begin_area", "iiif", {"generation", "width", "height", "transition"}},
  {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
+ {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
+ {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
+ {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::Draw, "draw", "iifffffff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z", "fovy"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
@@ -162,9 +172,9 @@ GDExtensionVariantType type(char code) {
 std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count) {
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
- int integers[9]{};
- double numbers[9]{};
- int64_t hwnd = 0;
+ int integers[MaxArgs]{};
+ double numbers[MaxArgs]{};
+ int64_t hwnd = 0, id = 0;
  std::string text;
  for (int i = 0; i < count; ++i) {
   auto value = const_cast<void*>(args[i]);
@@ -180,6 +190,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int64_t number;
    as_int(&number, value);
    if (code == 'l') hwnd = number;
+   else if (code == 'u') {
+    if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
+    id = number; // Both Godot int and LiveClient long carry the full unsigned object ID.
+   }
    else if (code == 'f') numbers[i] = static_cast<double>(number);
    else if (number < INT32_MIN || number > INT32_MAX) return "Alloy integer exceeds Int32";
    else integers[i] = static_cast<int>(number);
@@ -194,6 +208,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3]); break;
   case Op::Tile: rc = client.tile(integers[0], text.c_str(), integers[2], integers[3]); break;
+  case Op::Place: rc = client.place(integers[0], id, text.c_str(), integers[3]); break;
+  case Op::Pose:
+   rc = client.pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5],
+                    numbers[6], numbers[7], numbers[8], numbers[9]);
+   break;
+  case Op::Remove: rc = client.remove(integers[0], id); break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], numbers[7], numbers[8]);
@@ -239,9 +259,9 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   result.name = result.class_name = empty.data;
   result.hint_string = hint.data;
   result.usage = 6;
-  GDExtensionPropertyInfo args[9]{};
-  GDExtensionClassMethodArgumentMetadata metadata[9]{};
-  alignas(8) uint8_t names[9][8];
+  GDExtensionPropertyInfo args[MaxArgs]{};
+  GDExtensionClassMethodArgumentMetadata metadata[MaxArgs]{};
+  alignas(8) uint8_t names[MaxArgs][8];
   GDExtensionClassMethodInfo binding{};
   binding.name = name.data;
   binding.method_userdata = &method;

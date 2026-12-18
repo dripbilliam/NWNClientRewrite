@@ -14,7 +14,7 @@ namespace NWNAnalog.AlloyHost;
 
 // Called on the game's main thread. Only the client's own lifecycle and raw
 // game data cross the ABI. The live renderer and its SceneDb stay in process.
-public static unsafe class LiveClient
+public static unsafe partial class LiveClient
 {
     private static int _owner;
     private static nint _ui;
@@ -68,6 +68,10 @@ public static unsafe class LiveClient
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
+                lights = area == null ? 0 : FrameInputs.LightCount,
+                localLights = area == null ? 0 : FrameInputs.LocalLightCount,
+                shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
                 textures = TexRegistry.InstalledCount, width = _width, height = _height
             }));
         }
@@ -152,6 +156,7 @@ public static unsafe class LiveClient
                 _width = width;
                 _height = height;
             }
+            area.PrepareProps();
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
                            new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
             var target = vk.Screen();

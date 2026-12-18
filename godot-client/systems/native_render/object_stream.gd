@@ -21,6 +21,7 @@ const EnvironmentShadowCasters = preload("res://systems/native_render/native_env
 const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
+const MODEL_RESREF_META := &"native_model_resref"
 var stock_keyhole_base:=false
 var recover_invalid_visuals := false
 var environment_shadow_casters: EnvironmentShadowCasters
@@ -336,15 +337,19 @@ static func pose(object: Dictionary) -> Dictionary:
 	var state: Dictionary=object.get("replicated",{}); var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
 	var position: Variant=state.get("position",fixed.get("position"))
 	if not position is Array or position.size()<3: return {}
-	var orientation: Variant=state.get("orientation",fixed.get("orientation")); var rotation:=0.0
-	var vector: Variant=orientation.get("vector") if orientation is Dictionary else orientation
-	if vector is Array and vector.size()>=2: rotation=-atan2(float(vector[0]),float(vector[1]))
-	elif orientation is Dictionary: rotation=deg_to_rad(float(orientation.get("yaw",0)))
+	var rotation:=placement_yaw(state.get("orientation",fixed.get("orientation")))
 	return {"position":Vector3(position[0],position[2],-position[1]),"rotation":rotation}
-# Compose the root model visual transform below the received object placement.
-static func placeable_visual_pose(input: Variant) -> Transform3D:
+
+static func placement_yaw(orientation: Variant) -> float:
+	var vector: Variant=orientation.get("vector") if orientation is Dictionary else orientation
+	if vector is Array and vector.size()>=2: return -atan2(float(vector[0]),float(vector[1]))
+	if orientation is Dictionary: return deg_to_rad(float(orientation.get("yaw",0)))
+	return 0.0
+
+# The original NWN channels of the instantaneous root visual transform.
+static func placeable_visual_channels(input: Variant) -> Array:
 	if not input is Dictionary:
-		return Transform3D.IDENTITY
+		return []
 	var leaf: Variant = input.get("legacy")
 	if leaf == null:
 		for entry in input.get("entries", []):
@@ -352,18 +357,24 @@ static func placeable_visual_pose(input: Variant) -> Transform3D:
 				leaf = entry.get("value")
 				break
 	if not leaf is Dictionary or leaf.get("identity", false):
-		return Transform3D.IDENTITY
+		return []
 	var channels: Variant = leaf.get("channels")
 	if not channels is Array or channels.size() != 10:
-		return Transform3D.IDENTITY
+		return []
 	# Root scale is uniform. Channel 9 controls animation playback.
 	for index in [0, 3, 4, 5, 6, 7, 8]:
 		var channel: Variant = channels[index]
 		if not channel is Dictionary or channel.get("duration", 0) != 0:
-			return Transform3D.IDENTITY
+			return []
 		var value: Variant = channel.get("value")
 		if not (value is int or value is float) or not is_finite(float(value)):
-			return Transform3D.IDENTITY
+			return []
+	return channels
+
+# Compose the root model visual transform below the received object placement.
+static func placeable_visual_pose(input: Variant) -> Transform3D:
+	var channels := placeable_visual_channels(input)
+	if channels.is_empty(): return Transform3D.IDENTITY
 	var yaw := deg_to_rad(float(channels[3].value))
 	var pitch := deg_to_rad(float(channels[4].value))
 	var roll := deg_to_rad(float(channels[5].value))
@@ -800,6 +811,8 @@ func _profile_process(_delta: float) -> void:
 			if not upgrade.is_empty() and not upgrade.has("constructed_usec"):
 				upgrade.constructed_usec = Time.get_ticks_usec()
 			instance.position=placement.position; instance.rotation.y=float(placement.rotation); instance.set_meta("world_object_id",placement.id)
+			# Preserve the appearance-table MDL resref even for cached and LOD templates.
+			instance.set_meta(MODEL_RESREF_META, requested_model(name))
 			if int(placement.object.objectType) == 9:
 				if placement.get("body_bag",false): instance.set_meta("native_body_bag",true)
 				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))

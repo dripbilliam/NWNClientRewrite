@@ -63,9 +63,9 @@ test('Alloy refuses mixed renderers and headless, and its smoke check is loopbac
 
 function completeCheck(){
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
-  width:1280,height:800,tiles:64,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+  width:1280,height:800,tiles:64,props:12,published:12,propParts:14,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[visit(1,243,0),visit(3,368,1)],
-  final:{retired:2,generation:-1,tiles:0,textures:0,faults:0}};
+  final:{retired:2,generation:-1,tiles:0,textures:0,props:0,propParts:0,faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -99,13 +99,13 @@ test('Alloy needs two independently presented visits on the requested screen and
  for(const invalid of [{step:'enter world'},{screen:2},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
   {visits:[...visits,visits[1]]},{visits:[null,visits[1]]},{visits:[visits[0],{...visits[1],connection:visits[0].connection}]},
   {final:null}])assert.equal(accepted(invalid),false);
- for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{faults:1}])
+ for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
 });
 
 test('both Alloy visits need camera movement, active area, visible draws and fault-free presents',()=>{
  for(const index of [0,1]){
-  for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{height:0},{width:0},
+  for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{height:0},{width:0},
    {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},
    {camera_degrees:181},{camera_degrees:NaN},{faults:1},{skipped:1}]){
    const check=completeCheck();

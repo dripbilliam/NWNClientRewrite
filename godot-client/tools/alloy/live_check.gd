@@ -153,6 +153,10 @@ func _process(_delta: float) -> void:
 			if _peak < 0.025 or int(current.faults) != 0 or int(current.skipped) != 0 or int(current.draws) <= 0 or int(current.presents) != int(current.frames):
 				_fail("Camera motion or Vulkan presentation check failed")
 				return
+			current.published = renderer.prop_count()
+			if int(current.props) <= 0 or int(current.propParts) <= 0 or int(current.props) != current.published:
+				_fail("The live object set has no resident parts or disagrees with the session")
+				return
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
 			current.area_id = session.world.area_id
@@ -166,6 +170,9 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
+			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
+				_fail("Alloy retained objects from the previous visit")
+				return
 			if session.root.transparent_bg or int(current.generation) != -1 or int(current.retired) != result.visits.size():
 				_fail("Previous area was not retired")
 				return

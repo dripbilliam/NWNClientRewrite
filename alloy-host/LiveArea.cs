@@ -11,7 +11,7 @@ namespace NWNAnalog.AlloyHost;
 
 /// <summary>One server area generation on Alloy's world thread. The session owns the KEY
 /// and texture preload references. Dispose the old area before starting the next grid.</summary>
-internal sealed class LiveArea : IDisposable
+internal sealed partial class LiveArea : IDisposable
 {
     internal DbId Scene { get; }
     internal DbId Camera { get; }
@@ -96,17 +96,23 @@ internal sealed class LiveArea : IDisposable
         Ready = true;
     }
 
-    private ModelDef LoadTileModel(string name)
+    private ModelDef LoadModel(string name)
     {
         byte[] mdl = _resources.Read(name, 2002)
-            ?? throw new FileNotFoundException($"Missing installed tile {name}.mdl.");
+            ?? throw new FileNotFoundException($"Missing installed model {name}.mdl.");
         ModelDef model = MdlParser.Parse(mdl, name, out string? error)
             ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {error}");
         if (model.Refusals != 0)
-            throw new InvalidDataException($"Incomplete tile {name}.mdl. {model.RefusalNote}");
+            throw new InvalidDataException($"Incomplete model {name}.mdl. {model.RefusalNote}");
         model.Name = name; // ModelCache also keys parsed files by the requested resref.
         _models.Add(name, model);
         TexRegistry.LoadInstalled(_resources, model);
+        return model;
+    }
+
+    private ModelDef LoadTileModel(string name)
+    {
+        var model = LoadModel(name);
 
         // TileBuild.Walkmesh acquires this exact cache key for a separate invisible
         // floor. Its placement and reference counts belong to Alloy.
@@ -172,6 +178,7 @@ internal sealed class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        ClearProps();
         if (SceneDb.Objects.Valid(_cameraObject))
         {
             DbAnim.ObjectRetired(_cameraObject);

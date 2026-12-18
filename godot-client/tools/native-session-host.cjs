@@ -416,12 +416,12 @@ async function finish(reason){
    // Each camera pass runs for at least 120 frames. The next visit starts
    // after the last world's retirement, even when its generation is reused.
    const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&
-    ['connection','generation','area_id','tiles','width','height','draws','frames'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
-    visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
+    ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
+    visit.published===visit.props&&visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
     visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
    const complete=check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&visits.every(rendered)&&visits[0].connection!==visits[1].connection&&
-    last?.retired===visits.length&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.faults===0;
+    last?.retired===visits.length&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.props===0&&last.propParts===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
     report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';

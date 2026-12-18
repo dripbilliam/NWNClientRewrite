@@ -4,6 +4,8 @@ extends Node
 signal failed(reason: String)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const Objects := preload("res://systems/native_render/object_stream.gd")
+const NWN_UP := Vector3(0, 0, 1)
 
 var _started := false
 var _fault := ""
@@ -12,6 +14,10 @@ var _generation := -1
 var _frames := 0
 var _next_tile := 0
 var _root: Window
+# Only object-stream publications enter this set. A hidden prop stays a candidate
+# because disclosure and tree visibility can change between network messages.
+var _prop_dirty: Dictionary[int, bool] = {}
+var _placed: Dictionary[int, int] = {}
 
 func configure(viewport: Window) -> String:
 	if DisplayServer.get_name() == "headless" or viewport.current_screen == DisplayServer.get_primary_screen():
@@ -19,7 +25,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"tile", &"draw", &"retire", &"shutdown", &"stats"]:
+	for method in [&"start", &"begin_area", &"tile", &"place", &"pose", &"remove", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_root = viewport
@@ -64,19 +70,116 @@ func _begin(world, definition: Dictionary) -> bool:
 	_frames = 0
 	if not definition.has("network_area") or definition.tiles.size() != int(definition.width) * int(definition.height):
 		return _accept("Expected the active server's complete tile grid")
-	return _accept(ClassDB.class_call_static(BACKEND, &"begin_area", _generation,
-		int(definition.width), int(definition.height), float(definition.transition)))
+	if not _accept(ClassDB.class_call_static(BACKEND, &"begin_area", _generation,
+			int(definition.width), int(definition.height), float(definition.transition))):
+		return false
+	world.instance_ready.connect(_prop_changed)
+	world.instance_state_changed.connect(_prop_changed)
+	world.instance_removed.connect(_prop_removed)
+	# The terrain definition may arrive after the first object publications.
+	for id in world.instances:
+		if world.desired.has(id): _prop_changed(id, world.desired[id].object)
+	return true
+
+func prop_count() -> int:
+	return _placed.size()
+
+func _prop_changed(id: int, source: Dictionary, _instance: Node3D = null) -> void:
+	var kind := int(source.get("objectType", -1))
+	if kind == 9 or kind == 10:
+		_prop_dirty[id] = true
+	elif _prop_dirty.has(id):
+		_prop_removed(id)
+
+func _prop_removed(id: int) -> void:
+	if _prop_dirty.erase(id): _unplace(id)
+
+func _unplace(id: int) -> bool:
+	if not _placed.has(id): return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
+	_placed.erase(id)
+	return true
+
+func _admitted(world, id: int, instance: Variant) -> bool:
+	if world.hidden.has(id) or not world.desired.has(id): return false
+	var wanted: Dictionary = world.desired[id]
+	var key: Variant = wanted.get("key")
+	if not key is String or key.is_empty() or world.installed.get(id) != key: return false
+	var source: Dictionary = wanted.object
+	if source.get("id") != id or source.get("areaId") != world.area_id \
+			or source.get("replicationRemoved", false) or source.get("destroyed", false):
+		return false
+	if not is_instance_valid(instance) or instance.get_parent() != world or instance.is_queued_for_deletion() \
+			or not instance.is_visible_in_tree() or instance.get("retired") == true \
+			or instance.get_meta(&"world_object_id", -1) != id:
+		return false
+	if instance.has_method("renderer_disclosure_opacity") and instance.renderer_disclosure_opacity() <= 0.0:
+		return false
+	var kind := int(source.objectType)
+	return kind == 9 or (kind == 10 and instance.get("object_id") == id and instance.get("failure") == "" \
+			and instance.get("installation_complete") == true and instance.get("rigs") != null)
+
+func _publish_prop(id: int, source: Dictionary, instance: Node3D) -> bool:
+	var state: Dictionary = source.get("replicated", {})
+	var fixed: Dictionary = source.get("staticState", source.get("lightState", {}))
+	var pos: Variant = state.get("position", fixed.get("position"))
+	if not pos is Array or pos.size() < 3: return _unplace(id)
+	var kind := int(source.objectType)
+	var point := Vector3(pos[0], pos[1], pos[2])
+	var rotation := Quaternion(NWN_UP, Objects.placement_yaw(state.get("orientation", fixed.get("orientation"))))
+	var uniform_scale := 1.0
+	if kind == 9:
+		var channels := Objects.placeable_visual_channels(state.get("visualTransform"))
+		if not channels.is_empty():
+			# NWN root offset is local to the placement. Its own turns are Z, X, Y.
+			point += rotation * Vector3(channels[6].value, channels[7].value, channels[8].value)
+			rotation *= Quaternion(NWN_UP, deg_to_rad(float(channels[3].value)))
+			rotation *= Quaternion(Vector3(1, 0, 0), deg_to_rad(float(channels[4].value)))
+			rotation *= Quaternion(Vector3(0, 1, 0), deg_to_rad(float(channels[5].value)))
+			uniform_scale = float(channels[0].value)
+	if uniform_scale == 0.0: return _unplace(id)
+	if not _placed.has(id):
+		var resref := str(instance.get_meta(Objects.MODEL_RESREF_META, ""))
+		if resref.is_empty(): return _accept("No appearance model for object " + str(id))
+		if not _accept(ClassDB.class_call_static(BACKEND, &"place", _generation, id, resref, kind)): return false
+		_placed[id] = instance.get_instance_id()
+	return _accept(ClassDB.class_call_static(BACKEND, &"pose", _generation, id,
+		point.x, point.y, point.z, rotation.x, rotation.y, rotation.z, rotation.w, uniform_scale))
+
+func _sync_props(world) -> bool:
+	for id in _prop_dirty:
+		var instance: Variant = world.instances.get(id)
+		if not _admitted(world, id, instance):
+			if not _unplace(id): return false
+			continue
+		if _placed.has(id):
+			if _placed[id] == instance.get_instance_id():
+				if not _prop_dirty[id]: continue
+			elif not _unplace(id): return false
+		if not _publish_prop(id, world.desired[id].object, instance): return false
+		_prop_dirty[id] = false
+	return true
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	_root.transparent_bg = false
+	var world = instance_from_id(_owner_id)
 	_owner_id = 0
+	if is_instance_valid(world) and world.instance_ready.is_connected(_prop_changed):
+		world.instance_ready.disconnect(_prop_changed)
+		world.instance_state_changed.disconnect(_prop_changed)
+		world.instance_removed.disconnect(_prop_removed)
+	_prop_dirty.clear()
+	for id in _placed.keys():
+		if not _unplace(id): break
+	_placed.clear()
 	_generation = -1
 	_frames = 0
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
 
 func _exit_tree() -> void:
 	if not _started: return
+	retire()
 	_root.transparent_bg = false
 	_root.transparent = false
 	_accept(ClassDB.class_call_static(BACKEND, &"shutdown"))
@@ -108,6 +211,7 @@ func _process(_delta: float) -> void:
 				str(tile.model), int(tile.height), int(tile.orientation))): return
 		_next_tile += 1
 		if Time.get_ticks_usec() >= until: return
+	if not _sync_props(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return

@@ -1,0 +1,154 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy;
+using CX.Alloy.Db;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    private static LiveArea CurrentArea(int generation, long id)
+    {
+        RequireOwner();
+        if (_area is not { Ready: true } area || area.Generation != generation)
+            throw new InvalidOperationException($"Object {id} targets an inactive area {generation}.");
+        if ((ulong)id > uint.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(id));
+        return area;
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Place(int generation, long id, byte* resref, int kind)
+    {
+        try
+        {
+            CurrentArea(generation, id).Place((uint)id, Text(resref), kind);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Pose(int generation, long id, double x, double y, double z,
+                           double qx, double qy, double qz, double qw, double scale)
+    {
+        try
+        {
+            CurrentArea(generation, id).Pose((uint)id, new Vector3((float)x, (float)y, (float)z),
+                new Quaternion((float)qx, (float)qy, (float)qz, (float)qw), (float)scale);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Remove(int generation, long id)
+    {
+        try
+        {
+            CurrentArea(generation, id).Remove((uint)id);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    // Only the server ID to Alloy object identity survives publication. The
+    // transform, model, parts, lights and render records live in Alloy itself.
+    private readonly Dictionary<uint, DbId> _props = new();
+    private readonly HashSet<DbId> _unposed = new();
+    internal int PropCount => _props.Count;
+
+    internal void Place(uint id, string resref, int kind)
+    {
+        if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id))
+            throw new InvalidDataException($"Invalid or duplicate placement {id}, type {kind}, model '{resref}'.");
+        if (!_models.TryGetValue(resref, out var model))
+            model = LoadModel(resref.ToLowerInvariant());
+
+        var obj = SceneDb.Objects.Alloc();
+        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate {id} ({resref}).");
+        int o = obj.Index;
+        DbFeed.InitObject(o);
+        SceneDb.ObjKindOf[o] = ObjKind.Model;
+        SceneDb.ObjModel[o] = model;
+        _props.Add(id, obj);
+        _unposed.Add(obj);
+    }
+
+    internal void Pose(uint id, Vector3 position, Quaternion rotation, float scale)
+    {
+        if (!_props.TryGetValue(id, out var obj) || !SceneDb.Objects.Valid(obj))
+            throw new InvalidDataException($"Pose for missing Alloy object {id}.");
+        if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()) ||
+            rotation.LengthSquared() < 1e-8f || !float.IsFinite(scale) || scale <= 0)
+            throw new InvalidDataException($"Invalid world pose for object {id}.");
+        int o = obj.Index;
+        SceneDb.ObjPos[o] = position;
+        SceneDb.ObjRot[o] = Quaternion.Normalize(rotation);
+        SceneDb.ObjScale[o] = scale;
+        if (_unposed.Remove(obj))
+        {
+            var model = SceneDb.ObjModel[o]!;
+            DbScene.JoinNew(Scene, obj);
+            if (!PartTree.Build(obj, model))
+                throw new InvalidOperationException($"Alloy could not build {model.Name} for object {id}.");
+            DbAnim.ObjectCreated(obj);
+        }
+        else SceneDb.Objects.Mark(o, Dirty.Xform);
+        DbAnim.ComposeFor(obj);
+    }
+
+    internal void PrepareProps()
+    {
+        if (_unposed.Count != 0)
+            throw new InvalidOperationException($"Missing initial pose for {_unposed.Count} Alloy objects.");
+    }
+
+    // Diagnostic only. Count actual mesh arena ranges attached to live object
+    // parts, including off-camera geometry. This is not a visibility estimate.
+    internal int ResidentPropParts()
+    {
+        int count = 0;
+        foreach (var obj in _props.Values)
+        {
+            if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene) continue;
+            int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
+            for (int p = first; p < end; p++)
+            {
+                int recipe = SceneDb.PartRecipe[p], slot = SceneDb.PartSlot[p];
+                if (recipe >= 0 && AlloyRenderer.DbSlot(slot) && AlloyRenderer._oDbPart[slot] == p &&
+                    MeshArena.Draw(DrawRecipe.Range(recipe), 0, out _, out _, out int indices, out _) && indices > 0)
+                    count++;
+            }
+        }
+        return count;
+    }
+
+    internal void Remove(uint id)
+    {
+        if (!_props.Remove(id, out var obj) || !SceneDb.Objects.Valid(obj))
+            throw new InvalidDataException($"Removal for missing Alloy object {id}.");
+        FreeProp(obj);
+    }
+
+    private void FreeProp(DbId obj)
+    {
+        if (!_unposed.Remove(obj))
+        {
+            DbScene.ObjectDied(obj);
+            DbAnim.ObjectRetired(obj);
+            PartTree.Free(obj);
+        }
+        SceneDb.ObjModel[obj.Index] = null;
+        SceneDb.Objects.Free(obj);
+    }
+
+    private void ClearProps()
+    {
+        foreach (var obj in _props.Values) FreeProp(obj);
+        _props.Clear();
+    }
+}
