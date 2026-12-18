@@ -144,8 +144,11 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 			window.admission_us.append(renderer.admission_usec)
 			window.actor_us.append(renderer.actor_usec)
 			window.actor_match_us.append(renderer.actor_match_usec)
-			if renderer.counts.has("scenery_misses"):
-				var changes: Dictionary = renderer.counts.scenery_misses
+			if renderer.counts.has("scenery_misses") or renderer.counts.has("prop_update"):
+				var changes: Dictionary = renderer.counts.get("scenery_misses", {})
+				if renderer.counts.has("prop_update"):
+					changes = changes.duplicate()
+					changes["resident"] = renderer.counts.prop_update
 				for stream in changes:
 					var reason := str(stream, "/", changes[stream])
 					if not window.scenery.has(reason):

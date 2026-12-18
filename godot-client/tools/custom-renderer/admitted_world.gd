@@ -5,6 +5,7 @@ signal failed(reason: String)
 
 const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
 const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
+const PropLayout = preload("res://tools/custom-renderer/admitted_props.gd")
 const Palette = preload("res://systems/native_render/native_light_palette.gd")
 const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
@@ -31,6 +32,7 @@ var actor_match_usec := 0
 var _source := Surfaces.new()
 var _terrain_cache := Cache.new()
 var _prop_cache := Cache.new()
+var _prop_layout := PropLayout.new()
 var _actor_cache := Cache.new()
 var _pose_order: Array[MeshInstance3D] = []
 var _actor_batches: Array[Dictionary] = []
@@ -111,6 +113,7 @@ func _clear() -> void:
 	_source = Surfaces.new()
 	_terrain_cache = Cache.new()
 	_prop_cache = Cache.new()
+	_prop_layout = PropLayout.new()
 	_actor_cache = Cache.new()
 	_actor_batches.clear()
 	_excluded.clear()
@@ -422,7 +425,8 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var packet := _source.packet if animated else null
 	var verified := (index == 0 and _source.verified_tiles) or (index == 1 and _source.verified_props)
 	var before_match := Time.get_ticks_usec() if _measure and animated else 0
-	var reuse := cache.materials_match() if verified else cache.matches(nodes, animated, packet)
+	var prop_tints := index == 1 and not _prop_layout.poses.is_empty()
+	var reuse := cache.materials_match(prop_tints) if verified else cache.matches(nodes, animated, packet, prop_tints)
 	if _measure and animated:
 		actor_match_usec = Time.get_ticks_usec() - before_match
 	if reuse:
@@ -443,8 +447,19 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 			update.poses = _animate()
 			updates[index] = update
 			counts.pose_only = not update.has("batches")
+		elif prop_tints and not cache._changed.is_empty():
+			cache.update_tints(_prop_layout.poses)
+			var update := {"poses": _prop_layout.poses.to_byte_array()}
+			if not cache.mode_changes.is_empty():
+				_prop_layout.regroup(cache.modes)
+				cache.draws = _prop_layout.batches.size()
+				update.batches = _prop_layout.batches
+				update.casters = _casters(_prop_layout.batches, _prop_layout.parts, index)
+			updates[index] = update
+			if _measure:
+				counts.prop_update = "regroup" if update.has("batches") else "tint"
 		if not cache._light_changes.is_empty():
-			if not animated:
+			if not updates.has(index):
 				updates[index] = {}
 			updates[index].response = cache.refresh_response()
 		counts.surfaces += cache.surfaces
@@ -544,11 +559,14 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained, refreshed)
 	if trace:
 		profile.materials = Time.get_ticks_usec() - started
-	if animated or cache.native_materials > 0:
+	if index == 1:
+		_prop_layout = PropLayout.new()
+		_prop_layout.capture(nodes, parts, batches, poses, _meshes)
+	if animated or index == 1 or cache.native_materials > 0:
 		var part := 0
 		for batch in batches:
 			for i in batch.count:
-				var opacity := 1.0 - parts[part].transparency if animated else 1.0
+				var opacity := 1.0 - parts[part].transparency if index != 0 else 1.0
 				cache.track_tint(materials[part], (batch.offset + i * batch.stride) * 4 + 12, opacity, batch.mode)
 				part += 1
 	if animated:

@@ -71,10 +71,66 @@ static func run(world, renderer, camera: Camera3D, focus: Vector3) -> String:
 	lighting.focus = focus
 	world.focus_lighting = lighting
 	var error := await _check(lighting, renderer, camera)
+	if error.is_empty():
+		error = await _prop_fades(lighting, renderer, camera)
 	world.focus_lighting = null
 	var cleaned := await _capture(camera)
 	if error.is_empty() and (renderer.counts.shadow_sources != 0 or cleaned.get_data() != original.get_data()):
 		return "Retiring the fixture lights left stale shading"
+	return error
+
+# Three overlapping props share one mesh. The middle prop enters the
+# blended draw between its neighbors, even if its pose row precedes both.
+static func _prop_fades(light: FixtureLighting, renderer, camera: Camera3D) -> String:
+	light.shadows = true
+	light.skip = -1
+	var mesh := SkinCheck._mesh(0.12, false)
+	var objects := []
+	var materials: Array[StandardMaterial3D] = []
+	for i in 3:
+		var actor := SkinCheck.FixtureActor.new()
+		actor.object_id = 90021 + i
+		var part := MeshInstance3D.new()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = [Color(1, 0, 0, 0.3), Color.GREEN, Color(0, 0, 1, 0.6)][i]
+		part.mesh = mesh
+		part.material_override = mat
+		actor.add_child(part)
+		actor.meshes.append(part)
+		SkinCheck._admit(light.world, actor, camera.get_camera_transform().translated_local(Vector3(0, 0, -1)))
+		light.world.desired[actor.object_id].object.objectType = 9.0
+		objects.append(actor)
+		materials.append(mat)
+	var prior := await _capture(camera)
+	var error := ""
+	for i in 5:
+		var layout = renderer._prop_layout
+		var faces: int = renderer.static_faces
+		match i:
+			0: materials[1].albedo_color = Color.YELLOW
+			1: materials[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			2: materials[1].albedo_color = Color(0, 1, 0, 0.4)
+			3:
+				materials[1].albedo_color = Color.GREEN
+				materials[1].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			4: materials[1].transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		var incremental := await _capture(camera)
+		var expected := 0 if i == 0 or i == 2 else 24
+		if renderer._prop_layout != layout or renderer.static_faces != faces + expected:
+			error = "Prop fade %d replaced layout or refreshed %d shadow faces, expected %d" % [i, renderer.static_faces - faces, expected]
+			break
+		if (i == 0 or i == 2) and incremental.get_data() == prior.get_data():
+			error = "Prop fade %d did not affect any visible pixels" % i
+			break
+		renderer._prop_cache._valid = false
+		var cold := await _capture(camera)
+		if renderer._prop_layout == layout or cold.get_data() != incremental.get_data():
+			error = "Prop fade %d diverged from a full redraw" % i
+			break
+		prior = cold
+	for actor in objects:
+		SkinCheck._remove(light.world, actor)
+	await _capture(camera)
 	return error
 
 static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> String:

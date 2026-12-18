@@ -88,7 +88,7 @@ var miss := ""
 var modes := PackedInt32Array()
 var mode_changes := PackedInt32Array()
 
-func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> bool:
+func matches(nodes: Array[MeshInstance3D], animated := false, packet = null, prop_tints := false) -> bool:
 	miss = "membership"
 	if not _valid or _parts.size() != nodes.size() or (packet != null and packet.membership_changed):
 		return false
@@ -123,9 +123,9 @@ func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> 
 				if node.get_active_material(j) != part.materials[j]:
 					miss = "override"
 					return false
-	return materials_match(animated)
+	return materials_match(animated or prop_tints)
 
-func materials_match(animated := false) -> bool:
+func materials_match(can_tint := false) -> bool:
 	_changed.clear()
 	_light_changes.clear()
 	mode_changes.clear()
@@ -159,10 +159,10 @@ func materials_match(animated := false) -> bool:
 			transparency = surface.material.get("transparency")
 			texture = surface.material.get("albedo_texture")
 		if color != surface.color or transparency != surface.transparency:
-			if not animated or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
+			if not can_tint or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
 					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
 				miss = "color_or_blend"
-				if not animated:
+				if not can_tint:
 					miss = "blend" if transparency != surface.transparency else "tint"
 				return false
 			surface.color = color
@@ -223,6 +223,7 @@ func update_tints(poses: PackedFloat32Array) -> int:
 		var color := surface.color
 		for i in surface.used:
 			var row := surface.offsets[i]
+			var old_alpha := poses[row + 3]
 			poses[row] = color.r
 			poses[row + 1] = color.g
 			poses[row + 2] = color.b
@@ -231,7 +232,8 @@ func update_tints(poses: PackedFloat32Array) -> int:
 			var mode := 2 if surface.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR else 0
 			if surface.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or color.a * surface.opacity[i] < 1.0:
 				mode = 1
-			if modes[index] != mode:
+			# Cutout coverage also depends on alpha within an unchanged mode.
+			if modes[index] != mode or (mode == 2 and old_alpha != poses[row + 3]):
 				modes[index] = mode
 				mode_changes.append(index)
 	return _changed.size()
