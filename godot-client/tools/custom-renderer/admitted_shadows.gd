@@ -50,6 +50,8 @@ var actors := Depth.new()
 var _occupied := 0
 var _culling := true
 var _poses := PackedByteArray()
+var _views: Array[PackedByteArray] = []
+var matrix_builds := 0
 
 func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layout: int) -> String:
 	var source := RDShaderSource.new()
@@ -64,6 +66,7 @@ func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layo
 	if not depth.is_valid() or not scenery.setup(rd, own, shader, depth, layout, 512, 24, 4) \
 			or not actors.setup(rd, own, shader, depth, layout, 256, 24, 5):
 		return "Cannot create split point shadow maps"
+	_views.resize(Slots.CAPACITY * 6)
 	return solid.setup(rd, own, actors.framebuffers[0])
 
 func _matrix(slot: int, face: int) -> PackedByteArray:
@@ -131,7 +134,13 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 			var moving: bool = refresh or (movers_changed and (not lists[face].is_empty() or (_occupied & bit) != 0))
 			if not fixed and not moving:
 				continue
-			var params := _matrix(slot, face)
+			# Slot acquisition, position and radius are the only inputs
+			# that can change the first 64 bytes. The batch suffix is
+			# per-draw scratch, written on this same render thread.
+			if refresh:
+				_views[layer] = _matrix(slot, face)
+				matrix_builds += 1
+			var params := _views[layer]
 			if fixed:
 				static_draws += int(draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
 					[streams[0].commands.shadow.get(0), streams[1].commands.shadow.get(0)]))

@@ -14,6 +14,7 @@ class FixtureLighting:
 	var shadows := false
 	var skip := -1
 	var shift := Vector3.ZERO
+	var radius := 9.0
 
 	func custom_world_lighting() -> PackedByteArray:
 		# Same 48-byte header and lamp records as FocusLighting. Toggling
@@ -24,7 +25,7 @@ class FixtureLighting:
 			var p: Vector3 = focus + OFFSETS[lamp]
 			if lamp == 0:
 				p += shift
-			rows.append_array(PackedFloat32Array([p.x, p.y, p.z, 9, 0.65, 0.53, 0.42, 0, 1, 2, 0, 0]))
+			rows.append_array(PackedFloat32Array([p.x, p.y, p.z, radius if lamp == 0 else 9.0, 0.65, 0.53, 0.42, 0, 1, 2, 0, 0]))
 		var bytes := rows.to_byte_array()
 		if shadows:
 			for i in order.size():
@@ -33,6 +34,20 @@ class FixtureLighting:
 				# Distinct 64-bit identities with the same low word.
 				bytes.encode_u64(48 * (i + 1) + 40, ((order[i] + 1) << 32) | 81)
 		return bytes
+
+# Sample only on the owning thread and return a value snapshot.
+class CacheProbe:
+	signal measured(counts: Vector3i)
+
+	func read(owner) -> void:
+		var shadows = owner._shadows
+		call_deferred(&"emit_signal", &"measured", Vector3i(shadows.matrix_builds,
+			shadows.solid.span_uploads, shadows.solid.span_reuses))
+
+static func _cache_counts(renderer) -> Vector3i:
+	var probe := CacheProbe.new()
+	RenderingServer.call_on_render_thread(probe.read.bind(renderer._pass))
+	return await probe.measured
 
 static func _capture(camera: Camera3D) -> Image:
 	# Let both the render queue and deferred face counters settle.
@@ -65,6 +80,7 @@ static func run(world, renderer, camera: Camera3D, focus: Vector3) -> String:
 static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> String:
 	var lit := await _capture(camera)
 	var start: int = renderer.static_faces
+	var cold := await _cache_counts(renderer)
 	lighting.shadows = true
 	var shadowed := await _capture(camera)
 	var resident: int = renderer.static_faces
@@ -111,6 +127,16 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 	resident += 12
 	if renderer.static_faces != resident or shifted.get_data() == shadowed.get_data() or reset.get_data() != shadowed.get_data():
 		return "Moving one lamp failed to refresh only that lamp in both directions"
+
+	lighting.radius = 6.0
+	var shortened := await _capture(camera)
+	lighting.radius = 9.0
+	var restored_range := await _capture(camera)
+	resident += 12
+	var warm := await _cache_counts(renderer)
+	if renderer.static_faces != resident or warm.x - cold.x != resident - start \
+			or shortened.get_data() == shadowed.get_data() or restored_range.get_data() != shadowed.get_data():
+		return "Point shadow projection cache failed lamp invalidation or range restoration"
 
 	# Reuse the synthetic rigid actor, leaving real terrain and props untouched.
 	var actor := SkinCheck.FixtureActor.new()
@@ -196,20 +222,37 @@ static func _solid(lighting: FixtureLighting, renderer, camera: Camera3D, origin
 	SkinCheck._admit(lighting.world, actor, Transform3D(Basis.IDENTITY, lighting.focus + Vector3(0, 1, 1)))
 	var batched := await _capture(camera)
 	var draws: int = renderer.shadow_draws.y - start
+	# Move the middle part within the other two parts' unchanged AABB.
+	# The visible span list is identical but the depth image must update.
+	var baseline := await _cache_counts(renderer)
+	var home: Vector3 = actor.meshes[1].position
+	actor.meshes[1].position = home + Vector3.RIGHT * 0.25
+	var translated := await _capture(camera)
+	actor.meshes[1].position = home
+	var returned := await _capture(camera)
+	var retained := await _cache_counts(renderer)
 	start = renderer.shadow_draws.y
 	renderer.batch_actor_shadows = false
 	var control := await _capture(camera)
 	var individual: int = renderer.shadow_draws.y - start
-	actor.meshes[1].position.y += 0.75
+	actor.meshes[1].position = home + Vector3.RIGHT * 0.25
+	var reference := await _capture(camera)
+	actor.meshes[1].position = home + Vector3.UP * 0.75
 	actor.meshes[2].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var moved := await _capture(camera)
 	renderer.batch_actor_shadows = true
 	var regrouped := await _capture(camera)
+	var changed := await _cache_counts(renderer)
 	for node in actor.meshes:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var disabled := await _capture(camera)
 	SkinCheck._remove(lighting.world, actor)
 	var cleared := await _capture(camera)
+	if retained - baseline != Vector3i(0, 0, 2) or changed.x != baseline.x or changed.y != baseline.y + 1:
+		return "Unexpected matrix builds, span uploads or span reuses • %s / %s / %s" % [baseline, retained, changed]
+	if translated.get_data() == batched.get_data() or translated.get_data() != reference.get_data() \
+			or returned.get_data() != batched.get_data():
+		return "Retained solid spans failed moving or restored pose comparison"
 	if draws <= 0 or individual <= draws or batched.get_data() != control.get_data() or moved.get_data() != regrouped.get_data():
 		return "Grouped actor depth differs from the individual draws (%d vs %d)" % [draws, individual]
 	if moved.get_data() == control.get_data() or _darkened(disabled, regrouped) == 0 or cleared.get_data() != original.get_data():

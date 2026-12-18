@@ -63,6 +63,9 @@ var _visible := Storage.new()
 var _ranges := {}
 var _bytes := PackedByteArray()
 var _spans := PackedInt32Array()
+var _published := PackedInt32Array()
+var span_uploads := 0
+var span_reuses := 0
 
 func setup(rd: RenderingDevice, own: Callable, target: RID) -> String:
 	_rd = rd
@@ -129,9 +132,18 @@ func gather(groups: Array) -> Vector2i:
 func publish() -> bool:
 	if _spans.is_empty():
 		return true
-	var ok := _visible.upload(_rd, _shader, 2, _spans.to_byte_array())
-	_spans.clear()
-	return ok
+	# Mesh ranges and pose addresses can remain identical across
+	# animation. The poses and per-face offsets are still current.
+	if _spans == _published:
+		span_reuses += 1
+		_spans.clear()
+		return true
+	if not _visible.upload(_rd, _shader, 2, _spans.to_byte_array()):
+		return false
+	span_uploads += 1
+	_published = _spans
+	_spans = PackedInt32Array()
+	return true
 
 func draw(draw_list: int, params: PackedByteArray, poses: RID, span: Vector2i) -> void:
 	params.encode_u32(64, span.x)
@@ -145,3 +157,5 @@ func draw(draw_list: int, params: PackedByteArray, poses: RID, span: Vector2i) -
 func release() -> void:
 	_geometry.release(_rd)
 	_visible.release(_rd)
+	_published.clear()
+	_spans.clear()
