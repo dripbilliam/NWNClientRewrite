@@ -6,6 +6,24 @@ const Actor = preload("res://systems/native_render/actor_instance.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 
+# These captures use only the reference camera's ambient color and the
+# fixture sun. The production lighting packet expects linear RGB energies.
+class InstalledLighting extends RefCounted:
+	var world: Node3D
+	var closed := false
+	var _packet: PackedByteArray
+
+	func _init(owner: Node3D, env: Environment, sun: DirectionalLight3D) -> void:
+		world = owner
+		var ambient := env.ambient_light_color.srgb_to_linear() * env.ambient_light_energy
+		var diffuse := sun.light_color.srgb_to_linear() * sun.light_energy
+		var direction := sun.global_basis.z.normalized()
+		_packet = PackedFloat32Array([ambient.r, ambient.g, ambient.b, 1,
+			diffuse.r, diffuse.g, diffuse.b, 0, direction.x, direction.y, direction.z, 0]).to_byte_array()
+
+	func custom_world_lighting() -> PackedByteArray:
+		return _packet
+
 static func run(world, renderer, camera: Camera3D, catalog, pool, png: String) -> String:
 	var service := Assets.new()
 	world.add_child(service)
@@ -14,6 +32,9 @@ static func run(world, renderer, camera: Camera3D, catalog, pool, png: String) -
 	var received := {}
 	service.completed.connect(func(id, value): received[id] = value)
 	var saved := camera.global_transform
+	var previous = world.focus_lighting
+	if renderer != null:
+		world.focus_lighting = InstalledLighting.new(world, camera.environment, world.sunlight)
 	var reason := ""
 	for name in ["t_door01", "gi_armor01"]:
 		var ticket := service.request(name, 2002, "actor-model", {"relevant_tracks": true})
@@ -29,6 +50,7 @@ static func run(world, renderer, camera: Camera3D, catalog, pool, png: String) -
 			break
 	service.close()
 	service.free()
+	world.focus_lighting = previous
 	camera.global_transform = saved
 	await SkinCheck._capture(camera)
 	return reason

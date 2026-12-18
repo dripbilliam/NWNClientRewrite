@@ -8,6 +8,7 @@ const TerrainPoints = preload("res://tools/custom-renderer/terrain_points.gd")
 
 var stream := AreaStream.new()
 var camera := Camera3D.new()
+var sunlight: DirectionalLight3D
 var surfaces := 0
 var triangles := 0
 var lamps: Array[OmniLight3D] = []
@@ -72,15 +73,15 @@ func load_terrain(catalog, area: String, pool, tile_count: int, background: Colo
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	add_child(camera)
 	camera.make_current()
-	var light := DirectionalLight3D.new()
-	light.shadow_enabled = false
-	light.light_energy = 0.75
-	add_child(light)
-	light.look_at(-to_sun, Vector3.UP)
+	sunlight = DirectionalLight3D.new()
+	sunlight.shadow_enabled = false
+	sunlight.light_energy = 0.75
+	add_child(sunlight)
+	sunlight.look_at(-to_sun, Vector3.UP)
 	if points != null:
 		# Approximate the darker ambient and directional fill in the point pass.
 		env.ambient_light_energy *= 0.15
-		light.light_energy *= 0.15
+		sunlight.light_energy *= 0.15
 		for p in points.positions:
 			var lamp := OmniLight3D.new()
 			lamp.position = p
