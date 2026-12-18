@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
+const {resolveNativeRenderConfiguration}=require('./native-render-configuration.cjs');
 
 test('custom renderer is an explicit bare switch with the ordinary gameplay runtime',()=>{
  const base=['--local-only','--server=127.0.0.1:5123'];
@@ -42,6 +43,22 @@ function denseArgs(argv){
 
 const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=dense-comparison'];
 const trial=[...normal,'--dense-renderer-trial'];
+test('the four-shadow comparison preserves the ordinary runtime and explicitly overrides the light budget',()=>{
+ for(const renderer of [[],['--custom-renderer']]){
+  const args=[...trial,...renderer,'--native-shadow-lights=4'];
+  const runtime=resolvePerformanceOptions(args);
+  assert.equal(runtime.runtime,'verified-native');
+  assert.equal(runtime.renderCore.typed,true);
+  assert.equal(runtime.requested['light-input-registry'].value,'builtin');
+  assert.deepEqual(runtime.engineArguments,['--render-thread','separate']);
+  const config=resolveNativeRenderConfiguration({arg:name=>args.find(v=>v.startsWith('--'+name+'='))?.split('=')[1]});
+  assert.equal(config.summary.point_shadow_lights,4);
+  assert.deepEqual(config.arguments.filter(v=>v.startsWith('--native-shadow-lights=')),['--native-shadow-lights=4']);
+ }
+ const ordinary=resolveNativeRenderConfiguration();
+ assert.equal(ordinary.summary.point_shadow_lights,1);
+ assert.ok(!ordinary.arguments.some(v=>v.startsWith('--native-shadow-lights=')));
+});
 test('DensePerf keeps ordinary performance defaults and an independent renderer choice',()=>{
  assert.deepEqual(resolvePerformanceOptions(trial),resolvePerformanceOptions(normal));
  assert.deepEqual(denseArgs(normal),[]);
@@ -80,6 +97,57 @@ function completeTrial(custom=true){
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
   dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
 }
+function measuredTrial(custom, matchedFrames=120, mean=15){
+ const denseRendererCheck=completeTrial(custom).dense_renderer_check;
+ const first=denseRendererCheck.visits[0];
+ Object.assign(first,{width:1280,height:800,vsync:0,max_fps:160,focused:false,
+  shadow_budget:{active:4,selected:Array.from({length:4},()=>({visible:true,admitted:true,shadow_enabled:true}))}});
+ const times=(frames,value)=>{
+  const row={frames,viewport_cpu_samples:frames,viewport_gpu_samples:frames,world_samples:frames};
+  for(const key of ['wall','viewport_cpu','viewport_gpu','prepare','admission','actor','actor_match','world_cpu','world_gpu'])
+   row[key+'_ms']={mean:value,p95:value+2,p99:value+10};
+  return row;
+ };
+ for(const phase of [first,first.walk,first.orbit,first.busy]){
+  const group={instances:128,emitters:336,admitted_lights:32,shadows:4};
+  const loads=matchedFrames===120?[{...group,frames:120}]:[
+   {...group,...times(matchedFrames,mean+1)},{...group,instances:127,...times(120-matchedFrames,mean-1)}];
+  Object.assign(phase,times(120,mean),{shadow_min:4,shadow_max:4,loads});
+ }
+ return {success:true,nativeExit:0,denseRendererCheck,renderConfiguration:{maximum_lights:32,point_shadow_lights:4},
+  performanceConfiguration:{runtime:'verified-native',renderThread:'separate'}};
+}
+
+test('comparison reports full and matched medians without substituting smaller populations',()=>{
+ const {readRun,compare}=require('./custom-renderer/compare_dense.cjs');
+ const result=compare([readRun(measuredTrial(true,60,13),'a'),readRun(measuredTrial(true,120,18),'b'),
+  readRun(measuredTrial(true,59,22),'c'),readRun(measuredTrial(false,25,10),'d')]);
+ const {custom,godot}=result.byRenderer;
+ assert.equal(custom.walk.included,2);
+ assert.equal(custom.walk.runs,3);
+ assert.equal(custom.walk.full.wall_ms.mean,18);
+ assert.deepEqual(custom.walk.matched.wall_ms,{mean:16,p95:18,p99:26});
+ assert.equal(godot.walk.matched,null);
+ assert.equal(godot.walk.full.wall_ms.mean,10);
+ assert.equal(result.samples[2].phases.walk.included,false);
+});
+
+test('comparison rejects crashes, missing samples, changed budgets and unmatched settings',()=>{
+ const {readRun,compare}=require('./custom-renderer/compare_dense.cjs');
+ for(const change of [h=>h.success=false,h=>h.nativeExit=1,h=>h.denseRendererCheck.visits[0].walk.world_samples--,
+  h=>h.denseRendererCheck.visits[0].busy.shadow_min=3,h=>h.denseRendererCheck.visits[0].orbit.loads[0].frames--,
+  h=>h.denseRendererCheck.visits[0].viewport_cpu_samples--]){
+  const h=measuredTrial(true);change(h);
+  assert.throws(()=>readRun(h,'invalid'));
+ }
+ const custom=readRun(measuredTrial(true),'custom');
+ const other=measuredTrial(false);
+ other.denseRendererCheck.visits[0].width=960;
+ assert.throws(()=>compare([custom,readRun(other,'other')]),/Different client settings/);
+ assert.throws(()=>compare([custom,custom]),/distinct/);
+ assert.throws(()=>compare([custom,readRun(measuredTrial(true),'second')]),/Both custom and Godot/);
+});
+
 function finishTrial(value,{enabled=true,custom=true,...prior}={}){
  const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
  const guard=host.slice(host.indexOf('async function finish(')).match(/  if\(denseRendererTrial\)\{[\s\S]*?\n  \}/);
