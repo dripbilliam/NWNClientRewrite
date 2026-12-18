@@ -1,0 +1,135 @@
+extends RefCounted
+## The custom render thread owns both arrays. Slots belong to lights within
+## one scene generation. The camera never participates in shadow invalidation.
+const Slots = preload("res://tools/custom-renderer/shadow_slots.gd")
+const Depth = preload("res://tools/custom-renderer/terrain_depth.gd")
+const Points = preload("res://tools/custom-renderer/terrain_points.gd")
+const FRAGMENT := """#version 450
+layout(set=0,binding=0) uniform sampler2D albedo;
+layout(location=0) in vec2 texcoord;
+layout(location=1) in vec4 tint;
+layout(location=2) flat in uint alpha_mode;
+void main() {
+    if (alpha_mode == 2u && texture(albedo, texcoord).a * tint.a <= 0.2) discard;
+}
+"""
+const SAMPLE := """
+layout(set=4,binding=0) uniform sampler2DArrayShadow static_depth;
+layout(set=5,binding=0) uniform sampler2DArrayShadow moving_depth;
+float visibility(uint slot, vec3 v, float radius, float cosine) {
+    if (slot == 0u) return 1.0;
+    vec3 a = abs(v);
+    float z = max(max(a.x, a.y), a.z);
+    float near_z = min(0.08, 0.01 * radius);
+    if (z <= near_z) return 1.0;
+    int face;
+    vec2 xy;
+    if (z == a.x) {
+        face = v.x > 0.0 ? 0 : 1;
+        xy = vec2(-sign(v.x) * v.z, v.y);
+    } else if (z == a.y) {
+        face = v.y > 0.0 ? 2 : 3;
+        xy = vec2(v.x, -sign(v.y) * v.z);
+    } else {
+        face = v.z > 0.0 ? 4 : 5;
+        xy = vec2(sign(v.z) * v.x, v.y);
+    }
+    float texel = 2.0 * z / float(textureSize(moving_depth, 0).x);
+    float depth = max(near_z, z - texel * mix(2.5, 0.45, clamp(cosine, 0.0, 1.0)));
+    float reference = radius * (depth - near_z) / ((radius - near_z) * depth);
+    vec4 uv = vec4(0.5 + 0.5 * xy / z, float(6 * (int(slot) - 1) + face), reference);
+    return min(texture(static_depth, uv), texture(moving_depth, uv));
+}
+"""
+
+var slots := Slots.new()
+var scenery := Depth.new()
+var actors := Depth.new()
+var _occupied := 0
+var _poses := PackedByteArray()
+
+func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layout: int) -> String:
+	var source := RDShaderSource.new()
+	source.source_vertex = vertex
+	source.source_fragment = FRAGMENT
+	var code := rd.shader_compile_spirv_from_source(source)
+	for stage in [RenderingDevice.SHADER_STAGE_VERTEX, RenderingDevice.SHADER_STAGE_FRAGMENT]:
+		var error := code.get_stage_compile_error(stage)
+		if not error.is_empty():
+			return error
+	var depth: RID = own.call(rd.shader_create_from_spirv(code))
+	if not depth.is_valid() or not scenery.setup(rd, own, shader, depth, layout, 512, 24, 4) \
+			or not actors.setup(rd, own, shader, depth, layout, 256, 24, 5):
+		return "Cannot create split point shadow maps"
+	return ""
+
+func _matrix(slot: int, face: int) -> PackedByteArray:
+	var right: Vector3 = Points.RIGHT[face]
+	var down: Vector3 = Points.DOWN[face]
+	var camera := Transform3D(Basis(right, -down, -right.cross(down)), slots.positions[slot])
+	var radius := slots.radii[slot]
+	var clip := Projection.create_perspective(90, 1, minf(0.08, radius * 0.01), radius) * Projection(camera.inverse())
+	var params := PackedFloat32Array()
+	for column in [clip.x, clip.y, clip.z, clip.w]:
+		params.append_array(PackedFloat32Array([column.x, column.y, column.z, column.w]))
+	params.resize(20)
+	return params.to_byte_array()
+
+# Test a rigid actor's current bounds, including equipment, against each
+# projection. Never reject a skinned actor using its bind-pose bounds.
+func _lists(slot: int, bounds: Dictionary, casters: Dictionary) -> Array:
+	var lists := [[], [], [], [], [], []]
+	var origin := slots.positions[slot]
+	var radius := slots.radii[slot]
+	for owner in casters:
+		if not bounds.has(owner):
+			for list in lists:
+				list.append(casters[owner])
+			continue
+		var box: AABB = bounds[owner]
+		if origin.distance_squared_to(origin.clamp(box.position, box.end)) > radius * radius:
+			continue
+		var v := box.get_center() - origin
+		var h := box.size * 0.5
+		var side := v.abs() - h
+		for axis in 3:
+			var edge := maxf(0, maxf(side[(axis + 1) % 3], side[(axis + 2) % 3])) - 0.001
+			if v[axis] + h[axis] >= edge:
+				lists[axis * 2].append(casters[owner])
+			if h[axis] - v[axis] >= edge:
+				lists[axis * 2 + 1].append(casters[owner])
+	return lists
+
+func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Callable) -> void:
+	var static_changed: bool = frame.updates.has(0) or frame.updates.has(1)
+	var movers_changed := false
+	if frame.updates.has(2):
+		var update: Dictionary = frame.updates[2]
+		movers_changed = update.has("casters") or update.poses != _poses
+		_poses = update.poses
+	var static_faces := 0
+	var actor_faces := 0
+	for slot: int in selection.active:
+		var refresh: bool = (selection.dirty & (1 << slot)) != 0
+		if not refresh and not static_changed and not movers_changed:
+			continue
+		var lists := _lists(slot, frame.bounds, streams[2].casters) if refresh or movers_changed else []
+		for face in 6:
+			var layer := slot * 6 + face
+			var bit := 1 << layer
+			var fixed: bool = refresh or static_changed
+			var moving: bool = refresh or (movers_changed and (not lists[face].is_empty() or (_occupied & bit) != 0))
+			if not fixed and not moving:
+				continue
+			var params := _matrix(slot, face)
+			if fixed:
+				draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
+					[streams[0].casters.get(0, []), streams[1].casters.get(0, [])])
+				static_faces += 1
+			if moving:
+				# Clear previously occupied slices even after the last caster left.
+				draw.call(actors.framebuffers[layer], actors.pipeline, params, lists[face])
+				_occupied = (_occupied & ~bit) if lists[face].is_empty() else (_occupied | bit)
+				actor_faces += 1
+	if static_faces or actor_faces:
+		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes)

@@ -6,6 +6,7 @@ const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Placeables = preload("res://tools/custom-renderer/offline_placeables.gd")
 const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
+const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 
 class FixtureWorld:
 	extends "res://tools/custom-renderer/client_terrain.gd"
@@ -19,6 +20,7 @@ class FixtureWorld:
 	var desired := {}
 	var installed := {}
 	var hidden := {}
+	var focus_lighting
 
 	func admit(props: Placeables) -> void:
 		for object in props.objects:
@@ -107,6 +109,8 @@ func _run() -> void:
 		_fail(error)
 		return
 	error = await SkinCheck.run(world, renderer, camera)
+	if error.is_empty():
+		error = await ShadowCheck.run(world, renderer, camera, focus)
 	if not error.is_empty():
 		_fail(error)
 		return
@@ -214,7 +218,7 @@ func _run() -> void:
 		_fail("Material failure did not stop custom rendering safely • " + rejection)
 		return
 	print("Admitted world OK • ", area, " • ", tested.keys(),
-		" • skin pose, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
+		" • skin pose, tint, culling, split shadows, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
 	quit()
 
 func _on_failure(message: String) -> void:

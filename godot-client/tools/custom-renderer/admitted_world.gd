@@ -27,6 +27,9 @@ var actor_rebuilds := 0
 var visibility_updates := 0
 var rebuild_reasons := {}
 var tint_updates := 0
+var static_faces := 0
+var actor_faces := 0
+var lamp_changes := Vector3i.ZERO
 var _poses := PackedFloat32Array()
 
 class Group:
@@ -56,7 +59,7 @@ func _ready() -> void:
 	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	image.fill(Color.WHITE)
 	_white = ImageTexture.create_from_image(image)
-	print("Custom world • terrain, placeables and actors • area and local light • no effects or shadows yet")
+	print("Custom world • terrain, placeables and actors • area and local light • split point shadows")
 	RenderingServer.frame_pre_draw.connect(_submit)
 	if not GDExtensionManager.is_extension_loaded(Surfaces.READER):
 		GDExtensionManager.load_extension(Surfaces.READER)
@@ -87,6 +90,9 @@ func _clear() -> void:
 	visibility_updates = 0
 	rebuild_reasons.clear()
 	tint_updates = 0
+	static_faces = 0
+	actor_faces = 0
+	lamp_changes = Vector3i.ZERO
 	_pose_order.clear()
 	_poses.clear()
 	_uploads = {}
@@ -195,7 +201,7 @@ func _submit() -> void:
 	var focus = world.get("focus_lighting")
 	var lights := PackedByteArray()
 	if is_instance_valid(focus) and not focus.closed and focus.world == world:
-		lights = focus.cx_particle_lighting()
+		lights = focus.custom_world_lighting()
 	if lights.is_empty():
 		lights.resize(48)
 	if lights.size() < 48 or lights.size() % 48 != 0 or lights.decode_float(44) != float(lights.size() / 48 - 1):
@@ -204,6 +210,8 @@ func _submit() -> void:
 	counts.lights = lights.size() / 48 - 1
 	counts.shadow_sources = int(lights.decode_float(28))
 	frame.lights = lights
+	frame.bounds = _source.actor_bounds
+	frame.report_faces = _report_faces.bind(_pass)
 	if _measure:
 		sample_id += 1
 		frame.tag = sample_id
@@ -211,6 +219,12 @@ func _submit() -> void:
 	_uploads = {}
 	prepare_usec = Time.get_ticks_usec() - started
 	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
+
+func _report_faces(scenery: int, movers: int, changes: Vector3i, sender: WorldPass) -> void:
+	if sender == _pass and is_inside_tree():
+		static_faces += scenery
+		actor_faces += movers
+		lamp_changes += changes
 
 func _receive(tag: int, cpu_usec: int, gpu_usec: int, sender: WorldPass) -> void:
 	if sender == _pass and is_inside_tree():
@@ -256,10 +270,6 @@ func _visible_batches() -> Array[Dictionary]:
 func _animate() -> PackedByteArray:
 	var i := 0
 	for node in _pose_order:
-		if _excluded.has(node):
-			# Bounds culling applies only to rigid parts, with no palette rows.
-			i += 16
-			continue
 		var pose := node.global_transform
 		var b := pose.basis
 		var p := pose.origin
@@ -294,6 +304,8 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		if animated:
 			var update := {}
 			tint_updates += cache.update_tints(_poses)
+			if cache.mode_changed:
+				update.casters = _casters(_actor_batches, _pose_order, index)
 			if _excluded != _source.outside or cache.mode_changed:
 				visibility_updates += 1
 				update.batches = _visible_batches()
@@ -316,6 +328,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var poses := PackedFloat32Array()
 	var surfaces := 0
 	var batches: Array[Dictionary] = []
+	var parts: Array[MeshInstance3D] = []
 	var materials: Array[Material] = []
 	# Opaque and cutout surfaces establish depth before water and other blends.
 	for mode in [0, 2, 1]:
@@ -328,12 +341,13 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances})
 				surfaces += instances
 				poses.append_array(group.poses)
+				parts.append_array(group.parts)
 				if animated:
-					_pose_order.append_array(group.parts)
 					materials.append_array(group.materials)
 		groups.clear()
 	if animated:
 		_poses = poses
+		_pose_order = parts
 		_actor_batches = batches
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
 	if animated:
@@ -346,7 +360,38 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		surfaces = _actor_cache.surfaces
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
-	updates[index] = {"batches": batches, "poses": poses.to_byte_array()}
+	updates[index] = {"batches": batches, "poses": poses.to_byte_array(),
+		"casters": _casters(_actor_batches if animated else batches, parts, index)}
+
+# Keep color culling out of the lamp view. Each run references the same
+# instance/skin rows and mesh buffers as the corresponding color draw.
+func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: int) -> Dictionary:
+	var by_owner := {}
+	var part := 0
+	for batch in batches:
+		var run := {}
+		var previous := -1
+		for i in batch.count:
+			var node := parts[part]
+			var mode: int = _actor_cache.modes[part] if stream == 2 else batch.mode
+			part += 1
+			if mode == 1 or node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				previous = -1
+				continue
+			var owner: int = _source.owners[node] if stream == 2 else 0
+			if previous == owner and run.mode == mode:
+				run.count += 1
+				continue
+			run = batch.duplicate()
+			run.offset += i * batch.stride
+			run.count = 1
+			run.mode = mode
+			run.stream = stream
+			if not by_owner.has(owner):
+				by_owner[owner] = []
+			by_owner[owner].append(run)
+			previous = owner
+	return by_owner
 
 func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 	var mesh := node.mesh as ArrayMesh
@@ -417,8 +462,8 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 		if not groups[id].has(texture):
 			groups[id][texture] = Group.new()
 		var group: Group = groups[id][texture]
+		group.parts.append(node)
 		if animated:
-			group.parts.append(node)
 			group.materials.append(mat)
 		group.poses.append_array(PackedFloat32Array([
 			b.x.x, b.y.x, b.z.x, p.x, b.x.y, b.y.y, b.z.y, p.y, b.x.z, b.y.z, b.z.z, p.z,

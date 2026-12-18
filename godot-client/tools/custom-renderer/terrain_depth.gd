@@ -5,7 +5,7 @@ var pipeline: RID
 var binding: RID
 
 func setup(rd: RenderingDevice, own: Callable, scene_shader: RID, depth_shader: RID,
-		layout: int, resolution: int, layers: int) -> bool:
+		layout: int, resolution: int, layers: int, set_index := 2) -> bool:
 	if resolution <= 0 or layers <= 0 or not framebuffers.is_empty():
 		return false
 	var format := RDTextureFormat.new()
@@ -51,5 +51,5 @@ func setup(rd: RenderingDevice, own: Callable, scene_shader: RID, depth_shader: 
 	texture.binding = 0
 	texture.add_id(sampler)
 	texture.add_id(depth)
-	binding = own.call(rd.uniform_set_create([texture], scene_shader, 2))
+	binding = own.call(rd.uniform_set_create([texture], scene_shader, set_index))
 	return binding.is_valid()

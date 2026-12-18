@@ -18,13 +18,41 @@ Start the local DensePerf server on port 5123 first. The following two commands 
 
 ```powershell
 $join = '.\godot-client\join-native.ps1'
-& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -CustomRenderer -Run ('dense-custom-' + [guid]::NewGuid().ToString('N'))
-& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -Run ('dense-godot-' + [guid]::NewGuid().ToString('N'))
+& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -ShadowLights 4 -CustomRenderer -Run ('dense-custom-' + [guid]::NewGuid().ToString('N'))
+& $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -ShadowLights 4 -Run ('dense-godot-' + [guid]::NewGuid().ToString('N'))
 ```
 
 The first visit samples 120 frames after loading, clicks the ground, checks server and displayed displacement, then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
+
+## December 18 live split point shadows
+
+The custom renderer uses the same ordered focus-light data as the particle renderer. In both startup modes during these captures, all four selected OmniLight3D nodes were visible, admitted and shadow-enabled, yet their base RIDs were zero. The particle packet omits zero RIDs. The custom packet now carries the light node's instance ID in those last eight bytes. The particle packet still uses its original RID convention. Both use the same radiance, attenuation, visibility and fade logic.
+
+The split comes from studying `references/cx/managed/Alloy/Pass/CasterPass.Cube.cs`, `CasterPass.List.cs` and `Shaders/cx_localshadow.glsl`. The custom world owns four stable light slots. Lamp order alone cannot invalidate a slot. Each lamp has six 512×512 D32 scenery faces and six 256×256 actor faces (30 MiB total across four lamps). The receiver takes the lesser of both comparison results. The two passes share the color pass's geometry, transforms and skinning. Rigid bounds include equipment. Skinned actors are conservatively submitted to all faces. A change to one lamp's origin, range or owner refreshes that slot. A change to the terrain or prop stream refreshes all active scenery slots. Moving actors redraw occupied actor faces, including faces that need clearing. There is no one-frame visibility grace period.
+
+Both admitted fixtures require all four shadow contributions to be visible independently, changing only the shadow flag while holding radiance constant. They verify 24 new scenery faces on first use, zero additional faces for a camera move or light reordering, and six for one reactivated lamp. The actor test changes only its casting flag to isolate shadow pixels, moves it, hides it, reveals it, then requires byte-for-byte restoration after removal. Unsupported cases include dedicated shadow-only proxies, blended casters, directional shadows and reproducing Godot's bias, filtering and resolution policy. The material, effects and grass gaps remain visible.
+
+The six runs on the RTX 5070 Ti used `-ShadowLights 4` with the live check commands above in custom, Godot, Godot, custom, custom, Godot order. All passed the walk, travel, disconnect, rejoin and final host exit. Each initial capture had 128 instances at 1280×800 with VSync off, a 160 FPS limit, and the window unfocused on screen 2. The same four sources were selected at capture and the active count stayed at four during every walk. Custom counts come from the submitted lamp packet. Godot counts come from the light budget. Differences in coverage prevent a quality-matched comparison.
+
+These milliseconds are medians of three run statistics per mode. Each idle window has 120 frames. The custom world timestamps matched 194 of 194 moving frames. Each short custom walk had fewer than 100 frames, so p99 is the maximum within it. Render-thread and GPU times can overlap and the viewport and world scopes differ.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 18.756 | 22.819 | 24.163 |
+| Godot idle | 10.537 | 11.475 | 12.931 |
+| Custom walk | 21.427 | 26.781 | 37.725 |
+| Godot walk | 11.851 | 14.435 | 15.219 |
+| Custom walk, CPU preparation | 5.745 | 7.104 | 7.810 |
+| Custom walk, render thread recording | 3.976 | 4.528 | 4.787 |
+| Custom walk, world GPU | 0.567 | 0.581 | 0.592 |
+| Custom walk, composition and UI CPU | 0.277 | 0.302 | 0.343 |
+| Custom walk, composition and UI GPU | 0.090 | 0.092 | 0.099 |
+| Godot walk, world and UI CPU | 3.478 | 4.268 | 4.848 |
+| Godot walk, world and UI GPU | 4.117 | 4.382 | 4.416 |
+
+The custom walk averaged 9.58 ms longer. The individual custom walk means were 20.42, 21.43 and 22.03 ms. The highest individual walking frame was 49.78 ms. All three runs attributed every scenery face refresh to lamp movement or replacement. The three checks saw 69, 64 and 61 position changes plus one replacement each, yielding 420, 390 and 372 scenery faces. No range-only changes occurred. The actor pass drew 2,520, 2,448 and 2,472 faces. Face counters include the settle interval and deferred reporting, whereas frame times include displayed motion only. A single skinned surface currently prevents culling its entire actor from the lamp views, and a change to the actor pose buffer invalidates occupied actor faces across all four lamps.
 
 ## December 18 actor visibility and fade changes
 

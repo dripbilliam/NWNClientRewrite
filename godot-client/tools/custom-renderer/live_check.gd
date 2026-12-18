@@ -428,6 +428,13 @@ func _walk(world, visit: Dictionary) -> void:
 	var moving := FrameSamples.new()
 	var rebuilds: int = session._custom_renderer.actor_rebuilds if custom else 0
 	var tints: int = session._custom_renderer.tint_updates if custom else 0
+	var scenery: int = session._custom_renderer.static_faces if custom else 0
+	var actors: int = session._custom_renderer.actor_faces if custom else 0
+	var lamp_start: Vector3i = session._custom_renderer.lamp_changes if custom else Vector3i.ZERO
+	var budget = session._native_point_shadow_budget()
+	var shadow_window := 0
+	var shadow_min := 4
+	var shadow_max := 0
 	var visibility: int = session._custom_renderer.visibility_updates if custom else 0
 	var reasons: Dictionary = session._custom_renderer.rebuild_reasons.duplicate() if custom else {}
 	var started := Time.get_ticks_usec()
@@ -444,6 +451,12 @@ func _walk(world, visit: Dictionary) -> void:
 			return
 		var tick := Time.get_ticks_usec()
 		var pose: Vector3 = world.instances[initial.id].position
+		var active: int = budget.active if is_instance_valid(budget) else 0
+		if custom:
+			active = session._custom_renderer.counts.get("shadow_sources", 0)
+		shadow_min = mini(shadow_min, active)
+		shadow_max = maxi(shadow_max, active)
+		shadow_window += 1
 		if Vector2(pose.x - prior.x, pose.z - prior.z).length_squared() > 0.00000001:
 			last_motion = tick
 			if prior_tick > 0:
@@ -470,9 +483,18 @@ func _walk(world, visit: Dictionary) -> void:
 		var walk := {"success": true, "requested_distance": 1.5, "server_distance": server_distance,
 			"display_distance": display_distance}
 		_summarize(walk, moving)
+		walk.shadow_min = shadow_min
+		walk.shadow_max = shadow_max
+		walk.shadow_window = shadow_window
 		if custom:
 			walk.actor_rebuilds = session._custom_renderer.actor_rebuilds - rebuilds
 			walk.tint_updates = session._custom_renderer.tint_updates - tints
+			walk.static_faces = session._custom_renderer.static_faces - scenery
+			walk.actor_faces = session._custom_renderer.actor_faces - actors
+			var changed: Vector3i = session._custom_renderer.lamp_changes - lamp_start
+			walk.shadow_slots_added = changed.x
+			walk.shadow_positions_changed = changed.y
+			walk.shadow_ranges_only = changed.z
 			walk.visibility_updates = session._custom_renderer.visibility_updates - visibility
 			walk.rebuild_reasons = {}
 			for reason in session._custom_renderer.rebuild_reasons:

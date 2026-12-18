@@ -712,6 +712,14 @@ func admitted_render_light_sources() -> Array[WeakRef]:
 	return _draw_sources
 
 func cx_particle_lighting() -> PackedByteArray:
+	return _pack_lighting(false)
+
+# Particle shadow lookup requires a Godot light RID. The custom world owns
+# separate shadow pages and uses the admitted lamp's lifetime as its key.
+func custom_world_lighting() -> PackedByteArray:
+	return _pack_lighting(true)
+
+func _pack_lighting(world_ids: bool) -> PackedByteArray:
 	var packed:=PackedFloat32Array()
 	var shadow_identities: Dictionary={}
 	var current_admission:=history!=null and is_same(history_result.get("calls"),_draw_admission_calls)
@@ -748,9 +756,9 @@ func cx_particle_lighting() -> PackedByteArray:
 		packed[offset+9]=state.factor
 		if light is OmniLight3D and light.shadow_enabled and not state.ambient:
 			var address := (offset + 10) * 4
-			var particle_id: int = light.get_base().get_id()
-			if particle_id != 0:
-				shadow_identities[address] = particle_id
+			var identity: int = light.get_instance_id() if world_ids else light.get_base().get_id()
+			if identity != 0:
+				shadow_identities[address] = identity
 		offset+=12
 	if area.is_empty() and offset==12: return PackedByteArray()
 	packed.resize(offset)

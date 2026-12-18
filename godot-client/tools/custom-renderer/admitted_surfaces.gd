@@ -10,6 +10,8 @@ var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
 var outside := {}
+var owners := {}
+var actor_bounds := {}
 
 # AreaStream publishes immutable tile placements. Keep the exact source list
 # only when every tile and mesh was admitted. A partial admission always goes
@@ -91,6 +93,9 @@ func collect(world, camera: Camera3D) -> Dictionary:
 	props.clear()
 	actors.clear()
 	outside.clear()
+	owners.clear()
+	# A submitted frame owns the previous dictionary until the GPU work is recorded.
+	actor_bounds = {}
 	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
 	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion():
 		tiles.clear()
@@ -135,7 +140,11 @@ func collect(world, camera: Camera3D) -> Dictionary:
 				var first := actors.size()
 				if not _submit_placement(actor, world, mask, seen, actors):
 					continue
-				if id != world.controlled_id and _outside_view(first, planes):
+				var owner := actor.get_instance_id()
+				for i in range(first, actors.size()):
+					owners[actors[i]] = owner
+				var outside_camera := _outside_view(owner, first, planes)
+				if id != world.controlled_id and outside_camera:
 					# Retain the admitted pose slots. Only the color pass loses
 					# these draws. A server revocation still removes the slots.
 					for i in range(first, actors.size()):
@@ -149,7 +158,7 @@ func collect(world, camera: Camera3D) -> Dictionary:
 
 # Cull only the color pass. A rigid actor's current box includes its moving
 # attachments. Bind-pose bounds cannot exclude a skinned actor safely.
-func _outside_view(first: int, planes: Array[Plane]) -> bool:
+func _outside_view(owner: int, first: int, planes: Array[Plane]) -> bool:
 	var bounds := AABB()
 	for i in range(first, actors.size()):
 		var node := actors[i]
@@ -157,6 +166,7 @@ func _outside_view(first: int, planes: Array[Plane]) -> bool:
 			return false
 		var part := node.global_transform * node.get_aabb()
 		bounds = part if i == first else bounds.merge(part)
+	actor_bounds[owner] = bounds
 	var center := bounds.get_center()
 	var half := bounds.size * 0.5
 	for plane in planes:

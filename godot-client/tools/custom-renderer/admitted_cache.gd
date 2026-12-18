@@ -10,11 +10,13 @@ class Part:
 	var override: Material
 	var skin: Skin
 	var binds: int
+	var cast: int
 	var materials: Array[Material] = []
 
 	func capture(source: MeshInstance3D) -> void:
 		node = source
 		geometry = source.mesh
+		cast = source.cast_shadow
 		pose = source.global_transform
 		transparency = source.transparency
 		override = source.material_override
@@ -60,7 +62,7 @@ func matches(nodes: Array[MeshInstance3D], animated := false) -> bool:
 		var part := _parts[i]
 		if node != part.node:
 			return false
-		if node.mesh != part.geometry or (not animated and node.global_transform != part.pose) \
+		if node.mesh != part.geometry or node.cast_shadow != part.cast or (not animated and node.global_transform != part.pose) \
 				or node.skin != part.skin or (part.skin != null and (not animated or part.skin.get_bind_count() != part.binds)) \
 				or node.transparency != part.transparency or node.material_override != part.override:
 			miss = "part"

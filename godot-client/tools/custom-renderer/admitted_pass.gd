@@ -1,6 +1,7 @@
 extends RefCounted
 ## Render-thread owner for one admitted world and target extent. All scene
 ## queries, including the initial read of each mesh, happen before submission.
+const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
 const VERTEX := """#version 450
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -62,6 +63,7 @@ layout(set=3,binding=0,std430) readonly buffer Lighting {
     Lamp lamps[];
 };
 layout(location=0) out vec4 color;
+""" + Shadows.SAMPLE + """
 vec3 illumination(vec3 n) {
     vec3 light = ambient.xyz + sun_color.xyz * max(dot(n, sun_count.xyz), 0.0);
     for (uint i = 0u; i < uint(sun_count.w); ++i) {
@@ -74,7 +76,8 @@ vec3 illumination(vec3 n) {
         float attenuation = (1.0 - q) / (curve.x + curve.y * q);
         vec4 rgb = lamps[i].rgb_ambient;
         float cosine = max(dot(n, toward) * inversesqrt(max(1e-8, d2)), 0.0);
-        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? 1.0 : cosine);
+        float shadow = visibility(lamps[i].identity.x, -toward, source.w, cosine);
+        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? 1.0 : cosine * shadow);
     }
     return max(light, vec3(0.0));
 }
@@ -101,11 +104,14 @@ var _sampler: RID
 var _rigid: RID
 var _layout: int
 var _meshes := {}
+var _shadows := Shadows.new()
+var _textures := {}
 # Keep terrain, placeables and actors independent. A moving character must
 # never cause a second upload of the terrain or its material groups.
 class Stream:
 	var batches: Array[Dictionary] = []
 	var bindings: Array[RID] = []
+	var casters := {}
 	var storage: RID
 	var instances: RID
 	var capacity := 0
@@ -171,7 +177,7 @@ func _initialize(size: Vector2i) -> String:
 	_rigid = _weight_binding(PackedByteArray())
 	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
-	return ""
+	return _shadows.setup(_rd, _own, _shader, VERTEX, _layout)
 
 func _make_pipeline(transparent: bool) -> RID:
 	var attachment := RDPipelineColorBlendStateAttachment.new()
@@ -291,13 +297,45 @@ func _read_timing(receive: Callable) -> void:
 				receive.call_deferred(tag, cpu, roundi(gpu / 1000.0))
 			return
 
+func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array) -> void:
+	var draw_list := _rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
+	var previous := -1
+	var skin := RID()
+	var texture := RID()
+	_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
+	for list in lists:
+		for batch: Dictionary in list:
+			if previous != batch.stream:
+				previous = batch.stream
+				_rd.draw_list_bind_uniform_set(draw_list, _streams[previous].instances, 1)
+			var mesh: Array = _meshes[batch.id]
+			if skin != mesh[2]:
+				skin = mesh[2]
+				_rd.draw_list_bind_uniform_set(draw_list, skin, 2)
+			# Only cutouts sample albedo. Opaque draws can keep any bound set.
+			if not texture.is_valid() or batch.mode == 2:
+				texture = _textures[batch.texture]
+				_rd.draw_list_bind_uniform_set(draw_list, texture, 0)
+			params.encode_u32(64, batch.offset)
+			params.encode_u32(68, batch.mode)
+			params.encode_u32(72, batch.stride)
+			_rd.draw_list_set_push_constant(draw_list, params, params.size())
+			_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
+			if mesh[1].is_valid():
+				_rd.draw_list_bind_index_array(draw_list, mesh[1])
+			_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
+	_rd.draw_list_end()
+
 func _render(frame: Dictionary) -> String:
 	# Render-thread FIFO preserves submission order. A camera-only update
 	# references the last accepted buffer, including an explicitly empty one.
 	for id in frame.uploads:
 		if not _upload(id, frame.uploads[id]):
 			return "Mesh upload failed"
-	if not _update_storage(_lighting, frame.lights, 3):
+	var selection := _shadows.slots.update(frame.lights)
+	if not selection.error.is_empty():
+		return selection.error
+	if not _update_storage(_lighting, selection.lights, 3):
 		return "Light upload failed"
 	for index in frame.updates:
 		var update: Dictionary = frame.updates[index]
@@ -305,14 +343,29 @@ func _render(frame: Dictionary) -> String:
 		if update.has("batches"):
 			stream.batches = update.batches
 			stream.bindings.resize(stream.batches.size())
-		if not stream.batches.is_empty() and not _update_storage(stream, update.poses, 1):
+		if update.has("casters"):
+			stream.casters = update.casters
+		if (not stream.batches.is_empty() or not stream.casters.is_empty()) and not _update_storage(stream, update.poses, 1):
 			return "Instance upload failed"
+	_textures.clear()
 	for stream in _streams:
 		for i in stream.batches.size():
-			var binding := _bind_texture(stream.batches[i].texture)
-			if not binding.is_valid():
-				return "Missing GPU albedo texture"
-			stream.bindings[i] = binding
+			var texture: Texture2D = stream.batches[i].texture
+			if not _textures.has(texture):
+				var binding := _bind_texture(texture)
+				if not binding.is_valid():
+					return "Missing GPU albedo texture"
+				_textures[texture] = binding
+			stream.bindings[i] = _textures[texture]
+	if not selection.active.is_empty():
+		for list in _streams[2].casters.values():
+			for batch: Dictionary in list:
+				if not _textures.has(batch.texture):
+					var binding := _bind_texture(batch.texture)
+					if not binding.is_valid():
+						return "Missing caster texture"
+					_textures[batch.texture] = binding
+	_shadows.render(frame, selection, _streams, _draw_face)
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([Color(0.025, 0.04, 0.075)]), 1.0)
 	var params: PackedByteArray = frame.view
@@ -328,6 +381,8 @@ func _render(frame: Dictionary) -> String:
 				if not bound:
 					_rd.draw_list_bind_render_pipeline(draw_list, _transparent if blend else _pipeline)
 					_rd.draw_list_bind_uniform_set(draw_list, _lighting.instances, 3)
+					_rd.draw_list_bind_uniform_set(draw_list, _shadows.scenery.binding, 4)
+					_rd.draw_list_bind_uniform_set(draw_list, _shadows.actors.binding, 5)
 					bound = true
 				if not have_instances:
 					_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
