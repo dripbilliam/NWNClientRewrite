@@ -786,6 +786,7 @@ func _walk(world, visit: Dictionary) -> void:
 	var lamp_start: Vector3i = session._custom_renderer.lamp_changes if custom else Vector3i.ZERO
 	var budget = session._native_point_shadow_budget()
 	var shadow_window := 0
+	var marker_frames := 0
 	var shadow_min := 4
 	var shadow_max := 0
 	var visibility: int = session._custom_renderer.visibility_updates if custom else 0
@@ -810,6 +811,8 @@ func _walk(world, visit: Dictionary) -> void:
 		shadow_min = mini(shadow_min, active)
 		shadow_max = maxi(shadow_max, active)
 		shadow_window += 1
+		if custom and session._custom_renderer.counts.get("walk_marker_parts", 0) > 0:
+			marker_frames += 1
 		if Vector2(pose.x - prior.x, pose.z - prior.z).length_squared() > 0.00000001:
 			last_motion = tick
 			if prior_tick > 0:
@@ -845,6 +848,11 @@ func _walk(world, visit: Dictionary) -> void:
 		walk.shadow_max = shadow_max
 		walk.shadow_window = shadow_window
 		if custom:
+			walk.marker_frames = marker_frames
+			walk.first_marker_draws = session._custom_renderer.marker_draws
+			if marker_frames > 0 and walk.first_marker_draws <= 0:
+				_fail("The walk marker was admitted without a color submission")
+				return
 			walk.actor_rebuilds = session._custom_renderer.actor_rebuilds - rebuilds
 			walk.tint_updates = session._custom_renderer.tint_updates - tints
 			walk.static_faces = session._custom_renderer.static_faces - scenery

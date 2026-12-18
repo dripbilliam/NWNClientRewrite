@@ -220,7 +220,9 @@ class Stream:
 	var response_base := 0
 	var response_bytes := 0
 
-var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
+# Terrain, placeables, actors and local walk feedback. Only the first
+# three contribute shadow geometry.
+var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
 var _standard := Standard.new()
 var _base := Base.new()
@@ -488,11 +490,11 @@ func _render(frame: Dictionary) -> String:
 		var update: Dictionary = frame.updates.get(index, {})
 		if not update.is_empty() and not _instances(stream, update):
 			return "Instance upload failed"
-		var batch: bool = frame.batch_actor_shadows if index == 2 else frame.batch_scenery_shadows
+		var batch: bool = frame.batch_actor_shadows if index == 2 else (index < 2 and frame.batch_scenery_shadows)
 		var solid = _shadows.solid if batch else null
 		if not stream.commands.refresh(update, _meshes, _sampling.bind_texture, solid):
 			return "Missing GPU texture or caster geometry"
-		if index != 2 and batch and stream.commands.shadow_changed:
+		if index < 2 and batch and stream.commands.shadow_changed:
 			var group: Commands.Group = stream.commands.shadow.get(0)
 			if group != null and not solid.publish_scenery(index, group.spans):
 				return "Scenery shadow span upload failed"
@@ -519,7 +521,9 @@ func _render(frame: Dictionary) -> String:
 			_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
 			# custom_rd_batch writes the other three push words for every draw.
 			view.encode_u32(76, stream.response_base)
-			_submit(draw_list, view, words)
+			var submitted := _submit(draw_list, view, words)
+			if stream == _streams[3] and submitted > 0 and frame.has("marker_probe"):
+				frame.marker_probe.call_deferred(submitted)
 			if _draw_failed:
 				_rd.draw_list_end()
 				return "Invalid custom color draw batch"

@@ -23,6 +23,7 @@ var prepare_usec := 0
 var audit_materials := false
 var timing := {}
 var shadow_work := {}
+var marker_draws := 0
 var sample_id := 0
 var particle_probe := Callable()
 var grass_probe := Callable()
@@ -75,6 +76,8 @@ var _uploads := {}
 var _next_id := 0
 var _stride: Array[int] = []
 var _had_actors := false
+var _marker_cache := Cache.new()
+var _had_marker := false
 var _groups: Array[Dictionary] = [{}, {}, {}]
 var _error := ""
 
@@ -145,8 +148,11 @@ func _clear() -> void:
 	_next_id = 0
 	_stride.clear()
 	_had_actors = false
+	_marker_cache = Cache.new()
+	_had_marker = false
 	timing.clear()
 	shadow_work.clear()
+	marker_draws = 0
 	for groups in _groups:
 		groups.clear()
 	counts = {}
@@ -241,15 +247,21 @@ func _submit() -> void:
 	if _measure:
 		actor_usec = Time.get_ticks_usec() - begin_actor
 	_had_actors = not _source.actors.is_empty()
+	# A marker update must not re-pack the replicated actor stream. Send
+	# the empty list once on withdrawal, including when a click is canceled.
+	counts.walk_marker_parts = _source.walk_marker.size()
+	if _had_marker or not _source.walk_marker.is_empty():
+		_prepare(updates, 3, _source.walk_marker, _marker_cache)
+	_had_marker = not _source.walk_marker.is_empty()
 	if audit_materials and _error.is_empty():
-		for stream in [_terrain_cache, _prop_cache, _actor_cache]:
+		for stream in [_terrain_cache, _prop_cache, _actor_cache, _marker_cache]:
 			if not stream.verify_materials():
 				_fail("Stale custom surface after material update", _pass)
 				return
-	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
-	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials
-	counts.base_lit_materials = _terrain_cache.base_lit_materials + _prop_cache.base_lit_materials + _actor_cache.base_lit_materials
-	counts.base_unshaded_materials = _terrain_cache.base_unshaded_materials + _prop_cache.base_unshaded_materials + _actor_cache.base_unshaded_materials
+	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials + _marker_cache.native_materials
+	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials + _marker_cache.standard_materials
+	counts.base_lit_materials = _terrain_cache.base_lit_materials + _prop_cache.base_lit_materials + _actor_cache.base_lit_materials + _marker_cache.base_lit_materials
+	counts.base_unshaded_materials = _terrain_cache.base_unshaded_materials + _prop_cache.base_unshaded_materials + _actor_cache.base_unshaded_materials + _marker_cache.base_unshaded_materials
 	counts.linear_blend = linear_blend
 	counts.actor_rebuilds = actor_rebuilds
 	if _measure:
@@ -297,7 +309,7 @@ func _submit() -> void:
 	frame.environment_filtered = Palette.environment_anisotropic
 	counts.environment_anisotropy = frame.anisotropy if frame.environment_filtered else 1
 	counts.albedo_anisotropy = frame.anisotropy
-	counts.anisotropic_materials = _terrain_cache.anisotropic_materials + _prop_cache.anisotropic_materials + _actor_cache.anisotropic_materials
+	counts.anisotropic_materials = _terrain_cache.anisotropic_materials + _prop_cache.anisotropic_materials + _actor_cache.anisotropic_materials + _marker_cache.anisotropic_materials
 	var environment_kind := 2 if Palette.environment_cube != Palette.empty_environment_cube else int(Palette.environment_texture != Palette.empty_environment)
 	counts.environment_kind = environment_kind
 	var p := eye.origin
@@ -354,6 +366,8 @@ func _submit() -> void:
 		sample_id += 1
 		frame.tag = sample_id
 		frame.receive = _receive.bind(_pass)
+		if _had_marker and marker_draws == 0:
+			frame.marker_probe = _marker_submitted.bind(_pass)
 	frame.report_faces = _report_faces.bind(_pass, sample_id)
 	_uploads = {}
 	prepare_usec = Time.get_ticks_usec() - started
@@ -368,6 +382,10 @@ func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i
 		actor_faces += movers
 		retained_faces += retained
 		lamp_changes += changes
+
+func _marker_submitted(draws: int, sender: WorldPass) -> void:
+	if sender == _pass and is_inside_tree():
+		marker_draws = draws
 
 func _receive(tag: int, cpu_usec: int, gpu_usec: int, sender: WorldPass) -> void:
 	if sender == _pass and is_inside_tree():
@@ -511,7 +529,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
-	if _measure and not animated:
+	if _measure and index < 2:
 		if not counts.has("scenery_misses"):
 			counts.scenery_misses = {}
 		counts.scenery_misses["terrain" if index == 0 else "props"] = cache.miss
@@ -552,9 +570,9 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 						part.previous_draw = index_in_draw
 						textures[draw.texture] = part
 						continue
-			_append_instance(node, true, part, old.y)
+			_append_instance(node, index, part, old.y)
 		else:
-			_append_instance(node, animated)
+			_append_instance(node, index)
 		if not _error.is_empty():
 			return
 	if trace:
@@ -679,8 +697,9 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		profile.color = Time.get_ticks_usec() - started
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
-	updates[index] = {"batches": batches, "poses": poses.to_byte_array(), "response": cache.capture_response(poses.size()),
-		"casters": _single_casters(slots) if direct else _casters(_actor_batches if animated else batches, parts, index)}
+	updates[index] = {"batches": batches, "poses": poses.to_byte_array(), "response": cache.capture_response(poses.size())}
+	if index != 3:
+		updates[index].casters = _single_casters(slots) if direct else _casters(_actor_batches if animated else batches, parts, index)
 	if trace:
 		profile.casters = Time.get_ticks_usec() - started
 		counts.layout = {"elapsed_us": profile, "parts": parts.size(), "batches": _actor_batches.size(),
@@ -773,7 +792,7 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 		_actor_casters = by_owner
 	return by_owner
 
-func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part = null, offset := 0) -> void:
+func _append_instance(node: MeshInstance3D, stream: int, previous: Cache.Part = null, offset := 0) -> void:
 	var mesh := (previous.geometry if previous != null else node.mesh) as ArrayMesh
 	if mesh == null:
 		_error = "Expected an ArrayMesh for " + str(node.name)
@@ -809,7 +828,7 @@ func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part
 			_uploads[id] = {"arrays": arrays, "weights": weights}
 			ids.append(id)
 		_meshes[mesh] = ids
-	if skinned and not _meshes[mesh].is_empty() and _stride[_meshes[mesh][0]] == stride:
+	if stream == 2 and skinned and not _meshes[mesh].is_empty() and _stride[_meshes[mesh][0]] == stride:
 		_bound_skin(node, palette)
 	var pose := node.global_transform if previous == null else Transform3D.IDENTITY
 	for i in mesh.get_surface_count():
@@ -839,7 +858,7 @@ func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part
 		var id: int = _meshes[mesh][i]
 		# A blended prop can become opaque without another mesh upload.
 		# Keep one position/index range per rigid surface across streams.
-		if stride == 4 and not _solid_sent.has(id):
+		if stream != 3 and stride == 4 and not _solid_sent.has(id):
 			var source: Array = _uploads[id].arrays if _uploads.has(id) else mesh.surface_get_arrays(i)
 			_solid_uploads[id] = [source[Mesh.ARRAY_VERTEX], source[Mesh.ARRAY_INDEX]]
 			_solid_sent[id] = true

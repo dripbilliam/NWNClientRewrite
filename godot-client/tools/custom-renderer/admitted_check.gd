@@ -30,6 +30,9 @@ class FixtureWorld:
 	var installed := {}
 	var hidden := {}
 	var focus_lighting
+	var targeting_feedback
+	var references
+	var effects
 
 	func admit(props: Placeables) -> void:
 		for object in props.objects:
