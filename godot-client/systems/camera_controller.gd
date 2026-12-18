@@ -54,6 +54,7 @@ var detached_view_active := false
 var target_tracking_focus: Callable
 var _target_tracking_active := false
 var _target_tracking_stock_view := Transform3D.IDENTITY
+var _tracking_eye := Vector3.INF
 var _target_tracking_stock_focus := Vector3.ZERO
 var _detached_follow_transform := Transform3D.IDENTITY
 var _detached_follow_fov := 45.0
@@ -318,6 +319,7 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 				if hit is Array and hit.size() == 3:
 					var point := Vector3(hit[0], hit[2], -hit[1])
 					view.origin = point.move_toward(focus_point, 0.05)
+			_tracking_eye = Vector3(view.origin.x, -view.origin.z, view.origin.y)
 	var current_view := camera.global_transform
 	# Camera3D can normalize the applied basis. Retain both transforms so
 	# an identical follow request does not republish the same effective view.
@@ -330,6 +332,24 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 		follow_transform_set = true
 		view_updates += 1
 	target = follow_focus; distance = s.distance; yaw = deg_to_rad(s.yaw); pitch = deg_to_rad(90-s.pitch)
+
+# Follow state is stored in NWN coordinates, with the scalar quaternion
+# component first. Preserve roll, shoulder offsets and obstruction corrections.
+func publish_alloy_camera(generation: int, stock_fov: float) -> String:
+	if detached_view_active:
+		# Free camera controls author their own rolled pose and FOV directly.
+		var view := camera.global_transform
+		var q := Quaternion(Vector3.RIGHT, PI / 2) * view.basis.get_rotation_quaternion()
+		return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
+			view.origin.x, -view.origin.z, view.origin.y, q.w, q.x, q.y, q.z, camera.fov)
+	if follow_state == null or not follow_state.state.get("position") is Array or not follow_state.state.get("quaternion") is Array:
+		return "Missing NWN follow camera"
+	var p: Array = follow_state.state.position
+	var orientation: Array = follow_state.state.quaternion
+	if p.size() != 3 or orientation.size() != 4: return "Invalid NWN follow camera"
+	var eye := _tracking_eye if _target_tracking_active else Vector3(p[0], p[1], p[2])
+	return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
+		eye.x, eye.y, eye.z, orientation[0], orientation[1], orientation[2], orientation[3], effective_profile_fov(stock_fov))
 
 func follow_valid(position: Vector3) -> bool:
 	if follow_state == null or follow_state.state.get("position") == null: return false

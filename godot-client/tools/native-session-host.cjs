@@ -428,7 +428,9 @@ async function finish(reason){
      [l.fogStart,l.fogEnd,l.fogAmount,l.fogR,l.fogG,l.fogB,l.near,l.far].every(Number.isFinite)&&
      l.fogStart<l.fogEnd&&l.near>0&&l.near<l.fogEnd&&l.fogEnd<=l.far&&
      l.dayDim<1&&Number.isInteger(n)&&n>=0&&n<=4&&n===requestedShadows&&visit.shadowMin===n&&
-     Number.isSafeInteger(visit.shadowSamples)&&visit.shadowSamples>=120&&
+     Number.isSafeInteger(visit.shadowSamples)&&visit.shadowSamples>=120&&visit.cameraChecks===visit.shadowSamples&&
+     [l.eyeX,l.eyeY,l.eyeZ,l.rotX,l.rotY,l.rotZ,l.rotW,l.verticalFov].every(Number.isFinite)&&
+     Math.abs(Math.hypot(l.rotX,l.rotY,l.rotZ,l.rotW)-1)<0.001&&l.verticalFov>0&&l.verticalFov<180&&
      visit.shadowLights>=n&&s.boundMaps>=n&&visit.placeableLights===48&&visit.localLights===48&&
      (n===0?(visit.shadowLights===0&&s.boundMaps===0):
        (s.gatherActive===true&&s.staged>0&&s.areaViews>0&&s.areaDispatches>0&&s.areaDrawCalls>0));

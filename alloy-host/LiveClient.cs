@@ -168,16 +168,30 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Draw(int width, int height, double x, double y, double z,
-                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz, double delta, long controlled,
-                           int nowMs, double windX, double windY, double windZ)
+    public static int Camera(int generation, double x, double y, double z, double w,
+                             double qx, double qy, double qz, double fovy)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area == null || _area.Generation != generation)
+                throw new InvalidOperationException("Camera belongs to a different area.");
+            _area.SetCamera(new((float)x, (float)y, (float)z), new((float)qx, (float)qy, (float)qz, (float)w), (float)fovy);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Draw(int generation, int width, int height, double fx, double fy, double fz,
+                           double delta, long controlled, int nowMs, double windX, double windY, double windZ)
     {
         LiveTiming? timing = null;
         try
         {
             RequireOwner();
             var area = _area;
-            if (area == null || !area.Ready) throw new InvalidOperationException("The current area is incomplete.");
+            if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
             var vk = _vk!;
             timing = _timing;
             timing?.Begin();
@@ -199,9 +213,7 @@ public static unsafe partial class LiveClient
             area.Animate((float)delta);
             HostGlow.Advance((float)delta);
             timing?.Camera();
-            area.SetCamera(new Vector3((float)x, (float)y, (float)z),
-                           new Vector3((float)tx, (float)ty, (float)tz), (float)fovy,
-                           nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
+            area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
             SceneDb.SceneFocus[area.Scene.Index] = focus;
             timing?.Acquire();

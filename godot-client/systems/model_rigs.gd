@@ -1560,7 +1560,9 @@ func _update(delta: float) -> void:
 			phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 			sync_attachments(int(id))
 			if phase_began>0:FrameProfile.finish("actor_attachments",phase_began)
-		if entry.skins.is_empty():
+		# Gameplay owns cues, hit anchors, bounds and attachments above.
+		# An admitted Alloy actor is skinned by CX on its own part tree.
+		if entry.skins.is_empty() or (_alloy_generation >= 0 and id == _alloy_actor):
 			continue
 		phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 		var skin_start_usec := Time.get_ticks_usec() if sample_skin_boundary else -1

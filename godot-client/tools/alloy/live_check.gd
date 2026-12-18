@@ -163,6 +163,17 @@ func _check_grass_changes(visit: Dictionary) -> bool:
 		return false
 	return true
 
+# The picking camera and DbCamera are independent consumers of the backend.
+# Cross-check the entire orientation, including roll, at the same present.
+static func _camera_matches(frame: Dictionary, view: Transform3D, fov: float) -> bool:
+	var eye := Vector3(frame.eyeX, frame.eyeZ, -frame.eyeY)
+	var q := Quaternion(frame.rotX, frame.rotY, frame.rotZ, frame.rotW)
+	if not q.is_finite() or not q.is_normalized(): return false
+	var axes := Basis(Quaternion(Vector3.RIGHT, -PI / 2) * q)
+	return eye.distance_to(view.origin) < 0.001 and is_equal_approx(fov, float(frame.verticalFov)) \
+		and axes.x.distance_to(view.basis.x) < 0.0001 and axes.y.distance_to(view.basis.y) < 0.0001 \
+		and axes.z.distance_to(view.basis.z) < 0.0001
+
 func _fog_matches(frame: Dictionary) -> bool:
 	var source = session.world.focus_lighting
 	if not is_instance_valid(source) or source.history_environment == null: return false
@@ -332,6 +343,9 @@ func _process(_delta: float) -> void:
 			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
 			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
+			if is_instance_valid(session.environment.sunlight):
+				_fail("Godot sun active during Alloy output")
+				return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
 					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
 					or is_instance_valid(world.stock_grass_world) or is_instance_valid(world.material_reflection_probe) \
@@ -378,6 +392,10 @@ func _process(_delta: float) -> void:
 			var samples := int(current.frames) - _start_frames
 			var requested: int = session.native_point_shadow_limit()
 			if samples > 0:
+				if not _camera_matches(current.lighting, renderer.checked_view, renderer.checked_fov):
+					result.failed_camera = {"native":current.lighting, "view":str(renderer.checked_view), "fov":renderer.checked_fov}
+					_fail("The Alloy camera differs from the active picking camera")
+					return
 				_shadow_min = mini(_shadow_min, mini(int(current.shadowLights), int(current.shadows.boundMaps)))
 				_shadow_samples += 1
 			_peak = maxf(_peak, _first_axis.angle_to(session.camera.global_basis.z))
@@ -391,6 +409,7 @@ func _process(_delta: float) -> void:
 				_fail("Alloy fog, player origin or clip planes differ from the active area")
 				return
 			current.fogVerified = true
+			current.cameraChecks = _shadow_samples
 			var flags := int(session.world.focus_lighting.history_environment.get_ref().source.fields["8"])
 			var wind: Array = session.world.point_wind.parameters.wind
 			var lighting: Dictionary = current.lighting

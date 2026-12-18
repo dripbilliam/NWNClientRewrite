@@ -75,8 +75,8 @@ function completeCheck(){
    faces:1365,resident:152880,patches:26,scale:1,gain:2,mode:2,procedural:true,classified:1,kinds:15,near:27440,ground:true},
   player:true,actorVerified:true,controlled:{id:21,pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
-  fogVerified:true,environmentVerified:true,startWorldMs:43000,
-  lighting:{timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
+  fogVerified:true,environmentVerified:true,startWorldMs:43000,cameraChecks:120,
+  lighting:{eyeX:3,eyeY:4,eyeZ:5,rotX:0,rotY:0,rotZ:0,rotW:1,verticalFov:45,timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
@@ -261,7 +261,9 @@ test('Alloy timings require the full camera sweep and the server-confirmed busy 
 test('both Alloy visits need camera movement, active area, visible draws and fault-free presents',()=>{
  const {visits}=completeCheck();
  for(const index of [0,1]){
-  for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{shadowMin:3},{shadowSamples:119},{renderWidth:1152},
+  for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{shadowMin:3},{shadowSamples:119},{cameraChecks:119},{renderWidth:1152},
+   {lighting:{...visits[index].lighting,rotW:0}},{lighting:{...visits[index].lighting,eyeY:NaN}},
+   {lighting:{...visits[index].lighting,verticalFov:180}},
    {particles:null},{particles:{...visits[index].particles,emitters:239}},{particles:{...visits[index].particles,additive:0}},
    {particles:{...visits[index].particles,missingTextures:1}},{particles:{...visits[index].particles,gpuParticles:2419}},
    {particles:{...visits[index].particles,lostBirths:1}},{particles:{...visits[index].particles,gpuGroups:0}},

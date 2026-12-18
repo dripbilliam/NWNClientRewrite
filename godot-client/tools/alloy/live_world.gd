@@ -21,6 +21,8 @@ var _profile := false
 var checked_player := -1
 var checked_position := Vector3.INF
 var checked_direction := Vector2.INF
+var checked_view := Transform3D.IDENTITY
+var checked_fov := 0.0
 var publication_us := 0
 var draw_us := 0
 var published_world_ms := -1
@@ -51,7 +53,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"part_texture", &"dye", &"actor_pose", &"play_animation", &"remove_actor",
-			&"light", &"unlight", &"highlight", &"target", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"light", &"unlight", &"highlight", &"target", &"camera", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -249,34 +251,6 @@ func _sync_props(world) -> bool:
 		_prop_dirty[id] = false
 	return true
 
-# Use the same network environment sample as the rest of the client. The
-# authored vector is already in NWN coordinates and both colours are raw RGB.
-func _area_lights(world) -> bool:
-	var lighting = world.focus_lighting
-	if not is_instance_valid(lighting) or lighting.history_environment == null: return false
-	var environment = lighting.history_environment.get_ref()
-	if not is_instance_valid(environment) or environment.sample.is_empty(): return false
-	var sample: Dictionary = environment.sample
-	var fields: Dictionary = environment.source.fields
-	var night: bool = sample.isNight
-	var ambient: Array = sample.ambient
-	var diffuse: Array = sample.diffuse
-	var curve: Vector3 = lighting.enhanced_curve
-	var direction: Vector3 = environment.area_to_light()
-	var limits: Dictionary = environment.range_state
-	if limits.is_empty(): return false
-	var fog: Array = sample.fog
-	var flags := int(fields["8"])
-	if flags < -2147483648 or flags > 0xffffffff:
-		return _accept("Invalid NWN area flag word")
-	if flags > 0x7fffffff: flags -= 0x100000000
-	if not _accept(ClassDB.class_call_static(BACKEND, &"area_lights", _generation,
-			flags, int(night), int(bool(fields.a8 if night else fields.c8)),
-			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
-			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z)): return false
-	return _accept(ClassDB.class_call_static(BACKEND, &"area_fog", _generation, int(lighting.only_light_owner() != 0),
-			fog[0], fog[1], fog[2], sample.amount, limits.start, limits.end, limits.near, limits.far))
-
 # Only use the activation and pointer data belonging to this desktop.
 # The shader implementation lives in CX. No Godot material is submitted.
 func _sync_target(session, world) -> bool:
@@ -435,14 +409,19 @@ func _process(delta: float) -> void:
 	if clock.current_frame != Engine.get_process_frames():
 		_accept("The active Alloy world clock did not advance to the current frame")
 		return
-	if not _area_lights(world): return
+	var environment = session.environment
+	if not is_instance_valid(environment) or environment.sample.is_empty() or environment.range_state.is_empty(): return
+	if not _accept(environment.publish_alloy_environment(world, _generation)): return
 	if not _sync_props(world) or not _sync_actors(world): return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
+	# The creature stream can install the player later in the same tick as
+	# the camera update. Require this area's first successful follow step.
+	if _frames == 0 and session.initial_controlled == null: return
 	if not _sync_highlights(world, session.registry, camera): return
-	var focus: Variant = world.shadow_focus().get("position")
+	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
 		if session.gameplay_presentation_allowed():
 			_accept("No controlled actor position for Alloy point shadows")
@@ -455,13 +434,8 @@ func _process(delta: float) -> void:
 		if not _root.transparent:
 			_accept("The game UI window refused transparency")
 			return
-	var eye := camera.global_position
-	var target := eye - camera.global_basis.z
 	var size := _root.size
 	if size.x <= 0 or size.y <= 0: return
-	var vertical := camera.fov
-	if camera.keep_aspect == Camera3D.KEEP_WIDTH:
-		vertical = rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical) * .5) * size.y / size.x))
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
 	var timing: Dictionary = clock.reveal_timing()
@@ -485,16 +459,18 @@ func _process(delta: float) -> void:
 		return
 	if not _sync_target(session, world): return
 	var wind: Array = wind_source.parameters.wind
+	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
-	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", size.x, size.y,
-			eye.x, -eye.z, eye.y, target.x, -target.z, target.y, vertical,
-			focus.x, -focus.z, focus.y, delta, int(world.controlled_id),
+	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
+			focus.x, focus.y, focus.z, delta, int(world.controlled_id),
 			timing.now_ms, wind[0], wind[1], wind[2])): return
 	published_world_ms = timing.now_ms
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start
 		checked_player = -1
+		checked_view = camera.global_transform
+		checked_fov = camera.fov
 		var player: Node3D = world.instances.get(world.controlled_id)
 		if _actors.has(world.controlled_id) and is_instance_valid(player) and world.motion.objects.has(world.controlled_id):
 			var facing: Vector3 = world.motion.objects[world.controlled_id].orientation

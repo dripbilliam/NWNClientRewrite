@@ -44,7 +44,8 @@ struct Client {
  int (*play_animation)(int, int64_t, int, const char*, double, int, double);
  int (*highlight)(int, int64_t, int, double, double, double);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
- int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double, double, int64_t, int, double, double, double);
+ int (*camera)(int, double, double, double, double, double, double, double, double);
+ int (*draw)(int, int, int, double, double, double, double, int64_t, int, double, double, double);
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
@@ -127,6 +128,7 @@ void bind_client() {
  bind("PlayAnimation", api.play_animation);
  bind("Highlight", api.highlight);
  bind("Target", api.target);
+ bind("Camera", api.camera);
  bind("Draw", api.draw);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -180,7 +182,7 @@ struct Text {
 };
 
 enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, PartTexture, Dye, ActorPose, RemoveActor, PlayAnimation, Highlight, Target, Draw, Retire, Shutdown, Stats, PlayerSample };
+                Actor, Piece, PartTexture, Dye, ActorPose, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -216,9 +218,9 @@ Method methods[] = {
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
- {Op::Draw, "draw", "iifffffffffffuifff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
-                                      "fovy", "focus_x", "focus_y", "focus_z", "delta", "controlled_id",
-                                      "world_ms", "wind_x", "wind_y", "wind_z"}},
+ {Op::Camera, "camera", "iffffffff", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy"}},
+ {Op::Draw, "draw", "iiiffffuifff", {"generation", "width", "height", "focus_x", "focus_y", "focus_z",
+                                     "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
  {Op::PlayerSample, "player_sample", "", {}},
@@ -325,10 +327,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                       numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11],
                       numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
+  case Op::Camera:
+   rc = client.camera(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
+                      numbers[5], numbers[6], numbers[7], numbers[8]);
+   break;
   case Op::Draw:
-   rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
-                    numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11], numbers[12], id,
-                    integers[14], numbers[15], numbers[16], numbers[17]);
+   rc = client.draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], numbers[5],
+                    numbers[6], id, integers[8], numbers[9], numbers[10], numbers[11]);
    break;
   case Op::Retire: rc = client.retire(); break;
   case Op::Shutdown:

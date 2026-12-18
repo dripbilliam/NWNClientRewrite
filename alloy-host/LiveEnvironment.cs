@@ -151,6 +151,9 @@ internal sealed partial class LiveArea
 
     internal object LightStats() => new
     {
+        eyeX = DbCamera.PosOf(Camera).X, eyeY = DbCamera.PosOf(Camera).Y, eyeZ = DbCamera.PosOf(Camera).Z,
+        rotX = DbCamera.RotOf(Camera).X, rotY = DbCamera.RotOf(Camera).Y, rotZ = DbCamera.RotOf(Camera).Z,
+        rotW = DbCamera.RotOf(Camera).W, verticalFov = DbCamera.ViewAngleOf(Camera),
         latched = AlloyLights.AttenLatched, radius = _lighting.RadiusMult,
         inverse = AlloyLights.Atten.X, factor = AlloyLights.Atten.Y, dayDim = AlloyLights.DayDim,
         ambient = FrameInputs.HasAreaAmbient, diffuse = FrameInputs.HasAreaDiffuse, sun = FrameInputs.HasSun,

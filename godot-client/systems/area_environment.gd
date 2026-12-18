@@ -16,6 +16,11 @@ const StockShadowAreaClock=preload("res://systems/native_render/stock_shadow_are
 var camera: Camera3D
 var controller
 var sunlight: DirectionalLight3D
+var _alloy_output := false
+var _alloy_phase := -1
+var _alloy_curve := Vector3.INF
+var _alloy_range: Dictionary = {}
+var _alloy_blind := false
 var native_enhanced_lighting:=false
 var native_surface_output:=false
 var lighting_world: WeakRef
@@ -291,6 +296,9 @@ func receive_sky(message: Dictionary) -> bool:
 
 func configure(metadata: Dictionary,room: Node) -> void:
 	lighting_world=weakref(room)
+	_alloy_output = bool(room.get_meta("alloy_world_output", false))
+	_alloy_phase = -1
+	_alloy_range = {}
 	stock_shadow_calendar_source = Callable()
 	stock_shadow_projection_history = null
 	_stock_shadow_area_light = null
@@ -367,7 +375,7 @@ func receive(message: Dictionary) -> bool:
 	environment.fog_height_density = 0.0
 	environment.fog_sun_scatter = 0.0
 	environment.fog_aerial_perspective = 0.0
-	if not is_instance_valid(sunlight):
+	if not _alloy_output and not is_instance_valid(sunlight):
 		sunlight = DirectionalLight3D.new(); sunlight.name = "NativeAreaSun"; add_child(sunlight)
 		set_shadow_tuning(shadow_distance, shadow_angle)
 	advance(0)
@@ -403,7 +411,7 @@ func advance(delta: float) -> void:
 		environment.ambient_light_color = rgb(sample.ambient)
 		if native_enhanced_lighting: preload("res://systems/native_render/native_light_palette.gd").ambient(preload("res://systems/native_render/native_light_policy.gd").linear_rgb(sample.ambient))
 		environment.fog_light_color = fog
-		_apply_sun(fields)
+		if not _alloy_output: _apply_sun(fields)
 		phase_updates += 1
 	var room=lighting_world.get_ref() if lighting_world!=null else null
 	var reference: WeakRef=room.get_meta("native_focus_light_owner") if is_instance_valid(room) and room.has_meta("native_focus_light_owner") else null
@@ -420,6 +428,13 @@ func advance(delta: float) -> void:
 	var distance: float = float(controller.distance) if is_instance_valid(controller) else 20.0
 	if is_instance_valid(controller) and controller.follow_state != null: distance = controller.follow_state.state.distance
 	range_state = Core.fog_range(camera.near,fields["108"],distance,sample.amount,int(fields.e0) != 0,sky_boxes_enabled)
+	if _alloy_output:
+		# Keep the gameplay visibility radius and picking frustum current.
+		# Alloy owns the area light, geometry fog, and shadow cascades.
+		if is_instance_valid(focus_owner): focus_owner.history_radius = range_state.end
+		if camera.far != range_state.far: camera.far = range_state.far
+		updates += 1
+		return
 	if native_surface_output and is_instance_valid(room):
 		Surface.publish(room, Vector3(geometry_fog.r, geometry_fog.g, geometry_fog.b),
 			true, range_state.start, range_state.end)
@@ -437,6 +452,39 @@ func advance(delta: float) -> void:
 		_publish_cx_particle_fog(room,blind)
 	if camera.far!=range_state.far: camera.far=range_state.far
 	updates += 1
+
+func publish_alloy_environment(room: Node, generation: int) -> String:
+	if not _alloy_output or lighting_world == null or lighting_world.get_ref() != room or room.generation != generation:
+		return "Stale Alloy area environment"
+	if sample.is_empty() or range_state.is_empty() or not is_instance_valid(room.focus_lighting):
+		return "Missing Alloy area sample"
+	var curve: Vector3 = room.focus_lighting.enhanced_curve
+	var blind: bool = room.focus_lighting.only_light_owner() != 0
+	var changed := _alloy_phase != phase_updates or _alloy_curve != curve
+	if changed:
+		var fields: Dictionary = source.fields
+		var night: bool = sample.isNight
+		var ambient: Array = sample.ambient
+		var diffuse: Array = sample.diffuse
+		var direction := area_to_light()
+		var flags := int(fields["8"])
+		if flags < -2147483648 or flags > 0xffffffff: return "Invalid NWN area flag word"
+		if flags > 0x7fffffff: flags -= 0x100000000
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"area_lights", generation,
+			flags, int(night), int(bool(fields.a8 if night else fields.c8)),
+			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
+			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z)
+		if not error.is_empty(): return error
+	if changed or blind != _alloy_blind or _alloy_range != range_state:
+		var fog: Array = sample.fog
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"area_fog", generation, int(blind),
+			fog[0], fog[1], fog[2], sample.amount, range_state.start, range_state.end, range_state.near, range_state.far)
+		if not error.is_empty(): return error
+		_alloy_phase = phase_updates
+		_alloy_curve = curve
+		_alloy_range = range_state
+		_alloy_blind = blind
+	return ""
 
 func _publish_cx_particle_fog(room: Node,blind: bool) -> void:
 	var focus: Dictionary=room.shadow_focus() if room.has_method("shadow_focus") else {}
@@ -476,7 +524,7 @@ func set_stock_legacy_lighting_enabled(world: Node3D, enabled: bool) -> bool:
 	if native_enhanced_lighting:
 		var palette=preload("res://systems/native_render/native_light_palette.gd")
 		palette.ambient(LightPolicy.linear_rgb(sample.ambient))
-	_apply_sun(source.fields)
+	if not _alloy_output: _apply_sun(source.fields)
 	return true
 
 func stock_full_light_area_inputs(world_id: int,generation: int,eye: Camera3D,ambient: Vector3,diffuse: Vector3) -> Dictionary:

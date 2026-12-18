@@ -4,6 +4,14 @@ This branch runs the NWNCX:EE Alloy renderer directly. NWNAnalog owns resource a
 
 The backend creates and mutates Alloy records directly. A Godot scene, converted render packet stream or CPU image handoff must never sit between the backend and Alloy. An Alloy failure must be visible to the caller. The standalone executable has no Godot path. In the normal client the game retains its session, input, and UI. The Alloy option disables the Godot 3D viewport and presents directly below the transparent UI window. The existing backend still constructs gameplay nodes and can spend CPU time preparing Godot resources. That cost remains part of the client until the backend can omit those jobs safely.
 
+## Direct integration status
+
+The branch goal is to run CX itself. The project compiles its managed sources and GLSL from the pinned CX checkout. The host starts its Vulkan device, scene database, animation system, render passes and presentation. The GDExtension exposes calls to the in-process .NET host. Adding an input means changing the NWNAnalog owner that knows the value and supplying it to CX. The server still owns gameplay and disclosure. The installed resource catalogue, motion interpolation, equipment choices and camera belong to the client backend.
+
+The backend now supplies accepted animations, resolved actor materials, placements, changed lamps, the area light and fog, and the camera. Normal follow uses the NWN position and the complete scalar-first quaternion, including camera obstruction corrections. Detached mode has its own camera controls and uses their rolled view. The host sets DbCamera directly. Point shadows use the controlled actor's NWN motion position. A missing follow camera during entry delays the first draw until the player has been anchored. An invalid active view fails the session. CX performs skinning for admitted actors. The client keeps gameplay bones, bounds, attachments and animation events for picking and simulation.
+
+This is incomplete. The client still builds Godot objects and uses its camera for gameplay and input. The presenter handles tile submission and world lifetime checks. Verify new features against actual CX output before counting them as complete. The b83 live check compared camera position, field of view and all three basis axes 366 times over three visits. It confirmed four point shadows, four sun cascades and no Godot directional light. The b81 performance comparison below predates this camera and environment change.
+
 ## Build
 
 Use Windows x64, PowerShell 7.2 or newer, Git for Windows, Python 3.12 with the Windows launcher, MSVC x64 C++ build tools and a Windows SDK. The runtime checks need an Alloy-capable Vulkan driver. From the repository root, use the existing local CX checkout. On a new machine without that checkout, fetch the pinned revision once.

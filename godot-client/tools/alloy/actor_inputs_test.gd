@@ -38,6 +38,19 @@ func _check_lamps() -> bool:
 	lights.free()
 	return ok
 
+func _check_camera() -> bool:
+	const Live = preload("res://tools/alloy/live_check.gd")
+	# A pure roll leaves the forward axis unchanged. A look-at reconstruction
+	# would pass an eye-and-direction comparison but fail the side-axis check.
+	var roll := Quaternion(Vector3.BACK, 0.36)
+	var view := Transform3D(Basis(Quaternion(Vector3.RIGHT, -PI / 2) * roll), Vector3(1,3,-2))
+	var frame := {"eyeX":1, "eyeY":2, "eyeZ":3, "rotX":roll.x, "rotY":roll.y,
+		"rotZ":roll.z, "rotW":roll.w, "verticalFov":45}
+	if not Live._camera_matches(frame, view, 45) or Live._camera_matches(frame, view, 55): return false
+	frame.rotZ = 0
+	frame.rotW = 1
+	return not Live._camera_matches(frame, view, 45)
+
 func _check_placement() -> bool:
 	var channels := []
 	for value in [1.5,0,0,30,40,50,1,2,4,0]: channels.append({"value":value})
@@ -191,7 +204,7 @@ func _initialize() -> void:
 	actor.sync_creature_visual_scale(null)
 	passed = passed and actor.renderer_visual_scale() == 1.0
 	actor.free()
-	passed = _check_lamps() and _check_placement() and _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
+	passed = _check_camera() and _check_lamps() and _check_placement() and _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
 	if passed: print("Alloy actor inputs verified")
 	else: push_error("Alloy placement, lamps, admission, wearer scale or playback failed")
 	quit(0 if passed else 1)

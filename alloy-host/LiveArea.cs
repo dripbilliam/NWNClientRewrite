@@ -156,21 +156,25 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    internal void SetCamera(Vector3 eye, Vector3 target, float fovy, int nowMs, Vector3 wind)
+    private bool _cameraReady;
+
+    internal void SetCamera(Vector3 eye, Quaternion orientation, float fovy)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Vector3 forward = target - eye;
-        float distance = forward.Length();
-        if (!float.IsFinite(distance) || distance <= 0f || !(fovy > 0f && fovy < 180f))
+        if (!float.IsFinite(eye.LengthSquared()) || !float.IsFinite(orientation.LengthSquared()) ||
+            MathF.Abs(orientation.LengthSquared() - 1f) > .001f || !(fovy > 0f && fovy < 180f))
             throw new ArgumentException("Invalid world camera pose or field of view.");
-        forward /= distance;
-        Vector3 up = MathF.Abs(forward.Z) > .99999f ? Vector3.UnitY : Vector3.UnitZ;
-        var orientation = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(eye, forward, up));
-        SceneDb.SceneFocus[Scene.Index] = target;
         DbCamera.SetPosition(Camera, eye);
         DbCamera.SetOrientation(Camera, orientation);
         DbCamera.SetViewAngle(Camera, fovy);
         DbAnim.ComposeFor(_cameraObject);
+        _cameraReady = true;
+    }
+
+    internal void PresentCamera(int nowMs, Vector3 wind)
+    {
+        if (!_cameraReady) throw new InvalidOperationException("Missing camera for this Alloy frame.");
+        _cameraReady = false;
         SceneDb.CamFollow[Camera.Index] = _actors.TryGetValue(ControlledId, out var body) && body.Posed
             ? body.Root : default;
         AlloyRenderer.HostCamera(Camera, nowMs, _areaFlags, wind);
