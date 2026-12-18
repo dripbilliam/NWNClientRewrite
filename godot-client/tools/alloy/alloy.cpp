@@ -37,7 +37,7 @@ struct Client {
  int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
  int (*remove_actor)(int, int64_t);
- int (*play)(int, int64_t, const char*, int, double, double);
+ int (*play_model)(int, int64_t, int, const char*, int, double, double);
  int (*highlight)(int, int64_t, int, double, double, double);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double, double, int64_t, int, double, double, double);
@@ -117,7 +117,7 @@ void bind_client() {
  bind("Dye", api.dye);
  bind("ActorPose", api.actor_pose);
  bind("RemoveActor", api.remove_actor);
- bind("Play", api.play);
+ bind("PlayModel", api.play_model);
  bind("Highlight", api.highlight);
  bind("Target", api.target);
  bind("Draw", api.draw);
@@ -173,7 +173,7 @@ struct Text {
 };
 
 enum class Op { Start, BeginArea, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Highlight, Target, Draw, Retire, Shutdown, Stats, PlayerSample };
+                Actor, Piece, Dye, ActorPose, RemoveActor, PlayModel, Highlight, Target, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -201,7 +201,7 @@ Method methods[] = {
  {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
- {Op::Play, "play", "iusiff", {"generation", "id", "clip", "flags", "speed", "start"}},
+ {Op::PlayModel, "play_model", "iuisiff", {"generation", "id", "index", "clip", "flags", "speed", "start"}},
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
@@ -297,7 +297,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
-  case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4], numbers[5]); break;
+  case Op::PlayModel:
+   rc = client.play_model(integers[0], id, integers[2], text[0].c_str(), integers[4], numbers[5], numbers[6]); break;
   case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::Target:
    rc = client.target(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],

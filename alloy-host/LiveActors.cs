@@ -10,8 +10,8 @@ internal sealed partial class LiveArea
 {
     private sealed class Body
     {
-        internal readonly List<(DbId Obj, bool Follow)> Pieces = new();
-        internal DbId Root => Pieces.Count == 0 ? default : Pieces[0].Obj;
+        internal readonly List<DbId> Pieces = new();
+        internal DbId Root => Pieces.Count == 0 ? default : Pieces[0];
         internal bool Posed, Dyed;
         internal float BaseScale;
     }
@@ -55,7 +55,7 @@ internal sealed partial class LiveArea
         {
             int count = 0;
             foreach (var body in _actors.Values)
-            foreach (var (obj, _) in body.Pieces)
+            foreach (var obj in body.Pieces)
             {
                 if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene) continue;
                 int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
@@ -128,7 +128,7 @@ internal sealed partial class LiveArea
         if (!root.IsNull && at < 0)
             throw new InvalidDataException($"Actor {id} has no '{anchor}' anchor for {model}.mdl.");
         var def = ActorModel(model.ToLowerInvariant());
-        foreach (var (previous, _) in body.Pieces)
+        foreach (var previous in body.Pieces)
             if (SceneDb.ObjAttachPart[previous.Index] == at && ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
                 throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
 
@@ -137,7 +137,7 @@ internal sealed partial class LiveArea
         if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate actor {id} ({model}).");
         int o = obj.Index;
         DbFeed.InitObject(o);
-        body.Pieces.Add((obj, follow));
+        body.Pieces.Add(obj);
         body.Dyed = false;
         SceneDb.ObjKindOf[o] = ObjKind.Model;
         SceneDb.ObjModel[o] = def;
@@ -208,7 +208,7 @@ internal sealed partial class LiveArea
         Body body = BodyOf(id);
         if (body.Posed || body.Pieces.Count == 0 || body.Dyed)
             throw new InvalidDataException($"Missing or duplicate dye target on actor {id}.");
-        InstalledPalettes.Apply(body.Pieces[^1].Obj, colours, armour);
+        InstalledPalettes.Apply(body.Pieces[^1], colours, armour);
         body.Dyed = true;
     }
 
@@ -251,7 +251,7 @@ internal sealed partial class LiveArea
         SceneDb.Touch(root, Dirty.Xform);
         DbAnim.ComposeFor(root);
         if (!body.Posed)
-            foreach (var (obj, _) in body.Pieces)
+            foreach (var obj in body.Pieces)
                 if (obj != root) DbAnim.ComposeFor(obj);
         body.Posed = true;
     }
@@ -264,34 +264,32 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException($"Alloy rejected '{name}' on {SceneDb.ObjModel[obj.Index]?.Name}.");
     }
 
-    internal void Play(uint id, string clip, int flags, float speed, float start)
+    internal long PiecePlays { get; private set; }
+
+    internal void PlayModel(uint id, int index, string clip, int flags, float speed, float start)
     {
         Body body = BodyOf(id);
-        if (!SceneDb.Objects.Valid(body.Root) || !float.IsFinite(speed) || !float.IsFinite(start) ||
+        if (!body.Posed || (uint)index >= (uint)body.Pieces.Count)
+            throw new InvalidDataException($"No admitted model {index} for Alloy actor {id}.");
+        PlayModel(body.Pieces[index], clip, flags, speed, start);
+        if (index != 0 && clip.Length != 0) ++PiecePlays;
+    }
+
+    internal static void PlayModel(DbId obj, string clip, int flags, float speed, float start)
+    {
+        if (!SceneDb.Objects.Valid(obj) || !float.IsFinite(speed) || !float.IsFinite(start) ||
             (flags & ~(RunFlags.FadeOut | RunFlags.NoFadeIn | RunFlags.Loop | RunFlags.NoReuse)) != 0)
-            throw new InvalidDataException($"Invalid Alloy actor playback {id}.");
-        bool stop = clip.Length == 0 || clip.Equals("null", StringComparison.OrdinalIgnoreCase);
-        foreach (var (obj, follow) in body.Pieces)
+            throw new InvalidDataException("Invalid Alloy actor playback.");
+        // SetSynchronizeAnimations shares the parent's timestep. Each object
+        // receives its own accepted clip, signed rate, flags and start time.
+        if (clip.Length != 0)
         {
-            if (obj != body.Root && !follow) continue;
             ModelDef model = SceneDb.ObjModel[obj.Index]!;
-            string name = clip;
-            if (!stop)
-            {
-                var anim = ModelCache.Resolve(model, clip).Anim;
-                if (anim == null || ModelCache.Bind(model, anim).Bound == 0)
-                {
-                    if (obj == body.Root)
-                        throw new InvalidDataException($"Actor {id} cannot bind {clip} on {model.Name}.");
-                    // A follower without the requested clip keeps its own run.
-                    // Explicit stops still reach every synchronized object.
-                    continue;
-                }
-            }
-            // CX reuses the running clip's time and blend when only rate
-            // changes. A negative rate starts a new run at the end of the clip.
-            PlayClip(obj, name, speed, flags, start);
+            var anim = ModelCache.Resolve(model, clip).Anim;
+            if (anim == null || ModelCache.Bind(model, anim).Bound == 0)
+                throw new InvalidDataException($"Cannot bind {clip} on {model.Name}.");
         }
+        PlayClip(obj, clip, speed, flags, start);
     }
 
     internal void Animate(float dt)
@@ -321,7 +319,7 @@ internal sealed partial class LiveArea
         SceneDb.PieceDropAll(body.Root);
         for (int k = body.Pieces.Count - 1; k >= 0; --k)
         {
-            DbId obj = body.Pieces[k].Obj;
+            DbId obj = body.Pieces[k];
             int o = obj.Index;
             DbScene.ObjectDied(obj);
             DbAnim.ObjectRetired(obj);

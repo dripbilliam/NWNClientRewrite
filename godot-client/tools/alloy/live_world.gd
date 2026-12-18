@@ -41,7 +41,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
+			&"actor", &"piece", &"dye", &"actor_pose", &"play_model", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"target", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -189,7 +189,10 @@ func _piece(id: int, piece: Dictionary, catalog) -> bool:
 		int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]),
 		int(c[5]), int(c[6]), int(c[7]), int(c[8]), int(c[9])))
 
-func _sync_playback(id: int, current: Dictionary, playback: Dictionary) -> bool:
+func _play_model(id: int, index: int, clip: String, flags: int, speed: float, start: float) -> bool:
+	return _accept(ClassDB.class_call_static(BACKEND, &"play_model", _generation, id, index, clip, flags, speed, start))
+
+func _sync_playback(id: int, index: int, current: Dictionary, playback: Dictionary) -> bool:
 	# The session's combat controller owns the selected NWN clip, including
 	# animation replacements, attack sides, signed rates and gait changes.
 	var clip := str(playback.get("clip", ""))
@@ -208,11 +211,22 @@ func _sync_playback(id: int, current: Dictionary, playback: Dictionary) -> bool:
 			if current.flags == flags and current.speed == speed: return true
 			flags &= ~64
 			start = 0.0
-	if not _accept(ClassDB.class_call_static(BACKEND, &"play", _generation, id, clip, flags, speed, start)): return false
+	if not _play_model(id, index, clip, flags, speed, start): return false
 	current.clip = clip
 	current.flags = requested
 	current.speed = speed
 	current.serial = serial
+	return true
+
+# Both lists retain the filtered attachment order. Use the original index
+# even for duplicate resources and when only a few pieces have animation.
+func _sync_runs(id: int, runs: Array, entry: Dictionary) -> bool:
+	var models: Array = entry.models
+	if runs.size() != models.size():
+		return _accept("Alloy model count differs from admitted rig for " + str(id))
+	for index: int in entry.animated_models:
+		if runs[index] == null: runs[index] = {"clip": ""}
+		if not _sync_playback(id, index, runs[index], models[index]): return false
 	return true
 
 func _sync_actors(world) -> bool:
@@ -230,7 +244,9 @@ func _sync_actors(world) -> bool:
 			var pieces: Array = instance.get_meta(Creatures.MODEL_PLAN_META, [])
 			if pieces.is_empty(): return _accept("Missing NWN model plan for creature " + str(id))
 			if not _accept(ClassDB.class_call_static(BACKEND, &"actor", _generation, id)): return false
-			_actors[id] = {"owner": owner, "key": key, "clip": ""}
+			var runs: Array = []
+			runs.resize(pieces.size())
+			_actors[id] = {"owner": owner, "key": key, "runs": runs}
 			for piece: Dictionary in pieces:
 				if not _piece(id, piece, world.catalog): return false
 		var current: Dictionary = _actors[id]
@@ -249,8 +265,7 @@ func _sync_actors(world) -> bool:
 			current.visual_scale = visual_scale
 			current.opacity = opacity
 		if is_instance_valid(combat) and combat.rigs.targets.get(id) == instance.rigs:
-			var models: Array = combat.rigs.entities[id].models
-			if not models.is_empty() and not _sync_playback(id, current, models[0]): return false
+			if not _sync_runs(id, current.runs, combat.rigs.entities[id]): return false
 	return true
 
 func _publish_prop(id: int, source: Dictionary, instance: Node3D) -> bool:

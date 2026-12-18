@@ -1,6 +1,31 @@
 extends SceneTree
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 
+class PlaybackCheck extends "res://tools/alloy/live_world.gd":
+	var calls := []
+	func _play_model(id: int, index: int, clip: String, flags: int, speed: float, start: float) -> bool:
+		calls.append([id, index, clip, flags, speed, start])
+		return true
+
+func _check_runs() -> bool:
+	var world := PlaybackCheck.new()
+	var body := {"clip":"walk", "speed":-1.0, "base_run_flags":0, "play_serial":3}
+	var item := {"clip":"default", "speed":1.0, "base_run_flags":65, "play_serial":1, "base_run_start":0.25}
+	var entry := {"models":[body, {}, item], "animated_models":[0, 2]}
+	var runs := [null, null, null]
+	var ok := world._sync_runs(42, runs, entry) and world._sync_runs(42, runs, entry)
+	ok = ok and world.calls == [[42,0,"walk",0,-1.0,0.0], [42,2,"default",65,1.0,0.25]]
+	world.calls.clear()
+	item.speed = -1.0
+	ok = ok and world._sync_runs(42, runs, entry)
+	item.play_serial += 1
+	ok = ok and world._sync_runs(42, runs, entry)
+	body.clip = ""
+	ok = ok and world._sync_runs(42, runs, entry) and world._sync_runs(42, runs, entry)
+	ok = ok and world.calls == [[42,2,"default",1,-1.0,0.0], [42,2,"default",65,-1.0,0.25], [42,0,"",0,-1.0,0.0]]
+	world.free()
+	return ok
+
 func _check_playback() -> bool:
 	var rigs := preload("res://systems/model_rigs.gd").new()
 	root.add_child(rigs)
@@ -48,7 +73,7 @@ func _initialize() -> void:
 	actor.sync_creature_visual_scale(null)
 	passed = passed and actor.renderer_visual_scale() == 1.0
 	actor.free()
-	passed = _check_playback() and passed
+	passed = _check_playback() and _check_runs() and passed
 	if passed: print("Alloy actor inputs verified")
 	else: push_error("Alloy model admission, wearer scale or playback failed")
 	quit(0 if passed else 1)

@@ -62,12 +62,31 @@ internal static class SceneProbe
         int c = piece.Index;
         DbFeed.InitObject(c);
         SceneDb.ObjKindOf[c] = ObjKind.Model;
-        SceneDb.ObjModel[c] = model;
+        // CX applies the parent pose to matching graft joints. Give the item
+        // a distinct moving joint so a shared node cannot mask its own run.
+        var item = new ModelDef
+        {
+            Name = "nwa_item", AnimScale = 1f, BMin = model.BMin, BMax = model.BMax,
+            Nodes = [
+                new() { Name = "item", Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = [1] },
+                new() { Name = "tip", Index = 1, Parent = 0, Kind = NodeKind.Dummy }
+            ],
+            Anims = [new AnimDef
+            {
+                Name = "probe", Length = .5f, AnimRoot = "item",
+                Nodes = [new AnimNode { Name = "item", Parent = -1 },
+                         new AnimNode { Name = "tip", Parent = 0, Controllers = model.Anims[0].Nodes[1].Controllers }]
+            }]
+        };
+        item.NodeByName["item"] = 0;
+        item.NodeByName["tip"] = 1;
+        SceneDb.ObjModel[c] = item;
         SceneDb.ObjSeamFlags[c] = (uint)SeamFlag.Composed;
         SceneDb.ObjScale[c] = 0.75f;
         SceneDb.ObjPos[c] = position;
         SceneDb.ObjRot[c] = Quaternion.Identity;
         DbScene.JoinNew(scene, piece);
+        if (!PartTree.Build(piece, item)) throw new InvalidOperationException("No part tree on the test graft.");
         DbAnim.ObjectCreated(root);
         DbAnim.ObjectCreated(piece);
         try
@@ -92,6 +111,23 @@ internal static class SceneProbe
                     throw new InvalidOperationException($"Incorrect composed actor at scale {factor}, opacity {opacity}.");
             }
             CheckPlayback(scene, root);
+            DbAnim.SetSynchronizeAnimations(piece, true);
+            LiveArea.PlayModel(piece, "probe", RunFlags.NoFadeIn, -1f, 0);
+            LiveArea.PlayModel(root, "probe", RunFlags.NoFadeIn | RunFlags.FadeOut, 1f, 0);
+            DbAnim.Animate(scene, .1f);
+            int tip = SceneDb.ObjPartFirst[c] + 1;
+            DbAnim.GetAnimation(root, "probe", out float bodyTime, out _);
+            DbAnim.GetAnimation(piece, "probe", out float graftTime, out _);
+            if (MathF.Abs(graftTime - .4f) > .001f || MathF.Abs(bodyTime - .1f) > .001f ||
+                MathF.Abs(SceneDb.PartPos[tip].X - .8f) > .001f || MathF.Abs(SceneDb.PartPos[quad].X - .2f) > .001f)
+                throw new InvalidOperationException($"Incorrect synchronized graft playback. Body t={bodyTime} at {SceneDb.PartPos[quad]}, graft t={graftTime} at {SceneDb.PartPos[tip]}.");
+            for (int n = 0; n < 7; n++) DbAnim.Animate(scene, .1f);
+            if (DbAnim.CurrentAnimation(root) != null || DbAnim.CurrentAnimation(piece) != "probe")
+                throw new InvalidOperationException("Graft lifetime was tied to the actor's one-shot.");
+            LiveArea.PlayModel(root, "probe", RunFlags.NoFadeIn, 1f, 0);
+            LiveArea.PlayModel(piece, "", 0, 1f, 0);
+            if (DbAnim.CurrentAnimation(root) != "probe" || DbAnim.CurrentAnimation(piece) != null)
+                throw new InvalidOperationException("Graft stop affected the body.");
         }
         finally
         {
@@ -101,6 +137,7 @@ internal static class SceneProbe
             DbAnim.ObjectRetired(root);
             SceneDb.SetAttachTo(c, default);
             SceneDb.SetAttachPart(c, -1);
+            PartTree.Free(piece);
             SceneDb.ObjModel[c] = null;
             SceneDb.Objects.Free(piece);
         }
@@ -280,6 +317,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

@@ -58,9 +58,9 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Play(int generation, long id, byte* clip, int flags, double speed, double start)
+    public static int PlayModel(int generation, long id, int index, byte* clip, int flags, double speed, double start)
     {
-        try { CurrentArea(generation, id).Play((uint)id, Text(clip), flags, (float)speed, (float)start); return 0; }
+        try { CurrentArea(generation, id).PlayModel((uint)id, index, Text(clip), flags, (float)speed, (float)start); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 

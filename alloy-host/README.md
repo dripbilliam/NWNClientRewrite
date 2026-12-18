@@ -208,3 +208,20 @@ The mean walk gap was 3.52 ms in Godot's favor. The low overlap makes individual
 The active desktop owns spell selection, palette, range, scope and hit validation. In Alloy mode it skips loading the Godot targeting shader. The host supplies the original CX target constants while the current desktop owns the activation. Cancellation clears the tables and releasing the camera detaches them. The host also waits for the matching session, area and world clock before publishing the next scene during travel.
 
 The first preview capture in alloy-live-b51.native.alloy.target.png shows the Horrid Wilting prompt and terrain ring. That run stopped later during the clock transition. After the clock change, b52 and b53 passed travel and rejoin. The b53 test also required the Godot targeting shader to be unloaded. The test enters targeting from a real quickbar binding, picks a ground point, supplies the hover programmatically and cancels. On the current wizard it observed spell 367, radius 6.67, range 20 and a red preview, with inactive constants after cancellation. Casting, other shapes and effects still need verification. The ordinary Godot b54 live check also passed travel and rejoin.
+
+## Independent model playback
+
+The normal backend selects clips per admitted model, including models that are independent of the body. The client uses the model's original index in the filtered plan and the corresponding Alloy object. The linked list of grafts runs in reverse and several pieces can share the same resource name. Only animated indices are polled. Each model has its own last accepted base run, so a missing garment clip, an item stop and a signed rate change can leave every other piece alone. The normal controller still owns the selection and gameplay events. This covers the current base state. Attack overlays and multiple events between samples require separate verification.
+
+The headless actor_inputs_test.gd exercises sparse indices, unchanged frames, rate reversal, restart and stop. In --check-scene the body and a synchronized graft run the same named clip in opposite directions. The test samples the clocks and the actual part positions, checks that the graft loops beyond the body's one-shot and stops it without stopping the body. The graft has a distinct joint because CX also poses matching graft joints from the parent. The three visits of b55 observed 25, 26 and 25 accepted non-root clip requests at the camera checks. These counts include repeated plays and body parts. They do not identify unique equipment items.
+
+The next comparison uses Alloy b55, b57, b59 and Godot b56, b60, b61 at 1280×800 with four active point lights casting shadows, VSync off and detailed profiling off. Godot b58 accepted the area trigger but timed out in travel. The retry passed. The comparison excludes incomplete sessions. The local report is alloy-live-compare-b61.html. Matching weights frames by instance and active NPC counts. FPS is 1,000 divided by the matched mean frame time. Small samples make p95 and p99 estimates especially uncertain.
+
+| Phase | Equivalent frames | Godot FPS | Alloy FPS | Godot mean / p95 / p99 ms | Alloy mean / p95 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 142 | 69.1 | 55.7 | 14.46 / 17.58 / 21.00 | 17.94 / 22.57 / 25.12 |
+| Walk | 35 | 69.7 | 58.7 | 14.35 / 16.93 / 21.02 | 17.04 / 19.63 / 22.94 |
+| Orbit | 124 | 69.2 | 56.9 | 14.45 / 17.82 / 20.72 | 17.58 / 21.23 / 22.69 |
+| Busy | 88 | 65.0 | 55.3 | 15.38 / 20.58 / 22.79 | 18.08 / 22.92 / 27.65 |
+
+Across the three Alloy walks, the CPU spent 1.13–1.16 ms per moving frame publishing scene state and 2.68–2.76 ms in the synchronous world draw. GPU graphics averaged 3.11–3.15 ms per present, including 0.13–0.14 ms in the measured shadow pass. These measurements overlap. The GPU times exclude UI and asynchronous compute. The image pair godot-live-b56.native.world.png and alloy-live-b57.native.alloy.png shows differences in grass, fire and terrain contrast. Both images show the same gap at the riverbank. The client and camera agree on the broad layout, but the scene quality and NPC positions still differ.
