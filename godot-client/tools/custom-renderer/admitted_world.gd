@@ -4,12 +4,17 @@ extends CanvasLayer
 signal failed(reason: String)
 
 const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
+const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
 
 var screen := TextureRect.new()
 var counts := {}
+var prepare_usec := 0
+var collect_usec := 0
 var _source := Surfaces.new()
+var _terrain_cache := Cache.new()
+var _prop_cache := Cache.new()
 var _pass: WorldPass
 var _size: Vector2i
 var _world_id := 0
@@ -39,16 +44,26 @@ func _exit_tree() -> void:
 	_clear()
 
 func _clear() -> void:
+	var previous := screen.texture as Texture2DRD
 	screen.texture = null
+	if previous != null:
+		previous.texture_rd_rid = RID()
 	if _pass != null:
-		RenderingServer.call_on_render_thread(_pass.release)
+		# A callable alone doesn't retain its target across the thread boundary.
+		RenderingServer.call_on_render_thread(_release_pass.bind(_pass))
 		_pass = null
 	_meshes.clear()
+	_source = Surfaces.new()
+	_terrain_cache = Cache.new()
+	_prop_cache = Cache.new()
 	_uploads = {}
 	_next_id = 0
 	for groups in _groups:
 		groups.clear()
 	counts = {}
+
+static func _release_pass(owner: WorldPass) -> void:
+	owner.release()
 
 func _fail(reason: String, sender: WorldPass) -> void:
 	if sender != _pass or not is_inside_tree():
@@ -67,7 +82,17 @@ func _present(handle: RID, sender: WorldPass) -> void:
 	if sender != _pass or not is_inside_tree():
 		return
 	var output := Texture2DRD.new()
+	# Texture2DRD emits changed on the render thread when the RID is installed.
+	# Attach to the Control only after that work has completed.
 	output.texture_rd_rid = handle
+	RenderingServer.call_on_render_thread(_queue_attach.bind(output, sender))
+
+func _queue_attach(output: Texture2DRD, sender: WorldPass) -> void:
+	_attach.call_deferred(output, sender)
+
+func _attach(output: Texture2DRD, sender: WorldPass) -> void:
+	if sender != _pass or not is_inside_tree():
+		return
 	screen.texture = output
 	print("Custom world • viewport 3D disabled • epoch %d • %s • %s" % [_epoch, _size, counts])
 
@@ -99,7 +124,17 @@ func _submit() -> void:
 		_size = size
 		_world_id = world.get_instance_id()
 		_epoch = world.generation
-	counts = _source.collect(world, camera, _append_instance)
+	var started := Time.get_ticks_usec()
+	counts = _source.collect(world, camera)
+	var updates := {}
+	counts.surfaces = 0
+	counts.draws = 0
+	_prepare(updates, 0, _source.tiles, _terrain_cache)
+	_prepare(updates, 1, _source.props, _prop_cache)
+	counts.reused = updates.is_empty()
+	counts.terrain_reused = not updates.has(0)
+	counts.props_reused = not updates.has(1)
+	collect_usec = Time.get_ticks_usec() - started
 	if not _error.is_empty():
 		_fail(_error, _pass)
 		return
@@ -108,6 +143,21 @@ func _submit() -> void:
 	for column in [clip.x, clip.y, clip.z, clip.w]:
 		view.append_array(PackedFloat32Array([column.x, column.y, column.z, column.w]))
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
+	counts.uploads = _uploads.size()
+	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	_uploads = {}
+	prepare_usec = Time.get_ticks_usec() - started
+	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
+
+func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
+	if cache != null and cache.matches(nodes):
+		counts.surfaces += cache.surfaces
+		counts.draws += cache.draws
+		return
+	for node in nodes:
+		_append_instance(node)
+		if not _error.is_empty():
+			return
 	var poses := PackedFloat32Array()
 	var batches: Array[Dictionary] = []
 	# Opaque and cutout surfaces establish depth before water and other blends.
@@ -119,12 +169,12 @@ func _submit() -> void:
 				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 16, "count": group.size() / 16})
 				poses.append_array(group)
 		groups.clear()
-	counts.surfaces = poses.size() / 16
-	counts.draws = batches.size()
-	counts.uploads = _uploads.size()
-	var frame := {"size": size, "uploads": _uploads, "batches": batches, "poses": poses.to_byte_array(), "view": view.to_byte_array()}
-	_uploads = {}
-	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
+	var surfaces := poses.size() / 16
+	if cache != null:
+		cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
+	counts.surfaces += surfaces
+	counts.draws += batches.size()
+	updates[index] = {"batches": batches, "poses": poses.to_byte_array()}
 
 func _append_instance(node: MeshInstance3D) -> void:
 	var mesh := node.mesh as ArrayMesh

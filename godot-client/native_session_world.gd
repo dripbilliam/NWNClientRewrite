@@ -2114,6 +2114,12 @@ func run() -> void:
 		else: server_browser.open(true,true))
 	character_lobby.creation_requested.connect(request_creation)
 	server_browser.closed.connect(server_browser_closed)
+	if OS.get_cmdline_user_args().has("--dense-renderer-check"):
+		var check := load("res://tools/custom-renderer/live_check.gd") as GDScript
+		if check == null or not check.can_instantiate():
+			fail("DensePerf client check could not start")
+			return
+		root.add_child(check.new())
 	label.text="Native renderer · choose a server"
 func creation_entry_current(connection: int) -> bool:
 	if closing or connection!=session_connection or connection==cancelled_connection or not is_instance_valid(character_lobby) or character_lobby.connection!=connection:return false

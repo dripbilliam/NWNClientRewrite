@@ -100,6 +100,15 @@ const localCheck=directHandoffCheck||scriptFloatingOwned||levelSourceCheck||crea
 const privateNuiInboundNumbers=nuiInboundNumbers.enabled({requested:process.env.NWN_PRIVATE_NUI_INBOUND_NUMBERS,localCheck,headless,runtime:engineRuntime,portable:portableData,publicServers:process.argv.includes('--public-servers')});
 const privateNuiLayoutRecovery=nuiInboundNumbers.enabled({requested:process.env.NWN_PRIVATE_NUI_LAYOUT_RECOVERY,localCheck,headless,runtime:engineRuntime,portable:portableData,publicServers:process.argv.includes('--public-servers')});
 const localOnly=process.argv.includes('--local-only');
+// Keep the regular gameplay policy. The host reserves *-check for isolated fixtures.
+const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
+if(denseRendererTrial){
+ const endpoint='--server=127.0.0.1:5123';
+ const allowed=new Set(['--dense-renderer-trial','--custom-renderer','--local-only',endpoint]);
+ const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*))$/.test(value));
+ if(!localOnly||!process.argv.includes(endpoint)||nativeScreen===undefined||incompatible||portableData||!performanceOptions.policy.normalGameplay)
+  throw Error('Dense renderer trial requires ordinary graphical --local-only --server=127.0.0.1:5123 with a secondary display');
+}
 const lightFadeView=arg('light-fade-view');
 if(lightFadeView!==undefined&&!['script','native'].includes(lightFadeView))throw Error('Invalid light fade view mode');
 const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg,env:process.env,isolated:localCheck||menuCheck});
@@ -382,6 +391,20 @@ async function finish(reason){
  }
  try{
   const value=JSON.parse(await fs.readFile(nativeReport,'utf8'));report.native={success:value.success,workersRemaining:value.workers_remaining,world:value.world,nativeCatalog:value.native_catalog,gameplayUi:value.gameplay_ui,runtimeFeatures:value.runtime_features};
+  if(denseRendererTrial){
+   // A normal close from the menu can succeed without completing the trial.
+   const check=value.dense_renderer_check??null,visits=check?.visits,custom=process.argv.includes('--custom-renderer');
+   report.denseRendererCheck=check;
+   const complete=check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+    check.custom===custom&&(value.custom_renderer===true)===custom&&Array.isArray(visits)&&visits.length===2&&
+    visits.every(visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
+     (!custom||['tiles','placeables','draws'].every(key=>Number.isSafeInteger(visit.draw?.[key])&&visit.draw[key]>0)))&&
+    visits[0].connection!==visits[1].connection;
+   if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||value.protocol_finish_ack!==true||
+      value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
+    report.success=false;report.failure??='DensePerf renderer trial or clean shutdown was incomplete';
+   }
+  }
   if(value.runtime_features?.valid===false){report.success=false;report.failure='Native feature configuration rejected: '+(value.runtime_features.errors??[]).join('; ');if(startupFeatureManifest){startupFeatureManifest.nativeStartup=value.runtime_features;startupFeatureManifest.verification={status:'rejected',errors:value.runtime_features.errors??[]};await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');}}
   if(directHandoffCheck){await directHandoffHarness.flushDiagnostics();directHandoffHarness.terminal({nativeExit:report.nativeExit,disconnected:!session||session.closed===true,workersRemaining:value.workers_remaining,forcedStop:Boolean(report.forcedNativeStop)});report.directHandoff=directHandoffHarness.snapshot();report.directHandoffProof=directHandoffHarness.evaluate();if(!report.directHandoffProof.success||!value.success||value.protocol_finish_ack!==true||report.failure){report.success=false;report.failure??='Current direct-route handoff evidence rejected';}directHandoffHarness.close();}
   if(creationApplyDiagnostic){report.creationNativeRuntimeTrace=value.creation_runtime_trace??null;if(!require('./native-creation-apply-diagnostic.cjs').runtimeTraceReady(report.creationNativeRuntimeTrace)){report.success=false;report.failure??='Owned native diagnostic trace did not retain valid armed evidence';}}
@@ -652,7 +675,8 @@ async function finish(reason){
    report.sqliteTraceHelperUnavailable=true;
   }))throw Error('Invalid or unavailable native SQLite trace configuration');
  };
- if(scriptFloatingOwned)policy.allowed.delete('127.0.0.1:5121');
+ // The renderer trial is scoped to the selected DensePerf loopback server.
+ if(scriptFloatingOwned||denseRendererTrial)policy.allowed.delete('127.0.0.1:5121');
  if(directHandoffCheck){policy.allowed.clear();for(const target of directHandoffFixture.servers)policy.allowed.add(target.host+':'+target.port);}
  const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters')),localCatalog=new Map();
  const sourceDescriptor=current=>{
@@ -1621,6 +1645,7 @@ async function finish(reason){
  if(lightFadeView!==undefined)nativeArgs.push('--light-fade-view='+lightFadeView);
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
  if(process.argv.includes('--custom-renderer'))nativeArgs.push('--custom-renderer');
+ if(denseRendererTrial)nativeArgs.push('--dense-renderer-check');
  nativeArgs.push(...loadingPipeline.arguments);
  report.nativeLoadingArguments=[...loadingPipeline.arguments];
  report.nativeLighting=renderConfiguration.summary.lighting;
@@ -1630,7 +1655,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
- if(localCheck||menuCheck)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
+ if(localCheck||menuCheck||denseRendererTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
  if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);

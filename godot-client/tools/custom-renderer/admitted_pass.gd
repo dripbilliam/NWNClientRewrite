@@ -48,10 +48,16 @@ var _transparent: RID
 var _sampler: RID
 var _layout: int
 var _meshes := {}
+# Keep terrain, placeables and actors independent. A moving character must
+# never cause a second upload of the terrain or its material groups.
+class Stream:
+	var batches: Array[Dictionary] = []
+	var storage: RID
+	var instances: RID
+	var capacity := 0
+
+var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _sets := {}
-var _storage: RID
-var _instances: RID
-var _capacity := 0
 var _failed := false
 
 func _own(handle: RID) -> RID:
@@ -162,20 +168,20 @@ func _bind_texture(texture: Texture2D) -> RID:
 		_sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
 	return _sets[handle]
 
-func _update_instances(data: PackedByteArray) -> bool:
-	if data.size() > _capacity:
-		if _storage.is_valid():
-			_rd.free_rid(_storage)
-		_capacity = maxi(4096, nearest_po2(data.size()))
-		_storage = _rd.storage_buffer_create(_capacity)
-		if not _storage.is_valid():
+func _update_instances(stream: Stream, data: PackedByteArray) -> bool:
+	if data.size() > stream.capacity:
+		if stream.storage.is_valid():
+			_rd.free_rid(stream.storage)
+		stream.capacity = maxi(4096, nearest_po2(data.size()))
+		stream.storage = _rd.storage_buffer_create(stream.capacity)
+		if not stream.storage.is_valid():
 			return false
 		var binding := RDUniform.new()
 		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 		binding.binding = 0
-		binding.add_id(_storage)
-		_instances = _rd.uniform_set_create([binding], _shader, 1)
-	return _instances.is_valid() and _rd.buffer_update(_storage, 0, data.size(), data) == OK
+		binding.add_id(stream.storage)
+		stream.instances = _rd.uniform_set_create([binding], _shader, 1)
+	return stream.instances.is_valid() and _rd.buffer_update(stream.storage, 0, data.size(), data) == OK
 
 func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
 	if _failed:
@@ -191,46 +197,59 @@ func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
 		ready.call_deferred(_color)
 
 func _render(frame: Dictionary) -> String:
+	# Render-thread FIFO preserves submission order. A camera-only update
+	# references the last accepted buffer, including an explicitly empty one.
 	for id in frame.uploads:
 		if not _upload(id, frame.uploads[id]):
 			return "Mesh upload failed"
-	if not frame.batches.is_empty() and not _update_instances(frame.poses):
-		return "Instance upload failed"
-	for batch: Dictionary in frame.batches:
-		batch.binding = _bind_texture(batch.texture)
-		if not batch.binding.is_valid():
-			return "Missing GPU albedo texture"
+	for index in frame.updates:
+		var update: Dictionary = frame.updates[index]
+		var stream := _streams[index]
+		if not update.batches.is_empty() and not _update_instances(stream, update.poses):
+			return "Instance upload failed"
+		stream.batches = update.batches
+	for stream in _streams:
+		for batch in stream.batches:
+			batch.binding = _bind_texture(batch.texture)
+			if not batch.binding.is_valid():
+				return "Missing GPU albedo texture"
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([Color(0.025, 0.04, 0.075)]), 1.0)
-	if not frame.batches.is_empty():
-		var active := RID()
-		var params: PackedByteArray = frame.view
-		for batch: Dictionary in frame.batches:
-			var pipeline := _transparent if batch.mode == 1 else _pipeline
-			if active != pipeline:
-				_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
-				_rd.draw_list_bind_uniform_set(draw_list, _instances, 1)
-				active = pipeline
-			var mesh: Array = _meshes[batch.id]
-			params.encode_u32(64, batch.offset)
-			params.encode_u32(68, batch.mode)
-			_rd.draw_list_set_push_constant(draw_list, params, params.size())
-			_rd.draw_list_bind_uniform_set(draw_list, batch.binding, 0)
-			_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
-			if mesh[1].is_valid():
-				_rd.draw_list_bind_index_array(draw_list, mesh[1])
-			_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
+	var params: PackedByteArray = frame.view
+	for blend in [false, true]:
+		var bound := false
+		for stream in _streams:
+			var have_instances := false
+			for batch in stream.batches:
+				if (batch.mode == 1) != blend:
+					continue
+				if not bound:
+					_rd.draw_list_bind_render_pipeline(draw_list, _transparent if blend else _pipeline)
+					bound = true
+				if not have_instances:
+					_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
+					have_instances = true
+				var mesh: Array = _meshes[batch.id]
+				params.encode_u32(64, batch.offset)
+				params.encode_u32(68, batch.mode)
+				_rd.draw_list_set_push_constant(draw_list, params, params.size())
+				_rd.draw_list_bind_uniform_set(draw_list, batch.binding, 0)
+				_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
+				if mesh[1].is_valid():
+					_rd.draw_list_bind_index_array(draw_list, mesh[1])
+				_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
 	_rd.draw_list_end()
 	return ""
 
 func release() -> void:
-	if _storage.is_valid():
-		_rd.free_rid(_storage)
-		_storage = RID()
+	for stream in _streams:
+		if stream.storage.is_valid():
+			_rd.free_rid(stream.storage)
 	for binding: RID in _sets.values():
-		if _rd.uniform_set_is_valid(binding):
+		if binding.is_valid() and _rd.uniform_set_is_valid(binding):
 			_rd.free_rid(binding)
 	_sets.clear()
+	_streams.clear()
 	_owned.reverse()
 	for handle in _owned:
 		_rd.free_rid(handle)

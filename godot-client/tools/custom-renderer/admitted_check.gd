@@ -87,10 +87,7 @@ func _run() -> void:
 	renderer = Renderer.new()
 	renderer.failed.connect(_on_failure, CONNECT_DEFERRED)
 	root.add_child(renderer)
-	for i in 100:
-		await RenderingServer.frame_post_draw
-		if renderer.screen.texture != null:
-			break
+	await _wait_for_present()
 	if not root.disable_3d or not renderer.screen.texture is Texture2DRD:
 		_fail("No custom world texture with viewport 3D disabled")
 		return
@@ -100,6 +97,39 @@ func _run() -> void:
 		return
 	if args.has("png") and original.save_png(args.png) != OK:
 		_fail("Screenshot write failed")
+		return
+	if args.get("bench") == "submit":
+		await _measure_submission()
+	if not renderer.counts.reused:
+		_fail("Idle frame rebuilt the static draw data")
+		return
+	var prop: Node3D = world.instances[focus_id]
+	var pose := prop.transform
+	prop.translate(Vector3.RIGHT)
+	if (await _capture()).get_data() == original.get_data():
+		_fail("Stale placeable transform")
+		return
+	prop.transform = pose
+	if (await _capture()).get_data() != original.get_data():
+		_fail("Placeable transform failed to restore")
+		return
+	var mesh: MeshInstance3D = prop.get("meshes")[0]
+	var material := mesh.get_active_material(0)
+	var tint: Color = material.get("albedo_color")
+	material.set("albedo_color", Color(1.0, 0.0, 0.0, 1.0))
+	if (await _capture()).get_data() == original.get_data():
+		_fail("Stale material color")
+		return
+	material.set("albedo_color", tint)
+	var mask := camera.cull_mask
+	camera.cull_mask = 0
+	await _capture()
+	if renderer.counts.draws != 0:
+		_fail("Empty frame retained the previous draw data")
+		return
+	camera.cull_mask = mask
+	if (await _capture()).get_data() != original.get_data():
+		_fail("Restored camera mask or material changed the image")
 		return
 	world.hidden[focus_id] = true
 	var hidden := await _capture()
@@ -150,7 +180,7 @@ func _run() -> void:
 		_fail("Stale world remained on screen")
 		return
 	world.generation = epoch
-	await _capture()
+	await _wait_for_present()
 	if renderer.screen.texture == null or (await _capture()).get_data() != original.get_data():
 		_fail("New world generation did not recreate the draw")
 		return
@@ -161,7 +191,7 @@ func _run() -> void:
 		_fail("Disconnect kept a world texture or re-enabled 3D")
 		return
 	world = loaded
-	await _capture()
+	await _wait_for_present()
 	if (await _capture()).get_data() != original.get_data():
 		_fail("Restoring the world did not restore the image")
 		return
@@ -181,10 +211,48 @@ func _on_failure(message: String) -> void:
 	rejection = message
 	print(message)
 
+func _wait_for_present() -> void:
+	# A separate render thread may need another frame before the texture
+	# reaches the canvas. Bound the wait so a dropped callback fails the test.
+	for i in 100:
+		await RenderingServer.frame_post_draw
+		if renderer.screen.texture != null or not rejection.is_empty():
+			return
+
 func _capture() -> Image:
 	for i in 3:
 		await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
+
+func _measure_submission() -> void:
+	# Keep the simulation frozen during both runs. Only the camera moves.
+	Engine.max_fps = 0
+	var start := camera.transform
+	for motion in [false, true]:
+		var intervals: Array[int] = []
+		var prepare: Array[int] = []
+		var collect: Array[int] = []
+		var previous := Time.get_ticks_usec()
+		for i in 180:
+			if motion:
+				camera.position = start.origin + Vector3.RIGHT * sin(i * 0.04)
+			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			if i >= 30:
+				intervals.append(now - previous)
+				prepare.append(renderer.prepare_usec)
+				collect.append(renderer.collect_usec)
+			previous = now
+		print("ADMITTED_TIMING ", JSON.stringify({"motion": motion, "frame_ms": _timings(intervals),
+			"prepare_ms": _timings(prepare), "collect_ms": _timings(collect), "counts": renderer.counts}))
+	camera.transform = start
+	await _capture()
+
+func _timings(samples: Array[int]) -> Dictionary:
+	samples.sort()
+	return {"mean": float(samples.reduce(func(a, b): return a + b, 0)) / (1000 * samples.size()),
+		"p95": samples[ceili(0.95 * samples.size()) - 1] / 1000.0,
+		"p99": samples[ceili(0.99 * samples.size()) - 1] / 1000.0}
 
 func _fail(reason: String) -> void:
 	push_error(reason)

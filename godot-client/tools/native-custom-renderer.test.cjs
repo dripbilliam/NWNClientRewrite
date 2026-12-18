@@ -2,6 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const {runInNewContext}=require('node:vm');
 const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
 
 test('custom renderer is an explicit bare switch with the ordinary gameplay runtime',()=>{
@@ -22,4 +23,78 @@ test('launcher forwards the opt-in once after the Godot user argument separator'
  const forward=host.indexOf("if(process.argv.includes('--custom-renderer'))nativeArgs.push('--custom-renderer')");
  assert.ok(separator>=0&&forward>separator&&forward<host.indexOf('launchArgs=nativeArgs'));
  assert.equal(host.match(/nativeArgs\.push\('--custom-renderer'\)/g)?.length,1);
+});
+
+// Execute the host's option guard and forwarding statements without starting a session.
+function denseArgs(argv){
+ validateHostOptions(argv);
+ const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
+ const guard=host.match(/const localOnly=process\.argv\.includes\('--local-only'\);[\s\S]*?if\(denseRendererTrial\)\{[\s\S]*?\n\}/);
+ const forward=host.match(/if\(process\.argv\.includes\('--custom-renderer'\)\)nativeArgs\.push\('--custom-renderer'\);\s*if\(denseRendererTrial\)nativeArgs\.push\('--dense-renderer-check'\);/);
+ assert.ok(guard&&forward&&forward.index>host.indexOf("'res://native_session_world.gd']:[]),'--'"));
+ const nativeArgs=[];
+ runInNewContext(guard[0]+'\n'+forward[0],{
+  process:{argv:['node','host',...argv]},portableData:null,performanceOptions:resolvePerformanceOptions(argv),
+  nativeScreen:argv.find(v=>v.startsWith('--native-screen='))?.split('=')[1],nativeArgs
+ });
+ return nativeArgs;
+}
+
+const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=dense-comparison'];
+const trial=[...normal,'--dense-renderer-trial'];
+test('DensePerf keeps ordinary performance defaults and an independent renderer choice',()=>{
+ assert.deepEqual(resolvePerformanceOptions(trial),resolvePerformanceOptions(normal));
+ assert.deepEqual(denseArgs(normal),[]);
+ assert.deepEqual(denseArgs(trial),['--dense-renderer-check']);
+ assert.deepEqual(denseArgs([...trial,'--custom-renderer']),['--custom-renderer','--dense-renderer-check']);
+ const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
+ assert.match(join,/\[switch\]\$DenseRendererCheck\b/);
+ assert.match(join,/if\(\$DenseRendererCheck\)\{\s*if\(\$nativeSecondaryScreen -lt 0\)\{throw [^\n]+\s*\$nativeStart\.ArgumentList\.Add\('--dense-renderer-trial'\)/);
+});
+
+test('DensePerf rejects any other endpoint, missing gating options and mixed modes',()=>{
+ for(const required of normal.slice(0,3))assert.throws(()=>denseArgs(trial.filter(v=>v!==required)),/Dense renderer trial/);
+ for(const address of ['127.0.0.1:5121','127.0.0.1:5133','example.com:5123'])
+  assert.throws(()=>denseArgs(trial.map(v=>v.startsWith('--server=')?'--server='+address:v)),/Dense renderer trial/);
+ for(const option of ['--native-headless','--local-check','--menu-check','--public-servers','--record-loading','--action-check','--native-debugger','--dense-renderer-trial'])
+  assert.throws(()=>denseArgs([...trial,option]),/Dense renderer trial|Repeated/);
+ assert.throws(()=>denseArgs([...normal,'--dense-renderer-check']),/Unknown/);
+});
+
+function completeTrial(custom=true){
+ const visits=[1,2].map(connection=>({connection,disabled_3d:custom,...(custom?{draw:{tiles:100,placeables:80,draws:90}}:{})}));
+ return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
+  dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
+}
+function finishTrial(value,{enabled=true,custom=true,...prior}={}){
+ const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
+ const guard=host.slice(host.indexOf('async function finish(')).match(/  if\(denseRendererTrial\)\{[\s\S]*?\n  \}/);
+ assert.ok(guard);
+ const report={success:true,nativeExit:0,...prior};
+ runInNewContext(guard[0],{report,value,denseRendererTrial:enabled,nativeScreen:'1',process:{argv:custom?['--custom-renderer']:[]}});
+ return report;
+}
+test('DensePerf requires two independent visits with the requested renderer and a clean shutdown',()=>{
+ for(const custom of [false,true]){
+  const value=completeTrial(custom),report=finishTrial(value,{custom});
+  assert.equal(report.success,true);
+  assert.equal(report.denseRendererCheck,value.dense_renderer_check);
+  assert.equal(finishTrial(value,{custom:!custom}).success,false);
+ }
+ assert.deepEqual(finishTrial({},{enabled:false}),{success:true,nativeExit:0});
+ for(const override of [{success:false},{nativeExit:1},{forcedNativeStop:true},{failure:'earlier failure'}])
+  assert.equal(finishTrial(completeTrial(),override).success,false);
+ for(const override of [{dense_renderer_check:null},{custom_renderer:false},{clean_exit:false},{protocol_finish_ack:false},{workers_remaining:1}])
+  assert.equal(finishTrial({...completeTrial(),...override}).success,false);
+ for(const change of [c=>c.success=false,c=>c.step='enter world',c=>c.screen=0,c=>c.visits.pop(),
+  c=>c.visits[1].connection=c.visits[0].connection,c=>c.visits[1].disabled_3d=false]){
+  const value=completeTrial();change(value.dense_renderer_check);
+  assert.equal(finishTrial(value).success,false);
+ }
+});
+test('a custom world needs positive tile, placeable and draw counts at both captures',()=>{
+ for(const i of [0,1])for(const field of ['tiles','placeables','draws'])for(const n of [0,undefined,'1']){
+  const value=completeTrial();value.dense_renderer_check.visits[i].draw[field]=n;
+  assert.equal(finishTrial(value).success,false);
+ }
 });

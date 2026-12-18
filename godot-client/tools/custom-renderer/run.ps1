@@ -2,6 +2,7 @@
 param(
     [switch]$Triangle,
     [switch]$Admitted,
+    [switch]$Separate,
     [string[]]$Options = @(),
     [string]$LogFile
 )
@@ -21,6 +22,7 @@ $scene = if ($Triangle) { 'triangle' } elseif ($Admitted) { 'admitted_check' } e
 $resolution = if ($Triangle) { '640x400' } else { '960x720' }
 $arguments = @('--path', $root, '--windowed', '--screen', "$screen", '--resolution', $resolution,
     '--rendering-driver', 'vulkan', '--rendering-method', 'forward_plus', '--disable-vsync')
+if ($Separate) { $arguments += @('--render-thread', 'separate') }
 if ($LogFile) {
     if (Test-Path -LiteralPath $LogFile) { throw 'Choose a new log file for the renderer run.' }
     $arguments += @('--log-file', [IO.Path]::GetFullPath($LogFile))

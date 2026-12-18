@@ -1994,7 +1994,11 @@ func shutdown() -> void:
 	report.gameplay_success=report.exit_acceptance.gameplay_success
 	report.success=report.exit_acceptance.success
 	shutdown_stage("screenshot")
-	if camera!=null and DisplayServer.get_name()!="headless": RenderingServer.force_draw(false); root.get_texture().get_image().save_png(str(args.report).trim_suffix(".json")+".png")
+	# A forced draw during shutdown re-enters the custom world's teardown.
+	# Custom captures are taken after a completed frame, while the world is live.
+	if not is_instance_valid(_custom_renderer) and camera!=null and DisplayServer.get_name()!="headless":
+		RenderingServer.force_draw(false)
+		root.get_texture().get_image().save_png(str(args.report).trim_suffix(".json")+".png")
 	shutdown_stage("world_close")
 	if is_instance_valid(_custom_renderer): _custom_renderer.free()
 	if is_instance_valid(world):
