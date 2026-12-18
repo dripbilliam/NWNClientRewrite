@@ -15,6 +15,61 @@ signal animation_event(id: int, name: String, serial: int)
 signal model_event(id: int, model_index: int, name: String, serial: int)
 
 var entities: Dictionary = {}
+
+# The world binds only an admitted, posed creature. Each model owns its
+# PlayAnimation entry point until the actor leaves this scene.
+var _alloy_generation := -1
+var _alloy_actor := -1
+var alloy_error := ""
+
+var _binding_serial := 0
+
+func _play_animation(clip: String, speed: float, flags: int, start: float, index: int, serial: int) -> void:
+	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return
+	alloy_error = _send_animation(clip, speed, flags, start, index)
+
+func _send_animation(clip: String, speed: float, flags: int, start: float, index: int) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"play_animation", _alloy_generation,
+		_alloy_actor, index, clip, speed, flags, start)
+
+func bind_alloy_actor(generation: int, id: int, pieces: int) -> String:
+	if _alloy_generation >= 0 or not entities.has(id) or entities[id].models.size() != pieces:
+		return "Alloy actor binding disagrees with the admitted rig for " + str(id)
+	_binding_serial += 1
+	_alloy_generation = generation
+	_alloy_actor = id
+	alloy_error = ""
+	var models: Array = entities[id].models
+	for index in models.size():
+		var model: Dictionary = models[index]
+		var play := _play_animation.bind(index, _binding_serial)
+		model.play_animation = play
+		# Admission can occur partway through a run. Seed the active queues
+		# once in their original insertion order, then use live requests.
+		if model.has("stock_body_owner"):
+			model.stock_body_owner.bind_play_animation(play)
+		elif model.has("native_owner"):
+			var gob: Dictionary = model.native_owner.gob
+			gob.play_animation = play
+			for i in range(gob.runsE0.size() - 1, -1, -1):
+				var run: Dictionary = gob.runsE0[i]
+				play.call(str(run.clip0.name), float(run.speed8), int(run.flagsC), float(run.time14))
+		elif is_instance_valid(model.get("player")) and model.player.is_playing() and not str(model.clip).is_empty():
+			if not model.has("base_run_flags"): return "Missing authored run flags for " + str(id)
+			play.call(str(model.clip), float(model.speed), int(model.base_run_flags), model.player.current_animation_position)
+		if not alloy_error.is_empty(): break
+	return alloy_error
+
+func unbind_alloy_actor(generation: int, id: int) -> void:
+	if _alloy_generation != generation or _alloy_actor != id: return
+	_alloy_generation = -1
+	_alloy_actor = -1
+	for model: Dictionary in entities.get(id, {}).get("models", []):
+		model.erase("play_animation")
+		if model.has("stock_body_owner"): model.stock_body_owner.bind_play_animation(Callable())
+		if model.has("native_owner"): model.native_owner.gob.erase("play_animation")
+
+
 var registry
 # This table is separate from entities: a publisher retains its input entry,
 # and putting the publisher inside that entry would create a reference cycle.
@@ -368,6 +423,7 @@ func play_native(id: int, model_index: int, clip: Variant, speed: float, flags: 
 		var native_owner := NativeAnimation.new()
 		native_owner.configure(model.asset_source, model.part_source, entry)
 		model["native_owner"] = native_owner
+		if model.has("play_animation"): native_owner.gob.play_animation = model.play_animation
 		if entry.has("animated_models") and not entry.animated_models.has(model_index): entry.animated_models.append(model_index)
 		_refresh_processing()
 		if model.player != null: model.player.stop()
@@ -411,6 +467,7 @@ func set_model_colour_scope(id: int,model_index: int,scope: int,rgb: Variant) ->
 			if not owner.play(model.clip,float(model.speed),0 if model.loop else 1,at): owner.close(); return false
 			owner.events.clear()
 		model.native_owner=owner
+		if model.has("play_animation"): owner.gob.play_animation = model.play_animation
 		if model.player!=null: model.player.stop()
 		if not entry.animated_models.has(model_index): entry.animated_models.append(model_index)
 		_refresh_processing()
@@ -576,7 +633,8 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 	var keep_cursor: bool = not clip_changed and model.loop == loop and player.is_playing() and float(model.speed) * speed < 0.0
 	if keep_cursor:
 		model.erase("playback_event_origin")
-	if not keep_cursor and (clip_changed or model.loop != loop or restart or (speed < 0.0 and not player.is_playing())):
+	var starts_run: bool = not keep_cursor and (clip_changed or model.loop != loop or restart or (speed < 0.0 and not player.is_playing()))
+	if starts_run:
 		# A restart explicitly accepted by the ordinary player creates a new
 		# run. Changing only the rate keeps the current cursor in both owners.
 		model.base_run_flags = (0 if loop else 1) | (2 if immediate else 0) | (64 if restart and not resume else 0)
@@ -610,6 +668,12 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 		elif resume and time != start:
 			# A stock run can start just outside the first or last authored key.
 			model.playback_event_origin = time
+	if model.has("play_animation"):
+		if starts_run:
+			model.play_animation.call(name, speed, model.base_run_flags, time)
+		elif speed != model.speed and player.is_playing():
+			# A rate change reuses the existing run and never restarts it.
+			model.play_animation.call(name, speed, int(model.base_run_flags) & ~64, 0.0)
 	model.clip = name
 	model.loop = loop
 	model.speed = speed
@@ -731,6 +795,7 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 		same_run = true
 		start = player.current_animation_position
 		flags |= 2
+	if adopting and model.has("play_animation"): owner.bind_play_animation(model.play_animation)
 	if not owner.play(name, rate, flags, start):
 		# Gob::PlayAnimation searches the selected name on every request.
 		# The prepared clip can be unsupported even on a valid rig. Keep
@@ -865,6 +930,7 @@ static func _stop_model_playback(model: Dictionary) -> void:
 		var player: AnimationPlayer = model.player
 		if is_instance_valid(player):
 			player.stop(true)
+		if model.has("play_animation"): model.play_animation.call("", 1.0, 0, 0.0)
 	if not str(model.clip).is_empty():
 		model.play_serial = int(model.get("play_serial", 0)) + 1
 	model.clip = ""
@@ -1258,6 +1324,7 @@ func _profile_process(delta: float) -> void:
 	_update(delta)
 
 func _exit_tree() -> void:
+	if _alloy_generation >= 0: unbind_alloy_actor(_alloy_generation, _alloy_actor)
 	set_foot_placement(null)
 	cancel_configure()
 	_event_batches.clear()

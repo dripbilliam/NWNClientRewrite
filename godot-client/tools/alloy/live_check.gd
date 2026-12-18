@@ -442,6 +442,10 @@ func _process(_delta: float) -> void:
 					or (grass.mode == 2 and (not grass.procedural or grass.classified != grass.materials \
 						or grass.kinds != 15 or grass.near <= 0 or not grass.ground)) \
 					or (grass.mode == 1 and (grass.procedural or grass.cards <= 0 or grass.near + grass.far != 0)):
+				result.failed_grass = {"area": session.world.area_id, "generation": session.epoch,
+					"actual": grass, "expected": {"materials":session.world.terrain.definition.grass_materials.size(),
+						"mode":options.stock_grass_mode, "density":options.grass_density_scale,
+						"wind":options.grass_wind_scale, "parting":options.grass_character_parting}}
 				_fail("Missing, incomplete or mismatched DensePerf grass")
 				return
 			current.actorVerified = true

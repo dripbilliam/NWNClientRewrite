@@ -45,7 +45,7 @@ internal static unsafe partial class TexRegistry
         return count;
     }
 
-    internal static void LoadActorTextures(KeyBif resources, ModelDef model, string bitmap, bool isPlt, string envmap)
+    internal static void LoadActorBitmap(KeyBif resources, string bitmap, bool isPlt)
     {
         // The environment name is an object property in Alloy. It never consumes
         // a texture slot. Resolve the game's chosen diffuse override first.
@@ -53,10 +53,9 @@ internal static unsafe partial class TexRegistry
         {
             if (!InstalledNames.ContainsKey(bitmap))
                 LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [bitmap] = true }, isPlt ? TexKind.Plt : TexKind.Auto);
-            if (isPlt && KindOf(InstalledNames[bitmap]) != TexKind.Plt)
-                throw new InvalidOperationException($"Expected the original PLT for {bitmap}.");
+            if ((KindOf(InstalledNames[bitmap]) == TexKind.Plt) != isPlt)
+                throw new InvalidOperationException($"Resident texture kind disagrees with the selected material for {bitmap}.");
         }
-        LoadInstalled(resources, model);
     }
 
     internal static int LoadInstalled(KeyBif resources, ModelDef model)

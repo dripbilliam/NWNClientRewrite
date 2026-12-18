@@ -52,7 +52,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"piece", &"dye", &"actor_pose", &"play_model", &"remove_actor",
+			&"actor", &"piece", &"part_texture", &"dye", &"actor_pose", &"play_animation", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"target", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -185,110 +185,39 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 
 func _remove_actor(id: int) -> bool:
 	if not _actors.has(id): return true
-	if not _accept(ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)): return false
+	var rigs = _actors[id].rigs
+	var pending: String = ""
+	if is_instance_valid(rigs):
+		pending = rigs.alloy_error
+		rigs.unbind_alloy_actor(_generation, id)
+	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
 	_glowing.erase(id)
 	_actors.erase(id)
-	return true
-
-func _piece(id: int, piece: Dictionary, catalog) -> bool:
-	var options: Dictionary = piece.source_options
-	var armour: bool = options.get("metal_palette", "") == "pal_armor01"
-	var bitmap := str(options.get("item_plt", ""))
-	var is_plt := not bitmap.is_empty()
-	# As in AssetService, only the first available PLT candidate applies.
-	# Worn parts try the ordinary raster of that same name first.
-	for name in options.plt_candidates:
-		if not catalog.has_resource(name, 6): continue
-		bitmap = name
-		is_plt = not armour or catalog.raster_location(name).is_empty()
-		break
-	if not _accept(ClassDB.class_call_static(BACKEND, &"piece", _generation, id,
-			piece.source_model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
-			bitmap, int(is_plt), str(piece.get("reflectionMap", "")))): return false
-	if not options.has("palette_colors"): return true
-	var c: Array = options.palette_colors
-	if c.size() != 10: return _accept("Expected ten palette colors for " + str(piece.source_model))
-	return _accept(ClassDB.class_call_static(BACKEND, &"dye", _generation, id, int(armour),
-		int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]),
-		int(c[5]), int(c[6]), int(c[7]), int(c[8]), int(c[9])))
-
-func _play_model(id: int, index: int, clip: String, flags: int, speed: float, start: float) -> bool:
-	return _accept(ClassDB.class_call_static(BACKEND, &"play_model", _generation, id, index, clip, flags, speed, start))
-
-func _sync_playback(id: int, index: int, current: Dictionary, playback: Dictionary) -> bool:
-	# The session's combat controller owns the selected NWN clip, including
-	# animation replacements, attack sides, signed rates and gait changes.
-	var clip := str(playback.get("clip", ""))
-	if clip == "null": clip = ""
-	if not clip.is_empty() and not playback.has("base_run_flags"):
-		return _accept("Missing base run flags for actor " + str(id))
-	var requested := int(playback.get("base_run_flags", 0))
-	var flags := requested
-	var speed := float(playback.get("speed", 1.0))
-	var serial := int(playback.get("play_serial", 0))
-	var start := float(playback.get("base_run_start", 0.0))
-	if current.clip == clip:
-		if clip.is_empty(): return true
-		if current.serial == serial:
-			# NoReuse applies to the original request, never a rate update.
-			if current.flags == flags and current.speed == speed: return true
-			flags &= ~64
-			start = 0.0
-	if not _play_model(id, index, clip, flags, speed, start): return false
-	current.clip = clip
-	current.flags = requested
-	current.speed = speed
-	current.serial = serial
-	return true
-
-# Both lists retain the filtered attachment order. Use the original index
-# even for duplicate resources and when only a few pieces have animation.
-func _sync_runs(id: int, runs: Array, entry: Dictionary) -> bool:
-	var models: Array = entry.models
-	if runs.size() != models.size():
-		return _accept("Alloy model count differs from admitted rig for " + str(id))
-	for index: int in entry.animated_models:
-		if runs[index] == null: runs[index] = {"clip": ""}
-		if not _sync_playback(id, index, runs[index], models[index]): return false
-	return true
+	return _accept(pending) and _accept(result)
 
 func _sync_actors(world) -> bool:
 	var combat = world.combat
+	var targets: Dictionary = combat.rigs.targets if is_instance_valid(combat) and is_instance_valid(combat.rigs) else {}
 	for id in _creatures:
 		var instance: Variant = world.instances.get(id)
-		if not _admitted(world, id, instance) or not world.motion.objects.has(id):
+		# A rig detached by a replacement or death no longer owns any runs.
+		# Retire its native queues before a new binding seeds its own clips.
+		if not _admitted(world, id, instance) or not world.motion.objects.has(id) \
+				or not is_instance_valid(instance.rigs) or targets.get(id) != instance.rigs:
 			if not _remove_actor(id): return false
 			continue
 		var owner: int = instance.get_instance_id()
 		var key: String = world.installed[id]
-		if _actors.has(id) and (_actors[id].owner != owner or _actors[id].key != key):
+		if _actors.has(id) and (_actors[id].owner != owner or _actors[id].key != key or _actors[id].rigs != instance.rigs):
 			if not _remove_actor(id): return false
 		if not _actors.has(id):
-			var pieces: Array = instance.get_meta(Creatures.MODEL_PLAN_META, [])
-			if pieces.is_empty(): return _accept("Missing NWN model plan for creature " + str(id))
-			if not _accept(ClassDB.class_call_static(BACKEND, &"actor", _generation, id)): return false
-			var runs: Array = []
-			runs.resize(pieces.size())
-			_actors[id] = {"owner": owner, "key": key, "runs": runs}
-			for piece: Dictionary in pieces:
-				if not _piece(id, piece, world.catalog): return false
-		var current: Dictionary = _actors[id]
-		var motion: Dictionary = world.motion.objects[id]
-		var point: Vector3 = motion.render
-		var facing: Vector3 = motion.orientation
-		var yaw := -atan2(facing.x, facing.y)
-		var visual_scale: float = instance.renderer_visual_scale()
-		var opacity: float = instance.renderer_disclosure_opacity()
-		if not current.has("position") or current.position != point or current.yaw != yaw \
-				or current.visual_scale != visual_scale or current.opacity != opacity:
-			if not _accept(ClassDB.class_call_static(BACKEND, &"actor_pose", _generation, id,
-					point.x, point.y, point.z, yaw, visual_scale, opacity)): return false
-			current.position = point
-			current.yaw = yaw
-			current.visual_scale = visual_scale
-			current.opacity = opacity
-		if is_instance_valid(combat) and combat.rigs.targets.get(id) == instance.rigs:
-			if not _sync_runs(id, current.runs, combat.rigs.entities[id]): return false
+			if not _accept(instance.admit_alloy(_generation, id)): return false
+			_actors[id] = {"owner": owner, "key": key, "rigs": instance.rigs}
+			if not _accept(instance.publish_alloy_pose(_generation, world.motion.objects[id])): return false
+			if not _accept(instance.rigs.bind_alloy_actor(_generation, id, instance.get_meta(Creatures.MODEL_PLAN_META).size())): return false
+		else:
+			if not _accept(instance.rigs.alloy_error): return false
+			if not _accept(instance.publish_alloy_pose(_generation, world.motion.objects[id])): return false
 	return true
 
 func _publish_prop(id: int, source: Dictionary, instance: Node3D) -> bool:
@@ -469,7 +398,7 @@ func retire(owner: Node = null) -> void:
 		world.instance_removed.disconnect(_object_removed)
 	_creatures.clear()
 	for id in _actors.keys():
-		if not _remove_actor(id): break
+		_remove_actor(id)
 	_actors.clear()
 	_prop_dirty.clear()
 	for id in _placed.keys():

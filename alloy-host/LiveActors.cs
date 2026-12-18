@@ -135,7 +135,8 @@ internal sealed partial class LiveArea
             if (SceneDb.ObjAttachPart[previous.Index] == at && ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
                 throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
 
-        TexRegistry.LoadActorTextures(_resources, def, bitmap, isPlt, envmap);
+        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt);
+        TexRegistry.LoadInstalled(_resources, def);
         DbId obj = SceneDb.Objects.Alloc();
         if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate actor {id} ({model}).");
         int o = obj.Index;
@@ -178,6 +179,47 @@ internal sealed partial class LiveArea
         SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
     }
 
+    // The asset worker supplies exact MDL node indices for empty item slots.
+    // Match the source node, since the part tree can also contain grafts.
+    internal static int ItemSlot(DbId obj, int node, string name)
+    {
+        ModelDef model = SceneDb.ObjModel[obj.Index]!;
+        int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
+        for (int p = first; p < end; ++p)
+        {
+            if (SceneDb.PartModel[p] != model || SceneDb.PartNode[p] != node) continue;
+            if (SceneDb.PartMeshDef[p] is { Render: true } mesh &&
+                model.Nodes[node].Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                mesh.MaterialName.Length == 0 && mesh.Textures[0].Length == 0 &&
+                SceneDb.PartTexId[p * PartSlots.Slots] == 0)
+                return p * PartSlots.Slots;
+            break;
+        }
+        throw new InvalidDataException($"No empty item texture slot on {model.Name} node {node} ({name}).");
+    }
+
+    internal void PartTexture(uint id, int node, string name, string bitmap, bool isPlt)
+    {
+        Body body = BodyOf(id);
+        if (body.Posed || body.Pieces.Count == 0 || body.Dyed || string.IsNullOrWhiteSpace(bitmap))
+            throw new InvalidDataException($"Invalid item texture request for {id}.");
+        DbId obj = body.Pieces[^1];
+        int slot = ItemSlot(obj, node, name);
+        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt);
+        TexId tex = TexRegistry.Swap(default, bitmap, isPlt ? TexKind.Plt : TexKind.Auto);
+        SceneDb.PartTexId[slot] = (int)tex.Value;
+        RequireBitmap(tex, bitmap, isPlt, slot / PartSlots.Slots);
+        SceneDb.Touch(obj, Dirty.Texture);
+    }
+
+    private static void RequireBitmap(TexId tex, string bitmap, bool isPlt, int p)
+    {
+        if (tex.IsNull || !TexRegistry.TryResident(tex, out _, out ulong handle) || handle == 0 ||
+            !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase) ||
+            ((TexRegistry.KindOf(tex) == TexKind.Plt) != isPlt))
+            throw new InvalidDataException($"Alloy diffuse override {bitmap} is not resident on part {p}.");
+    }
+
     private static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
     {
         int matched = ObjectTex.Replace(obj, null, bitmap, kind: isPlt ? TexKind.Plt : TexKind.Auto);
@@ -190,17 +232,13 @@ internal sealed partial class LiveArea
             if (raw == 0)
             {
                 // A material can reserve slot zero. Its named immutable image
-                // was checked by LoadActorTextures before the tree was built.
+                // was checked by LoadInstalled before the tree was built.
                 if (SceneDb.PartMtr[p] is { } m && m.Textures[0].Length != 0 &&
                     !m.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)) authored = true;
                 else throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
                 continue;
             }
-            TexId tex = new((uint)raw);
-            if (!TexRegistry.TryResident(tex, out _, out ulong handle) || handle == 0 ||
-                !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase) ||
-                (isPlt && TexRegistry.KindOf(tex) != TexKind.Plt))
-                throw new InvalidDataException($"Alloy diffuse override {bitmap} is not resident on part {p}.");
+            RequireBitmap(new((uint)raw), bitmap, isPlt, p);
         }
         if (matched == 0 && !authored)
             throw new InvalidDataException($"No Alloy mesh accepted diffuse override {bitmap}.");
@@ -263,29 +301,35 @@ internal sealed partial class LiveArea
     {
         // DbAnim.Advance wraps whenever FadeOut (bit 0) is clear. Loop (bit 2)
         // requests a lifecycle event on wrap. Preserve the accepted NWN flags.
-        if (DbAnim.PlayAnimation(obj, name, speed, flags, start) == 0)
+        // EndOnly returns zero when an independently advancing one-shot
+        // already finished. It must never create a replacement run.
+        if (DbAnim.PlayAnimation(obj, name, speed, flags, start) == 0 && (flags & RunFlags.EndOnly) == 0)
             throw new InvalidOperationException($"Alloy rejected '{name}' on {SceneDb.ObjModel[obj.Index]?.Name}.");
     }
 
     internal long PiecePlays { get; private set; }
 
-    internal void PlayModel(uint id, int index, string clip, int flags, float speed, float start)
+    internal void PlayAnimation(uint id, int index, string clip, float speed, int flags, float start)
     {
         Body body = BodyOf(id);
         if (!body.Posed || (uint)index >= (uint)body.Pieces.Count)
             throw new InvalidDataException($"No admitted model {index} for Alloy actor {id}.");
-        PlayModel(body.Pieces[index], clip, flags, speed, start);
-        if (index != 0 && clip.Length != 0) ++PiecePlays;
+        PlayAnimation(body.Pieces[index], clip, speed, flags, start);
+        if (index != 0 && (flags & (RunFlags.EndOnly | RunFlags.FadeNow)) == 0 &&
+            clip.Length != 0 && !clip.Equals("null", StringComparison.OrdinalIgnoreCase) &&
+            !clip.Equals("current", StringComparison.OrdinalIgnoreCase)) ++PiecePlays;
     }
 
-    internal static void PlayModel(DbId obj, string clip, int flags, float speed, float start)
+    internal static void PlayAnimation(DbId obj, string clip, float speed, int flags, float start)
     {
         if (!SceneDb.Objects.Valid(obj) || !float.IsFinite(speed) || !float.IsFinite(start) ||
-            (flags & ~(RunFlags.FadeOut | RunFlags.NoFadeIn | RunFlags.Loop | RunFlags.NoReuse)) != 0)
+            (flags & ~(RunFlags.FadeOut | RunFlags.NoFadeIn | RunFlags.Loop | RunFlags.AddIn | RunFlags.InheritTime |
+                       RunFlags.Queued | RunFlags.NoReuse | RunFlags.EndOnly | RunFlags.FadeNow)) != 0)
             throw new InvalidDataException("Invalid Alloy actor playback.");
         // SetSynchronizeAnimations shares the parent's timestep. Each object
         // receives its own accepted clip, signed rate, flags and start time.
-        if (clip.Length != 0)
+        if (clip.Length != 0 && !clip.Equals("null", StringComparison.OrdinalIgnoreCase) &&
+            !clip.Equals("current", StringComparison.OrdinalIgnoreCase) && (flags & RunFlags.EndOnly) == 0)
         {
             ModelDef model = SceneDb.ObjModel[obj.Index]!;
             var anim = ModelCache.Resolve(model, clip).Anim;

@@ -271,6 +271,17 @@ func _dispatch_cue(cue: Variant) -> bool:
 		close()
 	return _run_alive()
 
+func bind_play_animation(play_animation: Callable) -> void:
+	if not play_animation.is_valid():
+		_gob.erase("play_animation")
+		return
+	_gob.play_animation = play_animation
+	var runs: Array = _gob.runsE0
+	for i in range(runs.size() - 1, -1, -1):
+		var run: Dictionary = runs[i]
+		if _look != null and is_same(run, _look.run): continue
+		play_animation.call(str(run.clip0.name), float(run.speed8), int(run.flagsC), float(run.time14))
+
 func play(name: Variant, rate: float, flags: int, start: float = 0.0) -> bool:
 	if not _can_change_runs():
 		return _reject("Creature body playback cannot accept a run now.")

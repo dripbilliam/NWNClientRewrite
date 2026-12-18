@@ -169,6 +169,10 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	var store=catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
 	var pool_ready: bool=(raster_upload_preparation_enabled or worker_texture_creation_enabled) and OS.get_thread_caller_id()==OS.get_main_thread_id() and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("raster_upload_preparation_active") and completion_pool.raster_upload_preparation_active()
 	var owned_options:=options.duplicate(true)
+	# Named bundles, preview tickets, memory and disk must agree on the
+	# resolved material. Static models and decoded source MDLs are unaffected.
+	if decoder == "actor-model" and owned_options.has("plt_candidates"):
+		owned_options.actor_material_revision = 2
 	owned_options.erase(Palette.SHADER_OPTION)
 	owned_options.erase("gui_palette_output_revision")
 	owned_options.erase("stock_texture_cycle_publication")
@@ -441,6 +445,7 @@ func _work(job: Dictionary) -> void:
 		if job.decoder in ["static-model","actor-model"] and str(result.error).is_empty():
 			var textures := {}; var dependencies: Array = []; var missing_textures: Array=[]
 			var palette_override: Dictionary={}
+			var selected_bitmap := ""
 			var metal_palette: String=job.options.get("metal_palette","")
 			var worn_palette := not metal_palette.is_empty()
 			var generate_plt_with_shaders: bool=job.options.has(Palette.SHADER_OPTION)
@@ -460,9 +465,11 @@ func _work(job: Dictionary) -> void:
 					palette_override=Palette.new().prepare(reader,str(candidate),job.options.get("palette_colors",[]),str(job.cache_directory),metal_palette,generate_plt_with_shaders)
 					palette_override=GuiTextureInfo.attach_stock_anisotropy(reader,str(candidate),palette_override)
 				if not str(palette_override.get("error","")).is_empty(): result.error=palette_override.error
+				else: selected_bitmap = str(candidate)
 				break
+			var item_slots: Array = []
 			if job.options.has("item_plt"):
-				result.value=bind_item_palette(result.value, job.options.item_plt)
+				result.value=bind_item_palette(result.value, job.options.item_plt, item_slots)
 			if job.options.get("garment_material_txi",false) and str(result.error).is_empty():
 				result.value=prepare_garment_materials(reader,job,result.value,textures,dependencies)
 			for part in result.value.nodes:
@@ -549,6 +556,22 @@ func _work(job: Dictionary) -> void:
 					var raster: Dictionary=textures[name].duplicate()
 					raster.garment_has_alpha=Raster.has_stock_alpha(raster.value)
 					textures[name]=raster
+			if job.decoder == "actor-model" and job.options.has("actor_material_revision") and str(result.error).is_empty():
+				# The mesh's texture key can be an alias. Retain the resref and
+				# actual selected type here while both are still known.
+				# Only UV meshes with an empty diffuse slot received the item
+				# palette. Authored images and named materials remain untouched.
+				result.actor_item_slots = []
+				if selected_bitmap.is_empty() and not item_slots.is_empty():
+					var item_bitmap := str(job.options.item_plt).to_lower()
+					var image: Dictionary = textures.get(item_bitmap, {})
+					if image.has("value"):
+						for target: Dictionary in item_slots:
+							target.bitmap = item_bitmap
+							target.is_plt = int(image.value.get("type", -1)) == 6
+						result.actor_item_slots = item_slots
+				result.actor_bitmap = selected_bitmap
+				result.actor_plt = not selected_bitmap.is_empty() and int(palette_override.get("value", {}).get("type", -1)) == 6
 			result.textures = textures; result.dependencies = dependencies; result.missing_textures=missing_textures
 			if str(result.error).is_empty():
 				var emitter:=prepare_emitter_textures(reader,result.value,str(job.cache_directory))
@@ -871,7 +894,7 @@ func mark_environment_images(reader,model: Dictionary,textures: Dictionary) -> v
 
 # Type-1 item meshes can supply UVs and a same-name PLT with an empty
 # bitmap slot. Bind it on the request's copy, never on cached MDL nodes.
-static func bind_item_palette(model: Dictionary, name: String) -> Dictionary:
+static func bind_item_palette(model: Dictionary, name: String, targets: Array = []) -> Dictionary:
 	var prepared: Dictionary = {}
 	for index in model.nodes.size():
 		var part: Dictionary = model.nodes[index]
@@ -888,6 +911,7 @@ static func bind_item_palette(model: Dictionary, name: String) -> Dictionary:
 		row.mesh.textures = slots.duplicate()
 		row.mesh.textures[0] = name
 		prepared.nodes[index] = row
+		targets.append({"node":index, "name":str(part.get("name", ""))})
 	return model if prepared.is_empty() else prepared
 
 func prepare_garment_materials(reader,job: Dictionary,model: Dictionary,textures: Dictionary,dependencies: Array) -> Dictionary:
@@ -1192,7 +1216,7 @@ func _enhanced_material_raster(reader, job: Dictionary, name: String) -> Diction
 
 func bundle_content(result: Dictionary) -> Dictionary:
 	var content: Dictionary={}
-	for field in ["value","sha256","animation_sources","animation_view_identity","textures","emitter_textures","dependencies","missing_textures","prework_inputs"]:
+	for field in ["value","sha256","animation_sources","animation_view_identity","textures","emitter_textures","dependencies","missing_textures","prework_inputs","actor_bitmap","actor_plt","actor_item_slots"]:
 		if result.has(field): content[field]=result[field]
 	# Normal saves occur before runtime attachment. Also keep this helper safe
 	# for later consumers saving an already-delivered result.

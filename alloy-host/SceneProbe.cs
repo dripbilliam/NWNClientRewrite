@@ -112,8 +112,8 @@ internal static class SceneProbe
             }
             CheckPlayback(scene, root);
             DbAnim.SetSynchronizeAnimations(piece, true);
-            LiveArea.PlayModel(piece, "probe", RunFlags.NoFadeIn, -1f, 0);
-            LiveArea.PlayModel(root, "probe", RunFlags.NoFadeIn | RunFlags.FadeOut, 1f, 0);
+            LiveArea.PlayAnimation(piece, "probe", -1f, RunFlags.NoFadeIn, 0);
+            LiveArea.PlayAnimation(root, "probe", 1f, RunFlags.NoFadeIn | RunFlags.FadeOut, 0);
             DbAnim.Animate(scene, .1f);
             int tip = SceneDb.ObjPartFirst[c] + 1;
             DbAnim.GetAnimation(root, "probe", out float bodyTime, out _);
@@ -124,8 +124,17 @@ internal static class SceneProbe
             for (int n = 0; n < 7; n++) DbAnim.Animate(scene, .1f);
             if (DbAnim.CurrentAnimation(root) != null || DbAnim.CurrentAnimation(piece) != "probe")
                 throw new InvalidOperationException("Graft lifetime was tied to the actor's one-shot.");
-            LiveArea.PlayModel(root, "probe", RunFlags.NoFadeIn, 1f, 0);
-            LiveArea.PlayModel(piece, "", 0, 1f, 0);
+            LiveArea.PlayAnimation(root, "probe", 1f, RunFlags.NoFadeIn, 0);
+            LiveArea.PlayAnimation(root, "strike", 1f, RunFlags.AddIn | RunFlags.FadeOut, .125f);
+            DbAnim.GetAnimation(root, "strike", out float strikeTime, out _);
+            if (DbAnim.CurrentAnimation(root) != "probe" || Math.Abs(strikeTime - .125f) > .0001f)
+                throw new InvalidOperationException("Overlay lost the base run or starting phase.");
+            LiveArea.PlayAnimation(root, "strike", 1f, RunFlags.EndOnly, 0);
+            LiveArea.PlayAnimation(root, "strike", 1f, RunFlags.EndOnly, 0);
+            if (DbAnim.GetAnimation(root, "strike", out strikeTime, out float strikeLength) != 0 ||
+                strikeTime != -1f || strikeLength != .5f || DbAnim.CurrentAnimation(root) != "probe")
+                throw new InvalidOperationException("Named end did not preserve the base run.");
+            LiveArea.PlayAnimation(piece, "", 1f, 0, 0);
             if (DbAnim.CurrentAnimation(root) != "probe" || DbAnim.CurrentAnimation(piece) != null)
                 throw new InvalidOperationException("Graft stop affected the body.");
         }
@@ -173,6 +182,13 @@ internal static class SceneProbe
                          new AnimNode { Name = "quad", Parent = 0, Controllers = [
                             new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
                                 Values = [0f, 0f, 0f, 1f, 0f, 0f] }] }]
+            }, new AnimDef
+            {
+                Name = "strike", Length = .5f, AnimRoot = "root",
+                Nodes = [new AnimNode { Name = "root", Parent = -1 },
+                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
+                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
+                                Values = [0f, 0f, 0f, 0f, 1f, 0f] }] }]
             }],
             Name = "nwa_probe", BMin = mesh.BMin, BMax = mesh.BMax, Radius = mesh.Radius,
             Nodes =
@@ -222,6 +238,17 @@ internal static class SceneProbe
             DbScene.JoinNew(scene, obj);
             Require(PartTree.Build(obj, model) && SceneDb.ObjPartCount[o] == 2, "part tree");
             int root = SceneDb.ObjPartFirst[o], quad = root + 1;
+            Require(LiveArea.ItemSlot(obj, 1, "quad") == quad * CX.Alloy.Seam.PartSlots.Slots, "item slot");
+            foreach (string field in new[] { "name", "bitmap", "material" })
+            {
+                mesh.Textures[0] = field == "bitmap" ? "authored" : "";
+                mesh.MaterialName = field == "material" ? "authored" : "";
+                bool refused = false;
+                try { LiveArea.ItemSlot(obj, 1, field == "name" ? "wrong" : "quad"); }
+                catch (InvalidDataException) { refused = true; }
+                Require(refused, "item respects " + field);
+            }
+            mesh.MaterialName = "";
 
             SceneDb.CamFollow[camera.Index] = obj;
             SceneDb.SceneFogOn[scene.Index] = true;
@@ -331,6 +358,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated grass records and settings, 120-byte particles, one-shot + loop in both directions, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated grass records and settings, 120-byte particles, one-shot + loop in both directions, add-in overlay + named end, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

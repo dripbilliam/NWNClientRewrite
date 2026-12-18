@@ -63,6 +63,53 @@ var _visual_scale_curve: Dictionary={}
 var _visual_base_scale:=Vector3.ONE
 var _visual_scale:=1.0
 
+# Called only after this lifetime passes the session's disclosure gate.
+# Use the worker's resolved model and texture selections verbatim.
+func admit_alloy(generation: int, id: int) -> String:
+	var plan: Array = get_meta(MODEL_PLAN_META, [])
+	if id != object_id or retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
+	_published_position = Vector3.INF
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor", generation, id)
+	if not error.is_empty(): return error
+	for piece: Dictionary in plan:
+		error = ClassDB.class_call_static(&"NwnAlloy", &"piece", generation, id,
+			piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
+			piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")))
+		if not error.is_empty(): return error
+		for slot: Dictionary in piece.item_slots:
+			error = ClassDB.class_call_static(&"NwnAlloy", &"part_texture", generation, id,
+				slot.node, slot.name, slot.bitmap, int(slot.is_plt))
+			if not error.is_empty(): return error
+		if not piece.has("paletteColors"): continue
+		var c: Array = piece.paletteColors
+		if c.size() != 10: return "Expected ten palette colors for " + str(piece.model)
+		error = ClassDB.class_call_static(&"NwnAlloy", &"dye", generation, id, int(piece.get("metalPalette", "") == "pal_armor01"),
+			int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7]), int(c[8]), int(c[9]))
+		if not error.is_empty(): return error
+	return ""
+
+var _published_position := Vector3.INF
+var _published_facing := Vector3.INF
+var _published_scale := -1.0
+var _published_opacity := -1.0
+
+func publish_alloy_pose(generation: int, movement: Dictionary) -> String:
+	# The motion owner already holds NWN world coordinates. Never round-trip
+	# them through the Godot scene transform.
+	var point: Vector3 = movement.render
+	var facing: Vector3 = movement.orientation
+	var opacity := renderer_disclosure_opacity()
+	if point == _published_position and facing == _published_facing and _visual_scale == _published_scale and opacity == _published_opacity:
+		return ""
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor_pose", generation, object_id,
+		point.x, point.y, point.z, -atan2(facing.x, facing.y), _visual_scale, opacity)
+	if error.is_empty():
+		_published_position = point
+		_published_facing = facing
+		_published_scale = _visual_scale
+		_published_opacity = opacity
+	return error
+
 func renderer_visual_scale() -> float:
 	return _visual_scale
 

@@ -534,12 +534,18 @@ func _profile_process(_delta: float) -> void:
 		# Ground items and creatures both admit the renderer's selection channels.
 		var actor:=Actor.new();actor.actor_alpha_enabled=true; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
 		if int(plan.kind) == 5 and is_instance_valid(admission_parent) and is_inside_tree() and is_instance_valid(get_tree().get("_alloy_renderer")):
-			# Retain the original ordered appearance plan, without any decoded bundles.
-			# queue_piece moved the resolved MDL and palette inputs into model_specs.
+			# Keep the asset worker's actual material selection in attachment
+			# order, including identical MDLs bound to different hands.
 			for piece: Dictionary in plan.pieces:
-				var spec: Dictionary = model_specs[piece.key]
-				piece.source_model = spec.name
-				piece.source_options = spec.options
+				var bundle: Dictionary = bundles[piece.key]
+				if not bundle.get("actor_bitmap") is String or not bundle.get("actor_plt") is bool or not bundle.get("actor_item_slots") is Array:
+					object_failed(int(plan.id), "Missing resolved actor material", str(model_specs[piece.key].name))
+					actor.free()
+					return
+				piece.model = model_specs[piece.key].name
+				piece.bitmap = bundle.actor_bitmap
+				piece.is_plt = bundle.actor_plt
+				piece.item_slots = bundle.actor_item_slots
 			actor.set_meta(MODEL_PLAN_META, plan.pieces)
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)
 		else: add_child(actor)

@@ -33,6 +33,17 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int PartTexture(int generation, long id, int node, byte* name, byte* bitmap, int isPlt)
+    {
+        try
+        {
+            CurrentArea(generation, id).PartTexture((uint)id, node, Text(name), Text(bitmap), Flag(isPlt));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int Dye(int generation, long id, int armour, int c0, int c1, int c2, int c3, int c4,
                           int c5, int c6, int c7, int c8, int c9)
     {
@@ -58,9 +69,9 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int PlayModel(int generation, long id, int index, byte* clip, int flags, double speed, double start)
+    public static int PlayAnimation(int generation, long id, int index, byte* clip, double speed, int flags, double start)
     {
-        try { CurrentArea(generation, id).PlayModel((uint)id, index, Text(clip), flags, (float)speed, (float)start); return 0; }
+        try { CurrentArea(generation, id).PlayAnimation((uint)id, index, Text(clip), (float)speed, flags, (float)start); return 0; }
         catch (Exception error) { return Fail(error); }
     }
 
