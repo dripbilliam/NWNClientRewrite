@@ -109,7 +109,8 @@ func _profile() -> Dictionary:
 	var keys := FrameProfile.CALLBACKS.duplicate()
 	keys.append_array(["wall_ms", "process_ms", "callback_envelope_ms", "accounted_callback_ms",
 		"unattributed_callback_ms", "outside_callback_ms", "physics_ms", "render_setup_cpu_ms",
-		"submit_to_physics_ms", "profiler_collect_ms", "profiler_record_ms"])
+		"submit_to_physics_ms", "profiler_collect_ms", "profiler_record_ms",
+		"actor_animation_body_ms", "actor_animation_feet_ms", "world_pose_inputs_ms"])
 	for row in _profile_rows:
 		for key in keys:
 			totals[key] = float(totals.get(key, 0.0)) + float(row.get(key, 0.0))

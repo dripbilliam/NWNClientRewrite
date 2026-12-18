@@ -447,6 +447,10 @@ async function finish(reason){
     Math.abs(movement.server_distance-movement.alloy_distance)<=0.05&&Number.isSafeInteger(movement.joint_poses)&&
     movement.joint_poses>=2&&Array.isArray(movement.clips)&&movement.clips.some(c=>typeof c==='string'&&c.length>0);
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
+   const npc=first?.actor_pick;
+   const pickedActor=npc?.same_owner===true&&Number.isSafeInteger(npc.id)&&npc.id>0&&
+    Number.isFinite(npc.distance)&&npc.distance>=0.1&&Number.isFinite(npc.leg)&&npc.leg>=0&&npc.leg<=0.55&&
+    Number.isFinite(npc.torso)&&npc.torso>=0.8&&npc.torso<=1.65;
    const examined=interaction?.resident===true&&Number.isSafeInteger(interaction.picked)&&interaction.picked>0&&
     interaction.picked===interaction.examined;
    const highlights=first?.highlights,hover=highlights?.hover,tab=highlights?.tab;
@@ -474,7 +478,7 @@ async function finish(reason){
     [data.submitted,data.deferred,data.worker_payloads,data.shutdown_payloads,data.min_release_frames]
      .every(n=>Number.isSafeInteger(n)&&n>=0)&&data.submitted>0&&data.worker_payloads>0&&
     data.min_release_frames>=2&&data.deferred===data.worker_payloads+data.shutdown_payloads;
-   const complete=released&&walked&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const complete=released&&walked&&pickedActor&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
     last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&

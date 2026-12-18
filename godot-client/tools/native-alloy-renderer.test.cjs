@@ -75,7 +75,7 @@ function completeCheck(){
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
-   {...visit(1,243,0),interaction:{picked:42,examined:42,resident:true},trigger:37,
+   {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
     highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
@@ -137,7 +137,9 @@ test('a picked Alloy object must be examined before traveling on the same connec
   assert.equal(receipt({alloy_live_check:check}).success,false);
  };
  const first=completeCheck().visits[0];
- for(const patch of [{interaction:null},{trigger:0},{travel:null}])invalid(patch);
+ for(const patch of [{interaction:null},{trigger:0},{travel:null},{actor_pick:null}])invalid(patch);
+ for(const fault of [{id:0},{same_owner:false},{distance:0.09},{distance:Infinity},{leg:-1},{leg:0.7},{torso:0.7},{torso:2}])
+  invalid({actor_pick:{...first.actor_pick,...fault}});
  for(const fault of [{picked:0},{examined:43},{resident:false}])invalid({interaction:{...first.interaction,...fault}});
  for(const fault of [{area_id:first.area_id},{connection:3},{generation:1},{retired:0},{tiles:99},
   {props:79,published:79},{player:false},{shadowMin:3},{presents:0},{faults:1}])

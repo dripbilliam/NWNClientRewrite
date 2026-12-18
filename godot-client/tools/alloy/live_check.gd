@@ -31,6 +31,7 @@ var _last_change := 0
 var _prior_position := Vector3.ZERO
 var _shadow_min := 0
 var _shadow_samples := 0
+var _leg_hits := {}
 var _target := -1
 var _target_owner: Node3D
 var _examines := 0
@@ -91,6 +92,43 @@ func _fog_matches(frame: Dictionary) -> bool:
 			and is_equal_approx(frame.fogStart, limits.start) and is_equal_approx(frame.fogEnd, limits.end) \
 			and Vector3(frame.fogR, frame.fogG, frame.fogB).is_equal_approx(colour) \
 			and is_equal_approx(frame.near, limits.near) and frame.far >= limits.far - 0.0001
+
+# Probe through the same HUD and collision tests as a pointer click. Sample
+# once near the ground and once on the upper body after the same NPC moves.
+# This runs outside the four timing windows and sends no player commands.
+func _pick_actor(world, renderer) -> Dictionary:
+	var registry = session.registry
+	var camera: Camera3D = session.camera
+	var viewport: Rect2 = session.root.get_visible_rect()
+	for id: int in registry.eligible_ids():
+		if id == world.controlled_id or not renderer.has_actor(id) \
+				or not world.motion.objects.get(id, {}).get("active", false):
+			continue
+		var actor: Node3D = world.instances.get(id)
+		if not is_instance_valid(actor) or registry.native_owners.get(id) != actor \
+				or not registry.target_reveal_admitted(id, actor):
+			continue
+		var origin := actor.global_position
+		var owner := actor.get_instance_id()
+		var prior: Dictionary = _leg_hits.get(id, {})
+		var upper: bool = prior.get("owner", 0) == owner
+		if upper and origin.distance_to(prior.origin) < 0.1: continue
+		var center := origin + Vector3.UP * (1.12 if upper else 0.29)
+		if camera.is_position_behind(center): continue
+		for dx in [0.0, -0.13, 0.13, -0.24, 0.24]:
+			var pixel := camera.unproject_position(center + camera.global_basis.x * float(dx))
+			if not viewport.has_point(pixel) or session.hud.blocks_pointer(pixel): continue
+			var hit: Dictionary = registry.pick(camera, pixel)
+			if hit.get("id", -1) != id: continue
+			var height: float = hit.position.y - origin.y
+			if upper:
+				if height >= 0.8 and height <= 1.65:
+					return {"id": id, "leg": prior.height, "torso": height,
+						"distance": origin.distance_to(prior.origin), "same_owner": true}
+			elif height >= 0.0 and height <= 0.55:
+				_leg_hits[id] = {"owner": owner, "origin": origin, "height": height}
+				break
+	return {}
 
 func _process(_delta: float) -> void:
 	if session.closing: return
@@ -382,12 +420,19 @@ func _process(_delta: float) -> void:
 				return
 			result.visits[0].busy = busy
 			_phases = null
-			_advance("pick", 15)
-		"pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
+			_advance("moving target", 20)
+		"moving target", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
 			var world = session.world
 			if session.session_connection != previous_connection or not is_instance_valid(world) \
 					or world.get_instance_id() != _world_id or world.retiring or world.closed:
 				_fail("Changed world while examining a target")
+				return
+			if step == "moving target":
+				var picked := _pick_actor(world, renderer)
+				if picked.is_empty(): return
+				_leg_hits.clear()
+				result.visits[0].actor_pick = picked
+				_advance("pick", 15)
 				return
 			var ui = session.gameplay_ui
 			if step == "pick":
