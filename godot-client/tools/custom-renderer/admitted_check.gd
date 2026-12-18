@@ -139,6 +139,29 @@ func _run() -> void:
 		_fail("Placeable transform failed to restore")
 		return
 	var mesh: MeshInstance3D = prop.get("meshes")[0]
+	if not renderer.counts.get("verified_props", false):
+		_fail("Complete placeable set did not use the exact rigid snapshot")
+		return
+	var parent := mesh.get_parent()
+	var expected := world.surfaces - mesh.mesh.get_surface_count()
+	# Preserve the world transform. An identical mesh snapshot alone
+	# cannot authorize a part that now belongs to a different placement.
+	mesh.reparent(world)
+	await _capture()
+	if renderer.counts.surfaces != expected or renderer.counts.verified_props:
+		_fail("Reparented mesh survived the placeable ownership check")
+		return
+	mesh.reparent(parent)
+	var layers := mesh.layers
+	mesh.layers = 0
+	await _capture()
+	if renderer.counts.surfaces != expected or renderer.counts.verified_props:
+		_fail("Placeable snapshot ignored a masked part")
+		return
+	mesh.layers = layers
+	if (await _capture()).get_data() != original.get_data() or not renderer.counts.verified_props:
+		_fail("Placeable ownership and layer restoration failed")
+		return
 	var material := mesh.get_active_material(0)
 	var tint: Color = material.get("albedo_color")
 	material.set("albedo_color", Color(1.0, 0.0, 0.0, 1.0))

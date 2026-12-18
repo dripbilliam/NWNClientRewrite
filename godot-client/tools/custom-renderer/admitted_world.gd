@@ -372,11 +372,15 @@ func _bound_skin(node: MeshInstance3D, palette: PackedFloat32Array) -> void:
 func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
 	var animated := index == 2
 	var packet := _source.packet if animated else null
-	var reuse := cache.materials_match() if index == 0 and _source.verified_tiles else cache.matches(nodes, animated, packet)
+	var verified := (index == 0 and _source.verified_tiles) or (index == 1 and _source.verified_props)
+	var reuse := cache.materials_match() if verified else cache.matches(nodes, animated, packet)
 	if reuse:
 		if animated:
 			if packet.valid:
 				_poses = packet.poses
+				# The next packet reads our updated pose template. Drop the
+				# duplicate reference before tint and skin writes detach it.
+				packet.poses = PackedFloat32Array()
 			var update := {}
 			tint_updates += cache.update_tints(_poses)
 			if cache.mode_changed:

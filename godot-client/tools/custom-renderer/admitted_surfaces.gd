@@ -31,8 +31,8 @@ var _ids := PackedInt64Array()
 var _snapshot := PackedByteArray()
 var verified_tiles := false
 
-func _snapshot_tiles() -> PackedByteArray:
-	var packed: Variant = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", _ids)
+func _snapshot_parts(ids: PackedInt64Array) -> PackedByteArray:
+	var packed: Variant = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
 	return packed if packed is PackedByteArray else PackedByteArray()
 
 func _unchanged(terrain: Node, mask: int) -> bool:
@@ -48,7 +48,7 @@ func _unchanged(terrain: Node, mask: int) -> bool:
 			return false
 	# Compare the entire ordered state, without a hash. A missing part,
 	# visibility change or unsupported layout returns an empty snapshot.
-	verified_tiles = not _snapshot.is_empty() and _snapshot_tiles() == _snapshot
+	verified_tiles = not _snapshot.is_empty() and _snapshot_parts(_ids) == _snapshot
 	return verified_tiles
 
 func _retire_tiles() -> void:
@@ -86,15 +86,66 @@ func _collect_tiles(terrain: Node, mask: int, seen: Dictionary) -> int:
 			_ids.append(mesh.get_instance_id())
 			if not mesh.tree_exiting.is_connected(_retire_tiles):
 				mesh.tree_exiting.connect(_retire_tiles, CONNECT_ONE_SHOT)
-		_snapshot = _snapshot_tiles()
+		_snapshot = _snapshot_parts(_ids)
 		if _snapshot.is_empty():
 			_published.clear()
 	_mask = mask
 	return count
 
+# The live object ledger has already authorized these placements for this
+# frame. Reuse only a complete, identically ordered list of rigid parts.
+# A tree exit invalidates the earlier placement ancestry proof even if a
+# reparent preserves every transform and material.
+var _placements: Array[Node3D] = []
+var _prop_parts: Array[Array] = []
+var _prop_ids := PackedInt64Array()
+var _prop_snapshot := PackedByteArray()
+var _prop_mask := -1
+var verified_props := false
+
+func _retire_props() -> void:
+	_prop_mask = -1
+
+func _same_props(placements: Array[Node3D], mask: int) -> bool:
+	if _prop_mask != mask or _prop_snapshot.is_empty() or placements != _placements:
+		return false
+	for i in placements.size():
+		if placements[i].meshes != _prop_parts[i]:
+			return false
+	return _snapshot_parts(_prop_ids) == _prop_snapshot
+
+func _collect_props(placements: Array[Node3D], mask: int, seen: Dictionary) -> int:
+	verified_props = _same_props(placements, mask)
+	if verified_props:
+		return placements.size()
+	props.clear()
+	_prop_ids.clear()
+	_prop_parts.clear()
+	_placements = placements
+	_prop_snapshot.clear()
+	var count := 0
+	var complete := true
+	for instance in placements:
+		var first := props.size()
+		if _submit_meshes(instance, mask, seen, props):
+			count += 1
+		if props.size() - first != instance.meshes.size() or props.size() == first:
+			complete = false
+		if complete:
+			_prop_parts.append(instance.meshes.duplicate())
+	if not complete or props.is_empty():
+		return count
+	for mesh in props:
+		_prop_ids.append(mesh.get_instance_id())
+		if not mesh.tree_exiting.is_connected(_retire_props):
+			mesh.tree_exiting.connect(_retire_props, CONNECT_ONE_SHOT)
+	_prop_snapshot = _snapshot_parts(_prop_ids)
+	_prop_mask = mask
+	return count
+
 func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 	verified_tiles = false
-	props.clear()
+	verified_props = false
 	actors.clear()
 	outside.clear()
 	_actor_ends.clear()
@@ -103,11 +154,9 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 	# A submitted frame owns the previous dictionary until the GPU work is recorded.
 	actor_bounds = {}
 	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
-	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion():
-		tiles.clear()
-		_published.clear()
-		return counts
-	if not is_instance_valid(camera):
+	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion() or not is_instance_valid(camera):
+		props.clear()
+		_retire_props()
 		tiles.clear()
 		_published.clear()
 		return counts
@@ -122,6 +171,7 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 		_published.clear()
 	var planes := camera.get_frustum()
 	var allowed := {}
+	var placements: Array[Node3D] = []
 	for id in world.instances:
 		if world.hidden.has(id) or not world.desired.has(id):
 			continue
@@ -146,14 +196,15 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 		# JSON numbers from the live client are floats. Match is type-strict.
 		match int(source.get("objectType", -1)):
 			9:
-				if _submit_meshes(instance, mask, seen, props):
-					counts.placeables += 1
+				placements.append(instance)
 			5:
 				var actor := instance
 				if actor.get("object_id") != id or actor.get("failure") != "" \
 						or actor.get("installation_complete") != true or actor.get("rigs") == null:
 					continue
 				allowed[actor.get_instance_id()] = actor
+	counts.placeables = _collect_props(placements, mask, seen)
+	counts.verified_props = verified_props
 	packet.refresh(allowed, poses, mask)
 	for owner: int in allowed:
 		var first := actors.size()
