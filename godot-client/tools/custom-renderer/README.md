@@ -8,13 +8,13 @@ Select the custom renderer once, at startup. The flag is optional. Leaving it ou
 .\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123 -CustomRenderer
 ```
 
-The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables and actors, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending, basic diffuse shading and the native particle stream. Lighting, shadows, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
+The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables, creatures, doors and ground items, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending, basic diffuse shading and the native particle stream. Lighting, shadows, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
 
 ## Live DensePerf check
 
-Start the local DensePerf server on port 5123 first. The following two commands open separate self-closing runs on a secondary screen. Each uses the normal menu, loopback browser and installed test wizard. Run them one at a time.
+Start the local DensePerf server on port 5123 first. The ordinary launch configuration defaults to one point shadow and respects saved preferences. Both comparison commands explicitly request four and keep the normal verified native runtime and separate render thread. The following two commands open separate self-closing runs on a secondary screen. Each uses the normal menu, loopback browser and installed test wizard. Run them one at a time.
 
 ```powershell
 $join = '.\godot-client\join-native.ps1'
@@ -22,9 +22,77 @@ $join = '.\godot-client\join-native.ps1'
 & $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -ShadowLights 4 -Run ('dense-godot-' + [guid]::NewGuid().ToString('N'))
 ```
 
-The first visit samples 120 frames after loading, clicks the ground, checks server and displayed displacement, then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
+The first visit samples 120 frames after loading, clicks the ground, checks server and displayed movement, turns the camera out and back and then walks back while turning. Outside the timing windows the client picks an eligible placeable, holds the hover for six visible frames, verifies three cleared frames and requests Examine from the server. The custom test also rejects a missing or mismatched replicated owner. The visit then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.highlight.png`, `.native.examine.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
+
+## December 18 interaction and animated object checks
+
+The custom selection pass shares the client's procedural glow texture, geometry rows and sampler. It checks replicated ownership independently on every draw. Both clients picked the same seven-part brazier (ID 2147483684), highlighted it in cyan, cleared the selection and received the matching Examine panel. Runs `c60cbcb2e3fb432e89874f3336dab2ec` and `adfd7410a3cc451d8d22b4a22c484d52` recorded 3,983 and 3,955 changed RGB pixels in the isolated custom glow pass. The Godot reference was `6427ccb8454a4f61b5ee1f724033049e`. These checks use the real physics picker and HUD action. They do not drive the desktop pointer. Alternate highlight styles, other object classes and full material fidelity remain open.
+
+Commit `5ef450f` admits installed doors and ground items through the same pose and caster stream as creatures. It counts them separately. The synchronous actor installer publishes readiness after successful helper setup, matching the staged installer. A ground item needs a replicated world position and no equipment owner. A stale model key removes a door. Door movement comes from the existing door rig.
+
+Run both paths with a new screenshot stem to collect matching views. These checks use installed models and fixture object rows, so live door use and item pickup still require server tests.
+
+```powershell
+$run = '.\godot-client\tools\custom-renderer\run.ps1'
+& $run -Admitted -Options @('--check','--area=dense_a','--png=custom.png')
+& $run -Admitted -Options @('--check','--area=dense_a','--client','--png=reference.png')
+& $run -Admitted -Options @('--check','--area=dense_a','--bench=actors')
+```
+
+At 960 × 720 against a black background, the intersection divided by union of the nonblack masks (maximum RGB channel above 5) was 99.82% closed, 99.78% opening and 99.91% open for `t_door01`, and over 99.99% for `gi_armor01`. The door was darker on custom. Mean absolute per-channel error on the mask union was respectively 22.08, 22.48, 23.38 and 8.60 out of 255. These fixtures use different lighting formulas on the two paths. They isolate pose and coverage more effectively than live color accuracy. Equipping the item removed all its independent pixels and restoring it returned the exact original frame. Removing its position also cleared the model.
+
+## December 18 actor preparation and shadow reuse
+
+Every actor must still pass the current world, replication, model, hierarchy and visibility checks. During a membership change the native reader verifies surviving rigid parts at their old pose offsets. The renderer remaps verified rows into the new layout, checks mutable materials and rebuilds the grouped draws. Invalid packets force fresh custom records. At `d63f68f` the `--bench=actors` fixture alternates between 47 and 48 owners, each with 16 textured parts, and verifies poses, draw order, culling, blend modes and shadow commands against full reconstruction. It times only CPU collection and preparation, with eight warmups and 100 alternating pairs per run.
+
+| Run | Full preparation mean / p95 / p99 (ms) | With 752 parts retained (ms) |
+| --- | --- | --- |
+| 1 | 12.057 / 12.670 / 13.147 | 11.070 / 11.755 / 13.008 |
+| 2 | 12.731 / 13.948 / 14.100 | 11.506 / 12.352 / 13.502 |
+| 3 | 12.131 / 13.171 / 13.880 | 11.201 / 12.528 / 14.231 |
+
+Tail costs still matter. In live run `6a8987337dc64c25964e8ffa5d11e8a6`, three membership changes retained 736–752 parts but still took 9.36–9.82 ms in actor preparation. Those frames lasted 30.61–36.61 ms.
+
+At `e252462` each point light keeps six projection matrices. Slot acquisition, movement or radius changes replace them. The rigid pass compares all geometry ranges and pose addresses before skipping a repeated upload. Changing a pose still redraws the affected map. Both area checks exercised movement with an unchanged list, restoration, changes in light radius and casting flags, and comparison to individual draws.
+
+Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
+
+## December 18 follow-up with per-owner shadow updates
+
+The eight runs used renderer code from `535bc09`. Both clients ran unfocused at 1280 × 800 on secondary screen 2, with a 160 FPS cap, VSync off, full grass and four point shadows. A separate menu client stayed open. Every host confirmed travel, interaction, rejoin and clean exit. Each cell reports the median across runs of the mean / p95 / p99 in milliseconds. The full columns retain population changes. A matched phase requires at least 30 frames and half of its samples at 128 instances, 32 admitted lights, four shadows and 336 emitters. Only one custom idle run and one Godot busy run qualified, so prefer the full columns for those comparisons. Three runs per client qualified for walking.
+
+| Phase | Custom matched | Godot matched | Custom full | Godot full |
+| --- | --- | --- | --- | --- |
+| Idle | 17.822 / 21.609 / 22.695 | 12.940 / 16.059 / 19.136 | 18.505 / 21.925 / 24.479 | 13.476 / 16.333 / 19.483 |
+| Walk | 19.384 / 24.195 / 32.017 | 15.172 / 18.693 / 30.494 | 19.976 / 24.348 / 37.082 | 15.639 / 19.727 / 30.925 |
+| Orbit | 19.125 / 22.553 / 24.791 | 14.884 / 18.402 / 20.583 | 19.101 / 22.553 / 24.880 | 15.116 / 18.195 / 20.738 |
+| Busy | 20.701 / 25.354 / 31.864 | 15.026 / 17.802 / 19.785 | 20.714 / 25.088 / 31.151 | 15.115 / 18.334 / 21.546 |
+
+| Matched phase | Custom preparation | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 3.784 / 4.337 / 4.656 | 1.535 / 2.492 / 2.638 | 0.632 / 0.645 / 0.650 | 0.281 / 0.302 / 0.388 | 0.086 / 0.087 / 0.088 | 3.526 / 4.182 / 4.506 | 3.877 / 4.121 / 4.202 |
+| Walk | 3.920 / 4.591 / 12.554 | 1.691 / 2.824 / 3.362 | 0.676 / 0.687 / 0.708 | 0.272 / 0.331 / 0.413 | 0.083 / 0.088 / 0.090 | 3.399 / 4.059 / 4.994 | 4.100 / 4.337 / 4.452 |
+| Orbit | 3.902 / 4.470 / 4.778 | 1.754 / 2.731 / 3.247 | 0.653 / 0.671 / 0.675 | 0.270 / 0.292 / 0.368 | 0.083 / 0.085 / 0.086 | 3.536 / 4.100 / 4.293 | 4.058 / 4.348 / 4.419 |
+| Busy | 4.176 / 4.694 / 12.593 | 1.839 / 2.821 / 3.784 | 0.681 / 0.698 / 0.764 | 0.267 / 0.292 / 0.441 | 0.080 / 0.083 / 0.083 | 3.499 / 4.176 / 4.589 | 4.060 / 4.317 / 4.401 |
+
+Across the full runs, walking added 1.471 ms over idle for custom and 2.163 ms for Godot. With matching populations the corresponding changes were 1.562 ms and 2.232 ms. These are differences between medians, with changes in which phases qualify.
+
+The custom viewport measures composition and UI. Godot's viewport includes the world. Timings overlap. Custom actor preparation p95 during matched walks was 1.269 ms, previously 2.105 ms in the earlier sample below. The runs differ in roster churn, so this is an observation across builds. The 16 roster rebuilds across the full sample still cost 8.69–10.16 ms in actor preparation, with 28.59–41.29 ms frame times. Across 480 orbit frames the custom renderer recorded 88,121 actor shadow draws and no scenery face refreshes.
+
+The table shows qualifying frames / total frames. An asterisk marks a phase omitted from the matched columns. To reproduce the summary, pass the listed final host reports to `node godot-client/tools/custom-renderer/compare_dense.cjs`. Each path is `godot-client/reports/dense-client-<custom or godot>-<suffix>.json`. The command rejects shutdown failures, inconsistent settings and missing timing samples. A missing matched result appears as `null`.
+
+| Client | Local report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `910950249bf74899a7e5f2e2c76c39d9` | 0/120* | 51/73 | 120/120 | 72/110 |
+| Godot | `f1d534ee1b3f4ba58f55f17a8e864d30` | 120/120 | 23/89* | 0/120* | 31/139* |
+| Godot | `b30fa84c12eb4269b12625b78950ad4f` | 120/120 | 90/90 | 120/120 | 120/152 |
+| Custom | `53d4b753e7234a4c8764cb02712f73ab` | 120/120 | 77/77 | 97/120 | 0/108* |
+| Custom | `57834805d3bd4140874d8ac2e73634d1` | 0/120* | 36/70 | 22/120* | 77/108 |
+| Godot | `c2ea55491ba8459996795a79266f1768` | 120/120 | 94/94 | 98/120 | 43/151* |
+| Godot | `2650288e925b4f8ea45aa5f945b66150` | 0/120* | 67/91 | 66/120 | 10/145* |
+| Custom | `3194917b91974bd0bf199b271319aaa2` | 0/120* | 28/67* | 0/120* | 32/100* |
 
 ## December 18 live movement and camera stress test
 

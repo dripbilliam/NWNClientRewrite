@@ -4,13 +4,13 @@ A player can join DensePerf through the regular client using the custom renderer
 
 ## Renderer ownership
 
-No automatic fallback. Once the custom renderer is selected, it owns every world draw for the session. Missing features, initialization failures and rendering errors must be reported directly. Stop the affected run if it cannot render correctly. Never switch renderers or route individual objects, effects or shadow passes through the Godot scene renderer to conceal missing support. Godot can still host the application and provide RenderingDevice, input, presentation and UI. A user-facing choice at startup remains undecided.
+No automatic fallback. Once the custom renderer is selected, it owns every world draw for the session. Missing features, initialization failures and rendering errors must be reported directly. Stop the affected run if it cannot render correctly. Never switch renderers or route individual objects, effects or shadow passes through the Godot scene renderer to conceal missing support. Godot can still host the application and provide RenderingDevice, input, presentation and UI. Use `-CustomRenderer` at startup to select the custom path. Omitting it selects the regular Godot client.
 
 ## Current evidence
 
-The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, separate scenery and actor depth maps for up to four selected lamps, and the native particle stream including brazier flames. Directional shadows, weather, grass, postprocessing and material and lighting effects remain incomplete.
+The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, separate scenery and actor depth maps for up to four selected lamps, grass with wind, planar fog, postprocessing, the selection glow and native particle effects including brazier flames. Directional shadows, weather, HDR, material and lighting effects remain incomplete.
 
-Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are usable objects shown in a frozen pose. Local light emission, particles, animation, interaction, nonzero rotations and live visibility still need coverage.
+Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are shown in a frozen pose for the offline check. The live check separately verifies particle submissions, local lights and the server Examine response for a picked brazier. Object use, wider rotation coverage and animated interaction states remain open.
 
 The regular launcher accepts `-CustomRenderer` for the session. On December 18 the live custom trial used the menu, joined the stock local DensePerf module, walked 1.49 units, activated the registered travel trigger, rendered the second area on the same connection and rejoined through the menu. Both areas reported 100 terrain tiles, 80 placeables and the controlled player with viewport 3D disabled. In the first visit 41 of 48 actors were submitted and seven were outside the camera. The second area received a new render target. Disconnect returned to the menu, retired the texture and left zero workers on final exit.
 
@@ -32,12 +32,17 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Measure a three-unit walk while turning out and back, verify particle submissions and report times grouped by the population and lighting on each frame.
 - [x] Compare grouped and individual rigid shadows against the same camera, geometry and lights, including motion, changed casting flags and removal.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
+- [x] Pick a live placeable, draw the native glow, clear it and verify that the server opens Examine for the same object on both clients. Check that custom glow rejects stale identities.
+- [x] Compare installed door poses and a dropped armor model against Godot in a fixture. Verify removal on invalid model key, equipment ownership and loss of the world position.
+- [x] Compare changing actor membership to full reconstruction and verify unchanged shadow commands survive another actor's blend changes.
+- [ ] Exercise live door opening, transition hover, ground item pickup, equipment updates and alternate selection styles.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.
 - [ ] Render characters, equipment, attachments, animation and moving shadow casters.
 - [ ] Match lighting, shadow selection, environment, effects, particles and postprocessing.
 - [ ] Connect to the normal client flow, preserving server visibility, gameplay, networking, camera controls, picking, interactions and UI. Verify the selected renderer owns the live world draws.
-- [ ] Demonstrate join, play, area transitions, disconnect and rejoin on DensePerf. Verify renderer ownership and resource cleanup across transitions. Exercise initialization and rendering failures to confirm no silent switch occurs.
+- [x] Confirm custom texture replacement on live area change, return to the menu, rejoin and worker shutdown. Verify that the area fixture stops on an unsupported material with viewport 3D disabled.
+- [ ] Exercise additional initialization and rendering failures during real sessions to confirm clean shutdown with no silent renderer switch.
 - [ ] Resolve remaining feature and image gaps. Record repeatable performance comparisons and explain residual regressions.
 
 ## Comparison method
