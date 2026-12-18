@@ -51,7 +51,7 @@ var draws := 0
 var surfaces := 0
 var miss := ""
 var modes := PackedInt32Array()
-var mode_changed := false
+var mode_changes := PackedInt32Array()
 
 func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> bool:
 	miss = "membership"
@@ -81,7 +81,7 @@ func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> 
 
 func materials_match(animated := false) -> bool:
 	_changed.clear()
-	mode_changed = false
+	mode_changes.clear()
 	if not _valid:
 		return false
 	# Native shaders can change properties in place without emitting changed.
@@ -126,7 +126,7 @@ func update_tints(poses: PackedFloat32Array) -> int:
 				mode = 1
 			if modes[index] != mode:
 				modes[index] = mode
-				mode_changed = true
+				mode_changes.append(index)
 	return _changed.size()
 
 func part_at(index: int) -> Part:
@@ -157,7 +157,7 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}) -
 	_changed.clear()
 	_tints.clear()
 	modes.clear()
-	mode_changed = false
+	mode_changes.clear()
 	for material in unique:
 		var surface := Surface.new(material)
 		_materials.append(surface)

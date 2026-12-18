@@ -266,6 +266,38 @@ static func measure(root: Node, timings: Callable) -> String:
 	world.free()
 	return failure
 
+# A mode change in the middle of an instanced draw should only replace
+# that owner's commands, including when they fade back into view.
+static func _fades(renderer: Renderer, world: TrialWorld, camera: Camera3D, errors: PackedStringArray) -> void:
+	var ids := [world.instances[1].get_instance_id(), world.instances[2].get_instance_id(), world.instances[3].get_instance_id()]
+	var source: StandardMaterial3D = world.instances[2].meshes[0].material_override
+	var previous := renderer._actor_casters
+	var snapshots := previous.duplicate(true)
+	for mode in [1, 2, 0]:
+		source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if mode == 2 else BaseMaterial3D.TRANSPARENCY_DISABLED
+		source.albedo_color = Color(1, 1, 1, 0.5 if mode == 1 else 1.0)
+		var result := _prepare(renderer, world, camera)
+		if not result.has("casters") or previous != snapshots:
+			errors.append("Missing mode update or mutation of an earlier frame")
+			return
+		var current: Dictionary = result.casters
+		if not is_same(previous[ids[0]], current[ids[0]]) or not is_same(previous[ids[2]], current[ids[2]]) \
+				or is_same(previous[ids[1]], current[ids[1]]):
+			errors.append("Mode update failed to isolate the changed owner")
+			return
+		if mode == 1 and not current[ids[1]].is_empty():
+			errors.append("Faded owner retained a shadow")
+			return
+		if mode != 1 and (current[ids[1]].size() != 1 or current[ids[1]][0].mode != mode or current[ids[1]][0].offset != 4):
+			errors.append("Reinstated caster lost its mode or pose address")
+			return
+		var control := renderer._casters(renderer._actor_batches, renderer._pose_order, 2)
+		if control != current:
+			errors.append("Partial caster update differs from full reconstruction")
+			return
+		previous = control
+		snapshots = previous.duplicate(true)
+
 static func _membership(root: Node, errors: PackedStringArray) -> void:
 	var world := TrialWorld.new()
 	root.add_child(world)
@@ -280,6 +312,7 @@ static func _membership(root: Node, errors: PackedStringArray) -> void:
 	_compare(renderer, world, camera, errors, "initial trio", 0)
 	if renderer._actor_batches.size() != 1 or renderer._pose_order.size() != 3:
 		errors.append("Shared geometry did not form one three-instance draw")
+	_fades(renderer, world, camera, errors)
 	world.hidden[2] = true
 	var mat := first.meshes[0].material_override as StandardMaterial3D
 	mat.albedo_color = Color(0, 1, 0, 0.5)

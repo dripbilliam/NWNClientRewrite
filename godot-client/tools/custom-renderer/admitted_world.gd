@@ -34,6 +34,8 @@ var _actor_cache := Cache.new()
 var _pose_order: Array[MeshInstance3D] = []
 var _actor_batches: Array[Dictionary] = []
 var _excluded := {}
+var _actor_casters := {}
+var _caster_slots := PackedInt64Array()
 var actor_rebuilds := 0
 var visibility_updates := 0
 var rebuild_reasons := {}
@@ -110,6 +112,8 @@ func _clear() -> void:
 	_actor_cache = Cache.new()
 	_actor_batches.clear()
 	_excluded.clear()
+	_actor_casters = {}
+	_caster_slots.clear()
 	actor_rebuilds = 0
 	visibility_updates = 0
 	rebuild_reasons.clear()
@@ -404,9 +408,10 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				packet.poses = PackedFloat32Array()
 			var update := {}
 			tint_updates += cache.update_tints(_poses)
-			if cache.mode_changed:
-				update.casters = _casters(_actor_batches, _pose_order, index)
-			if _excluded != _source.outside or cache.mode_changed:
+			var modes_changed := not cache.mode_changes.is_empty()
+			if modes_changed:
+				update.casters = _casters(_actor_batches, _pose_order, index, cache.mode_changes)
+			if _excluded != _source.outside or modes_changed:
 				visibility_updates += 1
 				update.batches = _visible_batches()
 			update.poses = _animate()
@@ -472,25 +477,54 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 
 # Keep color culling out of the lamp view. Each run references the same
 # instance/skin rows and mesh buffers as the corresponding color draw.
-func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: int) -> Dictionary:
+func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: int, changes := PackedInt32Array()) -> Dictionary:
+	# A layout change replaces the whole index. A fade only affects the
+	# owner of each changed part. Never mutate a list held by a queued draw.
+	var animated := stream == 2
+	var partial := animated and not changes.is_empty()
+	var dirty := {}
+	var owners := {}
 	var by_owner := {}
-	var owners := _source.caster_owners() if stream == 2 else {}
+	if partial:
+		by_owner = _actor_casters.duplicate()
+		for index in changes:
+			var key := _caster_slots[index]
+			if key != 0 and not dirty.has(key):
+				dirty[key] = true
+				by_owner[key] = []
+	elif animated:
+		owners = _source.caster_owners()
+		_caster_slots.resize(parts.size())
 	var part := 0
 	for batch in batches:
 		var run := {}
 		var previous := -1
 		for i in batch.count:
-			var node := parts[part]
-			var mode: int = _actor_cache.modes[part] if stream == 2 else batch.mode
+			var cursor := part
 			part += 1
-			if mode == 1 or node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			var owner := 0
+			if partial:
+				owner = _caster_slots[cursor]
+				if not dirty.has(owner):
+					previous = -1
+					continue
+			else:
+				var node := parts[cursor]
+				if node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+					if animated:
+						_caster_slots[cursor] = 0
+					previous = -1
+					continue
+				if animated:
+					# Negative IDs address deforming parts separately.
+					owner = -node.get_instance_id() if node.skin != null else owners[node]
+					_caster_slots[cursor] = owner
+				if not by_owner.has(owner):
+					by_owner[owner] = []
+			var mode: int = _actor_cache.modes[cursor] if animated else batch.mode
+			if mode == 1:
 				previous = -1
 				continue
-			# Node IDs are positive. Negative keys identify individual
-			# deforming parts independently of the rigid equipment group.
-			var owner := 0
-			if stream == 2:
-				owner = -node.get_instance_id() if node.skin != null else owners[node]
 			if previous == owner and run.mode == mode:
 				run.count += 1
 				continue
@@ -499,10 +533,10 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			run.count = 1
 			run.mode = mode
 			run.stream = stream
-			if not by_owner.has(owner):
-				by_owner[owner] = []
 			by_owner[owner].append(run)
 			previous = owner
+	if animated:
+		_actor_casters = by_owner
 	return by_owner
 
 func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part = null, offset := 0) -> void:

@@ -40,7 +40,9 @@ func _pack(rows: Array, meshes: Dictionary) -> PackedInt64Array:
 func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, solid = null) -> bool:
 	var visible := update.has("batches")
 	var casters := update.has("casters")
-	shadow_changed = casters or _solid_enabled != (solid != null)
+	var previous_casters := _casters
+	var reuse_groups := _solid_enabled == (solid != null)
+	shadow_changed = casters or not reuse_groups
 	_solid_enabled = solid != null
 	if visible:
 		_batches = update.batches
@@ -68,6 +70,7 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, sol
 			if previous.is_valid():
 				visible = true
 				casters = true
+				reuse_groups = false
 				shadow_changed = shadow_changed or _masked.has(texture)
 			_textures[texture] = binding
 	if visible:
@@ -81,10 +84,16 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, sol
 		color[0] = _pack(opaque, meshes)
 		color[1] = _pack(blended, meshes)
 	if casters or shadow_changed:
-		shadow.clear()
+		var previous_groups := shadow
+		shadow = {}
 		for owner in _casters:
 			var rows: Array = _casters[owner]
 			if rows.is_empty():
+				continue
+			# Only an unchanged immutable list with the same texture RIDs
+			# and the same solid path can retain its recorded commands.
+			if reuse_groups and is_same(previous_casters.get(owner), rows) and previous_groups.has(owner):
+				shadow[owner] = previous_groups[owner]
 				continue
 			var group := Group.new()
 			group.stream = rows[0].stream
