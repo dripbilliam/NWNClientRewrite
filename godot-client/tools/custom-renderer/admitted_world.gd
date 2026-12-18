@@ -46,6 +46,7 @@ var rebuild_reasons := {}
 var tint_updates := 0
 var static_faces := 0
 var actor_faces := 0
+var retained_faces := 0
 var lamp_changes := Vector3i.ZERO
 var shadow_draws := Vector2i.ZERO
 var _poses := PackedFloat32Array()
@@ -126,6 +127,7 @@ func _clear() -> void:
 	tint_updates = 0
 	static_faces = 0
 	actor_faces = 0
+	retained_faces = 0
 	lamp_changes = Vector3i.ZERO
 	shadow_draws = Vector2i.ZERO
 	highlight_probe = Callable()
@@ -326,11 +328,12 @@ func _submit() -> void:
 	prepare_usec = Time.get_ticks_usec() - started
 	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
 
-func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i, sender: WorldPass) -> void:
+func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i, retained: int, sender: WorldPass) -> void:
 	if sender == _pass and is_inside_tree():
 		shadow_draws += draws
 		static_faces += scenery
 		actor_faces += movers
+		retained_faces += retained
 		lamp_changes += changes
 
 func _receive(tag: int, cpu_usec: int, gpu_usec: int, sender: WorldPass) -> void:

@@ -225,10 +225,59 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 		return "Moving a caster failed to update actor faces independently"
 	if cleared.get_data() != shadowed.get_data():
 		return "Removing the caster left an actor shadow"
+	var face_error := await _faces(lighting, renderer, camera, shadowed)
+	if not face_error.is_empty():
+		return face_error
 	var solid_error := await _solid(lighting, renderer, camera, shadowed)
 	if not solid_error.is_empty():
 		return solid_error
 	return await _skin(lighting, renderer, camera, shadowed)
+
+# Each light sees the stationary triangle on -X. The other triangle moves
+# inside its faces, crosses lamp zero's +X/+Z seam, then leaves every light.
+# A six-face control also clears any stale depth on a newly empty face.
+static func _faces(light: FixtureLighting, renderer, camera: Camera3D, original: Image) -> String:
+	var actors: Array[SkinCheck.FixtureActor] = []
+	var mesh := SkinCheck._mesh(0.35, false)
+	for x in [-5.5, 1.5]:
+		var actor := SkinCheck.FixtureActor.new()
+		actor.object_id += actors.size()
+		var part := MeshInstance3D.new()
+		part.mesh = mesh
+		actor.add_child(part)
+		actor.meshes.append(part)
+		var z := -1.0 if actors.is_empty() else 1.0
+		SkinCheck._admit(light.world, actor, Transform3D(Basis.IDENTITY, light.focus + Vector3(x, 1, z)))
+		actors.append(actor)
+	var prior := await _capture(camera)
+	var counts := PackedInt32Array()
+	var error := ""
+	for x in [1.3, -1.4, 18.0, 1.5]:
+		var start: int = renderer.actor_faces
+		var kept: int = renderer.retained_faces
+		actors[1].global_position.x = light.focus.x + x
+		var partial := await _capture(camera)
+		counts.append(renderer.actor_faces - start)
+		if renderer.retained_faces - kept != 4:
+			error = "Failed to retain the four stationary -X faces"
+			break
+		renderer.shadow_bounds_enabled = false
+		var full := await _capture(camera)
+		renderer.shadow_bounds_enabled = true
+		var restored := await _capture(camera)
+		if partial.get_data() != full.get_data() or partial.get_data() != restored.get_data() or prior.get_data() == partial.get_data():
+			error = "Selective shadow faces differed from full draw or missed motion at %s" % x
+			break
+		prior = partial
+	for actor in actors:
+		SkinCheck._remove(light.world, actor)
+	var cleared := await _capture(camera)
+	if not error.is_empty():
+		return error
+	if counts != PackedInt32Array([4, 5, 4, 4]) or cleared.get_data() != original.get_data():
+		return "Unexpected shadow updates for local motion, seam crossing, exit or reentry %s" % [counts]
+	print("Selective actor faces • ", counts, " • identical to all 24 faces")
+	return ""
 
 # A visible last triangle just across the 96-corner boundary catches
 # truncated spans. Cover both indexed and direct geometry, including a

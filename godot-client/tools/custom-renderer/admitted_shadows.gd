@@ -43,11 +43,13 @@ float visibility(uint slot, vec3 v, float radius, float cosine) {
 """
 
 const Solid = preload("res://tools/custom-renderer/admitted_solid_shadows.gd")
+const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 var solid := Solid.new()
 var slots := Slots.new()
 var scenery := Depth.new()
 var actors := Depth.new()
-var _occupied := 0
+var _faces: Array[Array] = []
+var _pose_check := 0
 var _culling := true
 var _poses := PackedByteArray()
 var _views: Array[PackedByteArray] = []
@@ -67,6 +69,7 @@ func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layo
 			or not actors.setup(rd, own, shader, depth, layout, 256, 24, 5):
 		return "Cannot create split point shadow maps"
 	_views.resize(Slots.CAPACITY * 6)
+	_faces.resize(_views.size())
 	return solid.setup(rd, own, actors.framebuffers[0])
 
 func _matrix(slot: int, face: int) -> PackedByteArray:
@@ -106,10 +109,27 @@ func _lists(slot: int, bounds: Dictionary, casters: Dictionary) -> Array:
 				lists[axis * 2 + 1].append(casters[owner])
 	return lists
 
+# Like Alloy's union of current and departed caster faces, membership is
+# tested on both sides of the update. A changed group, even for the same
+# owner, also invalidates the face. Equal group lists can still have new
+# poses. Compare each resident group's bytes at most once across all lamps.
+func _changed(layer: int, groups: Array, previous: PackedByteArray) -> bool:
+	if _faces[layer] != groups:
+		return true
+	for group: Commands.Group in groups:
+		if group.pose_check != _pose_check:
+			group.pose_check = _pose_check
+			group.pose_changed = previous.slice(group.pose_begin, group.pose_end) != _poses.slice(group.pose_begin, group.pose_end)
+		if group.pose_changed:
+			return true
+	return false
+
 func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Callable) -> bool:
 	var static_changed: bool = streams[0].commands.shadow_changed or streams[1].commands.shadow_changed
 	var movers_changed: bool = streams[2].commands.shadow_changed
 	var jobs := []
+	var previous := _poses
+	_pose_check += 1
 	if frame.updates.has(2):
 		var update: Dictionary = frame.updates[2]
 		movers_changed = movers_changed or update.poses != _poses
@@ -119,6 +139,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		_culling = frame.cull
 	var static_faces := 0
 	var actor_faces := 0
+	var retained := 0
 	var static_draws := 0
 	var actor_draws := 0
 	for slot: int in selection.active:
@@ -129,9 +150,10 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 
 		for face in 6:
 			var layer := slot * 6 + face
-			var bit := 1 << layer
 			var fixed: bool = refresh or static_changed
-			var moving: bool = refresh or (movers_changed and (not lists[face].is_empty() or (_occupied & bit) != 0))
+			var moving: bool = refresh or (movers_changed and _changed(layer, lists[face], previous))
+			if movers_changed and not moving and not lists[face].is_empty():
+				retained += 1
 			if not fixed and not moving:
 				continue
 			# Slot acquisition, position and radius are the only inputs
@@ -148,13 +170,13 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 			if moving:
 				# Clear previously occupied slices even after the last caster left.
 				jobs.append([layer, params, lists[face], solid.gather(lists[face])])
-				_occupied = (_occupied & ~bit) if lists[face].is_empty() else (_occupied | bit)
+				_faces[layer] = lists[face]
 				actor_faces += 1
 	# Publish all dirty faces together before recording any of their draws.
 	if not solid.publish():
 		return false
 	for job: Array in jobs:
 		actor_draws += int(draw.call(actors.framebuffers[job[0]], actors.pipeline, job[1], job[2], job[3]))
-	if static_faces or actor_faces:
-		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes, Vector2i(static_draws, actor_draws))
+	if static_faces or actor_faces or retained:
+		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes, Vector2i(static_draws, actor_draws), retained)
 	return true

@@ -7,6 +7,12 @@ class Group:
 	var stream: int
 	var words := PackedInt64Array()
 	var spans := PackedInt32Array()
+	# Byte envelope of all pose rows read by this owner, including cutout
+	# opacity and bone palettes. Interleaved owners can only over-invalidate.
+	var pose_begin := 0
+	var pose_end := 0
+	var pose_check := -1
+	var pose_changed := false
 
 var _batches: Array[Dictionary] = []
 var _casters := {}
@@ -97,8 +103,11 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, sol
 				continue
 			var group := Group.new()
 			group.stream = rows[0].stream
+			group.pose_begin = rows[0].offset * 16
 			var general := []
 			for row: Dictionary in rows:
+				group.pose_begin = mini(group.pose_begin, row.offset * 16)
+				group.pose_end = maxi(group.pose_end, (row.offset + row.count * row.stride) * 16)
 				if _solid_enabled and row.mode == 0 and row.stride == 4:
 					if not solid.append(row, group.spans):
 						return false
