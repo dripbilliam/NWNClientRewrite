@@ -409,7 +409,8 @@ func _work(job: Dictionary) -> void:
 		# inherited actor animation data for every non-animated static model.
 		if job.decoder=="static-model" and str(decoded.get("error","")).is_empty() and decoded.value.has("animations"):
 			decoded=actor_data(reader,str(job.name),bytes,str(job.cache_directory),[],{},source_sha,decoded)
-		if str(decoded.error).is_empty() and decoded.value.get("animations",[]).is_empty() \
+		# Other requests (including raw menu resources) can succeed without a model value.
+		if job.decoder=="static-model" and str(decoded.error).is_empty() and decoded.value.get("animations",[]).is_empty() \
 				and (decoder==GOB_SHADOW_STATIC_DECODER or decoded.value.get("stock_static_ascii_gob",false)):
 			var definitions:=GobShadowShape.rigid_definitions(decoded.value,bytes,true,stock_static_dangly)
 			var radius: Variant=decoded.value.get("stock_gob_shadow_model_radius") if stock_static_ascii else bytes.decode_float(0xac)

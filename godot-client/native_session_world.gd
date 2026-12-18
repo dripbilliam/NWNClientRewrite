@@ -472,6 +472,7 @@ func native_world_catalog_ready() -> void:
 	configure_stock_ambient_occlusion_profile(catalog)
 
 func refresh_stock_hdr_bloom_availability() -> void:
+	if not is_instance_valid(native_output) or not is_instance_valid(render_settings): return
 	var fields: PackedStringArray = render_settings.postprocess_preference_fields
 	var available: bool = native_output.stock_hdr_bloom_editable(root, native_output_settings.get("enabled", false))
 	if available == ("hdr_bloom" in fields): return
@@ -2033,7 +2034,8 @@ func run() -> void:
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	render_menu.client_theme_changed.connect(func(value):
 		if is_instance_valid(server_browser): server_browser.panel.theme=value
-		if is_instance_valid(render_menu.pregame): render_menu.pregame.tool_row.theme = value
+		if is_instance_valid(render_menu.pregame) and is_instance_valid(render_menu.pregame.client_tools_button):
+			render_menu.pregame.client_tools_button.theme = value
 		stock_options.stage_native_theme(value, render_menu.get_instance_id())
 		if render_settings.window_appearance.enabled: apply_window_appearance())
 	render_menu.window_settings=window_settings
