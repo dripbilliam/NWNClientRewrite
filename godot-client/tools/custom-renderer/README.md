@@ -1,4 +1,28 @@
-# Static terrain preview
+# Custom world preview
+
+The preview disables the Godot viewport's 3D scene in custom mode. A valid custom frame is required for presentation. Explicit client comparisons run as separate processes. Errors stop the affected run without switching renderers. See the [DensePerf checklist](PARITY.md) for remaining work.
+
+## Offline DensePerf placeables
+
+The local module used by the DensePerf host is distinct from the default terrain fixture. From the repository root, use the following commands with either `dense_a` or `dense_b`.
+
+```powershell
+$preview = '.\godot-client\tools\custom-renderer\run.ps1'
+$module = (Resolve-Path '.\runtime-logs\dense-performance-server\modules\DensePerf.mod').Path
+$area = @("--module=$module", '--area=dense_a', '--placeables')
+& $preview -Options ($area + @('--points=cached', '--gpu-shadows', '--check'))
+& $preview -Options ($area + @('--points=cached', '--check'))
+& $preview -Options ($area + @('--points=client', '--check'))
+& $preview -Options ($area + @('--sun=cached', '--check'))
+```
+
+Remove `--check` for an interactive preview. The offline fixture reads the GIT Placeable List and the installed placeables.2da. The custom renderer draws grouped instances. The explicit client control uses ObjectStream to resolve the same appearance IDs and original positions. Neither joins the server. Live admission must use the server's object set, never the offline GIT.
+
+On December 18 both areas had 100 tiles and 80 placeables using five prop models. The 48 braziers and 32 chests contributed 512 surfaces and 224 shadow casters. Both paths matched on all 80 initial poses and 42,748 total triangles. All objects have zero bearing in this fixture. Indexed and GPU shadow draws produced identical initial custom images. The initial GPU shadow pass submitted 28,141 of 301,920 candidate triangle instances.
+
+The checks hide the placeables, disable only their shadow casting, then restore the scene. Each intervention must change the image and restoring the scene must recover the exact original. They pause the simulation clock for these stills because the client image changes even at rest. Timed phases use the normal clock. The comparison uses four test lights and leaves emitted light, particle motion, interactions and live visibility unverified. The client and custom lighting and materials still look different.
+
+## Terrain
 
 Run from the repository root with an installed game and a prepared Godot client. The preview reads the module's ARE and the tileset's SET, then loads each distinct tile model once. It never joins a server. Drag with the left mouse button to orbit and scroll to zoom.
 

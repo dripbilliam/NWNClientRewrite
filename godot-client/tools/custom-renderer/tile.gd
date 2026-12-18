@@ -9,6 +9,7 @@ extends SceneTree
 ## --points=cached or --points=redraw uses four test lamps. Right drag moves one.
 ## --points=client uses the same layout with four shadowed Godot OmniLight3Ds.
 ## --gpu-shadows culls static point shadow casters on the GPU and draws by bitmap.
+## --placeables loads an offline snapshot from the selected module's GIT.
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
@@ -18,6 +19,7 @@ const TerrainSun = preload("res://tools/custom-renderer/terrain_sun.gd")
 const TerrainPoints = preload("res://tools/custom-renderer/terrain_points.gd")
 const GPUShadows = preload("res://tools/custom-renderer/gpu_point_shadows.gd")
 const ClientTerrain = preload("res://tools/custom-renderer/client_terrain.gd")
+const Placeables = preload("res://tools/custom-renderer/offline_placeables.gd")
 const SIZE := Vector2i(960, 720)
 const CLEAR := Color(0.025, 0.04, 0.075, 1.0)
 const VERTEX := """#version 450
@@ -120,11 +122,17 @@ var models := {}
 var pending := {}
 var world_bounds := AABB()
 var tile_count := 0
+var props: Placeables
+var prop_count := 0
+var prop_surfaces := 0
+var prop_casters := 0
+var hide_props := false
+var omit_prop_shadows := false
 var yaw := 0.0
 var pitch := 0.0
 var zoom := 1.0
 var textures: Dictionary = {}
-var screen := TextureRect.new()
+var screen: TextureRect
 var options := {}
 var tile: String
 var rd: RenderingDevice
@@ -172,12 +180,16 @@ func _load_tile() -> void:
 		client = ClientTerrain.new()
 		root.add_child(client)
 	root.title = ("Client • " if client != null else "Custom • ") + str(options.get("area", tile))
+	# Only an explicit client comparison can draw the Godot 3D scene.
+	# The custom renderer presents its own RenderingDevice texture via 2D.
+	root.disable_3d = client == null
 	if options.has("gpu-shadows"):
 		if points == null or client != null:
 			_fail("--gpu-shadows requires --points=cached or --points=redraw")
 			return
 		gpu_shadows = GPUShadows.new()
 	root.size = SIZE
+	screen = TextureRect.new()
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	root.add_child(screen)
@@ -202,7 +214,22 @@ func _load_tile() -> void:
 				instances[model] = []
 			instances[model].append(Transform3D(Basis(Vector3.UP, placement.rotation_y), placement.position))
 		tile_count = definition.width * definition.height
+		if options.has("placeables"):
+			props = Placeables.new()
+			var error := props.read_area(catalog.fork(), str(options.area))
+			if not error.is_empty():
+				_fail(error)
+				return
+			for name in props.by_model:
+				if instances.has(name):
+					_fail("Tile and placeable share a model with different shadow ownership " + str(name))
+					return
+				instances[name] = props.by_model[name]
+			prop_count = props.objects.size()
 	else:
+		if options.has("placeables"):
+			_fail("--placeables needs --area and an offline module")
+			return
 		instances[tile] = [Transform3D.IDENTITY]
 		tile_count = 1
 	var service := Assets.new()
@@ -222,11 +249,16 @@ func _prepared(id: int, bundle: Dictionary) -> void:
 		_fail(model + " " + str(bundle.error))
 		return
 	var geometry := Geometry.new()
-	var error := geometry.build(bundle.value)
+	var is_prop := props != null and props.by_model.has(model)
+	var error := geometry.build(bundle.value, is_prop)
 	if not error.is_empty():
 		_fail(error)
 		return
 	for surface in geometry.surfaces:
+		if is_prop:
+			prop_surfaces += instances[model].size()
+			if surface.caster:
+				prop_casters += instances[model].size()
 		var name: String = surface.bitmap
 		if textures.has(name):
 			continue
@@ -256,9 +288,11 @@ func _prepared(id: int, bundle: Dictionary) -> void:
 			var bounds := pose * data.bounds
 			world_bounds = bounds if placed == 0 else world_bounds.merge(bounds)
 			placed += 1
-	if placed != tile_count or models.size() != instances.size():
+	if placed != tile_count + prop_count or models.size() != instances.size():
 		_fail("Incomplete terrain")
 		return
+	if props != null:
+		print("Placeables • %d objects • %d models • %d surfaces • %d casters" % [prop_count, props.by_model.size(), prop_surfaces, prop_casters])
 	print("%d placements • %d unique models • %d triangles • %d textures • %d individual / %d grouped surface draws" % [
 		placed, models.size(), triangles, textures.size(), individual, grouped])
 	if client == null:
@@ -267,6 +301,15 @@ func _prepared(id: int, bundle: Dictionary) -> void:
 		_start_client.call_deferred(individual, triangles)
 
 func _start_client(expected_surfaces: int, expected_triangles: int) -> void:
+	if props != null:
+		pool.picking = false
+		var prop_error := await client.load_placeables(catalog, pool, props)
+		if not prop_error.is_empty():
+			_fail(prop_error)
+			return
+		if client.prop_casters.size() != prop_casters:
+			_fail("Client and custom placeable caster counts differ")
+			return
 	if points != null:
 		points.place_lamps(world_bounds)
 	var error := await client.load_terrain(catalog, options.area, pool, tile_count, CLEAR, TerrainSun.INITIAL_DIRECTION, points)
@@ -417,7 +460,7 @@ func _draw_tile() -> void:
 			_fail.call_deferred("Texture binding failed for " + name)
 			return
 	for name in instances:
-		if not _upload_model(models[name], instances[name], shader, layout):
+		if not _upload_model(models[name], instances[name], shader, layout, props != null and props.by_model.has(name)):
 			_fail.call_deferred("Geometry upload failed for " + str(name))
 			return
 	if gpu_shadows != null and not gpu_shadows.setup(rd, _own, _shader, points, models, instances, bindings):
@@ -429,7 +472,7 @@ func _draw_tile() -> void:
 		return
 	_present.call_deferred(color)
 
-func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: int) -> bool:
+func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: int, placeable: bool) -> bool:
 	var bytes := geometry.vertices.to_byte_array()
 	var vb := _own(rd.vertex_buffer_create(bytes.size(), bytes))
 	var ib := _own(rd.index_buffer_create(geometry.indices.size(), RenderingDevice.INDEX_BUFFER_FORMAT_UINT32, geometry.indices.to_byte_array()))
@@ -457,7 +500,7 @@ func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: i
 		if surface.caster:
 			casters.append(ranges.size())
 		ranges.append(indices)
-	batches.append({"vertices":vertices, "poses":poses, "ranges":ranges,
+	batches.append({"vertices":vertices, "poses":poses, "ranges":ranges, "placeable":placeable,
 		"surfaces":geometry.surfaces, "casters":casters, "count":placements.size()})
 	return true
 
@@ -465,7 +508,7 @@ func _draw_depth(target: RID, pipeline: RID, params: PackedByteArray) -> void:
 	var draw := rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
 	rd.draw_list_bind_render_pipeline(draw, pipeline)
 	for batch in batches:
-		if batch.casters.is_empty():
+		if batch.casters.is_empty() or (omit_prop_shadows and batch.placeable):
 			continue
 		rd.draw_list_bind_vertex_array(draw, batch.vertices)
 		rd.draw_list_bind_uniform_set(draw, batch.poses, 1)
@@ -505,6 +548,8 @@ func _render(camera: PackedByteArray, grouped: bool = true, refresh := false, st
 		elif points != null:
 			rd.draw_list_bind_uniform_set(draw, points.target.binding, 2)
 		for batch in batches:
+			if hide_props and batch.placeable:
+				continue
 			rd.draw_list_bind_vertex_array(draw, batch.vertices)
 			rd.draw_list_bind_uniform_set(draw, batch.poses, 1)
 			for i in batch.ranges.size():
@@ -559,6 +604,10 @@ func _capture(angle: float, grouped: bool, refresh := false, strength := 1.0) ->
 	return root.get_texture().get_image()
 
 func _present(color: RID) -> void:
+	if root.disable_3d != (client == null) or color.is_valid() != (client == null):
+		_fail("Renderer ownership mismatch")
+		return
+	print("World renderer • ", "custom RD, viewport 3D disabled" if client == null else "explicit Godot client")
 	if client == null:
 		var output := Texture2DRD.new()
 		output.texture_rd_rid = color
@@ -566,6 +615,15 @@ func _present(color: RID) -> void:
 	if not options.has("check") and not options.has("bench"):
 		screen.gui_input.connect(_orbit)
 		return
+	# Pause time-driven materials for the static image controls only. Restore
+	# the clock before timed frames. Camera/light test poses are set explicitly.
+	var time_scale := Engine.time_scale
+	if props != null:
+		Engine.time_scale = 0.0
+	if client != null and props != null:
+		# Let the scene settle before taking the first comparison frame.
+		for frame in 60:
+			await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
@@ -589,6 +647,14 @@ func _present(color: RID) -> void:
 		_fail("Insufficient tile coverage or texture variation")
 		return
 	var original := image.get_data()
+	if client != null and props != null:
+		for frame in 30:
+			await RenderingServer.frame_post_draw
+		var still := root.get_texture().get_image()
+		if still.get_data() != original:
+			_report_image_difference(original, still)
+			_fail("Client placeable image changed without input")
+			return
 	if client == null:
 		var reference := await _capture(0.0, false)
 		if reference == null or reference.get_data() != original:
@@ -642,6 +708,9 @@ func _present(color: RID) -> void:
 			caster_count += batch.casters.size() * batch.count
 		print("Sun OK • %d placed caster surfaces • camera depth passes %d • fresh maps and light changes matched" % [
 			caster_count, camera_passes])
+	if props != null and not await _check_placeables(original):
+		return
+	Engine.time_scale = time_scale
 	print("Tile OK • %d sampled pixels • %d distinct colors • both views and return matched" % [drawn, colors.size()])
 	if options.has("bench"):
 		if options.bench not in ["individual", "grouped", "client"]:
@@ -651,6 +720,35 @@ func _present(color: RID) -> void:
 		return
 	quit()
 
+func _prop_control(hidden: bool, unshadowed: bool) -> void:
+	hide_props = hidden
+	omit_prop_shadows = unshadowed
+	_render(_camera(), true, true)
+
+func _check_placeables(original: PackedByteArray) -> bool:
+	var cast_modes := []
+	if client != null:
+		for node in client.prop_casters:
+			cast_modes.append(node.cast_shadow)
+	var check_shadow := (points != null or sun != null) and prop_casters > 0
+	for mode in ["hidden", "unshadowed", "restored"]:
+		if mode == "unshadowed" and not check_shadow:
+			continue
+		if client == null:
+			RenderingServer.call_on_render_thread(_prop_control.bind(mode == "hidden", mode != "restored"))
+		else:
+			client.objects.visible = mode != "hidden"
+			for i in client.prop_casters.size():
+				client.prop_casters[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if mode == "unshadowed" else cast_modes[i]
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		if image == null or (image.get_data() == original) != (mode == "restored"):
+			_fail("Placeable image control failed for " + mode)
+			return false
+	print("Placeables OK • geometry visible • shadows tested %s • original image restored" % check_shadow)
+	return true
+
 func _check_shadow_contributions(original: PackedByteArray) -> bool:
 	for i in TerrainPoints.COUNT:
 		if client != null:
@@ -658,7 +756,9 @@ func _check_shadow_contributions(original: PackedByteArray) -> bool:
 			if not lamp.is_visible_in_tree() or not lamp.shadow_enabled or lamp.global_position != points.positions[i] or not is_equal_approx(lamp.omni_range, points.radius):
 				_fail("Client lamp configuration mismatch")
 				return false
-			lamp.shadow_enabled = false
+			# Keep the atlas allocation and the light constant while measuring
+			# the visible contribution from just this lamp's shadows.
+			lamp.shadow_opacity = 0.0
 		else:
 			var rows := _camera()
 			rows.encode_float(60, i + 1)
@@ -670,12 +770,39 @@ func _check_shadow_contributions(original: PackedByteArray) -> bool:
 			_fail("No visible shadow from lamp %d" % i)
 			return false
 		if client != null:
-			client.lamps[i].shadow_enabled = true
+			client.lamps[i].shadow_opacity = 1.0
 		var restored := await _capture(0.0, true)
 		if restored.get_data() != original:
+			_report_image_difference(original, restored)
 			_fail("Restoring lamp %d shadows changed the image" % i)
 			return false
 	return true
+
+func _report_image_difference(original: PackedByteArray, current: Image) -> void:
+	var bytes := current.get_data()
+	if original.size() != bytes.size():
+		print("Image buffer sizes differ")
+		return
+	var stride := bytes.size() / (SIZE.x * SIZE.y)
+	var changed := 0
+	var max_delta := 0
+	var low := SIZE
+	var high := Vector2i.ZERO
+	for offset in range(0, bytes.size(), stride):
+		for c in stride:
+			var diff := absi(bytes[offset + c] - original[offset + c])
+			if diff == 0:
+				continue
+			max_delta = maxi(max_delta, diff)
+			var index := offset / stride
+			var at := Vector2i(index % SIZE.x, index / SIZE.x)
+			low = low.min(at)
+			high = high.max(at)
+			changed += 1
+			break
+	print("Image mismatch • %d pixels • bounds %s to %s • first differing channel max delta %d" % [changed, low, high, max_delta])
+	if options.has("png"):
+		current.save_png(str(options.png).get_basename() + "-mismatch.png")
 
 func _check_points(original: PackedByteArray, turned: Image) -> bool:
 	var faces := TerrainPoints.COUNT * TerrainPoints.FACES
@@ -778,7 +905,7 @@ func _benchmark(grouped: bool) -> void:
 		"gpu_shadows":gpu_shadows != null, "indirect_draws_with_warmup":indirect_draws,
 		"points":options.get("points","off"), "point_faces_with_warmup":point_faces if client == null else null,
 		"sun":options.get("sun","off"), "sun_passes_with_warmup":redraws,
-		"tiles":tile_count, "models":models.size(), "window":[root.size.x, root.size.y],
+		"tiles":tile_count, "placeables":prop_count, "models":models.size(), "window":[root.size.x, root.size.y],
 		"warmup": WARMUP, "samples": COUNT, "frame_post_draw_ms": results}))
 	quit()
 

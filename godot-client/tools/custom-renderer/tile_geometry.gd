@@ -10,13 +10,13 @@ var indices := PackedInt32Array()
 var surfaces: Array[Dictionary] = []
 var bounds := AABB()
 
-func build(model: Dictionary) -> String:
+func build(model: Dictionary, placeable := false) -> String:
 	if not vertices.is_empty():
 		return "Expected an empty geometry buffer"
 	var axes := Quaternion(Vector3.RIGHT, -PI / 2)
 	var transforms: Array[Transform3D] = []
-	var parts := Admission.partition_active_parts(model, Admission.named_gob_marker(model, 0) >= 0)
-	if parts.is_empty():
+	var parts := {} if placeable else Admission.partition_active_parts(model, Admission.named_gob_marker(model, 0) >= 0)
+	if not placeable and parts.is_empty():
 		return "Cannot identify static terrain parts"
 	for part: Dictionary in model.nodes:
 		var parent := int(part.parent)
@@ -32,7 +32,7 @@ func build(model: Dictionary) -> String:
 			pose = transforms[parent] * pose
 		transforms.append(pose)
 		var mesh: Dictionary = part.mesh
-		if not mesh.get("render", false) or mesh.indices.is_empty():
+		if not mesh.get("render", false) or mesh.indices.is_empty() or (placeable and part.alpha <= 0.0):
 			continue
 		var upload: Dictionary = mesh.get("native_upload", {})
 		if upload.is_empty():
@@ -56,7 +56,7 @@ func build(model: Dictionary) -> String:
 		var bitmap := "" if mesh.textures.is_empty() else str(mesh.textures[0]).to_lower()
 		surfaces.append({"first": first, "count": indices.size() - first,
 			"bitmap": "" if bitmap == "null" else bitmap,
-			"caster": mesh.get("shadow", false) and part.alpha > 0.0 and parts.static_parts.has(transforms.size() - 1),
+			"caster": mesh.get("shadow", false) and part.alpha > 0.0 and (placeable or parts.static_parts.has(transforms.size() - 1)),
 			"blend": mesh.get("transparency_hint", false) or part.alpha < 1.0,
 			"opacity": float(part.alpha)})
 	if indices.is_empty() or indices.size() % 3 != 0:

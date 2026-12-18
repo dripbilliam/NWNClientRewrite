@@ -10,11 +10,14 @@ No automatic fallback. Once the custom renderer is selected, it owns every world
 
 The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) cover static terrain. The client comparison still shows differences in materials and lighting. Live gameplay and parity remain unverified.
 
+Both offline DensePerf areas now load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are usable objects shown in a frozen pose. Local light emission, particles, animation, interaction, nonzero rotations and live visibility still need coverage. The custom preview disables the viewport's 3D scene and checks that it is presenting a valid custom texture. The live client has no custom selection path yet.
+
 ## Coverage to verify
 
 Use the current Godot client as the feature inventory. Expand this list as additional features surface. Record what was compared and any visible or behavioral differences before checking off an item.
 
-- [ ] Render real placeables in their authored poses and verify materials, visibility, depth and shadows against the client. Start here.
+- [x] Draw the 80 offline DensePerf placeables, verify their poses and caster counts against the client, and check visible geometry and shadow contributions in each path.
+- [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.
 - [ ] Render characters, equipment, attachments, animation and moving shadow casters.
 - [ ] Match lighting, shadow selection, environment, effects, particles and postprocessing.
