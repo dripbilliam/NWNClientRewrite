@@ -1,0 +1,35 @@
+# Run the renderer preview and its visual checks on the client's secondary display.
+param(
+    [switch]$Triangle,
+    [string[]]$Options = @(),
+    [string]$LogFile
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../native-window-screen.ps1')
+$screen = Get-NativeSecondaryScreen
+if ($screen -lt 0) { throw 'Connect a secondary monitor to run the graphical preview.' }
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = Join-Path $root '.tools/Godot_v4.7.2-stable_win64.exe'
+$start.WorkingDirectory = $root
+$start.UseShellExecute = $false
+$start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
+$scene = if ($Triangle) { 'triangle' } else { 'tile' }
+$resolution = if ($Triangle) { '640x400' } else { '960x720' }
+$arguments = @('--path', $root, '--windowed', '--screen', "$screen", '--resolution', $resolution,
+    '--rendering-driver', 'vulkan', '--rendering-method', 'forward_plus', '--disable-vsync')
+if ($LogFile) {
+    if (Test-Path -LiteralPath $LogFile) { throw 'Choose a new log file for the renderer run.' }
+    $arguments += @('--log-file', [IO.Path]::GetFullPath($LogFile))
+}
+if ($Options -contains '--check' -or ($Options -like '--bench=*')) {
+    $arguments += @('--quit-after', '5000')
+}
+foreach ($item in $arguments + @('--script', "res://tools/custom-renderer/$scene.gd", '--') + $Options) {
+    $start.ArgumentList.Add($item)
+}
+$process = [Diagnostics.Process]::Start($start)
+Write-Output "Renderer PID $($process.Id) on secondary screen $screen"
+$process.WaitForExit()
+if ($process.ExitCode -ne 0) { throw "Renderer exited with code $($process.ExitCode)" }
