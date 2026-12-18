@@ -119,7 +119,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		var refresh: bool = (selection.dirty & (1 << slot)) != 0
 		if not refresh and not static_changed and not movers_changed:
 			continue
-		var lists := _lists(slot, frame.bounds, streams[2].casters) if refresh or movers_changed else []
+		var lists := _lists(slot, frame.bounds, streams[2].commands.shadow) if refresh or movers_changed else []
 
 		for face in 6:
 			var layer := slot * 6 + face
@@ -131,7 +131,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 			var params := _matrix(slot, face)
 			if fixed:
 				static_draws += int(draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
-					[streams[0].casters.get(0, []), streams[1].casters.get(0, [])]))
+					[streams[0].commands.shadow.get(0), streams[1].commands.shadow.get(0)]))
 				static_faces += 1
 			if moving:
 				# Clear previously occupied slices even after the last caster left.

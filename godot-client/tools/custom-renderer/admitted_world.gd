@@ -75,6 +75,8 @@ func _ready() -> void:
 		_fail("Custom terrain extension is unavailable", _pass)
 	elif not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_actor_packet"):
 		_fail("Custom actor reader is unavailable", _pass)
+	elif not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_submit_batch"):
+		_fail("Custom draw recorder is unavailable", _pass)
 
 func _exit_tree() -> void:
 	RenderingServer.frame_pre_draw.disconnect(_submit)

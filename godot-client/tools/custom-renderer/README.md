@@ -26,6 +26,28 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 render-thread command recording
+
+Each stream caches compact draw records for opaque, blended and per-owner shadow lists. A visibility change replaces the affected lists. Changes to texture bindings invalidate affected commands. A pose-only submission keeps the commands and binds the current pose storage. The custom extension checks the active rendering device and thread, validates the record layout and records the same ordered calls using the Godot extension interface. It keeps no resource handles between calls. Both offline fixtures reproduced their previous initial image hashes exactly and passed the moving actor, light, tint, visibility and restoration checks.
+
+Using the same 128-instance conditions and the same three Godot runs as the live grass table, the median walk mean fell from 21.164 to 16.929 ms after the command change. Render-thread recording fell from 4.186 to 1.810 ms. The effect on the slowest frames remains unresolved. Walk p99 increased from 35.135 to 35.666 ms and one run still averaged 21.774 ms. These are short walks, so p99 is sensitive to individual spikes.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 15.073 | 16.666 | 17.347 |
+| Godot idle | 10.791 | 12.355 | 13.207 |
+| Custom walk | 16.929 | 19.979 | 35.666 |
+| Godot walk | 11.875 | 14.086 | 17.980 |
+| Custom walk, CPU preparation | 4.549 | 5.714 | 5.897 |
+| Custom walk, render thread recording | 1.810 | 2.731 | 3.402 |
+| Custom walk, world GPU | 0.771 | 0.786 | 0.850 |
+| Custom walk, composition and UI CPU | 0.273 | 0.325 | 0.445 |
+| Custom walk, composition and UI GPU | 0.087 | 0.089 | 0.094 |
+| Godot walk, world and UI CPU | 3.490 | 4.174 | 4.755 |
+| Godot walk, world and UI GPU | 4.112 | 4.370 | 4.438 |
+
+Custom report suffixes were `8c5b336660074fc9bd93f8cb687a8290`, `59ae9e46dd7f4c6987f7f857e3d909f8`, `e412dab2ac404bc1acb0381bf24b3234`. The first-visit camera framing, active lights, terrain, grass and emitter settings matched the controls. The characters and flame animation were live in each run.
+
 ## December 18 batched rigid poses
 
 The custom extension reads current rigid transforms, verifies the mesh and material IDs, layers, shadow mode, visibility and ancestry, and computes per-actor bounds. It writes into a copy of the current pose layout. The main thread checks the replication ledger and the complete ordered mesh list first. A stale layout requires a fresh inspection of the live nodes. Skinned parts, partial actors and unsupported layouts continue to use the same custom renderer's per-part checks.

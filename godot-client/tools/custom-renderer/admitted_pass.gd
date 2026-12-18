@@ -3,6 +3,7 @@ extends RefCounted
 ## queries, including the initial read of each mesh, happen before submission.
 const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
+const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const TRANSFORM := """#version 450
 layout(location=0) in vec3 position;
@@ -125,13 +126,11 @@ var _rigid: RID
 var _layout: int
 var _meshes := {}
 var _shadows := Shadows.new()
-var _textures := {}
+var _draw_failed := false
 # Keep terrain, placeables and actors independent. A moving character must
 # never cause a second upload of the terrain or its material groups.
 class Stream:
-	var batches: Array[Dictionary] = []
-	var bindings: Array[RID] = []
-	var casters := {}
+	var commands := Commands.new()
 	var storage: RID
 	var instances: RID
 	var capacity := 0
@@ -320,35 +319,27 @@ func _read_timing(receive: Callable) -> void:
 				receive.call_deferred(tag, cpu, roundi(gpu / 1000.0))
 			return
 
+func _submit(draw_list: int, params: PackedByteArray, words: PackedInt64Array) -> int:
+	var result: int = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_submit_batch", _rd, draw_list, params, words)
+	if result < 0 or result * Commands.WORDS != words.size():
+		_draw_failed = true
+		return 0
+	return result
+
 func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array) -> int:
 	var submissions := 0
 	var draw_list := _rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
 	var previous := -1
-	var skin := RID()
-	var texture := RID()
 	_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
-	for list in lists:
-		submissions += list.size()
-		for batch: Dictionary in list:
-			if previous != batch.stream:
-				previous = batch.stream
-				_rd.draw_list_bind_uniform_set(draw_list, _streams[previous].instances, 1)
-			var mesh: Array = _meshes[batch.id]
-			if skin != mesh[2]:
-				skin = mesh[2]
-				_rd.draw_list_bind_uniform_set(draw_list, skin, 2)
-			# Only cutouts sample albedo. Opaque draws can keep any bound set.
-			if not texture.is_valid() or batch.mode == 2:
-				texture = _textures[batch.texture]
-				_rd.draw_list_bind_uniform_set(draw_list, texture, 0)
-			params.encode_u32(64, batch.offset)
-			params.encode_u32(68, batch.mode)
-			params.encode_u32(72, batch.stride)
-			_rd.draw_list_set_push_constant(draw_list, params, params.size())
-			_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
-			if mesh[1].is_valid():
-				_rd.draw_list_bind_index_array(draw_list, mesh[1])
-			_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
+	for group: Commands.Group in lists:
+		if group == null:
+			continue
+		if previous != group.stream:
+			previous = group.stream
+			_rd.draw_list_bind_uniform_set(draw_list, _streams[previous].instances, 1)
+		submissions += _submit(draw_list, params, group.words)
+		if _draw_failed:
+			break
 	_rd.draw_list_end()
 	return submissions
 
@@ -366,69 +357,35 @@ func _render(frame: Dictionary) -> String:
 	lighting.append_array(selection.lights)
 	if not _update_storage(_lighting, lighting, 3):
 		return "Light upload failed"
-	for index in frame.updates:
-		var update: Dictionary = frame.updates[index]
+	for index in _streams.size():
 		var stream := _streams[index]
-		if update.has("batches"):
-			stream.batches = update.batches
-			stream.bindings.resize(stream.batches.size())
-		if update.has("casters"):
-			stream.casters = update.casters
-		if (not stream.batches.is_empty() or not stream.casters.is_empty()) and not _update_storage(stream, update.poses, 1):
+		var update: Dictionary = frame.updates.get(index, {})
+		if not update.is_empty() and not update.poses.is_empty() and not _update_storage(stream, update.poses, 1):
 			return "Instance upload failed"
-	_textures.clear()
-	for stream in _streams:
-		for i in stream.batches.size():
-			var texture: Texture2D = stream.batches[i].texture
-			if not _textures.has(texture):
-				var binding := _bind_texture(texture)
-				if not binding.is_valid():
-					return "Missing GPU albedo texture"
-				_textures[texture] = binding
-			stream.bindings[i] = _textures[texture]
-	if not selection.active.is_empty():
-		for list in _streams[2].casters.values():
-			for batch: Dictionary in list:
-				if not _textures.has(batch.texture):
-					var binding := _bind_texture(batch.texture)
-					if not binding.is_valid():
-						return "Missing caster texture"
-					_textures[batch.texture] = binding
+		if not stream.commands.refresh(update, _meshes, _bind_texture):
+			return "Missing GPU albedo or caster texture"
 	_shadows.render(frame, selection, _streams, _draw_face)
+	if _draw_failed:
+		return "Invalid custom shadow draw batch"
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([Color(0.025, 0.04, 0.075)]), 0.0)
-	var params: PackedByteArray = frame.view
-	for blend in [false, true]:
+	for blend in 2:
 		var bound := false
-		var active_skin := RID()
 		for stream in _streams:
-			var have_instances := false
-			for i in stream.batches.size():
-				var batch := stream.batches[i]
-				if (batch.mode == 1) != blend:
-					continue
-				if not bound:
-					_rd.draw_list_bind_render_pipeline(draw_list, _transparent if blend else _pipeline)
-					_rd.draw_list_bind_uniform_set(draw_list, _lighting.instances, 3)
-					_rd.draw_list_bind_uniform_set(draw_list, _shadows.scenery.binding, 4)
-					_rd.draw_list_bind_uniform_set(draw_list, _shadows.actors.binding, 5)
-					bound = true
-				if not have_instances:
-					_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
-					have_instances = true
-				var mesh: Array = _meshes[batch.id]
-				params.encode_u32(64, batch.offset)
-				params.encode_u32(68, batch.mode)
-				params.encode_u32(72, batch.stride)
-				if mesh[2] != active_skin:
-					active_skin = mesh[2]
-					_rd.draw_list_bind_uniform_set(draw_list, active_skin, 2)
-				_rd.draw_list_set_push_constant(draw_list, params, params.size())
-				_rd.draw_list_bind_uniform_set(draw_list, stream.bindings[i], 0)
-				_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
-				if mesh[1].is_valid():
-					_rd.draw_list_bind_index_array(draw_list, mesh[1])
-				_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
+			var words := stream.commands.color[blend]
+			if words.is_empty():
+				continue
+			if not bound:
+				_rd.draw_list_bind_render_pipeline(draw_list, _transparent if blend == 1 else _pipeline)
+				_rd.draw_list_bind_uniform_set(draw_list, _lighting.instances, 3)
+				_rd.draw_list_bind_uniform_set(draw_list, _shadows.scenery.binding, 4)
+				_rd.draw_list_bind_uniform_set(draw_list, _shadows.actors.binding, 5)
+				bound = true
+			_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
+			_submit(draw_list, frame.view, words)
+			if _draw_failed:
+				_rd.draw_list_end()
+				return "Invalid custom color draw batch"
 	_rd.draw_list_end()
 	var test_grass: bool = frame.has("grass_probe")
 	var preceding := _rd.texture_get_data(_color, 0) if test_grass else PackedByteArray()

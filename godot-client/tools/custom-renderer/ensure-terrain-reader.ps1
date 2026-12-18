@@ -20,6 +20,7 @@ foreach ($path in @(
     'tools/custom-renderer/terrain_reader.cpp',
     'tools/custom-renderer/custom_terrain.hpp',
     'tools/custom-renderer/custom_actor_packet.hpp',
+    'tools/custom-renderer/custom_rd_batch.hpp',
     'tools/custom-renderer/terrain_reader.gdextension',
     'tools/custom-renderer/ensure-terrain-reader.ps1',
     '.tools/extension-api/gdextension_interface.h',

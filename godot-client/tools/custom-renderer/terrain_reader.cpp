@@ -79,6 +79,7 @@ struct WritableBytes {
 
 #include "custom_terrain.hpp"
 #include "custom_actor_packet.hpp"
+#include "custom_rd_batch.hpp"
 
 void free_instance(void*, GDExtensionClassInstancePtr) {}
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -107,6 +108,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
  };
  custom_terrain::register_reader(owner, property, get_proc);
  custom_actor_packet::register_reader(owner, property, get_proc);
+ custom_rd_batch::register_reader(owner, property, get_proc);
  ptr_destructor(GDEXTENSION_VARIANT_TYPE_STRING)(hint);
 }
 

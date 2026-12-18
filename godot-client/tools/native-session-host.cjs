@@ -665,7 +665,7 @@ async function finish(reason){
  report.compiledParticlesRequested=process.env.NWN_PARTICLE_KERNEL!=='gd';
  if(process.argv.includes('--custom-renderer')){
   for(const file of await fs.readdir(path.join(project,'tools/custom-renderer'))){
-   if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_(terrain|actor_packet)\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
+   if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_(terrain|actor_packet|rd_batch)\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader.dll');
  }
