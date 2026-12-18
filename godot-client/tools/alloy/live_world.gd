@@ -37,7 +37,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"area_lights", &"tile", &"tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"begin_area", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -286,10 +286,15 @@ func _area_lights(world) -> bool:
 	var diffuse: Array = sample.diffuse
 	var curve: Vector3 = lighting.enhanced_curve
 	var direction: Vector3 = environment.area_to_light()
-	return _accept(ClassDB.class_call_static(BACKEND, &"area_lights", _generation,
+	var limits: Dictionary = environment.range_state
+	if limits.is_empty(): return false
+	var fog: Array = sample.fog
+	if not _accept(ClassDB.class_call_static(BACKEND, &"area_lights", _generation,
 			int(fields["8"]) & 1, int(night), int(bool(fields.a8 if night else fields.c8)),
 			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
-			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z))
+			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z)): return false
+	return _accept(ClassDB.class_call_static(BACKEND, &"area_fog", _generation, int(lighting.only_light_owner() != 0),
+			fog[0], fog[1], fog[2], sample.amount, limits.start, limits.end, limits.near, limits.far))
 
 func owns_glow(id: int) -> bool:
 	return _glowing.has(id)

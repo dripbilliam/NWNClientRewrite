@@ -170,6 +170,9 @@ internal sealed partial class LiveArea : IDisposable
         DbCamera.SetOrientation(Camera, orientation);
         DbCamera.SetViewAngle(Camera, fovy);
         DbAnim.ComposeFor(_cameraObject);
+        SceneDb.CamFollow[Camera.Index] = _actors.TryGetValue(ControlledId, out var body) && body.Posed
+            ? body.Root : default;
+        AlloyRenderer.HostCamera(Camera);
     }
 
     public void Dispose()
@@ -177,6 +180,8 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        AlloyRenderer.ReleaseHostCamera();
+        if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
         ClearActors();
         ClearLights();
         ClearAreaLights();

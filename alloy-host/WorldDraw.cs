@@ -118,7 +118,6 @@ public sealed unsafe partial class AlloyRenderer
         if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
             || !view.Valid || !view.Perspective)
             throw new InvalidOperationException("Invalid world camera.");
-        DbCamera.SetViewVolume(camera, view);
         var building = RenderSnapshot.Building;
         building.Views[building.ViewCount++] = new RenderSnapshot.ViewRec
         {
@@ -135,7 +134,10 @@ public sealed unsafe partial class AlloyRenderer
             ++_frameSeq;
             live?.FoldLighting(ref frame.Hoist);
             SceneFeed.TickFromView(scene, camera, in frame.Views[0], in frame.Hoist);
-            DbView = view;
+            // ReachFog can extend the camera projection during Publish. Keep
+            // shadow culling and the visible world on the same published view.
+            DbView = AlloyCamera.WorldView;
+            DbCamera.SetViewVolume(camera, DbView);
             DbViewValid = true;
             DbPassScene = _dbPassScene = scene;
             PassGen++;

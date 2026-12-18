@@ -24,6 +24,7 @@ struct Client {
  int (*begin_area)(int, int, int, double, int, int);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
+ int (*area_fog)(int, int, double, double, double, double, double, double, double, double);
  int (*tile)(int, const char*, int, int);
  int (*tile_lights)(int, int, double, double, double, double, double, double);
  int (*light)(int, int64_t, int, double, double, double, double, double, double);
@@ -102,6 +103,7 @@ void bind_client() {
  bind("Start", api.start);
  bind("BeginArea", api.begin_area);
  bind("AreaLights", api.area_lights);
+ bind("AreaFog", api.area_fog);
  bind("Tile", api.tile);
  bind("TileLights", api.tile_lights);
  bind("Light", api.light);
@@ -167,7 +169,7 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, AreaLights, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
+enum class Op { Start, BeginArea, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
                 Actor, Piece, Dye, ActorPose, RemoveActor, Play, Highlight, Draw, Retire, Shutdown, Stats };
 constexpr uint32_t MaxArgs = 16;
 struct Method {
@@ -182,6 +184,8 @@ Method methods[] = {
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "interior", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
+ {Op::AreaFog, "area_fog", "iiffffffff", {"generation", "blind", "red", "green", "blue", "amount",
+    "start", "end", "near", "far"}},
  {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
  {Op::TileLights, "tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
  {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
@@ -255,6 +259,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
+   break;
+  case Op::AreaFog:
+   rc = client.area_fog(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
+                        numbers[6], numbers[7], numbers[8], numbers[9]);
    break;
   case Op::TileLights:
    rc = client.tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4],

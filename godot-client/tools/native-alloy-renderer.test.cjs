@@ -70,7 +70,8 @@ function completeCheck(){
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
-  lighting:{latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
+  fogVerified:true,lighting:{fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
+   latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
@@ -168,6 +169,9 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
    {particles:null},{particles:{...visits[index].particles,emitters:239}},{particles:{...visits[index].particles,additive:0}},
    {particles:{...visits[index].particles,missingTextures:1}},{particles:{...visits[index].particles,gpuParticles:2419}},
    {particles:{...visits[index].particles,lostBirths:1}},{particles:{...visits[index].particles,gpuGroups:0}},
+   {fogVerified:false},{lighting:{...visits[index].lighting,fog:false}},{lighting:{...visits[index].lighting,fogStart:45}},
+   {lighting:{...visits[index].lighting,far:30}},{lighting:{...visits[index].lighting,followsPlayer:false}},
+   {lighting:{...visits[index].lighting,fogG:NaN}},
    {lighting:null},{lighting:{...visits[index].lighting,latched:false}},{lighting:{...visits[index].lighting,sun:false}},
    {lighting:{...visits[index].lighting,dayDim:1}},{lighting:{...visits[index].lighting,diffuseR:0}},
    {shadows:{...visits[index].shadows,cascades:3}},{shadows:{...visits[index].shadows,sunViews:0}},

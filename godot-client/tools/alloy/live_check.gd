@@ -79,6 +79,19 @@ func _fail(reason: String) -> void:
 	_record()
 	session.fail("Alloy live check • " + step + " • " + reason)
 
+func _fog_matches(frame: Dictionary) -> bool:
+	var source = session.world.focus_lighting
+	if not is_instance_valid(source) or source.history_environment == null: return false
+	var env = source.history_environment.get_ref()
+	if not is_instance_valid(env) or env.range_state.is_empty() or env.sample.is_empty(): return false
+	var limits: Dictionary = env.range_state
+	var rgb: Array = env.sample.fog
+	var colour := Vector3.ZERO if source.only_light_owner() else Vector3(rgb[0], rgb[1], rgb[2])
+	return frame.fog and frame.followsPlayer and frame.fogAmount == env.sample.amount \
+			and is_equal_approx(frame.fogStart, limits.start) and is_equal_approx(frame.fogEnd, limits.end) \
+			and Vector3(frame.fogR, frame.fogG, frame.fogB).is_equal_approx(colour) \
+			and is_equal_approx(frame.near, limits.near) and frame.far >= limits.far - 0.0001
+
 func _process(_delta: float) -> void:
 	if session.closing: return
 	if Time.get_ticks_msec() >= deadline:
@@ -209,6 +222,10 @@ func _process(_delta: float) -> void:
 			if _peak < 0.025 or int(current.faults) != 0 or int(current.skipped) != 0 or int(current.draws) <= 0 or int(current.presents) != int(current.frames):
 				_fail("Camera motion or Vulkan presentation check failed")
 				return
+			if not _fog_matches(current.lighting):
+				_fail("Alloy fog, player origin or clip planes differ from the active area")
+				return
+			current.fogVerified = true
 			var shadows: Dictionary = current.shadows
 			if not current.lighting.sunShadows or int(shadows.cascades) != 4 or int(shadows.sunViews) <= 0 \
 					or int(shadows.sunFrames) != int(current.frames) - 1:

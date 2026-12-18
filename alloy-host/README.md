@@ -70,7 +70,15 @@ The live path sets Alloy's render scale to 1.0. Two visits at 1280×800 showed 4
 
 The first captures were too bright. The host now gives Alloy the active NWN ambient and diffuse pair in SceneDb.Lights, the area's original sun vector and the three enhanced falloff settings. DbLights.Walk, AlloyLights.LatchAtten and the original shader compute the result. The matched DensePerf scene on first join, travel and rejoin reported ambient red 0.187, diffuse red 0.730 and lamp scale 0.333. The four point maps remained bound. The change removed much of the washout without changing exposure or shaders. The ground probe can wait for a wandering creature to clear its target before dispatching the same click.
 
-Alloy now runs SunPass and CubePass in frame-graph order with the same staged caster set. The four 2048-pixel sun cascades follow the authored sun or moon shadow flag independently of the point budget. The first frame publishes new scene bounds. Each frame after that had fresh cascades on both visits and through travel. With four point maps the moving sample maintained the full budget for 106 presents. An explicit zero-point-light run kept the four cascades during all 89 walking presents and bound no cubes. Fog, light fades, shadow opacity and point shadow receiver coverage still need work or verification. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
+Alloy now runs SunPass and CubePass in frame-graph order with the same staged caster set. The four 2048-pixel sun cascades follow the authored sun or moon shadow flag independently of the point budget. The first frame publishes new scene bounds. Each frame after that had fresh cascades on both visits and through travel. With four point maps the moving sample maintained the full budget for 106 presents. An explicit zero-point-light run kept the four cascades during all 89 walking presents and bound no cubes. Light fades, shadow opacity and point shadow receiver coverage still need work or verification. Compare frame times only with equivalent visible content, quality and four active point-light shadows.
+
+## Area fog and camera follow
+
+The backend supplies the active area sample, original display-space fog colour, signed fog range and camera clip planes. RenderSnapshot.Publish reads the SceneDb fog columns. Alloy can extend the projection for fog measured from a followed player. The host uses that published projection for the view volume and drawing.
+
+The host owns a pinned 164-byte ShaderExposedRuntimeData record, with all 24 members validated against the pinned build table before use. The original DbKeyhole.Runtime writer fills the live camera and player fields. The host releases that record when the camera loses its subject or the area retires. The CPU test covers two different positions, a negative fog start and a detached subject. Other shader inputs including weather and calendar still need implementation.
+
+In alloy-live-b21 the camera followed the active player on first join, area change and rejoin. All three checks agreed with the backend fog range of 29.90 to 45.00 and the black area colour. The authored amount is zero, which still produces a ramp. Alloy extended the far plane to 65.62. This fixture does not verify a coloured haze, sky dome or weather transition.
 
 ## Live creatures
 

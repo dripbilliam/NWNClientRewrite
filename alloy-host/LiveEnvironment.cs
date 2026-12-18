@@ -8,6 +8,22 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
+    public static int AreaFog(int generation, int blind, double red, double green, double blue,
+                              double amount, double start, double end, double near, double far)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area == null || _area.Generation != generation || blind is not (0 or 1))
+                throw new InvalidOperationException("Invalid area fog state.");
+            _area.SetFog(blind != 0, new((float)red, (float)green, (float)blue),
+                         (float)amount, (float)start, (float)end, (float)near, (float)far);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int AreaLights(int generation, int interior, int night, int shadows,
         double ar, double ag, double ab, double dr, double dg, double db,
         double x, double y, double z, double cutoff, double atRange, double maximum)
@@ -99,11 +115,30 @@ internal sealed partial class LiveArea
         };
     }
 
+    // RenderSnapshot.Publish reads the scene columns before the first view. A
+    // zero amount still has a range. Negative starts are valid in dense fog.
+    internal void SetFog(bool blind, Vector3 colour, float amount, float start, float end, float near, float far)
+    {
+        if (!_lighting.HaveArea || !float.IsFinite(colour.LengthSquared()) || !float.IsFinite(amount) ||
+            !float.IsFinite(start) || !float.IsFinite(end) || !float.IsFinite(near) || !float.IsFinite(far) ||
+            near <= 0 || far <= near || end <= start || end <= near)
+            throw new InvalidDataException("Invalid fog range, colour or camera planes.");
+        int s = Scene.Index;
+        _lighting.HaveAreaScene = SceneDb.SceneFogOn[s] = true;
+        _lighting.AreaFogStart = SceneDb.SceneFogNear[s] = start;
+        _lighting.AreaFogEnd = SceneDb.SceneFogFar[s] = end;
+        _lighting.FogColour = colour;
+        _lighting.FogAmount = amount;
+        SceneDb.SceneFogColor[s] = blind ? Vector3.Zero : colour;
+        colour.CopyTo(ScreenOwner.ClearRgba);
+        DbCamera.SetClipDist(Camera, near, far);
+    }
+
     // Publish() folds stock game globals. This host owns the globals and
     // supplies their values before any consumer can see the published view.
     internal void FoldLighting(ref FrameHoist h)
     {
-        if (!_lighting.HaveArea) throw new InvalidOperationException("Missing area light state.");
+        if (!_lighting.HaveAreaScene) throw new InvalidOperationException("Missing area lighting or fog state.");
         h = _lighting;
         h.PlaceableLights = Lamps;
         AlloyLights.LatchAtten(_attenuation.Y, _attenuation.Z, _attenuation.X);
@@ -118,12 +153,19 @@ internal sealed partial class LiveArea
         inverse = AlloyLights.Atten.X, factor = AlloyLights.Atten.Y, dayDim = AlloyLights.DayDim,
         ambient = FrameInputs.HasAreaAmbient, diffuse = FrameInputs.HasAreaDiffuse, sun = FrameInputs.HasSun,
         sunShadows = SunShadows, ambientR = FrameInputs.AreaAmbient.X, diffuseR = FrameInputs.AreaDiffuse.X,
-        directionZ = FrameInputs.AreaDiffuseDir.Z
+        directionZ = FrameInputs.AreaDiffuseDir.Z,
+        followsPlayer = SceneDb.Objects.Valid(SceneDb.CamFollow[Camera.Index]) &&
+            AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == SceneDb.ObjPos[SceneDb.CamFollow[Camera.Index].Index],
+        fog = FrameInputs.FogOn, fogStart = FrameInputs.FogStart, fogEnd = FrameInputs.FogEnd,
+        fogR = FrameInputs.FogColor.X, fogG = FrameInputs.FogColor.Y, fogB = FrameInputs.FogColor.Z,
+        fogAmount = _lighting.FogAmount, near = FrameInputs.CamNear, far = FrameInputs.CamFar
     };
 
     private void ClearAreaLights()
     {
         FrameInputs.HasSun = false;
+        FrameInputs.FogOn = false;
+        Array.Clear(ScreenOwner.ClearRgba, 0, 3);
         if (SceneDb.Lights.Valid(_ambient)) SceneDb.Lights.Free(_ambient);
         if (SceneDb.Lights.Valid(_diffuse)) SceneDb.Lights.Free(_diffuse);
         if (SceneDb.Objects.Valid(_sky))

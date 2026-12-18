@@ -421,6 +421,9 @@ async function finish(reason){
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
      s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.sunFrames===visit.frames-1&&
      [l.ambientR,l.diffuseR,l.directionZ,l.radius,l.inverse,l.factor,l.dayDim].every(x=>Number.isFinite(x)&&x>0)&&
+     visit.fogVerified===true&&l.fog===true&&l.followsPlayer===true&&
+     [l.fogStart,l.fogEnd,l.fogAmount,l.fogR,l.fogG,l.fogB,l.near,l.far].every(Number.isFinite)&&
+     l.fogStart<l.fogEnd&&l.near>0&&l.near<l.fogEnd&&l.fogEnd<=l.far&&
      l.dayDim<1&&Number.isInteger(n)&&n>=0&&n<=4&&n===requestedShadows&&visit.shadowMin===n&&
      Number.isSafeInteger(visit.shadowSamples)&&visit.shadowSamples>=120&&
      visit.shadowLights>=n&&s.boundMaps>=n&&visit.placeableLights===48&&visit.localLights===48&&

@@ -100,6 +100,15 @@ internal static class SceneProbe
             Require(PartTree.Build(obj, model) && SceneDb.ObjPartCount[o] == 2, "part tree");
             int root = SceneDb.ObjPartFirst[o], quad = root + 1;
 
+            SceneDb.CamFollow[camera.Index] = obj;
+            SceneDb.SceneFogOn[scene.Index] = true;
+            SceneDb.SceneFogNear[scene.Index] = -5;
+            SceneDb.SceneFogFar[scene.Index] = 45;
+            SceneDb.SceneFogColor[scene.Index] = new(.1f, .25f, .7f);
+            FrameHoist.FoldFog(scene, default, out var fog);
+            Require(fog.On && fog.Start == -5 && fog.End == 45 && fog.Colour == SceneDb.SceneFogColor[scene.Index],
+                "scene fog through the stock frame fold");
+
             for (int step = 0; step < 2; step++)
             {
                 var position = new Vector3(step * .5f, 0, -3);
@@ -109,6 +118,10 @@ internal static class SceneProbe
                 SceneDb.ObjWorld[o] = SceneDb.PartWorld[root] = SceneDb.PartWorld[quad] = world;
                 SceneDb.Touch(obj, Dirty.Xform);
 
+                AlloyRenderer.HostCamera(camera);
+                Require(AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == position &&
+                        AlloyRenderer.Rt.CamPos == DbCamera.PosOf(camera) && AlloyRenderer.Rt.CamFocus == position &&
+                        MathF.Abs(AlloyRenderer.Rt.CamDist - position.Length()) < .00001f, $"camera tracking frame {step}");
                 int writes = DbFeed.TakeFrame();
                 Require(writes == 1 && DbFeed.Retrying == 0, $"frame {step} staging");
                 if (step == 0)
@@ -128,6 +141,9 @@ internal static class SceneProbe
                 Require(DbFeed.TakeFrame() == 0, "unchanged frame");
             }
 
+            SceneDb.CamFollow[camera.Index] = default;
+            AlloyRenderer.HostCamera(camera);
+            Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default, "camera follow release");
             SceneDb.ObjVisible[o] = false;
             SceneDb.Touch(obj, Dirty.Visible);
             Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 0, "hide");
@@ -138,6 +154,7 @@ internal static class SceneProbe
         }
         finally
         {
+            AlloyRenderer.ReleaseHostCamera();
             if (SceneDb.Objects.Valid(obj))
             {
                 DbScene.Leave(scene, obj);
@@ -162,6 +179,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, scene + camera, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }
