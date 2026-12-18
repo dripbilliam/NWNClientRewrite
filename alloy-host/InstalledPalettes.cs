@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
-using CX.MdlCheck;
 
 namespace CX.Alloy.Db;
 
 // The stock SetPalette entry point opens CExoResMan inside nwmain. This client
-// owns the KEY/BIFs. Populate the same palette slots from those bytes at boot,
+// owns the catalog. Populate the same palette slots from those bytes at area entry,
 // with Alloy's own TGA decoder, vertical flip, alpha grading and GPU upload.
 // PltPalettes is sealed to a single source file in the pinned CX revision.
 // .NET 10's typed accessors keep that file and its rendering code untouched.
@@ -29,7 +28,7 @@ internal static class InstalledPalettes
     [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_dirty")]
     private static extern ref bool Dirty([UnsafeAccessorType(Palette)] object? type);
 
-    internal static void Load(KeyBif resources)
+    internal static void Load(IResourceSource resources)
     {
         if (Master(null).Length != PltPalettes.Height * PltPalettes.RowBytes)
             throw new InvalidOperationException("Attach the Alloy texture registry before reading palettes.");

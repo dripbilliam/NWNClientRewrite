@@ -7,7 +7,6 @@ using CX.Alloy.Mdl;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
-using CX.MdlCheck;
 using CX.Rhi;
 
 namespace NWNAnalog.AlloyHost;
@@ -21,7 +20,7 @@ public static unsafe partial class LiveClient
     private static string _error = "";
     private static StreamWriter? _file;
     private static ExtenderLog? _log;
-    private static KeyBif? _resources;
+    private static SessionCatalog? _resources;
     private static LiveArea? _area;
     private static VkBackend? _vk;
     private static CommandList? _commands;
@@ -81,6 +80,7 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
+                catalog = _resources?.Stats,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
@@ -102,7 +102,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Start(byte* keyPath, long hwnd)
+    public static int StartWindow(long hwnd)
     {
         try
         {
@@ -114,26 +114,18 @@ public static unsafe partial class LiveClient
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             _log = new ExtenderLog { Tap = _file.WriteLine };
-            _resources = new KeyBif(Text(keyPath));
             _vk = AlloyRenderer.StartHost(_log);
             // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
             Post.Scale.V = 1f;
-            InstalledPalettes.Load(_resources);
-            _file.WriteLine(PltPalettes.Note());
             _commands = new CommandList("NWNAnalog live world", 4 << 20, _log);
-            MtrDef.Bytes = name =>
-            {
-                var resources = _resources ?? throw new InvalidOperationException("No game resources available.");
-                lock (resources) return resources.Read(name.ToLowerInvariant(), MtrFeed.MtrResType);
-            };
-            MdlParser.MaterialHint = static name => MtrDef.Resolve(name)?.RenderHint ?? 0;
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int BeginArea(int generation, int width, int height, double transition, int shadowLights, int profile)
+    public static int OpenArea(int generation, int width, int height, double transition, int shadowLights,
+                               int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int> raster)
     {
         try
         {
@@ -141,13 +133,19 @@ public static unsafe partial class LiveClient
             if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
+            var catalog = new SessionCatalog(read, raster);
+            _resources = catalog;
+            MtrDef.Bytes = name => catalog.Read(name, MtrFeed.MtrResType);
+            MdlParser.MaterialHint = static name => MtrDef.Resolve(name)?.RenderHint ?? 0;
+            InstalledPalettes.Load(catalog);
+            _file!.WriteLine(PltPalettes.Note());
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
             _areaStart = _vk!.Presents;
             _frames = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
-            _area = new LiveArea(_resources!, generation, width, height, transition);
+            _area = new LiveArea(catalog, generation, width, height, transition);
             GrassField.HostBegin(_area.Scene, _log!);
-            HostGlow.Begin(_area.Scene, _resources!);
+            HostGlow.Begin(_area.Scene, catalog);
             _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
             return 0;
@@ -250,9 +248,10 @@ public static unsafe partial class LiveClient
     private static void ReleaseArea()
     {
         _window?.Hide();
-        if (_area == null) return;
+        if (_area == null && _resources == null) return;
         try
         {
+            if (_area == null) return;
             try { CasterPass.HostShadows.ReleaseArea(); }
             finally
             {
@@ -268,12 +267,16 @@ public static unsafe partial class LiveClient
         {
             _timing = null;
             _area = null;
+            MdlParser.MaterialHint = null;
+            MtrDef.Bytes = null;
+            _resources?.Dispose();
+            _resources = null;
             TexRegistry.ReleaseInstalled();
+            DbFeed.ModuleEdge(_log);
             TexRegistry.Drain();
             // The extender's GameGate does not own this client. A live area
             // keeps its lightmap pages until the session actually retires it.
             LightmapBake.ReleaseIdle();
-            MtrDef.Forget();
             ++_retired;
         }
     }
@@ -299,14 +302,10 @@ public static unsafe partial class LiveClient
                 finally
                 {
                     AlloyDevice.Forget();
-                    MdlParser.MaterialHint = null;
-                    MtrDef.Bytes = null;
-                    _resources?.Dispose();
                     _file?.Dispose();
                     _vk = null;
                     _window = null;
                     _commands = null;
-                    _resources = null;
                     _file = null;
                     _owner = 0;
                 }

@@ -5,7 +5,6 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
-using CX.MdlCheck;
 
 namespace CX.Alloy
 {
@@ -82,7 +81,7 @@ namespace CX.Alloy
         }
 
         internal static void HostMaterial(int index, string name, float density, float height,
-            Vector3 ambient, Vector3 diffuse, Vector4 weights, KeyBif resources)
+            Vector3 ambient, Vector3 diffuse, Vector4 weights, SessionCatalog resources)
         {
             if (_hostScene.IsNull || !_binBucket.IsNull || (uint)index >= MaxGrassMaterials ||
                 string.IsNullOrWhiteSpace(name) || name.Length > 31 || name.Any(c => c is < ' ' or > '~') ||

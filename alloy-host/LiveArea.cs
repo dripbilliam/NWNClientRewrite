@@ -5,11 +5,10 @@ using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
-using CX.MdlCheck;
 
 namespace NWNAnalog.AlloyHost;
 
-/// <summary>One server area generation on Alloy's world thread. The session owns the KEY
+/// <summary>One server area generation on Alloy's world thread. The session owns the catalog
 /// and texture preload references. Dispose the old area before starting the next grid.</summary>
 internal sealed partial class LiveArea : IDisposable
 {
@@ -19,14 +18,14 @@ internal sealed partial class LiveArea : IDisposable
     internal int Count { get; private set; }
     internal bool Ready { get; private set; }
 
-    private readonly KeyBif _resources;
+    private readonly SessionCatalog _resources;
     private readonly int _width, _cells;
     private readonly DbId _cameraObject;
     private readonly Dictionary<string, ModelDef> _models = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ModelDef> _walkmeshes = new();
     private bool _disposed;
 
-    internal LiveArea(KeyBif resources, int generation, int width, int height, double transition)
+    internal LiveArea(SessionCatalog resources, int generation, int width, int height, double transition)
     {
         ArgumentNullException.ThrowIfNull(resources);
         if (width <= 0 || height <= 0 || (long)width * height >= SceneDb.MaxTiles)
@@ -102,7 +101,7 @@ internal sealed partial class LiveArea : IDisposable
     private ModelDef LoadModel(string name)
     {
         byte[] mdl = _resources.Read(name, 2002)
-            ?? throw new FileNotFoundException($"Missing installed model {name}.mdl.");
+            ?? throw new FileNotFoundException($"Missing session model {name}.mdl.");
         ModelDef model = MdlParser.Parse(mdl, name, out string? error)
             ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {error}");
         if (model.Refusals != 0)

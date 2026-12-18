@@ -10,9 +10,18 @@ namespace NWNAnalog.AlloyHost;
 
 /// <summary>Owns one installed placeable, its Alloy world scene and a bounds-framed camera.
 /// The host owns the frame loop, including the dirty fold following disposal.</summary>
-internal sealed class InstalledScene : IDisposable
+internal sealed class InstalledScene : IDisposable, IResourceSource
 {
     internal KeyBif Resources { get; }
+
+    // The standalone probe takes an explicit archive. The client never creates this scene.
+    byte[]? IResourceSource.Read(string name, ushort type) => Resources.Read(name, type);
+    ushort IResourceSource.RasterType(string name)
+    {
+        var key = name.ToLowerInvariant();
+        if (Resources.Resources.Contains((key, (ushort)2033))) return 2033;
+        return Resources.Resources.Contains((key, (ushort)3)) ? (ushort)3 : (ushort)0;
+    }
     internal ModelDef Model { get; }
     internal DbId Scene { get; }
     internal DbId Camera { get; }

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -19,9 +20,12 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 namespace {
 namespace fs = std::filesystem;
 
+using ReadFn = int (*)(const char*, int, const uint8_t**);
+using RasterFn = int (*)(const char*);
 struct Client {
- int (*start)(const char*, int64_t);
- int (*begin_area)(int, int, int, double, int, int);
+ int (*start_window)(int64_t);
+ int (*open_area)(int, int, int, double, int, int, ReadFn, RasterFn);
+ int (*check_catalog)(ReadFn, RasterFn);
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
@@ -66,7 +70,7 @@ template<class T> T symbol(HMODULE module, const char* name) {
 }
 
 void bind_client() {
- if (client.start) return;
+ if (client.start_window) return;
  wchar_t path[32768];
  const DWORD count = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, 32768);
  if (!count || count >= 32768) throw std::runtime_error("Cannot locate Alloy extension");
@@ -107,8 +111,9 @@ void bind_client() {
   std::memcpy(&destination, &function, sizeof(function));
  };
  Client api{};
- bind("Start", api.start);
- bind("BeginArea", api.begin_area);
+ bind("StartWindow", api.start_window);
+ bind("OpenArea", api.open_area);
+ bind("CheckCatalog", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
@@ -157,8 +162,16 @@ GDExtensionInterfaceVariantGetPtrDestructor destructor;
 GDExtensionInterfaceStringNameNewWithUtf8Chars make_name;
 GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
-GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string;
-GDExtensionVariantFromTypeConstructorFunc from_string;
+GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes;
+GDExtensionVariantFromTypeConstructorFunc from_string, from_int;
+GDExtensionInterfaceVariantNewCopy copy_variant;
+GDExtensionInterfaceVariantDestroy destroy_variant;
+GDExtensionInterfaceVariantCall variant_call;
+GDExtensionInterfacePackedByteArrayOperatorIndexConst byte_at;
+GDExtensionInterfaceVariantGetObjectInstanceId object_id;
+GDExtensionInterfaceObjectGetInstanceFromId object_from_id;
+GDExtensionInterfaceClassdbGetClassTag class_tag;
+GDExtensionInterfaceObjectCastTo cast_object;
 
 struct Name {
  alignas(8) uint8_t data[8];
@@ -183,7 +196,117 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, PlaceTile, Light, Unlight, Place, Pose, Remove,
+// The session catalog owns lookup, aliasing and raw bytes. Keep the actual
+// RefCounted alive from OpenArea through its final managed disposal.
+struct Variant {
+ alignas(8) uint8_t data[24];
+ explicit Variant(GDExtensionConstVariantPtr value) { copy_variant(data, value); }
+ explicit Variant(const char* value) { from_string(data, Text(value).data); }
+ explicit Variant(int64_t value) { from_int(data, &value); }
+ Variant(Variant& owner, const char* method, const GDExtensionConstVariantPtr* args, int count) {
+  GDExtensionCallError err{};
+  variant_call(owner.data, Name(method).data, args, count, data, &err);
+  if (err.error != GDEXTENSION_CALL_OK) {
+   destroy_variant(data);
+   throw std::runtime_error(std::string("Alloy catalog call failed: ") + method);
+  }
+ }
+ ~Variant() { destroy_variant(data); }
+ Variant(const Variant&) = delete;
+ int64_t integer() {
+  if (type_of(data) != GDEXTENSION_VARIANT_TYPE_INT)
+   throw std::runtime_error("Expected an integer from the Alloy catalog");
+  int64_t result;
+  as_int(&result, data);
+  return result;
+ }
+};
+std::optional<Variant> catalog;
+
+struct PackedBytes {
+ alignas(8) uint8_t data[16];
+ explicit PackedBytes(Variant& value) { as_bytes(data, value.data); }
+ ~PackedBytes() { destructor(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)(data); }
+ PackedBytes(const PackedBytes&) = delete;
+};
+
+struct Invocation;
+Invocation* active = nullptr;
+struct Invocation {
+ bool drop_catalog = false;
+ bool reading = false;
+ std::string failure;
+ // A read lends a packed array until the next read or end of this call.
+ // The managed owner copies the original payload immediately.
+ std::optional<PackedBytes> bytes;
+ Invocation() { active = this; }
+ ~Invocation() {
+  bytes.reset();
+  if (drop_catalog) catalog.reset();
+  active = nullptr;
+ }
+ Invocation(const Invocation&) = delete;
+ void bind(GDExtensionConstVariantPtr source) {
+  if (catalog) throw std::runtime_error("An Alloy area already owns the catalog");
+  auto object = object_from_id(object_id(source));
+  if (!object || !cast_object(object, class_tag(Name("RefCounted").data)))
+   throw std::runtime_error("Alloy requires a live RefCounted resource catalog");
+  drop_catalog = true;
+  catalog.emplace(source);
+ }
+};
+
+template<class F> int with_catalog(const char* name, F fn) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || !catalog || active->reading ||
+     !active->failure.empty() || !name || !*name) return -1;
+ active->reading = true;
+ try {
+  Variant resource(name);
+  int result = fn(resource);
+  active->reading = false;
+  return result;
+ } catch (const std::exception& ex) {
+  try { active->failure = std::string(name) + ": " + ex.what(); } catch (...) {}
+ } catch (...) {}
+ active->reading = false;
+ return -1;
+}
+
+int read_resource(const char* name, int type_id, const uint8_t** data) noexcept {
+ if (!data) return -1;
+ *data = nullptr;
+ if (type_id < 0 || type_id > UINT16_MAX) return -1;
+ return with_catalog(name, [&](Variant& resource) {
+  active->bytes.reset();
+  Variant kind(static_cast<int64_t>(type_id));
+  GDExtensionConstVariantPtr args[] = {resource.data, kind.data};
+  Variant result(*catalog, "resource_bytes", args, 2);
+  const auto tag = type_of(result.data);
+  if (tag == GDEXTENSION_VARIANT_TYPE_NIL) return 0;
+  if (tag == GDEXTENSION_VARIANT_TYPE_STRING)
+   throw std::runtime_error(Text(result.data).bytes());
+  if (tag != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)
+   throw std::runtime_error("Expected raw catalog bytes");
+  const auto count = Variant(result, "size", nullptr, 0).integer();
+  if (count <= 0 || count > INT32_MAX) throw std::runtime_error("Invalid catalog payload length");
+  active->bytes.emplace(result);
+  *data = byte_at(active->bytes->data, 0);
+  if (!*data) throw std::runtime_error("Missing catalog byte storage");
+  return static_cast<int>(count);
+ });
+}
+
+int raster_type(const char* name) noexcept {
+ return with_catalog(name, [](Variant& resource) {
+  GDExtensionConstVariantPtr args[] = {resource.data};
+  Variant result(*catalog, "raster_type", args, 1);
+  const auto kind = result.integer();
+  if (kind < 0 || kind > UINT16_MAX) throw std::runtime_error("Invalid catalog raster type");
+  return static_cast<int>(kind);
+ });
+}
+
+enum class Op { Start, BeginArea, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, PlaceTile, Light, Unlight, Place, Pose, Remove,
                 Actor, Piece, PartTexture, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -193,8 +316,9 @@ struct Method {
  const char* args[MaxArgs];
 };
 Method methods[] = {
- {Op::Start, "start", "sl", {"key_path", "window_handle"}},
- {Op::BeginArea, "begin_area", "iiifii", {"generation", "width", "height", "transition", "shadow_lights", "profile"}},
+ {Op::Start, "start", "l", {"window_handle"}},
+ {Op::BeginArea, "begin_area", "iiifiio", {"generation", "width", "height", "transition", "shadow_lights", "profile", "catalog"}},
+ {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
      "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
@@ -231,12 +355,15 @@ Method methods[] = {
 };
 
 GDExtensionVariantType type(char code) {
- return code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
+ return code == 'o' ? GDEXTENSION_VARIANT_TYPE_OBJECT :
+        code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
         code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
 }
 
 std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count) {
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
+ if (active) return "Alloy calls cannot reenter the managed host";
+ Invocation invocation;
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
  double numbers[MaxArgs]{};
@@ -250,6 +377,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   const char code = method.signature[i];
   if (kind != type(code) && !(code == 'f' && kind == GDEXTENSION_VARIANT_TYPE_INT))
    return std::string("Wrong Alloy argument type for ") + method.args[i];
+  if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT) continue;
   if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
    if (strings == text.size()) return "Too many Alloy string arguments";
    text[strings++] = Text(args[i]).bytes();
@@ -275,10 +403,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int rc;
  switch (method.op) {
   case Op::Start:
-   rc = client.start(text[0].c_str(), hwnd);
+   rc = client.start_window(hwnd);
    if (!rc) started = true;
    break;
-  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5]); break;
+  case Op::BeginArea:
+   invocation.bind(args[6]);
+   rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5],
+                         read_resource, raster_type);
+   if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
+   break;
+  case Op::CheckCatalog:
+   invocation.bind(args[0]);
+   rc = client.check_catalog(read_resource, raster_type);
+   break;
   case Op::GrassOptions:
    rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;
   case Op::GrassMaterial:
@@ -342,8 +479,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], id, integers[8], numbers[9], numbers[10], numbers[11]);
    break;
-  case Op::Retire: rc = client.retire(); break;
+  case Op::Retire:
+   invocation.drop_catalog = true;
+   rc = client.retire();
+   break;
   case Op::Shutdown:
+   invocation.drop_catalog = true;
    rc = client.shutdown();
    if (!rc) started = false;
    break;
@@ -351,6 +492,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Stats: return output(client.stats);
   default: return "Unknown Alloy entry";
  }
+ if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
  auto message = output(client.last_error);
  return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
@@ -412,6 +554,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
 void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
+ catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);
 }
@@ -427,6 +570,14 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(register_method, "classdb_register_extension_class_method");
  LOAD(unregister_class, "classdb_unregister_extension_class");
  LOAD(type_of, "variant_get_type");
+ LOAD(copy_variant, "variant_new_copy");
+ LOAD(destroy_variant, "variant_destroy");
+ LOAD(variant_call, "variant_call");
+ LOAD(byte_at, "packed_byte_array_operator_index_const");
+ LOAD(object_id, "variant_get_object_instance_id");
+ LOAD(object_from_id, "object_get_instance_from_id");
+ LOAD(class_tag, "classdb_get_class_tag");
+ LOAD(cast_object, "object_cast_to");
  LOAD(destructor, "variant_get_ptr_destructor");
  LOAD(make_name, "string_name_new_with_utf8_chars");
  LOAD(make_string, "string_new_with_utf8_chars");
@@ -437,8 +588,10 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_int = to_type(GDEXTENSION_VARIANT_TYPE_INT);
  as_double = to_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
  as_string = to_type(GDEXTENSION_VARIANT_TYPE_STRING);
+ as_bytes = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
- if (!as_int || !as_double || !as_string || !from_string) return false;
+ from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
+ if (!as_int || !as_double || !as_string || !as_bytes || !from_string || !from_int) return false;
  init->minimum_initialization_level = GDEXTENSION_INITIALIZATION_SCENE;
  init->userdata = nullptr;
  init->initialize = initialize;

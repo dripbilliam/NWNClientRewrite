@@ -307,6 +307,10 @@ func resource_names(type: int) -> Array:
 			if str(key).ends_with(suffix): names[str(key).trim_suffix(suffix)]=true
 	return names.keys()
 func raster_location(name: String) -> Dictionary:
+	var selected_type := raster_type(name)
+	return {"name":name.to_lower(), "type":selected_type} if selected_type != 0 else {}
+
+func raster_type(name: String) -> int:
 	# Resolve each typed alias and winning layer once. Storage rank decides
 	# across formats. Earlier formats retain priority on equal storage ranks.
 	var selected_type := 0
@@ -323,13 +327,22 @@ func raster_location(name: String) -> Dictionary:
 		best_rank = rank
 		if rank == 0:
 			break
-	return {"name":name.to_lower(), "type":selected_type} if selected_type != 0 else {}
+	return selected_type
 func recorded_texture_miss(name: String) -> bool:
 	# This catalog is complete for the selected live session. An absent bitmap
 	# is an authoritative lookup miss, unlike an unrecorded capture dependency.
 	# Keep geometry/material colors; present/corrupt rasters and unresolved PLTs
 	# remain preparation errors and do not become guessed replacement textures.
 	return raster_location(name).is_empty() and not has_resource(name,6)
+# A missing optional asset and an unreadable winning asset have different
+# meanings. Pass the original name to each lookup so a typed alias applies once.
+func resource_bytes(name: String, type: int) -> Variant:
+	if not has_resource(name, type): return null
+	var bytes := get_resource(name, type)
+	if not failure.is_empty(): return failure
+	if bytes.is_empty(): return "Empty resource %s:%d" % [name, type]
+	return bytes
+
 func get_resource(name: String, type: int) -> PackedByteArray:
 	stats.source_requests+=1
 	var original := name.to_lower()

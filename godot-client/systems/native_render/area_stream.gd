@@ -203,8 +203,11 @@ func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool) 
 		return "Expected the active server's complete tile grid"
 	if not definition.get("grass_materials") is Dictionary:
 		return "Missing grass definitions for the current area"
+	if not is_instance_valid(assets) or not is_instance_valid(assets.catalog) \
+			or not assets.catalog.has_method("resource_bytes") or not assets.catalog.has_method("raster_type"):
+		return "Alloy requires the live area resource catalog"
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"begin_area", world_generation,
-		int(definition.width), int(definition.height), float(definition.transition), point_shadows, int(profile))
+		int(definition.width), int(definition.height), float(definition.transition), point_shadows, int(profile), assets.catalog)
 	if not error.is_empty(): return error
 	for index: int in definition.grass_materials:
 		var m: Dictionary = definition.grass_materials[index]

@@ -1,0 +1,108 @@
+# Alloy native handoff
+
+User direction, 18 December 2026 — actual NWNCX:EE Alloy, no translation layers, one meta topic at a time. Use subagents on that same topic. Make the authoritative backend supply native CX inputs. Unplug the corresponding legacy Godot rendering methods in Alloy mode before verifying each handoff. Never let a failed Alloy draw fall back to Godot. Leave the separately selected Godot client available for comparison. Keep the original reference checkout intact.
+
+The source audit is [the local b90 inventory](../godot-client/reports/alloy-handoff-inventory-b90.md). The durable index below records its IDs for use even without local reports. Baseline `cf8b542` includes the placement and main light changes tested in b90. Preserve normal networking, disclosure, gameplay queries, audio, UI, animation events and object retirement. Do not treat those requirements as a reason to keep a second render scene.
+
+## Active topic — resource sourcing and asset loading
+
+Work through 11–19 together as one resource ownership problem. The first step is 11, one session catalog for original resource bytes and raster priority. Require an actual layer conflict, an alias that could be applied twice, a missing resource, a corrupt winner, rebinding and a live area change. Test original CX consumption after disconnecting the independent live KEY lookup. Check resource changes and asset lifetime next. Keep raw data raw. No baked Godot texture, scene conversion, new intermediate format or hidden recovery from a lower layer.
+
+For every step, record what was disconnected, evidence from tests with that code unavailable, and outstanding conditions. Never claim a native feature solely because it compiled, an isolated probe passed or the number of submitted draws was positive. Run graphical tests on the secondary screen only. On closure, verify the separately selected Godot path still works.
+
+### Verified step — one source for active area reads
+
+The live client opens a Vulkan window without any KEY path. Each area binds the authoritative session catalog until native retirement. The only isolated KEY provider is the explicitly launched standalone model probe. The native interface conveys resource names, numeric types and original byte buffers. No raster pixels or model packets are produced by the interface. CX consumes original MDL, PLT, TXI and raster sources. ModuleEdge retires per-catalog CX caches. A selected unsupported format fails explicitly.
+
+The headless catalog test covered a loose TGA versus an archive DDS, same-layer format order, single-hop typed aliases, clear and restore, an absent resource, a corrupt winning resource with valid data underneath, native rejection and successful rebinding. The actor inputs, 23 tile-order checks, 44 renderer checks and isolated CX scene check passed. Secondary-display DensePerf run b91 completed walk, camera, interaction, travel and rejoin. Each of the three samples used 17,343,614 catalog bytes, 65 model reads, 48 PLTs, 31 rasters and 7 TXIs with four point shadows, no skipped draws and no Vulkan faults. No MTR or separate WOK resources were read in this content. This run does not prove live overrides or complete feature or performance parity.
+
+## Remaining topics in order
+
+1. Native object ownership, lifetime, duplicated render work, props and animation. Retain the game’s interaction and disclosure authority.
+2. Native frame services, timing and renderer lifecycle. Remove semantic repacking and ensure CX receives its own native inputs directly.
+3. Combat, effects and particles, including spawned and retiring visuals.
+4. Terrain, camera and visibility.
+5. Lighting, shadows, sky and atmosphere.
+6. Selection, targeting, world feedback and deliberate UI ownership.
+7. Graphics settings and final parity. Exercise content missing from DensePerf. Compare matched idle, walking, camera and busy phases with equal resolution and effective settings, four active point maps, comparable population and active NPC counts. Record frame time distributions, CPU and GPU scopes, screenshots and unresolved differences.
+
+## Findings at baseline
+
+Each label is the original audit classification. A status is a work state. The findings have different sizes.
+
+| ID | Finding | Classification | Status |
+| --- | --- | --- | --- |
+| 01 | Server state and session transport | Keep | Preserve and verify |
+| 02 | Renderer selection and failures | Live | Regression check |
+| 03 | GDScript to C++ to .NET | Bridge | Open |
+| 04 | Scene membership and admission | Duplicate | Open |
+| 05 | Lifetime and identity | Bridge | Open |
+| 06 | Frame ownership and synchronization | Bridge | Open |
+| 07 | Desktop composition and display | Partial | Open |
+| 08 | CX engine, shaders and actual draw | Live | Regression check |
+| 09 | Custom frame assembly and resource policy | Bridge | Open |
+| 10 | Renderer lifecycle beyond normal travel | Partial | Open |
+| 11 | Resource selection and precedence | Duplicate | Active |
+| 12 | Server resource changes and development reloads | Missing | Open |
+| 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
+| 14 | Materials and texture format selection | Bridge | Open |
+| 15 | Texture loading and residency | Duplicate | Open |
+| 16 | PLT palettes, dyes and item slot binding | Bridge | Open |
+| 17 | Child reference models and alternate models | Missing | Open |
+| 18 | Visual quality and recovery policy | Partial | Open |
+| 19 | Custom material programs | Missing | Open |
+| 20 | Actor installation and model plans | Duplicate | Open |
+| 21 | Equipment and multi-piece attachment hierarchy | Partial | Open |
+| 22 | Player and creature motion | Live | Regression check |
+| 23 | Animation playback and skinning | Duplicate | Open |
+| 24 | Head and gaze tracking | Partial | Open |
+| 25 | Opacity, per-part visibility and material effects | Partial | Open |
+| 26 | Retained visual fades on removal | Missing | Open |
+| 27 | Gore, death and replacement models | Verify | Open |
+| 28 | Prop placement, doors and state changes | Partial | Open |
+| 29 | Dropped and ground items | Missing | Open |
+| 30 | Static scenery and door classification | Partial | Open |
+| 31 | Cast, impact and attached visual effects | Missing | Open |
+| 32 | Persistent area visuals | Missing | Open |
+| 33 | Projectiles, ranged attacks and linked impacts | Missing | Open |
+| 34 | Footsteps, carried lights and secondary effects | Missing | Open |
+| 35 | Model sprite particles | Live | Regression check |
+| 36 | Animated emitter parameters and detonation | Missing | Open |
+| 37 | Destruction chunks | Missing | Open |
+| 38 | Beams, halos and flare enrollment | Missing | Open |
+| 39 | Actual combat and animated equipment | Verify | Open |
+| 40 | Tile placement and main lights | Live | Regression check |
+| 41 | Terrain meshes, LOD, collision and lighting | Duplicate | Open |
+| 42 | Border terrain and source-light flames | Missing | Open |
+| 43 | Tile exploration and fog of war | Missing | Open |
+| 44 | Roof, second story and door fades | Missing | Open |
+| 45 | Camera obstruction cutaway | Missing | Open |
+| 46 | Follow and detached cameras | Partial | Open |
+| 47 | Hit testing, interaction, motion and visibility authority | Keep | Preserve and verify |
+| 48 | Ground cover and grass textures | Partial | Open |
+| 49 | Water, reflections and transparency | Verify | Open |
+| 50 | Area sun, ambient, fog and attenuation | Partial | Open |
+| 51 | Local light selection and fixture ownership | Duplicate | Open |
+| 52 | Dynamic sun and point shadows | Live | Regression check |
+| 53 | Custom shadow scheduling and budgets | Bridge | Open |
+| 54 | Overhead sky visibility and rain occlusion | Missing | Open |
+| 55 | Lightmap and mesh chart work | Partial | Open |
+| 56 | Sky models and transitions | Missing | Open |
+| 57 | Area environment map | Missing | Open |
+| 58 | Weather, precipitation and surface accumulation | Missing | Open |
+| 59 | Ground mist, airborne particles and lamp dust | Missing | Open |
+| 60 | Wind, gusts and flexible meshes | Partial | Open |
+| 61 | Blindness and light restrictions | Partial | Open |
+| 62 | HUD, controls, menus and map | Keep | Preserve and verify |
+| 63 | 3D previews outside the main world | Partial | Open |
+| 64 | Spell and feat targeting | Bridge | Open |
+| 65 | Glow selection | Bridge | Open |
+| 66 | Outline and non-glow styles | Missing | Open |
+| 67 | World action and walking markers | Missing | Open |
+| 68 | Trap geometry and trigger highlighting | Missing | Open |
+| 69 | Frame delta for temporal effects | Partial | Open |
+| 70 | Shader runtime data | Partial | Open |
+| 71 | Resolution, scaling, frame pacing and antialiasing | Partial | Open |
+| 72 | Graphics menu and quality changes | Partial | Open |
+| 73 | Conditional passes and reference-image parity | Verify | Open |
+| 74 | Performance attribution | Verify | Open |

@@ -1,0 +1,120 @@
+extends SceneTree
+
+const Catalog := preload("res://systems/native_data/resource_catalog.gd")
+const EXTENSION := "res://tools/alloy/alloy.gdextension"
+const MDL := 2002
+const TGA := 3
+const DDS := 2033
+var _failed := false
+var _files: Array[String] = []
+
+func _check(ok: bool, label: String) -> bool:
+	if not ok:
+		_failed = true
+		push_error("Alloy catalog test failed — " + label)
+	return ok
+
+func _save(path: String, data: PackedByteArray) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not _check(file != null, "open " + path): return false
+	if not _files.has(path): _files.append(path)
+	var written := file.store_buffer(data)
+	file.close()
+	return _check(written, "write " + path)
+
+# A real ERF V1.0 index and payload. No game installation or renderer is required.
+func _archive() -> PackedByteArray:
+	var data := "ERF V1.0".to_ascii_buffer()
+	data.resize(160)
+	var entries := [["auditmdl", MDL, 11], ["auditone", MDL, 22], ["auditrgb", DDS, 33]]
+	data.encode_u32(16, entries.size())
+	data.encode_u32(24, 160)
+	data.encode_u32(28, 160 + entries.size() * 24)
+	for i in entries.size():
+		var key := str(entries[i][0]).to_ascii_buffer()
+		key.resize(24)
+		key.encode_u32(16, i)
+		key.encode_u16(20, entries[i][1])
+		data.append_array(key)
+	for i in entries.size():
+		var location := PackedByteArray()
+		location.resize(8)
+		location.encode_u32(0, 160 + entries.size() * 32 + i)
+		location.encode_u32(4, 1)
+		data.append_array(location)
+	for entry in entries: data.append(entry[2])
+	return data
+
+func _expect(catalog: Catalog, name: String, kind: int, bytes: PackedByteArray) -> void:
+	var actual: Variant = catalog.resource_bytes(name, kind)
+	_check(actual is PackedByteArray and actual == bytes, "raw payload of %s (%d)" % [name, kind])
+
+func _native_check(catalog: Catalog) -> bool:
+	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
+	return _check(result is String and result.is_empty(), "native read returned " + str(result))
+
+func _run(folder: String, loose: String) -> void:
+	var base := folder.path_join("base.erf")
+	var broken := folder.path_join("broken.erf")
+	var expected := PackedByteArray([0, 1, 127, 128, 255])
+	if not _save(base, _archive()) or not _save(broken, _archive()): return
+	if not _save(loose.path_join("auditone.mdl"), expected): return
+	if not _save(loose.path_join("audittwo.mdl"), PackedByteArray([99])): return
+	if not _save(loose.path_join("auditmdl.tga"), PackedByteArray([77])): return
+	if not _save(loose.path_join("auditrgb.tga"), PackedByteArray([255, 3, 0])): return
+	if not _save(loose.path_join("audittie.tga"), PackedByteArray([44])): return
+	if not _save(loose.path_join("audittie.dds"), PackedByteArray([55])): return
+
+	var catalog := Catalog.new()
+	if not _check(catalog.mount_erf(base, 100), "base ERF"): return
+	_expect(catalog, "auditone", MDL, PackedByteArray([22]))
+	_check(catalog.raster_type("auditrgb") == DDS, "archive raster before overlay")
+	if not _check(catalog.mount_directory(loose, 200), "loose layer"): return
+	catalog.build_resource_index()
+	_check(catalog.raster_type("auditrgb") == TGA, "loose TGA outranks archived DDS")
+	_check(catalog.raster_type("audittie") == DDS, "DDS outranks TGA in the same layer")
+	_expect(catalog, "auditrgb", DDS, PackedByteArray([33]))
+	_expect(catalog, "auditrgb", TGA, PackedByteArray([255, 3, 0]))
+	_check(catalog.resource_bytes("auditnone", MDL) == null, "absent model")
+	_check(catalog.raster_type("auditnone") == 0, "absent raster")
+	_check(catalog.apply_resource_alias("S", MDL, "AUDITMDL", "auditone"), "model alias")
+	_check(catalog.apply_resource_alias("S", MDL, "auditone", "audittwo"), "second model alias")
+	_expect(catalog, "AuDitMDL", MDL, expected)
+	_expect(catalog, "auditone", MDL, PackedByteArray([99]))
+	_expect(catalog, "auditmdl", TGA, PackedByteArray([77]))
+	_check(catalog.apply_resource_alias("C", MDL, "auditmdl"), "clear alias")
+	_expect(catalog, "auditmdl", MDL, PackedByteArray([11]))
+	_check(catalog.apply_resource_alias("S", MDL, "auditmdl", "auditone"), "restore alias")
+
+	# Both catalogs include a working model. Damage the selected higher layer
+	# after indexing, before either its payload or its source cache is read.
+	var bad := Catalog.new()
+	if not _check(bad.mount_erf(base, 100) and bad.mount_directory(loose, 200)
+			and bad.mount_erf(broken, 300), "second catalog with winning archive"): return
+	bad.build_resource_index()
+	if not _save(broken, PackedByteArray([0])): return
+	var failure: Variant = bad.resource_bytes("auditmdl", MDL)
+	_check(failure is String and not failure.is_empty(), "corrupt winner must fail despite lower model")
+
+	if not GDExtensionManager.is_extension_loaded(EXTENSION):
+		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
+				"load Alloy extension"): return
+	if not _check(ClassDB.class_has_method(&"NwnAlloy", &"check_catalog"), "catalog check registered"): return
+	if not _native_check(catalog): return
+	var rejected: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
+	_check(rejected is String and not rejected.is_empty(), "native read must reject the second catalog")
+	_native_check(catalog)
+
+func _initialize() -> void:
+	var folder := ProjectSettings.globalize_path("res://.cache/alloy").path_join(
+		"catalog-inputs-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var loose := folder.path_join("loose")
+	if _check(not DirAccess.dir_exists_absolute(folder) and DirAccess.make_dir_recursive_absolute(loose) == OK,
+			"create isolated fixture"):
+		_run(folder, loose)
+		for path in _files:
+			_check(DirAccess.remove_absolute(path) == OK, "remove fixture file " + path)
+		_check(DirAccess.remove_absolute(loose) == OK and DirAccess.remove_absolute(folder) == OK,
+			"remove isolated fixture directories")
+	if not _failed: print("Alloy catalog inputs verified")
+	quit(1 if _failed else 0)

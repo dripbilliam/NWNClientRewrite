@@ -1,27 +1,26 @@
 using System.Text;
 using CX.Alloy.Mdl;
-using CX.MdlCheck;
 using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    // One installed KEY, synchronously on the Vulkan thread, before the first
-    // recipe fold. Keep the preload references until the scene has its own.
+    // Drain on the Vulkan thread before the first recipe fold. The active
+    // area owns the references and the catalog decides every resource winner.
     private static readonly List<TexId> InstalledRefs = new();
     private static readonly Dictionary<string, TexId> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<ModelDef> PreloadedModels = new();
     internal static int InstalledCount => InstalledRefs.Count;
     internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
 
-    internal static TexId LoadGrass(KeyBif resources, string name)
+    internal static TexId LoadGrass(SessionCatalog resources, string name)
     {
         LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [name] = true }, TexKind.Plain);
         return InstalledNames[name];
     }
 
-    internal static string LoadGlow(KeyBif resources)
+    internal static string LoadGlow(SessionCatalog resources)
     {
         const string name = "fxpa_dot02";
         LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [name] = false }, TexKind.Auto);
@@ -30,8 +29,8 @@ internal static unsafe partial class TexRegistry
 
     internal static int LoadPreview(NWNAnalog.AlloyHost.InstalledScene scene)
     {
-        InstalledPalettes.Load(scene.Resources);
-        int count = LoadInstalled(scene.Resources, scene.Model);
+        InstalledPalettes.Load(scene);
+        int count = LoadInstalled(scene, scene.Model);
         _log?.Info(PltPalettes.Note());
         if (InstalledPlts == 0) return count;
         // Fixed dye indices are for the standalone preview only.
@@ -45,7 +44,7 @@ internal static unsafe partial class TexRegistry
         return count;
     }
 
-    internal static void LoadActorBitmap(KeyBif resources, string bitmap, bool isPlt)
+    internal static void LoadActorBitmap(SessionCatalog resources, string bitmap, bool isPlt)
     {
         // The environment name is an object property in Alloy. It never consumes
         // a texture slot. Resolve the game's chosen diffuse override first.
@@ -58,7 +57,7 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    internal static int LoadInstalled(KeyBif resources, ModelDef model)
+    internal static int LoadInstalled(IResourceSource resources, ModelDef model)
     {
         if (!PreloadedModels.Add(model)) return InstalledRefs.Count;
         if (AlloyDevice.VulkanMade == null || VkTextures.Device(_log) == null)
@@ -88,7 +87,7 @@ internal static unsafe partial class TexRegistry
         return LoadNames(resources, names, TexKind.Auto);
     }
 
-    private static int LoadNames(KeyBif resources, Dictionary<string, bool> names, TexKind kind)
+    private static int LoadNames(IResourceSource resources, Dictionary<string, bool> names, TexKind kind)
     {
         try
         {
@@ -125,7 +124,7 @@ internal static unsafe partial class TexRegistry
         PreloadedModels.Clear();
     }
 
-    private static void UploadInstalled(KeyBif resources, string name, TexId id, bool cuts, TexKind kind)
+    private static void UploadInstalled(IResourceSource resources, string name, TexId id, bool cuts, TexKind kind)
     {
         int i = id.Index;
         string? txi = resources.Read(name, TextFontLoad.ResTxi) is byte[] text ? Encoding.ASCII.GetString(text) : null;
@@ -140,20 +139,24 @@ internal static unsafe partial class TexRegistry
         job.Nearest = _nearest[i];
         job.Mip = _mipmap[i];
 
-        // Inside a single KEY the compressed texture wins unless the TXI
-        // needs a raster grid. KeyBif already read the complete payload.
-        ushort type = TxiIsProcedural(job.Arturo, job.GridX, job.GridY) ? TgaResType : DdsResType;
-        byte[]? raw = kind == TexKind.Plt ? null : resources.Read(name, type);
-        if (raw == null && kind != TexKind.Plt)
+        // The catalog ranks storage before format. Never probe a lower layer
+        // when an unsupported or unreadable resource wins.
+        ushort type = kind == TexKind.Plt ? PltResType : resources.RasterType(name);
+        if (type == 0 && kind == TexKind.Auto) type = PltResType;
+        if (type == 0) throw new FileNotFoundException($"Missing raster for {name}.");
+        if (type is not (DdsResType or TgaResType or PltResType))
+            throw new InvalidDataException($"CX cannot decode the winning texture {name}:{type}.");
+        // CX grid controllers use the original TGA when the asset supplies one.
+        byte[]? source = null;
+        if (type == DdsResType && TxiIsProcedural(job.Arturo, job.GridX, job.GridY))
         {
-            type = type == TgaResType ? DdsResType : TgaResType;
-            raw = resources.Read(name, type);
+            source = resources.Read(name, TgaResType);
+            if (source != null) type = TgaResType;
         }
-        if (raw == null)
+        byte[] raw = source ?? resources.Read(name, type)
+            ?? throw new FileNotFoundException($"Missing texture {name}:{type}.");
+        if (type == PltResType)
         {
-            type = PltResType;
-            raw = resources.Read(name, type)
-                ?? throw new FileNotFoundException($"No installed DDS, TGA or PLT for {name}.");
             if (!PltPalettes.Ready) throw new InvalidOperationException($"No installed palette for {name}.plt.");
             job.Kind = TexKind.Plt;
         }

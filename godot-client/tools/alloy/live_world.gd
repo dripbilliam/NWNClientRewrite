@@ -86,16 +86,9 @@ func _read_stats(method: StringName) -> Dictionary:
 
 func _begin(world) -> bool:
 	if not _started:
-		var key := ""
-		for layer in world.terrain.assets.catalog.layers:
-			if layer.get("kind") == "key" and layer.get("source_name") == "nwn_base.key":
-				key = str(layer.root).path_join("data/nwn_base.key")
-				break
-		if key.is_empty() or not FileAccess.file_exists(key):
-			return _accept("The active game catalog has no installed base KEY")
 		var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
 		_started = true
-		if not _accept(ClassDB.class_call_static(BACKEND, &"start", ProjectSettings.globalize_path(key), handle)):
+		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle)):
 			return false
 	_generation = world.generation
 	_owner_id = world.get_instance_id()

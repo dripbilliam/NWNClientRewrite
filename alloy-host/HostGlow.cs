@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Db;
 using CX.Framework;
-using CX.MdlCheck;
 
 namespace CX.Alloy;
 
@@ -43,7 +42,7 @@ internal static unsafe class HostGlow
         return image != 0 && name == SceneFeed.HighlightTexture(_scene) && VkTextures.Resident(image);
     }
 
-    internal static void Begin(DbId scene, KeyBif resources)
+    internal static void Begin(DbId scene, SessionCatalog resources)
     {
         if (!_scene.IsNull || !Off(State) || !SceneDb.Scenes.Valid(scene))
             throw new InvalidOperationException("Alloy glow requires one live scene.");
