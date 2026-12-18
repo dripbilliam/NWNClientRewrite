@@ -2,26 +2,33 @@
 // returned bytes are only compared for equality within one renderer lifetime.
 // No pointers are retained. An empty result requires full scene admission.
 namespace custom_terrain {
-GDExtensionInterfaceObjectMethodBindCall call_method = nullptr;
-GDExtensionInterfaceVariantGetObjectInstanceId variant_id = nullptr;
+GDExtensionInterfaceRefGetObject get_reference = nullptr;
+GDExtensionInterfaceRefSetObject set_reference = nullptr;
+GDExtensionInterfaceObjectGetInstanceId instance_id = nullptr;
 GDExtensionMethodBindPtr mesh_get, skin_get, material_get, layer_get, shadow_get;
 GDExtensionMethodBindPtr transparency_get, visible_get, queued_get;
 GDExtensionPtrBuiltInMethod id_count;
 void* mesh_tag = nullptr;
 std::thread::id scene_thread;
 
-bool resource_id(GDExtensionMethodBindPtr getter, GDExtensionObjectPtr instance, uint64_t& id) {
- // The Variant owns the temporary Ref returned by the engine.
- Var value;
- destroy(value.data);
- GDExtensionCallError error{};
- call_method(getter, instance, nullptr, 0, value.data, &error);
- if (error.error != GDEXTENSION_CALL_OK) return false;
- if (value.nil()) { id = 0; return true; }
- if (value.type() != GDEXTENSION_VARIANT_TYPE_OBJECT) return false;
- id = variant_id(value.data);
- return true;
-}
+// The pinned engine's PtrToArg<Ref<T>> writes an owning Ref into an
+// initialized pointer-sized slot. Keep it alive through any dependent
+// mesh calls and release it via the extension API, including on misses.
+class ResourceRef {
+ GDExtensionObjectPtr slot = nullptr;
+public:
+ ResourceRef(GDExtensionMethodBindPtr getter, GDExtensionObjectPtr node) {
+  ptrcall(getter, node, nullptr, &slot);
+ }
+ ResourceRef(const ResourceRef&) = delete;
+ ResourceRef& operator=(const ResourceRef&) = delete;
+ ~ResourceRef() { if (slot) set_reference(&slot, nullptr); }
+ GDExtensionObjectPtr object() const { return get_reference(&slot); }
+ uint64_t id() const {
+  auto value = object();
+  return value ? instance_id(value) : 0;
+ }
+};
 
 Var snapshot(GDExtensionConstVariantPtr input) {
  if (std::this_thread::get_id() != scene_thread || get_type(input) != GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY)
@@ -50,10 +57,10 @@ Var snapshot(GDExtensionConstVariantPtr input) {
   ptrcall(visible_get, object, nullptr, &visible);
   if (queued || !visible) return WritableBytes(0).publish();
   Row row{};
-  uint64_t skin = 0;
-  if (!resource_id(mesh_get, object, row.geometry) || !row.geometry ||
-      !resource_id(material_get, object, row.material) || !row.material ||
-      !resource_id(skin_get, object, skin) || skin) return WritableBytes(0).publish();
+  row.geometry = ResourceRef(mesh_get, object).id();
+  row.material = ResourceRef(material_get, object).id();
+  if (!row.geometry || !row.material || ResourceRef(skin_get, object).object())
+   return WritableBytes(0).publish();
   ptrcall(node_transform, object, nullptr, row.pose);
   ptrcall(layer_get, object, nullptr, &row.layers);
   ptrcall(shadow_get, object, nullptr, &row.shadows);
@@ -82,8 +89,9 @@ void read(void*, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* 
 
 template<class Property>
 void register_reader(const Name& owner, Property property, GDExtensionInterfaceGetProcAddress address) {
- call_method = reinterpret_cast<GDExtensionInterfaceObjectMethodBindCall>(address("object_method_bind_call"));
- variant_id = reinterpret_cast<GDExtensionInterfaceVariantGetObjectInstanceId>(address("variant_get_object_instance_id"));
+ get_reference = reinterpret_cast<GDExtensionInterfaceRefGetObject>(address("ref_get_object"));
+ set_reference = reinterpret_cast<GDExtensionInterfaceRefSetObject>(address("ref_set_object"));
+ instance_id = reinterpret_cast<GDExtensionInterfaceObjectGetInstanceId>(address("object_get_instance_id"));
  Name mesh("MeshInstance3D"), geometry("GeometryInstance3D"), visual("VisualInstance3D"), node("Node3D"), object("Object");
  Name size_name("size"), name("custom_terrain_snapshot"), empty(""), ids("ids");
  mesh_tag = class_tag(mesh.data);
@@ -96,7 +104,7 @@ void register_reader(const Name& owner, Property property, GDExtensionInterfaceG
  transparency_get = class_method(geometry.data, Name("get_transparency").data, 1740695150);
  visible_get = class_method(node.data, Name("is_visible_in_tree").data, 36873697);
  queued_get = class_method(object.data, Name("is_queued_for_deletion").data, 36873697);
- if (!call_method || !variant_id || !mesh_tag || !id_count || !mesh_get || !skin_get || !material_get ||
+ if (!get_reference || !set_reference || !instance_id || !mesh_tag || !id_count || !mesh_get || !skin_get || !material_get ||
      !layer_get || !shadow_get || !transparency_get || !visible_get || !queued_get) return;
  scene_thread = std::this_thread::get_id();
  auto returned = property(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, empty);

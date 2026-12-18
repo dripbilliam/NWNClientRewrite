@@ -49,7 +49,7 @@ bool visible(GDExtensionObjectPtr object) {
 }
 
 // Only one-surface rigid meshes with a non-null material override use this
-// path. The Variant returned by get_mesh keeps the resource alive while its
+// path. The Ref returned by get_mesh keeps the resource alive while its
 // surface count is queried. ObjectIDs are opaque, including the high bit.
 bool rigid(GDExtensionObjectPtr node, GDExtensionObjectPtr actor, const int64_t* row, int64_t mask) {
  GDExtensionBool attached = 0;
@@ -67,18 +67,12 @@ bool rigid(GDExtensionObjectPtr node, GDExtensionObjectPtr actor, const int64_t*
  uint32_t bits = 0;
  std::memcpy(&bits, &alpha, sizeof(bits));
  if (static_cast<int64_t>(bits) != row[6]) return false;
- uint64_t skin = 0, material = 0;
- if (!custom_terrain::resource_id(custom_terrain::skin_get, node, skin) || skin ||
-     !custom_terrain::resource_id(custom_terrain::material_get, node, material) || !material ||
-     material != static_cast<uint64_t>(row[3])) return false;
- Var geometry;
- destroy(geometry.data);
- GDExtensionCallError error{};
- custom_terrain::call_method(custom_terrain::mesh_get, node, nullptr, 0, geometry.data, &error);
- if (error.error != GDEXTENSION_CALL_OK || geometry.type() != GDEXTENSION_VARIANT_TYPE_OBJECT ||
-     !row[2] || custom_terrain::variant_id(geometry.data) != static_cast<uint64_t>(row[2])) return false;
- auto mesh = instance_from_id(static_cast<uint64_t>(row[2]));
- if (!mesh) return false;
+ using custom_terrain::ResourceRef;
+ if (ResourceRef(custom_terrain::skin_get, node).object() || !row[3] ||
+     ResourceRef(custom_terrain::material_get, node).id() != static_cast<uint64_t>(row[3])) return false;
+ ResourceRef geometry(custom_terrain::mesh_get, node);
+ auto mesh = geometry.object();
+ if (!mesh || custom_terrain::instance_id(mesh) != static_cast<uint64_t>(row[2])) return false;
  GDExtensionInt count = 0;
  ptrcall(surface_count, mesh, nullptr, &count);
  return count == 1;

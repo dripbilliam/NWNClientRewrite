@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $api = Join-Path $project '.tools/extension-api'
 $cache = Join-Path $project '.cache/custom-renderer'
-$binary = Join-Path $cache 'terrain-reader.dll'
-$manifest = Join-Path $cache 'terrain-reader-build.json'
+$binary = Join-Path $cache 'terrain-reader-v2.dll'
+$manifest = Join-Path $cache 'terrain-reader-v2-build.json'
 
 function Get-TerrainDigest([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()

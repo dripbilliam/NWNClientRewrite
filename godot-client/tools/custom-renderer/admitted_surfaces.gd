@@ -143,7 +143,8 @@ func _collect_props(placements: Array[Node3D], mask: int, seen: Dictionary) -> i
 	_prop_mask = mask
 	return count
 
-func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
+func collect(world, camera: Camera3D, poses: PackedFloat32Array, measure := false) -> Dictionary:
+	var begin := Time.get_ticks_usec() if measure else 0
 	verified_tiles = false
 	verified_props = false
 	actors.clear()
@@ -169,6 +170,7 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 	else:
 		tiles.clear()
 		_published.clear()
+	var terrain_end := Time.get_ticks_usec() if measure else 0
 	var planes := camera.get_frustum()
 	var allowed := {}
 	var kinds := {}
@@ -213,9 +215,12 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 					continue
 				allowed[actor.get_instance_id()] = actor
 				kinds[actor.get_instance_id()] = kind
+	var ledger_end := Time.get_ticks_usec() if measure else 0
 	counts.placeables = _collect_props(placements, mask, seen)
 	counts.verified_props = verified_props
+	var prop_end := Time.get_ticks_usec() if measure else 0
 	packet.refresh(allowed, poses, mask)
+	var packet_end := Time.get_ticks_usec() if measure else 0
 	for owner: int in allowed:
 		var first := actors.size()
 		var batched := packet.append_actor(owner, actors)
@@ -243,6 +248,10 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 		if player:
 			counts.player = true
 	counts.batched_parts = packet.finish(actors, _actor_ids, _actor_ends)
+	if measure:
+		counts.admission_us = {"terrain": terrain_end - begin, "replication": ledger_end - terrain_end,
+			"props": prop_end - ledger_end, "actor_packet": packet_end - prop_end,
+			"actor_list": Time.get_ticks_usec() - packet_end}
 	return counts
 
 func capture_actors(order: Array[MeshInstance3D], batches: Array[Dictionary]) -> void:

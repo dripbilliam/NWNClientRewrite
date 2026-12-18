@@ -698,7 +698,7 @@ async function finish(reason){
   for(const file of await fs.readdir(path.join(project,'tools/custom-renderer'))){
    if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_(terrain|actor_packet|rd_batch)\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
   }
-  sourceFiles.push('.cache/custom-renderer/terrain-reader.dll');
+  sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
  if(report.compiledParticlesRequested)sourceFiles.push('native/particle_kernel.cpp','native/particle_simulation.hpp','native/particle_kernel.gdextension','tools/build-particle-kernel.ps1','tools/ensure-particle-kernel.ps1','join-native.ps1','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json');
  if(report.compiledParticlesRequested)for(const file of await fs.readdir(path.join(project,'native')))if(file.endsWith('.hpp')&&!sourceFiles.includes('native/'+file))sourceFiles.push('native/'+file);

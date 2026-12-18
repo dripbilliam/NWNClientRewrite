@@ -16,6 +16,7 @@ class FrameSamples extends RefCounted:
 	var collect_us: Array[int] = []
 	var tags: Array[int] = []
 	var admission_us: Array[int] = []
+	var admission_stages := {}
 	var actor_us: Array[int] = []
 	var actor_match_us: Array[int] = []
 	var rebuilds: Array[Dictionary] = []
@@ -187,6 +188,12 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 		samples.before_draw_us.append(_interval.y)
 		samples.after_pre_us.append(_interval.z)
 		samples.physics_us.append(_interval.w)
+	if fresh:
+		for stage in renderer.counts.admission_us:
+			if not samples.admission_stages.has(stage):
+				var times: Array[int] = []
+				samples.admission_stages[stage] = times
+			samples.admission_stages[stage].append(renderer.counts.admission_us[stage])
 	for window: FrameSamples in [samples, cohort]:
 		window.wall_us.append(wall_us)
 		if fresh:
@@ -251,6 +258,10 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 		target.prepare_ms = _timing(samples.submit_us)
 		target.collect_ms = _timing(samples.collect_us)
 		target.admission_ms = _timing(samples.admission_us)
+		if not samples.admission_stages.is_empty():
+			target.admission_stages_ms = {}
+			for stage in samples.admission_stages:
+				target.admission_stages_ms[stage] = _timing(samples.admission_stages[stage])
 		target.actor_ms = _timing(samples.actor_us)
 		target.actor_match_ms = _timing(samples.actor_match_us)
 		if not samples.scenery.is_empty():

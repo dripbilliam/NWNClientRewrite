@@ -208,7 +208,7 @@ func _submit() -> void:
 		_world_id = world.get_instance_id()
 		_epoch = world.generation
 	var started := Time.get_ticks_usec()
-	counts = _source.collect(world, camera, _poses)
+	counts = _source.collect(world, camera, _poses, _measure)
 	if _measure:
 		admission_usec = Time.get_ticks_usec() - started
 	var updates := {}

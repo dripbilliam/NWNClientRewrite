@@ -61,6 +61,29 @@ At `e252462` each point light keeps six projection matrices. Slot acquisition, m
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
 
+## December 18 native resource reads
+
+Rigid terrain, props and actor poses now read mesh, override and skin references through Godot's typed method bindings. The pinned engine returns an owning reference. A scoped wrapper releases it on success and every rejection. The actor check retains the mesh through its surface count call. The reader keeps no object pointers between calls. The separate v2 filename lets an existing client keep its original nonreloadable module. Startup verifies the new file and the host records its digest. The normal client remains independently selectable at launch.
+
+Both secondary-display area checks verified exact resource identities and stable reference counts over 32 repeated admitted, missing-override and skinned reads through each reader. Existing mask, reparenting, changed material, changed mesh, visibility, cast and pose checks also passed. The timed client still checks the active replicated identity, area and eligibility before drawing.
+
+Three ordinary custom checks per version used the same verified runtime and four-shadow setup as the scenery comparison below. Full phase timings are medians of per-visit mean / p95 / p99 in milliseconds. The five stages split admission. Total preparation includes admission. Quantiles and medians cannot be added. The scene population varied between visits.
+
+| Phase | Reader | Terrain | Replication | Props | Actor packet | Actor list | All admission | All preparation | Wall |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | Before | 0.793 / 0.925 / 0.977 | 0.496 / 0.528 / 0.678 | 0.217 / 0.263 / 0.270 | 0.619 / 0.673 / 0.720 | 0.158 / 0.173 / 0.206 | 2.288 / 2.544 / 2.849 | 3.782 / 4.134 / 4.602 | 17.413 / 20.628 / 21.645 |
+| Idle | Direct | 0.700 / 0.834 / 0.880 | 0.482 / 0.520 / 0.543 | 0.182 / 0.224 / 0.226 | 0.532 / 0.596 / 0.615 | 0.152 / 0.167 / 0.175 | 2.063 / 2.319 / 2.440 | 3.568 / 4.229 / 4.371 | 18.090 / 20.437 / 21.808 |
+| Walk | Before | 0.843 / 0.955 / 1.258 | 0.495 / 0.539 / 0.689 | 0.238 / 0.280 / 0.365 | 0.626 / 0.711 / 0.821 | 0.148 / 0.169 / 0.245 | 2.358 / 2.813 / 3.140 | 3.934 / 4.634 / 5.515 | 20.245 / 24.559 / 36.428 |
+| Walk | Direct | 0.742 / 0.868 / 0.959 | 0.480 / 0.525 / 0.560 | 0.190 / 0.223 / 0.256 | 0.550 / 0.626 / 0.676 | 0.150 / 0.169 / 0.190 | 2.136 / 2.392 / 2.497 | 3.688 / 4.208 / 8.936 | 18.570 / 23.690 / 34.374 |
+| Orbit | Before | 0.859 / 0.957 / 1.115 | 0.501 / 0.550 / 0.586 | 0.246 / 0.287 / 0.315 | 0.641 / 0.720 / 0.897 | 0.150 / 0.174 / 0.230 | 2.408 / 2.678 / 2.938 | 4.021 / 4.697 / 6.028 | 19.427 / 23.416 / 28.954 |
+| Orbit | Direct | 0.794 / 0.895 / 1.155 | 0.492 / 0.539 / 0.649 | 0.204 / 0.230 / 0.255 | 0.552 / 0.635 / 0.674 | 0.149 / 0.174 / 0.195 | 2.194 / 2.496 / 2.681 | 3.708 / 4.219 / 4.427 | 18.553 / 21.255 / 23.815 |
+| Busy | Before | 0.876 / 0.966 / 1.004 | 0.510 / 0.554 / 0.692 | 0.254 / 0.285 / 0.376 | 0.652 / 0.735 / 0.782 | 0.154 / 0.176 / 0.205 | 2.457 / 2.679 / 2.973 | 4.173 / 4.789 / 9.337 | 21.175 / 25.617 / 30.526 |
+| Busy | Direct | 0.790 / 0.884 / 1.085 | 0.494 / 0.536 / 0.556 | 0.208 / 0.233 / 0.248 | 0.591 / 0.658 / 0.766 | 0.152 / 0.172 / 0.185 | 2.247 / 2.458 / 2.714 | 3.958 / 4.642 / 8.384 | 20.523 / 25.141 / 31.540 |
+
+Before runs used `b9547f77fbdf4dda9d5dac7c11935025`, `501ea3dc20ff44eb906dcd8f0c1e2f8c`, `5023033a84dd40a780ff3cbc3d018aa9`. Direct runs used `bafc90abe47744918e0ceb11262f5a04`, `f5889008797c4814a7dd835b74253567`, `eef3839d1b084266a1904cbda6023793`.
+
+Walking admission fell by 0.222 ms and full preparation by 0.246 ms. The larger wall time difference cannot be attributed to this change. The direct runs included two walk frames with roster changes across three runs versus one before, and the preparation p99 rose. Idle wall time and busy p99 also rose. Detailed stage counters run only under `-DenseRendererCheck`.
+
 ## December 18 scenery shadows and reflection masks
 
 Alloy's `Pass/CasterPass.Cube.cs` and `Pass/CasterPass.List.cs` account for faces a caster just left. At `8317fcb` each actor face holds the previous ordered command groups. The custom pass checks membership and the exact pose bytes referenced by each group, including skin palettes and cutout opacity. Interleaved ranges can include an unrelated part and cause an extra update. Moving a lamp or changing its range still refreshes that slot's six faces.
@@ -525,7 +548,7 @@ The first three live trials retaining actor slots alone regressed to a 22.49 ms 
 
 ## December 18 native terrain reader
 
-On Windows, the custom launcher builds `terrain-reader.dll` in the project cache on first use or after a source change. It requires the project’s pinned 4.7.2 extension API, MSVC x64 and the Windows SDK. This is a separate GDExtension. The original client still uses its exact accepted engine and native kernel pair. The reader checks rigid meshes from fully published tiles in one scene-thread call. It never retains object pointers. A changed or incomplete snapshot requires fresh visibility checks. The renderer checks each unique material for in-place edits independently.
+On Windows, the custom launcher builds `terrain-reader-v2.dll` in the project cache on first use or after a source change. It requires the project’s pinned 4.7.2 extension API, MSVC x64 and the Windows SDK. This is a separate GDExtension. The original client still uses its exact accepted engine and native kernel pair. The reader checks rigid meshes from fully published tiles in one scene-thread call. It never retains object pointers. A changed or incomplete snapshot requires fresh visibility checks. The renderer checks each unique material for in-place edits independently.
 
 In three additional live runs with the same 128 instances and 32 lamps, all three short walks, travel checks and reconnects passed. The first two walks averaged 19.62 and 19.56 ms. The third averaged 16.51 ms. The following table uses the median of each run statistic in milliseconds.
 

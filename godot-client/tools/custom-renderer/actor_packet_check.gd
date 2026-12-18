@@ -70,6 +70,38 @@ class Probe:
 			errors.append(label + " differs from exact pose, tint, skin or AABB bytes")
 		return actual
 
+# Both native readers acquire the same mesh, material and skin references.
+# A success or an early rejection must release every temporary reference.
+static func _references(probe: Probe, parts: Array[MeshInstance3D], label: String, accepted: bool) -> void:
+	var ids := PackedInt64Array()
+	for part in parts:
+		ids.append(part.get_instance_id())
+	var mesh := parts[1].mesh
+	var mat := parts[1].material_override
+	var skin := parts[1].skin
+	var before := Vector3i(mesh.get_reference_count(), mat.get_reference_count() if mat else 0,
+		skin.get_reference_count() if skin else 0)
+	for i in 32:
+		var snapshot: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		if accepted:
+			if snapshot.size() != ids.size() * 88 or probe.query(label).is_empty():
+				probe.errors.append(label + " failed a rigid read")
+				break
+			for j in parts.size():
+				# Compare the pre-recorded identities. Reading a Resource
+				# property here can keep a script temporary alive at 'after'.
+				if snapshot.decode_u64(j * 88 + 48) != probe.plan[8 * j + 2] \
+						or snapshot.decode_u64(j * 88 + 56) != probe.plan[8 * j + 3]:
+					probe.errors.append(label + " changed a resource ID")
+					return
+		elif not snapshot.is_empty() or not probe.query(label).is_empty():
+			probe.errors.append(label + " accepted a non-rigid or incomplete part")
+			break
+	var after := Vector3i(mesh.get_reference_count(), mat.get_reference_count() if mat else 0,
+		skin.get_reference_count() if skin else 0)
+	if before != after:
+		probe.errors.append("%s changed resource reference counts %s -> %s" % [label, before, after])
+
 static func _geometry() -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -113,6 +145,7 @@ static func run(root: Node) -> String:
 		parts.append(part)
 		# Scatter order deliberately differs from actor and source order.
 		probe.add(actor, part, [60, 0, 44][i])
+	_references(probe, parts, "complete", true)
 	var saved := probe.verify("initial", parts)
 	var saved_bytes := saved.to_byte_array()
 	joint.rotate_y(0.4)
@@ -135,7 +168,7 @@ static func run(root: Node) -> String:
 	probe.reject("changed layers")
 	target.layers = 1
 	target.material_override = null
-	probe.reject("missing override")
+	_references(probe, parts, "missing override", false)
 	target.material_override = StandardMaterial3D.new()
 	probe.reject("replaced material")
 	target.material_override = material
@@ -151,7 +184,7 @@ static func run(root: Node) -> String:
 	var skin := Skin.new()
 	skin.add_bind(0, Transform3D.IDENTITY)
 	target.skin = skin
-	probe.reject("skinned part")
+	_references(probe, parts, "skinned part", false)
 	target.skin = null
 	probe.plan[15] = 60
 	probe.reject("overlapping pose offsets")
