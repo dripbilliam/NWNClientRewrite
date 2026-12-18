@@ -324,6 +324,18 @@ func _visible_batches() -> Array[Dictionary]:
 	var surfaces := 0
 	for batch in _actor_batches:
 		var length: int = batch.count
+		if length == 1:
+			if not _excluded.has(_pose_order[part]):
+				var mode := _actor_cache.modes[part]
+				if batch.mode == mode:
+					visible.append(batch)
+				else:
+					var row := batch.duplicate()
+					row.mode = mode
+					visible.append(row)
+				surfaces += 1
+			part += 1
+			continue
 		var start := 0
 		while start < length:
 			if _excluded.has(_pose_order[part + start]):
@@ -424,6 +436,12 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var started := Time.get_ticks_usec() if trace else 0
 	var profile := {}
 	var retained: Dictionary = packet.retained() if animated else {}
+	# Current native proof covers handles, membership and transforms.
+	# Check mutable material values independently before borrowing a draw.
+	var refreshed := not retained.is_empty() and cache.materials_match(true)
+	var singles := refreshed and _actor_batches.size() == _pose_order.size()
+	if refreshed:
+		tint_updates += cache.update_tints(packet.poses)
 	if trace:
 		profile.retained = Time.get_ticks_usec() - started
 	if animated:
@@ -436,7 +454,22 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	for node in nodes:
 		if retained.has(node):
 			var old: Vector2i = retained[node]
-			_append_instance(node, true, cache.part_at(old.x), old.y)
+			var part := cache.part_at(old.x)
+			if singles:
+				var surface: Cache.Surface = cache._tints[part.override]
+				if surface.used == 1:
+					var index_in_draw := surface.indices[0]
+					var draw := _actor_batches[index_in_draw]
+					var mode := cache.modes[index_in_draw]
+					var groups := _groups[mode]
+					if not groups.has(draw.id):
+						groups[draw.id] = {}
+					var textures: Dictionary = groups[draw.id]
+					if not textures.has(draw.texture):
+						part.previous_draw = index_in_draw
+						textures[draw.texture] = part
+						continue
+			_append_instance(node, true, part, old.y)
 		else:
 			_append_instance(node, animated)
 		if not _error.is_empty():
@@ -453,10 +486,25 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		var groups := _groups[mode]
 		for id in groups:
 			for texture in groups[id]:
-				var group: Group = groups[id][texture]
+				var item: Variant = groups[id][texture]
+				if item is Cache.Part:
+					var part := item as Cache.Part
+					var draw := _actor_batches[part.previous_draw]
+					var begin: int = draw.offset * 4
+					if begin != poses.size() or draw.mode != mode:
+						draw = draw.duplicate()
+						draw.offset = poses.size() / 4
+						draw.mode = mode
+					batches.append(draw)
+					parts.append(part.node)
+					materials.append(part.override)
+					poses.append_array(packet.poses.slice(begin, begin + 16))
+					surfaces += 1
+					continue
+				var group: Group = item
 				var stride := _stride[id]
 				var instances := group.poses.size() / (4 * stride)
-				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances})
+				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances, "stream": index})
 				surfaces += instances
 				poses.append_array(group.poses)
 				parts.append_array(group.parts)
@@ -472,7 +520,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		_source.capture_actors(parts, batches)
 	if trace:
 		profile.packet = Time.get_ticks_usec() - started
-	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained)
+	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained, refreshed)
 	if trace:
 		profile.materials = Time.get_ticks_usec() - started
 	if animated:
@@ -544,6 +592,10 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			if mode == 1:
 				previous = -1
 				continue
+			if batch.count == 1 and batch.mode == mode:
+				# A single draw is already an immutable one-owner shadow run.
+				by_owner[owner].append(batch)
+				continue
 			if previous == owner and run.mode == mode:
 				run.count += 1
 				continue
@@ -551,7 +603,6 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			run.offset += i * batch.stride
 			run.count = 1
 			run.mode = mode
-			run.stream = stream
 			by_owner[owner].append(run)
 			previous = owner
 	if animated:
@@ -634,9 +685,20 @@ func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part
 		var groups := _groups[mode]
 		if not groups.has(id):
 			groups[id] = {}
-		if not groups[id].has(texture):
-			groups[id][texture] = Group.new()
-		var group: Group = groups[id][texture]
+		var textures: Dictionary = groups[id]
+		var current: Variant = textures.get(texture)
+		var group := current as Group
+		if group == null:
+			group = Group.new()
+			# An arrival can turn a previous single into a shared draw.
+			# Materialize its first member before appending the newcomer.
+			if current is Cache.Part:
+				var part := current as Cache.Part
+				var begin: int = 4 * _actor_batches[part.previous_draw].offset
+				group.parts.append(part.node)
+				group.materials.append(part.override)
+				group.poses = _source.packet.poses.slice(begin, begin + 16)
+			textures[texture] = group
 		group.parts.append(node)
 		if animated:
 			group.materials.append(mat)

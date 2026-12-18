@@ -161,6 +161,7 @@ static func run(root: Node) -> String:
 	probe.reject("retired part ID")
 	fixture.free()
 	_membership(root, probe.errors)
+	_singles(root, probe.errors)
 	return ", ".join(probe.errors)
 
 static func _add(world: TrialWorld, mesh: ArrayMesh, id: int) -> SkinCheck.FixtureActor:
@@ -305,6 +306,59 @@ static func _fades(renderer: Renderer, world: TrialWorld, camera: Camera3D, erro
 			return
 		previous = control
 		snapshots = previous.duplicate(true)
+
+# DensePerf creatures have private palette materials. Check that a new
+# member can still share a draw or a material, and that old frames stay
+# immutable while color order and pose offsets change.
+static func _singles(root: Node, errors: PackedStringArray) -> void:
+	var world := TrialWorld.new()
+	root.add_child(world)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	var renderer := Renderer.new()
+	renderer._white = ImageTexture.new()
+	var mesh := SkinCheck._mesh(0.2, false)
+	var first := _add(world, mesh, 1)
+	var second := _add(world, mesh, 2)
+	var a := first.meshes[0].material_override as StandardMaterial3D
+	var b := second.meshes[0].material_override as StandardMaterial3D
+	a.albedo_texture = ImageTexture.new()
+	b.albedo_texture = ImageTexture.new()
+	_compare(renderer, world, camera, errors, "private palette pair", 0)
+	var previous := renderer._actor_batches
+	var snapshot := previous.duplicate(true)
+	var third := _add(world, mesh, 3)
+	third.meshes[0].material_override = a
+	_compare(renderer, world, camera, errors, "arrival joins first batch", 2)
+	if renderer._actor_batches.size() != 2 or renderer._actor_batches[0].count != 2 or previous != snapshot:
+		errors.append("Arrival lost instancing or overwrote previous commands")
+	world.hidden[1] = true
+	_compare(renderer, world, camera, errors, "new first material", 2)
+	a.albedo_color = Color.MAGENTA
+	_compare(renderer, world, camera, errors, "shrunken tint membership", -1)
+	world.hidden.clear()
+	b.albedo_color = Color(1, 0, 0, 0.5)
+	_compare(renderer, world, camera, errors, "earlier arrival and late blend", 2)
+	world.hidden[3] = true
+	_compare(renderer, world, camera, errors, "release shared palette", 2)
+	var survivor := renderer._actor_batches[0]
+	var prior_casters := renderer._actor_casters
+	var prior_snapshot := prior_casters.duplicate(true)
+	var fourth := _add(world, mesh, 4)
+	fourth.meshes[0].material_override.albedo_texture = ImageTexture.new()
+	b.albedo_color = Color.GREEN
+	_compare(renderer, world, camera, errors, "rigid arrival and blend reset", 2)
+	if not is_same(survivor, renderer._actor_batches[0]) or prior_casters != prior_snapshot:
+		errors.append("Untouched draw rebuilt or earlier casters corrupted")
+	a.albedo_texture = b.albedo_texture
+	world.hidden[4] = true
+	_compare(renderer, world, camera, errors, "texture mutation on departure", 2)
+	world.hidden[1] = true
+	world.hidden[2] = true
+	_compare(renderer, world, camera, errors, "all actors revoked", 0)
+	renderer.screen.free()
+	renderer.free()
+	world.free()
 
 static func _membership(root: Node, errors: PackedStringArray) -> void:
 	var world := TrialWorld.new()

@@ -12,6 +12,8 @@ class Part:
 	var binds: int
 	var cast: int
 	var materials: Array[Material] = []
+	# Borrow the previous immutable draw only while regrouping a rigid part.
+	var previous_draw: int
 
 	func capture(source: MeshInstance3D) -> void:
 		node = source
@@ -35,6 +37,7 @@ class Surface:
 	var offsets := PackedInt32Array()
 	var opacity := PackedFloat32Array()
 	var indices := PackedInt32Array()
+	var used := 0
 
 	func _init(source: Material) -> void:
 		material = source
@@ -91,7 +94,7 @@ func materials_match(animated := false) -> bool:
 		var color: Color = material.get("albedo_color")
 		var transparency: int = material.get("transparency")
 		if color != surface.color or transparency != surface.transparency:
-			if not animated or surface.offsets.is_empty() or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
+			if not animated or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
 					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
 				miss = "color_or_blend"
 				return false
@@ -106,15 +109,22 @@ func materials_match(animated := false) -> bool:
 func track_tint(material: Material, offset: int, opacity: float, mode: int) -> void:
 	if material != null:
 		var surface: Surface = _tints[material]
-		surface.indices.append(modes.size())
-		surface.offsets.append(offset)
-		surface.opacity.append(opacity)
+		var slot := surface.used
+		surface.used += 1
+		if slot == surface.indices.size():
+			surface.indices.append(modes.size())
+			surface.offsets.append(offset)
+			surface.opacity.append(opacity)
+		else:
+			surface.indices[slot] = modes.size()
+			surface.offsets[slot] = offset
+			surface.opacity[slot] = opacity
 	modes.append(mode)
 
 func update_tints(poses: PackedFloat32Array) -> int:
 	for surface in _changed:
 		var color := surface.color
-		for i in surface.offsets.size():
+		for i in surface.used:
 			var row := surface.offsets[i]
 			poses[row] = color.r
 			poses[row + 1] = color.g
@@ -132,13 +142,18 @@ func update_tints(poses: PackedFloat32Array) -> int:
 func part_at(index: int) -> Part:
 	return _parts[index]
 
-func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}) -> void:
+func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, refreshed := false) -> void:
 	var previous := _parts
 	if not retained.is_empty():
 		# Never overwrite a survivor needed later in the new source order.
 		_parts = []
 	_parts.resize(nodes.size())
-	var unique := {}
+	var previous_tints := _tints
+	_tints = {}
+	_materials.clear()
+	_changed.clear()
+	modes.clear()
+	mode_changes.clear()
 	for i in nodes.size():
 		if retained.has(nodes[i]):
 			_parts[i] = previous[retained[nodes[i]].x]
@@ -148,20 +163,24 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}) -
 			_parts[i].capture(nodes[i])
 		var part := _parts[i]
 		if part.override != null:
-			unique[part.override] = true
+			if not _tints.has(part.override):
+				_add_surface(part.override, previous_tints, refreshed)
 		else:
 			for material in part.materials:
-				if material != null:
-					unique[material] = true
-	_materials.clear()
-	_changed.clear()
-	_tints.clear()
-	modes.clear()
-	mode_changes.clear()
-	for material in unique:
-		var surface := Surface.new(material)
-		_materials.append(surface)
-		_tints[material] = surface
+				if material != null and not _tints.has(material):
+					_add_surface(material, previous_tints, refreshed)
 	draws = counts.draws
 	surfaces = counts.surfaces
 	_valid = true
+
+func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> void:
+	# materials_match has just checked all three live material properties.
+	# Only the destinations are stale. Drop departed materials entirely.
+	var surface: Surface = previous.get(material) if refreshed else null
+	if surface == null:
+		surface = Surface.new(material)
+	else:
+		# Reuse the slot arrays. Only freshly registered destinations are live.
+		surface.used = 0
+	_materials.append(surface)
+	_tints[material] = surface
