@@ -1,10 +1,12 @@
 // Godot 4.7.2, Windows x64, single precision. This extension is loaded only
 // by the custom renderer. It never replaces the client's pinned native DLL.
 #include "gdextension_interface.h"
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace {
 GDExtensionClassLibraryPtr library;
@@ -76,6 +78,7 @@ struct WritableBytes {
 };
 
 #include "custom_terrain.hpp"
+#include "custom_actor_packet.hpp"
 
 void free_instance(void*, GDExtensionClassInstancePtr) {}
 void initialize(void*, GDExtensionInitializationLevel level) {
@@ -103,6 +106,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   return out;
  };
  custom_terrain::register_reader(owner, property, get_proc);
+ custom_actor_packet::register_reader(owner, property, get_proc);
  ptr_destructor(GDEXTENSION_VARIANT_TYPE_STRING)(hint);
 }
 

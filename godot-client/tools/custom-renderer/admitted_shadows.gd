@@ -113,6 +113,8 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		_culling = frame.cull
 	var static_faces := 0
 	var actor_faces := 0
+	var static_draws := 0
+	var actor_draws := 0
 	for slot: int in selection.active:
 		var refresh: bool = (selection.dirty & (1 << slot)) != 0
 		if not refresh and not static_changed and not movers_changed:
@@ -128,13 +130,13 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 				continue
 			var params := _matrix(slot, face)
 			if fixed:
-				draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
-					[streams[0].casters.get(0, []), streams[1].casters.get(0, [])])
+				static_draws += int(draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
+					[streams[0].casters.get(0, []), streams[1].casters.get(0, [])]))
 				static_faces += 1
 			if moving:
 				# Clear previously occupied slices even after the last caster left.
-				draw.call(actors.framebuffers[layer], actors.pipeline, params, lists[face])
+				actor_draws += int(draw.call(actors.framebuffers[layer], actors.pipeline, params, lists[face]))
 				_occupied = (_occupied & ~bit) if lists[face].is_empty() else (_occupied | bit)
 				actor_faces += 1
 	if static_faces or actor_faces:
-		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes)
+		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes, Vector2i(static_draws, actor_draws))

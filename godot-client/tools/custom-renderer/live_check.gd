@@ -508,6 +508,7 @@ func _walk(world, visit: Dictionary) -> void:
 	var tints: int = session._custom_renderer.tint_updates if custom else 0
 	var scenery: int = session._custom_renderer.static_faces if custom else 0
 	var actors: int = session._custom_renderer.actor_faces if custom else 0
+	var draws: Vector2i = session._custom_renderer.shadow_draws if custom else Vector2i.ZERO
 	var lamp_start: Vector3i = session._custom_renderer.lamp_changes if custom else Vector3i.ZERO
 	var budget = session._native_point_shadow_budget()
 	var shadow_window := 0
@@ -569,6 +570,9 @@ func _walk(world, visit: Dictionary) -> void:
 			walk.tint_updates = session._custom_renderer.tint_updates - tints
 			walk.static_faces = session._custom_renderer.static_faces - scenery
 			walk.actor_faces = session._custom_renderer.actor_faces - actors
+			var added: Vector2i = session._custom_renderer.shadow_draws - draws
+			walk.static_shadow_draws = added.x
+			walk.actor_shadow_draws = added.y
 			var changed: Vector3i = session._custom_renderer.lamp_changes - lamp_start
 			walk.shadow_slots_added = changed.x
 			walk.shadow_positions_changed = changed.y

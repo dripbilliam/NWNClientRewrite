@@ -320,13 +320,15 @@ func _read_timing(receive: Callable) -> void:
 				receive.call_deferred(tag, cpu, roundi(gpu / 1000.0))
 			return
 
-func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array) -> void:
+func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array) -> int:
+	var submissions := 0
 	var draw_list := _rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
 	var previous := -1
 	var skin := RID()
 	var texture := RID()
 	_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
 	for list in lists:
+		submissions += list.size()
 		for batch: Dictionary in list:
 			if previous != batch.stream:
 				previous = batch.stream
@@ -348,6 +350,7 @@ func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Arra
 				_rd.draw_list_bind_index_array(draw_list, mesh[1])
 			_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
 	_rd.draw_list_end()
+	return submissions
 
 func _render(frame: Dictionary) -> String:
 	# Render-thread FIFO preserves submission order. A camera-only update

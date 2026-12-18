@@ -6,6 +6,8 @@ extends RefCounted
 ## desired[id] contains key and object {id, areaId, objectType}, as in LiveWorld.
 
 const READER := "res://tools/custom-renderer/terrain_reader.gdextension"
+const ActorPacket = preload("res://tools/custom-renderer/admitted_actor_packet.gd")
+var packet := ActorPacket.new()
 var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
@@ -90,7 +92,7 @@ func _collect_tiles(terrain: Node, mask: int, seen: Dictionary) -> int:
 	_mask = mask
 	return count
 
-func collect(world, camera: Camera3D) -> Dictionary:
+func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 	verified_tiles = false
 	props.clear()
 	actors.clear()
@@ -119,6 +121,7 @@ func collect(world, camera: Camera3D) -> Dictionary:
 		tiles.clear()
 		_published.clear()
 	var planes := camera.get_frustum()
+	var allowed := {}
 	for id in world.instances:
 		if world.hidden.has(id) or not world.desired.has(id):
 			continue
@@ -150,24 +153,36 @@ func collect(world, camera: Camera3D) -> Dictionary:
 				if actor.get("object_id") != id or actor.get("failure") != "" \
 						or actor.get("installation_complete") != true or actor.get("rigs") == null:
 					continue
-				var first := actors.size()
-				if not _submit_meshes(actor, mask, seen, actors):
-					continue
-				var owner := actor.get_instance_id()
-				_actor_ends.append(actors.size())
-				_actor_ids.append(owner)
-				var outside_camera := _outside_view(owner, first, planes)
-				if id != world.controlled_id and outside_camera:
-					# Retain the admitted pose slots. Only the color pass loses
-					# these draws. A server revocation still removes the slots.
-					for i in range(first, actors.size()):
-						outside[actors[i]] = true
-					counts.outside_view += 1
-					continue
-				counts.actors += 1
-				if world.controlled_id == id:
-					counts.player = true
+				allowed[actor.get_instance_id()] = actor
+	packet.refresh(allowed, poses, mask)
+	for owner: int in allowed:
+		var first := actors.size()
+		var batched := packet.append_actor(owner, actors)
+		if not batched and not _submit_meshes(allowed[owner], mask, seen, actors):
+			continue
+		_actor_ends.append(actors.size())
+		_actor_ids.append(owner)
+		var outside_camera: bool
+		if batched:
+			actor_bounds[owner] = packet.bounds[owner]
+			outside_camera = _culled(packet.bounds[owner], planes)
+		else:
+			outside_camera = _outside_view(owner, first, planes)
+		var player: bool = admitted[owner] == world.controlled_id
+		if not player and outside_camera:
+			# Keep off-camera casters in the admitted pose list.
+			for i in range(first, actors.size()):
+				outside[actors[i]] = true
+			counts.outside_view += 1
+			continue
+		counts.actors += 1
+		if player:
+			counts.player = true
+	counts.batched_parts = packet.finish(actors)
 	return counts
+
+func capture_actors(order: Array[MeshInstance3D], batches: Array[Dictionary]) -> void:
+	packet.capture(actors, _actor_ids, _actor_ends, order, batches)
 
 # Caster batches are rebuilt only after a structural or blend change.
 # Expand this frame's admitted ranges only when a rebuild actually needs
@@ -203,6 +218,9 @@ func _outside_view(owner: int, first: int, planes: Array[Plane]) -> bool:
 		actor_bounds[owner] = bounds
 	if skinned or not rigid:
 		return false
+	return _culled(bounds, planes)
+
+func _culled(bounds: AABB, planes: Array[Plane]) -> bool:
 	var center := bounds.get_center()
 	var half := bounds.size * 0.5
 	for plane in planes:

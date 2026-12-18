@@ -8,6 +8,7 @@ const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 const ParticleCheck = preload("res://tools/custom-renderer/particle_admission_check.gd")
+const PacketCheck = preload("res://tools/custom-renderer/actor_packet_check.gd")
 const Gamma = preload("res://systems/native_render/native_gamma.gd")
 const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
 
@@ -112,7 +113,9 @@ func _run() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
-	error = await _check_output(original)
+	error = PacketCheck.run(root)
+	if error.is_empty():
+		error = await _check_output(original)
 	if error.is_empty():
 		error = await SkinCheck.run(world, renderer, camera)
 	if error.is_empty():
@@ -226,7 +229,7 @@ func _run() -> void:
 		_fail("Material failure did not stop custom rendering safely • " + rejection)
 		return
 	print("Admitted world OK • ", area, " • ", tested.keys(),
-		" • skin pose, tint, culling, split shadows, particle admission, fog, color, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
+		" • rigid actor packet, skin pose, tint, culling, split shadows, particle admission, fog, color, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
 	quit()
 
 func _on_failure(message: String) -> void:

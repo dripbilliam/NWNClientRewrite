@@ -111,6 +111,9 @@ static func _rigid(world, renderer, camera: Camera3D, original: Image, step: flo
 		actor.object_id = 90002 + i
 		var part := MeshInstance3D.new()
 		part.mesh = mesh
+		# Exercise mixed packed and ordinary poses in the same instanced draw.
+		if i != 0:
+			part.material_override = mesh.surface_get_material(0)
 		actor.add_child(part)
 		actor.meshes.append(part)
 		_admit(world, actor, camera.get_camera_transform().translated_local(Vector3((i - 1) * step, 0, -1)))
@@ -120,6 +123,8 @@ static func _rigid(world, renderer, camera: Camera3D, original: Image, step: flo
 	var rebuilds: int = renderer.actor_rebuilds
 	if renderer.counts.draws != base_draws + 1 or renderer.counts.actor_parts != 3:
 		error = "Shared rigid actors did not form one draw"
+	if renderer.counts.get("batched_parts", 0) != 2:
+		error = "The mixed rigid draw did not reuse its two eligible poses"
 	for pixel in [left, center, right]:
 		if initial.get_pixelv(pixel) == original.get_pixelv(pixel):
 			error = "Rigid actor missing at %s" % pixel

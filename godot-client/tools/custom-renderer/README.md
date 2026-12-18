@@ -26,6 +26,14 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 batched rigid poses
+
+The custom extension reads current rigid transforms, verifies the mesh and material IDs, layers, shadow mode, visibility and ancestry, and computes per-actor bounds. It writes into a copy of the current pose layout. The main thread checks the replication ledger and the complete ordered mesh list first. A stale layout requires a fresh inspection of the live nodes. Skinned parts, partial actors and unsupported layouts continue to use the same custom renderer's per-part checks.
+
+Both fixtures compare exact pose and bound bytes for rotated, nonuniformly scaled parts, mesh and material changes, hidden and reparented parts, freed IDs and overlapping destinations. The image fixture mixes two batched actors with one independently inspected actor. It checks movement, clipping, tint and visibility. These checks run with the 3D viewport disabled.
+
+Three more 128-instance runs used the conditions below. Median preparation during the walk changed from 5.967 to 4.823 ms. The walk mean / p95 / p99 were 21.164 / 25.037 / 35.135 ms, including 4.186 ms of render-thread recording and 0.765 ms on the world GPU on average. The complete movement and settling windows recorded 775,170 actor shadow draws and 41,664 scenery shadow draws across 301 frames. The extra draws come primarily from actors. Report suffixes were `c51a1ac8f16649d8848e764655bec397`, `1de6bccc147f4c84bcdf5d04abd25564`, `9ea768e3ba1d4d1e881d03d6fb8a865a`.
+
 ## December 18 live grass
 
 The normal grass system selects the visible bins, updates the wind simulation and supplies the original atlas, character positions, distance fade and light texture. The custom framebuffer uses the same camera without enabling the 3D viewport. It draws the bins in publication order with alpha blending and depth writes before soft particles. It discards bins absent from a new publication and updates only the position buffer for wind changes. Legacy grass lighting remains unsupported.

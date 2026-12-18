@@ -35,6 +35,7 @@ var tint_updates := 0
 var static_faces := 0
 var actor_faces := 0
 var lamp_changes := Vector3i.ZERO
+var shadow_draws := Vector2i.ZERO
 var _poses := PackedFloat32Array()
 
 class Group:
@@ -72,6 +73,8 @@ func _ready() -> void:
 		GDExtensionManager.load_extension(Surfaces.READER)
 	if not ClassDB.class_exists(&"NwnCustomTerrain") or not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot"):
 		_fail("Custom terrain extension is unavailable", _pass)
+	elif not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_actor_packet"):
+		_fail("Custom actor reader is unavailable", _pass)
 
 func _exit_tree() -> void:
 	RenderingServer.frame_pre_draw.disconnect(_submit)
@@ -101,6 +104,7 @@ func _clear() -> void:
 	static_faces = 0
 	actor_faces = 0
 	lamp_changes = Vector3i.ZERO
+	shadow_draws = Vector2i.ZERO
 	_pose_order.clear()
 	_poses.clear()
 	_uploads = {}
@@ -175,7 +179,7 @@ func _submit() -> void:
 		_world_id = world.get_instance_id()
 		_epoch = world.generation
 	var started := Time.get_ticks_usec()
-	counts = _source.collect(world, camera)
+	counts = _source.collect(world, camera, _poses)
 	var updates := {}
 	counts.surfaces = 0
 	counts.draws = 0
@@ -257,8 +261,9 @@ func _submit() -> void:
 	prepare_usec = Time.get_ticks_usec() - started
 	RenderingServer.call_on_render_thread(_pass.draw.bind(frame, _present.bind(_pass), _fail.bind(_pass)))
 
-func _report_faces(scenery: int, movers: int, changes: Vector3i, sender: WorldPass) -> void:
+func _report_faces(scenery: int, movers: int, changes: Vector3i, draws: Vector2i, sender: WorldPass) -> void:
 	if sender == _pass and is_inside_tree():
+		shadow_draws += draws
 		static_faces += scenery
 		actor_faces += movers
 		lamp_changes += changes
@@ -306,7 +311,12 @@ func _visible_batches() -> Array[Dictionary]:
 # groups on the render thread and refresh only the rows animation owns.
 func _animate() -> PackedByteArray:
 	var i := 0
-	for node in _pose_order:
+	var packet := _source.packet
+	for j in (packet.manual_draws.size() if packet.valid else _pose_order.size()):
+		var part := packet.manual_draws[j] if packet.valid else j
+		if packet.valid:
+			i = packet.pose_offsets[part]
+		var node := _pose_order[part]
 		var pose := node.global_transform
 		var b := pose.basis
 		var p := pose.origin
@@ -342,9 +352,12 @@ func _bound_skin(node: MeshInstance3D, palette: PackedFloat32Array) -> void:
 
 func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
 	var animated := index == 2
-	var reuse := cache.materials_match() if index == 0 and _source.verified_tiles else cache.matches(nodes, animated)
+	var packet := _source.packet if animated else null
+	var reuse := cache.materials_match() if index == 0 and _source.verified_tiles else cache.matches(nodes, animated, packet)
 	if reuse:
 		if animated:
+			if packet.valid:
+				_poses = packet.poses
 			var update := {}
 			tint_updates += cache.update_tints(_poses)
 			if cache.mode_changed:
@@ -392,6 +405,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		_poses = poses
 		_pose_order = parts
 		_actor_batches = batches
+		_source.capture_actors(parts, batches)
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
 	if animated:
 		var part := 0

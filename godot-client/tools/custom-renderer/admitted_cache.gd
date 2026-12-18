@@ -53,11 +53,13 @@ var miss := ""
 var modes := PackedInt32Array()
 var mode_changed := false
 
-func matches(nodes: Array[MeshInstance3D], animated := false) -> bool:
+func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> bool:
 	miss = "membership"
 	if not _valid or _parts.size() != nodes.size():
 		return false
-	for i in nodes.size():
+	var partial: bool = packet != null and packet.valid
+	for index in (packet.manual_parts.size() if partial else nodes.size()):
+		var i: int = packet.manual_parts[index] if partial else index
 		var node := nodes[i]
 		var part := _parts[i]
 		if node != part.node:
