@@ -27,6 +27,7 @@ var _prop_dirty: Dictionary[int, bool] = {}
 var _placed: Dictionary[int, int] = {}
 var _creatures: Dictionary[int, bool] = {}
 var _actors: Dictionary[int, Dictionary] = {}
+var _glowing: Dictionary[int, Vector3] = {}
 # PlaceableLights replaces its published plans rather than mutating them.
 var _lights: Dictionary[int, Dictionary] = {}
 
@@ -38,7 +39,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"area_lights", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
-			&"light", &"unlight", &"draw", &"retire", &"shutdown", &"stats"]:
+			&"light", &"unlight", &"highlight", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -127,6 +128,7 @@ func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
 	if _lights.has(id) and _lights[id].dynamic and not _unlight(id): return false
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
+	_glowing.erase(id)
 	_placed.erase(id)
 	return true
 
@@ -152,6 +154,7 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 func _remove_actor(id: int) -> bool:
 	if not _actors.has(id): return true
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)): return false
+	_glowing.erase(id)
 	_actors.erase(id)
 	return true
 
@@ -288,6 +291,43 @@ func _area_lights(world) -> bool:
 			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
 			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z))
 
+func owns_glow(id: int) -> bool:
+	return _glowing.has(id)
+
+func matches_tab(members: Dictionary, roots: int) -> bool:
+	if _glowing.size() != roots: return false
+	for id: int in _glowing:
+		if not members.has(id): return false
+	return true
+
+func _sync_highlights(world, registry, camera: Camera3D) -> bool:
+	var selection = registry.native_highlight if is_instance_valid(registry) else null
+	var active: bool = is_instance_valid(selection) and not selection.closed and selection.camera != null \
+			and selection.camera.get_ref() == camera and selection.glow_enabled and selection.style == "glow"
+	if _glowing.is_empty() and (not active or selection.scene_glow_members().is_empty()): return true
+	var wanted: Dictionary[int, Vector3] = {}
+	if active:
+		for id: int in selection.scene_glow_members():
+			var owner: Node3D = world.instances.get(id)
+			if not _admitted(world, id, owner) or registry.native_owners.get(id) != owner \
+					or not registry.target_reveal_admitted(id, owner):
+				continue
+			if not owns_prop(id, owner) and (not _actors.has(id) or _actors[id].owner != owner.get_instance_id()):
+				continue
+			var colour: Variant = selection.scene_glow_colour(id, owner)
+			if colour is Vector3 and colour.is_finite(): wanted[id] = colour
+	for id in _glowing:
+		if wanted.has(id): continue
+		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 0, 0.0, 0.0, 0.0)):
+			return false
+	for id in wanted:
+		var rgb: Vector3 = wanted[id]
+		if _glowing.has(id) and _glowing[id] == rgb: continue
+		if not _accept(ClassDB.class_call_static(BACKEND, &"highlight", _generation, id, 1, rgb.x, rgb.y, rgb.z)):
+			return false
+	_glowing = wanted
+	return true
+
 func _unlight(id: int) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"unlight", _generation, id)): return false
 	_lights.erase(id)
@@ -347,6 +387,7 @@ func retire(owner: Node = null) -> void:
 	for id in _lights.keys():
 		if not _unlight(id): break
 	_lights.clear()
+	_glowing.clear()
 	_generation = -1
 	_frames = 0
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
@@ -401,6 +442,7 @@ func _process(delta: float) -> void:
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
+	if not _sync_highlights(world, session.registry, camera): return
 	var focus: Variant = world.shadow_focus().get("position")
 	if not focus is Vector3 or not focus.is_finite():
 		if session.gameplay_presentation_allowed():

@@ -277,6 +277,7 @@ internal sealed partial class LiveArea
     {
         if (!_actors.Remove(id, out var body))
             throw new InvalidDataException($"Removal for missing Alloy actor {id}.");
+        DbScene.RemoveHighlight(Scene, body.Root);
         FreeBody(body);
     }
 

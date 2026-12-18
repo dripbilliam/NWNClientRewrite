@@ -209,6 +209,19 @@ func model_color(model: int,id: int) -> Variant:
 	var state: Variant=_state(id,0 if entry.get("effect_scene",false) else model)
 	if state==null or state.closed:return null
 	return state.scene_glow_rgb if entry.get("primary_scene",false) else state.selected_vector
+# Renderer-independent scene selection. Resolve the original model colour
+# and lifetime before either renderer builds its own highlight geometry.
+func scene_glow_members() -> Dictionary:
+	return _glow_members
+
+func scene_glow_colour(id: int, owner: Node3D) -> Variant:
+	if closed or not glow_enabled or style != "glow" or not _glow_members.has(id) or _owner(id) != owner:
+		return null
+	var entry: Dictionary = entries[id]
+	if _tab_hidden_latches.has(id) and not entry.hover and not entry.get("effect_scene",false):
+		return null
+	return model_color(0, id)
+
 func note_tab_edge(held: bool) -> void:
 	_tab_pressed_at=Timing.begin() if held else 0
 	_tab_released_at=0 if held or tab_members.is_empty() else Timing.begin()

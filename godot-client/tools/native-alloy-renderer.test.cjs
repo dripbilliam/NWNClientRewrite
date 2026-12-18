@@ -75,10 +75,11 @@ function completeCheck(){
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),interaction:{picked:42,examined:42,resident:true},trigger:37,
+    highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
     walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
-  final:{particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
+  final:{glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -131,6 +132,22 @@ test('a picked Alloy object must be examined before traveling on the same connec
  for(const fault of [{area_id:first.area_id},{connection:3},{generation:1},{retired:0},{tiles:99},
   {props:79,published:79},{player:false},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
+});
+
+test('hover must match the examined object, Tab must draw multiple highlights and all glow must retire',()=>{
+ const {highlights}=completeCheck().visits[0];
+ const {hover,tab}=highlights;
+ for(const fault of [null,{picked:43},{cleared:false},{hover:null},{hover:{...hover,roots:2}},{hover:{...hover,quads:0}},
+  {hover:{...hover,resident:false}},{tab:null},{tab:{...tab,roots:1}},{tab:{...tab,quads:1.5}},{tab:{...tab,resident:false}}]){
+  const check=completeCheck();
+  check.visits[0].highlights=fault&&{...highlights,...fault};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const fault of [null,{roots:1},{quads:1},{resident:true}]){
+  const check=completeCheck();
+  check.final.glow=fault&&{...check.final.glow,...fault};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
 });
 
 test('Alloy timings require the full camera sweep and the server-confirmed busy walk',()=>{

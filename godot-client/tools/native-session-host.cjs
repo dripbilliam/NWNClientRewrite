@@ -446,6 +446,10 @@ async function finish(reason){
    const first=visits?.[0],interaction=first?.interaction,travel=first?.travel;
    const examined=interaction?.resident===true&&Number.isSafeInteger(interaction.picked)&&interaction.picked>0&&
     interaction.picked===interaction.examined;
+   const highlights=first?.highlights,hover=highlights?.hover,tab=highlights?.tab;
+   const highlighted=highlights?.cleared===true&&highlights.picked===interaction?.picked&&
+    hover?.roots===1&&hover.resident===true&&Number.isSafeInteger(hover.quads)&&hover.quads>0&&
+    tab?.resident===true&&Number.isSafeInteger(tab.roots)&&tab.roots>=2&&Number.isSafeInteger(tab.quads)&&tab.quads>=2;
    const traveled=Number.isSafeInteger(first?.trigger)&&first.trigger>0&&rendered(travel,1)&&
     travel.connection===first.connection&&travel.generation>first.generation&&travel.area_id!==first.area_id;
    const timings=phase=>{
@@ -462,9 +466,10 @@ async function finish(reason){
    const timed=['idle','walk','orbit','busy'].every(k=>timings(first?.[k]))&&
     first.idle.frames===120&&first.orbit.frames===120&&swept(first.orbit)&&swept(first.busy)&&
     first.busy.frames>=15&&[first.busy.server_distance,first.busy.display_distance].every(d=>d>=2.75&&d<3.5);
-   const complete=walked&&examined&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const complete=walked&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
-    last?.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
+    last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
+    last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
     last.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
     last.props===0&&last.propParts===0&&last.placeableLights===0&&last.shadows?.boundMaps===0&&last.shadows.cascades===0&&last.faults===0;

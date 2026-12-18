@@ -34,6 +34,9 @@ var _shadow_samples := 0
 var _target := -1
 var _target_owner: Node3D
 var _examines := 0
+var _glow_frames := 0
+var _pointer_block: Callable
+var _checking_glow := false
 var _traveling := false
 var _phases: Phases
 var _walk_started := false
@@ -61,7 +64,16 @@ func _record() -> void:
 		file.store_string(JSON.stringify(result))
 		file.close()
 
+func _restore_input() -> void:
+	if not _checking_glow: return
+	_checking_glow = false
+	if is_instance_valid(session.world_input):
+		if is_instance_valid(session.world_input.key_bindings):
+			session.world_input.key_bindings.clear_highlight()
+		session.world_input.extra_pointer_block = _pointer_block
+
 func _fail(reason: String) -> void:
+	_restore_input()
 	set_process(false)
 	result.failure = reason
 	_record()
@@ -349,7 +361,7 @@ func _process(_delta: float) -> void:
 			result.visits[0].busy = busy
 			_phases = null
 			_advance("pick", 15)
-		"pick", "examine", "examine visible":
+		"pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
 			var world = session.world
 			if session.session_connection != previous_connection or not is_instance_valid(world) \
 					or world.get_instance_id() != _world_id or world.retiring or world.closed:
@@ -365,6 +377,56 @@ func _process(_delta: float) -> void:
 				_fail("The picked placeable is missing or changed owners in Alloy")
 				return
 			if step == "pick":
+				var input = session.world_input
+				if not is_instance_valid(input) or not is_instance_valid(input.key_bindings) or input.tab:
+					_fail("Expected world input with Tab released")
+					return
+				_pointer_block = input.extra_pointer_block
+				_checking_glow = true
+				input.extra_pointer_block = func(_point): return true
+				result.visits[0].highlights = {"picked": _target}
+				_glow_frames = 0
+				_ready_at = Time.get_ticks_msec()
+				_advance("hover", 10)
+				return
+			if _checking_glow:
+				var registry = session.registry
+				var selection = registry.native_highlight
+				if not is_instance_valid(selection) or not selection.glow_enabled or selection.style != "glow":
+					_fail("Expected the normal DensePerf selection glow")
+					return
+				var keys = session.world_input.key_bindings
+				var glow: Dictionary = renderer.stats().glow
+				var evidence: Dictionary = result.visits[0].highlights
+				if step == "hover" or step == "tab":
+					var tab := step == "tab"
+					if not tab: registry.mark([_target], _target, false)
+					var valid: bool = glow.resident and glow.quads > 0
+					if tab:
+						valid = valid and glow.roots >= 2 and renderer.matches_tab(selection.tab_members, int(glow.roots)) \
+								and keys.highlight_policy.refresh > 0 and selection.hovered == -1
+					else:
+						valid = valid and glow.roots == 1 and renderer.owns_glow(_target) and selection.hovered == _target
+					_glow_frames = _glow_frames + 1 if valid else 0
+					if _glow_frames < 6 or Time.get_ticks_msec() - _ready_at < 1250: return
+					evidence[step] = glow
+					_glow_frames = 0
+					if tab:
+						keys.apply_highlight(keys.highlight_policy.key(false, Time.get_ticks_msec(), keys.TooltipPreferences.doubletap_ms))
+					_advance("clear " + step, 10)
+					return
+				if step == "clear hover": registry.mark([], -1, false)
+				var clear: bool = glow.roots == 0 and glow.quads == 0 and selection.hovered == -1 and selection.tab_members.is_empty()
+				_glow_frames = _glow_frames + 1 if clear else 0
+				if _glow_frames < 3: return
+				if step == "clear hover":
+					_glow_frames = 0
+					_ready_at = Time.get_ticks_msec()
+					_advance("tab", 10)
+					keys.apply_highlight(keys.highlight_policy.key(true, Time.get_ticks_msec(), keys.TooltipPreferences.doubletap_ms))
+					return
+				evidence.cleared = true
+				_restore_input()
 				_examines = int(ui.stats.examines)
 				_advance("examine", 15)
 				session.hud.inspect_entity(_target)

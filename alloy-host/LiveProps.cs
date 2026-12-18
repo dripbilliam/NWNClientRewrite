@@ -131,6 +131,7 @@ internal sealed partial class LiveArea
     {
         if (!_props.Remove(id, out var obj) || !SceneDb.Objects.Valid(obj))
             throw new InvalidDataException($"Removal for missing Alloy object {id}.");
+        DbScene.RemoveHighlight(Scene, obj);
         FreeProp(obj);
     }
 

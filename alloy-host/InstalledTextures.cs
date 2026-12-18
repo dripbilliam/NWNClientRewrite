@@ -15,6 +15,13 @@ internal static unsafe partial class TexRegistry
     internal static int InstalledCount => InstalledRefs.Count;
     internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
 
+    internal static string LoadGlow(KeyBif resources)
+    {
+        const string name = "fxpa_dot02";
+        LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [name] = false }, TexKind.Auto);
+        return name;
+    }
+
     internal static int LoadPreview(NWNAnalog.AlloyHost.InstalledScene scene)
     {
         InstalledPalettes.Load(scene.Resources);

@@ -37,6 +37,7 @@ struct Client {
  int (*actor_pose)(int, int64_t, double, double, double, double);
  int (*remove_actor)(int, int64_t);
  int (*play)(int, int64_t, const char*, int, double);
+ int (*highlight)(int, int64_t, int, double, double, double);
  int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double, double, int64_t);
  int (*retire)();
  int (*shutdown)();
@@ -114,6 +115,7 @@ void bind_client() {
  bind("ActorPose", api.actor_pose);
  bind("RemoveActor", api.remove_actor);
  bind("Play", api.play);
+ bind("Highlight", api.highlight);
  bind("Draw", api.draw);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -166,7 +168,7 @@ struct Text {
 };
 
 enum class Op { Start, BeginArea, AreaLights, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Draw, Retire, Shutdown, Stats };
+                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Highlight, Draw, Retire, Shutdown, Stats };
 constexpr uint32_t MaxArgs = 16;
 struct Method {
  Op op;
@@ -193,6 +195,7 @@ Method methods[] = {
  {Op::ActorPose, "actor_pose", "iuffff", {"generation", "id", "x", "y", "z", "yaw"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::Play, "play", "iusif", {"generation", "id", "clip", "loop", "speed"}},
+ {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
  {Op::Draw, "draw", "iifffffffffffu", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
                                       "fovy", "focus_x", "focus_y", "focus_z", "delta", "controlled_id"}},
  {Op::Retire, "retire", "", {}},
@@ -280,6 +283,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
   case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4]); break;
+  case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11], numbers[12], id);

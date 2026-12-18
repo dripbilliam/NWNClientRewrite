@@ -73,7 +73,7 @@ public static unsafe partial class LiveClient
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
                 plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
                 playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(),
-                lighting = area?.LightStats(), particles = EmitterSim.HostStats,
+                lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
                 timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,
@@ -131,6 +131,7 @@ public static unsafe partial class LiveClient
             _frames = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(_resources!, generation, width, height, transition);
+            HostGlow.Begin(_area.Scene, _resources!);
             _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
             return 0;
@@ -180,6 +181,7 @@ public static unsafe partial class LiveClient
             area.ControlledId = checked((uint)controlled);
             area.PrepareProps();
             area.Animate((float)delta);
+            HostGlow.Advance((float)delta);
             timing?.Camera();
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
                            new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
@@ -221,8 +223,12 @@ public static unsafe partial class LiveClient
             try { CasterPass.HostShadows.ReleaseArea(); }
             finally
             {
-                try { EmitterSim.HostReset(); }
-                finally { _area.Dispose(); }
+                try { HostGlow.End(_area.Scene); }
+                finally
+                {
+                    try { EmitterSim.HostReset(); }
+                    finally { _area.Dispose(); }
+                }
             }
         }
         finally
