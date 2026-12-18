@@ -4,9 +4,11 @@ extends SceneTree
 ## --area=dense_a [--module=...] loads all tile placements instead. Drag to orbit.
 ## --check compares grouped and individual draws. --png=... saves the first frame.
 ## --bench=grouped or --bench=individual follows the checks with two timed views.
-## --client or --bench=client uses the gameplay client's unshadowed AreaStream.
+## --client or --bench=client uses the gameplay client's AreaStream.
 ## --sun=cached keeps terrain depth across camera changes. --sun=redraw is the control.
 ## --points=cached or --points=redraw uses four test lamps. Right drag moves one.
+## --points=client uses the same layout with four shadowed Godot OmniLight3Ds.
+## --gpu-shadows culls static point shadow casters on the GPU and draws by bitmap.
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
@@ -14,6 +16,7 @@ const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Geometry = preload("res://tools/custom-renderer/tile_geometry.gd")
 const TerrainSun = preload("res://tools/custom-renderer/terrain_sun.gd")
 const TerrainPoints = preload("res://tools/custom-renderer/terrain_points.gd")
+const GPUShadows = preload("res://tools/custom-renderer/gpu_point_shadows.gd")
 const ClientTerrain = preload("res://tools/custom-renderer/client_terrain.gd")
 const SIZE := Vector2i(960, 720)
 const CLEAR := Color(0.025, 0.04, 0.075, 1.0)
@@ -135,6 +138,7 @@ var sun: TerrainSun
 var sun_angle := 0.0
 var redraw_sun := false
 var points: TerrainPoints
+var gpu_shadows: GPUShadows
 var redraw_points := false
 var lamp_offset := 0.0
 var client: ClientTerrain
@@ -156,18 +160,23 @@ func _load_tile() -> void:
 			_fail("Expected --sun=off, --sun=cached or --sun=redraw")
 			return
 	if options.get("points", "off") != "off":
-		if options.points not in ["cached", "redraw"] or sun != null:
-			_fail("Choose --points=cached or --points=redraw with sun shadows off")
+		if options.points not in ["cached", "redraw", "client"] or sun != null:
+			_fail("Choose --points=cached, --points=redraw or --points=client with sun shadows off")
 			return
 		points = TerrainPoints.new()
 		redraw_points = options.points == "redraw"
-	if options.has("client") or options.get("bench") == "client":
-		if not options.has("area") or sun != null or points != null or options.get("bench", "client") != "client":
-			_fail("Client comparison needs --area, shadows off and optionally --bench=client")
+	if options.has("client") or options.get("bench") == "client" or options.get("points") == "client":
+		if not options.has("area") or sun != null or options.get("points", "off") not in ["off", "client"] or options.get("bench", "client") != "client":
+			_fail("Client comparison needs --area and optionally --points=client and --bench=client")
 			return
 		client = ClientTerrain.new()
 		root.add_child(client)
 	root.title = ("Client • " if client != null else "Custom • ") + str(options.get("area", tile))
+	if options.has("gpu-shadows"):
+		if points == null or client != null:
+			_fail("--gpu-shadows requires --points=cached or --points=redraw")
+			return
+		gpu_shadows = GPUShadows.new()
 	root.size = SIZE
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -258,7 +267,9 @@ func _prepared(id: int, bundle: Dictionary) -> void:
 		_start_client.call_deferred(individual, triangles)
 
 func _start_client(expected_surfaces: int, expected_triangles: int) -> void:
-	var error := await client.load_terrain(catalog, options.area, pool, tile_count, CLEAR, TerrainSun.INITIAL_DIRECTION)
+	if points != null:
+		points.place_lamps(world_bounds)
+	var error := await client.load_terrain(catalog, options.area, pool, tile_count, CLEAR, TerrainSun.INITIAL_DIRECTION, points)
 	if not error.is_empty():
 		_fail(error)
 		return
@@ -409,7 +420,13 @@ func _draw_tile() -> void:
 		if not _upload_model(models[name], instances[name], shader, layout):
 			_fail.call_deferred("Geometry upload failed for " + str(name))
 			return
+	if gpu_shadows != null and not gpu_shadows.setup(rd, _own, _shader, points, models, instances, bindings):
+		_fail.call_deferred("Could not prepare GPU point shadow geometry or pipeline")
+		return
 	_render(_camera())
+	if gpu_shadows != null and (options.has("check") or options.has("bench")) and not gpu_shadows.verify_initial_draws():
+		_fail.call_deferred("Invalid initial GPU indirect commands")
+		return
 	_present.call_deferred(color)
 
 func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: int) -> bool:
@@ -472,7 +489,11 @@ func _render(camera: PackedByteArray, grouped: bool = true, refresh := false, st
 		camera.encode_float(56, strength)
 		camera.append_array(sun.light_rows)
 	if points != null:
-		points.update_depth(_draw_depth, redraw_points or refresh)
+		# A forced refresh always uses the complete, unculled indexed reference.
+		if gpu_shadows != null and not refresh:
+			gpu_shadows.update(points, redraw_points)
+		else:
+			points.update_depth(_draw_depth, redraw_points or refresh)
 		camera.encode_float(56, strength)
 		camera.append_array(points.light_rows)
 	var draw := rd.draw_list_begin(framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray([CLEAR]), 1.0)
@@ -505,7 +526,7 @@ func _orbit(event: InputEvent) -> void:
 		pitch = clampf(pitch + event.relative.y * 0.005, -0.84, 0.56)
 	elif points != null and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		lamp_offset += event.relative.x * 0.05
-		RenderingServer.call_on_render_thread(points.move_first.bind(lamp_offset))
+		_move_lamp(lamp_offset)
 	elif sun != null and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		sun_angle -= event.relative.x * 0.008
 		_set_sun(sun_angle)
@@ -514,6 +535,12 @@ func _orbit(event: InputEvent) -> void:
 	else:
 		return
 	_draw_view(yaw, true)
+
+func _move_lamp(offset: float) -> void:
+	if client != null:
+		client.lamps[0].position = points.first_origin + Vector3.RIGHT * offset
+	else:
+		RenderingServer.call_on_render_thread(points.move_first.bind(offset))
 
 func _set_sun(angle: float) -> void:
 	var direction := TerrainSun.INITIAL_DIRECTION.rotated(Vector3.UP, angle)
@@ -624,38 +651,77 @@ func _present(color: RID) -> void:
 		return
 	quit()
 
+func _check_shadow_contributions(original: PackedByteArray) -> bool:
+	for i in TerrainPoints.COUNT:
+		if client != null:
+			var lamp := client.lamps[i]
+			if not lamp.is_visible_in_tree() or not lamp.shadow_enabled or lamp.global_position != points.positions[i] or not is_equal_approx(lamp.omni_range, points.radius):
+				_fail("Client lamp configuration mismatch")
+				return false
+			lamp.shadow_enabled = false
+		else:
+			var rows := _camera()
+			rows.encode_float(60, i + 1)
+			RenderingServer.call_on_render_thread(_render.bind(rows))
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var unshadowed := root.get_texture().get_image()
+		if unshadowed == null or unshadowed.get_data() == original:
+			_fail("No visible shadow from lamp %d" % i)
+			return false
+		if client != null:
+			client.lamps[i].shadow_enabled = true
+		var restored := await _capture(0.0, true)
+		if restored.get_data() != original:
+			_fail("Restoring lamp %d shadows changed the image" % i)
+			return false
+	return true
+
 func _check_points(original: PackedByteArray, turned: Image) -> bool:
 	var faces := TerrainPoints.COUNT * TerrainPoints.FACES
 	var camera_faces := points.faces_drawn
-	if camera_faces != faces * (5 if redraw_points else 1):
+	if client == null and camera_faces != faces * (5 if redraw_points else 1):
 		_fail("Unexpected point depth pass count while orbiting")
 		return false
-	var fresh := await _capture(0.7, true, true)
-	if fresh.get_data() != turned.get_data():
-		_fail("Fresh point shadows differ after orbit")
-		return false
-	var unshadowed := await _capture(0.0, true, false, 0.0)
-	if unshadowed.get_data() == original:
-		_fail("Point shadows made no visible difference")
+	if client == null:
+		var fresh := await _capture(0.7, true, true)
+		if fresh.get_data() != turned.get_data():
+			_fail("Fresh point shadows differ after orbit")
+			return false
+	if not await _check_shadow_contributions(original):
 		return false
 	var before_move := points.faces_drawn
-	RenderingServer.call_on_render_thread(points.move_first.bind(5.0))
+	_move_lamp(5.0)
 	var moved := await _capture(0.0, true)
 	var moved_faces := points.faces_drawn - before_move
-	if moved.get_data() == original or moved_faces != (faces if redraw_points else TerrainPoints.FACES):
+	if moved.get_data() == original or (client == null and moved_faces != (faces if redraw_points else TerrainPoints.FACES)):
 		_fail("Moving the first light did not update the expected depth faces")
 		return false
-	var rebuilt := await _capture(0.0, true, true)
-	if moved.get_data() != rebuilt.get_data():
-		_fail("Selective point light refresh differs from a full rebuild")
-		return false
-	RenderingServer.call_on_render_thread(points.move_first.bind(0.0))
+	if client == null:
+		var rebuilt := await _capture(0.0, true, true)
+		if moved.get_data() != rebuilt.get_data():
+			_fail("Selective point light refresh differs from a full rebuild")
+			return false
+	_move_lamp(0.0)
 	var reset := await _capture(0.0, true)
 	if reset.get_data() != original:
 		_fail("Point light return did not restore the image")
 		return false
-	print("Points OK • %d lamps • %d camera faces including initial draw • %d after moving one • fresh maps matched" % [
-		TerrainPoints.COUNT, camera_faces, moved_faces])
+	if gpu_shadows != null:
+		# Cross both sides of the scene and empty all faces of the first lamp.
+		for distance in [-5.0, world_bounds.size.x + points.radius, 0.0]:
+			_move_lamp(distance)
+			var filtered := await _capture(0.0, true)
+			var complete := await _capture(0.0, true, true)
+			if filtered.get_data() != complete.get_data():
+				_fail("Indirect shadow geometry differs at lamp offset " + str(distance))
+				return false
+		print("GPU shadows OK • moved and empty faces match unculled reference")
+	if client != null:
+		print("Points OK • 4 client lamps • each shadow visible • lamp movement and return matched")
+	else:
+		print("Points OK • %d lamps • each shadow visible • %d camera faces including initial draw • %d after moving one • fresh maps matched" % [
+			TerrainPoints.COUNT, camera_faces, moved_faces])
 	return true
 
 func _benchmark(grouped: bool) -> void:
@@ -666,11 +732,19 @@ func _benchmark(grouped: bool) -> void:
 	var results := {}
 	var start_redraws := sun.redraws if sun != null else 0
 	var start_faces := points.faces_drawn if points != null else 0
-	for phase in ["idle", "orbit"]:
+	var start_submissions := gpu_shadows.submissions if gpu_shadows != null else 0
+	var phases := ["idle", "orbit"]
+	if points != null:
+		phases.append("lamp")
+	for phase in phases:
 		var intervals := PackedFloat64Array()
 		var previous := Time.get_ticks_usec()
 		for frame in range(-WARMUP, COUNT):
 			var angle := TAU * frame / COUNT if phase == "orbit" else 0.0
+			if phase == "lamp":
+				# One cycle from zero to +5, then -5 and back. Every frame moves.
+				var t := fposmod(float(frame) / COUNT + 0.25, 1.0)
+				_move_lamp(5.0 * (1.0 - 4.0 * absf(t - 0.5)))
 			_draw_view(angle, grouped)
 			await RenderingServer.frame_post_draw
 			var now := Time.get_ticks_usec()
@@ -688,11 +762,21 @@ func _benchmark(grouped: bool) -> void:
 		_fail("Unexpected terrain shadow pass count")
 		return
 	var point_faces := points.faces_drawn - start_faces if points != null else 0
-	if point_faces != (2 * (COUNT + WARMUP) * TerrainPoints.COUNT * TerrainPoints.FACES if redraw_points else 0):
+	var expected_faces := 0
+	if points != null and client == null:
+		expected_faces = (COUNT + WARMUP) * TerrainPoints.FACES
+		if redraw_points:
+			expected_faces *= phases.size() * TerrainPoints.COUNT
+	if point_faces != expected_faces:
 		_fail("Unexpected point shadow pass count")
 		return
+	var indirect_draws := gpu_shadows.submissions - start_submissions if gpu_shadows != null else 0
+	if gpu_shadows != null and indirect_draws != point_faces * gpu_shadows.samplers.size():
+		_fail("Unexpected indirect draw count")
+		return
 	print("TERRAIN_BENCH ", JSON.stringify({"mode": options.bench, "name":options.get("area", tile),
-		"points":options.get("points","off"), "point_faces_with_warmup":point_faces,
+		"gpu_shadows":gpu_shadows != null, "indirect_draws_with_warmup":indirect_draws,
+		"points":options.get("points","off"), "point_faces_with_warmup":point_faces if client == null else null,
 		"sun":options.get("sun","off"), "sun_passes_with_warmup":redraws,
 		"tiles":tile_count, "models":models.size(), "window":[root.size.x, root.size.y],
 		"warmup": WARMUP, "samples": COUNT, "frame_post_draw_ms": results}))

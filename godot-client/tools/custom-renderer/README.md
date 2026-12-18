@@ -110,3 +110,38 @@ On December 18, 2026 six runs used the same graveyard, hardware, resolution and 
 | Cached | 0 | 1.571 | 2.743 | 3.085 | 1.505 | 2.888 | 3.231 |
 
 These timings compare two custom passes with stationary lights. Moving the first lamp was a separate image check. The reference forces a full rebuild even when nothing changes. Godot may reuse its own shadow maps, so this difference cannot establish a speedup over the client. Animated casters, combined sun and point shadows, live light admission, and gameplay integration remain outside this preview.
+
+## Moving lamp and GPU shadow culling
+
+Point benchmarks now include a third phase. The first lamp travels from its original X position to +5 units, then −5 units and back over 300 measured frames. The camera stays fixed during this phase. The two earlier phases still use stationary lights. The earlier table excludes this new phase.
+
+`--points=client` loads the same terrain through the client's AreaStream and adds four shadowed OmniLight3D nodes in cube mode. The positions, ranges, terrain, camera, viewport and path match the custom preview. The client uses its own materials, attenuation, shadow atlas, filtering and bias. Its illumination looks warmer and brighter in places. Each run disables and restores each shadow individually to verify all four contribute to the image. Both renderers are offline previews with static terrain.
+
+`--gpu-shadows` is opt-in. A compute shader tests each static caster's world bounds against the six 90° views of each dirty lamp, keeping boxes that straddle face boundaries. It appends triangle corners to separate ranges per bitmap and face, then the depth pass issues indirect draws. The original indexed path provides the unculled reference. Only the preflight check reads the indirect commands back. The expanded geometry costs 48 bytes per caster corner, plus 4 bytes per corner per face for visible indices and 48 bytes per placed surface for bounds and ranges. This prototype rejects empty caster sets, more than 1,000,000 corners or more than 65,535 placed caster surfaces.
+
+To reproduce the December 18 trials, run from the repository root with the original Chapter 1 archive installed. Each run uses a fresh secondary-monitor window. The launcher stops if the display is unavailable.
+
+```powershell
+$preview = '.\godot-client\tools\custom-renderer\run.ps1'
+$area = @('--module=Z:/FullDecomp/NwnRootInstall/data/nwm/Chapter1.nwm', '--area=graveyard')
+$modes = @{
+    client = @('--points=client', '--bench=client')
+    cached = @('--points=cached', '--bench=grouped')
+    gpu = @('--points=cached', '--bench=grouped', '--gpu-shadows')
+}
+foreach ($mode in @('gpu','client','cached','client','cached','gpu','cached','gpu','client')) {
+    & $preview -Options ($area + $modes[$mode])
+}
+```
+
+The graveyard has 440 placed caster surfaces. On the first frame, the GPU submitted 20,522 of 201,192 possible shadow triangles across the 24 views, with 21 indirect commands per face. Both cached paths refreshed 2,160 faces during the moving phase including warmup. The two custom paths produced identical initial PNG hashes across all six custom runs. The GPU checks also matched the unculled reference after camera rotation, lamp movement in both directions and moving one lamp beyond the terrain.
+
+The table gives the median of each statistic across three processes per path on the RTX 5070 Ti. All columns are milliseconds between consecutive post-draw callbacks with 60 warmup and 300 measured frames per phase. The last column is the median of each run's moving mean minus its own idle mean.
+
+| Path | Idle mean | p95 | p99 | Orbit mean | p95 | p99 | Lamp mean | p95 | p99 | Lamp − idle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Godot client | 1.881 | 3.044 | 3.147 | 1.909 | 2.818 | 3.285 | 1.995 | 2.965 | 3.252 | 0.166 |
+| Custom cached | 1.665 | 3.281 | 3.507 | 1.673 | 3.090 | 3.539 | 2.167 | 2.970 | 3.186 | 0.502 |
+| Custom cached + GPU | 1.662 | 3.019 | 3.468 | 1.637 | 3.087 | 3.391 | 1.701 | 3.058 | 3.377 | 0.047 |
+
+GPU culling reduced the custom moving-lamp mean by about 0.47 ms. The GPU path's moving p99 exceeded both controls, and individual runs varied. Keep the indexed fallback. These observations do not identify GPU execution time or the cause of the full client's movement slowdown.

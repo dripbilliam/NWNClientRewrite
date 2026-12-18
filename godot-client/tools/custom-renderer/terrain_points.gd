@@ -56,7 +56,9 @@ vec3 point_lighting() {
         if (facing <= 0.0) continue;
         float visible = shadow_visibility(i, v, radius, facing);
         float attenuation = 1.0 - d / radius;
-        float amount = facing * attenuation * attenuation * mix(1.0, visible, camera.material.z);
+        // Checks can disable one shadow without removing its light.
+        float strength = camera.material.w == float(i + 1) ? 0.0 : camera.material.z;
+        float amount = facing * attenuation * attenuation * mix(1.0, visible, strength);
         total += amount * vec3(2.35, 1.57, 0.83);
     }
     return total;
@@ -70,7 +72,9 @@ var faces_drawn := 0
 var light_rows := PackedByteArray()
 var first_origin: Vector3
 
-func setup(rd: RenderingDevice, own: Callable, shader: RID, depth_shader: RID, layout: int, bounds: AABB) -> bool:
+func place_lamps(bounds: AABB) -> void:
+	positions.clear()
+	dirty = (1 << COUNT) - 1
 	var extent := minf(bounds.size.x, bounds.size.z)
 	radius = clampf(0.27 * extent, 6.0, 26.0)
 	for offset: Vector2 in OFFSETS:
@@ -81,6 +85,9 @@ func setup(rd: RenderingDevice, own: Callable, shader: RID, depth_shader: RID, l
 		positions.append(p)
 	first_origin = positions[0]
 	_pack()
+
+func setup(rd: RenderingDevice, own: Callable, shader: RID, depth_shader: RID, layout: int, bounds: AABB) -> bool:
+	place_lamps(bounds)
 	return target.setup(rd, own, shader, depth_shader, layout, RESOLUTION, COUNT * FACES)
 
 func _pack() -> void:

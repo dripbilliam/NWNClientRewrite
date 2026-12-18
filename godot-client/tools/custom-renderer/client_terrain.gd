@@ -2,13 +2,15 @@ extends Node3D
 ## Isolated client terrain control. Keep the live stream's default materials and
 ## match the custom pass's framing without enabling gameplay or networking.
 const AreaStream = preload("res://systems/native_render/area_stream.gd")
+const TerrainPoints = preload("res://tools/custom-renderer/terrain_points.gd")
 
 var stream := AreaStream.new()
 var camera := Camera3D.new()
 var surfaces := 0
 var triangles := 0
+var lamps: Array[OmniLight3D] = []
 
-func load_terrain(catalog, area: String, pool, tile_count: int, background: Color, to_sun: Vector3) -> String:
+func load_terrain(catalog, area: String, pool, tile_count: int, background: Color, to_sun: Vector3, points: TerrainPoints) -> String:
 	stream.use_terrain_batches = false
 	stream.native_tile_order = true
 	add_child(stream)
@@ -22,7 +24,7 @@ func load_terrain(catalog, area: String, pool, tile_count: int, background: Colo
 	var state: Dictionary = stream.snapshot()
 	if not state.success or state.rendered_tiles != tile_count or state.failed_tiles != 0 or stream.instances.size() != tile_count:
 		return "Incomplete client terrain (%d of %d tiles, %d failed)" % [state.rendered_tiles, tile_count, state.failed_tiles]
-	# The custom preview has a single sun and no tile lights.
+	# Both paths use the test lights in place of the tile's authored lights.
 	for authored_light in stream.find_children("*", "Light3D", true, false):
 		authored_light.visible = false
 	for node: MeshInstance3D in stream.find_children("*", "MeshInstance3D", true, false):
@@ -49,6 +51,20 @@ func load_terrain(catalog, area: String, pool, tile_count: int, background: Colo
 	light.light_energy = 0.75
 	add_child(light)
 	light.look_at(-to_sun, Vector3.UP)
+	if points != null:
+		# Approximate the darker ambient and directional fill in the point pass.
+		env.ambient_light_energy *= 0.15
+		light.light_energy *= 0.15
+		for p in points.positions:
+			var lamp := OmniLight3D.new()
+			lamp.position = p
+			lamp.omni_range = points.radius
+			lamp.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+			lamp.shadow_enabled = true
+			lamp.light_color = Color(1.0, 0.75, 0.5)
+			lamp.light_energy = 12.0
+			add_child(lamp)
+			lamps.append(lamp)
 	return ""
 
 func set_view(rows: PackedByteArray, center: Vector3) -> void:
