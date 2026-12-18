@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { compareLive } = require('./compare_live.cjs');
+const { compareLive, compareAlloy } = require('./compare_live.cjs');
 
 function phase(rows, alloy) {
   const frames = rows.length;
@@ -30,6 +30,22 @@ function fixtures(g = [[128, 0, 12000], [128, 8, 10500]], a = g) {
   return [{ success: true, nativeExit: 0, sourceUnchanged: true, denseRendererCheck: { ...ok, custom: false, visits: [visit] } },
     { success: true, nativeExit: 0, sourceUnchanged: true, alloyRenderer: true, alloyLiveCheck: { ...ok, visits: [other] } }];
 }
+
+test('before and after use Alloy validation on both sides and keep different cohorts separate', () => {
+  const [godot, before] = fixtures([[128, 10, 19000]], [[128, 10, 20000], [128, 15, 21000]]);
+  const after = fixtures([[128, 10, 19000]], [[128, 15, 16500], [129, 10, 15000]])[1];
+  const { phases } = compareAlloy(before, after);
+  for (const p of Object.values(phases)) {
+    assert.equal(p.equivalent_frames, 1);
+    assert.equal(p.before.matched_wall_ms.mean, 21);
+    assert.equal(p.after.matched_wall_ms.mean, 16.5);
+    assert.equal(p.populations[0].before_frames, 1);
+    assert.equal(p.populations[0].after_frames, 0);
+  }
+  assert.throws(() => compareAlloy(godot, after), /Alloy/);
+  before.alloyLiveCheck.visits[0].idle.point_frames--;
+  assert.throws(() => compareAlloy(before, after), /four point maps/);
+});
 
 test('pooled reports match across runs and reject inconsistent sources or resolutions', () => {
   const one = fixtures([[128, 12, 10000]], [[127, 10, 20000]]);

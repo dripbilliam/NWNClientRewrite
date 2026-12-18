@@ -1531,7 +1531,10 @@ func _foot_placement_grounded(id: int, reference: WeakRef) -> bool:
 	return combat.visual_animation(id, animation) in [0, 1, 2, 3, 4]
 
 func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
-	_configure_foot_placement(id, source, instance)
+	# Alloy poses the visible legs in DbAnim. Keep authored animation and hit
+	# anchors in sync without solving a different pose on the hidden rig.
+	if not get_meta("alloy_world_output", false):
+		_configure_foot_placement(id, source, instance)
 	var began:=FrameProfile.begin()
 	instance_ready.emit(id,source,instance)
 	if began>0:
@@ -2258,7 +2261,10 @@ func _profile_process(delta: float) -> void:
 	var animation_changes_before:=int(stats.animation_changes) if FrameProfile.enabled else 0
 	var pose_input_began:=FrameProfile.begin()
 	apply_poses(false, true)
-	_animate_creature_wind()
+	# These displacement points feed only Godot's visual effects. Keep area
+	# wind, visibility and the actor lifetime records available to the session.
+	if not get_meta("alloy_world_output", false):
+		_animate_creature_wind()
 	FrameProfile.finish("world_pose_inputs_ms",pose_input_began)
 	if FrameProfile.enabled:
 		var pose_evaluations_this_frame:=int(stats.pose_evaluations)-pose_evaluations_before

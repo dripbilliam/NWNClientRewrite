@@ -220,6 +220,13 @@ func _process(_delta: float) -> void:
 					or world.has_meta("native_point_shadow_budget"):
 				_fail("Duplicate world renderer resources in the Alloy session")
 				return
+			for id in world.motion.objects:
+				var instance: Variant = world.instances.get(id)
+				if not is_instance_valid(instance): continue
+				var rig: Variant = instance.get("rigs")
+				if is_instance_valid(rig) and rig.get("_foot_placement") != null:
+					_fail("Duplicate leg solver active on the Godot rig")
+					return
 			var current: Dictionary = renderer.stats()
 			if int(current.get("frames", 0)) < 8: return
 			if not renderer.has_actor(int(world.controlled_id)) or int(current.actors) != renderer.actor_count(): return

@@ -1,6 +1,7 @@
 'use strict';
 
 // node compare_live.cjs godot.json alloy.json [godot2.json alloy2.json ...]
+// node compare_live.cjs --alloy-only before.json after.json [before2.json after2.json ...]
 // Offline diagnostic of first-visit wall intervals, grouped by observed crowd.
 const { readFileSync } = require('node:fs');
 
@@ -111,23 +112,24 @@ function matched(cells, side, equivalent) {
   return { mean: total / (1000 * equivalent), p95: percentile(95), p99: percentile(99) };
 }
 
-function comparePhase(godot, alloy, phase) {
+function comparePhase(left, right, phase, alloyOnly) {
+  const [a, b] = alloyOnly ? ['before', 'after'] : ['godot', 'alloy'];
   const groups = new Map();
   const result = {};
-  for (const [side, p] of Object.entries({ godot, alloy })) {
-    const rows = p.flatMap(visit => samples(phase === 'idle' && side === 'godot' ? visit : visit[phase], phase, side === 'alloy'));
+  for (const [side, p] of Object.entries({ [a]: left, [b]: right })) {
+    const rows = p.flatMap(visit => samples(phase === 'idle' && side === 'godot' ? visit : visit[phase], phase, side !== 'godot'));
     result[side] = { frames: rows.length, raw_wall_ms: summarize(rows.map(row => row[2])) };
     for (const [instances, active_npcs, us] of rows) {
       const key = instances + '/' + active_npcs;
-      if (!groups.has(key)) groups.set(key, { instances, active_npcs, godot: [], alloy: [] });
+      if (!groups.has(key)) groups.set(key, { instances, active_npcs, [a]: [], [b]: [] });
       groups.get(key)[side].push(us);
     }
   }
   const cells = [...groups.values()].sort((a, b) => a.instances - b.instances || a.active_npcs - b.active_npcs);
-  for (const cell of cells) cell.mass = Math.min(cell.godot.length, cell.alloy.length);
+  for (const cell of cells) cell.mass = Math.min(cell[a].length, cell[b].length);
   const shared = cells.filter(cell => cell.mass);
   const equivalent = shared.reduce((sum, cell) => sum + cell.mass, 0);
-  for (const side of ['godot', 'alloy']) {
+  for (const side of [a, b]) {
     const row = result[side];
     row.shared_frames = shared.reduce((sum, cell) => sum + cell[side].length, 0);
     row.coverage = equivalent / row.frames;
@@ -135,35 +137,39 @@ function comparePhase(godot, alloy, phase) {
   }
   return {
     equivalent_frames: equivalent,
-    overlap: !equivalent ? 'none' : equivalent === result.godot.frames && equivalent === result.alloy.frames ? 'full' : 'partial',
+    overlap: !equivalent ? 'none' : equivalent === result[a].frames && equivalent === result[b].frames ? 'full' : 'partial',
     ...result,
     populations: cells.map(c => ({ instances: c.instances, active_npcs: c.active_npcs,
-      godot_frames: c.godot.length, alloy_frames: c.alloy.length, equivalent_frames: c.mass })),
+      [a + '_frames']: c[a].length, [b + '_frames']: c[b].length, equivalent_frames: c.mass })),
   };
 }
 
-function compareLive(...reports) {
-  requireData(reports.length >= 2 && reports.length % 2 === 0, 'Provide pairs of Godot and Alloy reports');
-  const g = [], a = [];
-  reports.forEach((report, i) => (i % 2 ? a : g).push(visit(report, i % 2 === 1)));
-  const { width, height } = g[0];
-  requireData([...g, ...a].every(v => v.width === width && v.height === height), 'Godot and Alloy resolutions differ');
+function compare(reports, alloyOnly) {
+  requireData(reports.length >= 2 && reports.length % 2 === 0,
+    alloyOnly ? 'Provide pairs of before and after Alloy reports' : 'Provide pairs of Godot and Alloy reports');
+  const left = [], right = [];
+  reports.forEach((report, i) => (i % 2 ? right : left).push(visit(report, alloyOnly || i % 2 === 1)));
+  const { width, height } = left[0];
+  requireData([...left, ...right].every(v => v.width === width && v.height === height), alloyOnly ? 'Alloy resolutions differ' : 'Godot and Alloy resolutions differ');
   const phases = {};
-  for (const phase of ['idle', 'walk', 'orbit', 'busy']) phases[phase] = comparePhase(g, a, phase);
-  return { width, height, point_maps: 4, pairs: g.length,
+  for (const phase of ['idle', 'walk', 'orbit', 'busy']) phases[phase] = comparePhase(left, right, phase, alloyOnly);
+  return { width, height, point_maps: 4, pairs: left.length,
     method: 'Each shared crowd cell contributes the smaller count, spread equally across all its frames per renderer. Coverage is equivalent frames divided by measured frames.',
     phases };
 }
 
-module.exports = { compareLive };
+const compareLive = (...reports) => compare(reports, false);
+const compareAlloy = (...reports) => compare(reports, true);
+module.exports = { compareLive, compareAlloy };
 
 if (require.main === module) {
   try {
-    const paths = process.argv.slice(2);
+    const alloyOnly = process.argv[2] === '--alloy-only';
+    const paths = process.argv.slice(alloyOnly ? 3 : 2);
     requireData(new Set(paths.map(p => require('node:fs').realpathSync(p))).size === paths.length, 'Repeated input file');
     const reports = paths.map(path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')));
     const inputs = paths.map(p => require('node:path').basename(p));
-    console.log(JSON.stringify({ inputs, ...compareLive(...reports) }, null, 2));
+    console.log(JSON.stringify({ inputs, ...compare(reports, alloyOnly) }, null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
