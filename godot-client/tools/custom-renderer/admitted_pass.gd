@@ -105,6 +105,7 @@ var _meshes := {}
 # never cause a second upload of the terrain or its material groups.
 class Stream:
 	var batches: Array[Dictionary] = []
+	var bindings: Array[RID] = []
 	var storage: RID
 	var instances: RID
 	var capacity := 0
@@ -303,13 +304,15 @@ func _render(frame: Dictionary) -> String:
 		var stream := _streams[index]
 		if update.has("batches"):
 			stream.batches = update.batches
+			stream.bindings.resize(stream.batches.size())
 		if not stream.batches.is_empty() and not _update_storage(stream, update.poses, 1):
 			return "Instance upload failed"
 	for stream in _streams:
-		for batch in stream.batches:
-			batch.binding = _bind_texture(batch.texture)
-			if not batch.binding.is_valid():
+		for i in stream.batches.size():
+			var binding := _bind_texture(stream.batches[i].texture)
+			if not binding.is_valid():
 				return "Missing GPU albedo texture"
+			stream.bindings[i] = binding
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([Color(0.025, 0.04, 0.075)]), 1.0)
 	var params: PackedByteArray = frame.view
@@ -318,7 +321,8 @@ func _render(frame: Dictionary) -> String:
 		var active_skin := RID()
 		for stream in _streams:
 			var have_instances := false
-			for batch in stream.batches:
+			for i in stream.batches.size():
+				var batch := stream.batches[i]
 				if (batch.mode == 1) != blend:
 					continue
 				if not bound:
@@ -336,7 +340,7 @@ func _render(frame: Dictionary) -> String:
 					active_skin = mesh[2]
 					_rd.draw_list_bind_uniform_set(draw_list, active_skin, 2)
 				_rd.draw_list_set_push_constant(draw_list, params, params.size())
-				_rd.draw_list_bind_uniform_set(draw_list, batch.binding, 0)
+				_rd.draw_list_bind_uniform_set(draw_list, stream.bindings[i], 0)
 				_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
 				if mesh[1].is_valid():
 					_rd.draw_list_bind_index_array(draw_list, mesh[1])

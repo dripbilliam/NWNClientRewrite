@@ -41,9 +41,9 @@ if($LocalStreamAbort-and(-not$LocalCheck-or$LocalCycles-lt2)){throw 'Streaming a
 if($LocalCancelCheck-and-not$LocalCheck){throw 'Cancel checks require LocalCheck'}
 $nativeRoot=Split-Path $PSScriptRoot -Parent
 if($DenseRendererCheck){
- $denseAllowed=@('DenseRendererCheck','CustomRenderer','LocalOnly','Server','Run')
+ $denseAllowed=@('DenseRendererCheck','CustomRenderer','LocalOnly','Server','Run','ShadowLights')
  if(-not $LocalOnly -or $Server -cne '127.0.0.1:5123' -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
-  throw 'DenseRendererCheck requires ordinary -LocalOnly -Server 127.0.0.1:5123 with optional -CustomRenderer and -Run.'
+  throw 'DenseRendererCheck requires ordinary -LocalOnly -Server 127.0.0.1:5123 with optional -CustomRenderer, -ShadowLights and -Run.'
  }
  # Verify the existing fixture without starting or stopping any process.
  $denseHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-server'

@@ -310,6 +310,23 @@ func _capture(world) -> void:
 			_fail("Custom world is missing a presented GPU texture")
 			return
 		visit.draw = renderer.counts.duplicate()
+	if world.has_meta("native_point_shadow_budget"):
+		var budget = world.get_meta("native_point_shadow_budget").get_ref()
+		if is_instance_valid(budget):
+			visit.shadow_budget = budget.snapshot()
+			var focus = world.focus_lighting
+			for entry in visit.shadow_budget.selected:
+				var id: int = entry.id
+				entry.admitted = focus.history_draw_ids.has(id)
+				if focus.members.has(id):
+					var lamp = focus.members[id].light.get_ref()
+					if is_instance_valid(lamp):
+						entry.visible = lamp.is_visible_in_tree()
+						entry.omni = lamp is OmniLight3D
+						entry.ambient = lamp.native_state.get("ambient", false) if lamp.get("native_state") is Dictionary else null
+						if lamp is OmniLight3D:
+							entry.shadow_enabled = lamp.shadow_enabled
+							entry.rid = lamp.get_base().get_id()
 	result.visits.append(visit)
 	print("DENSE_RENDER • ", visit)
 	if visit_number == 1:
@@ -409,6 +426,10 @@ func _walk(world, visit: Dictionary) -> void:
 		_fail("Ground click was not dispatched in the captured world")
 		return
 	var moving := FrameSamples.new()
+	var rebuilds: int = session._custom_renderer.actor_rebuilds if custom else 0
+	var tints: int = session._custom_renderer.tint_updates if custom else 0
+	var visibility: int = session._custom_renderer.visibility_updates if custom else 0
+	var reasons: Dictionary = session._custom_renderer.rebuild_reasons.duplicate() if custom else {}
 	var started := Time.get_ticks_usec()
 	var last_motion := started
 	var prior := origin
@@ -449,6 +470,15 @@ func _walk(world, visit: Dictionary) -> void:
 		var walk := {"success": true, "requested_distance": 1.5, "server_distance": server_distance,
 			"display_distance": display_distance}
 		_summarize(walk, moving)
+		if custom:
+			walk.actor_rebuilds = session._custom_renderer.actor_rebuilds - rebuilds
+			walk.tint_updates = session._custom_renderer.tint_updates - tints
+			walk.visibility_updates = session._custom_renderer.visibility_updates - visibility
+			walk.rebuild_reasons = {}
+			for reason in session._custom_renderer.rebuild_reasons:
+				var changes: int = session._custom_renderer.rebuild_reasons[reason] - int(reasons.get(reason, 0))
+				if changes > 0:
+					walk.rebuild_reasons[reason] = changes
 		visit.walk = walk
 		print("DENSE_RENDER • walk • ", walk)
 		return

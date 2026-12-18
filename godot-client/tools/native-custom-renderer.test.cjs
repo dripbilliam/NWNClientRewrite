@@ -46,6 +46,9 @@ test('DensePerf keeps ordinary performance defaults and an independent renderer 
  assert.deepEqual(resolvePerformanceOptions(trial),resolvePerformanceOptions(normal));
  assert.deepEqual(denseArgs(normal),[]);
  assert.deepEqual(denseArgs(trial),['--dense-renderer-check']);
+ for(const limit of [0,1,2,3,4])
+  assert.deepEqual(denseArgs([...trial,'--native-shadow-lights='+limit]),['--dense-renderer-check']);
+ assert.throws(()=>denseArgs([...trial,'--native-shadow-lights=5']));
  assert.deepEqual(denseArgs([...trial,'--custom-renderer']),['--custom-renderer','--dense-renderer-check']);
  const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
  assert.match(join,/\[switch\]\$DenseRendererCheck\b/);

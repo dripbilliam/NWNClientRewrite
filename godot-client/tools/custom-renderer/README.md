@@ -26,6 +26,12 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 actor visibility and fade changes
+
+The local Alloy source at `references/cx/managed/Alloy` (checkout `f95ec922`) separates resident draw records from the list sent to each view. See `DrawRecordBlock.cs`, `AlloyRenderer.Batches.cs` (RouteParts) and `AlloyRenderer.Bones.cs`. This renderer retains admitted actor slots while the camera moves. It splits visible runs at gaps or changes of blend mode, and updates tint and opacity at their actual offsets. Texture bindings stay on the render thread. A hidden, retired or revoked actor still leaves the resident list. This uses the existing game session and RenderingDevice. It does not load CX.Engine or its Vulkan swapchain.
+
+The first three live trials retaining actor slots alone regressed to a 22.49 ms median walk mean, 28.53 ms p95 and 38.42 ms p99. A diagnostic walk then found all seven actor rebuilds started with color changes. Updating tints and blend membership independently handled 112 material changes and eight visibility or blend list updates with zero actor rebuilds in one subsequent walk (83 frames, 16.62 / 19.31 / 33.39 ms). These runs had no point shadow maps. One run cannot establish a speedup. The fixture checks blended and opaque pixels, splitting and restoring a shared three-instance draw, and actual removal through the visibility ledger.
+
 ## December 18 native terrain reader
 
 On Windows, the custom launcher builds `terrain-reader.dll` in the project cache on first use or after a source change. It requires the project’s pinned 4.7.2 extension API, MSVC x64 and the Windows SDK. This is a separate GDExtension. The original client still uses its exact accepted engine and native kernel pair. The reader checks rigid meshes from fully published tiles in one scene-thread call. It never retains object pointers. A changed or incomplete snapshot requires fresh visibility checks. The renderer checks each unique material for in-place edits independently.

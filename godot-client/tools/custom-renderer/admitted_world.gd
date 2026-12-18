@@ -21,11 +21,18 @@ var _terrain_cache := Cache.new()
 var _prop_cache := Cache.new()
 var _actor_cache := Cache.new()
 var _pose_order: Array[MeshInstance3D] = []
+var _actor_batches: Array[Dictionary] = []
+var _excluded := {}
+var actor_rebuilds := 0
+var visibility_updates := 0
+var rebuild_reasons := {}
+var tint_updates := 0
 var _poses := PackedFloat32Array()
 
 class Group:
 	var poses := PackedFloat32Array()
 	var parts: Array[MeshInstance3D] = []
+	var materials: Array[Material] = []
 var _pass: WorldPass
 var _size: Vector2i
 var _world_id := 0
@@ -74,6 +81,12 @@ func _clear() -> void:
 	_terrain_cache = Cache.new()
 	_prop_cache = Cache.new()
 	_actor_cache = Cache.new()
+	_actor_batches.clear()
+	_excluded.clear()
+	actor_rebuilds = 0
+	visibility_updates = 0
+	rebuild_reasons.clear()
+	tint_updates = 0
 	_pose_order.clear()
 	_poses.clear()
 	_uploads = {}
@@ -160,10 +173,12 @@ func _submit() -> void:
 	# Actors own a separate instance stream. The final empty update removes
 	# all actor draws even when the remaining world has not changed.
 	counts.skinned = 0
-	counts.actor_parts = _source.actors.size()
+	counts.actor_parts = _source.actors.size() - _source.outside.size()
 	if _had_actors or not _source.actors.is_empty():
 		_prepare(updates, 2, _source.actors, _actor_cache)
 	_had_actors = not _source.actors.is_empty()
+	counts.actor_rebuilds = actor_rebuilds
+	counts.visibility_updates = visibility_updates
 	collect_usec = Time.get_ticks_usec() - started
 	if not _error.is_empty():
 		_fail(_error, _pass)
@@ -201,11 +216,50 @@ func _receive(tag: int, cpu_usec: int, gpu_usec: int, sender: WorldPass) -> void
 	if sender == _pass and is_inside_tree():
 		timing[tag] = [cpu_usec, gpu_usec]
 
+# Separate resident records from per-view draws as in Alloy's RouteParts.
+# One shared mesh can have both visible and excluded instances. Preserve
+# their offsets and split only at the gaps. Never share mutable descriptors
+# between the main-thread templates and the render-thread draw list.
+func _visible_batches() -> Array[Dictionary]:
+	var visible: Array[Dictionary] = []
+	_excluded = _source.outside.duplicate()
+	var part := 0
+	var surfaces := 0
+	for batch in _actor_batches:
+		var length: int = batch.count
+		var start := 0
+		while start < length:
+			if _excluded.has(_pose_order[part + start]):
+				start += 1
+				continue
+			var mode := _actor_cache.modes[part + start]
+			var end := start + 1
+			while end < length and _actor_cache.modes[part + end] == mode and not _excluded.has(_pose_order[part + end]):
+				end += 1
+			if start == 0 and end == length and mode == batch.mode:
+				visible.append(batch)
+			else:
+				var run := batch.duplicate()
+				run.offset += start * run.stride
+				run.count = end - start
+				run.mode = mode
+				visible.append(run)
+			surfaces += end - start
+			start = end
+		part += length
+	_actor_cache.surfaces = surfaces
+	_actor_cache.draws = visible.size()
+	return visible
+
 # Draw order is stable across pose changes. Keep the material and surface
 # groups on the render thread and refresh only the rows animation owns.
 func _animate() -> PackedByteArray:
 	var i := 0
 	for node in _pose_order:
+		if _excluded.has(node):
+			# Bounds culling applies only to rigid parts, with no palette rows.
+			i += 16
+			continue
 		var pose := node.global_transform
 		var b := pose.basis
 		var p := pose.origin
@@ -238,13 +292,22 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var reuse := cache.materials_match() if index == 0 and _source.verified_tiles else cache.matches(nodes, animated)
 	if reuse:
 		if animated:
-			updates[index] = {"poses": _animate()}
-			counts.pose_only = true
+			var update := {}
+			tint_updates += cache.update_tints(_poses)
+			if _excluded != _source.outside or cache.mode_changed:
+				visibility_updates += 1
+				update.batches = _visible_batches()
+			update.poses = _animate()
+			updates[index] = update
+			counts.pose_only = not update.has("batches")
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
 	if animated:
 		_pose_order.clear()
+		actor_rebuilds += 1
+		if _measure:
+			rebuild_reasons[cache.miss] = int(rebuild_reasons.get(cache.miss, 0)) + 1
 		counts.pose_only = false
 	for node in nodes:
 		_append_instance(node, animated)
@@ -253,6 +316,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var poses := PackedFloat32Array()
 	var surfaces := 0
 	var batches: Array[Dictionary] = []
+	var materials: Array[Material] = []
 	# Opaque and cutout surfaces establish depth before water and other blends.
 	for mode in [0, 2, 1]:
 		var groups := _groups[mode]
@@ -266,10 +330,20 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				poses.append_array(group.poses)
 				if animated:
 					_pose_order.append_array(group.parts)
+					materials.append_array(group.materials)
 		groups.clear()
 	if animated:
 		_poses = poses
+		_actor_batches = batches
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces})
+	if animated:
+		var part := 0
+		for batch in _actor_batches:
+			for i in batch.count:
+				cache.track_tint(materials[part], (batch.offset + i * batch.stride) * 4 + 12, 1.0 - _pose_order[part].transparency, batch.mode)
+				part += 1
+		batches = _visible_batches()
+		surfaces = _actor_cache.surfaces
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
 	updates[index] = {"batches": batches, "poses": poses.to_byte_array()}
@@ -345,6 +419,7 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 		var group: Group = groups[id][texture]
 		if animated:
 			group.parts.append(node)
+			group.materials.append(mat)
 		group.poses.append_array(PackedFloat32Array([
 			b.x.x, b.y.x, b.z.x, p.x, b.x.y, b.y.y, b.z.y, p.y, b.x.z, b.y.z, b.z.z, p.z,
 			tint.r, tint.g, tint.b, tint.a]))

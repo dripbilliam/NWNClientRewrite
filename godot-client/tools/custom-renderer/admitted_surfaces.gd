@@ -9,6 +9,7 @@ const READER := "res://tools/custom-renderer/terrain_reader.gdextension"
 var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
+var outside := {}
 
 # AreaStream publishes immutable tile placements. Keep the exact source list
 # only when every tile and mesh was admitted. A partial admission always goes
@@ -89,6 +90,7 @@ func collect(world, camera: Camera3D) -> Dictionary:
 	verified_tiles = false
 	props.clear()
 	actors.clear()
+	outside.clear()
 	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
 	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion():
 		tiles.clear()
@@ -134,7 +136,10 @@ func collect(world, camera: Camera3D) -> Dictionary:
 				if not _submit_placement(actor, world, mask, seen, actors):
 					continue
 				if id != world.controlled_id and _outside_view(first, planes):
-					actors.resize(first)
+					# Retain the admitted pose slots. Only the color pass loses
+					# these draws. A server revocation still removes the slots.
+					for i in range(first, actors.size()):
+						outside[actors[i]] = true
 					counts.outside_view += 1
 					continue
 				counts.actors += 1

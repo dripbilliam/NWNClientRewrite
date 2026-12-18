@@ -105,7 +105,7 @@ const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
 if(denseRendererTrial){
  const endpoint='--server=127.0.0.1:5123';
  const allowed=new Set(['--dense-renderer-trial','--custom-renderer','--local-only',endpoint]);
- const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*))$/.test(value));
+ const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*)|native-shadow-lights=[0-4])$/.test(value));
  if(!localOnly||!process.argv.includes(endpoint)||nativeScreen===undefined||incompatible||portableData||!performanceOptions.policy.normalGameplay)
   throw Error('Dense renderer trial requires ordinary graphical --local-only --server=127.0.0.1:5123 with a secondary display');
 }

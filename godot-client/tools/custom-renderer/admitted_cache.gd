@@ -1,6 +1,6 @@
 extends RefCounted
-## The current visible node list is always rebuilt from the live admission
-## ledger first. Reuse applies only to the GPU data for that exact list.
+## Verify the current admission ledger before reusing any GPU records.
+## Camera exclusion alone leaves a rigid actor's pose slots resident.
 
 class Part:
 	var node: MeshInstance3D
@@ -30,6 +30,9 @@ class Surface:
 	var color: Color
 	var texture: Texture2D
 	var transparency: int
+	var offsets := PackedInt32Array()
+	var opacity := PackedFloat32Array()
+	var indices := PackedInt32Array()
 
 	func _init(source: Material) -> void:
 		material = source
@@ -39,39 +42,88 @@ class Surface:
 
 var _parts: Array[Part] = []
 var _materials: Array[Surface] = []
+var _tints := {}
+var _changed: Array[Surface] = []
 var _valid := false
 var draws := 0
 var surfaces := 0
+var miss := ""
+var modes := PackedInt32Array()
+var mode_changed := false
 
 func matches(nodes: Array[MeshInstance3D], animated := false) -> bool:
+	miss = "membership"
 	if not _valid or _parts.size() != nodes.size():
 		return false
 	for i in nodes.size():
 		var node := nodes[i]
 		var part := _parts[i]
-		if node != part.node or node.mesh != part.geometry or (not animated and node.global_transform != part.pose) \
+		if node != part.node:
+			return false
+		if node.mesh != part.geometry or (not animated and node.global_transform != part.pose) \
 				or node.skin != part.skin or (part.skin != null and (not animated or part.skin.get_bind_count() != part.binds)) \
 				or node.transparency != part.transparency or node.material_override != part.override:
+			miss = "part"
 			return false
 		if part.override == null:
 			if part.materials.size() != part.geometry.get_surface_count():
+				miss = "surface"
 				return false
 			for j in part.materials.size():
 				if node.get_active_material(j) != part.materials[j]:
+					miss = "override"
 					return false
-	return materials_match()
+	return materials_match(animated)
 
-func materials_match() -> bool:
+func materials_match(animated := false) -> bool:
+	_changed.clear()
+	mode_changed = false
 	if not _valid:
 		return false
 	# Native shaders can change properties in place without emitting changed.
 	# Test each shared material once rather than reading it on every placement.
 	for surface in _materials:
 		var material := surface.material
-		if material.get("albedo_color") != surface.color or material.get("albedo_texture") != surface.texture \
-				or material.get("transparency") != surface.transparency:
+		var color: Color = material.get("albedo_color")
+		var transparency: int = material.get("transparency")
+		if color != surface.color or transparency != surface.transparency:
+			if not animated or surface.offsets.is_empty() or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
+					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
+				miss = "color_or_blend"
+				return false
+			surface.color = color
+			surface.transparency = transparency
+			_changed.append(surface)
+		if material.get("albedo_texture") != surface.texture:
+			miss = "texture"
 			return false
 	return true
+
+func track_tint(material: Material, offset: int, opacity: float, mode: int) -> void:
+	if material != null:
+		var surface: Surface = _tints[material]
+		surface.indices.append(modes.size())
+		surface.offsets.append(offset)
+		surface.opacity.append(opacity)
+	modes.append(mode)
+
+func update_tints(poses: PackedFloat32Array) -> int:
+	for surface in _changed:
+		var color := surface.color
+		for i in surface.offsets.size():
+			var row := surface.offsets[i]
+			poses[row] = color.r
+			poses[row + 1] = color.g
+			poses[row + 2] = color.b
+			poses[row + 3] = color.a * surface.opacity[i]
+			var index := surface.indices[i]
+			var mode := 2 if surface.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR else 0
+			if surface.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or color.a * surface.opacity[i] < 1.0:
+				mode = 1
+			if modes[index] != mode:
+				modes[index] = mode
+				mode_changed = true
+	return _changed.size()
 
 func capture(nodes: Array[MeshInstance3D], counts: Dictionary) -> void:
 	_parts.resize(nodes.size())
@@ -88,8 +140,14 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary) -> void:
 				if material != null:
 					unique[material] = true
 	_materials.clear()
+	_changed.clear()
+	_tints.clear()
+	modes.clear()
+	mode_changed = false
 	for material in unique:
-		_materials.append(Surface.new(material))
+		var surface := Surface.new(material)
+		_materials.append(surface)
+		_tints[material] = surface
 	draws = counts.draws
 	surfaces = counts.surfaces
 	_valid = true
