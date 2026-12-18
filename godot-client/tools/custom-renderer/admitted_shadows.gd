@@ -42,6 +42,8 @@ float visibility(uint slot, vec3 v, float radius, float cosine) {
 }
 """
 
+const Solid = preload("res://tools/custom-renderer/admitted_solid_shadows.gd")
+var solid := Solid.new()
 var slots := Slots.new()
 var scenery := Depth.new()
 var actors := Depth.new()
@@ -62,7 +64,7 @@ func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layo
 	if not depth.is_valid() or not scenery.setup(rd, own, shader, depth, layout, 512, 24, 4) \
 			or not actors.setup(rd, own, shader, depth, layout, 256, 24, 5):
 		return "Cannot create split point shadow maps"
-	return ""
+	return solid.setup(rd, own, actors.framebuffers[0])
 
 func _matrix(slot: int, face: int) -> PackedByteArray:
 	var right: Vector3 = Points.RIGHT[face]
@@ -101,12 +103,13 @@ func _lists(slot: int, bounds: Dictionary, casters: Dictionary) -> Array:
 				lists[axis * 2 + 1].append(casters[owner])
 	return lists
 
-func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Callable) -> void:
-	var static_changed: bool = frame.updates.has(0) or frame.updates.has(1)
-	var movers_changed := false
+func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Callable) -> bool:
+	var static_changed: bool = streams[0].commands.shadow_changed or streams[1].commands.shadow_changed
+	var movers_changed: bool = streams[2].commands.shadow_changed
+	var jobs := []
 	if frame.updates.has(2):
 		var update: Dictionary = frame.updates[2]
-		movers_changed = update.has("casters") or update.poses != _poses
+		movers_changed = movers_changed or update.poses != _poses
 		_poses = update.poses
 	if frame.cull != _culling:
 		movers_changed = true
@@ -135,8 +138,14 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 				static_faces += 1
 			if moving:
 				# Clear previously occupied slices even after the last caster left.
-				actor_draws += int(draw.call(actors.framebuffers[layer], actors.pipeline, params, lists[face]))
+				jobs.append([layer, params, lists[face], solid.gather(lists[face])])
 				_occupied = (_occupied & ~bit) if lists[face].is_empty() else (_occupied | bit)
 				actor_faces += 1
+	# Publish all dirty faces together before recording any of their draws.
+	if not solid.publish():
+		return false
+	for job: Array in jobs:
+		actor_draws += int(draw.call(actors.framebuffers[job[0]], actors.pipeline, job[1], job[2], job[3]))
 	if static_faces or actor_faces:
 		frame.report_faces.call_deferred(static_faces, actor_faces, selection.causes, Vector2i(static_draws, actor_draws))
+	return true

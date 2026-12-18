@@ -326,14 +326,18 @@ func _submit(draw_list: int, params: PackedByteArray, words: PackedInt64Array) -
 		return 0
 	return result
 
-func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array) -> int:
+func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array, span := Vector2i.ZERO) -> int:
 	var submissions := 0
 	var draw_list := _rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
 	var previous := -1
-	_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
+	if span.y > 0:
+		_shadows.solid.draw(draw_list, params, _streams[2].instances, span)
+		submissions += 1
 	for group: Commands.Group in lists:
-		if group == null:
+		if group == null or group.words.is_empty():
 			continue
+		if previous < 0:
+			_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
 		if previous != group.stream:
 			previous = group.stream
 			_rd.draw_list_bind_uniform_set(draw_list, _streams[previous].instances, 1)
@@ -349,6 +353,8 @@ func _render(frame: Dictionary) -> String:
 	for id in frame.uploads:
 		if not _upload(id, frame.uploads[id]):
 			return "Mesh upload failed"
+	if not _shadows.solid.upload(frame.solid_uploads):
+		return "Rigid shadow geometry upload failed"
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():
 		return selection.error
@@ -362,9 +368,11 @@ func _render(frame: Dictionary) -> String:
 		var update: Dictionary = frame.updates.get(index, {})
 		if not update.is_empty() and not update.poses.is_empty() and not _update_storage(stream, update.poses, 1):
 			return "Instance upload failed"
-		if not stream.commands.refresh(update, _meshes, _bind_texture):
-			return "Missing GPU albedo or caster texture"
-	_shadows.render(frame, selection, _streams, _draw_face)
+		var solid = _shadows.solid if index == 2 and frame.batch_actor_shadows else null
+		if not stream.commands.refresh(update, _meshes, _bind_texture, solid):
+			return "Missing GPU texture or caster geometry"
+	if not _shadows.render(frame, selection, _streams, _draw_face):
+		return "Rigid shadow span upload failed"
 	if _draw_failed:
 		return "Invalid custom shadow draw batch"
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
@@ -408,6 +416,7 @@ func _render(frame: Dictionary) -> String:
 
 func release() -> void:
 	_grass.release()
+	_shadows.solid.release()
 	if _lighting.storage.is_valid():
 		_rd.free_rid(_lighting.storage)
 	for stream in _streams:

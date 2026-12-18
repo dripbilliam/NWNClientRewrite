@@ -143,7 +143,80 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 		return "Moving a caster failed to update actor faces independently"
 	if cleared.get_data() != shadowed.get_data():
 		return "Removing the caster left an actor shadow"
+	var solid_error := await _solid(lighting, renderer, camera, shadowed)
+	if not solid_error.is_empty():
+		return solid_error
 	return await _skin(lighting, renderer, camera, shadowed)
+
+# A visible last triangle just across the 96-corner boundary catches
+# truncated spans. Cover both indexed and direct geometry, including a
+# repeated part with its own pose, plus a cutout in the same owner group.
+static func _spanning_mesh(indexed: bool) -> ArrayMesh:
+	var triangle := SkinCheck._mesh(0.65, false)
+	var points: PackedVector3Array = triangle.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var vertices := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for i in 33:
+		for vertex: Vector3 in points:
+			vertices.append(vertex if i == 32 else vertex * 0.04)
+			indices.append(indices.size())
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var normals := PackedVector3Array()
+	normals.resize(vertices.size())
+	normals.fill(Vector3.BACK)
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var uv := PackedVector2Array()
+	uv.resize(vertices.size())
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	if indexed:
+		# Non-sequential indices, preserving winding.
+		indices[96] = 97
+		indices[97] = 98
+		indices[98] = 96
+		arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, triangle.surface_get_material(0))
+	return mesh
+
+static func _solid(lighting: FixtureLighting, renderer, camera: Camera3D, original: Image) -> String:
+	var actor := SkinCheck.FixtureActor.new()
+	var indexed := _spanning_mesh(true)
+	var masked := SkinCheck._mesh(0.32, false)
+	masked.surface_get_material(0).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	for mesh in [indexed, _spanning_mesh(false), indexed, masked]:
+		var node := MeshInstance3D.new()
+		node.mesh = mesh
+		node.position.x = 1.4 - actor.meshes.size()
+		actor.add_child(node)
+		actor.meshes.append(node)
+	var start: int = renderer.shadow_draws.y
+	SkinCheck._admit(lighting.world, actor, Transform3D(Basis.IDENTITY, lighting.focus + Vector3(0, 1, 1)))
+	var batched := await _capture(camera)
+	var draws: int = renderer.shadow_draws.y - start
+	start = renderer.shadow_draws.y
+	renderer.batch_actor_shadows = false
+	var control := await _capture(camera)
+	var individual: int = renderer.shadow_draws.y - start
+	actor.meshes[1].position.y += 0.75
+	actor.meshes[2].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var moved := await _capture(camera)
+	renderer.batch_actor_shadows = true
+	var regrouped := await _capture(camera)
+	for node in actor.meshes:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var disabled := await _capture(camera)
+	SkinCheck._remove(lighting.world, actor)
+	var cleared := await _capture(camera)
+	if draws <= 0 or individual <= draws or batched.get_data() != control.get_data() or moved.get_data() != regrouped.get_data():
+		return "Grouped actor depth differs from the individual draws (%d vs %d)" % [draws, individual]
+	if moved.get_data() == control.get_data() or _darkened(disabled, regrouped) == 0 or cleared.get_data() != original.get_data():
+		return "Grouped depth movement %s, shadow samples %d, cleanup %s" % [
+			moved.get_data() != control.get_data(), _darkened(disabled, regrouped), cleared.get_data() == original.get_data()]
+	print("Opaque and masked actor depth • %d to %d draws • identical pixels" % [individual, draws])
+	return ""
 
 static func _skin(lighting: FixtureLighting, renderer, camera: Camera3D, original: Image) -> String:
 	# The attachment and skinned triangle occupy opposite sides of the

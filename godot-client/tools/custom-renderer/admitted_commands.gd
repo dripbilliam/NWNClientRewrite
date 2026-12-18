@@ -6,12 +6,16 @@ const WORDS := 8
 class Group:
 	var stream: int
 	var words := PackedInt64Array()
+	var spans := PackedInt32Array()
 
 var _batches: Array[Dictionary] = []
 var _casters := {}
 var _textures := {}
 var color: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
 var shadow := {}
+var shadow_changed := false
+var _solid_enabled := false
+var _masked := {}
 
 # Translate the immutable batch description once. Mesh IDs and buffers
 # live until the world is retired. The pose set is bound by the caller
@@ -33,19 +37,26 @@ func _pack(rows: Array, meshes: Dictionary) -> PackedInt64Array:
 		i += WORDS
 	return data
 
-func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable) -> bool:
+func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable, solid = null) -> bool:
 	var visible := update.has("batches")
 	var casters := update.has("casters")
+	shadow_changed = casters or _solid_enabled != (solid != null)
+	_solid_enabled = solid != null
 	if visible:
 		_batches = update.batches
 	if casters:
 		_casters = update.casters
-	if visible or casters:
+	if visible or shadow_changed:
 		var active := {}
+		_masked.clear()
 		for row in _batches:
 			active[row.texture] = _textures.get(row.texture, RID())
 		for rows: Array in _casters.values():
 			for row: Dictionary in rows:
+				if row.mode == 2:
+					_masked[row.texture] = true
+				elif _solid_enabled and row.stride == 4:
+					continue
 				active[row.texture] = _textures.get(row.texture, RID())
 		_textures = active
 	for texture: Texture2D in _textures:
@@ -57,6 +68,7 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable) -> 
 			if previous.is_valid():
 				visible = true
 				casters = true
+				shadow_changed = shadow_changed or _masked.has(texture)
 			_textures[texture] = binding
 	if visible:
 		var opaque := []
@@ -68,7 +80,7 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable) -> 
 				opaque.append(row)
 		color[0] = _pack(opaque, meshes)
 		color[1] = _pack(blended, meshes)
-	if casters:
+	if casters or shadow_changed:
 		shadow.clear()
 		for owner in _casters:
 			var rows: Array = _casters[owner]
@@ -76,6 +88,13 @@ func refresh(update: Dictionary, meshes: Dictionary, bind_texture: Callable) -> 
 				continue
 			var group := Group.new()
 			group.stream = rows[0].stream
-			group.words = _pack(rows, meshes)
+			var general := []
+			for row: Dictionary in rows:
+				if _solid_enabled and row.mode == 0 and row.stride == 4:
+					if not solid.append(row, group.spans):
+						return false
+				else:
+					general.append(row)
+			group.words = _pack(general, meshes)
 			shadow[owner] = group
 	return true
