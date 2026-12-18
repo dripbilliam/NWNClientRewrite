@@ -333,12 +333,27 @@ func resume_wave(source,shared_pool,objects: Array,target_area: int,cache_path: 
 		if Template.cooperative(pool):begin_planning()
 		else:plan_objects()
 	return true
-static func pose(object: Dictionary) -> Dictionary:
-	var state: Dictionary=object.get("replicated",{}); var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
-	var position: Variant=state.get("position",fixed.get("position"))
-	if not position is Array or position.size()<3: return {}
-	var rotation:=placement_yaw(state.get("orientation",fixed.get("orientation")))
-	return {"position":Vector3(position[0],position[2],-position[1]),"rotation":rotation}
+static func nwn_position(object: Dictionary) -> Array:
+	var state: Dictionary = object.get("replicated", {})
+	var fixed: Dictionary = object.get("staticState", object.get("lightState", {}))
+	var point: Variant = state.get("position", fixed.get("position"))
+	return point if point is Array and point.size() >= 3 else []
+
+const NWN_UP := Vector3(0, 0, 1)
+
+static func pose(object: Dictionary, include_model: bool = false) -> Dictionary:
+	var position := nwn_position(object)
+	if position.is_empty(): return {}
+	var state: Dictionary = object.get("replicated", {})
+	var fixed: Dictionary = object.get("staticState", object.get("lightState", {}))
+	var yaw := placement_yaw(state.get("orientation", fixed.get("orientation")))
+	var result := {"position":Vector3(position[0],position[2],-position[1]), "rotation":yaw}
+	if not include_model: return result
+	# Resolve the NWN root once, before any scene nodes or camera transforms.
+	# Root offsets are local to the placement. Door poses omit placeable channels.
+	result.model = {"point":Vector3(position[0], position[1], position[2]), "turn":Quaternion(NWN_UP, yaw), "scale":1.0}
+	result.visual = placeable_visual_pose(state.get("visualTransform"), result.model) if int(object.objectType) == 9 else Transform3D.IDENTITY
+	return result
 
 static func placement_yaw(orientation: Variant) -> float:
 	var vector: Variant=orientation.get("vector") if orientation is Dictionary else orientation
@@ -372,16 +387,21 @@ static func placeable_visual_channels(input: Variant) -> Array:
 	return channels
 
 # Compose the root model visual transform below the received object placement.
-static func placeable_visual_pose(input: Variant) -> Transform3D:
+static func placeable_visual_pose(input: Variant, model: Dictionary = {}) -> Transform3D:
 	var channels := placeable_visual_channels(input)
 	if channels.is_empty(): return Transform3D.IDENTITY
-	var yaw := deg_to_rad(float(channels[3].value))
-	var pitch := deg_to_rad(float(channels[4].value))
-	var roll := deg_to_rad(float(channels[5].value))
-	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, roll)
-	var scale := float(channels[0].value)
-	var offset := Vector3(channels[6].value, channels[8].value, -float(channels[7].value))
-	var visual := Transform3D(basis.scaled(Vector3.ONE * scale), offset)
+	var local := Vector3(channels[6].value, channels[7].value, channels[8].value)
+	var q := Quaternion(NWN_UP, deg_to_rad(float(channels[3].value))) \
+		* Quaternion(Vector3.RIGHT, deg_to_rad(float(channels[4].value))) \
+		* Quaternion(Vector3.UP, deg_to_rad(float(channels[5].value)))
+	var size := float(channels[0].value)
+	if not model.is_empty():
+		model.point += model.turn * local
+		model.turn *= q
+		model.scale = size
+	# Gameplay collision and picking use the same local transform in Y-up.
+	var visual := Transform3D(Basis(Quaternion(q.x, q.z, -q.y, q.w)).scaled(Vector3.ONE * size),
+		Vector3(local.x, local.z, -local.y))
 	return visual if visual.is_finite() else Transform3D.IDENTITY
 
 func table_row(name: String, index: int) -> Dictionary:

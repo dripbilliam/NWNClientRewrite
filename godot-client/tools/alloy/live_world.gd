@@ -9,7 +9,6 @@ const Objects := preload("res://systems/native_render/object_stream.gd")
 const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 const TileLights := preload("res://systems/native_render/tile_lights.gd")
-const NWN_UP := Vector3(0, 0, 1)
 
 var _started := false
 var _fault := ""
@@ -42,8 +41,7 @@ var _placed: Dictionary[int, int] = {}
 var _creatures: Dictionary[int, bool] = {}
 var _actors: Dictionary[int, Dictionary] = {}
 var _glowing: Dictionary[int, Vector3] = {}
-# PlaceableLights replaces its published plans rather than mutating them.
-var _lights: Dictionary[int, Dictionary] = {}
+var _placeable_lights
 
 func configure(viewport: Window) -> String:
 	if DisplayServer.get_name() == "headless" or viewport.current_screen == DisplayServer.get_primary_screen():
@@ -121,6 +119,9 @@ func _begin(world, definition: Dictionary) -> bool:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_material", _generation, index,
 				m.texture, m.density, m.height, a.x, a.y, a.z, d.x, d.y, d.z, q.x, q.y, q.z, q.w)):
 			return false
+	_placeable_lights = world.placeable_lights
+	if not is_instance_valid(_placeable_lights): return _accept("Missing placeable light owner")
+	if not _accept(_placeable_lights.bind_alloy(_generation)): return false
 	world.instance_ready.connect(_object_changed)
 	world.instance_state_changed.connect(_object_changed)
 	world.instance_removed.connect(_object_removed)
@@ -158,7 +159,7 @@ func _object_removed(id: int) -> void:
 
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
-	if _lights.has(id) and _lights[id].dynamic and not _unlight(id): return false
+	if not _accept(_placeable_lights.detach_alloy(_generation, id)): return false
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
 	_glowing.erase(id)
 	_placed.erase(id)
@@ -220,32 +221,19 @@ func _sync_actors(world) -> bool:
 			if not _accept(instance.publish_alloy_pose(_generation, world.motion.objects[id])): return false
 	return true
 
-func _publish_prop(id: int, source: Dictionary, instance: Node3D) -> bool:
-	var state: Dictionary = source.get("replicated", {})
-	var fixed: Dictionary = source.get("staticState", source.get("lightState", {}))
-	var pos: Variant = state.get("position", fixed.get("position"))
-	if not pos is Array or pos.size() < 3: return _unplace(id)
-	var kind := int(source.objectType)
-	var point := Vector3(pos[0], pos[1], pos[2])
-	var rotation := Quaternion(NWN_UP, Objects.placement_yaw(state.get("orientation", fixed.get("orientation"))))
-	var uniform_scale := 1.0
-	if kind == 9:
-		var channels := Objects.placeable_visual_channels(state.get("visualTransform"))
-		if not channels.is_empty():
-			# NWN root offset is local to the placement. Its own turns are Z, X, Y.
-			point += rotation * Vector3(channels[6].value, channels[7].value, channels[8].value)
-			rotation *= Quaternion(NWN_UP, deg_to_rad(float(channels[3].value)))
-			rotation *= Quaternion(Vector3(1, 0, 0), deg_to_rad(float(channels[4].value)))
-			rotation *= Quaternion(Vector3(0, 1, 0), deg_to_rad(float(channels[5].value)))
-			uniform_scale = float(channels[0].value)
-	if uniform_scale == 0.0: return _unplace(id)
+func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
+	if not wanted.has("model_pose"): return _accept("Missing model placement for " + str(id))
+	var pose: Dictionary = wanted.model_pose
+	if pose.is_empty() or pose.scale == 0.0: return _unplace(id)
 	if not _placed.has(id):
 		var resref := str(instance.get_meta(Objects.MODEL_RESREF_META, ""))
 		if resref.is_empty(): return _accept("No appearance model for object " + str(id))
-		if not _accept(ClassDB.class_call_static(BACKEND, &"place", _generation, id, resref, kind)): return false
+		if not _accept(ClassDB.class_call_static(BACKEND, &"place", _generation, id, resref, int(wanted.object.objectType))): return false
 		_placed[id] = instance.get_instance_id()
+	var point: Vector3 = pose.point
+	var turn: Quaternion = pose.turn
 	return _accept(ClassDB.class_call_static(BACKEND, &"pose", _generation, id,
-		point.x, point.y, point.z, rotation.x, rotation.y, rotation.z, rotation.w, uniform_scale))
+		point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w, pose.scale))
 
 func _sync_props(world) -> bool:
 	for id in _prop_dirty:
@@ -257,7 +245,7 @@ func _sync_props(world) -> bool:
 			if _placed[id] == instance.get_instance_id():
 				if not _prop_dirty[id]: continue
 			elif not _unplace(id): return false
-		if not _publish_prop(id, world.desired[id].object, instance): return false
+		if not _publish_prop(id, world.desired[id], instance): return false
 		_prop_dirty[id] = false
 	return true
 
@@ -348,45 +336,6 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 	_glowing = wanted
 	return true
 
-func _unlight(id: int) -> bool:
-	if not _accept(ClassDB.class_call_static(BACKEND, &"unlight", _generation, id)): return false
-	_lights.erase(id)
-	return true
-
-func _sync_lights(world) -> bool:
-	var source = world.placeable_lights
-	var plans: Dictionary = source.configurations if is_instance_valid(source) and not source.closed else {}
-	# Area records are independent of prop disclosure. Only local offsets require
-	# an admitted owner, and Alloy follows that owner's pose without a second update.
-	var active := 0
-	for id in plans:
-		var plan: Dictionary = plans[id]
-		if plan.dynamic and not _placed.has(id): continue
-		active += 1
-		if _lights.has(id):
-			var prior: Dictionary = _lights[id]
-			if is_same(plan, prior): continue
-			if prior.dynamic != plan.dynamic:
-				if not _unlight(id): return false
-			elif prior.color == plan.color and prior.offset == plan.offset \
-					and (plan.dynamic or prior.position == plan.position):
-				_lights[id] = plan
-				continue
-		var offset: Array = plan.offset
-		var point := Vector3(offset[0], offset[1], offset[2])
-		if not plan.dynamic:
-			var pos: Array = plan.position
-			point += Vector3(pos[0], pos[1], pos[2])
-		var rgb: Array = plan.color
-		if not _accept(ClassDB.class_call_static(BACKEND, &"light", _generation, id, int(plan.dynamic),
-				point.x, point.y, point.z, rgb[0], rgb[1], rgb[2])): return false
-		_lights[id] = plan
-	if active < _lights.size():
-		for id in _lights.keys():
-			if not plans.has(id) or (plans[id].dynamic and not _placed.has(id)):
-				if not _unlight(id): return false
-	return true
-
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
 	_root.transparent_bg = false
@@ -401,12 +350,10 @@ func retire(owner: Node = null) -> void:
 		_remove_actor(id)
 	_actors.clear()
 	_prop_dirty.clear()
-	for id in _placed.keys():
-		if not _unplace(id): break
+	# LiveArea.Dispose releases attached lamps before their parent props.
+	if is_instance_valid(_placeable_lights): _placeable_lights.unbind_alloy(_generation)
+	_placeable_lights = null
 	_placed.clear()
-	for id in _lights.keys():
-		if not _unlight(id): break
-	_lights.clear()
 	_glowing.clear()
 	_generation = -1
 	published_world_ms = -1
@@ -489,7 +436,8 @@ func _process(delta: float) -> void:
 		_accept("The active Alloy world clock did not advance to the current frame")
 		return
 	if not _area_lights(world): return
-	if not _sync_props(world) or not _sync_actors(world) or not _sync_lights(world): return
+	if not _sync_props(world) or not _sync_actors(world): return
+	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
@@ -548,7 +496,7 @@ func _process(delta: float) -> void:
 		draw_us = Time.get_ticks_usec() - draw_start
 		checked_player = -1
 		var player: Node3D = world.instances.get(world.controlled_id)
-		if is_instance_valid(player) and world.motion.objects.has(world.controlled_id):
+		if _actors.has(world.controlled_id) and is_instance_valid(player) and world.motion.objects.has(world.controlled_id):
 			var facing: Vector3 = world.motion.objects[world.controlled_id].orientation
 			checked_position = Vector3(player.position.x, -player.position.z, player.position.y)
 			checked_direction = Vector2(facing.x, facing.y)

@@ -230,6 +230,14 @@ The next comparison uses Alloy b55, b57, b59 and Godot b56, b60, b61 at 1280×80
 
 Across the three Alloy walks, the CPU spent 1.13–1.16 ms per moving frame publishing scene state and 2.68–2.76 ms in the synchronous world draw. GPU graphics averaged 3.11–3.15 ms per present, including 0.13–0.14 ms in the measured shadow pass. These measurements overlap. The GPU times exclude UI and asynchronous compute. The image pair godot-live-b56.native.world.png and alloy-live-b57.native.alloy.png shows differences in grass, fire and terrain contrast. Both images show the same gap at the riverbank. The client and camera agree on the broad layout, but the scene quality and NPC positions still differ.
 
+### Live placement, lighting and motion checks
+
+ObjectStream evaluates NWN placement and the local visual channels at pose publication. The Y-up collision and picking transform comes from the same local rotation. PlaceableLights publishes changed lamps directly, after attached owners become visible and receive their first pose. Removing the owner releases its lamp. World-space area lights have their own lifetime. The presenter no longer recreates actor clips, equipment texture choices, prop transforms or a second set of light plans. Gameplay still uses the existing client rigs and focus-light registry.
+
+The b76–b78 sessions passed all nine DensePerf area visits with four point shadows at 1280 × 800. All 1,729 player pose samples passed, including 390 walking presents with zero position error. CX can reuse a valid grass shadow while the fit is unchanged. The b75 check sampled a zero redraw mask on rejoin. It was excluded. The DensePerf check now requires a valid sampled layer during any wait and a fresh draw within four frames. A mode or density change clears the prior proof.
+
+Godot b79–b81 and Alloy b76–b78 used the same 1,370 shared source files. All moving frames averaged 69.2 FPS in Godot and 64.2 in Alloy. The population match left only 38 equivalent walking frames per side, averaging 72.6 and 63.8 FPS respectively. The Alloy publication step measured 0.83–0.85 ms per moving frame, compared with 1.20–1.25 ms in b64–b66. Run timing, other changes and the changing crowd prevent assigning the full frame-time difference to that step. See the local report in godot-client/reports/alloy-live-compare-b81.html. Combat overlays have isolated coverage only. Water, grass and flame shading still differ, and both clients show a gap at the riverbank.
+
 ### Native grass in the live world
 
 The scene backend publishes the current area's SET grass records by NWN surface ID, followed by its tile models and placements. The host owns CAurGrassInfo storage and the pinned tile part list for that area. CX enrolls embedded AABB parts, bakes faces, classifies the Vulkan atlas and records its own scatter, draw, motion and sun shadow work. The Alloy client skips the Godot grass source.

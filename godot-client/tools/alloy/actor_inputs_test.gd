@@ -1,9 +1,59 @@
 extends SceneTree
 const Actor := preload("res://systems/native_render/actor_instance.gd")
 
+const Objects = preload("res://systems/native_render/object_stream.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const ModelRuns = preload("res://systems/model_runs.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
+
+class LampCheck extends "res://systems/native_render/placeable_lights.gd":
+	var calls := []
+	func _publish_lamp(id: int, attached: bool, point: Vector3, color: Array) -> String:
+		calls.append([id, attached, point, color])
+		return ""
+	func _remove_lamp(id: int) -> String:
+		calls.append([id])
+		_attached.erase(id)
+		return ""
+
+func _check_lamps() -> bool:
+	var lights := LampCheck.new()
+	lights.world = {"generation":7}
+	var color := [0.5, 0.25, 1.0]
+	var plan := {"dynamic":false, "position":[11,20,3], "offset":[1,2,4], "color":color}
+	lights.configurations[1] = plan
+	lights.configurations[2] = plan.duplicate()
+	lights.configurations[2].dynamic = true
+	var ok := not lights.bind_alloy(6).is_empty() and lights.bind_alloy(7).is_empty()
+	ok = ok and lights.publish_alloy(7, {}).is_empty() and lights.publish_alloy(7, {}).is_empty()
+	ok = ok and lights.calls == [[1,false,Vector3(12,22,7),color]]
+	ok = ok and lights.publish_alloy(7, {2:12}).is_empty() and lights.detach_alloy(7, 1).is_empty()
+	ok = ok and lights.detach_alloy(7, 2).is_empty() and lights.publish_alloy(7, {}).is_empty()
+	ok = ok and lights.calls.slice(1) == [[2,true,Vector3(1,2,4),color],[2]]
+	ok = ok and lights.publish_alloy(7, {2:14}).is_empty()
+	lights.erase(2)
+	ok = ok and lights.publish_alloy(7, {}).is_empty() and lights.calls.size() == 5
+	lights.unbind_alloy(7)
+	ok = ok and not lights.publish_alloy(7, {}).is_empty() and lights._attached.is_empty()
+	lights.free()
+	return ok
+
+func _check_placement() -> bool:
+	var channels := []
+	for value in [1.5,0,0,30,40,50,1,2,4,0]: channels.append({"value":value})
+	var source := {"objectType":9, "staticState":{"position":[10,20,3], "orientation":{"yaw":90}},
+		"replicated":{"visualTransform":{"legacy":{"channels":channels}}}}
+	var pose := Objects.pose(source, true)
+	if not pose.model.point.is_equal_approx(Vector3(8,21,7)) or pose.model.scale != 1.5: return false
+	var basis := Basis(Vector3.UP, deg_to_rad(30)) * Basis(Vector3.RIGHT, deg_to_rad(40)) * Basis(Vector3.FORWARD, deg_to_rad(50))
+	var expected := Transform3D(basis.scaled(Vector3.ONE * 1.5), Vector3(1,4,-2))
+	if not pose.visual.is_equal_approx(expected): return false
+	var q: Quaternion = pose.model.turn
+	if not Basis(Quaternion(q.x,q.z,-q.y,q.w)).is_equal_approx(Basis(Vector3.UP,PI/2) * basis): return false
+	source.objectType = 10
+	source.replicated.position = [9,12,3]
+	var door := Objects.pose(source, true)
+	return door.model.point == Vector3(9,12,3) and door.model.scale == 1.0 and door.visual == Transform3D.IDENTITY
 
 class PlaybackCheck extends "res://systems/model_rigs.gd":
 	var calls := []
@@ -141,7 +191,7 @@ func _initialize() -> void:
 	actor.sync_creature_visual_scale(null)
 	passed = passed and actor.renderer_visual_scale() == 1.0
 	actor.free()
-	passed = _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
+	passed = _check_lamps() and _check_placement() and _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
 	if passed: print("Alloy actor inputs verified")
-	else: push_error("Alloy model admission, wearer scale or playback failed")
+	else: push_error("Alloy placement, lamps, admission, wearer scale or playback failed")
 	quit(0 if passed else 1)

@@ -15,6 +15,11 @@ var area_records: Dictionary={}
 var objects: Dictionary={}
 var instances: Dictionary={}
 var configurations: Dictionary={}
+# Only changed fixture IDs wait for publication. The values of _attached
+# say whether CX must release a lamp when its owning prop leaves.
+var _alloy_generation := -1
+var _pending_lights: Dictionary[int, bool] = {}
+var _attached: Dictionary[int, bool] = {}
 var errors: Array=[]
 var closed:=false
 var dirty:=false
@@ -96,9 +101,9 @@ func plans() -> Dictionary:
 		if not state.lightOn: result.erase(id); continue
 		var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
 		var plan:=definition(tables.get("placeables",{}),tables.get("lightcolor",{}),int(state.get("appearance",fixed.get("appearance",-1))))
-		var pose:=Objects.pose(object)
-		if plan.is_empty() or pose.is_empty():result.erase(id);continue
-		plan.position=[pose.position.x,-pose.position.z,pose.position.y]; plan.dynamic=true; result[id]=plan
+		var point := Objects.nwn_position(object)
+		if plan.is_empty() or point.is_empty():result.erase(id);continue
+		plan.position=point; plan.dynamic=true; result[id]=plan
 	return result
 func anchor(id: int) -> Node3D:
 	var instance: Node=world.instances.get(id)
@@ -150,6 +155,7 @@ func apply(id: int,plan: Dictionary) -> bool:
 		# set_part_local_pose uses native [w,x,y,z] quaternion representation.
 		model.set_part_local_pose("root",p,[q.w,q.x,-q.z,q.y])
 		configurations[id]=plan.duplicate(true)
+		if _alloy_generation >= 0: _pending_lights[id] = true
 	var target:=anchor(id) if plan.dynamic else null
 	if is_instance_valid(target):model.attach_to(target)
 	else:
@@ -158,6 +164,59 @@ func apply(id: int,plan: Dictionary) -> bool:
 func erase(id: int) -> void:
 	if instances.has(id):instances[id].retire();instances.erase(id);removed+=1
 	configurations.erase(id);failed.erase(id)
+	if _alloy_generation >= 0: _pending_lights[id] = true
+func bind_alloy(generation: int) -> String:
+	if closed or _alloy_generation >= 0 or world.generation != generation:
+		return "Invalid placeable light binding"
+	_alloy_generation = generation
+	for id in configurations: _pending_lights[id] = true
+	return ""
+
+func unbind_alloy(generation: int) -> void:
+	if _alloy_generation != generation: return
+	_alloy_generation = -1
+	_pending_lights.clear()
+	_attached.clear()
+
+func _remove_lamp(id: int) -> String:
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"unlight", _alloy_generation, id)
+	if error.is_empty(): _attached.erase(id)
+	return error
+
+func detach_alloy(generation: int, id: int) -> String:
+	if generation != _alloy_generation: return "Stale placeable light removal"
+	if not _attached.get(id, false): return ""
+	_pending_lights[id] = true
+	return _remove_lamp(id)
+
+func _publish_lamp(id: int, attached: bool, point: Vector3, color: Array) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"light", _alloy_generation, id, int(attached),
+		point.x, point.y, point.z, color[0], color[1], color[2])
+
+func publish_alloy(generation: int, placed: Dictionary) -> String:
+	if closed or generation != _alloy_generation: return "Stale placeable light publication"
+	if _pending_lights.is_empty(): return ""
+	for id: int in _pending_lights.keys():
+		var plan: Dictionary = configurations.get(id, {})
+		var waiting: bool = not plan.is_empty() and plan.dynamic and not placed.has(id)
+		if _attached.has(id) and (plan.is_empty() or waiting or _attached[id] != plan.dynamic):
+			var removal := _remove_lamp(id)
+			if not removal.is_empty(): return removal
+		# Keep an attached light pending until its disclosed model has a pose.
+		# Area records have independent world positions and need no such owner.
+		if waiting: continue
+		if not plan.is_empty():
+			var offset: Array = plan.offset
+			var point := Vector3(offset[0], offset[1], offset[2])
+			if not plan.dynamic:
+				var origin: Array = plan.position
+				point += Vector3(origin[0], origin[1], origin[2])
+			var error := _publish_lamp(id, plan.dynamic, point, plan.color)
+			if not error.is_empty(): return error
+			_attached[id] = plan.dynamic
+		_pending_lights.erase(id)
+	return ""
+
 func _process(_delta: float) -> void:
 	if closed or not dirty or not requests.is_empty() or not tables.has_all(["placeables","lightcolor"]) or bundle.is_empty():return
 	var reconcile_began:=Timing.begin()

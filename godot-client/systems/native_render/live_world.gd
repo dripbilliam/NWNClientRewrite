@@ -1986,21 +1986,24 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 	if publish_transform or not creature:
 		var position: Vector3
 		var rotation: float
+		var visual := Transform3D.IDENTITY
 		if creature:
 			position = Vector3(movement.render.x, movement.render.z, -movement.render.y)
 			rotation = -atan2(movement.orientation.x, movement.orientation.y)
 		else:
-			var pose: Dictionary = object_pose(object)
+			var model_pose := int(object.objectType) in [9, 10] and bool(get_meta("alloy_world_output", false))
+			var pose: Dictionary = Objects.pose(object, true) if model_pose else object_pose(object)
+			if model_pose:
+				wanted.model_pose = pose.get("model", {})
+				visual = pose.get("visual", Transform3D.IDENTITY)
+			elif int(object.objectType) == 9:
+				visual = Objects.placeable_visual_pose(state.get("visualTransform"))
 			if pose.is_empty():return
 			position = pose.position
 			rotation = float(pose.rotation)
 			stats.static_pose_evaluations += 1
 		stats.pose_evaluations += 1
-		var visual := Transform3D.IDENTITY
-		var has_visual_pose := false
-		if not creature and int(object.objectType) == 9:
-			visual = Objects.placeable_visual_pose(state.get("visualTransform"))
-			has_visual_pose = instance.has_meta("native_placeable_visual_pose")
+		var has_visual_pose := not creature and int(object.objectType) == 9 and instance.has_meta("native_placeable_visual_pose")
 		if visual != Transform3D.IDENTITY or has_visual_pose:
 			var rendered := Transform3D(Basis(Vector3.UP, rotation), position) * visual
 			if not instance.transform.is_equal_approx(rendered):
