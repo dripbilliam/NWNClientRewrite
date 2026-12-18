@@ -4,13 +4,28 @@ extends RefCounted
 const Slots = preload("res://tools/custom-renderer/shadow_slots.gd")
 const Depth = preload("res://tools/custom-renderer/terrain_depth.gd")
 const Points = preload("res://tools/custom-renderer/terrain_points.gd")
-const FRAGMENT := """#version 450
+# Both passes use the same threshold and comparison from the response
+# table. Ordinary native cutouts test texture alpha before instance fade.
+const COVERAGE := """
 layout(set=0,binding=0) uniform sampler2D albedo;
+layout(set=0,binding=1) uniform sampler2D albedo_srgb;
+layout(location=9) flat in vec3 coverage;
+vec4 sample_albedo() {
+    return coverage.z > 0.5 ? texture(albedo_srgb, texcoord) : texture(albedo, texcoord);
+}
+bool rejected(float texel, float opacity) {
+    if (coverage.y == 1.0) return texel < coverage.x;
+    float effective = coverage.y == 3.0 ? opacity : texel * opacity;
+    return coverage.y == 0.0 ? effective < coverage.x : effective <= coverage.x;
+}
+"""
+const FRAGMENT := """#version 450
 layout(location=0) in vec2 texcoord;
 layout(location=1) in vec4 tint;
 layout(location=2) flat in uint alpha_mode;
+""" + COVERAGE + """
 void main() {
-    if (alpha_mode == 2u && texture(albedo, texcoord).a * tint.a <= 0.2) discard;
+    if (alpha_mode == 2u && rejected(sample_albedo().a, tint.a)) discard;
 }
 """
 const SAMPLE := """

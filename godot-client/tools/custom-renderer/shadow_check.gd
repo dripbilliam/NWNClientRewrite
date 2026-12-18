@@ -287,6 +287,23 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var current := await _capture(camera)
 	var contributes := _darkened(unshadowed, first) > 0 and first.get_data() == current.get_data()
+	# 10% texture alpha must reproduce the opaque caster at threshold
+	# 0.035, and the actor-free image at 0.5. The pose stays still.
+	var cutout := StandardMaterial3D.new()
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 1, 1, 0.1))
+	cutout.albedo_texture = ImageTexture.create_from_image(image)
+	cutout.albedo_color = Color.MAGENTA
+	cutout.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	cutout.alpha_scissor_threshold = 0.035
+	part.material_override = cutout
+	var accepted := await _capture(camera)
+	cutout.alpha_scissor_threshold = 0.5
+	var rejected := await _capture(camera)
+	cutout.alpha_scissor_threshold = 0.035
+	var reinstated := await _capture(camera)
+	part.material_override = null
+	await _capture(camera)
 	var prior: int = renderer.actor_faces
 	actor.global_position += Vector3.LEFT * 2.8
 	var second := await _capture(camera)
@@ -299,6 +316,9 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 	var cleared := await _capture(camera)
 	if not contributes:
 		return "Toggling the actor caster flag did not isolate a visible character shadow"
+	if accepted.get_data() != first.get_data() or rejected.get_data() != shadowed.get_data() \
+			or reinstated.get_data() != first.get_data():
+		return "Cutout threshold left inconsistent surface or actor shadow coverage"
 	if hidden.get_data() != shadowed.get_data() or revealed.get_data() != second.get_data():
 		return "Actor admission left stale shadows after hide or reveal"
 	if not updated or first.get_data() == second.get_data() or renderer.static_faces != resident:

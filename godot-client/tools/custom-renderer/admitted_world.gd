@@ -557,7 +557,6 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	# Grouping has finished reading the previous material destinations.
 	# Register new destinations as we write the compact pose stream.
 	cache.capture(nodes, retained, refreshed)
-	var track := index != 0 or cache.native_materials > 0
 	if trace:
 		profile.materials = Time.get_ticks_usec() - started
 	var run_start := 0
@@ -629,10 +628,9 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 					batches.append({"id": id, "texture": texture, "sampling": sampling, "mode": mode,
 						"offset": poses.size() / 4 + first * stride, "stride": stride, "count": end - first, "stream": index})
 					first = end
-				if track:
-					for i in instances:
-						var opacity := 1.0 - group.parts[i].transparency if index != 0 else 1.0
-						cache.track_tint(group.materials[i], poses.size() + 4 * i * stride + 12, opacity, mode)
+				for i in instances:
+					var opacity := 1.0 - group.parts[i].transparency if index != 0 else 1.0
+					cache.track_tint(group.materials[i], poses.size() + 4 * i * stride + 12, opacity, mode)
 				surfaces += instances
 				poses.append_array(group.poses)
 				parts.append_array(group.parts)

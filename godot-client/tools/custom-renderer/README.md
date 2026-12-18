@@ -61,6 +61,16 @@ At `e252462` each point light keeps six projection matrices. Slot acquisition, m
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
 
+## December 18 surface coverage and unshaded colors
+
+Visible and shadow draws now read the same per-instance alpha rule from the existing material response buffer. Ordinary native scissor compares the raw sample against 0.035. Standard cutouts use effective alpha and the material's editable threshold. Garment cutouts retain their inclusive 0.2 test, accounting for reflective masks. The two texture views on a shared binding let an unshaded standard surface decode sRGB before filtering while its native neighbor reads the original texels. Switching between lit and unshaded updates only the material response. An edited cutoff also invalidates the stationary shadow.
+
+The old fixed threshold discarded a 10% sample on the native surface. In both Dense A and Dense B, the corrected client and Godot returned 1/0, 1/1, 0/0 and 0/1 on the two red panels while the alpha and standard threshold changed. Both panels stayed in a single custom draw. For a stationary actor, switching 0.035 → 0.5 → 0.035 reproduced the opaque, actor-free and original images byte for byte, including the shadow.
+
+The first cutout fix exposed a second problem. An unshaded surface reached red 0.533 instead of 1.000. With the unshaded correction, both clients also matched on a filtered black/white midpoint, 0.737 gray, and on a tinted result of (0.475, 0.302, 0.584). The lit control returned to its initial value without a layout rebuild. **The lit standard control still differs** at (0.173, 0.114, 0.212) on custom versus (0.243, 0.145, 0.306) on Godot. The narrow checks cover ordinary scissor and unshaded albedo. They do not establish equivalence for lit standard materials, garment shading or layered effects.
+
+Live trials `2b433b6cc42c474c8026118897d16530` (custom) and `9a44a025cf3c46058efcc23137ac0d16` (Godot) both passed the local join, interaction, travel and rejoin sequence with four selected point shadows. The walks had 128 and 129 instances respectively, so these runs are functional checks. The custom walk took 18.982 / 22.723 / 37.489 ms (mean / p95 / p99) with 0.483 / 0.565 / 0.653 ms spent checking actor state. It recorded 224 tint changes in 74 frames and no actor rebuilds.
+
 ## December 18 live comparison with material samplers
 
 With the albedo changes at `0f1d818`, an enabled emission uniform can still change without a material revision. The revised path rereads just that uniform when the revision stays unchanged. The GPU fixtures check a direct red-to-green change, verify the revision stayed fixed and confirm that disabling emission stops reads for that material. During untimed interactions the client compares live uniform values with the cached values.

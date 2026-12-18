@@ -20,6 +20,7 @@ layout(location=4) out vec3 world_normal;
 layout(location=5) out vec3 diffuse_color;
 layout(location=6) flat out vec4 ambient_response;
 layout(location=7) flat out vec4 self_light;
+layout(location=9) flat out vec3 coverage;
 layout(set=1,binding=0,std430) readonly buffer Poses { vec4 rows[]; };
 struct Skin { uvec4 slots; vec4 weights; };
 layout(set=2,binding=0,std430) readonly buffer SkinData { Skin skin[]; };
@@ -48,42 +49,50 @@ void main() {
     world_position = world;
     world_normal = n;
     alpha_mode = batch.y;
+    // Each pose occupies at least four rows, so floor(base / 4) is
+    // unique even for variable-length skin palettes. Shadow vertices
+    // only need the response for alpha-tested draws.
+    ambient_response = vec4(0.0);
+    self_light = vec4(0.0);
+    coverage = vec3(0.0);
+    if (batch.w != 0u && (color_pass || batch.y == 2u)) {
+        uint material = batch.w + 2u * (base / 4u);
+        vec4 a = rows[material], b = rows[material + 1u];
+        uint flags = uint(b.w);
+        ambient_response = vec4(a.rgb, float(flags & 3u));
+        self_light = vec4(b.rgb, float((flags >> 2u) & 3u));
+        coverage = vec3(a.w, float((flags >> 4u) & 3u), float((flags >> 6u) & 1u));
+    }
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
 """
 # Main camera matrices are already corrected for Vulkan and reverse Z.
 # The two lamp maps retain the original forward depth convention.
 const VERTEX := """#version 450
+const bool color_pass = true;
 layout(location=8) out vec2 vertex_environment_uv;
 """ + Standard.LIGHTING + TRANSFORM + """
-    // Each instance has at least four rows, including a skin's variable
-    // palette. Its floor(base / 4) therefore identifies a unique record.
-    // Only the color pass supplies a response table after the pose rows.
-    ambient_response = vec4(0.0);
-    self_light = vec4(0.0);
-    if (batch.w != 0u) {
-        uint material = batch.w + 2u * (base / 4u);
-        ambient_response = rows[material];
-        self_light = rows[material + 1u];
-    }
     vertex_environment_uv = vec2(0.0);
     if (eye.w == 1.0 && self_light.w == 1.0)
         vertex_environment_uv = environment_uv(n, world);
     // NativeLightPolicy.linear leaves nonpositive channels unchanged.
     diffuse_color = diffuse.rgb;
-    if (ambient_response.w > 0.5) {
+    if (coverage.z > 0.5) {
+        // Standard albedo tint is a source_color uniform.
+        diffuse_color = mix(pow((max(diffuse.rgb, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)),
+            diffuse.rgb / 12.92, lessThan(diffuse.rgb, vec3(0.04045)));
+    } else if (ambient_response.w > 0.5) {
         diffuse_color = mix(diffuse.rgb, pow(max(diffuse.rgb, vec3(0.0)), vec3(2.2)),
             greaterThan(diffuse.rgb, vec3(0.0)));
     }
 }
 """
-const SHADOW_VERTEX := "#version 450\n" + TRANSFORM + """
+const SHADOW_VERTEX := "#version 450\nconst bool color_pass = false;\n" + TRANSFORM + """
     gl_Position.y = -gl_Position.y;
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
 }
 """
 const FRAGMENT := """#version 450
-layout(set=0,binding=0) uniform sampler2D albedo;
 layout(location=0) in vec2 texcoord;
 layout(location=1) in vec4 tint;
 layout(location=2) flat in uint alpha_mode;
@@ -94,7 +103,7 @@ layout(location=6) flat in vec4 ambient_response;
 layout(location=7) flat in vec4 self_light;
 layout(location=8) in vec2 vertex_environment_uv;
 layout(location=0) out vec4 color;
-""" + Standard.LIGHTING + Shadows.SAMPLE + Standard.SOURCE + """
+""" + Standard.LIGHTING + Shadows.COVERAGE + Shadows.SAMPLE + Standard.SOURCE + """
 vec3 illumination(Surface s, vec3 texel) {
     bool native_material = ambient_response.w > 0.5;
     vec3 indirect = native_material ? ambient_response.rgb : vec3(1.0);
@@ -124,15 +133,19 @@ vec3 illumination(Surface s, vec3 texel) {
     return shaded_color(s, texel, ambient_light * indirect + diffuse * direct, highlight);
 }
 void main() {
-    vec4 texel = texture(albedo, texcoord);
+    vec4 texel = sample_albedo();
     vec4 pixel = texel * tint;
-    if (alpha_mode == 2u && pixel.a <= 0.2) discard;
+    if (alpha_mode == 2u && rejected(texel.a, tint.a)) discard;
     // The alpha of a reflective diffuse map controls the finish. The
     // instance opacity still controls fading and blend coverage.
     bool masked = ambient_response.w > 1.5;
     float reflection = masked ? 1.0 - texel.a : 0.0;
     if (masked) pixel.a = tint.a;
-    if (ambient.w > 0.5) {
+    if (coverage.z > 0.5) {
+        vec3 linear = texel.rgb * diffuse_color;
+        pixel.rgb = mix(1.055 * pow(max(linear, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
+            12.92 * linear, lessThan(linear, vec3(0.0031308)));
+    } else if (ambient.w > 0.5) {
         if (masked && self_light.w > 0.5) texel.rgb = mix(texel.rgb, vec3(0.666667), reflection);
         pixel.rgb = illumination(surface_terms(normalize(world_normal), pixel.a, reflection), texel.rgb);
     }
@@ -387,6 +400,7 @@ func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Arra
 			_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
 		if previous != group.stream:
 			previous = group.stream
+			params.encode_u32(76, _streams[previous].response_base)
 			_rd.draw_list_bind_uniform_set(draw_list, _streams[previous].instances, 1)
 		submissions += _submit(draw_list, params, group.words)
 		if _draw_failed:

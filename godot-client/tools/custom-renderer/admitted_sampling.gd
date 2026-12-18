@@ -95,12 +95,17 @@ func bind_texture(texture: Texture2D, key: int) -> RID:
 	if not handle.is_valid() or not slot.sampler.is_valid():
 		return RID()
 	if not slot.sets.has(handle) or not _rd.uniform_set_is_valid(slot.sets[handle]):
-		var binding := RDUniform.new()
-		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
-		binding.binding = 0
-		binding.add_id(slot.sampler)
-		binding.add_id(handle)
-		slot.sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
+		# A draw can mix native raw albedo and standard source_color.
+		# Bind both views once so the GPU decodes sRGB before filtering.
+		var uniforms: Array[RDUniform] = []
+		for view: RID in [handle, RenderingServer.texture_get_rd_texture(texture.get_rid(), true)]:
+			var binding := RDUniform.new()
+			binding.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+			binding.binding = uniforms.size()
+			binding.add_id(slot.sampler)
+			binding.add_id(view)
+			uniforms.append(binding)
+		slot.sets[handle] = _rd.uniform_set_create(uniforms, _shader, 0)
 	return slot.sets[handle]
 
 func release() -> void:

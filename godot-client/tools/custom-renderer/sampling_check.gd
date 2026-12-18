@@ -71,7 +71,11 @@ static func run(world, renderer, camera: Camera3D, path: String) -> String:
 		actors.append(actor)
 	var problem := await _exercise(viewport, camera, renderer, materials, path)
 	if problem.is_empty():
+		problem = await _cutout(camera, renderer, actors)
+	if problem.is_empty():
 		problem = await _wrap(camera, actors)
+	if problem.is_empty():
+		problem = await _unshaded(camera, renderer, actors)
 	for actor in actors:
 		SkinCheck._remove(world, actor)
 	world.focus_lighting = previous
@@ -81,6 +85,43 @@ static func run(world, renderer, camera: Camera3D, path: String) -> String:
 	viewport.texture_mipmap_bias = bias
 	await SkinCheck._capture(camera)
 	return problem
+
+# The first sample has 10% opacity. The ordinary native shader keeps it
+# while the standard surface uses its own editable alpha threshold.
+static func _cutout(camera: Camera3D, renderer, actors: Array) -> String:
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 0, 0, 0.1))
+	var source := StandardMaterial3D.new()
+	source.albedo_texture = ImageTexture.create_from_image(image)
+	source.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	source.albedo_color = Color.BLACK
+	var native := Native.new()
+	native.configure(source, [0, 0, 0], [1, 1, 1], false, 2, false)
+	source.albedo_color = Color.WHITE
+	source.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	source.alpha_scissor_threshold = 0.5
+	actors[0].meshes[0].material_override = native
+	actors[1].meshes[0].material_override = source
+	for step in 4:
+		if step == 1:
+			source.alpha_scissor_threshold = 0.035
+		elif step == 2:
+			image.fill(Color(1, 0, 0, 0.03))
+			source.albedo_texture = ImageTexture.create_from_image(image)
+			native.albedo_texture = source.albedo_texture
+		elif step == 3:
+			source.alpha_scissor_threshold = 0.01
+		var capture := await SkinCheck._capture(camera)
+		var center := capture.get_size() / 2
+		var left := capture.get_pixelv(center + Vector2i(-160, 0)).r
+		var right := capture.get_pixelv(center + Vector2i(160, 0)).r
+		print("Cutout sample • ", "custom" if renderer != null else "Godot", " • ", step, " • ", left, " / ", right)
+		var expected := Vector2(float(step < 2), float(step == 1 or step == 3))
+		if Vector2(left, right).distance_to(expected) > 0.02:
+			return "Incorrect per-instance cutout at step %d" % step
+		if renderer != null and renderer._actor_batches.size() != 1:
+			return "Alpha thresholds split one shared mesh draw"
+	return ""
 
 # Sample past the right edge at U = 1.25. A repeating material sees red,
 # a clamped one sees blue. Change only the two wrap flags in place.
@@ -112,6 +153,51 @@ static func _wrap(camera: Camera3D, actors: Array) -> String:
 			var contrast := color.r - color.b if index == i else color.b - color.r
 			if contrast < 0.3:
 				return "Unexpected albedo wrap for panel %d at step %d: %s" % [i, index, color]
+	return ""
+
+# Halfway between black and white the sRGB view filters in linear space.
+# Toggle the left panel in place and leave the right one unshaded throughout.
+static func _unshaded(camera: Camera3D, renderer, actors: Array) -> String:
+	var source := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	source.set_pixel(0, 0, Color.BLACK)
+	source.set_pixel(1, 0, Color.WHITE)
+	var texture := ImageTexture.create_from_image(source)
+	var arrays := _mesh().surface_get_arrays(0)
+	var uv := Vector2(0.5, 0.5)
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([uv, uv, uv, uv])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var materials: Array[StandardMaterial3D] = []
+	for i in 2:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = texture
+		mat.albedo_color = Color(0.65, 0.42, 0.8) if i == 0 else Color.WHITE
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		materials.append(mat)
+		actors[i].meshes[0].mesh = mesh
+		actors[i].meshes[0].material_override = mat
+	materials[1].shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var rebuilds := -1
+	var lit := Vector3.ZERO
+	for step in 3:
+		materials[0].shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if step == 1 else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		var capture := await SkinCheck._capture(camera)
+		if renderer != null:
+			if step == 0: rebuilds = renderer.actor_rebuilds
+			if renderer.actor_rebuilds != rebuilds or renderer._actor_batches.size() != 1:
+				return "Unshaded switch rebuilt or split a shared mesh draw"
+		for i in 2:
+			var sample := capture.get_pixelv(capture.get_size() / 2 + Vector2i(320 * i - 160, 0))
+			var actual := Vector3(sample.r, sample.g, sample.b)
+			var color := (materials[i].albedo_color.srgb_to_linear() * 0.5).linear_to_srgb()
+			var expected := Vector3(color.r, color.g, color.b)
+			print("Unshaded sample • ", "custom" if renderer != null else "Godot", " • ", step, " / ", i, " • ", actual)
+			if i == 0 and step != 1:
+				if step == 0: lit = actual
+				if actual.distance_to(lit) > 0.02 or actual.distance_to(expected) < 0.04:
+					return "Unshaded switch did not restore the lit panel"
+			elif actual.distance_to(expected) > 0.02:
+				return "Unshaded albedo mismatch %s versus %s" % [actual, expected]
 	return ""
 
 static func _exercise(viewport: Viewport, camera: Camera3D, renderer, materials: Array[Native], path: String) -> String:

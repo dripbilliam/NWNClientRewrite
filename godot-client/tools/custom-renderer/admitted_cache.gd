@@ -47,6 +47,8 @@ class Surface:
 	var color: Color
 	var texture: Texture2D
 	var sampling: int
+	var coverage: Vector2
+	var unshaded := false
 	var transparency: int
 	var offsets := PackedInt32Array()
 	var opacity := PackedFloat32Array()
@@ -60,12 +62,29 @@ class Surface:
 		sampling = Sampling.policy(source, texture)
 		transparency = source.get("transparency")
 		native = source as Native
+		coverage = coverage_input()
+		unshaded = is_unshaded()
 		if native != null:
 			revision = native.surface_revision
 			poll_emission = native.emission_enabled
 			godot_surface = native.uses_godot_surface()
 			if not godot_surface:
 				read_lighting()
+
+	# Rule 0 is the standard material threshold on effective alpha. Ordinary
+	# native cutouts test the raw texel (1). Garment cutouts use the stock
+	# inclusive comparison on effective alpha (2) or just opacity (3).
+	func coverage_input() -> Vector2:
+		if native != null:
+			if native.garment_blend == "punchthrough" or native.garment_blend == "additive":
+				return Vector2(0.2, 3 if native.reflection_alpha else 2)
+			return Vector2(0.035 if native.scissor else 0.0, 1)
+		if material is BaseMaterial3D:
+			return Vector2(material.alpha_scissor_threshold, 0)
+		return Vector2(0.2, 2)
+
+	func is_unshaded() -> bool:
+		return material is BaseMaterial3D and material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	func read_emission() -> Vector3:
 		var value: Variant = native.get_shader_parameter(&"native_emission")
@@ -163,6 +182,9 @@ func materials_match(can_tint := false) -> bool:
 						surface.emission = emission
 						_light_changes.append(surface)
 				continue
+			if surface.coverage != surface.coverage_input():
+				miss = "coverage"
+				return false
 			if surface.sampling != Sampling.policy(native, native.albedo_texture):
 				miss = "sampler"
 				return false
@@ -184,6 +206,13 @@ func materials_match(can_tint := false) -> bool:
 			color = surface.material.get("albedo_color")
 			transparency = surface.material.get("transparency")
 			texture = surface.material.get("albedo_texture")
+			var unshaded := surface.is_unshaded()
+			if surface.unshaded != unshaded:
+				surface.unshaded = unshaded
+				_light_changes.append(surface)
+			if surface.coverage != surface.coverage_input():
+				miss = "coverage"
+				return false
 			if surface.sampling != Sampling.policy(surface.material, texture):
 				miss = "sampler"
 				return false
@@ -207,9 +236,11 @@ func verify_materials() -> bool:
 	var readers := 0
 	for surface in _materials:
 		var native := surface.native
-		if surface.sampling != Sampling.policy(surface.material, surface.texture):
+		if surface.coverage != surface.coverage_input() or surface.sampling != Sampling.policy(surface.material, surface.texture):
 			return false
 		if native == null:
+			if surface.unshaded != surface.is_unshaded():
+				return false
 			continue
 		if surface.poll_emission and not surface.godot_surface:
 			readers += 1
@@ -236,29 +267,32 @@ func track_tint(material: Material, offset: int, opacity: float, mode: int) -> v
 			surface.opacity[slot] = opacity
 	modes.append(mode)
 
-# Two vec4s per material instance. Leave unused slots zero for standard
-# surfaces sharing an instanced draw with native ones. Extra skin rows can
-# leave gaps, but each pose occupies at least 16 floats.
+# Keep the existing two vec4s per material instance. Store the threshold
+# alongside ambient and an exact small integer alongside emission. Flags
+# are the shading model in bits 0–1, quality in 2–3, cutout rule in 4–5
+# and the unshaded standard material switch in bit 6.
 func _write_response(surface: Surface) -> void:
+	var shaded := surface.native != null and not surface.godot_surface
+	var flags := (int(surface.coverage.y) << 4) | (int(surface.unshaded) << 6)
+	if shaded:
+		flags |= (surface.quality << 2) | (2 if surface.reflection_mask else 1)
 	for i in surface.used:
 		var offset := ((surface.offsets[i] - 12) >> 4) * 8
-		_lighting[offset] = surface.ambient.x
-		_lighting[offset + 1] = surface.ambient.y
-		_lighting[offset + 2] = surface.ambient.z
-		_lighting[offset + 3] = 2.0 if surface.reflection_mask else 1.0
-		_lighting[offset + 4] = surface.emission.x
-		_lighting[offset + 5] = surface.emission.y
-		_lighting[offset + 6] = surface.emission.z
-		_lighting[offset + 7] = float(surface.quality)
+		_lighting[offset + 3] = surface.coverage.x
+		_lighting[offset + 7] = float(flags)
+		if shaded:
+			_lighting[offset] = surface.ambient.x
+			_lighting[offset + 1] = surface.ambient.y
+			_lighting[offset + 2] = surface.ambient.z
+			_lighting[offset + 4] = surface.emission.x
+			_lighting[offset + 5] = surface.emission.y
+			_lighting[offset + 6] = surface.emission.z
 
 func capture_response(pose_floats: int) -> PackedByteArray:
-	if native_materials == 0:
-		return PackedByteArray()
 	_lighting.resize(((pose_floats + 15) >> 4) * 8)
 	_lighting.fill(0.0)
 	for surface in _materials:
-		if surface.native != null and not surface.godot_surface:
-			_write_response(surface)
+		_write_response(surface)
 	return _lighting.to_byte_array()
 
 func refresh_response() -> PackedByteArray:
