@@ -19,7 +19,8 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void HostCamera(DbId camera, int nowMs, int areaFlags, Vector3 wind)
     {
-        if (!SceneDb.Cameras.Valid(camera) || (!_hostCamera.IsNull && _hostCamera != camera))
+        if (!SceneDb.Cameras.Valid(camera) || (!_hostCamera.IsNull && _hostCamera != camera) ||
+            (!_targetCamera.IsNull && _targetCamera != camera))
             throw new InvalidOperationException("Alloy requires one live host camera.");
         int c = camera.Index;
         DbId scene = SceneDb.CamScene[c], follow = SceneDb.CamFollow[c];
@@ -55,8 +56,8 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void ReleaseHostCamera()
     {
-        if (_hostCamera.IsNull) return;
         ReleaseHostTarget();
+        if (_hostCamera.IsNull) return;
         _runtime = null;
         _hostCamera = default;
         Array.Clear(HostRuntime);

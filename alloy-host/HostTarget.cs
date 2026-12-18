@@ -18,7 +18,7 @@ namespace CX.Alloy
         internal static void HostTarget(DbId camera, int type, int shape, int flags, int spell, int feat,
             Vector2 size, float range, Vector3 point, Vector4 colour)
         {
-            if (!SceneDb.Cameras.Valid(camera) ||
+            if (!SceneDb.Cameras.Valid(camera) || (!_hostCamera.IsNull && camera != _hostCamera) ||
                 (!_targetCamera.IsNull && camera != _targetCamera))
                 throw new InvalidOperationException("Target preview requires the active Alloy player camera.");
             if (type == 0)
@@ -26,7 +26,14 @@ namespace CX.Alloy
                 ReleaseHostTarget();
                 return;
             }
-            if (camera != _hostCamera || !HasRuntime || type < 0 || !float.IsFinite(size.LengthSquared()) || !float.IsFinite(range) ||
+            // Replacing a wearer can release the follow object just before
+            // this call. The same area's camera reacquires it in Draw, before
+            // any CX pass. With no new follow, HostCamera clears the target.
+            bool attached = !_hostCamera.IsNull;
+            DbId scene = SceneDb.CamScene[camera.Index];
+            if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
+                SceneDb.CamFacade[camera.Index] != 0 || SceneDb.SceneFacade[scene.Index] != 0 ||
+                HasRuntime != attached || type < 0 || !float.IsFinite(size.LengthSquared()) || !float.IsFinite(range) ||
                 !float.IsFinite(point.LengthSquared()) || !float.IsFinite(colour.LengthSquared()))
                 throw new InvalidDataException("Invalid NWN target preview.");
             if (_targetCamera.IsNull)

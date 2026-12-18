@@ -281,6 +281,19 @@ internal static class SceneProbe
                     .GetProperty("active").GetBoolean(), "target retirement on camera release");
             Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default &&
                     AlloyRenderer.TimeOfDay == 0 && AlloyRenderer.AreaWind() == default, "camera follow release");
+            // A new player instance can arrive in the same generation. The
+            // desktop publishes before Draw has attached this frame's follow.
+            AlloyRenderer.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
+            AlloyRenderer.HostCamera(camera, 1, 0, default);
+            Require(!System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+                    .GetProperty("active").GetBoolean(), "no preview without a follow object");
+            AlloyRenderer.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
+            SceneDb.CamFollow[camera.Index] = obj;
+            AlloyRenderer.HostCamera(camera, 2, 0, default);
+            Require(AlloyRenderer.HasRuntime && System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+                    .GetProperty("active").GetBoolean(), "target with newly attached follow");
+            AlloyRenderer.ReleaseHostCamera();
+            SceneDb.CamFollow[camera.Index] = default;
             SceneDb.ObjVisible[o] = false;
             SceneDb.Touch(obj, Dirty.Visible);
             Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 0, "hide");
