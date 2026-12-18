@@ -67,6 +67,10 @@ var _stock_normal: Dictionary={}
 		refresh_shader()
 var _albedo_color := Color.WHITE
 var albedo_revision := 0
+# The custom pass also compares the actual albedo (batched fades can
+# update alpha directly) and reads enabled emission uniforms every frame.
+# This revision covers the remaining surface and shader inputs.
+var surface_revision := 0
 @export var albedo_color := Color.WHITE:
 	get: return _albedo_color
 	set(value):
@@ -82,7 +86,10 @@ var albedo_revision := 0
 		if uses_godot_surface(): set_shader_parameter("native_godot_emission",raw)
 		else: set_shader_parameter("native_emission",Policy.linear_color(raw))
 @export var emission_enabled:=false:
-	set(value): emission_enabled=value; set_shader_parameter("native_emission_enabled",value)
+	set(value):
+		emission_enabled=value
+		surface_revision += 1
+		set_shader_parameter("native_emission_enabled",value)
 @export var transparency:=BaseMaterial3D.TRANSPARENCY_DISABLED:
 	set(value):
 		if transparency==value: return
@@ -92,13 +99,17 @@ var albedo_revision := 0
 		var revoke_modular:=_stock_legacy_actor_palette!=null and _stock_legacy_actor_palette!=value
 		var revoke_held:=_stock_legacy_actor_base!=null and _stock_legacy_actor_base!=value
 		albedo_texture=value
+		surface_revision += 1
 		set_shader_parameter("native_texture",value)
 		set_shader_parameter("native_has_texture",value!=null)
 		if weather_surface and (scissor or not _stock_vertex_light.is_empty()):
 			set_shader_parameter(WeatherSurface.CUTOUT_ALPHA_PARAMETER,value)
 		if revoke_modular or revoke_held: set_stock_legacy_actor_light(null)
 @export var ambient_color:=Vector3.ONE:
-	set(value): ambient_color=value; set_shader_parameter("native_ambient",value)
+	set(value):
+		ambient_color=value
+		surface_revision += 1
+		set_shader_parameter("native_ambient",value)
 @export var filter_mode:=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS:
 	set(value): filter_mode=value; refresh_shader()
 @export var scissor:=false:
@@ -513,6 +524,7 @@ func writes_actor_translucent_depth() -> bool:
 	return false
 
 func refresh_shader() -> void:
+	surface_revision += 1
 	if _configuring_shader:return
 	if _stock_legacy_actor_lights!=null and _refresh_stock_legacy_actor_shader(): return
 	if standard_quality==0 and _stock_normal.is_empty():

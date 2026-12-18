@@ -103,6 +103,13 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		light.sun = true
 		error = await _check(camera, "sun", source.albedo_color)
 	if error.is_empty():
+		# The native opacity batch changes alpha without an albedo revision.
+		material.publish_native_opacity(0.0)
+		await SkinCheck._capture(camera)
+		if renderer._actor_cache.modes[0] != 1 or renderer._poses[15] != 0.0:
+			error = "Batched opacity change skipped material validation"
+		material.publish_native_opacity(1.0)
+	if error.is_empty():
 		light.sun = false
 		material.ambient_color = Vector3.ZERO
 		error = await _check(camera, "dark", Color.BLACK)
@@ -110,6 +117,10 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		material.emission_enabled = true
 		material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
 		error = await _check(camera, "emission", Color.RED)
+	if error.is_empty():
+		# A uniform-only edit while emission remains enabled must be observed.
+		material.set_shader_parameter(&"native_emission", Vector3.UP)
+		error = await _check(camera, "actor uniform", Color.GREEN)
 	if error.is_empty():
 		error = await _standard(camera, light, material)
 	if error.is_empty() and renderer.actor_rebuilds != rebuilds:
@@ -125,6 +136,15 @@ static func run(world, renderer, camera: Camera3D) -> String:
 	if error.is_empty():
 		material.emission_enabled = false
 		error = await _check(camera, "disabled", Color.BLACK)
+	if error.is_empty():
+		material.ambient_color = Vector3.ONE
+		var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+		image.fill(Color.BLUE)
+		material.albedo_texture = ImageTexture.create_from_image(image)
+		error = await _check(camera, "new texture", Color.BLUE)
+	if error.is_empty():
+		actors[0].meshes[0].material_override = mesh.surface_get_material(0)
+		error = await _check(camera, "retired native material", Color.MAGENTA)
 	for actor in actors:
 		SkinCheck._remove(world, actor)
 	world.focus_lighting = previous

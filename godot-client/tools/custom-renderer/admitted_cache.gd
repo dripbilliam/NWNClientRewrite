@@ -38,6 +38,7 @@ class Surface:
 	var ambient := Vector3.ONE
 	var emission := Vector3.ZERO
 	var quality := 0
+	var revision := -1
 	var color: Color
 	var texture: Texture2D
 	var transparency: int
@@ -53,6 +54,7 @@ class Surface:
 		transparency = source.get("transparency")
 		native = source as Native
 		if native != null:
+			revision = native.surface_revision
 			godot_surface = native.uses_godot_surface()
 			if not godot_surface:
 				read_lighting()
@@ -126,6 +128,11 @@ func materials_match(animated := false) -> bool:
 		var texture: Texture2D
 		var transparency: int
 		if native != null:
+			# Check tint independently because a batched fade updates alpha
+			# directly. Hover may write the emission uniform at any time.
+			color = native.albedo_color
+			if surface.revision == native.surface_revision and color == surface.color and not native.emission_enabled:
+				continue
 			if native.uses_godot_surface() != surface.godot_surface:
 				miss = "shader"
 				return false
@@ -133,7 +140,7 @@ func materials_match(animated := false) -> bool:
 			if not surface.godot_surface and surface.read_lighting():
 				_light_changes.append(surface)
 				standard_materials += int(surface.quality > 0) - int(previous > 0)
-			color = native.albedo_color
+			surface.revision = native.surface_revision
 			transparency = native.transparency
 			texture = native.albedo_texture
 		else:
