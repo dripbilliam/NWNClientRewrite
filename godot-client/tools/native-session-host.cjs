@@ -423,7 +423,12 @@ async function finish(reason){
     (!first.particles?.enabled||[busy.particle_members,busy.particle_draws,busy.particle_vertices,busy.particle_generations]
      .every(n=>Number.isSafeInteger(n)&&n>0));
    const interaction=first?.interaction;
-   const examined=interaction?.success===true&&interaction.cleared===true&&
+   const tab=interaction?.tab;
+   const tabVerified=tab?.success===true&&tab.cleared===true&&
+    [tab.eligible,tab.marked,tab.owners,tab.parts].every(Number.isSafeInteger)&&
+    tab.eligible>=tab.marked&&tab.marked>=tab.owners&&tab.owners>=2&&tab.parts>=tab.owners&&
+    (!custom||(tab.rejected_stale===true&&Number.isSafeInteger(tab.rgb_pixels)&&tab.rgb_pixels>0));
+   const examined=tabVerified&&interaction?.success===true&&interaction.cleared===true&&
     Number.isSafeInteger(interaction.picked)&&interaction.picked>=0&&interaction.picked===interaction.hovered&&
     interaction.picked===interaction.examined&&Number.isSafeInteger(interaction.parts)&&interaction.parts>0&&
     (!custom||(interaction.rejected_stale===true&&Number.isSafeInteger(interaction.rgb_pixels)&&interaction.rgb_pixels>0));

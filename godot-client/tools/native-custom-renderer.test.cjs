@@ -91,7 +91,8 @@ function completeTrial(custom=true){
  visits[0].busy={success:true,frames:120,moving_frames:123,server_distance:3,display_distance:2.99,peak_degrees:53,end_degrees:1,
   instances_min:128,instances_max:128,shadow_min:4,shadow_max:4,particle_members:336,particle_draws:3500,
   particle_vertices:1000000,particle_generations:120,wall_ms:{mean:15,p95:20,p99:25}};
- visits[0].interaction={success:true,picked:43,hovered:43,examined:43,parts:3,cleared:true,...(custom?{rgb_pixels:500,rejected_stale:true}:{})};
+ const tab={success:true,cleared:true,eligible:8,marked:7,owners:6,parts:35,...(custom?{rgb_pixels:750,rejected_stale:true}:{})};
+ visits[0].interaction={success:true,picked:43,hovered:43,examined:43,parts:3,cleared:true,tab,...(custom?{rgb_pixels:500,rejected_stale:true}:{})};
  Object.assign(visits[0],{epoch:1,area_id:23});
  visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),grass:grass(),...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
@@ -201,6 +202,20 @@ test('a picked placeable must glow, clear, and match the server examine result',
   for(const change of [{success:false},{cleared:false},{parts:0},{hovered:4},{examined:3},{picked:3},
    {picked:-1,hovered:-1,examined:-1},...(custom?[{rejected_stale:false},{rgb_pixels:0},{rgb_pixels:undefined}]:[])]){
    first.interaction={...saved,...change};
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+ }
+});
+test('DensePerf must mark and clear multiple valid Tab owners independently of hover',()=>{
+ for(const custom of [true,false]){
+  const value=completeTrial(custom),evidence=value.dense_renderer_check.visits[0].interaction;
+  const tab=evidence.tab;
+  assert.equal(finishTrial(value,{custom}).success,true);
+  delete evidence.tab;
+  assert.equal(finishTrial(value,{custom}).success,false);
+  for(const change of [{success:false},{cleared:false},{eligible:6},{marked:5},{owners:1},{owners:2.5},{parts:5},
+   ...(custom?[{rejected_stale:false},{rgb_pixels:0},{rgb_pixels:undefined}]:[])]){
+   evidence.tab={...tab,...change};
    assert.equal(finishTrial(value,{custom}).success,false);
   }
  }

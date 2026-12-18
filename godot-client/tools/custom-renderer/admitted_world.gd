@@ -24,6 +24,7 @@ var particle_probe := Callable()
 var grass_probe := Callable()
 var highlight_probe := Callable()
 var highlight_target := -1
+var tab_probe := Callable()
 var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
 var admission_usec := 0
@@ -129,6 +130,7 @@ func _clear() -> void:
 	shadow_draws = Vector2i.ZERO
 	highlight_probe = Callable()
 	highlight_target = -1
+	tab_probe = Callable()
 	_pose_order.clear()
 	_poses.clear()
 	_uploads = {}
@@ -288,6 +290,11 @@ func _submit() -> void:
 	if _measure and highlight_probe.is_valid() and frame.has("highlight") and frame.highlight.owners == [highlight_target]:
 		frame.highlight_probe = highlight_probe
 		highlight_probe = Callable()
+	elif _measure and tab_probe.is_valid() and frame.has("highlight") and frame.highlight.owners.size() > 1:
+		var selection = session.get("registry").native_highlight
+		if selection.hovered == -1 and selection.tab_members.size() > 1:
+			frame.highlight_probe = tab_probe
+			tab_probe = Callable()
 	if _measure and particle_probe.is_valid() and counts.particle_stream:
 		frame.particle_probe = particle_probe
 		particle_probe = Callable()
