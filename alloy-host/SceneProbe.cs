@@ -191,6 +191,7 @@ internal static class SceneProbe
             scene = DbScene.Create("sceneWorldNWNAnalog");
             Require(!scene.IsNull, "scene allocation");
             SceneDb.SceneIsWorld[scene.Index] = true;
+            GrassField.CheckHostRecords(scene);
 
             cameraObject = SceneDb.Objects.Alloc();
             Require(!cameraObject.IsNull, "camera object allocation");
@@ -330,6 +331,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated grass records and settings, 120-byte particles, one-shot + loop in both directions, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

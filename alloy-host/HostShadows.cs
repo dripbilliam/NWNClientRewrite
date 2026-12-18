@@ -81,6 +81,8 @@ public sealed unsafe partial class CasterPass
 
         // Called once after LatchFrameTarget. The ordinary VkRecordFrame appends the
         // uploads and runs VkFlush after the world records and bones have been uploaded.
+        internal static int GrassMask { get; private set; }
+
         internal static void Record(DbId scene, DbId camera, Vector3 focus, bool sunShadows)
         {
             RequireOwner();
@@ -175,6 +177,7 @@ public sealed unsafe partial class CasterPass
                 }
 
                 if (!FlushLayered()) throw new InvalidOperationException("Alloy refused the layered caster queue.");
+                GrassMask = _vk.GrassStatic | _vk.GrassDyn;
                 _queued = _vk.Queued;
                 _invalidate = !(_sunRan || _cubeRan);
                 if (!_invalidate) _rxPending = false;
@@ -239,6 +242,8 @@ public sealed unsafe partial class CasterPass
             CasterGatherVk.Stand();
             _vk.Cmds?.Reset();
             _vk.Queued = _qN = _queued = _bound = _pages = _locals = LastViews = 0;
+            GrassMask = 0;
+            AlloyRenderer.ClearHostGrassCast();
             LastShadowMs = 0;
             _warming = _gStaged = AlloyRenderer.PosedByShadow = false;
             _viewsRecorded = _dispatches = _drawCalls = _framesAtBudget = _sunFrames = _sunViews = 0;

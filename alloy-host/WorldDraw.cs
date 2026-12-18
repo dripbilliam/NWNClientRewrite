@@ -13,6 +13,10 @@ public sealed unsafe partial class AlloyRenderer
 {
     internal static long HostDraws => _vkc.Drawn;
     internal static long HostSkipped => _vkc.Skipped;
+    // CX latches this diagnostic after a nonempty grass shadow flush.
+    // Reset it on retirement so the next area must establish its own proof.
+    internal static bool HostGrassCastLive => _vkGrass.CastLive;
+    internal static void ClearHostGrassCast() => _vkGrass.CastLive = false;
     internal static int RenderWidth { get; private set; }
     internal static int RenderHeight { get; private set; }
     internal static VkBackend StartHost(ExtenderLog log)
@@ -169,6 +173,7 @@ public sealed unsafe partial class AlloyRenderer
                                   viewport, display, f.Near, f.Far, f.LightingOn, f.Perspective, f.Groups, log))
                 throw new InvalidOperationException("Alloy world recording failed.");
             if (shadowFocus.HasValue) CasterPass.HostShadows.VerifyRecorded();
+            if (live != null) GrassField.HostRecorded();
             if (_vkc.Drawn <= 0 || _vkc.Skipped > 0 || AlloyGate.Failed)
                 throw new InvalidOperationException($"Alloy drew {_vkc.Drawn} and skipped {_vkc.Skipped}. {AlloyGate.CapabilityReason}");
         }

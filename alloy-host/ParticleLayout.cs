@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace CX.Framework;
 
-// Bind only the two host-owned records from the pinned CX build table.
+// Bind the host-owned records from the pinned CX build table.
 // This host has no nwmain executable and never sets ClientBuilds.Current.
 public static unsafe partial class EngineLayout
 {
@@ -52,6 +52,23 @@ public static unsafe partial class EngineLayout
         ParticleInhVel = Member("inhVel", sizeof(Vector3));
         ParticleInhDecay = Member("inhDecay", sizeof(float));
         RequireParticleLayout();
+
+        record = "(abi)";
+        occupied = new bool[2 * sizeof(nint)];
+        ListItems = Member("list.items", sizeof(nint));
+        ListItemCount = Member("list.count", sizeof(int));
+        record = "CAurGrassInfo";
+        GrassInfoStride = Value("stride");
+        if (GrassInfoStride != 0x54 || ListItems != 0 || ListItemCount != sizeof(nint))
+            throw new InvalidDataException("Unexpected pinned grass or list layout.");
+        occupied = new bool[GrassInfoStride];
+        GrassInfoName = Member("name", 32);
+        GrassInfoDensity = Member("density", sizeof(float));
+        GrassInfoHeight = Member("height", sizeof(float));
+        GrassInfoDiffuse = Member("diffuse", sizeof(Vector3));
+        GrassInfoAmbient = Member("ambient", sizeof(Vector3));
+        GrassInfoProb = Member("prob", sizeof(Vector4));
+        GrassInfoInUse = Member("inUse", sizeof(byte));
 
         // Publishing the runtime pointer enables all the generated readers,
         // including fields that the host has no live values for yet.

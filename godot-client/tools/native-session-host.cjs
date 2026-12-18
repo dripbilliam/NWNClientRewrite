@@ -443,7 +443,26 @@ async function finish(reason){
      m.view>m.prior_view&&m.view>=0&&m.tiles===m.explored&&m.tiles>0&&m.tiles<=100&&m.presents>=2&&
      m.scope[0]===visit.generation&&m.scope[1]===visit.area_id&&m.scope[2]===visit.controlled.id;
    };
+   const grassRendered=(g,tiles)=>g?.active===true&&g.enrolled===tiles&&g.materials===1&&g.ready===g.materials&&
+    g.casters===true&&g.castLive===true&&Number.isSafeInteger(g.cascadeMask)&&g.cascadeMask>0&&
+    g.refused===0&&g.overflow===0&&g.capped===false&&
+    [g.drawn,g.faces,g.resident,g.patches].every(n=>Number.isSafeInteger(n)&&n>0)&&
+    Number.isFinite(g.scale)&&g.scale>0&&Number.isFinite(g.gain)&&g.gain>0&&
+    (g.mode===2?g.procedural===true&&g.classified===g.materials&&g.kinds===15&&g.near>0&&g.ground===true:
+     g.mode===1&&g.procedural===false&&g.cards>0&&g.near===0&&g.far===0);
+   const switchedGrass=visit=>{
+    const seq=visit?.grassChanges;
+    if(!Array.isArray(seq)||seq.length!==4||!visit.grass)return false;
+    const [fast,half,off,restored]=seq;
+    return [fast,half,restored].every(g=>grassRendered(g,visit.tiles))&&fast.mode===1&&fast.scale===1&&
+     half.mode===2&&half.scale===0.5&&half.gain===1&&off?.mode===0&&off.active===false&&off.patches===0&&
+     off.casters===false&&off.ground===false&&off.cascadeMask===0&&restored.mode===visit.grass.mode&&
+     restored.scale===visit.grass.scale&&restored.gain===visit.grass.gain;
+   };
+   const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.castLive===false&&g.cascadeMask===0&&
+    [g.materials,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
    const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
+    grassRendered(visit.grass,visit.tiles)&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&
@@ -474,7 +493,7 @@ async function finish(reason){
    const timings=phase=>{
     const t=phase?.window_totals,n=phase?.window_presents;
     return t&&Number.isSafeInteger(n)&&Number.isSafeInteger(phase.frames)&&phase.frames>=2&&n>=phase.frames&&
-     t.gpu_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&phase.end_particles>0&&
+     t.gpu_frames===n&&phase.grass_frames===n&&Number.isFinite(phase.window_ms)&&phase.window_ms>0&&phase.end_particles>0&&
      phase.shadow_min===requestedShadows&&phase.point_frames===(requestedShadows>0?n:0)&&
      phase.instances_min>0&&phase.instances_max>=phase.instances_min&&
      ['wall_ms','draw_ms','publication_ms'].every(field=>['mean','p95','p99'].every(k=>{
@@ -497,8 +516,8 @@ async function finish(reason){
     target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
     last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
    const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
-    Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
-    last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
+    Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
+    grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
     last.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&

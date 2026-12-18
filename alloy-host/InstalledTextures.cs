@@ -15,6 +15,12 @@ internal static unsafe partial class TexRegistry
     internal static int InstalledCount => InstalledRefs.Count;
     internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
 
+    internal static TexId LoadGrass(KeyBif resources, string name)
+    {
+        LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [name] = true }, TexKind.Plain);
+        return InstalledNames[name];
+    }
+
     internal static string LoadGlow(KeyBif resources)
     {
         const string name = "fxpa_dot02";

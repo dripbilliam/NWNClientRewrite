@@ -116,6 +116,52 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		return false
 	return true
 
+# Exercise only the session's in-memory options, after all timed phases.
+# Keep saved preferences and the timed workload unchanged.
+func _check_grass_changes(visit: Dictionary) -> bool:
+	var renderer = session._alloy_renderer
+	var world = session.world
+	var options = session.render_settings
+	var mode: int = options.stock_grass_mode
+	var scale: float = options.grass_density_scale
+	_advance("grass settings", 15)
+	visit.grassChanges = []
+	var issue := ""
+	for pair: Array in [[1, 1.0], [2, 0.5], [0, 0.5], [mode, scale]]:
+		options.stock_grass_mode = pair[0]
+		options.grass_density_scale = pair[1]
+		var start: int = renderer.stats().presents
+		var passed := false
+		for i in 90:
+			await get_tree().process_frame
+			if session.closing or not _same_visit(world, visit) or renderer != session._alloy_renderer:
+				issue = "Area changed during grass settings check"
+				break
+			var state: Dictionary = renderer.stats()
+			if state.presents < start + 5: continue
+			var g: Dictionary = state.grass
+			if g.mode != pair[0] or not is_equal_approx(g.scale, pair[1]): continue
+			if g.mode == 0:
+				if g.active or g.patches or g.ground or g.casters or g.cascadeMask: continue
+			else:
+				if not g.active or g.patches <= 0 or not g.casters or not g.castLive or g.cascadeMask <= 0: continue
+				if g.mode == 1 and (g.procedural or g.cards <= 0 or g.near + g.far != 0): continue
+				if g.mode == 2 and (not g.procedural or g.near <= 0 or g.kinds != 15 or not g.ground): continue
+			visit.grassChanges.append(g)
+			passed = true
+			break
+		if not passed:
+			if issue.is_empty(): issue = "No valid grass frame after mode %s at density %s" % pair
+			break
+	if is_instance_valid(options):
+		options.stock_grass_mode = mode
+		options.grass_density_scale = scale
+	if session.closing or not is_processing(): return false
+	if not issue.is_empty():
+		_fail(issue)
+		return false
+	return true
+
 func _fog_matches(frame: Dictionary) -> bool:
 	var source = session.world.focus_lighting
 	if not is_instance_valid(source) or source.history_environment == null: return false
@@ -286,7 +332,8 @@ func _process(_delta: float) -> void:
 			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
-					or world.has_meta("native_point_shadow_budget"):
+					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
+					or is_instance_valid(world.stock_grass_world):
 				_fail("Duplicate world renderer resources in the Alloy session")
 				return
 			for id in world.motion.objects:
@@ -383,6 +430,19 @@ func _process(_delta: float) -> void:
 					or body.hitAlpha != body.opacity:
 				_fail("Alloy player parts, scale or opacity differ from the admitted actor")
 				return
+			var grass: Dictionary = current.grass
+			var options = session.render_settings
+			if not grass.active or grass.enrolled != current.tiles or grass.patches <= 0 or grass.ready != grass.materials \
+					or grass.mode != options.stock_grass_mode or not is_equal_approx(grass.scale, options.grass_density_scale) \
+					or not is_equal_approx(grass.wind, options.grass_wind_scale) or grass.parting != options.grass_character_parting \
+					or grass.materials != session.world.terrain.definition.grass_materials.size() \
+					or grass.capped or grass.overflow != 0 or grass.refused != 0 or not grass.casters \
+					or not grass.castLive or grass.cascadeMask <= 0 \
+					or (grass.mode == 2 and (not grass.procedural or grass.classified != grass.materials \
+						or grass.kinds != 15 or grass.near <= 0 or not grass.ground)) \
+					or (grass.mode == 1 and (grass.procedural or grass.cards <= 0 or grass.near + grass.far != 0)):
+				_fail("Missing, incomplete or mismatched DensePerf grass")
+				return
 			current.actorVerified = true
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
@@ -415,6 +475,7 @@ func _process(_delta: float) -> void:
 				_advance("walk setup", 30)
 			else:
 				if not await _check_map(current, ".rejoined.map.png"): return
+				if not await _check_grass_changes(current): return
 				_advance("disconnect")
 		"walk setup":
 			var initial: Dictionary = session.keyboard_context()
@@ -669,6 +730,10 @@ func _process(_delta: float) -> void:
 			if int(current.actors) != 0 or int(current.pieces) != 0 or int(current.actorParts) != 0 \
 					or int(current.plt) != 0 or renderer.actor_count() != 0:
 				_fail("Alloy retained creatures or PLT textures across the disconnect")
+				return
+			if current.grass.active or current.grass.materials or current.grass.drawn or current.grass.patches \
+					or current.grass.faces or current.grass.ready or current.grass.casters or current.grass.castLive or current.grass.cascadeMask:
+				_fail("Grass data outlived the Alloy area")
 				return
 			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0:
 				_fail("Alloy retained lights from the previous visit")

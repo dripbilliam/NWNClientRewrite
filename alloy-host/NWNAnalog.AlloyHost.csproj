@@ -22,7 +22,9 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs" />
-    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**" />
+    <!-- Only the NWN executable's grass texture lookup is host-specific.
+         HostGrass resolves the same atlas in the live Alloy registry. -->
+    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**;$(Alloy)/Pass/GrassField.Samplers.cs" />
     <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
     <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
     <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />

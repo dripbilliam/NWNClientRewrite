@@ -22,6 +22,9 @@ namespace fs = std::filesystem;
 struct Client {
  int (*start)(const char*, int64_t);
  int (*begin_area)(int, int, int, double, int, int);
+ int (*grass_options)(int, int, double, double, double, double, int);
+ int (*grass_material)(int, int, const char*, double, double, double, double, double,
+                       double, double, double, double, double, double, double);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
  int (*area_fog)(int, int, double, double, double, double, double, double, double, double);
@@ -103,6 +106,8 @@ void bind_client() {
  Client api{};
  bind("Start", api.start);
  bind("BeginArea", api.begin_area);
+ bind("GrassOptions", api.grass_options);
+ bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
  bind("AreaFog", api.area_fog);
  bind("Tile", api.tile);
@@ -172,7 +177,7 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
+enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
                 Actor, Piece, Dye, ActorPose, RemoveActor, PlayModel, Highlight, Target, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -184,6 +189,9 @@ struct Method {
 Method methods[] = {
  {Op::Start, "start", "sl", {"key_path", "window_handle"}},
  {Op::BeginArea, "begin_area", "iiifii", {"generation", "width", "height", "transition", "shadow_lights", "profile"}},
+ {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
+ {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
+     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "q0", "q1", "q2", "q3"}},
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "area_flags", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
@@ -262,6 +270,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5]); break;
   case Op::Tile: rc = client.tile(integers[0], text[0].c_str(), integers[2], integers[3]); break;
+  case Op::GrassOptions:
+   rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;
+  case Op::GrassMaterial:
+   rc = client.grass_material(integers[0], integers[1], text[0].c_str(), numbers[3], numbers[4],
+     numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], numbers[10],
+     numbers[11], numbers[12], numbers[13], numbers[14]); break;
   case Op::AreaLights:
    rc = client.area_lights(integers[0], integers[1], integers[2], integers[3],
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],

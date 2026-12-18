@@ -92,6 +92,7 @@ internal sealed partial class LiveArea : IDisposable
         DbFeed.FoldFrame();
         MeshArena.Pump();
         VerifyTerrain();
+        GrassField.HostSeal(Scene);
         Ready = true;
     }
 
@@ -180,6 +181,7 @@ internal sealed partial class LiveArea : IDisposable
         if (_disposed) return;
         _disposed = true;
         Ready = false;
+        GrassField.HostEnd(Scene);
         AlloyRenderer.ReleaseHostCamera();
         if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
         ClearActors();

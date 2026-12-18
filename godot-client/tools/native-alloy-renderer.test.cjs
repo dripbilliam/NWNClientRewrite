@@ -63,13 +63,15 @@ test('Alloy refuses mixed renderers and headless, and its smoke check is loopbac
 
 function completeCheck(){
  const stats={mean:17,p95:21,p99:27};
- const phase={frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
+ const phase={frames:120,grass_frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
   shadow_min:4,point_frames:120,instances_min:128,instances_max:129,wall_ms:stats,draw_ms:stats,publication_ms:stats};
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   map:{success:true,marker:true,view:1,prior_view:0,tiles:3,explored:3,presents:4,
    scope:retired===1?[2,2147483780,21]:[1,2147483649,21]},
+  grass:{active:true,enrolled:100,materials:1,ready:1,casters:true,castLive:true,cascadeMask:1,refused:0,overflow:0,capped:false,drawn:130,
+   faces:1365,resident:152880,patches:26,scale:1,gain:2,mode:2,procedural:true,classified:1,kinds:15,near:27440,ground:true},
   player:true,actorVerified:true,controlled:{id:21,pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
   fogVerified:true,environmentVerified:true,startWorldMs:43000,
@@ -83,8 +85,13 @@ function completeCheck(){
     highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
-    walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
-  final:{targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
+    walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},{...visit(3,368,2),grassChanges:[
+     {...visit(3,368,2).grass,mode:1,procedural:false,cards:50,near:0,far:0},
+     {...visit(3,368,2).grass,scale:0.5,gain:1},
+     {mode:0,active:false,patches:0,ground:false,casters:false,cascadeMask:0},
+     visit(3,368,2).grass]}],
+  final:{grass:{active:false,casters:false,castLive:false,cascadeMask:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
+   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -188,6 +195,33 @@ test('hover must match the examined object, Tab must draw multiple highlights an
  for(const fault of [null,{roots:1},{quads:1},{resident:true}]){
   const check=completeCheck();
   check.final.glow=fault&&{...check.final.glow,...fault};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+});
+
+test('DensePerf requires live grass on all visits, every measured present and no retained grass on disconnect',()=>{
+ for(const field of ['first','travel','rejoin']){
+  for(const fault of [{active:false},{mode:0},{ready:0},{kinds:0},{faces:0},{enrolled:99},{patches:0},{casters:false},
+    {ground:false},{castLive:false},{cascadeMask:0},{near:0},{overflow:1},{refused:1},{capped:true},{scale:0},{classified:0},{drawn:0}]){
+   const check=completeCheck();
+   const visit=field==='first'?check.visits[0]:field==='travel'?check.visits[0].travel:check.visits[1];
+   Object.assign(visit.grass,fault);
+   assert.equal(receipt({alloy_live_check:check}).success,false);
+  }
+ }
+ for(const phase of ['idle','walk','orbit','busy']){
+  const check=completeCheck();
+  check.visits[0][phase]={...check.visits[0][phase],grass_frames:119};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const [i,fault] of [[0,{cards:0}],[1,{gain:2}],[2,{patches:1}],[3,{scale:0.5}]]){
+  const check=completeCheck();
+  Object.assign(check.visits[1].grassChanges[i],fault);
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const fault of [{active:true},{classified:1},{casters:true},{castLive:true},{cascadeMask:1},{faces:1},{ready:1},{drawn:1}]){
+  const check=completeCheck();
+  Object.assign(check.final.grass,fault);
   assert.equal(receipt({alloy_live_check:check}).success,false);
  }
 });

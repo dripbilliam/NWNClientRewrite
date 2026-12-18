@@ -257,7 +257,8 @@ func configure_stock_shader_quality_world(opening: Node3D) -> void:
 	if not stock_shader_quality_profile_supported(): return
 	opening.stock_shader_quality_pilot=true
 	opening.stock_shader_quality_surface_pilot=render_pool.native_surface_output
-	opening.stock_grass_source_requested = (render_pool.native_surface_output and StockGrassDraw.renderer_available()
+	opening.stock_grass_source_requested = (not is_instance_valid(_alloy_renderer) and render_pool.native_surface_output
+		and StockGrassDraw.renderer_available()
 		and native_clock_runtime != null and native_clock_runtime.ready
 		and ClassDB.class_exists("NwnWindManager"))
 	if ((stock_water_profile_factory.is_valid() or _stock_water_factory != null) and stock_water_profile_supported(true)):
@@ -1255,7 +1256,8 @@ func _publish_stock_world_draw_order() -> int:
 	FrameProfile.finish("stock_draw_order_second_story_ms", began)
 	began = FrameProfile.begin()
 	_stock_ao_grass = {}
-	var grass_available := false
+	var grass_available: bool = is_instance_valid(_alloy_renderer) and is_instance_valid(world) \
+		and is_instance_valid(world.terrain) and world.terrain.definition.has("grass_materials")
 	if grass_order_frame < 0 and is_instance_valid(_stock_legacy_lighting):
 		var bind_began := FrameProfile.begin()
 		_stock_legacy_lighting.update_stock_grass_view(null,camera,-1)

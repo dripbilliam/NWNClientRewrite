@@ -122,10 +122,11 @@ func finish() -> Dictionary:
 	var end: Dictionary = renderer.stats()
 	var presents := int(end.presents) - int(_baseline.presents)
 	var budget: int = session.native_point_shadow_limit()
+	var grass := int(end.grass.drawn) - int(_baseline.grass.drawn)
 	var lit := int(end.shadows.framesAtBudget) - int(_baseline.shadows.framesAtBudget)
 	var sun := int(end.shadows.sunFrames) - int(_baseline.shadows.sunFrames)
 	if presents != _intervals or _wall.size() < 2 or end.faults or end.skipped \
-			or sun != presents or lit != (presents if budget > 0 else 0) or not end.timing is Dictionary:
+			or grass != presents or sun != presents or lit != (presents if budget > 0 else 0) or not end.timing is Dictionary:
 		failure = "Incomplete timing window (%d frames, %d presents, %d sun, %d local)" % [_intervals, presents, sun, lit]
 		return {}
 	var totals := {}
@@ -134,7 +135,7 @@ func finish() -> Dictionary:
 	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "crowd": _crowd.samples, "publication_ms": _summary(_publication),
 		"draw_ms": _summary(_draw), "instances_min": _min_instances, "instances_max": _max_instances,
 		"window_presents": presents, "window_ms": (_prior - _started) / 1000.0, "window_totals": totals,
-		"shadow_min": budget, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
+		"shadow_min": budget, "grass_frames": grass, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}
 	if not _profile_rows.is_empty(): report.profile = _profile()
 	return report
 

@@ -4,6 +4,7 @@ extends Node
 signal failed(reason: String)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
@@ -20,6 +21,11 @@ var publication_us := 0
 var draw_us := 0
 var published_world_ms := -1
 var _target_visible := false
+var _grass_mode := -1
+var _grass_distance := -1.0
+var _grass_density := -1.0
+var _grass_wind := -1.0
+var _grass_parting := false
 var frame_count: int:
 	get: return _frames
 var _next_tile := 0
@@ -40,7 +46,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play_model", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"target", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -98,6 +104,18 @@ func _begin(world, definition: Dictionary) -> bool:
 			int(definition.width), int(definition.height), float(definition.transition),
 			int(get_tree().native_point_shadow_limit()), int(_profile))):
 		return false
+	# The session already resolved the SET default, network overrides and
+	# disabled materials. CX takes the original surface IDs and NWN colours.
+	if not definition.get("grass_materials") is Dictionary:
+		return _accept("Missing grass definitions for the current area")
+	for index: int in definition.grass_materials:
+		var m: Dictionary = definition.grass_materials[index]
+		var a: Vector3 = m.ambient
+		var d: Vector3 = m.diffuse
+		var q: Vector4 = m.quadrant_weights
+		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_material", _generation, index,
+				m.texture, m.density, m.height, a.x, a.y, a.z, d.x, d.y, d.z, q.x, q.y, q.z, q.w)):
+			return false
 	world.instance_ready.connect(_object_changed)
 	world.instance_state_changed.connect(_object_changed)
 	world.instance_removed.connect(_object_removed)
@@ -459,6 +477,8 @@ func retire(owner: Node = null) -> void:
 	_generation = -1
 	published_world_ms = -1
 	_target_visible = false
+	_grass_mode = -1
+	_grass_distance = -1.0
 	_frames = 0
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
 
@@ -487,6 +507,20 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
 	var definition: Dictionary = world.terrain.definition
 	if not _owner_id and not _begin(world, definition): return
+	var settings = session.get("render_settings")
+	if not is_instance_valid(settings):
+		_accept("Missing session grass settings")
+		return
+	if _grass_mode != settings.stock_grass_mode or _grass_distance != settings.stock_grass_distance \
+			or _grass_density != settings.grass_density_scale or _grass_wind != settings.grass_wind_scale \
+			or _grass_parting != settings.grass_character_parting:
+		_grass_mode = settings.stock_grass_mode
+		_grass_distance = settings.stock_grass_distance
+		_grass_density = settings.grass_density_scale
+		_grass_wind = settings.grass_wind_scale
+		_grass_parting = settings.grass_character_parting
+		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_options", _generation, _grass_mode,
+				_grass_distance, GrassGeometry.NEAR_SQUARED, _grass_density, _grass_wind, int(_grass_parting))): return
 	# Submit each tile once on the session thread, using SET model names and
 	# the server's integer heights and quarter turns in NWN coordinates.
 	if _next_tile < definition.tiles.size() and world.terrain.light_table.get("orderedRows", []).is_empty():
