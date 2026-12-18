@@ -425,18 +425,22 @@ async function finish(reason){
        (s.gatherActive===true&&s.staged>0&&s.areaViews>0&&s.areaDispatches>0&&s.areaDrawCalls>0));
    };
    const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&
-    ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
+    ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
-    visit.published===visit.props&&visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
+    visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actors===visit.publishedActors&&visit.actors>1&&visit.pieces>=visit.actors&&
+    visit.actorParts>=visit.actors&&visit.plt>0&&visit.published===visit.props&&visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
     visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
    const movement=visits?.[0]?.walk;
    const walked=movement?.ground_hit===true&&Number.isSafeInteger(movement.presents)&&movement.presents>=2&&
     movement.lit_frames===(requestedShadows>0?movement.presents:0)&&
     [movement.server_distance,movement.client_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
-    Math.abs(movement.server_distance-movement.client_distance)<=0.05;
+    Math.abs(movement.server_distance-movement.client_distance)<=0.05&&Number.isFinite(movement.alloy_distance)&&
+    Math.abs(movement.server_distance-movement.alloy_distance)<=0.05&&Number.isSafeInteger(movement.joint_poses)&&
+    movement.joint_poses>=2&&Array.isArray(movement.clips)&&movement.clips.some(c=>typeof c==='string'&&c.length>0);
    const complete=walked&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&visits.every(rendered)&&visits[0].connection!==visits[1].connection&&
-    last?.retired===visits.length&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.props===0&&last.propParts===0&&last.placeableLights===0&&last.shadows?.boundMaps===0&&last.faults===0;
+    last?.retired===visits.length&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
+    last.props===0&&last.propParts===0&&last.placeableLights===0&&last.shadows?.boundMaps===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
     report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';

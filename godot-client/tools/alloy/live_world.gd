@@ -5,6 +5,7 @@ signal failed(reason: String)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const Objects := preload("res://systems/native_render/object_stream.gd")
+const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const TileLights := preload("res://systems/native_render/tile_lights.gd")
 const NWN_UP := Vector3(0, 0, 1)
 
@@ -19,6 +20,8 @@ var _root: Window
 # because disclosure and tree visibility can change between network messages.
 var _prop_dirty: Dictionary[int, bool] = {}
 var _placed: Dictionary[int, int] = {}
+var _creatures: Dictionary[int, bool] = {}
+var _actors: Dictionary[int, Dictionary] = {}
 # PlaceableLights replaces its published plans rather than mutating them.
 var _lights: Dictionary[int, Dictionary] = {}
 
@@ -29,6 +32,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"tile", &"tile_lights", &"place", &"pose", &"remove",
+			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
 			&"light", &"unlight", &"draw", &"retire", &"shutdown", &"stats"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -78,25 +82,36 @@ func _begin(world, definition: Dictionary) -> bool:
 			int(definition.width), int(definition.height), float(definition.transition),
 			int(get_tree().native_point_shadow_limit()))):
 		return false
-	world.instance_ready.connect(_prop_changed)
-	world.instance_state_changed.connect(_prop_changed)
-	world.instance_removed.connect(_prop_removed)
+	world.instance_ready.connect(_object_changed)
+	world.instance_state_changed.connect(_object_changed)
+	world.instance_removed.connect(_object_removed)
 	# The terrain definition may arrive after the first object publications.
 	for id in world.instances:
-		if world.desired.has(id): _prop_changed(id, world.desired[id].object)
+		if world.desired.has(id): _object_changed(id, world.desired[id].object)
 	return true
 
 func prop_count() -> int:
 	return _placed.size()
 
-func _prop_changed(id: int, source: Dictionary, _instance: Node3D = null) -> void:
+func actor_count() -> int:
+	return _actors.size()
+
+func has_actor(id: int) -> bool:
+	return _actors.has(id)
+
+func _object_changed(id: int, source: Dictionary, _instance: Node3D = null) -> void:
 	var kind := int(source.get("objectType", -1))
+	if kind == 5:
+		_creatures[id] = true
+	elif _creatures.erase(id):
+		_remove_actor(id)
 	if kind == 9 or kind == 10:
 		_prop_dirty[id] = true
-	elif _prop_dirty.has(id):
-		_prop_removed(id)
+	elif _prop_dirty.erase(id):
+		_unplace(id)
 
-func _prop_removed(id: int) -> void:
+func _object_removed(id: int) -> void:
+	if _creatures.erase(id): _remove_actor(id)
 	if _prop_dirty.erase(id): _unplace(id)
 
 func _unplace(id: int) -> bool:
@@ -122,8 +137,87 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 	if instance.has_method("renderer_disclosure_opacity") and instance.renderer_disclosure_opacity() <= 0.0:
 		return false
 	var kind := int(source.objectType)
-	return kind == 9 or (kind == 10 and instance.get("object_id") == id and instance.get("failure") == "" \
+	return kind == 9 or ((kind == 5 or kind == 10) and instance.get("object_id") == id and instance.get("failure") == "" \
 			and instance.get("installation_complete") == true and instance.get("rigs") != null)
+
+func _remove_actor(id: int) -> bool:
+	if not _actors.has(id): return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)): return false
+	_actors.erase(id)
+	return true
+
+func _piece(id: int, piece: Dictionary, catalog) -> bool:
+	var options: Dictionary = piece.source_options
+	var armour: bool = options.get("metal_palette", "") == "pal_armor01"
+	var bitmap := str(options.get("item_plt", ""))
+	var is_plt := not bitmap.is_empty()
+	# As in AssetService, only the first available PLT candidate applies.
+	# Worn parts try the ordinary raster of that same name first.
+	for name in options.plt_candidates:
+		if not catalog.has_resource(name, 6): continue
+		bitmap = name
+		is_plt = not armour or catalog.raster_location(name).is_empty()
+		break
+	if not _accept(ClassDB.class_call_static(BACKEND, &"piece", _generation, id,
+			piece.source_model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
+			bitmap, int(is_plt), str(piece.get("reflectionMap", "")))): return false
+	if not options.has("palette_colors"): return true
+	var c: Array = options.palette_colors
+	if c.size() != 10: return _accept("Expected ten palette colors for " + str(piece.source_model))
+	return _accept(ClassDB.class_call_static(BACKEND, &"dye", _generation, id, int(armour),
+		int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]),
+		int(c[5]), int(c[6]), int(c[7]), int(c[8]), int(c[9])))
+
+func _sync_playback(id: int, current: Dictionary, playback: Dictionary) -> bool:
+	# The session's combat controller owns the selected NWN clip, including
+	# animation replacements, attack sides, signed rates and gait changes.
+	var clip := str(playback.get("clip", ""))
+	if clip == "null": clip = ""
+	var loop := bool(playback.get("loop", false))
+	var speed := float(playback.get("speed", 1.0))
+	var serial := int(playback.get("play_serial", 0))
+	if current.clip == clip:
+		if clip.is_empty(): return true
+		if current.loop == loop and current.speed == speed and (loop or current.serial == serial): return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"play", _generation, id, clip, int(loop), speed)): return false
+	current.clip = clip
+	current.loop = loop
+	current.speed = speed
+	current.serial = serial
+	return true
+
+func _sync_actors(world) -> bool:
+	var combat = world.combat
+	for id in _creatures:
+		var instance: Variant = world.instances.get(id)
+		if not _admitted(world, id, instance) or not world.motion.objects.has(id):
+			if not _remove_actor(id): return false
+			continue
+		var owner: int = instance.get_instance_id()
+		var key: String = world.installed[id]
+		if _actors.has(id) and (_actors[id].owner != owner or _actors[id].key != key):
+			if not _remove_actor(id): return false
+		if not _actors.has(id):
+			var pieces: Array = instance.get_meta(Creatures.MODEL_PLAN_META, [])
+			if pieces.is_empty(): return _accept("Missing NWN model plan for creature " + str(id))
+			if not _accept(ClassDB.class_call_static(BACKEND, &"actor", _generation, id)): return false
+			_actors[id] = {"owner": owner, "key": key, "clip": ""}
+			for piece: Dictionary in pieces:
+				if not _piece(id, piece, world.catalog): return false
+		var current: Dictionary = _actors[id]
+		var motion: Dictionary = world.motion.objects[id]
+		var point: Vector3 = motion.render
+		var facing: Vector3 = motion.orientation
+		var yaw := -atan2(facing.x, facing.y)
+		if not current.has("position") or current.position != point or current.yaw != yaw:
+			if not _accept(ClassDB.class_call_static(BACKEND, &"actor_pose", _generation, id,
+					point.x, point.y, point.z, yaw)): return false
+			current.position = point
+			current.yaw = yaw
+		if is_instance_valid(combat) and combat.rigs.targets.get(id) == instance.rigs:
+			var models: Array = combat.rigs.entities[id].models
+			if not models.is_empty() and not _sync_playback(id, current, models[0]): return false
+	return true
 
 func _publish_prop(id: int, source: Dictionary, instance: Node3D) -> bool:
 	var state: Dictionary = source.get("replicated", {})
@@ -210,10 +304,14 @@ func retire(owner: Node = null) -> void:
 	_root.transparent_bg = false
 	var world = instance_from_id(_owner_id)
 	_owner_id = 0
-	if is_instance_valid(world) and world.instance_ready.is_connected(_prop_changed):
-		world.instance_ready.disconnect(_prop_changed)
-		world.instance_state_changed.disconnect(_prop_changed)
-		world.instance_removed.disconnect(_prop_removed)
+	if is_instance_valid(world) and world.instance_ready.is_connected(_object_changed):
+		world.instance_ready.disconnect(_object_changed)
+		world.instance_state_changed.disconnect(_object_changed)
+		world.instance_removed.disconnect(_object_removed)
+	_creatures.clear()
+	for id in _actors.keys():
+		if not _remove_actor(id): break
+	_actors.clear()
 	_prop_dirty.clear()
 	for id in _placed.keys():
 		if not _unplace(id): break
@@ -233,7 +331,7 @@ func _exit_tree() -> void:
 	_accept(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_started = false
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
 	if not _root.disable_3d:
@@ -269,7 +367,7 @@ func _process(_delta: float) -> void:
 				colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])): return
 		_next_tile += 1
 		if Time.get_ticks_usec() >= until: return
-	if not _sync_props(world) or not _sync_lights(world): return
+	if not _sync_props(world) or not _sync_actors(world) or not _sync_lights(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
@@ -295,7 +393,7 @@ func _process(_delta: float) -> void:
 		vertical = rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical) * .5) * size.y / size.x))
 	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", size.x, size.y,
 			eye.x, -eye.z, eye.y, target.x, -target.z, target.y, vertical,
-			focus.x, -focus.z, focus.y)): return
+			focus.x, -focus.z, focus.y, delta, int(world.controlled_id))): return
 	if _frames == 0:
 		_root.transparent_bg = true
 		print("ALLOY first world present ", stats())

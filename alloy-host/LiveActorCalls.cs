@@ -1,0 +1,71 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    private static bool Flag(int value) => value switch
+    {
+        0 => false,
+        1 => true,
+        _ => throw new ArgumentOutOfRangeException(nameof(value))
+    };
+
+    [UnmanagedCallersOnly]
+    public static int Actor(int generation, long id)
+    {
+        try { CurrentArea(generation, id).Actor((uint)id); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Piece(int generation, long id, byte* model, byte* anchor, double scale, int follow,
+                            byte* bitmap, int isPlt, byte* envmap)
+    {
+        try
+        {
+            CurrentArea(generation, id).Piece((uint)id, Text(model), Text(anchor), (float)scale, Flag(follow),
+                Text(bitmap), Flag(isPlt), Text(envmap));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Dye(int generation, long id, int armour, int c0, int c1, int c2, int c3, int c4,
+                          int c5, int c6, int c7, int c8, int c9)
+    {
+        try
+        {
+            CurrentArea(generation, id).Dye((uint)id, Flag(armour), [c0,c1,c2,c3,c4,c5,c6,c7,c8,c9]);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int ActorPose(int generation, long id, double x, double y, double z, double yaw)
+    {
+        try
+        {
+            CurrentArea(generation, id).ActorPose((uint)id, new Vector3((float)x, (float)y, (float)z), (float)yaw);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Play(int generation, long id, byte* clip, int loop, double speed)
+    {
+        try { CurrentArea(generation, id).Play((uint)id, Text(clip), Flag(loop), (float)speed); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int RemoveActor(int generation, long id)
+    {
+        try { CurrentArea(generation, id).RemoveActor((uint)id); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+}

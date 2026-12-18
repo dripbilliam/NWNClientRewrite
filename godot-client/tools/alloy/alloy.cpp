@@ -29,7 +29,13 @@ struct Client {
  int (*place)(int, int64_t, const char*, int);
  int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
  int (*remove)(int, int64_t);
- int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double);
+ int (*actor)(int, int64_t);
+ int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*);
+ int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
+ int (*actor_pose)(int, int64_t, double, double, double, double);
+ int (*remove_actor)(int, int64_t);
+ int (*play)(int, int64_t, const char*, int, double);
+ int (*draw)(int, int, double, double, double, double, double, double, double, double, double, double, double, int64_t);
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
@@ -99,6 +105,12 @@ void bind_client() {
  bind("Place", api.place);
  bind("Pose", api.pose);
  bind("Remove", api.remove);
+ bind("Actor", api.actor);
+ bind("Piece", api.piece);
+ bind("Dye", api.dye);
+ bind("ActorPose", api.actor_pose);
+ bind("RemoveActor", api.remove_actor);
+ bind("Play", api.play);
  bind("Draw", api.draw);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
@@ -142,6 +154,7 @@ struct Text {
  std::string bytes() const {
   auto length = utf8(data, nullptr, 0);
   if (length < 0 || length > 131072) throw std::runtime_error("Invalid Alloy string length");
+  if (length == 0) return {};
   std::string value(static_cast<size_t>(length), '\0');
   if (utf8(data, value.data(), length) != length || value.find('\0') != std::string::npos)
    throw std::runtime_error("Invalid Alloy UTF-8 argument");
@@ -149,8 +162,9 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, Tile, TileLights, Light, Unlight, Place, Pose, Remove, Draw, Retire, Shutdown, Stats };
-constexpr uint32_t MaxArgs = 12;
+enum class Op { Start, BeginArea, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
+                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Draw, Retire, Shutdown, Stats };
+constexpr uint32_t MaxArgs = 14;
 struct Method {
  Op op;
  const char* name;
@@ -167,8 +181,14 @@ Method methods[] = {
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
- {Op::Draw, "draw", "iiffffffffff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
-                                     "fovy", "focus_x", "focus_y", "focus_z"}},
+ {Op::Actor, "actor", "iu", {"generation", "id"}},
+ {Op::Piece, "piece", "iussfisis", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap"}},
+ {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
+ {Op::ActorPose, "actor_pose", "iuffff", {"generation", "id", "x", "y", "z", "yaw"}},
+ {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
+ {Op::Play, "play", "iusif", {"generation", "id", "clip", "loop", "speed"}},
+ {Op::Draw, "draw", "iifffffffffffu", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z",
+                                      "fovy", "focus_x", "focus_y", "focus_z", "delta", "controlled_id"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
  {Op::Stats, "stats", "", {}}
@@ -185,15 +205,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int integers[MaxArgs]{};
  double numbers[MaxArgs]{};
  int64_t hwnd = 0, id = 0;
- std::string text;
+ // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
+ std::array<std::string, 4> text;
+ size_t strings = 0;
  for (int i = 0; i < count; ++i) {
   auto value = const_cast<void*>(args[i]);
   const auto kind = type_of(value);
   const char code = method.signature[i];
   if (kind != type(code) && !(code == 'f' && kind == GDEXTENSION_VARIANT_TYPE_INT))
    return std::string("Wrong Alloy argument type for ") + method.args[i];
-  if (kind == GDEXTENSION_VARIANT_TYPE_STRING) text = Text(args[i]).bytes();
-  else if (kind == GDEXTENSION_VARIANT_TYPE_FLOAT) {
+  if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
+   if (strings == text.size()) return "Too many Alloy string arguments";
+   text[strings++] = Text(args[i]).bytes();
+  } else if (kind == GDEXTENSION_VARIANT_TYPE_FLOAT) {
    as_double(&numbers[i], value);
    if (!std::isfinite(numbers[i])) return "Nonfinite Alloy argument";
   } else {
@@ -213,11 +237,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int rc;
  switch (method.op) {
   case Op::Start:
-   rc = client.start(text.c_str(), hwnd);
+   rc = client.start(text[0].c_str(), hwnd);
    if (!rc) started = true;
    break;
   case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4]); break;
-  case Op::Tile: rc = client.tile(integers[0], text.c_str(), integers[2], integers[3]); break;
+  case Op::Tile: rc = client.tile(integers[0], text[0].c_str(), integers[2], integers[3]); break;
   case Op::TileLights:
    rc = client.tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4],
                            numbers[5], numbers[6], numbers[7]);
@@ -227,15 +251,27 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                      numbers[6], numbers[7], numbers[8]);
    break;
   case Op::Unlight: rc = client.unlight(integers[0], id); break;
-  case Op::Place: rc = client.place(integers[0], id, text.c_str(), integers[3]); break;
+  case Op::Place: rc = client.place(integers[0], id, text[0].c_str(), integers[3]); break;
   case Op::Pose:
    rc = client.pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], numbers[7], numbers[8], numbers[9]);
    break;
   case Op::Remove: rc = client.remove(integers[0], id); break;
+  case Op::Actor: rc = client.actor(integers[0], id); break;
+  case Op::Piece:
+   rc = client.piece(integers[0], id, text[0].c_str(), text[1].c_str(), numbers[4], integers[5],
+                     text[2].c_str(), integers[7], text[3].c_str());
+   break;
+  case Op::Dye:
+   rc = client.dye(integers[0], id, integers[2], integers[3], integers[4], integers[5], integers[6],
+                   integers[7], integers[8], integers[9], integers[10], integers[11], integers[12]);
+   break;
+  case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5]); break;
+  case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
+  case Op::Play: rc = client.play(integers[0], id, text[0].c_str(), integers[3], numbers[4]); break;
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
-                    numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11]);
+                    numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11], numbers[12], id);
    break;
   case Op::Retire: rc = client.retire(); break;
   case Op::Shutdown:

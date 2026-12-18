@@ -70,6 +70,9 @@ public static unsafe partial class LiveClient
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
+                actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
+                plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
+                playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(),
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
@@ -146,7 +149,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int Draw(int width, int height, double x, double y, double z,
-                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz)
+                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz, double delta, long controlled)
     {
         try
         {
@@ -166,7 +169,9 @@ public static unsafe partial class LiveClient
                 _width = width;
                 _height = height;
             }
+            area.ControlledId = checked((uint)controlled);
             area.PrepareProps();
+            area.Animate((float)delta);
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
                            new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
             var focus = new Vector3((float)fx, (float)fy, (float)fz);

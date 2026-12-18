@@ -21,6 +21,9 @@ var _start_server := Vector3.ZERO
 var _start_client := Vector3.ZERO
 var _presents_before_walk := 0
 var _lit_frames_before_walk := 0
+var _start_alloy := Vector3.ZERO
+var _walk_poses := {}
+var _walk_clips := {}
 var _last_change := 0
 var _prior_position := Vector3.ZERO
 var _shadow_min := 0
@@ -139,6 +142,9 @@ func _process(_delta: float) -> void:
 			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
 			var current: Dictionary = renderer.stats()
 			if int(current.get("frames", 0)) < 8: return
+			if not renderer.has_actor(int(world.controlled_id)) or int(current.actors) != renderer.actor_count(): return
+			if not current.controlled is Dictionary or int(current.controlled.id) != int(world.controlled_id): return
+			if int(current.playingActors) == 0 or int(current.actorParts) == 0: return
 			if int(current.generation) != session.epoch or int(current.tiles) != world.terrain.definition.tiles.size() or int(current.tiles) != 100:
 				_fail("Alloy did not consume the complete live DensePerf grid")
 				return
@@ -186,6 +192,12 @@ func _process(_delta: float) -> void:
 			if int(current.props) <= 0 or int(current.propParts) <= 0 or int(current.props) != current.published:
 				_fail("The live object set has no resident parts or disagrees with the session")
 				return
+			current.player = renderer.has_actor(int(session.world.controlled_id))
+			current.publishedActors = renderer.actor_count()
+			if not current.player or int(current.actors) != current.publishedActors or int(current.actors) < 2 \
+					or int(current.actorParts) < int(current.actors) or int(current.plt) <= 0:
+				_fail("Missing live player, crowd or dyed actor geometry")
+				return
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
 			current.area_id = session.world.area_id
@@ -202,6 +214,10 @@ func _process(_delta: float) -> void:
 			_start_server = initial.position
 			_start_client = session.world.instances[initial.id].position
 			var before: Dictionary = renderer.stats()
+			if not before.controlled is Dictionary or int(before.controlled.id) != int(initial.id):
+				_fail("No controlled actor in the Alloy scene")
+				return
+			_start_alloy = Vector3(before.controlled.x, before.controlled.y, before.controlled.z)
 			_presents_before_walk = int(before.presents)
 			_lit_frames_before_walk = int(before.shadows.framesAtBudget)
 			var commands := int(session.report.get("pointer_commands", 0))
@@ -233,10 +249,23 @@ func _process(_delta: float) -> void:
 				_fail("Unexpected displacement after a short ground click")
 				return
 			var current: Dictionary = renderer.stats()
+			if not current.controlled is Dictionary or int(current.controlled.id) != int(ctx.id):
+				_fail("Alloy lost the player during the walk")
+				return
+			var avatar: Dictionary = current.controlled
+			var location := Vector3(avatar.x, avatar.y, avatar.z)
+			var alloy_distance := Vector2(location.x - _start_alloy.x, location.y - _start_alloy.y).length()
+			if predicted > 0.01 and Time.get_ticks_msec() - _last_change < 100:
+				_walk_poses[int(avatar.pose)] = true
+				if avatar.clip is String and not avatar.clip.is_empty(): _walk_clips[avatar.clip] = true
 			if Time.get_ticks_msec() - _last_change < 300: return
 			var presented := int(current.presents) - _presents_before_walk
 			if distance <= 0.2 or predicted <= 0.2 or presented < 2: return
 			if Vector2(server.x - client.x, server.y + client.z).length() > 0.05: return
+			if absf(alloy_distance - distance) > 0.05 or Vector2(location.x - ctx.position.x, location.y - ctx.position.y).length() > 0.05: return
+			if _walk_poses.size() < 2 or _walk_clips.is_empty():
+				_fail("The Alloy player moved without a changing joint pose")
+				return
 			if int(current.faults) != 0 or int(current.skipped) != 0 or int(current.frames) != int(current.presents):
 				_fail("Alloy stopped presenting during the walk")
 				return
@@ -245,7 +274,8 @@ func _process(_delta: float) -> void:
 				_fail("Point shadows dropped during the walk (%d/%d presents at budget)" % [lit_frames, presented])
 				return
 			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames,
-				"client_distance": predicted, "presents": presented}
+				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
+				"joint_poses": _walk_poses.size(), "clips": _walk_clips.keys()}
 			_advance("disconnect")
 		"disconnect":
 			if not menu.modal_lease.admits() or lobby.state.get("phase") != "playing": return
@@ -255,6 +285,10 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
+			if int(current.actors) != 0 or int(current.pieces) != 0 or int(current.actorParts) != 0 \
+					or int(current.plt) != 0 or renderer.actor_count() != 0:
+				_fail("Alloy retained creatures or PLT textures across the disconnect")
+				return
 			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return

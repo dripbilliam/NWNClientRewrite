@@ -13,6 +13,7 @@ const Priority=preload("res://systems/native_render/stream_priority.gd")
 const Template=preload("res://systems/native_render/model_template.gd")
 const LiveCatalog=preload("res://systems/native_data/resource_catalog.gd")
 const ACTOR_RULES_META:=&"native_actor_stream_rules"
+const MODEL_PLAN_META := &"native_creature_model_plan"
 const ACTOR_RULE_TABLES: Array[String]=[
 	"appearance","racialtypes","gender","phenotype","capart","parts_robe",
 	"tailmodel","wingmodel","cloakmodel","baseitems","parts_chest",
@@ -532,6 +533,14 @@ func _profile_process(_delta: float) -> void:
 			var piece: Dictionary=source.duplicate(); piece.bundle=bundles[source.key]; pieces.append(piece)
 		# Ground items and creatures both admit the renderer's selection channels.
 		var actor:=Actor.new();actor.actor_alpha_enabled=true; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
+		if int(plan.kind) == 5 and is_instance_valid(admission_parent) and is_inside_tree() and is_instance_valid(get_tree().get("_alloy_renderer")):
+			# Retain the original ordered appearance plan, without any decoded bundles.
+			# queue_piece moved the resolved MDL and palette inputs into model_specs.
+			for piece: Dictionary in plan.pieces:
+				var spec: Dictionary = model_specs[piece.key]
+				piece.source_model = spec.name
+				piece.source_options = spec.options
+			actor.set_meta(MODEL_PLAN_META, plan.pieces)
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)
 		else: add_child(actor)
 		if Template.cooperative(pool):

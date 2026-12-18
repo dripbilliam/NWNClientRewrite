@@ -64,11 +64,12 @@ test('Alloy refuses mixed renderers and headless, and its smoke check is loopbac
 function completeCheck(){
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:64,
+  player:true,controlled:{pieces:16},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:12,published:12,propParts:14,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
-   {...visit(1,243,0),walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,presents:17,lit_frames:17}},visit(3,368,1)],
-  final:{retired:2,generation:-1,tiles:0,textures:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0},faults:0}};
+   {...visit(1,243,0),walk:{ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,lit_frames:17}},visit(3,368,1)],
+  final:{retired:2,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -102,10 +103,10 @@ test('Alloy needs two independently presented visits on the requested screen and
  for(const invalid of [{step:'enter world'},{screen:2},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
   {visits:[...visits,visits[1]]},{visits:[null,visits[1]]},{visits:[visits[0],{...visits[1],connection:visits[0].connection}]},
   {final:null}])assert.equal(accepted(invalid),false);
- for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16}]){
+ for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16},{alloy_distance:0.5},{joint_poses:1},{clips:[]}]){
   assert.equal(accepted({visits:[{...visits[0],walk:{...visits[0].walk,...fault}},visits[1]]}),false);
  }
- for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
+ for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
 });
 
@@ -114,6 +115,7 @@ test('both Alloy visits need camera movement, active area, visible draws and fau
  for(const index of [0,1]){
   for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{props:0},{propParts:0},{published:1},{shadowMin:3},{shadowSamples:119},{renderWidth:1152},
    {shadows:{...visits[index].shadows,areaDrawCalls:0}},{shadows:{...visits[index].shadows,boundMaps:0}},{height:0},{width:0},
+   {player:false},{controlled:null},{playingActors:0},{actors:0},{publishedActors:0},{actorParts:2},{pieces:0},{plt:0},
    {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},
    {camera_degrees:181},{camera_degrees:NaN},{faults:1},{skipped:1}]){
    const check=completeCheck();

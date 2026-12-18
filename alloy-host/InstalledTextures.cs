@@ -10,7 +10,8 @@ internal static unsafe partial class TexRegistry
     // One installed KEY, synchronously on the Vulkan thread, before the first
     // recipe fold. Keep the preload references until the scene has its own.
     private static readonly List<TexId> InstalledRefs = new();
-    private static readonly HashSet<string> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, TexId> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<ModelDef> PreloadedModels = new();
     internal static int InstalledCount => InstalledRefs.Count;
     internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
 
@@ -31,8 +32,23 @@ internal static unsafe partial class TexRegistry
         return count;
     }
 
+    internal static void LoadActorTextures(KeyBif resources, ModelDef model, string bitmap, bool isPlt, string envmap)
+    {
+        // The environment name is an object property in Alloy. It never consumes
+        // a texture slot. Resolve the game's chosen diffuse override first.
+        if (bitmap.Length != 0)
+        {
+            if (!InstalledNames.ContainsKey(bitmap))
+                LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [bitmap] = true }, isPlt ? TexKind.Plt : TexKind.Auto);
+            if (isPlt && KindOf(InstalledNames[bitmap]) != TexKind.Plt)
+                throw new InvalidOperationException($"Expected the original PLT for {bitmap}.");
+        }
+        LoadInstalled(resources, model);
+    }
+
     internal static int LoadInstalled(KeyBif resources, ModelDef model)
     {
+        if (!PreloadedModels.Add(model)) return InstalledRefs.Count;
         if (AlloyDevice.VulkanMade == null || VkTextures.Device(_log) == null)
             throw new InvalidOperationException(VkTextures.Absent(_log));
         if (InFlight != 0)
@@ -53,16 +69,22 @@ internal static unsafe partial class TexRegistry
         }
         // FrameSnapshot also acquires this global texture outside the model slots.
         names.TryAdd("solid_noise", false);
+        return LoadNames(resources, names, TexKind.Auto);
+    }
+
+    private static int LoadNames(KeyBif resources, Dictionary<string, bool> names, TexKind kind)
+    {
         try
         {
             var pending = new List<(string Name, TexId Id)>();
             foreach (var (name, cuts) in names)
             {
-                if (!InstalledNames.Add(name)) continue;
-                TexId id = Alloc(name, TexKind.Auto, 0, out bool offer);
+                if (InstalledNames.ContainsKey(name)) continue;
+                TexId id = Alloc(name, kind, 0, out bool offer);
                 if (id.IsNull) throw new InvalidOperationException($"Cannot allocate Alloy texture {name}.");
                 InstalledRefs.Add(id);
-                if (offer) UploadInstalled(resources, name.ToLowerInvariant(), id, cuts);
+                InstalledNames.Add(name, id);
+                if (offer) UploadInstalled(resources, name.ToLowerInvariant(), id, cuts, kind);
                 pending.Add((name, id));
             }
             // Alloc can reuse an idle image whose old bindless handle retired
@@ -84,9 +106,10 @@ internal static unsafe partial class TexRegistry
         foreach (TexId id in InstalledRefs) Release(id);
         InstalledRefs.Clear();
         InstalledNames.Clear();
+        PreloadedModels.Clear();
     }
 
-    private static void UploadInstalled(KeyBif resources, string name, TexId id, bool cuts)
+    private static void UploadInstalled(KeyBif resources, string name, TexId id, bool cuts, TexKind kind)
     {
         int i = id.Index;
         string? txi = resources.Read(name, TextFontLoad.ResTxi) is byte[] text ? Encoding.ASCII.GetString(text) : null;
@@ -104,8 +127,8 @@ internal static unsafe partial class TexRegistry
         // Inside a single KEY the compressed texture wins unless the TXI
         // needs a raster grid. KeyBif already read the complete payload.
         ushort type = TxiIsProcedural(job.Arturo, job.GridX, job.GridY) ? TgaResType : DdsResType;
-        byte[]? raw = resources.Read(name, type);
-        if (raw == null)
+        byte[]? raw = kind == TexKind.Plt ? null : resources.Read(name, type);
+        if (raw == null && kind != TexKind.Plt)
         {
             type = type == TgaResType ? DdsResType : TgaResType;
             raw = resources.Read(name, type);

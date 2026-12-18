@@ -1,0 +1,317 @@
+using System.Numerics;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
+
+namespace NWNAnalog.AlloyHost;
+
+internal sealed partial class LiveArea
+{
+    private sealed class Body
+    {
+        internal readonly List<(DbId Obj, bool Follow)> Pieces = new();
+        internal DbId Root => Pieces.Count == 0 ? default : Pieces[0].Obj;
+        internal bool Posed, Dyed;
+    }
+
+    private readonly Dictionary<uint, Body> _actors = new();
+    private readonly Dictionary<string, ModelDef> _actorModels = new(StringComparer.OrdinalIgnoreCase);
+    internal long ActorMoves { get; private set; }
+    internal int ActorCount => _actors.Count;
+    internal int PlayingActors => _actors.Values.Count(body => body.Posed && DbAnim.CurrentAnimation(body.Root) != null);
+    internal int ActorPieces => _actors.Values.Sum(body => body.Pieces.Count);
+
+    internal uint ControlledId { get; set; }
+
+    // Read the composed model, after Alloy has applied the actor's motion. The
+    // joint signature intentionally excludes the world transform and camera.
+    internal object? ControlledPose()
+    {
+        if (!_actors.TryGetValue(ControlledId, out var body) || !body.Posed) return null;
+        int root = body.Root.Index;
+        int first = SceneDb.ObjPartFirst[root], end = first + SceneDb.ObjPartCount[root];
+        var joints = new HashCode();
+        for (int p = first; p < end; p++)
+        {
+            if (SceneDb.PartParent[p] < 0) continue;
+            joints.Add(SceneDb.PartRot[p]);
+            joints.Add(SceneDb.PartPos[p]);
+        }
+        Vector3 pos = SceneDb.ObjWorld[root].Translation;
+        return new
+        {
+            id = ControlledId, x = pos.X, y = pos.Y, z = pos.Z,
+            clip = DbAnim.CurrentAnimation(body.Root), pose = joints.ToHashCode(),
+            pieces = body.Pieces.Count
+        };
+    }
+
+    internal int ActorParts
+    {
+        get
+        {
+            int count = 0;
+            foreach (var body in _actors.Values)
+            foreach (var (obj, _) in body.Pieces)
+            {
+                if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != Scene) continue;
+                int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
+                for (int p = first; p < end; ++p)
+                {
+                    int recipe = SceneDb.PartRecipe[p], slot = SceneDb.PartSlot[p];
+                    if (recipe >= 0 && AlloyRenderer.DbSlot(slot) && AlloyRenderer._oDbPart[slot] == p &&
+                        MeshArena.Draw(DrawRecipe.Range(recipe), 0, out _, out _, out int indices, out _) && indices > 0)
+                        ++count;
+                }
+            }
+            return count;
+        }
+    }
+
+    // Install the chain from the same KEY as the world. Acquire performs CX's
+    // supermodel linking, ASCII node re-keying and animation scale resolution.
+    private ModelDef ActorModel(string name, int depth = 0)
+    {
+        if (_actorModels.TryGetValue(name, out var model)) return model;
+        if (depth >= 64 || string.IsNullOrWhiteSpace(name) || name == "null")
+            throw new InvalidDataException($"Invalid or cyclic Alloy actor model chain at '{name}'.");
+        if (!_models.TryGetValue(name, out model))
+        {
+            byte[] bytes = _resources.Read(name, 2002)
+                ?? throw new FileNotFoundException($"Missing installed actor model {name}.mdl.");
+            model = MdlParser.Parse(bytes, name, out string? why)
+                ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {why}");
+            if (model.Refusals != 0)
+                throw new InvalidDataException($"Incomplete actor model {name}.mdl. {model.RefusalNote}");
+            model.Name = name;
+            _models.Add(name, model);
+        }
+        string parent = model.SuperName.ToLowerInvariant();
+        ModelDef? super = parent is "" or "null" ? null : ActorModel(parent, depth + 1);
+        if (ModelCache.FindModel(name) != null)
+            throw new InvalidOperationException($"Conflicting installed Alloy model {name}.");
+        ModelCache.InsertModel(model);
+        if (!ReferenceEquals(ModelCache.FindModel(name), model))
+            throw new InvalidOperationException($"Alloy could not register {name}.mdl.");
+        ModelDef? held = ModelCache.Acquire(name, out string? error);
+        if (!ReferenceEquals(held, model) || !ReferenceEquals(model.Super, super))
+        {
+            if (held != null) ModelCache.Release(held);
+            ModelCache.Invalidate(name);
+            throw new InvalidDataException($"Unresolved Alloy supermodel for {name}.mdl. {error}");
+        }
+        _actorModels.Add(name, model);
+        return model;
+    }
+
+    internal void Actor(uint id)
+    {
+        if (_props.ContainsKey(id) || !_actors.TryAdd(id, new Body()))
+            throw new InvalidDataException($"Duplicate Alloy actor {id}.");
+    }
+
+    private Body BodyOf(uint id) => _actors.TryGetValue(id, out var body)
+        ? body : throw new InvalidDataException($"Missing Alloy actor {id}.");
+
+    internal void Piece(uint id, string model, string anchor, float scale, bool follow,
+                        string bitmap, bool isPlt, string envmap)
+    {
+        Body body = BodyOf(id);
+        DbId root = body.Root;
+        if (body.Posed || (root.IsNull && anchor.Length != 0) || !float.IsFinite(scale) || scale <= 0 ||
+            (isPlt && string.IsNullOrWhiteSpace(bitmap)))
+            throw new InvalidDataException($"Invalid Alloy piece {id} ({model}, '{anchor}').");
+        int at = root.IsNull ? -1 : ObjectSlots.PartByName(root, anchor);
+        if (!root.IsNull && at < 0)
+            throw new InvalidDataException($"Actor {id} has no '{anchor}' anchor for {model}.mdl.");
+        var def = ActorModel(model.ToLowerInvariant());
+        foreach (var (previous, _) in body.Pieces)
+            if (SceneDb.ObjAttachPart[previous.Index] == at && ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
+                throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
+
+        TexRegistry.LoadActorTextures(_resources, def, bitmap, isPlt, envmap);
+        DbId obj = SceneDb.Objects.Alloc();
+        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate actor {id} ({model}).");
+        int o = obj.Index;
+        DbFeed.InitObject(o);
+        body.Pieces.Add((obj, follow));
+        body.Dyed = false;
+        SceneDb.ObjKindOf[o] = ObjKind.Model;
+        SceneDb.ObjModel[o] = def;
+        SceneDb.ObjSeamModelName[o] = def.Name;
+        SceneDb.ObjFlags[o] = ObjFlag.Creature;
+        SceneDb.ObjSeamFlags[o] = (uint)(SeamFlag.Shadows | SeamFlag.InView | SeamFlag.Animate |
+                                       SeamFlag.Character | SeamFlag.PropagateHighlight);
+        SceneDb.ObjPos[o] = Vector3.Zero;
+        SceneDb.ObjRot[o] = Quaternion.Identity;
+        SceneDb.ObjScale[o] = scale;
+        SceneDb.SetAttachTo(o, default);
+        SceneDb.SetAttachPart(o, -1);
+        DbScene.JoinNew(Scene, obj);
+        if (!PartTree.Build(obj, def))
+            throw new InvalidOperationException($"Alloy could not build actor {id} ({model}).");
+        ObjectSlots.NoteSkinned(obj);
+        DbAnim.ObjectCreated(obj);
+        if (!root.IsNull)
+        {
+            // Gob::Append keeps a flat list on the body even for an anchor
+            // supplied by an earlier graft. DbAnim poses and skins this tree.
+            SceneDb.SetAttachTo(o, root);
+            SceneDb.SetAttachPart(o, at);
+            ObjectSlots.Flag(obj, SeamFlag.Composed, true);
+            if (!SceneDb.PieceLink(root, obj))
+                throw new InvalidOperationException($"Alloy rejected actor {id} graft {model}.");
+            PltColors.Inherit(obj, root);
+            ObjectTex.InheritEnvMap(obj, root);
+            DbAnim.SetSynchronizeAnimations(obj, follow);
+            for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
+        }
+        if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
+        if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
+        SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
+    }
+
+    private static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
+    {
+        int matched = ObjectTex.Replace(obj, null, bitmap, kind: isPlt ? TexKind.Plt : TexKind.Auto);
+        int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
+        bool authored = false;
+        for (int p = first; p < end; ++p)
+        {
+            if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
+            int raw = SceneDb.PartTexId[p * PartSlots.Slots];
+            if (raw == 0)
+            {
+                // A material can reserve slot zero. Its named immutable image
+                // was checked by LoadActorTextures before the tree was built.
+                if (SceneDb.PartMtr[p] is { } m && m.Textures[0].Length != 0 &&
+                    !m.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)) authored = true;
+                else throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
+                continue;
+            }
+            TexId tex = new((uint)raw);
+            if (!TexRegistry.TryResident(tex, out _, out ulong handle) || handle == 0 ||
+                !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase) ||
+                (isPlt && TexRegistry.KindOf(tex) != TexKind.Plt))
+                throw new InvalidDataException($"Alloy diffuse override {bitmap} is not resident on part {p}.");
+        }
+        if (matched == 0 && !authored)
+            throw new InvalidDataException($"No Alloy mesh accepted diffuse override {bitmap}.");
+    }
+
+    internal void Dye(uint id, bool armour, int[] colours)
+    {
+        Body body = BodyOf(id);
+        if (body.Posed || body.Pieces.Count == 0 || body.Dyed)
+            throw new InvalidDataException($"Missing or duplicate dye target on actor {id}.");
+        InstalledPalettes.Apply(body.Pieces[^1].Obj, colours, armour);
+        body.Dyed = true;
+    }
+
+    internal void ActorPose(uint id, Vector3 position, float yaw)
+    {
+        Body body = BodyOf(id);
+        DbId root = body.Root;
+        if (!SceneDb.Objects.Valid(root) || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(yaw))
+            throw new InvalidDataException($"Invalid Alloy actor pose {id}.");
+        int i = root.Index;
+        Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw);
+        if (body.Posed && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
+        if (!body.Posed)
+        {
+            PartGate.Reflow(root);
+            DbAnim.TreeChanged(root);
+        }
+        else ++ActorMoves;
+        SceneDb.ObjPos[i] = position;
+        SceneDb.ObjRot[i] = rotation;
+        SceneDb.Touch(root, Dirty.Xform);
+        DbAnim.ComposeFor(root);
+        if (!body.Posed)
+            foreach (var (obj, _) in body.Pieces)
+                if (obj != root) DbAnim.ComposeFor(obj);
+        body.Posed = true;
+    }
+
+    internal void Play(uint id, string clip, bool loop, float speed)
+    {
+        Body body = BodyOf(id);
+        if (!SceneDb.Objects.Valid(body.Root) || !float.IsFinite(speed))
+            throw new InvalidDataException($"Invalid Alloy actor playback {id}.");
+        bool stop = clip.Length == 0 || clip.Equals("null", StringComparison.OrdinalIgnoreCase);
+        foreach (var (obj, follow) in body.Pieces)
+        {
+            if (obj != body.Root && !follow) continue;
+            ModelDef model = SceneDb.ObjModel[obj.Index]!;
+            string name = clip;
+            if (!stop)
+            {
+                var anim = ModelCache.Resolve(model, clip).Anim;
+                if (anim == null || ModelCache.Bind(model, anim).Bound == 0)
+                {
+                    if (obj == body.Root)
+                        throw new InvalidDataException($"Actor {id} cannot bind {clip} on {model.Name}.");
+                    // The root's PoseComposition drives grafts without an own
+                    // matching run. Clear a previous independent follower run.
+                    if (DbAnim.CurrentAnimation(obj) == null) continue;
+                    name = "";
+                }
+            }
+            // CX reuses the running clip's time and blend when only rate
+            // changes. A negative rate starts a new run at the end of the clip.
+            if (DbAnim.PlayAnimation(obj, name, speed, loop ? RunFlags.Loop : 0, 0f) == 0)
+                throw new InvalidOperationException($"Alloy rejected {clip} on {id} ({model.Name}).");
+        }
+    }
+
+    internal void Animate(float dt)
+    {
+        if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        foreach (var (id, body) in _actors)
+            if (!body.Posed) throw new InvalidOperationException($"Incomplete Alloy actor {id}.");
+        DbAnim.Animate(Scene, dt);
+    }
+
+    internal void RemoveActor(uint id)
+    {
+        if (!_actors.Remove(id, out var body))
+            throw new InvalidDataException($"Removal for missing Alloy actor {id}.");
+        FreeBody(body);
+    }
+
+    private static void FreeBody(Body body)
+    {
+        if (body.Root.IsNull) return;
+        SceneDb.PieceDropAll(body.Root);
+        for (int k = body.Pieces.Count - 1; k >= 0; --k)
+        {
+            DbId obj = body.Pieces[k].Obj;
+            int o = obj.Index;
+            DbScene.ObjectDied(obj);
+            DbAnim.ObjectRetired(obj);
+            SceneDb.SetAttachTo(o, default);
+            SceneDb.SetAttachPart(o, -1);
+            SceneDb.PieceForget(o);
+            ObjectTex.Free(obj);
+            PltColors.Free(obj);
+            PartTree.Free(obj);
+            SceneDb.ObjModel[o] = null;
+            SceneDb.ObjSeamModelName[o] = null;
+            SceneDb.ObjEnvMap[o] = null;
+            SceneDb.Objects.Free(obj);
+        }
+    }
+
+    private void ClearActors()
+    {
+        foreach (var body in _actors.Values) FreeBody(body);
+        _actors.Clear();
+        foreach (var model in _actorModels.Values.Reverse())
+        {
+            ModelCache.Release(model);
+            if (ReferenceEquals(ModelCache.FindModel(model.Name), model)) ModelCache.Invalidate(model.Name);
+        }
+        _actorModels.Clear();
+    }
+}
