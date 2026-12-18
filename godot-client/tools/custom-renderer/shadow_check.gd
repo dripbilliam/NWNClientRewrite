@@ -37,14 +37,14 @@ class FixtureLighting:
 
 # Sample only on the owning thread and return a value snapshot.
 class CacheProbe:
-	signal measured(counts: Vector3i)
+	signal measured(counts: Vector4i)
 
 	func read(owner) -> void:
 		var shadows = owner._shadows
-		call_deferred(&"emit_signal", &"measured", Vector3i(shadows.matrix_builds,
-			shadows.solid.span_uploads, shadows.solid.span_reuses))
+		call_deferred(&"emit_signal", &"measured", Vector4i(shadows.matrix_builds,
+			shadows.solid.span_uploads, shadows.solid.span_reuses, shadows.solid.scenery_uploads))
 
-static func _cache_counts(renderer) -> Vector3i:
+static func _cache_counts(renderer) -> Vector4i:
 	var probe := CacheProbe.new()
 	RenderingServer.call_on_render_thread(probe.read.bind(renderer._pass))
 	return await probe.measured
@@ -193,6 +193,28 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 	if renderer.static_faces != resident or warm.x - cold.x != resident - start \
 			or shortened.get_data() == shadowed.get_data() or restored_range.get_data() != shadowed.get_data():
 		return "Point shadow projection cache failed lamp invalidation or range restoration"
+
+	# Compare a single moving lamp on the same real terrain and props.
+	# Switching programs rebuilds all faces, so count just the shift.
+	if warm.w == 0 or warm.w != cold.w:
+		return "Moving or replacing lights republished stationary scenery"
+	var previous: int = renderer.shadow_draws.x
+	lighting.shift = Vector3(1, 0.25, -1)
+	var batched := await _capture(camera)
+	var grouped: int = renderer.shadow_draws.x - previous
+	renderer.batch_scenery_shadows = false
+	var direct := await _capture(camera)
+	previous = renderer.shadow_draws.x
+	lighting.shift = Vector3.ZERO
+	var control := await _capture(camera)
+	var individual: int = renderer.shadow_draws.x - previous
+	renderer.batch_scenery_shadows = true
+	var again := await _capture(camera)
+	if grouped <= 0 or individual <= grouped or batched.get_data() != direct.get_data() \
+			or control.get_data() != shadowed.get_data() or again.get_data() != shadowed.get_data():
+		return "Scenery depth differed for a moving lamp or failed to reduce draws (%d vs %d)" % [grouped, individual]
+	print("Opaque scenery shadows • %d to %d draws • identical pixels" % [individual, grouped])
+	resident = renderer.static_faces
 
 	# Reuse the synthetic rigid actor, leaving real terrain and props untouched.
 	var actor := SkinCheck.FixtureActor.new()
@@ -353,7 +375,7 @@ static func _solid(lighting: FixtureLighting, renderer, camera: Camera3D, origin
 	var disabled := await _capture(camera)
 	SkinCheck._remove(lighting.world, actor)
 	var cleared := await _capture(camera)
-	if retained - baseline != Vector3i(0, 0, 2) or changed.x != baseline.x or changed.y != baseline.y + 1:
+	if retained - baseline != Vector4i(0, 0, 2, 0) or changed.x != baseline.x or changed.y != baseline.y + 1:
 		return "Unexpected matrix builds, span uploads or span reuses • %s / %s / %s" % [baseline, retained, changed]
 	if translated.get_data() == batched.get_data() or translated.get_data() != reference.get_data() \
 			or returned.get_data() != batched.get_data():

@@ -1,5 +1,5 @@
 extends RefCounted
-## Depth-only pass for opaque rigid actor surfaces. Each instance covers
+## Depth-only pass for opaque rigid surfaces. Each instance covers
 ## up to 32 whole triangles of one part. The face list contains only ranges
 ## and pose addresses. Original positions and indices stay on the device.
 const CORNERS := 96
@@ -59,7 +59,10 @@ var _rd: RenderingDevice
 var _shader: RID
 var _pipeline: RID
 var _geometry := Storage.new()
-var _visible := Storage.new()
+# Terrain and props keep their own spans across lamp movement. Actors
+# publish just the current dirty faces to the third buffer.
+var _visible: Array[Storage] = [Storage.new(), Storage.new(), Storage.new()]
+var scenery_uploads := 0
 var _ranges := {}
 var _bytes := PackedByteArray()
 var _spans := PackedInt32Array()
@@ -129,6 +132,12 @@ func gather(groups: Array) -> Vector2i:
 		_spans.append_array(group.spans)
 	return Vector2i(first, _spans.size() / 4 - first)
 
+func publish_scenery(stream: int, spans: PackedInt32Array) -> bool:
+	if spans.is_empty():
+		return true
+	scenery_uploads += 1
+	return _visible[stream].upload(_rd, _shader, 2, spans.to_byte_array())
+
 func publish() -> bool:
 	if _spans.is_empty():
 		return true
@@ -138,24 +147,25 @@ func publish() -> bool:
 		span_reuses += 1
 		_spans.clear()
 		return true
-	if not _visible.upload(_rd, _shader, 2, _spans.to_byte_array()):
+	if not _visible[2].upload(_rd, _shader, 2, _spans.to_byte_array()):
 		return false
 	span_uploads += 1
 	_published = _spans
 	_spans = PackedInt32Array()
 	return true
 
-func draw(draw_list: int, params: PackedByteArray, poses: RID, span: Vector2i) -> void:
+func draw(draw_list: int, params: PackedByteArray, poses: RID, span: Vector2i, stream: int) -> void:
 	params.encode_u32(64, span.x)
 	_rd.draw_list_bind_render_pipeline(draw_list, _pipeline)
 	_rd.draw_list_bind_uniform_set(draw_list, _geometry.binding, 0)
 	_rd.draw_list_bind_uniform_set(draw_list, poses, 1)
-	_rd.draw_list_bind_uniform_set(draw_list, _visible.binding, 2)
+	_rd.draw_list_bind_uniform_set(draw_list, _visible[stream].binding, 2)
 	_rd.draw_list_set_push_constant(draw_list, params, params.size())
 	_rd.draw_list_draw(draw_list, false, span.y, CORNERS)
 
 func release() -> void:
 	_geometry.release(_rd)
-	_visible.release(_rd)
+	for buffer in _visible:
+		buffer.release(_rd)
 	_published.clear()
 	_spans.clear()

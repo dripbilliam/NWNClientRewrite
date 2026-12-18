@@ -8,7 +8,7 @@ No automatic fallback. Once the custom renderer is selected, it owns every world
 
 ## Current evidence
 
-The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, separate scenery and actor depth maps for up to four selected lamps, grass with wind, planar fog, postprocessing, the selection glow and native particle effects including brazier flames. It separates native ambient, diffuse and emissive terms, and handles direct highlights and scene reflections for ordinary unmapped materials. Directional shadows, weather, HDR, material and lighting effects remain incomplete.
+The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, separate scenery and actor depth maps for up to four selected lamps, grass with wind, planar fog, postprocessing, the selection glow and native particle effects including brazier flames. It separates native ambient, diffuse and emissive terms, and handles direct highlights, reflective alpha masks and scene reflections for ordinary unmapped materials. Directional shadows, weather, HDR, material and lighting effects remain incomplete.
 
 Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are shown in a frozen pose for the offline check. The live check separately verifies particle submissions, local lights and the server Examine response for a picked brazier. Object use, wider rotation coverage and animated interaction states remain open.
 
@@ -31,12 +31,14 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Turn and reverse the live follow camera through 120 timed frames on each client and compare four-light shadow behavior.
 - [x] Measure a three-unit walk while turning out and back, verify particle submissions and report times grouped by the population and lighting on each frame.
 - [x] Compare grouped and individual rigid shadows against the same camera, geometry and lights, including motion, changed casting flags and removal.
+- [x] Check selective actor face updates through a cube seam, departure and reentry against all 24 faces. Compare opaque terrain and prop batches to individual scenery draws as the lamp moves.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
 - [x] Pick a live placeable, draw the native glow, clear it and verify that the server opens Examine for the same object on both clients. Check that custom glow rejects stale identities.
 - [x] Exercise group highlighting and release through the live input policy on both clients. Verify visible custom RGB changes and preserve absolute pose rows when excluding a stale member.
 - [x] Compare installed door poses and a dropped armor model against Godot in a fixture. Verify removal on invalid model key, equipment ownership and loss of the world position.
 - [x] Compare changing actor membership to full reconstruction and verify unchanged shadow commands survive another actor's blend changes.
 - [x] Check independent ambient, diffuse and emissive colors in a mixed draw. Exercise stationary prop uniform changes, fast opacity writes, texture swaps, direct highlights and flat and cube scene reflections in the GPU fixture.
+- [x] Verify full and partial scene reflection masks, opacity changes and mask removal against expected fixture pixels.
 - [ ] Verify mapped materials, reflection masks, named environment maps, anisotropic sampling, water, weather and HDR against the Godot reference.
 - [x] Compare overlapping props under tint, blend and cutout changes against full reconstruction with four shadowed lights. Check that a tint-only change leaves the scenery shadow maps intact.
 - [ ] Exercise live door opening, transition hover, ground item pickup, equipment updates and alternate selection styles.

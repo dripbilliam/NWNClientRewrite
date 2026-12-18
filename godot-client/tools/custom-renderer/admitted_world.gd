@@ -64,6 +64,7 @@ var _meshes := {}
 var _skin_support := {}
 var shadow_bounds_enabled := true
 var batch_actor_shadows := true
+var batch_scenery_shadows := true
 var _solid_sent := {}
 var _solid_uploads := {}
 var _uploads := {}
@@ -317,6 +318,7 @@ func _submit() -> void:
 	frame.bounds = _source.actor_bounds if shadow_bounds_enabled else {}
 	frame.cull = shadow_bounds_enabled
 	frame.batch_actor_shadows = batch_actor_shadows
+	frame.batch_scenery_shadows = batch_scenery_shadows
 	frame.solid_uploads = _solid_uploads
 	_solid_uploads = {}
 	frame.report_faces = _report_faces.bind(_pass)
@@ -793,9 +795,9 @@ func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part
 		if tint.a < 1.0:
 			mode = 1
 		var id: int = _meshes[mesh][i]
-		# Retain only rigid actor positions and indices for the solid pass.
-		# A mesh can enter the world as a prop before its first actor use.
-		if animated and stride == 4 and not _solid_sent.has(id):
+		# A blended prop can become opaque without another mesh upload.
+		# Keep one position/index range per rigid surface across streams.
+		if stride == 4 and not _solid_sent.has(id):
 			var source: Array = _uploads[id].arrays if _uploads.has(id) else mesh.surface_get_arrays(i)
 			_solid_uploads[id] = [source[Mesh.ARRAY_VERTEX], source[Mesh.ARRAY_INDEX]]
 			_solid_sent[id] = true

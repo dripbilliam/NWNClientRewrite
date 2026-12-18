@@ -142,6 +142,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 	var retained := 0
 	var static_draws := 0
 	var actor_draws := 0
+	var fixed_groups := [streams[0].commands.shadow.get(0), streams[1].commands.shadow.get(0)]
 	for slot: int in selection.active:
 		var refresh: bool = (selection.dirty & (1 << slot)) != 0
 		if not refresh and not static_changed and not movers_changed:
@@ -165,7 +166,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 			var params := _views[layer]
 			if fixed:
 				static_draws += int(draw.call(scenery.framebuffers[layer], scenery.pipeline, params,
-					[streams[0].commands.shadow.get(0), streams[1].commands.shadow.get(0)]))
+					fixed_groups, Vector2i.ZERO, true))
 				static_faces += 1
 			if moving:
 				# Clear previously occupied slices even after the last caster left.

@@ -396,12 +396,19 @@ func _submit(draw_list: int, params: PackedByteArray, words: PackedInt64Array) -
 		return 0
 	return result
 
-func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array, span := Vector2i.ZERO) -> int:
+func _draw_face(target: RID, pipeline: RID, params: PackedByteArray, lists: Array, span := Vector2i.ZERO, scenery := false) -> int:
 	var submissions := 0
 	var draw_list := _rd.draw_list_begin(target, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
 	var previous := -1
-	if span.y > 0:
-		_shadows.solid.draw(draw_list, params, _streams[2].instances, span)
+	if scenery:
+		for group: Commands.Group in lists:
+			if group == null or group.spans.is_empty():
+				continue
+			var range_all := Vector2i(0, group.spans.size() / 4)
+			_shadows.solid.draw(draw_list, params, _streams[group.stream].instances, range_all, group.stream)
+			submissions += 1
+	elif span.y > 0:
+		_shadows.solid.draw(draw_list, params, _streams[2].instances, span, 2)
 		submissions += 1
 	for group: Commands.Group in lists:
 		if group == null or group.words.is_empty():
@@ -440,9 +447,14 @@ func _render(frame: Dictionary) -> String:
 		var update: Dictionary = frame.updates.get(index, {})
 		if not update.is_empty() and not _instances(stream, update):
 			return "Instance upload failed"
-		var solid = _shadows.solid if index == 2 and frame.batch_actor_shadows else null
+		var batch: bool = frame.batch_actor_shadows if index == 2 else frame.batch_scenery_shadows
+		var solid = _shadows.solid if batch else null
 		if not stream.commands.refresh(update, _meshes, _bind_texture, solid):
 			return "Missing GPU texture or caster geometry"
+		if index != 2 and batch and stream.commands.shadow_changed:
+			var group: Commands.Group = stream.commands.shadow.get(0)
+			if group != null and not solid.publish_scenery(index, group.spans):
+				return "Scenery shadow span upload failed"
 	if not _shadows.render(frame, selection, _streams, _draw_face):
 		return "Rigid shadow span upload failed"
 	if _draw_failed:

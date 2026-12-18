@@ -8,6 +8,10 @@ const Interaction = preload("res://tools/custom-renderer/live_interaction_check.
 
 class FrameSamples extends RefCounted:
 	var wall_us: Array[int] = []
+	var process_us: Array[int] = []
+	var before_draw_us: Array[int] = []
+	var after_pre_us: Array[int] = []
+	var physics_us: Array[int] = []
 	var submit_us: Array[int] = []
 	var collect_us: Array[int] = []
 	var tags: Array[int] = []
@@ -53,6 +57,39 @@ var viewport_rid := RID()
 var filter_connection := -1
 var profile_submitted := false
 
+# Main-thread wall intervals, including engine work and waits. The
+# renderer's post-draw callback can arrive in another process interval.
+class LateProcess extends Node:
+	var tick := 0
+	func _process(_delta: float) -> void:
+		tick = Time.get_ticks_usec()
+
+var _late := LateProcess.new()
+var _start := 0
+var _pre := 0
+var _physics := 0
+var _pre_tag := 0
+var _interval := Vector4i.ZERO
+
+func _on_process() -> void:
+	var now := Time.get_ticks_usec()
+	_interval = Vector4i.ZERO
+	if _start > 0 and _start <= _late.tick and _late.tick <= _pre and _pre <= now:
+		var first := _physics if _physics >= _pre and _physics <= now else now
+		_interval = Vector4i(_late.tick - _start, _pre - _late.tick, first - _pre, now - first)
+	_start = now
+	_pre = 0
+	_physics = 0
+
+func _on_pre_draw() -> void:
+	_pre = Time.get_ticks_usec()
+	if custom and is_instance_valid(session._custom_renderer):
+		_pre_tag = session._custom_renderer.sample_id
+
+func _on_physics() -> void:
+	if _physics == 0:
+		_physics = Time.get_ticks_usec()
+
 func _ready() -> void:
 	session = get_tree()
 	session.report.dense_renderer_check = result
@@ -66,10 +103,18 @@ func _ready() -> void:
 		_fail("Dense renderer trial required")
 		return
 	viewport_rid = session.root.get_viewport_rid()
+	session.process_frame.connect(_on_process)
+	session.physics_frame.connect(_on_physics)
+	RenderingServer.frame_pre_draw.connect(_on_pre_draw)
+	_late.process_priority = 1000000
+	add_child(_late)
 	_advance("main menu")
 
 func _exit_tree() -> void:
 	if viewport_rid.is_valid():
+		session.process_frame.disconnect(_on_process)
+		session.physics_frame.disconnect(_on_physics)
+		RenderingServer.frame_pre_draw.disconnect(_on_pre_draw)
 		RenderingServer.viewport_set_measure_render_time(viewport_rid, false)
 
 func _advance(next: String, seconds := 45) -> void:
@@ -135,6 +180,13 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 	var renderer = session._custom_renderer if custom else null
 	var tag: int = renderer.sample_id if custom else 0
 	var fresh: bool = tag > 0 and (samples.tags.is_empty() or samples.tags.back() != tag)
+	# A sample is attributable only if the custom submission already ran
+	# when the pre-draw callback fired. Keep the original wall timer intact.
+	if _interval != Vector4i.ZERO and (not custom or (fresh and _pre_tag == tag)):
+		samples.process_us.append(_interval.x)
+		samples.before_draw_us.append(_interval.y)
+		samples.after_pre_us.append(_interval.z)
+		samples.physics_us.append(_interval.w)
 	for window: FrameSamples in [samples, cohort]:
 		window.wall_us.append(wall_us)
 		if fresh:
@@ -178,6 +230,10 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 	target.frames = samples.wall_us.size()
 	if not samples.wall_us.is_empty():
 		target.wall_ms = _timing(samples.wall_us)
+	if not samples.before_draw_us.is_empty():
+		target.boundaries = {"frames": samples.process_us.size(), "process_ms": _timing(samples.process_us),
+			"late_to_pre_ms": _timing(samples.before_draw_us), "pre_to_physics_ms": _timing(samples.after_pre_us),
+			"physics_to_process_ms": _timing(samples.physics_us)}
 	# Viewport readings can lag. They include the world in the reference
 	# renderer and only composition + UI in the custom renderer.
 	target.viewport_scope = "composition + UI" if custom else "Godot world + UI"
