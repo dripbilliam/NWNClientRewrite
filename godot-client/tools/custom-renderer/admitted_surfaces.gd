@@ -153,7 +153,7 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 	admitted.clear()
 	# A submitted frame owns the previous dictionary until the GPU work is recorded.
 	actor_bounds = {}
-	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
+	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "doors": 0, "items": 0, "player": false, "outside_view": 0}
 	if not is_instance_valid(world) or world.closed or world.retiring or world.is_queued_for_deletion() or not is_instance_valid(camera):
 		props.clear()
 		_retire_props()
@@ -171,6 +171,7 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 		_published.clear()
 	var planes := camera.get_frustum()
 	var allowed := {}
+	var kinds := {}
 	var placements: Array[Node3D] = []
 	for id in world.instances:
 		if world.hidden.has(id) or not world.desired.has(id):
@@ -184,6 +185,14 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 			continue
 		if source.get("replicationRemoved", false) or source.get("destroyed", false):
 			continue
+		# Ground items use the creature stream. An equipped item only appears
+		# through its owner's model, even while its old world node still exists.
+		var kind := int(source.get("objectType", -1))
+		if kind == 6:
+			var state: Variant = source.get("replicated")
+			if source.get("equipmentOwnerId") != null or not state is Dictionary \
+					or not state.get("position") is Array or state.position.size() < 3:
+				continue
 		# Effects may belong to a placement without a visible mesh. Verify
 		# the actual node as well as the replicated ID before publishing it.
 		var instance: Node3D = world.instances[id]
@@ -194,15 +203,16 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 			continue
 		admitted[instance.get_instance_id()] = id
 		# JSON numbers from the live client are floats. Match is type-strict.
-		match int(source.get("objectType", -1)):
+		match kind:
 			9:
 				placements.append(instance)
-			5:
+			5, 6, 10:
 				var actor := instance
 				if actor.get("object_id") != id or actor.get("failure") != "" \
 						or actor.get("installation_complete") != true or actor.get("rigs") == null:
 					continue
 				allowed[actor.get_instance_id()] = actor
+				kinds[actor.get_instance_id()] = kind
 	counts.placeables = _collect_props(placements, mask, seen)
 	counts.verified_props = verified_props
 	packet.refresh(allowed, poses, mask)
@@ -219,14 +229,17 @@ func collect(world, camera: Camera3D, poses: PackedFloat32Array) -> Dictionary:
 			outside_camera = _culled(packet.bounds[owner], planes)
 		else:
 			outside_camera = _outside_view(owner, first, planes)
-		var player: bool = admitted[owner] == world.controlled_id
+		var player: bool = kinds[owner] == 5 and admitted[owner] == world.controlled_id
 		if not player and outside_camera:
 			# Keep off-camera casters in the admitted pose list.
 			for i in range(first, actors.size()):
 				outside[actors[i]] = true
 			counts.outside_view += 1
 			continue
-		counts.actors += 1
+		match kinds[owner]:
+			5: counts.actors += 1
+			6: counts.items += 1
+			10: counts.doors += 1
 		if player:
 			counts.player = true
 	counts.batched_parts = packet.finish(actors, _actor_ids, _actor_ends)

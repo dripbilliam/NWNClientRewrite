@@ -289,7 +289,11 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
 		reference_graphs.append(graph)
 	if StockGobShadow.prepares(shared_pool): StockGobShadow.capture(self,pieces,shared_pool)
-	holder.queue_free(); Timing.finish("actor_install_helpers_ms",began); return true
+	holder.queue_free()
+	Timing.finish("actor_install_helpers_ms",began)
+	# Publish the same readiness flag as the final cooperative install step.
+	installation_complete=true
+	return true
 
 var _actor_install: Dictionary={}
 var installation_complete:=false
