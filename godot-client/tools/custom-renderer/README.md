@@ -35,3 +35,25 @@ The six dense_a runs below each used a fresh hidden window at 960×720, VSync di
 | 6 | grouped | 1.792 | 2.948 | 3.224 | 0.772 | 2.872 | 3.002 |
 
 Fewer draw commands produced no reliable frame-time improvement here. The variation across processes exceeds the difference between the median orbit means. These runs omit actors, placeables, gameplay shadows, effects, and simulation. They measure neither GPU execution time nor the live movement penalty.
+
+## Static sun shadows
+
+Use the right mouse button to rotate the sun. The default `--sun=off` skips shadow mapping. Both enabled modes cover the fixed terrain bounds with one 2048×2048 directional depth map. The `cached` mode rebuilds it when the light turns and reuses it when the camera turns. The `redraw` control rebuilds the same map every frame. This assumes immutable terrain. Moving casters and the client's point lights are outside this test.
+
+```powershell
+$area = @('--module=Z:/FullDecomp/NwnRootInstall/data/nwm/Chapter1.nwm', '--area=graveyard')
+& $preview -Options ($area + @('--sun=cached', '--check'))
+& $preview -Options ($area + @('--sun=redraw', '--bench=grouped'))
+& $preview -Options ($area + @('--sun=cached', '--bench=grouped'))
+```
+
+On December 18, six visible runs on the secondary monitor used the same hardware, resolution, timing method and camera path as above. The order was redraw, cached, cached, redraw, redraw, cached. All six initial images matched byte for byte. Each run checked that shadows changed the image, that a fresh map matched after camera and light turns, and that restoring the light restored the image. The graveyard had 440 placed caster surfaces.
+
+Each timing column below is the median of three runs, in milliseconds. Depth passes count both phases including warmup, after the image checks populated the cache.
+
+| Custom mode | Depth passes | Idle mean | p95 | p99 | Orbit mean | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Redraw | 720 | 0.950 | 1.713 | 2.351 | 0.941 | 1.579 | 2.263 |
+| Cached | 0 | 0.776 | 1.337 | 2.282 | 0.787 | 1.561 | 2.228 |
+
+Caching saved about 0.15 ms on average during the orbit in this preview. The high percentiles varied across runs. This comparison isolates redraws within the custom renderer. It gives no speedup estimate against the Godot client.

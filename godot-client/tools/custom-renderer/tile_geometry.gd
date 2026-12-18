@@ -2,6 +2,7 @@ extends RefCounted
 ## CPU input for the static tile experiment. No SceneTree nodes or GPU handles.
 ## Positions are Y-up. Each indexed range names its original diffuse bitmap.
 const MeshPreparation = preload("res://systems/native_data/mesh_preparation.gd")
+const Admission = preload("res://systems/native_render/native_tile_model_lod_admission.gd")
 const STRIDE := 8 # floats per vertex, XYZ, normal XYZ, UV
 
 var vertices := PackedFloat32Array()
@@ -14,6 +15,9 @@ func build(model: Dictionary) -> String:
 		return "Expected an empty geometry buffer"
 	var axes := Quaternion(Vector3.RIGHT, -PI / 2)
 	var transforms: Array[Transform3D] = []
+	var parts := Admission.partition_active_parts(model, Admission.named_gob_marker(model, 0) >= 0)
+	if parts.is_empty():
+		return "Cannot identify static terrain parts"
 	for part: Dictionary in model.nodes:
 		var parent := int(part.parent)
 		if parent < -1 or parent >= transforms.size():
@@ -52,6 +56,7 @@ func build(model: Dictionary) -> String:
 		var bitmap := "" if mesh.textures.is_empty() else str(mesh.textures[0]).to_lower()
 		surfaces.append({"first": first, "count": indices.size() - first,
 			"bitmap": "" if bitmap == "null" else bitmap,
+			"caster": mesh.get("shadow", false) and part.alpha > 0.0 and parts.static_parts.has(transforms.size() - 1),
 			"blend": mesh.get("transparency_hint", false) or part.alpha < 1.0,
 			"opacity": float(part.alpha)})
 	if indices.is_empty() or indices.size() % 3 != 0:

@@ -4,11 +4,13 @@ extends SceneTree
 ## --area=dense_a [--module=...] loads all tile placements instead. Drag to orbit.
 ## --check compares grouped and individual draws. --png=... saves the first frame.
 ## --bench=grouped or --bench=individual follows the checks with two timed views.
+## --sun=cached keeps terrain depth across camera changes. --sun=redraw is the control.
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Geometry = preload("res://tools/custom-renderer/tile_geometry.gd")
+const TerrainSun = preload("res://tools/custom-renderer/terrain_sun.gd")
 const SIZE := Vector2i(960, 720)
 const CLEAR := Color(0.025, 0.04, 0.075, 1.0)
 const VERTEX := """#version 450
@@ -22,17 +24,34 @@ layout(push_constant, std430) uniform Camera {
     vec4 down;
     vec4 forward;
     vec4 material;
+#ifdef TERRAIN_SUN
+    vec4 sun_right;
+    vec4 sun_down;
+    vec4 sun_forward;
+#endif
 } camera;
 layout(location=0) out vec2 texcoord;
 layout(location=1) out float shade;
 layout(location=2) out float opacity;
+#ifdef TERRAIN_SUN
+layout(location=3) out vec3 shadow_coord;
+layout(location=4) out float shadow_strength;
+#endif
 void main() {
     Placement tile = tiles[gl_InstanceIndex + int(camera.material.y)];
     float c = tile.rotation.x, s = tile.rotation.y;
     mat3 basis = mat3(c,0,-s, 0,1,0, s,0,c);
     vec4 p = vec4(basis * position + tile.origin.xyz, 1.0);
     gl_Position = vec4(dot(camera.right,p),dot(camera.down,p),dot(camera.forward,p),1.0);
-    shade = 0.54 + 0.52 * max(dot(basis * normal,normalize(vec3(-0.55,0.85,0.33))),0.0);
+#ifdef TERRAIN_SUN
+    vec3 to_sun = -normalize(camera.sun_forward.xyz);
+    shadow_coord = vec3(dot(camera.sun_right,p)*0.5+0.5,dot(camera.sun_down,p)*0.5+0.5,
+                        dot(camera.sun_forward,p));
+    shadow_strength = camera.material.z;
+#else
+    vec3 to_sun = normalize(vec3(-0.55,0.85,0.33));
+#endif
+    shade = 0.54 + 0.52 * max(dot(basis * normal,to_sun),0.0);
     texcoord = uv;
     opacity = camera.material.x;
 }
@@ -42,11 +61,24 @@ layout(set=0,binding=0) uniform sampler2D bitmap;
 layout(location=0) in vec2 texcoord;
 layout(location=1) in float shade;
 layout(location=2) in float opacity;
+#ifdef TERRAIN_SUN
+layout(set=2,binding=0) uniform sampler2DShadow sun_depth;
+layout(location=3) in vec3 shadow_coord;
+layout(location=4) in float shadow_strength;
+#endif
 layout(location=0) out vec4 color;
 void main() {
     vec4 texel = texture(bitmap, texcoord);
     if (texel.a < 0.035) discard;
-    color = vec4(texel.rgb * shade, texel.a * opacity);
+    float lighting = shade;
+#ifdef TERRAIN_SUN
+    float texel_size = 1.0 / float(textureSize(sun_depth,0).x);
+    float facing = clamp((shade - 0.54) / 0.52, 0.0, 1.0);
+    float bias = texel_size * mix(3.5, 0.8, facing);
+    float visible = texture(sun_depth, vec3(shadow_coord.xy,shadow_coord.z-bias));
+    lighting = mix(shade,0.54,shadow_strength*(1.0-visible));
+#endif
+    color = vec4(texel.rgb * lighting, texel.a * opacity);
 }
 """
 
@@ -71,6 +103,9 @@ var opaque: RID
 var transparent: RID
 var bindings := {}
 var batches: Array[Dictionary] = []
+var sun: TerrainSun
+var sun_angle := 0.0
+var redraw_sun := false
 
 func _initialize() -> void:
 	_load_tile.call_deferred()
@@ -80,6 +115,14 @@ func _load_tile() -> void:
 		var pair := arg.trim_prefix("--").split("=", true, 1)
 		options[pair[0]] = pair[1] if pair.size() > 1 else true
 	tile = str(options.get("tile", "tcn01_a01_01"))
+	match options.get("sun", "off"):
+		"cached", "redraw":
+			sun = TerrainSun.new()
+			redraw_sun = options.sun == "redraw"
+		"off": pass
+		_:
+			_fail("Expected --sun=off, --sun=cached or --sun=redraw")
+			return
 	root.title = "NWNAnalog • " + str(options.get("area", tile))
 	root.size = SIZE
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -219,21 +262,26 @@ func _pipeline(shader: RID, framebuffer: RID, layout: int, transparent: bool) ->
 		layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES, RDPipelineRasterizationState.new(),
 		RDPipelineMultisampleState.new(), z, blend))
 
-func _draw_tile() -> void:
-	rd = RenderingServer.get_rendering_device()
-	if rd == null:
-		_fail.call_deferred("A graphical RenderingDevice is required")
-		return
+func _shader(vertex: String, fragment: String) -> RID:
 	var source := RDShaderSource.new()
-	source.source_vertex = VERTEX
-	source.source_fragment = FRAGMENT
+	source.source_vertex = vertex
+	source.source_fragment = fragment
 	var code := rd.shader_compile_spirv_from_source(source)
 	for stage in [RenderingDevice.SHADER_STAGE_VERTEX, RenderingDevice.SHADER_STAGE_FRAGMENT]:
 		var error := code.get_stage_compile_error(stage)
 		if not error.is_empty():
 			_fail.call_deferred(error)
-			return
-	var shader := _own(rd.shader_create_from_spirv(code))
+			return RID()
+	return _own(rd.shader_create_from_spirv(code))
+
+func _draw_tile() -> void:
+	rd = RenderingServer.get_rendering_device()
+	if rd == null:
+		_fail.call_deferred("A graphical RenderingDevice is required")
+		return
+	var version := "#version 450"
+	var shaded := version + "\n#define TERRAIN_SUN" if sun != null else version
+	var shader := _shader(VERTEX.replace(version, shaded), FRAGMENT.replace(version, shaded))
 	var color := _target(false)
 	var depth := _target(true)
 	if not shader.is_valid() or not color.is_valid() or not depth.is_valid():
@@ -252,6 +300,11 @@ func _draw_tile() -> void:
 		attr.format = RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if i == 2 else RenderingDevice.DATA_FORMAT_R32G32B32_SFLOAT
 		attributes.append(attr)
 	var layout := rd.vertex_format_create(attributes)
+	if sun != null:
+		var depth_shader := _shader(VERTEX, TerrainSun.DEPTH_FRAGMENT)
+		if not depth_shader.is_valid() or not sun.setup(rd, _own, shader, depth_shader, layout, world_bounds):
+			_fail.call_deferred("Sun shadow setup failed")
+			return
 	opaque = _pipeline(shader, framebuffer, layout, false)
 	transparent = _pipeline(shader, framebuffer, layout, true)
 	var sampler_state := RDSamplerState.new()
@@ -302,20 +355,51 @@ func _upload_model(geometry: Geometry, placements: Array, shader: RID, layout: i
 	if not poses.is_valid() or not vertices.is_valid():
 		return false
 	var ranges: Array[RID] = []
+	var casters := PackedInt32Array()
 	for surface in geometry.surfaces:
 		var indices := _own(rd.index_array_create(ib, surface.first, surface.count))
 		if not indices.is_valid():
 			return false
+		if surface.caster:
+			casters.append(ranges.size())
 		ranges.append(indices)
 	batches.append({"vertices":vertices, "poses":poses, "ranges":ranges,
-		"surfaces":geometry.surfaces, "count":placements.size()})
+		"surfaces":geometry.surfaces, "casters":casters, "count":placements.size()})
 	return true
 
-func _render(camera: PackedByteArray, grouped: bool = true) -> void:
+func _shadow_pass() -> void:
+	var params := sun.light_rows.duplicate()
+	params.append_array(PackedFloat32Array([1.0, 0.0, 0.0, 0.0]).to_byte_array())
+	var draw := rd.draw_list_begin(sun.framebuffer, RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray(), 1.0)
+	rd.draw_list_bind_render_pipeline(draw, sun.pipeline)
+	for batch in batches:
+		if batch.casters.is_empty():
+			continue
+		rd.draw_list_bind_vertex_array(draw, batch.vertices)
+		rd.draw_list_bind_uniform_set(draw, batch.poses, 1)
+		for i in batch.casters:
+			var surface: Dictionary = batch.surfaces[i]
+			rd.draw_list_bind_uniform_set(draw, bindings[surface.bitmap], 0)
+			rd.draw_list_bind_index_array(draw, batch.ranges[i])
+			params.encode_float(48, surface.opacity)
+			rd.draw_list_set_push_constant(draw, params, params.size())
+			rd.draw_list_draw(draw, true, batch.count)
+	rd.draw_list_end()
+	sun.valid = true
+	sun.redraws += 1
+
+func _render(camera: PackedByteArray, grouped: bool = true, refresh := false, strength := 1.0) -> void:
+	if sun != null:
+		if not sun.valid or redraw_sun or refresh:
+			_shadow_pass()
+		camera.encode_float(56, strength)
+		camera.append_array(sun.light_rows)
 	var draw := rd.draw_list_begin(framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH, PackedColorArray([CLEAR]), 1.0)
 	# Preserve authored order within each pass. Decals blend over solid terrain.
 	for blended in [false, true]:
 		rd.draw_list_bind_render_pipeline(draw, transparent if blended else opaque)
+		if sun != null:
+			rd.draw_list_bind_uniform_set(draw, sun.binding, 2)
 		for batch in batches:
 			rd.draw_list_bind_vertex_array(draw, batch.vertices)
 			rd.draw_list_bind_uniform_set(draw, batch.poses, 1)
@@ -336,14 +420,21 @@ func _orbit(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		yaw -= event.relative.x * 0.008
 		pitch = clampf(pitch + event.relative.y * 0.005, -0.84, 0.56)
+	elif sun != null and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		sun_angle -= event.relative.x * 0.008
+		_set_sun(sun_angle)
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		zoom = clampf(zoom * (1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15), 0.5, 8.0)
 	else:
 		return
 	RenderingServer.call_on_render_thread(_render.bind(_camera(yaw)))
 
-func _capture(angle: float, grouped: bool) -> Image:
-	RenderingServer.call_on_render_thread(_render.bind(_camera(angle), grouped))
+func _set_sun(angle: float) -> void:
+	var direction := TerrainSun.INITIAL_DIRECTION.rotated(Vector3.UP, angle)
+	RenderingServer.call_on_render_thread(sun.set_light.bind(world_bounds, direction))
+
+func _capture(angle: float, grouped: bool, refresh := false, strength := 1.0) -> Image:
+	RenderingServer.call_on_render_thread(_render.bind(_camera(angle), grouped, refresh, strength))
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
@@ -394,12 +485,46 @@ func _present(color: RID) -> void:
 	if restored == null or restored.get_data() != original:
 		_fail("Camera return did not restore the original frame")
 		return
+	if sun != null:
+		var camera_passes := sun.redraws
+		if camera_passes != (5 if redraw_sun else 1):
+			_fail("Unexpected shadow redraw on the camera path")
+			return
+		var fresh := await _capture(0.7, true, true)
+		if fresh == null or fresh.get_data() != turned.get_data():
+			_fail("Rebuilt shadow map did not reproduce the turned view")
+			return
+		var unshadowed := await _capture(0.0, true, false, 0.0)
+		if unshadowed == null or unshadowed.get_data() == original:
+			_fail("No visible shadow contribution")
+			return
+		var before_light := sun.redraws
+		_set_sun(PI * 0.5)
+		var relit := await _capture(0.0, true)
+		if relit == null or relit.get_data() == original or sun.redraws != before_light + 1:
+			_fail("Changing the sun did not refresh the shadow map")
+			return
+		var relit_reference := await _capture(0.0, true, true)
+		if relit_reference == null or relit_reference.get_data() != relit.get_data():
+			_fail("Relit shadows and fresh map differ")
+			return
+		_set_sun(0.0)
+		var reset := await _capture(0.0, true)
+		if reset == null or reset.get_data() != original or sun.redraws != before_light + 3:
+			_fail("Restoring the sun did not restore the original frame")
+			return
+		var caster_count := 0
+		for batch in batches:
+			caster_count += batch.casters.size() * batch.count
+		print("Sun OK • %d placed caster surfaces • camera depth passes %d • fresh maps and light changes matched" % [
+			caster_count, camera_passes])
 	print("Tile OK • %d sampled pixels • %d distinct colors • both views and return matched" % [drawn, colors.size()])
 	if options.has("bench"):
 		if options.bench not in ["individual", "grouped"]:
 			_fail("Expected --bench=individual or --bench=grouped")
 			return
 		await _benchmark(options.bench == "grouped")
+		return
 	quit()
 
 func _benchmark(grouped: bool) -> void:
@@ -408,6 +533,7 @@ func _benchmark(grouped: bool) -> void:
 	const WARMUP := 60
 	const COUNT := 300
 	var results := {}
+	var start_redraws := sun.redraws if sun != null else 0
 	for phase in ["idle", "orbit"]:
 		var intervals := PackedFloat64Array()
 		var previous := Time.get_ticks_usec()
@@ -425,9 +551,15 @@ func _benchmark(grouped: bool) -> void:
 			total += ms
 		results[phase] = {"mean": total / COUNT, "p95": intervals[ceili(COUNT * 0.95) - 1],
 			"p99": intervals[ceili(COUNT * 0.99) - 1]}
+	var redraws := sun.redraws - start_redraws if sun != null else 0
+	if redraws != (2 * (COUNT + WARMUP) if redraw_sun else 0):
+		_fail("Unexpected terrain shadow pass count")
+		return
 	print("TERRAIN_BENCH ", JSON.stringify({"mode": options.bench, "name":options.get("area", tile),
+		"sun":options.get("sun","off"), "sun_passes_with_warmup":redraws,
 		"tiles":tile_count, "models":batches.size(), "window":[root.size.x, root.size.y],
 		"warmup": WARMUP, "samples": COUNT, "frame_post_draw_ms": results}))
+	quit()
 
 func _fail(reason: String) -> void:
 	push_error(reason)
