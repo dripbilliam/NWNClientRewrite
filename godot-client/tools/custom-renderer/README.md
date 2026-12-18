@@ -12,7 +12,7 @@ The command opens the normal client for a local DensePerf server. Select a chara
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
 
-The [latest live comparison](#december-18-scenery-shadows-and-reflection-masks) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
+The [latest live comparison](#december-18-area-map-and-live-comparison) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
 
 ## Live DensePerf check
 
@@ -24,7 +24,7 @@ $join = '.\godot-client\join-native.ps1'
 & $join -LocalOnly -Server 127.0.0.1:5123 -DenseRendererCheck -ShadowLights 4 -Run ('dense-godot-' + [guid]::NewGuid().ToString('N'))
 ```
 
-The first visit samples 120 frames after loading, clicks the ground, checks server and displayed movement, turns the camera out and back and then walks back while turning. Outside the timing windows the client picks an eligible placeable, holds the hover for six visible frames, clears it, invokes the native Tab action, checks the group glow and releases the key. The client verifies three cleared frames after each selection and requests Examine from the server. The custom test also rejects a missing or mismatched replicated owner. The visit then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.highlight.png`, `.native.tab.png`, `.native.examine.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
+The first visit samples 120 frames after loading, clicks the ground, checks server and displayed movement, turns the camera out and back and then walks back while turning. Outside the timing windows the client picks an eligible placeable, holds the hover for six visible frames, clears it, invokes the native Tab action, checks the group glow and releases the key. The client verifies three cleared frames after each selection and requests Examine from the server. The custom test also rejects a missing or mismatched replicated owner. The visit then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Outside the timed phases it opens and closes the area map through the party HUD on join, after travel and after rejoining. Each view must match the current epoch, area and player. It checks explored tile art and the visible player marker. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.highlight.png`, `.native.tab.png`, `.native.examine.png`, `.native.map.png`, `.native.travel.png`, `.native.travel.map.png`, `.native.rejoined.png`, `.native.rejoined.map.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
@@ -60,6 +60,41 @@ Tail costs still matter. In live run `6a8987337dc64c25964e8ffa5d11e8a6`, three m
 At `e252462` each point light keeps six projection matrices. Slot acquisition, movement or radius changes replace them. The rigid pass compares all geometry ranges and pose addresses before skipping a repeated upload. Changing a pose still redraws the affected map. Both area checks exercised movement with an unchanged list, restoration, changes in light radius and casting flags, and comparison to individual draws.
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
+
+## December 18 area map and live comparison
+
+With the renderer at `553e248` both clients completed the ground click, camera turn, walk while turning, hover, Tab, Examine, area transfer, disconnect, rejoin and final shutdown in all six runs. The HUD map check opens the real control and verifies a fresh view in each state. Each first area showed 15 explored tiles, the destination showed nine, and rejoining showed nine. The first pair's screenshots show the player marker over the explored terrain at zoom 16 in all three states. Each desktop owns its view counter. Pins, zoom controls and other map layouts remain untested.
+
+The paired runs used 1280 × 800 on secondary screen 2, full grass, VSync off, a 160 FPS cap, the verified native runtime and four point shadows. A separate client remained at the menu. The table gives medians of per-run mean / p95 / p99 in milliseconds. Full windows include population changes. Matched samples require the indicated instance count, 32 lights, four shadows and 336 emitters for at least 30 frames and at least half the phase. Parentheses give qualifying runs. A dash means none. The custom client was slower in mean wall time for both matched walk populations. The matched sets are small.
+
+| Phase | Full custom | Full Godot | 128 custom | 128 Godot | 129 custom | 129 Godot |
+| --- | --- | --- | --- | --- | --- | --- |
+| Idle | 18.606 / 21.568 / 22.764 | 13.359 / 16.213 / 17.217 | — | 12.930 / 16.378 / 19.489 (2) | 18.606 / 21.568 / 22.764 (3) | 13.239 / 16.081 / 17.217 (1) |
+| Walk | 19.719 / 24.839 / 35.174 | 15.529 / 18.998 / 31.249 | 19.426 / 24.711 / 28.601 (1) | 16.457 / 20.840 / 32.373 (2) | 18.280 / 21.311 / 24.261 (1) | 14.481 / 16.928 / 20.120 (1) |
+| Orbit | 19.769 / 22.655 / 25.442 | 14.128 / 16.529 / 20.167 | 19.769 / 22.655 / 25.442 (1) | 14.128 / 16.235 / 18.574 (1) | 19.480 / 22.310 / 24.277 (2) | 14.058 / 16.529 / 20.167 (1) |
+| Busy | 20.429 / 25.027 / 26.830 | 15.148 / 19.856 / 23.041 | 20.273 / 25.710 / 28.357 (1) | 14.980 / 18.292 / 23.041 (1) | 20.515 / 23.867 / 25.784 (2) | 14.383 / 20.110 / 23.398 (1) |
+
+From full idle to walk the change was 1.113 ms on custom and 2.170 ms on Godot. These times describe the current clients with remaining image and feature differences.
+
+| Phase | Custom preparation | Of which admission | Of which actor checks | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 3.666 / 4.070 / 4.659 | 2.157 / 2.413 / 2.448 | 0.558 / 0.603 / 0.635 | 1.572 / 2.380 / 2.625 | 0.986 / 1.004 / 1.010 | 0.279 / 0.318 / 0.384 | 0.178 / 0.370 / 0.417 | 3.599 / 4.300 / 4.696 | 4.002 / 4.224 / 4.286 |
+| Walk | 3.812 / 4.474 / 9.475 | 2.189 / 2.496 / 2.922 | 0.543 / 0.605 / 0.641 | 1.719 / 2.654 / 3.416 | 1.093 / 1.298 / 1.343 | 0.278 / 0.306 / 0.437 | 0.078 / 0.081 / 0.213 | 3.513 / 4.158 / 5.227 | 4.134 / 4.337 / 4.476 |
+| Orbit | 3.823 / 4.414 / 4.596 | 2.243 / 2.428 / 2.566 | 0.559 / 0.632 / 0.676 | 1.753 / 2.592 / 3.242 | 1.097 / 1.294 / 1.341 | 0.277 / 0.305 / 0.384 | 0.086 / 0.211 / 0.338 | 3.630 / 4.280 / 4.412 | 4.116 / 4.387 / 4.493 |
+| Busy | 4.021 / 4.717 / 9.018 | 2.281 / 2.510 / 2.812 | 0.553 / 0.606 / 0.661 | 1.919 / 3.058 / 3.563 | 1.133 / 1.302 / 1.348 | 0.285 / 0.335 / 0.445 | 0.075 / 0.082 / 0.083 | 3.520 / 4.244 / 5.195 | 4.139 / 4.435 / 4.522 |
+
+These are full-window measurements in milliseconds. The custom viewport covers composition and UI. The Godot viewport includes its world. Preparation includes both admission and actor checks. CPU and GPU work overlaps, so the columns cannot be added to obtain wall time.
+
+For each phase the sample counts show 128 instances / 129 instances / all frames. To reproduce both summaries, pass these final reports to `node godot-client/tools/custom-renderer/compare_dense.cjs` with `--instances=128` and again with `--instances=129`. Use paths of the form `godot-client/reports/dense-client-<custom or godot>-<suffix>.json`.
+
+| Renderer | Report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `b402b304f50b443aa9187c25f124272c` | 0 / 120 / 120 | 0 / 73 / 73 | 0 / 120 / 120 | 36 / 72 / 108 |
+| Godot | `6c853d9f8c3841b1bec73f90e38e6d45` | 120 / 0 / 120 | 77 / 0 / 77 | 120 / 0 / 120 | 142 / 3 / 145 |
+| Godot | `7fef378c0bfe46d0b82ba90b3f9714ae` | 120 / 0 / 120 | 92 / 0 / 92 | 0 / 0 / 120 | 23 / 63 / 138 |
+| Custom | `8bf30adabc904ab6a1bb49a30c0ee3a1` | 0 / 120 / 120 | 29 / 0 / 68 | 0 / 120 / 120 | 9 / 66 / 107 |
+| Custom | `370b6e77f3f6483a95a738172ea1fa7d` | 0 / 120 / 120 | 54 / 19 / 73 | 120 / 0 / 120 | 79 / 20 / 110 |
+| Godot | `cf87031786a24191b889cadb251165fd` | 50 / 70 / 120 | 30 / 65 / 95 | 0 / 120 / 120 | 69 / 79 / 148 |
 
 ## December 18 native resource reads
 

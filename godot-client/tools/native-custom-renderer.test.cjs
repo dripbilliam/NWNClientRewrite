@@ -94,7 +94,12 @@ function completeTrial(custom=true){
  const tab={success:true,cleared:true,eligible:8,marked:7,owners:6,parts:35,...(custom?{rgb_pixels:750,rejected_stale:true}:{})};
  visits[0].interaction={success:true,picked:43,hovered:43,examined:43,parts:3,cleared:true,tab,...(custom?{rgb_pixels:500,rejected_stale:true}:{})};
  Object.assign(visits[0],{epoch:1,area_id:23});
+ Object.assign(visits[1],{epoch:3,area_id:23});
  visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),grass:grass(),...(custom?{draw:{...visits[0].draw}}:{})};
+ for(const visit of [...visits,visits[0].travel]){
+  visit.controlled_id=40+visit.connection;
+  visit.map={success:true,scope:[visit.epoch,visit.area_id,visit.controlled_id],view:52,prior_view:-1,tiles:16,explored:16,marker:true};
+ }
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
   dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
 }
@@ -253,6 +258,16 @@ test('DensePerf checks live particle draws across travel and rejoin, with RGB ev
    capture.draw.particle_stream=false;
    assert.equal(finishTrial(value,{custom}).success,false);
   }
+ }
+});
+test('DensePerf requires the current player, area, exploration and HUD map after travel and rejoin',()=>{
+ for(const custom of [false,true])for(const index of [0,1,2])for(const change of [
+  v=>delete v.map,v=>v.map.success=false,v=>v.map.scope[0]++,v=>v.map.scope[1]++,v=>v.map.scope[2]++,
+  v=>v.map.marker=false,v=>v.map.prior_view=v.map.view,v=>v.map.tiles--,v=>v.map.tiles=v.map.explored=0,
+ ]){
+  const value=completeTrial(custom),visits=value.dense_renderer_check.visits;
+  change([...visits,visits[0].travel][index]);
+  assert.equal(finishTrial(value,{custom}).success,false);
  }
 });
 test('DensePerf needs a new area on the same connection before rejoining',()=>{

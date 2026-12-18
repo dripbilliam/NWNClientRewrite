@@ -446,8 +446,16 @@ async function finish(reason){
     if(!custom||!g.enabled)return true;
     return [g.rgb_pixels,visit.draw?.grass_draws,visit.draw?.grass_vertices].every(n=>Number.isSafeInteger(n)&&n>0);
    };
+   const mapped=visit=>{
+    const map=visit.map;
+    return map?.success===true&&map.marker===true&&
+     [visit.epoch,visit.area_id,visit.controlled_id,map.view,map.prior_view,map.tiles,map.explored].every(Number.isSafeInteger)&&
+     map.view>map.prior_view&&map.view>=0&&map.tiles===map.explored&&map.tiles>0&&map.tiles<=100&&
+     Array.isArray(map.scope)&&map.scope.length===3&&map.scope[0]===visit.epoch&&map.scope[1]===visit.area_id&&
+     map.scope[2]===visit.controlled_id&&visit.controlled_id>=0;
+   };
    const rendered=visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
-    particles(visit)&&grass(visit)&&
+    mapped(visit)&&particles(visit)&&grass(visit)&&
     (!custom||visit.draw?.player===true&&['tiles','placeables','draws','actors','actor_parts'].every(key=>Number.isSafeInteger(visit.draw[key])&&visit.draw[key]>0));
    const changedArea=travel?.success===true&&travel.connection===first.connection&&
     [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&
@@ -699,6 +707,10 @@ async function finish(reason){
    if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_(terrain|actor_packet|rd_batch)\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
+ }
+ if(denseRendererTrial)for(const name of ['live_check.gd','live_interaction_check.gd','live_map_check.gd']){
+  const file='tools/custom-renderer/'+name;
+  if(!sourceFiles.includes(file))sourceFiles.push(file);
  }
  if(report.compiledParticlesRequested)sourceFiles.push('native/particle_kernel.cpp','native/particle_simulation.hpp','native/particle_kernel.gdextension','tools/build-particle-kernel.ps1','tools/ensure-particle-kernel.ps1','join-native.ps1','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json');
  if(report.compiledParticlesRequested)for(const file of await fs.readdir(path.join(project,'native')))if(file.endsWith('.hpp')&&!sourceFiles.includes('native/'+file))sourceFiles.push('native/'+file);

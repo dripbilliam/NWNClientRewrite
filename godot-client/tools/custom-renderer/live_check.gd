@@ -5,6 +5,7 @@ const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
 const DRAIN_FRAMES := 6
 const Interaction = preload("res://tools/custom-renderer/live_interaction_check.gd")
+const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
 
 class FrameSamples extends RefCounted:
 	var wall_us: Array[int] = []
@@ -498,6 +499,7 @@ func _capture(world) -> void:
 		_fail("World capture failed")
 		return
 	var visit := {"connection": session.session_connection, "epoch": session.epoch, "area_id": world.area_id,
+		"controlled_id": world.controlled_id,
 		"width": image.get_width(), "height": image.get_height(), "disabled_3d": session.root.disable_3d,
 		"instances": world.instances.size(), "terrain": world.terrain.instances.size()}
 	_summarize(visit, idle)
@@ -550,9 +552,22 @@ func _capture(world) -> void:
 		if not issue.is_empty():
 			_fail(issue)
 			return
+	_advance("area map", 15)
+	var map_issue: String = await MapCheck.run(self, world, visit, ".map.png" if visit_number == 1 else ".rejoined.map.png")
+	if session.closing: return
+	if not map_issue.is_empty():
+		_fail(map_issue)
+		return
+	if visit_number == 1:
 		_advance("area transition", 60)
 		await _travel(visit)
 		if session.closing or not visit.get("travel", {}).get("success", false):
+			return
+		_advance("destination map", 15)
+		map_issue = await MapCheck.run(self, session.world, visit.travel, ".travel.map.png")
+		if session.closing: return
+		if not map_issue.is_empty():
+			_fail(map_issue)
 			return
 	_advance("disconnect")
 	session.render_menu.open(true)
@@ -611,6 +626,7 @@ func _travel(visit: Dictionary) -> void:
 		if not await _grass(next, visit.travel): return
 		if not await _particles(next, visit.travel): return
 		visit.travel.merge({"success": true, "connection": session.session_connection, "area_id": next_id,
+			"controlled_id": next.controlled_id,
 			"epoch": session.epoch, "disabled_3d": session.root.disable_3d, "instances": next.instances.size()}, true)
 		_record()
 		print("DENSE_RENDER • area transition • ", visit.travel)

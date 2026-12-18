@@ -33,6 +33,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Compare grouped and individual rigid shadows against the same camera, geometry and lights, including motion, changed casting flags and removal.
 - [x] Check selective actor face updates through a cube seam, departure and reentry against all 24 faces. Compare opaque terrain and prop batches to individual scenery draws as the lamp moves.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
+- [x] Open and close the HUD area map on both clients after join, travel and rejoin. Match the explored tiles to the current player and area and check the marker position against the controlled character.
 - [x] Pick a live placeable, draw the native glow, clear it and verify that the server opens Examine for the same object on both clients. Check that custom glow rejects stale identities.
 - [x] Exercise group highlighting and release through the live input policy on both clients. Verify visible custom RGB changes and preserve absolute pose rows when excluding a stale member.
 - [x] Compare installed door poses and a dropped armor model against Godot in a fixture. Verify removal on invalid model key, equipment ownership and loss of the world position.
