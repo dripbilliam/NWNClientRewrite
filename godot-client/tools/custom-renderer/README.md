@@ -26,6 +26,48 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 live movement and camera stress test
+
+At `2b080a8` the opaque rigid pass grouped triangle ranges by lamp face. Each range indexes the original positions and pose rows. The cutout and weighted paths keep their texture and skin bindings. This follows the separation in Alloy's `CasterPass.Vk.cs` and the per-view lists in `CasterGatherVk.cs`. In both area fixtures a mixed caster produced identical pixels before and after batching, including after one part moved and another stopped casting. Draws in this check fell from 15 to 10. The eight live custom camera turns submitted 170,208 actor shadow draws over 960 frames, or 177 per frame. Scenery shadow faces required zero refreshes during those turns. The earlier three turns averaged 2,503 actor draws per frame. Mobile populations varied between trials.
+
+The main thread checks rigid placeable snapshots only after verifying current server membership, visibility, model keys and hierarchy. The frozen area A/B camera tests measured 0.852 and 0.835 ms mean preparation, previously 1.692 and 1.664 ms. Both initial images retained the same SHA-256 hash. Changing ownership, masking a part, hiding a placement and revoking its key all invalidated the draw.
+
+The busy phase sends a three-unit waypoint back through spawn. It drives the same out-and-back camera turn from actual distance traveled and times intervals where both the camera and displayed actor moved. The server and display must agree on arrival. Particle and shadow draw totals include settling time. Nothing reads back the image during the timed phases.
+
+These measurements used a 1280 × 800 secondary window on screen 2, VSync off, a 160 FPS limit, full grass density and four selected shadow lights. A separate client remained at the menu, which can affect timings. Material and lighting differences remain. Each cell lists the median of the per-run mean / p95 / p99 in ms. The matched columns use frames with 128 live instances, 32 admitted lights, four active shadows and 336 emitter members. Each phase independently needs at least 30 such samples and half its frames to contribute to matched statistics. The full columns include every measured frame of all eight custom and three Godot runs, including population changes. Small samples limit tail comparisons, especially for the two matching Godot walks.
+
+| Phase | Custom matched | Godot matched | Custom full | Godot full |
+| --- | --- | --- | --- | --- |
+| Idle | 18.435 / 23.802 / 25.968 | 14.171 / 17.005 / 19.622 | 18.216 / 22.549 / 23.811 | 14.171 / 17.005 / 19.622 |
+| Walk | 19.935 / 24.433 / 33.405 | 15.289 / 19.050 / 30.569 | 20.068 / 24.666 / 34.596 | 14.678 / 18.649 / 30.977 |
+| Orbit | 18.796 / 23.026 / 26.724 | 15.053 / 18.463 / 20.065 | 19.313 / 23.048 / 27.013 | 15.006 / 18.463 / 19.473 |
+| Busy | 19.909 / 23.995 / 30.063 | 14.813 / 17.920 / 20.460 | 20.439 / 25.176 / 30.966 | 14.813 / 18.279 / 21.036 |
+
+The matched mean rose 1.500 ms from idle to walking on custom and 1.118 ms on Godot. Preparation includes scene admission and actor updates. In the busy phase those steps took 2.376 ms and 0.858 ms on average. Actor updates reached 9.873 ms at p99. The custom viewport covers composition and UI, while the Godot viewport covers its scene and UI. These measurements overlap and cannot be summed to reconstruct wall time.
+
+| Matched phase | Custom preparation | Custom recording CPU | Custom world GPU | Custom viewport CPU | Custom viewport GPU | Godot viewport CPU | Godot viewport GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 4.210 / 5.985 / 6.197 | 1.660 / 3.144 / 3.615 | 0.644 / 0.706 / 0.723 | 0.274 / 0.349 / 0.477 | 0.080 / 0.082 / 0.083 | 3.498 / 4.190 / 4.708 | 4.038 / 4.290 / 4.361 |
+| Walk | 3.966 / 5.268 / 5.828 | 1.819 / 3.389 / 3.830 | 0.676 / 0.687 / 0.720 | 0.266 / 0.342 / 0.385 | 0.081 / 0.083 / 0.088 | 3.467 / 4.038 / 6.502 | 4.085 / 4.367 / 4.409 |
+| Orbit | 4.041 / 4.933 / 5.756 | 1.806 / 3.233 / 3.916 | 0.654 / 0.670 / 0.674 | 0.259 / 0.299 / 0.379 | 0.081 / 0.083 / 0.083 | 3.581 / 4.109 / 4.420 | 4.122 / 4.415 / 4.466 |
+| Busy | 4.172 / 5.509 / 13.422 | 1.945 / 3.545 / 3.854 | 0.694 / 0.718 / 0.776 | 0.271 / 0.315 / 0.392 | 0.082 / 0.084 / 0.086 | 3.505 / 4.093 / 4.197 | 4.129 / 4.367 / 4.431 |
+
+Counts show matching frames out of the full phase. An asterisk marks a phase excluded from the matched columns.
+
+| Client | Local report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | --- | --- | --- | --- |
+| Custom | `700bbcd9cf9e4ad7878304663b507316` | 120/120 | 91/91 | 120/120 | 109/109 |
+| Godot | `61e9a62034dd4b77b7085ffecc02aca3` | 120/120 | 93/93 | 84/120 | 117/152 |
+| Godot | `1f022a1bea774956906b242b8b81c1e0` | 120/120 | 20/97* | 71/120 | 105/147 |
+| Godot | `7fa6cd0a58da4132a5345660807402fb` | 120/120 | 89/89 | 120/120 | 153/153 |
+| Custom | `5c132f61478b4c31b1ff55edea141666` | 0/120* | 44/69 | 105/120 | 102/102 |
+| Custom | `7bee35522991431795ec8cc973f6627e` | 18/120* | 0/76* | 17/120* | 118/118 |
+| Custom | `0bd553b8d19a49f29ed51488390ae527` | 120/120 | 72/72 | 120/120 | 93/103 |
+| Custom | `b25b65810ae244558a7790dbc1de69ee` | 26/120* | 35/62 | 93/120 | 95/105 |
+| Custom | `d9a954fcefdd49f9b9c26f9e81448bc8` | 120/120 | 72/72 | 120/120 | 34/102* |
+| Custom | `61e30b3bd0bd4a4697bfab92701a8197` | 0/120* | 0/71* | 41/120* | 0/107* |
+| Custom | `65492ff1a7f046e2aaac2883971ac45c` | 120/120 | 24/61* | 29/120* | 26/93* |
+
 ## December 18 live camera comparison
 
 After the ground click and before travel, the test calls the same orbit method as middle-button mouse motion. It sends 60 horizontal four-pixel impulses and 60 in reverse without capturing the desktop cursor. It measures the actual camera orientation, guards against a frozen view or a failed return, and drains pending GPU observations before changing areas. The custom renderer uses the live area's published background color. The uncovered dark triangle next to the water appears in both clients.
