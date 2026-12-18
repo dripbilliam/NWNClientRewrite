@@ -58,6 +58,20 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int LastError(byte* dst, int capacity) => Write(dst, capacity, _error);
 
+    // Walk telemetry needs only the controlled joints. Reserve full scene
+    // residency and shadow accounting for the phase boundaries.
+    [UnmanagedCallersOnly]
+    public static int PlayerSample(byte* dst, int capacity)
+    {
+        try
+        {
+            RequireOwner();
+            var pose = _area?.ControlledPose() ?? throw new InvalidOperationException("No Alloy player.");
+            return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(pose));
+        }
+        catch (Exception error) { Fail(error); return 0; }
+    }
+
     [UnmanagedCallersOnly]
     public static int Stats(byte* dst, int capacity)
     {

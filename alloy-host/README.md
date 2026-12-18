@@ -133,3 +133,36 @@ Fresh runs godot-live-b17 and alloy-live-b18 with detailed profiling off both ex
 | Busy | 16.61 / 20.77 / 22.20 | 19.41 / 25.24 / 32.34 |
 
 Alloy retained all four point maps and four sun cascades during the 107-present ground click and 159-present busy window. The busy window contained 117 samples with both movements. The estimated graphics-queue cost varied from 3.04 to 3.12 ms per present across the four windows. The detailed client profile identified world motion and pose updates, creature animation and continued asset preparation as significant CPU costs. UI composition, session logic and gameplay still run in Godot.
+
+## DensePerf crowd comparison
+
+A similar instance count can hide very different workloads. For example, one detailed 240-frame window of alloy-live-b22 averaged 15.07 active movement paths. A godot-live-b26 window averaged 0.21 at about the same population. Client motion cost averaged 1.65 and 0.15 ms respectively. Those windows cannot isolate the renderer cost.
+
+For both live checks, the player stands still until at least eight NPCs have active motion paths for 400 ms. Each timed interval records the instance count, active NPC paths excluding the player, and wall time in microseconds. After warmup, every interval meeting the original phase rules stays in the report. Alloy now samples just the controlled actor during the walk. Full residency and shadow checks occur at phase boundaries. The session checksums include the native host, extension, shaders embedded in the assembly, and live test scripts starting with b29.
+
+Use one or more pairs of ordinary client reports with detailed profiling off. Both must use the same resolution and four active point maps. From the repository root run
+
+```powershell
+node godot-client/tools/alloy/compare_live.cjs godot-client/reports/godot-live-b28.json godot-client/reports/alloy-live-b27.json
+```
+
+The comparison groups samples by phase, exact instance count and exact active NPC count. Each group receives the smaller of its two frame counts as weight, distributed equally over every sample on each side. The sum of these weights is the equivalent sample count. Raw measurements remain available even when the two runs have no matching group. This controls two sources of variation. It cannot match character positions, occlusion, caster geometry, material quality, lighting or the work done by an individual moving NPC.
+
+The table uses four runs of each renderer at 1280×800 with profiling off, four point maps and VSync off. The Godot run IDs end in b28, b29, b33 and b34. The Alloy run IDs end in b27, b30, b31 and b35. Two additional Godot connection attempts timed out before admission and contributed no samples. The local aggregate is godot-client/reports/alloy-live-compare-b35.json.
+
+| Phase | Equivalent frames | Godot measured | Alloy measured | Godot mean / p95 / p99 ms | Alloy mean / p95 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 206 | 480 | 480 | 14.47 / 18.37 / 22.11 | 19.36 / 23.60 / 28.20 |
+| Walk | 28 | 407 | 288 | 14.02 / 17.04 / 20.84 | 19.06 / 22.45 / 24.45 |
+| Orbit | 208 | 480 | 480 | 13.96 / 17.13 / 20.63 | 18.37 / 22.21 / 25.42 |
+| Busy | 220 | 589 | 487 | 15.38 / 20.15 / 22.80 | 17.62 / 22.22 / 24.38 |
+
+Alloy was slower in all four matched subsets. The walk has very little overlap and its tail estimates are especially uncertain. Across all walking samples before matching, Godot averaged 14.00 ms and Alloy averaged 18.82 ms. The two renderers still differ visibly in lighting, flame brightness and materials. The captures also show a common riverbank gap. These checks measure the current integration and cannot establish the cause of the original movement stalls.
+
+On alloy-live-b31 the whole walk window held four point maps and four sun cascades for 107 presents, with 69 moving intervals. Per moving frame, publication averaged 1.02 ms and the host draw averaged 2.69 ms. The estimated graphics work per present was 3.09 ms, including 0.13 ms of shadow baking. That estimate excludes UI and asynchronous compute. These scopes overlap and cannot be added. The full client still evaluates its existing actor poses, motion, gameplay and assets.
+
+## Decoded data lifetime
+
+The old release queue handed new payloads to workers as soon as 12 were waiting. This bypassed the required two process-frame boundaries 51 times in alloy-live-b21. The shared backend now groups detached data by frame, limits pending worker jobs independently and clears unexpired data on the scene thread at shutdown. The headless native_data_retirement_test.gd exercised 288 payloads with a one-worker limit. The first detailed rerun released 111 deferred payloads after at least two frames, cleared 46 at shutdown, and joined all 79 worker jobs. The live check now verifies the minimum delay, totals and clean drain.
+
+The earlier profiler crash remains unresolved. Three different Unicode surrogate warnings occurred during the first area load in alloy-live-b30. That run completed all phases and exited successfully. The repeat b31 had no Unicode warnings. The release fix corrects a confirmed lifetime issue, while the source of these warnings remains unknown.

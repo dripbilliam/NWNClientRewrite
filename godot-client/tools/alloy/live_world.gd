@@ -39,7 +39,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
-			&"light", &"unlight", &"highlight", &"draw", &"retire", &"shutdown", &"stats"]:
+			&"light", &"unlight", &"highlight", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -57,9 +57,15 @@ func _accept(reply: Variant) -> bool:
 		failed.emit(_fault)
 	return false
 
+func player_sample() -> Dictionary:
+	return _read_stats(&"player_sample")
+
 func stats() -> Dictionary:
+	return _read_stats(&"stats")
+
+func _read_stats(method: StringName) -> Dictionary:
 	if not _started: return {}
-	var raw: Variant = ClassDB.class_call_static(BACKEND, &"stats")
+	var raw: Variant = ClassDB.class_call_static(BACKEND, method)
 	if raw is String:
 		var value: Variant = JSON.parse_string(raw)
 		if value is Dictionary: return value

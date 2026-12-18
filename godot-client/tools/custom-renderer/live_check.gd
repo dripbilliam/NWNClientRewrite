@@ -6,9 +6,11 @@ const CHARACTER := "installed:wizard.bic"
 const DRAIN_FRAMES := 6
 const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const Interaction = preload("res://tools/custom-renderer/live_interaction_check.gd")
+const Crowd := preload("res://tools/dense_crowd.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
 
 class FrameSamples extends RefCounted:
+	var crowd := Crowd.new()
 	var wall_us: Array[int] = []
 	var process_us: Array[int] = []
 	var before_draw_us: Array[int] = []
@@ -254,6 +256,7 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 		active = session._custom_renderer.counts.get("shadow_sources", 0)
 	var lights: int = world.focus_lighting.history_draw_ids.size() if is_instance_valid(world.focus_lighting) else 0
 	var emitters: int = world.particle_stream_group.members.size() if is_instance_valid(world.particle_stream_group) else 0
+	if not custom: samples.crowd.observe(world, wall_us)
 	var key := Vector4i(world.instances.size(), lights, active, emitters)
 	if not samples.by_load.has(key):
 		samples.by_load[key] = FrameSamples.new()
@@ -319,6 +322,7 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 			if samples.by_load.size() > 1:
 				_summarize(subset, cohort)
 			target.loads.append(subset)
+	if not samples.crowd.samples.is_empty(): target.crowd = samples.crowd.samples
 	target.frames = samples.wall_us.size()
 	if not samples.wall_us.is_empty():
 		target.wall_ms = _timing(samples.wall_us)
@@ -464,6 +468,8 @@ func _process(_delta: float) -> void:
 				ready_at = Time.get_ticks_msec()
 			warmup_frames += 1
 			if Time.get_ticks_msec() - ready_at < 1500 or warmup_frames <= DRAIN_FRAMES:
+				return
+			if not custom and result.visits.is_empty() and last_tick == 0 and not idle.crowd.ready(world):
 				return
 			var tick := Time.get_ticks_usec()
 			if last_tick > 0:

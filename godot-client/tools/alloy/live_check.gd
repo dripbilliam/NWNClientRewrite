@@ -263,6 +263,11 @@ func _process(_delta: float) -> void:
 			result.visits.append(current)
 			if result.visits.size() == 1:
 				_phases = Phases.new(session)
+				_advance("wait for moving NPCs", 30)
+				if not await _phases.wait_for_crowd():
+					if not session.closing and is_processing(): _fail(_phases.failure)
+					return
+				if session.closing or not is_processing(): return
 				_advance("idle", 30)
 				var idle := await _phases.idle()
 				if session.closing or not is_processing(): return
@@ -325,17 +330,17 @@ func _process(_delta: float) -> void:
 			if distance >= 2.0 or predicted >= 2.0:
 				_fail("Unexpected displacement after a short ground click")
 				return
-			var current: Dictionary = renderer.stats()
-			if not current.controlled is Dictionary or int(current.controlled.id) != int(ctx.id):
+			var avatar: Dictionary = renderer.player_sample()
+			if int(avatar.get("id", -1)) != int(ctx.id):
 				_fail("Alloy lost the player during the walk")
 				return
-			var avatar: Dictionary = current.controlled
 			var location := Vector3(avatar.x, avatar.y, avatar.z)
 			var alloy_distance := Vector2(location.x - _start_alloy.x, location.y - _start_alloy.y).length()
 			if predicted > 0.01 and Time.get_ticks_msec() - _last_change < 100:
 				_walk_poses[int(avatar.pose)] = true
 				if avatar.clip is String and not avatar.clip.is_empty(): _walk_clips[avatar.clip] = true
 			if Time.get_ticks_msec() - _last_change < 300 or _phases.elapsed_usec() < 2000000: return
+			var current: Dictionary = renderer.stats()
 			var presented := int(current.presents) - _presents_before_walk
 			if distance <= 0.2 or predicted <= 0.2 or presented < 2: return
 			if Vector2(server.x - client.x, server.y + client.z).length() > 0.05: return

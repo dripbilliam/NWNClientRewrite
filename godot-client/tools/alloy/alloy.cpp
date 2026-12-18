@@ -43,7 +43,7 @@ struct Client {
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
- Output stats, last_error;
+ Output stats, player_sample, last_error;
 };
 Client client{};
 bool started = false;
@@ -122,6 +122,7 @@ void bind_client() {
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
  bind("Stats", api.stats);
+ bind("PlayerSample", api.player_sample);
  bind("LastError", api.last_error);
  client = api;
 }
@@ -170,7 +171,7 @@ struct Text {
 };
 
 enum class Op { Start, BeginArea, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Highlight, Draw, Retire, Shutdown, Stats };
+                Actor, Piece, Dye, ActorPose, RemoveActor, Play, Highlight, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 16;
 struct Method {
  Op op;
@@ -204,6 +205,7 @@ Method methods[] = {
                                       "fovy", "focus_x", "focus_y", "focus_z", "delta", "controlled_id"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
+ {Op::PlayerSample, "player_sample", "", {}},
  {Op::Stats, "stats", "", {}}
 };
 
@@ -301,6 +303,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.shutdown();
    if (!rc) started = false;
    break;
+  case Op::PlayerSample: return output(client.player_sample);
   case Op::Stats: return output(client.stats);
   default: return "Unknown Alloy entry";
  }

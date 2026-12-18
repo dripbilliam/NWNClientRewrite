@@ -3,6 +3,7 @@ extends RefCounted
 ## with the game frame. Vulkan totals are delayed by command slot reuse. Never
 ## interpret these aggregates as individual GPU frame times.
 const FrameProfile := preload("res://systems/native_render/frame_profile.gd")
+const Crowd := preload("res://tools/dense_crowd.gd")
 const DRAIN := 6
 const DISTANCE := 3.0
 var session
@@ -13,6 +14,7 @@ var _connection: int
 var _prior := 0
 var _frame := 0
 var _baseline: Dictionary
+var _crowd := Crowd.new()
 var _wall: Array[int] = []
 var _publication: Array[int] = []
 var _draw: Array[int] = []
@@ -46,7 +48,17 @@ func _drain() -> bool:
 			return false
 	return true
 
+func wait_for_crowd() -> bool:
+	while not session.closing:
+		await session.process_frame
+		if not _same():
+			failure = "World changed while waiting for the DensePerf walkers"
+			return false
+		if _crowd.ready(world): return true
+	return false
+
 func begin() -> void:
+	_crowd = Crowd.new()
 	_profile_rows.clear()
 	_wall.clear()
 	_publication.clear()
@@ -67,6 +79,7 @@ func sample(include: bool) -> void:
 	_frame += 1
 	_intervals += 1
 	if include:
+		_crowd.observe(world, tick - _prior)
 		_wall.append(tick - _prior)
 		_publication.append(renderer.publication_us)
 		_draw.append(renderer.draw_us)
@@ -117,7 +130,7 @@ func finish() -> Dictionary:
 	var totals := {}
 	for key in end.timing:
 		totals[key] = end.timing[key] - _baseline.timing[key]
-	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "publication_ms": _summary(_publication),
+	var report := {"frames": _wall.size(), "wall_ms": _summary(_wall), "crowd": _crowd.samples, "publication_ms": _summary(_publication),
 		"draw_ms": _summary(_draw), "instances_min": _min_instances, "instances_max": _max_instances,
 		"window_presents": presents, "window_ms": (_prior - _started) / 1000.0, "window_totals": totals,
 		"shadow_min": budget, "sun_frames": sun, "point_frames": lit, "end_particles": end.particles.gpuParticles}

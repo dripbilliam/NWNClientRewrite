@@ -803,6 +803,19 @@ async function finish(reason){
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
+ if(denseRendererTrial||alloyLiveTrial)sourceFiles.push('tools/dense_crowd.gd','tools/dense_target.gd');
+ if(alloyRenderer){
+  sourceFiles.push('tools/alloy/alloy.cpp','tools/alloy/alloy.gdextension','tools/alloy/live_world.gd',
+   'tools/alloy/ensure-alloy.ps1','.cache/alloy/alloy.dll');
+  if(alloyLiveTrial)sourceFiles.push('tools/alloy/live_check.gd','tools/alloy/live_phases.gd');
+  const host='../alloy-host',bin='../.cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64';
+  for(const dir of [host,bin]){
+   for(const entry of await fs.readdir(path.join(project,dir),{withFileTypes:true})){
+    if(entry.isFile()&&(dir===host?/\.(cs|csproj|ps1|lock\.json)$/:/\.(dll|deps\.json|runtimeconfig\.json)$/).test(entry.name))
+     sourceFiles.push(dir+'/'+entry.name);
+   }
+  }
+ }
  if(denseRendererTrial)for(const name of ['live_check.gd','live_interaction_check.gd','live_map_check.gd']){
   const file='tools/custom-renderer/'+name;
   if(!sourceFiles.includes(file))sourceFiles.push(file);
