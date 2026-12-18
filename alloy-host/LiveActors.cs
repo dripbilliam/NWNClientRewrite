@@ -339,6 +339,36 @@ internal sealed partial class LiveArea
         PlayClip(obj, clip, speed, flags, start);
     }
 
+    internal long LookRequests { get; private set; }
+    internal int LookingActors => _actors.Values.Count(body => body.Posed &&
+        DbAnim.LookAtMeasure(body.Root, Vector3.UnitY, out _, out _));
+
+    internal static void LookAt(DbId actor, DbId target, string targetPart, string ownPart,
+                                float yaw, float pitch, float range)
+    {
+        if (!SceneDb.Objects.Valid(actor) || !SceneDb.Objects.Valid(target) || actor == target ||
+            !float.IsFinite(yaw) || !float.IsFinite(pitch) || !float.IsFinite(range) || range < 0 ||
+            DbAnim.PartByName(actor, ownPart) < 0 || DbAnim.PartByName(target, targetPart) < 0)
+            throw new InvalidDataException($"Invalid Alloy look from {ownPart} to {targetPart}.");
+        // CX reads both named parts and applies its own easing, limits and
+        // fade. The game supplies selection only, never a posed head matrix.
+        DbAnim.BeginLookAt(actor, target, targetPart, ownPart, yaw, pitch, 0f, range);
+    }
+
+    internal void BeginLookAt(uint id, uint targetId, string targetPart, string ownPart,
+                              float yaw, float pitch, float range)
+    {
+        Body body = BodyOf(id);
+        DbId target = _actors.TryGetValue(targetId, out var other) && other.Posed
+            ? other.Root : _props.GetValueOrDefault(targetId);
+        if (!body.Posed || _unposed.Contains(target))
+            throw new InvalidDataException("A look-at request requires two posed owners.");
+        LookAt(body.Root, target, targetPart, ownPart, yaw, pitch, range);
+        ++LookRequests;
+    }
+
+    internal void EndLookAt(uint id) => DbAnim.EndLookAt(BodyOf(id).Root);
+
     internal void Animate(float dt)
     {
         if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));

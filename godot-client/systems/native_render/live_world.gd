@@ -1973,6 +1973,22 @@ func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, 
 		return
 	if actor.rigs.begin_look(id, actor, actor.look_index, target, aim, actor.look_arcs, look_targets.range_limit):
 		actor.look_requested = true
+		if not get_meta("alloy_world_output", false): return
+		# Bind only the same two disclosed owners. Recycled network IDs cannot
+		# redirect a head to a replacement object during staged publication.
+		var renderer = get_tree().get("_alloy_renderer")
+		if not is_instance_valid(renderer) or not renderer.owns_actor(id, actor): return
+		var target_part: String
+		if int(wanted.object.objectType) == 5:
+			if not renderer.owns_actor(selected, target): return
+			target_part = target.look_part
+		else:
+			if not renderer.owns_prop(selected, target): return
+			target_part = str(aim.get_meta(&"native_part_name", ""))
+			if target is DevelopmentActorInstance:
+				target_part = LookPart.actor_part_name(int(wanted.object.objectType), target)
+		actor.rigs.begin_alloy_look(id, selected, target_part, actor.look_part,
+			actor.look_arcs, look_targets.range_limit)
 
 func apply_pose(id: int, publish_transform: bool=true) -> void:
 	if not instances.has(id) or not desired.has(id): return

@@ -52,7 +52,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"piece", &"part_texture", &"dye", &"actor_pose", &"play_animation", &"remove_actor",
+			&"actor", &"piece", &"part_texture", &"dye", &"actor_pose", &"play_animation", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"target", &"camera", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -140,6 +140,9 @@ func owns_prop(id: int, owner: Node3D) -> bool:
 
 func actor_count() -> int:
 	return _actors.size()
+
+func owns_actor(id: int, owner: Node3D) -> bool:
+	return is_instance_valid(owner) and _actors.has(id) and _actors[id].owner == owner.get_instance_id()
 
 func has_actor(id: int) -> bool:
 	return _actors.has(id)

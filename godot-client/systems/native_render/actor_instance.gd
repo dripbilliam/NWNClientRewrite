@@ -48,6 +48,7 @@ var unattached_appearance: Array = []
 var impact_parts: Array=[]
 var impact_lookup: Dictionary={}
 var look_index := -1
+var look_part := ""
 var primary_resource_name := ""
 var look_enabled := false
 var look_arcs := Vector2.ZERO
@@ -686,7 +687,8 @@ func _exit_tree() -> void:
 func reattach_references(target: Node3D,model_index: int=0) -> bool:
 	return not retired and model_index>=0 and model_index<reference_graphs.size() and (reference_graphs[model_index]==null or reference_graphs[model_index].reattach(target))
 func _configure_look(context: Dictionary) -> void:
-	look_index = impact_lookup.get(context.get("look_part", "head_g"), -1)
+	look_part = context.get("look_part", "head_g")
+	look_index = impact_lookup.get(look_part, -1)
 	look_enabled = look_index >= 0 and context.has("look_arcs") and not use_skeleton
 	look_arcs = context.get("look_arcs", Vector2.ZERO)
 	look_requested = false

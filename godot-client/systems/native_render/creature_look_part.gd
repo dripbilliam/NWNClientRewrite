@@ -11,6 +11,10 @@ static func _part_name(kind: int, model: String) -> String:
 	var name := model.to_lower()
 	return name.substr(4) + "_head" if kind == 9 else name + "impc"
 
+static func actor_part_name(kind: int, actor: Actor) -> String:
+	var model := actor.primary_resource_name if not actor.primary_resource_name.is_empty() else str(actor.model_names[0])
+	return _part_name(kind, model) if not model.is_empty() else ""
+
 static func resolve(world, id: int, instance: Node3D) -> Node3D:
 	var wanted: Variant = world.desired.get(id)
 	if not wanted is Dictionary:
@@ -28,9 +32,9 @@ static func resolve(world, id: int, instance: Node3D) -> Node3D:
 		var actor := instance as Actor
 		if actor.retired or actor.object_id != id or not is_instance_valid(actor.rigs) or actor.model_names.is_empty():
 			return null
-		var model := actor.primary_resource_name if not actor.primary_resource_name.is_empty() else str(actor.model_names[0])
-		if not model.is_empty():
-			part = actor.physical_part(_part_name(kind, model))
+		var wanted_part := actor_part_name(kind, actor)
+		if not wanted_part.is_empty():
+			part = actor.physical_part(wanted_part)
 	elif instance is Template.Placement:
 		var placement := instance as Template.Placement
 		if not placement.retired:

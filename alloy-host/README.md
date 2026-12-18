@@ -12,6 +12,10 @@ The backend now supplies accepted animations, resolved actor materials, placemen
 
 This is incomplete. The client still builds Godot objects and uses its camera for gameplay and input. The presenter handles tile submission and world lifetime checks. Verify new features against actual CX output before counting them as complete. The b83 live check compared camera position, field of view and all three basis axes 366 times over three visits. It confirmed four point shadows, four sun cascades and no Godot directional light. The b81 performance comparison below predates this camera and environment change.
 
+The gameplay backend also passes the accepted look target, authored part names, angular limits and range to CX. DbAnim owns the rendered head turn and fade. In live check b89, CX reported two actors looking at a target in each of the entry, travel and rejoin samples. The 712, 282 and 280 accepted requests include repeated selections. The isolated scene check verifies that a named look starts and fades out. Live combat and spell effects still need verification.
+
+The b88 comparison covers three runs per renderer before the head tracking change. At 1280×800 with four active point shadows, live walking averaged 68.6 FPS on Alloy and 73.3 on Godot. Matching instance and moving NPC counts left 44 equivalent walking frames per renderer, averaging 65.8 and 74.0 FPS respectively. The local report `godot-client/reports/alloy-live-compare-b88.html` includes percentiles and both client captures.
+
 ## Build
 
 Use Windows x64, PowerShell 7.2 or newer, Git for Windows, Python 3.12 with the Windows launcher, MSVC x64 C++ build tools and a Windows SDK. The runtime checks need an Alloy-capable Vulkan driver. From the repository root, use the existing local CX checkout. On a new machine without that checkout, fetch the pinned revision once.

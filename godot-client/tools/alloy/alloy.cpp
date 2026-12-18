@@ -40,6 +40,8 @@ struct Client {
  int (*part_texture)(int, int64_t, int, const char*, const char*, int);
  int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
+ int (*begin_look_at)(int, int64_t, int64_t, const char*, const char*, double, double, double);
+ int (*end_look_at)(int, int64_t);
  int (*remove_actor)(int, int64_t);
  int (*play_animation)(int, int64_t, int, const char*, double, int, double);
  int (*highlight)(int, int64_t, int, double, double, double);
@@ -124,6 +126,8 @@ void bind_client() {
  bind("PartTexture", api.part_texture);
  bind("Dye", api.dye);
  bind("ActorPose", api.actor_pose);
+ bind("BeginLookAt", api.begin_look_at);
+ bind("EndLookAt", api.end_look_at);
  bind("RemoveActor", api.remove_actor);
  bind("PlayAnimation", api.play_animation);
  bind("Highlight", api.highlight);
@@ -182,7 +186,7 @@ struct Text {
 };
 
 enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, PartTexture, Dye, ActorPose, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
+                Actor, Piece, PartTexture, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -213,6 +217,8 @@ Method methods[] = {
  {Op::PartTexture, "part_texture", "iuissi", {"generation", "id", "node", "name", "bitmap", "is_plt"}},
  {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
+ {Op::BeginLookAt, "begin_look_at", "iuussfff", {"generation", "id", "target", "target_part", "own_part", "yaw", "pitch", "range"}},
+ {Op::EndLookAt, "end_look_at", "iu", {"generation", "id"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::PlayAnimation, "play_animation", "iuisfif", {"generation", "id", "index", "clip", "speed", "flags", "start"}},
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
@@ -237,7 +243,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
  double numbers[MaxArgs]{};
- int64_t hwnd = 0, id = 0;
+ int64_t hwnd = 0, id = 0, target = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
  std::array<std::string, 4> text;
  size_t strings = 0;
@@ -259,7 +265,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (code == 'l') hwnd = number;
    else if (code == 'u') {
     if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
-    id = number; // Both Godot int and LiveClient long carry the full unsigned object ID.
+    // The look command has two independent unsigned object IDs.
+    if (method.op == Op::BeginLookAt && i == 2) target = number;
+    else id = number;
    }
    else if (code == 'f') numbers[i] = static_cast<double>(number);
    else if (number < INT32_MIN || number > INT32_MAX) return "Alloy integer exceeds Int32";
@@ -318,6 +326,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                    integers[7], integers[8], integers[9], integers[10], integers[11], integers[12]);
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
+  case Op::BeginLookAt:
+   rc = client.begin_look_at(integers[0], id, target, text[0].c_str(), text[1].c_str(), numbers[5], numbers[6], numbers[7]); break;
+  case Op::EndLookAt: rc = client.end_look_at(integers[0], id); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
   case Op::PlayAnimation:
    rc = client.play_animation(integers[0], id, integers[2], text[0].c_str(), numbers[4], integers[5], numbers[6]); break;

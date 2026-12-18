@@ -91,6 +91,15 @@ internal static class SceneProbe
         DbAnim.ObjectCreated(piece);
         try
         {
+            DbAnim.ComposeFor(root);
+            DbAnim.ComposeFor(piece);
+            LiveArea.LookAt(root, piece, "tip", "quad", 60f, 30f, 8f);
+            if (!DbAnim.LookAtMeasure(root, Vector3.UnitY, out _, out _))
+                throw new InvalidOperationException("Alloy did not admit a named look.");
+            DbAnim.EndLookAt(root);
+            DbAnim.Animate(scene, .3f);
+            if (DbAnim.LookAtMeasure(root, Vector3.UnitY, out _, out _))
+                throw new InvalidOperationException("Alloy retained a completed look.");
             SceneDb.SetAttachTo(c, root);
             SceneDb.SetAttachPart(c, anchor);
             if (!SceneDb.PieceLink(root, piece)) throw new InvalidOperationException("Actor probe graft failed.");

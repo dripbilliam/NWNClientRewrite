@@ -959,7 +959,14 @@ func begin_look(id: int, actor: Node3D, index: int, target: Node3D, aim: Node3D,
 		_refresh_processing()
 	return true
 
+func begin_alloy_look(id: int, target: int, target_part: String, own_part: String, arcs: Vector2, radius: float) -> void:
+	if _alloy_generation < 0 or id != _alloy_actor or not alloy_error.is_empty(): return
+	alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"begin_look_at", _alloy_generation, id, target,
+		target_part, own_part, arcs.x, arcs.y, radius)
+
 func end_look(id: int) -> void:
+	if _alloy_generation >= 0 and id == _alloy_actor and alloy_error.is_empty():
+		alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"end_look_at", _alloy_generation, id)
 	if not entities.has(id) or entities[id].models.is_empty():
 		return
 	var body: CreatureBodyPlayback = entities[id].models[0].get("stock_body_owner")

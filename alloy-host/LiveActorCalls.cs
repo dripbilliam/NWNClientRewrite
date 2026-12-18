@@ -76,6 +76,27 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int BeginLookAt(int generation, long id, long target, byte* targetPart, byte* ownPart,
+                                  double yaw, double pitch, double range)
+    {
+        try
+        {
+            var area = CurrentArea(generation, id);
+            area.BeginLookAt((uint)id, checked((uint)target), Text(targetPart), Text(ownPart),
+                (float)yaw, (float)pitch, (float)range);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int EndLookAt(int generation, long id)
+    {
+        try { CurrentArea(generation, id).EndLookAt((uint)id); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int RemoveActor(int generation, long id)
     {
         try { CurrentArea(generation, id).RemoveActor((uint)id); return 0; }
