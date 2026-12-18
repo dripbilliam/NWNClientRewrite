@@ -162,6 +162,7 @@ static func run(root: Node) -> String:
 	fixture.free()
 	_membership(root, probe.errors)
 	_singles(root, probe.errors)
+	_reordered(root, probe.errors)
 	return ", ".join(probe.errors)
 
 static func _add(world: TrialWorld, mesh: ArrayMesh, id: int) -> SkinCheck.FixtureActor:
@@ -184,9 +185,17 @@ static func _prepare(renderer: Renderer, world: TrialWorld, camera: Camera3D) ->
 	return updates.get(2, {})
 
 static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, errors: PackedStringArray,
-		label: String, reused: int) -> void:
+		label: String, reused: int, preserve_mesh_ids := false) -> void:
 	var cold := Renderer.new()
 	cold._white = renderer._white
+	if preserve_mesh_ids:
+		# Mesh IDs are assigned on first use. If the first mesh leaves,
+		# a fresh renderer would give the other geometry its numeric ID.
+		# Keep the upload registry only. Rebuild every actor record.
+		cold._meshes = renderer._meshes.duplicate()
+		cold._stride = renderer._stride.duplicate()
+		cold._solid_sent = renderer._solid_sent.duplicate()
+		cold._next_id = renderer._next_id
 	var result := _prepare(renderer, world, camera)
 	var expected := _prepare(cold, world, camera)
 	if not renderer._error.is_empty() or not cold._error.is_empty() or expected.is_empty():
@@ -356,6 +365,66 @@ static func _singles(root: Node, errors: PackedStringArray) -> void:
 	world.hidden[1] = true
 	world.hidden[2] = true
 	_compare(renderer, world, camera, errors, "all actors revoked", 0)
+	renderer.screen.free()
+	renderer.free()
+	world.free()
+
+# Dropping the first instance changes which mesh is encountered first.
+# Check geometry order, then an appended draw, rejoining and a prior fade.
+static func _reordered(root: Node, errors: PackedStringArray) -> void:
+	var world := TrialWorld.new()
+	root.add_child(world)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	var renderer := Renderer.new()
+	renderer._white = ImageTexture.new()
+	var a := SkinCheck._mesh(0.25, false)
+	var b := SkinCheck._mesh(0.4, false)
+	var one := _add(world, a, 11)
+	var two := _add(world, b, 12)
+	var three := _add(world, a, 13)
+	for actor in [one, two, three]:
+		actor.position.x = 0
+		actor.meshes[0].material_override.albedo_texture = ImageTexture.new()
+	_compare(renderer, world, camera, errors, "interleaved geometry", 0)
+	var prior := renderer._actor_casters
+	var snapshot := prior.duplicate(true)
+	var key := two.get_instance_id()
+	var other := three.get_instance_id()
+	world.hidden[11] = true
+	_compare(renderer, world, camera, errors, "new leading geometry", 2, true)
+	if prior != snapshot or is_same(prior[key], renderer._actor_casters[key]) \
+			or not is_same(prior[other], renderer._actor_casters[other]):
+		errors.append("Roster edit failed to preserve only unchanged caster commands")
+	var four := _add(world, a, 14)
+	four.position.x = 0
+	four.meshes[0].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	four.meshes[0].material_override.albedo_texture = ImageTexture.new()
+	_compare(renderer, world, camera, errors, "cast-off arrival", 2, true)
+	if renderer._actor_casters.has(four.get_instance_id()):
+		errors.append("Cast-off arrival retained a shadow")
+	three.meshes[0].material_override.albedo_color = Color(1, 1, 1, 0.4)
+	_prepare(renderer, world, camera)
+	_prepare(renderer, world, camera)
+	world.hidden.clear()
+	_compare(renderer, world, camera, errors, "rejoin after settled fade", 3, true)
+	if not renderer._actor_casters[other].is_empty():
+		errors.append("Faded survivor cast a shadow after rejoin")
+	three.meshes[0].material_override.albedo_color = Color.GREEN
+	_prepare(renderer, world, camera)
+	if renderer._actor_casters[other].is_empty():
+		errors.append("Reinstated survivor lost its caster slot")
+	# An earlier arrival shares a material across geometry IDs. Its opacity
+	# must not replace the survivor's weight on the next tint update.
+	world.hidden[11] = true
+	_compare(renderer, world, camera, errors, "before shared return", 3, true)
+	one.meshes[0].material_override = two.meshes[0].material_override
+	one.meshes[0].transparency = 0.25
+	two.meshes[0].material_override.albedo_color = Color(1, 0, 0, 0.7)
+	world.hidden.clear()
+	_compare(renderer, world, camera, errors, "shared return", 3, true)
+	two.meshes[0].material_override.albedo_color = Color(0, 1, 0, 0.5)
+	_compare(renderer, world, camera, errors, "shared opacity weights", -1, true)
 	renderer.screen.free()
 	renderer.free()
 	world.free()

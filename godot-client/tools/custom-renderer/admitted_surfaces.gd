@@ -251,14 +251,15 @@ func capture_actors(order: Array[MeshInstance3D], batches: Array[Dictionary]) ->
 # Caster batches are rebuilt only after a structural or blend change.
 # Expand this frame's admitted ranges only when a rebuild actually needs
 # the part-to-owner lookup, retaining actors outside the camera as well.
-func caster_owners() -> Dictionary:
+func caster_owners(skip_verified := false) -> Dictionary:
 	var owners := {}
 	var first := 0
 	for index in _actor_ids.size():
 		var owner := _actor_ids[index]
 		var end := _actor_ends[index]
-		for i in range(first, end):
-			owners[actors[i]] = owner
+		if not skip_verified or not packet.bounds.has(owner):
+			for i in range(first, end):
+				owners[actors[i]] = owner
 		first = end
 	return owners
 

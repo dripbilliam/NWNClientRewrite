@@ -493,7 +493,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 			var old: Vector2i = retained[node]
 			var part := cache.part_at(old.x)
 			if singles:
-				var surface: Cache.Surface = cache._tints[part.override]
+				var surface := part.surface
 				if surface.used == 1:
 					var index_in_draw := surface.indices[0]
 					var draw := _actor_batches[index_in_draw]
@@ -517,7 +517,23 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	var surfaces := 0
 	var batches: Array[Dictionary] = []
 	var parts: Array[MeshInstance3D] = []
-	var materials: Array[Material] = []
+	# Adjacent surviving draws can copy one range of the validated pose
+	# packet. Flush before a gap, a new group or the end of the stream.
+	var prior: PackedFloat32Array = packet.poses if singles else PackedFloat32Array()
+	# Preserve owner slots only for parts proved by the native packet.
+	# New actors and manual parts still need the current ownership map.
+	var direct := singles and cache._materials.size() == _actor_batches.size()
+	var owners := _source.caster_owners(true) if direct else {}
+	var slots := PackedInt64Array()
+	# Grouping has finished reading the previous material destinations.
+	# Register new destinations as we write the compact pose stream.
+	cache.capture(nodes, retained, refreshed)
+	var track := index != 0 or cache.native_materials > 0
+	if trace:
+		profile.materials = Time.get_ticks_usec() - started
+	var run_start := 0
+	var run_end := 0
+	var runs := 0
 	# Opaque and cutout surfaces establish depth before water and other blends.
 	for mode in [0, 2, 1]:
 		var groups := _groups[mode]
@@ -528,25 +544,63 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 					var part := item as Cache.Part
 					var draw := _actor_batches[part.previous_draw]
 					var begin: int = draw.offset * 4
-					if begin != poses.size() or draw.mode != mode:
+					if begin != run_end:
+						if run_end > run_start:
+							poses.append_array(prior.slice(run_start, run_end))
+							runs += 1
+						run_start = begin
+						run_end = begin
+					var destination := poses.size() + run_end - run_start
+					if begin != destination or draw.mode != mode:
 						draw = draw.duplicate()
-						draw.offset = poses.size() / 4
+						draw.offset = destination / 4
 						draw.mode = mode
 					batches.append(draw)
 					parts.append(part.node)
-					materials.append(part.override)
-					poses.append_array(packet.poses.slice(begin, begin + 16))
+					var binding := part.surface
+					if binding.used == 0:
+						# Native validation confirmed the same mesh transparency.
+						# The single slot still holds its original opacity.
+						binding.indices[0] = surfaces
+						binding.offsets[0] = destination + 12
+						binding.used = 1
+						cache.modes.append(mode)
+					else:
+						# A new, earlier draw can share this material.
+						cache.track_tint(part.override, destination + 12, 1.0 - part.transparency, mode)
+					if direct:
+						slots.append(_caster_slots[part.previous_draw])
+					run_end += 16
 					surfaces += 1
 					continue
+				if run_end > run_start:
+					poses.append_array(prior.slice(run_start, run_end))
+					runs += 1
+					run_start = run_end
 				var group: Group = item
 				var stride := _stride[id]
 				var instances := group.poses.size() / (4 * stride)
+				if direct:
+					var node := group.parts[0]
+					# A shared group needs the general run splitter below.
+					if instances != 1 or not owners.has(node):
+						direct = false
+					elif node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+						slots.append(0)
+					else:
+						slots.append(-node.get_instance_id() if node.skin != null else owners[node])
 				batches.append({"id": id, "texture": texture, "mode": mode, "offset": poses.size() / 4, "stride": stride, "count": instances, "stream": index})
+				if track:
+					for i in instances:
+						var opacity := 1.0 - group.parts[i].transparency if index != 0 else 1.0
+						cache.track_tint(group.materials[i], poses.size() + 4 * i * stride + 12, opacity, mode)
 				surfaces += instances
 				poses.append_array(group.poses)
 				parts.append_array(group.parts)
-				materials.append_array(group.materials)
 		groups.clear()
+	if run_end > run_start:
+		poses.append_array(prior.slice(run_start, run_end))
+		runs += 1
 	if trace:
 		profile.packed = Time.get_ticks_usec() - started
 	if animated:
@@ -556,32 +610,47 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		_source.capture_actors(parts, batches)
 	if trace:
 		profile.packet = Time.get_ticks_usec() - started
-	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained, refreshed)
-	if trace:
-		profile.materials = Time.get_ticks_usec() - started
+	cache.draws = batches.size()
+	cache.surfaces = surfaces
 	if index == 1:
 		_prop_layout = PropLayout.new()
 		_prop_layout.capture(nodes, parts, batches, poses, _meshes)
-	if animated or index == 1 or cache.native_materials > 0:
-		var part := 0
-		for batch in batches:
-			for i in batch.count:
-				var opacity := 1.0 - parts[part].transparency if index != 0 else 1.0
-				cache.track_tint(materials[part], (batch.offset + i * batch.stride) * 4 + 12, opacity, batch.mode)
-				part += 1
 	if animated:
-		batches = _visible_batches()
-		surfaces = _actor_cache.surfaces
+		if _source.outside.is_empty():
+			_excluded.clear()
+		else:
+			batches = _visible_batches()
+			surfaces = _actor_cache.surfaces
 	if trace:
 		profile.color = Time.get_ticks_usec() - started
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
 	updates[index] = {"batches": batches, "poses": poses.to_byte_array(), "response": cache.capture_response(poses.size()),
-		"casters": _casters(_actor_batches if animated else batches, parts, index)}
+		"casters": _single_casters(slots) if direct else _casters(_actor_batches if animated else batches, parts, index)}
 	if trace:
 		profile.casters = Time.get_ticks_usec() - started
 		counts.layout = {"elapsed_us": profile, "parts": parts.size(), "batches": _actor_batches.size(),
-			"materials": cache._materials.size(), "manual": packet.manual_parts.size()}
+			"materials": cache._materials.size(), "manual": packet.manual_parts.size(), "pose_runs": runs, "direct": direct}
+
+# The color rows here are immutable and already have their final offsets.
+# The render thread can keep a recorded group only when every row matches.
+func _single_casters(slots: PackedInt64Array) -> Dictionary:
+	var current := {}
+	for i in slots.size():
+		var key := slots[i]
+		if key == 0:
+			continue
+		if not current.has(key):
+			current[key] = []
+		var row := _actor_batches[i]
+		if row.mode != 1:
+			current[key].append(row)
+	for key in current:
+		if current[key] == _actor_casters.get(key):
+			current[key] = _actor_casters[key]
+	_actor_casters = current
+	_caster_slots = slots
+	return current
 
 # Keep color culling out of the lamp view. Each run references the same
 # instance/skin rows and mesh buffers as the corresponding color draw.

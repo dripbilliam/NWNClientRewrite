@@ -10,6 +10,7 @@ class Part:
 	var pose: Transform3D
 	var transparency: float
 	var override: Material
+	var surface: Surface
 	var skin: Skin
 	var binds: int
 	var cast: int
@@ -24,6 +25,7 @@ class Part:
 		pose = source.global_transform
 		transparency = source.transparency
 		override = source.material_override
+		surface = null
 		skin = source.skin
 		binds = 0 if skin == null else skin.get_bind_count()
 		materials.clear()
@@ -241,7 +243,7 @@ func update_tints(poses: PackedFloat32Array) -> int:
 func part_at(index: int) -> Part:
 	return _parts[index]
 
-func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, refreshed := false) -> void:
+func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -> void:
 	var previous := _parts
 	if not retained.is_empty():
 		# Never overwrite a survivor needed later in the new source order.
@@ -258,8 +260,21 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, r
 	modes.clear()
 	mode_changes.clear()
 	for i in nodes.size():
-		if retained.has(nodes[i]):
-			_parts[i] = previous[retained[nodes[i]].x]
+		var old: Variant = retained.get(nodes[i])
+		if old != null:
+			var survivor: Part = previous[old.x]
+			_parts[i] = survivor
+			if refreshed and not _tints.has(survivor.override):
+				# Packet survivors always have one surface and an override.
+				# Keep the live material record and replace its destinations.
+				var surface := survivor.surface
+				surface.used = 0
+				_tints[survivor.override] = surface
+				_materials.append(surface)
+				if surface.native != null and not surface.godot_surface:
+					native_materials += 1
+					standard_materials += int(surface.quality > 0)
+				continue
 		else:
 			if _parts[i] == null:
 				_parts[i] = Part.new()
@@ -268,12 +283,11 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, r
 		if part.override != null:
 			if not _tints.has(part.override):
 				_add_surface(part.override, previous_tints, refreshed)
+			part.surface = _tints[part.override]
 		else:
 			for material in part.materials:
 				if material != null and not _tints.has(material):
 					_add_surface(material, previous_tints, refreshed)
-	draws = counts.draws
-	surfaces = counts.surfaces
 	_valid = true
 
 func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> void:
