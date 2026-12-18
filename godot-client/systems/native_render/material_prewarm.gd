@@ -75,6 +75,13 @@ func _enqueue() -> void:
 				var base:=NativeMaterial.variant_key(true,not actor,sampler,policy.native_standard,2,policy.native_surface_output,false)
 				var key:=base+("|stock-actor-alpha-depth" if actor else "")+"|target:"+str(policy.target_source)
 				recipes.insert(3 if actor else 4,{"native":true,"unshaded":false,"family_key":key,"actor":actor,"sampler":sampler})
+			# gui_walkto uses a cutout with diffuse probes and no alpha blend.
+			# Warm the exact target program before the first destination click.
+			if policy.native_standard:
+				var marker_key := NativeMaterial.variant_key(false,true,sampler,true,2,policy.native_surface_output,false)
+				marker_key += ":diffuse-probe|target:" + str(policy.target_source)
+				recipes.insert(5,{"native":true,"unshaded":false,"family_key":marker_key,
+					"actor":false,"sampler":sampler,"walk_marker":true})
 	stats.expected=recipes.size()
 func _interaction_material(row: Dictionary) -> NativeMaterial:
 	var material: NativeMaterial=ActorMaterial.new() if row.actor else NativeMaterial.new()
@@ -85,7 +92,9 @@ func _interaction_material(row: Dictionary) -> NativeMaterial:
 	material.standard_specular=policy.native_standard
 	material.native_surface_output=policy.native_surface_output
 	material.scissor=not row.actor
-	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	var marker := bool(row.get("walk_marker",false))
+	material._diffuse_probe_supported=marker
+	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if marker else BaseMaterial3D.TRANSPARENCY_ALPHA
 	material._configuring_shader=false
 	material.refresh_shader()
 	return material
@@ -116,7 +125,7 @@ func step() -> void:
 func _process(_delta: float) -> void:
 	var began:=Timing.begin(); step(); Timing.finish("material_shader_warmup_ms",began); Timing.finish("callback_material_prewarm",began)
 func snapshot() -> Dictionary:
-	return {"enabled":enabled,"done":not enabled or recipes.is_empty(),"prepared":stats.prepared,"expected":stats.expected,"pending":recipes.size(),"material_ms":stats.material_ms,"shader_request_ms":stats.shader_request_ms,"maximum_step_ms":stats.maximum_step_ms,"failures":stats.failures.duplicate(),"retained_materials":materials.size(),"retained_textures":pool.textures.size(),"closed":closed,"policy":policy.duplicate(),"policy_failure":stats.policy_failure,"policy_resets":stats.policy_resets,"native_families_prepared":stats.native_families_prepared,"native_family_keys":stats.native_family_keys.duplicate(),"scope":"At most 20 legacy materials plus 5 native shader families for the copied verified production policy; authored white resources never replace or render world assets. Main-thread requests can exceed one frame; no GPU completion guarantee."}
+	return {"enabled":enabled,"done":not enabled or recipes.is_empty(),"prepared":stats.prepared,"expected":stats.expected,"pending":recipes.size(),"material_ms":stats.material_ms,"shader_request_ms":stats.shader_request_ms,"maximum_step_ms":stats.maximum_step_ms,"failures":stats.failures.duplicate(),"retained_materials":materials.size(),"retained_textures":pool.textures.size(),"closed":closed,"policy":policy.duplicate(),"policy_failure":stats.policy_failure,"policy_resets":stats.policy_resets,"native_families_prepared":stats.native_families_prepared,"native_family_keys":stats.native_family_keys.duplicate(),"scope":"At most 20 legacy materials plus 6 native shader families for the copied verified production policy. Authored white resources never replace or render world assets. Main-thread requests can exceed one frame and do not guarantee GPU completion."}
 func close() -> void:
 	if closed: return
 	# Keep completed/requested diagnostic counts after releasing every owner.

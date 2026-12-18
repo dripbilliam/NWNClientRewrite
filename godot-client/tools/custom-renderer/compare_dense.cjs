@@ -30,6 +30,8 @@ function readRun(host, name, instances = 128) {
   const visit = result.visits[0];
   const config = host.renderConfiguration;
   const performance = host.performanceConfiguration;
+  check(!result.detailed_profiling && performance?.requested?.['detailed-profiling']?.value !== 'on',
+    name + ' has diagnostic profiling enabled and cannot be used for frame comparisons');
   check(visit.travel?.success && visit.disabled_3d === result.custom && visit.interaction?.success &&
     visit.shadow_budget?.active === 4 && visit.shadow_budget.selected?.length === 4 &&
     visit.shadow_budget.selected.every(row => row.visible && row.shadow_enabled && row.admitted) &&

@@ -238,6 +238,14 @@ static func _prepare(renderer: Renderer, world: TrialWorld, camera: Camera3D) ->
 	renderer._prepare(updates, 2, renderer._source.actors, renderer._actor_cache)
 	return updates.get(2, {})
 
+static func _same_materials(actual: Renderer.Cache, expected: Renderer.Cache) -> bool:
+	return actual._materials.size() == expected._materials.size() \
+			and actual._tints.size() == expected._tints.size() and actual._tints.has_all(expected._tints.keys()) \
+			and actual._pending.size() == expected._pending.size() and actual._pending.has_all(expected._pending.keys()) \
+			and actual.native_materials == expected.native_materials and actual.standard_materials == expected.standard_materials \
+			and actual.base_lit_materials == expected.base_lit_materials and actual.base_unshaded_materials == expected.base_unshaded_materials \
+			and actual.emission_readers == expected.emission_readers and actual.anisotropic_materials == expected.anisotropic_materials
+
 static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, errors: PackedStringArray,
 		label: String, reused: int, preserve_mesh_ids := false) -> void:
 	var cold := Renderer.new()
@@ -260,6 +268,8 @@ static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, er
 			or renderer._source.actor_bounds != cold._source.actor_bounds or renderer._source.outside != cold._source.outside \
 			or renderer._actor_cache.modes != cold._actor_cache.modes or renderer._actor_batches != cold._actor_batches:
 		errors.append(label + " differs from cold poses, bounds, modes or grouping")
+	elif not _same_materials(renderer._actor_cache, cold._actor_cache):
+		errors.append(label + " differs from cold material membership or counters")
 	elif renderer._actor_cache._lighting != cold._actor_cache._lighting or not renderer._actor_cache.verify_materials():
 		errors.append(label + " differs from cold material responses")
 	elif reused >= 0 and (result.get("batches") != expected.batches or result.get("casters") != expected.casters):
@@ -426,6 +436,15 @@ static func _singles(root: Node, errors: PackedStringArray, native: bool) -> voi
 	_compare(renderer, world, camera, errors, "rigid arrival and blend reset", 2)
 	if not is_same(survivor, renderer._actor_batches[0]) or prior_casters != prior_snapshot:
 		errors.append("Untouched draw rebuilt or earlier casters corrupted")
+	var fourth_material := fourth.meshes[0].material_override as StandardMaterial3D
+	fourth_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	world.hidden[2] = true
+	_compare(renderer, world, camera, errors, "unshade and retire private material", 2)
+	b.albedo_color = Color.BLUE
+	if renderer._actor_cache._pending.has(b):
+		errors.append("Retired material was still polled or subscribed")
+	world.hidden.erase(2)
+	_compare(renderer, world, camera, errors, "read color on reentry", 2)
 	a.albedo_texture = b.albedo_texture
 	world.hidden[4] = true
 	_compare(renderer, world, camera, errors, "texture mutation on departure", 2)

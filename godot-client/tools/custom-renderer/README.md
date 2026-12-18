@@ -12,7 +12,7 @@ The command opens the normal client for a local DensePerf server. Select a chara
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
 
-The [latest live comparison](#december-18-material-changes-during-movement) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
+The [live comparison before marker warmup](#december-18-retaining-actor-materials-during-membership-changes) includes full and matched phase timings for both clients. The current custom path still has longer walk frames.
 
 ## Live DensePerf check
 
@@ -60,6 +60,49 @@ Tail costs still matter. In live run `6a8987337dc64c25964e8ffa5d11e8a6`, three m
 At `e252462` each point light keeps six projection matrices. Slot acquisition, movement or radius changes replace them. The rigid pass compares all geometry ranges and pose addresses before skipping a repeated upload. Changing a pose still redraws the affected map. Both area checks exercised movement with an unchanged list, restoration, changes in light radius and casting flags, and comparison to individual draws.
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
+
+## December 18 first click shader
+
+A separate diagnostic run can add `-DetailedProfiling on` to the loopback DensePerf command. Read `walk.reference_publications` and `walk.slowest_intervals` in the completed report. The former keeps the process frame, shaders used by the published model, whether each appeared since the click, and whole-frame reference publication and material shader assignment costs. Callback totals overlap subphases. Profiling changes CPU cost, so `compare_dense.cjs` rejects these runs.
+
+The first ground click publishes a model called `gui_walkto`. In the profiled custom run `c98361360e74405d85e7ceea723297de`, process frame 895 was the third moving sample. Installing references took 15.972 ms, including 13.926 ms assigning shaders. There was one new shader, an unblended cutout with the ordinary mip sampler, a diffuse probe and the current target program. The corresponding world GPU time was 1.082 ms. An independent Godot run `95937626f6604193929d21e93b8fdd1f` spent 15.999 ms in the wider reference callback at its third sample.
+
+The existing startup warmup now requests that exact program under the native standard lighting policy. Both clients completed 26 warmup recipes including six native families. Their diagnostic marker frames each reused the pre-click shader and reported zero new assignments to uncached programs. Custom `4fbf46b76ebd4108b9e154bb52ea54f2` spent 1.493 ms in reference publication, Godot `20bc7e3bba2c459a9ae3b5cb941a0caf` spent 1.410 ms. Both reported 0.002 ms of shader assignment. The work moves to startup. Across all recipes, the longest warmup steps in those runs were 26.198 and 24.098 ms. The measurements do not establish the incremental startup cost or whole-frame gains. Reference publication alone does not prove the custom pass draws the marker.
+
+## December 18 retaining actor materials during membership changes
+
+When an actor arrives or leaves, validate the materials before reusing their records. Keep polling and subscriptions intact across roster changes. Rebuild the list of destinations in the current order and remove a material only when its last owner leaves. The cold path still reconstructs the material state when a shader or sampler changes. The fixtures compare membership, counters, live subscriptions, poses, lighting bytes and draws with full reconstruction. Changing the color of a departed material must have no effect until reentry.
+
+The verified separate-thread fixture alternates 47 and 48 actors with 752 retained parts. Run `run.ps1 -Admitted -Verified -Separate -Options @('--check','--bench=actors','--area=dense_a')` from this directory and repeat for `dense_b`. Each area checks 100 measured pairs against full reconstruction. The material stage includes the preparation of owner slots. Times are milliseconds, with mean / p95 / p99 for the entire preparation including collection.
+
+| Area | Material stage mean before / after | Before | After | Full reconstruction in same run |
+| --- | --- | --- | --- | --- |
+| A | 1.248 / 0.467 | 6.423 / 8.072 / 8.780 | 5.433 / 5.898 / 6.076 | 11.615 / 13.538 / 14.879 |
+| B | 1.220 / 0.462 | 6.175 / 6.730 / 7.127 | 5.382 / 5.805 / 5.994 | 11.216 / 11.974 / 12.438 |
+
+The live runs used screen 2, the verified client with a separate render thread, 1280 × 800, full grass, VSync off, a 160 FPS cap and unfocused windows. The table gives included runs and medians of each run's mean / p95 / p99 in ms for 128 instances, 32 admitted lights, four active point shadows and 336 emitters. CPU and GPU times cover the custom world pass or the full Godot viewport respectively. They overlap main-thread work. Custom composition and UI took a further 0.067 / 0.073 / 0.076 ms of viewport GPU time on the walk. Only one matched run per client qualifies for orbit and busy.
+
+| Phase | Client | Runs | Wall | Preparation | CPU | GPU |
+| --- | --- | ---: | --- | --- | --- | --- |
+| idle | Custom | 2 | 16.364 / 21.526 / 22.997 | 2.732 / 3.340 / 3.909 | 1.693 / 2.689 / 3.023 | 1.111 / 1.270 / 1.371 |
+| idle | Godot | 2 | 12.242 / 14.640 / 15.904 | — | 3.542 / 4.280 / 4.820 | 4.027 / 4.254 / 4.349 |
+| walk | Custom | 2 | 18.434 / 21.591 / 38.303 | 2.814 / 3.359 / 6.136 | 1.787 / 3.016 / 3.687 | 1.158 / 1.331 / 1.345 |
+| walk | Godot | 2 | 13.432 / 16.204 / 24.075 | — | 3.476 / 4.133 / 4.994 | 4.125 / 4.408 / 4.486 |
+| orbit | Custom | 1 | 18.710 / 21.925 / 32.621 | 3.098 / 3.549 / 9.082 | 1.942 / 3.033 / 4.218 | 1.162 / 1.322 / 1.365 |
+| orbit | Godot | 1 | 11.483 / 12.677 / 14.123 | — | 3.550 / 4.214 / 4.344 | 4.139 / 4.386 / 4.421 |
+| busy | Custom | 1 | 19.758 / 22.725 / 25.113 | 3.022 / 3.644 / 4.430 | 2.008 / 3.252 / 3.318 | 1.205 / 1.346 / 1.389 |
+| busy | Godot | 1 | 16.428 / 21.409 / 23.389 | — | 3.484 / 4.197 / 4.842 | 4.151 / 4.444 / 4.523 |
+
+Use `node godot-client/tools/custom-renderer/compare_dense.cjs --instances=128` with these four final `godot-client/reports/dense-client-<custom or godot>-<suffix>.json` paths. Counts are matching frames / total frames. A phase needs at least 30 matching frames covering at least half the phase. The first reference was also used in the preceding diagnostic comparison. Actor cache changes affect only the custom path.
+
+| Client | Report suffix | Idle | Walk | Orbit | Busy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Custom | `98e97038e85b409dbacf794917d3f0a1` | 120/120 | 42/81 | 19/120 | 0/112 |
+| Godot | `94a02a6ce2934ed0845eeaa99b71a0bf` | 83/120 | 91/91 | 19/120 | 0/146 |
+| Godot | `d537644c9e4c487ba1db8e7792c0b710` | 120/120 | 114/114 | 120/120 | 87/134 |
+| Custom | `d1ebcd29823047d4aee90905a1537132` | 120/120 | 72/74 | 80/120 | 58/103 |
+
+All four walks had their longest complete process interval on the third moving sample. Process callbacks and intervening waits took 24.304–29.830 ms. One custom walk also rebuilt the roster on that sample, adding 5.829 ms of actor work in the later pre-draw phase. The other used 0.063 ms of actor work. Their corresponding world GPU times were 1.068 and 1.075 ms. Across all 11 sampled custom roster changes the material stage took 0.612–0.761 ms and the whole actor rebuild took 4.657–5.991 ms. The custom walk still averaged 5.002 ms longer than the reference. The difference cannot be attributed to the roster change alone. Short phases make p99 sensitive to a single frame, especially when one cohort has fewer than 100 samples.
 
 ## December 18 scenery checks and slow frame details
 

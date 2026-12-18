@@ -56,6 +56,7 @@ class Surface:
 	var opacity := PackedFloat32Array()
 	var indices := PackedInt32Array()
 	var used := 0
+	var roster := 0
 
 	func _init(source: Material) -> void:
 		material = source
@@ -132,6 +133,7 @@ class Surface:
 
 var _parts: Array[Part] = []
 var _materials: Array[Surface] = []
+var _roster := 0
 var _tints := {}
 # One entry per changed native material, plus the surfaces that always
 # need polling. The retained draw order is independent of update order.
@@ -378,16 +380,21 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 		# Never overwrite a survivor needed later in the new source order.
 		_parts = []
 	_parts.resize(nodes.size())
-	var previous_tints := _tints
-	_tints = {}
-	_pending.clear()
-	_materials.clear()
-	native_materials = 0
-	standard_materials = 0
-	base_lit_materials = 0
-	base_unshaded_materials = 0
-	anisotropic_materials = 0
-	emission_readers = 0
+	# When the complete material check succeeded, keep the live index,
+	# subscriptions and polling list. Only draw destinations change for a
+	# survivor. A different shader or sampler still forces fresh records.
+	_roster += 1
+	var prior := _materials
+	_materials = []
+	if not refreshed:
+		_tints.clear()
+		_pending.clear()
+		native_materials = 0
+		standard_materials = 0
+		base_lit_materials = 0
+		base_unshaded_materials = 0
+		anisotropic_materials = 0
+		emission_readers = 0
 	_light_changes.clear()
 	_lighting.clear()
 	_changed.clear()
@@ -398,13 +405,14 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 		if old != null:
 			var survivor: Part = previous[old.x]
 			_parts[i] = survivor
-			if refreshed and not _tints.has(survivor.override):
-				# Packet survivors always have one surface and an override.
-				# Keep the live material record and replace its destinations.
+			if refreshed:
+				# The native packet validates a single override for this part.
+				# An earlier arrival may already have reused the same material.
 				var surface := survivor.surface
-				surface.used = 0
-				_tints[survivor.override] = surface
-				_register(surface, previous_tints)
+				if surface.roster != _roster:
+					surface.roster = _roster
+					surface.used = 0
+					_materials.append(surface)
 				continue
 		else:
 			if _parts[i] == null:
@@ -412,46 +420,49 @@ func capture(nodes: Array[MeshInstance3D], retained := {}, refreshed := false) -
 			_parts[i].capture(nodes[i])
 		var part := _parts[i]
 		if part.override != null:
-			if not _tints.has(part.override):
-				_add_surface(part.override, previous_tints, refreshed)
-			part.surface = _tints[part.override]
+			part.surface = _include_surface(part.override)
 		else:
 			for material in part.materials:
-				if material != null and not _tints.has(material):
-					_add_surface(material, previous_tints, refreshed)
-	# Only departures remain. Retained records keep their original subscription.
-	for material in previous_tints:
-		if material is Native:
-			material.surface_revised.disconnect(_on_surface_revised)
+				if material != null:
+					_include_surface(material)
+	for surface in prior:
+		if refreshed:
+			if surface.roster == _roster:
+				continue
+			_tints.erase(surface.material)
+			_pending.erase(surface.material)
+			_count_surface(surface, -1)
+		elif _tints.has(surface.material):
+			continue
+		if surface.native != null:
+			surface.native.surface_revised.disconnect(_on_surface_revised)
 	_valid = true
 
-func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> void:
-	# materials_match has just checked all live material properties.
-	# Only the destinations are stale. Drop departed materials entirely.
-	var surface: Surface = previous.get(material) if refreshed else null
+func _include_surface(material: Material) -> Surface:
+	var surface: Surface = _tints.get(material)
 	if surface == null:
 		surface = Surface.new(material)
-	else:
-		# Reuse the slot arrays. Only freshly registered destinations are live.
+		_tints[material] = surface
+		if surface.native != null and not surface.native.surface_revised.is_connected(_on_surface_revised):
+			surface.native.surface_revised.connect(_on_surface_revised)
+		if surface.native == null or (surface.poll_emission and not surface.godot_surface):
+			_pending[material] = surface
+		_count_surface(surface, 1)
+	if surface.roster != _roster:
+		surface.roster = _roster
 		surface.used = 0
-	_tints[material] = surface
-	_register(surface, previous)
+		_materials.append(surface)
+	return surface
 
-func _register(surface: Surface, previous: Dictionary) -> void:
-	var retained := previous.erase(surface.material)
-	if surface.native != null and not retained:
-		surface.native.surface_revised.connect(_on_surface_revised)
-	if surface.native == null or (surface.poll_emission and not surface.godot_surface):
-		_pending[surface.material] = surface
+func _count_surface(surface: Surface, delta: int) -> void:
 	if surface.native != null and not surface.godot_surface:
-		native_materials += 1
-		emission_readers += int(surface.poll_emission)
-		standard_materials += int(surface.quality > 0)
+		native_materials += delta
+		emission_readers += delta * int(surface.poll_emission)
+		standard_materials += delta * int(surface.quality > 0)
 	elif surface.base != null:
-		base_unshaded_materials += int(surface.unshaded)
-		base_lit_materials += int(not surface.unshaded)
-	anisotropic_materials += int(Sampling.anisotropic(surface.sampling))
-	_materials.append(surface)
+		base_unshaded_materials += delta * int(surface.unshaded)
+		base_lit_materials += delta * int(not surface.unshaded)
+	anisotropic_materials += delta * int(Sampling.anisotropic(surface.sampling))
 
 func sampling_for(material: Material) -> int:
 	return _tints[material].sampling if material != null else Sampling.DEFAULT

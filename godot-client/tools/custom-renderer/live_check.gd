@@ -4,6 +4,7 @@ extends Node
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
 const DRAIN_FRAMES := 6
+const FrameProfile = preload("res://systems/native_render/frame_profile.gd")
 const Interaction = preload("res://tools/custom-renderer/live_interaction_check.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
 
@@ -32,7 +33,7 @@ class FrameSamples extends RefCounted:
 
 	# Keep a bounded set of complete intervals before sorting the individual
 	# timing arrays. Per-phase maxima need not come from the same frame.
-	func observe(span: Vector4i, wall: int, load: Vector4i, renderer, tag: int) -> void:
+	func observe(span: Vector4i, wall: int, load: Vector4i, renderer, tag: int, profile: Dictionary) -> void:
 		var total := span.x + span.y + span.z + span.w
 		var index := 0
 		while index < slowest.size() and slowest[index].interval_us >= total:
@@ -49,6 +50,20 @@ class FrameSamples extends RefCounted:
 			row.actor_us = renderer.actor_usec
 			row.actor_rebuild = renderer.counts.has("reused_actor_parts")
 			row.scenery_reuse = renderer.counts.get("reused", false)
+		if not profile.is_empty():
+			# The named callback totals overlap their own subphases. Keep
+			# them separate from the main-thread wall interval above.
+			row.callback_ms = {}
+			for key in FrameProfile.CALLBACKS:
+				var cost := float(profile.get(key, 0.0))
+				if cost >= 0.1:
+					row.callback_ms[key] = cost
+			row.unattributed_callback_ms = profile.unattributed_callback_ms
+			row.callback_envelope_ms = profile.callback_envelope_ms
+			row.reference_ms = float(profile.get("native_reference_publication", 0.0))
+			row.shader_assignment_ms = float(profile.get("publication_material_shader_assignment_ms", 0.0))
+			row.new_shaders = int(profile.get("count_material_shader_assignments_new", 0))
+			row.process_frame = profile.get("dense_process_frame", -1)
 		slowest.insert(index, row)
 		if slowest.size() > 3:
 			slowest.pop_back()
@@ -115,6 +130,7 @@ var _start := 0
 var _pre := 0
 var _physics := 0
 var _pre_tag := 0
+var _profile_row := {}
 var _interval := Vector4i.ZERO
 
 func _on_process() -> void:
@@ -129,6 +145,25 @@ func _on_process() -> void:
 
 func _on_pre_draw() -> void:
 	_pre = Time.get_ticks_usec()
+	if FrameProfile.enabled:
+		result.detailed_profiling = true
+		# Read only the row collected in this process frame, before the next
+		# process signal starts a new profiler window. Rows are immutable.
+		var profile = session.frame_profile
+		if is_instance_valid(profile) and FrameProfile.collected_frame == Engine.get_process_frames() and not profile.rows.is_empty():
+			_profile_row = profile.rows.back().duplicate()
+			_profile_row.dense_process_frame = FrameProfile.collected_frame
+			# Keep the marker frame even if warmup pushed it out of the
+			# slowest three. These are totals for that whole process frame.
+			for event in _publications:
+				if event.frame == FrameProfile.collected_frame:
+					event.reference_ms = float(_profile_row.get("native_reference_publication", 0.0))
+					event.shader_assignment_ms = float(_profile_row.get("publication_material_shader_assignment_ms", 0.0))
+					event.new_shaders = int(_profile_row.get("count_material_shader_assignments_new", 0))
+		else:
+			_profile_row = {}
+	elif not _profile_row.is_empty():
+		_profile_row = {}
 	if custom and is_instance_valid(session._custom_renderer):
 		_pre_tag = session._custom_renderer.sample_id
 
@@ -141,6 +176,7 @@ func _ready() -> void:
 	session.report.dense_renderer_check = result
 	custom = OS.get_cmdline_user_args().has("--custom-renderer")
 	result.custom = custom
+	result.detailed_profiling = session.args.get("profile", "") == "true"
 	result.screen = session.root.current_screen
 	if DisplayServer.get_name() == "headless" or result.screen == DisplayServer.get_primary_screen():
 		_fail("Secondary display required")
@@ -233,7 +269,7 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 		samples.before_draw_us.append(_interval.y)
 		samples.after_pre_us.append(_interval.z)
 		samples.physics_us.append(_interval.w)
-		samples.observe(_interval, wall_us, key, renderer, tag)
+		samples.observe(_interval, wall_us, key, renderer, tag, _profile_row)
 	if fresh:
 		for stage in renderer.counts.admission_us:
 			if not samples.admission_stages.has(stage):
@@ -695,6 +731,25 @@ func _same_visit(world, visit: Dictionary) -> bool:
 		and session.session_connection == visit.connection and session.epoch == visit.epoch \
 		and world.generation == visit.epoch and world.area_id == visit.area_id
 
+# Limit diagnostic work to the walk and keep no live references to owners.
+# Only a material assigned to a published model can identify its shader.
+const ModelMaterial = preload("res://systems/native_render/native_model_material.gd")
+var _publications: Array[Dictionary] = []
+var _programs_before := {}
+
+func _published(reference, model) -> void:
+	if _publications.size() >= 12:
+		return
+	var programs := {}
+	for part in model.meshes:
+		var material = part.material_override
+		if material is ModelMaterial and material.shader != null:
+			var key: Variant = ModelMaterial.shaders.find_key(material.shader)
+			if key != null:
+				programs[key] = not _programs_before.has(key)
+	_publications.append({"frame": Engine.get_process_frames(), "model": reference.original_header.get("model", ""),
+			"origin": reference.origin_resource, "new_since_click": programs})
+
 func _walk(world, visit: Dictionary) -> void:
 	# Leave the idle screenshot and file write outside the movement sample.
 	for i in DRAIN_FRAMES:
@@ -710,6 +765,10 @@ func _walk(world, visit: Dictionary) -> void:
 	var start: Vector3 = initial.position
 	var origin: Vector3 = world.instances[initial.id].position
 	var commands := int(session.report.get("pointer_commands", 0))
+	if FrameProfile.enabled:
+		_programs_before = ModelMaterial.shaders.duplicate()
+		_publications.clear()
+		world.references.published.connect(_published)
 	await session.probe_walk({"generation": visit.epoch, "position": [start.x + 1.5, start.y, start.z]})
 	if session.closing:
 		return
@@ -776,6 +835,11 @@ func _walk(world, visit: Dictionary) -> void:
 				return
 		var walk := {"success": true, "requested_distance": 1.5, "server_distance": server_distance,
 			"display_distance": display_distance}
+		if world.references.published.is_connected(_published):
+			world.references.published.disconnect(_published)
+			walk.reference_publications = _publications.duplicate()
+			_publications.clear()
+			_programs_before.clear()
 		_summarize(walk, moving)
 		walk.shadow_min = shadow_min
 		walk.shadow_max = shadow_max

@@ -72,6 +72,18 @@ test('DensePerf keeps ordinary performance defaults and an independent renderer 
  assert.match(join,/if\(\$DenseRendererCheck\)\{\s*if\(\$nativeSecondaryScreen -lt 0\)\{throw [^\n]+\s*\$nativeStart\.ArgumentList\.Add\('--dense-renderer-trial'\)/);
 });
 
+test('DensePerf can collect callback diagnostics without changing renderer or runtime',()=>{
+ for(const renderer of [[],['--custom-renderer']]){
+  const argv=[...trial,...renderer,'--detailed-profiling=on'];
+  assert.deepEqual(denseArgs(argv),denseArgs([...trial,...renderer]));
+  const resolved=resolvePerformanceOptions(argv);
+  assert.equal(resolved.policy.normalGameplay,true);
+  assert.ok(resolved.nativeArguments.includes('--profile=true'));
+  assert.equal(resolved.runtime,'verified-native');
+ }
+ assert.throws(()=>denseArgs([...trial,'--detailed-profiling=invalid']));
+});
+
 test('DensePerf rejects any other endpoint, missing gating options and mixed modes',()=>{
  for(const required of normal.slice(0,3))assert.throws(()=>denseArgs(trial.filter(v=>v!==required)),/Dense renderer trial/);
  for(const address of ['127.0.0.1:5121','127.0.0.1:5133','example.com:5123'])
@@ -178,7 +190,9 @@ test('comparison rejects crashes, missing samples, changed budgets and unmatched
  const {readRun,compare}=require('./custom-renderer/compare_dense.cjs');
  for(const change of [h=>h.success=false,h=>h.nativeExit=1,h=>h.denseRendererCheck.visits[0].walk.world_samples--,
   h=>h.denseRendererCheck.visits[0].busy.shadow_min=3,h=>h.denseRendererCheck.visits[0].orbit.loads[0].frames--,
-  h=>h.denseRendererCheck.visits[0].viewport_cpu_samples--]){
+  h=>h.denseRendererCheck.visits[0].viewport_cpu_samples--,
+  h=>h.denseRendererCheck.detailed_profiling=true,
+  h=>h.performanceConfiguration.requested={'detailed-profiling':{value:'on'}}]){
   const h=measuredTrial(true);change(h);
   assert.throws(()=>readRun(h,'invalid'));
  }
