@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <StartupObject>NWNAnalog.AlloyHost.Program</StartupObject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Cx>$(MSBuildThisFileDirectory)../references/cx</Cx>
+    <Alloy>$(Cx)/managed/Alloy</Alloy>
+    <CxAtlas>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxatlas.dll</CxAtlas>
+    <CxFsr>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxfsr.dll</CxFsr>
+    <CxRs>$(MSBuildThisFileDirectory)../.cache/alloy-host/native/cxrs.dll</CxRs>
+  </PropertyGroup>
+
+  <!-- Same assembly as the upstream internals. Do not initialize the NWN extender. -->
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs" />
+    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**" />
+    <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
+    <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
+    <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />
+    <None Include="$(CxAtlas)" Link="cxatlas.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CxFsr)" Link="cxfsr.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CxRs)" Link="cxrs.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(Alloy)/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(Alloy)/Pass/SmaaArea.bin" LogicalName="SmaaArea" />
+    <EmbeddedResource Include="$(Alloy)/Pass/SmaaSearch.bin" LogicalName="SmaaSearch" />
+    <EmbeddedResource Include="$(Alloy)/ChartFixture.bin.gz" LogicalName="ChartFixture" WithCulture="false" />
+    <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/DeferredWalk.*.bin.gz" LogicalName="golden/%(Filename)" WithCulture="false" />
+    <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/DeferredWalkHak.txt" LogicalName="golden/DeferredWalkHak" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,145 @@
+using System;
+using System.Numerics;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+
+namespace NWNAnalog.AlloyHost;
+
+internal static class SceneProbe
+{
+    // TakeFrame consumes the entire process's dirty lists. Run only in an isolated host.
+    internal static string Run()
+    {
+        static void Require(bool ok, string step)
+        {
+            if (!ok) throw new InvalidOperationException($"Alloy scene probe failed at {step}");
+        }
+
+        Require(SceneDb.Scenes.Live == 0 && SceneDb.Cameras.Live == 0 &&
+                SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
+                DbFeed.Retrying == 0 && DbGrid.Filed == 0, "empty database");
+
+        var mesh = new MeshDef
+        {
+            Positions = [new(-.5f, -.5f, 0), new(.5f, -.5f, 0), new(.5f, .5f, 0), new(-.5f, .5f, 0)],
+            Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            Indices = [0, 1, 2, 0, 2, 3],
+            BMin = new(-.5f, -.5f, 0), BMax = new(.5f, .5f, 0), Radius = MathF.Sqrt(.5f),
+        };
+        mesh.Uv[0] = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
+        var model = new ModelDef
+        {
+            Name = "nwa_probe", BMin = mesh.BMin, BMax = mesh.BMax, Radius = mesh.Radius,
+            Nodes =
+            [
+                new() { Name = "root", Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = [1] },
+                new() { Name = "quad", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = mesh },
+            ],
+        };
+        model.NodeByName["root"] = 0;
+        model.NodeByName["quad"] = 1;
+
+        DbId scene = default, cameraObject = default, camera = default, obj = default;
+        int slot = -1;
+        try
+        {
+            scene = DbScene.Create("sceneWorldNWNAnalog");
+            Require(!scene.IsNull, "scene allocation");
+            SceneDb.SceneIsWorld[scene.Index] = true;
+
+            cameraObject = SceneDb.Objects.Alloc();
+            Require(!cameraObject.IsNull, "camera object allocation");
+            DbFeed.InitObject(cameraObject.Index);
+            SceneDb.ObjKindOf[cameraObject.Index] = ObjKind.Empty;
+            SceneDb.ObjScale[cameraObject.Index] = 1f;
+            SceneDb.ObjWorld[cameraObject.Index] = Matrix4x4.Identity;
+            camera = DbCamera.Create(cameraObject);
+            Require(!camera.IsNull, "camera allocation");
+            DbCamera.AttachToScene(camera, scene);
+            DbCamera.SetPosition(camera, Vector3.Zero);
+            DbCamera.SetOrientation(camera, Quaternion.Identity);
+            DbCamera.SetViewAngle(camera, 60f);
+            DbCamera.SetClipDist(camera, .1f, 100f);
+            Require(DbCamera.BuildView(camera, 0, 0, 640, 360, 640, 360, default, out var view)
+                    && view.Valid && view.Perspective, "perspective view");
+            Span<CullPlane> planes = stackalloc CullPlane[6];
+            CullPass.Planes(view.View * view.Proj, planes, Vector3.Zero);
+
+            obj = SceneDb.Objects.Alloc();
+            Require(!obj.IsNull, "mesh object allocation");
+            int o = obj.Index;
+            DbFeed.InitObject(o);
+            SceneDb.ObjKindOf[o] = ObjKind.Model;
+            SceneDb.ObjModel[o] = model;
+            SceneDb.ObjRot[o] = Quaternion.Identity;
+            SceneDb.ObjScale[o] = 1f;
+            DbScene.JoinNew(scene, obj);
+            Require(PartTree.Build(obj, model) && SceneDb.ObjPartCount[o] == 2, "part tree");
+            int root = SceneDb.ObjPartFirst[o], quad = root + 1;
+
+            for (int step = 0; step < 2; step++)
+            {
+                var position = new Vector3(step * .5f, 0, -3);
+                var world = Matrix4x4.CreateTranslation(position);
+                SceneDb.ObjPos[o] = position;
+                SceneDb.ObjSphere[o] = new Vector4(position, mesh.Radius);
+                SceneDb.ObjWorld[o] = SceneDb.PartWorld[root] = SceneDb.PartWorld[quad] = world;
+                SceneDb.Touch(obj, Dirty.Xform);
+
+                int writes = DbFeed.TakeFrame();
+                Require(writes == 1 && DbFeed.Retrying == 0, $"frame {step} staging");
+                if (step == 0)
+                {
+                    slot = SceneDb.PartSlot[quad];
+                    Require(DbFeed.LastSeated == 1 && AlloyRenderer.DbSlot(slot), "initial draw slot");
+                    int recipe = SceneDb.PartRecipe[quad];
+                    Require(recipe >= 0 && MeshArenaDraw.Draw(DrawRecipe.Range(recipe), 0,
+                            out int count, out _, out _) && count == 6, "resident triangle indices");
+                }
+                else
+                {
+                    Require(DbFeed.LastRewritten == 1 && SceneDb.PartSlot[quad] == slot, "motion in place");
+                }
+                Require(AlloyRenderer._dData[slot].Model == world, "staged model matrix");
+                Require(DbFeed.Visible(scene, planes, 0) == 1 && DbFeed.VisibleSlot(0) == slot, "camera visibility");
+                Require(DbFeed.TakeFrame() == 0, "unchanged frame");
+            }
+
+            SceneDb.ObjVisible[o] = false;
+            SceneDb.Touch(obj, Dirty.Visible);
+            Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 0, "hide");
+            SceneDb.ObjVisible[o] = true;
+            SceneDb.Touch(obj, Dirty.Visible);
+            Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 1 &&
+                    DbFeed.VisibleSlot(0) == slot, "show retained slot");
+        }
+        finally
+        {
+            if (SceneDb.Objects.Valid(obj))
+            {
+                DbScene.Leave(scene, obj);
+                PartTree.Free(obj);
+                SceneDb.ObjModel[obj.Index] = null;
+                SceneDb.Objects.Free(obj);
+            }
+            DbCamera.Destroy(camera);
+            if (SceneDb.Objects.Valid(cameraObject)) SceneDb.Objects.Free(cameraObject);
+            DbFeed.TakeFrame();
+            DrawRecipe.Forget(model);
+            if (SceneDb.Scenes.Valid(scene))
+            {
+                // No area was loaded, so there are no global area caches to revoke.
+                SceneDb.SceneIsWorld[scene.Index] = false;
+                DbScene.Destroy(scene);
+            }
+            SceneDb.Cameras.TakeDirty();
+            SceneDb.Scenes.TakeDirty();
+        }
+
+        Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
+                SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
+                DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
+        return "Alloy CPU scene + camera, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+    }
+}

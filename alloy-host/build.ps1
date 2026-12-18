@@ -1,0 +1,68 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param([switch]$RebuildNative)
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows.' }
+$root = Split-Path -Parent $PSScriptRoot
+$cx = Join-Path $root 'references/cx'
+$pin = 'f95ec922b75d9b34d6577016e6deb6f0a8e84281'
+if (-not (Test-Path -LiteralPath "$cx/managed/cx_managed.csproj")) {
+    throw "Place the NWNCX:EE checkout at $cx (commit $pin). See alloy-host/README.md."
+}
+$head = git -C $cx rev-parse HEAD
+if ($LASTEXITCODE -or $head -ne $pin) { throw "Expected CX $pin, found $head." }
+$changes = git -C $cx status --porcelain --untracked-files=all -- managed native rust tools/ffx tools/mdlcheck tools/deps.py tools/deps.json
+if ($LASTEXITCODE -or $changes) { throw "The pinned Alloy sources have local changes. $changes" }
+
+$tools = Join-Path $root '.cache/alloy-toolchain'
+$out = Join-Path $root '.cache/alloy-host'
+$project = Join-Path $PSScriptRoot 'NWNAnalog.AlloyHost.csproj'
+$sdk = '10.0.405'
+$dotnet = "$tools/dotnet/dotnet.exe"
+if (-not (Test-Path -LiteralPath "$tools/dotnet/sdk/$sdk/dotnet.dll")) {
+    New-Item -ItemType Directory -Path "$tools/dotnet" -Force | Out-Null
+    $filename = "dotnet-sdk-$sdk-win-x64.zip"
+    $archive = "$tools/$filename"
+    # SHA-512 from Microsoft's .NET 10 release manifest.
+    $hash = '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282'
+    if (-not (Test-Path -LiteralPath $archive)) {
+        curl.exe --fail --silent --show-error --location --proto '=https' --retry 2 --output "$archive.part" "https://builds.dotnet.microsoft.com/dotnet/Sdk/$sdk/$filename"
+        if ($LASTEXITCODE) { throw 'Failed to download the local .NET SDK.' }
+        Move-Item -LiteralPath "$archive.part" -Destination $archive
+    }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash -ne $hash) { throw 'Wrong SDK hash.' }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, "$tools/dotnet", $true)
+}
+
+$native = "$out/native"
+foreach ($lib in 'cxrs', 'cxfsr', 'cxatlas') {
+    $stamp = "$native/$lib.build"
+    $script = "$PSScriptRoot/build-$lib.ps1"
+    $version = "$pin $((Get-FileHash -LiteralPath $script).Hash)"
+    if ($RebuildNative -or -not (Test-Path -LiteralPath "$native/$lib.dll") -or
+        -not (Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $version) {
+        & $script
+        Set-Content -LiteralPath $stamp -Value $version
+    }
+}
+
+$settings = @{
+    DOTNET_ROOT = "$tools/dotnet"
+    DOTNET_CLI_HOME = "$tools/home"
+    NUGET_PACKAGES = "$tools/nuget"
+    DOTNET_NOLOGO = '1'
+    DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+}
+$saved = @{}
+try {
+    foreach ($key in $settings.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $settings[$key])
+    }
+    & $dotnet restore $project --artifacts-path $out --locked-mode
+    if ($LASTEXITCODE) { throw 'Alloy package restore failed.' }
+    & $dotnet build $project --configuration Release --artifacts-path $out --no-restore -p:UseSharedCompilation=false
+    if ($LASTEXITCODE) { throw 'Alloy host build failed.' }
+} finally {
+    foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
+}

@@ -1,0 +1,168 @@
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+using NWNAnalog.AlloyHost;
+
+namespace CX.Alloy;
+
+// NWNAnalog owns the window, viewport and camera. Run the same assembly's world
+// pass directly, without starting the extender or installing game hooks.
+public sealed unsafe partial class AlloyRenderer
+{
+    internal static VkBackend StartHost(ExtenderLog log)
+    {
+        _log = log;
+        if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
+        PresentTarget.Attach(log);
+        DbFeed.Attach(log);
+        DrawRecipe.Attach();
+        SceneFeed.Attach(log);
+        RenderSnapshot.Attach(log);
+        RenderPasses.Register(log);
+        PassRegistry.Global.Attach(log);
+        RenderSnapshot.Fold = static _ =>
+        {
+            DbAnim.Settle();
+            DbFeed.FoldFrame();
+        };
+        return AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
+    }
+
+    internal static string ShowInstalled(string keyPath, string resref)
+    {
+        const int width = 960, height = 540, frames = 120;
+        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        try
+        {
+            var vk = StartHost(log);
+            using var model = new InstalledScene(keyPath, resref);
+            int textures = TexRegistry.LoadInstalled(model.Resources, model.Model);
+            using var window = new SecondaryWindow(width, height);
+            window.Attach(vk);
+            if (!vk.Resize(width, height)) throw new InvalidOperationException("Alloy rejected the window size.");
+            var commands = new CommandList("Alloy world", 4 << 20, log);
+            for (int i = 0; i < frames; ++i)
+            {
+                if (!window.Poll()) throw new OperationCanceledException("Preview window closed.");
+                var target = vk.Screen();
+                if (target.IsNull || !vk.AcquiredHostImage)
+                    throw new InvalidOperationException("Alloy could not acquire the secondary window image.");
+                DrawHostFrame(vk, commands, model.Scene, model.Camera, width, height, target, log);
+                long before = vk.Presents;
+                if (!vk.HoldForPresent(commands) || !vk.Present(1, log) || vk.Presents != before + 1)
+                    throw new InvalidOperationException($"Alloy did not present frame {i}.");
+                if (vk.Faults != 0) throw new InvalidOperationException($"Alloy reported {vk.Faults} Vulkan faults on frame {i}.");
+                PostChain.Painted();
+                FramePump.OnFrame();
+            }
+            return $"Alloy Vulkan {resref}.mdl | {width}x{height} | {textures} textures | {vk.Presents} presents on secondary display | {_vkc.Drawn} draws | {_vkc.Skipped} skipped";
+        }
+        finally
+        {
+            try { TexRegistry.ReleaseInstalled(); }
+            finally { AlloyDevice.Forget(); }
+        }
+    }
+
+    internal static void DrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
+                                       int width, int height, ImageId target, ExtenderLog log)
+    {
+        if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
+            || !view.Valid || !view.Perspective)
+            throw new InvalidOperationException("Invalid world camera.");
+        DbCamera.SetViewVolume(camera, view);
+        var building = RenderSnapshot.Building;
+        building.Views[building.ViewCount++] = new RenderSnapshot.ViewRec
+        {
+            Scene = scene, Camera = camera, World = true,
+            View = view.View, Proj = view.Proj, X = view.X, Y = view.Y, W = view.W, H = view.H,
+            Near = view.Near, Far = view.Far, Aspect = view.Aspect, Fovy = view.Fovy,
+            DepthNear = view.DepthNear, DepthFar = view.DepthFar, Perspective = view.Perspective,
+            CamPos = DbCamera.PosOf(camera), CamRot = DbCamera.RotOf(camera)
+        };
+
+        var frame = RenderSnapshot.Publish();
+        try
+        {
+            ++_frameSeq;
+            SceneFeed.TickFromView(scene, camera, in frame.Views[0], in frame.Hoist);
+            DbView = view;
+            DbViewValid = true;
+            DbPassScene = _dbPassScene = scene;
+            PassGen++;
+            if (DbOrder() == 0) throw new InvalidOperationException("No world geometry in Alloy draw order.");
+            DbLights.Walk(scene, in frame.Hoist);
+            FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
+            FrameInputs.HasAreaAmbient = true;
+            LatchFrameTarget();
+
+            _inColourPass = true;
+            int* display = stackalloc int[4];
+            int* viewport = stackalloc int[4];
+            if (!BeginOwnedFrame(display, viewport, out var f))
+                throw new InvalidOperationException("Alloy refused the world frame. " + DbPassNote());
+            DecalLayer.SetCamera(in f.Proj);
+            VkFrameCamera(in f.View, in f.Proj);
+            commands.Reset();
+            if (!CullPassVk.Record(vk, commands, log, _dSrcVersion, _dSrcDirtyStart)
+                || !VkRecordFrame(vk, commands, target, f.Vp, f.VpClean, f.View, f.Proj,
+                                  viewport, display, f.Near, f.Far, f.LightingOn, f.Perspective, f.Groups, log))
+                throw new InvalidOperationException("Alloy world recording failed.");
+            if (_vkc.Drawn <= 0 || _vkc.Skipped > 0 || AlloyGate.Failed)
+                throw new InvalidOperationException($"Alloy drew {_vkc.Drawn} and skipped {_vkc.Skipped}. {AlloyGate.CapabilityReason}");
+        }
+        finally
+        {
+            _inColourPass = false;
+            DbViewValid = false;
+            RenderSnapshot.Release();
+        }
+    }
+}
+
+internal static partial class GpuGolden
+{
+    // Offscreen verification only. A live window presents its Vulkan image directly.
+    internal static string CheckWorld(string keyPath, string resref)
+    {
+        const int w = 640, h = 360;
+        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        try
+        {
+            var vk = AlloyRenderer.StartHost(log);
+            using var model = new InstalledScene(keyPath, resref);
+            int textures = TexRegistry.LoadInstalled(model.Resources, model.Model);
+            // Alloy's post stack resolves to the screen owned by the device.
+            // With no window, this is its native offscreen color attachment.
+            if (!vk.Resize(w, h)) throw new InvalidOperationException("Offscreen screen allocation failed.");
+            ImageId target = vk.Screen();
+            BufferId read = vk.CreateBuffer(new BufferDesc(w * h * 4, BufferUse.CopyDst | BufferUse.CopySrc,
+                MemoryKind.Device, "installed model readback"));
+            if (target.IsNull || read.IsNull) throw new InvalidOperationException("Offscreen allocation failed.");
+            var commands = new CommandList("installed model draw", 4 << 20, log);
+            AlloyRenderer.DrawHostFrame(vk, commands, model.Scene, model.Camera, w, h, target, log);
+            if (!vk.Submit(commands)) throw new InvalidOperationException("World submit failed.");
+            var pixels = PostRead(vk, log, target, w, h, 4, read)
+                ?? throw new InvalidOperationException("World readback failed.");
+            vk.Destroy(read);
+            if (vk.Faults != 0) throw new InvalidOperationException($"Alloy reported {vk.Faults} Vulkan faults during readback.");
+            if (vk.ScreenFormat != Format.Bgra8) throw new InvalidDataException($"Unexpected screen format {vk.ScreenFormat}.");
+            File.WriteAllBytes(Path.Combine(AppContext.BaseDirectory, "host-data", "world.bgra"), pixels);
+            int changed = 0;
+            for (int i = 0; i < pixels.Length; i += 4)
+                if (Math.Abs(pixels[i] - pixels[0]) + Math.Abs(pixels[i+1] - pixels[1]) + Math.Abs(pixels[i+2] - pixels[2]) > 24)
+                    ++changed;
+            // Smoke check only. This catches a cleared image or a camera dominated by a light's radius.
+            if (changed < w * h / 100 || changed > w * h * 95 / 100)
+                throw new InvalidOperationException($"Unexpected image coverage ({changed} pixels).");
+            return $"Alloy Vulkan {resref}.mdl | {w}x{h} | {textures} textures | {changed} pixels different from background";
+        }
+        finally
+        {
+            try { TexRegistry.ReleaseInstalled(); }
+            finally { AlloyDevice.Forget(); }
+        }
+    }
+}

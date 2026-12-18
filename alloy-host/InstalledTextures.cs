@@ -1,0 +1,109 @@
+using System.Text;
+using CX.Alloy.Mdl;
+using CX.MdlCheck;
+using static CX.Alloy.TexLoadRead;
+
+namespace CX.Alloy.Db;
+
+internal static unsafe partial class TexRegistry
+{
+    // One installed KEY, synchronously on the Vulkan thread, before the first
+    // recipe fold. Keep the preload references until the scene has its own.
+    private static readonly List<TexId> InstalledRefs = new();
+
+    internal static int LoadInstalled(KeyBif resources, ModelDef model)
+    {
+        if (AlloyDevice.VulkanMade == null || VkTextures.Device(_log) == null)
+            throw new InvalidOperationException(VkTextures.Absent(_log));
+        if (InstalledRefs.Count != 0 || InFlight != 0)
+            throw new InvalidOperationException("Installed textures require a fresh, idle scene.");
+
+        var names = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in model.Nodes)
+        {
+            if (node.Mesh is not { Render: true } mesh) continue;
+            MtrDef? material = MtrDef.Of(mesh);
+            bool additive = node.ContentFlags != 0 && mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);
+            for (int slot = 0; slot < DrawRecipe.TexSlots; slot++)
+            {
+                string name = DrawRecipe.SlotName(slot, material, mesh);
+                if (name.Length == 0) continue;
+                names[name] = (slot == 0 && !additive) || names.GetValueOrDefault(name);
+            }
+        }
+        // FrameSnapshot also acquires this global texture outside the model slots.
+        names.TryAdd("solid_noise", false);
+        try
+        {
+            foreach (var (name, cuts) in names)
+            {
+                TexId id = Alloc(name, TexKind.Auto, 0, out bool offer);
+                if (id.IsNull) throw new InvalidOperationException($"Cannot allocate Alloy texture {name}.");
+                InstalledRefs.Add(id);
+                if (offer) UploadInstalled(resources, name.ToLowerInvariant(), id, cuts);
+                if (!TryResident(id, out uint image, out ulong handle) || handle == 0 || !VkTextures.Resident(image))
+                    throw new InvalidOperationException($"Alloy texture {name} did not reach Vulkan.");
+                _log?.Info($"Installed texture {name} resident as image {image}.");
+            }
+            return InstalledRefs.Count;
+        }
+        catch { ReleaseInstalled(); throw; }
+    }
+
+    internal static void ReleaseInstalled()
+    {
+        foreach (TexId id in InstalledRefs) Release(id);
+        InstalledRefs.Clear();
+    }
+
+    private static void UploadInstalled(KeyBif resources, string name, TexId id, bool cuts)
+    {
+        int i = id.Index;
+        string? txi = resources.Read(name, TextFontLoad.ResTxi) is byte[] text ? Encoding.ASCII.GetString(text) : null;
+        var job = new Job
+        {
+            Slot = i, Gen = id.Gen, Resref = name, Kind = TexKind.Plain, Cuts = cuts,
+            EnvMap = TxiNamesEnvMap(txi), BumpyShiny = TxiNamesBumpyShiny(txi)
+        };
+        TxiSampler(i, txi);
+        TxiMaterial(i, txi, job);
+        job.Clamp = _clamp[i];
+        job.Nearest = _nearest[i];
+        job.Mip = _mipmap[i];
+
+        // Inside a single KEY the compressed texture wins unless the TXI
+        // needs a raster grid. KeyBif already read the complete payload.
+        ushort type = TxiIsProcedural(job.Arturo, job.GridX, job.GridY) ? TgaResType : DdsResType;
+        byte[]? raw = resources.Read(name, type);
+        if (raw == null)
+        {
+            type = type == TgaResType ? DdsResType : TgaResType;
+            raw = resources.Read(name, type);
+        }
+        if (raw == null) throw new FileNotFoundException($"No installed DDS or TGA for {name}.");
+        // Decode needs the resource type, never a second filesystem read.
+        job.Loc = new TexLocation(KindBif, 0, name, 0, raw.Length, raw.Length, false, type);
+        lock (_lock)
+        {
+            _cuts[i] = cuts;
+            _kind[i] = job.Kind;
+            job.Revision = cxrs_tex_slot_revision(_tbl, i);
+            cxrs_tex_set_pend(_tbl, i, PendFlight);
+        }
+        try
+        {
+            Decode(job, raw);
+            Finish(job);
+            Landed arrival;
+            lock (_gate)
+            {
+                if (!_landed.TryPeek(out arrival) || arrival.Id != id || arrival.Revision != job.Revision)
+                    throw new InvalidOperationException($"Missing Alloy upload receipt for {name}.");
+                _landed.Dequeue();
+            }
+            FileArrival(arrival);
+            if (arrival.Why != null) throw new InvalidDataException($"Alloy refused {name}. {arrival.Why}");
+        }
+        finally { Recycle(job); }
+    }
+}
