@@ -40,6 +40,7 @@ class Surface:
 	var ambient := Vector3.ONE
 	var emission := Vector3.ZERO
 	var quality := 0
+	var reflection_mask := false
 	var revision := -1
 	var color: Color
 	var texture: Texture2D
@@ -66,10 +67,13 @@ class Surface:
 		# Hover can publish this parameter without changing the emission property.
 		var value: Variant = native.get_shader_parameter(&"native_emission") if native.emission_enabled else null
 		var next_emission: Vector3 = value if value is Vector3 else Vector3.ZERO
-		# The unmapped program has fixed roughness. Reflection masks and
-		# mapped normals require separate texture inputs.
-		var next_quality := native.standard_quality if native.standard_specular and not native.reflection_alpha and native._stock_normal.is_empty() else 0
-		var changed := next_ambient != ambient or next_emission != emission or next_quality != quality
+		# An ordinary reflection mask lives in the existing diffuse texture.
+		# Named environments and mapped normals need additional bindings.
+		var standard := native.standard_specular and native._stock_normal.is_empty() and not native.named_reflection()
+		var next_quality := native.standard_quality if standard else 0
+		var changed := next_ambient != ambient or next_emission != emission or next_quality != quality \
+				or native.reflection_alpha != reflection_mask
+		reflection_mask = native.reflection_alpha
 		quality = next_quality
 		ambient = next_ambient
 		emission = next_emission
@@ -199,7 +203,7 @@ func _write_response(surface: Surface) -> void:
 		_lighting[offset] = surface.ambient.x
 		_lighting[offset + 1] = surface.ambient.y
 		_lighting[offset + 2] = surface.ambient.z
-		_lighting[offset + 3] = 1.0
+		_lighting[offset + 3] = 2.0 if surface.reflection_mask else 1.0
 		_lighting[offset + 4] = surface.emission.x
 		_lighting[offset + 5] = surface.emission.y
 		_lighting[offset + 6] = surface.emission.z

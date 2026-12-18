@@ -70,6 +70,65 @@ static func _standard(camera: Camera3D, light: Lighting, material: Native) -> St
 	material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
 	return error
 
+# Zero texture alpha marks a highly reflective surface. Native opacity
+# still fades the whole instance. The other triangle must stay magenta.
+static func _mask(camera: Camera3D, renderer, material: Native) -> String:
+	var saved: Texture = Palette.environment_texture if Palette.environment_texture != Palette.empty_environment else null
+	if Palette.environment_cube != Palette.empty_environment_cube:
+		saved = Palette.environment_cube
+	Palette.environment(null)
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 0, 0, 0))
+	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.albedo_color = Color.WHITE
+	material.ambient_color = Vector3.ONE
+	material.emission_enabled = false
+	material.standard_specular = true
+	material.standard_quality = 2
+	var error := await _check(camera, "unmasked", Color(pow(0.96, 1.0 / 2.2), 0, 0))
+	var rebuilds: int = renderer.actor_rebuilds
+	material.reflection_alpha = true
+	var dim := (2.0 / 3.0) * pow(0.02, 1.0 / 2.2)
+	var gray := Color(dim, dim, dim)
+	for quality in [2, 1]:
+		if not error.is_empty(): break
+		material.standard_quality = quality
+		error = await _check(camera, "reflection mask %d" % quality, gray)
+	if error.is_empty():
+		image.fill(Color.WHITE)
+		Palette.environment(ImageTexture.create_from_image(image))
+		error = await _check(camera, "metal tint", Color(2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0))
+	if error.is_empty():
+		Palette.environment(null)
+		material.publish_native_opacity(0.0)
+		var background := await SkinCheck._capture(camera)
+		var center := Vector2i(Vector2(background.get_size()) * Vector2(0.375, 0.5))
+		material.publish_native_opacity(0.5)
+		error = await _check(camera, "masked fade", background.get_pixelv(center).lerp(gray, 0.5))
+	material.publish_native_opacity(1.0)
+	material.reflection_alpha = false
+	if error.is_empty():
+		error = await _check(camera, "removed mask", Color(pow(0.96, 1.0 / 2.2), 0, 0))
+	if error.is_empty() and renderer.actor_rebuilds != rebuilds:
+		error = "Reflection mask changed the actor layout"
+	if error.is_empty():
+		# Use an exact RGBA8 value between the specularity endpoints.
+		material.reflection_alpha = true
+		var weight := 15.0 / 255.0
+		var diffuse := Color.RED.lerp(Color(2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0), weight)
+		image.fill(Color(1, 0, 0, 1.0 - weight))
+		material.albedo_texture = ImageTexture.create_from_image(image)
+		var response := pow(1.0 - lerpf(0.04, 0.98, 8.0 * weight), 1.0 / 2.2)
+		error = await _check(camera, "partial reflection", diffuse * response)
+		material.reflection_alpha = false
+	Palette.environment(saved)
+	material.albedo_texture = null
+	material.standard_specular = false
+	material.ambient_color = Vector3.ZERO
+	material.emission_enabled = true
+	material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
+	return error
+
 static func run(world, renderer, camera: Camera3D) -> String:
 	var previous = world.focus_lighting
 	var light := Lighting.new()
@@ -125,6 +184,8 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		error = await _standard(camera, light, material)
 	if error.is_empty() and renderer.actor_rebuilds != rebuilds:
 		error = "Light response changed the actor layout"
+	if error.is_empty():
+		error = await _mask(camera, renderer, material)
 	if error.is_empty():
 		for actor in actors:
 			world.desired[actor.object_id].object.objectType = 9.0

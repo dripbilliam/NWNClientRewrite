@@ -5,7 +5,7 @@ const SOURCE := """
 layout(set=6,binding=0) uniform sampler2D environment_map;
 layout(set=6,binding=1) uniform samplerCube environment_cube;
 
-vec3 scene_radiance(vec3 n, vec3 view) {
+vec3 scene_radiance(vec3 n, vec3 view, float roughness) {
     vec3 sample_rgb;
     if (eye.w < 0.5) return vec3(0.0);
     if (eye.w > 1.5) {
@@ -16,8 +16,8 @@ vec3 scene_radiance(vec3 n, vec3 view) {
         vec3 normal = world_to_view * n;
         vec3 p = world_to_view * (world_position - eye.xyz);
         vec2 uv = normal.xy / (1.0 + abs(normal.z)) + 0.5 * p.xy / (-p.z + 0.2);
-        // Stock roughness 0.55 saturates the native environment LOD at ten.
-        sample_rgb = textureLod(environment_map, 0.5 * uv + vec2(0.5, 0.25), 10.0).rgb;
+        float lod = clamp(roughness * 30.0 - 1.0, 0.0, 10.0);
+        sample_rgb = textureLod(environment_map, 0.5 * uv + vec2(0.5, 0.25), lod).rgb;
     }
     return sign(sample_rgb) * pow(abs(sample_rgb), vec3(2.2));
 }
@@ -31,23 +31,25 @@ struct Surface {
     float alpha;
     float env_spec;
     float quality;
+    float roughness;
+    float f0;
 };
-const float roughness = 0.55;
-const float f0 = 0.04;
 float fresnel(float cosine, float quality) {
     float x = 1.0 - cosine;
     float xx = x * x;
     return xx * xx * (quality > 1.5 ? x : 1.0);
 }
-Surface surface_terms(vec3 n, float alpha) {
+Surface surface_terms(vec3 n, float alpha, float reflection) {
     Surface s;
     s.quality = self_light.w;
+    s.roughness = mix(0.55, s.quality > 1.5 ? 0.125 : 0.175, min(2.5 * reflection, 1.0));
+    s.f0 = mix(0.04, 0.98, min(8.0 * reflection, 1.0));
     s.alpha = alpha;
     s.view = normalize(eye.xyz - world_position);
     float v = dot(n, s.view);
     s.normal = v < 0.0 && s.quality > 0.5 ? normalize(n - v * s.view) : n;
     s.ndotv = max(v, 0.0);
-    s.env_spec = mix(mix(f0, 1.0, fresnel(s.ndotv, s.quality)), f0, sqrt(roughness));
+    s.env_spec = mix(mix(s.f0, 1.0, fresnel(s.ndotv, s.quality)), s.f0, sqrt(s.roughness));
     return s;
 }
 float alpha_scale(float a) {
@@ -56,12 +58,12 @@ float alpha_scale(float a) {
 float specular(Surface s, vec3 l, float ndotl) {
     float vdoth = sqrt(clamp(dot(s.view, l) * 0.5 + 0.5, 1.e-8, 1.0));
     float ndoth = clamp((ndotl + s.ndotv) * 0.5 / vdoth, 0.0, 1.0);
-    float rr = roughness * roughness;
+    float rr = s.roughness * s.roughness;
     float d = 1.0 - ndoth * ndoth * (1.0 - rr);
     float base = 0.25 * rr / (d * d);
     if (s.quality > 1.5) {
-        base *= mix(f0, 1.0, fresnel(vdoth, s.quality));
-        base /= mix(s.ndotv, 1.0, roughness) * mix(ndotl, 1.0, roughness);
+        base *= mix(s.f0, 1.0, fresnel(vdoth, s.quality));
+        base /= mix(s.ndotv, 1.0, s.roughness) * mix(ndotl, 1.0, s.roughness);
     } else {
         base *= s.env_spec;
     }
@@ -87,9 +89,11 @@ vec3 shaded_color(Surface s, vec3 texel, vec3 light, vec3 highlight) {
     vec3 albedo_linear = sign(texel) * pow(abs(texel), vec3(2.2));
     vec3 tint_linear = albedo_linear * diffuse_color;
     float scale = min(1.0, max(max(tint_linear.r, tint_linear.g), tint_linear.b) / pow(0.5, 2.2));
-    vec3 reflected = scene_radiance(s.normal, s.view) * s.env_spec * alpha_scale(s.alpha);
+    float metal = clamp(10.0 * (s.f0 - 0.04), 0.0, 1.0);
+    vec3 specular_color = mix(vec3(scale), tint_linear, metal);
+    vec3 reflected = scene_radiance(s.normal, s.view, s.roughness) * s.env_spec * alpha_scale(s.alpha);
     vec3 linear = albedo_linear * (light * (1.0 - s.env_spec) + self_light.xyz)
-        + scale * (highlight + reflected * light);
+        + specular_color * (highlight + reflected * light);
     return sign(linear) * pow(abs(linear), vec3(1.0 / 2.2));
 }
 """

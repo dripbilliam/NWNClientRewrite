@@ -133,8 +133,14 @@ void main() {
     vec4 texel = texture(albedo, texcoord);
     vec4 pixel = texel * tint;
     if (alpha_mode == 2u && pixel.a <= 0.2) discard;
+    // The alpha of a reflective diffuse map controls the finish. The
+    // instance opacity still controls fading and blend coverage.
+    bool masked = ambient_response.w > 1.5;
+    float reflection = masked ? 1.0 - texel.a : 0.0;
+    if (masked) pixel.a = tint.a;
     if (ambient.w > 0.5) {
-        pixel.rgb = illumination(surface_terms(normalize(world_normal), pixel.a), texel.rgb);
+        if (masked && self_light.w > 0.5) texel.rgb = mix(texel.rgb, vec3(0.666667), reflection);
+        pixel.rgb = illumination(surface_terms(normalize(world_normal), pixel.a, reflection), texel.rgb);
     }
     // Mesh fog is planar, in display space. The particle stream has a
     // different world-space fog contract and applies it in its own pass.
