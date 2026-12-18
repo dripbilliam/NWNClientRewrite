@@ -490,7 +490,13 @@ async function finish(reason){
     [data.submitted,data.deferred,data.worker_payloads,data.shutdown_payloads,data.min_release_frames]
      .every(n=>Number.isSafeInteger(n)&&n>=0)&&data.submitted>0&&data.worker_payloads>0&&
     data.min_release_frames>=2&&data.deferred===data.worker_payloads+data.shutdown_payloads;
-   const complete=released&&walked&&pickedActor&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const target=first?.spell_preview;
+   const previewed=target?.active===true&&target.cleared===true&&target.type===2&&
+    Number.isSafeInteger(target.spell)&&target.spell>=0&&[1,2,3,4].includes(target.shape)&&
+    [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
+    target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
+    last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
+   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&visits[0].connection!==visits[1].connection&&
     last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&

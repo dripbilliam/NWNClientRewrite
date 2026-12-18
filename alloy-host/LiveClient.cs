@@ -87,7 +87,7 @@ public static unsafe partial class LiveClient
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
                 plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
                 playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(),
-                lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
+                targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
                 timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,

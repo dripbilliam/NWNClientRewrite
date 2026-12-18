@@ -56,6 +56,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static void ReleaseHostCamera()
     {
         if (_hostCamera.IsNull) return;
+        ReleaseHostTarget();
         _runtime = null;
         _hostCamera = default;
         Array.Clear(HostRuntime);

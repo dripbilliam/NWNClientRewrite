@@ -214,6 +214,11 @@ internal static class SceneProbe
                 Require(AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == position &&
                         AlloyRenderer.Rt.CamPos == DbCamera.PosOf(camera) && AlloyRenderer.Rt.CamFocus == position &&
                         MathF.Abs(AlloyRenderer.Rt.CamDist - position.Length()) < .00001f, $"camera tracking frame {step}");
+                AlloyRenderer.HostTarget(camera, 2, 1, 19, 58, -1, new(3f, 5f), 10f, position, Vector4.UnitX);
+                var target = System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats);
+                Require(target.GetProperty("active").GetBoolean() && target.GetProperty("origin").GetInt32() == 1 &&
+                        target.GetProperty("spell").GetInt32() == 58 && target.GetProperty("range").GetSingle() == 10f &&
+                        target.GetProperty("x").GetSingle() == position.X, "spell target shader inputs");
                 int writes = DbFeed.TakeFrame();
                 Require(writes == 1 && DbFeed.Retrying == 0, $"frame {step} staging");
                 if (step == 0)
@@ -235,6 +240,8 @@ internal static class SceneProbe
 
             SceneDb.CamFollow[camera.Index] = default;
             AlloyRenderer.HostCamera(camera, 0, 0, default);
+            Require(!System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+                    .GetProperty("active").GetBoolean(), "target retirement on camera release");
             Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default &&
                     AlloyRenderer.TimeOfDay == 0 && AlloyRenderer.AreaWind() == default, "camera follow release");
             SceneDb.ObjVisible[o] = false;
@@ -273,6 +280,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, actor scale + graft fade, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, one-shot + loop in both directions, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

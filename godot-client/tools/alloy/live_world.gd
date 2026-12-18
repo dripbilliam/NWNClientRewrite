@@ -6,6 +6,7 @@ const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Creatures := preload("res://systems/native_render/creature_stream.gd")
+const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 const TileLights := preload("res://systems/native_render/tile_lights.gd")
 const NWN_UP := Vector3(0, 0, 1)
 
@@ -18,6 +19,7 @@ var _profile := false
 var publication_us := 0
 var draw_us := 0
 var published_world_ms := -1
+var _target_visible := false
 var frame_count: int:
 	get: return _frames
 var _next_tile := 0
@@ -40,7 +42,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"begin_area", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"dye", &"actor_pose", &"play", &"remove_actor",
-			&"light", &"unlight", &"highlight", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"light", &"unlight", &"highlight", &"target", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -320,6 +322,28 @@ func _area_lights(world) -> bool:
 	return _accept(ClassDB.class_call_static(BACKEND, &"area_fog", _generation, int(lighting.only_light_owner() != 0),
 			fog[0], fog[1], fog[2], sample.amount, limits.start, limits.end, limits.near, limits.far))
 
+# Only use the activation and pointer data belonging to this desktop.
+# The shader implementation lives in CX. No Godot material is submitted.
+func _sync_target(session, world) -> bool:
+	var value: Dictionary = Target.current
+	if _frames > 0 and value.get("enabled", false) and is_instance_valid(session.gameplay_ui):
+		var desktop = session.gameplay_ui.desktop
+		if is_instance_valid(desktop) and not desktop.closed and desktop.generation == _generation \
+				and Target.has_activation(desktop.get_instance_id()) \
+				and desktop.target_preview_scope_current() and desktop.area_id == world.area_id \
+				and desktop.actor_id == world.controlled_id and has_actor(world.controlled_id):
+			var point: Vector3 = value.point
+			var size: Vector2 = value["size"]
+			var colour: Vector4 = value.color
+			_target_visible = true
+			return _accept(ClassDB.class_call_static(BACKEND, &"target", _generation, value.type,
+					value.shape, value.flags, value.spellId, value.featId, size.x, size.y, value.range,
+					point.x, point.y, point.z, colour.x, colour.y, colour.z, colour.w))
+	if not _target_visible: return true
+	_target_visible = false
+	return _accept(ClassDB.class_call_static(BACKEND, &"target", _generation, 0, 0, 0, 0, 0,
+			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+
 func owns_glow(id: int) -> bool:
 	return _glowing.has(id)
 
@@ -419,6 +443,7 @@ func retire(owner: Node = null) -> void:
 	_glowing.clear()
 	_generation = -1
 	published_world_ms = -1
+	_target_visible = false
 	_frames = 0
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
 
@@ -467,6 +492,18 @@ func _process(delta: float) -> void:
 		_next_tile += 1
 		if Time.get_ticks_usec() >= until: return
 	var publication_start := Time.get_ticks_usec() if _profile else 0
+	# A client-area event can detach the previous clock or advance its scope
+	# before snapshot preparation starts. Publish nothing from a mixed pair.
+	if session.snapshot_transition_waiting(): return
+	var clock = session.native_clock_runtime
+	if clock == null or not clock.ready:
+		if session.gameplay_presentation_allowed(): _accept("Missing active world clock for Alloy")
+		return
+	if not clock.module_present or not clock.area_present \
+			or clock.current_scope != [session.session_connection, _generation, world.area_id]: return
+	if clock.current_frame != Engine.get_process_frames():
+		_accept("The active Alloy world clock did not advance to the current frame")
+		return
 	if not _area_lights(world): return
 	if not _sync_props(world) or not _sync_actors(world) or not _sync_lights(world): return
 	var camera: Camera3D = session.get("camera")
@@ -495,13 +532,6 @@ func _process(delta: float) -> void:
 		vertical = rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical) * .5) * size.y / size.x))
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
-	if session.snapshot_transition_waiting(): return
-	var clock = session.native_clock_runtime
-	if clock == null or not clock.ready or not clock.module_present or not clock.area_present \
-			or clock.current_frame != Engine.get_process_frames() \
-			or clock.current_scope != [session.session_connection, _generation, world.area_id]:
-		if session.gameplay_presentation_allowed(): _accept("Missing active world clock for Alloy")
-		return
 	var timing: Dictionary = clock.reveal_timing()
 	if not timing.get("ready", false) or timing.get("source") != "native-primary-world-snapshot-v1" \
 			or timing.get("frame") != clock.current_frame or not timing.get("now_ms") is int \
@@ -521,6 +551,7 @@ func _process(delta: float) -> void:
 			or wind_source.parameters.get("wind", []).size() != 3:
 		_accept("Invalid accepted area wind • " + str(signature))
 		return
+	if not _sync_target(session, world): return
 	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", size.x, size.y,

@@ -1,6 +1,9 @@
 extends Node
 ## Local integration check using the normal browser, character chooser and
 ## disconnect controls. The only terrain input comes from the live area.
+const Target = preload("res://systems/native_render/native_target_preview_shader.gd")
+const Rules = preload("res://systems/native_data/game_ui_rules.gd")
+const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
 const Creatures = preload("res://systems/native_render/creature_stream.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
@@ -35,6 +38,7 @@ var _prior_position := Vector3.ZERO
 var _shadow_min := 0
 var _shadow_samples := 0
 var _leg_hits := {}
+var _preview_point := Vector3.INF
 var _target := -1
 var _target_owner: Node3D
 var _examines := 0
@@ -161,6 +165,39 @@ func _pick_actor(world, renderer) -> Dictionary:
 				_leg_hits[id] = {"owner": owner, "origin": origin, "height": height}
 				break
 	return {}
+
+# Use a ground-targeted spell already on the installed wizard's quickbar.
+# Reject every self-cast mask before entering targeting. No click or cast.
+func _start_preview(desktop) -> bool:
+	if not Target.alloy_output or Target.loaded() or not desktop.target.is_empty(): return false
+	for binding: Dictionary in desktop.quick_bindings:
+		if int(binding.get("type", 0)) not in [2, 44]: continue
+		var spell: Dictionary = desktop.cast_target_spell(binding)
+		var mask := Rules.number(Rules.cell(spell, "TargetType"), 0) & 65535
+		if (mask & 4) == 0 or mask in [1, 5, 9]: continue
+		var spell_id: int = desktop.cast_target_spell_id(binding)
+		var descriptor := Descriptor.for_spell(spell_id, spell, desktop.rules.text.tables.get("ranges", {}))
+		if int(descriptor.get("shape", 0)) <= 0: continue
+		desktop.begin_target(binding)
+		return Target.has_activation(desktop.get_instance_id()) and desktop.target_preview_scope_current() \
+			and desktop.target_cursor(-1, true).get("valid", false)
+	return false
+
+func _aim_preview(world, desktop) -> bool:
+	var camera: Camera3D = session.camera
+	var rect: Rect2 = session.root.get_visible_rect()
+	var player: Vector3 = world.motion.objects[world.controlled_id].render
+	for dy in [0.4, 0.35, 0.3]:
+		for dx in [0.46, 0.54, 0.42, 0.58, 0.38, 0.62]:
+			var point := rect.size * Vector2(dx, dy)
+			if session.hud.blocks_pointer(point): continue
+			var hit: Dictionary = session.registry.pick(camera, point)
+			if hit.is_empty() or int(hit.get("id", -1)) != -1: continue
+			var scene: Vector3 = hit.position
+			_preview_point = Vector3(scene.x, -scene.z, scene.y)
+			Target.set_hover(2, _preview_point, player, desktop.get_instance_id())
+			return true
+	return false
 
 func _process(_delta: float) -> void:
 	if session.closing: return
@@ -484,7 +521,7 @@ func _process(_delta: float) -> void:
 			result.visits[0].busy = busy
 			_phases = null
 			_advance("moving target", 20)
-		"moving target", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
+		"moving target", "spell preview", "clear preview", "pick", "hover", "clear hover", "tab", "clear tab", "examine", "examine visible":
 			var world = session.world
 			if session.session_connection != previous_connection or not is_instance_valid(world) \
 					or world.get_instance_id() != _world_id or world.retiring or world.closed:
@@ -495,9 +532,42 @@ func _process(_delta: float) -> void:
 				if picked.is_empty(): return
 				_leg_hits.clear()
 				result.visits[0].actor_pick = picked
-				_advance("pick", 15)
+				_advance("spell preview", 10)
 				return
 			var ui = session.gameplay_ui
+			if step == "spell preview" or step == "clear preview":
+				var desktop = ui.desktop
+				if step == "spell preview":
+					if _preview_point == Vector3.INF:
+						if not _start_preview(desktop) or not _aim_preview(world, desktop):
+							_fail("No ground spell preview from the installed wizard")
+							return
+						_ready_at = Time.get_ticks_msec()
+						return
+					var player: Vector3 = world.motion.objects[world.controlled_id].render
+					Target.set_hover(2, _preview_point, player, desktop.get_instance_id())
+					var draw: Dictionary = renderer.stats()
+					var preview: Dictionary = draw.targetPreview
+					var expected: Dictionary = Target.current
+					if not preview.active or not expected.get("enabled", false): return
+					if preview.type != 2 or preview.shape != expected.shape or preview.spell != expected.spellId \
+							or not is_equal_approx(preview.range, expected.range) \
+							or not Vector2(preview.sizeX, preview.sizeY).is_equal_approx(expected["size"]) \
+							or not Vector3(preview.x, preview.y, preview.z).is_equal_approx(_preview_point) \
+							or not Vector4(preview.r, preview.g, preview.b, preview.a).is_equal_approx(expected.color):
+						_fail("Alloy target constants differ from the current spell and ground pick")
+						return
+					if Time.get_ticks_msec() - _ready_at < 1600: return
+					result.visits[0].spell_preview = preview
+					desktop.cancel_target()
+					_advance("clear preview", 5)
+					return
+				var cleared: Dictionary = renderer.stats().targetPreview
+				if cleared.active or cleared.type != 0 or cleared.shape != 0 or cleared.range != 0.0 \
+						or not desktop.target.is_empty() or Target.has_activation(desktop.get_instance_id()): return
+				result.visits[0].spell_preview.cleared = true
+				_advance("pick", 15)
+				return
 			if step == "pick":
 				_target = DenseTarget.pick(session, world)
 				if _target < 0: return

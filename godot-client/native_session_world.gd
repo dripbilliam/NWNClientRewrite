@@ -453,7 +453,9 @@ func apply_spell_targeting_preferences() -> void:
 
 func configure_spell_targeting_profile(source) -> void:
 	var preview := preload("res://systems/native_render/native_target_preview_shader.gd")
-	var available := preview.load_profile(source) and render_pool.native_lighting
+	var available := is_instance_valid(_alloy_renderer)
+	if available: preview.use_alloy()
+	else: available = preview.load_profile(source) and render_pool.native_lighting
 	if is_instance_valid(material_prewarm):material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
 	if render_settings.spell_targeting_available != available:
 		render_settings.spell_targeting_available = available

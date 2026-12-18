@@ -189,3 +189,22 @@ The comparison below uses three unprofiled runs per side at 1280×800 with four 
 | Busy | 83 | 18.85 / 22.71 / 23.45 | 18.30 / 23.80 / 26.49 |
 
 The mean improved in all four samples. Busy p95 and p99 regressed. Limited overlap and different positions make the tails especially uncertain. In a separate match against Godot b29, b33 and b34, Godot still led in every phase. That walk comparison had 58 equivalent frames and means of 14.09 ms for Godot and 17.77 ms for Alloy. The different shared populations explain the different Alloy mean. In b43, a later single walk with the shader clock connected, publication averaged 1.05 ms and host draw averaged 2.70 ms. GPU graphics averaged 3.11 ms across 114 presents including 0.13 ms of shadow work. These overlapping times exclude UI and asynchronous compute from the GPU figure.
+
+## DensePerf comparison after playback and clock changes
+
+The report alloy-live-compare-b50.json uses alternating Alloy b45, b47 and b49 and Godot b46, b48 and b50 at 1280×800 with profiling and VSync off and four active point shadow maps. These runs predate the spell preview check. Each row matches instance and active NPC counts. Equivalent frames indicate the shared sample size per renderer. Positions, illumination and material appearance still differ.
+
+| Phase | Equivalent frames | Godot samples | Alloy samples | Godot mean / p95 / p99 ms | Alloy mean / p95 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 102 | 360 | 360 | 13.57 / 15.89 / 19.39 | 17.14 / 19.98 / 21.31 |
+| Walk | 69 | 294 | 227 | 14.15 / 17.45 / 23.51 | 17.67 / 20.74 / 22.43 |
+| Orbit | 63 | 360 | 360 | 14.60 / 18.89 / 23.27 | 17.88 / 22.25 / 28.52 |
+| Busy | 110 | 432 | 378 | 14.92 / 19.37 / 21.85 | 17.34 / 22.18 / 26.13 |
+
+The mean walk gap was 3.52 ms in Godot's favor. The low overlap makes individual tail comparisons uncertain.
+
+## Spell targeting
+
+The active desktop owns spell selection, palette, range, scope and hit validation. In Alloy mode it skips loading the Godot targeting shader. The host supplies the original CX target constants while the current desktop owns the activation. Cancellation clears the tables and releasing the camera detaches them. The host also waits for the matching session, area and world clock before publishing the next scene during travel.
+
+The first preview capture in alloy-live-b51.native.alloy.target.png shows the Horrid Wilting prompt and terrain ring. That run stopped later during the clock transition. After the clock change, b52 and b53 passed travel and rejoin. The b53 test also required the Godot targeting shader to be unloaded. The test enters targeting from a real quickbar binding, picks a ground point, supplies the hover programmatically and cancels. On the current wizard it observed spell 367, radius 6.67, range 20 and a red preview, with inactive constants after cancellation. Casting, other shapes and effects still need verification. The ordinary Godot b54 live check also passed travel and rejoin.

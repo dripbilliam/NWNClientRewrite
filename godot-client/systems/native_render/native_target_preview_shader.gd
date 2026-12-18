@@ -5,6 +5,7 @@ const Descriptor=preload("res://systems/native_data/spell_targeting_descriptor.g
 # Target activations latch the stock palette. Pointer and preference changes
 # only update the renderer's live shape/range gate or vertex query inputs.
 static var registered:=false
+static var alloy_output := false
 static var current: Dictionary={"enabled":false}
 static var publications:=0
 static var preference_enabled:=true
@@ -31,8 +32,18 @@ global uniform vec4 nwn_target_color;
 global uniform int nwn_target_time_ms;
 """
 
+# The desktop owns activation, pointer validation and the selected palette.
+# CX reads those values directly and supplies its own installed shader.
+static func use_alloy() -> void:
+	reset()
+	alloy_output = true
+	translated_code = ""
+	_depth_neutral = false
+	source_profile = {"loaded": false, "resources": [], "sha256": "", "error": ""}
+
 static func load_profile(catalog) -> bool:
 	reset()
+	alloy_output = false
 	translated_code=""
 	_depth_neutral=false
 	var result: Dictionary=ShdSource.load(catalog,"inc_target",[])
@@ -73,7 +84,7 @@ static func ensure()->void:
 	registered=true
 
 static func tick(time_ms: int)->void:
-	if bool(current.get("enabled", false)):
+	if not alloy_output and bool(current.get("enabled", false)):
 		RenderingServer.global_shader_parameter_set("nwn_target_time_ms", posmod(time_ms, 86400000))
 
 static func configure(enabled: bool, colors: Dictionary) -> void:
@@ -122,10 +133,11 @@ static func reset(owner: int = 0) -> void:
 	active_owner = 0
 
 static func _publish_hover() -> void:
-	if not loaded() or hover_type == 0 or active_preview.is_empty():
+	if (not alloy_output and not loaded()) or hover_type == 0 or active_preview.is_empty():
 		if not current.get("enabled", false) and not current.has("type"): return
 		current = {"enabled": false}
 		publications += 1
+		if alloy_output: return
 		RenderingServer.global_shader_parameter_set("nwn_target_type", 0)
 		RenderingServer.global_shader_parameter_set("nwn_target_shape", 0)
 		RenderingServer.global_shader_parameter_set("nwn_target_range", 0.0)
@@ -144,6 +156,10 @@ static func _publish_hover() -> void:
 		"spellId": active_preview.spellId, "featId": active_preview.featId,
 	}
 	if current == next: return
+	if alloy_output:
+		current = next
+		publications += 1
+		return
 	ensure()
 	for name in ["shape", "flags", "size", "range", "point", "player", "color", "type"]:
 		if current.get(name) != next[name]:

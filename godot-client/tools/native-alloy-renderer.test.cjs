@@ -79,11 +79,12 @@ function completeCheck(){
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
+    spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
     highlights:{picked:42,cleared:true,hover:{roots:1,quads:21,resident:true},tab:{roots:128,quads:4036,resident:true}},
     travel:{...visit(1,180,1),area_id:2147483780,generation:2},
     idle:phase,orbit:sweep,busy:{...sweep,server_distance:3,display_distance:3},
     walk:{...phase,ground_hit:true,server_distance:1.4,client_distance:1.4,alloy_distance:1.4,joint_poses:12,clips:['walk'],presents:17,sun_frames:17,lit_frames:17}},visit(3,368,2)],
-  final:{glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
+  final:{targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -149,6 +150,19 @@ test('a picked Alloy object must be examined before traveling on the same connec
   {lighting:{...first.lighting,windX:NaN}},{lighting:{...first.lighting,areaFlags:2**31}},{controlled:{...first.controlled,scale:0}},
   {controlled:{...first.controlled,opacity:0.5}},{controlled:{...first.controlled,hitAlpha:0}},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
+});
+
+test('ground spell preview requires an active shape, cancellation and clean shader constants on disconnect',()=>{
+ for(const fault of [null,{type:0},{shape:0},{range:Infinity},{sizeX:0},{a:0},{spell:-1},{active:false},{cleared:false}]){
+  const check=completeCheck(),v=check.visits[0];
+  v.spell_preview=fault&&{...v.spell_preview,...fault};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const fault of [null,{type:2},{active:true},{range:1},{shape:1}]){
+  const check=completeCheck(),v=check.final;
+  v.targetPreview=fault&&{...v.targetPreview,...fault};
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
 });
 
 test('all three area maps require current player and area scope, revealed tiles and ongoing Vulkan presents',()=>{
