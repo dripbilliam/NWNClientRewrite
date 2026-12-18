@@ -44,7 +44,9 @@ namespace NWNAnalog.AlloyHost
     {
         private readonly int _thread = Environment.CurrentManagedThreadId;
         private readonly string _className = $"NWNAnalog.Alloy.{Guid.NewGuid():N}";
-        private readonly int _width, _height;
+        private int _width, _height;
+        private nint _ui;
+        private bool _shown;
         private readonly nint _instance, _monitor;
         private nint _oldDpi, _hwnd;
         private bool _registered;
@@ -90,6 +92,58 @@ namespace NWNAnalog.AlloyHost
             catch { Dispose(); throw; }
         }
 
+        // The UI window stays in front and receives all input. Windows composes
+        // its transparent client area over Alloy's own Vulkan window.
+        internal void AttachBelow(VkBackend vk, nint ui)
+        {
+            RequireOwner();
+            if (_backend != null || ui == 0 || GetWindowThreadProcessId(ui, out uint pid) == 0 ||
+                pid != Environment.ProcessId)
+                throw new InvalidOperationException("Expected the game's own window.");
+            _ui = ui;
+            PlaceBelow(_width, _height, false);
+            vk.AttachHostWindow(_hwnd);
+            _backend = vk;
+        }
+
+        internal void PlaceBelow(int width, int height, bool show)
+        {
+            RequireOwner();
+            var at = new Point();
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            Rect client = default;
+            if (_ui == 0 || !GetClientRect(_ui, out client) || !ClientToScreen(_ui, ref at) ||
+                client.Width != width || client.Height != height || width <= 0 || height <= 0 ||
+                MonitorFromWindow(_ui, 0) != _monitor || !GetMonitorInfoW(_monitor, ref info) ||
+                (info.Flags & 1) != 0 || at.X < info.Monitor.Left || at.Y < info.Monitor.Top ||
+                at.X + width > info.Monitor.Right || at.Y + height > info.Monitor.Bottom)
+            {
+                Hide();
+                throw new InvalidOperationException($"Alloy requires the entire {width}x{height} game viewport on its secondary display. Client {client.Width}x{client.Height} at {at.X},{at.Y}.");
+            }
+
+            _width = width;
+            _height = height;
+            if (!GetWindowRect(_hwnd, out var rect) || rect.Left != at.X || rect.Top != at.Y ||
+                rect.Width != width || rect.Height != height || (show && (!_shown || GetWindow(_ui, 2) != _hwnd)))
+            {
+                // SWP_NOACTIVATE, optionally SWP_SHOWWINDOW. The insertion point is
+                // immediately below the normal UI, never the top of the desktop.
+                if (!SetWindowPos(_hwnd, _ui, at.X, at.Y, width, height, show ? 0x50u : 0x10u))
+                    throw new Win32Exception();
+            }
+            VerifyPlacement();
+            if (show) _shown = true;
+            if (_shown && !Poll()) throw new InvalidOperationException("The Alloy world surface closed.");
+        }
+
+        internal void Hide()
+        {
+            RequireOwner();
+            if (_shown) ShowWindow(_hwnd, 0);
+            _shown = false;
+        }
+
         internal void Attach(VkBackend vk)
         {
             RequireOwner();
@@ -122,8 +176,8 @@ namespace NWNAnalog.AlloyHost
             var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
             if (MonitorFromWindow(_hwnd, 0) == _monitor && GetMonitorInfoW(_monitor, ref info) &&
                 (info.Flags & 1) == 0 && GetWindowRect(_hwnd, out var rect) &&
-                rect.Left >= info.Work.Left && rect.Top >= info.Work.Top &&
-                rect.Right <= info.Work.Right && rect.Bottom <= info.Work.Bottom &&
+                rect.Left >= info.Monitor.Left && rect.Top >= info.Monitor.Top &&
+                rect.Right <= info.Monitor.Right && rect.Bottom <= info.Monitor.Bottom &&
                 rect.Width == _width && rect.Height == _height && GetClientRect(_hwnd, out var client) &&
                 client.Width == _width && client.Height == _height) return;
             ShowWindow(_hwnd, 0);
@@ -161,6 +215,11 @@ namespace NWNAnalog.AlloyHost
 
         private delegate bool MonitorProc(nint monitor, nint dc, nint rect, nint data);
         private delegate nint WindowProc(nint hwnd, uint msg, nuint wp, nint lp);
+        private struct Point { public int X, Y; }
+        [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd, ref Point point);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
+        [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint relation);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
         private struct Rect
         {
             public int Left, Top, Right, Bottom;

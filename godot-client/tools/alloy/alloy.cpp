@@ -1,0 +1,302 @@
+// Direct calls from the client scene thread to the in-process Alloy host.
+// Pinned Windows x64 Godot 4.7.2 and .NET 10. No CLR work at extension load.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <hostfxr.h>
+#include <coreclr_delegates.h>
+#include <gdextension_interface.h>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+
+namespace {
+namespace fs = std::filesystem;
+
+struct Client {
+ int (*start)(const char*, int64_t);
+ int (*begin_area)(int, int, int, double);
+ int (*tile)(int, const char*, int, int);
+ int (*draw)(int, int, double, double, double, double, double, double, double);
+ int (*retire)();
+ int (*shutdown)();
+ using Output = int (*)(char*, int);
+ Output stats, last_error;
+};
+Client client{};
+bool started = false;
+DWORD owner_thread;
+
+template<class T> T symbol(HMODULE module, const char* name) {
+ FARPROC proc = GetProcAddress(module, name);
+ if (!proc) throw std::runtime_error(std::string("Missing hostfxr export ") + name);
+ T result;
+ static_assert(sizeof(result) == sizeof(proc));
+ std::memcpy(&result, &proc, sizeof(result));
+ return result;
+}
+
+void bind_client() {
+ if (client.start) return;
+ wchar_t path[32768];
+ const DWORD count = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, 32768);
+ if (!count || count >= 32768) throw std::runtime_error("Cannot locate Alloy extension");
+ // <repo>/godot-client/.cache/alloy/alloy.dll
+ const auto repo = fs::path(path).parent_path().parent_path().parent_path().parent_path();
+ const auto root = repo / L".cache/alloy-toolchain/dotnet";
+ const auto fxr = root / L"host/fxr/10.0.16/hostfxr.dll";
+ const auto bin = repo / L".cache/alloy-host/bin/NWNAnalog.AlloyHost/release_win-x64";
+ const auto config = bin / L"NWNAnalog.AlloyHost.runtimeconfig.json";
+ const auto assembly = bin / L"NWNAnalog.AlloyHost.dll";
+ if (!fs::is_regular_file(config) || !fs::is_regular_file(assembly))
+  throw std::runtime_error("Missing Alloy host. Run alloy-host/build.ps1.");
+ // The CLR and hostfxr stay resident across area and session changes.
+ static const HMODULE lib = LoadLibraryExW(fxr.c_str(), nullptr,
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+ if (!lib) throw std::runtime_error("Cannot load the project-local .NET 10 hostfxr.dll");
+ auto init = symbol<hostfxr_initialize_for_runtime_config_fn>(lib, "hostfxr_initialize_for_runtime_config");
+ auto get = symbol<hostfxr_get_runtime_delegate_fn>(lib, "hostfxr_get_runtime_delegate");
+ auto close = symbol<hostfxr_close_fn>(lib, "hostfxr_close");
+ hostfxr_initialize_parameters parameters{sizeof(hostfxr_initialize_parameters), nullptr, root.c_str()};
+ hostfxr_handle context = nullptr;
+ int rc = init(config.c_str(), &parameters, &context);
+ if (rc < 0 || !context) throw std::runtime_error("Alloy runtime initialization failed " + std::to_string(rc));
+ void* entry = nullptr;
+ rc = get(context, hdt_load_assembly_and_get_function_pointer, &entry);
+ close(context);
+ if (rc != 0 || !entry) throw std::runtime_error("Cannot obtain the .NET loader " + std::to_string(rc));
+ auto load = reinterpret_cast<load_assembly_and_get_function_pointer_fn>(entry);
+ const auto bind = [&](const char* method, auto& destination) {
+  const std::string name(method);
+  const std::wstring wide(name.begin(), name.end());
+  void* function = nullptr;
+  int result = load(assembly.c_str(), L"NWNAnalog.AlloyHost.LiveClient, NWNAnalog.AlloyHost",
+                    wide.c_str(), UNMANAGEDCALLERSONLY_METHOD, nullptr, &function);
+  if (result != 0 || !function)
+   throw std::runtime_error("Cannot bind LiveClient." + name + " (" + std::to_string(result) + ")");
+  static_assert(sizeof(function) == sizeof(destination));
+  std::memcpy(&destination, &function, sizeof(function));
+ };
+ Client api{};
+ bind("Start", api.start);
+ bind("BeginArea", api.begin_area);
+ bind("Tile", api.tile);
+ bind("Draw", api.draw);
+ bind("Retire", api.retire);
+ bind("Shutdown", api.shutdown);
+ bind("Stats", api.stats);
+ bind("LastError", api.last_error);
+ client = api;
+}
+
+std::string output(Client::Output read) {
+ std::array<char, 16384> bytes{};
+ int size = read(bytes.data(), static_cast<int>(bytes.size()));
+ if (size < 0 || size >= static_cast<int>(bytes.size()))
+  throw std::runtime_error("Invalid Alloy diagnostic length");
+ return std::string(bytes.data(), static_cast<size_t>(size));
+}
+
+GDExtensionClassLibraryPtr library;
+GDExtensionInterfaceClassdbRegisterExtensionClass6 register_class;
+GDExtensionInterfaceClassdbRegisterExtensionClassMethod register_method;
+GDExtensionInterfaceClassdbUnregisterExtensionClass unregister_class;
+GDExtensionInterfaceVariantGetType type_of;
+GDExtensionInterfaceVariantGetPtrDestructor destructor;
+GDExtensionInterfaceStringNameNewWithUtf8Chars make_name;
+GDExtensionInterfaceStringNewWithUtf8Chars make_string;
+GDExtensionInterfaceStringToUtf8Chars utf8;
+GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string;
+GDExtensionVariantFromTypeConstructorFunc from_string;
+
+struct Name {
+ alignas(8) uint8_t data[8];
+ explicit Name(const char* value) { make_name(data, value); }
+ ~Name() { destructor(GDEXTENSION_VARIANT_TYPE_STRING_NAME)(data); }
+ Name(const Name&) = delete;
+};
+struct Text {
+ alignas(8) uint8_t data[8];
+ explicit Text(const char* value) { make_string(data, value); }
+ explicit Text(GDExtensionConstVariantPtr value) { as_string(data, const_cast<void*>(value)); }
+ ~Text() { destructor(GDEXTENSION_VARIANT_TYPE_STRING)(data); }
+ Text(const Text&) = delete;
+ std::string bytes() const {
+  auto length = utf8(data, nullptr, 0);
+  if (length < 0 || length > 131072) throw std::runtime_error("Invalid Alloy string length");
+  std::string value(static_cast<size_t>(length), '\0');
+  if (utf8(data, value.data(), length) != length || value.find('\0') != std::string::npos)
+   throw std::runtime_error("Invalid Alloy UTF-8 argument");
+  return value;
+ }
+};
+
+enum class Op { Start, BeginArea, Tile, Draw, Retire, Shutdown, Stats };
+struct Method {
+ Op op;
+ const char* name;
+ const char* signature;
+ const char* args[9];
+};
+Method methods[] = {
+ {Op::Start, "start", "sl", {"key_path", "window_handle"}},
+ {Op::BeginArea, "begin_area", "iiif", {"generation", "width", "height", "transition"}},
+ {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
+ {Op::Draw, "draw", "iifffffff", {"width", "height", "eye_x", "eye_y", "eye_z", "target_x", "target_y", "target_z", "fovy"}},
+ {Op::Retire, "retire", "", {}},
+ {Op::Shutdown, "shutdown", "", {}},
+ {Op::Stats, "stats", "", {}}
+};
+
+GDExtensionVariantType type(char code) {
+ return code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
+        code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
+}
+
+std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count) {
+ if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
+ if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
+ int integers[9]{};
+ double numbers[9]{};
+ int64_t hwnd = 0;
+ std::string text;
+ for (int i = 0; i < count; ++i) {
+  auto value = const_cast<void*>(args[i]);
+  const auto kind = type_of(value);
+  const char code = method.signature[i];
+  if (kind != type(code) && !(code == 'f' && kind == GDEXTENSION_VARIANT_TYPE_INT))
+   return std::string("Wrong Alloy argument type for ") + method.args[i];
+  if (kind == GDEXTENSION_VARIANT_TYPE_STRING) text = Text(args[i]).bytes();
+  else if (kind == GDEXTENSION_VARIANT_TYPE_FLOAT) {
+   as_double(&numbers[i], value);
+   if (!std::isfinite(numbers[i])) return "Nonfinite Alloy argument";
+  } else {
+   int64_t number;
+   as_int(&number, value);
+   if (code == 'l') hwnd = number;
+   else if (code == 'f') numbers[i] = static_cast<double>(number);
+   else if (number < INT32_MIN || number > INT32_MAX) return "Alloy integer exceeds Int32";
+   else integers[i] = static_cast<int>(number);
+  }
+ }
+ bind_client();
+ int rc;
+ switch (method.op) {
+  case Op::Start:
+   rc = client.start(text.c_str(), hwnd);
+   if (!rc) started = true;
+   break;
+  case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3]); break;
+  case Op::Tile: rc = client.tile(integers[0], text.c_str(), integers[2], integers[3]); break;
+  case Op::Draw:
+   rc = client.draw(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
+                    numbers[6], numbers[7], numbers[8]);
+   break;
+  case Op::Retire: rc = client.retire(); break;
+  case Op::Shutdown:
+   rc = client.shutdown();
+   if (!rc) started = false;
+   break;
+  case Op::Stats: return output(client.stats);
+  default: return "Unknown Alloy entry";
+ }
+ if (!rc) return {};
+ auto message = output(client.last_error);
+ return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
+}
+
+void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* args,
+          GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
+ error->error = GDEXTENSION_CALL_OK;
+ try {
+  auto message = invoke(*static_cast<Method*>(userdata), args, count);
+  from_string(result, Text(message.c_str()).data);
+ } catch (const std::exception& ex) {
+  from_string(result, Text(ex.what()).data);
+ }
+}
+
+void free_instance(void*, GDExtensionClassInstancePtr) {}
+void initialize(void*, GDExtensionInitializationLevel level) {
+ if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+ owner_thread = GetCurrentThreadId();
+ Name owner("NwnAlloy"), base("RefCounted"), empty("");
+ Text hint("");
+ GDExtensionClassCreationInfo6 info{};
+ info.is_abstract = info.is_exposed = info.is_runtime = true;
+ info.free_instance_func = free_instance;
+ register_class(library, owner.data, base.data, &info);
+ for (auto& method : methods) {
+  Name name(method.name);
+  GDExtensionPropertyInfo result{};
+  result.type = GDEXTENSION_VARIANT_TYPE_STRING;
+  result.name = result.class_name = empty.data;
+  result.hint_string = hint.data;
+  result.usage = 6;
+  GDExtensionPropertyInfo args[9]{};
+  GDExtensionClassMethodArgumentMetadata metadata[9]{};
+  alignas(8) uint8_t names[9][8];
+  GDExtensionClassMethodInfo binding{};
+  binding.name = name.data;
+  binding.method_userdata = &method;
+  binding.call_func = call;
+  binding.method_flags = GDEXTENSION_METHOD_FLAG_NORMAL | GDEXTENSION_METHOD_FLAG_STATIC;
+  binding.has_return_value = true;
+  binding.return_value_info = &result;
+  binding.argument_count = static_cast<uint32_t>(std::strlen(method.signature));
+  for (uint32_t i = 0; i < binding.argument_count; ++i) {
+   make_name(names[i], method.args[i]);
+   args[i] = result;
+   args[i].type = type(method.signature[i]);
+   args[i].name = names[i];
+  }
+  binding.arguments_info = args;
+  binding.arguments_metadata = metadata;
+  register_method(library, owner.data, &binding);
+  for (uint32_t i = 0; i < binding.argument_count; ++i)
+   destructor(GDEXTENSION_VARIANT_TYPE_STRING_NAME)(names[i]);
+ }
+}
+
+void deinitialize(void*, GDExtensionInitializationLevel level) {
+ if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+ if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
+ started = false;
+ unregister_class(library, Name("NwnAlloy").data);
+}
+}
+
+extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
+ GDExtensionInterfaceGetProcAddress address, GDExtensionClassLibraryPtr lib, GDExtensionInitialization* init) {
+ library = lib;
+ GDExtensionInterfaceGetVariantFromTypeConstructor from_type;
+ GDExtensionInterfaceGetVariantToTypeConstructor to_type;
+#define LOAD(field, symbol) field = reinterpret_cast<decltype(field)>(address(symbol)); if (!field) return false
+ LOAD(register_class, "classdb_register_extension_class6");
+ LOAD(register_method, "classdb_register_extension_class_method");
+ LOAD(unregister_class, "classdb_unregister_extension_class");
+ LOAD(type_of, "variant_get_type");
+ LOAD(destructor, "variant_get_ptr_destructor");
+ LOAD(make_name, "string_name_new_with_utf8_chars");
+ LOAD(make_string, "string_new_with_utf8_chars");
+ LOAD(utf8, "string_to_utf8_chars");
+ LOAD(from_type, "get_variant_from_type_constructor");
+ LOAD(to_type, "get_variant_to_type_constructor");
+#undef LOAD
+ as_int = to_type(GDEXTENSION_VARIANT_TYPE_INT);
+ as_double = to_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
+ as_string = to_type(GDEXTENSION_VARIANT_TYPE_STRING);
+ from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
+ if (!as_int || !as_double || !as_string || !from_string) return false;
+ init->minimum_initialization_level = GDEXTENSION_INITIALIZATION_SCENE;
+ init->userdata = nullptr;
+ init->initialize = initialize;
+ init->deinitialize = deinitialize;
+ return true;
+}

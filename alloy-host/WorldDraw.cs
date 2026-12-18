@@ -11,6 +11,8 @@ namespace CX.Alloy;
 // pass directly, without starting the extender or installing game hooks.
 public sealed unsafe partial class AlloyRenderer
 {
+    internal static long HostDraws => _vkc.Drawn;
+    internal static long HostSkipped => _vkc.Skipped;
     internal static VkBackend StartHost(ExtenderLog log)
     {
         _log = log;
@@ -22,6 +24,13 @@ public sealed unsafe partial class AlloyRenderer
         RenderSnapshot.Attach(log);
         RenderPasses.Register(log);
         PassRegistry.Global.Attach(log);
+        FramePump.Deferred = static () =>
+        {
+            OwnedTextures.Drain();
+            TexRegistry.Drain();
+            PltColors.Upload();
+            ContentTable.Upload();
+        };
         RenderSnapshot.Fold = static _ =>
         {
             DbAnim.Settle();

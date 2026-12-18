@@ -5,6 +5,24 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class Program
 {
+    internal static string ConfigureDirectories()
+    {
+        var data = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "host-data");
+        Directory.CreateDirectory(data);
+        var logs = Directory.CreateDirectory(Path.Combine(data, "logs")).FullName;
+        string? HostFolder(string alias) => alias switch
+        {
+            "LOGS" => logs,
+            "CACHE" => Path.Combine(data, "cache"),
+            _ => null
+        };
+        EngineLink.Wire(() => data, HostFolder, static () => false);
+        // Settle only our own folders. Leave the player's profile alone.
+        if (!UserFolders.Settle(HostFolder, data, logs, new ExtenderLog()))
+            throw new InvalidOperationException("Alloy refused the local host directories.");
+        return logs;
+    }
+
     private static int Main(string[] args)
     {
         if (args is not (["--check-scene"] or ["--check-gpu"] or ["--check-model", _, _] or ["--check-draw", _, _] or ["--show", _, _]))
@@ -15,19 +33,7 @@ internal static class Program
 
         try
         {
-            var data = Path.Combine(AppContext.BaseDirectory, "host-data");
-            Directory.CreateDirectory(data);
-            var logs = Directory.CreateDirectory(Path.Combine(data, "logs")).FullName;
-            string? HostFolder(string alias) => alias switch
-            {
-                "LOGS" => logs,
-                "CACHE" => Path.Combine(data, "cache"),
-                _ => null
-            };
-            EngineLink.Wire(() => data, HostFolder, static () => false);
-            // Settle only our own folders. Leave the player's profile alone.
-            if (!UserFolders.Settle(HostFolder, data, logs, new ExtenderLog()))
-                throw new InvalidOperationException("Alloy refused the local host directories.");
+            ConfigureDirectories();
             Console.WriteLine(args[0] switch
             {
                 "--check-scene" => SceneProbe.Run(),

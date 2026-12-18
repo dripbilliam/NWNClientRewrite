@@ -2,7 +2,7 @@
 
 This branch runs the NWNCX:EE Alloy renderer directly. NWNAnalog owns resource access, the scene lifetime, the camera, the frame boundary and the window. Alloy owns the scene records, draw recipes, mesh arena, shaders, Vulkan device, passes and swapchain.
 
-The backend creates and mutates Alloy records directly. A Godot scene, converted render packet stream or CPU image handoff must never sit between the backend and Alloy. An Alloy failure must be visible to the caller. This executable has no Godot path. The existing game client is unchanged.
+The backend creates and mutates Alloy records directly. A Godot scene, converted render packet stream or CPU image handoff must never sit between the backend and Alloy. An Alloy failure must be visible to the caller. The standalone executable has no Godot path. In the normal client the game retains its session, input, and UI. The Alloy option disables the Godot 3D viewport and presents directly below the transparent UI window. The existing backend still constructs gameplay nodes and can spend CPU time preparing Godot resources. That cost remains part of the client until the backend can omit those jobs safely.
 
 ## Build
 
@@ -30,7 +30,7 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 
 The project compiles [NWNCX:EE at f95ec922](https://github.com/nwncxee/cx/tree/f95ec922b75d9b34d6577016e6deb6f0a8e84281) in the same assembly as the host. The original repository stays unmodified. The original GLSL resources are embedded by filename. The native builds use CX's Rust worker code, CX's FidelityFX sources and pinned SDK patch, and its vendored xatlas. See [CX's MIT license](../references/cx/LICENSE) (copyright 2026 Michał Piasecki) and its third-party notices before distributing builds.
 
-`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. `InstalledTextures` submits resource bytes to Alloy's own texture jobs and checks residency. This initial preview supports a single base KEY, static models and DDS/TGA textures. It loads resources synchronously. It has no NWN executable hooks and no live network session. The host provides its Win32 window handle directly for Vulkan surface creation. The renderer records the world with `BeginOwnedFrame`, `CullPassVk.Record` and `VkRecordFrame`.
+`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. `InstalledTextures` submits resource bytes to Alloy's own texture jobs and checks residency. This initial preview supports a single base KEY, static models and DDS/TGA textures. It loads resources synchronously. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The renderer records the world with `BeginOwnedFrame`, `CullPassVk.Record` and `VkRecordFrame`.
 
 ## Findings from the first run
 
@@ -38,4 +38,16 @@ The RTX 5070 Ti presented the textured jar on the secondary display. Its four vi
 
 Open issues remain. The current upstream shader misses the E3–E7 recordings, while the older E9 shader matches the wall exactly. The recordings predate changes to shadow sampling and light gathering. The upstream rain splash compute stage also rejects `uViz` during prewarming and selects per-vertex splash evaluation. The preview contains no rain. A second model, `plc_i05`, triggered Vulkan image alias faults between the G-buffer and reflections. These findings remain open. No shader, light limit, recording or tolerance was changed to make a check pass.
 
-The next integration target is a live DensePerf session. The backend must apply server-authorized object creation, changes and removal directly to Alloy records. The normal UI, area changes, equipment, animation, lighting, shadows, targeting and rejoin still need verification. Compare matched Godot and Alloy frames only with equivalent visible content, quality and four active point-light shadows. This preview provides no game performance result.
+## Live DensePerf check
+
+With the local DensePerf server already running on UDP 5123, run this from the repository root.
+
+```powershell
+./godot-client/join-native.ps1 -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5123 -ShadowLights 4 -Run alloy-live-check
+```
+
+Omit `-AlloyLiveCheck` for manual play. Omit both Alloy switches for the normal Godot renderer. The live check requires a secondary display. It uses the normal browser, installed wizard and disconnect controls. The session backend passes the active area's tile IDs, SET models, elevations and orientations to Alloy's tile grid. It supplies the current camera every frame. The viewport stays opaque in menus and only reveals the Vulkan surface after the first successful present. Failures stop the Alloy run.
+
+The terrain check on display 2 at 1280×800 joined twice, placed all 100 tiles and loaded 11 textures on each visit, turned the camera about 21° and retired both scenes. The client-only screen capture showed the HUD over the landscape and a black gap along one riverbank. The live reports under `godot-client/reports` include the frame, draw, retirement and Vulkan counters. Keep the native sources unchanged during a check.
+
+Server-authorized object creation and removal, area changes, equipment, animation, lighting, shadows, targeting and walking still need work. The launcher's shadow setting alone cannot prove active Alloy shadow maps. Compare matched Godot and Alloy frames only with equivalent visible content, quality and four active point-light shadows. The terrain check provides no game performance result.

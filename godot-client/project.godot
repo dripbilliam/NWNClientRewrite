@@ -27,6 +27,7 @@ buses/default_bus_layout="res://default_bus_layout.tres"
 window/size/viewport_width=1424
 window/size/viewport_height=921
 window/size/no_focus=true
+window/per_pixel_transparency/allowed=true
 window/vsync/vsync_mode=0
 
 [rendering]

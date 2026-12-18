@@ -10,12 +10,14 @@ internal static unsafe partial class TexRegistry
     // One installed KEY, synchronously on the Vulkan thread, before the first
     // recipe fold. Keep the preload references until the scene has its own.
     private static readonly List<TexId> InstalledRefs = new();
+    private static readonly HashSet<string> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
+    internal static int InstalledCount => InstalledRefs.Count;
 
     internal static int LoadInstalled(KeyBif resources, ModelDef model)
     {
         if (AlloyDevice.VulkanMade == null || VkTextures.Device(_log) == null)
             throw new InvalidOperationException(VkTextures.Absent(_log));
-        if (InstalledRefs.Count != 0 || InFlight != 0)
+        if (InFlight != 0)
             throw new InvalidOperationException("Installed textures require a fresh, idle scene.");
 
         var names = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -35,12 +37,21 @@ internal static unsafe partial class TexRegistry
         names.TryAdd("solid_noise", false);
         try
         {
+            var pending = new List<(string Name, TexId Id)>();
             foreach (var (name, cuts) in names)
             {
+                if (!InstalledNames.Add(name)) continue;
                 TexId id = Alloc(name, TexKind.Auto, 0, out bool offer);
                 if (id.IsNull) throw new InvalidOperationException($"Cannot allocate Alloy texture {name}.");
                 InstalledRefs.Add(id);
                 if (offer) UploadInstalled(resources, name.ToLowerInvariant(), id, cuts);
+                pending.Add((name, id));
+            }
+            // Alloc can reuse an idle image whose old bindless handle retired
+            // on area exit. Alloy remints those handles at its Vulkan drain.
+            if (pending.Count > 0) Drain();
+            foreach (var (name, id) in pending)
+            {
                 if (!TryResident(id, out uint image, out ulong handle) || handle == 0 || !VkTextures.Resident(image))
                     throw new InvalidOperationException($"Alloy texture {name} did not reach Vulkan.");
                 _log?.Info($"Installed texture {name} resident as image {image}.");
@@ -54,6 +65,7 @@ internal static unsafe partial class TexRegistry
     {
         foreach (TexId id in InstalledRefs) Release(id);
         InstalledRefs.Clear();
+        InstalledNames.Clear();
     }
 
     private static void UploadInstalled(KeyBif resources, string name, TexId id, bool cuts)

@@ -1,0 +1,229 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.MdlCheck;
+using CX.Rhi;
+
+namespace NWNAnalog.AlloyHost;
+
+// Called on the game's main thread. Only the client's own lifecycle and raw
+// game data cross the ABI. The live renderer and its SceneDb stay in process.
+public static unsafe class LiveClient
+{
+    private static int _owner;
+    private static nint _ui;
+    private static string _error = "";
+    private static StreamWriter? _file;
+    private static ExtenderLog? _log;
+    private static KeyBif? _resources;
+    private static LiveArea? _area;
+    private static VkBackend? _vk;
+    private static CommandList? _commands;
+    private static SecondaryWindow? _window;
+    private static int _width, _height, _frames, _retired;
+    private static long _areaStart;
+
+    private static int Fail(Exception error)
+    {
+        _error = error.ToString();
+        try { _file?.WriteLine(_error); } catch { }
+        return 1;
+    }
+
+    private static void RequireOwner()
+    {
+        if (_owner != Environment.CurrentManagedThreadId || _vk == null)
+            throw new InvalidOperationException("Alloy is not running on its owner thread.");
+    }
+
+    private static string Text(byte* value) => Marshal.PtrToStringUTF8((nint)value)
+        ?? throw new ArgumentNullException(nameof(value));
+
+    private static int Write(byte* dst, int capacity, string text)
+    {
+        if (dst == null || capacity <= 0) return 0;
+        var buffer = new Span<byte>(dst, capacity);
+        Encoding.UTF8.GetEncoder().Convert(text.AsSpan(), buffer[..^1], true, out _, out int count, out _);
+        buffer[count] = 0;
+        return count;
+    }
+
+    [UnmanagedCallersOnly]
+    public static int LastError(byte* dst, int capacity) => Write(dst, capacity, _error);
+
+    [UnmanagedCallersOnly]
+    public static int Stats(byte* dst, int capacity)
+    {
+        try
+        {
+            var area = _area;
+            return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
+                presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
+                draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                textures = TexRegistry.InstalledCount, width = _width, height = _height
+            }));
+        }
+        catch (Exception error) { Fail(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Start(byte* keyPath, long hwnd)
+    {
+        try
+        {
+            if (_owner != 0 || hwnd == 0) throw new InvalidOperationException("The client needs one live game window.");
+            _owner = Environment.CurrentManagedThreadId;
+            _ui = (nint)hwnd;
+            Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
+            var logs = Program.ConfigureDirectories();
+            _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
+                { AutoFlush = true };
+            _log = new ExtenderLog { Tap = _file.WriteLine };
+            _resources = new KeyBif(Text(keyPath));
+            _vk = AlloyRenderer.StartHost(_log);
+            _commands = new CommandList("NWNAnalog live world", 4 << 20, _log);
+            MtrDef.Bytes = name =>
+            {
+                var resources = _resources ?? throw new InvalidOperationException("No game resources available.");
+                lock (resources) return resources.Read(name.ToLowerInvariant(), MtrFeed.MtrResType);
+            };
+            MdlParser.MaterialHint = static name => MtrDef.Resolve(name)?.RenderHint ?? 0;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int BeginArea(int generation, int width, int height, double transition)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
+            _areaStart = _vk!.Presents;
+            _frames = 0;
+            _area = new LiveArea(_resources!, generation, width, height, transition);
+            _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Tile(int index, byte* resref, int elevation, int orientation)
+    {
+        try
+        {
+            RequireOwner();
+            if (_area == null) throw new InvalidOperationException("No area for this tile.");
+            _area.Tile(index, Text(resref), elevation, orientation);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Draw(int width, int height, double x, double y, double z,
+                           double tx, double ty, double tz, double fovy)
+    {
+        try
+        {
+            RequireOwner();
+            var area = _area;
+            if (area == null || !area.Ready) throw new InvalidOperationException("The current area is incomplete.");
+            var vk = _vk!;
+            if (_window == null)
+            {
+                _window = new SecondaryWindow(width, height);
+                _window.AttachBelow(vk, _ui);
+            }
+            else _window.PlaceBelow(width, height, false);
+            if (width != _width || height != _height)
+            {
+                if (!vk.Resize(width, height)) throw new InvalidOperationException("Alloy rejected the client viewport.");
+                _width = width;
+                _height = height;
+            }
+            area.SetCamera(new Vector3((float)x, (float)y, (float)z),
+                           new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
+            var target = vk.Screen();
+            if (target.IsNull || !vk.AcquiredHostImage)
+                throw new InvalidOperationException("Could not acquire the client Vulkan image.");
+            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!);
+            long previous = vk.Presents;
+            if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
+                throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
+            PostChain.Painted();
+            FramePump.OnFrame();
+            _window.PlaceBelow(width, height, true);
+            if (++_frames == 1)
+                _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    private static void ReleaseArea()
+    {
+        _window?.Hide();
+        if (_area == null) return;
+        try { _area.Dispose(); }
+        finally
+        {
+            _area = null;
+            TexRegistry.ReleaseInstalled();
+            TexRegistry.Drain();
+            // The extender's GameGate does not own this client. A live area
+            // keeps its lightmap pages until the session actually retires it.
+            LightmapBake.ReleaseIdle();
+            MtrDef.Forget();
+            ++_retired;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Retire()
+    {
+        try { RequireOwner(); ReleaseArea(); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int Shutdown()
+    {
+        try
+        {
+            if (_owner == 0) return 0;
+            if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
+            try { ReleaseArea(); }
+            finally
+            {
+                try { _window?.Dispose(); }
+                finally
+                {
+                    AlloyDevice.Forget();
+                    MdlParser.MaterialHint = null;
+                    MtrDef.Bytes = null;
+                    _resources?.Dispose();
+                    _file?.Dispose();
+                    _vk = null;
+                    _window = null;
+                    _commands = null;
+                    _resources = null;
+                    _file = null;
+                    _owner = 0;
+                }
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

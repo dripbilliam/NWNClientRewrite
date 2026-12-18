@@ -1130,6 +1130,7 @@ func _configure_native_scene_visibility() -> void:
 	})
 
 func native_scene_retiring(owner: Node3D) -> void:
+	if is_instance_valid(_alloy_renderer): _alloy_renderer.retire(owner)
 	if is_instance_valid(environment) and environment.lighting_world != null and environment.lighting_world.get_ref() == owner:
 		environment.set_weather_surfaces_enabled(false)
 		close_atmosphere()
@@ -2114,6 +2115,12 @@ func run() -> void:
 		else: server_browser.open(true,true))
 	character_lobby.creation_requested.connect(request_creation)
 	server_browser.closed.connect(server_browser_closed)
+	if OS.get_cmdline_user_args().has("--alloy-live-check"):
+		var live_check := load("res://tools/alloy/live_check.gd") as GDScript
+		if not is_instance_valid(_alloy_renderer) or live_check == null or not live_check.can_instantiate():
+			fail("Alloy live check could not start")
+			return
+		root.add_child(live_check.new())
 	if OS.get_cmdline_user_args().has("--dense-renderer-check"):
 		var check := load("res://tools/custom-renderer/live_check.gd") as GDScript
 		if check == null or not check.can_instantiate():

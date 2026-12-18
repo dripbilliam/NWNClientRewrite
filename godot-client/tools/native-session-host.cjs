@@ -102,6 +102,18 @@ const privateNuiLayoutRecovery=nuiInboundNumbers.enabled({requested:process.env.
 const localOnly=process.argv.includes('--local-only');
 // Keep the regular gameplay policy. The host reserves *-check for isolated fixtures.
 const denseRendererTrial=process.argv.includes('--dense-renderer-trial');
+const alloyRenderer=process.argv.includes('--alloy-renderer');
+const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+if(alloyRenderer&&(headless||denseRendererTrial||process.argv.includes('--custom-renderer')))
+ throw Error('Alloy requires a graphical client without the custom renderer or Dense renderer trial');
+if(alloyLiveTrial){
+ const endpoint='--server=127.0.0.1:5123';
+ const allowed=new Set(['--alloy-live-trial','--alloy-renderer','--local-only',endpoint,
+  '--detailed-profiling=on','--detailed-profiling=off','--detailed-profiling=saved']);
+ const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*)|native-shadow-lights=[0-4])$/.test(value));
+ if(!alloyRenderer||!localOnly||!process.argv.includes(endpoint)||nativeScreen===undefined||incompatible||portableData||!performanceOptions.policy.normalGameplay)
+  throw Error('Alloy live check requires ordinary graphical --alloy-renderer --local-only --server=127.0.0.1:5123 with a secondary display');
+}
 if(denseRendererTrial){
  const endpoint='--server=127.0.0.1:5123';
  const allowed=new Set(['--dense-renderer-trial','--custom-renderer','--local-only',endpoint,
@@ -392,6 +404,29 @@ async function finish(reason){
  }
  try{
   const value=JSON.parse(await fs.readFile(nativeReport,'utf8'));report.native={success:value.success,workersRemaining:value.workers_remaining,world:value.world,nativeCatalog:value.native_catalog,gameplayUi:value.gameplay_ui,runtimeFeatures:value.runtime_features};
+  if(alloyRenderer){
+   report.alloyRenderer=value.alloy_renderer===true;
+   if(!report.alloyRenderer||value.custom_renderer===true){
+    report.success=false;report.failure??='Requested Alloy renderer was not active';
+   }
+  }
+  if(alloyLiveTrial){
+   report.alloyLiveCheck=value.alloy_live_check??null;
+   const check=report.alloyLiveCheck,visits=check?.visits,last=check?.final;
+   // Each camera pass runs for at least 120 frames. The next visit starts
+   // after the last world's retirement, even when its generation is reused.
+   const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&
+    ['connection','generation','area_id','tiles','width','height','draws','frames'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
+    visit.frames>=120&&visit.presents===visit.frames&&Number.isFinite(visit.camera_degrees)&&
+    visit.camera_degrees>=0.025*180/Math.PI&&visit.camera_degrees<=180;
+   const complete=check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+    Array.isArray(visits)&&visits.length===2&&visits.every(rendered)&&visits[0].connection!==visits[1].connection&&
+    last?.retired===visits.length&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.faults===0;
+   if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
+      value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
+    report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';
+   }
+  }
   if(denseRendererTrial){
    // A normal close from the menu can succeed without completing the trial.
    const check=value.dense_renderer_check??null,visits=check?.visits,custom=process.argv.includes('--custom-renderer');
@@ -751,7 +786,7 @@ async function finish(reason){
   }))throw Error('Invalid or unavailable native SQLite trace configuration');
  };
  // The renderer trial is scoped to the selected DensePerf loopback server.
- if(scriptFloatingOwned||denseRendererTrial)policy.allowed.delete('127.0.0.1:5121');
+ if(scriptFloatingOwned||denseRendererTrial||alloyLiveTrial)policy.allowed.delete('127.0.0.1:5121');
  if(directHandoffCheck){policy.allowed.clear();for(const target of directHandoffFixture.servers)policy.allowed.add(target.host+':'+target.port);}
  const vault=new NetworkCharacterVault(path.join(startup.settingsDirectory,'network-characters')),localCatalog=new Map();
  const sourceDescriptor=current=>{
@@ -1721,6 +1756,8 @@ async function finish(reason){
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
  if(process.argv.includes('--custom-renderer'))nativeArgs.push('--custom-renderer');
  if(denseRendererTrial)nativeArgs.push('--dense-renderer-check');
+ if(alloyRenderer)nativeArgs.push('--alloy-renderer');
+ if(alloyLiveTrial)nativeArgs.push('--alloy-live-check');
  nativeArgs.push(...loadingPipeline.arguments);
  report.nativeLoadingArguments=[...loadingPipeline.arguments];
  report.nativeLighting=renderConfiguration.summary.lighting;
@@ -1730,7 +1767,7 @@ async function finish(reason){
  if(renderConfiguration.summary.gamma!==undefined)report.nativeGamma=renderConfiguration.summary.gamma;
  if(menuExitCheck)nativeArgs.push('--menu-exit-check=true');
  if(!headless&&nativeScreen!==undefined)nativeArgs.unshift('--screen',nativeScreen);
- if(localCheck||menuCheck||denseRendererTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
+ if(localCheck||menuCheck||denseRendererTrial||alloyLiveTrial)nativeArgs.push('--lobby-preferences='+path.join(project,'reports',run+'.lobby.cfg'));
  if(localCheck&&!directHandoffCheck)nativeArgs.push('--local-ui-check=true');
  if(directHandoffCheck)nativeArgs.push('--direct-handoff-check=true','--direct-handoff-progress=true');
  if(actionCheck)nativeArgs.push('--preview-check-key='+checkedCharacterKey);

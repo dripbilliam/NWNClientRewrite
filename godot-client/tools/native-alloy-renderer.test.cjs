@@ -1,0 +1,116 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {runInNewContext}=require('node:vm');
+const {validateHostOptions,resolvePerformanceOptions}=require('./native-client-flags.cjs');
+
+const host=fs.readFileSync(path.join(__dirname,'native-session-host.cjs'),'utf8');
+const join=fs.readFileSync(path.join(__dirname,'../join-native.ps1'),'utf8');
+const normal=['--local-only','--server=127.0.0.1:5123','--native-screen=1','--run=alloy-smoke'];
+const trial=[...normal,'--alloy-renderer','--alloy-live-trial'];
+
+// Exercise just the real option guards and forwarding without launching a client.
+function forwarded(argv,portableData=null){
+ validateHostOptions(argv);
+ const guard=host.match(/const localOnly=process\.argv\.includes\('--local-only'\);[\s\S]*?if\(denseRendererTrial\)\{[\s\S]*?\n\}/);
+ const forward=host.match(/if\(alloyRenderer\)nativeArgs\.push\('--alloy-renderer'\);\s*if\(alloyLiveTrial\)nativeArgs\.push\('--alloy-live-check'\);/);
+ const separator=host.indexOf("'res://native_session_world.gd']:[]),'--'");
+ assert.ok(guard&&forward&&separator>=0&&forward.index>separator&&forward.index<host.indexOf('launchArgs=nativeArgs'));
+ const nativeArgs=[];
+ runInNewContext(guard[0]+'\n'+forward[0],{
+  process:{argv:['node','host',...argv]},portableData,performanceOptions:resolvePerformanceOptions(argv),
+  nativeScreen:argv.find(v=>v.startsWith('--native-screen='))?.split('=')[1],
+  headless:argv.includes('--native-headless'),nativeArgs
+ });
+ return nativeArgs;
+}
+
+test('Alloy builds only on request and the smoke test uses the owned secondary-screen route',()=>{
+ assert.match(join,/\[switch\]\$AlloyRenderer\b/);
+ assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
+ assert.match(join,/if\(\$AlloyRenderer\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
+ assert.match(join,/if\(\$DenseRendererCheck -or \$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
+ assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*if\(\$nativeSecondaryScreen -lt 0\)\{throw [^\n]+\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
+ assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
+ assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)nativeArgs\.push\('--lobby-preferences='/);
+});
+
+test('Alloy and its live check preserve the normal runtime and remain opt-in',()=>{
+ assert.deepEqual(forwarded(normal),[]);
+ assert.deepEqual(forwarded(['--alloy-renderer']),['--alloy-renderer']);
+ assert.deepEqual(forwarded(trial),['--alloy-renderer','--alloy-live-check']);
+ assert.deepEqual(forwarded([...trial,'--native-shadow-lights=4','--detailed-profiling=on']),forwarded(trial));
+ assert.deepEqual(resolvePerformanceOptions(trial),resolvePerformanceOptions(normal));
+ for(const option of ['--alloy-renderer','--alloy-live-trial']){
+  assert.throws(()=>forwarded([...trial,option]),/Repeated/);
+  assert.throws(()=>forwarded([option+'=true']),/bare switch/);
+ }
+ assert.throws(()=>forwarded([...normal,'--alloy-live-check']),/Unknown/);
+});
+
+test('Alloy refuses mixed renderers and headless, and its smoke check is loopback-only',()=>{
+ for(const option of ['--custom-renderer','--native-headless','--dense-renderer-trial'])
+  assert.throws(()=>forwarded(['--alloy-renderer',option]),/Alloy requires/);
+ for(const required of [...normal.slice(0,3),'--alloy-renderer'])
+  assert.throws(()=>forwarded(trial.filter(arg=>arg!==required)),/Alloy live check/);
+ for(const endpoint of ['127.0.0.1:5121','127.0.0.1:5133','example.org:5123'])
+  assert.throws(()=>forwarded(trial.map(arg=>arg.startsWith('--server=')?'--server='+endpoint:arg)),/Alloy live check/);
+ for(const option of ['--local-check','--menu-check','--public-servers','--record-loading','--action-check','--native-debugger'])
+  assert.throws(()=>forwarded([...trial,option]),/Alloy live check/);
+ assert.throws(()=>forwarded(trial,'portable'),/Alloy live check/);
+});
+
+function completeCheck(){
+ const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
+  width:1280,height:800,tiles:64,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+ return {success:true,step:'disconnected',screen:1,visits:[visit(1,243,0),visit(3,368,1)],
+  final:{retired:2,generation:-1,tiles:0,textures:0,faults:0}};
+}
+
+function receipt(overrides={},active=true,hostState={}){
+ const finish=host.slice(host.indexOf('async function finish('));
+ const check=finish.match(/  if\(alloyRenderer\)\{[\s\S]*?\n  \}\s*if\(alloyLiveTrial\)\{[\s\S]*?\n  \}/);
+ assert.ok(check);
+ const report={success:true,nativeExit:0,...hostState};
+ const value={success:true,alloy_renderer:true,alloy_live_check:completeCheck(),clean_exit:true,
+  workers_remaining:0,protocol_finish_ack:true,...overrides};
+ runInNewContext(check[0],{alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',report,value});
+ return report;
+}
+
+test('ordinary close cannot satisfy an Alloy smoke check, and Alloy cannot claim DensePerf success',()=>{
+ const passed=receipt();
+ assert.equal(passed.success,true);
+ assert.equal(passed.alloyLiveCheck.success,true);
+ assert.equal(passed.denseRendererCheck,undefined);
+ for(const fault of [{alloy_renderer:false},{custom_renderer:true},{alloy_live_check:null},{alloy_live_check:{success:1}},
+  {alloy_live_check:{success:false},dense_renderer_check:{success:true}},{success:false},{clean_exit:false},
+  {protocol_finish_ack:false},{workers_remaining:1},{failure:'draw failed'}])
+  assert.equal(receipt(fault).success,false);
+ for(const fault of [{nativeExit:1},{forcedNativeStop:true}])assert.equal(receipt({},true,fault).success,false);
+ assert.equal(receipt({alloy_live_check:null},false).success,true);
+ assert.equal(receipt({alloy_renderer:false},false).success,false);
+});
+
+test('Alloy needs two independently presented visits on the requested screen and complete area retirement',()=>{
+ const {visits,final}=completeCheck();
+ const accepted=state=>receipt({alloy_live_check:{...completeCheck(),...state}}).success;
+ for(const invalid of [{step:'enter world'},{screen:2},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
+  {visits:[...visits,visits[1]]},{visits:[null,visits[1]]},{visits:[visits[0],{...visits[1],connection:visits[0].connection}]},
+  {final:null}])assert.equal(accepted(invalid),false);
+ for(const fault of [{retired:1},{generation:1},{tiles:1},{textures:1},{faults:1}])
+  assert.equal(accepted({final:{...final,...fault}}),false);
+});
+
+test('both Alloy visits need camera movement, active area, visible draws and fault-free presents',()=>{
+ for(const index of [0,1]){
+  for(const fault of [{connection:0},{area_id:null},{generation:-1},{retired:1-index},{tiles:0},{height:0},{width:0},
+   {draws:0},{draws:1.5},{frames:1,presents:1},{presents:0},{presents:127},{camera_degrees:1},
+   {camera_degrees:181},{camera_degrees:NaN},{faults:1},{skipped:1}]){
+   const check=completeCheck();
+   Object.assign(check.visits[index],fault);
+   assert.equal(receipt({alloy_live_check:check}).success,false,`visit ${index} ${JSON.stringify(fault)}`);
+  }
+ }
+});
