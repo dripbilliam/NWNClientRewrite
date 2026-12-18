@@ -57,3 +57,32 @@ Each timing column below is the median of three runs, in milliseconds. Depth pas
 | Cached | 0 | 0.776 | 1.337 | 2.282 | 0.787 | 1.561 | 2.228 |
 
 Caching saved about 0.15 ms on average during the orbit in this preview. The high percentiles varied across runs. This comparison isolates redraws within the custom renderer. It gives no speedup estimate against the Godot client.
+
+## Godot client terrain comparison
+
+Use the client as a control when both paths can render the same scene. Start with shadows off. Compare captured images as well as frame times. Keep the resolution, display, camera, assets and included effects the same. Collect the controls together because absolute frame times vary between sessions.
+
+```powershell
+$preview = '.\godot-client\tools\custom-renderer\run.ps1'
+$area = @('--module=Z:/FullDecomp/NwnRootInstall/data/nwm/Chapter1.nwm', '--area=graveyard')
+& $preview -Options ($area + @('--client', '--check', '--png=client.png'))
+& $preview -Options ($area + @('--check', '--png=custom.png'))
+foreach ($mode in @('client','grouped','grouped','client','client','grouped')) {
+    & $preview -Options ($area + @("--bench=$mode"))
+}
+```
+
+The client control uses the game's `AreaStream` and native materials in Forward+, with the tile order and terrain batching settings from `live_world.gd`. It disables tile lights and uses one unshadowed directional light and ambient illumination. The custom path uses simplified vertex lighting with the same sun direction. Both load the original module locally. The control excludes the rest of the live world, including simulation, point lights, creatures and placeables. The PNG paths above are relative to the Godot project directory.
+
+Both paths share the projection, the 960×720 viewport and the timing loop. The client check verifies tile publication, visible mesh surface and triangle counts against the custom input, and projection of the terrain bounds at two angles. Each path must restore its own original image after the camera turn.
+
+On December 18, 2026 the graveyard had 64 tiles, 1,062 placed surfaces and 17,603 triangles on both paths. Maximum projection difference was 0.000098 pixel. The table gives the median of each statistic in milliseconds across three runs per path, in the order above, on the secondary display.
+
+| Terrain path | Idle mean | p95 | p99 | Orbit mean | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Godot client | 1.734 | 3.055 | 3.361 | 1.702 | 3.195 | 3.522 |
+| Custom grouped | 1.467 | 2.870 | 2.971 | 1.479 | 2.828 | 3.070 |
+
+The custom orbit mean was 0.223 ms lower. Orbit means ranged from 1.690 to 1.724 ms for the client and 1.380 to 1.621 ms for the custom renderer. Neither path reproduced a consistent movement penalty. The materials and lighting still differ, and these timings cover terrain only.
+
+The first comparison revealed dark outlines around the custom foliage. The fragment shader now sets the output alpha of surviving cutout pixels to one, keeping partial alpha for blended surfaces. Comparing the first unshadowed frame before and after this change, 10,114 of 10,130 changed pixels came closer to the client. Mean absolute RGB error on those changed pixels fell from 22.84 to 10.16 per channel on a 0–255 scale. The table uses fresh timings after the correction. The sun checks also passed again.

@@ -4,6 +4,7 @@ extends SceneTree
 ## --area=dense_a [--module=...] loads all tile placements instead. Drag to orbit.
 ## --check compares grouped and individual draws. --png=... saves the first frame.
 ## --bench=grouped or --bench=individual follows the checks with two timed views.
+## --client or --bench=client uses the gameplay client's unshadowed AreaStream.
 ## --sun=cached keeps terrain depth across camera changes. --sun=redraw is the control.
 const Catalog = preload("res://systems/native_data/resource_catalog.gd")
 const AreaDefinition = preload("res://systems/native_data/area_definition.gd")
@@ -11,6 +12,7 @@ const Assets = preload("res://systems/native_data/asset_service.gd")
 const Pool = preload("res://systems/native_render/resource_pool.gd")
 const Geometry = preload("res://tools/custom-renderer/tile_geometry.gd")
 const TerrainSun = preload("res://tools/custom-renderer/terrain_sun.gd")
+const ClientTerrain = preload("res://tools/custom-renderer/client_terrain.gd")
 const SIZE := Vector2i(960, 720)
 const CLEAR := Color(0.025, 0.04, 0.075, 1.0)
 const VERTEX := """#version 450
@@ -78,7 +80,9 @@ void main() {
     float visible = texture(sun_depth, vec3(shadow_coord.xy,shadow_coord.z-bias));
     lighting = mix(shade,0.54,shadow_strength*(1.0-visible));
 #endif
-    color = vec4(texel.rgb * lighting, texel.a * opacity);
+    // A cutout that passed the discard covers the full pixel. Only source
+    // blended surfaces need to contribute partial alpha.
+    color = vec4(texel.rgb * lighting, opacity < 0.0 ? 1.0 : texel.a * opacity);
 }
 """
 
@@ -106,6 +110,7 @@ var batches: Array[Dictionary] = []
 var sun: TerrainSun
 var sun_angle := 0.0
 var redraw_sun := false
+var client: ClientTerrain
 
 func _initialize() -> void:
 	_load_tile.call_deferred()
@@ -123,7 +128,13 @@ func _load_tile() -> void:
 		_:
 			_fail("Expected --sun=off, --sun=cached or --sun=redraw")
 			return
-	root.title = "NWNAnalog • " + str(options.get("area", tile))
+	if options.has("client") or options.get("bench") == "client":
+		if not options.has("area") or sun != null or options.get("bench", "client") != "client":
+			_fail("Client comparison needs --area, shadows off and optionally --bench=client")
+			return
+		client = ClientTerrain.new()
+		root.add_child(client)
+	root.title = ("Client • " if client != null else "Custom • ") + str(options.get("area", tile))
 	root.size = SIZE
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	screen.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -208,7 +219,31 @@ func _prepared(id: int, bundle: Dictionary) -> void:
 		return
 	print("%d placements • %d unique models • %d triangles • %d textures • %d individual / %d grouped surface draws" % [
 		placed, models.size(), triangles, textures.size(), individual, grouped])
-	RenderingServer.call_on_render_thread(_draw_tile)
+	if client == null:
+		RenderingServer.call_on_render_thread(_draw_tile)
+	else:
+		_start_client.call_deferred(individual, triangles)
+
+func _start_client(expected_surfaces: int, expected_triangles: int) -> void:
+	var error := await client.load_terrain(catalog, options.area, pool, tile_count, CLEAR, TerrainSun.INITIAL_DIRECTION)
+	if not error.is_empty():
+		_fail(error)
+		return
+	if client.surfaces != expected_surfaces or client.triangles != expected_triangles:
+		if options.has("bench") or options.has("check"):
+			_fail("Client and custom terrain geometry counts differ")
+			return
+		push_warning("Client and custom terrain geometry counts differ")
+	var max_error := 0.0
+	for angle in [0.7, 0.0]:
+		var rows := _camera(angle)
+		client.set_view(rows, world_bounds.get_center())
+		max_error = maxf(max_error, client.projection_error(rows, world_bounds, SIZE))
+	if not is_finite(max_error) or max_error > 0.01:
+		_fail("Camera mismatch of %f pixels" % max_error)
+		return
+	print("Client OK • %d tiles • maximum camera error %.6f px" % [tile_count, max_error])
+	_present(RID())
 
 func _own(handle: RID) -> RID:
 	if handle.is_valid():
@@ -409,7 +444,7 @@ func _render(camera: PackedByteArray, grouped: bool = true, refresh := false, st
 					continue
 				rd.draw_list_bind_uniform_set(draw, bindings[surface.bitmap], 0)
 				rd.draw_list_bind_index_array(draw, batch.ranges[i])
-				camera.encode_float(48, surface.opacity)
+				camera.encode_float(48, surface.opacity if blended else -1.0)
 				for first in (1 if grouped else batch.count):
 					camera.encode_float(52, first)
 					rd.draw_list_set_push_constant(draw, camera, camera.size())
@@ -427,30 +462,37 @@ func _orbit(event: InputEvent) -> void:
 		zoom = clampf(zoom * (1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15), 0.5, 8.0)
 	else:
 		return
-	RenderingServer.call_on_render_thread(_render.bind(_camera(yaw)))
+	_draw_view(yaw, true)
 
 func _set_sun(angle: float) -> void:
 	var direction := TerrainSun.INITIAL_DIRECTION.rotated(Vector3.UP, angle)
 	RenderingServer.call_on_render_thread(sun.set_light.bind(world_bounds, direction))
 
+func _draw_view(angle: float, grouped: bool, refresh := false, strength := 1.0) -> void:
+	if client != null:
+		client.set_view(_camera(angle), world_bounds.get_center())
+	else:
+		RenderingServer.call_on_render_thread(_render.bind(_camera(angle), grouped, refresh, strength))
+
 func _capture(angle: float, grouped: bool, refresh := false, strength := 1.0) -> Image:
-	RenderingServer.call_on_render_thread(_render.bind(_camera(angle), grouped, refresh, strength))
+	_draw_view(angle, grouped, refresh, strength)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
 
 func _present(color: RID) -> void:
-	var output := Texture2DRD.new()
-	output.texture_rd_rid = color
-	screen.texture = output
+	if client == null:
+		var output := Texture2DRD.new()
+		output.texture_rd_rid = color
+		screen.texture = output
 	if not options.has("check") and not options.has("bench"):
 		screen.gui_input.connect(_orbit)
 		return
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
-	if image == null or image.is_empty():
-		_fail("No viewport image")
+	if image == null or image.is_empty() or image.get_size() != SIZE:
+		_fail("Missing viewport image or wrong resolution")
 		return
 	if options.has("png") and image.save_png(options.png) != OK:
 		_fail("Could not save preview")
@@ -469,18 +511,20 @@ func _present(color: RID) -> void:
 		_fail("Insufficient tile coverage or texture variation")
 		return
 	var original := image.get_data()
-	var reference := await _capture(0.0, false)
-	if reference == null or reference.get_data() != original:
-		_fail("Instanced and individual frames differ")
-		return
+	if client == null:
+		var reference := await _capture(0.0, false)
+		if reference == null or reference.get_data() != original:
+			_fail("Instanced and individual frames differ")
+			return
 	var turned := await _capture(0.7, true)
 	if turned == null or turned.is_empty() or turned.get_data() == original:
 		_fail("Camera turn failed to change the frame")
 		return
-	var turned_reference := await _capture(0.7, false)
-	if turned_reference == null or turned_reference.get_data() != turned.get_data():
-		_fail("Turned view differs between draw modes")
-		return
+	if client == null:
+		var turned_reference := await _capture(0.7, false)
+		if turned_reference == null or turned_reference.get_data() != turned.get_data():
+			_fail("Turned view differs between draw modes")
+			return
 	var restored := await _capture(0.0, true)
 	if restored == null or restored.get_data() != original:
 		_fail("Camera return did not restore the original frame")
@@ -520,8 +564,8 @@ func _present(color: RID) -> void:
 			caster_count, camera_passes])
 	print("Tile OK • %d sampled pixels • %d distinct colors • both views and return matched" % [drawn, colors.size()])
 	if options.has("bench"):
-		if options.bench not in ["individual", "grouped"]:
-			_fail("Expected --bench=individual or --bench=grouped")
+		if options.bench not in ["individual", "grouped", "client"]:
+			_fail("Expected --bench=individual, --bench=grouped or --bench=client")
 			return
 		await _benchmark(options.bench == "grouped")
 		return
@@ -539,7 +583,7 @@ func _benchmark(grouped: bool) -> void:
 		var previous := Time.get_ticks_usec()
 		for frame in range(-WARMUP, COUNT):
 			var angle := TAU * frame / COUNT if phase == "orbit" else 0.0
-			RenderingServer.call_on_render_thread(_render.bind(_camera(angle), grouped))
+			_draw_view(angle, grouped)
 			await RenderingServer.frame_post_draw
 			var now := Time.get_ticks_usec()
 			if frame >= 0:
@@ -557,7 +601,7 @@ func _benchmark(grouped: bool) -> void:
 		return
 	print("TERRAIN_BENCH ", JSON.stringify({"mode": options.bench, "name":options.get("area", tile),
 		"sun":options.get("sun","off"), "sun_passes_with_warmup":redraws,
-		"tiles":tile_count, "models":batches.size(), "window":[root.size.x, root.size.y],
+		"tiles":tile_count, "models":models.size(), "window":[root.size.x, root.size.y],
 		"warmup": WARMUP, "samples": COUNT, "frame_post_draw_ms": results}))
 	quit()
 
