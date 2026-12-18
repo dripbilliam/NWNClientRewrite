@@ -61,6 +61,12 @@ At `e252462` each point light keeps six projection matrices. Slot acquisition, m
 
 Commit `535bc09` follows the per-owner cast updates in Alloy's `Scene/AlloyRenderer.Casters.cs` and `Pass/CasterPass.List.cs`. A fade replaces only the command lists for the affected owners, including an empty list when the last part stops casting. A new layout, changed texture binding or changed solid pass invalidates the corresponding cached commands. The fixture changes the middle member of an instanced draw through blended, cutout and opaque modes and checks both neighbors against full reconstruction.
 
+## December 18 scene reflection sampling
+
+Ordinary unmapped native surfaces use the area texture or cubemap. For flat maps, quality 1 interpolates the projected texture coordinates of the vertices. Quality 2 uses the corrected fragment normal. The roughness term biases the footprint chosen by the sampler. Scene maps inherit the spatial shader's repeat policy and the active area and viewport's anisotropic filter settings. A filter change with the same texture IDs replaces the sampler and descriptor.
+
+The previous fixed LOD returned blue from a lower mip of a magnified red texture. Both area fixtures now return red at qualities 1 and 2, including after switching the area filter on and off at 4×. A second surface has opposing normal Z components and a red gradient map. Its red channel follows the distinct vertex and fragment coordinates, with a tolerance of 0.012 per channel. These checks compare GPU pixels with calculated values. Three full custom visits (`3466b9b9ce1d49a18ea0b6ec89314899`, `a07477dd21914dc7988cf7214f13f1d9`, `6c79f93d8c3e4aa897bcd56139d97fee`) completed with the flat area environment and 16× anisotropy at the initial capture. Direct image equivalence, the visual effect of filtering on oblique geometry, mapped normals and named reflection textures still need comparison with Godot.
+
 ## December 18 area map and live comparison
 
 With the renderer at `553e248` both clients completed the ground click, camera turn, walk while turning, hover, Tab, Examine, area transfer, disconnect, rejoin and final shutdown in all six runs. The HUD map check opens the real control and verifies a fresh view in each state. Each first area showed 15 explored tiles, the destination showed nine, and rejoining showed nine. The first pair's screenshots show the player marker over the explored terrain at zoom 16 in all three states. Each desktop owns its view counter. Pins, zoom controls and other map layouts remain untested.

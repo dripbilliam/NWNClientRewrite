@@ -7,6 +7,7 @@ const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
 const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
 const PropLayout = preload("res://tools/custom-renderer/admitted_props.gd")
 const Palette = preload("res://systems/native_render/native_light_palette.gd")
+const Anisotropy = preload("res://systems/native_render/native_texture_anisotropy.gd")
 const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
@@ -270,6 +271,8 @@ func _submit() -> void:
 	# Retain the exact pair used by this frame through render-thread submission.
 	frame.environment_map = Palette.environment_texture
 	frame.environment_cube = Palette.environment_cube
+	frame.environment_anisotropy = Anisotropy.LEVELS[root.anisotropic_filtering_level] if Palette.environment_anisotropic else 1
+	counts.environment_anisotropy = frame.environment_anisotropy
 	var environment_kind := 2 if Palette.environment_cube != Palette.empty_environment_cube else int(Palette.environment_texture != Palette.empty_environment)
 	counts.environment_kind = environment_kind
 	var p := eye.origin

@@ -7,7 +7,7 @@ const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 const Standard = preload("res://tools/custom-renderer/admitted_standard.gd")
-const TRANSFORM := """#version 450
+const TRANSFORM := """
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
@@ -52,7 +52,9 @@ void main() {
 """
 # Main camera matrices are already corrected for Vulkan and reverse Z.
 # The two lamp maps retain the original forward depth convention.
-const VERTEX := TRANSFORM + """
+const VERTEX := """#version 450
+layout(location=8) out vec2 vertex_environment_uv;
+""" + Standard.LIGHTING + TRANSFORM + """
     // Each instance has at least four rows, including a skin's variable
     // palette. Its floor(base / 4) therefore identifies a unique record.
     // Only the color pass supplies a response table after the pose rows.
@@ -63,6 +65,9 @@ const VERTEX := TRANSFORM + """
         ambient_response = rows[material];
         self_light = rows[material + 1u];
     }
+    vertex_environment_uv = vec2(0.0);
+    if (eye.w == 1.0 && self_light.w == 1.0)
+        vertex_environment_uv = environment_uv(n, world);
     // NativeLightPolicy.linear leaves nonpositive channels unchanged.
     diffuse_color = diffuse.rgb;
     if (ambient_response.w > 0.5) {
@@ -71,7 +76,7 @@ const VERTEX := TRANSFORM + """
     }
 }
 """
-const SHADOW_VERTEX := TRANSFORM + """
+const SHADOW_VERTEX := "#version 450\n" + TRANSFORM + """
     gl_Position.y = -gl_Position.y;
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
 }
@@ -86,21 +91,9 @@ layout(location=4) in vec3 world_normal;
 layout(location=5) in vec3 diffuse_color;
 layout(location=6) flat in vec4 ambient_response;
 layout(location=7) flat in vec4 self_light;
-struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
-layout(set=3,binding=0,std430) readonly buffer Lighting {
-    vec4 fog_color;
-    vec4 fog_range;
-    vec4 camera_depth;
-    vec4 eye;
-    vec4 camera_right;
-    vec4 camera_up;
-    vec4 ambient;
-    vec4 sun_color;
-    vec4 sun_count;
-    Lamp lamps[];
-};
+layout(location=8) in vec2 vertex_environment_uv;
 layout(location=0) out vec4 color;
-""" + Shadows.SAMPLE + Standard.SOURCE + """
+""" + Standard.LIGHTING + Shadows.SAMPLE + Standard.SOURCE + """
 vec3 illumination(Surface s, vec3 texel) {
     bool native_material = ambient_response.w > 0.5;
     vec3 indirect = native_material ? ambient_response.rgb : vec3(1.0);
@@ -245,8 +238,6 @@ func _initialize(size: Vector2i) -> String:
 	_rigid = _weight_binding(PackedByteArray())
 	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
-	if not _standard.setup(_rd, _own):
-		return "Cannot create environment sampler"
 	var glow_error := _highlight.setup(_rd, _framebuffer, _own)
 	if not glow_error.is_empty():
 		return glow_error
@@ -432,7 +423,7 @@ func _render(frame: Dictionary) -> String:
 			return "Mesh upload failed"
 	if not _shadows.solid.upload(frame.solid_uploads):
 		return "Rigid shadow geometry upload failed"
-	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube):
+	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube, frame.environment_anisotropy):
 		return "Cannot bind the active area environment"
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():

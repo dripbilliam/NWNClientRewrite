@@ -29,6 +29,7 @@ static func _standard(camera: Camera3D, light: Lighting, material: Native) -> St
 	# The ordinary native material changes shader in place. Near normal
 	# incidence its diffuse weight is 0.96 and a bright tint saturates the
 	# specular color. Red and blue isolate the two environment bindings.
+	var filtered := Palette.environment_anisotropic
 	var saved: Texture = Palette.environment_texture if Palette.environment_texture != Palette.empty_environment else null
 	if Palette.environment_cube != Palette.empty_environment_cube:
 		saved = Palette.environment_cube
@@ -62,7 +63,7 @@ static func _standard(camera: Camera3D, light: Lighting, material: Native) -> St
 			if c.r < 0.98 or c.b < 0.14 or c.b > 0.24 or absf(c.g - c.b) > 0.01:
 				error = "Missing direct highlight at quality %d, got %s" % [quality, c]
 				break
-	Palette.environment(saved)
+	Palette.environment(saved, filtered)
 	light.sun = false
 	material.standard_specular = false
 	material.ambient_color = Vector3.ZERO
@@ -73,6 +74,7 @@ static func _standard(camera: Camera3D, light: Lighting, material: Native) -> St
 # Zero texture alpha marks a highly reflective surface. Native opacity
 # still fades the whole instance. The other triangle must stay magenta.
 static func _mask(camera: Camera3D, renderer, material: Native) -> String:
+	var filtered := Palette.environment_anisotropic
 	var saved: Texture = Palette.environment_texture if Palette.environment_texture != Palette.empty_environment else null
 	if Palette.environment_cube != Palette.empty_environment_cube:
 		saved = Palette.environment_cube
@@ -121,12 +123,73 @@ static func _mask(camera: Camera3D, renderer, material: Native) -> String:
 		var response := pow(1.0 - lerpf(0.04, 0.98, 8.0 * weight), 1.0 / 2.2)
 		error = await _check(camera, "partial reflection", diffuse * response)
 		material.reflection_alpha = false
-	Palette.environment(saved)
+	Palette.environment(saved, filtered)
 	material.albedo_texture = null
 	material.standard_specular = false
 	material.ambient_color = Vector3.ZERO
 	material.emission_enabled = true
 	material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
+	return error
+
+# With an almost constant footprint the sampler should still use the red
+# base level. An absolute LOD of 2.75 or 4.25 would select blue instead.
+static func _sampling(camera: Camera3D, renderer, material: Native, part: MeshInstance3D, step: float) -> String:
+	var viewport := camera.get_viewport()
+	var level := viewport.anisotropic_filtering_level
+	var filtered := Palette.environment_anisotropic
+	var saved: Texture = Palette.environment_texture if Palette.environment_texture != Palette.empty_environment else null
+	if Palette.environment_cube != Palette.empty_environment_cube:
+		saved = Palette.environment_cube
+	var diffuse := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	diffuse.fill(Color(1, 1, 1, 0))
+	material.albedo_texture = ImageTexture.create_from_image(diffuse)
+	material.standard_specular = true
+	material.reflection_alpha = true
+	var levels := Image.create(16, 16, true, Image.FORMAT_RGBA8)
+	levels.fill(Color.BLUE)
+	levels.generate_mipmaps()
+	levels.fill_rect(Rect2i(0, 0, 16, 16), Color.RED)
+	var flat := ImageTexture.create_from_image(levels)
+	var dim := (2.0 / 3.0) * pow(0.02, 1.0 / 2.2)
+	var error := ""
+	viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_4X
+	for enabled in [false, true, false]:
+		Palette.environment(flat, enabled)
+		for quality in [1, 2]:
+			material.standard_quality = quality
+			error = await _check(camera, "reflection mip bias %d" % quality, Color(2.0 / 3.0, dim, dim))
+			if not error.is_empty(): break
+			if renderer.counts.environment_anisotropy != (4 if enabled else 1):
+				error = "Environment filter change missed with identical textures"
+				break
+		if not error.is_empty(): break
+	viewport.anisotropic_filtering_level = level
+	if error.is_empty():
+		# At the midpoint the two opposite Z components cancel. The
+		# interpolated vertex UV has X offset 0.375, the fragment UV 0.5.
+		var arrays := part.mesh.surface_get_arrays(0)
+		var bottom := Vector3(0.96, 0, 0.28)
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([bottom, Vector3(0.96, 0, -0.28), bottom])
+		var curved := ArrayMesh.new()
+		curved.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		part.mesh = curved
+		var gradient := Image.create(256, 1, false, Image.FORMAT_RGBA8)
+		for x in 256:
+			gradient.set_pixel(x, 0, Color(x / 255.0, 0, 0))
+		Palette.environment(ImageTexture.create_from_image(gradient))
+		for quality in [1, 2]:
+			material.standard_quality = quality
+			var u := 0.5 - 0.25 * step / 1.2 + (0.375 if quality == 1 else 0.5)
+			# At this grazing angle the Fresnel term raises specularity.
+			var cosine := step / sqrt(1.0 + step * step)
+			var fresnel := pow(1.0 - cosine, 4.0 if quality == 1 else 5.0)
+			var roughness := 0.175 if quality == 1 else 0.125
+			var weight := 0.98 + 0.02 * fresnel * (1.0 - sqrt(roughness))
+			var base := (2.0 / 3.0) * pow(1.0 - weight, 1.0 / 2.2)
+			var red := (2.0 / 3.0) * pow(1.0 - weight + weight * pow(u, 2.2), 1.0 / 2.2)
+			error = await _check(camera, "environment coordinates %d" % quality, Color(red, base, base))
+			if not error.is_empty(): break
+	Palette.environment(saved, filtered)
 	return error
 
 static func run(world, renderer, camera: Camera3D) -> String:
@@ -203,6 +266,8 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		image.fill(Color.BLUE)
 		material.albedo_texture = ImageTexture.create_from_image(image)
 		error = await _check(camera, "new texture", Color.BLUE)
+	if error.is_empty():
+		error = await _sampling(camera, renderer, material, actors[0].meshes[0], step)
 	if error.is_empty():
 		actors[0].meshes[0].material_override = mesh.surface_get_material(0)
 		error = await _check(camera, "retired native material", Color.MAGENTA)

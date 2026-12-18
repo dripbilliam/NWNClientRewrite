@@ -9,6 +9,7 @@ const CAPACITY:=2016
 static var image: Image
 static var texture: ImageTexture
 static var environment_texture: Texture2D
+static var environment_anisotropic := false
 static var empty_environment: Texture2D
 static var environment_cube: Cubemap
 static var empty_environment_cube: Cubemap
@@ -58,11 +59,12 @@ static func environment(value: Texture, anisotropic: bool=false) -> void:
 	ensure()
 	environment_texture=value if value is Texture2D else empty_environment
 	environment_cube=value if value is Cubemap else empty_environment_cube
+	environment_anisotropic=anisotropic and value!=null
 	RenderingServer.global_shader_parameter_set("nwn_native_environment",environment_texture)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_cube",environment_cube)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_filtered",environment_texture if anisotropic else empty_environment)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_cube_filtered",environment_cube if anisotropic else empty_environment_cube)
-	RenderingServer.global_shader_parameter_set("nwn_native_environment_anisotropic",anisotropic and value!=null)
+	RenderingServer.global_shader_parameter_set("nwn_native_environment_anisotropic",environment_anisotropic)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_is_cube",value is Cubemap)
 	RenderingServer.global_shader_parameter_set("nwn_native_environment_ready",value!=null)
 static func upload_snapshot() -> Image:

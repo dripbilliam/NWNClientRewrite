@@ -1,6 +1,28 @@
 extends RefCounted
 ## Ordinary unmapped material terms from native_standard_light.gd. The scene
 ## palette owns the textures. This pass owns its sampler and descriptor set.
+const LIGHTING := """
+struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
+layout(set=3,binding=0,std430) readonly buffer Lighting {
+    vec4 fog_color;
+    vec4 fog_range;
+    vec4 camera_depth;
+    vec4 eye;
+    vec4 camera_right;
+    vec4 camera_up;
+    vec4 ambient;
+    vec4 sun_color;
+    vec4 sun_count;
+    Lamp lamps[];
+};
+vec2 environment_uv(vec3 n, vec3 world) {
+    mat3 world_to_view = transpose(mat3(camera_right.xyz, camera_up.xyz, -camera_depth.xyz));
+    vec3 normal = world_to_view * n;
+    vec3 p = world_to_view * (world - eye.xyz);
+    vec2 uv = normal.xy / (1.0 + abs(normal.z)) + 0.5 * p.xy / (-p.z + 0.2);
+    return 0.5 * uv + vec2(0.5, 0.25);
+}
+"""
 const SOURCE := """
 layout(set=6,binding=0) uniform sampler2D environment_map;
 layout(set=6,binding=1) uniform samplerCube environment_cube;
@@ -10,14 +32,13 @@ vec3 scene_radiance(vec3 n, vec3 view, float roughness) {
     if (eye.w < 0.5) return vec3(0.0);
     if (eye.w > 1.5) {
         vec3 r = reflect(-view, n);
-        sample_rgb = textureLod(environment_cube, vec3(r.x, -r.z, r.y), 0.0).rgb;
+        sample_rgb = texture(environment_cube, vec3(r.x, -r.z, r.y)).rgb;
     } else {
-        mat3 world_to_view = transpose(mat3(camera_right.xyz, camera_up.xyz, -camera_depth.xyz));
-        vec3 normal = world_to_view * n;
-        vec3 p = world_to_view * (world_position - eye.xyz);
-        vec2 uv = normal.xy / (1.0 + abs(normal.z)) + 0.5 * p.xy / (-p.z + 0.2);
-        float lod = clamp(roughness * 30.0 - 1.0, 0.0, 10.0);
-        sample_rgb = textureLod(environment_map, 0.5 * uv + vec2(0.5, 0.25), lod).rgb;
+        // Quality 1 interpolates vertex coordinates. Quality 2 uses the
+        // corrected fragment normal. Roughness biases the footprint LOD.
+        vec2 uv = self_light.w > 1.5 ? environment_uv(n, world_position) : vertex_environment_uv;
+        float bias = clamp(roughness * 30.0 - 1.0, 0.0, 10.0);
+        sample_rgb = texture(environment_map, uv, bias).rgb;
     }
     return sign(sample_rgb) * pow(abs(sample_rgb), vec3(2.2));
 }
@@ -99,30 +120,40 @@ vec3 shaded_color(Surface s, vec3 texel, vec3 light, vec3 highlight) {
 """
 
 var _sampler: RID
+var _anisotropy := 0
 var _flat: RID
 var _cube: RID
 var binding: RID
 
-func setup(rd: RenderingDevice, own: Callable) -> bool:
+func _make_sampler(rd: RenderingDevice, level: int) -> RID:
 	var state := RDSamplerState.new()
 	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	state.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
-	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
-	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
-	state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
-	_sampler = own.call(rd.sampler_create(state))
-	return _sampler.is_valid()
+	# Global scene maps inherit the spatial shader's repeat policy.
+	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.use_anisotropy = level > 1
+	state.anisotropy_max = float(level)
+	return rd.sampler_create(state)
 
-func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap) -> bool:
+func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap, level: int) -> bool:
 	var a := RenderingServer.texture_get_rd_texture(flat.get_rid())
 	var b := RenderingServer.texture_get_rd_texture(cube.get_rid())
 	if not a.is_valid() or not b.is_valid():
 		return false
 	if binding.is_valid() and rd.uniform_set_is_valid(binding):
-		if a == _flat and b == _cube:
+		if a == _flat and b == _cube and level == _anisotropy:
 			return true
 		rd.free_rid(binding)
+	if level != _anisotropy:
+		if _sampler.is_valid():
+			rd.free_rid(_sampler)
+		_sampler = _make_sampler(rd, level)
+		if not _sampler.is_valid():
+			return false
+		_anisotropy = level
 	_flat = a
 	_cube = b
 	var uniforms: Array[RDUniform] = []
@@ -139,3 +170,7 @@ func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap) -
 func release(rd: RenderingDevice) -> void:
 	if binding.is_valid() and rd.uniform_set_is_valid(binding):
 		rd.free_rid(binding)
+	if _sampler.is_valid():
+		rd.free_rid(_sampler)
+	_sampler = RID()
+	_anisotropy = 0
