@@ -14,7 +14,16 @@ function check(value, message) {
   if (!value) throw Error(message);
 }
 
-function readRun(host, name) {
+function parseArgs(args) {
+  const options = args.filter(arg => arg.startsWith('--'));
+  check(options.length <= 1 && options.every(arg => arg === '--instances=128' || arg === '--instances=129'),
+    'Use --instances=128 or --instances=129 at most once');
+  return {instances: options.length ? Number(options[0].split('=')[1]) : 128,
+    files: args.filter(arg => !arg.startsWith('--'))};
+}
+
+function readRun(host, name, instances = 128) {
+  check(instances === 128 || instances === 129, 'Expected 128 or 129 instances');
   const result = host.denseRendererCheck;
   check(host.success === true && host.nativeExit === 0 && result?.success === true &&
     typeof result.custom === 'boolean' && result.visits?.length === 2, name + ' needs a successful final host report');
@@ -38,7 +47,7 @@ function readRun(host, name) {
       full.loads.reduce((n, load) => n + load.frames, 0) === full.frames, where + ' has incomplete load counts');
     if (phase !== 'idle') check(full.success && full.shadow_min === 4 && full.shadow_max === 4,
       where + ' did not retain four active shadows');
-    const match = full.loads.find(l => l.instances === 128 && l.admitted_lights === 32 &&
+    const match = full.loads.find(l => l.instances === instances && l.admitted_lights === 32 &&
       l.shadows === 4 && l.emitters === 336);
     const count = match?.frames ?? 0;
     const accepted = count >= 30 && 2 * count >= full.frames;
@@ -52,7 +61,7 @@ function readRun(host, name) {
     }
     return {full, matched, count};
   });
-  return {name, settings, custom: result.custom, metrics, windows};
+  return {name, instances, settings, custom: result.custom, metrics, windows};
 }
 
 function median(values) {
@@ -63,7 +72,8 @@ function median(values) {
 
 function compare(runs) {
   check(runs.length >= 2 && new Set(runs.map(r => r.name)).size === runs.length, 'Provide distinct final reports');
-  const settings = runs[0].settings;
+  const {settings, instances} = runs[0];
+  check(runs.every(run => run.instances === instances), 'Cannot mix requested instance counts');
   for (const run of runs) check(isDeepStrictEqual(run.settings, settings), 'Different client settings in ' + run.name);
   const samples = runs.map(run => ({name: run.name, custom: run.custom,
     phases: Object.fromEntries(phases.map((phase, i) => {
@@ -85,17 +95,17 @@ function compare(runs) {
     }
     byRenderer[custom ? 'custom' : 'godot'] = outcome;
   }
-  return {settings, samples, byRenderer};
+  return {instances, settings, samples, byRenderer};
 }
 
 if (require.main === module) {
   try {
-    const files = process.argv.slice(2);
-    const runs = files.map(file => readRun(JSON.parse(fs.readFileSync(file, 'utf8')), path.basename(file)));
+    const {files, instances} = parseArgs(process.argv.slice(2));
+    const runs = files.map(file => readRun(JSON.parse(fs.readFileSync(file, 'utf8')), path.basename(file), instances));
     console.log(JSON.stringify(compare(runs), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
   }
 }
-module.exports = {readRun, compare};
+module.exports = {readRun, compare, parseArgs};

@@ -97,7 +97,7 @@ function completeTrial(custom=true){
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
   dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
 }
-function measuredTrial(custom, matchedFrames=120, mean=15){
+function measuredTrial(custom, matchedFrames=120, mean=15, instances=128, other=127){
  const denseRendererCheck=completeTrial(custom).dense_renderer_check;
  const first=denseRendererCheck.visits[0];
  Object.assign(first,{width:1280,height:800,vsync:0,max_fps:160,focused:false,
@@ -109,9 +109,9 @@ function measuredTrial(custom, matchedFrames=120, mean=15){
   return row;
  };
  for(const phase of [first,first.walk,first.orbit,first.busy]){
-  const group={instances:128,emitters:336,admitted_lights:32,shadows:4};
+  const group={instances,emitters:336,admitted_lights:32,shadows:4};
   const loads=matchedFrames===120?[{...group,frames:120}]:[
-   {...group,...times(matchedFrames,mean+1)},{...group,instances:127,...times(120-matchedFrames,mean-1)}];
+   {...group,...times(matchedFrames,mean+1)},{...group,instances:other,...times(120-matchedFrames,mean-1)}];
   Object.assign(phase,times(120,mean),{shadow_min:4,shadow_max:4,loads});
  }
  return {success:true,nativeExit:0,denseRendererCheck,renderConfiguration:{maximum_lights:32,point_shadow_lights:4},
@@ -130,6 +130,42 @@ test('comparison reports full and matched medians without substituting smaller p
  assert.equal(godot.walk.matched,null);
  assert.equal(godot.walk.full.wall_ms.mean,10);
  assert.equal(result.samples[2].phases.walk.included,false);
+});
+
+test('comparison selects 128 by default and keeps 129 timings separate for both clients',()=>{
+ const {readRun,compare,parseArgs}=require('./custom-renderer/compare_dense.cjs');
+ const files=['custom.json','godot.json'];
+ assert.deepEqual(parseArgs(files),{instances:128,files});
+ const hosts=[measuredTrial(true,60,16,128,129),measuredTrial(false,60,10,128,129)];
+ const select=instances=>compare(hosts.map((host,i)=>readRun(host,files[i],instances)));
+ assert.deepEqual(select(),select(128));
+ for(const instances of [128,129]){
+  assert.deepEqual(parseArgs(['--instances='+instances,...files]),{instances,files});
+  const result=select(instances);
+  assert.equal(result.instances,instances);
+  for(const [name,mean] of [['custom',16],['godot',10]]){
+   for(const phase of Object.values(result.byRenderer[name])){
+    assert.equal(phase.full.wall_ms.mean,mean);
+    assert.equal(phase.matched.wall_ms.mean,instances===128?mean+1:mean-1);
+   }
+  }
+  const separate=compare([readRun(measuredTrial(true,120,16,128),'custom',instances),
+   readRun(measuredTrial(false,120,10,129),'godot',instances)]);
+  const [present,missing]=instances===128?['custom','godot']:['godot','custom'];
+  assert.equal(separate.byRenderer[present].walk.included,1);
+  assert.equal(separate.byRenderer[missing].walk.matched,null);
+  assert.equal(separate.byRenderer[missing].walk.included,0);
+ }
+});
+
+test('comparison rejects invalid or mixed instance requests',()=>{
+ const {readRun,compare,parseArgs}=require('./custom-renderer/compare_dense.cjs');
+ const custom=measuredTrial(true),godot=measuredTrial(false);
+ for(const instances of [127,130,129.5,'129',null])
+  assert.throws(()=>readRun(custom,'custom',instances),/128 or 129/);
+ for(const flags of [['--instances=127'],['--instances=129.0'],['--instances'],['--instances=128','--instances=129']])
+  assert.throws(()=>parseArgs(flags),/--instances/);
+ assert.throws(()=>compare([readRun(custom,'custom'),readRun(godot,'godot',129)]),/Cannot mix/);
 });
 
 test('comparison rejects crashes, missing samples, changed budgets and unmatched settings',()=>{
