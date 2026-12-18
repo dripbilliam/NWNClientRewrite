@@ -450,6 +450,10 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
+	if _measure and not animated:
+		if not counts.has("scenery_misses"):
+			counts.scenery_misses = {}
+		counts.scenery_misses["terrain" if index == 0 else "props"] = cache.miss
 	var trace := animated and _measure
 	var started := Time.get_ticks_usec() if trace else 0
 	var profile := {}

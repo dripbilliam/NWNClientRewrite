@@ -103,6 +103,17 @@ func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> 
 				or node.skin != part.skin or (part.skin != null and (not animated or part.skin.get_bind_count() != part.binds)) \
 				or node.transparency != part.transparency or node.material_override != part.override:
 			miss = "part"
+			if not animated:
+				if node.mesh != part.geometry:
+					miss = "mesh"
+				elif node.material_override != part.override:
+					miss = "material"
+				elif node.transparency != part.transparency:
+					miss = "opacity"
+				elif node.cast_shadow != part.cast:
+					miss = "casting"
+				elif node.global_transform != part.pose:
+					miss = "pose"
 			return false
 		if part.override == null:
 			if part.materials.size() != part.geometry.get_surface_count():
@@ -151,6 +162,8 @@ func materials_match(animated := false) -> bool:
 			if not animated or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
 					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
 				miss = "color_or_blend"
+				if not animated:
+					miss = "blend" if transparency != surface.transparency else "tint"
 				return false
 			surface.color = color
 			surface.transparency = transparency

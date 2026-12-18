@@ -15,6 +15,7 @@ class FrameSamples extends RefCounted:
 	var actor_us: Array[int] = []
 	var actor_match_us: Array[int] = []
 	var rebuilds: Array[Dictionary] = []
+	var scenery := {}
 	var by_load := {}
 	var reused_frames := 0
 	var viewport_cpu_us: Array[int] = []
@@ -143,6 +144,18 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 			window.admission_us.append(renderer.admission_usec)
 			window.actor_us.append(renderer.actor_usec)
 			window.actor_match_us.append(renderer.actor_match_usec)
+			if renderer.counts.has("scenery_misses"):
+				var changes: Dictionary = renderer.counts.scenery_misses
+				for stream in changes:
+					var reason := str(stream, "/", changes[stream])
+					if not window.scenery.has(reason):
+						window.scenery[reason] = {"frames": 0, "total_us": 0, "max_us": 0}
+					var entry: Dictionary = window.scenery[reason]
+					# Inclusive time for both scenery streams on affected frames.
+					var cost: int = renderer.collect_usec - renderer.admission_usec - renderer.actor_usec
+					entry.frames += 1
+					entry.total_us += cost
+					entry.max_us = maxi(entry.max_us, cost)
 			if renderer.counts.has("reused_actor_parts"):
 				window.rebuilds.append({"retained": renderer.counts.reused_actor_parts, "layout": renderer.counts.layout,
 					"actor_us": renderer.actor_usec, "prepare_us": renderer.prepare_usec, "frame_us": wall_us})
@@ -181,6 +194,8 @@ func _summarize(target: Dictionary, samples: FrameSamples) -> void:
 		target.admission_ms = _timing(samples.admission_us)
 		target.actor_ms = _timing(samples.actor_us)
 		target.actor_match_ms = _timing(samples.actor_match_us)
+		if not samples.scenery.is_empty():
+			target.scenery_changes = samples.scenery
 		if not samples.rebuilds.is_empty():
 			target.actor_changes = samples.rebuilds
 	var world_cpu_us: Array[int] = []
