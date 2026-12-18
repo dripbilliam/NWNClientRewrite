@@ -1,6 +1,7 @@
 # Run the renderer preview and its visual checks on the client's secondary display.
 param(
     [switch]$Triangle,
+    [switch]$Admitted,
     [string[]]$Options = @(),
     [string]$LogFile
 )
@@ -15,7 +16,8 @@ $start.FileName = Join-Path $root '.tools/Godot_v4.7.2-stable_win64.exe'
 $start.WorkingDirectory = $root
 $start.UseShellExecute = $false
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
-$scene = if ($Triangle) { 'triangle' } else { 'tile' }
+if ($Admitted -and $Triangle) { throw 'Choose one renderer check.' }
+$scene = if ($Triangle) { 'triangle' } elseif ($Admitted) { 'admitted_check' } else { 'tile' }
 $resolution = if ($Triangle) { '640x400' } else { '960x720' }
 $arguments = @('--path', $root, '--windowed', '--screen', "$screen", '--resolution', $resolution,
     '--rendering-driver', 'vulkan', '--rendering-method', 'forward_plus', '--disable-vsync')

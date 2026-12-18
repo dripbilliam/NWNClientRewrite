@@ -1,4 +1,33 @@
-# Custom world preview
+# Custom world renderer
+
+## Experimental client startup
+
+Select the custom renderer once, at startup. The flag is optional. Leaving it out starts the regular Godot client. A failure in custom mode ends the run with an error and keeps viewport 3D disabled.
+
+```powershell
+.\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123 -CustomRenderer
+```
+
+The command opens the normal client for a local DensePerf server. It does not join automatically. The client uses the existing game camera, controls, 2D UI and session. This first world pass only draws published terrain and placeable meshes. It has basic diffuse lighting, alpha cutouts and blending. Actors, effects, world shadows, fog, accurate lighting and complete material support are still missing from this path. Gameplay and live visibility have not been verified. The separate static preview below exercises the experimental shadow passes.
+
+The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
+
+## Client mesh checks
+
+Run from the repository root with a secondary monitor attached. Each run closes itself. The last command is a separate Godot reference capture.
+
+```powershell
+$preview = '.\godot-client\tools\custom-renderer\run.ps1'
+& $preview -Admitted -Options @('--area=dense_a', '--check')
+& $preview -Admitted -Options @('--area=dense_b', '--check')
+& $preview -Admitted -Options @('--area=dense_a', '--client', '--check')
+```
+
+The fixture loads the local DensePerf module into the client's AreaStream and ObjectStream, supplies test admission records and uses a perspective camera. Each area has 100 tiles and 80 placeables with 3,012 surfaces and 42,748 triangles. The custom pass groups them into 59 draws and reuses all uploaded geometry on the next frame. The test compares pixels after hiding, revoking and restoring placeables, moving the camera, changing the generation and clearing the world. It deliberately submits an unsupported material at the end. A passing test reports the rejected material and verifies that the custom texture was cleared while the viewport's 3D scene stayed disabled.
+
+Both paths show a gap beside the water in the initial camera view. Materials and lighting differ, especially on the braziers and the water. The test counts draws and checks images. It does not establish speed or live gameplay parity.
+
+## Static preview
 
 The preview disables the Godot viewport's 3D scene in custom mode. A valid custom frame is required for presentation. Explicit client comparisons run as separate processes. Errors stop the affected run without switching renderers. See the [DensePerf checklist](PARITY.md) for remaining work.
 

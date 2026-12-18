@@ -39,6 +39,7 @@ var gamma_controller
 var native_output
 var native_output_settings: Dictionary={}
 var camera: Camera3D
+var _custom_renderer: Node
 var controller
 var registry
 var transition_targets
@@ -486,11 +487,25 @@ func _initialize() -> void:
 					root.current_screen=screen
 					break
 	call_deferred("run")
+
+func _install_custom_renderer() -> bool:
+	# The optional renderer belongs to the session, across area and camera changes.
+	var script := load("res://tools/custom-renderer/admitted_world.gd") as GDScript
+	if script == null or not script.can_instantiate(): return false
+	_custom_renderer = script.new() as Node
+	if _custom_renderer == null: return false
+	_custom_renderer.connect("failed", fail, CONNECT_DEFERRED)
+	root.disable_3d = true
+	root.add_child(_custom_renderer)
+	report.custom_renderer = true
+	return true
+
 func run() -> void:
 	auto_accept_quit=false; root.close_requested.connect(shutdown)
 	for arg in OS.get_cmdline_user_args():
 		var pair:=arg.trim_prefix("--").split("=",true,1)
 		if pair.size()==2: args[pair[0]]=pair[1]
+		elif arg == "--custom-renderer": args["custom-renderer"] = "true"
 	creation_runtime.configure(args)
 	if not args.has("ticket") or not args.has("report") or FileAccess.file_exists(args.report): quit(2); return
 	# The engine creates its main window non-activating (project.godot).
@@ -501,6 +516,9 @@ func run() -> void:
 	if ticket.get("host")!="127.0.0.1" or not ticket.get("port") is float or str(ticket.get("token","")).length()!=64: quit(2); return
 	if not runtime_feature_report.configure(OS.get_cmdline_user_args(),ticket.get("featureSelection",{})):
 		report.failure="Native startup feature validation failed";report.runtime_features=runtime_feature_report.snapshot()
+	elif args.get("custom-renderer", "") in ["1", "true"] and not _install_custom_renderer():
+		report.failure = "Could not load the requested custom renderer (tools/custom-renderer/admitted_world.gd)"
+	if report.has("failure"):
 		var failure_file:=FileAccess.open(str(args.report),FileAccess.WRITE)
 		if failure_file!=null:failure_file.store_string(JSON.stringify(report));failure_file.close()
 		quit(2);return
@@ -1371,7 +1389,7 @@ func profile_control(command: Dictionary) -> void:
 	if not is_instance_valid(world): return
 	var mode:=str(command.get("mode","baseline"))
 	if mode=="close": shutdown(); return
-	root.disable_3d=mode=="no-3d"
+	root.disable_3d=is_instance_valid(_custom_renderer) or mode=="no-3d"
 	root.scaling_3d_scale=0.5 if mode=="half-resolution" else 1.0
 	root.debug_draw=Viewport.DEBUG_DRAW_UNSHADED if mode=="unshaded" else Viewport.DEBUG_DRAW_DISABLED
 	for actor in world.instances.values():
@@ -1978,6 +1996,7 @@ func shutdown() -> void:
 	shutdown_stage("screenshot")
 	if camera!=null and DisplayServer.get_name()!="headless": RenderingServer.force_draw(false); root.get_texture().get_image().save_png(str(args.report).trim_suffix(".json")+".png")
 	shutdown_stage("world_close")
+	if is_instance_valid(_custom_renderer): _custom_renderer.free()
 	if is_instance_valid(world):
 		native_scene_retiring(world)
 		world.close()

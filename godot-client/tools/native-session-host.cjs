@@ -1620,6 +1620,7 @@ async function finish(reason){
  if(runtimeSelection.kind==='verified-native'&&nativeArgs.includes('--profile=true'))nativeArgs.push('--frame-pacing-metrics=on');
  if(lightFadeView!==undefined)nativeArgs.push('--light-fade-view='+lightFadeView);
  if(process.argv.includes('--gui-art-gpu-snapshot'))nativeArgs.push('--gui-art-gpu-snapshot');
+ if(process.argv.includes('--custom-renderer'))nativeArgs.push('--custom-renderer');
  nativeArgs.push(...loadingPipeline.arguments);
  report.nativeLoadingArguments=[...loadingPipeline.arguments];
  report.nativeLighting=renderConfiguration.summary.lighting;

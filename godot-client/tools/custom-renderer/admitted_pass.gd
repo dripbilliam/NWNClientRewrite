@@ -1,0 +1,237 @@
+extends RefCounted
+## Render-thread owner for one admitted world and target extent. All scene
+## queries, including the initial read of each mesh, happen before submission.
+const VERTEX := """#version 450
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec2 uv;
+layout(location=0) out vec2 texcoord;
+layout(location=1) out vec4 tint;
+layout(location=2) flat out uint alpha_mode;
+struct Instance { vec4 x; vec4 y; vec4 z; vec4 diffuse; };
+layout(set=1,binding=0,std430) readonly buffer Poses { Instance poses[]; };
+layout(push_constant,std430) uniform View { mat4 clip; uvec4 batch; };
+void main() {
+    Instance p = poses[batch.x + gl_InstanceIndex];
+    vec4 v = vec4(position, 1.0);
+    vec3 world = vec3(dot(p.x,v), dot(p.y,v), dot(p.z,v));
+    vec3 n = normalize(inverse(mat3(p.x.xyz, p.y.xyz, p.z.xyz)) * normal);
+    float fill = 0.35 + 0.65 * max(dot(n, normalize(vec3(0.4, 1.0, 0.3))), 0.0);
+    tint = vec4(p.diffuse.rgb * fill, p.diffuse.a);
+    alpha_mode = batch.y;
+    texcoord = uv;
+    gl_Position = clip * vec4(world,1.0);
+    gl_Position.y = -gl_Position.y;
+    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+}
+"""
+const FRAGMENT := """#version 450
+layout(set=0,binding=0) uniform sampler2D albedo;
+layout(location=0) in vec2 texcoord;
+layout(location=1) in vec4 tint;
+layout(location=2) flat in uint alpha_mode;
+layout(location=0) out vec4 color;
+void main() {
+    vec4 pixel = texture(albedo, texcoord) * tint;
+    if (alpha_mode == 2u && pixel.a <= 0.2) discard;
+    color = vec4(pixel.rgb, alpha_mode == 1u ? pixel.a : 1.0);
+}
+"""
+
+var _rd: RenderingDevice
+var _owned: Array[RID] = []
+var _color: RID
+var _framebuffer: RID
+var _shader: RID
+var _pipeline: RID
+var _transparent: RID
+var _sampler: RID
+var _layout: int
+var _meshes := {}
+var _sets := {}
+var _storage: RID
+var _instances: RID
+var _capacity := 0
+var _failed := false
+
+func _own(handle: RID) -> RID:
+	if handle.is_valid():
+		_owned.append(handle)
+	return handle
+
+func _target(size: Vector2i, depth: bool) -> RID:
+	var format := RDTextureFormat.new()
+	format.width = size.x
+	format.height = size.y
+	format.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if depth else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if depth else (
+		RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT)
+	return _own(_rd.texture_create(format, RDTextureView.new()))
+
+func _initialize(size: Vector2i) -> String:
+	_rd = RenderingServer.get_rendering_device()
+	if _rd == null:
+		return "RenderingDevice is unavailable"
+	var source := RDShaderSource.new()
+	source.source_vertex = VERTEX
+	source.source_fragment = FRAGMENT
+	var code := _rd.shader_compile_spirv_from_source(source)
+	for stage in [RenderingDevice.SHADER_STAGE_VERTEX, RenderingDevice.SHADER_STAGE_FRAGMENT]:
+		var error := code.get_stage_compile_error(stage)
+		if not error.is_empty():
+			return error
+	_shader = _own(_rd.shader_create_from_spirv(code))
+	_color = _target(size, false)
+	var depth := _target(size, true)
+	if not _shader.is_valid() or not _color.is_valid() or not depth.is_valid():
+		return "Cannot create world shader or render targets"
+	_framebuffer = _own(_rd.framebuffer_create([_color, depth]))
+	if not _framebuffer.is_valid():
+		return "Cannot create world framebuffer"
+	var attributes: Array[RDVertexAttribute] = []
+	for i in 3:
+		var attr := RDVertexAttribute.new()
+		attr.location = i
+		attr.format = RenderingDevice.DATA_FORMAT_R32G32_SFLOAT if i == 2 else RenderingDevice.DATA_FORMAT_R32G32B32_SFLOAT
+		attr.stride = 8 if i == 2 else 12
+		attributes.append(attr)
+	_layout = _rd.vertex_format_create(attributes)
+	_pipeline = _make_pipeline(false)
+	_transparent = _make_pipeline(true)
+	var state := RDSamplerState.new()
+	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT
+	_sampler = _own(_rd.sampler_create(state))
+	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid():
+		return "Cannot create world pipeline"
+	return ""
+
+func _make_pipeline(transparent: bool) -> RID:
+	var attachment := RDPipelineColorBlendStateAttachment.new()
+	attachment.enable_blend = transparent
+	attachment.src_color_blend_factor = RenderingDevice.BLEND_FACTOR_SRC_ALPHA
+	attachment.dst_color_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+	attachment.src_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE
+	attachment.dst_alpha_blend_factor = RenderingDevice.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+	var blend := RDPipelineColorBlendState.new()
+	blend.attachments = [attachment]
+	var test := RDPipelineDepthStencilState.new()
+	test.enable_depth_test = true
+	test.enable_depth_write = not transparent
+	test.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL if transparent else RenderingDevice.COMPARE_OP_LESS
+	var raster := RDPipelineRasterizationState.new()
+	raster.cull_mode = RenderingDevice.POLYGON_CULL_DISABLED
+	return _own(_rd.render_pipeline_create(_shader, _rd.framebuffer_get_format(_framebuffer),
+		_layout, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES, raster, RDPipelineMultisampleState.new(), test, blend))
+
+func _upload(id: int, arrays: Array) -> bool:
+	var buffers: Array[RID] = []
+	for slot in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV]:
+		var data: PackedByteArray = arrays[slot].to_byte_array()
+		var buffer := _own(_rd.vertex_buffer_create(data.size(), data))
+		if not buffer.is_valid():
+			return false
+		buffers.append(buffer)
+	var vertices := _own(_rd.vertex_array_create(arrays[Mesh.ARRAY_VERTEX].size(), _layout, buffers))
+	var indices := RID()
+	if arrays[Mesh.ARRAY_INDEX] != null:
+		var list: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var buffer := _own(_rd.index_buffer_create(list.size(), RenderingDevice.INDEX_BUFFER_FORMAT_UINT32, list.to_byte_array()))
+		if not buffer.is_valid():
+			return false
+		indices = _own(_rd.index_array_create(buffer, 0, list.size()))
+		if not indices.is_valid():
+			return false
+	_meshes[id] = [vertices, indices]
+	return vertices.is_valid()
+
+func _bind_texture(texture: Texture2D) -> RID:
+	# The source owns the texture. Only the descriptor set belongs to us.
+	var handle := RenderingServer.texture_get_rd_texture(texture.get_rid())
+	if not handle.is_valid():
+		return RID()
+	if not _sets.has(handle) or not _rd.uniform_set_is_valid(_sets[handle]):
+		var binding := RDUniform.new()
+		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+		binding.binding = 0
+		binding.add_id(_sampler)
+		binding.add_id(handle)
+		_sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
+	return _sets[handle]
+
+func _update_instances(data: PackedByteArray) -> bool:
+	if data.size() > _capacity:
+		if _storage.is_valid():
+			_rd.free_rid(_storage)
+		_capacity = maxi(4096, nearest_po2(data.size()))
+		_storage = _rd.storage_buffer_create(_capacity)
+		if not _storage.is_valid():
+			return false
+		var binding := RDUniform.new()
+		binding.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+		binding.binding = 0
+		binding.add_id(_storage)
+		_instances = _rd.uniform_set_create([binding], _shader, 1)
+	return _instances.is_valid() and _rd.buffer_update(_storage, 0, data.size(), data) == OK
+
+func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
+	if _failed:
+		return
+	var first := _rd == null
+	var error := _initialize(frame.size) if first else ""
+	if error.is_empty():
+		error = _render(frame)
+	if not error.is_empty():
+		_failed = true
+		fail.call_deferred(error)
+	elif first:
+		ready.call_deferred(_color)
+
+func _render(frame: Dictionary) -> String:
+	for id in frame.uploads:
+		if not _upload(id, frame.uploads[id]):
+			return "Mesh upload failed"
+	if not frame.batches.is_empty() and not _update_instances(frame.poses):
+		return "Instance upload failed"
+	for batch: Dictionary in frame.batches:
+		batch.binding = _bind_texture(batch.texture)
+		if not batch.binding.is_valid():
+			return "Missing GPU albedo texture"
+	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
+		PackedColorArray([Color(0.025, 0.04, 0.075)]), 1.0)
+	if not frame.batches.is_empty():
+		var active := RID()
+		var params: PackedByteArray = frame.view
+		for batch: Dictionary in frame.batches:
+			var pipeline := _transparent if batch.mode == 1 else _pipeline
+			if active != pipeline:
+				_rd.draw_list_bind_render_pipeline(draw_list, pipeline)
+				_rd.draw_list_bind_uniform_set(draw_list, _instances, 1)
+				active = pipeline
+			var mesh: Array = _meshes[batch.id]
+			params.encode_u32(64, batch.offset)
+			params.encode_u32(68, batch.mode)
+			_rd.draw_list_set_push_constant(draw_list, params, params.size())
+			_rd.draw_list_bind_uniform_set(draw_list, batch.binding, 0)
+			_rd.draw_list_bind_vertex_array(draw_list, mesh[0])
+			if mesh[1].is_valid():
+				_rd.draw_list_bind_index_array(draw_list, mesh[1])
+			_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
+	_rd.draw_list_end()
+	return ""
+
+func release() -> void:
+	if _storage.is_valid():
+		_rd.free_rid(_storage)
+		_storage = RID()
+	for binding: RID in _sets.values():
+		if _rd.uniform_set_is_valid(binding):
+			_rd.free_rid(binding)
+	_sets.clear()
+	_owned.reverse()
+	for handle in _owned:
+		_rd.free_rid(handle)
+	_owned.clear()
