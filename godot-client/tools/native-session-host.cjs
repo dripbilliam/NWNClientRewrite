@@ -407,6 +407,21 @@ async function finish(reason){
     orbit.peak_degrees>=1&&orbit.peak_degrees<=180&&Number.isFinite(orbit.end_degrees)&&
     orbit.end_degrees>=0&&orbit.end_degrees<orbit.peak_degrees*0.5&&
     ['mean','p95','p99'].every(k=>Number.isFinite(orbit.wall_ms?.[k])&&orbit.wall_ms[k]>0);
+   // Only intervals with observed actor displacement AND a camera turn count.
+   // Preserve the actual population and shadow range for matched comparisons.
+   const busy=first?.busy;
+   const combined=busy?.success===true&&Number.isSafeInteger(busy.frames)&&busy.frames>=15&&
+    Number.isSafeInteger(busy.moving_frames)&&busy.moving_frames>=busy.frames&&
+    [busy.server_distance,busy.display_distance].every(d=>Number.isFinite(d)&&Math.abs(d-3)<=0.25)&&
+    Math.abs(busy.server_distance-busy.display_distance)<=0.25&&
+    Number.isFinite(busy.peak_degrees)&&busy.peak_degrees>=1&&busy.peak_degrees<=180&&
+    Number.isFinite(busy.end_degrees)&&busy.end_degrees>=0&&busy.end_degrees<busy.peak_degrees*0.5&&
+    [busy.instances_min,busy.instances_max,busy.shadow_min,busy.shadow_max].every(Number.isSafeInteger)&&
+    busy.instances_min>0&&busy.instances_max>=busy.instances_min&&busy.shadow_min>=0&&
+    busy.shadow_max>=busy.shadow_min&&busy.shadow_max<=4&&
+    ['mean','p95','p99'].every(k=>Number.isFinite(busy.wall_ms?.[k])&&busy.wall_ms[k]>0)&&
+    (!first.particles?.enabled||[busy.particle_members,busy.particle_draws,busy.particle_vertices,busy.particle_generations]
+     .every(n=>Number.isSafeInteger(n)&&n>0));
    const particles=visit=>{
     const p=visit?.particles;
     if(!p||p.custom!==custom||typeof p.enabled!=='boolean')return false;
@@ -427,7 +442,7 @@ async function finish(reason){
    const changedArea=travel?.success===true&&travel.connection===first.connection&&
     [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&
     travel.epoch>first.epoch&&travel.area_id!==first.area_id&&rendered(travel);
-   const complete=walked&&turned&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const complete=walked&&turned&&combined&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     check.custom===custom&&(value.custom_renderer===true)===custom&&Array.isArray(visits)&&visits.length===2&&
     visits.every(rendered)&&
     visits[0].connection!==visits[1].connection;

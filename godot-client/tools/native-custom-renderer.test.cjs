@@ -71,6 +71,9 @@ function completeTrial(custom=true){
   ...(custom?{draw:{tiles:100,placeables:80,draws:90,actors:49,actor_parts:120,player:true,particle_stream:true,grass_draws:8,grass_vertices:2400}}:{})}));
  visits[0].walk={success:true,frames:30,server_distance:1.5,display_distance:1.48};
  visits[0].orbit={success:true,frames:120,changed_frames:118,peak_degrees:54,end_degrees:0.1,wall_ms:{mean:10,p95:13,p99:14}};
+ visits[0].busy={success:true,frames:120,moving_frames:123,server_distance:3,display_distance:2.99,peak_degrees:53,end_degrees:1,
+  instances_min:128,instances_max:128,shadow_min:4,shadow_max:4,particle_members:336,particle_draws:3500,
+  particle_vertices:1000000,particle_generations:120,wall_ms:{mean:15,p95:20,p99:25}};
  Object.assign(visits[0],{epoch:1,area_id:23});
  visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),grass:grass(),...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
@@ -156,6 +159,28 @@ test('both clients must turn the active camera and reverse direction over the fu
   const value=completeTrial(custom);
   Object.assign(value.dense_renderer_check.visits[0].orbit,change);
   assert.equal(finishTrial(value,{custom}).success,false);
+ }
+});
+test('both clients require a timed busy walk with simultaneous camera motion and live scene evidence',()=>{
+ for(const custom of [false,true]){
+  const trial=completeTrial(custom),first=trial.dense_renderer_check.visits[0];
+  delete first.busy;
+  assert.equal(finishTrial(trial,{custom}).success,false);
+  for(const change of [
+   {success:false},{frames:0},{frames:14},{frames:124},{moving_frames:undefined},{peak_degrees:0},{end_degrees:51},
+   {server_distance:0},{display_distance:3.4},{server_distance:2.8,display_distance:3.2},
+   {instances_min:0},{instances_max:127},{shadow_min:-1},{shadow_max:5},{shadow_max:2},{shadow_min:undefined},
+   {particle_members:0},{particle_draws:0},{particle_vertices:0},{particle_generations:0},
+   {wall_ms:{mean:10,p95:12}},{wall_ms:{mean:NaN,p95:12,p99:13}}
+  ]){
+   const value=completeTrial(custom);
+   Object.assign(value.dense_renderer_check.visits[0].busy,change);
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+  const disabled=completeTrial(custom),visit=disabled.dense_renderer_check.visits[0];
+  visit.particles={custom,enabled:false};
+  Object.assign(visit.busy,{shadow_min:0,shadow_max:0,particle_members:0,particle_draws:0,particle_vertices:0,particle_generations:0});
+  assert.equal(finishTrial(disabled,{custom}).success,true);
  }
 });
 test('both renderers require a measured first-visit walk with matching server and display distances',()=>{

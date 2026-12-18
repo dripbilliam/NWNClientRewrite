@@ -414,6 +414,10 @@ func _capture(world) -> void:
 		await _orbit(world, visit)
 		if session.closing or not visit.get("orbit", {}).get("success", false):
 			return
+		_advance("busy", 15)
+		await _busy(world, visit)
+		if session.closing or not visit.get("busy", {}).get("success", false):
+			return
 		_advance("area transition", 60)
 		await _travel(visit)
 		if session.closing or not visit.get("travel", {}).get("success", false):
@@ -658,6 +662,113 @@ func _orbit(world, visit: Dictionary) -> void:
 		return
 	report.success = true
 	print("DENSE_RENDER • orbit • ", report)
+
+func _busy(world, visit: Dictionary) -> void:
+	# Follow the lane between brazier rows back through the spawn point.
+	# Drive the same orbit by distance so slower clients see the same sweep.
+	const DISTANCE := 3.0
+	for i in DRAIN_FRAMES:
+		await get_tree().process_frame
+		if session.closing: return
+	var initial: Dictionary = session.keyboard_context()
+	var controller = session.controller
+	var camera: Camera3D = session.camera
+	if not _same_visit(world, visit) or initial.is_empty() or not world.instances.has(initial.id) \
+			or not is_instance_valid(controller) or controller.follow_state == null \
+			or not is_instance_valid(camera) or controller.camera != camera:
+		_fail("Missing live actor or follow camera before busy walk")
+		return
+	var start: Vector3 = initial.position
+	var origin: Vector3 = world.instances[initial.id].position
+	var prior := origin
+	var initial_axis := camera.get_camera_transform().basis.x
+	var previous_axis := initial_axis
+	var peak := 0.0
+	var progress := 0.0
+	var pixels := 0.0
+	var budget = session._native_point_shadow_budget()
+	var samples := FrameSamples.new()
+	var report := {"moving_frames": 0, "shadow_min": 4, "shadow_max": 0,
+		"instances_min": world.instances.size(), "instances_max": world.instances.size()}
+	var group = world.particle_stream_group
+	var particles: Dictionary = {}
+	if visit.particles.enabled:
+		if not is_instance_valid(group) or group.closed or group.scope_root != world:
+			_fail("Missing particle stream before busy walk")
+			return
+		particles = group.renderer.call("dispatch", 2, {})
+		report.particle_members = group.members.size()
+	var draws: Vector2i = session._custom_renderer.shadow_draws if custom else Vector2i.ZERO
+	var commands := int(session.report.get("pointer_commands", 0))
+	var hit := {"position": Vector3(start.x - DISTANCE, start.z, -start.y), "shift_pressed": not session.invert_shift_walk}
+	if not session.world_action(hit) or int(session.report.get("pointer_commands", 0)) != commands + 1:
+		_fail("Busy walk waypoint rejected")
+		return
+	var last := Time.get_ticks_usec()
+	var last_motion := last
+	var settled := 0
+	while not session.closing:
+		await get_tree().process_frame
+		if session.closing: return
+		var current: Dictionary = session.keyboard_context()
+		if not _same_visit(world, visit) or current.get("identity") != initial.identity or not world.instances.has(initial.id) \
+				or not is_instance_valid(camera) or camera != session.camera or camera != session.root.get_camera_3d() \
+				or not is_instance_valid(controller) or controller != session.controller or controller.camera != camera:
+			_fail("World, actor or camera changed during busy walk")
+			return
+		var tick := Time.get_ticks_usec()
+		var pose: Vector3 = world.instances[initial.id].position
+		var axis := camera.get_camera_transform().basis.x
+		peak = maxf(peak, initial_axis.angle_to(axis))
+		if Vector2(pose.x - prior.x, pose.z - prior.z).length_squared() > 0.00000001:
+			last_motion = tick
+			settled = 0
+			report.moving_frames += 1
+			# Follow consumes each queued yaw on the next frame. Time only
+			# intervals where both the actor and camera actually changed.
+			if previous_axis.angle_to(axis) > 0.00001:
+				_sample_frame(samples, tick - last)
+				var active: int = budget.active if is_instance_valid(budget) else 0
+				if custom: active = session._custom_renderer.counts.get("shadow_sources", 0)
+				report.shadow_min = mini(report.shadow_min, active)
+				report.shadow_max = maxi(report.shadow_max, active)
+				report.instances_min = mini(report.instances_min, world.instances.size())
+				report.instances_max = maxi(report.instances_max, world.instances.size())
+			progress = clampf((origin.x - pose.x) / DISTANCE, progress, 1.0)
+			var next := 240.0 * (1.0 - absf(2.0 * progress - 1.0))
+			controller.orbit(Vector2(next - pixels, 0.0))
+			pixels = next
+		last = tick
+		previous_axis = axis
+		prior = pose
+		var received: Vector3 = current.position
+		settled += 1
+		if settled <= DRAIN_FRAMES or tick - last_motion < 300000 or start.x - received.x < DISTANCE - 0.25 or origin.x - pose.x < DISTANCE - 0.25:
+			continue
+		report.server_distance = Vector2(received.x - start.x, received.y - start.y).length()
+		report.display_distance = Vector2(pose.x - origin.x, pose.z - origin.z).length()
+		report.peak_degrees = rad_to_deg(peak)
+		report.end_degrees = rad_to_deg(initial_axis.angle_to(axis))
+		if custom:
+			var added: Vector2i = session._custom_renderer.shadow_draws - draws
+			report.static_shadow_draws = added.x
+			report.actor_shadow_draws = added.y
+		if visit.particles.enabled:
+			if not is_instance_valid(group) or group.closed or group != world.particle_stream_group:
+				_fail("Particle stream changed during busy walk")
+				return
+			var state: Dictionary = group.renderer.call("dispatch", 2, {})
+			report.particle_draws = state.draws - particles.draws
+			report.particle_vertices = state.submitted_vertices - particles.submitted_vertices
+			report.particle_generations = state.generation - particles.generation
+		_summarize(report, samples)
+		visit.busy = report
+		if report.frames < 15 or peak < deg_to_rad(1.0) or report.end_degrees >= report.peak_degrees * 0.5:
+			_fail("Insufficient simultaneous movement and camera rotation")
+			return
+		report.success = true
+		print("DENSE_RENDER • busy • ", report)
+		return
 
 func _timing(samples: Array[int]) -> Dictionary:
 	samples.sort()
