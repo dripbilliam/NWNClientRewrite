@@ -32,6 +32,9 @@ var _density_scale := 1.0
 var _wind_scale := 1.0
 var _parting_roots: PackedVector4Array
 var _parting_count := 0
+var _custom_target := false
+var custom_frame := -1
+var custom_surfaces: Array = []
 
 static func renderer_available() -> bool:
 	return RenderingServer.get_rendering_device() != null and RenderingServer.get_current_rendering_method() == "forward_plus"
@@ -63,6 +66,7 @@ func bind(terrain: AreaStream, atlases: Dictionary, baked: bool, replacement_sou
 	if not scene_bins.configure(source.bins, terrain.definition.width, terrain.definition.height, topology):
 		return false
 	_order_method = _select_order_method()
+	_custom_target = is_instance_valid(get_tree().get("_custom_renderer"))
 	_terrain = weakref(terrain)
 	_generation = source.generation
 	_scene_bins = scene_bins
@@ -221,6 +225,11 @@ func _apply(surfaces: Array, ambient_rows: Variant = null, capture_draw_rows: bo
 		else:
 			_withdraw(row.instance)
 			_draws.erase(key)
+	# Retain the visible draw order only for the custom pass. _draws also
+	# contains resident bins that were excluded by this camera's BSP walk.
+	if _custom_target:
+		custom_surfaces = surfaces
+		custom_frame = Engine.get_process_frames()
 	return order
 
 # The existing Grass walk owns these exact ordinary alpha draws. AO uses
@@ -329,6 +338,8 @@ func _withdraw(instance: MeshInstance3D) -> void:
 	instance.queue_free()
 
 func close() -> void:
+	custom_frame = -1
+	custom_surfaces = []
 	for row: Dictionary in _draws.values():
 		_withdraw(row.instance)
 	_draws.clear()

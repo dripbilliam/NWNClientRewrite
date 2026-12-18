@@ -10,6 +10,7 @@ const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
 const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
+const GrassSource = preload("res://tools/custom-renderer/admitted_grass_source.gd")
 
 var screen := TextureRect.new()
 var counts := {}
@@ -17,6 +18,7 @@ var prepare_usec := 0
 var timing := {}
 var sample_id := 0
 var particle_probe := Callable()
+var grass_probe := Callable()
 var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
 var _source := Surfaces.new()
@@ -215,6 +217,13 @@ func _submit() -> void:
 	counts.surface_fog = fog[7] != 0.0
 	fog.append_array(PackedFloat32Array([-camera_view.x.z, -camera_view.y.z, -camera_view.z.z, -camera_view.w.z]))
 	frame.fog = fog.to_byte_array()
+	var grass_error := GrassSource.collect(world, camera, frame, counts)
+	if not grass_error.is_empty():
+		_fail(grass_error, _pass)
+		return
+	if _measure and grass_probe.is_valid() and counts.grass_draws > 0:
+		frame.grass_probe = grass_probe
+		grass_probe = Callable()
 	var particle_error := Particles.collect(world, _source.admitted, camera, projection, camera_view, frame)
 	if not particle_error.is_empty():
 		_fail(particle_error, _pass)

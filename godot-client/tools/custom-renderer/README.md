@@ -26,6 +26,32 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 live grass
+
+The normal grass system selects the visible bins, updates the wind simulation and supplies the original atlas, character positions, distance fade and light texture. The custom framebuffer uses the same camera without enabling the 3D viewport. It draws the bins in publication order with alpha blending and depth writes before soft particles. It discards bins absent from a new publication and updates only the position buffer for wind changes. Legacy grass lighting remains unsupported.
+
+In the first implementation the normal camera check rejected a disabled 3D viewport. The new test caught the empty pass. The grass camera now explicitly allows the active custom root while retaining the regular viewport checks for every other consumer. Both areas and the rejoin drew 74 groups with 10,404 vertices in run `3047c5404a1242cd9b7dc8f67aaf8e7e`. The same-frame RGB checks found 228,278, 231,914 and 228,478 changed pixels respectively. The image comparison described below measured 8.11 average absolute channel error against the earlier reference after the grass shader's final conversion. Wind and parting use the native data and displacement function. Their behavior during movement still needs a direct comparison.
+
+### Live frame times with grass, particles and output effects
+
+Median of three independent runs per renderer for each statistic, in milliseconds. The first visit used 128 live instances, 100 terrain tiles, full grass at density 1, 336 registered emitters, four active shadow sources, 1280 × 800 on secondary screen 2, VSync off and a 160 FPS cap. The custom world timing covered 206 of 206 moving frames. The world and viewport CPU counters overlap other work. They cannot be added to obtain frame time.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 16.648 | 19.661 | 20.275 |
+| Godot idle | 10.791 | 12.355 | 13.207 |
+| Custom walk | 21.048 | 27.852 | 33.994 |
+| Godot walk | 11.875 | 14.086 | 17.980 |
+| Custom walk, CPU preparation | 5.967 | 7.303 | 7.609 |
+| Custom walk, render thread recording | 4.085 | 4.584 | 4.751 |
+| Custom walk, world GPU | 0.757 | 0.773 | 0.836 |
+| Custom walk, composition and UI CPU | 0.267 | 0.294 | 0.485 |
+| Custom walk, composition and UI GPU | 0.089 | 0.092 | 0.097 |
+| Godot walk, world and UI CPU | 3.490 | 4.174 | 4.755 |
+| Godot walk, world and UI GPU | 4.112 | 4.370 | 4.438 |
+
+Custom report suffixes were `112d73fbe3f44a0da142847a1502401c`, `690058851fdd4c4aa7f3d0423f43e932`, `82021effd5d14ff2a3c783ea503bbcf3`. Godot report suffixes were `e1161cb7309c41e59488ff32895743ce`, `6f9c4032ab444719928b2008882e2985`, `142c743c7e9c42e5868a56a98ab6b84a`. These runs include live actors and variable motion. Low custom GPU time alone does not establish a win. The renderer still has less visual coverage, and the custom walk takes longer.
+
 ## December 18 display color and distance fog
 
 The custom pass applies the live area's planar mesh fog after lighting and passes its display-space color and sampled reverse-Z depth to the client's existing compute programs. They run after particles and before the UI, using the selected camera projection, settings and changing scene inputs. The original Godot camera callback uses the same programs through its existing render buffers. The custom test in each area checks that fog changes the image, retiring it restores the original, the gamma transfer matches a midtone within 2/255 and neutral gamma restores the full image.

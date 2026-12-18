@@ -409,8 +409,14 @@ async function finish(reason){
     return ['members','draws','vertices','generation'].every(positive)&&
      (!custom||visit.draw?.particle_stream===true&&positive('rgb_pixels'));
    };
+   const grass=visit=>{
+    const g=visit?.grass;
+    if(!g||![0,1,2].includes(g.mode)||!Number.isFinite(g.density)||g.density<0||g.enabled!==(g.mode!==0&&g.density>0))return false;
+    if(!custom||!g.enabled)return true;
+    return [g.rgb_pixels,visit.draw?.grass_draws,visit.draw?.grass_vertices].every(n=>Number.isSafeInteger(n)&&n>0);
+   };
    const rendered=visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
-    particles(visit)&&
+    particles(visit)&&grass(visit)&&
     (!custom||visit.draw?.player===true&&['tiles','placeables','draws','actors','actor_parts'].every(key=>Number.isSafeInteger(visit.draw[key])&&visit.draw[key]>0));
    const changedArea=travel?.success===true&&travel.connection===first.connection&&
     [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&

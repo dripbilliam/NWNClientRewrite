@@ -139,7 +139,7 @@ func _capture(camera: Camera3D, controller: Node, clock: RefCounted, tangents: T
 			_boundary.close()
 		_boundary = CameraBoundary.new()
 		var binding := _boundary.bind(camera, controller, clock, scope, _guard, tangents,
-			not Draw.exact_sort_available())
+			not Draw.exact_sort_available(), is_instance_valid(_draw) and _draw._custom_target)
 		if not binding.available:
 			_boundary = null
 			return binding

@@ -3,6 +3,7 @@ extends RefCounted
 ## queries, including the initial read of each mesh, happen before submission.
 const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
+const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const TRANSFORM := """#version 450
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -114,6 +115,7 @@ var _owned: Array[RID] = []
 var _color: RID
 var _depth: RID
 var _particles := Particles.new()
+var _grass := Grass.new()
 var _framebuffer: RID
 var _shader: RID
 var _pipeline: RID
@@ -425,6 +427,13 @@ func _render(frame: Dictionary) -> String:
 					_rd.draw_list_bind_index_array(draw_list, mesh[1])
 				_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
 	_rd.draw_list_end()
+	var test_grass: bool = frame.has("grass_probe")
+	var preceding := _rd.texture_get_data(_color, 0) if test_grass else PackedByteArray()
+	var grass_error := _grass.draw(_rd, _framebuffer, frame)
+	if not grass_error.is_empty():
+		return grass_error
+	if test_grass:
+		frame.grass_probe.call_deferred(preceding, _rd.texture_get_data(_color, 0))
 	# The opt-in live check reads both sides of this exact draw outside
 	# the timing windows. Ordinary frames never read the render target.
 	var probe: bool = frame.has("particle_probe")
@@ -438,6 +447,7 @@ func _render(frame: Dictionary) -> String:
 	return error
 
 func release() -> void:
+	_grass.release()
 	if _lighting.storage.is_valid():
 		_rd.free_rid(_lighting.storage)
 	for stream in _streams:
