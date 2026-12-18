@@ -26,6 +26,12 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 display color and distance fog
+
+The custom pass applies the live area's planar mesh fog after lighting and passes its display-space color and sampled reverse-Z depth to the client's existing compute programs. They run after particles and before the UI, using the selected camera projection, settings and changing scene inputs. The original Godot camera callback uses the same programs through its existing render buffers. The custom test in each area checks that fog changes the image, retiring it restores the original, the gamma transfer matches a midtone within 2/255 and neutral gamma restores the full image.
+
+In custom run `a6cbab03173d461095fd97cc17d0994b`, the session recorded 1,334 postprocess passes and 694 midpoint dispatches, with mask 29 (sharpen, contrast, vibrance, gamma), gamma 1.2 and reduced flashes enabled. On the first-visit image, mean absolute RGB channel error against Godot run `7d303fb5ad10472c9bae2561577d1a13` fell from 41.41 to 11.52 out of 255 compared with the preceding particle-only run. This uses a fixed 1,190 × 278 crop at (0, 92) to avoid the HUD. Live actors and flames move between captures. This single comparison predates the mesh fog change. It does not establish parity. The custom RGBA8 scene clips bright highlights. Per-tile fog factors, HDR output and bloom still need work.
+
 ## December 18 live particles
 
 Before this change the native stream reported 336 members and 19,302 vertices in a DensePerf session but zero draws. The disabled 3D viewport never ran its camera compositor. The custom pass now draws the existing stream into its own framebuffer after transparent surfaces. Geometry and particles use the same reverse-Z projection. Soft particles sample a separate copy of scene depth. The two point-shadow maps retain forward depth. No native runtime or asset changes are required.

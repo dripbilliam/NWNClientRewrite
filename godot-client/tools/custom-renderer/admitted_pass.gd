@@ -63,6 +63,9 @@ layout(location=4) in vec3 world_normal;
 layout(location=5) in vec3 diffuse_color;
 struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
 layout(set=3,binding=0,std430) readonly buffer Lighting {
+    vec4 fog_color;
+    vec4 fog_range;
+    vec4 camera_depth;
     vec4 ambient;
     vec4 sun_color;
     vec4 sun_count;
@@ -94,6 +97,13 @@ void main() {
     if (ambient.w > 0.5) {
         vec3 linear_light = illumination(normalize(world_normal));
         pixel.rgb = texel.rgb * diffuse_color * pow(linear_light, vec3(1.0 / 2.2));
+    }
+    // Mesh fog is planar, in display space. The particle stream has a
+    // different world-space fog contract and applies it in its own pass.
+    if (fog_range.w != 0.0) {
+        float distance_to_eye = dot(camera_depth, vec4(world_position, 1.0));
+        float amount = clamp((distance_to_eye - fog_range.x) * fog_range.z, 0.0, 1.0);
+        pixel.rgb = mix(pixel.rgb, fog_color.rgb, amount);
     }
     color = vec4(pixel.rgb, alpha_mode == 1u ? pixel.a : 1.0);
 }
@@ -140,8 +150,11 @@ func _target(size: Vector2i, depth: bool) -> RID:
 	format.width = size.x
 	format.height = size.y
 	format.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if depth else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
-	format.usage_bits = (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT) if depth else (
-		RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT)
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	if depth:
+		format.usage_bits |= RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+	else:
+		format.usage_bits |= RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 	return _own(_rd.texture_create(format, RDTextureView.new()))
 
 func _initialize(size: Vector2i) -> String:
@@ -343,7 +356,10 @@ func _render(frame: Dictionary) -> String:
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():
 		return selection.error
-	if not _update_storage(_lighting, selection.lights, 3):
+	# Keep the shared lamp packet unmodified for slot reuse and shadow culling.
+	var lighting: PackedByteArray = frame.fog
+	lighting.append_array(selection.lights)
+	if not _update_storage(_lighting, lighting, 3):
 		return "Light upload failed"
 	for index in frame.updates:
 		var update: Dictionary = frame.updates[index]
@@ -417,6 +433,8 @@ func _render(frame: Dictionary) -> String:
 	if probe and error.is_empty():
 		var state: Dictionary = frame.particles.call("dispatch", 2, {})
 		frame.particle_probe.call_deferred(before, _rd.texture_get_data(_color, 0), state)
+	if error.is_empty() and frame.has("output_effect"):
+		error = frame.output_effect.draw_custom(_color, _depth, frame.projection)
 	return error
 
 func release() -> void:

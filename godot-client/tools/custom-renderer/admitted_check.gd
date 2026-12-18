@@ -8,6 +8,8 @@ const Renderer = preload("res://tools/custom-renderer/admitted_world.gd")
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
 const ShadowCheck = preload("res://tools/custom-renderer/shadow_check.gd")
 const ParticleCheck = preload("res://tools/custom-renderer/particle_admission_check.gd")
+const Gamma = preload("res://systems/native_render/native_gamma.gd")
+const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
 
 class FixtureWorld:
 	extends "res://tools/custom-renderer/client_terrain.gd"
@@ -37,6 +39,7 @@ var closing := false
 var world: FixtureWorld
 var camera: Camera3D
 var renderer: Renderer
+var gamma_controller: Gamma
 var pool := Pool.new()
 var rejection := ""
 
@@ -109,7 +112,9 @@ func _run() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
-	error = await SkinCheck.run(world, renderer, camera)
+	error = await _check_output(original)
+	if error.is_empty():
+		error = await SkinCheck.run(world, renderer, camera)
 	if error.is_empty():
 		error = await ParticleCheck.run(world, renderer, camera)
 	if error.is_empty():
@@ -221,12 +226,50 @@ func _run() -> void:
 		_fail("Material failure did not stop custom rendering safely • " + rejection)
 		return
 	print("Admitted world OK • ", area, " • ", tested.keys(),
-		" • skin pose, tint, culling, split shadows, particle admission, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
+		" • skin pose, tint, culling, split shadows, particle admission, fog, color, hide, revoke, stale key, restore, camera, generation, disconnect, failure with 3D disabled")
 	quit()
 
 func _on_failure(message: String) -> void:
 	rejection = message
 	print(message)
+
+func _check_output(original: Image) -> String:
+	var errors := PackedStringArray()
+	SurfaceState.bind(world)
+	SurfaceState.publish(world, Vector3(0.1, 0.6, 0.9), true, 1.0, 9.0)
+	var fogged := await _capture()
+	if not renderer.counts.surface_fog or fogged.get_data() == original.get_data():
+		errors.append("Area fog ramp did not affect the scene")
+	SurfaceState.retire(world)
+	if (await _capture()).get_data() != original.get_data():
+		errors.append("Retired fog persisted")
+	gamma_controller = Gamma.new()
+	root.add_child(gamma_controller)
+	gamma_controller.camera = camera
+	gamma_controller.effect.set_surface_output(true)
+	gamma_controller.set_gamma(1.2)
+	var adjusted := await _capture()
+	if adjusted.get_data() == original.get_data() or gamma_controller.effect.snapshot().passes <= 0:
+		errors.append("Custom color output was bypassed")
+	# Check an ordinary midtone against the native display-space operator.
+	var checked := false
+	for x in range(0, original.get_width(), 8):
+		var y := original.get_height() / 2
+		var input := original.get_pixel(x, y).r
+		if input > 0.1 and input < 0.8:
+			checked = true
+			if absf(adjusted.get_pixel(x, y).r - pow(input, 1.2 / 2.2)) > 2.0 / 255.0:
+				errors.append("Unexpected display transfer")
+			break
+	if not checked:
+		errors.append("No midtone for the gamma check")
+	gamma_controller.set_gamma(2.2)
+	if (await _capture()).get_data() != original.get_data():
+		errors.append("Neutral gamma did not restore the original")
+	gamma_controller.camera = null
+	gamma_controller.free()
+	gamma_controller = null
+	return ", ".join(errors)
 
 func _check_terrain(original: Image) -> String:
 	var accelerated := ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot")

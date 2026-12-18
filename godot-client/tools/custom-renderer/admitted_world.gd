@@ -9,6 +9,7 @@ const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
+const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
 
 var screen := TextureRect.new()
 var counts := {}
@@ -203,6 +204,17 @@ func _submit() -> void:
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
 	counts.uploads = _uploads.size()
 	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	var gamma = session.get("gamma_controller")
+	if is_instance_valid(gamma) and gamma.camera == camera:
+		frame.output_effect = gamma.effect
+		frame.projection = projection
+	counts.output_effect = frame.has("output_effect")
+	var fog := PackedFloat32Array(SurfaceState.packet(world))
+	if fog.is_empty():
+		fog.resize(8)
+	counts.surface_fog = fog[7] != 0.0
+	fog.append_array(PackedFloat32Array([-camera_view.x.z, -camera_view.y.z, -camera_view.z.z, -camera_view.w.z]))
+	frame.fog = fog.to_byte_array()
 	var particle_error := Particles.collect(world, _source.admitted, camera, projection, camera_view, frame)
 	if not particle_error.is_empty():
 		_fail(particle_error, _pass)

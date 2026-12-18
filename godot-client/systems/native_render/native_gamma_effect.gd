@@ -112,7 +112,7 @@ void main() {
 		vec3 display = grade_scene_color(value.rgb, params.values.y, curve);
 		if (reduce_flash) display = soften_flash(display);
 #ifdef NWN_LDR_SCENE
-		if (reduce_flash) imageStore(color_image, pixel, vec4(display, value.a));
+		imageStore(color_image, pixel, vec4(display, value.a));
 #else
 		imageStore(color_image, pixel, vec4(to_linear(display), value.a));
 #endif
@@ -355,6 +355,8 @@ func fail(message: String) -> void:
 	state_lock.lock(); failure=message; state_lock.unlock()
 func prepare(tonal: bool=false,ldr: bool=false) -> bool:
 	if ldr:
+		if ldr_programs.has("tone" if tonal else "gamma"):
+			return not tonal or prepare_midpoint()
 		var source_code:=SOURCE
 		if tonal:source_code=source_code.replace("#version 450","#version 450\n#define NWN_TONE 1").replace("//NATIVE_TONE_CODE",Post.PIXEL_CODE)
 		return prepare_ldr_program("tone" if tonal else "gamma",source_code) and (not tonal or prepare_midpoint())
@@ -524,9 +526,24 @@ func release_spatial_binding() -> void:
 
 func _render_callback(stage: int,data: RenderData) -> void:
 	if stage!=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT: return
+	_render_views(data, RID(), RID(), Projection())
+
+# The custom renderer owns its display-space image and reverse-Z depth.
+# Run the same compute programs directly on them before Canvas draws UI.
+func draw_custom(color: RID, depth: RID, projection: Projection) -> String:
+	if not color.is_valid() or not depth.is_valid():
+		return "Missing custom postprocess target"
+	_render_views(null, color, depth, projection)
+	state_lock.lock()
+	var error := failure if not failure.is_empty() else ldr_failure
+	state_lock.unlock()
+	return error
+
+func _render_views(data: RenderData, target: RID, depth: RID, projection: Projection) -> void:
+	var custom := target.is_valid()
 	state_lock.lock()
 	var value := gamma_value
-	var retail := surface_output
+	var retail := surface_output or custom
 	var exposure := _scene_exposure
 	var curve := _tone_curve
 	var reduce_flash := _reduced_flashes
@@ -539,26 +556,33 @@ func _render_callback(stage: int,data: RenderData) -> void:
 	if not active: return
 	if rd==null: rd=RenderingServer.get_rendering_device()
 	if rd==null: fail("Native gamma requires a RenderingDevice renderer"); return
-	var buffers:=data.get_render_scene_buffers() as RenderSceneBuffersRD
+	var buffers: RenderSceneBuffersRD
+	var views := 1
+	if not custom:
+		buffers = data.get_render_scene_buffers() as RenderSceneBuffersRD
+		if buffers == null: return
+		views = buffers.get_view_count()
+		if views == 0: return
 	var mask: int=options.get("mask",0)
 	var with_dof := not dof_packet.is_empty() and not options.is_empty() and frame.size()==Post.FLOATS
 	if with_dof: mask |= 2
 	if absf(value-NEUTRAL)<GAMMA_TOLERANCE: mask &= ~GAMMA_STAGE
 	var transfer_only: bool=retail and not options.get("force_pass",true) and mask==0
 	var tonal:=retail and not transfer_only and not options.is_empty() and frame.size()==Post.FLOATS
-	if buffers==null or buffers.get_view_count()==0:return
-	var first_color:=buffers.get_color_layer(0,false)
+	var first_color := target if custom else buffers.get_color_layer(0,false)
 	if not first_color.is_valid():return
 	var first_format:=rd.texture_get_format(first_color)
 	var ldr:=retail and first_format.format==LDR_COLOR
 	# The render buffer itself supplies the display-to-linear alias on LDR.
-	if ldr and transfer_only and not reduce_flash: return
+	var grade := custom and (curve != 0 or exposure != 1.0)
+	if ldr and transfer_only and not reduce_flash and not grade: return
 	if not prepare(tonal,ldr):return
-	if tonal and buffers.get_view_count()!=1:fail("Native postprocess scene inputs require one camera view");return
+	if tonal and views!=1:fail("Native postprocess scene inputs require one camera view");return
 	var spatial := tonal and (with_dof or uses_spatial_buffers(options)) and (ldr_failure.is_empty() if ldr else spatial_failure.is_empty())
 	if spatial and not prepare_spatial(with_dof,ldr):
 		if ldr:record_ldr_failure("Native LDR spatial postprocess pipeline creation failed")
 		else:record_spatial_failure("Native spatial postprocess pipeline creation failed")
+		if custom: return
 		spatial = false
 	if tonal:
 		var bytes:=tone_bytes if cpu_midpoint_enabled else frame.to_byte_array()
@@ -570,13 +594,13 @@ func _render_callback(stage: int,data: RenderData) -> void:
 			state_lock.lock();midpoint_uploads+=1;state_lock.unlock()
 	# Positive exposure also identifies the native carrier. Leave LDR frames
 	# linear-to-display equivalent while the viewport switches its target.
-	var carrier_exposure := (1.0 if ldr else exposure) if retail else 0.0
+	var carrier_exposure := (1.0 if ldr and not custom else exposure) if retail else 0.0
 	var output_flags := (1 if transfer_only else 0) | (2 if reduce_flash else 0)
-	if retail and not ldr: output_flags |= curve << 2
+	if retail and (not ldr or custom): output_flags |= curve << 2
 	var push:=PackedFloat32Array([value,carrier_exposure,float(mask),float(output_flags)]).to_byte_array()
 	var program_kind:="tone" if tonal else "gamma"
 	var program: RID=ldr_programs[program_kind].shader if ldr else (tone_shader if tonal else shader)
-	for view in buffers.get_view_count():
+	for view in views:
 		var color:=first_color if view==0 else buffers.get_color_layer(view,false)
 		var format:=first_format if view==0 else rd.texture_get_format(color)
 		if format.format!=(LDR_COLOR if ldr else HDR_COLOR) or not format.usage_bits&RenderingDevice.TEXTURE_USAGE_STORAGE_BIT:
@@ -586,13 +610,15 @@ func _render_callback(stage: int,data: RenderData) -> void:
 		var draw_push := push
 		var groups := Vector2i(ceili(format.width/8.0), ceili(format.height/8.0))
 		if spatial:
-			var scene := data.get_render_scene_data()
-			if scene == null or not bind_spatial(color, buffers.get_depth_layer(view,false), format, with_dof,ldr):
+			var scene := data.get_render_scene_data() if not custom else null
+			var resolved_depth := depth if custom else buffers.get_depth_layer(view,false)
+			if (not custom and scene == null) or not bind_spatial(color, resolved_depth, format, with_dof,ldr):
 				if ldr:record_ldr_failure("Native LDR spatial postprocessing requires matching resolved color and depth buffers")
 				else:record_spatial_failure("Native spatial postprocessing requires matching resolved color and depth buffers")
+				if custom: return
 				spatial = false
 			else:
-				var inverse := scene.get_view_projection(view).inverse()
+				var inverse := projection.inverse() if custom else scene.get_view_projection(view).inverse()
 				var spatial_push := PackedFloat32Array([value,carrier_exposure,float(mask),float(output_flags),
 					inverse.z.z,inverse.w.z,inverse.z.w,inverse.w.w,
 					frame[15],frame[16],0.0,0.0,

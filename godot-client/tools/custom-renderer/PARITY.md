@@ -25,6 +25,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Check custom rendering from real client meshes in a local fixture. Verify camera response, hidden and stale placeables, world retirement and explicit material failure with viewport 3D disabled.
 - [x] Draw live actors and verify a weighted GPU bone pose against expected pixels.
 - [x] Render four selected point-light shadows during a live walk, using a separate actor map and retaining scenery depth when only the camera moves.
+- [x] Apply planar area fog and the existing color and sharpening programs to the custom image before UI. Check image restoration and verify live program dispatches.
 - [x] Draw native particle packets on the custom target and verify their RGB contribution on join, area change and rejoin. Check placement visibility and revocation in both area fixtures.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
