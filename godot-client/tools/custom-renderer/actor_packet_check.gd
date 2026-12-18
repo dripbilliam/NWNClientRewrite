@@ -201,6 +201,71 @@ static func _compare(renderer: Renderer, world: TrialWorld, camera: Camera3D, er
 	cold.screen.free()
 	cold.free()
 
+# Isolate collection and actor preparation on identical, changing rosters.
+# The control keeps its mesh uploads but has to rediscover every rigid row.
+static func measure(root: Node, timings: Callable) -> String:
+	var world := TrialWorld.new()
+	root.add_child(world)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	var mesh := SkinCheck._mesh(0.2, false)
+	var pixel := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	pixel.fill(Color.WHITE)
+	for id in range(1, 49):
+		var actor := _add(world, mesh, id)
+		actor.position.x = (id % 12) - 6
+		for j in 16:
+			var part := actor.meshes[0]
+			if j > 0:
+				part = MeshInstance3D.new()
+				part.mesh = mesh
+				part.material_override = StandardMaterial3D.new()
+				actor.add_child(part)
+				actor.meshes.append(part)
+			part.position.y = j * 0.1
+			var material := part.material_override as StandardMaterial3D
+			material.albedo_texture = ImageTexture.create_from_image(pixel)
+	var trial := Renderer.new()
+	var control := Renderer.new()
+	trial._white = ImageTexture.new()
+	control._white = trial._white
+	var retained: Array[int] = []
+	var full: Array[int] = []
+	var failure := ""
+	for i in 108:
+		if i % 2 == 1:
+			world.hidden[24] = true
+		else:
+			world.hidden.clear()
+		world.instances[1].position.y = sin(i * 0.05)
+		control._source.packet = Renderer.Surfaces.ActorPacket.new()
+		var results := {}
+		# Alternate first runner independently of arrival vs departure.
+		for renderer: Renderer in ([trial, control] if i % 4 < 2 else [control, trial]):
+			var start := Time.get_ticks_usec()
+			var result := _prepare(renderer, world, camera)
+			var duration := Time.get_ticks_usec() - start
+			results[renderer] = result
+			if i >= 8:
+				if renderer == trial:
+					retained.append(duration)
+				else:
+					full.append(duration)
+		if trial._error != "" or control._error != "" or results[trial].is_empty() \
+				or trial.counts.get("reused_actor_parts", -1) != (0 if i == 0 else 752) \
+				or trial._pose_order != control._pose_order or trial._actor_cache.modes != control._actor_cache.modes \
+				or trial._source.actor_bounds != control._source.actor_bounds or results[trial] != results[control]:
+			failure = "Mismatched roster preparation at step %d " % i + trial._error + control._error
+			break
+	if failure.is_empty():
+		print("ADMITTED_TIMING ", JSON.stringify({"pairs": retained.size(), "retained_ms": timings.call(retained),
+			"full_ms": timings.call(full)}))
+	for renderer in [control, trial]:
+		renderer.screen.free()
+		renderer.free()
+	world.free()
+	return failure
+
 static func _membership(root: Node, errors: PackedStringArray) -> void:
 	var world := TrialWorld.new()
 	root.add_child(world)

@@ -114,6 +114,8 @@ func _run() -> void:
 		_fail(error)
 		return
 	error = PacketCheck.run(root)
+	if error.is_empty() and args.get("bench") == "actors":
+		error = PacketCheck.measure(root, _timings)
 	if error.is_empty():
 		error = await _check_output(original)
 	if error.is_empty():
