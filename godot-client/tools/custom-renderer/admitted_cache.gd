@@ -2,6 +2,8 @@ extends RefCounted
 ## Verify the current admission ledger before reusing any GPU records.
 ## Camera exclusion alone leaves a rigid actor's pose slots resident.
 
+const Native = preload("res://systems/native_render/native_model_material.gd")
+
 class Part:
 	var node: MeshInstance3D
 	var geometry: Mesh
@@ -31,6 +33,10 @@ class Part:
 
 class Surface:
 	var material: Material
+	var native: Native
+	var godot_surface := false
+	var ambient := Vector3.ONE
+	var emission := Vector3.ZERO
 	var color: Color
 	var texture: Texture2D
 	var transparency: int
@@ -44,12 +50,30 @@ class Surface:
 		color = source.get("albedo_color")
 		texture = source.get("albedo_texture")
 		transparency = source.get("transparency")
+		native = source as Native
+		if native != null:
+			godot_surface = native.uses_godot_surface()
+			if not godot_surface:
+				read_lighting()
+
+	func read_lighting() -> bool:
+		var next_ambient := native.ambient_color
+		# Hover can publish this parameter without changing the emission property.
+		var value: Variant = native.get_shader_parameter(&"native_emission") if native.emission_enabled else null
+		var next_emission: Vector3 = value if value is Vector3 else Vector3.ZERO
+		var changed := next_ambient != ambient or next_emission != emission
+		ambient = next_ambient
+		emission = next_emission
+		return changed
 
 var _parts: Array[Part] = []
 var _materials: Array[Surface] = []
 var _tints := {}
 var _changed: Array[Surface] = []
 var _valid := false
+var native_materials := 0
+var _lighting := PackedFloat32Array()
+var _light_changes: Array[Surface] = []
 var draws := 0
 var surfaces := 0
 var miss := ""
@@ -84,12 +108,19 @@ func matches(nodes: Array[MeshInstance3D], animated := false, packet = null) -> 
 
 func materials_match(animated := false) -> bool:
 	_changed.clear()
+	_light_changes.clear()
 	mode_changes.clear()
 	if not _valid:
 		return false
 	# Native shaders can change properties in place without emitting changed.
 	# Test each shared material once rather than reading it on every placement.
 	for surface in _materials:
+		if surface.native != null:
+			if surface.native.uses_godot_surface() != surface.godot_surface:
+				miss = "shader"
+				return false
+			if not surface.godot_surface and surface.read_lighting():
+				_light_changes.append(surface)
 		var material := surface.material
 		var color: Color = material.get("albedo_color")
 		var transparency: int = material.get("transparency")
@@ -121,6 +152,35 @@ func track_tint(material: Material, offset: int, opacity: float, mode: int) -> v
 			surface.opacity[slot] = opacity
 	modes.append(mode)
 
+# Two vec4s per material instance. Leave unused slots zero for standard
+# surfaces sharing an instanced draw with native ones. Extra skin rows can
+# leave gaps, but each pose occupies at least 16 floats.
+func _write_response(surface: Surface) -> void:
+	for i in surface.used:
+		var offset := ((surface.offsets[i] - 12) >> 4) * 8
+		_lighting[offset] = surface.ambient.x
+		_lighting[offset + 1] = surface.ambient.y
+		_lighting[offset + 2] = surface.ambient.z
+		_lighting[offset + 3] = 1.0
+		_lighting[offset + 4] = surface.emission.x
+		_lighting[offset + 5] = surface.emission.y
+		_lighting[offset + 6] = surface.emission.z
+
+func capture_response(pose_floats: int) -> PackedByteArray:
+	if native_materials == 0:
+		return PackedByteArray()
+	_lighting.resize(((pose_floats + 15) >> 4) * 8)
+	_lighting.fill(0.0)
+	for surface in _materials:
+		if surface.native != null and not surface.godot_surface:
+			_write_response(surface)
+	return _lighting.to_byte_array()
+
+func refresh_response() -> PackedByteArray:
+	for surface in _light_changes:
+		_write_response(surface)
+	return _lighting.to_byte_array()
+
 func update_tints(poses: PackedFloat32Array) -> int:
 	for surface in _changed:
 		var color := surface.color
@@ -151,6 +211,9 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, r
 	var previous_tints := _tints
 	_tints = {}
 	_materials.clear()
+	native_materials = 0
+	_light_changes.clear()
+	_lighting.clear()
 	_changed.clear()
 	modes.clear()
 	mode_changes.clear()
@@ -174,7 +237,7 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, r
 	_valid = true
 
 func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> void:
-	# materials_match has just checked all three live material properties.
+	# materials_match has just checked all live material properties.
 	# Only the destinations are stale. Drop departed materials entirely.
 	var surface: Surface = previous.get(material) if refreshed else null
 	if surface == null:
@@ -182,5 +245,7 @@ func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> 
 	else:
 		# Reuse the slot arrays. Only freshly registered destinations are live.
 		surface.used = 0
+	if surface.native != null and not surface.godot_surface:
+		native_materials += 1
 	_materials.append(surface)
 	_tints[material] = surface

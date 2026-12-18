@@ -220,6 +220,7 @@ func _submit() -> void:
 	if _measure:
 		actor_usec = Time.get_ticks_usec() - begin_actor
 	_had_actors = not _source.actors.is_empty()
+	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
 	counts.actor_rebuilds = actor_rebuilds
 	counts.visibility_updates = visibility_updates
 	collect_usec = Time.get_ticks_usec() - started
@@ -429,6 +430,10 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 			update.poses = _animate()
 			updates[index] = update
 			counts.pose_only = not update.has("batches")
+		if not cache._light_changes.is_empty():
+			if not animated:
+				updates[index] = {}
+			updates[index].response = cache.refresh_response()
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
@@ -508,8 +513,7 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				surfaces += instances
 				poses.append_array(group.poses)
 				parts.append_array(group.parts)
-				if animated:
-					materials.append_array(group.materials)
+				materials.append_array(group.materials)
 		groups.clear()
 	if trace:
 		profile.packed = Time.get_ticks_usec() - started
@@ -523,19 +527,21 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained, refreshed)
 	if trace:
 		profile.materials = Time.get_ticks_usec() - started
-	if animated:
+	if animated or cache.native_materials > 0:
 		var part := 0
-		for batch in _actor_batches:
+		for batch in batches:
 			for i in batch.count:
-				cache.track_tint(materials[part], (batch.offset + i * batch.stride) * 4 + 12, 1.0 - _pose_order[part].transparency, batch.mode)
+				var opacity := 1.0 - parts[part].transparency if animated else 1.0
+				cache.track_tint(materials[part], (batch.offset + i * batch.stride) * 4 + 12, opacity, batch.mode)
 				part += 1
+	if animated:
 		batches = _visible_batches()
 		surfaces = _actor_cache.surfaces
 	if trace:
 		profile.color = Time.get_ticks_usec() - started
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
-	updates[index] = {"batches": batches, "poses": poses.to_byte_array(),
+	updates[index] = {"batches": batches, "poses": poses.to_byte_array(), "response": cache.capture_response(poses.size()),
 		"casters": _casters(_actor_batches if animated else batches, parts, index)}
 	if trace:
 		profile.casters = Time.get_ticks_usec() - started
@@ -700,8 +706,7 @@ func _append_instance(node: MeshInstance3D, animated: bool, previous: Cache.Part
 				group.poses = _source.packet.poses.slice(begin, begin + 16)
 			textures[texture] = group
 		group.parts.append(node)
-		if animated:
-			group.materials.append(mat)
+		group.materials.append(mat)
 		if previous != null:
 			var row := _source.packet.poses.slice(offset, offset + 16)
 			row[12] = tint.r

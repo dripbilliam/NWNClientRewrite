@@ -16,6 +16,8 @@ layout(location=2) flat out uint alpha_mode;
 layout(location=3) out vec3 world_position;
 layout(location=4) out vec3 world_normal;
 layout(location=5) out vec3 diffuse_color;
+layout(location=6) flat out vec4 ambient_response;
+layout(location=7) flat out vec3 self_light;
 layout(set=1,binding=0,std430) readonly buffer Poses { vec4 rows[]; };
 struct Skin { uvec4 slots; vec4 weights; };
 layout(set=2,binding=0,std430) readonly buffer SkinData { Skin skin[]; };
@@ -43,14 +45,31 @@ void main() {
     tint = vec4(diffuse.rgb * fill, diffuse.a);
     world_position = world;
     world_normal = n;
-    diffuse_color = diffuse.rgb;
     alpha_mode = batch.y;
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
 """
 # Main camera matrices are already corrected for Vulkan and reverse Z.
 # The two lamp maps retain the original forward depth convention.
-const VERTEX := TRANSFORM + "}\n"
+const VERTEX := TRANSFORM + """
+    // Each instance has at least four rows, including a skin's variable
+    // palette. Its floor(base / 4) therefore identifies a unique record.
+    // Only the color pass supplies a response table after the pose rows.
+    ambient_response = vec4(0.0);
+    self_light = vec3(0.0);
+    if (batch.w != 0u) {
+        uint material = batch.w + 2u * (base / 4u);
+        ambient_response = rows[material];
+        self_light = rows[material + 1u].xyz;
+    }
+    // NativeLightPolicy.linear leaves nonpositive channels unchanged.
+    diffuse_color = diffuse.rgb;
+    if (ambient_response.w > 0.5) {
+        diffuse_color = mix(diffuse.rgb, pow(max(diffuse.rgb, vec3(0.0)), vec3(2.2)),
+            greaterThan(diffuse.rgb, vec3(0.0)));
+    }
+}
+"""
 const SHADOW_VERTEX := TRANSFORM + """
     gl_Position.y = -gl_Position.y;
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
@@ -64,6 +83,8 @@ layout(location=2) flat in uint alpha_mode;
 layout(location=3) in vec3 world_position;
 layout(location=4) in vec3 world_normal;
 layout(location=5) in vec3 diffuse_color;
+layout(location=6) flat in vec4 ambient_response;
+layout(location=7) flat in vec3 self_light;
 struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
 layout(set=3,binding=0,std430) readonly buffer Lighting {
     vec4 fog_color;
@@ -77,7 +98,11 @@ layout(set=3,binding=0,std430) readonly buffer Lighting {
 layout(location=0) out vec4 color;
 """ + Shadows.SAMPLE + """
 vec3 illumination(vec3 n) {
-    vec3 light = ambient.xyz + sun_color.xyz * max(dot(n, sun_count.xyz), 0.0);
+    bool native_material = ambient_response.w > 0.5;
+    vec3 indirect = native_material ? ambient_response.rgb : vec3(1.0);
+    vec3 direct = native_material ? diffuse_color : vec3(1.0);
+    vec3 light = ambient.xyz * indirect + self_light
+        + sun_color.xyz * direct * max(dot(n, sun_count.xyz), 0.0);
     for (uint i = 0u; i < uint(sun_count.w); ++i) {
         vec4 source = lamps[i].position_range;
         vec3 toward = source.xyz - world_position;
@@ -89,7 +114,7 @@ vec3 illumination(vec3 n) {
         vec4 rgb = lamps[i].rgb_ambient;
         float cosine = max(dot(n, toward) * inversesqrt(max(1e-8, d2)), 0.0);
         float shadow = visibility(lamps[i].identity.x, -toward, source.w, cosine);
-        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? 1.0 : cosine * shadow);
+        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? indirect : direct * (cosine * shadow));
     }
     return max(light, vec3(0.0));
 }
@@ -99,7 +124,8 @@ void main() {
     if (alpha_mode == 2u && pixel.a <= 0.2) discard;
     if (ambient.w > 0.5) {
         vec3 linear_light = illumination(normalize(world_normal));
-        pixel.rgb = texel.rgb * diffuse_color * pow(linear_light, vec3(1.0 / 2.2));
+        vec3 base = ambient_response.w > 0.5 ? texel.rgb : texel.rgb * diffuse_color;
+        pixel.rgb = base * pow(linear_light, vec3(1.0 / 2.2));
     }
     // Mesh fog is planar, in display space. The particle stream has a
     // different world-space fog contract and applies it in its own pass.
@@ -136,6 +162,8 @@ class Stream:
 	var storage: RID
 	var instances: RID
 	var capacity := 0
+	var response_base := 0
+	var response_bytes := 0
 
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
@@ -271,11 +299,11 @@ func _bind_texture(texture: Texture2D) -> RID:
 		_sets[handle] = _rd.uniform_set_create([binding], _shader, 0)
 	return _sets[handle]
 
-func _update_storage(stream: Stream, data: PackedByteArray, set_index: int) -> bool:
-	if data.size() > stream.capacity:
+func _update_storage(stream: Stream, data: PackedByteArray, set_index: int, extra := 0) -> bool:
+	if data.size() + extra > stream.capacity:
 		if stream.storage.is_valid():
 			_rd.free_rid(stream.storage)
-		stream.capacity = maxi(4096, nearest_po2(data.size()))
+		stream.capacity = maxi(4096, nearest_po2(data.size() + extra))
 		stream.storage = _rd.storage_buffer_create(stream.capacity)
 		if not stream.storage.is_valid():
 			return false
@@ -285,6 +313,25 @@ func _update_storage(stream: Stream, data: PackedByteArray, set_index: int) -> b
 		binding.add_id(stream.storage)
 		stream.instances = _rd.uniform_set_create([binding], _shader, set_index)
 	return stream.instances.is_valid() and _rd.buffer_update(stream.storage, 0, data.size(), data) == OK
+
+# The material table shares the storage allocation, but changes independently
+# of animation. A new layout always sends both ranges, even if now empty.
+func _instances(stream: Stream, update: Dictionary) -> bool:
+	var poses: PackedByteArray = update.get("poses", PackedByteArray())
+	var response: PackedByteArray = update.get("response", PackedByteArray())
+	if update.has("response") and update.has("poses"):
+		stream.response_bytes = response.size()
+		stream.response_base = poses.size() / 16 if stream.response_bytes > 0 else 0
+	if not poses.is_empty():
+		if stream.response_base != 0 and poses.size() != 16 * stream.response_base:
+			return false
+		if not _update_storage(stream, poses, 1, stream.response_bytes):
+			return false
+	if not response.is_empty():
+		if response.size() != stream.response_bytes or stream.response_base == 0:
+			return false
+		return _rd.buffer_update(stream.storage, stream.response_base * 16, response.size(), response) == OK
+	return true
 
 func draw(frame: Dictionary, ready: Callable, fail: Callable) -> void:
 	if _failed:
@@ -371,7 +418,7 @@ func _render(frame: Dictionary) -> String:
 	for index in _streams.size():
 		var stream := _streams[index]
 		var update: Dictionary = frame.updates.get(index, {})
-		if not update.is_empty() and not update.poses.is_empty() and not _update_storage(stream, update.poses, 1):
+		if not update.is_empty() and not _instances(stream, update):
 			return "Instance upload failed"
 		var solid = _shadows.solid if index == 2 and frame.batch_actor_shadows else null
 		if not stream.commands.refresh(update, _meshes, _bind_texture, solid):
@@ -382,6 +429,7 @@ func _render(frame: Dictionary) -> String:
 		return "Invalid custom shadow draw batch"
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
 		PackedColorArray([frame.background]), 0.0)
+	var view: PackedByteArray = frame.view.duplicate()
 	for blend in 2:
 		var bound := false
 		for stream in _streams:
@@ -395,7 +443,9 @@ func _render(frame: Dictionary) -> String:
 				_rd.draw_list_bind_uniform_set(draw_list, _shadows.actors.binding, 5)
 				bound = true
 			_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
-			_submit(draw_list, frame.view, words)
+			# custom_rd_batch writes the other three push words for every draw.
+			view.encode_u32(76, stream.response_base)
+			_submit(draw_list, view, words)
 			if _draw_failed:
 				_rd.draw_list_end()
 				return "Invalid custom color draw batch"
