@@ -11,6 +11,7 @@ var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
 var outside := {}
 var owners := {}
+var admitted := {}
 var actor_bounds := {}
 
 # AreaStream publishes immutable tile placements. Keep the exact source list
@@ -94,6 +95,7 @@ func collect(world, camera: Camera3D) -> Dictionary:
 	actors.clear()
 	outside.clear()
 	owners.clear()
+	admitted.clear()
 	# A submitted frame owns the previous dictionary until the GPU work is recorded.
 	actor_bounds = {}
 	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
@@ -127,6 +129,15 @@ func collect(world, camera: Camera3D) -> Dictionary:
 			continue
 		if source.get("replicationRemoved", false) or source.get("destroyed", false):
 			continue
+		# Effects may belong to a placement without a visible mesh. Verify
+		# the actual node as well as the replicated ID before publishing it.
+		var instance: Node3D = world.instances[id]
+		if not is_instance_valid(instance) or instance.get_parent() != world or instance.is_queued_for_deletion() \
+				or not instance.is_visible_in_tree() or instance.get("retired") == true:
+			continue
+		if instance.has_method("renderer_disclosure_opacity") and instance.renderer_disclosure_opacity() <= 0.0:
+			continue
+		admitted[instance.get_instance_id()] = id
 		# JSON numbers from the live client are floats. Match is type-strict.
 		match int(source.get("objectType", -1)):
 			9:

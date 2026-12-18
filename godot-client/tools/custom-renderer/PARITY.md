@@ -8,7 +8,7 @@ No automatic fallback. Once the custom renderer is selected, it owns every world
 
 ## Current evidence
 
-The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, and separate scenery and actor depth maps for up to four selected lamps. Directional shadows, flames, grass, postprocessing and material and lighting effects remain incomplete.
+The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The live client uses area light, admitted point lights, separate scenery and actor depth maps for up to four selected lamps, and the native particle stream including brazier flames. Directional shadows, weather, grass, postprocessing and material and lighting effects remain incomplete.
 
 Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are usable objects shown in a frozen pose. Local light emission, particles, animation, interaction, nonzero rotations and live visibility still need coverage.
 
@@ -25,6 +25,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Check custom rendering from real client meshes in a local fixture. Verify camera response, hidden and stale placeables, world retirement and explicit material failure with viewport 3D disabled.
 - [x] Draw live actors and verify a weighted GPU bone pose against expected pixels.
 - [x] Render four selected point-light shadows during a live walk, using a separate actor map and retaining scenery depth when only the camera moves.
+- [x] Draw native particle packets on the custom target and verify their RGB contribution on join, area change and rejoin. Check placement visibility and revocation in both area fixtures.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.

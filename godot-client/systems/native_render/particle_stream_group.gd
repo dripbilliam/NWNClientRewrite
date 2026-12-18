@@ -20,6 +20,8 @@ var geometry_worker:=OS.get_cmdline_user_args().has("--particle-geometry-worker=
 var animation_snapshot:=OS.get_cmdline_user_args().has("--particle-animation-snapshot=on")
 var native_surface_output:=false
 var cx_records:=false
+var custom_target := false
+var _custom_owners := {}
 var exclusive: bool:
 	get: return cx_records or geometry_worker
 var scene_batches: Node
@@ -71,6 +73,7 @@ var loading_pipeline_cover := false
 func _enter_tree() -> void: process_priority=20
 func configure(root_node: Node3D, use_cx_records: bool=false) -> bool:
 	cx_records=use_cx_records
+	custom_target = root_node.is_inside_tree() and is_instance_valid(root_node.get_tree().get("_custom_renderer"))
 	if native!=null or closed or not ClassDB.class_exists("NwnParticleStreamRender") or RenderingServer.get_current_rendering_method()=="gl_compatibility":
 		failure="Shared particles require the native renderer and RenderingDevice"; return false
 	var metrics=root_node.get_meta("native_particle_metrics",null)
@@ -151,7 +154,59 @@ func scene_status(emitter: Node3D) -> int:
 func update_scene_status(emitter: Node3D) -> void:
 	if closed or not cx_records or native==null: return
 	var id:=emitter.get_instance_id()
-	if members.has(id): native.update_scene_status(id,scene_status(emitter))
+	if members.has(id):
+		native.update_scene_status(id,0 if _custom_blocked(id) else scene_status(emitter))
+
+# Placement ownership survives a camera change but not a tree exit. Cache
+# the ancestor once at registration. Effects without a replicated ancestor
+# (terrain, weather and area effects) keep their scene visibility rules.
+func track_custom_emitter(emitter: Node3D) -> void:
+	if not custom_target: return
+	var ancestor := emitter.get_parent()
+	while is_instance_valid(ancestor) and ancestor != scope_root:
+		# CreatureStream adds the final metadata after installing the rig.
+		# During assembly the direct actor already has its replicated ID.
+		var owner_id: Variant = ancestor.get_meta("world_object_id") if ancestor.has_meta("world_object_id") else null
+		if owner_id == null and ancestor.get_parent() == scope_root and ancestor.has_method("renderer_disclosure_opacity"):
+			owner_id = ancestor.get("object_id")
+		if owner_id != null and int(owner_id) > 0:
+			var key := ancestor.get_instance_id()
+			if not _custom_owners.has(key):
+				_custom_owners[key] = {"id": int(owner_id), "emitters": {}, "allowed": null}
+			var id := emitter.get_instance_id()
+			members[id].placement = key
+			_custom_owners[key].emitters[id] = true
+			_custom_owners[key].allowed = null
+			return
+		ancestor = ancestor.get_parent()
+
+func untrack_custom_emitter(id: int) -> void:
+	if not custom_target or not members.has(id) or not members[id].has("placement"): return
+	var key: int = members[id].placement
+	members[id].erase("placement")
+	var bucket: Dictionary = _custom_owners[key].emitters
+	bucket.erase(id)
+	if bucket.is_empty(): _custom_owners.erase(key)
+
+func _custom_blocked(id: int) -> bool:
+	if not custom_target or not members[id].has("placement"): return false
+	return _custom_owners[members[id].placement].allowed != true
+
+func apply_custom_admission(admitted: Dictionary) -> void:
+	if not custom_target or closed or native == null: return
+	for key in _custom_owners:
+		var owner: Dictionary = _custom_owners[key]
+		var allowed: bool = admitted.get(key) == owner.id
+		if owner.allowed == allowed: continue
+		owner.allowed = allowed
+		for id in owner.emitters:
+			var emitter: Node3D = members[id].emitter.get_ref()
+			if cx_records:
+				native.update_scene_status(id, scene_status(emitter) if allowed and is_instance_valid(emitter) else 0)
+			elif is_instance_valid(emitter):
+				control(emitter, {"enabled": allowed and emitter.particles_enabled})
+		visibility_dirty = true
+
 func refresh_visibility() -> void:
 	if closed or running or native==null or not visibility_dirty: return
 	assert(OS.get_thread_caller_id()==OS.get_main_thread_id())
@@ -274,6 +329,7 @@ func register(emitter: Node3D) -> bool:
 		elif geometry_worker and is_instance_valid(emitter.surface): emitter.surface.retire()
 		return false
 	members[id]={"emitter":weakref(emitter),"fast":fast,"reason":fallback}; emitter.native_stream_group=self; emitter.set_process(false)
+	if custom_target: track_custom_emitter(emitter)
 	if provider.is_valid() and provider!=config.clock:
 		# Script replacement invalidates the pure-getter proof. Restore the
 		# original provider at the same boundary as any other clock change.
@@ -305,6 +361,7 @@ func unregister(emitter: Node3D) -> void:
 		if emitter.native_stream_group==self: emitter.native_stream_group=null; emitter.set_process(emitter.particles_enabled and not exclusive and not emitter.retired and emitter.failure.is_empty())
 		return
 	var member: Dictionary=members[id]
+	if custom_target: untrack_custom_emitter(id)
 	_release_clock(id,member)
 	if member.fast:
 		if not running and pending_controls.has(id): native.call("dispatch",4,pending_controls[id])
@@ -328,6 +385,7 @@ func control(emitter: Node3D,patch: Dictionary) -> void:
 	if patch.has("enabled"): visibility_dirty=true
 	if patch.has("clock"): _release_clock(id,members[id])
 	var command: Dictionary=patch.duplicate(); command.id=id
+	if not cx_records and command.has("enabled") and _custom_blocked(id): command.enabled = false
 	if command.has("flags"): command.patch={"flags":command.flags}; command.erase("flags")
 	if running:
 		if not pending_controls.has(id): pending_controls[id]={}
@@ -339,7 +397,8 @@ func detach_camera() -> void:
 func attach_camera(next: Camera3D) -> void:
 	if camera==next: return
 	detach_camera(); camera=next
-	CameraEffects.install(camera,effect)
+	# The custom pass consumes the same native packets and owns its depth.
+	if not custom_target: CameraEffects.install(camera,effect)
 static func frame_fog(current: Camera3D,owner: Node,native_output: bool) -> Array:
 	if not native_output:return Fog.sample(current,false,owner)
 	var state=preload("res://systems/native_render/native_surface_state.gd")
@@ -406,7 +465,7 @@ func step(delta: float) -> void:
 	# construction. This span does not claim an exclusive simulation CPU cost.
 	Profile.finish("particle_frame_native_presentation_ms",phase)
 	if last.has("error"): failure=str(last.error); close(); return
-	if cx_records and shadows_enabled:
+	if cx_records and shadows_enabled and not custom_target:
 		phase=Profile.begin()
 		_update_sun(current,sun)
 		Profile.finish("particle_cx_shadow_ms",phase)
@@ -563,7 +622,9 @@ func _publish_weather_surface(wetness: float, snow: float, puddle_fill: float, c
 		_clear_rain_splashes()
 
 func set_weather(value: Dictionary) -> void:
-	if not cx_records or closed or effect==null: return
+	# Weather cover uses dedicated Godot scene views. A custom world must
+	# supply its own depth before it can draw rain or snow.
+	if custom_target or not cx_records or closed or effect==null: return
 	var visibility=particle_visibility.get_ref() if particle_visibility!=null else null
 	var exterior:=not value.is_empty() and not bool(value.get("interior",false))
 	var density:=float(value.get("density",0.0))
@@ -636,4 +697,5 @@ func close() -> void:
 	if is_instance_valid(weather_cover): weather_cover.queue_free(); weather_cover=null
 	if is_instance_valid(sun_depth): sun_depth.queue_free(); sun_depth=null
 	closed=true; members.clear(); pending_controls.clear(); pending_removals.clear(); pending_registrations.clear(); collision_provider=Callable(); set_process(false)
+	_custom_owners.clear()
 func _exit_tree() -> void: close()

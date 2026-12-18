@@ -65,10 +65,12 @@ test('DensePerf rejects any other endpoint, missing gating options and mixed mod
 });
 
 function completeTrial(custom=true){
- const visits=[1,2].map(connection=>({connection,disabled_3d:custom,...(custom?{draw:{tiles:100,placeables:80,draws:90,actors:49,actor_parts:120,player:true}}:{})}));
+ const particles=()=>({custom,enabled:true,members:336,draws:30,vertices:9600,generation:12,...(custom?{rgb_pixels:1024}:{})});
+ const visits=[1,2].map(connection=>({connection,disabled_3d:custom,particles:particles(),
+  ...(custom?{draw:{tiles:100,placeables:80,draws:90,actors:49,actor_parts:120,player:true,particle_stream:true}}:{})}));
  visits[0].walk={success:true,frames:30,server_distance:1.5,display_distance:1.48};
  Object.assign(visits[0],{epoch:1,area_id:23});
- visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,...(custom?{draw:{...visits[0].draw}}:{})};
+ visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
   dense_renderer_check:{success:true,step:'disconnected',screen:1,custom,visits}};
 }
@@ -80,6 +82,26 @@ function finishTrial(value,{enabled=true,custom=true,...prior}={}){
  runInNewContext(guard[0],{report,value,denseRendererTrial:enabled,nativeScreen:'1',process:{argv:custom?['--custom-renderer']:[]}});
  return report;
 }
+test('DensePerf checks live particle draws across travel and rejoin, with RGB evidence for custom targets',()=>{
+ for(const custom of [true,false])for(const i of [0,1,2]){
+  const value=completeTrial(custom),visits=value.dense_renderer_check.visits;
+  const capture=[visits[0],visits[0].travel,visits[1]][i];
+  const original=capture.particles;
+  for(const key of ['members','draws','vertices','generation',...(custom?['rgb_pixels']:[])]){
+   capture.particles={...original,[key]:0};
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+  capture.particles={...original,custom:!custom};
+  assert.equal(finishTrial(value,{custom}).success,false);
+  capture.particles={custom,enabled:false};
+  assert.equal(finishTrial(value,{custom}).success,true);
+  if(custom){
+   capture.particles=original;
+   capture.draw.particle_stream=false;
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+ }
+});
 test('DensePerf needs a new area on the same connection before rejoining',()=>{
  for(const custom of [true,false])for(const change of [
   v=>delete v.travel,v=>v.travel.success=false,v=>v.travel.connection=2,v=>v.travel.area_id=v.area_id,

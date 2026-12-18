@@ -2,7 +2,8 @@ extends RefCounted
 ## Render-thread owner for one admitted world and target extent. All scene
 ## queries, including the initial read of each mesh, happen before submission.
 const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
-const VERTEX := """#version 450
+const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
+const TRANSFORM := """#version 450
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
@@ -43,6 +44,11 @@ void main() {
     alpha_mode = batch.y;
     texcoord = uv;
     gl_Position = clip * vec4(world,1.0);
+"""
+# Main camera matrices are already corrected for Vulkan and reverse Z.
+# The two lamp maps retain the original forward depth convention.
+const VERTEX := TRANSFORM + "}\n"
+const SHADOW_VERTEX := TRANSFORM + """
     gl_Position.y = -gl_Position.y;
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
 }
@@ -96,6 +102,8 @@ void main() {
 var _rd: RenderingDevice
 var _owned: Array[RID] = []
 var _color: RID
+var _depth: RID
+var _particles := Particles.new()
 var _framebuffer: RID
 var _shader: RID
 var _pipeline: RID
@@ -132,8 +140,8 @@ func _target(size: Vector2i, depth: bool) -> RID:
 	format.width = size.x
 	format.height = size.y
 	format.format = RenderingDevice.DATA_FORMAT_D32_SFLOAT if depth else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
-	format.usage_bits = RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT if depth else (
-		RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT)
+	format.usage_bits = (RenderingDevice.TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT) if depth else (
+		RenderingDevice.TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT)
 	return _own(_rd.texture_create(format, RDTextureView.new()))
 
 func _initialize(size: Vector2i) -> String:
@@ -150,10 +158,10 @@ func _initialize(size: Vector2i) -> String:
 			return error
 	_shader = _own(_rd.shader_create_from_spirv(code))
 	_color = _target(size, false)
-	var depth := _target(size, true)
-	if not _shader.is_valid() or not _color.is_valid() or not depth.is_valid():
+	_depth = _target(size, true)
+	if not _shader.is_valid() or not _color.is_valid() or not _depth.is_valid():
 		return "Cannot create world shader or render targets"
-	_framebuffer = _own(_rd.framebuffer_create([_color, depth]))
+	_framebuffer = _own(_rd.framebuffer_create([_color, _depth]))
 	if not _framebuffer.is_valid():
 		return "Cannot create world framebuffer"
 	var attributes: Array[RDVertexAttribute] = []
@@ -177,7 +185,7 @@ func _initialize(size: Vector2i) -> String:
 	_rigid = _weight_binding(PackedByteArray())
 	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
-	return _shadows.setup(_rd, _own, _shader, VERTEX, _layout)
+	return _shadows.setup(_rd, _own, _shader, SHADOW_VERTEX, _layout)
 
 func _make_pipeline(transparent: bool) -> RID:
 	var attachment := RDPipelineColorBlendStateAttachment.new()
@@ -191,7 +199,7 @@ func _make_pipeline(transparent: bool) -> RID:
 	var test := RDPipelineDepthStencilState.new()
 	test.enable_depth_test = true
 	test.enable_depth_write = not transparent
-	test.depth_compare_operator = RenderingDevice.COMPARE_OP_LESS_OR_EQUAL if transparent else RenderingDevice.COMPARE_OP_LESS
+	test.depth_compare_operator = RenderingDevice.COMPARE_OP_GREATER_OR_EQUAL if transparent else RenderingDevice.COMPARE_OP_GREATER
 	var raster := RDPipelineRasterizationState.new()
 	raster.cull_mode = RenderingDevice.POLYGON_CULL_DISABLED
 	return _own(_rd.render_pipeline_create(_shader, _rd.framebuffer_get_format(_framebuffer),
@@ -367,7 +375,7 @@ func _render(frame: Dictionary) -> String:
 					_textures[batch.texture] = binding
 	_shadows.render(frame, selection, _streams, _draw_face)
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
-		PackedColorArray([Color(0.025, 0.04, 0.075)]), 1.0)
+		PackedColorArray([Color(0.025, 0.04, 0.075)]), 0.0)
 	var params: PackedByteArray = frame.view
 	for blend in [false, true]:
 		var bound := false
@@ -401,7 +409,15 @@ func _render(frame: Dictionary) -> String:
 					_rd.draw_list_bind_index_array(draw_list, mesh[1])
 				_rd.draw_list_draw(draw_list, mesh[1].is_valid(), batch.count)
 	_rd.draw_list_end()
-	return ""
+	# The opt-in live check reads both sides of this exact draw outside
+	# the timing windows. Ordinary frames never read the render target.
+	var probe: bool = frame.has("particle_probe")
+	var before := _rd.texture_get_data(_color, 0) if probe else PackedByteArray()
+	var error := _particles.draw(_rd, _framebuffer, _depth, frame, _own)
+	if probe and error.is_empty():
+		var state: Dictionary = frame.particles.call("dispatch", 2, {})
+		frame.particle_probe.call_deferred(before, _rd.texture_get_data(_color, 0), state)
+	return error
 
 func release() -> void:
 	if _lighting.storage.is_valid():

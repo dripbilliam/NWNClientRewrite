@@ -401,7 +401,16 @@ async function finish(reason){
     [walk.server_distance,walk.display_distance].every(d=>Number.isFinite(d)&&d>0.2&&d<2)&&
     Math.abs(walk.server_distance-walk.display_distance)<=0.25;
    const first=visits?.[0],travel=first?.travel;
+   const particles=visit=>{
+    const p=visit?.particles;
+    if(!p||p.custom!==custom||typeof p.enabled!=='boolean')return false;
+    if(!p.enabled)return true;
+    const positive=key=>Number.isSafeInteger(p[key])&&p[key]>0;
+    return ['members','draws','vertices','generation'].every(positive)&&
+     (!custom||visit.draw?.particle_stream===true&&positive('rgb_pixels'));
+   };
    const rendered=visit=>Number.isSafeInteger(visit?.connection)&&visit.disabled_3d===custom&&
+    particles(visit)&&
     (!custom||visit.draw?.player===true&&['tiles','placeables','draws','actors','actor_parts'].every(key=>Number.isSafeInteger(visit.draw[key])&&visit.draw[key]>0));
    const changedArea=travel?.success===true&&travel.connection===first.connection&&
     [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&

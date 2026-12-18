@@ -279,6 +279,53 @@ func _process(_delta: float) -> void:
 			print("DENSE_RENDER • disconnected twice")
 			session.shutdown()
 
+func _particle_pixels(before: PackedByteArray, after: PackedByteArray, state: Dictionary, output: Dictionary) -> void:
+	var changed := 0
+	if before.size() == after.size():
+		for offset in range(0, before.size(), 4):
+			if (before.decode_u32(offset) & 0xffffff) != (after.decode_u32(offset) & 0xffffff):
+				changed += 1
+	output.rgb_pixels = changed
+	output.draws = state.get("last_draws", 0)
+	output.vertices = state.get("last_submitted_vertices", 0)
+	output.generation = state.get("generation", 0)
+
+# A simulation count alone does not prove that its packet reached the
+# visible target. Read one frame outside the idle and motion intervals.
+func _particles(world, visit: Dictionary) -> bool:
+	var group = world.particle_stream_group
+	var enabled: bool = session.particle_visibility.enabled
+	visit.particles = {"enabled": enabled, "custom": custom}
+	var evidence: Dictionary = visit.particles
+	if not enabled:
+		return true
+	if not is_instance_valid(group) or group.closed or group.scope_root != world or group.custom_target != custom:
+		_fail("Missing current particle stream")
+		return false
+	evidence.members = group.members.size()
+	if custom:
+		var renderer = session._custom_renderer
+		renderer.particle_probe = _particle_pixels.bind(evidence)
+		for i in 20:
+			await get_tree().process_frame
+			if session.closing: return false
+			if not is_instance_valid(world) or session.world != world or world.retiring or world.closed:
+				_fail("World changed during the particle check")
+				return false
+			if evidence.has("rgb_pixels"): break
+		if evidence.get("rgb_pixels", 0) <= 0:
+			_fail("Particle pass changed no RGB pixels")
+			return false
+	else:
+		var state: Dictionary = group.renderer.call("dispatch", 2, {})
+		evidence.draws = state.get("last_draws", 0)
+		evidence.vertices = state.get("last_submitted_vertices", 0)
+		evidence.generation = state.get("generation", 0)
+	if evidence.members <= 0 or evidence.draws <= 0 or evidence.vertices <= 0 or evidence.generation <= 0:
+		_fail("The DensePerf particle stream did not submit live geometry")
+		return false
+	return true
+
 func _capture(world) -> void:
 	# Drain deferred viewport observations and tagged GPU timestamps without
 	# admitting these extra frames to the sample.
@@ -327,6 +374,7 @@ func _capture(world) -> void:
 						if lamp is OmniLight3D:
 							entry.shadow_enabled = lamp.shadow_enabled
 							entry.rid = lamp.get_base().get_id()
+	if not await _particles(world, visit): return
 	result.visits.append(visit)
 	print("DENSE_RENDER • ", visit)
 	if visit_number == 1:
@@ -392,6 +440,7 @@ func _travel(visit: Dictionary) -> void:
 		if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + ".travel.png") != OK:
 			_fail("Area capture failed")
 			return
+		if not await _particles(next, visit.travel): return
 		visit.travel.merge({"success": true, "connection": session.session_connection, "area_id": next_id,
 			"epoch": session.epoch, "disabled_3d": session.root.disable_3d, "instances": next.instances.size()}, true)
 		_record()

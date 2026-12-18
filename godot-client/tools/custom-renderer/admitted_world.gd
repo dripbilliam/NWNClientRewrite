@@ -7,6 +7,7 @@ const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
 const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
 const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
+const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
 
 var screen := TextureRect.new()
@@ -14,6 +15,7 @@ var counts := {}
 var prepare_usec := 0
 var timing := {}
 var sample_id := 0
+var particle_probe := Callable()
 var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
 var _source := Surfaces.new()
@@ -61,7 +63,7 @@ func _ready() -> void:
 	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	image.fill(Color.WHITE)
 	_white = ImageTexture.create_from_image(image)
-	print("Custom world • terrain, placeables and actors • area and local light • split point shadows")
+	print("Custom world • terrain, placeables and actors • area and local light • split point shadows • native particles")
 	RenderingServer.frame_pre_draw.connect(_submit)
 	if not GDExtensionManager.is_extension_loaded(Surfaces.READER):
 		GDExtensionManager.load_extension(Surfaces.READER)
@@ -192,13 +194,23 @@ func _submit() -> void:
 	if not _error.is_empty():
 		_fail(_error, _pass)
 		return
-	var clip := camera.get_camera_projection() * Projection(camera.get_camera_transform().affine_inverse())
+	var projection := Particles.projection(camera)
+	var camera_view := Projection(camera.get_camera_transform().affine_inverse())
+	var clip := projection * camera_view
 	var view := PackedFloat32Array()
 	for column in [clip.x, clip.y, clip.z, clip.w]:
 		view.append_array(PackedFloat32Array([column.x, column.y, column.z, column.w]))
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
 	counts.uploads = _uploads.size()
 	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	var particle_error := Particles.collect(world, _source.admitted, camera, projection, camera_view, frame)
+	if not particle_error.is_empty():
+		_fail(particle_error, _pass)
+		return
+	counts.particle_stream = frame.has("particles")
+	if _measure and particle_probe.is_valid() and counts.particle_stream:
+		frame.particle_probe = particle_probe
+		particle_probe = Callable()
 	# Share the client's ordered, faded light data. The world shader reads
 	# only the lighting values. The last 8 bytes per lamp are opaque IDs.
 	var focus = world.get("focus_lighting")

@@ -8,7 +8,7 @@ Select the custom renderer once, at startup. The flag is optional. Leaving it ou
 .\godot-client\join-native.ps1 -LocalOnly -Server 127.0.0.1:5123 -CustomRenderer
 ```
 
-The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables and actors, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending and basic diffuse shading. Lighting, shadows, flames, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
+The command opens the normal client for a local DensePerf server. Select a character in the usual menus. The existing session owns the camera, input, gameplay and 2D UI. The custom renderer draws published terrain, placeables and actors, including rigid attachments and four-weight skinned meshes. It supports cutouts, alpha blending, basic diffuse shading and the native particle stream. Lighting, shadows, grass, fog, selection feedback, water and material effects still differ from the reference. The separate static preview below exercises the experimental shadow passes.
 
 The normal session loads `admitted_world.gd` only when selected. It takes current placements from the active area's terrain stream and objects from the live world's admitted instances. It never reads offline object placement data. It disables the viewport's 3D scene while the custom RenderingDevice pass presents its own color target below the UI. Area changes, disconnects and size changes invalidate that target and its mesh cache.
 
@@ -25,6 +25,12 @@ $join = '.\godot-client\join-native.ps1'
 The first visit samples 120 frames after loading, clicks the ground, checks server and displayed displacement, then uses the area's transition. It requires a new ready area on the same connection. A custom run also requires a different GPU texture with viewport 3D still disabled. The test disconnects through the menu, reconnects, captures another visit and exits. Under `godot-client/reports`, inspect the run's `.native.world.png`, `.native.travel.png`, `.native.rejoined.png` and `.native.dense.json`. The host's final `.json` determines success, including clean shutdown. The intermediate report alone can survive a crash.
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
+
+## December 18 live particles
+
+Before this change the native stream reported 336 members and 19,302 vertices in a DensePerf session but zero draws. The disabled 3D viewport never ran its camera compositor. The custom pass now draws the existing stream into its own framebuffer after transparent surfaces. Geometry and particles use the same reverse-Z projection. Soft particles sample a separate copy of scene depth. The two point-shadow maps retain forward depth. No native runtime or asset changes are required.
+
+Replicated emitters follow the admitted placement instance and server object ID. Both area fixtures check hiding, a late visibility notification, a second instance with the same ID, a mismatched placement key, restoration and removal. When particles are enabled the live check requires positive stream geometry and draws on both clients. It also compares RGB immediately before and after the custom particle draw outside the measured windows. Run `dense-client-custom-bc4a72de08eb45df80fb569f92058f3c` found 158,153 changed pixels on join, 156,957 in Dense B and 159,061 on rejoin. The check demonstrates contribution to the image. It cannot establish pixel parity with the reference. Particle sun shadows, dedicated weather depth and effects outside the shared stream still require work.
 
 ## December 18 posed shadow bounds
 
