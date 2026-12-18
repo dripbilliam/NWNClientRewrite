@@ -5,6 +5,7 @@ signal failed(reason: String)
 
 const Surfaces = preload("res://tools/custom-renderer/admitted_surfaces.gd")
 const Cache = preload("res://tools/custom-renderer/admitted_cache.gd")
+const Palette = preload("res://systems/native_render/native_light_palette.gd")
 const SkinData = preload("res://tools/custom-renderer/admitted_skin.gd")
 const WorldPass = preload("res://tools/custom-renderer/admitted_pass.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
@@ -69,6 +70,7 @@ var _groups: Array[Dictionary] = [{}, {}, {}]
 var _error := ""
 
 func _ready() -> void:
+	Palette.ensure()
 	layer = -1
 	add_child(screen)
 	screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -221,6 +223,7 @@ func _submit() -> void:
 		actor_usec = Time.get_ticks_usec() - begin_actor
 	_had_actors = not _source.actors.is_empty()
 	counts.native_materials = _terrain_cache.native_materials + _prop_cache.native_materials + _actor_cache.native_materials
+	counts.standard_materials = _terrain_cache.standard_materials + _prop_cache.standard_materials + _actor_cache.standard_materials
 	counts.actor_rebuilds = actor_rebuilds
 	counts.visibility_updates = visibility_updates
 	collect_usec = Time.get_ticks_usec() - started
@@ -228,7 +231,8 @@ func _submit() -> void:
 		_fail(_error, _pass)
 		return
 	var projection := Particles.projection(camera)
-	var camera_view := Projection(camera.get_camera_transform().affine_inverse())
+	var eye := camera.get_camera_transform()
+	var camera_view := Projection(eye.affine_inverse())
 	var clip := projection * camera_view
 	var view := PackedFloat32Array()
 	for column in [clip.x, clip.y, clip.z, clip.w]:
@@ -255,6 +259,15 @@ func _submit() -> void:
 		fog.resize(8)
 	counts.surface_fog = fog[7] != 0.0
 	fog.append_array(PackedFloat32Array([-camera_view.x.z, -camera_view.y.z, -camera_view.z.z, -camera_view.w.z]))
+	# Retain the exact pair used by this frame through render-thread submission.
+	frame.environment_map = Palette.environment_texture
+	frame.environment_cube = Palette.environment_cube
+	var environment_kind := 2 if Palette.environment_cube != Palette.empty_environment_cube else int(Palette.environment_texture != Palette.empty_environment)
+	counts.environment_kind = environment_kind
+	var p := eye.origin
+	var x := eye.basis.x
+	var y := eye.basis.y
+	fog.append_array(PackedFloat32Array([p.x, p.y, p.z, environment_kind, x.x, x.y, x.z, 0, y.x, y.y, y.z, 0]))
 	frame.fog = fog.to_byte_array()
 	var grass_error := GrassSource.collect(world, camera, frame, counts)
 	if not grass_error.is_empty():

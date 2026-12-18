@@ -6,6 +6,7 @@ const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
 const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
+const Standard = preload("res://tools/custom-renderer/admitted_standard.gd")
 const TRANSFORM := """#version 450
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -17,7 +18,7 @@ layout(location=3) out vec3 world_position;
 layout(location=4) out vec3 world_normal;
 layout(location=5) out vec3 diffuse_color;
 layout(location=6) flat out vec4 ambient_response;
-layout(location=7) flat out vec3 self_light;
+layout(location=7) flat out vec4 self_light;
 layout(set=1,binding=0,std430) readonly buffer Poses { vec4 rows[]; };
 struct Skin { uvec4 slots; vec4 weights; };
 layout(set=2,binding=0,std430) readonly buffer SkinData { Skin skin[]; };
@@ -56,11 +57,11 @@ const VERTEX := TRANSFORM + """
     // palette. Its floor(base / 4) therefore identifies a unique record.
     // Only the color pass supplies a response table after the pose rows.
     ambient_response = vec4(0.0);
-    self_light = vec3(0.0);
+    self_light = vec4(0.0);
     if (batch.w != 0u) {
         uint material = batch.w + 2u * (base / 4u);
         ambient_response = rows[material];
-        self_light = rows[material + 1u].xyz;
+        self_light = rows[material + 1u];
     }
     // NativeLightPolicy.linear leaves nonpositive channels unchanged.
     diffuse_color = diffuse.rgb;
@@ -84,25 +85,31 @@ layout(location=3) in vec3 world_position;
 layout(location=4) in vec3 world_normal;
 layout(location=5) in vec3 diffuse_color;
 layout(location=6) flat in vec4 ambient_response;
-layout(location=7) flat in vec3 self_light;
+layout(location=7) flat in vec4 self_light;
 struct Lamp { vec4 position_range; vec4 rgb_ambient; vec2 curve; uvec2 identity; };
 layout(set=3,binding=0,std430) readonly buffer Lighting {
     vec4 fog_color;
     vec4 fog_range;
     vec4 camera_depth;
+    vec4 eye;
+    vec4 camera_right;
+    vec4 camera_up;
     vec4 ambient;
     vec4 sun_color;
     vec4 sun_count;
     Lamp lamps[];
 };
 layout(location=0) out vec4 color;
-""" + Shadows.SAMPLE + """
-vec3 illumination(vec3 n) {
+""" + Shadows.SAMPLE + Standard.SOURCE + """
+vec3 illumination(Surface s, vec3 texel) {
     bool native_material = ambient_response.w > 0.5;
     vec3 indirect = native_material ? ambient_response.rgb : vec3(1.0);
     vec3 direct = native_material ? diffuse_color : vec3(1.0);
-    vec3 light = ambient.xyz * indirect + self_light
-        + sun_color.xyz * direct * max(dot(n, sun_count.xyz), 0.0);
+    vec3 ambient_light = ambient.xyz;
+    vec3 diffuse = vec3(0.0);
+    vec3 highlight = vec3(0.0);
+    if (dot(sun_count.xyz, sun_count.xyz) > 0.0)
+        direct_light(s, sun_count.xyz, sun_color.xyz, diffuse, highlight);
     for (uint i = 0u; i < uint(sun_count.w); ++i) {
         vec4 source = lamps[i].position_range;
         vec3 toward = source.xyz - world_position;
@@ -112,20 +119,22 @@ vec3 illumination(vec3 n) {
         vec2 curve = lamps[i].curve;
         float attenuation = (1.0 - q) / (curve.x + curve.y * q);
         vec4 rgb = lamps[i].rgb_ambient;
-        float cosine = max(dot(n, toward) * inversesqrt(max(1e-8, d2)), 0.0);
-        float shadow = visibility(lamps[i].identity.x, -toward, source.w, cosine);
-        light += rgb.xyz * attenuation * (rgb.w > 0.5 ? indirect : direct * (cosine * shadow));
+        if (rgb.w > 0.5) {
+            ambient_light += rgb.xyz * attenuation;
+            continue;
+        }
+        vec3 l = toward * inversesqrt(max(1e-8, d2));
+        float shadow = visibility(lamps[i].identity.x, -toward, source.w, dot(s.normal, l));
+        direct_light(s, l, rgb.xyz * (attenuation * shadow), diffuse, highlight);
     }
-    return max(light, vec3(0.0));
+    return shaded_color(s, texel, ambient_light * indirect + diffuse * direct, highlight);
 }
 void main() {
     vec4 texel = texture(albedo, texcoord);
     vec4 pixel = texel * tint;
     if (alpha_mode == 2u && pixel.a <= 0.2) discard;
     if (ambient.w > 0.5) {
-        vec3 linear_light = illumination(normalize(world_normal));
-        vec3 base = ambient_response.w > 0.5 ? texel.rgb : texel.rgb * diffuse_color;
-        pixel.rgb = base * pow(linear_light, vec3(1.0 / 2.2));
+        pixel.rgb = illumination(surface_terms(normalize(world_normal), pixel.a), texel.rgb);
     }
     // Mesh fog is planar, in display space. The particle stream has a
     // different world-space fog contract and applies it in its own pass.
@@ -167,6 +176,7 @@ class Stream:
 
 var _streams: Array[Stream] = [Stream.new(), Stream.new(), Stream.new()]
 var _lighting := Stream.new()
+var _standard := Standard.new()
 var _sets := {}
 var _failed := false
 var _marker := "custom_world_%d_" % get_instance_id()
@@ -229,6 +239,8 @@ func _initialize(size: Vector2i) -> String:
 	_rigid = _weight_binding(PackedByteArray())
 	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
+	if not _standard.setup(_rd, _own):
+		return "Cannot create environment sampler"
 	var glow_error := _highlight.setup(_rd, _framebuffer, _own)
 	if not glow_error.is_empty():
 		return glow_error
@@ -407,6 +419,8 @@ func _render(frame: Dictionary) -> String:
 			return "Mesh upload failed"
 	if not _shadows.solid.upload(frame.solid_uploads):
 		return "Rigid shadow geometry upload failed"
+	if not _standard.refresh(_rd, _shader, frame.environment_map, frame.environment_cube):
+		return "Cannot bind the active area environment"
 	var selection := _shadows.slots.update(frame.lights)
 	if not selection.error.is_empty():
 		return selection.error
@@ -441,6 +455,7 @@ func _render(frame: Dictionary) -> String:
 				_rd.draw_list_bind_uniform_set(draw_list, _lighting.instances, 3)
 				_rd.draw_list_bind_uniform_set(draw_list, _shadows.scenery.binding, 4)
 				_rd.draw_list_bind_uniform_set(draw_list, _shadows.actors.binding, 5)
+				_rd.draw_list_bind_uniform_set(draw_list, _standard.binding, 6)
 				bound = true
 			_rd.draw_list_bind_uniform_set(draw_list, stream.instances, 1)
 			# custom_rd_batch writes the other three push words for every draw.
@@ -476,6 +491,7 @@ func _render(frame: Dictionary) -> String:
 	return error
 
 func release() -> void:
+	_standard.release(_rd)
 	_highlight.release()
 	_grass.release()
 	_shadows.solid.release()

@@ -37,6 +37,7 @@ class Surface:
 	var godot_surface := false
 	var ambient := Vector3.ONE
 	var emission := Vector3.ZERO
+	var quality := 0
 	var color: Color
 	var texture: Texture2D
 	var transparency: int
@@ -61,7 +62,11 @@ class Surface:
 		# Hover can publish this parameter without changing the emission property.
 		var value: Variant = native.get_shader_parameter(&"native_emission") if native.emission_enabled else null
 		var next_emission: Vector3 = value if value is Vector3 else Vector3.ZERO
-		var changed := next_ambient != ambient or next_emission != emission
+		# The unmapped program has fixed roughness. Reflection masks and
+		# mapped normals require separate texture inputs.
+		var next_quality := native.standard_quality if native.standard_specular and not native.reflection_alpha and native._stock_normal.is_empty() else 0
+		var changed := next_ambient != ambient or next_emission != emission or next_quality != quality
+		quality = next_quality
 		ambient = next_ambient
 		emission = next_emission
 		return changed
@@ -72,6 +77,7 @@ var _tints := {}
 var _changed: Array[Surface] = []
 var _valid := false
 var native_materials := 0
+var standard_materials := 0
 var _lighting := PackedFloat32Array()
 var _light_changes: Array[Surface] = []
 var draws := 0
@@ -115,15 +121,25 @@ func materials_match(animated := false) -> bool:
 	# Native shaders can change properties in place without emitting changed.
 	# Test each shared material once rather than reading it on every placement.
 	for surface in _materials:
-		if surface.native != null:
-			if surface.native.uses_godot_surface() != surface.godot_surface:
+		var native := surface.native
+		var color: Color
+		var texture: Texture2D
+		var transparency: int
+		if native != null:
+			if native.uses_godot_surface() != surface.godot_surface:
 				miss = "shader"
 				return false
+			var previous := surface.quality
 			if not surface.godot_surface and surface.read_lighting():
 				_light_changes.append(surface)
-		var material := surface.material
-		var color: Color = material.get("albedo_color")
-		var transparency: int = material.get("transparency")
+				standard_materials += int(surface.quality > 0) - int(previous > 0)
+			color = native.albedo_color
+			transparency = native.transparency
+			texture = native.albedo_texture
+		else:
+			color = surface.material.get("albedo_color")
+			transparency = surface.material.get("transparency")
+			texture = surface.material.get("albedo_texture")
 		if color != surface.color or transparency != surface.transparency:
 			if not animated or surface.used == 0 or transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED,
 					BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR]:
@@ -132,7 +148,7 @@ func materials_match(animated := false) -> bool:
 			surface.color = color
 			surface.transparency = transparency
 			_changed.append(surface)
-		if material.get("albedo_texture") != surface.texture:
+		if texture != surface.texture:
 			miss = "texture"
 			return false
 	return true
@@ -165,6 +181,7 @@ func _write_response(surface: Surface) -> void:
 		_lighting[offset + 4] = surface.emission.x
 		_lighting[offset + 5] = surface.emission.y
 		_lighting[offset + 6] = surface.emission.z
+		_lighting[offset + 7] = float(surface.quality)
 
 func capture_response(pose_floats: int) -> PackedByteArray:
 	if native_materials == 0:
@@ -212,6 +229,7 @@ func capture(nodes: Array[MeshInstance3D], counts: Dictionary, retained := {}, r
 	_tints = {}
 	_materials.clear()
 	native_materials = 0
+	standard_materials = 0
 	_light_changes.clear()
 	_lighting.clear()
 	_changed.clear()
@@ -247,5 +265,6 @@ func _add_surface(material: Material, previous: Dictionary, refreshed: bool) -> 
 		surface.used = 0
 	if surface.native != null and not surface.godot_surface:
 		native_materials += 1
+		standard_materials += int(surface.quality > 0)
 	_materials.append(surface)
 	_tints[material] = surface

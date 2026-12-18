@@ -1,6 +1,7 @@
 extends RefCounted
 ## Exercise a native and a standard surface in the same GPU draw.
 const SkinCheck = preload("res://tools/custom-renderer/skin_check.gd")
+const Palette = preload("res://systems/native_render/native_light_palette.gd")
 const Native = preload("res://systems/native_render/native_model_material.gd")
 
 class Lighting:
@@ -23,6 +24,51 @@ static func _check(camera: Camera3D, label: String, expected: Color) -> String:
 		if maxf(absf(sample.r - target.r), maxf(absf(sample.g - target.g), absf(sample.b - target.b))) > 0.012:
 			return "Material response %s, instance %d got %s, expected %s" % [label, i, sample, target]
 	return ""
+
+static func _standard(camera: Camera3D, light: Lighting, material: Native) -> String:
+	# The ordinary native material changes shader in place. Near normal
+	# incidence its diffuse weight is 0.96 and a bright tint saturates the
+	# specular color. Red and blue isolate the two environment bindings.
+	var saved: Texture = Palette.environment_texture if Palette.environment_texture != Palette.empty_environment else null
+	if Palette.environment_cube != Palette.empty_environment_cube:
+		saved = Palette.environment_cube
+	material.emission_enabled = false
+	material.standard_specular = true
+	material.ambient_color = Vector3.ONE * 0.65
+	var image := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color.RED)
+	Palette.environment(ImageTexture.create_from_image(image))
+	var dim := pow(0.65 * 0.96, 1.0 / 2.2)
+	var bright := pow(0.65, 1.0 / 2.2)
+	var error := await _check(camera, "scene texture", Color(bright, dim, dim))
+	if error.is_empty():
+		image.fill(Color.BLUE)
+		var cube := Cubemap.new()
+		var faces: Array[Image] = [image, image, image, image, image, image]
+		cube.create_from_images(faces)
+		Palette.environment(cube)
+		error = await _check(camera, "scene cube", Color(dim, dim, bright))
+	Palette.environment(null)
+	if error.is_empty():
+		# Set blue diffuse to zero. The resulting blue comes entirely from
+		# the direct highlight. Check both native fragment quality levels.
+		material.albedo_color = Color(1, 0, 0)
+		light.sun = true
+		for quality in [1, 2]:
+			material.standard_quality = quality
+			var sample := await SkinCheck._capture(camera)
+			var center := Vector2i(Vector2(sample.get_size()) * Vector2(0.375, 0.5))
+			var c := sample.get_pixelv(center)
+			if c.r < 0.98 or c.b < 0.14 or c.b > 0.24 or absf(c.g - c.b) > 0.01:
+				error = "Missing direct highlight at quality %d, got %s" % [quality, c]
+				break
+	Palette.environment(saved)
+	light.sun = false
+	material.standard_specular = false
+	material.ambient_color = Vector3.ZERO
+	material.emission_enabled = true
+	material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
+	return error
 
 static func run(world, renderer, camera: Camera3D) -> String:
 	var previous = world.focus_lighting
@@ -64,6 +110,8 @@ static func run(world, renderer, camera: Camera3D) -> String:
 		material.emission_enabled = true
 		material.set_shader_parameter(&"native_emission", Vector3.RIGHT)
 		error = await _check(camera, "emission", Color.RED)
+	if error.is_empty():
+		error = await _standard(camera, light, material)
 	if error.is_empty() and renderer.actor_rebuilds != rebuilds:
 		error = "Light response changed the actor layout"
 	if error.is_empty():

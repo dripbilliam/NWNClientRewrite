@@ -1,0 +1,137 @@
+extends RefCounted
+## Ordinary unmapped material terms from native_standard_light.gd. The scene
+## palette owns the textures. This pass owns its sampler and descriptor set.
+const SOURCE := """
+layout(set=6,binding=0) uniform sampler2D environment_map;
+layout(set=6,binding=1) uniform samplerCube environment_cube;
+
+vec3 scene_radiance(vec3 n, vec3 view) {
+    vec3 sample_rgb;
+    if (eye.w < 0.5) return vec3(0.0);
+    if (eye.w > 1.5) {
+        vec3 r = reflect(-view, n);
+        sample_rgb = textureLod(environment_cube, vec3(r.x, -r.z, r.y), 0.0).rgb;
+    } else {
+        mat3 world_to_view = transpose(mat3(camera_right.xyz, camera_up.xyz, -camera_depth.xyz));
+        vec3 normal = world_to_view * n;
+        vec3 p = world_to_view * (world_position - eye.xyz);
+        vec2 uv = normal.xy / (1.0 + abs(normal.z)) + 0.5 * p.xy / (-p.z + 0.2);
+        // Stock roughness 0.55 saturates the native environment LOD at ten.
+        sample_rgb = textureLod(environment_map, 0.5 * uv + vec2(0.5, 0.25), 10.0).rgb;
+    }
+    return sign(sample_rgb) * pow(abs(sample_rgb), vec3(2.2));
+}
+
+// In the lighting sum, response multiplies the same light as the
+// environment reflection. The direct specular term is independent of it.
+struct Surface {
+    vec3 normal;
+    vec3 view;
+    float ndotv;
+    float alpha;
+    float env_spec;
+    float quality;
+};
+const float roughness = 0.55;
+const float f0 = 0.04;
+float fresnel(float cosine, float quality) {
+    float x = 1.0 - cosine;
+    float xx = x * x;
+    return xx * xx * (quality > 1.5 ? x : 1.0);
+}
+Surface surface_terms(vec3 n, float alpha) {
+    Surface s;
+    s.quality = self_light.w;
+    s.alpha = alpha;
+    s.view = normalize(eye.xyz - world_position);
+    float v = dot(n, s.view);
+    s.normal = v < 0.0 && s.quality > 0.5 ? normalize(n - v * s.view) : n;
+    s.ndotv = max(v, 0.0);
+    s.env_spec = mix(mix(f0, 1.0, fresnel(s.ndotv, s.quality)), f0, sqrt(roughness));
+    return s;
+}
+float alpha_scale(float a) {
+    return a < 1.0 && a > 0.001 ? 1.0 / max(a, 0.1) : 1.0;
+}
+float specular(Surface s, vec3 l, float ndotl) {
+    float vdoth = sqrt(clamp(dot(s.view, l) * 0.5 + 0.5, 1.e-8, 1.0));
+    float ndoth = clamp((ndotl + s.ndotv) * 0.5 / vdoth, 0.0, 1.0);
+    float rr = roughness * roughness;
+    float d = 1.0 - ndoth * ndoth * (1.0 - rr);
+    float base = 0.25 * rr / (d * d);
+    if (s.quality > 1.5) {
+        base *= mix(f0, 1.0, fresnel(vdoth, s.quality));
+        base /= mix(s.ndotv, 1.0, roughness) * mix(ndotl, 1.0, roughness);
+    } else {
+        base *= s.env_spec;
+    }
+    return base * alpha_scale(s.alpha);
+}
+void direct_light(Surface s, vec3 l, vec3 rgb, inout vec3 diffuse, inout vec3 highlight) {
+    float nl = dot(s.normal, l);
+    float cosine = max(nl, 0.0);
+    float through = 0.0;
+    if (s.quality > 1.5) {
+        cosine = 2.0 * smoothstep(0.0, 2.0, mix(nl, 1.0, 0.2));
+        through = max(-nl, 0.0) * (1.0 - s.alpha);
+    }
+    diffuse += rgb * (cosine + through);
+    if (s.quality > 0.5 && cosine > 0.0)
+        highlight += rgb * (cosine * specular(s, l, max(nl, 0.0)));
+}
+vec3 shaded_color(Surface s, vec3 texel, vec3 light, vec3 highlight) {
+    if (s.quality < 0.5) {
+        vec3 base = ambient_response.w > 0.5 ? texel : texel * diffuse_color;
+        return base * pow(max(light + self_light.xyz, vec3(0.0)), vec3(1.0 / 2.2));
+    }
+    vec3 albedo_linear = sign(texel) * pow(abs(texel), vec3(2.2));
+    vec3 tint_linear = albedo_linear * diffuse_color;
+    float scale = min(1.0, max(max(tint_linear.r, tint_linear.g), tint_linear.b) / pow(0.5, 2.2));
+    vec3 reflected = scene_radiance(s.normal, s.view) * s.env_spec * alpha_scale(s.alpha);
+    vec3 linear = albedo_linear * (light * (1.0 - s.env_spec) + self_light.xyz)
+        + scale * (highlight + reflected * light);
+    return sign(linear) * pow(abs(linear), vec3(1.0 / 2.2));
+}
+"""
+
+var _sampler: RID
+var _flat: RID
+var _cube: RID
+var binding: RID
+
+func setup(rd: RenderingDevice, own: Callable) -> bool:
+	var state := RDSamplerState.new()
+	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.mip_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
+	state.repeat_u = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+	state.repeat_v = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+	state.repeat_w = RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE
+	_sampler = own.call(rd.sampler_create(state))
+	return _sampler.is_valid()
+
+func refresh(rd: RenderingDevice, shader: RID, flat: Texture2D, cube: Cubemap) -> bool:
+	var a := RenderingServer.texture_get_rd_texture(flat.get_rid())
+	var b := RenderingServer.texture_get_rd_texture(cube.get_rid())
+	if not a.is_valid() or not b.is_valid():
+		return false
+	if binding.is_valid() and rd.uniform_set_is_valid(binding):
+		if a == _flat and b == _cube:
+			return true
+		rd.free_rid(binding)
+	_flat = a
+	_cube = b
+	var uniforms: Array[RDUniform] = []
+	for handle in [a, b]:
+		var entry := RDUniform.new()
+		entry.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
+		entry.binding = uniforms.size()
+		entry.add_id(_sampler)
+		entry.add_id(handle)
+		uniforms.append(entry)
+	binding = rd.uniform_set_create(uniforms, shader, 6)
+	return binding.is_valid()
+
+func release(rd: RenderingDevice) -> void:
+	if binding.is_valid() and rd.uniform_set_is_valid(binding):
+		rd.free_rid(binding)
