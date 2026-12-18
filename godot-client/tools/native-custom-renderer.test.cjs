@@ -70,6 +70,7 @@ function completeTrial(custom=true){
  const visits=[1,2].map(connection=>({connection,disabled_3d:custom,particles:particles(),grass:grass(),
   ...(custom?{draw:{tiles:100,placeables:80,draws:90,actors:49,actor_parts:120,player:true,particle_stream:true,grass_draws:8,grass_vertices:2400}}:{})}));
  visits[0].walk={success:true,frames:30,server_distance:1.5,display_distance:1.48};
+ visits[0].orbit={success:true,frames:120,changed_frames:118,peak_degrees:54,end_degrees:0.1,wall_ms:{mean:10,p95:13,p99:14}};
  Object.assign(visits[0],{epoch:1,area_id:23});
  visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),grass:grass(),...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
@@ -145,6 +146,16 @@ test('DensePerf requires two independent visits with the requested renderer and 
   c=>c.visits[1].connection=c.visits[0].connection,c=>c.visits[1].disabled_3d=false]){
   const value=completeTrial();change(value.dense_renderer_check);
   assert.equal(finishTrial(value).success,false);
+ }
+});
+test('both clients must turn the active camera and reverse direction over the full timed interval',()=>{
+ for(const custom of [true,false])for(const change of [
+  {success:false},{frames:119},{changed_frames:20},{changed_frames:121},{peak_degrees:0},{end_degrees:52},
+  {wall_ms:{mean:10,p95:12}},{wall_ms:{mean:0,p95:12,p99:13}},
+ ]){
+  const value=completeTrial(custom);
+  Object.assign(value.dense_renderer_check.visits[0].orbit,change);
+  assert.equal(finishTrial(value,{custom}).success,false);
  }
 });
 test('both renderers require a measured first-visit walk with matching server and display distances',()=>{

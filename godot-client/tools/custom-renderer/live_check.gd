@@ -410,6 +410,10 @@ func _capture(world) -> void:
 		await _walk(world, visit)
 		if session.closing or not visit.get("walk", {}).get("success", false):
 			return
+		_advance("camera", 15)
+		await _orbit(world, visit)
+		if session.closing or not visit.get("orbit", {}).get("success", false):
+			return
 		_advance("area transition", 60)
 		await _travel(visit)
 		if session.closing or not visit.get("travel", {}).get("success", false):
@@ -586,6 +590,74 @@ func _walk(world, visit: Dictionary) -> void:
 		visit.walk = walk
 		print("DENSE_RENDER • walk • ", walk)
 		return
+
+func _orbit(world, visit: Dictionary) -> void:
+	# Exercise the normal follow controller without capturing the OS cursor.
+	# Apply the same physical mouse deltas on each renderer. Require the
+	# observed camera pose to move and reverse before accepting timings.
+	var controller = session.controller
+	var camera: Camera3D = session.camera
+	if not is_instance_valid(controller) or controller.camera != camera or controller.follow_state == null:
+		_fail("Missing live follow camera")
+		return
+	for i in DRAIN_FRAMES:
+		await get_tree().process_frame
+		if session.closing: return
+	if not _same_visit(world, visit) or not is_instance_valid(camera):
+		_fail("World changed before orbit")
+		return
+	var initial := camera.get_camera_transform().basis.x
+	var previous := initial
+	var peak := 0.0
+	var changed := 0
+	var samples := FrameSamples.new()
+	var budget = session._native_point_shadow_budget()
+	var report := {"instances": world.instances.size(), "shadow_min": 4, "shadow_max": 0}
+	var scenery: int = session._custom_renderer.static_faces if custom else 0
+	var shadow_draws: Vector2i = session._custom_renderer.shadow_draws if custom else Vector2i.ZERO
+	var last := Time.get_ticks_usec()
+	for i in 120:
+		controller.orbit(Vector2(4.0 if i < 60 else -4.0, 0.0))
+		await get_tree().process_frame
+		if session.closing: return
+		if not _same_visit(world, visit) or camera != session.camera or not is_instance_valid(camera) \
+				or camera != session.root.get_camera_3d() or controller != session.controller:
+			_fail("World or camera changed during orbit")
+			return
+		var tick := Time.get_ticks_usec()
+		_sample_frame(samples, tick - last)
+		last = tick
+		var current := camera.get_camera_transform().basis.x
+		peak = maxf(peak, initial.angle_to(current))
+		if previous.angle_to(current) > 0.00001:
+			changed += 1
+		previous = current
+		var active: int = budget.active if is_instance_valid(budget) else 0
+		if custom:
+			active = session._custom_renderer.counts.get("shadow_sources", 0)
+		report.shadow_min = mini(report.shadow_min, active)
+		report.shadow_max = maxi(report.shadow_max, active)
+	report.changed_frames = changed
+	report.peak_degrees = rad_to_deg(peak)
+	report.end_degrees = rad_to_deg(initial.angle_to(previous))
+	if custom:
+		report.static_faces = session._custom_renderer.static_faces - scenery
+		var added: Vector2i = session._custom_renderer.shadow_draws - shadow_draws
+		report.static_shadow_draws = added.x
+		report.actor_shadow_draws = added.y
+	for i in DRAIN_FRAMES:
+		await get_tree().process_frame
+		if session.closing: return
+		if not _same_visit(world, visit):
+			_fail("World changed before camera timing completed")
+			return
+	_summarize(report, samples)
+	visit.orbit = report
+	if changed < 100 or peak < deg_to_rad(1.0) or report.end_degrees >= report.peak_degrees * 0.5:
+		_fail("Camera did not complete the out-and-back orbit")
+		return
+	report.success = true
+	print("DENSE_RENDER • orbit • ", report)
 
 func _timing(samples: Array[int]) -> Dictionary:
 	samples.sort()

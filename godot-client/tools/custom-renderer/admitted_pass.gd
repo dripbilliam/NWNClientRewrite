@@ -368,7 +368,7 @@ func _render(frame: Dictionary) -> String:
 	if _draw_failed:
 		return "Invalid custom shadow draw batch"
 	var draw_list := _rd.draw_list_begin(_framebuffer, RenderingDevice.DRAW_CLEAR_COLOR_0 | RenderingDevice.DRAW_CLEAR_DEPTH,
-		PackedColorArray([Color(0.025, 0.04, 0.075)]), 0.0)
+		PackedColorArray([frame.background]), 0.0)
 	for blend in 2:
 		var bound := false
 		for stream in _streams:

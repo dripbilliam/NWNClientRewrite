@@ -212,6 +212,15 @@ func _submit() -> void:
 	view.resize(20) # the last 16 bytes hold the batch offset and padding
 	counts.uploads = _uploads.size()
 	var frame := {"size": size, "uploads": _uploads, "updates": updates, "view": view.to_byte_array()}
+	# AreaEnvironment publishes the scene background in sRGB. Native
+	# surface output carries its linear value into the final color stage.
+	var environment = session.get("environment")
+	frame.background = Color.BLACK
+	if is_instance_valid(environment) and environment.lighting_world != null \
+			and environment.lighting_world.get_ref() == world and environment.environment != null:
+		var area: Environment = environment.environment
+		if area.background_mode == Environment.BG_COLOR:
+			frame.background = area.background_color.srgb_to_linear() if environment.native_surface_output else area.background_color
 	var gamma = session.get("gamma_controller")
 	if is_instance_valid(gamma) and gamma.camera == camera:
 		frame.output_effect = gamma.effect

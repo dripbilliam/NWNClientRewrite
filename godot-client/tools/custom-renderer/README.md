@@ -26,6 +26,37 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 live camera comparison
+
+After the ground click and before travel, the test calls the same orbit method as middle-button mouse motion. It sends 60 horizontal four-pixel impulses and 60 in reverse without capturing the desktop cursor. It measures the actual camera orientation, guards against a frozen view or a failed return, and drains pending GPU observations before changing areas. The custom renderer uses the live area's published background color. The uncovered dark triangle next to the water appears in both clients.
+
+The following table gives medians of three runs per renderer in ms. The six first visits had 128 live instances and four active point shadow sources at 1280 × 800, screen 2, VSync off, 160 FPS limit. The camera sweeps also began with 128 instances. They reached 54 degrees and reversed over 120 samples each. The three custom turns reused every scenery shadow face and issued 901,216 actor shadow draws. The moving casters still update while the camera rotates.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 16.112 | 19.395 | 20.059 |
+| Godot idle | 10.644 | 12.415 | 12.826 |
+| Custom walk | 20.394 | 24.538 | 34.429 |
+| Godot walk | 11.645 | 13.916 | 16.433 |
+| Custom camera | 20.160 | 23.892 | 28.288 |
+| Godot camera | 13.851 | 17.306 | 21.792 |
+| Custom camera, CPU preparation | 4.787 | 5.879 | 6.845 |
+| Custom camera, render thread recording | 1.961 | 3.168 | 3.550 |
+| Custom camera, world GPU | 0.765 | 0.782 | 0.787 |
+| Custom camera, composition and UI CPU | 0.268 | 0.295 | 0.320 |
+| Custom camera, composition and UI GPU | 0.091 | 0.093 | 0.093 |
+| Godot camera, world and UI CPU | 3.599 | 4.254 | 4.369 |
+| Godot camera, world and UI GPU | 4.131 | 4.368 | 4.435 |
+| Custom walk, CPU preparation | 4.608 | 5.827 | 6.177 |
+| Custom walk, render thread recording | 1.860 | 3.227 | 3.693 |
+| Custom walk, world GPU | 0.773 | 0.795 | 0.846 |
+| Custom walk, composition and UI CPU | 0.274 | 0.296 | 0.340 |
+| Custom walk, composition and UI GPU | 0.092 | 0.094 | 0.110 |
+| Godot walk, world and UI CPU | 3.448 | 4.154 | 4.656 |
+| Godot walk, world and UI GPU | 4.138 | 4.382 | 4.442 |
+
+Custom run suffixes were `e47ed77c0d244d8f9703d6cce309315b`, `ee448d1178974dc6a6d307e51eb791d8`, `bad4f46f11274d4d831efe04e6e2f567`. Godot run suffixes were `4b97068135b940a1a2223f838a0b118b`, `1631977ce32b4ab2aa5f3eef1581e2ad`, `76249416ae7d4fe4b4e201e1bc7542d9`. Frame times include the live client, server traffic and moving actors. The CPU columns measure different portions of each client and can overlap. The custom world GPU counter excludes composition and UI. The latest walking mean is 3.47 ms slower than the previous three-run median with the same command recorder. The recording time stayed within 0.05 ms of its earlier mean. The total improvement is variable across sessions. A separate busy-scene test and complete image parity remain outstanding.
+
 ## December 18 render-thread command recording
 
 Each stream caches compact draw records for opaque, blended and per-owner shadow lists. A visibility change replaces the affected lists. Changes to texture bindings invalidate affected commands. A pose-only submission keeps the commands and binds the current pose storage. The custom extension checks the active rendering device and thread, validates the record layout and records the same ordered calls using the Godot extension interface. It keeps no resource handles between calls. Both offline fixtures reproduced their previous initial image hashes exactly and passed the moving actor, light, tint, visibility and restoration checks.

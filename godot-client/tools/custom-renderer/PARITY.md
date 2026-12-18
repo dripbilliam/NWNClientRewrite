@@ -28,6 +28,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [x] Draw the currently visible grass bins using the native wind positions, atlas, scene lighting, deformation function and fade. Verify RGB changes on all three custom captures with grass enabled.
 - [x] Apply planar area fog and the existing color and sharpening programs to the custom image before UI. Check image restoration and verify live program dispatches.
 - [x] Draw native particle packets on the custom target and verify their RGB contribution on join, area change and rejoin. Check placement visibility and revocation in both area fixtures.
+- [x] Turn and reverse the live follow camera through 120 timed frames on each client and compare four-light shadow behavior.
 - [x] Verify a short ground click, server position, travel to the second area, disconnect and rejoin through the normal local session with the custom renderer selected.
 - [ ] Match placeable materials, emitted lights, effects, interaction states, visibility and depth in the live client.
 - [ ] Cover terrain, doors, area boundaries, material variants, transparency, water, grass and other scenery.
