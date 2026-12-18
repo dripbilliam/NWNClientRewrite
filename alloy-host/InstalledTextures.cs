@@ -12,6 +12,24 @@ internal static unsafe partial class TexRegistry
     private static readonly List<TexId> InstalledRefs = new();
     private static readonly HashSet<string> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
     internal static int InstalledCount => InstalledRefs.Count;
+    internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
+
+    internal static int LoadPreview(NWNAnalog.AlloyHost.InstalledScene scene)
+    {
+        InstalledPalettes.Load(scene.Resources);
+        int count = LoadInstalled(scene.Resources, scene.Model);
+        _log?.Info(PltPalettes.Note());
+        if (InstalledPlts == 0) return count;
+        // Fixed dye indices are for the standalone preview only.
+        InstalledPalettes.Apply(scene.ObjectId, [5, 11, 44, 46, 55, 56, 90, 91, 110, 111], false);
+        foreach (TexId id in InstalledRefs)
+        {
+            if (KindOf(id) != TexKind.Plt) continue;
+            if (PltLayersOf(id) == 0) throw new InvalidDataException("Alloy did not decode any PLT layers.");
+            _log?.Info($"Installed PLT {id.Index} has layer mask 0x{PltLayersOf(id):x}.");
+        }
+        return count;
+    }
 
     internal static int LoadInstalled(KeyBif resources, ModelDef model)
     {
@@ -92,7 +110,14 @@ internal static unsafe partial class TexRegistry
             type = type == TgaResType ? DdsResType : TgaResType;
             raw = resources.Read(name, type);
         }
-        if (raw == null) throw new FileNotFoundException($"No installed DDS or TGA for {name}.");
+        if (raw == null)
+        {
+            type = PltResType;
+            raw = resources.Read(name, type)
+                ?? throw new FileNotFoundException($"No installed DDS, TGA or PLT for {name}.");
+            if (!PltPalettes.Ready) throw new InvalidOperationException($"No installed palette for {name}.plt.");
+            job.Kind = TexKind.Plt;
+        }
         // Decode needs the resource type, never a second filesystem read.
         job.Loc = new TexLocation(KindBif, 0, name, 0, raw.Length, raw.Length, false, type);
         lock (_lock)

@@ -32,6 +32,7 @@ public sealed unsafe partial class AlloyRenderer
             TexRegistry.Drain();
             PltColors.Upload();
             ContentTable.Upload();
+            if (PltPalettes.Loaded) PltPalettes.Create();
         };
         RenderSnapshot.Fold = static _ =>
         {
@@ -39,6 +40,36 @@ public sealed unsafe partial class AlloyRenderer
             DbFeed.FoldFrame();
         };
         return AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
+    }
+
+    private static VkColourState? _dedicatedState;
+    private static ImageId _dedicatedG0;
+
+    // In an area with no point lights, the deferred light walk can return before
+    // reading G0..2. Reflections and the post stack would then reuse those three
+    // memory lanes while the writes are still live. Keep distinct images through
+    // the next resize. All passes, formats and Vulkan hazard checks stay enabled.
+    private static void KeepUnlitTargets(VkBackend vk, int width, int height, ExtenderLog log)
+    {
+        if (!VkEnsure(vk, width, height, log))
+            throw new InvalidOperationException("Alloy could not allocate world targets.");
+        var state = _vkc;
+        if (ReferenceEquals(_dedicatedState, state) && _dedicatedG0.Equals(state.G0)) return;
+        var g0 = VkTarget(vk, Format.Rgba32Ui, width, height, "Alloy dedicated g-buffer 0");
+        var g1 = VkTarget(vk, Format.Rgba32Ui, width, height, "Alloy dedicated g-buffer 1");
+        var g2 = VkTarget(vk, Format.Rg32Ui, width, height, "Alloy dedicated g-buffer 2");
+        if (g0.IsNull || g1.IsNull || g2.IsNull)
+        {
+            vk.Destroy(g0); vk.Destroy(g1); vk.Destroy(g2);
+            throw new InvalidOperationException("Alloy could not allocate separate G-buffer images.");
+        }
+        vk.Destroy(state.G0); vk.Destroy(state.G1); vk.Destroy(state.G2);
+        state.G0 = g0;
+        state.G1 = g1;
+        state.G2 = g2;
+        _dedicatedState = state;
+        _dedicatedG0 = g0;
+        log.Info($"Dedicated Alloy G-buffer at {width}x{height} for a frame without point lights.");
     }
 
     internal static string ShowInstalled(string keyPath, string resref)
@@ -49,7 +80,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             var vk = StartHost(log);
             using var model = new InstalledScene(keyPath, resref);
-            int textures = TexRegistry.LoadInstalled(model.Resources, model.Model);
+            int textures = TexRegistry.LoadPreview(model);
             using var window = new SecondaryWindow(width, height);
             window.Attach(vk);
             if (!vk.Resize(width, height)) throw new InvalidOperationException("Alloy rejected the window size.");
@@ -120,6 +151,8 @@ public sealed unsafe partial class AlloyRenderer
             RenderHeight = viewport[3];
             DecalLayer.SetCamera(in f.Proj);
             VkFrameCamera(in f.View, in f.Proj);
+            if (f.LightingOn && f.Perspective && Lighting.Deferred.V && AlloyLights.UploadedLights == 0)
+                KeepUnlitTargets(vk, RenderWidth, RenderHeight, log);
             commands.Reset();
             if (!CullPassVk.Record(vk, commands, log, _dSrcVersion, _dSrcDirtyStart)
                 || !VkRecordFrame(vk, commands, target, f.Vp, f.VpClean, f.View, f.Proj,
@@ -149,7 +182,7 @@ internal static partial class GpuGolden
         {
             var vk = AlloyRenderer.StartHost(log);
             using var model = new InstalledScene(keyPath, resref);
-            int textures = TexRegistry.LoadInstalled(model.Resources, model.Model);
+            int textures = TexRegistry.LoadPreview(model);
             // Alloy's post stack resolves to the screen owned by the device.
             // With no window, this is its native offscreen color attachment.
             if (!vk.Resize(w, h)) throw new InvalidOperationException("Offscreen screen allocation failed.");

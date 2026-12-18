@@ -17,6 +17,8 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 ./alloy-host/build.ps1
 ./alloy-host/verify.ps1
 ./alloy-host/verify.ps1 -Show
+./alloy-host/verify.ps1 -Model pmh0_head001 -Show
+./alloy-host/verify.ps1 -Model plc_i05
 ./alloy-host/verify.ps1 -DeferredReferences
 ```
 
@@ -30,13 +32,19 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 
 The project compiles [NWNCX:EE at f95ec922](https://github.com/nwncxee/cx/tree/f95ec922b75d9b34d6577016e6deb6f0a8e84281) in the same assembly as the host. The original repository stays unmodified. The original GLSL resources are embedded by filename. The native builds use CX's Rust worker code, CX's FidelityFX sources and pinned SDK patch, and its vendored xatlas. See [CX's MIT license](../references/cx/LICENSE) (copyright 2026 Michał Piasecki) and its third-party notices before distributing builds.
 
-`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. `InstalledTextures` submits resource bytes to Alloy's own texture jobs and checks residency. This initial preview supports a single base KEY, static models and DDS/TGA textures. It loads resources synchronously. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The renderer records the world with `BeginOwnedFrame`, `CullPassVk.Record` and `VkRecordFrame`.
+`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. `InstalledTextures` submits resource bytes to Alloy's own texture jobs and checks residency. The preview supports a single base KEY, static models and DDS, TGA and PLT textures. It loads resources synchronously. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The renderer records the world with `BeginOwnedFrame`, `CullPassVk.Record` and `VkRecordFrame`.
 
 ## Findings from the first run
 
 The RTX 5070 Ti presented the textured jar on the secondary display. Its four visible mesh slots used 2,682 indices. All five texture images including `solid_noise` reached Vulkan. The model's light extends far beyond the mesh, so the preview camera fits the rendered triangles.
 
-Open issues remain. The current upstream shader misses the E3–E7 recordings, while the older E9 shader matches the wall exactly. The recordings predate changes to shadow sampling and light gathering. The upstream rain splash compute stage also rejects `uViz` during prewarming and selects per-vertex splash evaluation. The preview contains no rain. A second model, `plc_i05`, triggered Vulkan image alias faults between the G-buffer and reflections. These findings remain open. No shader, light limit, recording or tolerance was changed to make a check pass.
+Open issues remain. The current upstream shader misses the E3–E7 recordings, while the older E9 shader matches the wall exactly. The recordings predate changes to shadow sampling and light gathering. The upstream rain splash compute stage also rejects `uViz` during prewarming and selects per-vertex splash evaluation. The preview contains no rain. No shader, light limit, recording or tolerance was changed to make a check pass.
+
+## Installed palettes and scenes without local lights
+
+The host reads all seven palette TGAs from the installed KEY. Because the stock palette entry point requires the NWN executable, the backend uses typed .NET 10 accessors for the pinned palette storage, decoder and grading routine. Alloy composes the 256×1792 master and uploads it with its regular Vulkan code. A standalone head preview uses ten fixed dye indices. The installed `pmh0_head001` preview decoded a skin and hair layer mask of 3 and presented 120 frames on the secondary monitor.
+
+With no point lights the deferred walk can return without consuming its G-buffer. Reuse of that memory by reflections triggered three alias faults for both `plc_i05` and the head. In this case the host now gives the three attachments separate Vulkan storage until resize. That can cost up to 40 extra bytes per render pixel, about 39 MiB at 1280×800. The head, brazier and jar checks all passed with reflections and hazard checks enabled.
 
 ## Live DensePerf check
 

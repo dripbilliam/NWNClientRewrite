@@ -98,6 +98,8 @@ public static unsafe partial class LiveClient
             _vk = AlloyRenderer.StartHost(_log);
             // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
             Post.Scale.V = 1f;
+            InstalledPalettes.Load(_resources);
+            _file.WriteLine(PltPalettes.Note());
             _commands = new CommandList("NWNAnalog live world", 4 << 20, _log);
             MtrDef.Bytes = name =>
             {

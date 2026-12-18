@@ -100,7 +100,7 @@ internal sealed class InstalledScene : IDisposable
         // Model bounds can include a light's entire range. Fit only indexed surface
         // vertices in the composed rest pose, looking down camera -Z with NWN Z-up.
         const float fov = 40f, aspect = 16f / 9f, fill = .82f;
-        Matrix4x4 pose = Matrix4x4.CreateWorld(Vector3.Zero, new Vector3(-1, 2, -.8f), Vector3.UnitZ);
+        Matrix4x4 pose = Matrix4x4.CreateWorld(Vector3.Zero, new Vector3(-.55f, -2, -.35f), Vector3.UnitZ);
         Matrix4x4 toCamera = Matrix4x4.Transpose(pose);
         Vector2 slope = new Vector2(aspect, 1f) * (fill * MathF.Tan(fov * MathF.PI / 360f));
         Vector2 lo = new(float.PositiveInfinity), hi = new(float.NegativeInfinity);
