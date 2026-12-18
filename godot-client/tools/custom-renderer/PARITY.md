@@ -1,6 +1,10 @@
 # DensePerf renderer goal
 
-A player can select the custom renderer, join DensePerf through the regular client, play, change areas, disconnect and rejoin. The custom renderer draws the live world throughout. The existing Godot renderer remains available as a fallback and as the reference for features, images and timing.
+A player can join DensePerf through the regular client using the custom renderer, play, change areas, disconnect and rejoin. The custom renderer draws the live world throughout. The existing Godot renderer is the explicit comparison reference for features, images and timing.
+
+## Renderer ownership
+
+No automatic fallback. Once the custom renderer is selected, it owns every world draw for the session. Missing features, initialization failures and rendering errors must be reported directly. Stop the affected run if it cannot render correctly. Never switch renderers or route individual objects, effects or shadow passes through the Godot scene renderer to conceal missing support. Godot can still host the application and provide RenderingDevice, input, presentation and UI. A user-facing choice at startup remains undecided.
 
 ## Current evidence
 
@@ -15,7 +19,7 @@ Use the current Godot client as the feature inventory. Expand this list as addit
 - [ ] Render characters, equipment, attachments, animation and moving shadow casters.
 - [ ] Match lighting, shadow selection, environment, effects, particles and postprocessing.
 - [ ] Connect to the normal client flow, preserving server visibility, gameplay, networking, camera controls, picking, interactions and UI. Verify the selected renderer owns the live world draws.
-- [ ] Demonstrate join, play, area transitions, disconnect and rejoin on DensePerf. Verify fallback and resource cleanup across transitions.
+- [ ] Demonstrate join, play, area transitions, disconnect and rejoin on DensePerf. Verify renderer ownership and resource cleanup across transitions. Exercise initialization and rendering failures to confirm no silent switch occurs.
 - [ ] Resolve remaining feature and image gaps. Record repeatable performance comparisons and explain residual regressions.
 
 ## Comparison method

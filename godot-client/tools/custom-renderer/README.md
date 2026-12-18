@@ -144,4 +144,4 @@ The table gives the median of each statistic across three processes per path on 
 | Custom cached | 1.665 | 3.281 | 3.507 | 1.673 | 3.090 | 3.539 | 2.167 | 2.970 | 3.186 | 0.502 |
 | Custom cached + GPU | 1.662 | 3.019 | 3.468 | 1.637 | 3.087 | 3.391 | 1.701 | 3.058 | 3.377 | 0.047 |
 
-GPU culling reduced the custom moving-lamp mean by about 0.47 ms. The GPU path's moving p99 exceeded both controls, and individual runs varied. Keep the indexed fallback. These observations do not identify GPU execution time or the cause of the full client's movement slowdown.
+GPU culling reduced the custom moving-lamp mean by about 0.47 ms. The GPU path's moving p99 exceeded both controls, and individual runs varied. The indexed pass serves as an explicit correctness control. These observations do not identify GPU execution time or the cause of the full client's movement slowdown.
