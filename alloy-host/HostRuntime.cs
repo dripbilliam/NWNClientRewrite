@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Db;
 using CX.Engine;
@@ -16,7 +17,7 @@ public sealed unsafe partial class AlloyRenderer
     private static extern void WriteHostCamera([UnsafeAccessorType("CX.Alloy.Db.DbKeyhole, NWNAnalog.AlloyHost")]
         object? type, DbId camera);
 
-    internal static void HostCamera(DbId camera)
+    internal static void HostCamera(DbId camera, int nowMs, int areaFlags, Vector3 wind)
     {
         if (!SceneDb.Cameras.Valid(camera) || (!_hostCamera.IsNull && _hostCamera != camera))
             throw new InvalidOperationException("Alloy requires one live host camera.");
@@ -40,8 +41,13 @@ public sealed unsafe partial class AlloyRenderer
             fixed (byte* p = HostRuntime) _runtime = p;
             _hostCamera = camera;
         }
+        if (nowMs < 0 || !float.IsFinite(wind.LengthSquared()))
+            throw new InvalidDataException("Invalid NWN world clock or area wind.");
         WriteHostCamera(null, camera);
         ShaderExposedRuntimeData rt = Rt;
+        rt.TimeOfDay = nowMs;
+        rt.AreaFlags = areaFlags;
+        rt.AreaWind = wind;
         if (rt.PlayerPos != SceneDb.ObjPos[follow.Index] || rt.CamPos != DbCamera.PosOf(camera)
             || rt.CamFocus != rt.PlayerPos || !float.IsFinite(rt.CamDist) || !float.IsFinite(rt.CamPitch))
             throw new InvalidDataException("Invalid Alloy camera runtime record.");

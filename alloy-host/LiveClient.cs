@@ -168,7 +168,8 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int Draw(int width, int height, double x, double y, double z,
-                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz, double delta, long controlled)
+                           double tx, double ty, double tz, double fovy, double fx, double fy, double fz, double delta, long controlled,
+                           int nowMs, double windX, double windY, double windZ)
     {
         LiveTiming? timing = null;
         try
@@ -198,7 +199,8 @@ public static unsafe partial class LiveClient
             HostGlow.Advance((float)delta);
             timing?.Camera();
             area.SetCamera(new Vector3((float)x, (float)y, (float)z),
-                           new Vector3((float)tx, (float)ty, (float)tz), (float)fovy);
+                           new Vector3((float)tx, (float)ty, (float)tz), (float)fovy,
+                           nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
             SceneDb.SceneFocus[area.Scene.Index] = focus;
             timing?.Acquire();

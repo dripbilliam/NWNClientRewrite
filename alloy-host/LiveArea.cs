@@ -155,7 +155,7 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    internal void SetCamera(Vector3 eye, Vector3 target, float fovy)
+    internal void SetCamera(Vector3 eye, Vector3 target, float fovy, int nowMs, Vector3 wind)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Vector3 forward = target - eye;
@@ -172,7 +172,7 @@ internal sealed partial class LiveArea : IDisposable
         DbAnim.ComposeFor(_cameraObject);
         SceneDb.CamFollow[Camera.Index] = _actors.TryGetValue(ControlledId, out var body) && body.Posed
             ? body.Root : default;
-        AlloyRenderer.HostCamera(Camera);
+        AlloyRenderer.HostCamera(Camera, nowMs, _areaFlags, wind);
     }
 
     public void Dispose()

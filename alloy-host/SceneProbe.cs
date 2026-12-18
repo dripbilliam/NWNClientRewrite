@@ -173,7 +173,14 @@ internal static class SceneProbe
                 SceneDb.ObjWorld[o] = SceneDb.PartWorld[root] = SceneDb.PartWorld[quad] = world;
                 SceneDb.Touch(obj, Dirty.Xform);
 
-                AlloyRenderer.HostCamera(camera);
+                const int flags = unchecked((int)0x80000021);
+                var wind = new Vector3(1.25f, -.5f, .125f);
+                AlloyRenderer.HostCamera(camera, 43021, flags, wind);
+                Require(AlloyRenderer.TimeOfDay == 43021 && AlloyRenderer.Rt.AreaFlags == flags &&
+                        AlloyRenderer.Rt.AreaWind == wind, "paused clock, complete flags and custom wind");
+                AlloyRenderer.HostCamera(camera, 43021 + step * 16, flags, Vector3.UnitY);
+                Require(AlloyRenderer.TimeOfDay == 43021 + step * 16 && AlloyRenderer.Rt.AreaWind == Vector3.UnitY &&
+                        AlloyRenderer.AreaWind() == Vector2.UnitY, "world clock and wind update");
                 Require(AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == position &&
                         AlloyRenderer.Rt.CamPos == DbCamera.PosOf(camera) && AlloyRenderer.Rt.CamFocus == position &&
                         MathF.Abs(AlloyRenderer.Rt.CamDist - position.Length()) < .00001f, $"camera tracking frame {step}");
@@ -197,8 +204,9 @@ internal static class SceneProbe
             }
 
             SceneDb.CamFollow[camera.Index] = default;
-            AlloyRenderer.HostCamera(camera);
-            Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default, "camera follow release");
+            AlloyRenderer.HostCamera(camera, 0, 0, default);
+            Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default &&
+                    AlloyRenderer.TimeOfDay == 0 && AlloyRenderer.AreaWind() == default, "camera follow release");
             SceneDb.ObjVisible[o] = false;
             SceneDb.Touch(obj, Dirty.Visible);
             Require(DbFeed.TakeFrame() == 0 && DbFeed.Visible(scene, planes, 0) == 0, "hide");
@@ -235,6 +243,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated 120-byte particles, actor scale + graft fade, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated 120-byte particles, actor scale + graft fade, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

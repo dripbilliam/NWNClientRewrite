@@ -24,7 +24,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int AreaLights(int generation, int interior, int night, int shadows,
+    public static int AreaLights(int generation, int areaFlags, int night, int shadows,
         double ar, double ag, double ab, double dr, double dg, double db,
         double x, double y, double z, double cutoff, double atRange, double maximum)
     {
@@ -33,7 +33,7 @@ public static unsafe partial class LiveClient
             RequireOwner();
             if (_area == null || _area.Generation != generation)
                 throw new InvalidOperationException("No current area for the directional lights.");
-            _area.SetLighting(interior != 0, night != 0, shadows != 0,
+            _area.SetLighting(areaFlags, night != 0, shadows != 0,
                 new((float)ar, (float)ag, (float)ab), new((float)dr, (float)dg, (float)db),
                 new((float)x, (float)y, (float)z), new((float)cutoff, (float)atRange, (float)maximum));
             return 0;
@@ -46,6 +46,7 @@ internal sealed partial class LiveArea
 {
     private DbId _sky, _ambient, _diffuse;
     private FrameHoist _lighting;
+    private int _areaFlags;
     private Vector3 _attenuation;
 
     // Alloy's own scene light records. Both belong to the area, independent
@@ -71,7 +72,7 @@ internal sealed partial class LiveArea
         return id;
     }
 
-    internal void SetLighting(bool interior, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
+    internal void SetLighting(int areaFlags, bool night, bool shadows, Vector3 ambient, Vector3 diffuse,
                               Vector3 direction, Vector3 curve)
     {
         if (!float.IsFinite(ambient.LengthSquared()) || !float.IsFinite(diffuse.LengthSquared()) ||
@@ -105,11 +106,12 @@ internal sealed partial class LiveArea
         // only when its source changes or the area retires.
         if (SceneDb.LitPos[d] != position) FrameInputs.HasSun = false;
         SceneDb.LitPos[d] = position;
+        _areaFlags = areaFlags;
         _attenuation = curve;
         _lighting = new FrameHoist
         {
             // The snapshot uses the area identity only for cache invalidation.
-            Area = (nint)Scene.Value, HaveArea = true, Night = night, Interior = interior,
+            Area = (nint)Scene.Value, HaveArea = true, Night = night, Interior = (areaFlags & 1) != 0,
             Extent = new Vector2(_width, _cells / _width) * TileBuild.TileSize,
             Ambient = ambient, Diffuse = diffuse, RadiusMult = curve.X
         };
@@ -156,6 +158,11 @@ internal sealed partial class LiveArea
         directionZ = FrameInputs.AreaDiffuseDir.Z,
         followsPlayer = SceneDb.Objects.Valid(SceneDb.CamFollow[Camera.Index]) &&
             AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == SceneDb.ObjPos[SceneDb.CamFollow[Camera.Index].Index],
+        timeOfDay = AlloyRenderer.TimeOfDay,
+        areaFlags = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaFlags : 0,
+        windX = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.X : 0f,
+        windY = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Y : 0f,
+        windZ = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Z : 0f,
         fog = FrameInputs.FogOn, fogStart = FrameInputs.FogStart, fogEnd = FrameInputs.FogEnd,
         fogR = FrameInputs.FogColor.X, fogG = FrameInputs.FogColor.Y, fogB = FrameInputs.FogColor.Z,
         fogAmount = _lighting.FogAmount, near = FrameInputs.CamNear, far = FrameInputs.CamFar

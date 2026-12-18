@@ -17,6 +17,7 @@ var profile_submitted := false
 var _first_axis := Vector3.ZERO
 var _peak := 0.0
 var _start_frames := 0
+var _start_world_ms := -1
 var _ready_at := 0
 var _walker := ""
 var _world_id := 0
@@ -247,6 +248,7 @@ func _process(_delta: float) -> void:
 			_shadow_min = session.native_point_shadow_limit()
 			_shadow_samples = 0
 			_start_frames = int(current.frames)
+			_start_world_ms = int(current.lighting.timeOfDay)
 			_first_axis = session.camera.global_basis.z
 			_peak = 0
 			_ready_at = Time.get_ticks_msec()
@@ -272,6 +274,17 @@ func _process(_delta: float) -> void:
 				_fail("Alloy fog, player origin or clip planes differ from the active area")
 				return
 			current.fogVerified = true
+			var flags := int(session.world.focus_lighting.history_environment.get_ref().source.fields["8"])
+			var wind: Array = session.world.point_wind.parameters.wind
+			var lighting: Dictionary = current.lighting
+			if _start_world_ms < 0 or lighting.timeOfDay == _start_world_ms \
+					or lighting.timeOfDay != renderer.published_world_ms \
+					or (int(lighting.areaFlags) & 0xffffffff) != (flags & 0xffffffff) \
+					or not Vector3(lighting.windX, lighting.windY, lighting.windZ).is_equal_approx(Vector3(wind[0], wind[1], wind[2])):
+				_fail("Shader clock, area flags or wind are stale")
+				return
+			current.startWorldMs = _start_world_ms
+			current.environmentVerified = true
 			var shadows: Dictionary = current.shadows
 			if not current.lighting.sunShadows or int(shadows.cascades) != 4 or int(shadows.sunViews) <= 0 \
 					or int(shadows.sunFrames) != int(current.frames) - 1:

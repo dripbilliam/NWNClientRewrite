@@ -421,7 +421,10 @@ async function finish(reason){
     return l?.latched===true&&l.ambient===true&&l.diffuse===true&&l.sun===true&&l.sunShadows===true&&
      s?.cascades===4&&Number.isSafeInteger(s.sunViews)&&s.sunViews>0&&s.sunFrames===visit.frames-1&&
      [l.ambientR,l.diffuseR,l.directionZ,l.radius,l.inverse,l.factor,l.dayDim].every(x=>Number.isFinite(x)&&x>0)&&
-     visit.fogVerified===true&&l.fog===true&&l.followsPlayer===true&&
+     visit.fogVerified===true&&l.fog===true&&l.followsPlayer===true&&visit.environmentVerified===true&&
+     Number.isSafeInteger(l.areaFlags)&&l.areaFlags>=-2147483648&&l.areaFlags<=2147483647&&
+     [l.windX,l.windY,l.windZ].every(Number.isFinite)&&[visit.startWorldMs,l.timeOfDay].every(t=>Number.isSafeInteger(t)&&t>=0)&&
+     visit.startWorldMs!==l.timeOfDay&&
      [l.fogStart,l.fogEnd,l.fogAmount,l.fogR,l.fogG,l.fogB,l.near,l.far].every(Number.isFinite)&&
      l.fogStart<l.fogEnd&&l.near>0&&l.near<l.fogEnd&&l.fogEnd<=l.far&&
      l.dayDim<1&&Number.isInteger(n)&&n>=0&&n<=4&&n===requestedShadows&&visit.shadowMin===n&&

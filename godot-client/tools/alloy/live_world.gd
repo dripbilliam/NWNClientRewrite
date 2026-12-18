@@ -17,6 +17,7 @@ var _frames := 0
 var _profile := false
 var publication_us := 0
 var draw_us := 0
+var published_world_ms := -1
 var frame_count: int:
 	get: return _frames
 var _next_tile := 0
@@ -300,8 +301,12 @@ func _area_lights(world) -> bool:
 	var limits: Dictionary = environment.range_state
 	if limits.is_empty(): return false
 	var fog: Array = sample.fog
+	var flags := int(fields["8"])
+	if flags < -2147483648 or flags > 0xffffffff:
+		return _accept("Invalid NWN area flag word")
+	if flags > 0x7fffffff: flags -= 0x100000000
 	if not _accept(ClassDB.class_call_static(BACKEND, &"area_lights", _generation,
-			int(fields["8"]) & 1, int(night), int(bool(fields.a8 if night else fields.c8)),
+			flags, int(night), int(bool(fields.a8 if night else fields.c8)),
 			ambient[0], ambient[1], ambient[2], diffuse[0], diffuse[1], diffuse[2],
 			direction.x, direction.y, direction.z, curve.x, curve.y, curve.z)): return false
 	return _accept(ClassDB.class_call_static(BACKEND, &"area_fog", _generation, int(lighting.only_light_owner() != 0),
@@ -405,6 +410,7 @@ func retire(owner: Node = null) -> void:
 	_lights.clear()
 	_glowing.clear()
 	_generation = -1
+	published_world_ms = -1
 	_frames = 0
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
 
@@ -479,10 +485,41 @@ func _process(delta: float) -> void:
 	var vertical := camera.fov
 	if camera.keep_aspect == Camera3D.KEEP_WIDTH:
 		vertical = rad_to_deg(2.0 * atan(tan(deg_to_rad(vertical) * .5) * size.y / size.x))
+	# The phase (day, dusk, night, dawn) is not the millisecond counter used
+	# by CX's wave and motion shaders. Read this frame's existing snapshot.
+	if session.snapshot_transition_waiting(): return
+	var clock = session.native_clock_runtime
+	if clock == null or not clock.ready or not clock.module_present or not clock.area_present \
+			or clock.current_frame != Engine.get_process_frames() \
+			or clock.current_scope != [session.session_connection, _generation, world.area_id]:
+		if session.gameplay_presentation_allowed(): _accept("Missing active world clock for Alloy")
+		return
+	var timing: Dictionary = clock.reveal_timing()
+	if not timing.get("ready", false) or timing.get("source") != "native-primary-world-snapshot-v1" \
+			or timing.get("frame") != clock.current_frame or not timing.get("now_ms") is int \
+			or timing.now_ms < 0 or timing.now_ms >= timing.get("day_length", 0):
+		_accept("Missing world timer milliseconds for Alloy")
+		return
+	var wind_source = world.point_wind
+	if not is_instance_valid(wind_source) or wind_source.closed:
+		_accept("The current area has no wind owner")
+		return
+	if wind_source.native_owner == null or not wind_source.failure.is_empty():
+		_accept("Area wind initialization failed • " + wind_source.failure)
+		return
+	var signature: Array = wind_source.area_signature
+	if signature.size() != 7 or not (signature[0] is int or signature[0] is float) \
+			or signature[0] != int(signature[0]) or int(signature[0]) not in [0, 1, 2, 3] \
+			or wind_source.parameters.get("wind", []).size() != 3:
+		_accept("Invalid accepted area wind • " + str(signature))
+		return
+	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", size.x, size.y,
 			eye.x, -eye.z, eye.y, target.x, -target.z, target.y, vertical,
-			focus.x, -focus.z, focus.y, delta, int(world.controlled_id))): return
+			focus.x, -focus.z, focus.y, delta, int(world.controlled_id),
+			timing.now_ms, wind[0], wind[1], wind[2])): return
+	published_world_ms = timing.now_ms
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start

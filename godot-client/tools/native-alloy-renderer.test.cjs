@@ -70,7 +70,8 @@ function completeCheck(){
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
   player:true,actorVerified:true,controlled:{pieces:16,scale:1,opacity:1,hitAlpha:1},playingActors:10,actors:12,publishedActors:12,pieces:140,actorParts:120,plt:25,
   particles:{emitters:336,visible:314,liveEmitters:74,particles:2420,gpuParticles:2420,gpuGroups:31,additive:341,blended:2079,missingTextures:0,lostBirths:0},
-  fogVerified:true,lighting:{fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
+  fogVerified:true,environmentVerified:true,startWorldMs:43000,
+  lighting:{timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
   shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
@@ -142,7 +143,8 @@ test('a picked Alloy object must be examined before traveling on the same connec
   invalid({actor_pick:{...first.actor_pick,...fault}});
  for(const fault of [{picked:0},{examined:43},{resident:false}])invalid({interaction:{...first.interaction,...fault}});
  for(const fault of [{area_id:first.area_id},{connection:3},{generation:1},{retired:0},{tiles:99},
-  {props:79,published:79},{player:false},{actorVerified:false},{controlled:{...first.controlled,scale:0}},
+  {props:79,published:79},{player:false},{actorVerified:false},{environmentVerified:false},{startWorldMs:45000},
+  {lighting:{...first.lighting,windX:NaN}},{lighting:{...first.lighting,areaFlags:2**31}},{controlled:{...first.controlled,scale:0}},
   {controlled:{...first.controlled,opacity:0.5}},{controlled:{...first.controlled,hitAlpha:0}},{shadowMin:3},{presents:0},{faults:1}])
   invalid({travel:{...first.travel,...fault}});
 });
