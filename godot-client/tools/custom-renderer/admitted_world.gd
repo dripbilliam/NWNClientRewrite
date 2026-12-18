@@ -11,6 +11,7 @@ const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Extent = preload("res://systems/native_render/spatial_render_extent.gd")
 const SurfaceState = preload("res://systems/native_render/native_surface_state.gd")
 const GrassSource = preload("res://tools/custom-renderer/admitted_grass_source.gd")
+const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 
 var screen := TextureRect.new()
 var counts := {}
@@ -19,6 +20,8 @@ var timing := {}
 var sample_id := 0
 var particle_probe := Callable()
 var grass_probe := Callable()
+var highlight_probe := Callable()
+var highlight_target := -1
 var _measure := OS.get_cmdline_user_args().has("--dense-renderer-check")
 var collect_usec := 0
 var admission_usec := 0
@@ -115,6 +118,8 @@ func _clear() -> void:
 	actor_faces = 0
 	lamp_changes = Vector3i.ZERO
 	shadow_draws = Vector2i.ZERO
+	highlight_probe = Callable()
+	highlight_target = -1
 	_pose_order.clear()
 	_poses.clear()
 	_uploads = {}
@@ -258,6 +263,10 @@ func _submit() -> void:
 		_fail(particle_error, _pass)
 		return
 	counts.particle_stream = frame.has("particles")
+	counts.glow_parts = Highlight.collect(session.get("registry"), world, camera, _source.admitted, frame)
+	if _measure and highlight_probe.is_valid() and frame.has("highlight") and frame.highlight.owners == [highlight_target]:
+		frame.highlight_probe = highlight_probe
+		highlight_probe = Callable()
 	if _measure and particle_probe.is_valid() and counts.particle_stream:
 		frame.particle_probe = particle_probe
 		particle_probe = Callable()

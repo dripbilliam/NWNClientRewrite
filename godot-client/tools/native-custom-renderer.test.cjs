@@ -74,6 +74,7 @@ function completeTrial(custom=true){
  visits[0].busy={success:true,frames:120,moving_frames:123,server_distance:3,display_distance:2.99,peak_degrees:53,end_degrees:1,
   instances_min:128,instances_max:128,shadow_min:4,shadow_max:4,particle_members:336,particle_draws:3500,
   particle_vertices:1000000,particle_generations:120,wall_ms:{mean:15,p95:20,p99:25}};
+ visits[0].interaction={success:true,picked:43,hovered:43,examined:43,parts:3,cleared:true,...(custom?{rgb_pixels:500,rejected_stale:true}:{})};
  Object.assign(visits[0],{epoch:1,area_id:23});
  visits[0].travel={success:true,connection:1,epoch:2,area_id:24,disabled_3d:custom,particles:particles(),grass:grass(),...(custom?{draw:{...visits[0].draw}}:{})};
  return {success:true,clean_exit:true,protocol_finish_ack:true,workers_remaining:0,...(custom?{custom_renderer:true}:{}),
@@ -87,6 +88,19 @@ function finishTrial(value,{enabled=true,custom=true,...prior}={}){
  runInNewContext(guard[0],{report,value,denseRendererTrial:enabled,nativeScreen:'1',process:{argv:custom?['--custom-renderer']:[]}});
  return report;
 }
+test('a picked placeable must glow, clear, and match the server examine result',()=>{
+ for(const custom of [true,false]){
+  const value=completeTrial(custom),first=value.dense_renderer_check.visits[0];
+  const saved=first.interaction;
+  delete first.interaction;
+  assert.equal(finishTrial(value,{custom}).success,false);
+  for(const change of [{success:false},{cleared:false},{parts:0},{hovered:4},{examined:3},{picked:3},
+   {picked:-1,hovered:-1,examined:-1},...(custom?[{rejected_stale:false},{rgb_pixels:0},{rgb_pixels:undefined}]:[])]){
+   first.interaction={...saved,...change};
+   assert.equal(finishTrial(value,{custom}).success,false);
+  }
+ }
+});
 test('DensePerf requires visible custom grass on all three captures when enabled',()=>{
  for(const i of [0,1,2]){
   const value=completeTrial(),visits=value.dense_renderer_check.visits;

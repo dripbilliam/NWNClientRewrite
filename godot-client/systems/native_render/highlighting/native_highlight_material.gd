@@ -1,9 +1,13 @@
 extends ShaderMaterial
-const GPU_VERTICES: String = """
+const GPU_UNIFORMS: String = """
 uniform sampler2D highlight_pose_rows : filter_nearest,repeat_disable;
 uniform vec3 highlight_eye;
 uniform float highlight_pulse;
 uniform float highlight_intensity;
+"""
+# Both the native material and the custom depth-tested pass consume
+# exactly the same authored-box projection and packed vertex colors.
+const GPU_GEOMETRY: String = """
 vec3 nwn_hilite_normalize(vec3 v) {
  float square=(v.x*v.x+v.y*v.y)+v.z*v.z;
  if(square==0.0){return vec3(1.0,0.0,0.0);}
@@ -64,6 +68,7 @@ void vertex(){
  }
 }
 """
+const GPU_VERTICES: String = GPU_UNIFORMS + GPU_GEOMETRY
 # Original stock vsvtc/fstc: ApplyColorSpace(vertex/texel), full RGBA
 # modulation, RevertColorSpace(rgb). No synthesized mask or alpha scissor.
 static var programs: Dictionary={}

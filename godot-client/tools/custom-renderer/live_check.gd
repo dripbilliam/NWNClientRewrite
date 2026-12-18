@@ -4,6 +4,7 @@ extends Node
 const ENDPOINT := "127.0.0.1:5123"
 const CHARACTER := "installed:wizard.bic"
 const DRAIN_FRAMES := 6
+const Interaction = preload("res://tools/custom-renderer/live_interaction_check.gd")
 
 class FrameSamples extends RefCounted:
 	var wall_us: Array[int] = []
@@ -451,6 +452,12 @@ func _capture(world) -> void:
 		_advance("busy", 15)
 		await _busy(world, visit)
 		if session.closing or not visit.get("busy", {}).get("success", false):
+			return
+		_advance("pick and examine", 20)
+		var issue: String = await Interaction.run(self, world, visit)
+		if session.closing: return
+		if not issue.is_empty():
+			_fail(issue)
 			return
 		_advance("area transition", 60)
 		await _travel(visit)

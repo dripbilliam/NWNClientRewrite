@@ -5,6 +5,7 @@ const Shadows = preload("res://tools/custom-renderer/admitted_shadows.gd")
 const Particles = preload("res://tools/custom-renderer/admitted_particles.gd")
 const Commands = preload("res://tools/custom-renderer/admitted_commands.gd")
 const Grass = preload("res://tools/custom-renderer/admitted_grass.gd")
+const Highlight = preload("res://tools/custom-renderer/admitted_highlight.gd")
 const TRANSFORM := """#version 450
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -117,6 +118,7 @@ var _color: RID
 var _depth: RID
 var _particles := Particles.new()
 var _grass := Grass.new()
+var _highlight := Highlight.new()
 var _framebuffer: RID
 var _shader: RID
 var _pipeline: RID
@@ -199,6 +201,9 @@ func _initialize(size: Vector2i) -> String:
 	_rigid = _weight_binding(PackedByteArray())
 	if not _pipeline.is_valid() or not _transparent.is_valid() or not _sampler.is_valid() or not _rigid.is_valid():
 		return "Cannot create world pipeline"
+	var glow_error := _highlight.setup(_rd, _framebuffer, _own)
+	if not glow_error.is_empty():
+		return glow_error
 	return _shadows.setup(_rd, _own, _shader, SHADOW_VERTEX, _layout)
 
 func _make_pipeline(transparent: bool) -> RID:
@@ -410,11 +415,18 @@ func _render(frame: Dictionary) -> String:
 	if probe and error.is_empty():
 		var state: Dictionary = frame.particles.call("dispatch", 2, {})
 		frame.particle_probe.call_deferred(before, _rd.texture_get_data(_color, 0), state)
+	if error.is_empty() and frame.has("highlight"):
+		var check_glow: bool = frame.has("highlight_probe")
+		var base := _rd.texture_get_data(_color, 0) if check_glow else PackedByteArray()
+		error = _highlight.draw(_framebuffer, frame)
+		if check_glow and error.is_empty():
+			frame.highlight_probe.call_deferred(base, _rd.texture_get_data(_color, 0))
 	if error.is_empty() and frame.has("output_effect"):
 		error = frame.output_effect.draw_custom(_color, _depth, frame.projection)
 	return error
 
 func release() -> void:
+	_highlight.release()
 	_grass.release()
 	_shadows.solid.release()
 	if _lighting.storage.is_valid():

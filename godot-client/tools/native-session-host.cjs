@@ -422,6 +422,11 @@ async function finish(reason){
     ['mean','p95','p99'].every(k=>Number.isFinite(busy.wall_ms?.[k])&&busy.wall_ms[k]>0)&&
     (!first.particles?.enabled||[busy.particle_members,busy.particle_draws,busy.particle_vertices,busy.particle_generations]
      .every(n=>Number.isSafeInteger(n)&&n>0));
+   const interaction=first?.interaction;
+   const examined=interaction?.success===true&&interaction.cleared===true&&
+    Number.isSafeInteger(interaction.picked)&&interaction.picked>=0&&interaction.picked===interaction.hovered&&
+    interaction.picked===interaction.examined&&Number.isSafeInteger(interaction.parts)&&interaction.parts>0&&
+    (!custom||(interaction.rejected_stale===true&&Number.isSafeInteger(interaction.rgb_pixels)&&interaction.rgb_pixels>0));
    const particles=visit=>{
     const p=visit?.particles;
     if(!p||p.custom!==custom||typeof p.enabled!=='boolean')return false;
@@ -442,7 +447,7 @@ async function finish(reason){
    const changedArea=travel?.success===true&&travel.connection===first.connection&&
     [first.epoch,travel.epoch,first.area_id,travel.area_id].every(Number.isSafeInteger)&&
     travel.epoch>first.epoch&&travel.area_id!==first.area_id&&rendered(travel);
-   const complete=walked&&turned&&combined&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const complete=walked&&turned&&combined&&examined&&changedArea&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
     check.custom===custom&&(value.custom_renderer===true)===custom&&Array.isArray(visits)&&visits.length===2&&
     visits.every(rendered)&&
     visits[0].connection!==visits[1].connection;
