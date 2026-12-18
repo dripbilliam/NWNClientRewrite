@@ -26,35 +26,12 @@ public static unsafe partial class LiveClient
         try { CurrentArea(generation, id).Unlight((uint)id); return 0; }
         catch (Exception error) { return Fail(error); }
     }
-
-    [UnmanagedCallersOnly]
-    public static int TileLights(int generation, int index, double r1, double g1, double b1,
-                                 double r2, double g2, double b2)
-    {
-        try
-        {
-            RequireOwner();
-            if (_area == null || generation != _area.Generation)
-                throw new InvalidOperationException("No current area for the tile light palette.");
-            _area.TileLights(index, new((float)r1, (float)g1, (float)b1), new((float)r2, (float)g2, (float)b2));
-            return 0;
-        }
-        catch (Exception error) { return Fail(error); }
-    }
 }
 
 internal sealed partial class LiveArea
 {
     private readonly Dictionary<uint, DbId> _lamps = new();
     internal int Lamps => _lamps.Count;
-
-    internal void TileLights(int index, Vector3 first, Vector3 second)
-    {
-        if ((uint)index >= (uint)_cells || TileBuild.At(Scene, index % _width, index / _width) < 0 ||
-            !float.IsFinite(first.LengthSquared()) || !float.IsFinite(second.LengthSquared()))
-            throw new InvalidDataException($"Invalid palette for tile {index}.");
-        TileBuild.SetTileLights(Scene, TileBuild.CellPos(index % _width, index / _width, 0), first, second);
-    }
 
     private static int Root(DbId obj)
     {

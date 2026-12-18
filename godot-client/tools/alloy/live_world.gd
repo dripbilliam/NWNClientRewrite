@@ -8,7 +8,6 @@ const GrassGeometry := preload("res://systems/native_render/native_grass_geometr
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
-const TileLights := preload("res://systems/native_render/tile_lights.gd")
 
 var _started := false
 var _fault := ""
@@ -34,7 +33,6 @@ var _grass_wind := -1.0
 var _grass_parting := false
 var frame_count: int:
 	get: return _frames
-var _next_tile := 0
 var _root: Window
 # Only object-stream publications enter this set. A hidden prop stays a candidate
 # because disclosure and tree visibility can change between network messages.
@@ -51,7 +49,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"tile", &"tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"place_tile", &"place", &"pose", &"remove",
 			&"actor", &"piece", &"part_texture", &"dye", &"actor_pose", &"play_animation", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"light", &"unlight", &"highlight", &"target", &"camera", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -86,7 +84,7 @@ func _read_stats(method: StringName) -> Dictionary:
 	_accept("Cannot read Alloy frame counters")
 	return {}
 
-func _begin(world, definition: Dictionary) -> bool:
+func _begin(world) -> bool:
 	if not _started:
 		var key := ""
 		for layer in world.terrain.assets.catalog.layers:
@@ -101,26 +99,9 @@ func _begin(world, definition: Dictionary) -> bool:
 			return false
 	_generation = world.generation
 	_owner_id = world.get_instance_id()
-	_next_tile = 0
 	_frames = 0
-	if not definition.has("network_area") or definition.tiles.size() != int(definition.width) * int(definition.height):
-		return _accept("Expected the active server's complete tile grid")
-	if not _accept(ClassDB.class_call_static(BACKEND, &"begin_area", _generation,
-			int(definition.width), int(definition.height), float(definition.transition),
-			int(get_tree().native_point_shadow_limit()), int(_profile))):
+	if not _accept(world.terrain.begin_alloy_area(_generation, int(get_tree().native_point_shadow_limit()), _profile)):
 		return false
-	# The session already resolved the SET default, network overrides and
-	# disabled materials. CX takes the original surface IDs and NWN colours.
-	if not definition.get("grass_materials") is Dictionary:
-		return _accept("Missing grass definitions for the current area")
-	for index: int in definition.grass_materials:
-		var m: Dictionary = definition.grass_materials[index]
-		var a: Vector3 = m.ambient
-		var d: Vector3 = m.diffuse
-		var q: Vector4 = m.quadrant_weights
-		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_material", _generation, index,
-				m.texture, m.density, m.height, a.x, a.y, a.z, d.x, d.y, d.z, q.x, q.y, q.z, q.w)):
-			return false
 	_placeable_lights = world.placeable_lights
 	if not is_instance_valid(_placeable_lights): return _accept("Missing placeable light owner")
 	if not _accept(_placeable_lights.bind_alloy(_generation)): return false
@@ -364,8 +345,7 @@ func _process(delta: float) -> void:
 		retire()
 		if not _fault.is_empty(): return
 	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
-	var definition: Dictionary = world.terrain.definition
-	if not _owner_id and not _begin(world, definition): return
+	if not _owner_id and not _begin(world): return
 	var settings = session.get("render_settings")
 	if not is_instance_valid(settings):
 		_accept("Missing session grass settings")
@@ -380,25 +360,8 @@ func _process(delta: float) -> void:
 		_grass_parting = settings.grass_character_parting
 		if not _accept(ClassDB.class_call_static(BACKEND, &"grass_options", _generation, _grass_mode,
 				_grass_distance, GrassGeometry.NEAR_SQUARED, _grass_density, _grass_wind, int(_grass_parting))): return
-	# Submit each tile once on the session thread, using SET model names and
-	# the server's integer heights and quarter turns in NWN coordinates.
-	if _next_tile < definition.tiles.size() and world.terrain.light_table.get("orderedRows", []).is_empty():
-		if world.terrain.light_table_job < 0:
-			_accept("No LightColor rows for tile lights. " + str(world.terrain.failure))
-		return
-	var until := Time.get_ticks_usec() + 4000
-	while _next_tile < definition.tiles.size():
-		var tile: Dictionary = definition.tiles[_next_tile]
-		var colors := TileLights.colors(tile.main_lights, world.terrain.light_table)
-		if colors.size() != 2:
-			_accept("Expected two main light colors for tile " + str(tile.index))
-			return
-		if not _accept(ClassDB.class_call_static(BACKEND, &"tile", int(tile.index),
-				str(tile.model), int(tile.height), int(tile.orientation))): return
-		if not _accept(ClassDB.class_call_static(BACKEND, &"tile_lights", _generation, int(tile.index),
-				colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])): return
-		_next_tile += 1
-		if Time.get_ticks_usec() >= until: return
+	if not world.terrain.alloy_tiles_ready:
+		if not _accept(world.terrain.publish_alloy_tiles(_generation)) or not world.terrain.alloy_tiles_ready: return
 	var publication_start := Time.get_ticks_usec() if _profile else 0
 	# A client-area event can detach the previous clock or advance its scope
 	# before snapshot preparation starts. Publish nothing from a mixed pair.

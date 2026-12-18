@@ -6,6 +6,44 @@ const Assets = preload("res://systems/native_data/asset_service.gd")
 const ModelRuns = preload("res://systems/model_runs.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 
+class TerrainCheck extends "res://systems/native_render/area_stream.gd":
+	var calls := []
+	func _place_alloy_tile(tile: Dictionary, colors: Array) -> String:
+		calls.append([_alloy_generation, tile.index, tile.model, tile.height, tile.orientation, colors])
+		return ""
+
+func _check_tile_inputs() -> bool:
+	var stream := TerrainCheck.new()
+	stream.closed = false
+	stream._alloy_generation = 51
+	stream.definition = {"tiles":[
+		{"index":0,"model":"same","height":-1,"orientation":3,"main_lights":[0,1]},
+		{"index":1,"model":"same","height":2,"orientation":1,"main_lights":[1,0]}]}
+	stream.light_table_job = 1
+	var ok := stream.publish_alloy_tiles(51).is_empty() and not stream.alloy_tiles_ready and stream.calls.is_empty()
+	stream.light_table_job = -1
+	ok = ok and not stream.publish_alloy_tiles(51).is_empty() and stream.calls.is_empty()
+	stream.light_table = {"columns":["Red","GREEN","Blue"],"orderedRows":[
+		{"Red":"1","GREEN":"0.25","Blue":"0.5"},{"Red":"0.5","GREEN":"1","Blue":"0"}]}
+	var palette := stream._tile_colors(1)
+	ok = ok and not stream.publish_alloy_tiles(52).is_empty() and stream.calls.is_empty()
+	for attempt in 3:
+		ok = ok and stream.publish_alloy_tiles(51).is_empty()
+	var a := [1.0,0.25,0.5]
+	var b := [0.5,1.0,0.0]
+	ok = ok and stream.alloy_tiles_ready and stream.calls == [[51,0,"same",-1,3,[a,b]],[51,1,"same",2,1,[b,a]]]
+	ok = ok and is_same(palette, stream.calls[1][5]) and is_same(stream._tile_colors(0), stream.calls[0][5])
+	var data := stream.detach_prepared_data()
+	ok = ok and not stream.alloy_tiles_ready and not stream.publish_alloy_tiles(51).is_empty()
+	stream.definition = data.definition
+	stream.light_table = data.light_table
+	stream.definition.tiles[1].main_lights = [0,0]
+	ok = ok and stream._tile_colors(1) == [a,a]
+	stream.retire_scope()
+	ok = ok and stream._tile_palettes.is_empty()
+	stream.free()
+	return ok
+
 class LampCheck extends "res://systems/native_render/placeable_lights.gd":
 	var calls := []
 	func _publish_lamp(id: int, attached: bool, point: Vector3, color: Array) -> String:
@@ -204,7 +242,7 @@ func _initialize() -> void:
 	actor.sync_creature_visual_scale(null)
 	passed = passed and actor.renderer_visual_scale() == 1.0
 	actor.free()
-	passed = _check_camera() and _check_lamps() and _check_placement() and _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
+	passed = _check_tile_inputs() and _check_camera() and _check_lamps() and _check_placement() and _check_item_slots() and _check_playback() and _check_runs() and _check_pose() and passed
 	if passed: print("Alloy actor inputs verified")
-	else: push_error("Alloy placement, lamps, admission, wearer scale or playback failed")
+	else: push_error("Alloy terrain, placement, lamps, admission, wearer scale or playback failed")
 	quit(0 if passed else 1)

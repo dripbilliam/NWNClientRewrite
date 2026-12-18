@@ -156,13 +156,16 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Tile(int index, byte* resref, int elevation, int orientation)
+    public static int PlaceTile(int generation, int index, byte* resref, int elevation, int orientation,
+                                double r1, double g1, double b1, double r2, double g2, double b2)
     {
         try
         {
             RequireOwner();
-            if (_area == null) throw new InvalidOperationException("No area for this tile.");
-            _area.Tile(index, Text(resref), elevation, orientation);
+            if (_area == null || generation != _area.Generation)
+                throw new InvalidOperationException("Tile belongs to a different area.");
+            _area.Tile(index, Text(resref), elevation, orientation,
+                new((float)r1, (float)g1, (float)b1), new((float)r2, (float)g2, (float)b2));
             return 0;
         }
         catch (Exception error) { return Fail(error); }

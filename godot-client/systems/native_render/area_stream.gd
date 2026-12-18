@@ -179,6 +179,73 @@ var light_table: Dictionary={}
 var publication_budget_ms := 3.0
 var maximum_tiles_per_frame := 0 #0 uses the existing time/shared-pool budget; positive values cap units.
 var diagnostics := {}
+
+# The definition and LightColor table finish independently. Both normal
+# publication and CX consume the palette for this placement on first use.
+var _tile_palettes := {}
+var _alloy_generation := -1
+var _alloy_cursor := 0
+var alloy_tiles_ready := false
+
+func _tile_colors(index: int) -> Array:
+	if not _tile_palettes.has(index):
+		_tile_palettes[index] = TileLights.colors(definition.tiles[index].main_lights, light_table)
+	return _tile_palettes[index]
+
+func _reset_tile_inputs() -> void:
+	_tile_palettes.clear()
+	_alloy_generation = -1
+	_alloy_cursor = 0
+	alloy_tiles_ready = false
+
+func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool) -> String:
+	if closed or not definition.has("network_area") or definition.tiles.size() != int(definition.width) * int(definition.height):
+		return "Expected the active server's complete tile grid"
+	if not definition.get("grass_materials") is Dictionary:
+		return "Missing grass definitions for the current area"
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"begin_area", world_generation,
+		int(definition.width), int(definition.height), float(definition.transition), point_shadows, int(profile))
+	if not error.is_empty(): return error
+	for index: int in definition.grass_materials:
+		var m: Dictionary = definition.grass_materials[index]
+		var a: Vector3 = m.ambient
+		var d: Vector3 = m.diffuse
+		var q: Vector4 = m.quadrant_weights
+		error = ClassDB.class_call_static(&"NwnAlloy", &"grass_material", world_generation, index,
+			m.texture, m.density, m.height, a.x, a.y, a.z, d.x, d.y, d.z, q.x, q.y, q.z, q.w)
+		if not error.is_empty(): return error
+	# The terrain asset generation is local to this stream. CX uses the
+	# owning world's generation across the entire area.
+	_alloy_generation = world_generation
+	_alloy_cursor = 0
+	alloy_tiles_ready = false
+	return ""
+
+func _place_alloy_tile(tile: Dictionary, colors: Array) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"place_tile", _alloy_generation, int(tile.index),
+		str(tile.model), int(tile.height), int(tile.orientation),
+		colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])
+
+func publish_alloy_tiles(world_generation: int) -> String:
+	if closed or _alloy_generation < 0 or world_generation != _alloy_generation:
+		return "Stale terrain for Alloy"
+	if alloy_tiles_ready: return ""
+	if light_table.get("orderedRows", []).is_empty():
+		if light_table_job >= 0: return ""
+		return "No LightColor rows for tile lights. " + failure
+	var until := Time.get_ticks_usec() + 4000
+	while _alloy_cursor < definition.tiles.size():
+		var tile: Dictionary = definition.tiles[_alloy_cursor]
+		if int(tile.index) != _alloy_cursor: return "Unexpected tile index " + str(tile.index)
+		var colors := _tile_colors(_alloy_cursor)
+		if colors.size() != 2: return "Expected two main light colors for tile " + str(tile.index)
+		var error := _place_alloy_tile(tile, colors)
+		if not error.is_empty(): return error
+		_alloy_cursor += 1
+		if Time.get_ticks_usec() >= until: return ""
+	alloy_tiles_ready = true
+	return ""
+
 func open_area(catalog, area_name: String, shared_pool, cache_path: String = "") -> void:
 	open_source(catalog,area_name,shared_pool,cache_path,{})
 func open_network_area(catalog, state: Dictionary, shared_pool, cache_path: String="") -> void:
@@ -398,7 +465,7 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		if environment_shadow_casters != null:
 			environment_shadow_casters.track_stamped_model(replacement, bundle.value, false, index, str(bundle.get("sha256", "")))
 		new_light_rows[index] = {"index":index, "model":job.name, "indices":tile.main_lights.duplicate(),
-			"lights":TileLights.apply(replacement, job.name, TileLights.colors(tile.main_lights, light_table))}
+			"lights":TileLights.apply(replacement, job.name, _tile_colors(index))}
 	for slot in diagnostics.tile_lights.size():
 		var index: int = diagnostics.tile_lights[slot].index
 		if new_light_rows.has(index): diagnostics.tile_lights[slot] = new_light_rows[index]
@@ -646,7 +713,7 @@ func _profile_process(_delta: float) -> void:
 			# graphs can change physical descendants and use live Part checks.
 			if not has_tile_gob and model.reference_graph==null and model.has_meta("native_scene_bounds"):
 				model.set_meta("native_support_fixed_parts",true)
-			diagnostics.tile_lights.append({"index":int(row.index),"model":row.model,"indices":tile.main_lights.duplicate(),"lights":TileLights.apply(model,str(row.model),TileLights.colors(tile.main_lights,light_table))})
+			diagnostics.tile_lights.append({"index":int(row.index),"model":row.model,"indices":tile.main_lights.duplicate(),"lights":TileLights.apply(model,str(row.model),_tile_colors(int(row.index)))})
 			if tile_part_source_ready.has_connections():
 				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
 				if generation != row_generation: return
@@ -721,6 +788,7 @@ func invalidate_static_scenery_tile(index: int,reason: String="authored-tile-dra
 	# or enables per-instance fog/fade; physical/query owners stay unchanged.
 	if is_instance_valid(static_scenery_batches) and instances.get(index) is Node3D:static_scenery_batches.withdraw_model(instances[index],reason)
 func retire_scope() -> void:
+	_reset_tile_inputs()
 	_cancel_staged_publication()
 	if _development_tile_reload != null: _development_tile_reload.clear(pool)
 	_development_tile_reload = null
@@ -755,6 +823,7 @@ func close() -> void:
 	if is_instance_valid(static_scenery_batches):static_scenery_batches.close()
 	pool=null
 func detach_prepared_data() -> Dictionary:
+	_reset_tile_inputs()
 	_cancel_staged_publication()
 	var payload:={"bundles":bundles,"definition":definition,"definition_result":definition_result,"light_table":light_table}
 	bundles={}; definition={}; definition_result={}; light_table={}

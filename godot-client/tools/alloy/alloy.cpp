@@ -28,8 +28,7 @@ struct Client {
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
  int (*area_fog)(int, int, double, double, double, double, double, double, double, double);
- int (*tile)(int, const char*, int, int);
- int (*tile_lights)(int, int, double, double, double, double, double, double);
+ int (*place_tile)(int, int, const char*, int, int, double, double, double, double, double, double);
  int (*light)(int, int64_t, int, double, double, double, double, double, double);
  int (*unlight)(int, int64_t);
  int (*place)(int, int64_t, const char*, int);
@@ -114,8 +113,7 @@ void bind_client() {
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
  bind("AreaFog", api.area_fog);
- bind("Tile", api.tile);
- bind("TileLights", api.tile_lights);
+ bind("PlaceTile", api.place_tile);
  bind("Light", api.light);
  bind("Unlight", api.unlight);
  bind("Place", api.place);
@@ -185,7 +183,7 @@ struct Text {
  }
 };
 
-enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, Tile, TileLights, Light, Unlight, Place, Pose, Remove,
+enum class Op { Start, BeginArea, GrassOptions, GrassMaterial, AreaLights, AreaFog, PlaceTile, Light, Unlight, Place, Pose, Remove,
                 Actor, Piece, PartTexture, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -205,8 +203,7 @@ Method methods[] = {
     "radius_multiplier", "at_range", "maximum"}},
  {Op::AreaFog, "area_fog", "iiffffffff", {"generation", "blind", "red", "green", "blue", "amount",
     "start", "end", "near", "far"}},
- {Op::Tile, "tile", "isii", {"index", "resref", "elevation", "orientation"}},
- {Op::TileLights, "tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
+ {Op::PlaceTile, "place_tile", "iisiiffffff", {"generation", "index", "resref", "elevation", "orientation", "r1", "g1", "b1", "r2", "g2", "b2"}},
  {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
  {Op::Unlight, "unlight", "iu", {"generation", "id"}},
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
@@ -282,7 +279,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (!rc) started = true;
    break;
   case Op::BeginArea: rc = client.begin_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5]); break;
-  case Op::Tile: rc = client.tile(integers[0], text[0].c_str(), integers[2], integers[3]); break;
   case Op::GrassOptions:
    rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;
   case Op::GrassMaterial:
@@ -298,9 +294,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.area_fog(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
                         numbers[6], numbers[7], numbers[8], numbers[9]);
    break;
-  case Op::TileLights:
-   rc = client.tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4],
-                           numbers[5], numbers[6], numbers[7]);
+  case Op::PlaceTile:
+   rc = client.place_tile(integers[0], integers[1], text[0].c_str(), integers[3], integers[4],
+                          numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], numbers[10]);
    break;
   case Op::Light:
    rc = client.light(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5],

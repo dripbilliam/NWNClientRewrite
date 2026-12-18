@@ -68,11 +68,13 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    internal void Tile(int index, string resref, int elevation, int orientation)
+    internal void Tile(int index, string resref, int elevation, int orientation, Vector3 first, Vector3 second)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)index >= (uint)_cells || (uint)orientation > 3)
             throw new InvalidDataException($"Invalid tile index {index} or orientation {orientation}.");
+        if (!float.IsFinite(first.LengthSquared()) || !float.IsFinite(second.LengthSquared()))
+            throw new InvalidDataException($"Invalid palette for tile {index}.");
         int x = index % _width, y = index / _width;
         if (TileBuild.At(Scene, x, y) >= 0)
             throw new InvalidDataException($"Duplicate tile {index} in area generation {Generation}.");
@@ -84,6 +86,7 @@ internal sealed partial class LiveArea : IDisposable
         int tile = TileBuild.Place(Scene, model, pos, orientation, 0);
         if (tile < 0 || TileBuild.At(Scene, x, y) != tile || !SceneDb.Objects.Valid(SceneDb.TileObj[tile]))
             throw new InvalidOperationException($"Alloy failed to place tile {index} ({resref}).");
+        TileBuild.SetTileLights(Scene, pos, first, second);
         if (++Count != _cells) return;
 
         // Finish the same production fold as a published view, including tile seam
