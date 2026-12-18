@@ -60,6 +60,8 @@ namespace CX.Alloy
                 !float.IsFinite(densityScale) || densityScale is < 0 or > 4 ||
                 !float.IsFinite(wind) || wind is < 0 or > 4)
                 throw new InvalidDataException("Invalid NWN grass options.");
+            if (*_grassEnabled != mode || _densityScale != densityScale)
+                CasterPass.HostShadows.ClearGrassReceipt();
             *_farDist = farSquared;
             *_nearRadius = nearSquared;
             // Preserve CX's quality preset at the client's default multiplier.
@@ -257,6 +259,7 @@ namespace CX.Alloy
                 procedural = Grass.Style.V == Grass.StyleBlades, gain = Grass.Density.V,
                 casters = CastsInto(0), pushers = _pushers, cullers = _cullers,
                 cascadeMask = CasterPass.HostShadows.GrassMask, castLive = AlloyRenderer.HostGrassCastLive,
+                sampledMask = CasterPass.HostShadows.GrassSampled, reuseFrames = CasterPass.HostShadows.GrassReuseFrames,
                 refused = _refused, overflow = _dbOverflow + _slotsOver + _clipped,
                 thinned = _thinned, capped = _capped || _patchCapped || _thinned > 0
             };

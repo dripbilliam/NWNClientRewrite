@@ -37,6 +37,7 @@ var _last_change := 0
 var _prior_position := Vector3.ZERO
 var _shadow_min := 0
 var _shadow_samples := 0
+var _grass_refresh_start := -1
 var _leg_hits := {}
 var _preview_point := Vector3.INF
 var _target := -1
@@ -142,9 +143,9 @@ func _check_grass_changes(visit: Dictionary) -> bool:
 			var g: Dictionary = state.grass
 			if g.mode != pair[0] or not is_equal_approx(g.scale, pair[1]): continue
 			if g.mode == 0:
-				if g.active or g.patches or g.ground or g.casters or g.cascadeMask: continue
+				if g.active or g.patches or g.ground or g.casters or g.cascadeMask or g.sampledMask: continue
 			else:
-				if not g.active or g.patches <= 0 or not g.casters or not g.castLive or g.cascadeMask <= 0: continue
+				if not g.active or g.patches <= 0 or not g.casters or not g.castLive or (int(g.cascadeMask) & int(g.sampledMask)) == 0: continue
 				if g.mode == 1 and (g.procedural or g.cards <= 0 or g.near + g.far != 0): continue
 				if g.mode == 2 and (not g.procedural or g.near <= 0 or g.kinds != 15 or not g.ground): continue
 			visit.grassChanges.append(g)
@@ -362,6 +363,7 @@ func _process(_delta: float) -> void:
 			if int(current.props) != 80 or int(current.placeableLights) != 48 or int(current.localLights) != 48: return
 			_shadow_min = session.native_point_shadow_limit()
 			_shadow_samples = 0
+			_grass_refresh_start = -1
 			_start_frames = int(current.frames)
 			_start_world_ms = int(current.lighting.timeOfDay)
 			_first_axis = session.camera.global_basis.z
@@ -433,12 +435,20 @@ func _process(_delta: float) -> void:
 				return
 			var grass: Dictionary = current.grass
 			var options = session.render_settings
+			# CX reuses a dynamic layer on up to three unchanged frames.
+			# Require a valid sampled layer throughout AND a new draw within
+			# the four-frame cadence before accepting the camera receipt.
+			if _grass_refresh_start < 0: _grass_refresh_start = int(current.frames)
+			current.grassRefreshWait = int(current.frames) - _grass_refresh_start
+			if grass.cascadeMask == 0 and grass.castLive and grass.sampledMask > 0 and current.grassRefreshWait < 3:
+				return
 			if not grass.active or grass.enrolled != current.tiles or grass.patches <= 0 or grass.ready != grass.materials \
 					or grass.mode != options.stock_grass_mode or not is_equal_approx(grass.scale, options.grass_density_scale) \
 					or not is_equal_approx(grass.wind, options.grass_wind_scale) or grass.parting != options.grass_character_parting \
 					or grass.materials != session.world.terrain.definition.grass_materials.size() \
 					or grass.capped or grass.overflow != 0 or grass.refused != 0 or not grass.casters \
-					or not grass.castLive or grass.cascadeMask <= 0 \
+					or not grass.castLive or grass.cascadeMask <= 0 or (int(grass.cascadeMask) & int(grass.sampledMask)) == 0 \
+					or current.grassRefreshWait > 3 \
 					or (grass.mode == 2 and (not grass.procedural or grass.classified != grass.materials \
 						or grass.kinds != 15 or grass.near <= 0 or not grass.ground)) \
 					or (grass.mode == 1 and (grass.procedural or grass.cards <= 0 or grass.near + grass.far != 0)):
@@ -737,7 +747,8 @@ func _process(_delta: float) -> void:
 				_fail("Alloy retained creatures or PLT textures across the disconnect")
 				return
 			if current.grass.active or current.grass.materials or current.grass.drawn or current.grass.patches \
-					or current.grass.faces or current.grass.ready or current.grass.casters or current.grass.castLive or current.grass.cascadeMask:
+					or current.grass.faces or current.grass.ready or current.grass.casters or current.grass.castLive or current.grass.cascadeMask \
+					or current.grass.sampledMask or current.grass.reuseFrames:
 				_fail("Grass data outlived the Alloy area")
 				return
 			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0:

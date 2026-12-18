@@ -81,7 +81,17 @@ public sealed unsafe partial class CasterPass
 
         // Called once after LatchFrameTarget. The ordinary VkRecordFrame appends the
         // uploads and runs VkFlush after the world records and bones have been uploaded.
+        // GrassMask is the work queued this frame. CX can keep sampling a
+        // previously recorded depth layer between grass-only refreshes.
         internal static int GrassMask { get; private set; }
+        internal static int GrassSampled { get; private set; }
+        internal static int GrassReuseFrames { get; private set; }
+
+        internal static void ClearGrassReceipt()
+        {
+            GrassMask = GrassSampled = GrassReuseFrames = 0;
+            AlloyRenderer.ClearHostGrassCast();
+        }
 
         internal static void Record(DbId scene, DbId camera, Vector3 focus, bool sunShadows)
         {
@@ -217,7 +227,21 @@ public sealed unsafe partial class CasterPass
             _viewsRecorded += _vk.Baked;
             _dispatches += CasterGather.LayerDispatches - _dispatchStart;
             _drawCalls += _mdiCalls - _drawStart;
-            if (_sunRan && CascadesFresh) ++_sunFrames;
+            int previous = GrassSampled;
+            GrassSampled = 0;
+            if (_sunRan && CascadesFresh)
+            {
+                ++_sunFrames;
+                for (int i = 0; i < CascadeCount; ++i)
+                {
+                    int bit = 1 << i;
+                    if (((GrassMask | previous) & bit) == 0 || !GrassField.CastsInto(i) || !_sunBaked[i]) continue;
+                    if (_sunKeyCombined[i] || (SunDynMask[i] > 0 && _sunDynValid[i] &&
+                        !_vk.SunDyn.IsNull && _sunDynVp[i] == _sunKeyVp[i]))
+                        GrassSampled |= bit;
+                }
+                if (GrassMask == 0 && GrassSampled != 0) ++GrassReuseFrames;
+            }
             if (!_warming && _slots > 0 && _bound >= _slots) ++_framesAtBudget;
         }
 
@@ -242,8 +266,7 @@ public sealed unsafe partial class CasterPass
             CasterGatherVk.Stand();
             _vk.Cmds?.Reset();
             _vk.Queued = _qN = _queued = _bound = _pages = _locals = LastViews = 0;
-            GrassMask = 0;
-            AlloyRenderer.ClearHostGrassCast();
+            ClearGrassReceipt();
             LastShadowMs = 0;
             _warming = _gStaged = AlloyRenderer.PosedByShadow = false;
             _viewsRecorded = _dispatches = _drawCalls = _framesAtBudget = _sunFrames = _sunViews = 0;

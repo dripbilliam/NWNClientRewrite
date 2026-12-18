@@ -444,7 +444,9 @@ async function finish(reason){
      m.scope[0]===visit.generation&&m.scope[1]===visit.area_id&&m.scope[2]===visit.controlled.id;
    };
    const grassRendered=(g,tiles)=>g?.active===true&&g.enrolled===tiles&&g.materials===1&&g.ready===g.materials&&
-    g.casters===true&&g.castLive===true&&Number.isSafeInteger(g.cascadeMask)&&g.cascadeMask>0&&
+    g.casters===true&&g.castLive===true&&Number.isSafeInteger(g.cascadeMask)&&g.cascadeMask>0&&g.cascadeMask<=15&&
+    Number.isSafeInteger(g.sampledMask)&&g.sampledMask>0&&g.sampledMask<=15&&(g.sampledMask&g.cascadeMask)!==0&&
+    Number.isSafeInteger(g.reuseFrames)&&g.reuseFrames>=0&&
     g.refused===0&&g.overflow===0&&g.capped===false&&
     [g.drawn,g.faces,g.resident,g.patches].every(n=>Number.isSafeInteger(n)&&n>0)&&
     Number.isFinite(g.scale)&&g.scale>0&&Number.isFinite(g.gain)&&g.gain>0&&
@@ -456,13 +458,14 @@ async function finish(reason){
     const [fast,half,off,restored]=seq;
     return [fast,half,restored].every(g=>grassRendered(g,visit.tiles))&&fast.mode===1&&fast.scale===1&&
      half.mode===2&&half.scale===0.5&&half.gain===1&&off?.mode===0&&off.active===false&&off.patches===0&&
-     off.casters===false&&off.ground===false&&off.cascadeMask===0&&restored.mode===visit.grass.mode&&
+     off.casters===false&&off.ground===false&&off.cascadeMask===0&&off.sampledMask===0&&restored.mode===visit.grass.mode&&
      restored.scale===visit.grass.scale&&restored.gain===visit.grass.gain;
    };
-   const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.castLive===false&&g.cascadeMask===0&&
+   const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.castLive===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
     [g.materials,g.ready,g.classified,g.enrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
    const rendered=(visit,index)=>visit?.faults===0&&visit.skipped===0&&visit.retired===index&&particles(visit.particles)&&mapped(visit)&&
-    grassRendered(visit.grass,visit.tiles)&&
+    grassRendered(visit.grass,visit.tiles)&&Number.isSafeInteger(visit.grassRefreshWait)&&
+    visit.grassRefreshWait>=0&&visit.grassRefreshWait<=3&&visit.grass.reuseFrames>=visit.grassRefreshWait&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&
