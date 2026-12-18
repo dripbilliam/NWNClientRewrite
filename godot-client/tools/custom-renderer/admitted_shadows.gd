@@ -46,6 +46,7 @@ var slots := Slots.new()
 var scenery := Depth.new()
 var actors := Depth.new()
 var _occupied := 0
+var _culling := true
 var _poses := PackedByteArray()
 
 func setup(rd: RenderingDevice, own: Callable, shader: RID, vertex: String, layout: int) -> String:
@@ -75,8 +76,8 @@ func _matrix(slot: int, face: int) -> PackedByteArray:
 	params.resize(20)
 	return params.to_byte_array()
 
-# Test a rigid actor's current bounds, including equipment, against each
-# projection. Never reject a skinned actor using its bind-pose bounds.
+# Test the current pose of each rigid group and skinned mesh against the
+# lamp views. A missing bound submits the group to all faces.
 func _lists(slot: int, bounds: Dictionary, casters: Dictionary) -> Array:
 	var lists := [[], [], [], [], [], []]
 	var origin := slots.positions[slot]
@@ -107,6 +108,9 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		var update: Dictionary = frame.updates[2]
 		movers_changed = update.has("casters") or update.poses != _poses
 		_poses = update.poses
+	if frame.cull != _culling:
+		movers_changed = true
+		_culling = frame.cull
 	var static_faces := 0
 	var actor_faces := 0
 	for slot: int in selection.active:
@@ -114,6 +118,7 @@ func render(frame: Dictionary, selection: Dictionary, streams: Array, draw: Call
 		if not refresh and not static_changed and not movers_changed:
 			continue
 		var lists := _lists(slot, frame.bounds, streams[2].casters) if refresh or movers_changed else []
+
 		for face in 6:
 			var layer := slot * 6 + face
 			var bit := 1 << layer

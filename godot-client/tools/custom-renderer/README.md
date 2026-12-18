@@ -26,11 +26,35 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 posed shadow bounds
+
+Skinned parts and rigid equipment now have independent shadow bounds. Each skin slot tracks the vertices that actually use it. The renderer transforms those bounds using the same matrices supplied to the GPU, accounts for quantized weight sums, and tests the resulting box against each light's six faces. The camera still retains skinned actors conservatively. This change does not restrict server visibility checks.
+
+In both DensePerf fixtures the mixed test actor needed five of 24 faces at the start. Its first and moved poses produced byte-identical images to a full six-face submission per lamp. Toggling only the skinned part's casting flag changed visible pixels. The live scene has many other moving casters, so five faces is specific to the fixture.
+
+Three subsequent custom runs used the same four-light launch, screen, resolution, character and 128-instance initial population as the checkpoint below. The Godot comparison reuses those three reference runs. Values are medians of three run statistics in milliseconds. All three new runs kept four lights during the walk, passed travel and rejoined. Their individual walk means were 22.66, 16.78, 20.93 ms. World timing covered 212 of 212 movement frames.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 16.443 | 19.644 | 20.914 |
+| Godot idle | 10.537 | 11.475 | 12.931 |
+| Custom walk | 20.932 | 28.327 | 34.399 |
+| Godot walk | 11.851 | 14.435 | 15.219 |
+| Custom walk, CPU preparation | 5.870 | 7.001 | 12.309 |
+| Custom walk, render thread recording | 3.623 | 4.026 | 4.265 |
+| Custom walk, world GPU | 0.545 | 0.562 | 0.576 |
+| Custom walk, composition and UI CPU | 0.278 | 0.298 | 0.368 |
+| Custom walk, composition and UI GPU | 0.090 | 0.092 | 0.098 |
+| Godot walk, world and UI CPU | 3.478 | 4.268 | 4.848 |
+| Godot walk, world and UI GPU | 4.117 | 4.382 | 4.416 |
+
+The actor passes submitted 2,103, 2,921, 2,242 faces across their respective walk and settle windows. Scenery draws again matched six times the lamp changes in each run. The per-run p99 for these short custom walks is the single slowest moving frame. Render-thread recording changed from 3.976 to 3.623 ms. The median walk mean changed from 21.427 to 20.932 ms. Walking p95 rose from 26.781 to 28.327 ms, so the small mean change does not demonstrate smoother motion. The custom client remains slower than the more complete Godot client. Overlapping CPU and GPU times do not account for all wall time.
+
 ## December 18 live split point shadows
 
 The custom renderer uses the same ordered focus-light data as the particle renderer. In both startup modes during these captures, all four selected OmniLight3D nodes were visible, admitted and shadow-enabled, yet their base RIDs were zero. The particle packet omits zero RIDs. The custom packet now carries the light node's instance ID in those last eight bytes. The particle packet still uses its original RID convention. Both use the same radiance, attenuation, visibility and fade logic.
 
-The split comes from studying `references/cx/managed/Alloy/Pass/CasterPass.Cube.cs`, `CasterPass.List.cs` and `Shaders/cx_localshadow.glsl`. The custom world owns four stable light slots. Lamp order alone cannot invalidate a slot. Each lamp has six 512×512 D32 scenery faces and six 256×256 actor faces (30 MiB total across four lamps). The receiver takes the lesser of both comparison results. The two passes share the color pass's geometry, transforms and skinning. Rigid bounds include equipment. Skinned actors are conservatively submitted to all faces. A change to one lamp's origin, range or owner refreshes that slot. A change to the terrain or prop stream refreshes all active scenery slots. Moving actors redraw occupied actor faces, including faces that need clearing. There is no one-frame visibility grace period.
+The split comes from studying `references/cx/managed/Alloy/Pass/CasterPass.Cube.cs`, `CasterPass.List.cs` and `Shaders/cx_localshadow.glsl`. The custom world owns four stable light slots. Lamp order alone cannot invalidate a slot. Each lamp has six 512×512 D32 scenery faces and six 256×256 actor faces (30 MiB total across four lamps). The receiver takes the lesser of both comparison results. The two passes share the color pass's geometry, transforms and skinning. Rigid bounds include equipment. This first version submitted skinned actors to all faces. A change to one lamp's origin, range or owner refreshes that slot. A change to the terrain or prop stream refreshes all active scenery slots. Moving actors redraw occupied actor faces, including faces that need clearing. There is no one-frame visibility grace period.
 
 Both admitted fixtures require all four shadow contributions to be visible independently, changing only the shadow flag while holding radiance constant. They verify 24 new scenery faces on first use, zero additional faces for a camera move or light reordering, and six for one reactivated lamp. The actor test changes only its casting flag to isolate shadow pixels, moves it, hides it, reveals it, then requires byte-for-byte restoration after removal. Unsupported cases include dedicated shadow-only proxies, blended casters, directional shadows and reproducing Godot's bias, filtering and resolution policy. The material, effects and grass gaps remain visible.
 
@@ -52,7 +76,7 @@ These milliseconds are medians of three run statistics per mode. Each idle windo
 | Godot walk, world and UI CPU | 3.478 | 4.268 | 4.848 |
 | Godot walk, world and UI GPU | 4.117 | 4.382 | 4.416 |
 
-The custom walk averaged 9.58 ms longer. The individual custom walk means were 20.42, 21.43 and 22.03 ms. The highest individual walking frame was 49.78 ms. All three runs attributed every scenery face refresh to lamp movement or replacement. The three checks saw 69, 64 and 61 position changes plus one replacement each, yielding 420, 390 and 372 scenery faces. No range-only changes occurred. The actor pass drew 2,520, 2,448 and 2,472 faces. Face counters include the settle interval and deferred reporting, whereas frame times include displayed motion only. A single skinned surface currently prevents culling its entire actor from the lamp views, and a change to the actor pose buffer invalidates occupied actor faces across all four lamps.
+The custom walk averaged 9.58 ms longer. The individual custom walk means were 20.42, 21.43 and 22.03 ms. The highest individual walking frame was 49.78 ms. All three runs attributed every scenery face refresh to lamp movement or replacement. The three checks saw 69, 64 and 61 position changes plus one replacement each, yielding 420, 390 and 372 scenery faces. No range-only changes occurred. The actor pass drew 2,520, 2,448 and 2,472 faces. Face counters include the settle interval and deferred reporting, whereas frame times include displayed motion only. At this stage a single skinned surface prevented culling its entire actor from the lamp views. A change to the actor pose buffer still invalidates occupied actor faces across all four lamps.
 
 ## December 18 actor visibility and fade changes
 

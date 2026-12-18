@@ -4,9 +4,40 @@ extends RefCounted
 
 const MAX_BINDS := 65
 
+# For each slot, bound only the vertices influenced by it. A weighted
+# position is a convex combination of the transformed bounds multiplied
+# by its actual (possibly quantized) weight sum. Keep both sum extremes.
+class Support:
+	var boxes := {}
+	var minimum := INF
+	var maximum := 0.0
+
+	func point(slot: int, vertex: Vector3) -> void:
+		if boxes.has(slot):
+			var box: AABB = boxes[slot]
+			boxes[slot] = box.expand(vertex)
+		else:
+			boxes[slot] = AABB(vertex, Vector3.ZERO)
+
+	func projected(palette: PackedFloat32Array, transform: Transform3D) -> AABB:
+		var merged := AABB()
+		var first := true
+		for slot: int in boxes:
+			var i := slot * 12
+			var bone := Transform3D(Vector3(palette[i], palette[i+4], palette[i+8]),
+				Vector3(palette[i+1], palette[i+5], palette[i+9]),
+				Vector3(palette[i+2], palette[i+6], palette[i+10]),
+				Vector3(palette[i+3], palette[i+7], palette[i+11]))
+			var box: AABB = bone * boxes[slot]
+			merged = box if first else merged.merge(box)
+			first = false
+		var lo := AABB(merged.position * minimum, merged.size * minimum)
+		var hi := AABB(merged.position * maximum, merged.size * maximum)
+		return (transform * lo.merge(hi)).grow(0.002)
+
 ## One std430 uvec4 followed by a vec4 per vertex. Use the actual bind count
 ## when uploading geometry and check it again before reusing a cached stream.
-static func weights(arrays: Array, slot_count: int = MAX_BINDS) -> PackedByteArray:
+static func weights(arrays: Array, slot_count: int = MAX_BINDS, support: Support = null) -> PackedByteArray:
 	if slot_count < 1 or slot_count > MAX_BINDS or arrays.size() != Mesh.ARRAY_MAX \
 			or not arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array \
 			or not arrays[Mesh.ARRAY_BONES] is PackedInt32Array \
@@ -33,10 +64,15 @@ static func weights(arrays: Array, slot_count: int = MAX_BINDS) -> PackedByteArr
 			output.encode_u32(offset, slot)
 			output.encode_float(offset + 16, weight)
 			total += weight
+			if support != null and weight > 0.0:
+				support.point(slot, vertices[vertex])
 		# ModelRigs already encodes unweighted vertices with one full-weight
 		# sentinel. Keep the authored weights, including upload quantization.
 		if total == 0.0:
 			return PackedByteArray()
+		if support != null:
+			support.minimum = minf(support.minimum, total)
+			support.maximum = maxf(support.maximum, total)
 	return output
 
 ## Three float4 rows per bind, in mesh space. Apply node.global_transform

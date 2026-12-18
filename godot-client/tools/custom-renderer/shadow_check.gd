@@ -143,4 +143,41 @@ static func _check(lighting: FixtureLighting, renderer, camera: Camera3D) -> Str
 		return "Moving a caster failed to update actor faces independently"
 	if cleared.get_data() != shadowed.get_data():
 		return "Removing the caster left an actor shadow"
+	return await _skin(lighting, renderer, camera, shadowed)
+
+static func _skin(lighting: FixtureLighting, renderer, camera: Camera3D, original: Image) -> String:
+	# The attachment and skinned triangle occupy opposite sides of the
+	# scene. Compare both poses against an uncropped six-face submission.
+	var actor := SkinCheck.FixtureActor.new()
+	SkinCheck._triangle(actor, 0.65)
+	var gear := MeshInstance3D.new()
+	gear.mesh = SkinCheck._mesh(0.3, false)
+	gear.position = Vector3(-2.8, 0.2, 0)
+	actor.add_child(gear)
+	actor.meshes.append(gear)
+	var start: int = renderer.actor_faces
+	SkinCheck._admit(lighting.world, actor, Transform3D(Basis.IDENTITY, lighting.focus + Vector3(1.4, 1, 1)))
+	var first := await _capture(camera)
+	var submitted: int = renderer.actor_faces - start
+
+	renderer.shadow_bounds_enabled = false
+	var control := await _capture(camera)
+	actor.rigs.set_bone_pose_position(0, Vector3(-3.35, 0, 0))
+	actor.rigs.force_update_all_bone_transforms()
+	var moved := await _capture(camera)
+	renderer.shadow_bounds_enabled = true
+	var cropped := await _capture(camera)
+
+	actor.meshes[0].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var disabled := await _capture(camera)
+
+	SkinCheck._remove(lighting.world, actor)
+	var cleared := await _capture(camera)
+	if submitted <= 0 or submitted >= 24 or first.get_data() != control.get_data() or moved.get_data() != cropped.get_data():
+		return "Skinned shadow bounds failed the full-face comparison (%d faces)" % submitted
+	if first.get_data() == moved.get_data() or _darkened(disabled, cropped) == 0:
+		return "The moving weighted part did not cast a visible shadow"
+	if cleared.get_data() != original.get_data():
+		return "Removing a skinned actor left a stale shadow"
+	print("Skinned and rigid shadow comparison • %d of 24 faces • identical pixels" % submitted)
 	return ""

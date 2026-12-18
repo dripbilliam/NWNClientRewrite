@@ -160,13 +160,22 @@ func collect(world, camera: Camera3D) -> Dictionary:
 # attachments. Bind-pose bounds cannot exclude a skinned actor safely.
 func _outside_view(owner: int, first: int, planes: Array[Plane]) -> bool:
 	var bounds := AABB()
+	var rigid := false
+	var skinned := false
 	for i in range(first, actors.size()):
 		var node := actors[i]
 		if node.skin != null:
-			return false
+			skinned = true
+			continue
 		var part := node.global_transform * node.get_aabb()
-		bounds = part if i == first else bounds.merge(part)
-	actor_bounds[owner] = bounds
+		bounds = bounds.merge(part) if rigid else part
+		rigid = true
+	# Shadow culling uses these bounds only for the rigid attachments.
+	# A mixed actor stays in the camera list regardless of those bounds.
+	if rigid:
+		actor_bounds[owner] = bounds
+	if skinned or not rigid:
+		return false
 	var center := bounds.get_center()
 	var half := bounds.size * 0.5
 	for plane in planes:

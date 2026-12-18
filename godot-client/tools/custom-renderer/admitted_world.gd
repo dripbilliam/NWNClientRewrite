@@ -42,6 +42,8 @@ var _world_id := 0
 var _epoch := -1
 var _white: ImageTexture
 var _meshes := {}
+var _skin_support := {}
+var shadow_bounds_enabled := true
 var _uploads := {}
 var _next_id := 0
 var _stride: Array[int] = []
@@ -80,6 +82,7 @@ func _clear() -> void:
 		RenderingServer.call_on_render_thread(_release_pass.bind(_pass))
 		_pass = null
 	_meshes.clear()
+	_skin_support.clear()
 	_source = Surfaces.new()
 	_terrain_cache = Cache.new()
 	_prop_cache = Cache.new()
@@ -210,7 +213,8 @@ func _submit() -> void:
 	counts.lights = lights.size() / 48 - 1
 	counts.shadow_sources = int(lights.decode_float(28))
 	frame.lights = lights
-	frame.bounds = _source.actor_bounds
+	frame.bounds = _source.actor_bounds if shadow_bounds_enabled else {}
+	frame.cull = shadow_bounds_enabled
 	frame.report_faces = _report_faces.bind(_pass)
 	if _measure:
 		sample_id += 1
@@ -291,11 +295,17 @@ func _animate() -> PackedByteArray:
 			if palette.is_empty():
 				_error = "Invalid skin palette in " + str(node.name)
 				return PackedByteArray()
+			_bound_skin(node, palette)
 			for value in palette:
 				_poses[i] = value
 				i += 1
 			counts.skinned += 1
 	return _poses.to_byte_array()
+
+func _bound_skin(node: MeshInstance3D, palette: PackedFloat32Array) -> void:
+	var support: SkinData.Support = _skin_support.get(node.mesh)
+	if support != null:
+		_source.actor_bounds[-node.get_instance_id()] = support.projected(palette, node.global_transform)
 
 func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
 	var animated := index == 2
@@ -378,7 +388,11 @@ func _casters(batches: Array[Dictionary], parts: Array[MeshInstance3D], stream: 
 			if mode == 1 or node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 				previous = -1
 				continue
-			var owner: int = _source.owners[node] if stream == 2 else 0
+			# Node IDs are positive. Negative keys identify individual
+			# deforming parts independently of the rigid equipment group.
+			var owner := 0
+			if stream == 2:
+				owner = -node.get_instance_id() if node.skin != null else _source.owners[node]
 			if previous == owner and run.mode == mode:
 				run.count += 1
 				continue
@@ -408,6 +422,8 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 	var stride := 4 + palette.size() / 4
 	if not _meshes.has(mesh):
 		var ids: Array[int] = []
+		if node.skin != null:
+			_skin_support[mesh] = SkinData.Support.new()
 		for i in mesh.get_surface_count():
 			var arrays := mesh.surface_get_arrays(i)
 			if mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES or arrays.is_empty() \
@@ -418,7 +434,7 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 			_next_id += 1
 			var weights := PackedByteArray()
 			if node.skin != null:
-				weights = SkinData.weights(arrays, node.skin.get_bind_count())
+				weights = SkinData.weights(arrays, node.skin.get_bind_count(), _skin_support[mesh])
 				if weights.is_empty():
 					_error = "Unsupported skin weights in " + str(node.name)
 					return
@@ -426,6 +442,8 @@ func _append_instance(node: MeshInstance3D, animated: bool) -> void:
 			_uploads[id] = {"arrays": arrays, "weights": weights}
 			ids.append(id)
 		_meshes[mesh] = ids
+	if node.skin != null and not _meshes[mesh].is_empty() and _stride[_meshes[mesh][0]] == stride:
+		_bound_skin(node, palette)
 	var pose := node.global_transform
 	var b := pose.basis
 	var p := pose.origin
