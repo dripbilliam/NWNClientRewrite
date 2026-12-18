@@ -8,7 +8,7 @@ No automatic fallback. Once the custom renderer is selected, it owns every world
 
 ## Current evidence
 
-The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) cover static terrain. The client comparison still shows differences in materials and lighting. Live gameplay and parity remain unverified.
+The standalone preview draws original terrain, cached directional shadows and four shadowed test lamps. It supports camera controls, grouped draws and optional GPU culling of point shadow casters. The [test notes and timings](README.md) separate this preview from the live route. The current custom client uses the area and admitted point-light data. It still lacks live shadows, flames, grass and several material and lighting effects.
 
 Both offline DensePerf areas load all 80 authored placeables. Their initial transforms and 224 casting meshes matched the client. The 48 braziers and 32 chests are usable objects shown in a frozen pose. Local light emission, particles, animation, interaction, nonzero rotations and live visibility still need coverage.
 

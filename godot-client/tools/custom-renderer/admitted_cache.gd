@@ -59,6 +59,11 @@ func matches(nodes: Array[MeshInstance3D], animated := false) -> bool:
 			for j in part.materials.size():
 				if node.get_active_material(j) != part.materials[j]:
 					return false
+	return materials_match()
+
+func materials_match() -> bool:
+	if not _valid:
+		return false
 	# Native shaders can change properties in place without emitting changed.
 	# Test each shared material once rather than reading it on every placement.
 	for surface in _materials:

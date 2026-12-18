@@ -5,6 +5,7 @@ extends RefCounted
 ## instances, hidden, installed and desired. Each placement owns a meshes array.
 ## desired[id] contains key and object {id, areaId, objectType}, as in LiveWorld.
 
+const READER := "res://tools/custom-renderer/terrain_reader.gdextension"
 var tiles: Array[MeshInstance3D] = []
 var props: Array[MeshInstance3D] = []
 var actors: Array[MeshInstance3D] = []
@@ -19,6 +20,13 @@ class Tile:
 
 var _published: Array[Tile] = []
 var _mask := -1
+var _ids := PackedInt64Array()
+var _snapshot := PackedByteArray()
+var verified_tiles := false
+
+func _snapshot_tiles() -> PackedByteArray:
+	var packed: Variant = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", _ids)
+	return packed if packed is PackedByteArray else PackedByteArray()
 
 func _unchanged(terrain: Node, mask: int) -> bool:
 	if _mask != mask or _published.is_empty() or terrain.instances.size() != _published.size():
@@ -31,14 +39,10 @@ func _unchanged(terrain: Node, mask: int) -> bool:
 			return false
 		if tile.has_method("renderer_disclosure_opacity") and tile.renderer_disclosure_opacity() <= 0.0:
 			return false
-	# The mask, visibility and parentage can change independently of the tile.
-	# Mesh, material, transparency and world transform checks stay in Cache.
-	for mesh in tiles:
-		if not is_instance_valid(mesh) or mesh.is_queued_for_deletion() or not mesh.is_visible_in_tree() \
-				or (mesh.layers & mask) == 0 or mesh.transparency >= 1.0 \
-				or mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
-			return false
-	return true
+	# Compare the entire ordered state, without a hash. A missing part,
+	# visibility change or unsupported layout returns an empty snapshot.
+	verified_tiles = not _snapshot.is_empty() and _snapshot_tiles() == _snapshot
+	return verified_tiles
 
 func _retire_tiles() -> void:
 	_mask = -1
@@ -46,6 +50,8 @@ func _retire_tiles() -> void:
 func _collect_tiles(terrain: Node, mask: int, seen: Dictionary) -> int:
 	if _unchanged(terrain, mask):
 		return _published.size()
+	_snapshot.clear()
+	_ids.clear()
 	tiles.clear()
 	_published.clear()
 	var count := 0
@@ -65,17 +71,22 @@ func _collect_tiles(terrain: Node, mask: int, seen: Dictionary) -> int:
 			entry.placement = tile
 			entry.parts = tile.meshes.duplicate()
 			_published.append(entry)
-	if not complete:
+	if not complete or not terrain.done:
 		_published.clear()
 	else:
-		# Reparenting a mesh tears down the original ancestry certificate.
+		# Reparenting invalidates the original ownership check.
 		for mesh in tiles:
+			_ids.append(mesh.get_instance_id())
 			if not mesh.tree_exiting.is_connected(_retire_tiles):
 				mesh.tree_exiting.connect(_retire_tiles, CONNECT_ONE_SHOT)
+		_snapshot = _snapshot_tiles()
+		if _snapshot.is_empty():
+			_published.clear()
 	_mask = mask
 	return count
 
 func collect(world, camera: Camera3D) -> Dictionary:
+	verified_tiles = false
 	props.clear()
 	actors.clear()
 	var counts := {"tiles": 0, "placeables": 0, "actors": 0, "player": false, "outside_view": 0}
@@ -92,6 +103,7 @@ func collect(world, camera: Camera3D) -> Dictionary:
 	var terrain: Node = world.terrain
 	if is_instance_valid(terrain) and not terrain.is_queued_for_deletion():
 		counts.tiles = _collect_tiles(terrain, mask, seen)
+		counts.verified_tiles = verified_tiles
 	else:
 		tiles.clear()
 		_published.clear()

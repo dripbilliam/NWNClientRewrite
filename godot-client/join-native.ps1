@@ -99,6 +99,7 @@ if($PSBoundParameters.ContainsKey('NativeCacheGiB')){$nativeStart.ArgumentList.A
 if($SharedParticles){$nativeStart.ArgumentList.Add('--particle-presentation=shared');$nativeStart.ArgumentList.Add('--particle-lighting=pooled')}
 if($ParticleSimReuse){$nativeStart.ArgumentList.Add('--particle-sim-reuse=on')}
 if($CombinedBackpack){$nativeStart.ArgumentList.Add('--combined-backpack')}
+if($CustomRenderer){& (Join-Path $PSScriptRoot 'tools/custom-renderer/ensure-terrain-reader.ps1')}
 if($CustomRenderer){$nativeStart.ArgumentList.Add('--custom-renderer')}
 if($RenderProfile){$nativeStart.ArgumentList.Add('--render-profile='+$RenderProfile)}
 elseif($GdParticles){$nativeStart.ArgumentList.Add('--render-profile=legacy')}

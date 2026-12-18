@@ -648,6 +648,12 @@ async function finish(reason){
  sourceFiles.push('systems/character_lobby.gd','systems/native_character_lobby.gd');
  sourceFiles.push('tools/native-engine-runtime.cjs','tools/native-performance-runtime.cjs','client-runtime-lock.json','tools/ensure-client-runtime.ps1','tools/prepare-release-test.ps1','tools/prepare-release-pack.gd','native/engine_patches/animation-mixer-batch-position-rotation.patch','native/engine_patches/pack-runtime-mesh-storage-properties.patch','tools/perf140/render/godot-rd-thread-return.patch');
  report.compiledParticlesRequested=process.env.NWN_PARTICLE_KERNEL!=='gd';
+ if(process.argv.includes('--custom-renderer')){
+  for(const file of await fs.readdir(path.join(project,'tools/custom-renderer'))){
+   if(/^(admitted_.+\.gd|live_check\.gd|terrain_reader\.(cpp|gdextension)|custom_terrain\.hpp|ensure-terrain-reader\.ps1)$/.test(file))sourceFiles.push('tools/custom-renderer/'+file);
+  }
+  sourceFiles.push('.cache/custom-renderer/terrain-reader.dll');
+ }
  if(report.compiledParticlesRequested)sourceFiles.push('native/particle_kernel.cpp','native/particle_simulation.hpp','native/particle_kernel.gdextension','tools/build-particle-kernel.ps1','tools/ensure-particle-kernel.ps1','join-native.ps1','.cache/native-kernel/nwn-particle-kernel.dll','.cache/native-kernel/build-manifest.json');
  if(report.compiledParticlesRequested)for(const file of await fs.readdir(path.join(project,'native')))if(file.endsWith('.hpp')&&!sourceFiles.includes('native/'+file))sourceFiles.push('native/'+file);
  // Include the observed initial module graph, not only the legacy hand list.

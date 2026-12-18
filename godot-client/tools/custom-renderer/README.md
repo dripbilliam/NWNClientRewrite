@@ -26,6 +26,22 @@ The first visit samples 120 frames after loading, clicks the ground, checks serv
 
 The walk samples frames with displayed motion. It excludes the screenshot, loading intervals and the stop at the destination. The initial and second visits can differ in population and cache state. Compare each separately. The measured CPU preparation cost includes collecting and validating the live mesh list. Times from the frozen scene below measure a different workload.
 
+## December 18 native terrain reader
+
+On Windows, the custom launcher builds `terrain-reader.dll` in the project cache on first use or after a source change. It requires the project’s pinned 4.7.2 extension API, MSVC x64 and the Windows SDK. This is a separate GDExtension. The original client still uses its exact accepted engine and native kernel pair. The reader checks rigid meshes from fully published tiles in one scene-thread call. It never retains object pointers. A changed or incomplete snapshot requires fresh visibility checks. The renderer checks each unique material for in-place edits independently.
+
+In three additional live runs with the same 128 instances and 32 lamps, all three short walks, travel checks and reconnects passed. The first two walks averaged 19.62 and 19.56 ms. The third averaged 16.51 ms. The following table uses the median of each run statistic in milliseconds.
+
+| Phase | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Custom idle | 15.70 | 19.09 | 20.14 |
+| Custom walk | 19.56 | 25.07 | 32.07 |
+| Walk CPU preparation | 5.58 | 9.29 | 10.20 |
+| Walk render thread recording | 1.45 | 1.81 | 2.14 |
+| Walk world GPU | 0.220 | 0.227 | 0.288 |
+
+World timing covered 228 of 231 movement frames. Median preparation fell 2.03 ms compared with the lit version below. Median walk time rose 0.58 ms. This change improves idle and preparation but does not establish a movement win. A follow-up Godot run with the restored pinned DLL averaged 10.99 ms idle and 11.82 ms walking. Both DensePerf areas passed the additional tests for terrain transforms, layers, visibility, shadow-only meshes and material replacement.
+
 ## December 18 live lighting checkpoint
 
 Three alternating runs per startup mode completed a walk, trigger crossing, disconnect, rejoin and clean exit on display 2. Each first capture had 128 instances at 1280×800 with the same test wizard. The window was unfocused with VSync off and a 160 FPS limit. These are the medians of the three first-visit means, p95s and p99s, in milliseconds. Each idle sample had 120 frames. The short walks included 73–76 frames in custom mode and 115–119 in Godot. The custom p99 is effectively the slowest walking frame in each run.

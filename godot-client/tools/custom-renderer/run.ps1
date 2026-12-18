@@ -18,6 +18,9 @@ $start.WorkingDirectory = $root
 $start.UseShellExecute = $false
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
 if ($Admitted -and $Triangle) { throw 'Choose one renderer check.' }
+if ($Admitted -and $Options -notcontains '--client') {
+    & (Join-Path $PSScriptRoot 'ensure-terrain-reader.ps1')
+}
 $scene = if ($Triangle) { 'triangle' } elseif ($Admitted) { 'admitted_check' } else { 'tile' }
 $resolution = if ($Triangle) { '640x400' } else { '960x720' }
 $arguments = @('--path', $root, '--windowed', '--screen', "$screen", '--resolution', $resolution,

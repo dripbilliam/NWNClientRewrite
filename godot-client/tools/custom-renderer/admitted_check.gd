@@ -102,6 +102,10 @@ func _run() -> void:
 		return
 	if args.get("bench") == "submit":
 		await _measure_submission()
+	error = await _check_terrain(original)
+	if not error.is_empty():
+		_fail(error)
+		return
 	error = await SkinCheck.run(world, renderer, camera)
 	if not error.is_empty():
 		_fail(error)
@@ -216,6 +220,54 @@ func _run() -> void:
 func _on_failure(message: String) -> void:
 	rejection = message
 	print(message)
+
+func _check_terrain(original: Image) -> String:
+	var accelerated := ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot")
+	if accelerated and not renderer.counts.get("verified_tiles", false):
+		return "Published terrain did not use the native batch reader"
+	var tile: Node3D = world.terrain.instances.values()[0]
+	var part: MeshInstance3D = tile.meshes[0]
+	var expected := world.surfaces - part.mesh.get_surface_count()
+	var layers := part.layers
+	var shadows := part.cast_shadow
+	part.layers = 0
+	await _capture()
+	if renderer.counts.surfaces != expected:
+		return "A masked terrain mesh stayed in the draw"
+	part.layers = layers
+	await _capture()
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	await _capture()
+	if renderer.counts.surfaces != expected:
+		return "A shadow-only terrain mesh stayed in the color pass"
+	part.cast_shadow = shadows
+	await _capture()
+	part.hide()
+	await _capture()
+	if renderer.counts.surfaces != expected:
+		return "A hidden terrain mesh stayed in the draw"
+	part.show()
+	await _capture()
+	var start := world.terrain.transform
+	world.terrain.translate(Vector3.RIGHT)
+	if (await _capture()).get_data() == original.get_data():
+		return "Cached terrain ignored a parent transform"
+	world.terrain.transform = start
+	if (await _capture()).get_data() != original.get_data():
+		return "Restored terrain did not reproduce the original image"
+	if accelerated:
+		var ids := PackedInt64Array([part.get_instance_id()])
+		var state: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		var mat := part.material_override
+		part.material_override = StandardMaterial3D.new()
+		var replacement: PackedByteArray = ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids)
+		part.material_override = mat
+		if state.is_empty() or replacement.is_empty() or state == replacement:
+			return "A replacement material did not invalidate native terrain state"
+		ids[0] = tile.get_instance_id()
+		if not ClassDB.class_call_static(&"NwnCustomTerrain", &"custom_terrain_snapshot", ids).is_empty():
+			return "Native terrain accepted a non-mesh node"
+	return ""
 
 func _wait_for_present() -> void:
 	# A separate render thread may need another frame before the texture

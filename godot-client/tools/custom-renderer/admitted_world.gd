@@ -51,6 +51,10 @@ func _ready() -> void:
 	_white = ImageTexture.create_from_image(image)
 	print("Custom world • terrain, placeables and actors • area and local light • no effects or shadows yet")
 	RenderingServer.frame_pre_draw.connect(_submit)
+	if not GDExtensionManager.is_extension_loaded(Surfaces.READER):
+		GDExtensionManager.load_extension(Surfaces.READER)
+	if not ClassDB.class_exists(&"NwnCustomTerrain") or not ClassDB.class_has_method(&"NwnCustomTerrain", &"custom_terrain_snapshot"):
+		_fail("Custom terrain extension is unavailable", _pass)
 
 func _exit_tree() -> void:
 	RenderingServer.frame_pre_draw.disconnect(_submit)
@@ -231,7 +235,8 @@ func _animate() -> PackedByteArray:
 
 func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cache: Cache) -> void:
 	var animated := index == 2
-	if cache.matches(nodes, animated):
+	var reuse := cache.materials_match() if index == 0 and _source.verified_tiles else cache.matches(nodes, animated)
+	if reuse:
 		if animated:
 			updates[index] = {"poses": _animate()}
 			counts.pose_only = true
