@@ -420,7 +420,12 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 		counts.surfaces += cache.surfaces
 		counts.draws += cache.draws
 		return
+	var trace := animated and _measure
+	var started := Time.get_ticks_usec() if trace else 0
+	var profile := {}
 	var retained: Dictionary = packet.retained() if animated else {}
+	if trace:
+		profile.retained = Time.get_ticks_usec() - started
 	if animated:
 		counts.reused_actor_parts = retained.size()
 		_pose_order.clear()
@@ -436,6 +441,8 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 			_append_instance(node, animated)
 		if not _error.is_empty():
 			return
+	if trace:
+		profile.groups = Time.get_ticks_usec() - started
 	var poses := PackedFloat32Array()
 	var surfaces := 0
 	var batches: Array[Dictionary] = []
@@ -456,12 +463,18 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				if animated:
 					materials.append_array(group.materials)
 		groups.clear()
+	if trace:
+		profile.packed = Time.get_ticks_usec() - started
 	if animated:
 		_poses = poses
 		_pose_order = parts
 		_actor_batches = batches
 		_source.capture_actors(parts, batches)
+	if trace:
+		profile.packet = Time.get_ticks_usec() - started
 	cache.capture(nodes, {"draws": batches.size(), "surfaces": surfaces}, retained)
+	if trace:
+		profile.materials = Time.get_ticks_usec() - started
 	if animated:
 		var part := 0
 		for batch in _actor_batches:
@@ -470,10 +483,16 @@ func _prepare(updates: Dictionary, index: int, nodes: Array[MeshInstance3D], cac
 				part += 1
 		batches = _visible_batches()
 		surfaces = _actor_cache.surfaces
+	if trace:
+		profile.color = Time.get_ticks_usec() - started
 	counts.surfaces += surfaces
 	counts.draws += batches.size()
 	updates[index] = {"batches": batches, "poses": poses.to_byte_array(),
 		"casters": _casters(_actor_batches if animated else batches, parts, index)}
+	if trace:
+		profile.casters = Time.get_ticks_usec() - started
+		counts.layout = {"elapsed_us": profile, "parts": parts.size(), "batches": _actor_batches.size(),
+			"materials": cache._materials.size(), "manual": packet.manual_parts.size()}
 
 # Keep color culling out of the lamp view. Each run references the same
 # instance/skin rows and mesh buffers as the corresponding color draw.

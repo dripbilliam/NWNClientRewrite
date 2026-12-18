@@ -231,6 +231,9 @@ static func measure(root: Node, timings: Callable) -> String:
 	control._white = trial._white
 	var retained: Array[int] = []
 	var full: Array[int] = []
+	var stages := {}
+	trial._measure = true
+	control._measure = true
 	var failure := ""
 	for i in 108:
 		if i % 2 == 1:
@@ -249,6 +252,11 @@ static func measure(root: Node, timings: Callable) -> String:
 			if i >= 8:
 				if renderer == trial:
 					retained.append(duration)
+					var last := 0
+					for key in renderer.counts.layout.elapsed_us:
+						var elapsed: int = renderer.counts.layout.elapsed_us[key]
+						stages[key] = stages.get(key, 0) + elapsed - last
+						last = elapsed
 				else:
 					full.append(duration)
 		if trial._error != "" or control._error != "" or results[trial].is_empty() \
@@ -259,7 +267,7 @@ static func measure(root: Node, timings: Callable) -> String:
 			break
 	if failure.is_empty():
 		print("ADMITTED_TIMING ", JSON.stringify({"pairs": retained.size(), "retained_ms": timings.call(retained),
-			"full_ms": timings.call(full)}))
+			"full_ms": timings.call(full), "stage_totals_us": stages}))
 	for renderer in [control, trial]:
 		renderer.screen.free()
 		renderer.free()

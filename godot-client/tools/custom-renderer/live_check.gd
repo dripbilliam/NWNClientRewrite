@@ -144,7 +144,7 @@ func _sample_frame(samples: FrameSamples, wall_us: int) -> void:
 			window.actor_us.append(renderer.actor_usec)
 			window.actor_match_us.append(renderer.actor_match_usec)
 			if renderer.counts.has("reused_actor_parts"):
-				window.rebuilds.append({"retained": renderer.counts.reused_actor_parts,
+				window.rebuilds.append({"retained": renderer.counts.reused_actor_parts, "layout": renderer.counts.layout,
 					"actor_us": renderer.actor_usec, "prepare_us": renderer.prepare_usec, "frame_us": wall_us})
 		if custom and renderer.counts.get("reused", false):
 			window.reused_frames += 1
