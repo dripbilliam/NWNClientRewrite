@@ -103,6 +103,9 @@ func set_hilite_style(style: String) -> void:
 		if is_instance_valid(owner) and owner is TransitionTargets.Target:
 			owner.set_highlight_style(next)
 
+func hilite_transition_color() -> Variant:
+	return _transition_hilite_color
+
 func set_hilite_transition_color(color: Variant) -> void:
 	var next: Variant = color if color is Color else null
 	if _transition_hilite_color == next: return

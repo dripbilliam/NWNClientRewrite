@@ -5,6 +5,8 @@ var _receipts: Dictionary
 var _creation_only := "--creation-only" in OS.get_cmdline_user_args()
 var _bound_visits := 0
 var _scene_revokes := 0
+var _lit_views := 0
+var _unlit_views := 0
 
 func _trigger_stats() -> Dictionary:
 	return JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
@@ -188,6 +190,51 @@ func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, gener
 		_expect(not picks.entities.has(id), "close retained travel target")
 		_empty_triggers("explicit close")
 
+func _params(generation: int, id: int, r: float, g: float, b: float, alpha: float) -> String:
+	return ClassDB.class_call_static(Output.BACKEND, &"trigger_params", generation, id, r, g, b, alpha)
+
+func _colour(id: int, expected: Color, label: String) -> bool:
+	if not _registered(id, label): return false
+	var entry: Dictionary = _trigger_stats().transitionSource.entries[0]
+	return _expect(entry.active and entry.half and Color(entry.r, entry.g, entry.b, entry.alpha) == expected,
+			label + " expected " + str(expected) + " received " + str(entry))
+
+func _check_raw_params(generation: int, id: int) -> bool:
+	var other := int(_receipts.dense_b.id) if id == int(_receipts.dense_a.id) else int(_receipts.dense_a.id)
+	var stale := generation - 2 if generation == 93 else generation - 1
+	var error := _params(generation, id, 0.375, 0.625, 0.875, 0.125)
+	if not _expect(error.is_empty(), "raw trigger colour " + error): return false
+	var raw := Color(0.375, 0.625, 0.875, 0.125)
+	if not _colour(id, raw, "raw RGBA"): return false
+	_expect(not _params(stale, id, 1, 0, 0, 0).is_empty(), "stale generation changed colour")
+	_expect(not _params(generation, other, 1, 0, 0, 0).is_empty(), "foreign trigger changed colour")
+	_expect(not _params(generation, id, 0, NAN, 0, 0.25).is_empty(), "nonfinite colour accepted")
+	_expect(not _params(generation, id, 0, 0, 1, 1.0e300).is_empty(), "out-of-range alpha accepted")
+	if not _colour(id, raw, "rejected colour mutation"): return false
+	error = _params(generation, id, 0, 0, 1, 0)
+	return _expect(error.is_empty(), "restore unhovered colour " + error)
+
+func _trigger_camera() -> bool:
+	var error: String = ClassDB.class_call_static(Output.BACKEND, &"camera", _cx_generation,
+			50.0, 20.0, 16.0, 1.0, 0.0, 0.0, 0.0, 45.0, 0)
+	return _expect(error.is_empty(), "transition view " + error)
+
+func _trigger_view(label: String, lit: bool) -> bool:
+	var before: Dictionary = _trigger_stats().transitionSource
+	if not _trigger_camera(): return false
+	var error: String = ClassDB.class_call_static(Output.BACKEND, &"check_environment_frame", _cx_generation)
+	if not _expect(error.is_empty(), label + " trigger submission " + error): return false
+	var state := _trigger_stats()
+	var after: Dictionary = state.transitionSource
+	var enrolled := int(after.enrolled) - int(before.enrolled)
+	var drawn := int(after.drawn) - int(before.drawn)
+	print("DensePerf trigger view ", _cx_generation, " ", label, " enrolled=", enrolled, " drawn=", drawn)
+	if not _expect(state.generation == _cx_generation and state.presents == 0 and state.faults == 0
+			and enrolled == int(lit) and drawn == int(lit), label + " native highlight pass " + str(after)): return false
+	if lit: _lit_views += 1
+	else: _unlit_views += 1
+	return true
+
 func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
 	var id := int(row.id)
@@ -208,6 +255,10 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	if _creation_only:
 		_creation_updates(targets, picks, row, grid.generation)
 		return
+	var lights: String = ClassDB.class_call_static(Output.BACKEND, &"area_lights", grid.generation,
+			int(grid.terrain.definition.area.Flags), 0, 0,
+			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+	if not _expect(lights.is_empty(), "installed transition area lights " + lights): return
 	await physics_frame
 	await physics_frame
 	var ray := PackedVector3Array([Vector3(50,20,1), Vector3(50,20,-1)])
@@ -227,11 +278,15 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(entry.alpha == 0, "unhovered trigger opacity")
 	_expect(entry.active and entry.half and entry.height == absf(row.replicated.field40c),
 			"missing trigger state at creation")
+	if not _colour(id, Color(0,0,1,0), "initial blue") or not _check_raw_params(grid.generation, id): return
+	if not _trigger_view("unhovered", false): return
 	var hover := preload("res://systems/native_render/world_hover_presentation.gd").new()
 	grid.add_child(hover)
 	hover.configure(grid,picks)
 	hover.select({"id":id},false)
+	if not _colour(id, Color(0,0,1,0.25), "first hover") or not _trigger_view("hover", true): return
 	hover.select({"id":id},false)
+	if not _trigger_view("held", true): return
 	_expect(targets.find_children("*","VisualInstance3D",true,false).is_empty()
 			and targets.instances[id].highlight == null, "Godot transition hover visual")
 	var live: Dictionary = _trigger_stats().transitionSource
@@ -253,19 +308,26 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 			and recoloured.entries[0].b == preference.b and recoloured.entries[0].alpha == 0.25,
 			area + " missing CX transition preference")
 	_expect(targets.instances[id].highlight == null, "Godot preference created a highlight")
+	if not _trigger_view("preference", true): return
 	picks.set_hilite_transition_color(null)
+	if not _colour(id, Color(0,0,1,0.25), "cleared preference") or not _trigger_view("default", true): return
 	hover.select({"id":id},true)
 	_expect(hover.surface_hover == null, "blocked hover retained")
 	if not _registered(id, "blocked hover"): return
 	var blocked: Dictionary = _trigger_stats().transitionSource.entries[0]
 	_expect(blocked.active and blocked.half, "hover exit disabled the trigger volume")
 	_expect(blocked.alpha == 0, "blocked hover opacity")
+	if not _colour(id, Color(0,0,1,0), "blocked") or not _trigger_view("blocked", false): return
 	hover.select({"id":id},false)
 	_expect(not targets.receive([row],[],true), "repeat changed owner")
+	if not _trigger_view("resumed", true): return
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id)
 			and _trigger_stats().transitionCount == 0, "trigger removal")
 	hover.select({"id":id},false)
 	_expect(hover.surface_hover == null, "hover survived withdrawal")
+	_expect(not _params(grid.generation, id, 1, 0, 0, 0.25).is_empty(), "colour after withdrawal")
+	# PresentCamera consumes its pose. Keep the next direct ray on a live view.
+	if not _trigger_view("removed", false) or not _trigger_camera(): return
 	_expect(picks.pick_from_segment(ray, -1, false).get("id", -1) != id, "retired trigger remained selectable")
 	_expect(not targets.receive([row.merged({"areaId":-1}, true)],[],true), "foreign area trigger")
 	var raised := row.duplicate(true)
@@ -279,7 +341,9 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	var trigger: Dictionary = _trigger_stats().transitionSource.entries[0]
 	_expect(trigger.id == id and trigger.active and trigger.half and trigger.height == 2.0,
 			"reused trigger retained old height")
+	if not _colour(id, Color(0,0,1,0.25), "raised") or not _trigger_view("raised", true): return
 	hover.clear_surface()
+	if not _colour(id, Color(0,0,1,0), "cleared") or not _trigger_view("cleared", false): return
 	targets.close()
 	_expect(not picks.entities.has(id) and _trigger_stats().transitionCount == 0, "trigger close")
 
@@ -358,11 +422,15 @@ func _run() -> void:
 			_empty_triggers("trigger survived scene")
 			_expect(not _remove_trigger(generation, int(_receipts[area].id)).is_empty(), "retired release")
 			_expect(not _highlight(generation, int(_receipts[area].id), 1, -2.0, 1).is_empty(), "retired setter")
+			if not _creation_only:
+				_expect(not _params(generation, int(_receipts[area].id), 1, 0, 0, 0.25).is_empty(), "retired colour")
 			targets.close()
 			_expect(not picks.entities.has(int(_receipts[area].id)), "travel target survived scene")
 			grid.close()
 			grid.free()
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
+		if not _creation_only:
+			_expect(_lit_views == 18 and _unlit_views == 12, "incomplete native transition submissions")
 		pool.clear()
 		_shutdown_cx()
 	for reason in _failures: push_error(reason)

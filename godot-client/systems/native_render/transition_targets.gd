@@ -12,7 +12,9 @@ var instances: Dictionary={}
 var closed:=false
 var stats:={"registered":0,"removed":0,"invalid":0}
 class Target extends Node3D:
+	signal params_changed
 	var alloy := false
+	var _hovered := false
 	var pending_geometry: Dictionary
 	var meshes: Array=[]
 	var pick_surfaces: Array=[]
@@ -30,7 +32,11 @@ class Target extends Node3D:
 			highlight_bounds=bounds
 
 	func set_highlight_color(color: Variant) -> void:
-		if alloy: return
+		if alloy:
+			if _highlight_color == color: return
+			_highlight_color = color
+			params_changed.emit()
+			return
 		var next: Variant=Color(color.r,color.g,color.b,0.25) if color is Color else null
 		if _highlight_color==next: return
 		_highlight_color=next
@@ -46,7 +52,11 @@ class Target extends Node3D:
 			highlight.material_override.set_shader_parameter("highlight_style", _highlight_style)
 
 	func set_hovered(hovered: bool) -> void:
-		if alloy: return
+		if alloy:
+			if _hovered == hovered: return
+			_hovered = hovered
+			params_changed.emit()
+			return
 		if hovered and highlight==null and highlight_half_height>0.0 and not is_queued_for_deletion():
 			var center:=highlight_bounds.get_center()
 			var offsets:=PackedVector3Array()
@@ -80,7 +90,19 @@ static func _highlight_enabled(replicated: Dictionary) -> bool:
 	var flags: Variant = replicated.get("interactionFlags")
 	return not flags is Array or flags.is_empty() or bool(flags[0])
 
-static func _create(generation: int, id: int, geometry: Dictionary, replicated: Dictionary) -> String:
+static func _params(generation: int, id: int, target: Target) -> String:
+	# Nontrap transitions use blue unless the player selected a colour.
+	var color: Color = target._highlight_color if target._highlight_color is Color else Color.BLUE
+	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_params", generation, id,
+		color.r, color.g, color.b, 0.25 if target._hovered else 0.0)
+
+func _params_changed(id: int, target: Target) -> void:
+	if closed or _alloy_generation < 0 or instances.get(id) != target or target.is_queued_for_deletion(): return
+	if not _highlight_enabled(objects[id].replicated): return
+	var error := _params(_alloy_generation, id, target)
+	if not error.is_empty(): alloy_failed.emit(error)
+
+static func _create(generation: int, id: int, geometry: Dictionary, replicated: Dictionary, target: Target) -> String:
 	if geometry.is_empty(): return "No transition geometry pending for " + str(id)
 	var flags: Variant = replicated.get("interactionFlags", [])
 	if not flags is Array or flags.size() > 1 or (not flags.is_empty() and not flags[0] in [true, false, 0, 1]):
@@ -93,6 +115,7 @@ static func _create(generation: int, id: int, geometry: Dictionary, replicated: 
 	if not error.is_empty() or not highlight: return error
 	# 0x14086fc08 sends the signed height at creation. CX owns its magnitude.
 	error = ClassDB.class_call_static(&"NwnAlloy", &"trigger_highlight", generation, id, 1, height, 1)
+	if error.is_empty(): error = _params(generation, id, target)
 	if not error.is_empty():
 		var cleanup := _remove(generation, id)
 		if not cleanup.is_empty(): error += " " + cleanup
@@ -113,7 +136,7 @@ func bind_alloy(generation: int) -> String:
 	var admitted: Array[int] = []
 	for id: int in instances:
 		var target: Target = instances[id]
-		var error := _create(generation, id, target.pending_geometry, objects[id].replicated)
+		var error := _create(generation, id, target.pending_geometry, objects[id].replicated, target)
 		if not error.is_empty():
 			for previous in admitted:
 				var cleanup := _remove(generation, previous)
@@ -131,13 +154,13 @@ func unbind_alloy(generation: int) -> void:
 func forget(id: int) -> void:
 	if instances.has(id):
 		var target: Target=instances[id]
+		instances.erase(id)
 		if _alloy_generation >= 0:
 			var error := _remove(_alloy_generation, id)
 			if not error.is_empty(): alloy_failed.emit(error)
 		if is_instance_valid(registry) and registry.native_owners.get(id)==target: registry.forget_entity(id)
 		target.set_hovered(false)
 		target.queue_free()
-		instances.erase(id)
 		stats.removed+=1
 	objects.erase(id)
 func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
@@ -164,17 +187,23 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 		if objects.has(id): forget(id)
 		if geometry.is_empty(): stats.invalid+=1; continue
 		var replicated: Dictionary=object.get("replicated",{})
+		var target:=Target.new()
+		target.alloy = registry.alloy_pointer_bound or (get_parent() != null and get_parent().get_meta(&"alloy_world_output",false))
 		if _alloy_generation >= 0:
-			var error := _create(_alloy_generation, id, geometry, replicated)
+			# The registry publishes this preference at registration. Take
+			# the same input before admission so a rejected setter can unwind.
+			target.set_highlight_color(registry.hilite_transition_color())
+			var error := _create(_alloy_generation, id, geometry, replicated, target)
 			if not error.is_empty():
+				target.free()
 				alloy_failed.emit(error)
 				break
 		var data := Surface.gameplay_surface(geometry)
-		var target:=Target.new(); add_child(target)
+		add_child(target)
 		var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
-		target.alloy = registry.alloy_pointer_bound or (get_parent() != null and get_parent().get_meta(&"alloy_world_output",false))
 		if target.alloy:
 			if _alloy_generation < 0: target.pending_geometry = geometry
+			target.params_changed.connect(_params_changed.bind(id, target))
 			# The gameplay picker still uses this travel collider alone.
 			target.set_meta("native_pick_shape",shape)
 			target.set_meta("native_pick_bounds",data.bounds)

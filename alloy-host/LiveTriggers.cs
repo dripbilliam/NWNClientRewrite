@@ -52,6 +52,23 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int TriggerParams(int generation, long id, double red, double green, double blue, double alpha)
+    {
+        try
+        {
+            var scene = TriggerScene(generation, id);
+            var rgb = new Vector3((float)red, (float)green, (float)blue);
+            if (!float.IsFinite(rgb.X) || !float.IsFinite(rgb.Y) || !float.IsFinite(rgb.Z) ||
+                !float.IsFinite((float)alpha))
+                throw new InvalidDataException($"Invalid transition colour for {id}.");
+            if (!DbTriggers.SetStandaloneParams(scene, (uint)id, rgb, (float)alpha))
+                throw new InvalidDataException($"Missing transition {id} in area {generation}.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int TriggerRemove(int generation, long id)
     {
         try

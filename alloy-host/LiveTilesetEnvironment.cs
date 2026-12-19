@@ -35,7 +35,7 @@ public static unsafe partial class LiveClient
             PresentTarget.Ensure(640, 360);
             area.SetFog(new(.25f, .375f, .5f), .5f, 40, 70, .5f, 90);
             var focus = new Vector3(5f, 5f, 1f);
-            area.SetCamera(focus + Vector3.UnitZ * 15, Quaternion.Identity, 45);
+            if (!area.HasSubmittedCamera) area.SetCamera(focus + Vector3.UnitZ * 15, Quaternion.Identity, 45);
             area.AdvanceWorldScene(.05f, -1, 2, focus);
             DrainEnvironmentUploads();
             area.PreparePresentation(0, .05f);

@@ -146,6 +146,7 @@ if ($WindowWorld) {
                 & node "$project/tools/alloy/transition_inputs.mjs"
                 if ($LASTEXITCODE) { throw 'Failed to read the DensePerf transition fixtures.' }
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified (creation-only)' @('--','--creation-only') '-creation'
+                Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified' @() '-full'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'Godot transition control verified' @('--','--godot-control') '-godot'
             } finally { $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldTerrainCheck }
             Push-Location $root
