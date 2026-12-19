@@ -15,6 +15,15 @@ func _create(generation: int, id: int, points: PackedVector3Array, indices: Pack
 func _remove_trigger(generation: int, id: int) -> String:
 	return ClassDB.class_call_static(Output.BACKEND, &"trigger_remove", generation, id)
 
+func _highlight(generation: int, id: int, active: int, height: float, half: int) -> String:
+	return ClassDB.class_call_static(Output.BACKEND, &"trigger_highlight", generation, id, active, height, half)
+
+func _highlight_state(id: int, active: bool, height: float, half: bool, label: String) -> bool:
+	if not _registered(id, label): return false
+	var entry: Dictionary = _trigger_stats().transitionSource.entries[0]
+	return _expect(entry.active == active and entry.half == half and entry.height == height,
+			label + " wrong CX highlight " + str(entry))
+
 func _empty_triggers(label: String) -> bool:
 	var state := _trigger_stats()
 	return _expect(state.transitionCount == 0 and (state.transitionSource == null
@@ -55,6 +64,7 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 	if not _empty_triggers("registered before binding"): return false
 	_expect(not targets.bind_alloy(stale).is_empty(), "wrong world bound")
 	_expect(not _create(stale, id, geometry.vertices, geometry.indices).is_empty(), "stale creation")
+	_expect(not _highlight(generation, id, 1, -2.0, 1).is_empty(), "setter before creation")
 	if not _empty_triggers("stale admission"): return false
 	if generation == 91:
 		# A failed bind cannot remove another owner or consume the receipt.
@@ -63,13 +73,25 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 		_expect(not targets.bind_alloy(generation).is_empty(), "conflicting bind succeeded")
 		_registered(id, "bind rollback", Vector3(3,0,0.25))
 		if not _expect(_remove_trigger(generation, id).is_empty(), "conflicting owner release"): return false
+	elif generation == 92:
+		# Finite in the receipt but out of range for the native height.
+		# Failure after creation must retire the prism and allow a retry.
+		var oversized := row.duplicate(true)
+		oversized.replicated.field40c = 1.0e300
+		_expect(targets.receive([oversized], [], true), "missing oversized pending receipt")
+		_expect(not targets.bind_alloy(generation).is_empty(), "out-of-range pending height accepted")
+		if not _empty_triggers("failed highlight retained prism"): return false
+		_expect(targets.receive([row], [], true), "missing pending correction")
 	var error := targets.bind_alloy(generation)
-	if not _expect(error.is_empty(), "transition bind " + error) or not _registered(id, "initial"): return false
+	if not _expect(error.is_empty(), "transition bind " + error) or not _highlight_state(id, true, 0.0, true, "initial"): return false
 	_expect(targets.instances[id].pending_geometry.is_empty(), "published geometry still staged")
 	_expect(targets.bind_alloy(generation).is_empty(), "repeat bind failed")
 	_expect(not _create(generation, id, geometry.vertices, geometry.indices).is_empty(), "duplicate creation")
 	_expect(not _remove_trigger(stale, id).is_empty(), "stale release")
-	if not _registered(id, "duplicate or stale call"): return false
+	var other_id := int(_receipts.dense_b.id) if id == int(_receipts.dense_a.id) else int(_receipts.dense_a.id)
+	_expect(not _highlight(stale, id, 0, 9.0, 0).is_empty(), "prior generation changed reused ID")
+	_expect(not _highlight(generation, other_id, 0, 9.0, 0).is_empty(), "foreign ID changed current trigger")
+	if not _highlight_state(id, true, 0.0, true, "duplicate or stale call"): return false
 	_bound_visits += 1
 	return true
 
@@ -89,12 +111,47 @@ func _creation_grid(terrain: Terrain, targets: Targets, row: Dictionary, generat
 	if not _expect(error.is_empty() and terrain.alloy_tiles_ready and state.tiles == 100 and state.presents == 0,
 			"DensePerf terrain after trigger admission " + error): return false
 	print("DensePerf native trigger ", generation, " before and after 100 tiles ", state.transitionSource)
-	return _registered(int(row.id), "after terrain publication")
+	return _highlight_state(int(row.id), true, 0.0, true, "after terrain publication")
+
+func _highlight_updates(targets: Targets, picks: Registry, row: Dictionary, generation: int) -> void:
+	var id := int(row.id)
+	var raised := row.duplicate(true)
+	raised.replicated.field40c = -2.0
+	if not _expect(targets.receive([raised], [], true), "signed height update"): return
+	if not _highlight_state(id, true, 2.0, true, "negative height"): return
+	print("DensePerf signed highlight ", generation, " -2 -> ", _trigger_stats().transitionSource.entries[0])
+	var target: Targets.Target = targets.instances[id]
+	target.set_hovered(true)
+	target.set_hovered(false)
+	_expect(target.highlight == null and target.meshes.is_empty(), "Godot highlight on Alloy owner")
+	_highlight_state(id, true, 2.0, true, "hover exit changed volume")
+	for bad in [[2, 0.5, 1], [1, 0.5, -1], [1, NAN, 1], [1, 1.0e300, 1]]:
+		_expect(not _highlight(generation, id, bad[0], bad[1], bad[2]).is_empty(), "invalid setter " + str(bad))
+	_highlight_state(id, true, 2.0, true, "invalid setter mutated state")
+	# The original setter stores the two flags independently.
+	_expect(_highlight(generation, id, 0, -3.5, 1).is_empty(), "disable highlight")
+	_highlight_state(id, false, 3.5, true, "disabled")
+	_expect(_highlight(generation, id, 1, 1.25, 0).is_empty(), "full height highlight")
+	_highlight_state(id, true, 1.25, false, "full height")
+	# The first interaction bit gates highlighting. A normal non-trap
+	# update also replaces hasTransition and withdraws the whole owner.
+	var gated := raised.duplicate(true)
+	gated.replicated.interactionFlags = [false]
+	_expect(targets.receive([gated], [], true), "interaction gate update")
+	_highlight_state(id, false, 0.0, false, "ineligible highlight")
+	var withdrawn := gated.duplicate(true)
+	withdrawn.replicated.hasTransition = false
+	_expect(targets.receive([withdrawn], [], true) and not picks.entities.has(id), "transition flag withdrawn")
+	_expect(not _highlight(generation, id, 1, -2.0, 1).is_empty(), "setter after withdrawal")
+	_empty_triggers("setter reactivated withdrawn trigger")
+	_expect(targets.receive([row], [], true), "restore installed transition")
+	_highlight_state(id, true, 0.0, true, "restored installed height")
 
 func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, generation: int) -> void:
 	var id := int(row.id)
 	var owner: Targets.Target = targets.instances[id]
 	_expect(not targets.receive([row], [], true) and targets.instances.get(id) == owner, "repeat replaced owner")
+	_highlight_updates(targets, picks, row, generation)
 	var moved := _shifted(row)
 	_expect(targets.receive([moved], [], true) and picks.entities[id].destination == Targets.Surface.world_geometry(moved).destination,
 			"live replacement lost destination")
@@ -111,15 +168,16 @@ func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, gener
 	if not _empty_triggers("partial invalid admission"): return
 	_expect(not targets.receive([row.merged({"areaId":-1}, true)], [], true), "foreign trigger accepted")
 	_expect(targets.receive([row], [], true), "re-entry failed")
-	_registered(id, "re-entry")
+	_highlight_state(id, true, 0.0, true, "re-entry")
 	var trap := row.duplicate(true)
 	trap.replicated.isTrap = true
 	_expect(targets.receive([trap], [], true) and not picks.entities.has(id), "ineligible owner retained")
+	_expect(not _highlight(generation, id, 1, 4.0, 1).is_empty(), "trap accepted transition highlight")
 	_empty_triggers("ineligible owner")
 	_expect(targets.receive([row]) and targets.receive([]), "full snapshot removal")
 	_empty_triggers("full snapshot removal")
 	_expect(targets.receive([row]), "final re-entry")
-	if not _registered(id, "final re-entry"): return
+	if not _highlight_state(id, true, 0.0, true, "final re-entry"): return
 	if generation == 91:
 		# Scene disposal owns this last prism. A subsequent A visit uses
 		# the same real object ID and rejects the first A's generation.
@@ -299,6 +357,7 @@ func _run() -> void:
 			_retire_cx()
 			_empty_triggers("trigger survived scene")
 			_expect(not _remove_trigger(generation, int(_receipts[area].id)).is_empty(), "retired release")
+			_expect(not _highlight(generation, int(_receipts[area].id), 1, -2.0, 1).is_empty(), "retired setter")
 			targets.close()
 			_expect(not picks.entities.has(int(_receipts[area].id)), "travel target survived scene")
 			grid.close()

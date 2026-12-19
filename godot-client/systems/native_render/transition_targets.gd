@@ -75,9 +75,28 @@ class Target extends Node3D:
 
 func configure(value,area: int) -> void: registry=value; area_id=area
 
-static func _create(generation: int, id: int, geometry: Dictionary) -> String:
+static func _highlight_enabled(replicated: Dictionary) -> bool:
+	# A nontrap update replaces the transition flag with its first bit.
+	var flags: Variant = replicated.get("interactionFlags")
+	return not flags is Array or flags.is_empty() or bool(flags[0])
+
+static func _create(generation: int, id: int, geometry: Dictionary, replicated: Dictionary) -> String:
 	if geometry.is_empty(): return "No transition geometry pending for " + str(id)
-	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_create", generation, id, geometry.vertices, geometry.indices)
+	var flags: Variant = replicated.get("interactionFlags", [])
+	if not flags is Array or flags.size() > 1 or (not flags.is_empty() and not flags[0] in [true, false, 0, 1]):
+		return "Invalid transition flags for " + str(id)
+	var highlight := _highlight_enabled(replicated)
+	var height: Variant = replicated.get("field40c")
+	if highlight and (not (height is int or height is float) or not is_finite(float(height))):
+		return "Invalid transition height for " + str(id)
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"trigger_create", generation, id, geometry.vertices, geometry.indices)
+	if not error.is_empty() or not highlight: return error
+	# 0x14086fc08 sends the signed height at creation. CX owns its magnitude.
+	error = ClassDB.class_call_static(&"NwnAlloy", &"trigger_highlight", generation, id, 1, height, 1)
+	if not error.is_empty():
+		var cleanup := _remove(generation, id)
+		if not cleanup.is_empty(): error += " " + cleanup
+	return error
 
 static func _remove(generation: int, id: int) -> String:
 	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_remove", generation, id)
@@ -94,7 +113,7 @@ func bind_alloy(generation: int) -> String:
 	var admitted: Array[int] = []
 	for id: int in instances:
 		var target: Target = instances[id]
-		var error := _create(generation, id, target.pending_geometry)
+		var error := _create(generation, id, target.pending_geometry, objects[id].replicated)
 		if not error.is_empty():
 			for previous in admitted:
 				var cleanup := _remove(generation, previous)
@@ -144,14 +163,14 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 		var geometry := Surface.world_geometry(object)
 		if objects.has(id): forget(id)
 		if geometry.is_empty(): stats.invalid+=1; continue
+		var replicated: Dictionary=object.get("replicated",{})
 		if _alloy_generation >= 0:
-			var error := _create(_alloy_generation, id, geometry)
+			var error := _create(_alloy_generation, id, geometry, replicated)
 			if not error.is_empty():
 				alloy_failed.emit(error)
 				break
 		var data := Surface.gameplay_surface(geometry)
 		var target:=Target.new(); add_child(target)
-		var replicated: Dictionary=object.get("replicated",{})
 		var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
 		target.alloy = registry.alloy_pointer_bound or (get_parent() != null and get_parent().get_meta(&"alloy_world_output",false))
 		if target.alloy:
@@ -161,10 +180,7 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 			target.set_meta("native_pick_bounds",data.bounds)
 			target.pick_surfaces.append(target)
 		else:
-			var transition_flags: Variant=replicated.get("interactionFlags")
-			# For a nontrap trigger, 1407b1d30 replaces the transition flag with
-			# the first received bit. This only gates presentation here.
-			if not transition_flags is Array or transition_flags.is_empty() or bool(transition_flags[0]):
+			if _highlight_enabled(replicated):
 				# 1407b1670 receives the half-height before the vertex count.
 				target.configure_highlight(data.vertices,data.bounds,replicated.get("field40c"))
 			var arrays: Array=[]; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX]=data.vertices; arrays[Mesh.ARRAY_INDEX]=data.indices

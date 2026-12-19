@@ -37,6 +37,21 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int TriggerHighlight(int generation, long id, int on, double height, int half)
+    {
+        try
+        {
+            var scene = TriggerScene(generation, id);
+            if ((uint)(on | half) > 1 || !float.IsFinite((float)height))
+                throw new InvalidDataException($"Invalid transition settings for {id}.");
+            if (!DbTriggers.SetStandaloneHighlight(scene, (uint)id, (byte)on, (float)height, (byte)half))
+                throw new InvalidDataException($"Missing transition {id} in area {generation}.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int TriggerRemove(int generation, long id)
     {
         try

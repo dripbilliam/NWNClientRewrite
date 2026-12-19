@@ -102,7 +102,7 @@ public static unsafe partial class LiveClient
                     release = CX.Engine.EngineFn.AurPartTriggerReleaseMemory != null,
                     highlightSetter = CX.Engine.EngineFn.AurPartTriggerSetHighlight != null,
                     paramsSetter = CX.Engine.EngineFn.AurPartTriggerSetHighlightParams != null,
-                    enrolled = TriggerHighlight.Enrolled, drawn = TriggerHighlight.Drawn,
+                    enrolled = CX.Alloy.TriggerHighlight.Enrolled, drawn = CX.Alloy.TriggerHighlight.Drawn,
                     entries = Enumerable.Range(0, DbTriggers.Count).Select(DbTriggers.At)
                         .Select(t => new
                         {

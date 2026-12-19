@@ -86,6 +86,7 @@ struct Client {
  int (*remove)(int, int64_t);
  int (*trigger_create)(int, int64_t, const float*, int, const int32_t*, int);
  int (*trigger_remove)(int, int64_t);
+ int (*trigger_highlight)(int, int64_t, int, double, int);
  int (*actor)(int, int64_t);
  int (*item)(int, int64_t);
  int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*, int, int);
@@ -235,6 +236,7 @@ void bind_client() {
  bind("Remove", api.remove);
  bind("TriggerCreate", api.trigger_create);
  bind("TriggerRemove", api.trigger_remove);
+ bind("TriggerHighlight", api.trigger_highlight);
  bind("Actor", api.actor);
  bind("Item", api.item);
  bind("PieceOnModel", api.piece);
@@ -627,7 +629,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
+                TriggerHighlight, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -695,6 +697,7 @@ Method methods[] = {
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
  {Op::TriggerRemove, "trigger_remove", "iu", {"generation", "id"}},
+ {Op::TriggerHighlight, "trigger_highlight", "iuifi", {"generation", "id", "on", "height", "half"}},
  {Op::Actor, "actor", "iu", {"generation", "id"}},
  {Op::Item, "item", "iu", {"generation", "id"}},
  {Op::Piece, "piece", "iussfisisii", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent_model", "graft"}},
@@ -957,6 +960,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::TriggerRemove: rc = client.trigger_remove(integers[0], id); break;
+  case Op::TriggerHighlight: rc = client.trigger_highlight(integers[0], id, integers[2], numbers[3], integers[4]); break;
   case Op::Actor: rc = client.actor(integers[0], id); break;
   case Op::Item: rc = client.item(integers[0], id); break;
   case Op::Piece:
