@@ -18,10 +18,11 @@ internal static class CasterStartupCheck
         // Only CX arena ranges can be used without the original game.
         if (Native.Sym(SymbolMap.PrimTypeTranslationTable) != IntPtr.Zero)
             throw new InvalidOperationException("This probe requires the standalone executable.");
+        using var resources = new CX.MdlCheck.KeyBif(key);
         try
         {
             var vk = AlloyRenderer.StartHost(log);
-            using var world = new InstalledScene(key, "plc_x0_jar");
+            using var world = new InstalledScene(resources, "plc_x0_jar", log);
             TexRegistry.StartPreview(world);
             PresentTarget.Ensure(640, 360);
             for (int view = 0; view < 2; ++view)

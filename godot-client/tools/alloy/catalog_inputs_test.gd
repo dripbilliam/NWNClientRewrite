@@ -166,12 +166,13 @@ func _placement_aliases(catalog: Catalog, target: String, extent: int) -> bool:
 	return not _failed
 
 # A real ERF V1.0 index and payload. No game installation or renderer is required.
-func _archive() -> PackedByteArray:
+func _archive(only: Array = []) -> PackedByteArray:
 	var data := "ERF V1.0".to_ascii_buffer()
 	data.resize(160)
 	var entries := [["auditmdl", MDL, PackedByteArray([11])], ["auditone", MDL, PackedByteArray([22])],
 			["auditrgb", DDS, PackedByteArray([33])], ["auditpixel", DDS, PackedByteArray([66])],
 			["auditbad", MDL, _model("auditbad")]]
+	if not only.is_empty(): entries = [only]
 	data.encode_u32(16, entries.size())
 	data.encode_u32(24, 160)
 	data.encode_u32(28, 160 + entries.size() * 24)
@@ -200,6 +201,19 @@ func _expect(catalog: Catalog, name: String, kind: int, bytes: PackedByteArray) 
 func _native_check(catalog: Catalog) -> bool:
 	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", catalog)
 	return _check(result is String and result.is_empty(), "native read returned " + str(result))
+
+func _broken_catalog_read(folder: String, loose: String, base: String, name: String, type: int) -> bool:
+	var path := folder.path_join(name + ".erf")
+	if not _save(path, _archive([name, type, PackedByteArray([1, 2, 3])])): return false
+	var bad := Catalog.new()
+	if not _check(bad.mount_erf(base, 100) and bad.mount_directory(loose, 200) and bad.mount_erf(path, 300),
+			"mount winning " + name): return false
+	bad.build_resource_index()
+	if not _check(bad.apply_resource_alias("S", MDL, "auditmdl", "auditone"), "catalog probe model"): return false
+	if not _save(path, PackedByteArray([0])): return false
+	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
+	return _check(result is String and result.contains("Cannot read %s:%d" % [name, type]),
+			"corrupt catalog entry must fail at " + name + " — " + str(result))
 
 func _run(folder: String, loose: String) -> void:
 	var base := folder.path_join("base.erf")
@@ -246,7 +260,7 @@ func _run(folder: String, loose: String) -> void:
 		if not _save(loose.path_join(banks[bank] + ".tga"), pixels): return
 	if not _save(loose.path_join("audittie.tga"), PackedByteArray([44])): return
 	if not _save(loose.path_join("audittie.dds"), PackedByteArray([55])): return
-	var material := "texture0 auditrgb\ncustomShaderVS auditvs\ncustomShaderFS auditfs\n"
+	var material := "renderhint normalandspecmapped\ntexture0 auditrgb\ncustomShaderVS auditvs\ncustomShaderFS auditfs\n"
 	if not _save(loose.path_join("auditmat.mtr"), material.to_utf8_buffer()): return
 	if not _save(loose.path_join("auditvs.shd"), "// vertex".to_utf8_buffer()): return
 	if not _save(loose.path_join("auditfs.shd"), "// fragment".to_utf8_buffer()): return
@@ -261,7 +275,8 @@ func _run(folder: String, loose: String) -> void:
 			{"fields":{"14":0,"18":0,"24":0}}, {"fields":{"14":0,"18":0,"24":1,"2c":1}}]}, true)
 		if not _check(not area.is_empty() and area.tiles[0].replacement_texture == "t_flag02" and
 				area.tiles[1].replacement_texture == "t_flag02", "installed replacement table " + parser.failure): return
-		for name in ["plc_x0_jar", "pmh0_head001", "fx_placeable01"]:
+		if not _check(catalog.has_resource("oldf_head", 2072), "installed material oldf_head"): return
+		for name in ["pmh0", "plc_x0_jar", "pmh0_head001", "fx_placeable01"]:
 			if not _check(catalog.has_resource(name, MDL), "missing installed model " + name): return
 	if not _check(catalog.mount_erf(base, 100), "base ERF"): return
 	_expect(catalog, "auditone", MDL, PackedByteArray([22]))
@@ -321,7 +336,11 @@ func _run(folder: String, loose: String) -> void:
 	if not install.is_empty(): print("Alloy installed catalog placements verified")
 	var rejected: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
 	_check(rejected is String and not rejected.is_empty(), "native read must reject the second catalog")
-	_native_check(next)
+	if not _broken_catalog_read(folder, loose, base, "pal_tattoo01", TGA): return
+	if not _broken_catalog_read(folder, loose, base, "auditmat", 2072): return
+	if not _broken_catalog_read(folder, loose, base, "auditvs", 2069): return
+	if not _native_check(next): return
+	print("Alloy palette, material and shader read failures and recovery verified")
 
 func _initialize() -> void:
 	var folder := ProjectSettings.globalize_path("res://.cache/alloy").path_join(

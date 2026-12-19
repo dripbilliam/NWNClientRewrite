@@ -149,9 +149,9 @@ static func publish_keyhole_inputs(generation: int, free_camera: bool, cutscene:
 func _begin(world) -> bool:
 	if not _started:
 		var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
-		_started = true
 		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit()))):
 			return false
+		_started = true
 	_generation = world.generation
 	_area_acknowledged = false
 	_owner_id = world.get_instance_id()

@@ -5,6 +5,7 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.MdlCheck;
+using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -12,10 +13,10 @@ namespace NWNAnalog.AlloyHost;
 /// The host owns the frame loop, including the dirty fold following disposal.</summary>
 internal sealed class InstalledScene : IDisposable, IResourceSource
 {
-    internal KeyBif Resources { get; }
+    private KeyBif Resources { get; }
 
     // The standalone probe takes an explicit archive. The client never creates this scene.
-    byte[]? IResourceSource.Read(string name, ushort type) => Resources.Read(name, type);
+    byte[]? IResourceSource.Read(string name, ushort type) => Resources.Read(name.ToLowerInvariant(), type);
     int IResourceSource.StorageKind(string name, ushort type) =>
         Resources.Resources.Contains((name.ToLowerInvariant(), type)) ? 1 : 0;
     internal ModelDef Model { get; }
@@ -25,30 +26,27 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
 
     private readonly DbId _cameraObject;
     private bool _disposed;
-    private readonly Func<string, byte[]?>? _previousMaterial = MtrDef.Bytes;
-    private readonly Func<string, int>? _previousHint = MdlParser.MaterialHint;
 
-    internal InstalledScene(string keyPath, string resref)
+    internal InstalledScene(KeyBif resources, string resref, ExtenderLog log)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resref);
-        Resources = new KeyBif(keyPath);
+        if (TexRegistry.SessionSource != null) throw new InvalidOperationException("A catalog is already bound.");
+        Resources = resources;
         try
         {
-            MtrDef.Forget();
-            MtrDef.Bytes = material =>
-            {
-                lock (Resources) return Resources.Read(material.ToLowerInvariant(), MtrFeed.MtrResType);
-            };
-            MdlParser.MaterialHint = static name => MtrDef.Resolve(name)?.RenderHint ?? 0;
+            TexRegistry.SessionSource = this;
+            LiveClient.AttachMaterialFeed(log);
             const ushort mdl = 2002;
             string name = resref.ToLowerInvariant();
             byte[] data = Resources.Read(name, mdl)
-                ?? throw new FileNotFoundException($"Cannot read {name}.mdl from {keyPath}.");
+                ?? throw new FileNotFoundException($"Cannot read {name}.mdl from the installed archive.");
             Model = MdlParser.Parse(data, name, out string? error)
                 ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {error}");
             if (Model.Refusals != 0)
                 throw new InvalidDataException($"Alloy rejected parts of {name}.mdl. {Model.RefusalNote}");
 
+            MtrFeed.Warm(Model);
+            TexRegistry.CheckCatalogAccess();
             Scene = DbScene.Create("sceneWorldNWNAnalog");
             if (Scene.IsNull) throw new InvalidOperationException("Alloy scene allocation failed.");
             SceneDb.SceneIsWorld[Scene.Index] = true;
@@ -145,40 +143,30 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
         if (_disposed) return;
         _disposed = true;
         EmitterSim.HostReset();
-        try
+        if (!_cameraObject.IsNull && SceneDb.Objects.Valid(_cameraObject))
         {
-            if (!_cameraObject.IsNull && SceneDb.Objects.Valid(_cameraObject))
-            {
-                DbAnim.ObjectRetired(_cameraObject);
-                if (Camera.IsNull) SceneDb.Objects.Free(_cameraObject);
-            }
-            if (!Camera.IsNull) DbCamera.Destroy(Camera);
-            if (!ObjectId.IsNull && SceneDb.Objects.Valid(ObjectId))
-            {
-                DbScene.Leave(Scene, ObjectId);
-                DbAnim.ObjectRetired(ObjectId);
-                PartTree.Free(ObjectId);
-                SceneDb.ObjModel[ObjectId.Index] = null;
-                SceneDb.Objects.Free(ObjectId);
-            }
-            if (!Scene.IsNull && SceneDb.Scenes.Valid(Scene))
-            {
-                DrawRecipe.Forget(Model);
-                // Destroy the local preview without revoking global area resources.
-                SceneDb.SceneIsWorld[Scene.Index] = false;
-                // Release our empty list. A nonempty list still needs Alloy's object
-                // bridge to detach its members, and must retain that diagnostic.
-                if (SceneDb.SceneObjects[Scene.Index] is { Count: 0 })
-                    SceneDb.SceneObjects[Scene.Index] = null;
-                DbScene.Destroy(Scene);
-            }
+            DbAnim.ObjectRetired(_cameraObject);
+            if (Camera.IsNull) SceneDb.Objects.Free(_cameraObject);
         }
-        finally
+        if (!Camera.IsNull) DbCamera.Destroy(Camera);
+        if (!ObjectId.IsNull && SceneDb.Objects.Valid(ObjectId))
         {
-            MdlParser.MaterialHint = _previousHint;
-            MtrDef.Bytes = _previousMaterial;
-            MtrDef.Forget();
-            Resources.Dispose();
+            DbScene.Leave(Scene, ObjectId);
+            DbAnim.ObjectRetired(ObjectId);
+            PartTree.Free(ObjectId);
+            SceneDb.ObjModel[ObjectId.Index] = null;
+            SceneDb.Objects.Free(ObjectId);
+        }
+        if (!Scene.IsNull && SceneDb.Scenes.Valid(Scene))
+        {
+            DrawRecipe.Forget(Model);
+            // Destroy the local preview without revoking global area resources.
+            SceneDb.SceneIsWorld[Scene.Index] = false;
+            // Release our empty list. A nonempty list still needs Alloy's object
+            // bridge to detach its members, and must retain that diagnostic.
+            if (SceneDb.SceneObjects[Scene.Index] is { Count: 0 })
+                SceneDb.SceneObjects[Scene.Index] = null;
+            DbScene.Destroy(Scene);
         }
     }
 
@@ -191,10 +179,12 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
         if (!Empty()) throw new InvalidOperationException("Installed model check requires an empty scene database.");
         int initialSlots = AlloyRenderer.DbTableSnapshot().OwnLive;
         int nodes, visible, indices = 0;
+        using var resources = new KeyBif(keyPath);
+        var log = new ExtenderLog();
         try
         {
-            using var world = new InstalledScene(keyPath, resref);
-            TexRegistry.Attach(new CX.Framework.ExtenderLog());
+            TexRegistry.Attach(log);
+            using var world = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(world, draw: false);
             nodes = world.Model.Nodes.Length;
             if (DbFeed.TakeFrame() == 0 || DbFeed.Retrying != 0)

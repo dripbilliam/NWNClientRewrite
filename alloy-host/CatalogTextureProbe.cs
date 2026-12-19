@@ -9,10 +9,6 @@ internal static unsafe partial class TexRegistry
         CheckCatalogQueuesIdle();
         try
         {
-            long loaded = PltPalettes.Loads;
-            PltPalettes.LoadDefaults();
-            if (PltPalettes.Loads != loaded + PltPalettes.Slots)
-                throw new InvalidOperationException("CX did not read every catalog palette.");
             for (int bank = 0; bank < PltPalettes.Slots; ++bank)
             {
                 int first = bank * PltPalettes.RowsPerSlot;
@@ -40,7 +36,6 @@ internal static unsafe partial class TexRegistry
                     throw new InvalidOperationException("CX retained a failed texture after its last release.");
             }
             CheckCatalogFailure();
-            PltPalettes.Create();
             CheckCatalogTexture("nwa_pltprobe", malformed: false);
             if (!Forget("nwa_pltprobe"))
                 throw new InvalidOperationException("CX item retained a palette reference after retirement.");

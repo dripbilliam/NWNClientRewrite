@@ -169,10 +169,12 @@ public static unsafe partial class LiveClient
 
     private static int StartRenderer(long hwnd, bool offscreenCheck, int shadowLights)
     {
+        bool claimed = false;
         try
         {
             if (_owner != 0 || (hwnd == 0) != offscreenCheck) throw new InvalidOperationException("Invalid Alloy startup or window.");
             _owner = Environment.CurrentManagedThreadId;
+            claimed = true;
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
             var logs = Program.ConfigureDirectories(offscreenCheck &&
@@ -195,7 +197,26 @@ public static unsafe partial class LiveClient
             Post.Scale.V = 1f;
             return 0;
         }
-        catch (Exception error) { return Fail(error); }
+        catch (Exception error)
+        {
+            int result = Fail(error);
+            // The caller owns shutdown only after start succeeds. A duplicate
+            // start must leave the existing client and its device alone.
+            if (claimed)
+            {
+                try { CloseRenderer(); }
+                catch (Exception cleanup) { return Fail(new AggregateException(error, cleanup)); }
+            }
+            return result;
+        }
+    }
+
+    internal static void AttachMaterialFeed(ExtenderLog log)
+    {
+        MtrFeed.Attach(log);
+        if (MdlParser.MaterialHint == null || MtrDef.Bytes == null || MtrDef.Answered == null ||
+            MtrDef.Reread == null || MtrDef.Warm == null || TileBuild.WarmMaterials == null)
+            throw new InvalidOperationException("CX MtrFeed did not attach to the session catalog.");
     }
 
     [UnmanagedCallersOnly]
@@ -219,7 +240,7 @@ public static unsafe partial class LiveClient
             Weather.ResetArea(awaitingPlacement: true);
             LightmapBake.BeginAreaLoad();
             TexRegistry.SessionSource = catalog;
-            MtrFeed.Attach(_log!);
+            AttachMaterialFeed(_log!);
             catalog.InstallModels();
             CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
             InstalledPalettes.Load();
@@ -232,7 +253,7 @@ public static unsafe partial class LiveClient
             _area = new LiveArea(catalog, generation, width, height, transition);
             _area.StartPoses(_log!);
             GameGate.InModule = true;
-            GrassField.HostBegin(_area.Scene, _log!);
+            GrassField.HostBegin(_area.Scene);
             HostGlow.Begin(_area.Scene);
             FrameSnapshot.OwnNoise();
             _timing = timing;
@@ -459,6 +480,28 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    private static void CloseRenderer()
+    {
+        try { _window?.Dispose(); }
+        finally
+        {
+            // StartHost can create the device before it returns a handle.
+            try { AlloyRenderer.CloseDevice(); }
+            finally
+            {
+                var file = _file;
+                if (_log != null) _log.Tap = null;
+                _file = null;
+                _log = null;
+                _ui = 0;
+                _vk = null;
+                _window = null;
+                _owner = 0;
+                file?.Dispose();
+            }
+        }
+    }
+
     [UnmanagedCallersOnly]
     public static int Shutdown()
     {
@@ -467,19 +510,7 @@ public static unsafe partial class LiveClient
             if (_owner == 0) return 0;
             if (_owner != Environment.CurrentManagedThreadId) throw new InvalidOperationException("Shutdown on wrong thread.");
             try { ReleaseArea(); }
-            finally
-            {
-                try { _window?.Dispose(); }
-                finally
-                {
-                    AlloyRenderer.CloseDevice();
-                    _file?.Dispose();
-                    _vk = null;
-                    _window = null;
-                    _file = null;
-                    _owner = 0;
-                }
-            }
+            finally { CloseRenderer(); }
             return 0;
         }
         catch (Exception error) { return Fail(error); }

@@ -50,12 +50,13 @@ public static unsafe partial class LiveClient
                 TileBuild.Attach(log);
                 TexRegistry.Attach(log);
                 PltColors.Attach(log);
-                MtrFeed.Attach(log);
-                MtrFeed.WarmOne("auditmat");
-                var material = MtrDef.Resolve("auditmat");
+                InstalledPalettes.Load();
+                AttachMaterialFeed(log);
+                var material = MtrDef.ResolveImmediate("auditmat");
+                TexRegistry.CheckCatalogAccess();
                 if (!ShaderResource.ChainUp || ShaderResource.FreshLooseOverride?.Target != source ||
                     ShaderResource.Override("cx_no_such_1", log) != null ||
-                    material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
+                    MdlParser.MaterialHint!("auditmat") != 2 || material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
                     material.ShaderFs != "auditfs" ||
                     MtrFeed.ShaderText("auditvs") != "// vertex" || MtrFeed.ShaderText("auditfs") != "// fragment" ||
                     VanillaShader.ChainText("auditvs") != "// vertex" || VanillaShader.ChainText("auditfs") != "// fragment")
@@ -69,6 +70,15 @@ public static unsafe partial class LiveClient
                 }
                 if (source.MaterialRequests != 2)
                     throw new InvalidDataException($"Expected two material reads, got {source.MaterialRequests}.");
+                if (source.HasFixture("pmh0", 2002))
+                {
+                    var installed = MtrDef.ResolveImmediate("oldf_head");
+                    TexRegistry.CheckCatalogAccess();
+                    if (installed?.ShaderVs != "vslit_sm" || installed.ShaderFs != "fslit_sm" ||
+                        !installed.Parameters.Exists(p => p.Name == "Roughness" && p.Values is [0.65f]) ||
+                        MtrDef.ResolveImmediate("oldf_head") != installed || source.MaterialRequests != 3)
+                        throw new InvalidDataException("CX failed to resolve and cache the installed oldf_head material.");
+                }
                 TexRegistry.CheckCatalogTextures();
                 source.InstallModels();
                 RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
@@ -93,8 +103,10 @@ public static unsafe partial class LiveClient
                 {
                     DbFeed.ModuleEdge(null);
                     TexRegistry.RetireCatalogTextures();
-                    if (ShaderResource.FreshLooseOverride != null || ShaderResource.ChainUp)
-                        throw new InvalidOperationException("CX retained the retired shader catalog.");
+                    if (ShaderResource.FreshLooseOverride != null || ShaderResource.ChainUp ||
+                        MtrFeed.ShaderText("auditvs") != null || MtrFeed.ShaderText("auditfs") != null ||
+                        MtrDef.Answered?.Invoke("auditmat") == true || MtrDef.Answered?.Invoke("oldf_head") == true)
+                        throw new InvalidOperationException("CX retained retired material or shader data.");
                 }
                 finally
                 {

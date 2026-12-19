@@ -60,8 +60,7 @@ internal static unsafe partial class TexRegistry
 
     internal static void StartPreview(NWNAnalog.AlloyHost.InstalledScene scene, bool draw = true)
     {
-        if (SessionSource != null) throw new InvalidOperationException("A catalog is already bound.");
-        SessionSource = scene;
+        if (!ReferenceEquals(SessionSource, scene)) throw new InvalidOperationException("Wrong preview catalog.");
         InstalledPalettes.Load();
         if (!draw) return;
         CX.Framework.GameGate.InModule = true;
@@ -74,8 +73,10 @@ internal static unsafe partial class TexRegistry
     internal static void EndPreview()
     {
         FrameSnapshot.ReleaseHostNoise();
+        bool installed = SessionSource is NWNAnalog.AlloyHost.InstalledScene;
         EndCatalog();
-        ModuleEdge();
+        if (installed) DbFeed.ModuleEdge(null);
+        else ModuleEdge();
         RetireCatalogTextures();
     }
 

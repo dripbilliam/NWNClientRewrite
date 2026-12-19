@@ -10,10 +10,11 @@ internal static class ViewportCheck
     internal static string Run(string key)
     {
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        using var resources = new CX.MdlCheck.KeyBif(key);
         try
         {
             var vk = AlloyRenderer.StartHost(log);
-            using var world = new InstalledScene(key, "plc_x0_jar");
+            using var world = new InstalledScene(resources, "plc_x0_jar", log);
             TexRegistry.StartPreview(world);
             foreach (float invalid in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })
             {

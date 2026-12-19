@@ -10,46 +10,27 @@ namespace CX.Alloy
 {
     internal static unsafe partial class GrassField
     {
-        // Each world owns the same CAurGrassInfo array the DB baker and
-        // shaders read. The active bins are the DB's enrolled AABB parts.
+        // Original material records for the active world. Only CX enrolls
+        // walkmesh parts and resolves grass textures during its passes.
         private static DbId _hostScene;
-        private static readonly nint[] Heads = GC.AllocateArray<nint>(4, pinned: true);
         private static readonly byte[] Records = GC.AllocateArray<byte>(
             MaxGrassMaterials * EngineLayout.GrassInfoStride, pinned: true);
         private static readonly float[] Distances = GC.AllocateArray<float>(2, pinned: true);
         private static readonly byte[] Enabled = GC.AllocateArray<byte>(1, pinned: true);
-        private static readonly TexId[] Atlases = new TexId[MaxGrassMaterials];
-        private static GCHandle _hostBins;
         private static int _hostMaterials, _hostDraws;
         private static float _densityScale;
 
-        internal static void HostBegin(DbId scene, ExtenderLog log)
+        internal static void HostBegin(DbId scene)
         {
             if (!_hostScene.IsNull || !_binBucket.IsNull || !_grassInfo.IsNull ||
                 !SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index])
                 throw new InvalidOperationException("Alloy grass requires a single live world.");
             _hostScene = scene;
-            _log = log;
-            fixed (nint* p = Heads) _grassInfo = new EngineList((nint)p);
-            fixed (byte* p = Records) _grassInfo.Items = (nint)p;
-            fixed (byte* p = Enabled) _grassEnabled = p;
-            fixed (float* p = Distances) { _farDist = p; _nearRadius = p + 1; }
-            ResetBake();
-            ResetPeriod();
         }
 
-        // Apply edits at the host frame boundary. A deferred Forget during
-        // StageVk would invalidate the marker for the pass already in progress.
-        private static void ResetBake()
+        private static CAurGrassInfo HostRecord(int index)
         {
-            _rebake = false;
-            _prepGen = -1;
-            _mask.Patches = -1;
-            _thinned = 0;
-            _vkg.PushWasN = _pushCull.WasN = -1;
-            _pushers = _cullers = 0;
-            VkDrew(default, false);
-            Forget();
+            fixed (byte* p = Records) return new CAurGrassInfo((nint)p)[index];
         }
 
         internal static void HostOptions(int mode, float farSquared, float nearSquared, float densityScale, float wind, bool parting)
@@ -59,25 +40,20 @@ namespace CX.Alloy
                 !float.IsFinite(densityScale) || densityScale is < 0 or > 4 ||
                 !float.IsFinite(wind) || wind is < 0 or > 4)
                 throw new InvalidDataException("Invalid NWN grass options.");
-            if (*_grassEnabled != mode || _densityScale != densityScale)
+            if (_hostMaterials != 0 && mode != 0 && densityScale > 0) RequireGrassSampler();
+            if (Enabled[0] != mode || _densityScale != densityScale)
                 CasterPass.ShadowObservation.ClearGrassReceipt();
-            *_farDist = farSquared;
-            *_nearRadius = nearSquared;
+            Distances[0] = farSquared;
+            Distances[1] = nearSquared;
             // Preserve CX's quality preset at the client's default multiplier.
             // Fast explicitly selects CX's atlas cards. Full uses its blades.
             _densityScale = densityScale;
-            float gain = Math.Min(Grass.Density.Max, Grass.Density.Default * densityScale);
-            int style = mode == 1 ? Grass.StyleTextures : Grass.StyleBlades;
-            if (Grass.Density.V != gain || Grass.Style.V != style)
-            {
-                Grass.Density.V = gain;
-                Grass.Style.V = style;
-                ResetBake();
-            }
-            Grass.Wind.V = wind;
-            Grass.Push.V = parting ? Grass.Push.Default : 0f;
-            *_grassEnabled = (byte)mode;
-            if (mode == 0 || gain == 0) VkDrew(default, false);
+            // CX's settings own the range and rebake notification.
+            Grass.Density.Set(Grass.Density.Default * densityScale);
+            Grass.Style.Set(mode == 1 ? Grass.StyleTextures : Grass.StyleBlades);
+            Grass.Wind.Set(wind);
+            Grass.Push.Set(parting ? Grass.Push.Default : 0f);
+            Enabled[0] = (byte)mode;
         }
 
         internal static void HostMaterial(int index, string name, float density, float height,
@@ -89,21 +65,9 @@ namespace CX.Alloy
                 !float.IsFinite(ambient.LengthSquared()) || !float.IsFinite(diffuse.LengthSquared()) ||
                 !float.IsFinite(weights.LengthSquared()) || Vector4.Min(weights, Vector4.Zero) != Vector4.Zero)
                 throw new InvalidDataException($"Invalid grass material {index} ({name}).");
-            _grassInfo.Count = Math.Max(_grassInfo.Count, index + 1);
-            var info = GrassInfo(index);
+            var info = HostRecord(index);
             if (info.InUse != 0) throw new InvalidDataException($"Duplicate grass material {index}.");
-            TexId atlas = TexRegistry.Acquire(name, TexKind.Plain, cuts: true);
-            try
-            {
-                TexRegistry.ExpectKind(atlas, TexKind.Plain);
-                WriteGrass(info, name, density, height, ambient, diffuse, weights);
-                Atlases[index] = atlas;
-            }
-            catch
-            {
-                TexRegistry.Release(atlas);
-                throw;
-            }
+            WriteGrass(info, name, density, height, ambient, diffuse, weights);
             ++_hostMaterials;
         }
 
@@ -123,91 +87,57 @@ namespace CX.Alloy
 
         internal static void CheckHostRecords(DbId scene)
         {
-            HostBegin(scene, new ExtenderLog());
+            HostBegin(scene);
             try
             {
                 HostOptions(1, 900f, 225f, 1f, 1f, false);
-                if (Grass.Style.V != Grass.StyleTextures || Grass.Push.V != 0f || *_farDist != 900f)
+                if (Grass.Style.V != Grass.StyleTextures || Grass.Push.V != 0f || Distances[0] != 900f)
                     throw new InvalidOperationException("Invalid fast grass settings.");
-                _grassInfo.Count = 18;
-                var ambient = new Vector3(.5f, .6f, .3f);
-                var diffuse = new Vector3(.3f, .4f, .8f);
-                Vector4 weights = new(.1f, .2f, .3f, .4f);
-                WriteGrass(GrassInfo(17), "grass", 5f, 1.2f, ambient, diffuse, weights);
-                var record = GrassInfo(17);
-                if (MaterialInUse(3) || MaterialInUse(16) || MaterialInUse(18) || !MaterialInUse(17) ||
-                    record.Density != 5f || record.Height != 1.2f || record.Ambient != ambient ||
-                    record.Diffuse != diffuse || new Vector4(record.Prob) != weights ||
-                    Marshal.PtrToStringAnsi(record.Ptr + EngineLayout.GrassInfoName) != "grass")
-                    throw new InvalidOperationException("Sparse grass record changed field order.");
-                _mask.Patches = 8;
-                _thinned = 1;
-                _prepGen = 10;
                 HostOptions(1, 900f, 225f, .5f, 1f, false);
-                if (_rebake || _mask.Patches != -1 || _thinned != 0 || _prepGen != -1 || Grass.Density.V != Grass.Density.Default * .5f)
-                    throw new InvalidOperationException("Stale grass bake after density change.");
+                if (Grass.Density.V != Grass.Density.Default * .5f)
+                    throw new InvalidOperationException("Missing grass density change.");
                 HostOptions(0, 900f, 225f, 0f, 0f, false);
-                if (*_grassEnabled != 0 || Grass.Density.V != 0 || Grass.Wind.V != 0)
+                if (Enabled[0] != 0 || Grass.Density.V != 0 || Grass.Wind.V != 0)
                     throw new InvalidOperationException("Disabled grass retained its settings.");
                 HostOptions(2, 1600f, 225f, 1f, 1f, true);
                 if (Grass.Style.V != Grass.StyleBlades || Grass.Push.V <= 0 || Grass.Density.V != Grass.Density.Default)
                     throw new InvalidOperationException("Full grass did not recover its preset.");
+                var ambient = new Vector3(.5f, .6f, .3f);
+                var diffuse = new Vector3(.3f, .4f, .8f);
+                Vector4 weights = new(.1f, .2f, .3f, .4f);
+                HostMaterial(17, "grass", 5f, 1.2f, ambient, diffuse, weights);
+                var record = HostRecord(17);
+                if (HostRecord(16).InUse != 0 || HostRecord(18).InUse != 0 || record.InUse == 0 ||
+                    record.Density != 5f || record.Height != 1.2f || record.Ambient != ambient ||
+                    record.Diffuse != diffuse || new Vector4(record.Prob) != weights ||
+                    Marshal.PtrToStringAnsi(record.Ptr + EngineLayout.GrassInfoName) != "grass")
+                    throw new InvalidOperationException("Sparse grass record changed field order.");
             }
             finally { HostEnd(scene); }
-            if (!_grassInfo.IsNull || !_binBucket.IsNull || VkOn || VkLast(out _).Patches != 0)
+            if (HostRecord(17).InUse != 0 || !_grassInfo.IsNull || !_binBucket.IsNull || VkOn || VkLast(out _).Patches != 0)
                 throw new InvalidOperationException("Grass area still armed after retirement.");
         }
 
         internal static void HostSeal(DbId scene)
         {
-            if (_hostScene != scene || _hostBins.IsAllocated || *_farDist <= 0)
+            if (_hostScene != scene || Distances[0] <= 0)
                 throw new InvalidOperationException("Invalid area or missing grass settings.");
-            if (_hostMaterials == 0) return;
-            _dbScene = scene.Value;
-            EnrolDb(scene);
-            if (_dbOverflow != 0) throw new InvalidDataException("Alloy grass part limit exceeded.");
-            _hostBins = GCHandle.Alloc(_dbList, GCHandleType.Pinned);
-            fixed (nint* p = Heads) _binBucket = new EngineList((nint)(p + 2));
-            _binBucket.Items = _hostBins.AddrOfPinnedObject();
-            _binBucket.Count = _dbListN;
-            _log?.Info($"NWN grass: {_hostMaterials} materials on {_dbListN} walkmesh parts. {Describe()}");
+            if (_hostMaterials != 0 && Enabled[0] != 0 && _densityScale > 0) RequireGrassSampler();
         }
 
-        // NWNAnalog's texture provider for GrassField.Plan. No borrowed
-        // CAurTexture pointers exist in this process. Resolve the current
-        // registered Vulkan image and let CX read and classify its level 0.
-        private static void ResolveTextures(int* tids, bool* live)
+        private static void RequireGrassSampler()
         {
-            if (_hostScene.IsNull || _hostScene != AlloyRenderer._dbPassScene)
-                throw new InvalidOperationException("Wrong scene for grass sampler lookup.");
-            _binBucket.Count = _dbListN;
-            for (int m = 0; m < MaxGrassMaterials; m++)
-            {
-                tids[m] = 0;
-                if (!(live[m] = MaterialInUse(m))) continue;
-                if (!TexRegistry.TryResident(Atlases[m], out uint image, out ulong handle) ||
-                    handle == 0 || !VkTextures.Resident(image))
-                    throw new InvalidOperationException($"Grass atlas {m} left the live registry.");
-                int tid = tids[m] = checked((int)image);
-                if (Grass.Style.V != Grass.StyleBlades) continue;
-                var info = GrassInfo(m);
-                uint hash = 2166136261u;
-                byte* name = (byte*)info.Ptr + EngineLayout.GrassInfoName;
-                for (int i = 0; i < 32 && name[i] != 0; ++i) hash = (hash ^ name[i]) * 16777619u;
-                ref Cls c = ref _cls[m];
-                if ((c.Done && c.Tid == tid && c.Name == hash) || _gr.M >= 0) continue;
-                if (!VkRead(m, tid, hash, out string? why))
-                    throw new InvalidOperationException($"Grass atlas {m} read failed. {why}");
-                if (_gr.M < 0 && !(c.Done && c.Tid == tid && c.Name == hash))
-                    throw new InvalidOperationException("Grass atlas submitted without a completion.");
-            }
+            // Both ResolveTextures and Classified need a real texture provider.
+            // Refuse here before an unavailable engine callback can be invoked.
+            if (_aurGet == null || !AurTex.Ready || _binBucket.IsNull)
+                throw new InvalidOperationException("CX grass requires AurTextureGet, texture IDs and an attached scene.");
         }
 
         // Count a world frame only after CX actually recorded the indirect
         // draws for this pass. A previous frame's shadow data is insufficient.
         internal static void HostRecorded()
         {
-            if (_hostMaterials == 0 || _grassEnabled == null || *_grassEnabled == 0 || Grass.Density.V <= 0) return;
+            if (_hostMaterials == 0 || Enabled[0] == 0 || Grass.Density.V <= 0) return;
             if (!VkOn) throw new InvalidOperationException("Requested Alloy grass pass is unavailable.");
             if (_drawnGen != AlloyRenderer.PassGen)
                 throw new InvalidOperationException("Alloy skipped grass staging for the current world.");
@@ -218,28 +148,12 @@ namespace CX.Alloy
         {
             if (_hostScene.IsNull) return;
             if (scene != _hostScene) throw new InvalidOperationException("Wrong grass scene retired.");
-            _binBucket = _grassInfo = default;
-            _grassEnabled = null;
-            _farDist = _nearRadius = null;
-            if (_hostBins.IsAllocated) _hostBins.Free();
-            // Ignore a late atlas completion from this area.
-            _gr.Gen++;
-            _gr.M = -1;
-            ResetBake();
-            Array.Clear(_vkg.Tids);
-            Array.Clear(_vkg.Live);
-            Array.Clear(Heads);
             Array.Clear(Records);
-            foreach (TexId atlas in Atlases)
-                if (!atlas.IsNull) TexRegistry.Release(atlas);
-            Array.Clear(Atlases);
             Array.Clear(Distances);
             Array.Clear(Enabled);
-            ResetPeriod();
             _hostMaterials = _hostDraws = 0;
             _densityScale = 0;
             _hostScene = default;
-            _log = null;
         }
 
         internal static object HostStats()
@@ -259,9 +173,9 @@ namespace CX.Alloy
             return new
             {
                 active = VkOn && Grass.Density.V > 0, materials = _hostMaterials, ready, classified, kinds,
-                mode = _grassEnabled == null ? 0 : (int)*_grassEnabled, scale = _densityScale,
+                mode = (int)Enabled[0], scale = _densityScale,
                 wind = Grass.Wind.V, parting = Grass.Push.V > 0, drawn = _hostDraws,
-                enrolled = _binBucket.IsNull ? 0 : _binBucket.Count,
+                enrolled = _dbListN,
                 faces = _faceCount, resident = _bladesResident, patches = f.Patches, ground = f.Patches > 0 && ground,
                 cards = f.Slots, near = f.BladeNear, far = f.BladeFar, frames = _frames,
                 procedural = Grass.Style.V == Grass.StyleBlades, gain = Grass.Density.V,

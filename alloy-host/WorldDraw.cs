@@ -33,7 +33,6 @@ public sealed unsafe partial class AlloyRenderer
         _log = log;
         if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
         PresentTarget.Attach(log);
-        ScreenOwner.AttachWindowLog(log);
         SceneFeed.Attach(log);
         RenderSnapshot.Attach(log);
         new FramePump().Initialize(log, null!);
@@ -57,7 +56,10 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("CX refused model cache maintenance.");
         FrameRegistry.Global.Seal();
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
-            throw new InvalidOperationException("CX frame services did not initialize.");
+            throw new InvalidOperationException($"CX frame startup refused. Registry sealed={FrameRegistry.Global.Sealed}, " +
+                $"world pass={SeamDraw.Pass != null}, scene draw={DbFeed.Draw != null}, clock={FrameDelta.Ready} " +
+                $"({FrameDelta.Missing}), layout={EngineLayout.KeyOk}, draw hooks={DrawFunnelService.Armed}, " +
+                $"single pass hook={RspShim.Armed}.");
         _armed = true;
         // CX starts its embedded-only shader worker on the first target.
         // Finish it before attaching any thread-bound session catalog.
@@ -70,11 +72,12 @@ public sealed unsafe partial class AlloyRenderer
     internal static string ShowInstalled(string keyPath, string resref, bool hidden = false)
     {
         int width = hidden ? 640 : 960, height = hidden ? 360 : 540, frames = hidden ? 3 : 120;
+        using var resources = new CX.MdlCheck.KeyBif(keyPath);
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
         try
         {
             var vk = StartHost(log);
-            using var model = new InstalledScene(keyPath, resref);
+            using var model = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(model);
             using var window = new SecondaryWindow(width, height);
             window.Attach(vk, hidden);
@@ -115,7 +118,11 @@ public sealed unsafe partial class AlloyRenderer
     internal static void CloseDevice()
     {
         try { AlloyDevice.Forget(); }
-        finally { WindowInputs.Detach(); }
+        finally
+        {
+            FramePump.Available = false;
+            WindowInputs.Detach();
+        }
     }
 
     // Standalone probes have no outer game loop. Drive the same admission
@@ -132,8 +139,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         throw new TimeoutException("Alloy preview did not reach texture residency.");
     }
-
-    internal static float HostDelta { get; private set; }
 
     internal static ImageId RequestWorld(VkBackend vk, DbId scene, DbId camera,
                                          bool window, float delta, bool simulate = true, float guiScale = 1f)
@@ -152,7 +157,6 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("Missing area for the world view.");
         // The stock world camera inherits the frame viewport from CX.
         WindowInputs.Publish(guiScale);
-        HostDelta = delta;
         if (LiveClient.FrameArea != null)
         {
             nint view = SceneDb.CamFacade[camera.Index];
@@ -202,11 +206,12 @@ internal static partial class GpuGolden
     internal static string CheckWorld(string keyPath, string resref, bool stream = false)
     {
         const int w = 640, h = 360;
+        using var resources = new CX.MdlCheck.KeyBif(keyPath);
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
         try
         {
             var vk = AlloyRenderer.StartHost(log);
-            using var model = new InstalledScene(keyPath, resref);
+            using var model = new InstalledScene(resources, resref, log);
             TexRegistry.StartPreview(model);
             // Alloy's post stack resolves to the screen owned by the device.
             // With no window, this is its native offscreen color attachment.

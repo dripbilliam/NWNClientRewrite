@@ -6,6 +6,7 @@ internal static class InstalledPalettes
     {
         long before = PltPalettes.Loads;
         PltPalettes.LoadDefaults();
+        TexRegistry.CheckCatalogAccess();
         if (PltPalettes.Loads - before != PltPalettes.Slots)
             throw new InvalidOperationException("CX did not load all seven palette slots.");
         PltPalettes.Create();

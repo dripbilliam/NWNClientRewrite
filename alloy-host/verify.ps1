@@ -106,6 +106,21 @@ function Compare-ProceduralPlayback {
     if (!($first -lt 0.01 -and $distance -lt 0.01)) { throw 'Procedural wrist jumped on reveal or did not settle' }
 }
 
+# Check that each managed CX source, including the grass sampler, comes
+# from the approved worktree. An excluded file can hide a host replacement.
+$cx = Join-Path $root 'references/cx-standalone-pose'
+$managed = Join-Path $cx 'managed'
+$expected = @(git -C $cx ls-files -- 'managed/*.cs' | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $cx $_)) })
+if ($LASTEXITCODE -or !$expected.Count) { throw 'Cannot enumerate the pinned managed sources.' }
+$items = & $dotnet msbuild "$PSScriptRoot/NWNAnalog.AlloyHost.csproj" -nologo "-p:ArtifactsPath=$out" -p:Configuration=Release -getItem:Compile
+if ($LASTEXITCODE) { throw 'Cannot inspect Alloy compilation inputs.' }
+$files = ($items | Out-String | ConvertFrom-Json).Items.Compile.FullPath
+$actual = @($files | Where-Object { $_.StartsWith("$managed\", [StringComparison]::OrdinalIgnoreCase) })
+if (($files -match '[\\/]cx-resources[\\/]') -or (Compare-Object $expected $actual)) {
+    throw 'Alloy must compile the complete pinned CX source tree directly.'
+}
+Write-Host "Verified $($actual.Count) direct managed CX source inputs."
+
 # Each check owns a fresh process. Alloy keeps global scene and device state.
 Invoke-AlloyHostCheck '--check-scene'
 Invoke-AlloyHostCheck '--check-weather'
@@ -144,6 +159,8 @@ if ($WindowWorld) {
             try {
                 $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
                 Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
+                Invoke-AlloyClientCheck 'startup_ownership_check' 'Alloy startup ownership verified'
+                Invoke-AlloyClientCheck 'grass_inputs_check' 'Alloy DensePerf grass atlas ownership verified'
                 & node "$project/tools/alloy/transition_inputs.mjs"
                 if ($LASTEXITCODE) { throw 'Failed to read the DensePerf transition fixtures.' }
                 Invoke-AlloyClientCheck 'pick_segment_check' 'Alloy pointer segments verified across two DensePerf area lifetimes'
