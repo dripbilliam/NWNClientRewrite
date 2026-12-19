@@ -90,7 +90,7 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 modelReload = area?.ModelReload,
-                skyAlpha = area?.SkyAlphaStats,
+                skyAlpha = area?.SkyAlphaStats(_ui == 0),
                 skyView = _ui == 0 && _vk != null ? SkyView.Stats() : null,
                 skyFit = !CasterPass.SkyMapFit.IsNone, skyFresh = CasterPass.SkyFresh,
                 transitionCount = DbTriggers.Count,

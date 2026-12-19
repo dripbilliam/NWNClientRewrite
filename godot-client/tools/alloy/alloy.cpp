@@ -1182,7 +1182,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
  if (method.op == Op::ReloadModels && rc == 3) return "area_pending";
- if ((method.op == Op::SkyAlpha || method.op == Op::AreaSky) && rc == 3) return "scene_unavailable";
  if (method.op == Op::RequestAnimation && rc == 2) return "unplayed";
  if (method.op == Op::PlayAnimation && rc == 2) return "Alloy rejected '" + text[0] + "'";
  if ((method.op == Op::PickSegment || method.op == Op::MapToScreen) && rc == 2) return "view_pending";

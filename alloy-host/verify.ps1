@@ -199,6 +199,8 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
+            Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'
+            Invoke-AlloyClientCheck 'sky_alpha_check' 'Alloy sky alpha inputs verified'
             Invoke-AlloyClientCheck 'sky_visibility_check' 'Alloy sky visibility verified'
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'

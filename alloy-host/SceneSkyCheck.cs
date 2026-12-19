@@ -26,6 +26,22 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    private object[] InspectSkyRoles()
+    {
+        Span<DbSky.Role> roles = stackalloc DbSky.Role[DbSky.MaxRoles];
+        int count = DbSky.Roles(Scene, roles);
+        var actual = new object[count];
+        for (int i = 0; i < count; ++i)
+        {
+            var role = roles[i];
+            int mode = role.Obj == SceneDb.SceneSkyFade[Scene.Index] ? -1 : -2;
+            for (int k = 0; k < SceneDb.SkyBoxSlots; ++k)
+                if (SceneDb.SceneSky(Scene, k) == role.Obj) mode = k;
+            actual[i] = new { mode, alpha = role.Alpha, src = role.Src, dst = role.Dst };
+        }
+        return actual;
+    }
+
     private (string Name, DbId Id)[]? _checkedSkies;
     private DbId _checkedHorizon;
     private int? _objectsOutsideSky;

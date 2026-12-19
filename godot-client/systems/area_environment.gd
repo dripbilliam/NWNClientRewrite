@@ -23,7 +23,6 @@ var _alloy_range: Dictionary = {}
 var _alloy_sky: Dictionary = {}
 var _alloy_sky_requests := preload("res://systems/area_sky_requests.gd").new()
 var _alloy_sky_error := ""
-var _sky_scene_reported := false
 var native_enhanced_lighting:=false
 var native_surface_output:=false
 var lighting_world: WeakRef
@@ -350,7 +349,6 @@ func configure(metadata: Dictionary,room: Node) -> void:
 	_alloy_range = {}
 	_alloy_sky.clear()
 	_alloy_sky_requests.last_period = -1
-	_sky_scene_reported = false
 	stock_shadow_calendar_source = Callable()
 	stock_shadow_projection_history = null
 	_stock_shadow_area_light = null
@@ -547,7 +545,7 @@ func publish_alloy_sky(room: Node, generation: int) -> String:
 	return error
 
 func _send_sky_alpha(value: float, mode: int, generation: int) -> void:
-	if not _alloy_sky_error.is_empty() and _alloy_sky_error != "scene_unavailable": return
+	if not _alloy_sky_error.is_empty(): return
 	_alloy_sky_error = ClassDB.class_call_static(&"NwnAlloy", &"sky_alpha", generation, value, mode)
 
 func publish_alloy_sky_phase(room: Node, generation: int) -> String:
@@ -574,11 +572,7 @@ func publish_alloy_environment(room: Node, generation: int) -> String:
 	if not sky_error.is_empty(): return sky_error
 	if _alloy_phase != phase_updates or _alloy_sky_requests.last_period < 0:
 		sky_error = publish_alloy_sky_phase(room, generation)
-		if sky_error == "scene_unavailable":
-			if not _sky_scene_reported:
-				push_warning("Alloy sky phase unavailable. No CX scene facade for this area.")
-				_sky_scene_reported = true
-		elif not sky_error.is_empty(): return sky_error
+		if not sky_error.is_empty(): return sky_error
 	var curve: Vector3 = room.focus_lighting.enhanced_curve
 	var changed := _alloy_phase != phase_updates or _alloy_curve != curve
 	if changed:

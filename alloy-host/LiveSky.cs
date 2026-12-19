@@ -11,7 +11,11 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int SkyAlpha(int generation, double value, int mode)
     {
-        try { return CurrentArea(generation, 0).RequestSkyAlpha(_log!, value, mode) ? 0 : 3; }
+        try
+        {
+            CurrentArea(generation, 0).RequestSkyAlpha(value, mode);
+            return 0;
+        }
         catch (Exception error) { return Fail(error); }
     }
 
@@ -35,40 +39,27 @@ internal sealed partial class LiveArea
     private long _skyAlphaRequests, _skyAlphaApplied;
     private int _skyInputMode = -1;
     private float _skyInputAlpha;
-    private bool _skyAlphaWarned;
-
-    internal object SkyAlphaStats => new
+    internal object SkyAlphaStats(bool inspectRoles) => new
     {
         requests = _skyAlphaRequests, applied = _skyAlphaApplied,
         inputMode = _skyInputMode, inputAlpha = _skyInputAlpha,
         current = SceneDb.SceneSkyCur[Scene.Index], desired = SceneDb.SceneSkyDesired[Scene.Index],
-        blend = SceneDb.SceneSkyT[Scene.Index]
+        blend = SceneDb.SceneSkyT[Scene.Index], roles = inspectRoles ? InspectSkyRoles() : null
     };
 
-    internal unsafe bool RequestSkyAlpha(ExtenderLog log, double value, int mode)
+    internal unsafe void RequestSkyAlpha(double value, int mode)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!SceneDb.Scenes.Valid(Scene)) throw new InvalidOperationException("Inactive CX sky scene.");
+        nint scene = RequireSceneFacade();
         float alpha = (float)value;
-        if ((uint)mode >= SceneDb.SkyBoxSlots || !double.IsFinite(value) || !float.IsFinite(alpha))
+        if ((uint)mode >= SceneDb.SkyBoxSlots || !float.IsFinite(alpha))
             throw new ArgumentException("Invalid sky alpha or mode.");
+        if (!SceneDb.Objects.Valid(SceneDb.SceneSky(Scene, mode)))
+            throw new InvalidOperationException("Missing sky owner for the requested mode.");
         ++_skyAlphaRequests;
         _skyInputMode = mode;
         _skyInputAlpha = alpha;
-        // Only the existing CX scene can accept the game's transition.
-        nint scene = SceneDb.SceneFacade[Scene.Index];
-        if (SeamLayout.SceneSize == 0 || scene == 0 || Facade.SceneId(scene) != Scene)
-        {
-            if (!_skyAlphaWarned)
-            {
-                log.Always($"Warning: CX SetSkyAlpha unavailable for area {Generation}, SceneSize={SeamLayout.SceneSize}, alpha={alpha:R}, mode={mode}.");
-                _skyAlphaWarned = true;
-            }
-            return false;
-        }
         ((delegate* unmanaged<nint, float, int, void>)SceneSlots.Table[44])(scene, alpha, mode);
         ++_skyAlphaApplied;
-        return true;
     }
 
     internal unsafe void SetSkyModels(int row, bool enabled, string[] names)
