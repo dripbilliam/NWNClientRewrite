@@ -5,6 +5,23 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
+    // Query exactly the completed cover map a footfall would read. A check
+    // must never schedule a bake, publish a map or wait for a GPU copy.
+    [UnmanagedCallersOnly]
+    public static int CheckCoverOpen(int generation, double x, double y, double z)
+    {
+        try
+        {
+            RequireOwner();
+            var p = new System.Numerics.Vector3((float)x, (float)y, (float)z);
+            if (_ui != 0 || _window != null || _vk == null || _vk.Presents != 0 ||
+                (_area?.Generation ?? -1) != generation || !float.IsFinite(p.LengthSquared()))
+                throw new InvalidOperationException("Expected the current offscreen cover check.");
+            return CasterPass.CoverOpen(p) ? 0 : 2;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
     [UnmanagedCallersOnly]
     public static int WeatherTileset(int generation, byte* resref)
     {

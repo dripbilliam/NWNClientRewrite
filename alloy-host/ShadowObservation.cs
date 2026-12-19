@@ -21,6 +21,9 @@ public sealed unsafe partial class CasterPass
         // indices for a retained entry marked off (CasterPass.Stage.cs).
         internal static bool ListedAndEnabled(int slot) => InList(slot) && !_liveOff[_liveIdx[slot]];
 
+        internal static bool HasCoverRead => _vk.CoverReadVp != default;
+        internal static bool CoverPending => _vk.CoverWriting;
+
         internal static void BeginArea()
         {
             if (!_armed || _active || CubeCount != 0 || CascadeCount != 0)

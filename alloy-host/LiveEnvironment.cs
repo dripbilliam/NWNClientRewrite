@@ -176,7 +176,9 @@ internal sealed partial class LiveArea
         {
             wanted = Weather.CoverWanted, fresh = CasterPass.CoverFresh,
             layer = CasterPass.CoverLayer, bakes = CasterPass.CoverBakes, held = CasterPass.CoverHeld,
-            focus = FrameInputs.HasFocus, interior = FrameInputs.Interior
+            focus = FrameInputs.HasFocus, interior = FrameInputs.Interior,
+            centreX = CasterPass.CoverCentre.X, centreY = CasterPass.CoverCentre.Y,
+            x = FrameInputs.Focus.X, y = FrameInputs.Focus.Y, cascades = CasterPass.CascadeCount
         },
         sunShadows = SunShadows, ambientR = FrameInputs.AreaAmbient.X, diffuseR = FrameInputs.AreaDiffuse.X,
         directionZ = FrameInputs.AreaDiffuseDir.Z,

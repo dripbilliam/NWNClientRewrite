@@ -210,6 +210,7 @@ if ($TilePixels -or $ModelLifetime) {
                 if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area weather messages.' }
                 Invoke-AlloyClientCheck 'weather_delivery_check' 'Chapter 1 weather delivery verified'
                 Invoke-AlloyClientCheck 'weather_inputs_check' 'Alloy weather inputs verified'
+                Invoke-AlloyClientCheck 'rain_cover_check' 'Alloy rain cover verified'
             } finally { $env:NWNANALOG_WEATHER_INPUTS = $oldWeather }
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'

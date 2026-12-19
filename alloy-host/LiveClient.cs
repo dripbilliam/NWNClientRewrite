@@ -99,6 +99,9 @@ public static unsafe partial class LiveClient
                 } : null,
                 skyView = _ui == 0 && _vk != null ? SkyView.Stats() : null,
                 skyFit = !CasterPass.SkyMapFit.IsNone, skyFresh = CasterPass.SkyFresh,
+                coverFit = CasterPass.CoverVp != default, coverFresh = CasterPass.CoverFresh,
+                coverRead = CasterPass.ShadowObservation.HasCoverRead,
+                coverPending = CasterPass.ShadowObservation.CoverPending,
                 transitionCount = DbTriggers.Count,
                 transitionSource = _ui == 0 && area != null ? new
                 {

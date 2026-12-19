@@ -61,6 +61,7 @@ struct Client {
  int (*weather_placed)(int);
  int (*area_weather)(int, int, double, int*);
  int (*check_environment_frame)(int);
+ int (*check_cover_open)(int, double, double, double);
  int (*check_keyhole_frame)(int, int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*sky_alpha)(int, double, int);
@@ -218,6 +219,7 @@ void bind_client() {
  bind("WeatherPlaced", api.weather_placed);
  bind("AreaWeather", api.area_weather);
  bind("CheckEnvironmentFrame", api.check_environment_frame);
+ bind("CheckCoverOpen", api.check_cover_open);
  bind("CheckKeyholeFrame", api.check_keyhole_frame);
  bind("AreaSky", api.area_sky);
  bind("SkyAlpha", api.sky_alpha);
@@ -657,7 +659,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
@@ -699,6 +701,7 @@ Method methods[] = {
  {Op::WeatherPlaced, "weather_placed", "i", {"generation"}},
  {Op::AreaWeather, "area_weather", "iifa", {"generation", "row", "percent", "feedback"}},
  {Op::CheckEnvironmentFrame, "check_environment_frame", "i", {"generation"}},
+ {Op::CheckCoverOpen, "check_cover_open", "ifff", {"generation", "x", "y", "z"}},
  {Op::CheckKeyholeFrame, "check_keyhole_frame", "ii", {"generation", "expected_open"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
@@ -951,6 +954,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::CheckEnvironmentFrame: rc = client.check_environment_frame(integers[0]); break;
+  case Op::CheckCoverOpen:
+   rc = client.check_cover_open(integers[0], numbers[1], numbers[2], numbers[3]);
+   if (rc == 2) return "sheltered";
+   break;
   case Op::CheckKeyholeFrame: rc = client.check_keyhole_frame(integers[0], integers[1]); break;
   case Op::AreaSky:
   case Op::CheckSceneSky:
