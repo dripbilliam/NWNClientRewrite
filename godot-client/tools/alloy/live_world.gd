@@ -9,6 +9,7 @@ const GrassGeometry := preload("res://systems/native_render/native_grass_geometr
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
+const KeyholePolicy := preload("res://systems/native_render/native_keyhole_policy.gd")
 
 var _started := false
 var _fault := ""
@@ -57,7 +58,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
+			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -136,6 +137,12 @@ func _read_stats(method: StringName) -> Dictionary:
 		if value is Dictionary: return value
 	_accept("Cannot read Alloy frame counters")
 	return {}
+
+static func publish_keyhole_inputs(generation: int, free_camera: bool, cutscene: bool, policy: KeyholePolicy) -> String:
+	# CX reads the two enable slots independently and orders the diameters at upload.
+	var values := policy.values
+	return ClassDB.class_call_static(BACKEND, &"keyhole_inputs", generation, int(free_camera), int(cutscene),
+		int(values.enabled), int(policy.draw_requested), values["min-diameter"], values["max-diameter"], values["min-z-offset"])
 
 func _begin(world) -> bool:
 	if not _started:
@@ -670,6 +677,8 @@ func _process(delta: float) -> void:
 			_accept("No controlled actor position for the Alloy scene")
 		return
 	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
+	if not _accept(publish_keyhole_inputs(_generation, session.controller.detached_view_active,
+			session.camera_cutscene, session.keyhole_policy)): return
 	if not _sync_actors(world, delta, focus, settings.second_story_mode): return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	if not _sync_blind_lights(world): return

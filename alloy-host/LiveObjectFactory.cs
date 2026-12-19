@@ -11,7 +11,7 @@ public static unsafe partial class LiveClient
 
     // CX's object factory registers the complete chunk lifetime, including its
     // private SpawnChunk callback. The standalone client has no engine hooks.
-    private static void RegisterObjectFactory(FrameRegistry frames, ExtenderLog log)
+    internal static void RegisterObjectFactory(FrameRegistry frames, ExtenderLog log)
     {
         if (NewAurObject != null) return;
         Facade.Log = log;

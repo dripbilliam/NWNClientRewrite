@@ -3,6 +3,8 @@ using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
+using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -55,9 +57,8 @@ internal static class SceneProbe
 
     private static void CheckCameraRuntime(DbId camera)
     {
-        // No shell and no dissolve candidates in this CPU scene. Use the
-        // same public camera write that the CX world pass dispatches.
-        DbKeyhole.Write(0, Array.Empty<int>(), 0, Array.Empty<int>(), camera);
+        // The CPU scene has no dissolve candidates.
+        DbKeyhole.Write(SceneDb.CamFacade[camera.Index], Array.Empty<int>(), 0, Array.Empty<int>(), camera);
         AlloyRenderer.VerifyHostCamera(camera);
     }
 
@@ -409,7 +410,7 @@ internal static class SceneProbe
     }
 
     // TakeFrame consumes the entire process's dirty lists. Run only in an isolated host.
-    internal static string Run()
+    internal static unsafe string Run()
     {
         static void Require(bool ok, string step)
         {
@@ -424,24 +425,21 @@ internal static class SceneProbe
 
         var model = ProbeModel();
 
-        DbId scene = default, cameraObject = default, camera = default, obj = default;
+        LiveClient.RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
+        DbId scene = default, camera = default, obj = default;
+        nint worldShell = 0, viewShell = 0;
         int slot = -1;
         try
         {
-            scene = DbScene.Create("sceneWorldNWNAnalog");
+            delegate* unmanaged<byte*, nint> makeScene = &SceneFns.OnNewCAurScene;
+            fixed (byte* name = "sceneWorldNWNAnalog"u8) worldShell = makeScene(name);
+            scene = Facade.SceneId(worldShell);
             Require(!scene.IsNull, "scene allocation");
             SceneDb.SceneIsWorld[scene.Index] = true;
             GrassField.CheckHostRecords(scene);
 
-            cameraObject = SceneDb.Objects.Alloc();
-            Require(!cameraObject.IsNull, "camera object allocation");
-            DbFeed.InitObject(cameraObject.Index);
-            SceneDb.ObjKindOf[cameraObject.Index] = ObjKind.Empty;
-            SceneDb.ObjScale[cameraObject.Index] = 1f;
-            SceneDb.ObjWorld[cameraObject.Index] = Matrix4x4.Identity;
-            camera = DbCamera.Create(cameraObject);
-            Require(!camera.IsNull, "camera allocation");
-            DbCamera.AttachToScene(camera, scene);
+            camera = LiveArea.CreateWorldCamera(worldShell, "probe");
+            viewShell = SceneDb.CamFacade[camera.Index];
             DbCamera.SetPosition(camera, Vector3.Zero);
             DbCamera.SetOrientation(camera, Quaternion.Identity);
             DbCamera.SetViewAngle(camera, 60f);
@@ -464,10 +462,10 @@ internal static class SceneProbe
             int root = SceneDb.ObjPartFirst[o], quad = root + 1;
 
             SceneDb.CamFollow[camera.Index] = obj;
-            SceneDb.SceneFogOn[scene.Index] = true;
-            SceneDb.SceneFogNear[scene.Index] = -5;
-            SceneDb.SceneFogFar[scene.Index] = 45;
-            SceneDb.SceneFogColor[scene.Index] = new(.1f, .25f, .7f);
+            var rgb = new CX.Engine.Vec3 { X = .1f, Y = .25f, Z = .7f };
+            ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(worldShell, -5, 45);
+            ((delegate* unmanaged<nint, CX.Engine.Vec3*, void>)SceneSlots.Table[21])(worldShell, &rgb);
+            ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(worldShell);
             FrameHoist.FoldFog(scene, default, out var fog);
             Require(fog.On && fog.Start == -5 && fog.End == 45 && fog.Colour == SceneDb.SceneFogColor[scene.Index],
                 "scene fog through the stock frame fold");
@@ -559,15 +557,15 @@ internal static class SceneProbe
                 SceneDb.ObjModel[obj.Index] = null;
                 SceneDb.Objects.Free(obj);
             }
-            DbCamera.Destroy(camera);
-            if (SceneDb.Objects.Valid(cameraObject)) SceneDb.Objects.Free(cameraObject);
+            AlloyRenderer.UnbindWorldInputs(camera);
+            if (viewShell != 0) ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(viewShell);
             DbFeed.TakeFrame();
             DrawRecipe.Forget(model);
             if (SceneDb.Scenes.Valid(scene))
             {
                 // No area was loaded, so there are no global area caches to revoke.
                 SceneDb.SceneIsWorld[scene.Index] = false;
-                DbScene.Destroy(scene);
+                ((delegate* unmanaged<nint, void>)SceneSlots.Table[1])(worldShell);
             }
             SceneDb.Cameras.TakeDirty();
             SceneDb.Scenes.TakeDirty();

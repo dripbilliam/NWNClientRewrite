@@ -15,6 +15,27 @@ namespace CX.Alloy
         private static readonly Vector4[] TargetV4 = GC.AllocateArray<Vector4>(TgtColour + 1, pinned: true);
         private static DbId _targetCamera;
 
+        internal static void BindWorldInputs(DbId camera)
+        {
+            if (!SceneDb.Cameras.Valid(camera) || DbKeyhole.Standalone != null ||
+                _shaderConstI != null || _shaderConstF != null || _shaderConstV != null || _shaderConstV4 != null)
+                throw new InvalidOperationException("Cannot bind a second set of camera inputs.");
+            DbKeyhole.Standalone = new(camera, TargetI, TargetF);
+            fixed (int* p = TargetI) _shaderConstI = p;
+            fixed (float* p = TargetF) _shaderConstF = p;
+        }
+
+        internal static void UnbindWorldInputs(DbId camera)
+        {
+            if (DbKeyhole.Standalone?.Id != camera) return;
+            ReleaseHostTarget();
+            DbKeyhole.Standalone = null;
+            _shaderConstI = null;
+            _shaderConstF = null;
+            Array.Clear(TargetI);
+            Array.Clear(TargetF);
+        }
+
         internal static void HostTarget(DbId camera, int type, int shape, int flags, int spell, int feat,
             Vector2 size, float range, Vector3 point, Vector4 colour)
         {
@@ -38,10 +59,8 @@ namespace CX.Alloy
                 throw new InvalidDataException("Invalid NWN target preview.");
             if (_targetCamera.IsNull)
             {
-                if (_shaderConstI != null || _shaderConstF != null || _shaderConstV != null || _shaderConstV4 != null)
-                    throw new InvalidOperationException("Alloy shader constants already have an owner.");
-                fixed (int* p = TargetI) _shaderConstI = p;
-                fixed (float* p = TargetF) _shaderConstF = p;
+                if (DbKeyhole.Standalone?.Id != camera || _shaderConstV != null || _shaderConstV4 != null)
+                    throw new InvalidOperationException("Target preview requires the live camera's shader constants.");
                 fixed (float* p = TargetV) _shaderConstV = p;
                 fixed (Vector4* p = TargetV4) _shaderConstV4 = p;
                 _targetCamera = camera;
@@ -63,13 +82,11 @@ namespace CX.Alloy
         private static void ReleaseHostTarget()
         {
             if (_targetCamera.IsNull) return;
-            _shaderConstI = null;
-            _shaderConstF = null;
             _shaderConstV = null;
             _shaderConstV4 = null;
             _targetCamera = default;
-            Array.Clear(TargetI);
-            Array.Clear(TargetF);
+            Array.Clear(TargetI, TgtShape, TgtInts);
+            Array.Clear(TargetF, TgtSizeX, TgtRange - TgtSizeX + 1);
             Array.Clear(TargetV);
             Array.Clear(TargetV4);
         }

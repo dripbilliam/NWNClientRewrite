@@ -56,6 +56,7 @@ struct Client {
                     double, double, double, double, double, double);
  int (*tileset_environment)(int, const char*);
  int (*check_environment_frame)(int);
+ int (*check_keyhole_frame)(int, int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*sky_alpha)(int, double, int);
  int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
@@ -109,6 +110,7 @@ struct Client {
  int (*highlight)(int, int64_t, int, double, double, double);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
  int (*camera)(int, double, double, double, double, double, double, double, double, int);
+ int (*keyhole_inputs)(int, int, int, int, int, double, double, double);
  int (*check_camera_cut)(int, int);
  int (*map_to_screen)(int, float*, int, int, int, float*);
  int (*pick_segment)(int, int, int, int, int, float*);
@@ -202,6 +204,7 @@ void bind_client() {
  bind("AreaFogInput", api.area_fog);
  bind("TilesetEnvironment", api.tileset_environment);
  bind("CheckEnvironmentFrame", api.check_environment_frame);
+ bind("CheckKeyholeFrame", api.check_keyhole_frame);
  bind("AreaSky", api.area_sky);
  bind("SkyAlpha", api.sky_alpha);
  bind("CheckSceneSky", api.check_scene_sky);
@@ -254,6 +257,7 @@ void bind_client() {
  bind("Highlight", api.highlight);
  bind("Target", api.target);
  bind("CameraWithCut", api.camera);
+ bind("KeyholeInputs", api.keyhole_inputs);
  bind("CheckCameraCut", api.check_camera_cut);
  bind("MapToScreen", api.map_to_screen);
  bind("PickSegment", api.pick_segment);
@@ -598,9 +602,9 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -636,6 +640,7 @@ Method methods[] = {
     "radius_multiplier", "at_range", "maximum"}},
  {Op::TilesetEnvironment, "tileset_environment", "is", {"generation", "resref"}},
  {Op::CheckEnvironmentFrame, "check_environment_frame", "i", {"generation"}},
+ {Op::CheckKeyholeFrame, "check_keyhole_frame", "ii", {"generation", "expected_open"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
  {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
@@ -694,6 +699,7 @@ Method methods[] = {
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
  {Op::Camera, "camera", "iffffffffi", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy", "cut"}},
+ {Op::KeyholeInputs, "keyhole_inputs", "iiiiifff", {"generation", "free_camera", "cutscene", "enabled", "draw", "dia_a", "dia_b", "min_z"}},
  {Op::CheckCameraCut, "check_camera_cut", "ii", {"generation", "expected"}},
  {Op::MapToScreen, "map_to_screen", "iviiia", {"generation", "point", "width", "height", "front_only", "output"}},
  {Op::PickSegment, "pick_segment", "iiiiia", {"generation", "px", "py", "width", "height", "endpoints"}},
@@ -859,6 +865,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.tileset_environment(integers[0], text[0].c_str());
    break;
   case Op::CheckEnvironmentFrame: rc = client.check_environment_frame(integers[0]); break;
+  case Op::CheckKeyholeFrame: rc = client.check_keyhole_frame(integers[0], integers[1]); break;
   case Op::AreaSky:
   case Op::CheckSceneSky:
    rc = (method.op == Op::AreaSky ? client.area_sky : client.check_scene_sky)(
@@ -1009,6 +1016,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                       numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], numbers[11],
                       numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
+  case Op::KeyholeInputs:
+   rc = client.keyhole_inputs(integers[0], integers[1], integers[2], integers[3], integers[4],
+                              numbers[5], numbers[6], numbers[7]); break;
   case Op::Camera:
    rc = client.camera(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
                       numbers[5], numbers[6], numbers[7], numbers[8], integers[9]);

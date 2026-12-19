@@ -153,8 +153,20 @@ public sealed unsafe partial class AlloyRenderer
         // The stock world camera inherits the frame viewport from CX.
         WindowInputs.Publish(guiScale);
         HostDelta = delta;
-        RenderSnapshot.RequestView(scene, camera);
-        DbFeed.RequestView(scene, camera);
+        if (LiveClient.FrameArea != null)
+        {
+            nint view = SceneDb.CamFacade[camera.Index];
+            if (view == 0 || Seam.Facade.CameraId(view) != camera)
+                throw new InvalidOperationException("Missing live CX camera.");
+            // CX RenderScene owns view registration and the keyhole decision.
+            ((delegate* unmanaged<nint, void>)Seam.CameraSlots.Table[3])(view);
+        }
+        else
+        {
+            // The command-line InstalledScene has no live player or camera facade.
+            RenderSnapshot.RequestView(scene, camera);
+            DbFeed.RequestView(scene, camera);
+        }
         var building = RenderSnapshot.Building;
         if (building.ViewCount != 1 || DbFeed.ViewCount != 1 || !building.Views[0].World ||
             !building.Views[0].Perspective || building.Views[0].Scene != scene || building.Views[0].Camera != camera)

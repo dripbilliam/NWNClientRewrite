@@ -14,7 +14,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         nint world = SceneDb.SceneFacade[scene.Index], view = SceneDb.CamFacade[camera.Index];
         return world != 0 && Seam.Facade.SceneId(world) == scene &&
-               (view == 0 || Seam.Facade.CameraId(view) == camera);
+               view != 0 && Seam.Facade.CameraId(view) == camera;
     }
 
     // Bind the shader block and the game terms that CX cannot derive from

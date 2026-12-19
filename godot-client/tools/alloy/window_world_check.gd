@@ -11,6 +11,7 @@ var _presenter: Presenter
 var _cover := preload("res://systems/native_loading_screen.gd").new()
 var _controller := preload("res://systems/camera_controller.gd").new()
 var _camera := Camera3D.new()
+var _keyhole := preload("res://systems/native_render/native_keyhole_policy.gd").new()
 var _hud := Button.new()
 var _clicks := 0
 var _walked := 0.0
@@ -115,6 +116,7 @@ func _frame() -> bool:
 	var facing: Vector3 = motion.orientation
 	_controller.follow_frame(_actor.global_position, rad_to_deg(atan2(facing.y, facing.x)), motion.animation, dt)
 	if not _ok(_controller.publish_alloy_camera(_world.generation, _camera.fov)): return false
+	if not _ok(Presenter.publish_keyhole_inputs(_world.generation, _controller.detached_view_active, false, _keyhole)): return false
 	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, dt, motion.render), "world publication " + _presenter._fault): return false
 	if not _ok(_world.placeable_lights.publish_alloy(_world.generation, _presenter._placed)): return false
 	var shown := _presenter.present_world(dt, WIZARD_ID, Time.get_ticks_msec(), [0.0, 0.0, 0.0])

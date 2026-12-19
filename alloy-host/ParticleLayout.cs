@@ -130,6 +130,28 @@ public static unsafe partial class EngineLayout
         if (SeamCallBackName != 0 || SeamCallBackFn != 0x20 || SeamCallBackData != 0x28)
             throw new InvalidDataException("Unexpected CX callback fields.");
 
+        record = "Camera";
+        SeamCameraSizeof = Value("seamSizeof");
+        SeamCameraGobSub = Value("seamGobSub");
+        if (SeamCameraSizeof != 0xe70 || SeamCameraGobSub != sizeof(nint))
+            throw new InvalidDataException("Unexpected pinned CX camera size.");
+        occupied = new bool[SeamCameraSizeof];
+        Array.Fill(occupied, true, 0, SeamCameraGobSub + sizeof(nint));
+        CameraScene = Member("scene", sizeof(nint));
+        CamPos = Member("pos", sizeof(Vector3));
+        CamRot = Member("rot", sizeof(CX.Engine.Quat));
+        CamViewAngle = Member("viewAngle", sizeof(float));
+        CamNear = Member("near", sizeof(float));
+        CamFar = Member("far", sizeof(float));
+        CamViewX = Member("viewX", sizeof(float));
+        CamViewY = Member("viewY", sizeof(float));
+        CamViewW = Member("viewW", sizeof(float));
+        CamViewH = Member("viewH", sizeof(float));
+        CamKeyholeState = Member("keyholeState", 24);
+        if (CamKeyholeState + 24 != SeamCameraSizeof || CamPos != SeamCameraGobSub + GobPosition ||
+            CamRot != SeamCameraGobSub + GobRot || CameraScene != SeamCameraGobSub + GobScene)
+            throw new InvalidDataException("Inconsistent camera and contained Gob layout.");
+
         record = "Scene";
         SeamSceneSizeof = Value("seamSizeof");
         if (SeamSceneSizeof != 0x518)
