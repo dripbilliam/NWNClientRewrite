@@ -119,12 +119,11 @@ func _check_item_slots() -> bool:
 	var textured := mesh.duplicate(true)
 	textured.textures[0] = "leather"
 	var parts := [{"name":"blade","mesh":named}, {"name":"grip","mesh":textured}]
-	var targets := []
 	var authored := {"nodes":parts}
-	if not is_same(Assets.bind_item_palette(authored, "paint", targets), authored) or not targets.is_empty(): return false
+	if not is_same(Assets.bind_item_palette(authored, "paint"), authored): return false
 	parts.append({"name":"guard","mesh":mesh})
-	var prepared := Assets.bind_item_palette(authored, "paint", targets)
-	return targets == [{"node":2,"name":"guard"}] and prepared.nodes[2].mesh.textures == ["paint"] \
+	var prepared := Assets.bind_item_palette(authored, "paint")
+	return prepared.nodes[2].mesh.textures == ["paint"] \
 		and mesh.textures == [""] and is_same(prepared.nodes[0], parts[0]) and is_same(prepared.nodes[1], parts[1])
 
 func _check_runs() -> bool:

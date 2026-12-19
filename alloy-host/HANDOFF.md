@@ -30,7 +30,19 @@ The host stopped writing private CX palette fields. CX LoadDefaults and SetPalet
 
 The headless test checked an exact worker pixel and sampler flags, a two-cell cycle beside a DDS, a missing source TGA, a corrupt winning TGA, an absent raster, superseded revisions, and all seven palette banks including row order, alpha and empty padding. It retired 137 requests in one batch with nine waiting behind the full queue and a real unfiled failure receipt. Repeat catalog binding, the CPU scene check, actor and emitter checks, 23 tile-order checks and 44 renderer tests passed. Two 640×360 offscreen Vulkan draws of plc_x0_jar and pmh0_head001 produced 37,132 and 40,393 non-background pixels with no skips or Vulkan faults. The two intentional texture refusals in the headless log are the missing-raster and missing-cycle tests.
 
-This step still needs ordinary live verification on the secondary display. Another game was open and the normal startup can take focus. The offscreen model probes use the explicit standalone KEY. They do not prove live admission or performance. The host still pins model dependency references for the area and constructs absolute PLT rows from selectors. Resolve those paths and test the authoritative row producer against unmasked game rows. Also open within this topic are server changes and development reloads, full model and alternate resource ownership, remaining Godot asset processing, material and shader output tests, and separately selected Godot regression coverage.
+The offscreen model probes use the explicit standalone KEY. Live admission and performance with the new texture jobs still need separate verification.
+
+### Headless verification — native actor palettes and disconnected Godot materials
+
+CreatureAppearance and ItemAppearance now choose the ten absolute PLT rows for each accepted creature model. The native call supplies those rows to CX PltColors.SetRows. The host no longer converts selectors, selects banks or clamps rows to the source TGA height. For an item the backend supplies the selected palette resource name. CX PartSlots.ForEach finds eligible empty UV slots on the original part tree. TexRegistry.Swap and ObjectTex.Free own their references. The old Godot list of node and slot indices and the part_texture call are gone.
+
+The shared NWNAnalog actor installer used to prepare Godot materials while building the gameplay rig. In Alloy mode the asset worker skips raster and enhanced material preparation. Both immediate and staged installation skip Godot material creation, texture upload, material enrollment, keyhole binding and shadow setup for these actors. EntityRegistry still reads pick geometry on the animated rig. These MeshInstance3D nodes have no render layers or material override and cast no shadows. Gameplay still uses the rig, equipment anchors, visibility and opacity state. This remaining geometry and animation work is tracked separately.
+
+The worker tests disabled the Godot material inputs on cold and cached requests. The installer tests used a test-only resource pool that counts calls and refuses material and texture requests in Alloy mode. Both installers made zero such calls and kept picking, equipment and opacity working. Both separately selected Godot controls reached the original methods. Sixteen incompatible inputs were rejected before installation. The renderer suite passed 44 checks, tile order passed 23 and network creature models passed five.
+
+All ten rows matched for each of 152 complete unmasked body schemes in the local native-robe-part-plan-v1 recording. This included 609 inherited and 303 explicit overrides. The CX tests exercised the texture queue, empty and occupied slots, authored materials, missing UVs, release, staged palette words and 20 resolved RGBA values including padded row 1791. Worn body parts and cloaks use bank 2 for both metals. The existing bank 2 and 3 choices for other model types still need independent confirmation. Ground items are a separate admission path.
+
+Ordinary live verification on the secondary display is pending for these changes. Another game was open and normal startup can take focus. Check admitted rows and visual output, including non-body models, and compare the separately selected Godot client. Within this topic the host still pins model dependencies for the area. Also open are server changes and development reloads, full model and alternate resource ownership, remaining Godot asset processing, and material and shader output checks.
 
 ## Remaining topics in order
 
@@ -61,9 +73,9 @@ Each label is the original audit classification. A status is a work state. The f
 | 11 | Resource selection and precedence | Duplicate | Session binding verified in b91 and b92. Full mounted-content coverage pending |
 | 12 | Server resource changes and development reloads | Missing | Open |
 | 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
-| 14 | Materials and texture format selection | Bridge | Open |
+| 14 | Materials and texture format selection | Bridge | Creature installers bypass Godot materials in tests. Other paths and live checks open |
 | 15 | Texture loading and residency | Duplicate | CX workers and retirement tested. Live admission and area-wide preload references pending |
-| 16 | PLT palettes, dyes and item slot binding | Bridge | Native palette loads tested. Backend row selection and binding pending |
+| 16 | PLT palettes, dyes and item slot binding | Bridge | Backend rows and CX binding tested headlessly. Non-body bank choices and live output pending |
 | 17 | Child reference models and alternate models | Missing | Open |
 | 18 | Visual quality and recovery policy | Partial | Open |
 | 19 | Custom material programs | Missing | CX shader reads tested. Program output pending |

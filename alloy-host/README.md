@@ -56,7 +56,7 @@ Open issues remain. The current upstream shader misses the E3–E7 recordings, w
 
 ## Installed palettes and scenes without local lights
 
-The host reads all seven palette TGAs from the installed KEY. Because the stock palette entry point requires the NWN executable, the backend uses typed .NET 10 accessors for the pinned palette storage, decoder and grading routine. Alloy composes the 256×1792 master and uploads it with its regular Vulkan code. A standalone head preview uses ten fixed dye indices. The installed `pmh0_head001` preview decoded a skin and hair layer mask of 3 and presented 120 frames on the secondary monitor.
+CX `PltPalettes.LoadDefaults` reads all seven palette TGAs from the session catalog in the live client or the explicitly selected KEY in standalone probes. CX composes the 256×1792 master and uploads it with its regular Vulkan code. The standalone head preview supplies ten fixed palette rows. The installed `pmh0_head001` preview decoded a skin and hair layer mask of 3 and presented 120 frames on the secondary monitor.
 
 With no point lights the deferred walk can return without consuming its G-buffer. Reuse of that memory by reflections triggered three alias faults for both `plc_i05` and the head. In this case the host now gives the three attachments separate Vulkan storage until resize. That can cost up to 40 extra bytes per render pixel, about 39 MiB at 1280×800. The head, brazier and jar checks all passed with reflections and hazard checks enabled.
 
@@ -225,7 +225,7 @@ The first preview capture in alloy-live-b51.native.alloy.target.png shows the Ho
 
 ## Independent model playback
 
-The actor asset worker resolves the actual diffuse resource and its type at selection time. It records empty item slots by source node, leaving authored materials intact. The same bundle fields survive worker caching and preview handoff. CreatureStream retains the accepted model order through attachment filtering. ActorInstance supplies the selected resources, anchors, colours, transforms and opacity after disclosure. CX owns the part tree and material state.
+In Alloy mode the appearance backend selects PLT rows and item palette resources. CreatureStream retains the accepted model order through attachment filtering. CX owns the part tree and binds the palette to eligible empty UV slots, preserving authored materials. The actor worker skips Godot raster and material preparation. Both installation paths keep geometry for picking and equipment on the gameplay rig with no Godot render layers, material overrides or shadow casting.
 
 ModelRuns and ModelRigs issue accepted PlayAnimation calls to DbAnim using the original piece index, clip, signed speed, flags and start time. Admission seeds in-progress clips once. The binding ends when the combat rig, owner or area changes. Gameplay continues to own the selection, motion, visibility, cues and hit anchors. The native interface still crosses GDExtension and .NET. The backend still builds Godot rigs for gameplay.
 

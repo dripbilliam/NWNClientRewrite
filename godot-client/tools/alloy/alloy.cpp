@@ -40,8 +40,8 @@ struct Client {
  int (*remove)(int, int64_t);
  int (*actor)(int, int64_t);
  int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*);
- int (*part_texture)(int, int64_t, int, const char*, const char*, int);
- int (*dye)(int, int64_t, int, int, int, int, int, int, int, int, int, int, int);
+ int (*item_palette)(int, int64_t, const char*);
+ int (*dye_rows)(int, int64_t, const int*, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
  int (*begin_look_at)(int, int64_t, int64_t, const char*, const char*, double, double, double);
  int (*end_look_at)(int, int64_t);
@@ -126,8 +126,8 @@ void bind_client() {
  bind("Remove", api.remove);
  bind("Actor", api.actor);
  bind("Piece", api.piece);
- bind("PartTexture", api.part_texture);
- bind("Dye", api.dye);
+ bind("ItemPalette", api.item_palette);
+ bind("DyeRows", api.dye_rows);
  bind("ActorPose", api.actor_pose);
  bind("BeginLookAt", api.begin_look_at);
  bind("EndLookAt", api.end_look_at);
@@ -307,7 +307,7 @@ int raster_type(const char* name) noexcept {
 }
 
 enum class Op { Start, BeginArea, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, PlaceTile, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, PartTexture, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
+                Actor, Piece, ItemPalette, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -335,8 +335,8 @@ Method methods[] = {
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::Actor, "actor", "iu", {"generation", "id"}},
  {Op::Piece, "piece", "iussfisis", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap"}},
- {Op::PartTexture, "part_texture", "iuissi", {"generation", "id", "node", "name", "bitmap", "is_plt"}},
- {Op::Dye, "dye", "iuiiiiiiiiiii", {"generation", "id", "armour", "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}},
+ {Op::ItemPalette, "item_palette", "ius", {"generation", "id", "bitmap"}},
+ {Op::Dye, "dye", "iuiiiiiiiiii", {"generation", "id", "row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
  {Op::BeginLookAt, "begin_look_at", "iuussfff", {"generation", "id", "target", "target_part", "own_part", "yaw", "pitch", "range"}},
  {Op::EndLookAt, "end_look_at", "iu", {"generation", "id"}},
@@ -451,12 +451,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.piece(integers[0], id, text[0].c_str(), text[1].c_str(), numbers[4], integers[5],
                      text[2].c_str(), integers[7], text[3].c_str());
    break;
-  case Op::PartTexture:
-   rc = client.part_texture(integers[0], id, integers[2], text[0].c_str(), text[1].c_str(), integers[5]);
+  case Op::ItemPalette:
+   rc = client.item_palette(integers[0], id, text[0].c_str());
    break;
   case Op::Dye:
-   rc = client.dye(integers[0], id, integers[2], integers[3], integers[4], integers[5], integers[6],
-                   integers[7], integers[8], integers[9], integers[10], integers[11], integers[12]);
+   rc = client.dye_rows(integers[0], id, integers + 2, static_cast<int>(count - 2));
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
   case Op::BeginLookAt:

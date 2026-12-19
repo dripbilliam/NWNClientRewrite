@@ -452,6 +452,32 @@ func _process(_delta: float) -> void:
 					or body.hitAlpha != body.opacity:
 				_fail("Alloy player parts, scale or opacity differ from the admitted actor")
 				return
+			var actual_rows: Variant = current.get("controlledPaletteRows")
+			if not actual_rows is Array or actual_rows.size() != pieces.size() or not pieces[0].has("plt_rows"):
+				_fail("Missing CX master palette rows")
+				return
+			for at in pieces.size():
+				var piece: Dictionary = pieces[at]
+				# CX grafts inherit the root scheme unless this piece owns one.
+				var expected: Array = piece.get("plt_rows", pieces[0].plt_rows)
+				if expected.size() != 10 or not actual_rows[at] is Array or piece.has("paletteColors") or piece.has("metalPalette") \
+						or PackedInt32Array(actual_rows[at]) != PackedInt32Array(expected):
+					_fail("Wrong master palette rows for " + str(piece.model))
+					return
+			var pick_meshes := 0
+			for actor_id in session.world.instances:
+				var instance = session.world.instances[actor_id]
+				if not is_instance_valid(instance) or not renderer.owns_actor(actor_id, instance): continue
+				for mesh in instance.meshes:
+					if not is_instance_valid(mesh) or mesh.material_override != null or mesh.layers != 0 \
+							or mesh.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF or not mesh.has_meta("native_pick_geometry"):
+						_fail("Actor requires picking geometry with Godot materials and shadows unplugged")
+						return
+					pick_meshes += 1
+			if pick_meshes == 0:
+				_fail("No native actor hit geometry was verified")
+				return
+			current.actorPickMeshes = pick_meshes
 			var grass: Dictionary = current.grass
 			var options = session.render_settings
 			# CX reuses a dynamic layer on up to three unchanged frames.

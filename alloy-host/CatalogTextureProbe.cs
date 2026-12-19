@@ -17,8 +17,7 @@ internal static unsafe partial class TexRegistry
             {
                 int first = bank * PltPalettes.RowsPerSlot;
                 var slot = PltPalettes.Master.Slice(first * PltPalettes.RowBytes);
-                if (PltPalettes.SlotHeights[bank] != 2 ||
-                    !slot[..4].SequenceEqual(new byte[] { 1, (byte)bank, 0, 128 }) ||
+                if (!slot[..4].SequenceEqual(new byte[] { 1, (byte)bank, 0, 128 }) ||
                     !slot.Slice(2 * PltPalettes.RowBytes - 4, 4).SequenceEqual(new byte[] { 0, (byte)bank, 255, 255 }) ||
                     !PltPalettes.GradedRows[first] || PltPalettes.GradedRows[first + 1] ||
                     slot.Slice(2 * PltPalettes.RowBytes, PltPalettes.RowBytes).ContainsAnyExcept((byte)0))
@@ -40,13 +39,17 @@ internal static unsafe partial class TexRegistry
             }
             catch (FileNotFoundException) { }
             CheckCatalogQueuesIdle();
+            PltPalettes.Create();
+            CheckCatalogTexture("nwa_pltprobe", malformed: false);
+            if (!Forget("nwa_pltprobe"))
+                throw new InvalidOperationException("CX item retained a palette reference after retirement.");
             CheckCatalogTexture("auditpixel", malformed: false);
             CheckCatalogTexture("auditgrid", malformed: false);
             CheckCatalogTexture("auditrgb", malformed: true);
         }
         finally
         {
-            // Neither image was published. Retire both loading slots before
+            // No GPU images were published. Retire the loading slots before
             // another catalog can acquire the same names.
             if (ModuleEdge().Detached != 0)
                 throw new InvalidOperationException("CX catalog check left a referenced texture.");
@@ -117,6 +120,14 @@ internal static unsafe partial class TexRegistry
                     throw new InvalidDataException($"Stale CX texture result for {name}.");
             if (job.CatalogBytes != null)
                 throw new InvalidOperationException("The decoder retained the encoded catalog buffer.");
+            if (name == "nwa_pltprobe")
+            {
+                if (job.Kind != TexKind.Plt || job.Why != null || job.Data == null || job.W != 1 || job.H != 1 ||
+                    job.PltLayers != 1 << 3 || job.Data[0] != 30 || job.Data[1] != 3)
+                    throw new InvalidDataException($"CX did not decode the item palette. {job.Why}");
+                NWNAnalog.AlloyHost.SceneProbe.CheckCatalogItemPalette(id);
+                return;
+            }
             if (job.Kind != TexKind.Plain || job.Fast || job.Tail)
                 throw new InvalidDataException($"Unexpected CX texture kind or preview for {name}.");
             if (malformed)

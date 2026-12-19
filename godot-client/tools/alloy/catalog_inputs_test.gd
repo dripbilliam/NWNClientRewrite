@@ -78,6 +78,14 @@ func _run(folder: String, loose: String) -> void:
 	if not _save(loose.path_join("auditnogrid.dds"), PackedByteArray([42])): return
 	if not _save(loose.path_join("auditnogrid.txi"), cycle): return
 
+	var item := "PLT V1  ".to_ascii_buffer()
+	item.resize(26)
+	item.encode_u32(8, 10)
+	item.encode_u32(16, 1)
+	item.encode_u32(20, 1)
+	item[24] = 30
+	item[25] = 3
+	if not _save(loose.path_join("nwa_pltprobe.plt"), item): return
 	# Each native palette slot has two authored rows with distinct alpha.
 	var palette := PackedByteArray([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 32, 8])
 	var banks := ["pal_skin01", "pal_hair01", "pal_armor01", "pal_armor02", "pal_cloth01", "pal_leath01", "pal_tattoo01"]

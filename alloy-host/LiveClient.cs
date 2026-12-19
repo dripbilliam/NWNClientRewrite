@@ -85,6 +85,7 @@ public static unsafe partial class LiveClient
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
+                controlledPaletteRows = area?.ControlledPaletteRows(),
                 plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),

@@ -29,6 +29,195 @@ internal static class SceneProbe
         }
     }
 
+    private static void RejectDyeRows(DbId obj, ReadOnlySpan<int> rows)
+    {
+        try { LiveArea.SetDyeRows(obj, rows); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException("Alloy admitted invalid palette rows or a retired owner.");
+    }
+
+    private static void CheckDyeRows(DbId obj)
+    {
+        ReadOnlySpan<int> rows = [0, 511, 700, 1005, 1210, 1110, 1409, 1481, 1661, 1791];
+        long before = PltColors.ColourWrites;
+        LiveArea.SetDyeRows(obj, rows);
+        LiveArea.SetDyeRows(obj, rows);
+        RejectDyeRows(obj, rows[..9]);
+        RejectDyeRows(obj, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        RejectDyeRows(obj, [1, 2, 3, 4, 5, 6, 7, 8, 9, -1]);
+        RejectDyeRows(obj, [1, 2, 3, 4, 5, 6, 7, 8, 9, 1792]);
+        if (PltColors.ColourWrites != before + 1)
+            throw new InvalidOperationException("Repeated or invalid palette rows dirtied the object.");
+        for (int i = 0; i < rows.Length; ++i)
+            if (PltColors.Row(obj, i) != rows[i])
+                throw new InvalidOperationException($"CX changed absolute palette row {i}.");
+    }
+
+    private static ModelDef ProbeModel()
+    {
+        var mesh = new MeshDef
+        {
+            Positions = [new(-.5f, -.5f, 0), new(.5f, -.5f, 0), new(.5f, .5f, 0), new(-.5f, .5f, 0)],
+            Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+            Indices = [0, 1, 2, 0, 2, 3],
+            BMin = new(-.5f, -.5f, 0), BMax = new(.5f, .5f, 0), Radius = MathF.Sqrt(.5f),
+        };
+        mesh.Uv[0] = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
+        var model = new ModelDef
+        {
+            Anims = [new AnimDef
+            {
+                Name = "probe", Length = .5f, AnimRoot = "root",
+                Nodes = [new AnimNode { Name = "root", Parent = -1 },
+                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
+                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
+                                Values = [0f, 0f, 0f, 1f, 0f, 0f] }] }]
+            }, new AnimDef
+            {
+                Name = "strike", Length = .5f, AnimRoot = "root",
+                Nodes = [new AnimNode { Name = "root", Parent = -1 },
+                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
+                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
+                                Values = [0f, 0f, 0f, 0f, 1f, 0f] }] }]
+            }],
+            Name = "nwa_probe", BMin = mesh.BMin, BMax = mesh.BMax, Radius = mesh.Radius,
+            Nodes =
+            [
+                new() { Name = "root", Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = [1] },
+                new() { Name = "quad", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = mesh },
+            ],
+        };
+        model.NodeByName["root"] = 0;
+        model.NodeByName["quad"] = 1;
+        return model;
+    }
+
+    // The catalog probe holds the genuine worker request throughout this
+    // check. Every assignment must share this exact CX texture slot.
+    internal static void CheckCatalogItemPalette(TexId held)
+    {
+        var model = ProbeModel();
+        DbId obj = SceneDb.Objects.Alloc();
+        if (obj.IsNull) throw new InvalidOperationException("No item probe object.");
+        try
+        {
+            DbFeed.InitObject(obj.Index);
+            SceneDb.ObjKindOf[obj.Index] = ObjKind.Model;
+            SceneDb.ObjModel[obj.Index] = model;
+            if (!PartTree.Build(obj, model) || SceneDb.ObjPartCount[obj.Index] != 2)
+                throw new InvalidOperationException("Missing item probe part tree.");
+            CheckItemPalette(obj, model.Nodes[1].Mesh!, held);
+            CheckStagedPalette(obj, SceneDb.ObjPartFirst[obj.Index] + 1);
+        }
+        finally
+        {
+            PltColors.Clear(0);
+            PltColors.Free(obj);
+            PartTree.Free(obj);
+            SceneDb.ObjModel[obj.Index] = null;
+            SceneDb.Objects.Free(obj);
+            DrawRecipe.Forget(model);
+        }
+    }
+
+    // The headless catalog has two contrasting rows per bank. Verify CX's
+    // actual draw-record words and Rust pixel resolve, including the second
+    // metal on body versus item and an unfilled (still addressable) row.
+    private static void CheckStagedPalette(DbId obj, int part)
+    {
+        Span<int> selected = [0, 257, 513, 512, 1025, 1024, 1281, 1280, 1536, 1791];
+        Span<ushort> staged = stackalloc ushort[PltColors.Layers];
+        ReadOnlySpan<uint> colors = [
+            0x801e0001, 0xff1e0100, 0xff1e0200, 0x801e0201, 0xff1e0400,
+            0x801e0401, 0xff1e0500, 0x801e0501, 0x801e0601, 0
+        ];
+        for (int kind = 0; kind < 2; ++kind)
+        {
+            if (kind == 1) selected[3] = 768;
+            LiveArea.SetDyeRows(obj, selected);
+            PltColors.Stage(0, obj, part);
+            if (!PltColors.Flagged(0)) throw new InvalidDataException("Missing PLT draw flag.");
+            for (int layer = 0; layer < staged.Length; ++layer)
+            {
+                uint word = PltColors.WordAt(0, layer / 2);
+                staged[layer] = (ushort)(word >> (16 * (layer % 2)));
+            }
+            for (byte layer = 0; layer < staged.Length; ++layer)
+            {
+                uint expected = kind == 1 && layer == 3 ? 0x801e0301u : colors[layer];
+                if (staged[layer] != selected[layer] || PltImage.Resolve(PltPalettes.Master, staged, 30, layer) != expected)
+                    throw new InvalidDataException($"CX staged the wrong palette color at layer {layer} in scheme {kind}.");
+            }
+        }
+    }
+
+    private static void CheckItemPalette(DbId obj, MeshDef mesh, TexId held)
+    {
+        static void Reject(DbId owner)
+        {
+            try { LiveArea.ItemPaletteSlots(owner); }
+            catch (InvalidDataException) { return; }
+            throw new InvalidOperationException("Alloy accepted an invalid item part range or owner.");
+        }
+        static void Expect(bool ok, string rule)
+        {
+            if (!ok) throw new InvalidOperationException($"Alloy item palette failed at {rule}.");
+        }
+
+        int o = obj.Index, root = SceneDb.ObjPartFirst[o], quad = root + 1;
+        int diffuse = quad * CX.Alloy.Seam.PartSlots.Slots;
+        Reject(default);
+        SceneDb.ObjPartFirst[o] = SceneDb.MaxParts - 1;
+        Reject(obj);
+        SceneDb.ObjPartFirst[o] = root;
+        SceneDb.ObjPartCount[o] = -1;
+        Reject(obj);
+        SceneDb.ObjPartCount[o] = 2;
+        SceneDb.PartObj[quad] = default;
+        Reject(obj);
+        SceneDb.PartObj[quad] = obj;
+
+        const string name = "nwa_pltprobe";
+        Expect(LiveArea.ItemPaletteSlots(obj) == 1, "empty diffuse");
+        mesh.Textures[0] = "authored";
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 0 && SceneDb.PartTexId[diffuse] == 0,
+               "authored-only item");
+        mesh.Textures[0] = "";
+        mesh.MaterialName = "authored";
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 0, "authored material");
+        mesh.MaterialName = "";
+        SceneDb.PartMtrOverride[quad] = true;
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 0, "material override");
+        SceneDb.PartMtrOverride[quad] = false;
+        mesh.Render = false;
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 0, "disabled mesh");
+        mesh.Render = true;
+        (mesh.Uv[0], mesh.Uv[1]) = (mesh.Uv[1], mesh.Uv[0]);
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 0, "secondary UVs only");
+        (mesh.Uv[0], mesh.Uv[1]) = (mesh.Uv[1], mesh.Uv[0]);
+
+        // Two eligible parts acquire independently and leave slot one alone.
+        int first = root * CX.Alloy.Seam.PartSlots.Slots;
+        SceneDb.PartMeshDef[root] = mesh;
+        mesh.Textures[1] = "authored";
+        try
+        {
+            Expect(LiveArea.ItemPaletteSlots(obj) == 2 && LiveArea.ItemPaletteSlots(obj, name) == 2 &&
+                   SceneDb.PartTexId[first] == (int)held.Value && SceneDb.PartTexId[diffuse] == (int)held.Value &&
+                   SceneDb.PartTexId[first + 1] == 0 && SceneDb.PartTexId[diffuse + 1] == 0 &&
+                   mesh.Textures[0] == "" && mesh.Textures[1] == "authored", "all eligible diffuse slots");
+            Expect(LiveArea.ItemPaletteSlots(obj, "unused") == 0, "occupied diffuse slots");
+        }
+        finally
+        {
+            CX.Alloy.Seam.ObjectTex.Free(obj);
+            SceneDb.PartMeshDef[root] = null;
+            mesh.Textures[1] = "";
+        }
+        Expect(SceneDb.PartTexId[first] == 0 && SceneDb.PartTexId[diffuse] == 0,
+               "part texture ownership release");
+    }
+
     private static void CheckPlayback(DbId scene, DbId root)
     {
         foreach (float speed in new[] { 1f, -1f })
@@ -146,6 +335,7 @@ internal static class SceneProbe
             LiveArea.PlayAnimation(piece, "", 1f, 0, 0);
             if (DbAnim.CurrentAnimation(root) != "probe" || DbAnim.CurrentAnimation(piece) != null)
                 throw new InvalidOperationException("Graft stop affected the body.");
+            CheckDyeRows(piece);
         }
         finally
         {
@@ -155,10 +345,14 @@ internal static class SceneProbe
             DbAnim.ObjectRetired(root);
             SceneDb.SetAttachTo(c, default);
             SceneDb.SetAttachPart(c, -1);
+            PltColors.Free(piece);
             PartTree.Free(piece);
             SceneDb.ObjModel[c] = null;
             SceneDb.Objects.Free(piece);
         }
+        RejectDyeRows(piece, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        if (SceneDb.ObjPltRow.AsSpan(c * PltColors.Layers, PltColors.Layers).ContainsAnyExcept((ushort)0))
+            throw new InvalidOperationException("A freed piece retained palette rows.");
     }
 
     // TakeFrame consumes the entire process's dirty lists. Run only in an isolated host.
@@ -174,40 +368,7 @@ internal static class SceneProbe
                 SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 DbFeed.Retrying == 0 && DbGrid.Filed == 0, "empty database");
 
-        var mesh = new MeshDef
-        {
-            Positions = [new(-.5f, -.5f, 0), new(.5f, -.5f, 0), new(.5f, .5f, 0), new(-.5f, .5f, 0)],
-            Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
-            Indices = [0, 1, 2, 0, 2, 3],
-            BMin = new(-.5f, -.5f, 0), BMax = new(.5f, .5f, 0), Radius = MathF.Sqrt(.5f),
-        };
-        mesh.Uv[0] = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
-        var model = new ModelDef
-        {
-            Anims = [new AnimDef
-            {
-                Name = "probe", Length = .5f, AnimRoot = "root",
-                Nodes = [new AnimNode { Name = "root", Parent = -1 },
-                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
-                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
-                                Values = [0f, 0f, 0f, 1f, 0f, 0f] }] }]
-            }, new AnimDef
-            {
-                Name = "strike", Length = .5f, AnimRoot = "root",
-                Nodes = [new AnimNode { Name = "root", Parent = -1 },
-                         new AnimNode { Name = "quad", Parent = 0, Controllers = [
-                            new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, .5f],
-                                Values = [0f, 0f, 0f, 0f, 1f, 0f] }] }]
-            }],
-            Name = "nwa_probe", BMin = mesh.BMin, BMax = mesh.BMax, Radius = mesh.Radius,
-            Nodes =
-            [
-                new() { Name = "root", Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = [1] },
-                new() { Name = "quad", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = mesh },
-            ],
-        };
-        model.NodeByName["root"] = 0;
-        model.NodeByName["quad"] = 1;
+        var model = ProbeModel();
 
         DbId scene = default, cameraObject = default, camera = default, obj = default;
         int slot = -1;
@@ -247,17 +408,6 @@ internal static class SceneProbe
             DbScene.JoinNew(scene, obj);
             Require(PartTree.Build(obj, model) && SceneDb.ObjPartCount[o] == 2, "part tree");
             int root = SceneDb.ObjPartFirst[o], quad = root + 1;
-            Require(LiveArea.ItemSlot(obj, 1, "quad") == quad * CX.Alloy.Seam.PartSlots.Slots, "item slot");
-            foreach (string field in new[] { "name", "bitmap", "material" })
-            {
-                mesh.Textures[0] = field == "bitmap" ? "authored" : "";
-                mesh.MaterialName = field == "material" ? "authored" : "";
-                bool refused = false;
-                try { LiveArea.ItemSlot(obj, 1, field == "name" ? "wrong" : "quad"); }
-                catch (InvalidDataException) { refused = true; }
-                Require(refused, "item respects " + field);
-            }
-            mesh.MaterialName = "";
 
             SceneDb.CamFollow[camera.Index] = obj;
             SceneDb.SceneFogOn[scene.Index] = true;
@@ -273,7 +423,7 @@ internal static class SceneProbe
                 var position = new Vector3(step * .5f, 0, -3);
                 var world = Matrix4x4.CreateTranslation(position);
                 SceneDb.ObjPos[o] = position;
-                SceneDb.ObjSphere[o] = new Vector4(position, mesh.Radius);
+                SceneDb.ObjSphere[o] = new Vector4(position, model.Radius);
                 SceneDb.ObjWorld[o] = SceneDb.PartWorld[root] = SceneDb.PartWorld[quad] = world;
                 SceneDb.Touch(obj, Dirty.Xform);
 
@@ -367,6 +517,6 @@ internal static class SceneProbe
         Require(!AlloyRenderer.DbSlot(slot) && SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0 &&
                 SceneDb.Cameras.Live == 0 && SceneDb.Scenes.Live == 0 && DbGrid.Filed == 0 &&
                 DbFeed.TakeFrame() == 0 && DbFeed.Retrying == 0, "record cleanup");
-        return "Alloy CPU isolated grass records and settings, 120-byte particles, one-shot + loop in both directions, add-in overlay + named end, independent graft runs, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
+        return "Alloy CPU isolated grass records and settings, 120-byte particles, one-shot + loop in both directions, add-in overlay + named end, independent graft runs, absolute PLT rows + release, actor scale + graft fade, spell target, shader clock + wind, scene fog + camera follow, 1 mesh, 6 indices, writes new=1 idle=0 moved=1, visible=1/0/1, released";
     }
 }

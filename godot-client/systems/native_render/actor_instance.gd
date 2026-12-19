@@ -65,10 +65,11 @@ var _visual_base_scale:=Vector3.ONE
 var _visual_scale:=1.0
 
 # Called only after this lifetime passes the session's disclosure gate.
-# Use the worker's resolved model and texture selections verbatim.
+# The appearance owner already selected the model, bitmap and master rows.
 func admit_alloy(generation: int, id: int) -> String:
 	var plan: Array = get_meta(MODEL_PLAN_META, [])
 	if id != object_id or retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
+	if not plan[0].has("plt_rows"): return "Missing root palette rows for " + str(id)
 	_published_position = Vector3.INF
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor", generation, id)
 	if not error.is_empty(): return error
@@ -77,15 +78,14 @@ func admit_alloy(generation: int, id: int) -> String:
 			piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
 			piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")))
 		if not error.is_empty(): return error
-		for slot: Dictionary in piece.item_slots:
-			error = ClassDB.class_call_static(&"NwnAlloy", &"part_texture", generation, id,
-				slot.node, slot.name, slot.bitmap, int(slot.is_plt))
+		if piece.has("itemPalette"):
+			error = ClassDB.class_call_static(&"NwnAlloy", &"item_palette", generation, id, piece.itemPalette)
 			if not error.is_empty(): return error
-		if not piece.has("paletteColors"): continue
-		var c: Array = piece.paletteColors
-		if c.size() != 10: return "Expected ten palette colors for " + str(piece.model)
-		error = ClassDB.class_call_static(&"NwnAlloy", &"dye", generation, id, int(piece.get("metalPalette", "") == "pal_armor01"),
-			int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]), int(c[5]), int(c[6]), int(c[7]), int(c[8]), int(c[9]))
+		if not piece.has("plt_rows"): continue
+		var rows: Array = piece.plt_rows
+		if rows.size() != 10: return "Expected ten master palette rows for " + str(piece.model)
+		error = ClassDB.class_call_static(&"NwnAlloy", &"dye", generation, id,
+			rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], rows[7], rows[8], rows[9])
 		if not error.is_empty(): return error
 	return ""
 
@@ -204,8 +204,30 @@ func admitted_pieces(pieces: Array) -> Array:
 		if not original_plan.is_empty(): kept.append(original_plan[index])
 	if kept.size() != original_plan.size(): set_meta(MODEL_PLAN_META, kept)
 	return accepted
+# Check the original order before attachment filtering or creating any rig nodes.
+# An Alloy plan and its actor bundles must have the same material owner, including
+# on cache hits. Ordinary previews and Godot actors have no native plan.
+func _validate_actor_materials(pieces: Array) -> bool:
+	var plan: Array = get_meta(MODEL_PLAN_META, [])
+	var native := not plan.is_empty()
+	if native and plan.size() != pieces.size():
+		failure = "Alloy actor model plan does not match the prepared pieces"
+		return false
+	for piece: Dictionary in pieces:
+		var bundle: Dictionary = piece.bundle
+		var owned: Variant = bundle.get("alloy_actor_materials", false)
+		if not owned is bool or owned != native:
+			failure = "Actor material owner does not match the Alloy model plan"
+			return false
+		if native and (bundle.has("textures") or bundle.has("enhanced_material_textures") or bundle.has("emitter_textures")
+				or bundle.has("_raster_upload_sidecar") or bundle.has("_initial_creature_environment_images")):
+			failure = "Alloy actor bundle contains Godot texture data"
+			return false
+	return true
+
 func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
 	if rigs!=null or retired or pieces.is_empty(): failure="Native actor owner is unavailable/already used"; return false
+	if not _validate_actor_materials(pieces): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
 	set_meta("native_light_source",true)
 	var began:=Timing.begin()
@@ -256,48 +278,12 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 			if row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
 			if row.has("emitter"):
-				var texture_name:=str(row.emitter.get("texture","")).to_lower()
-				var emitter_bitmaps: Dictionary=bundle.get("emitter_textures",{})
-				var emitter_raster: Dictionary=emitter_bitmaps.get(texture_name,{})
-				var texture: Texture2D
-				if not emitter_raster.is_empty():
-					texture=shared_pool.texture(emitter_raster)
-					if texture==null: failure=shared_pool.failure; holder.free(); return false
-				emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name),"anisotropic_texture":preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter,emitter_raster)})
-			var data: Dictionary=row.mesh
-			var source_facts: Dictionary=MeshProvenance.capture(bundle,row,index,model_index) if not data.is_empty() else {}
-			if not source_facts.is_empty(): provenance.append({"node":target,"facts":source_facts})
-			if data.is_empty() or not data.get("render",false) or data.indices.is_empty(): continue
-			if row.features.has("skin") and not row.has("skin"): failure="Original ASCII skin data requires native decoding: "+str(model.name); holder.free(); return false
-			var geometry=shared_pool.geometry(bundle.sha256,index,data,use_skeleton and not row.has("skin"))
-			if geometry==null: failure=shared_pool.failure; holder.free(); return false
-			var raster: Dictionary={}
-			var texture_name:=primary_raster_name(row)
-			if not texture_name.is_empty():
-				if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
-				raster=bundle.textures[texture_name]
-			var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
-			var material := _source_material(shared_pool, row, raster, bundle, keyhole)
-			if material==null: failure=shared_pool.failure; holder.free(); return false
-			var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
-			if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
-				failure=actor_alpha.failure;mesh.free();holder.free();return false
-			if actor_alpha!=null:
-				preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool,mesh,row,raster,model_index,piece,target,model.get("classification_flags"))
-			# Animated meshes are children of one rig holder, unlike static Parts.
-			# Keep physical source identity for per-mesh consumers such as GUI TXI.
-			mesh.set_meta("native_source_part_index",index); mesh.set_meta("native_source_model_index",model_index)
-			mesh.set_meta("native_mesh_source",source_facts)
-			if model_index==0: StockDynamicParts.stamp(shared_pool,mesh,row,raster,model.get("classification_flags"))
-			if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
-			mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
-			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_stamp_flexible_mesh(mesh, data, parts)
-			holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
-			if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
-			var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
-			if row.has("skin"): binding.skin=skin_source(row,model_index,index)
-			bindings.append(binding)
+				var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
+				if emitter_input.is_empty(): holder.free(); return false
+				emitters.append(emitter_input)
+			if not _install_actor_mesh(shared_pool, piece, row, provenance, model_index, index, target, parts, holder, bindings):
+				holder.free()
+				return false
 		assets.append(converted)
 		models.append(_rig_model_source(piece, converted, parts, model_index, maps, initial_animation))
 	var source:={"id":id,"nodes":nodes,"models":models,"attachments":attachments,"clipMap":maps.get("0",{}),"sideMaps":maps,"animationSource":0,"context":animation_context,"bodyType":int(animation_context.get("fieldDE",0)),"model18":pieces.any(func(piece):return int(piece.get("partIndex",-1))==18)}
@@ -346,7 +332,8 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		var owner_index:=int(nodes[int(part_indices[0])].parent); var graph:=ReferenceGraph.new()
 		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
 		reference_graphs.append(graph)
-	if StockGobShadow.prepares(shared_pool): StockGobShadow.capture(self,pieces,shared_pool)
+	if not pieces[0].bundle.get("alloy_actor_materials", false) and StockGobShadow.prepares(shared_pool):
+		StockGobShadow.capture(self,pieces,shared_pool)
 	holder.queue_free()
 	Timing.finish("actor_install_helpers_ms",began)
 	# Publish the same readiness flag as the final cooperative install step.
@@ -360,6 +347,7 @@ var installation_max_step_us:=0
 func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
 	if _install_activating:failure="Actor installation cannot restart during helper activation";return false
 	if rigs!=null or retired or pieces.is_empty() or not _actor_install.is_empty() or OS.get_thread_caller_id()!=OS.get_main_thread_id():failure="Native actor owner is unavailable/already used";return false
+	if not _validate_actor_materials(pieces): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
 	set_meta("native_light_source",true);object_id=id;pieces=admitted_pieces(pieces);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var holder:=Node3D.new();add_child(holder)
@@ -413,7 +401,6 @@ func _install_model_begin(state: Dictionary) -> bool:
 	state.current={"piece":piece,"bundle":bundle,"model":model,"converted":converted,"parts":parts,"root_index":root_index,"physical_parent":physical_parent};state.index=0;return true
 func _install_model_part(state: Dictionary) -> bool:
 	var shared_pool=state.pool
-	var id:=int(state.id)
 	var nodes: Array=state.nodes
 	var bindings: Array=state.bindings
 	var anchors: Dictionary=state.anchors
@@ -440,49 +427,92 @@ func _install_model_part(state: Dictionary) -> bool:
 	if row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
 	if row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
 	if row.has("emitter"):
-		var texture_name:=str(row.emitter.get("texture","")).to_lower()
-		var emitter_bitmaps: Dictionary=bundle.get("emitter_textures",{})
-		var emitter_raster: Dictionary=emitter_bitmaps.get(texture_name,{})
-		var texture: Texture2D
-		if not emitter_raster.is_empty():
-			texture=shared_pool.texture(emitter_raster)
-			if texture==null: failure=shared_pool.failure; holder.free(); return false
-		emitters.append({"node":target,"root":root_index,"part":index,"model":model_index,"properties":row.emitter,"asset":converted,"texture":texture,"texture_absent":emitter_raster.is_empty() and emitter_bitmaps.has(texture_name),"anisotropic_texture":preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter,emitter_raster)})
-	var data: Dictionary=row.mesh
-	var source_facts: Dictionary=MeshProvenance.capture(bundle,row,index,model_index) if not data.is_empty() else {}
-	if not source_facts.is_empty(): provenance.append({"node":target,"facts":source_facts})
-	if data.is_empty() or not data.get("render",false) or data.indices.is_empty(): return true
-	if row.features.has("skin") and not row.has("skin"): failure="Original ASCII skin data requires native decoding: "+str(model.name); holder.free(); return false
-	var geometry=shared_pool.geometry(bundle.sha256,index,data,use_skeleton and not row.has("skin"))
-	if geometry==null: failure=shared_pool.failure; holder.free(); return false
-	var raster: Dictionary={}
-	var texture_name:=primary_raster_name(row)
-	if not texture_name.is_empty():
-		if not bundle.get("textures",{}).has(texture_name): failure="Original actor texture is not prepared: "+texture_name; holder.free(); return false
-		raster=bundle.textures[texture_name]
-	var keyhole:=stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index]==0)
-	var material := _source_material(shared_pool, row, raster, bundle, keyhole)
-	if material==null: failure=shared_pool.failure; holder.free(); return false
-	var mesh:=ShadowMesh.new(); mesh.name="actor_mesh_"+str(id)+"_"+str(bindings.size()); mesh.mesh=geometry; mesh.material_override=material; mesh.visible=float(row.get("alpha",1))>0
-	if actor_alpha!=null and not actor_alpha.enroll(mesh,model_index):
-		failure=actor_alpha.failure;mesh.free();holder.free();return false
-	if actor_alpha!=null:
-		preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool,mesh,row,raster,model_index,state.current.piece,target,model.get("classification_flags"))
-	# Animated meshes are children of one rig holder, unlike static Parts.
-	# Keep physical source identity for per-mesh consumers such as GUI TXI.
-	mesh.set_meta("native_source_part_index",index); mesh.set_meta("native_source_model_index",model_index)
-	mesh.set_meta("native_mesh_source",source_facts)
-	if model_index==0: StockDynamicParts.stamp(shared_pool,mesh,row,raster,model.get("classification_flags"))
-	if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape",geometry.get_meta("native_pick_shape"))
-	mesh.set_meta("native_pick_geometry",geometry.get_meta("native_pick_geometry"))
-	mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_stamp_flexible_mesh(mesh, data, parts)
-	holder.add_child(mesh); meshes.append(mesh); registry.meshes_by_name[str(mesh.name)]=mesh
-	if keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain")==true:Keyhole.bind_terrain_part(mesh)
-	var binding:={"name":str(mesh.name),"objectId":id,"rigNode":target,"rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
-	if row.has("skin"): binding.skin=skin_source(row,model_index,index)
+		var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
+		if emitter_input.is_empty(): holder.free(); return false
+		emitters.append(emitter_input)
+	if not _install_actor_mesh(shared_pool, state.current.piece, row, provenance, model_index, index, target, parts, holder, bindings):
+		holder.free()
+		return false
+	return true
+
+func _actor_emitter(shared_pool, bundle: Dictionary, row: Dictionary, target: int, root_index: int, index: int, model_index: int, converted: Dictionary) -> Dictionary:
+	var input := {"node":target, "root":root_index, "part":index, "model":model_index, "properties":row.emitter, "asset":converted,
+		"texture":null, "texture_absent":false, "anisotropic_texture":false}
+	if bundle.get("alloy_actor_materials", false): return input
+	var texture_name := str(row.emitter.get("texture", "")).to_lower()
+	var emitter_bitmaps: Dictionary = bundle.get("emitter_textures", {})
+	var raster: Dictionary = emitter_bitmaps.get(texture_name, {})
+	if not raster.is_empty():
+		input.texture = shared_pool.texture(raster)
+		if input.texture == null: failure = shared_pool.failure; return {}
+	input.texture_absent = raster.is_empty() and emitter_bitmaps.has(texture_name)
+	input.anisotropic_texture = preload("res://systems/native_render/native_texture_anisotropy.gd").eligible(shared_pool.texture_filter, raster)
+	return input
+
+func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, provenance: Array, model_index: int, index: int,
+		target: int, parts: Array, holder: Node3D, bindings: Array) -> bool:
+	var bundle: Dictionary = piece.bundle
+	var data: Dictionary = row.mesh
+	var source_facts: Dictionary = MeshProvenance.capture(bundle, row, index, model_index) if not data.is_empty() else {}
+	if not source_facts.is_empty():
+		if bundle.get("alloy_actor_materials", false):
+			# Physical source metadata still serves gameplay and resource invalidation.
+			# Absence from a Godot texture cache says nothing about CX availability.
+			source_facts.texture_resolution = "not_available"
+			source_facts.missing_texture = null
+		provenance.append({"node":target, "facts":source_facts})
+	if data.is_empty() or not data.get("render", false) or data.indices.is_empty(): return true
+	var model: Dictionary = bundle.value
+	if row.features.has("skin") and not row.has("skin"):
+		failure = "Original ASCII skin data requires native decoding: " + str(model.name)
+		return false
+	var geometry = shared_pool.geometry(bundle.sha256, index, data, use_skeleton and not row.has("skin"))
+	if geometry == null: failure = shared_pool.failure; return false
+	var native: bool = bundle.get("alloy_actor_materials", false)
+	var mesh: MeshInstance3D = MeshInstance3D.new() if native else ShadowMesh.new()
+	mesh.name = "actor_mesh_" + str(object_id) + "_" + str(bindings.size())
+	mesh.mesh = geometry
+	mesh.visible = float(row.get("alpha", 1)) > 0
+	mesh.set_meta("native_source_part_index", index)
+	mesh.set_meta("native_source_model_index", model_index)
+	mesh.set_meta("native_mesh_source", source_facts)
+	var bind_keyhole := false
+	if native:
+		# EntityRegistry reads visible pick geometry attached to the animated rig.
+		# Keep the same visibility and transforms without a Godot draw or caster.
+		mesh.layers = 0
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		var raster: Dictionary = {}
+		var texture_name := primary_raster_name(row)
+		if not texture_name.is_empty():
+			if not bundle.get("textures", {}).has(texture_name):
+				failure = "Original actor texture is not prepared: " + texture_name
+				mesh.free()
+				return false
+			raster = bundle.textures[texture_name]
+		var keyhole := stock_keyhole_geometry and (stock_keyhole_owned_parts.is_empty() or stock_keyhole_owned_parts[index] == 0)
+		var material := _source_material(shared_pool, row, raster, bundle, keyhole)
+		if material == null: failure = shared_pool.failure; mesh.free(); return false
+		mesh.material_override = material
+		if actor_alpha != null:
+			if not actor_alpha.enroll(mesh, model_index): failure = actor_alpha.failure; mesh.free(); return false
+			preload("res://systems/native_render/native_stock_legacy_actor_material.gd").stamp(shared_pool, mesh, row, raster, model_index, piece, target, model.get("classification_flags"))
+		if model_index == 0: StockDynamicParts.stamp(shared_pool, mesh, row, raster, model.get("classification_flags"))
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_stamp_flexible_mesh(mesh, data, parts)
+		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true
+	if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape", geometry.get_meta("native_pick_shape"))
+	mesh.set_meta("native_pick_geometry", geometry.get_meta("native_pick_geometry"))
+	holder.add_child(mesh)
+	meshes.append(mesh)
+	registry.meshes_by_name[str(mesh.name)] = mesh
+	if bind_keyhole: Keyhole.bind_terrain_part(mesh)
+	var binding := {"name":str(mesh.name), "objectId":object_id, "rigNode":target, "rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
+	if row.has("skin"): binding.skin = skin_source(row, model_index, index)
 	bindings.append(binding)
 	return true
+
 func _source_material(pool, row: Dictionary, raster: Dictionary, bundle: Dictionary, keyhole: bool) -> Material:
 	if row.has("enhanced_material"):
 		return pool.material(row, raster, keyhole, {}, false, bundle.get("enhanced_material_textures", {}))
@@ -653,7 +683,8 @@ func install_step(maximum_units: int=8,budget_us: int=1500) -> Dictionary:
 			"commit":
 				accepted=_activate_install(state)
 				if accepted:
-					if StockGobShadow.prepares(state.pool): StockGobShadow.capture(self,state.pieces,state.pool)
+					if not state.pieces[0].bundle.get("alloy_actor_materials", false) and StockGobShadow.prepares(state.pool):
+						StockGobShadow.capture(self,state.pieces,state.pool)
 					state.holder.queue_free();rigs.set_process(not rigs.idle_suspended);_actor_install={};installation_complete=true
 		units+=1
 		if not accepted:cancel_install();break

@@ -127,7 +127,7 @@ Write-CxResourceBinding 'Db/TexRegistry.Load.cs' '3DE2FC8EDA734254BB04C9099AE5C7
 # Palette lookup is the sole nwmain dependency of SetPalette. Leave
 # decoding, vertical flip, slot clearing, grading and publication with CX.
 Write-CxResourceBinding 'Db/PltPalettes.cs' 'AAEB8E492C6932889E535DF8AD03EE96614A3068213815B1D8B75502EE9AC3BF' ([ordered]@{
-    'private static readonly Handles _handles = new();' = 'internal static readonly int[] SlotHeights = new int[Slots];'
+    'private static readonly Handles _handles = new();' = ''
     'private static bool _loudNoRes;' = ''
     'if (!ResLocate.Ready && !ResLocate.Attach(out why))' = @('    }
 
@@ -138,8 +138,6 @@ Write-CxResourceBinding 'Db/PltPalettes.cs' 'AAEB8E492C6932889E535DF8AD03EE96614
         { why = $"invalid palette size {w}x{h}"; return false; }
         return true;
 ')
-    'Compose(_master, slot, rgba!, w, h);' = 'Compose(_master, slot, rgba!, w, h);
-        SlotHeights[slot] = h;'
     'for (int s = 0; s < Slots; s++) SetPalette(s, Default[s]);' = 'for (int s = 0; s < Slots; s++)
             if (!SetPalette(s, Default[s])) throw new InvalidDataException($"Cannot load palette {Default[s]}.tga.");'
 })

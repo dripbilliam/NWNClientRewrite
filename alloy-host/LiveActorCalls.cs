@@ -33,23 +33,24 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int PartTexture(int generation, long id, int node, byte* name, byte* bitmap, int isPlt)
+    public static int ItemPalette(int generation, long id, byte* bitmap)
     {
         try
         {
-            CurrentArea(generation, id).PartTexture((uint)id, node, Text(name), Text(bitmap), Flag(isPlt));
+            CurrentArea(generation, id).ItemPalette((uint)id, Text(bitmap));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int Dye(int generation, long id, int armour, int c0, int c1, int c2, int c3, int c4,
-                          int c5, int c6, int c7, int c8, int c9)
+    public static int DyeRows(int generation, long id, int* rows, int count)
     {
         try
         {
-            CurrentArea(generation, id).Dye((uint)id, Flag(armour), [c0,c1,c2,c3,c4,c5,c6,c7,c8,c9]);
+            if (rows == null || count != CX.Alloy.Db.PltColors.Layers)
+                throw new InvalidDataException("Expected ten absolute PLT rows.");
+            CurrentArea(generation, id).Dye((uint)id, new ReadOnlySpan<int>(rows, count));
             return 0;
         }
         catch (Exception error) { return Fail(error); }

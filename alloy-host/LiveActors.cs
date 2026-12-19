@@ -52,6 +52,21 @@ internal sealed partial class LiveArea
         };
     }
 
+    // Read only on a diagnostics request. The ordinary pose sample used on
+    // every frame needs no copy of the object's palette.
+    internal ushort[][]? ControlledPaletteRows()
+    {
+        if (!_actors.TryGetValue(ControlledId, out var body) || !body.Posed) return null;
+        var result = new ushort[body.Pieces.Count][];
+        for (int piece = 0; piece < result.Length; ++piece)
+        {
+            var rows = result[piece] = new ushort[PltColors.Layers];
+            for (int layer = 0; layer < rows.Length; ++layer)
+                rows[layer] = PltColors.Row(body.Pieces[piece], layer);
+        }
+        return result;
+    }
+
     internal int ActorParts
     {
         get
@@ -180,37 +195,54 @@ internal sealed partial class LiveArea
         SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
     }
 
-    // The asset worker supplies exact MDL node indices for empty item slots.
-    // Match the source node, since the part tree can also contain grafts.
-    internal static int ItemSlot(DbId obj, int node, string name)
-    {
-        ModelDef model = SceneDb.ObjModel[obj.Index]!;
-        int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
-        for (int p = first; p < end; ++p)
-        {
-            if (SceneDb.PartModel[p] != model || SceneDb.PartNode[p] != node) continue;
-            if (SceneDb.PartMeshDef[p] is { Render: true } mesh &&
-                model.Nodes[node].Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
-                mesh.MaterialName.Length == 0 && mesh.Textures[0].Length == 0 &&
-                SceneDb.PartTexId[p * PartSlots.Slots] == 0)
-                return p * PartSlots.Slots;
-            break;
-        }
-        throw new InvalidDataException($"No empty item texture slot on {model.Name} node {node} ({name}).");
-    }
-
-    internal void PartTexture(uint id, int node, string name, string bitmap, bool isPlt)
+    internal void ItemPalette(uint id, string bitmap)
     {
         Body body = BodyOf(id);
         if (body.Posed || body.Pieces.Count == 0 || body.Dyed || string.IsNullOrWhiteSpace(bitmap))
-            throw new InvalidDataException($"Invalid item texture request for {id}.");
+            throw new InvalidDataException($"Invalid item palette request for {id}.");
         DbId obj = body.Pieces[^1];
-        int slot = ItemSlot(obj, node, name);
-        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt);
-        TexId tex = TexRegistry.Swap(default, bitmap, isPlt ? TexKind.Plt : TexKind.Auto);
-        SceneDb.PartTexId[slot] = (int)tex.Value;
-        RequireBitmap(tex, bitmap, isPlt, slot / PartSlots.Slots);
-        SceneDb.Touch(obj, Dirty.Texture);
+        int eligible = ItemPaletteSlots(obj);
+        if (eligible == 0) return; // Authored-only items need no PLT resource.
+        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt: true);
+        if (ItemPaletteSlots(obj, bitmap) != eligible)
+            throw new InvalidDataException($"Alloy item slots changed during admission of {id}.");
+    }
+
+    // ObjectTex.Replace treats an empty source as a wildcard. Walk CX's own
+    // diffuse slots on this piece only, first to discover demand, then to bind.
+    internal static int ItemPaletteSlots(DbId obj, string? bitmap = null)
+    {
+        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjModel[obj.Index] == null)
+            throw new InvalidDataException("Missing Alloy item model.");
+        int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
+        if (first < 0 || count < 0 || first > SceneDb.MaxParts - count)
+            throw new InvalidDataException("Invalid Alloy item part range.");
+        var slots = new ItemDiffuse(obj, bitmap);
+        return PartSlots.ForEach(obj, 0, grafts: false, ref slots);
+    }
+
+    private readonly struct ItemDiffuse(DbId owner, string? bitmap) : IPartSlots
+    {
+        public int At(int p, int slot)
+        {
+            if (SceneDb.PartObj[p] != owner)
+                throw new InvalidDataException("An Alloy item part has the wrong owner.");
+            int at = p * PartSlots.Slots + slot;
+            if (SceneDb.PartMeshDef[p] is not { Render: true } mesh || mesh.Uv[0].Length == 0 ||
+                mesh.MaterialName.Length != 0 || mesh.Textures[slot].Length != 0 ||
+                SceneDb.PartMtrOverride[p] || SceneDb.PartMtr[p] != null || SceneDb.PartTexId[at] != 0)
+                return 0;
+            if (bitmap == null) return 1;
+            TexId tex = TexRegistry.Swap(default, bitmap, TexKind.Plt);
+            SceneDb.PartTexId[at] = (int)tex.Value;
+            RequireBitmap(tex, bitmap, true, p);
+            return 1;
+        }
+
+        public void Done(DbId obj, int changed)
+        {
+            if (changed != 0 && bitmap != null) SceneDb.Touch(obj, Dirty.Texture);
+        }
     }
 
     private static void RequireBitmap(TexId tex, string bitmap, bool isPlt, int p)
@@ -247,13 +279,25 @@ internal sealed partial class LiveArea
             throw new InvalidDataException($"No Alloy mesh accepted diffuse override {bitmap}.");
     }
 
-    internal void Dye(uint id, bool armour, int[] colours)
+    internal void Dye(uint id, ReadOnlySpan<int> rows)
     {
         Body body = BodyOf(id);
-        if (body.Posed || body.Pieces.Count == 0 || body.Dyed)
-            throw new InvalidDataException($"Missing or duplicate dye target on actor {id}.");
-        InstalledPalettes.Apply(body.Pieces[^1], colours, armour);
+        if (body.Posed || body.Pieces.Count == 0)
+            throw new InvalidDataException($"Missing dye target on actor {id}.");
+        SetDyeRows(body.Pieces[^1], rows);
         body.Dyed = true;
+    }
+
+    internal static void SetDyeRows(DbId obj, ReadOnlySpan<int> rows)
+    {
+        if (!SceneDb.Objects.Valid(obj) || rows.Length != PltColors.Layers)
+            throw new InvalidDataException("An active object and ten PLT rows are required.");
+        // Validate the entire set before CX writes any row. Accept the full
+        // master texture range, including authored rows in the padded region.
+        foreach (int row in rows)
+            if ((uint)row >= PltPalettes.Height)
+                throw new InvalidDataException($"PLT row {row} is outside the master palette.");
+        PltColors.SetRows(obj, rows);
     }
 
     // Absolute wearer channels. CX propagates a colour shift to grafts, while

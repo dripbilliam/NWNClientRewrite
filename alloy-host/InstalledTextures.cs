@@ -40,8 +40,8 @@ internal static unsafe partial class TexRegistry
         while (!TexturesReady()) Thread.Sleep(1);
         _log?.Info(PltPalettes.Note());
         if (InstalledPlts == 0) return count;
-        // Fixed dye indices are for the standalone preview only.
-        InstalledPalettes.Apply(scene.ObjectId, [5, 11, 44, 46, 55, 56, 90, 91, 110, 111], false);
+        // Authored master-palette rows for the standalone preview only.
+        PltColors.SetRows(scene.ObjectId, [5, 267, 556, 814, 1079, 1080, 1370, 1371, 1646, 1647]);
         foreach (TexId id in InstalledNames.Values)
         {
             if (KindOf(id) != TexKind.Plt) continue;

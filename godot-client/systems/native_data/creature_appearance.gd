@@ -5,6 +5,10 @@ extends RefCounted
 const BODY=["ArmorPart_RFoot","BodyPart_LFoot","BodyPart_RShin","BodyPart_LShin","BodyPart_LThigh","BodyPart_RThigh","BodyPart_Pelvis","BodyPart_Torso","BodyPart_Belt","BodyPart_Neck","BodyPart_RFArm","BodyPart_LFArm","BodyPart_RBicep","BodyPart_LBicep","BodyPart_RShoul","BodyPart_LShoul","BodyPart_RHand","BodyPart_LHand","BodyPart_Robe"]
 const MATERIALS=["Leather1","Leather2","Cloth1","Cloth2","Metal1","Metal2"]
 const CHANNELS=[6,7,4,5,2,3]
+# A world PLT scheme selects a row in the seven-bank master image.
+# Each bank reserves 256 rows, even when its TGA fills fewer rows.
+const WORLD_BANKS = [0,1,2,3,4,4,5,5,6,6]
+const WORN_BANKS = [0,1,2,2,4,4,5,5,6,6]
 var failure:=""
 var warnings: Array=[]
 func row(tables: Dictionary, name: String, index: int) -> Dictionary:
@@ -30,7 +34,7 @@ func appearance(object: Dictionary) -> Dictionary:
 func number(value: Variant, fallback: float=1.0) -> float:
 	var text:=str(value)
 	return float(text) if text.is_valid_float() and is_finite(float(text)) else fallback
-func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, tables: Dictionary, colors: Array) -> void:
+func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, tables: Dictionary, colors: Array, palette_field: String) -> void:
 	for pair in [["fieldAA4","tailmodel","tail",253],["fieldAA8","wingmodel","wings",252]]:
 		var id:=int(a.get(pair[0],0))
 		if id==0: continue
@@ -38,19 +42,28 @@ func append_tail_wings(result: Dictionary, a: Dictionary, original: Dictionary, 
 		if original_part.is_empty(): warnings.append("Original "+pair[1]+" row is unavailable: "+str(id)); continue
 		var name:=str(original_part.get("MODEL","")).to_lower().left(16)
 		if name in ["","****"]: continue
-		result.attachments.append({"model":name,"node":pair[2],"optional_appearance_anchor":true,"nativeVisualScope":pair[3],"paletteColors":colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
-func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> Dictionary:
+		result.attachments.append({"model":name,"node":pair[2],"optional_appearance_anchor":true,"nativeVisualScope":pair[3],palette_field:colors.duplicate(),"scale":number(original.get("WING_TAIL_SCALE","1")),"pltCandidates":[name]})
+func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true, master_rows: bool=false) -> Dictionary:
 	failure=""; warnings=[]
 	var data:=appearance(object)
 	if data.is_empty(): failure="Raw creature appearance is unavailable"; return {}
 	var original:=row(tables,"appearance",int(data.Appearance_Type)); var race:=str(original.get("RACE","")).to_lower()
 	if original.is_empty() or race.is_empty() or race=="****": failure="Original creature appearance row is unavailable"; return {}
-	var colors: Array=[]
-	for name in ["Skin","Hair","Metal1","Metal2","Cloth1","Cloth2","Leather1","Leather2","Tattoo1","Tattoo2"]: colors.append(int(data.get("Color_"+name,0)))
-	var result:={"model":race,"parts":[],"paletteColors":colors,"sourceIndex":int(object.id),"attachments":[]}
+	var palette_field := "plt_rows" if master_rows else "paletteColors"
+	var colors: Array[int] = []
+	var worn: Array[int] = []
+	for name in ["Skin","Hair","Metal1","Metal2","Cloth1","Cloth2","Leather1","Leather2","Tattoo1","Tattoo2"]:
+		var layer := colors.size()
+		var value := int(data.get("Color_"+name,0))
+		if master_rows and (value < 0 or value > 255):
+			failure = "Invalid creature palette index for " + name
+			return {}
+		colors.append(WORLD_BANKS[layer] * 256 + value if master_rows else value)
+		worn.append(WORN_BANKS[layer] * 256 + value if master_rows else value)
+	var result:={"model":race,"parts":[],palette_field:colors,"sourceIndex":int(object.id),"attachments":[]}
 	var a: Dictionary=object.appearance
 	if str(original.get("MODELTYPE",""))!="P":
-		append_tail_wings(result,a,original,tables,colors)
+		append_tail_wings(result,a,original,tables,colors,palette_field)
 		return result
 	var gender:=str(row(tables,"gender",int(data.Gender)).get("GENDER","")).to_lower()
 	if gender.is_empty() or gender=="****" or row(tables,"racialtypes",int(data.Race)).is_empty(): failure="Original creature race/gender rules are unavailable"; return {}
@@ -62,7 +75,7 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> D
 		var head_palettes: Array=[]
 		for name in [result.model+suffix,result.fallbackModel+suffix,"p"+gender+"h"+str(data.Phenotype)+suffix,"p"+gender+"h"+pheno+suffix]:
 			if not head_palettes.has(name): head_palettes.append(name)
-		result.parts.append({"model":result.model+suffix,"fallbackModel":result.fallbackModel+suffix,"pltCandidates":head_palettes,"node":"head_g","nativeVisualScope":254,"paletteColors":colors.duplicate()})
+		result.parts.append({"model":result.model+suffix,"fallbackModel":result.fallbackModel+suffix,"pltCandidates":head_palettes,"node":"head_g","nativeVisualScope":254,palette_field:colors.duplicate()})
 	var armor: Dictionary=equipped(object,2).get("item",{}); var robe:=int(data.get("BodyPart_Robe",0))
 	# CreateBodyParts applies appearance.2da ENVMAP to the modular body before loading its parts.
 	var body_environment:=str(original.get("ENVMAP","")).strip_edges().to_lower().left(16)
@@ -77,13 +90,19 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> D
 		if id==0: continue
 		var capart:=row(tables,"capart",index); var name:=str(capart.get("MDLNAME","")); var anchor:=str(capart.get("NODENAME",""))
 		if name in ["","****"] or anchor in ["","****"]: failure="Original CAPart model/anchor is unavailable: "+str(index); return {}
-		var suffix:="_"+name.to_lower()+str(id).pad_zeros(3); var palette:=colors.duplicate()
+		var suffix:="_"+name.to_lower()+str(id).pad_zeros(3); var palette:=worn.duplicate()
 		var per_part: Array=armor.get("partColors",[])
 		if index<per_part.size() and per_part[index] is Array:
 			for channel in mini(CHANNELS.size(),per_part[index].size()):
 				var value:=int(per_part[index][channel])
-				if value!=255: palette[CHANNELS[channel]]=value
-		var part:={"model":(str(result.model)+suffix).left(16),"fallbackModel":(str(result.fallbackModel)+suffix).left(16),"pltCandidates":candidates(result.model,result.fallbackModel,gender,pheno,suffix),"node":null if index==18 else anchor,"partIndex":index,"paletteColors":palette,"metalPalette":"pal_armor01"}
+				if value == 255: continue # Only part overrides reserve 255 for inheritance.
+				if master_rows and (value < 0 or value > 255):
+					failure = "Invalid body part palette index"
+					return {}
+				var layer: int = CHANNELS[channel]
+				palette[layer] = WORN_BANKS[layer] * 256 + value if master_rows else value
+		var part:={"model":(str(result.model)+suffix).left(16),"fallbackModel":(str(result.fallbackModel)+suffix).left(16),"pltCandidates":candidates(result.model,result.fallbackModel,gender,pheno,suffix),"node":null if index==18 else anchor,"partIndex":index,palette_field:palette}
+		if not master_rows: part.metalPalette = "pal_armor01"
 		if index==18: part.nativeVisualScope=18
 		if body_environment not in ["","****","null"]:
 			part.reflectionAlpha=true
@@ -95,18 +114,26 @@ func plan(object: Dictionary, tables: Dictionary, render_cloaks: bool=true) -> D
 	if cloak_model>0:
 		var cloak_suffix:="_cloak_"+str(cloak_model).pad_zeros(3)
 		var cloak_texture:=int(cloak_row.get("TEXTURE",0))
-		var cloak_palette:=colors.duplicate()
+		var cloak_palette:=worn.duplicate()
 		var item_colors: Array=cloak.get("colors",[])
 		if item_colors.size()==6:
-			for channel in MATERIALS.size(): cloak_palette[CHANNELS[channel]]=int(item_colors[channel])
+			for channel in MATERIALS.size():
+				var layer: int = CHANNELS[channel]
+				var value := int(item_colors[channel])
+				if master_rows and (value < 0 or value > 255):
+					failure = "Invalid cloak palette index"
+					return {}
+				cloak_palette[layer] = WORN_BANKS[layer] * 256 + value if master_rows else value
 		# Stock passes DEFAULT when ENVMAP is missing. The literal NULL clears it.
 		var environment_map:=str(cloak_row.get("ENVMAP","default")).strip_edges().to_lower().left(16)
 		if environment_map in ["","****"]: environment_map="default"
 		var hidden_scopes: Array[int]=[]
 		for rule in [["HIDESHOR",14],["HIDESHOL",15],["HIDEWING",252],["HIDETAIL",253]]:
 			if int(number(cloak_row.get(rule[0],"0"),0))!=0: hidden_scopes.append(rule[1])
-		result.attachments.append({"model":(str(result.model)+cloak_suffix).left(16),"fallbackModel":(str(result.fallbackModel)+cloak_suffix).left(16),"node":"","nativeVisualScope":243,"paletteColors":cloak_palette,"metalPalette":"pal_armor01","reflectionAlpha":environment_map!="null","reflectionMap":environment_map,"pltCandidates":["cloak_"+str(cloak_texture).pad_zeros(3)] if cloak_texture>0 else [],"hiddenScopes":hidden_scopes})
-	append_tail_wings(result,a,original,tables,colors)
+		var cloak_piece := {"model":(str(result.model)+cloak_suffix).left(16),"fallbackModel":(str(result.fallbackModel)+cloak_suffix).left(16),"node":"","nativeVisualScope":243,palette_field:cloak_palette,"reflectionAlpha":environment_map!="null","reflectionMap":environment_map,"pltCandidates":["cloak_"+str(cloak_texture).pad_zeros(3)] if cloak_texture>0 else [],"hiddenScopes":hidden_scopes}
+		if not master_rows: cloak_piece.metalPalette = "pal_armor01"
+		result.attachments.append(cloak_piece)
+	append_tail_wings(result,a,original,tables,colors,palette_field)
 	return result
 func candidates(primary: String, fallback: String, gender: String, pheno: String, suffix: String) -> Array:
 	var output: Array=[]

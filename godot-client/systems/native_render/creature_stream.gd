@@ -268,8 +268,15 @@ static func pose(object: Dictionary) -> Dictionary:
 func row(name: String,index: int) -> Dictionary:
 	var rows: Array=tables.get(name,{}).get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
+func _alloy_actor_materials() -> bool:
+	return not capture_preview_model_ticket and is_instance_valid(admission_parent) \
+		and admission_parent.get_meta(&"alloy_world_output", false) == true
+
 func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,equipment_slot: int=0,owner_id: int=-1) -> Array:
-	var parser:=Items.new(); var plan:=parser.plan(item,tables)
+	# Ground items have their own admission path. Only equipment attached
+	# to a live creature goes to the CX actor's part tree here.
+	var native_materials := not anchor.is_empty() and _alloy_actor_materials()
+	var parser:=Items.new(); var plan:=parser.plan(item,tables,native_materials)
 	if plan.is_empty(): object_failed(owner_id,parser.failure); return []
 	var selected:=parser.select(plan,catalog)
 	if not parser.failure.is_empty(): object_failed(owner_id,parser.failure); return []
@@ -292,7 +299,9 @@ func item_descriptors(item: Dictionary,anchor: String="",scale_value: float=1.0,
 			piece.equipmentVisual={"baseItem":int(item.baseItem),"modelType":int(original.get("ModelType","0"))&255,"itemClass":str(original.get("ItemClass","")).left(10),"itemFlag2a8":int(item.get("field2a8",0))&255}
 			if plan.modelType==2:piece.nativeCompoundFallback=selection.fallback
 		if not anchor.is_empty(): piece.attachment="pq"
-		if plan.palette!=null: piece.paletteColors=plan.palette
+		if native_materials:
+			if plan.plt_rows != null: piece.plt_rows = plan.plt_rows
+		elif plan.palette!=null: piece.paletteColors=plan.palette
 		if plan.modelType==1 and catalog.has_resource(selection.name,6): piece.itemPalette=selection.name
 		output.append(piece)
 	return output
@@ -315,14 +324,17 @@ func _plan_object(object: Dictionary) -> void:
 	var placement:=pose(object)
 	if placement.is_empty(): return # Equipped/non-world item registry rows.
 	var pieces: Array=[]; var maps: Dictionary={}; var kind:=int(object.objectType)
+	var native_materials := kind == 5 and _alloy_actor_materials()
 	var cloak_hidden_scopes: Array=[]
 	if kind==5:
 		stats.planned_creatures+=1
 		var render_cloaks: bool=not render_cloaks_query.is_valid() or render_cloaks_query.call()
-		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks)
+		var planner:=Appearance.new(); var plan:=planner.plan(object,tables,render_cloaks,native_materials)
 		if plan.is_empty(): object_failed(int(object.id),planner.failure); return
 		for warning in planner.warnings: stats.warnings.append({"id":object.id,"reason":warning})
-		pieces.append({"model":plan.model,"fallbackModel":plan.get("fallbackModel",""),"anchor":"","follow":true})
+		var root_piece := {"model":plan.model,"fallbackModel":plan.get("fallbackModel",""),"anchor":"","follow":true}
+		if native_materials: root_piece.plt_rows = plan.plt_rows
+		pieces.append(root_piece)
 		for part in plan.parts:
 			var piece: Dictionary=part.duplicate(); piece.anchor=part.get("node","") if part.get("node")!=null else ""; piece.follow=int(part.get("partIndex",-1))==18
 			pieces.append(piece)
@@ -372,21 +384,40 @@ func _plan_object(object: Dictionary) -> void:
 				continue
 			object_failed(int(object.id),"Original actor model and fallback are absent",str(piece.model))
 			return
-		var options:={"plt_candidates":piece.get("pltCandidates",[]),"relevant_tracks":true}
-		if piece.has("paletteColors"): options.palette_colors=piece.paletteColors
-		if piece.has("itemPalette"): options.item_plt=piece.itemPalette
-		if piece.has("metalPalette"): options.metal_palette=piece.metalPalette
-		if piece.get("reflectionAlpha",false):
-			options.reflection_alpha=true
-			options.reflection_map=piece.reflectionMap
-		if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
-			options.garment_material_txi=true
-		if (kind==5 or piece.get("stock_simple_ground_shadow",false) or piece.get("nativeGroundCompound",false)) and StockGobShadow.prepares(pool):
-			options.stock_dynamic_shadow_topology=true
-			if StockAppendTree.uses_ascii_bow_shadow(piece):
-				# Invalidate the prepared and named bundle keys as well as the decoded model.
-				options.stock_bow_shadow_source_revision=1
-		if kind==5 and HeldReflection.request(pool,piece):options[HeldReflection.SOURCE]=true
+		var options: Dictionary
+		if native_materials:
+			# Original model selection belongs to this appearance, independent
+			# of any mesh, texture or palette prepared for a Godot preview.
+			piece.model = name
+			piece.bitmap = ""
+			piece.is_plt = false
+			for candidate: String in piece.get("pltCandidates", []):
+				if not catalog.has_resource(candidate, 6): continue
+				# Worn body and cloak replacement may use an ordinary image
+				# with the same name. The catalog chooses its actual format.
+				var worn: bool = piece.has("partIndex") or int(piece.get("nativeVisualScope",-1)) == 243
+				piece.bitmap = candidate
+				piece.is_plt = not worn or catalog.raster_type(candidate) == 0
+				break
+			# No dye, texture or material state contributes to the gameplay
+			# model cache. Different wearers can share one decoded skeleton.
+			options = {"relevant_tracks":true, "alloy_actor_materials":true}
+		else:
+			options = {"plt_candidates":piece.get("pltCandidates",[]),"relevant_tracks":true}
+			if piece.has("paletteColors"): options.palette_colors=piece.paletteColors
+			if piece.has("itemPalette"): options.item_plt=piece.itemPalette
+			if piece.has("metalPalette"): options.metal_palette=piece.metalPalette
+			if piece.get("reflectionAlpha",false):
+				options.reflection_alpha=true
+				options.reflection_map=piece.reflectionMap
+			if kind==5 and (int(piece.get("nativeVisualScope",-1))==243 or int(piece.get("partIndex",-1))==18):
+				options.garment_material_txi=true
+			if (kind==5 or piece.get("stock_simple_ground_shadow",false) or piece.get("nativeGroundCompound",false)) and StockGobShadow.prepares(pool):
+				options.stock_dynamic_shadow_topology=true
+				if StockAppendTree.uses_ascii_bow_shadow(piece):
+					# Invalidate the prepared and named bundle keys as well as the decoded model.
+					options.stock_bow_shadow_source_revision=1
+			if kind==5 and HeldReflection.request(pool,piece):options[HeldReflection.SOURCE]=true
 		var key:=JSON.stringify([name,options]); piece.key=key
 		piece.source_model=name; piece.source_options=options
 		if covered_by_cloak: piece.covered_by_cloak=true
@@ -394,7 +425,7 @@ func _plan_object(object: Dictionary) -> void:
 		resolved_pieces.append(piece)
 	if capture_preview_model_ticket:
 		preview_appearance_recipe = PreviewRigHandoff.recipe(resolved_pieces)
-	elif kind==5 and int(object.id)==controlled_priority and is_instance_valid(admission_parent) and publication_current(controlled_priority) and catalog.has_meta(PreviewRigHandoff.META):
+	elif not native_materials and kind==5 and int(object.id)==controlled_priority and is_instance_valid(admission_parent) and publication_current(controlled_priority) and catalog.has_meta(PreviewRigHandoff.META):
 		var lease := PreviewRigHandoff.claim(catalog,PreviewRigHandoff.recipe(resolved_pieces))
 		var by_request: Dictionary = lease.get("tickets",{})
 		for piece in resolved_pieces:
@@ -533,19 +564,12 @@ func _profile_process(_delta: float) -> void:
 			var piece: Dictionary=source.duplicate(); piece.bundle=bundles[source.key]; pieces.append(piece)
 		# Ground items and creatures both admit the renderer's selection channels.
 		var actor:=Actor.new();actor.actor_alpha_enabled=true; actor.use_skeleton=use_skeleton; actor.position=plan.position; actor.rotation.y=plan.rotation
-		if int(plan.kind) == 5 and is_instance_valid(admission_parent) and is_inside_tree() and is_instance_valid(get_tree().get("_alloy_renderer")):
-			# Keep the asset worker's actual material selection in attachment
-			# order, including identical MDLs bound to different hands.
+		if int(plan.kind) == 5 and _alloy_actor_materials():
 			for piece: Dictionary in plan.pieces:
-				var bundle: Dictionary = bundles[piece.key]
-				if not bundle.get("actor_bitmap") is String or not bundle.get("actor_plt") is bool or not bundle.get("actor_item_slots") is Array:
-					object_failed(int(plan.id), "Missing resolved actor material", str(model_specs[piece.key].name))
+				if bundles[piece.key].get("alloy_actor_materials", false) != true:
+					object_failed(int(plan.id), "Unexpected Godot material bundle", piece.model)
 					actor.free()
 					return
-				piece.model = model_specs[piece.key].name
-				piece.bitmap = bundle.actor_bitmap
-				piece.is_plt = bundle.actor_plt
-				piece.item_slots = bundle.actor_item_slots
 			actor.set_meta(MODEL_PLAN_META, plan.pieces)
 		if is_instance_valid(admission_parent): actor.hide(); admission_parent.add_child(actor)
 		else: add_child(actor)

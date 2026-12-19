@@ -33,6 +33,7 @@ public static unsafe partial class LiveClient
             {
                 var log = new ExtenderLog();
                 TexRegistry.Attach(log);
+                PltColors.Attach(log);
                 MtrFeed.Attach(log);
                 MtrFeed.WarmOne("auditmat");
                 var material = MtrDef.Resolve("auditmat");
