@@ -14,6 +14,7 @@ public static unsafe partial class LiveClient
     private static void RegisterObjectFactory(FrameRegistry frames, ExtenderLog log)
     {
         Facade.Log = log;
+        SeamService.RegisterSkinnedMeshQuery();
         SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;
         var registry = new SeamRegistry();
         ISeamProvider[] providers = [new ObjectFns(), new ObjectSlots(), new SceneProvider(), new StringSlots()];

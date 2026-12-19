@@ -187,6 +187,26 @@ Previously explicitly authorized exceptions retain only their originally approve
 
 They do not establish permission for any additional modifications.
 
+The user subsequently approved the following 17 standalone access and startup changes after reviewing their dependencies. Apply them on the separate CX branch or in NWNAnalog's approved layout initializer. Keep the original executable startup, algorithms, shaders and pinned checkout intact. These approvals supersede the corresponding requests for permission in the historical inventory evidence.
+
+1. Bind the object and part layouts from CX's pinned build table for CX-owned objects.
+2. Share the existing skinned-mesh query registration with standalone startup.
+3. Give the CX emitter service the standalone simulation clock and teardown.
+4. Bind real actor and callback layouts for the original object factory and slot 11.
+5. Use the CX scene layout, constructor, geometry, focus, animation and destruction.
+6. Share native renderer pass registration with standalone startup.
+7. Start CasterPass for CX arena-owned triangle batches only, without original executable primitive hooks.
+8. Deliver area load, success and failure to the original LightmapBake lifecycle.
+9. Bind the session texture catalog and actual missing-resource results to TexRegistry.
+10. Feed the tileset's GENERAL.EnvMap CResRef to AlloyEnvMap's own selection and adoption path.
+11. Release AlloyEnvMap's held texture at session disconnect.
+12. Supply real scene, camera, directed and follow state to stock camera obstruction and keyhole handling.
+13. Supply viewport, screen and GUI scale to SeamFrame.Latch.
+14. Admit and remove native triggers using live IDs, geometry and payload.
+15. Expose native trigger state and colour setters for the same IDs.
+16. Supply area reset, tileset, placement and weather state to CX's weather service.
+17. Deliver real actor contacts to CX's footfall service using its clock, cover and body state.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

@@ -53,6 +53,71 @@ public static unsafe partial class EngineLayout
         ParticleInhDecay = Member("inhDecay", sizeof(float));
         RequireParticleLayout();
 
+        // The seam allocates real Gob and Part shells. Bind every embedded
+        // list and lerp before enabling that allocation. Offset zero is the vptr.
+        record = "LerpFloat";
+        LerpFloatSizeof = Value("sizeof");
+        if (LerpFloatSizeof != 0x40 || Value("declared") != 0)
+            throw new InvalidDataException("Unexpected CX visual transform layout.");
+        occupied = new bool[LerpFloatSizeof];
+        LerpDeclared = Value("declared");
+        LerpValue = Member("value", sizeof(float));
+        LerpFrom = Member("from", sizeof(float));
+
+        record = "Part";
+        PartGetWorldSlot = Value("vtbl.GetWorld");
+        record = "Gob";
+        SeamGobSizeof = Value("seamSizeof");
+        if (SeamGobSizeof != 0x4c0 || PartGetWorldSlot != 3 * sizeof(nint))
+            throw new InvalidDataException("Unexpected CX object or part layout.");
+        occupied = new bool[SeamGobSizeof];
+        Array.Fill(occupied, true, 0, sizeof(nint));
+        GobSafePointers = Member("safePointers", sizeof(CX.Engine.ExoArrayRec));
+        SeamGobForceAnim = Member("seamForceAnim", sizeof(byte));
+        GobInView = Member("inView", sizeof(byte));
+        GobPropagateHilite = Member("propagateHilite", sizeof(byte));
+        SeamGobAnimEnabled = Member("seamAnimEnabled", sizeof(byte));
+        SeamGobName = Member("seamName", 0x40);
+        GobNode = Member("node", sizeof(nint));
+        GobScene = Member("scene", sizeof(nint));
+        GobPartTree = Member("partTree", sizeof(nint));
+        GobPosition = Member("position", sizeof(Vector3));
+        GobRot = Member("rot", sizeof(CX.Engine.Quat));
+        GobAnimRuns = Member("animRuns", sizeof(nint));
+        GobAnimRunCount = Member("animRunCount", sizeof(int));
+        SeamGobShadows = Member("seamShadows", sizeof(short));
+        GobColourMul = Member("colourMul", sizeof(short));
+        GobSelfIllum = Member("selfIllum", sizeof(short));
+        GobColour = Member("colour", sizeof(Vector3));
+        GobAlpha = Member("alpha", sizeof(float));
+        GobFadeAlpha = Member("fadeAlpha", sizeof(float));
+        GobEmissive = Member("emissive", sizeof(Vector3));
+        GobBoundsMin = Member("boundsMin", sizeof(Vector3));
+        GobBoundsMax = Member("boundsMax", sizeof(Vector3));
+        GobRadius = Member("radius", sizeof(float));
+        GobCentre = Member("centre", sizeof(Vector3));
+        SeamGobPersonalSpace = Member("seamPersonalSpace", sizeof(byte));
+        GobWindSource = Member("windSource", sizeof(byte));
+        GobWindStrength = Member("windStrength", sizeof(float));
+        GobTileData = Member("tileData", sizeof(nint));
+        GobLookAt = Member("lookAt", sizeof(nint));
+        GobSyncHier = Member("syncHier", sizeof(byte));
+        GobScaleLerp = Member("scaleLerp", 10 * LerpFloatSizeof);
+        GobLodLevel = Member("lodLevel", sizeof(int));
+        GobLodNear = Member("lodNear", sizeof(float));
+        GobLodFar = Member("lodFar", sizeof(float));
+        GobAttach = Member("attach", sizeof(nint));
+        GobCallbacks = Member("callbacks", sizeof(CX.Engine.ExoArrayRec));
+        GobExternalData = Member("externalData", sizeof(nint));
+        GobExternalType = Member("externalType", sizeof(int));
+        GobScaleBase = Member("scaleBase", sizeof(float));
+        SeamGobScaleChannel = Member("seamScaleChannel", 2 * sizeof(float));
+        SeamGobAttachList = Member("seamAttachList", sizeof(CX.Engine.ExoArrayRec));
+        SeamGobTriMeshArea = Member("seamTriMeshArea", sizeof(float));
+        GobDeleteSlot = Value("vtbl.Delete");
+        GobPlayAnimationSlot = Value("vtbl.PlayAnimation");
+        GobSetColorShiftingSlot = Value("vtbl.SetColorShifting");
+
         record = "(abi)";
         occupied = new bool[2 * sizeof(nint)];
         ListItems = Member("list.items", sizeof(nint));

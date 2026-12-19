@@ -12,11 +12,8 @@ internal static unsafe partial class EmitterSim
     {
         if (_hostThread != 0 && _hostThread != Environment.CurrentManagedThreadId)
             throw new InvalidOperationException("Alloy particles must run on the scene thread.");
-        if (Armed || _dt != null)
-            throw new InvalidOperationException("The Alloy emitter clock is already bound.");
     }
 
-    private static readonly float[] HostDelta = GC.AllocateArray<float>(1, pinned: true);
     private static int _liveBefore, _particlesBefore, _lostBefore;
 
     // DbDrawView owns the simulation. Bind the client's clock for its whole
@@ -33,29 +30,20 @@ internal static unsafe partial class EmitterSim
             _hostThread = Environment.CurrentManagedThreadId;
             _hostScene = scene;
             _hostMissingBase = AlloyRenderer.HostMissingParticleTextures;
-            _log = AlloyRenderer._log;
         }
 
         // Upstream counters accumulate across views and diagnostics periods.
         _liveBefore = _emitters;
         _particlesBefore = _particles;
         _lostBefore = _capLost;
-        HostDelta[0] = delta;
-        fixed (float* clock = HostDelta) _dt = clock;
-        Armed = true;
+        BeginStandaloneStep(AlloyRenderer._log!, delta);
     }
 
     internal static void EndHostStep()
     {
         if (_hostThread != Environment.CurrentManagedThreadId || _hostScene.IsNull)
             throw new InvalidOperationException("Only the active scene thread can release the Alloy emitter clock.");
-        bool bound;
-        fixed (float* clock = HostDelta) bound = Armed && _dt == clock;
-        Armed = false;
-        _dt = null;
-        HostDelta[0] = 0f;
-        if (!bound)
-            throw new InvalidOperationException("The Alloy emitter clock was missing or changed during the world pass.");
+        EndStandaloneStep();
         _hostLive = _emitters - _liveBefore;
         _hostParticles = _particles - _particlesBefore;
         _hostLost += _capLost - _lostBefore;
@@ -66,12 +54,11 @@ internal static unsafe partial class EmitterSim
         CheckHostOwner();
         if (_hostScene.IsNull) return;
         // Drops particle pointers and atlas references before object retirement.
-        Reset();
+        ReleaseStandalone();
         if (_tabN != 0 || _tables.OrderN != 0 || cxrs_emitter_pool_tab_n(_emitterPool) != 0)
             throw new InvalidOperationException("Alloy retained simulation slots after particle reset.");
         _hostScene = default;
         _hostThread = _hostLive = _hostParticles = _hostLost = 0;
-        _log = null;
     }
 
     internal static void CheckBrazier()
@@ -82,6 +69,10 @@ internal static unsafe partial class EmitterSim
             AlloyRenderer.HostMissingParticleTextures != _hostMissingBase)
             throw new InvalidOperationException("Brazier particles failed: " + evidence);
     }
+
+    internal static bool ChunkQueueIdle => _chunks.PendingDestroy.Count == 0 &&
+        !_chunks.Flushing && _chunks.DeferDepth == 0;
+    internal static (int Spawned, int Refused) ChunkCounts => (_chunkSpawned, _chunkRefused);
 
     internal static object HostStats
     {

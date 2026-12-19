@@ -33,6 +33,10 @@ internal sealed partial class LiveArea
     {
         internal readonly DbId Owner = owner;
         internal readonly long Over = ModelCache.OverReleases;
+        internal readonly long Parts = PartShell.Alive;
+        internal readonly (int Spawned, int Refused) Counts = EmitterSim.ChunkCounts;
+        internal readonly long Missing = ObjectFns.MissingModels;
+        internal readonly long Unreadable = ObjectFns.UnreadableModels;
         internal bool Rejected;
         internal readonly int Refusals = DbInputs.ChunkSpawnsRefused;
         internal readonly long BridgeRefusals = SeamBridge.Refused;
@@ -62,13 +66,13 @@ internal sealed partial class LiveArea
             CheckChunkRelease(log, false);
             return;
         }
-        if (step is not (0 or 1) || !_props.TryGetValue(id, out var owner) ||
+        if (step is not (0 or 1 or 3 or 4) || !_props.TryGetValue(id, out var owner) ||
             !SceneDb.Objects.Valid(owner) || SceneDb.ObjModel[owner.Index]?.Name != "plc_a08" ||
             (step == 0 ? _chunkSample != null : _chunkSample?.Owner != owner))
             throw new InvalidOperationException("Expected the original installed chest.");
         if (step == 0) _chunkSample = new(owner);
         var sample = _chunkSample!;
-        string clip = step == 0 ? "close" : "die";
+        string clip = step is 0 or 3 ? "close" : "die";
         if (DbAnim.CurrentAnimation(owner) != clip)
             throw new InvalidDataException($"Expected CX {clip}, got {DbAnim.CurrentAnimation(owner)}.");
         PrepareProps();
@@ -96,7 +100,16 @@ internal sealed partial class LiveArea
                 throw new InvalidOperationException("The offscreen CX emitter step failed.");
             FrameRegistry.Global.Run(FramePhase.PostPresent);
         }
-        for (int tick = 0; tick < (step == 0 ? 1 : 4); tick++) Advance();
+        for (int tick = 0; tick < (step is 0 or 3 ? 1 : 4); tick++) Advance();
+        if (step == 3)
+        {
+            if (sample.Objects.Count != 6 || sample.Objects.Any(x =>
+                !SceneDb.Objects.Valid(x.Id) || !SceneDb.ObjScene[x.Id.Index].IsNull))
+                throw new InvalidDataException("The chest lost its detached pool between bursts.");
+            return;
+        }
+        float scale = step == 4 ? 1.25f : 1.5f;
+        int admitted = 0;
         for (int i = 0; i < SceneDb.Objects.High; ++i)
         {
             if (!SceneDb.Objects.LiveAt(i) || SceneDb.ObjModel[i] is not { } model ||
@@ -105,20 +118,38 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("Unexpected chunk or missing CX model reference.");
             var child = SceneDb.Objects.IdAt(i);
             if (SceneDb.ObjScene[i] != Scene || DbScene.Members(Scene).IndexOf(child) < 0 ||
-                SceneDb.ObjScale[owner.Index] != 1.5f || SceneDb.ObjScale[i] != SceneDb.ObjScale[owner.Index] ||
-                SceneDb.ObjSeamScaleMode[i] != 0 || Facade.ObjectShell(child) == 0)
+                SceneDb.ObjScale[owner.Index] != scale || SceneDb.ObjScale[i] != SceneDb.ObjScale[owner.Index] ||
+                SceneDb.ObjSeamScaleMode[i] != 0 || Facade.ObjectShell(child) == 0 ||
+                SceneDb.ObjPartCount[i] <= 0 || new CX.Engine.Gob(Facade.ObjectShell(child)).PartTree.Ptr == 0)
                 throw new InvalidDataException($"Unexpected chunk admission {model.Name}, scale={SceneDb.ObjScale[i]}, owner={SceneDb.ObjScale[owner.Index]}.");
-            sample.Objects.Add((child, model));
+            var gob = new CX.Engine.Gob(Facade.ObjectShell(child));
+            if (gob.ScaleChannels[0] != scale || gob.ScaleChannels[1] != 1f || gob.ScaleBase != scale)
+                throw new InvalidDataException("InitChunk did not set the CX scale channels.");
+            if (step == 1) sample.Objects.Add((child, model));
+            else if (!sample.Objects.Contains((child, model)))
+                throw new InvalidDataException("A different child was admitted on the second burst.");
+            ++admitted;
         }
         if (step == 0) return;
         int refused = DbInputs.ChunkSpawnsRefused - sample.Refusals;
         sample.Rejected = sample.Objects.Count == 0;
-        if (refused != 0 || sample.Objects.Count != 6 || sample.Objects.Select(x => x.Model.Name).Distinct().Count() != 2)
-            throw new InvalidDataException($"Expected both installed wood models, observed {sample.Objects.Count} objects, {refused} unbound spawns, Gob={SeamLayout.GobSize}, Part.GetWorld={EngineLayout.PartGetWorldSlot}, {ObjectFns.Stats()}.");
+        var counts = EmitterSim.ChunkCounts;
+        if (counts.Refused != sample.Counts.Refused || counts.Spawned - sample.Counts.Spawned != 6 ||
+            ObjectFns.MissingModels != sample.Missing || ObjectFns.UnreadableModels != sample.Unreadable ||
+            PartShell.Alive - sample.Parts != 6 || refused != 0 || admitted != 6 || sample.Objects.Count != 6 || sample.Objects.Select(x => x.Model.Name).Distinct().Count() != 2)
+            throw new InvalidDataException($"Expected both installed wood models, observed {admitted} objects, {refused} unbound, {counts.Spawned - sample.Counts.Spawned} spawned, {counts.Refused - sample.Counts.Refused} refused, {PartShell.Alive - sample.Parts} parts, Gob={SeamLayout.GobSize}, Part.GetWorld={EngineLayout.PartGetWorldSlot}, {ObjectFns.Stats()}.");
         var origins = sample.Objects.ToDictionary(x => x.Id, x => SceneDb.ObjPos[x.Id.Index]);
         Advance();
-        if (sample.Objects.All(x => SceneDb.ObjPos[x.Id.Index] == origins[x.Id]))
-            throw new InvalidDataException("No native debris moved after the burst.");
+        foreach (var (child, model) in sample.Objects)
+        {
+            nint shell = Facade.ObjectShell(child);
+            Vector3 position = SceneDb.ObjPos[child.Index];
+            Quaternion rotation = SceneDb.ObjRot[child.Index];
+            if (shell == 0 || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()) ||
+                position == origins[child] || Facade.ShellPos(shell) != position ||
+                (Quaternion)new CX.Engine.Gob(shell).Rot != rotation)
+                throw new InvalidDataException($"Missing or divergent CX debris transform for {model.Name}.");
+        }
         // The installed chest's emitters have a 0.75 s life. Wait for CX to detach each
         // object while the chest still owns the pooled records.
         for (int i = 0; i < 20 && sample.Objects.Any(x => !SceneDb.ObjScene[x.Id.Index].IsNull); ++i)
@@ -132,7 +163,7 @@ internal sealed partial class LiveArea
         }
         if (SeamBridge.Refused != sample.BridgeRefusals)
             throw new InvalidDataException("CX refused an object service during debris creation or pooling.");
-        log.Info($"Chest {Generation} spawned, moved and pooled {sample.Objects.Count} CX debris objects.");
+        log.Info($"Chest {Generation} step {step} initialized, moved and pooled {admitted} CX debris objects, scale={scale}, total spawns={counts.Spawned - sample.Counts.Spawned}.");
     }
 
     // Called after CX reset, before disposing any scene or evicting any model.
@@ -143,6 +174,9 @@ internal sealed partial class LiveArea
             if (SceneDb.Objects.LiveAt(i) &&
                 SceneDb.ObjModel[i]?.Name is "plc_chunk_w01" or "plc_chunk_w02")
                 throw new InvalidDataException($"Live debris record {i} after cleanup of {Generation}.");
+        if (!EmitterSim.ChunkQueueIdle || PartShell.Alive != sample.Parts ||
+            DbInputs.ChunkDestroy != ObjectSlots.DestroyRecord)
+            throw new InvalidDataException($"Retained part shell or invalid destruction queue for {Generation}.");
         if (SeamBridge.Refused != sample.BridgeRefusals)
             throw new InvalidDataException($"CX refused an object service during cleanup of {Generation}.");
         // A failed birth must leave both real definitions unowned even before
@@ -160,7 +194,8 @@ internal sealed partial class LiveArea
             _chunkSample = null;
             return;
         }
-        if (sample.Objects.Count == 0 || reset != SceneDb.Objects.Valid(sample.Owner) ||
+        if (EmitterSim.ChunkCounts.Refused != sample.Counts.Refused || sample.Objects.Count == 0 ||
+            reset != SceneDb.Objects.Valid(sample.Owner) ||
             sample.Objects.Any(x => SceneDb.Objects.Valid(x.Id) || ModelCache.RefsOf(x.Model) != 0) ||
             ModelCache.OverReleases != sample.Over)
             throw new InvalidDataException($"Chunk retirement failed for {Generation}, reset={reset}.");

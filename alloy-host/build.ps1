@@ -14,9 +14,9 @@ if ($LASTEXITCODE -or $head -ne $pin) { throw "Expected CX $pin, found $head." }
 $changes = git -C $cx status --porcelain --untracked-files=all -- managed native rust tools/ffx tools/mdlcheck tools/deps.py tools/deps.json
 if ($LASTEXITCODE -or $changes) { throw "The pinned Alloy sources have local changes. $changes" }
 
-# The approved standalone pose entry lives in a separate CX commit. The
+# Approved standalone entries live on a separate CX branch. The
 # original source tree remains at its pin. Restore an absent worktree only.
-$posePin = '3a626f5a74ebc24dc83591b8dc9f5c43e0783cb5'
+$posePin = 'd5fb2d49c8b3de93b7f9058daea67de0f89a2f73'
 $poseCx = Join-Path $root 'references/cx-standalone-pose'
 $bundle = Join-Path $PSScriptRoot 'standalone-pose.bundle'
 $listed = git -C $cx bundle list-heads $bundle
@@ -29,8 +29,14 @@ if (-not (Test-Path -LiteralPath $poseCx)) {
 }
 $poseHead = git -C $poseCx rev-parse HEAD
 if ($LASTEXITCODE -or $poseHead -ne $posePin) { throw "Expected standalone CX $posePin, found $poseHead." }
-$parent = git -C $poseCx rev-parse 'HEAD^'
+$poseBase = '3a626f5a74ebc24dc83591b8dc9f5c43e0783cb5'
+$parent = git -C $poseCx rev-parse "$poseBase^"
 if ($LASTEXITCODE -or $parent -ne $pin) { throw 'Unexpected standalone CX base revision.' }
+git -C $poseCx merge-base --is-ancestor $poseBase $posePin
+if ($LASTEXITCODE) { throw 'Missing approved standalone CX base.' }
+git -C $poseCx diff --quiet $poseBase $posePin -- rust
+if ($LASTEXITCODE -gt 1) { throw 'Could not check the standalone Rust tree.' }
+$rustPin = if ($LASTEXITCODE -eq 0) { $poseBase } else { $posePin }
 $changes = git -C $poseCx status --porcelain --untracked-files=all -- managed native rust tools
 if ($LASTEXITCODE -or $changes) { throw "Standalone CX sources have local changes. $changes" }
 
@@ -58,7 +64,7 @@ $native = "$out/native"
 foreach ($lib in 'cxrs', 'cxfsr', 'cxatlas') {
     $stamp = "$native/$lib.build"
     $script = "$PSScriptRoot/build-$lib.ps1"
-    $sourcePin = if ($lib -eq 'cxrs') { $posePin } else { $pin }
+    $sourcePin = if ($lib -eq 'cxrs') { $rustPin } else { $pin }
     $version = "$sourcePin $((Get-FileHash -LiteralPath $script).Hash)"
     if ($RebuildNative -or -not (Test-Path -LiteralPath "$native/$lib.dll") -or
         -not (Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $version) {

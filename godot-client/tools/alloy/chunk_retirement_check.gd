@@ -2,10 +2,12 @@ extends "res://tools/alloy/prop_pixels_check.gd"
 
 # Use the installed object stream, but let CX alone receive the chest's
 # authored detonate events and manage the wood chunks they create.
+var _chest_scale := 1.5
+
 func _chest(code: int) -> Dictionary:
 	var row := super._chest(code)
 	var channels: Array = []
-	for value in [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 1]:
+	for value in [_chest_scale, 0, 0, 0, 0, 0, 0, 0, 0, 1]:
 		channels.append({"value":value})
 	row.replicated.visualTransform = {"legacy":{"channels":channels}}
 	return row
@@ -33,7 +35,7 @@ func _observe(step: int) -> bool:
 		if not _check(_presenter.prop_count() == 1 and _presenter.owns_prop(CHEST_ID, _chest_model),
 				"missing installed chest"): return false
 		var run: Dictionary = _chest_model.rigs.playback_state(CHEST_ID, 0)
-		if not _check(run.get("clip") == ("close" if step == 0 else "die")
+		if not _check(run.get("clip") == ("close" if step in [0, 3] else "die")
 				and _chest_model.placeable_stats.missing_clips.is_empty(), "chest playback " + str(run)): return false
 		if not _check(_chest_model.emitter_listeners.is_empty()
 				and _world.find_children("native_emitter", "", true, false).is_empty(),
@@ -49,7 +51,16 @@ func _exercise_chest(remove_chest: bool) -> void:
 	_chest_model.rigs._update(0.0)
 	# Even when no child was admitted, exercise the owner's removal.
 	# _observe reports the failed birth and the suite still exits nonzero.
-	_observe(1)
+	if _observe(1):
+		# Reuse the same installed chest and particle records. A changed
+		# replicated scale distinguishes reinitialization from stale state.
+		_chest_scale = 1.25
+		_world.receive_delta([_chest(76)], [], -1)
+		_chest_model.rigs._update(0.0)
+		if _observe(3):
+			_world.receive_delta([_chest(404)], [], -1)
+			_chest_model.rigs._update(0.0)
+			_observe(4)
 	if remove_chest and _presenter._fault.is_empty():
 		_world.receive_delta([], [CHEST_ID], -1)
 		_observe(2)
@@ -85,6 +96,7 @@ func _run() -> void:
 		_world.pool.picking = true
 		root.add_child(_world)
 		_world.set_process(false)
+		_chest_scale = 1.5
 		if _started and await _load():
 			_exercise_chest(generation == GENERATION)
 		# Preserve the first failure, but test reset in a second generation
