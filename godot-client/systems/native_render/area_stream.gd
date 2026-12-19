@@ -274,6 +274,8 @@ func begin_alloy_area(world_generation: int, profile: bool, original_area: bool 
 		return "Missing grass definitions for the current area"
 	if not definition.get("tileset") is Dictionary or not definition.tileset.get("env_map") is String:
 		return "Missing tileset environment input for the current area"
+	if not definition.get("tileset_name") is String or definition.tileset_name.is_empty():
+		return "Missing tileset resref for Alloy weather"
 	if not is_instance_valid(assets) or not is_instance_valid(assets.catalog) \
 			or not assets.catalog.has_method("resource_bytes") or not assets.catalog.has_method("raster_type"):
 		return "Alloy requires the live area resource catalog"
@@ -282,6 +284,8 @@ func begin_alloy_area(world_generation: int, profile: bool, original_area: bool 
 	if not error.is_empty(): return error
 	# An empty GENERAL.EnvMap is a real SET input. CX owns map selection.
 	error = ClassDB.class_call_static(&"NwnAlloy", &"tileset_environment", world_generation, definition.tileset.env_map)
+	if not error.is_empty(): return error
+	error = ClassDB.class_call_static(&"NwnAlloy", &"weather_tileset", world_generation, definition.tileset_name)
 	if not error.is_empty(): return error
 	for index: int in definition.grass_materials:
 		var m: Dictionary = definition.grass_materials[index]

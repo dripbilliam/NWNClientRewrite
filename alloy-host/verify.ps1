@@ -108,6 +108,7 @@ function Compare-ProceduralPlayback {
 
 # Each check owns a fresh process. Alloy keeps global scene and device state.
 Invoke-AlloyHostCheck '--check-scene'
+Invoke-AlloyHostCheck '--check-weather'
 if ($Raster) {
     $rasterPath = (Resolve-Path -LiteralPath $Raster).Path
     Invoke-AlloyHostCheck '--check-raster' @($rasterPath)
@@ -202,6 +203,14 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'scene_sky_check' 'Alloy scene sky inputs verified'
             Invoke-AlloyClientCheck 'sky_alpha_check' 'Alloy sky alpha inputs verified'
             Invoke-AlloyClientCheck 'sky_visibility_check' 'Alloy sky visibility verified'
+            $oldWeather = $env:NWNANALOG_WEATHER_INPUTS
+            try {
+                $env:NWNANALOG_WEATHER_INPUTS = Join-Path $out 'weather_inputs.json'
+                & node "$project/tools/alloy/weather_inputs.mjs" --output $env:NWNANALOG_WEATHER_INPUTS
+                if ($LASTEXITCODE) { throw 'Failed to produce Chapter 1 area weather messages.' }
+                Invoke-AlloyClientCheck 'weather_delivery_check' 'Chapter 1 weather delivery verified'
+                Invoke-AlloyClientCheck 'weather_inputs_check' 'Alloy weather inputs verified'
+            } finally { $env:NWNANALOG_WEATHER_INPUTS = $oldWeather }
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'
             Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'

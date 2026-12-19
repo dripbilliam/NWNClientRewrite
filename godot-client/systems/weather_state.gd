@@ -35,6 +35,7 @@ func advance(milliseconds: int, fade_times: Dictionary) -> void:
 # receiver clamps it, changes the current emitter row or allocates models.
 func advance_requests(milliseconds: int, fade_times: Dictionary, submit: Callable) -> void:
 	if remaining == 0: return
+	var feedback: Variant
 	if milliseconds < remaining:
 		var duration := int(fade_times.get(str(current),6000))
 		var type := target if target != 0 else current
@@ -42,11 +43,14 @@ func advance_requests(milliseconds: int, fade_times: Dictionary, submit: Callabl
 		# unsigned wrapping, including unusual custom FadeTime values.
 		var numerator := (duration-remaining)&0xffffffff if target != 0 else remaining
 		var ratio := F.f(F.f(float(numerator))/F.f(float(duration))) if duration != 0 else NAN if numerator == 0 else INF
-		submit.call(type,F.f(ratio*100.0))
+		feedback = submit.call(type,F.f(ratio*100.0))
 		remaining -= milliseconds
 	else:
 		remaining = 0
-		submit.call(target,100.0 if target != 0 else 0.0)
+		feedback = submit.call(target,100.0 if target != 0 else 0.0)
+	# The next FadeTime and stop request use the row left by the receiver.
+	# CX can silence the stock emitter while retaining a different active row.
+	if feedback is int and feedback >= 0: current = feedback
 
 func snapshot() -> Dictionary:
 	return {"current":current,"target":target,"remainingMs":remaining,"intensity":intensity,"clipFraction":F.f(intensity/100.0),"plannedInstances":instances,"created":created,"removed":removed,"samples":samples,"presentationPending":true}

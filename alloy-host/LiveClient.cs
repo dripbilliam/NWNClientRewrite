@@ -90,6 +90,7 @@ public static unsafe partial class LiveClient
                 surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 modelReload = area?.ModelReload,
+                weather = _ui == 0 ? area?.WeatherStats : null,
                 skyAlpha = area?.SkyAlphaStats(_ui == 0),
                 retainedShells = _ui == 0 ? new
                 {
@@ -182,6 +183,7 @@ public static unsafe partial class LiveClient
             HitTest.Log = _log;
             HitFeed.Logger(_log);
             _vk = AlloyRenderer.StartHost(_log);
+            Weather.InstallStandalone(_log);
             // SeamDraw owns the first Fold subscriber. Supply the current area's
             // value inputs on the game thread before CX publishes the snapshot.
             if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
@@ -211,6 +213,7 @@ public static unsafe partial class LiveClient
             };
             _resources = catalog;
             claimed = true;
+            Weather.ResetArea(awaitingPlacement: true);
             LightmapBake.BeginAreaLoad();
             TexRegistry.SessionSource = catalog;
             MtrFeed.Attach(_log!);
@@ -396,6 +399,8 @@ public static unsafe partial class LiveClient
         }
         finally
         {
+            Weather.ResetArea(awaitingPlacement: false);
+            Weather.SetTileset(default);
             _timing = null;
             _area = null;
             try

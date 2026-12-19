@@ -11,10 +11,12 @@ internal static class WeatherStartupCheck
     {
         var log = new ExtenderLog { Tap = line => Console.Error.WriteLine(line) };
         if (Native.Sym(SymbolMap.AreaSetWeather) != 0)
-            throw new InvalidOperationException("The weather refusal check requires a standalone client.");
-        // The first required symbol is absent. Weather.Install returns before
-        // reading its hook service or arming the original game.
-        Weather.Install(log, null!);
+            throw new InvalidOperationException("The weather startup check requires a standalone client.");
+        Weather.InstallStandalone(log);
+        Weather.ResetArea(awaitingPlacement: true);
+        if (!Weather.AwaitingPlacement || Weather.Placed || Weather.Type != 0 || Weather.Density != 0)
+            throw new InvalidOperationException("Invalid standalone weather reset.");
+        Weather.ResetArea(awaitingPlacement: false);
         var status = Weather.Describe();
         Console.Error.WriteLine($"CX weather startup {status} row={Weather.Type} density={Weather.Density:R}");
         if (status == "UNAVAILABLE")

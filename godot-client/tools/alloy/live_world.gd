@@ -16,7 +16,7 @@ var _fault := ""
 var _owner_id := 0
 var _generation := -1
 var _area_acknowledged := false
-var _weather_unavailable := false
+var _weather_placed_generation := -1
 var _frames := 0
 var _presented_size := Vector2i.ZERO
 var _profile := false
@@ -59,7 +59,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
+			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -580,6 +580,7 @@ func retire(owner: Node = null) -> void:
 	_glowing.clear()
 	_view_lights.clear()
 	_generation = -1
+	_weather_placed_generation = -1
 	published_world_ms = -1
 	_target_visible = false
 	checked_player = -1
@@ -597,13 +598,19 @@ func _exit_tree() -> void:
 	_accept(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_started = false
 
-func _request_weather(row: int, percent: float) -> void:
-	if _weather_unavailable: return
-	if not ClassDB.class_has_method(BACKEND, &"area_weather"):
-		_weather_unavailable = true
-		push_warning("CX has no standalone SetWeather receiver. Area weather is unavailable.")
-		return
-	_accept(ClassDB.class_call_static(BACKEND, &"area_weather", _generation, row, percent))
+func _sync_weather_placement(acknowledged: int) -> bool:
+	# The player's area-ready message leaves before lighting necessarily
+	# finishes publishing. Weather's arrival window starts at that message.
+	if acknowledged != _generation or _weather_placed_generation == _generation: return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"weather_placed", _generation)): return false
+	_weather_placed_generation = _generation
+	return true
+
+func _request_weather(row: int, percent: float) -> int:
+	var feedback: Array[int] = [-1]
+	if not _accept(ClassDB.class_call_static(BACKEND, &"area_weather", _generation, row, percent, feedback)):
+		return -1
+	return feedback[0]
 
 func _process(delta: float) -> void:
 	var session := get_tree()
@@ -623,6 +630,7 @@ func _process(delta: float) -> void:
 		if not _fault.is_empty(): return
 	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
 	if not _owner_id and not _begin(world): return
+	if not _sync_weather_placement(session.acknowledged): return
 	# The registry and the terrain definition can arrive in either order.
 	if not is_instance_valid(_transition_targets):
 		var targets = session.get("transition_targets")

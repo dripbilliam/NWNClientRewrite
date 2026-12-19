@@ -55,6 +55,9 @@ struct Client {
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
  int (*tileset_environment)(int, const char*);
+ int (*weather_tileset)(int, const char*);
+ int (*weather_placed)(int);
+ int (*area_weather)(int, int, double, int*);
  int (*check_environment_frame)(int);
  int (*check_keyhole_frame)(int, int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
@@ -208,6 +211,9 @@ void bind_client() {
  bind("AreaLights", api.area_lights);
  bind("AreaFogInput", api.area_fog);
  bind("TilesetEnvironment", api.tileset_environment);
+ bind("WeatherTileset", api.weather_tileset);
+ bind("WeatherPlaced", api.weather_placed);
+ bind("AreaWeather", api.area_weather);
  bind("CheckEnvironmentFrame", api.check_environment_frame);
  bind("CheckKeyholeFrame", api.check_keyhole_frame);
  bind("AreaSky", api.area_sky);
@@ -633,7 +639,8 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, TriggerBounds, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather,
+                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -669,6 +676,9 @@ Method methods[] = {
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
  {Op::TilesetEnvironment, "tileset_environment", "is", {"generation", "resref"}},
+ {Op::WeatherTileset, "weather_tileset", "is", {"generation", "resref"}},
+ {Op::WeatherPlaced, "weather_placed", "i", {"generation"}},
+ {Op::AreaWeather, "area_weather", "iifa", {"generation", "row", "percent", "feedback"}},
  {Op::CheckEnvironmentFrame, "check_environment_frame", "i", {"generation"}},
  {Op::CheckKeyholeFrame, "check_keyhole_frame", "ii", {"generation", "expected_open"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
@@ -902,6 +912,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    if (text[0].find('\0') != std::string::npos) return "Embedded NUL in environment CResRef";
    rc = client.tileset_environment(integers[0], text[0].c_str());
    break;
+  case Op::WeatherTileset: rc = client.weather_tileset(integers[0], text[0].c_str()); break;
+  case Op::WeatherPlaced: rc = client.weather_placed(integers[0]); break;
+  case Op::AreaWeather: {
+   Variant feedback(args[3]);
+   if (Variant(feedback, "size", nullptr, 0).integer() != 1 ||
+       booleanize(Variant(feedback, "is_read_only", nullptr, 0).data) ||
+       type_of(Variant(feedback, 0).data) != GDEXTENSION_VARIANT_TYPE_INT)
+    return "Expected one writable integer for the current weather row";
+   int current = 0;
+   rc = client.area_weather(integers[0], integers[1], numbers[2], &current);
+   if (rc || !invocation.failure.empty()) break;
+   Variant value(static_cast<int64_t>(current));
+   GDExtensionBool valid{}, oob{};
+   set_indexed(feedback.data, 0, value.data, &valid, &oob);
+   if (!valid || oob) return "Cannot write the current weather row";
+   break;
+  }
   case Op::CheckEnvironmentFrame: rc = client.check_environment_frame(integers[0]); break;
   case Op::CheckKeyholeFrame: rc = client.check_keyhole_frame(integers[0], integers[1]); break;
   case Op::AreaSky:
