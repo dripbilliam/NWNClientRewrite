@@ -58,6 +58,9 @@ internal sealed partial class LiveArea
         // frame can legitimately reuse maps after the changed frame.
         for (int sample = 0; sample < 5; sample++)
         {
+            // First run the unlit transition at the original size, then
+            // exercise fresh CX allocations while the local set stays empty.
+            if (removed && sample == 2) PresentTarget.Ensure(800, 450);
             SetCamera(focus + direction * 6.9f, turn, 40);
             AdvanceWorldScene(dt, -1, 2, focus);
             for (int retry = 0; ; retry++)
@@ -69,7 +72,9 @@ internal sealed partial class LiveArea
                 PresentCamera(0, Vector3.Zero);
                 long before = CasterGather.LayerDispatches, layers = CasterGather.LayerViews;
                 AlloyRenderer.RequestWorld(vk, Scene, Camera, false, dt);
-                if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
+                if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld ||
+                    AlloyRenderer.RenderWidth != PostChain.RenderSize(PresentTarget.Width) ||
+                    AlloyRenderer.RenderHeight != PostChain.RenderSize(PresentTarget.Height))
                     throw new InvalidOperationException("Invalid offscreen caster submission.");
                 FrameRegistry.Global.Run(FramePhase.PostPresent);
                 if (CasterPass.BakeStoodDown)
@@ -84,7 +89,7 @@ internal sealed partial class LiveArea
             }
         }
         log.Info($"CX caster world {Generation}/{stage} queued={queued} dispatches={dispatches} " +
-            $"layers={views} fresh={CasterPass.CubesFresh} lights={FrameInputs.LiveLightCount} bound={FrameInputs.LightsWithCube}");
+            $"layers={views} size={AlloyRenderer.RenderWidth}x{AlloyRenderer.RenderHeight} fresh={CasterPass.CubesFresh} lights={FrameInputs.LiveLightCount} bound={FrameInputs.LightsWithCube}");
         if (removed)
         {
             var old = _casterSample;

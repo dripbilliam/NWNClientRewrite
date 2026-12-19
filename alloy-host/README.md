@@ -102,7 +102,7 @@ Open issues remain. The current upstream shader misses the E3–E7 recordings, w
 
 CX `PltPalettes.LoadDefaults` reads all seven palette TGAs from the session catalog in the live client or the explicitly selected KEY in standalone probes. CX composes the 256×1792 master and uploads it with its regular Vulkan code. The standalone head preview supplies ten fixed palette rows. The installed `pmh0_head001` preview decoded a skin and hair layer mask of 3 and presented 120 frames on the secondary monitor.
 
-In a dry scene with zero local lights the deferred walk can leave the G-buffer unread. The stock reflection pass then reuses the same memory. Removing the host replacement attachments reproduced three Vulkan alias errors. See entry 27 in `CX-FUNCTIONS.txt` for the current verification status.
+In a dry scene with zero local lights the deferred walk can leave the G-buffer unread. CX allocates G0, G1 and G2 separately from the reflection targets for standalone clients at creation and resize. This can cost up to 40 additional bytes per render pixel, about 39 MiB at 1280×800. Reflections and alias validation remain enabled. The original game still uses its existing allocation lanes.
 
 ## Check a new DensePerf grid without replacing the server module
 
