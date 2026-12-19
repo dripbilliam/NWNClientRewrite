@@ -53,7 +53,15 @@ internal sealed partial class LiveArea
             !CX.Alloy.DoorFade.LocalBounds(o, out var low, out var high, out _, out _) ||
             !float.IsFinite((high - low).LengthSquared()) || low == high)
             throw new InvalidDataException($"Invalid native door {id} at {stage}.");
-        if (!float.IsFinite(alpha) || (stage == "closed" && alpha != 1f))
+        float expected = stage switch
+        {
+            "closed" or "recovered" => 1f,
+            "fading" => .5f,
+            "floor" or "held" => HitTest.MinDoorAlpha,
+            "recovering" => .75f,
+            _ => alpha
+        };
+        if (!float.IsFinite(alpha) || alpha != expected)
             throw new InvalidDataException($"Unexpected door alpha on {stage}: {alpha}.");
         for (int p = first; p < first + count; ++p)
             if (SceneDb.PartFade[p] != alpha) throw new InvalidDataException($"Door part {p} diverges from pick alpha.");

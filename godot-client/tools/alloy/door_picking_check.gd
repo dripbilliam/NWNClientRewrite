@@ -63,6 +63,22 @@ func _sight() -> void:
 	_check(selection._door_ray == null, "legacy Godot door sight ray")
 	if not _failed: print("CX target sight verified through closed, open and reclosed door and terrain")
 
+func _door_fade(eligible: Array) -> bool:
+	# Read the native alpha and query the same segment after each world
+	# step. Keep the gameplay door closed and both targets eligible.
+	if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, "closed")): return false
+	for step in [["fading", 1.0, 0.15, DOOR_ID], ["floor", 1.0, 0.15, CHEST_ID],
+			["held", 1.0, 0.0, CHEST_ID], ["recovering", 9.0, 0.15, DOOR_ID], ["recovered", 9.0, 0.15, DOOR_ID]]:
+		var view := Quaternion(Vector3.UP, -PI / 2.0 if step[1] < 4.0 else PI / 2.0)
+		if not _ok(ClassDB.class_call_static(BACKEND, &"camera", GENERATION, step[1], 5.0, 1.2,
+				view.w, view.x, view.y, view.z, 45.0, 0)): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, step[2],
+				-1, 2, 7.0, 5.0, 0.5)): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"check_door_owner", GENERATION, DOOR_ID, step[0])): return false
+		if not _target(eligible, step[3], step[0]): return false
+	print("CX door fade and pick threshold verified")
+	return true
+
 func _picks() -> void:
 	if not _start_scene(): return
 	if not _check(ClassDB.class_has_method(BACKEND, &"pick_world"), "missing native world pick"): return
@@ -106,7 +122,7 @@ func _picks() -> void:
 			"stale world pick " + status): return
 	status = _pick([], result)
 	if not _check(status == "miss" and result == [Vector3.ONE, 888], "empty eligibility " + status): return
-	if not _target(eligible, DOOR_ID, "nearest door"): return
+	if not _target(eligible, DOOR_ID, "nearest door") or not _door_fade(eligible): return
 	if not _target([CHEST_ID], CHEST_ID, "chest behind excluded door"): return
 	if not _target(eligible, CHEST_ID, "reverse segment", END, START): return
 	if not _target([DOOR_ID], DOOR_ID, "door behind excluded chest", END, START): return
