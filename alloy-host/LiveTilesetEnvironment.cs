@@ -33,7 +33,6 @@ public static unsafe partial class LiveClient
             if (_ui != 0 || _window != null || _timing != null || _vk!.Presents != 0)
                 throw new InvalidOperationException("Expected an offscreen environment check.");
             PresentTarget.Ensure(640, 360);
-            area.SetLighting(0, false, false, new(.35f), new(.65f), new(.65f, .45f, 1), new(1, 1, 2));
             area.SetFog(new(.25f, .375f, .5f), .5f, 40, 70, .5f, 90);
             var focus = new Vector3(5f, 5f, 1f);
             area.SetCamera(focus + Vector3.UnitZ * 15, Quaternion.Identity, 45);

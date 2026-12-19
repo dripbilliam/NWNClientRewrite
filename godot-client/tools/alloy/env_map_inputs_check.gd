@@ -86,6 +86,9 @@ func _exercise(stream: AreaStream, name: String, generation: int) -> bool:
 	if not _check(error.is_empty() and stream.alloy_tiles_ready, "installed grid " + name + " " + error): return false
 	if not _check(not is_instance_valid(stream.get_parent().model_environment) and stream.assets.serial == 0
 			and stream.instances.is_empty() and stream.requests.is_empty(), "Godot environment or terrain work"): return false
+	error = ClassDB.class_call_static(BACKEND, &"area_lights", generation, int(stream.definition.area.Flags), 0, 0,
+			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
+	if not _check(error.is_empty(), "installed area lights " + error): return false
 	# CX takes the requested texture on the first view. A failed load can
 	# only be observed on a subsequent view once the worker result lands.
 	var state := _frame(generation)

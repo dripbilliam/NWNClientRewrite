@@ -184,6 +184,7 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
             Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
+            Invoke-AlloyClientCheck 'sky_visibility_check' 'Alloy sky visibility verified'
             if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile seams verified' -Quiet)) {
                 throw 'Missing installed terrain seam evidence'
             }
