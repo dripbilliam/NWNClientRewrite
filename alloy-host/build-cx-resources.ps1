@@ -198,46 +198,5 @@ Write-CxResourceBinding 'Db/SeamDraw.cs' '048423C5F50D9F1F2A2CEF2050864D491368A8
     'CX.Ui.UiHostService.RecordWindowsForDbFrame();' = '// NWNAnalog desktop windows are already submitted by the client.'
 })
 
-# The real database world pass can discover a particle atlas after folding.
-# Admission must precede any submission or acquisition of the display image.
-Write-CxResourceBinding 'Scene/AlloyRenderer.DbPass.cs' 'E903031F4E47411F4A1469419ABEADC36E4594E8ED6EDF592BB0EAE65455B5AE' ([ordered]@{
-    '        _dbPassScene = scene;' = '        if (!AdmitHostResources(scene, camera)) return;
-        _dbPassScene = scene;'
-})
-
 . (Join-Path $PSScriptRoot 'bind-frame-registry.ps1')
 . (Join-Path $PSScriptRoot 'bind-frame-inputs.ps1')
-
-# Share the pinned renderer's own registration block, including the lifetime
-# subscriptions, the pass registry, EndFrame and the deferred upload order.
-# Initialization of nwmain executable hooks stays outside this entry point.
-Write-CxResourceBinding 'AlloyRenderer.cs' '356E681D25EF4919C8EBBB86FC35BC5C74DE6D12C270E484F4188CF51ADB6F8F' ([ordered]@{
-    '        DbFeed.Attach(log);' = '        AttachWorldPasses(log);
-        InstallEngineHooks(log, hooks);
-    }
-
-    internal static void AttachWorldPasses(ExtenderLog log)
-    {
-        DbFeed.Attach(log);'
-    '        // #117: ahead of every stand-down -- a broken pass order' = '    }
-
-    private static void InstallEngineHooks(ExtenderLog log, HookService hooks)
-    {
-        // #117: ahead of every stand-down -- a broken pass order'
-    '        FrameRegistry.Global.Register(FramePhase.PostPresent, 20, EndFrame, "AlloyRenderer.endFrame", log);' = '        if (!FrameRegistry.Global.Register(FramePhase.PostPresent, 20, EndFrame, "AlloyRenderer.endFrame", log))
-            throw new InvalidOperationException("CX refused its post-present callback.");'
-})
-
-# FramePump does not consume the executable hook service. Its normal priority-10
-# callback still runs after SeamDraw. A first-use wait has work but no image.
-Write-CxResourceBinding '../Graphics/FramePump.cs' '0FFB8D240B3C3F1194ECE4BF1FFFF5FAFBC8C2C42AC68C0CFAE4222B0C8C13E9' ([ordered]@{
-    'public void Initialize(ExtenderLog log, HookService hooks)' = 'public void Initialize(ExtenderLog log, HookService? hooks = null)'
-    '        FrameRegistry.Global.Register(FramePhase.PrePresent, 10, OnFrame, "FramePump.deferred", log);' = '        if (!FrameRegistry.Global.Register(FramePhase.PrePresent, 10, OnFrame, "FramePump.deferred", log))
-            throw new InvalidOperationException("CX refused its deferred frame callback.");'
-    '        Presents++;' = '        if (CX.Alloy.AlloyDevice.VulkanMade is not { HostFrameHeld: true })
-        {
-            RunDeferred();
-            return;
-        }
-        Presents++;'
-})

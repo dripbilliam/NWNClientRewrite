@@ -69,7 +69,7 @@ func _open_window() -> bool:
 	_cover.begin(_world.generation, _area)
 	var hwnd := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, root.get_window_id())
 	_initial_ui = hwnd
-	if not _ok(ClassDB.class_call_static(BACKEND, &"start", hwnd)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"start", hwnd, 4)): return false
 	_presenter._started = true
 	return await _open_area()
 
@@ -80,7 +80,7 @@ func _open_area() -> bool:
 	if not _area.is_empty():
 		if not _ok(await Terrain.publish(self, _world, _area, generation)): return false
 	else:
-		if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", generation, 1, 2, 5.0, 4, 0, _catalog)): return false
+		if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", generation, 1, 2, 5.0, 0, _catalog)): return false
 		if not _ok(ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)): return false
 		var tiles := []
 		for i in 2:
@@ -170,7 +170,7 @@ func _hold(stage: String, mode: Window.Mode, screen: int) -> bool:
 			if shown: print("ALLOY first reveal verified ", stage, " generation=", _world.generation)
 		# During a first-use texture wait CX keeps the previous image visible.
 		# No new frame may be counted. Require a fresh present before passing.
-		var waits := int(state.streaming.loadingTicks + state.streaming.lateTicks)
+		var waits := int(state.streaming.loadingTicks)
 		var held: bool = not hidden and not shown and stable >= 0 and waits > previous_waits \
 			and int(state.presents) == previous_presents and state.streaming.failed == 0
 		previous_waits = waits

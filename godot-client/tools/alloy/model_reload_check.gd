@@ -178,7 +178,7 @@ func _prepare(install: String) -> bool:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return false
-	return _check(ClassDB.class_has_method(BACKEND, &"reload_models"), "missing reload_models") and _call(&"start_offscreen_check")
+	return _check(ClassDB.class_has_method(BACKEND, &"reload_models"), "missing reload_models") and _start_offscreen(0)
 
 func _initialize() -> void:
 	call_deferred("_run_reload")
@@ -192,7 +192,7 @@ func _run_reload() -> void:
 		and _check(not DirAccess.dir_exists_absolute(_folder) and DirAccess.make_dir_recursive_absolute(_folder) == OK,
 			"create isolated dev directory")
 	if created and await _prepare(install):
-		var error := _terrain.begin_alloy_area(GENERATION, 0, false)
+		var error := _terrain.begin_alloy_area(GENERATION, false)
 		if _check(error.is_empty(), "begin_area " + error):
 			error = ClassDB.class_call_static(BACKEND, &"grass_options", GENERATION, 0, 900.0, 225.0, 0.0, 0.0, 0)
 			if _check(error.is_empty(), "grass_options " + error): _finished = await _exercise()

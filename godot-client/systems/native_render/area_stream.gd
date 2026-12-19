@@ -262,7 +262,7 @@ func _reset_tile_inputs() -> void:
 	alloy_tiles_ready = false
 	alloy_exploration_bound = false
 
-func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool, original_area: bool = false) -> String:
+func begin_alloy_area(world_generation: int, profile: bool, original_area: bool = false) -> String:
 	if original_area:
 		if definition.has("network_area") or not definition.has("are_sha256") or not definition.has("set_sha256"):
 			return "Expected an original ARE and SET for Alloy"
@@ -276,7 +276,7 @@ func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool, 
 			or not assets.catalog.has_method("resource_bytes") or not assets.catalog.has_method("raster_type"):
 		return "Alloy requires the live area resource catalog"
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"begin_area", world_generation,
-		int(definition.width), int(definition.height), float(definition.transition), point_shadows, int(profile), assets.catalog)
+		int(definition.width), int(definition.height), float(definition.transition), int(profile), assets.catalog)
 	if not error.is_empty(): return error
 	for index: int in definition.grass_materials:
 		var m: Dictionary = definition.grass_materials[index]

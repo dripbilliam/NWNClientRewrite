@@ -74,7 +74,7 @@ func _visit(catalog: Catalog, area_name: String, generation: int, enabled: bool,
 	stream.definition = definition
 	stream.light_table = lights
 	var verified := false
-	var error := stream.begin_alloy_area(generation, 0, false, true)
+	var error := stream.begin_alloy_area(generation, false, true)
 	if _check(error.is_empty(), "begin border area " + error):
 		verified = _publish_borders(room, stream, seeds, width)
 		if _call(&"retire"):
@@ -106,7 +106,7 @@ func _run_borders(install: String) -> void:
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
 			&"place_border", &"check_borders", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := _visit(chapter, CITY, 101, true, ACTIVE, 180, 15) \
 		and _visit(chapter, CITY, 102, false, ACTIVE, 0, 0) \
 		and _visit(chapter, CITY, 103, true, AREA_OFF, 0, 0) \

@@ -82,7 +82,7 @@ internal sealed partial class LiveArea
         if (vk.Presents != 0 || vk.Faults != 0 || _props.Count != (removed ? 0 : 2))
             throw new InvalidOperationException($"Invalid prop scene at {stage}.");
         Save(stage, pixels);
-        log.Info($"Prop check {stage} lights={DbInputs.LightCount} generated={Lamps} shadows={CasterPass.HostShadows.Stats}");
+        log.Info($"Prop check {stage} lights={DbInputs.LightCount} generated={Lamps} shadows={CasterPass.ShadowObservation.Stats}");
         if (lights)
         {
             log.Info($"Prop check {stage} first live={liveLights}/{firstLights}, settled={FrameInputs.LiveLightCount}/{FrameInputs.LightCount}");

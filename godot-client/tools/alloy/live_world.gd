@@ -141,13 +141,13 @@ func _begin(world) -> bool:
 	if not _started:
 		var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, _root.get_window_id())
 		_started = true
-		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle)):
+		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle, int(get_tree().native_point_shadow_limit()))):
 			return false
 	_generation = world.generation
 	_area_acknowledged = false
 	_owner_id = world.get_instance_id()
 	_frames = 0
-	if not _accept(world.terrain.begin_alloy_area(_generation, int(get_tree().native_point_shadow_limit()), _profile)):
+	if not _accept(world.terrain.begin_alloy_area(_generation, _profile)):
 		return false
 	return _bind_objects(world)
 

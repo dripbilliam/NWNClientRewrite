@@ -67,7 +67,8 @@ internal sealed partial class LiveArea
                 PreparePresentation(0, .05f);
                 SetCamera(focus + Vector3.UnitZ * 30, Quaternion.Identity, 60);
                 PresentCamera(0, Vector3.Zero);
-                if (AlloyRenderer.RequestWorld(vk, Scene, Camera, out _, false, .05f, false)) break;
+                AlloyRenderer.RequestWorld(vk, Scene, Camera, false, .05f, false);
+                break;
             }
             if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
                 throw new InvalidOperationException("Invalid offscreen lightmap submission.");

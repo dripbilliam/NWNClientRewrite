@@ -14,9 +14,9 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
-    public static int StartOffscreenCheck() =>
+    public static int StartOffscreenCheck(int shadowLights) =>
         Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_OFFSCREEN_CHECK") == "1"
-            ? StartRenderer(0, true) : Fail(new InvalidOperationException("Offscreen test is not enabled."));
+            ? StartRenderer(0, true, shadowLights) : Fail(new InvalidOperationException("Offscreen test is not enabled."));
 
     [UnmanagedCallersOnly]
     public static int CheckTilePixels()
@@ -109,12 +109,7 @@ internal static class TilePixelCheck
             if (!TexRegistry.TexturesReady()) { Thread.Sleep(1); continue; }
             area.SetCamera(eye, rotation, fov);
             area.PresentCamera(0, Vector3.Zero);
-            if (!AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, out var image, false, delta, false))
-            {
-                delta = 0;
-                Thread.Sleep(1);
-                continue;
-            }
+            var image = AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, false, delta, false);
             if (!vk.WaitSubmitted() || vk.ScreenFormat != Format.Bgra8)
                 throw new InvalidOperationException("Missing BGRA8 world output.");
             var pixels = new byte[Width * Height * 4];

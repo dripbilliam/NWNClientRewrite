@@ -139,7 +139,7 @@ func _visit(catalog: Catalog, lights: Dictionary, visit: Dictionary, flags: int)
 	gameplay_ui.text.objects[int(visit.actorId)] = visit.actor
 	world.receive_delta([visit.actor], [], int(visit.actorId))
 	var verified := false
-	var error := stream.begin_alloy_area(epoch, 0, false, true)
+	var error := stream.begin_alloy_area(epoch, false, true)
 	if _check(error.is_empty(), "begin exploration area " + error):
 		verified = _exercise(visit)
 		world.retiring = true
@@ -184,7 +184,7 @@ func _run_exploration(install: String) -> void:
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
 			&"set_fogged_by_war", &"check_exploration", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := _visit(catalog, lights, source.areas[0], 3) and _visit(catalog, lights, source.areas[1], 0)
 	_finished = _call(&"shutdown") and verified and not _failed
 

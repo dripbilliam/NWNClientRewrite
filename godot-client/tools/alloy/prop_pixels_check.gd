@@ -16,9 +16,9 @@ func _start_scene() -> bool:
 	if not GDExtensionManager.is_extension_loaded(Presenter.EXTENSION):
 		if not _check(GDExtensionManager.load_extension(Presenter.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return false
-	if not _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check")): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check", 4)): return false
 	_started = true
-	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", GENERATION, 1, 1, 5.0, 4, 0, _catalog)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", GENERATION, 1, 1, 5.0, 0, _catalog)): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"grass_options", GENERATION, 0, 900.0, 225.0, 0.0, 0.0, 0)): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"place_tile", GENERATION, 0, "ttr01_p03_01", 0, 0,
 			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "", 0, 0, 0)): return false

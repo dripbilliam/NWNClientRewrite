@@ -76,7 +76,7 @@ func _visit(catalog: Catalog, lights: Dictionary, name: String, generation: int)
 	stream.definition = area
 	stream.light_table = lights
 	var verified := false
-	var error := stream.begin_alloy_area(generation, 0, false, true)
+	var error := stream.begin_alloy_area(generation, false, true)
 	if _check(error.is_empty(), "begin " + name + " " + error):
 		verified = _exercise(stream, name, generation)
 		if _call(&"retire"):
@@ -105,7 +105,7 @@ func _run_flames(install: String) -> void:
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
 			&"set_tile_flames", &"check_tile_flames", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := _visit(catalog, lights, DUNGEON, 121) and _visit(catalog, lights, SINGLE, 122) \
 			and _visit(catalog, lights, MISSING_CLIP, 123) and _visit(catalog, lights, DUNGEON, 124)
 	_finished = _call(&"shutdown") and verified and not _failed

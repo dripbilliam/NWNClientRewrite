@@ -6,7 +6,7 @@ internal static unsafe partial class TexRegistry
 {
     internal static IResourceSource? SessionSource { get; set; }
 
-    private static int _noProgressTicks, _loadingTicks, _lateTicks;
+    private static int _noProgressTicks, _loadingTicks;
     private static int? _verifiedSerial;
     private static long _initialUploads, _initialFailed, _initialAcquires, _initialHits;
 
@@ -45,9 +45,8 @@ internal static unsafe partial class TexRegistry
         RetireCatalogTextures();
     }
 
-    // CX files arrivals at frame start. A recipe, remint or visible emitter can
-    // still make its first request in the fold. Check again there without
-    // advancing the texture cycles a second time or taking a swapchain image.
+    // CX files arrivals at frame start. Once a view enters PrePresent the
+    // native pass finishes it. Newly discovered atlases stream into the next view.
     internal static bool TexturesReady()
     {
         int pending = InFlight;
@@ -69,16 +68,7 @@ internal static unsafe partial class TexRegistry
         return false;
     }
 
-    internal static int LateTextureWaits => _lateTicks;
-
-    internal static bool ReadyAfterFold()
-    {
-        if (OwnersReady()) return true;
-        ++_lateTicks;
-        return false;
-    }
-
-    private static bool OwnersReady()
+    internal static bool OwnersReady()
     {
         if (InFlight != 0 || FastInFlight != 0) return false;
         lock (_lock)
@@ -137,7 +127,7 @@ internal static unsafe partial class TexRegistry
             int jobs = InFlight, receipts = FastInFlight;
             lock (_lock) return new
             {
-                inFlight = jobs, receipts, loadingTicks = _loadingTicks, lateTicks = _lateTicks,
+                inFlight = jobs, receipts, loadingTicks = _loadingTicks,
                 uploads = _uploads - _initialUploads, failed = _failed - _initialFailed,
                 acquires = _acquires - _initialAcquires, shared = _hits - _initialHits,
                 residentBytes = cxrs_tex_resident_bytes(_tbl), idleBytes = cxrs_tex_idle_bytes(_tbl)
@@ -147,11 +137,15 @@ internal static unsafe partial class TexRegistry
 
     internal static void EndCatalog()
     {
+        bool leaving = CX.Framework.GameGate.InModule;
         CX.Framework.GameGate.InModule = false;
+        // No view is submitted between catalogs. Deliver the module edge
+        // to the public pass slot while its native world gate is closed.
+        if (leaving) CasterPass.OnPassSlot();
         SessionSource = null;
         _checkKind.Clear();
         _verifiedSerial = null;
-        _noProgressTicks = _loadingTicks = _lateTicks = 0;
+        _noProgressTicks = _loadingTicks = 0;
         _initialUploads = _uploads;
         _initialFailed = _failed;
         _initialAcquires = _acquires;

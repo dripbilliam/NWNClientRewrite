@@ -73,8 +73,8 @@ internal sealed partial class LiveArea
             PreparePresentation(_playerId ?? 0, dt);
             SetCamera(focus + Vector3.UnitZ * 16, Quaternion.Identity, 60);
             PresentCamera(0, Vector3.Zero);
-            if (AlloyRenderer.RequestWorld(vk, Scene, Camera, out _, false, dt, false)) break;
-            dt = 0;
+            AlloyRenderer.RequestWorld(vk, Scene, Camera, false, dt, false);
+            break;
         }
         if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
             throw new InvalidOperationException("The offscreen CX light walk failed.");
@@ -98,7 +98,8 @@ internal sealed partial class LiveArea
         if (FrameInputs.LightScene != Scene.Value || FrameInputs.Blind != blind ||
             !FrameInputs.HasAreaAmbient || (FrameInputs.AreaAmbient == Vector3.Zero) != blind ||
             FrameInputs.HasAreaDiffuse == blind || SceneDb.SceneFogColor[Scene.Index] != fog ||
-            !FrameInputs.FogOn || FrameInputs.FogColor != (blind ? Vector3.Zero : fog))
+            !FrameInputs.FogOn || FrameInputs.FogStart != 40 || FrameInputs.FogEnd != 60 ||
+            FrameInputs.FogColor != (blind ? Vector3.Zero : fog))
             throw new InvalidDataException("The native light walk or fog fold did not honor the selected effect.");
         foreach (var light in _viewLights.Values)
             if (SceneDb.ObjScene[light.Object.Index] == Scene && !sources.Contains(light.Object)) throw new InvalidDataException("Missing CX effect light.");

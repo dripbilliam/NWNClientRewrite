@@ -147,6 +147,10 @@ func _write_inputs(folder: String) -> bool:
 		if not _check(written, "write " + name): return false
 	return true
 
+func _start_offscreen(shadow_lights: int) -> bool:
+	var error: String = ClassDB.class_call_static(BACKEND, &"start_offscreen_check", shadow_lights)
+	return _check(error.is_empty(), "start_offscreen_check " + error)
+
 func _call(method: StringName) -> bool:
 	var result: Variant = ClassDB.class_call_static(BACKEND, method)
 	return _check(result is String and result.is_empty(), str(method) + " returned " + str(result))
@@ -315,7 +319,7 @@ func _run(folder: String, install: String) -> void:
 				"load Alloy extension"): return
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"place_tile", &"check_admission", &"check_tile_pixels", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 
 	# Keep the stream outside the scene tree. Only the production catalog and
 	# placement calls are needed, so no terrain preparation is started.
@@ -325,7 +329,7 @@ func _run(folder: String, install: String) -> void:
 	stream.assets.catalog = catalog
 	stream.definition = definition
 	stream.light_table = {"columns":["RED", "GREEN", "BLUE"], "orderedRows":[{"RED":"1", "GREEN":"1", "BLUE":"1"}]}
-	var error := stream.begin_alloy_area(GENERATION, 0, false)
+	var error := stream.begin_alloy_area(GENERATION, false)
 	if _check(error.is_empty(), "begin_area " + error):
 		var options: String = ClassDB.class_call_static(BACKEND, &"grass_options", GENERATION, 0, 900.0, 225.0, 0.0, 0.0, 0)
 		if _check(options.is_empty(), "grass_options " + options): await _publish(stream)

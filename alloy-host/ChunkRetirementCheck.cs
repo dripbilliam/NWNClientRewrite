@@ -85,16 +85,15 @@ internal sealed partial class LiveArea
         {
             const float dt = .05f;
             Animate(dt);
-            float elapsed = dt;
             for (int retry = 0; ; retry++)
             {
                 if (retry >= 1800) throw new TimeoutException("Waiting for installed emitter assets.");
                 if (!TexRegistry.TexturesReady()) { Thread.Sleep(1); continue; }
-                PreparePresentation(0, elapsed);
+                PreparePresentation(0, dt);
                 SetCamera(focus + Vector3.UnitZ * 8, Quaternion.Identity, 45);
                 PresentCamera(0, Vector3.Zero);
-                if (AlloyRenderer.RequestWorld(vk, Scene, Camera, out _, false, elapsed)) break;
-                elapsed = 0;
+                AlloyRenderer.RequestWorld(vk, Scene, Camera, false, dt);
+                break;
             }
             if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
                 throw new InvalidOperationException("The offscreen CX emitter step failed.");

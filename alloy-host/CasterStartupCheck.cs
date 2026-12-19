@@ -4,7 +4,7 @@ using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
 
-// Isolated process. Do not start HostShadows or register a second pass.
+// The same renderer startup and shadow slot as the live world.
 internal static class CasterStartupCheck
 {
     internal static string Run(string key)
@@ -15,13 +15,9 @@ internal static class CasterStartupCheck
             if (line.Contains("CasterPass: armed --", StringComparison.Ordinal)) armed = true;
             Console.Error.WriteLine(line);
         }};
-        // The standalone process has no executable hooks. SceneInputs never
-        // dereferences this argument and CasterPass requires the original
-        // primitive table before any use. Refuse to probe a game executable.
+        // Only CX arena ranges can be used without the original game.
         if (Native.Sym(SymbolMap.PrimTypeTranslationTable) != IntPtr.Zero)
             throw new InvalidOperationException("This probe requires the standalone executable.");
-        new SceneInputs().Initialize(log, null!);
-        new CasterPass().Initialize(log, null!);
         try
         {
             var vk = AlloyRenderer.StartHost(log);

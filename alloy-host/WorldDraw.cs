@@ -16,7 +16,6 @@ public sealed unsafe partial class AlloyRenderer
     // CX latches this diagnostic after a nonempty grass shadow flush.
     // Reset it on retirement so the next area must establish its own proof.
     internal static bool HostGrassCastLive => _vkGrass.CastLive;
-    internal static void ClearHostGrassCast() => _vkGrass.CastLive = false;
     internal static int RenderWidth { get; private set; }
     internal static int RenderHeight { get; private set; }
     internal static VkBackend StartHost(ExtenderLog log)
@@ -27,8 +26,13 @@ public sealed unsafe partial class AlloyRenderer
         ScreenOwner.AttachWindowLog(log);
         SceneFeed.Attach(log);
         RenderSnapshot.Attach(log);
-        new FramePump().Initialize(log);
-        AttachWorldPasses(log);
+        new FramePump().Initialize(log, null!);
+        if (!AttachWorldPasses(log))
+            throw new InvalidOperationException("CX refused the renderer post-present subscription.");
+        new SceneInputs().Initialize(log, null!);
+        if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
+            !CasterPass.InitializeStandalone(log))
+            throw new InvalidOperationException("CX refused the standalone shadow pass.");
         // Approved standalone startup exception. CX normally reads this setting
         // after nwmain's symbol checks, before building the vertex programs.
         _skinning = Renderer.OwnSkin.Boot;
@@ -46,36 +50,6 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException("CX frame services did not initialize.");
         _armed = true;
         return vk;
-    }
-
-    private static VkColourState? _dedicatedState;
-    private static ImageId _dedicatedG0;
-
-    // In an area with no point lights, the deferred light walk can return before
-    // reading G0..2. Reflections and the post stack would then reuse those three
-    // memory lanes while the writes are still live. Keep distinct images through
-    // the next resize. All passes, formats and Vulkan hazard checks stay enabled.
-    private static void KeepUnlitTargets(VkBackend vk, int width, int height, ExtenderLog log)
-    {
-        if (!VkEnsure(vk, width, height, log))
-            throw new InvalidOperationException("Alloy could not allocate world targets.");
-        var state = _vkc;
-        if (ReferenceEquals(_dedicatedState, state) && _dedicatedG0.Equals(state.G0)) return;
-        var g0 = VkTarget(vk, Format.Rgba32Ui, width, height, "Alloy dedicated g-buffer 0");
-        var g1 = VkTarget(vk, Format.Rgba32Ui, width, height, "Alloy dedicated g-buffer 1");
-        var g2 = VkTarget(vk, Format.Rg32Ui, width, height, "Alloy dedicated g-buffer 2");
-        if (g0.IsNull || g1.IsNull || g2.IsNull)
-        {
-            vk.Destroy(g0); vk.Destroy(g1); vk.Destroy(g2);
-            throw new InvalidOperationException("Alloy could not allocate separate G-buffer images.");
-        }
-        vk.Destroy(state.G0); vk.Destroy(state.G1); vk.Destroy(state.G2);
-        state.G0 = g0;
-        state.G1 = g1;
-        state.G2 = g2;
-        _dedicatedState = state;
-        _dedicatedG0 = g0;
-        log.Info($"Dedicated Alloy G-buffer at {width}x{height} for a frame without point lights.");
     }
 
     internal static string ShowInstalled(string keyPath, string resref, bool hidden = false)
@@ -132,10 +106,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int attempt = 0; attempt < 1800; ++attempt)
         {
             if (TexRegistry.TexturesReady())
-            {
-                if (RequestWorld(vk, model.Scene, model.Camera, out var target, window, delta, simulate)) return target;
-                delta = 0;
-            }
+                return RequestWorld(vk, model.Scene, model.Camera, window, delta, simulate);
             Thread.Sleep(1);
         }
         throw new TimeoutException("Alloy preview did not reach texture residency.");
@@ -143,43 +114,9 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static float HostDelta { get; private set; }
 
-    // The native pass has now seen the active recipes, lights, halos and
-    // particles. Leave the image unclaimed if a new owner is still loading.
-    private static bool AdmitHostResources(DbId scene, DbId camera)
+    internal static ImageId RequestWorld(VkBackend vk, DbId scene, DbId camera,
+                                         bool window, float delta, bool simulate = true)
     {
-        if (!TexRegistry.ReadyAfterFold())
-        {
-            Particles.InvalidatePtrs();
-            return false;
-        }
-        var vk = AlloyDevice.VulkanMade ?? throw new InvalidOperationException("Missing Vulkan device.");
-        if (LiveClient.FrameArea is { } area)
-        {
-            if (area.Scene != scene || area.Camera != camera)
-                throw new InvalidOperationException("Stale area in the Alloy world pass.");
-            VerifyHostCamera(camera);
-            CasterPass.HostShadows.Record(scene, camera, SceneDb.SceneFocus[scene.Index], area.SunShadows);
-        }
-        else
-        {
-            if (TexRegistry.SessionSource is not InstalledScene)
-                throw new InvalidOperationException("Missing area for the world view.");
-            FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
-            FrameInputs.HasAreaAmbient = true;
-        }
-        RenderWidth = PostChain.RenderSize(PresentTarget.Width);
-        RenderHeight = PostChain.RenderSize(PresentTarget.Height);
-        if (Lighting.Deferred.V && FrameInputs.LightCount == 0)
-            KeepUnlitTargets(vk, RenderWidth, RenderHeight, _log!);
-        return true;
-    }
-
-    // One camera request from the application. CX owns the view, snapshot,
-    // dirty lists, per-view dispatch, pass order, submission and frame clock.
-    internal static bool RequestWorld(VkBackend vk, DbId scene, DbId camera, out ImageId target,
-                                      bool window, float delta, bool simulate = true)
-    {
-        target = default;
         if (!AlloyGate.Alloy || AlloyGate.Failed || vk.HostFrameHeld || RenderSnapshot.Building.ViewCount != 0 ||
             DbFeed.ViewCount != 0 || (window && !vk.HostWindowAttached))
             throw new InvalidOperationException($"CX cannot accept a world view. {AlloyGate.Reason} {AlloyGate.CapabilityReason}");
@@ -193,26 +130,28 @@ public sealed unsafe partial class AlloyRenderer
         if (SceneDb.CamViewX[c] != 0 || SceneDb.CamViewY[c] != 0 ||
             SceneDb.CamViewW[c] != PresentTarget.Width || SceneDb.CamViewH[c] != PresentTarget.Height)
             DbCamera.SetViewPort(camera, 0, 0, PresentTarget.Width, PresentTarget.Height);
+        if (LiveClient.FrameArea is { } current)
+        {
+            if (current.Scene != scene || current.Camera != camera)
+                throw new InvalidOperationException("Stale area in the Alloy world pass.");
+        }
+        else if (TexRegistry.SessionSource is not InstalledScene)
+            throw new InvalidOperationException("Missing area for the world view.");
         RenderSnapshot.RequestView(scene, camera);
         DbFeed.RequestView(scene, camera);
         var building = RenderSnapshot.Building;
         if (building.ViewCount != 1 || DbFeed.ViewCount != 1 || !building.Views[0].World ||
             !building.Views[0].Perspective || building.Views[0].Scene != scene || building.Views[0].Camera != camera)
             throw new InvalidOperationException("CX refused the world camera.");
-        int waits = TexRegistry.LateTextureWaits;
         int resolves = PostChain.ResolveSeq, frames = FrameSeq;
         if (FramePump.Presents != frames) throw new InvalidOperationException("Unfinished CX frame.");
+        if (LiveClient.FrameArea != null) CasterPass.ShadowObservation.BeforeView();
         if (simulate) EmitterSim.BeginHostStep(scene, delta);
         try { FrameRegistry.Global.Run(FramePhase.PrePresent); }
         finally { if (simulate) EmitterSim.EndHostStep(); }
-        if (TexRegistry.LateTextureWaits != waits)
-        {
-            if (vk.HostFrameHeld || vk.AcquiredHostImage || PostChain.ResolveSeq != resolves ||
-                FrameSeq != frames || FramePump.Presents != frames)
-                throw new InvalidOperationException("Alloy recorded a frame during texture admission.");
-            return false;
-        }
-        target = vk.ScreenNow;
+        RenderWidth = _vkc.W;
+        RenderHeight = _vkc.H;
+        var target = vk.ScreenNow;
         if (FrameSeq != frames || FramePump.Presents != unchecked(frames + 1) ||
             !vk.HostFrameHeld || target.IsNull || (window && !vk.AcquiredHostImage) ||
             PostChain.ResolveSeq != unchecked(resolves + 1) || AlloyGate.Failed || vk.Faults != 0 ||
@@ -221,10 +160,11 @@ public sealed unsafe partial class AlloyRenderer
                                                 AlloyGate.CapabilityReason + DbPassNote());
         if (LiveClient.FrameArea != null)
         {
-            CasterPass.HostShadows.VerifyRecorded();
+            VerifyHostCamera(camera);
+            CasterPass.ShadowObservation.VerifyRecorded(camera);
             GrassField.HostRecorded();
         }
-        return true;
+        return target;
     }
 }
 
@@ -256,13 +196,18 @@ internal static partial class GpuGolden
                     throw new InvalidOperationException("Inactive brazier readback failed.");
                 FrameRegistry.Global.Run(FramePhase.PostPresent);
                 int dormant = TexRegistry.CountOwners().Textures;
-                int previous = AlloyRenderer.FrameSeq, late = TexRegistry.LateTextureWaits;
+                int previous = AlloyRenderer.FrameSeq;
                 target = AlloyRenderer.RecordPreview(vk, model, false, .2f);
+                if (!vk.WaitSubmitted() || vk.Faults != 0 || AlloyRenderer.FrameSeq != previous)
+                    throw new InvalidOperationException("First-use emitter submission failed.");
+                FrameRegistry.Global.Run(FramePhase.PostPresent);
+                if (TexRegistry.OwnersReady())
+                    throw new InvalidOperationException("The inactive brazier did not request an atlas on first use.");
+                target = AlloyRenderer.RecordPreview(vk, model, false, .01f);
                 int active = TexRegistry.CountOwners().Textures;
-                if (active <= dormant || TexRegistry.LateTextureWaits <= late ||
-                    AlloyRenderer.FrameSeq != previous || !TexRegistry.ReadyAfterFold())
-                    throw new InvalidOperationException($"Expected first-use emitter atlas admission. Textures {dormant} to {active}, waits {late} to {TexRegistry.LateTextureWaits}, frame {previous} to {AlloyRenderer.FrameSeq}.");
-                log.Info($"First-use particle test. Textures {dormant} to {active}, waits {late} to {TexRegistry.LateTextureWaits}, frame {previous} to {AlloyRenderer.FrameSeq}.");
+                if (active <= dormant || AlloyRenderer.FrameSeq != previous + 1 || !TexRegistry.OwnersReady())
+                    throw new InvalidOperationException($"Missing emitter atlas after CX streaming. Textures {dormant} to {active}.");
+                log.Info($"First-use particle test. Textures {dormant} to {active}, frame {previous} to {AlloyRenderer.FrameSeq}.");
             }
             var owned = TexRegistry.CountOwners(checkLayers: true);
             int textures = owned.Textures;
@@ -271,7 +216,7 @@ internal static partial class GpuGolden
             var pixels = PostRead(vk, log, target, w, h, 4, read)
                 ?? throw new InvalidOperationException("World readback failed.");
             FrameRegistry.Global.Run(FramePhase.PostPresent);
-            if (AlloyRenderer.FrameSeq != (stream ? 2 : 1) || FramePump.Presents != AlloyRenderer.FrameSeq)
+            if (AlloyRenderer.FrameSeq != (stream ? 3 : 1) || FramePump.Presents != AlloyRenderer.FrameSeq)
                 throw new InvalidOperationException("Unexpected CX frame count across texture admission.");
             if (stream) EmitterSim.CheckBrazier();
             vk.Destroy(read);

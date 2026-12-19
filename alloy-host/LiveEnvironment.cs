@@ -2,6 +2,8 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Engine;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -119,17 +121,21 @@ internal sealed partial class LiveArea
 
     // RenderSnapshot.Publish reads the scene columns before the first view. A
     // zero amount still has a range. Negative starts are valid in dense fog.
-    internal void SetFog(Vector3 colour, float amount, float start, float end, float near, float far)
+    internal unsafe void SetFog(Vector3 colour, float amount, float start, float end, float near, float far)
     {
         if (!_lighting.HaveArea || !float.IsFinite(colour.LengthSquared()) || !float.IsFinite(amount) ||
             !float.IsFinite(start) || !float.IsFinite(end) || !float.IsFinite(near) || !float.IsFinite(far) ||
             near <= 0 || far <= near || end <= start || end <= near)
             throw new InvalidDataException("Invalid fog range, colour or camera planes.");
-        int s = Scene.Index;
-        _lighting.HaveAreaScene = SceneDb.SceneFogOn[s] = true;
-        _lighting.AreaFogStart = SceneDb.SceneFogNear[s] = start;
-        _lighting.AreaFogEnd = SceneDb.SceneFogFar[s] = end;
-        _lighting.FogColour = SceneDb.SceneFogColor[s] = colour;
+        nint scene = RequireSceneFacade();
+        var rgb = new Vec3 { X = colour.X, Y = colour.Y, Z = colour.Z };
+        ((delegate* unmanaged<nint, float, float, void>)SceneSlots.Table[18])(scene, start, end);
+        ((delegate* unmanaged<nint, Vec3*, void>)SceneSlots.Table[21])(scene, &rgb);
+        ((delegate* unmanaged<nint, void>)SceneSlots.Table[20])(scene);
+        _lighting.HaveAreaScene = SceneDb.SceneFogOn[Scene.Index];
+        _lighting.AreaFogStart = SceneDb.SceneFogNear[Scene.Index];
+        _lighting.AreaFogEnd = SceneDb.SceneFogFar[Scene.Index];
+        _lighting.FogColour = SceneDb.SceneFogColor[Scene.Index];
         _lighting.FogAmount = amount;
         colour.CopyTo(ScreenOwner.ClearRgba);
         CameraPresented = false;

@@ -85,7 +85,7 @@ func _visit(catalog: Catalog, lights: Dictionary, roof: bool) -> bool:
 	stream.definition = definition
 	stream.light_table = lights
 	var ok := false
-	if _accepted_call(stream.begin_alloy_area(_generation, 0, false, true)):
+	if _accepted_call(stream.begin_alloy_area(_generation, false, true)):
 		ok = _scene(stream, roof)
 		if _call(&"retire"):
 			var retired := _stats()
@@ -110,7 +110,7 @@ func _exercise(install: String) -> void:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load extension"): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var ok := _visit(catalog, lights, false) and _visit(catalog, lights, true) and _visit(catalog, lights, false)
 	_finished = _call(&"shutdown") and ok and not _failed
 

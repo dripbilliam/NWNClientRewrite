@@ -15,7 +15,7 @@ func _admitted() -> void:
 	if not GDExtensionManager.is_extension_loaded(Presenter.EXTENSION):
 		if not _check(GDExtensionManager.load_extension(Presenter.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
-	if not _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check")): return
+	if not _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check", 4)): return
 	_started = true
 	_presenter = Presenter.new()
 	_population = _world.instances.size()
@@ -26,7 +26,7 @@ func _admitted() -> void:
 		_piece_count += pieces.size()
 	var width := 7 if _population >= 49 else (2 if _population == 3 else 1)
 	var height := 6 if _population >= 49 else 1
-	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", GENERATION, width, height, 5.0, 4, 0, _catalog)): return
+	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", GENERATION, width, height, 5.0, 0, _catalog)): return
 	if not _ok(ClassDB.class_call_static(BACKEND, &"grass_options", GENERATION, 0, 900.0, 225.0, 0.0, 0.0, 0)): return
 	for i in width * height:
 		if not _ok(ClassDB.class_call_static(BACKEND, &"place_tile", GENERATION, i, "ttr01_p03_01", 0, 0,

@@ -119,7 +119,7 @@ func _area(catalog: Catalog, lights: Dictionary, generation: int, rows: Array, o
 	stream.definition = definition
 	stream.light_table = lights
 	var verified := false
-	var error := stream.begin_alloy_area(generation, 0, false, original)
+	var error := stream.begin_alloy_area(generation, false, original)
 	if _check(error.is_empty(), "begin static area " + error):
 		verified = _publish_statics(stream, generation, rows, original)
 		if verified and original:
@@ -156,7 +156,7 @@ func _run_statics(install: String) -> void:
 			&"place_static", &"check_static_scenery", &"check_static_count", &"check_static_cell", &"place", &"pose", &"remove",
 			&"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := _area(catalog, lights, 91, rows, true) and _area(catalog, lights, 92, rows, false)
 	_finished = _call(&"shutdown") and verified and not _failed
 

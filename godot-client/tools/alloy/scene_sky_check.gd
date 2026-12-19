@@ -103,7 +103,7 @@ func _sky_area(catalog: Catalog, lights: Dictionary, generation: int, area_name:
 	stream.definition = definition
 	stream.light_table = lights
 	var verified := false
-	var error := stream.begin_alloy_area(generation, 0, false, true)
+	var error := stream.begin_alloy_area(generation, false, true)
 	if _check(error.is_empty(), "begin sky area " + error):
 		verified = _open_sky(room, stream, row, replace)
 		if _call(&"retire"):
@@ -135,7 +135,7 @@ func _run_sky(install: String) -> void:
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
 			&"area_sky", &"check_scene_sky", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := _sky_area(catalog, lights, 81, OUTDOOR, true) \
 		and _sky_area(catalog, lights, 82, INDOOR) and _sky_area(catalog, lights, 83, OUTDOOR)
 	_finished = _call(&"shutdown") and verified and not _failed

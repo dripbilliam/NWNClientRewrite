@@ -69,7 +69,7 @@ func _motion_area(catalog: Catalog, lights: Dictionary, fixture: Dictionary) -> 
 	stream.definition = definition
 	stream.light_table = lights
 	var verified := false
-	var error := stream.begin_alloy_area(generation, 0, false)
+	var error := stream.begin_alloy_area(generation, false)
 	if _check(error.is_empty(), "begin_area " + error):
 		var options: String = ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)
 		if _check(options.is_empty(), "grass_options " + options):
@@ -100,10 +100,10 @@ func _run_motion(install: String) -> void:
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
 			&"tile_time", &"check_tile_motion", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	# Force a failure after binding the session resource callbacks. A valid
 	# area must immediately be able to acquire the same catalog again.
-	var invalid: String = ClassDB.class_call_static(BACKEND, &"begin_area", 50, 0, 1, 1.0, 0, 0, catalog)
+	var invalid: String = ClassDB.class_call_static(BACKEND, &"begin_area", 50, 0, 1, 1.0, 0, catalog)
 	if not _check(invalid.contains("Invalid Alloy tile grid"), "invalid grid rejection " + invalid):
 		_call(&"shutdown")
 		return

@@ -57,7 +57,7 @@ func _start_cx() -> bool:
 		if not _expect(GDExtensionManager.load_extension(Output.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return false
 	if not _expect(ClassDB.class_has_method(Output.BACKEND, &"cast_ground"), "missing native ground cast"): return false
-	var error: String = ClassDB.class_call_static(Output.BACKEND, &"start_offscreen_check")
+	var error: String = ClassDB.class_call_static(Output.BACKEND, &"start_offscreen_check", 4)
 	return _expect(error.is_empty(), "offscreen startup " + error)
 
 func _raw_cast(generation: int, mask: int, start: Vector3, end: Vector3, point: Array) -> String:
@@ -71,7 +71,7 @@ func _reject_cast(generation: int, start: Vector3, end: Vector3, label: String) 
 # Publish exactly the placements owned by this gameplay area. The native
 # camera supplies readiness without requesting a frame or opening a window.
 func _seal_cx(terrain: Terrain, surface: Surface, generation: int, original: bool, eye: Vector3) -> bool:
-	var error := terrain.begin_alloy_area(generation, 4, false, original)
+	var error := terrain.begin_alloy_area(generation, false, original)
 	if not _expect(error.is_empty(), "begin_area " + error): return false
 	_cx_generation = generation
 	error = ClassDB.class_call_static(Output.BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)

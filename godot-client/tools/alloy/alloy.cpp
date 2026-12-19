@@ -27,8 +27,8 @@ using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
 struct Client {
- int (*start_window)(int64_t);
- int (*start_offscreen_check)();
+ int (*start_window)(int64_t, int);
+ int (*start_offscreen_check)(int);
  int (*primary_model)(const char*, const uint8_t*, int, char*, int);
  int (*check_tile_pixels)();
  int (*check_tile_motion)();
@@ -36,13 +36,14 @@ struct Client {
  int (*check_door_owner)(int, int64_t, const char*);
  int (*area_loaded)(int);
  int (*check_bake_inputs)(int);
+ int (*check_caster_world)(int, int);
  int (*check_admission)(int64_t, int);
  int (*check_creature)(int64_t, int, int);
  int (*check_equipment)(int64_t, int);
  int (*check_outfit)(int64_t, const char*, const char*, double, double);
  int (*check_playback)(int64_t, const char*, double, double, double, double);
  int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
- int (*open_area)(int, int, int, double, int, int, ReadFn, KindFn, LocateFn);
+ int (*open_area)(int, int, int, double, int, ReadFn, KindFn, LocateFn);
  int (*reload_models)(int, const char* const*, int);
  int (*check_catalog)(ReadFn, KindFn, LocateFn);
  int (*grass_options)(int, int, double, double, double, double, int);
@@ -177,6 +178,7 @@ void bind_client() {
  bind("CheckDoorOwner", api.check_door_owner);
  bind("AreaLoaded", api.area_loaded);
  bind("CheckBakeInputs", api.check_bake_inputs);
+ bind("CheckCasterWorld", api.check_caster_world);
  bind("CheckCreature", api.check_creature);
  bind("CheckEquipment", api.check_equipment);
  bind("CheckOutfitStep", api.check_outfit);
@@ -520,7 +522,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample };
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -529,8 +531,8 @@ struct Method {
  const char* args[MaxArgs];
 };
 Method methods[] = {
- {Op::Start, "start", "l", {"window_handle"}},
- {Op::StartOffscreenCheck, "start_offscreen_check", "", {}},
+ {Op::Start, "start", "li", {"window_handle", "shadow_lights"}},
+ {Op::StartOffscreenCheck, "start_offscreen_check", "i", {"shadow_lights"}},
  {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
  {Op::CheckTilePixels, "check_tile_pixels", "", {}},
  {Op::CheckTileMotion, "check_tile_motion", "", {}},
@@ -538,13 +540,14 @@ Method methods[] = {
  {Op::CheckDoorOwner, "check_door_owner", "ils", {"generation", "object_id", "stage"}},
  {Op::AreaLoaded, "area_loaded", "i", {"generation"}},
  {Op::CheckBakeInputs, "check_bake_inputs", "i", {"generation"}},
+ {Op::CheckCasterWorld, "check_caster_world", "ii", {"generation", "stage"}},
  {Op::CheckAdmission, "check_admission", "ui", {"object", "step"}},
  {Op::CheckCreature, "check_creature", "uii", {"actor", "frame", "population"}},
  {Op::CheckEquipment, "check_equipment", "ui", {"actor", "turn"}},
  {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
  {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
  {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
- {Op::BeginArea, "begin_area", "iiifiio", {"generation", "width", "height", "transition", "shadow_lights", "profile", "catalog"}},
+ {Op::BeginArea, "begin_area", "iiifio", {"generation", "width", "height", "transition", "profile", "catalog"}},
  {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
@@ -676,11 +679,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int rc;
  switch (method.op) {
   case Op::Start:
-   rc = client.start_window(signed64);
+   rc = client.start_window(signed64, integers[1]);
    if (!rc) started = true;
    break;
   case Op::StartOffscreenCheck:
-   rc = client.start_offscreen_check();
+   rc = client.start_offscreen_check(integers[0]);
    if (!rc) started = true;
    break;
   case Op::PrimaryModel: {
@@ -696,6 +699,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::AreaLoaded: rc = client.area_loaded(integers[0]); break;
   case Op::CheckBakeInputs: rc = client.check_bake_inputs(integers[0]); break;
+  case Op::CheckCasterWorld: rc = client.check_caster_world(integers[0], integers[1]); break;
   case Op::CheckDoorOwner: rc = client.check_door_owner(integers[0], signed64, text[0].c_str()); break;
   case Op::CheckPropAnimation:
    rc = client.check_prop_animation(text[0].c_str(), numbers[1]);
@@ -725,8 +729,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.check_tile_pixels();
    break;
   case Op::BeginArea:
-   invocation.bind(args[6]);
-   rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5],
+   invocation.bind(args[5]);
+   rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4],
                          read_resource, resource_kind, locate_resource);
    if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
    break;

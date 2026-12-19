@@ -57,7 +57,7 @@ static func publish(tree: SceneTree, world, area_name: String, generation: int) 
 	var definition := stream.definition
 	if not world.entry_player_placed or not world.can_publish_entry_object(-1):
 		return "Controlled actor missing before DensePerf scenery"
-	var error := stream.begin_alloy_area(generation, 4, false, true)
+	var error := stream.begin_alloy_area(generation, false, true)
 	if error.is_empty():
 		error = ClassDB.class_call_static(&"NwnAlloy", &"grass_options", generation, Grass.DEFAULT_MODE,
 				Grass.DEFAULT_FAR_SQUARED, Grass.NEAR_SQUARED, 1.0, 1.0, 0)

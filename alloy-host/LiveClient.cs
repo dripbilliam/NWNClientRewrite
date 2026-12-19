@@ -117,7 +117,7 @@ public static unsafe partial class LiveClient
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
                 grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
-                placeableLights = area?.Lamps ?? 0, shadows = CasterPass.HostShadows.Stats,
+                placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats,
                 timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
@@ -131,9 +131,23 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int StartWindow(long hwnd) => StartRenderer(hwnd, false);
+    public static int StartWindow(long hwnd, int shadowLights) => StartRenderer(hwnd, false, shadowLights);
 
-    private static int StartRenderer(long hwnd, bool offscreenCheck)
+    // CX reads these restart settings once when it declares the shadow group.
+    // The client preference counts active lights. Give CX four additional
+    // slots for lights leaving the set, under its own fade policy.
+    private static void ConfigureShadows(int active)
+    {
+        const int reserve = 4;
+        if ((uint)active > CasterPass.MaxCubes - reserve)
+            throw new ArgumentOutOfRangeException(nameof(active));
+        int cubes = active == 0 ? 0 : active + reserve;
+        Settings.Read($"shadow.cubes={cubes}\nshadow.fadeslots={reserve}\n");
+        if (Shadows.Cubes.Boot != cubes || Shadows.FadeSlots.V != reserve)
+            throw new InvalidOperationException("Alloy refused the startup point shadow budget.");
+    }
+
+    private static int StartRenderer(long hwnd, bool offscreenCheck, int shadowLights)
     {
         try
         {
@@ -145,6 +159,7 @@ public static unsafe partial class LiveClient
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             _log = new ExtenderLog { Tap = _file.WriteLine };
+            ConfigureShadows(shadowLights);
             RegisterLightConsumption(FrameRegistry.Global);
             RegisterObjectFactory(FrameRegistry.Global, _log);
             HitTest.Log = _log;
@@ -162,7 +177,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int OpenAreaWithSource(int generation, int width, int height, double transition, int shadowLights,
+    public static int OpenAreaWithSource(int generation, int width, int height, double transition,
                                int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
                                delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
     {
@@ -171,7 +186,6 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             if (_area != null || _resources != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
-            if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
             _modelCheck = profile == 1 || _ui == 0 ? new ModelLifetimeCheck() : null;
             var catalog = new SessionCatalog(read, kind, locate)
@@ -186,7 +200,7 @@ public static unsafe partial class LiveClient
             CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
             InstalledPalettes.Load();
             _file!.WriteLine(PltPalettes.Note());
-            CasterPass.HostShadows.Initialize(_log!, shadowLights);
+            CasterPass.ShadowObservation.BeginArea();
             _areaStart = _vk!.Presents;
             _frames = 0;
             _pendingDelta = _textureWorkMs = 0;
@@ -313,12 +327,7 @@ public static unsafe partial class LiveClient
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             timing?.Fold();
-            if (!AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, out _, true, (float)delta))
-            {
-                // This attempt already advanced presentation. Only an early wait above banks its delta.
-                timing?.Cancel();
-                return 2;
-            }
+            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta);
             timing?.Present();
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
@@ -348,11 +357,7 @@ public static unsafe partial class LiveClient
         try
         {
             if (_area == null) return;
-            try
-            {
-                try { _modelCheck?.ObserveScene(_area.Scene); }
-                finally { CasterPass.HostShadows.ReleaseArea(); }
-            }
+            try { _modelCheck?.ObserveScene(_area.Scene); }
             finally
             {
                 try { HostGlow.End(_area.Scene); }
@@ -409,6 +414,7 @@ public static unsafe partial class LiveClient
                 }
             }
             Programs.State.SpliceStale = true;
+            CasterPass.ShadowObservation.EndArea();
             // EndCatalog cleared the module gate. Release any remaining pages now.
             LightmapBake.ReleaseIdle();
             ++_retired;

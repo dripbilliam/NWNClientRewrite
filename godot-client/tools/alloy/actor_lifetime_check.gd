@@ -251,7 +251,7 @@ func _run_actors(install: String) -> void:
 			&"play_animation", &"seed_actor_run", &"seal_actor", &"actor_motion", &"advance_world_scene",
 			&"tile_time", &"actor", &"piece", &"dye", &"actor_pose", &"remove_actor", &"check_equipment", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
-	if not _call(&"start_offscreen_check"): return
+	if not _start_offscreen(0): return
 	var verified := true
 	for visit in VISITS:
 		var next := AREA.duplicate()

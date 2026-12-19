@@ -90,7 +90,7 @@ func _exercise(start: Vector3) -> bool:
 func _visit(area: Dictionary, start: Vector3) -> bool:
 	epoch += 1
 	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"begin_area", epoch, area.width,
-			area.height, area.transition, 4, 0, catalog), "open"): return false
+			area.height, area.transition, 0, catalog), "open"): return false
 	world = World.new()
 	world.generation = epoch
 	world.controlled_id = SUBJECT
@@ -126,7 +126,7 @@ func _run_camera_check() -> bool:
 	print("DensePerf camera entry ", area.name, " ", start, " ARE ", area.are_sha256)
 	if not GDExtensionManager.is_extension_loaded(Output.EXTENSION):
 		if not _require(GDExtensionManager.load_extension(Output.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK, "extension"): return false
-	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"start_offscreen_check"), "start"): return false
+	if not _accepted(ClassDB.class_call_static(Output.BACKEND, &"start_offscreen_check", 4), "start"): return false
 	root.disable_3d = true
 	_alloy_renderer = Output.new()
 	camera = Camera3D.new()

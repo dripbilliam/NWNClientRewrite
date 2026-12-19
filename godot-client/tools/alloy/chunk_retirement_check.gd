@@ -14,7 +14,7 @@ func _chest(code: int) -> Dictionary:
 
 func _open_area() -> bool:
 	var generation: int = _world.generation
-	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", generation, 1, 1, 5.0, 4, 0, _catalog)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"begin_area", generation, 1, 1, 5.0, 0, _catalog)): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"place_tile", generation, 0, "ttr01_p03_01", 0, 0,
 			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "", 0, 0, 0)): return false
@@ -82,7 +82,7 @@ func _run() -> void:
 		_check(GDExtensionManager.load_extension(Presenter.EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension")
 	if not _failed and _check(ClassDB.class_has_method(BACKEND, &"check_chunk_retirement"), "missing native chunk check"):
-		_started = _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check"))
+		_started = _ok(ClassDB.class_call_static(BACKEND, &"start_offscreen_check", 4))
 	var failed_visit := false
 	for generation: int in [GENERATION, GENERATION + 1]:
 		if not _started: break
