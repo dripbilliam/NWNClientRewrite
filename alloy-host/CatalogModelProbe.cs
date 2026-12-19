@@ -205,6 +205,14 @@ internal static class CatalogModelProbe
             Reject(() => Piece(area, 7, "auditcyclea"), "a cyclic supermodel");
             Require(ModelCache.MissingSupers > missing && ModelCache.Cycles > cycles &&
                     area.ActorPieces == 1 && area.PropCount == 0, "chain refusals left no placements");
+            Piece(area, 7, Body);
+            var beforeGraft = (SceneDb.Objects.Live, SceneDb.Parts.Live, area.ActorPieces, CX.Alloy.Seam.CallbackList.Alive);
+            Reject(() => Piece(area, 7, "auditorphan", "grip"), "a graft with a missing parent");
+            Reject(() => Piece(area, 7, "auditcyclea", "grip"), "a cyclic graft");
+            Require(beforeGraft == (SceneDb.Objects.Live, SceneDb.Parts.Live, area.ActorPieces, CX.Alloy.Seam.CallbackList.Alive),
+                "rejected grafts changed native owners");
+            Piece(area, 7, Base, "grip");
+            area.ActorPose(7, Vector3.Zero, 0, 1, 1);
             area.RemoveActor(7);
             foreach (string name in new[] { "auditorphan", "auditcyclea", "auditcycleb" })
                 if (ModelCache.FindModel(name) is { } refused) seen.Add(refused);

@@ -150,10 +150,7 @@ internal sealed partial class LiveArea : IDisposable
         {
             for (var current = model; current != null; current = current.Super)
             {
-                string parent = current.SuperName;
-                if (!string.IsNullOrEmpty(parent) && !parent.Equals("null", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(current.Super?.Name, parent, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Unresolved Alloy supermodel '{parent}' for {current.Name}.mdl.");
+                RequireSupermodel(current);
                 MtrFeed.Warm(current);
             }
             return model;
@@ -163,6 +160,16 @@ internal sealed partial class LiveArea : IDisposable
             ModelCache.Release(model);
             throw;
         }
+    }
+
+    // ModelCache can return a resident model with an unavailable parent.
+    // Reject incomplete animation inputs before publishing a gameplay owner.
+    private static void RequireSupermodel(ModelDef current)
+    {
+        string parent = current.SuperName;
+        if (!string.IsNullOrEmpty(parent) && !parent.Equals("null", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(current.Super?.Name, parent, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Unresolved Alloy supermodel '{parent}' for {current.Name}.mdl.");
     }
 
     private void VerifyTerrain()

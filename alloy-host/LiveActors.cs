@@ -149,8 +149,7 @@ internal sealed partial class LiveArea
         try
         {
             int o = obj.Index;
-            if (SceneDb.ObjModel[o] is not { } def || SceneDb.ObjPartCount[o] == 0)
-                throw new InvalidDataException($"Incomplete CX object for {model}.mdl.");
+            var def = RequireActorModel(obj);
             // Resolve a .lod's primary before testing the physical graft.
             foreach (var previous in body.Pieces)
                 if (SceneDb.ObjAttachPart[previous.Index] == at &&
@@ -188,6 +187,35 @@ internal sealed partial class LiveArea
         body.Pieces.Add(obj);
         body.Dyed = false;
         for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
+    }
+
+    // Inspect the factory result before attaching it. A CX Gob can be
+    // valid even when a child model or one of its supers was unavailable.
+    private static ModelDef RequireActorModel(DbId obj)
+    {
+        int o = obj.Index;
+        if (SceneDb.ObjModel[o] is not { } model || SceneDb.ObjPartCount[o] == 0)
+            throw new InvalidDataException($"Incomplete CX object for {SceneDb.ObjSeamModelName[o]}.mdl.");
+        RequireActorChain(model);
+        RequireActorChain(SceneDb.ObjSeamLodModel1[o]);
+        RequireActorChain(SceneDb.ObjSeamLodModel2[o]);
+        int first = SceneDb.ObjPartFirst[o], end = first + SceneDb.ObjPartCount[o];
+        for (int p = first; p < end; ++p)
+        {
+            if (SceneDb.PartKindOf[p] != PartKind.Reference || SceneDb.PartLodTree[p] > 1 ||
+                PartTree.NodeOf(p)?.Reference is not { Model.Length: > 0 } link) continue;
+            var child = SceneDb.PartRefObj[p];
+            if (!SceneDb.Objects.Valid(child))
+                throw new InvalidDataException($"Missing CX reference {link.Model} on {model.Name}.");
+            RequireActorModel(child);
+        }
+        return model;
+    }
+
+    private static void RequireActorChain(ModelDef? model)
+    {
+        for (var current = model; current != null; current = current.Super)
+            RequireSupermodel(current);
     }
 
     internal void ItemPalette(uint id, string bitmap)
