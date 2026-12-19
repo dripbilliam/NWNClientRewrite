@@ -54,6 +54,18 @@ In a two-frame offscreen brazier probe the dormant scene held four textures. Act
 
 The first-use test exposed a frame ownership dependency in findings 06 and 09. The host was advancing the jitter index on an attempt that exited before recording. Delaying that increment fixed the observed case. Hand back the actual frame and presentation entry points to CX and run the same test with the host increment and recording path disconnected. The active resource topic remains open. The client still holds models for the area, independently of the removed texture preload references. Verify shared model and supermodel release, pending admission, equipment churn, travel and live residency in the ordinary client.
 
+### CX frame ownership during texture admission
+
+Findings 06, 09 and 15 intersect whenever a new recipe or emitter requests an atlas during the draw. The host no longer increments the renderer sequence, publishes its own snapshot, directly steps emitters, writes the camera record twice, builds a Vulkan command list, calls individual colour or culling stages, or submits and presents the device itself. The application requests a CX view and signals the frame phases at its own tick and swap point. CX FrameRegistry runs the texture tick, SeamDraw, the registered world pass, FramePump and EndFrame. The CX world pass runs the simulation, DbKeyhole writes the camera fields, VulkanFrame records and submits, and ScreenOwner presents the attached secondary window. The session gate follows the world lifetime.
+
+The host compiles pinned CX sources with build-time changes. The renderer registration block is shared with the upstream initializer. Win32 surface ownership, session clock, lighting and viewport inputs replace nwmain-specific hooks and memory. The desktop UI remains in Godot. The resource check in the world pass runs before acquisition. FramePump drains pending work without counting a present if no frame is held. A rejected frame or incorrect target cannot present through another renderer. The registry probe exercises failure and recovery, including a nested callback across Rust.
+
+The release build passed with 180 warnings. The two-frame offscreen brazier check went from four to six textures. The wait kept the frame sequence at one, and both counters reached two on completion. Five particles reached two GPU groups with no missing textures. The jar and head covered 37,129 and 40,382 pixels, respectively. The new hidden secondary-display jar check rejected two invalid window handles and completed three real ScreenOwner presents at 640 × 360 with zero skipped draws or Vulkan faults. The headless and CPU suites passed again. These are functional checks. There is no new DensePerf or comparative FPS result.
+
+Still open in the resource topic are per-placement model cache ownership, supermodels, walkmeshes, content changes, child models, non-body palettes and custom program output. Check catalog retirement against CX's full module-unload path because there are no Alloy menu frames to signal it. Verify live area changes, equipment churn and rejoin with the normal client on the secondary display. Preserve the separately selectable Godot path.
+
+Godot still controls the outer tick, UI, input, session, audio, gameplay camera and queries. Its presenter checks node membership and publishes actors, props, lights, environment, camera and targeting state. The remaining ownership work includes duplicated rigs, state publication, host shadow scheduling and unlit target allocation. Check the particle wind source separately from shader wind. Resolve the collision between the host timing collector and VulkanFrame's periodic counter reads before interpreting GPU totals. The driver's image wait now falls within recording time.
+
 ## Remaining topics in order
 
 1. Native object ownership, lifetime, duplicated render work, props and animation. Retain the game’s interaction and disclosure authority.
@@ -75,16 +87,16 @@ Each label is the original audit classification. A status is a work state. The f
 | 03 | GDScript to C++ to .NET | Bridge | Open |
 | 04 | Scene membership and admission | Duplicate | Open |
 | 05 | Lifetime and identity | Bridge | Open |
-| 06 | Frame ownership and synchronization | Bridge | Open |
+| 06 | Frame ownership and synchronization | Bridge | CX registry and hidden ScreenOwner presents verified. Live synchronization pending |
 | 07 | Desktop composition and display | Partial | Open |
 | 08 | CX engine, shaders and actual draw | Live | Regression check |
-| 09 | Custom frame assembly and resource policy | Bridge | Open |
+| 09 | Custom frame assembly and resource policy | Bridge | Native CX view, pass and Vulkan recording verified in probes. Host policies and live checks remain |
 | 10 | Renderer lifecycle beyond normal travel | Partial | Open |
 | 11 | Resource selection and precedence | Duplicate | Session binding verified in b91 and b92. Full mounted-content coverage pending |
 | 12 | Server resource changes and development reloads | Missing | Open |
 | 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
 | 14 | Materials and texture format selection | Bridge | Creature installers bypass Godot materials in tests. Other paths and live checks open |
-| 15 | Texture loading and residency | Duplicate | Host texture preloads removed. Model lifetimes, native frame admission and live churn pending |
+| 15 | Texture loading and residency | Duplicate | Host preloads removed. Native admission tested offscreen. Model lifetimes and live churn pending |
 | 16 | PLT palettes, dyes and item slot binding | Bridge | Backend rows and CX binding tested headlessly. Non-body bank choices and live output pending |
 | 17 | Child reference models and alternate models | Missing | Open |
 | 18 | Visual quality and recovery policy | Partial | Open |

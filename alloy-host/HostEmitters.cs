@@ -16,9 +16,12 @@ internal static unsafe partial class EmitterSim
             throw new InvalidOperationException("The Alloy emitter clock is already bound.");
     }
 
-    // The DB walk uses the client's frame delta. Its Install entry point
-    // expects the original game's clock and function pointers.
-    internal static void HostStep(DbId scene, float delta)
+    private static readonly float[] HostDelta = GC.AllocateArray<float>(1, pinned: true);
+    private static int _liveBefore, _particlesBefore, _lostBefore;
+
+    // DbDrawView owns the simulation. Bind the client's clock for its whole
+    // pass, including any collections between setup and the emitter walk.
+    internal static void BeginHostStep(DbId scene, float delta)
     {
         CheckHostOwner();
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
@@ -34,21 +37,28 @@ internal static unsafe partial class EmitterSim
         }
 
         // Upstream counters accumulate across views and diagnostics periods.
-        int live = _emitters, particles = _particles, lost = _capLost;
-        try
-        {
-            _dt = &delta;
-            Armed = true;
-            StepDb(scene, DbFeed.FrameSeq);
-        }
-        finally
-        {
-            Armed = false;
-            _dt = null;
-        }
-        _hostLive = _emitters - live;
-        _hostParticles = _particles - particles;
-        _hostLost += _capLost - lost;
+        _liveBefore = _emitters;
+        _particlesBefore = _particles;
+        _lostBefore = _capLost;
+        HostDelta[0] = delta;
+        fixed (float* clock = HostDelta) _dt = clock;
+        Armed = true;
+    }
+
+    internal static void EndHostStep()
+    {
+        if (_hostThread != Environment.CurrentManagedThreadId || _hostScene.IsNull)
+            throw new InvalidOperationException("Only the active scene thread can release the Alloy emitter clock.");
+        bool bound;
+        fixed (float* clock = HostDelta) bound = Armed && _dt == clock;
+        Armed = false;
+        _dt = null;
+        HostDelta[0] = 0f;
+        if (!bound)
+            throw new InvalidOperationException("The Alloy emitter clock was missing or changed during the world pass.");
+        _hostLive = _emitters - _liveBefore;
+        _hostParticles = _particles - _particlesBefore;
+        _hostLost += _capLost - _lostBefore;
     }
 
     internal static void HostReset()
@@ -102,6 +112,6 @@ internal static unsafe partial class EmitterSim
 public sealed unsafe partial class AlloyRenderer
 {
     // A frame without particles leaves the preceding upload in memory.
-    internal static int HostParticleGroups => _vkPart.DrewSeq == FrameSeq ? _vkPart.DrewGroups : 0;
+    internal static int HostParticleGroups => _vkPart.DrewSeq == FrameSeq - 1 ? _vkPart.DrewGroups : 0;
     internal static long HostMissingParticleTextures => _vkPart.NoTex;
 }

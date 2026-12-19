@@ -9,8 +9,8 @@ namespace NWNAnalog.AlloyHost;
 internal sealed class LiveTiming
 {
     private readonly VkBackend _vk;
-    private long _start, _animation, _camera, _fold, _acquire, _record, _present, _presented, _window;
-    private long _animationTicks, _cameraTicks, _acquireTicks, _recordTicks, _presentTicks, _endTicks, _windowTicks;
+    private long _start, _animation, _camera, _fold, _present, _presented, _window;
+    private long _animationTicks, _cameraTicks, _recordTicks, _presentTicks, _endTicks, _windowTicks;
     private double _shadowPrepareMs, _timelineWaitMs, _imageWaitMs, _commandsMs, _graphicsMs, _shadowMs;
     private long _gpuFrames, _gpuIntervals, _shadowIntervals;
 
@@ -29,21 +29,12 @@ internal sealed class LiveTiming
     internal void Animation() => _animation = Stopwatch.GetTimestamp();
     internal void Camera() => _camera = Stopwatch.GetTimestamp();
     internal void Fold() => _fold = Stopwatch.GetTimestamp();
-    internal void Acquire() => _acquire = Stopwatch.GetTimestamp();
-
-    internal void Record()
-    {
-        // The world may submit graphics work before HoldForPresent.
-        _vk.TimeFrame = true;
-        _record = Stopwatch.GetTimestamp();
-    }
 
     internal void Present() => _present = Stopwatch.GetTimestamp();
 
     internal void Presented()
     {
         _presented = Stopwatch.GetTimestamp();
-        _vk.FrameTimed();
         ++_gpuFrames;
     }
 
@@ -56,8 +47,9 @@ internal sealed class LiveTiming
         _windowTicks += (_animation - _start) + (end - _window);
         _animationTicks += _camera - _animation;
         _cameraTicks += _fold - _camera;
-        _acquireTicks += _record - _acquire;
-        _recordTicks += (_acquire - _fold) + (_present - _record);
+        // VulkanFrame acquires during recording. The driver's image wait is
+        // still available separately in image_wait_ms.
+        _recordTicks += _present - _fold;
         _presentTicks += _presented - _present;
         _endTicks += _window - _presented;
 
@@ -90,7 +82,7 @@ internal sealed class LiveTiming
     internal object Snapshot() => new
     {
         animation_ms = Ms(_animationTicks), camera_ms = Ms(_cameraTicks),
-        acquire_ms = Ms(_acquireTicks), record_ms = Ms(_recordTicks),
+        record_ms = Ms(_recordTicks),
         present_ms = Ms(_presentTicks), frame_end_ms = Ms(_endTicks), window_ms = Ms(_windowTicks),
         shadow_prepare_ms = _shadowPrepareMs, timeline_wait_ms = _timelineWaitMs,
         image_wait_ms = _imageWaitMs, vk_commands_ms = _commandsMs,

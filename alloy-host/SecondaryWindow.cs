@@ -32,8 +32,12 @@ namespace CX.Graphics.Rhi
             // Match each caller's presentation interval from its first acquire.
             _scr.Interval = interval;
             _swap.Surface = surface;
+            HostWindowHandle = hwnd;
         }
 
+        internal nint HostWindowHandle { get; private set; }
+        internal int HostInterval => _scr.Interval;
+        internal bool HostFrameHeld => _held.Slot != null;
         internal bool AcquiredHostImage => _scr.Index >= 0 && !_scr.Now.IsNull;
         internal bool HostWindowAttached => _swap.Surface.IsNotNull && !_swap.Refused;
     }
@@ -49,7 +53,7 @@ namespace NWNAnalog.AlloyHost
         private readonly string _className = $"NWNAnalog.Alloy.{Guid.NewGuid():N}";
         private int _width, _height;
         private nint _ui;
-        private bool _shown;
+        private bool _shown, _hiddenProbe;
         private readonly nint _instance, _monitor;
         private nint _oldDpi, _hwnd;
         private bool _registered;
@@ -147,7 +151,9 @@ namespace NWNAnalog.AlloyHost
             _shown = false;
         }
 
-        internal void Attach(VkBackend vk)
+        internal nint Handle => _hwnd;
+
+        internal void Attach(VkBackend vk, bool hidden)
         {
             RequireOwner();
             if (_backend != null) throw new InvalidOperationException("Window already attached.");
@@ -155,7 +161,8 @@ namespace NWNAnalog.AlloyHost
             vk.AttachHostWindow(_hwnd, 1);
             _backend = vk;
             VerifyPlacement();
-            ShowWindow(_hwnd, 4); // SW_SHOWNOACTIVATE
+            _hiddenProbe = hidden;
+            if (!hidden) ShowWindow(_hwnd, 4); // SW_SHOWNOACTIVATE
             if (!Poll()) throw new InvalidOperationException("The Alloy window closed during startup.");
         }
 
@@ -167,7 +174,7 @@ namespace NWNAnalog.AlloyHost
                 if (message.Id == 0x0012) { ShowWindow(_hwnd, 0); return false; } // WM_QUIT
                 DispatchMessageW(ref message);
             }
-            if (!IsWindowVisible(_hwnd)) return false;
+            if (IsWindowVisible(_hwnd) == _hiddenProbe) return false;
             VerifyPlacement();
             if (_backend is not { HostWindowAttached: true })
                 throw new InvalidOperationException("Alloy lost its Win32 Vulkan surface.");

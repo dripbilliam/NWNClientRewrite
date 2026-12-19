@@ -129,9 +129,8 @@ internal sealed partial class LiveArea
         _lighting.HaveAreaScene = SceneDb.SceneFogOn[s] = true;
         _lighting.AreaFogStart = SceneDb.SceneFogNear[s] = start;
         _lighting.AreaFogEnd = SceneDb.SceneFogFar[s] = end;
-        _lighting.FogColour = colour;
+        _lighting.FogColour = SceneDb.SceneFogColor[s] = blind ? Vector3.Zero : colour;
         _lighting.FogAmount = amount;
-        SceneDb.SceneFogColor[s] = blind ? Vector3.Zero : colour;
         colour.CopyTo(ScreenOwner.ClearRgba);
         DbCamera.SetClipDist(Camera, near, far);
     }

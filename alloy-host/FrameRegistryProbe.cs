@@ -1,0 +1,69 @@
+using System.Runtime.CompilerServices;
+using CX.Framework;
+
+namespace NWNAnalog.AlloyHost;
+
+internal static class FrameRegistryProbe
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowFromCallback(Exception error) => throw error;
+
+    private static void ExpectFailure(FrameRegistry registry, Exception expected)
+    {
+        try { registry.Run(FramePhase.PrePresent); }
+        catch (Exception error) when (ReferenceEquals(error, expected))
+        {
+            if (error.StackTrace?.Contains(nameof(ThrowFromCallback), StringComparison.Ordinal) != true)
+                throw new InvalidOperationException("Frame dispatch lost the throwing callback's stack.", error);
+            return;
+        }
+        throw new InvalidOperationException("Frame dispatch swallowed the callback failure.");
+    }
+
+    internal static void Check()
+    {
+        var inner = new FrameRegistry();
+        var outer = new FrameRegistry();
+        var fault = new InvalidOperationException("Expected frame probe failure.");
+        int attempts = 0, innerTail = 0, outerTail = 0;
+        bool fail = true, catchInside = false;
+
+        void Attempt()
+        {
+            attempts++;
+            if (fail) ThrowFromCallback(fault);
+        }
+
+        void Nested()
+        {
+            if (catchInside) ExpectFailure(inner, fault);
+            else inner.Run(FramePhase.PrePresent);
+        }
+
+        if (!inner.Register(FramePhase.PrePresent, 0, Attempt, "probe.throw") ||
+            !inner.Register(FramePhase.PrePresent, 1, () => innerTail++, "probe.innerTail") ||
+            !outer.Register(FramePhase.PrePresent, 0, Nested, "probe.nested") ||
+            !outer.Register(FramePhase.PrePresent, 1, () => outerTail++, "probe.outerTail"))
+            throw new InvalidOperationException("CX refused a frame probe callback.");
+        inner.Seal();
+        outer.Seal();
+
+        ExpectFailure(inner, fault);
+        if (attempts != 1 || innerTail != 0)
+            throw new InvalidOperationException("CX ran a managed callback after a failed one.");
+
+        ExpectFailure(outer, fault);
+        if (attempts != 2 || innerTail != 0 || outerTail != 0)
+            throw new InvalidOperationException("An unhandled inner failure did not stop both walks.");
+
+        catchInside = true;
+        outer.Run(FramePhase.PrePresent);
+        if (attempts != 3 || innerTail != 0 || outerTail != 1)
+            throw new InvalidOperationException("Handling an inner failure did not restore the outer walk.");
+
+        catchInside = fail = false;
+        outer.Run(FramePhase.PrePresent);
+        if (attempts != 4 || innerTail != 1 || outerTail != 2)
+            throw new InvalidOperationException("Frame callbacks did not recover on the next walk.");
+    }
+}

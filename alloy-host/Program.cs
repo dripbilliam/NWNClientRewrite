@@ -25,9 +25,9 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args is not (["--check-scene"] or ["--check-gpu"] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-draw", _, _] or ["--show", _, _]))
+        if (args is not (["--check-scene"] or ["--check-gpu"] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-present", _] or ["--check-draw", _, _] or ["--show", _, _]))
         {
-            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-scene | --check-gpu | --check-stream <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
+            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-scene | --check-gpu | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
             return 2;
         }
 
@@ -39,6 +39,7 @@ internal static class Program
                 "--check-scene" => SceneProbe.Run(),
                 "--check-gpu" => GpuGolden.RunHostGpuProbe(),
                 "--show" => AlloyRenderer.ShowInstalled(args[1], args[2]),
+                "--check-present" => AlloyRenderer.ShowInstalled(args[1], "plc_x0_jar", hidden: true),
                 "--check-stream" => GpuGolden.CheckWorld(args[1], "plc_i05", stream: true),
                 "--check-draw" => GpuGolden.CheckWorld(args[1], args[2]),
                 "--check-model" => InstalledScene.Check(args[1], args[2]),

@@ -30,6 +30,7 @@ internal static unsafe partial class TexRegistry
         SessionSource = scene;
         InstalledPalettes.Load();
         if (!draw) return;
+        CX.Framework.GameGate.InModule = true;
         FrameSnapshot.OwnNoise();
         _log?.Info(PltPalettes.Note());
         // Authored master-palette rows for the standalone preview only.
@@ -44,20 +45,22 @@ internal static unsafe partial class TexRegistry
         RetireCatalogTextures();
     }
 
-    // One drain per attempt. A recipe, idle remint or newly visible emitter can
+    // CX files arrivals at frame start. A recipe, remint or visible emitter can
     // still make its first request in the fold. Check again there without
     // advancing the texture cycles a second time or taking a swapchain image.
     internal static bool TexturesReady()
     {
         int pending = InFlight;
         long before = _uploads;
-        Drain();
-        Tick();
+        if (SessionSource == null || !CX.Framework.GameGate.InModule)
+            throw new InvalidOperationException("A world tick needs an active catalog and area.");
+        CX.Framework.FrameRegistry.Global.Run(CX.Framework.FramePhase.Start);
         if (OwnersReady())
         {
             _noProgressTicks = 0;
             return true;
         }
+        CX.Graphics.FramePump.RunDeferred();
         ++_loadingTicks;
         int remaining = InFlight;
         if (remaining != pending || before != _uploads) _noProgressTicks = 0;
@@ -144,6 +147,7 @@ internal static unsafe partial class TexRegistry
 
     internal static void EndCatalog()
     {
+        CX.Framework.GameGate.InModule = false;
         SessionSource = null;
         _checkKind.Clear();
         _verifiedSerial = null;

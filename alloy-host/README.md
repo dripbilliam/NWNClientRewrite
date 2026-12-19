@@ -30,6 +30,7 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 ```powershell
 ./alloy-host/build.ps1
 ./alloy-host/verify.ps1
+./alloy-host/verify.ps1 -Stream -Present
 ./alloy-host/verify.ps1 -Show
 ./alloy-host/verify.ps1 -Model pmh0_head001 -Show
 ./alloy-host/verify.ps1 -Model plc_i05
@@ -39,6 +40,7 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 - The build checks the revision and source tree. It prepares .NET SDK 10.0.405, locked NuGet dependencies, Rust 1.95.0, FidelityFX and xatlas under `.cache`. Use `-RebuildNative` on the build script to rebuild the three DLLs.
 - Verification builds first. It runs the scene lifecycle, installed model and offscreen Vulkan checks in separate processes. The default model is `plc_x0_jar` in the Steam installation. Use `-Key 'D:\Games\Neverwinter Nights\data\nwn_base.key' -Model plc_x0_jar` to specify another installation. No game assets are stored in this branch.
 - `-Stream` runs the two-frame offscreen brazier test before the selected model. It checks first-use particle atlas requests, actual GPU groups, the frame count across a wait and texture release.
+- `-Present` runs three actual Vulkan presents on a hidden 640×360 secondary-display window. It checks invalid target rejection and the CX frame count. It fails without a suitable secondary monitor.
 - `-Show` additionally runs a 960×540 preview for 120 presents on a verified secondary monitor. It fails if no suitable secondary monitor exists. The host checks the acquired window image, Vulkan faults, skipped draws and actual presentation count. No frame readback takes place in the preview.
 - `-DeferredReferences` additionally runs Alloy's original deferred walk tests. These compare authored G-buffer inputs with upstream recordings. A mismatch returns a failure. This check currently fails on the test GPU.
 - Logs and the 640×360 offscreen diagnostic image `world.png` are under `.cache/alloy-host`. The image coverage check detects a missing or badly framed object. It cannot establish lighting accuracy.
@@ -47,7 +49,7 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 
 The project compiles [NWNCX:EE at f95ec922](https://github.com/nwncxee/cx/tree/f95ec922b75d9b34d6577016e6deb6f0a8e84281) in the same assembly as the host. The original repository stays unmodified. The original GLSL resources are embedded by filename. The native builds use CX's Rust worker code, CX's FidelityFX sources and pinned SDK patch, and its vendored xatlas. See [CX's MIT license](../references/cx/LICENSE) (copyright 2026 Michał Piasecki) and its third-party notices before distributing builds.
 
-`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. Alloy's recipes, per-instance overrides and passes acquire their own textures. The selected catalog supplies the original bytes to CX workers. Standalone checks wait for the jobs they trigger. The preview supports a single base KEY and DDS, TGA and PLT textures. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The renderer records the world with `BeginOwnedFrame`, `CullPassVk.Record` and `VkRecordFrame`.
+`InstalledScene` uses CX's own KEY/BIF reader and MDL parser. Alloy's recipes, per-instance overrides and passes acquire their own textures. The selected catalog supplies the original bytes to CX workers. Standalone checks wait for the jobs they trigger. The preview supports a single base KEY and DDS, TGA and PLT textures. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The host triggers CX's registered phases. `SeamDraw` publishes the scene and dispatches `DbWorldPass`. `VulkanFrame` records and submits. `ScreenOwner` presents the attached window and CX advances its frame sequence at `PostPresent`. The build scripts bind the pinned sources to this client's viewport, area, resources, frame clock and Win32 surface. See [the handoff log](HANDOFF.md) for the remaining host responsibilities.
 
 ## Findings from the first run
 

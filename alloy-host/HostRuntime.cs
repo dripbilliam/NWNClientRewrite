@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
@@ -11,12 +10,8 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly byte[] HostRuntime = GC.AllocateArray<byte>(EngineLayout.HostRuntimeBytes, pinned: true);
     private static DbId _hostCamera;
 
-    // Invoke the camera writer only. The rest of DbKeyhole.Write consumes
-    // dissolve state owned by the original game's camera behaviour.
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Runtime")]
-    private static extern void WriteHostCamera([UnsafeAccessorType("CX.Alloy.Db.DbKeyhole, NWNAnalog.AlloyHost")]
-        object? type, DbId camera);
-
+    // Bind the shader block and the game terms that CX cannot derive from
+    // the database. The stock DbKeyhole.Write owns the camera fields.
     internal static void HostCamera(DbId camera, int nowMs, int areaFlags, Vector3 wind)
     {
         if (!SceneDb.Cameras.Valid(camera) || (!_hostCamera.IsNull && _hostCamera != camera) ||
@@ -44,11 +39,28 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (nowMs < 0 || !float.IsFinite(wind.LengthSquared()))
             throw new InvalidDataException("Invalid NWN world clock or area wind.");
-        WriteHostCamera(null, camera);
         ShaderExposedRuntimeData rt = Rt;
         rt.TimeOfDay = nowMs;
         rt.AreaFlags = areaFlags;
         rt.AreaWind = wind;
+    }
+
+    // Check the actual CX write after the world pass has latched its camera.
+    internal static void VerifyHostCamera(DbId camera)
+    {
+        if (!SceneDb.Cameras.Valid(camera))
+            throw new InvalidOperationException("Alloy lost the world camera.");
+        DbId follow = SceneDb.CamFollow[camera.Index];
+        if (follow.IsNull)
+        {
+            if (!_hostCamera.IsNull || HasRuntime)
+                throw new InvalidOperationException("Alloy retained a retired camera runtime.");
+            return;
+        }
+        if (camera != _hostCamera || !HasRuntime || !SceneDb.Objects.Valid(follow) ||
+            SceneDb.ObjScene[follow.Index] != SceneDb.CamScene[camera.Index])
+            throw new InvalidOperationException("Alloy lost the active camera owner.");
+        ShaderExposedRuntimeData rt = Rt;
         if (rt.PlayerPos != SceneDb.ObjPos[follow.Index] || rt.CamPos != DbCamera.PosOf(camera)
             || rt.CamFocus != rt.PlayerPos || !float.IsFinite(rt.CamDist) || !float.IsFinite(rt.CamPitch))
             throw new InvalidDataException("Invalid Alloy camera runtime record.");

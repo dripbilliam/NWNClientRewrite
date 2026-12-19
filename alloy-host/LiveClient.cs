@@ -21,8 +21,8 @@ public static unsafe partial class LiveClient
     private static ExtenderLog? _log;
     private static SessionCatalog? _resources;
     private static LiveArea? _area;
+    internal static LiveArea? FrameArea => _area;
     private static VkBackend? _vk;
-    private static CommandList? _commands;
     private static SecondaryWindow? _window;
     private static LiveTiming? _timing;
     private static int _width, _height, _frames, _retired;
@@ -119,7 +119,6 @@ public static unsafe partial class LiveClient
             _vk = AlloyRenderer.StartHost(_log);
             // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
             Post.Scale.V = 1f;
-            _commands = new CommandList("NWNAnalog live world", 4 << 20, _log);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -147,6 +146,7 @@ public static unsafe partial class LiveClient
             _pendingDelta = _textureWorkMs = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(catalog, generation, width, height, transition);
+            GameGate.InModule = true;
             GrassField.HostBegin(_area.Scene, _log!);
             HostGlow.Begin(_area.Scene);
             FrameSnapshot.OwnNoise();
@@ -220,7 +220,8 @@ public static unsafe partial class LiveClient
             else _window.PlaceBelow(width, height, false);
             if (width != _width || height != _height)
             {
-                if (!vk.Resize(width, height)) throw new InvalidOperationException("Alloy rejected the client viewport.");
+                PresentTarget.Ensure(width, height);
+                if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
                 _width = width;
                 _height = height;
             }
@@ -234,8 +235,7 @@ public static unsafe partial class LiveClient
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
             SceneDb.SceneFocus[area.Scene.Index] = focus;
             timing?.Fold();
-            if (!AlloyRenderer.TryDrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, _log!,
-                                                out _, true, focus, area, (float)delta, timing))
+            if (!AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, out _, true, (float)delta))
             {
                 // This attempt already advanced the scene. Only an early wait above banks its delta.
                 timing?.Cancel();
@@ -243,11 +243,10 @@ public static unsafe partial class LiveClient
             }
             timing?.Present();
             long previous = vk.Presents;
-            if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
+            if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
             timing?.Presented();
-            PostChain.Painted();
-            FramePump.OnFrame();
+            FrameRegistry.Global.Run(FramePhase.PostPresent);
             timing?.Window();
             _window.PlaceBelow(width, height, true);
             timing?.Complete();
@@ -291,8 +290,7 @@ public static unsafe partial class LiveClient
             DbFeed.ModuleEdge(_log);
             Programs.State.SpliceStale = true;
             TexRegistry.RetireCatalogTextures();
-            // The extender's GameGate does not own this client. A live area
-            // keeps its lightmap pages until the session actually retires it.
+            // EndCatalog cleared the module gate. Release any remaining pages now.
             LightmapBake.ReleaseIdle();
             ++_retired;
         }
@@ -322,7 +320,6 @@ public static unsafe partial class LiveClient
                     _file?.Dispose();
                     _vk = null;
                     _window = null;
-                    _commands = null;
                     _file = null;
                     _owner = 0;
                 }

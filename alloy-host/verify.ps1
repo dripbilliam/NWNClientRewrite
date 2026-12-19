@@ -5,6 +5,7 @@ param(
     [string]$Model = 'plc_x0_jar',
     [switch]$Show,
     [switch]$Stream,
+    [switch]$Present,
     [switch]$DeferredReferences
 )
 
@@ -30,6 +31,7 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 Invoke-AlloyHostCheck '--check-scene'
 Invoke-AlloyHostCheck '--check-model' @($keyPath, $Model)
 if ($Stream) { Invoke-AlloyHostCheck '--check-stream' @($keyPath) }
+if ($Present) { Invoke-AlloyHostCheck '--check-present' @($keyPath) }
 Invoke-AlloyHostCheck '--check-draw' @($keyPath, $Model)
 
 # Preserve a human-readable test image. The interactive window presents its
