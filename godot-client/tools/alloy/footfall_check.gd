@@ -9,6 +9,7 @@ var _fx: Effects
 var _material := -1
 var _row := -1
 var _size := -1
+var _roof := false
 
 func _creature(id: int) -> Dictionary:
 	var actor := super._creature(id)
@@ -22,7 +23,10 @@ func _owners() -> bool:
 	_world.terrain = stream
 	_world.add_child(stream)
 	stream.definition_ready.connect(_world._terrain_definition_ready, CONNECT_ONE_SHOT)
-	stream.open_network_area(_catalog, {"resRef":"footfall","tileset":"ttr01","width":1,"height":1,
+	# The installed tnoi_a08 house spans this same grass point. Use
+	# ClientArea publication so CX admits its actual floor and roof meshes.
+	var statics := [{"id":1001, "appearance":15370, "position":[9,1,0], "orientation":[0,1,0]}] if _roof else []
+	stream.open_network_area(_catalog, {"resRef":"footfall","tileset":"ttr01","width":1,"height":1,"staticPlaceables":statics,
 		"fields":{"8":0},"tiles":[{"fields":{"14":50,"18":0,"24":0,"2c":255}}]}, _world.pool)
 	_fx = Effects.new()
 	_world.effects = _fx
@@ -109,6 +113,18 @@ func _audio(kind: int, prior: int) -> bool:
 
 func _walk(kind: int) -> bool:
 	var gen := _world.generation
+	if _roof:
+		# CX's static set omits newly moving casters. Await the normal
+		# transition and command completion without forcing either.
+		var result: String = ""
+		for tick in 240:
+			result = ClassDB.class_call_static(BACKEND,&"check_cover_open",gen,AT.x,AT.y,AT.z)
+			if not result.is_empty(): break
+			if not _view(): return false
+		var above: String = ClassDB.class_call_static(BACKEND,&"check_cover_open",gen,AT.x,AT.y,16.0)
+		if not _check(result == "sheltered" and above.is_empty() and _stats().coverRead,
+				"installed house shelter " + result + " " + str(_stats().lighting.rainCover)): return false
+	var sound := 0 if _roof else kind
 	var prior: int = _fx.world_audio.serial
 	var before: Dictionary = _stats().weather
 	if not _reject(gen-1,WIZARD_ID) or not _reject(gen,TRANSFER_ID) or not _reject(gen,WIZARD_ID,2): return false
@@ -116,15 +132,16 @@ func _walk(kind: int) -> bool:
 	if not _check(_stats().weather.contacts == 0 and _fx.world_audio.serial == prior, "contact before walk key"): return false
 	if not _sync_step(0.2,true): return false
 	if not _check(_raw.count([0,"snd_footstep"]) == 2 and _cues.count("snd_footstep") == 2,
-			"paired authored cues " + str([_raw,_cues])) or not _audio(kind,prior): return false
+			"paired authored cues " + str([_raw,_cues])) or not _audio(sound,prior): return false
 	# Splashes are counted when the native pass submits live feet. The
 	# print count persists across visits, so compare it to this arrival.
 	if not _view(): return false
 	var wx: Dictionary = _stats().weather
 	print("CX footfall ",wx)
-	if not _check(wx.contacts == 2 and wx.unvoiced == 0 and wx.stepBody == WIZARD_ID and wx.stepOpen
-			and wx.sheltered == 0 and wx.wetSteps == (2 if kind == 1 else 0) and wx.snowSteps == (2 if kind == 2 else 0)
-			and wx.prints == before.prints + int(kind == 2) and wx.splashes == int(kind == 1),
+	if not _check(wx.contacts == 2 and wx.unvoiced == 0 and wx.stepBody == WIZARD_ID and wx.stepOpen != _roof
+			and wx.sheltered == (2 if _roof else 0)
+			and wx.wetSteps == (2 if sound == 1 else 0) and wx.snowSteps == (2 if sound == 2 else 0)
+			and wx.prints == before.prints + int(sound == 2) and wx.splashes == int(sound == 1),
 			"weather contact or paired mark " + str(wx)): return false
 	return _check(not _world._footstep_scene_enabled and not _world.has_meta(&"native_snow_footsteps")
 			and not _world.motion.objects[WIZARD_ID].has("footstep_surface") and _fx.models.is_empty()
@@ -148,11 +165,13 @@ func _withdraw() -> bool:
 	return _check(wx.contacts == before.contacts and wx.prints == before.prints and wx.wetSteps == before.wetSteps
 			and wx.snowSteps == before.snowSteps and _fx.world_audio.serial == voices and _cues.count("snd_footstep") == 2, "disclosure replay " + str(wx))
 
-func _visit(kind: int) -> void:
-	if kind > 0:
+func _visit(index: int) -> void:
+	_roof = index >= 3
+	var kind := index - 2 if _roof else index
+	if index > 0:
 		_world = World.new()
 		_registry = Registry.new()
-	_prepare_pose_world(GENERATION+kind)
+	_prepare_pose_world(GENERATION+index)
 	if await _owners():
 		if _arrive(kind) and _walk(kind) and _withdraw(): _samples += 1
 	_world.receive_delta([],_world.instances.keys(),-1)
@@ -176,7 +195,7 @@ func _visit(kind: int) -> void:
 	await process_frame
 
 func _arrivals() -> int:
-	return 3
+	return 5
 
 func _run() -> void:
 	root.disable_3d = true
@@ -192,8 +211,8 @@ func _run() -> void:
 			quit(1)
 			return
 	if _ok(ClassDB.class_call_static(BACKEND,&"start_offscreen_check",4)):
-		for kind in _arrivals():
-			await _visit(kind)
+		for index in _arrivals():
+			await _visit(index)
 			if _failed: break
 		_ok(ClassDB.class_call_static(BACKEND,&"shutdown"))
 	if not _failed and _check(_samples == _arrivals(),"incomplete visits"): print("Alloy footfall contacts verified")
