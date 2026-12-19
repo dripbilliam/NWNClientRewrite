@@ -27,6 +27,7 @@ var _watch := Watcher.new()
 var _folder: String
 var _original: PackedByteArray
 var _original_wok: PackedByteArray
+var _missing_child := "--missing-child" in OS.get_cmdline_user_args()
 
 func _admit_chest() -> bool:
 	# The legacy watcher iterates world.instances even for a tile edit.
@@ -105,6 +106,29 @@ func _edit(filename: String, bytes: PackedByteArray, accepted := true) -> bool:
 	_watch.receive({"directory":_folder, "files":[filename]})
 	return await _result(accepted)
 
+func _missing_child_edit(nested: PackedByteArray) -> bool:
+	# The ordinary test loads this same installed root with two fx_ref
+	# attachments per cell. Only the child binding changes for this visit.
+	const CHILD := "fx_ref"
+	const ABSENT := "audit_no_child"
+	if not _check(_catalog.has_resource(CHILD, 2002) and not _catalog.has_resource(ABSENT, 2002)
+			and _catalog.apply_resource_alias("S", 2002, CHILD, ABSENT)
+			and not _catalog.has_resource(CHILD, 2002)
+			and _catalog.get_resource("tde01_s17_01", 2002) == nested, "isolate missing child"): return false
+	if not _write_edit(MDL, nested): return false
+	_watch.receive({"directory":_folder, "files":[MDL]})
+	if not await _settle(): return false
+	var status := _watch.last_status.to_lower()
+	print("CX missing child response ", _watch.last_status)
+	if not _check(status.begins_with("alloy applied ") and status.contains(TILE) and status.contains("with errors")
+			and (status.contains(CHILD) or status.contains(ABSENT)) and _watch._alloy_edits.is_empty(),
+			"missing child was not reported on the applied root " + _watch.last_status): return false
+	if not _verify(5, 2, 0, nested, _original_wok): return false
+	# CX can encounter the missing link during replacement. Retire this
+	# world immediately, without a recovery reload or reuse of the old tree.
+	return _check(_terrain.refreshes == 0 and _world.refreshes == 0 and _terrain.assets.serial == 0
+			and _watch.presentation.is_empty() and _watch.queued_refresh.is_empty(), "legacy child reload")
+
 func _exercise() -> bool:
 	var ramp := _catalog.get_resource("ttr01_a02_01", 2002)
 	var replacement_wok := _catalog.get_resource("ttr01_a02_01", 2016)
@@ -142,6 +166,7 @@ func _exercise() -> bool:
 	if not _verify(3, 1, 0, quad, replacement_wok): return false
 	if not await _edit(WOK, PackedByteArray()): return false
 	if not _verify(4, 2, 0, quad, _original_wok): return false
+	if _missing_child: return await _missing_child_edit(nested)
 	if not await _edit(MDL, nested): return false
 	if not _verify(5, 2, 4, nested, _original_wok): return false
 	_watch.restore_installed()
@@ -217,5 +242,6 @@ func _run_reload() -> void:
 			if FileAccess.file_exists(path): _check(DirAccess.remove_absolute(path) == OK, "remove " + filename)
 		_check(DirAccess.remove_absolute(_folder) == OK, "remove isolated dev directory")
 	if not _failed and _check(_finished, "incomplete model reload sequence"):
-		print("Alloy model reload verified, two installed tiles, 8 MDL and 4 WOK replacements, four nested references released")
+		if _missing_child: print("Alloy missing child reload reported and retired")
+		else: print("Alloy model reload verified, two installed tiles, 8 MDL and 4 WOK replacements, four nested references released")
 	quit(1 if _failed else 0)

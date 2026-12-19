@@ -25,10 +25,21 @@ func _seal_cx(terrain: Terrain, surface: Surface, generation: int, original: boo
 	# It resolves to t_flag02, absent from both KEYs. Expect the same swaps
 	# and retirement in both cases so a leaked reference fails the test.
 	var simple := QUAD.replace("{size}","5").replace("auditquad",TILE)
-	if "--missing-texture" not in OS.get_cmdline_user_args():
+	var missing := "--missing-texture" in OS.get_cmdline_user_args()
+	if missing:
+		if not _expect(terrain.definition.tiles[0].replacement_texture == "t_flag02" and simple.contains("replace_tex"),
+				"expected original t_flag02 tile replacement"): return false
+		for kind in [2033, 3, 6]:
+			if not _expect(not _catalog.has_resource("t_flag02", kind), "replacement unexpectedly present"): return false
+	else:
 		simple = simple.replace("replace_tex","tcn01_stone20")
+	var before: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
 	_catalog.install_development_entries({TILE + ":2002":{"identity":"external", "bytes":simple.to_ascii_buffer()}})
 	if not _replace(generation,[TILE],1,0) or not _floor_at(generation,mask,3.0): return false
+	var after: Dictionary = JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
+	var failures := int(after.streaming.failed) - int(before.streaming.failed)
+	if not _expect(failures == int(missing), "unexpected texture failures on CX replacement " + str(failures)): return false
+	print("CX reload texture failures ", failures)
 	if not _catalog.apply_resource_alias("S",2016,TILE,"tcn01_v01_01"): return false
 	if not _replace(generation,[TILE+".wok"],1,1) or not _floor_at(generation,mask,0.0): return false
 	if not _catalog.apply_resource_alias("C",2016,TILE): return false

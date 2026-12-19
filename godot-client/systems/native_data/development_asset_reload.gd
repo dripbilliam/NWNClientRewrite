@@ -570,15 +570,21 @@ func _refresh_alloy_models() -> void:
 				catalog.location(sources[0], edit.type).get("layer", {}).get("kind") == "development"):
 			for name in sources: keys.append(_model_key(name, edit.type))
 		var error := "" if keys.is_empty() else _reload_models(keys)
-		if not error.is_empty(): catalog.install_development_entries(entries)
+		# CX may have replaced the live root before a child failed to load.
+		# Keep the catalog consistent with the published root in that case.
+		var applied := error.begins_with("applied_with_error ")
+		if not error.is_empty() and not applied: catalog.install_development_entries(entries)
 		if error == "area_pending": break
 		_alloy_edits.erase(key)
-		if error.is_empty():
+		if error.is_empty() or applied:
 			if entries.has(key): resident_bytes -= entries[key].bytes.size()
 			if not edit.entry.is_empty(): resident_bytes += edit.entry.bytes.size()
 			entries = proposed
 			for name in keys: _alloy_alias_keys.erase(name)
-			accepted += 1
+			if applied:
+				failure = "Alloy applied %s with errors. " % key + error.trim_prefix("applied_with_error ")
+			else:
+				accepted += 1
 			continue
 		if failure.is_empty(): failure = "Alloy reload failed. Restored the previous catalog entry for " + key + ". " + error
 	if _alloy_edits.is_empty() and not _alloy_alias_keys.is_empty():
@@ -588,7 +594,8 @@ func _refresh_alloy_models() -> void:
 		if error != "area_pending":
 			_alloy_alias_keys.clear()
 			if not error.is_empty():
-				failure = "Alloy server model override failed. " + error
+				failure = "Alloy server model override applied with errors. " + error.trim_prefix("applied_with_error ") \
+						if error.begins_with("applied_with_error ") else "Alloy server model override failed. " + error
 				push_error(failure)
 	if not failure.is_empty(): _report(failure)
 	elif accepted > 0: _report("Accepted %d Alloy development asset change(s)." % accepted)

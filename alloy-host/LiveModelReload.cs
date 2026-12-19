@@ -11,6 +11,7 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int ReloadModels(int generation, byte** keys, int count)
     {
+        bool applied = false;
         try
         {
             RequireOwner();
@@ -26,11 +27,17 @@ public static unsafe partial class LiveClient
                 if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Empty model key.");
                 names[i] = name;
             }
-            _area.ReloadModels(names);
+            _area.ReloadModels(names, out applied);
             _log!.Info($"CX model reload {generation} [{string.Join(", ", names)}] {_area.ModelReload}");
             return 0;
         }
-        catch (Exception error) { return Fail(error); }
+        catch (Exception error)
+        {
+            int failure = Fail(error);
+            // A completed CX replacement cannot be rolled back by resetting
+            // the source bytes. Distinguish it from a rejected direct probe.
+            return applied ? 4 : failure;
+        }
     }
 }
 
@@ -40,8 +47,9 @@ internal sealed partial class LiveArea
     internal object ModelReload => new { calls = _reloads, swapped = _swaps, tiles = _tileSwaps,
         statics = _staticSwaps, walkmeshes = _walkSwaps, children = _tileReferences.Values.Sum(list => list.Count) };
 
-    internal void ReloadModels(IReadOnlyCollection<string> keys)
+    internal void ReloadModels(IReadOnlyCollection<string> keys, out bool applied)
     {
+        applied = false;
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!ReferenceEquals(ModelCache.Source, _resources) || !SceneDb.Scenes.Valid(Scene))
             throw new InvalidOperationException("No active model catalog.");
@@ -58,19 +66,39 @@ internal sealed partial class LiveArea
         var resolve = PartTree.ResolveModel;
         var spawn = PartTree.OnReference;
         int swapped;
+        Exception? referenceError = null;
         try
         {
-            PartTree.OnReference = CreateObjectReference;
+            // CX can ask for a child after releasing the old parts but before
+            // transferring the root hold. As on first placement, report a
+            // failed lookup only once CX has finished publishing the tree.
+            PartTree.OnReference = (owner, part, name) =>
+            {
+                try { CreateObjectReference(owner, part, name); }
+                catch (Exception e) when (e is InvalidDataException or InvalidOperationException)
+                {
+                    referenceError ??= e;
+                }
+            };
             PartTree.ResolveModel = name =>
             {
-                var child = AcquireModel(name);
-                acquired.Add(child);
-                return child;
+                try
+                {
+                    var child = AcquireModel(name);
+                    acquired.Add(child);
+                    return child;
+                }
+                catch (Exception e) when (e is InvalidDataException or InvalidOperationException)
+                {
+                    referenceError ??= e;
+                    return null;
+                }
             };
             // CX probes and invalidates the source, expands dependencies,
             // replaces live owners and invalidates downstream records.
             swapped = ModelHotReload.Reload(keys);
-            if (acquired.Count != 0 || (swapped != 0 && _tileReferences.Count != 0))
+            applied = swapped != 0;
+            if (acquired.Count != 0 || (applied && _tileReferences.Count != 0))
                 RefreshCellReferences();
         }
         finally
@@ -112,6 +140,9 @@ internal sealed partial class LiveArea
         _tileSwaps += tiles;
         _staticSwaps += statics;
         _walkSwaps += walks;
+        TexRegistry.CheckCatalogAccess();
+        if (referenceError != null)
+            throw new InvalidDataException($"Incomplete model reference during reload. {referenceError.Message}", referenceError);
     }
 
     // CX places one root node for each expansion. Rebind the host's

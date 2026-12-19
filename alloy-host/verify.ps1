@@ -205,6 +205,11 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'
             Invoke-AlloyClientCheck 'loose_item_check' 'Alloy installed loose item picks verified'
             Invoke-AlloyClientCheck 'door_owner_check' 'Alloy door owner inputs verified'
+            Invoke-AlloyClientCheck 'model_reload_check' 'Alloy model reload verified'
+            Invoke-AlloyClientCheck 'model_reload_check' 'Alloy missing child reload reported and retired' @('--','--missing-child') '-missing-child'
+            Invoke-AlloyClientCheck 'static_model_reload_check' 'CX static model reload verified'
+            Invoke-AlloyClientCheck 'walkmesh_model_reload_check' 'CX live walkmesh swap verified'
+            Invoke-AlloyClientCheck 'walkmesh_model_reload_check' 'CX live walkmesh swap verified' @('--', '--missing-texture') '-missing-texture'
             if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile seams verified' -Quiet)) {
                 throw 'Missing installed terrain seam evidence'
             }

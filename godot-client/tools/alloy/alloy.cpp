@@ -1174,6 +1174,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  }
  if (!rc && (method.op == Op::Remove || method.op == Op::RemoveActor)) actor_events.erase(id);
  if (invocation.drop_catalog && !reap_reads(true)) return "Godot could not finish the Alloy resource tasks";
+ if (method.op == Op::ReloadModels && rc == 4) {
+  auto detail = output(client.last_error);
+  if (!invocation.failure.empty()) detail += " " + invocation.failure;
+  return "applied_with_error " + detail;
+ }
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
  if (method.op == Op::ReloadModels && rc == 3) return "area_pending";
