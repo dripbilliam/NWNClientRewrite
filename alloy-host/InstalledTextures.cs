@@ -1,5 +1,3 @@
-using static CX.Alloy.TexLoadRead;
-
 namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
@@ -10,9 +8,36 @@ internal static unsafe partial class TexRegistry
         get => _sessionSource;
         set
         {
+            _catalogFailure = null;
+            Catalog = value == null ? null : new StandaloneCatalog(ReadRasterResource, RasterWinner);
             ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
             _sessionSource = value;
         }
+    }
+
+    // CX acquires the reference before calling the catalog. Let it return
+    // that ID to its owner even on a broken read. Stop all further catalog
+    // probes until detach and report the first error at the host boundary.
+    private static Exception? _catalogFailure;
+
+    private static byte[]? ReadRasterResource(string name, ushort type)
+    {
+        if (_catalogFailure != null) return null;
+        try { return SessionSource!.Read(name, type); }
+        catch (Exception error) { _catalogFailure = error; return null; }
+    }
+
+    private static ushort RasterWinner(string name)
+    {
+        if (_catalogFailure != null) return 0;
+        try { return TexLoad.CatalogRaster(SessionSource!, name); }
+        catch (Exception error) { _catalogFailure = error; return 0; }
+    }
+
+    internal static void CheckCatalogAccess()
+    {
+        if (_catalogFailure is { } error)
+            throw new InvalidDataException($"Alloy catalog access failed. {error.Message}", error);
     }
 
     private static int _noProgressTicks, _loadingTicks;
@@ -79,6 +104,7 @@ internal static unsafe partial class TexRegistry
 
     internal static bool OwnersReady()
     {
+        CheckCatalogAccess();
         if (InFlight != 0 || FastInFlight != 0) return false;
         lock (_lock)
         {
@@ -94,7 +120,9 @@ internal static unsafe partial class TexRegistry
             // Idle cached images deliberately have no live bindless handle.
             for (int i = 1; i < _highCache; ++i)
             {
-                if (_state[i] is TexState.Free or TexState.Idle) continue;
+                // CX logs failed loads and exposes Final to their owning pass.
+                // A settled failure cannot become resident by waiting here.
+                if (_state[i] is TexState.Free or TexState.Idle or TexState.Failed) continue;
                 if (_state[i] == TexState.Resident && !_preview[i] && _handle[i] != 0 &&
                     _name[i] != 0 && VkTextures.Resident(_name[i])) continue;
                 if (cxrs_tex_slot_refs(_tbl, i) != 0 && cxrs_tex_slot_detached(_tbl, i) == 0)
@@ -159,30 +187,5 @@ internal static unsafe partial class TexRegistry
         _initialFailed = _failed;
         _initialAcquires = _acquires;
         _initialHits = _hits;
-    }
-
-    // Called only by CX Offer. Read the winning encoded asset while the
-    // session owns its catalog. The job takes no callback onto cx-tex.
-    private static TexKind ReadCatalogTexture(Job job, bool isRaw)
-    {
-        var resources = SessionSource ?? throw new InvalidOperationException("No active texture catalog.");
-        string name = job.Resref;
-        TexKind kind = job.Kind;
-        // CX ranks storage before format. Never probe a lower layer
-        // when an unsupported or unreadable resource wins.
-        ushort type = kind == TexKind.Plt ? PltResType : TexLoad.CatalogRaster(resources, name);
-        if (type == 0 && kind == TexKind.Auto) type = PltResType;
-        if (type == 0) throw new FileNotFoundException($"Missing raster for {name}.");
-        if (type is not (DdsResType or TgaResType or PltResType))
-            throw new InvalidDataException($"CX cannot decode the winning texture {name}:{type}.");
-        // Only the original TGA can supply the grid or ripple controller.
-        if (type == DdsResType && isRaw) type = TgaResType;
-        byte[] raw = resources.Read(name, type)
-            ?? throw new FileNotFoundException($"Missing texture {name}:{type}.");
-        if (type == PltResType && !PltPalettes.Ready)
-            throw new InvalidOperationException($"No installed palette for {name}.plt.");
-        job.CatalogType = type;
-        job.CatalogBytes = raw;
-        return type == PltResType ? TexKind.Plt : TexKind.Plain;
     }
 }

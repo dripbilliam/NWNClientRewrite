@@ -79,7 +79,7 @@ internal static unsafe partial class TexRegistry
         CheckCatalogQueuesIdle();
         var source = SessionSource ?? throw new InvalidOperationException("The catalog probe needs a source.");
         var ids = new TexId[MaxPending + 9];
-        TexId corrupt = Acquire("auditrgb", TexKind.Plain);
+        TexId corrupt = Acquire("auditrgb", TexKind.Plain, priority: false);
         try
         {
             // Only a failed decode can go through production Drain without

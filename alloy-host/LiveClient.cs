@@ -344,6 +344,7 @@ public static unsafe partial class LiveClient
                 throw new InvalidOperationException($"Alloy failed to present frame {_frames}, {vk.Faults} Vulkan faults.");
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
+            TexRegistry.CheckCatalogAccess();
             timing?.Window();
             bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
             area.CameraPresented = aligned;
@@ -389,6 +390,7 @@ public static unsafe partial class LiveClient
             _area = null;
             try
             {
+                AlloyEnvMap.DisconnectStandalone();
                 FrameSnapshot.ReleaseHostNoise();
                 int before = ModelCache.Resident;
                 long evictions = ModelCache.Evictions;

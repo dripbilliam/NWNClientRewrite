@@ -54,6 +54,8 @@ struct Client {
                        double, double, double, double, double, double, double);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
+ int (*tileset_environment)(int, const char*);
+ int (*check_environment_frame)(int);
  int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
  int (*sky_alpha)(int, double, int);
  int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
@@ -198,6 +200,8 @@ void bind_client() {
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
  bind("AreaFogInput", api.area_fog);
+ bind("TilesetEnvironment", api.tileset_environment);
+ bind("CheckEnvironmentFrame", api.check_environment_frame);
  bind("AreaSky", api.area_sky);
  bind("SkyAlpha", api.sky_alpha);
  bind("CheckSceneSky", api.check_scene_sky);
@@ -594,7 +598,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -630,6 +634,8 @@ Method methods[] = {
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "area_flags", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
+ {Op::TilesetEnvironment, "tileset_environment", "is", {"generation", "resref"}},
+ {Op::CheckEnvironmentFrame, "check_environment_frame", "i", {"generation"}},
  {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
  {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
  {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
@@ -848,6 +854,11 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
   case Op::SkyAlpha: rc = client.sky_alpha(integers[0], numbers[1], integers[2]); break;
+  case Op::TilesetEnvironment:
+   if (text[0].find('\0') != std::string::npos) return "Embedded NUL in environment CResRef";
+   rc = client.tileset_environment(integers[0], text[0].c_str());
+   break;
+  case Op::CheckEnvironmentFrame: rc = client.check_environment_frame(integers[0]); break;
   case Op::AreaSky:
   case Op::CheckSceneSky:
    rc = (method.op == Op::AreaSky ? client.area_sky : client.check_scene_sky)(

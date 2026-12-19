@@ -23,30 +23,35 @@ internal static unsafe partial class TexRegistry
                     slot.Slice(2 * PltPalettes.RowBytes, PltPalettes.RowBytes).ContainsAnyExcept((byte)0))
                     throw new InvalidOperationException($"Wrong CX palette orientation, grading or padding in bank {bank}.");
             }
-            // The first read can fail before Acquire returns its reference.
-            try
+            // A real miss gives the caller a final answer it can release. The
+            // environment map acquires Auto, while raster-only owners ask for Plain.
+            foreach (var kind in new[] { TexKind.Auto, TexKind.Plain })
             {
-                var missing = Acquire("auditnone", TexKind.Plain);
-                Release(missing);
-                throw new InvalidOperationException("CX accepted an absent raster.");
+                TexId missing = Acquire("auditnone", kind);
+                try
+                {
+                    if (!Valid(missing) || StateOf(missing) != TexState.Failed || !Final(missing) ||
+                        TryDrawable(missing, out _, out _))
+                        throw new InvalidOperationException($"Missing {kind} raster did not reach CX's final failed state.");
+                    CheckCatalogQueuesIdle();
+                }
+                finally { Release(missing); }
+                if (Valid(missing))
+                    throw new InvalidOperationException("CX retained a failed texture after its last release.");
             }
-            catch (FileNotFoundException) { }
-            try
-            {
-                var missing = Acquire("auditnogrid");
-                Release(missing);
-                throw new InvalidOperationException("A compressed sheet replaced an absent cycle TGA.");
-            }
-            catch (FileNotFoundException) { }
-            CheckCatalogQueuesIdle();
+            CheckCatalogFailure();
             PltPalettes.Create();
             CheckCatalogTexture("nwa_pltprobe", malformed: false);
             if (!Forget("nwa_pltprobe"))
                 throw new InvalidOperationException("CX item retained a palette reference after retirement.");
             CheckCatalogTexture("auditpixel", malformed: false);
-            CheckCatalogTexture("auditgrid", malformed: false);
+            CheckCatalogTexture("auditnogrid", malformed: true);
             CheckCatalogTexture("auditrgb", malformed: true);
             CheckRecipeOwners();
+            CheckCatalogTexture("auditgrid", malformed: false);
+            lock (_gate)
+                if (_pool.Any(j => j.CatalogBytes != null || j.Pixels != null || j.Ripple != null))
+                    throw new InvalidOperationException("Recycled catalog job kept its payload.");
         }
         finally
         {
@@ -59,12 +64,91 @@ internal static unsafe partial class TexRegistry
         CheckCatalogMidLoadRetirement();
     }
 
+    private sealed class BrokenSource(IResourceSource source, bool failLookup) : IResourceSource
+    {
+        internal int Attempts;
+
+        public int StorageKind(string name, ushort type)
+        {
+            if (failLookup) { ++Attempts; throw new IOException("lookup failure"); }
+            return source.StorageKind(name, type);
+        }
+
+        public byte[]? Read(string name, ushort type)
+        {
+            if (type == TgaResType || Attempts > 0) { ++Attempts; throw new IOException("read failure"); }
+            return source.Read(name, type);
+        }
+    }
+
+    private static void CheckCatalogFailure()
+    {
+        var source = SessionSource ?? throw new InvalidOperationException("No test catalog.");
+        foreach (bool lookup in new[] { true, false })
+        {
+            var broken = new BrokenSource(source, lookup);
+            SessionSource = broken;
+            TexId id = default;
+            try
+            {
+                id = Acquire("auditpixel", TexKind.Plain);
+                try
+                {
+                    OwnersReady();
+                    throw new InvalidOperationException("Catalog I/O error accepted as a miss.");
+                }
+                catch (InvalidDataException error) when (error.InnerException is IOException) { }
+                if (broken.Attempts != 1 || !Valid(id) || !Final(id) || TryDrawable(id, out _, out _))
+                    throw new InvalidOperationException("CX lost the failing reference or tried another resource.");
+            }
+            finally
+            {
+                if (!id.IsNull) Release(id);
+                SessionSource = source;
+            }
+            CheckCatalogAccess();
+            CheckCatalogQueuesIdle();
+            if (Valid(id) || CountOwners().References != 0)
+                throw new InvalidOperationException("CX kept a broken catalog owner.");
+        }
+    }
+
     private static void CheckCatalogQueuesIdle()
     {
         lock (_gate)
             if (_pending != 0 || _fastPending != 0 || _waiting.Count != 0 || _landed.Count != 0 ||
-                _in.Count != 0 || _out.Count != 0 || _inFast.Count != 0 || _outFast.Count != 0)
+                _in.Count != 0 || _out.Count != 0 || _inFast.Count != 0 || _outFast.Count != 0 || _outFastState.Bytes != 0)
                 throw new InvalidOperationException("CX texture jobs remain at the catalog boundary.");
+    }
+
+    // A reset is re-offered by Tick with CX's own priority, as are recipe
+    // requests. Either queue can return a full image without a preview tail.
+    private static Job TakeCatalogResult(string name)
+    {
+        long deadline = Environment.TickCount64 + 5000;
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (_outFast.TryDequeue(out var fast))
+                {
+                    _fastPending--;
+                    _outFastState.Bytes -= fast.Bytes;
+                    Monitor.PulseAll(_gate);
+                    return fast;
+                }
+                if (_out.TryDequeue(out var full))
+                {
+                    _pending--;
+                    return full;
+                }
+                if (_pending == 0 && _fastPending == 0)
+                    throw new InvalidOperationException($"No CX texture job queued for {name}.");
+            }
+            if (Environment.TickCount64 >= deadline)
+                throw new TimeoutException($"CX texture worker did not return {name}.");
+            Thread.Sleep(1);
+        }
     }
 
     private static void CheckCatalogTexture(string name, bool malformed)
@@ -99,23 +183,7 @@ internal static unsafe partial class TexRegistry
                     throw new InvalidOperationException("The stale image reached the upload receipts.");
                 Tick();
             }
-            while (job == null)
-            {
-                lock (_gate)
-                {
-                    if (_out.Count != 0)
-                    {
-                        job = _out.Dequeue();
-                        _pending--;
-                        break;
-                    }
-                    if (_pending == 0)
-                        throw new InvalidOperationException($"No CX texture job queued for {name}.");
-                }
-                if (Environment.TickCount64 >= deadline)
-                    throw new TimeoutException($"CX texture worker did not return {name}.");
-                Thread.Sleep(1);
-            }
+            job = TakeCatalogResult(name);
             lock (_lock)
                 if (job.Id != id || job.Resref != name || !CurrentImage(id, job.Revision))
                     throw new InvalidDataException($"Stale CX texture result for {name}.");
@@ -131,8 +199,17 @@ internal static unsafe partial class TexRegistry
                 NWNAnalog.AlloyHost.SceneProbe.CheckCatalogItemPalette(palette);
                 return;
             }
-            if (job.Kind != TexKind.Plain || job.Fast || job.Tail)
+            if (job.Kind != TexKind.Plain || job.Tail)
                 throw new InvalidDataException($"Unexpected CX texture kind or preview for {name}.");
+            if (name == "auditnogrid")
+            {
+                // This cycle has no TGA. CX must try its one-byte DDS and
+                // report a decode failure, distinct from a missing resource.
+                if (job.CatalogType != 2033 || !job.Cycle || job.Fps != 5 || job.GridX != 2 || job.GridY != 1 ||
+                    job.Why != "shorter than any header" || job.Data != null || job.Bytes != 0)
+                    throw new InvalidDataException($"CX did not reject the cycle's short DDS: {job.Why}.");
+                return;
+            }
             if (malformed)
             {
                 if (job.Why != "3 bytes, shorter than the header" || job.Data != null || job.Bytes != 0)

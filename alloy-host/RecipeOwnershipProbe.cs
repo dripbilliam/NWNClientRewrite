@@ -97,8 +97,8 @@ internal static unsafe partial class TexRegistry
             int recipe = SceneDb.PartRecipe[a];
             Require(recipe >= 0 && recipe == SceneDb.PartRecipe[b] && DrawRecipe.Held(recipe), "shared recipe");
             TexId pixel = DrawRecipe.Tex(recipe, 0);
-            Require(References(pixel) == 1 && InFlight == 1 && FastInFlight == 0, "one recipe reference and job");
-            Job job = TakeRecipeResult();
+            Require(References(pixel) == 1 && InFlight == 1, "one recipe reference and job");
+            Job job = TakeCatalogResult(bitmap);
             try
             {
                 lock (_lock)
@@ -139,30 +139,12 @@ internal static unsafe partial class TexRegistry
             // An assertion may have failed between staging and receiving the job.
             while (true)
             {
-                lock (_gate) if (_pending == 0) break;
-                Recycle(TakeRecipeResult());
+                lock (_gate) if (_pending == 0 && _fastPending == 0) break;
+                Recycle(TakeCatalogResult(bitmap));
             }
         }
         Require(ModelCache.Resident == 0 && SceneDb.Scenes.Live == 0 && SceneDb.Objects.Live == 0 &&
                 SceneDb.Parts.Live == 0 && DbFeed.Retrying == 0 && DbGrid.Filed == 0, "retired owners");
         CheckCatalogQueuesIdle();
-    }
-
-    private static Job TakeRecipeResult()
-    {
-        long deadline = Environment.TickCount64 + 5000;
-        while (true)
-        {
-            lock (_gate)
-            {
-                if (_out.Count != 0)
-                {
-                    _pending--;
-                    return _out.Dequeue();
-                }
-            }
-            if (Environment.TickCount64 >= deadline) throw new TimeoutException("CX recipe decode timed out.");
-            Thread.Sleep(1);
-        }
     }
 }

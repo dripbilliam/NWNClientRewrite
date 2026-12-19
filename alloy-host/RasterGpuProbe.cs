@@ -58,7 +58,12 @@ internal static class RasterGpuProbe
 
         using var key = new KeyBif(keyPath);
         var source = new Source(input, key);
-        var log = new ExtenderLog { Tap = Console.Error.WriteLine };
+        string? rejection = null;
+        var log = new ExtenderLog { Tap = message =>
+        {
+            Console.Error.WriteLine(message);
+            if (message.Contains(Truncated) && message.Contains("colour map")) rejection = message;
+        } };
         try
         {
             var vk = AlloyRenderer.StartHost(log);
@@ -74,6 +79,7 @@ internal static class RasterGpuProbe
                 grey = CheckImage(vk, source, Grey, Format.R8, 4, 3,
                     [8, 8, 8, 8, 8, 24, 40, 56, 72, 88, 104, 120, 120, 120, 120, 120, 12, 28, 100, 116, 64]);
                 bad = CheckRejection(source);
+                if (rejection == null) throw new InvalidOperationException("Missing CX colour map failure diagnostic.");
             }
             finally { TexRegistry.EndPreview(); }
 
@@ -129,14 +135,10 @@ internal static class RasterGpuProbe
         try
         {
             WaitForTextures();
-            throw new InvalidOperationException("CX accepted a truncated indexed TGA.");
-        }
-        catch (InvalidDataException error) when (error.Message.Contains(Truncated) && error.Message.Contains("colour map"))
-        {
-            if (source.Reads != reads + 1 || TexRegistry.StateOf(id) != TexState.Failed ||
+            if (source.Reads != reads + 1 || !TexRegistry.Final(id) || TexRegistry.StateOf(id) != TexState.Failed ||
                 TexRegistry.Handle(id) != 0 || TexRegistry.TryDrawable(id, out _, out _) ||
                 TexRegistry.HeldBytes != bytes || VkTextures.Generation != generation)
-                throw new InvalidOperationException("A rejected raster reached the GPU or retained pixels.", error);
+                throw new InvalidOperationException("A rejected raster reached the GPU or retained pixels.");
         }
         finally { TexRegistry.Release(id); }
         if (TexRegistry.CountOwners().References != 0 || TexRegistry.InFlight != 0 || TexRegistry.FastInFlight != 0)
