@@ -106,6 +106,9 @@ public static unsafe partial class LiveClient
                     entries = Enumerable.Range(0, DbTriggers.Count).Select(DbTriggers.At)
                         .Select(t => new
                         {
+                            scene = t.Scene.Value, outline = t.Outline.Length, triangles = t.Tris.Length / 3,
+                            minX = t.Min.X, minY = t.Min.Y, minZ = t.Min.Z,
+                            maxX = t.Max.X, maxY = t.Max.Y, maxZ = t.Max.Z,
                             id = t.Payload, active = t.Highlighted, half = t.Half, height = t.Height,
                             r = t.Colour.X, g = t.Colour.Y, b = t.Colour.Z, alpha = t.Colour.W
                         }).ToArray()

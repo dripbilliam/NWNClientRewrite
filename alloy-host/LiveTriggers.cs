@@ -1,0 +1,50 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    // Transition rows can arrive before the first terrain cell. The CX
+    // scene identity is valid as soon as the area's camera is attached.
+    private static DbId TriggerScene(int generation, long id)
+    {
+        if (id <= 0 || id > uint.MaxValue)
+            throw new InvalidDataException("Invalid transition object ID.");
+        return CameraArea(generation).Scene;
+    }
+
+    [UnmanagedCallersOnly]
+    public static int TriggerCreate(int generation, long id, Vector3* vertices, int vertexCount,
+                                    int* indices, int indexCount)
+    {
+        try
+        {
+            var scene = TriggerScene(generation, id);
+            if (vertices == null || indices == null || vertexCount is < 3 or > 255 ||
+                indexCount < 3 || indexCount > 3 * (vertexCount - 2))
+                throw new InvalidDataException($"Invalid transition polygon {id}.");
+            var outline = new ReadOnlySpan<Vector3>(vertices, vertexCount);
+            foreach (var p in outline)
+                if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z))
+                    throw new InvalidDataException($"Invalid transition vertex for {id}.");
+            if (!DbTriggers.AddStandalone(scene, (uint)id, outline, new ReadOnlySpan<int>(indices, indexCount)))
+                throw new InvalidDataException($"CX refused transition {id} in area {generation}.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int TriggerRemove(int generation, long id)
+    {
+        try
+        {
+            if (!DbTriggers.RemoveStandalone(TriggerScene(generation, id), (uint)id))
+                throw new InvalidDataException($"Missing transition {id} in area {generation}.");
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

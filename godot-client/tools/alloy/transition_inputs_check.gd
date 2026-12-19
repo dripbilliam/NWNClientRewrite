@@ -2,18 +2,135 @@ extends "res://tools/alloy/dense_terrain_inputs_check.gd"
 
 const Targets := preload("res://systems/native_render/transition_targets.gd")
 var _receipts: Dictionary
+var _creation_only := "--creation-only" in OS.get_cmdline_user_args()
+var _bound_visits := 0
+var _scene_revokes := 0
 
 func _trigger_stats() -> Dictionary:
 	return JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
 
-func _exercise_trigger(grid, area: String) -> void:
-	var picks := Registry.new()
-	grid.add_child(picks)
-	picks.bind_alloy_pointer(Callable())
-	picks.register_walkmesh(grid.surface)
-	var targets := Targets.new()
-	grid.add_child(targets)
-	targets.configure(picks, grid.area_id)
+func _create(generation: int, id: int, points: PackedVector3Array, indices: PackedInt32Array) -> String:
+	return ClassDB.class_call_static(Output.BACKEND, &"trigger_create", generation, id, points, indices)
+
+func _remove_trigger(generation: int, id: int) -> String:
+	return ClassDB.class_call_static(Output.BACKEND, &"trigger_remove", generation, id)
+
+func _empty_triggers(label: String) -> bool:
+	var state := _trigger_stats()
+	return _expect(state.transitionCount == 0 and (state.transitionSource == null
+			or state.transitionSource.entries.is_empty()), label + " " + str(state.transitionSource))
+
+func _registered(id: int, label: String, offset := Vector3.ZERO) -> bool:
+	var state := _trigger_stats()
+	if not _expect(state.generation == _cx_generation and state.transitionCount == 1
+			and state.transitionSource != null and state.transitionSource.entries.size() == 1,
+			label + " expected one native trigger " + str(state.transitionSource)): return false
+	var entry: Dictionary = state.transitionSource.entries[0]
+	var lo := Vector3(entry.minX, entry.minY, entry.minZ)
+	var hi := Vector3(entry.maxX, entry.maxY, entry.maxZ)
+	return _expect(entry.id == id and entry.scene == state.transitionSource.scene and entry.scene != 0
+			and entry.outline == 4 and entry.triangles == 2 and lo.is_equal_approx(Vector3(48,19,0.05) + offset)
+			and hi.is_equal_approx(Vector3(52,21,0.05) + offset), label + " native geometry " + str(entry))
+
+func _shifted(row: Dictionary) -> Dictionary:
+	var moved := row.duplicate(true)
+	for point in moved.replicated.vertices:
+		point[0] += 3.0
+		point[2] += 0.25
+	return moved
+
+func _early_receipt(targets: Targets, picks: Registry, row: Dictionary) -> void:
+	# Snapshots can arrive before begin_area. Only the surviving version of
+	# a pending receipt should be admitted when its terrain is ready.
+	var id := int(row.id)
+	_expect(targets.receive([row]) and picks.entities.has(id), "missing early transition")
+	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "early removal")
+	_expect(targets.receive([_shifted(row)], [], true) and targets.receive([row], [], true), "early replacement")
+	_empty_triggers("registered before area")
+
+func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
+	var id := int(row.id)
+	var geometry := Targets.Surface.world_geometry(row)
+	var stale := generation - 2 if generation == 93 else generation - 1
+	if not _empty_triggers("registered before binding"): return false
+	_expect(not targets.bind_alloy(stale).is_empty(), "wrong world bound")
+	_expect(not _create(stale, id, geometry.vertices, geometry.indices).is_empty(), "stale creation")
+	if not _empty_triggers("stale admission"): return false
+	if generation == 91:
+		# A failed bind cannot remove another owner or consume the receipt.
+		var moved := Targets.Surface.world_geometry(_shifted(row))
+		if not _expect(_create(generation, id, moved.vertices, moved.indices).is_empty(), "conflicting owner"): return false
+		_expect(not targets.bind_alloy(generation).is_empty(), "conflicting bind succeeded")
+		_registered(id, "bind rollback", Vector3(3,0,0.25))
+		if not _expect(_remove_trigger(generation, id).is_empty(), "conflicting owner release"): return false
+	var error := targets.bind_alloy(generation)
+	if not _expect(error.is_empty(), "transition bind " + error) or not _registered(id, "initial"): return false
+	_expect(targets.instances[id].pending_geometry.is_empty(), "published geometry still staged")
+	_expect(targets.bind_alloy(generation).is_empty(), "repeat bind failed")
+	_expect(not _create(generation, id, geometry.vertices, geometry.indices).is_empty(), "duplicate creation")
+	_expect(not _remove_trigger(stale, id).is_empty(), "stale release")
+	if not _registered(id, "duplicate or stale call"): return false
+	_bound_visits += 1
+	return true
+
+func _creation_grid(terrain: Terrain, targets: Targets, row: Dictionary, generation: int) -> bool:
+	# Live startup binds the area before the terrain batches, without
+	# waiting for a camera, pointer provider or an accepted view.
+	var error := terrain.begin_alloy_area(generation, false, true)
+	if not _expect(error.is_empty(), "begin transition area " + error): return false
+	_cx_generation = generation
+	if not _bind_receipt(targets, row, generation): return false
+	if not _expect(_trigger_stats().tiles == 0, "first trigger arrived after terrain"): return false
+	error = ClassDB.class_call_static(Output.BACKEND, &"grass_options", generation, 0, 900.0, 225.0, 0.0, 0.0, 0)
+	for i in terrain.definition.tiles.size() + 1:
+		if not error.is_empty() or terrain.alloy_tiles_ready: break
+		error = terrain.publish_alloy_tiles(generation)
+	var state := _trigger_stats()
+	if not _expect(error.is_empty() and terrain.alloy_tiles_ready and state.tiles == 100 and state.presents == 0,
+			"DensePerf terrain after trigger admission " + error): return false
+	print("DensePerf native trigger ", generation, " before and after 100 tiles ", state.transitionSource)
+	return _registered(int(row.id), "after terrain publication")
+
+func _creation_updates(targets: Targets, picks: Registry, row: Dictionary, generation: int) -> void:
+	var id := int(row.id)
+	var owner: Targets.Target = targets.instances[id]
+	_expect(not targets.receive([row], [], true) and targets.instances.get(id) == owner, "repeat replaced owner")
+	var moved := _shifted(row)
+	_expect(targets.receive([moved], [], true) and picks.entities[id].destination == Targets.Surface.world_geometry(moved).destination,
+			"live replacement lost destination")
+	_registered(id, "live replacement", Vector3(3,0,0.25))
+	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "live removal")
+	if not _empty_triggers("live removal"): return
+	var geometry := Targets.Surface.world_geometry(row)
+	var bad: PackedVector3Array = geometry.vertices.duplicate()
+	bad[1] = Vector3(NAN,19,0.05)
+	_expect(not _create(generation, id, bad, geometry.indices).is_empty(), "nonfinite point accepted")
+	for indices in [PackedInt32Array(), PackedInt32Array([0,1,2,0]), PackedInt32Array([0,1,2,0,2,4]),
+			PackedInt32Array([0,1,-1])]:
+		_expect(not _create(generation, id, geometry.vertices, indices).is_empty(), "bad indices accepted " + str(indices))
+	if not _empty_triggers("partial invalid admission"): return
+	_expect(not targets.receive([row.merged({"areaId":-1}, true)], [], true), "foreign trigger accepted")
+	_expect(targets.receive([row], [], true), "re-entry failed")
+	_registered(id, "re-entry")
+	var trap := row.duplicate(true)
+	trap.replicated.isTrap = true
+	_expect(targets.receive([trap], [], true) and not picks.entities.has(id), "ineligible owner retained")
+	_empty_triggers("ineligible owner")
+	_expect(targets.receive([row]) and targets.receive([]), "full snapshot removal")
+	_empty_triggers("full snapshot removal")
+	_expect(targets.receive([row]), "final re-entry")
+	if not _registered(id, "final re-entry"): return
+	if generation == 91:
+		# Scene disposal owns this last prism. A subsequent A visit uses
+		# the same real object ID and rejects the first A's generation.
+		targets.unbind_alloy(generation)
+		if _registered(id, "live at scene revoke"): _scene_revokes += 1
+	else:
+		targets.close()
+		_expect(not picks.entities.has(id), "close retained travel target")
+		_empty_triggers("explicit close")
+
+func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
 	var id := int(row.id)
 	var geometry := Targets.Surface.world_geometry(row)
@@ -26,8 +143,13 @@ func _exercise_trigger(grid, area: String) -> void:
 	var closed := row.duplicate(true)
 	closed.replicated.vertices.append(closed.replicated.vertices[0])
 	_expect(Targets.Surface.world_geometry(closed) == geometry, "closed trigger outline")
-	_expect(targets.receive([row]), "missing transition " + area)
+	if not _creation_only and not _bind_receipt(targets, row, grid.generation): return
 	_expect(picks.entities.has(id) and picks.entities[id].destination == geometry.destination, "lost travel destination")
+	if not _expect(targets.instances.has(id) and targets.instances[id].meshes.is_empty()
+			and targets.find_children("*", "VisualInstance3D", true, false).is_empty(), "Godot trigger mesh"): return
+	if _creation_only:
+		_creation_updates(targets, picks, row, grid.generation)
+		return
 	await physics_frame
 	await physics_frame
 	var ray := PackedVector3Array([Vector3(50,20,1), Vector3(50,20,-1)])
@@ -40,13 +162,13 @@ func _exercise_trigger(grid, area: String) -> void:
 	print("DensePerf trigger ", area," id=",id," CX=",state.transitionCount,
 			" source=",state.transitionSource," Godot visuals=",visuals)
 	_expect(visuals == 0 and targets.instances[id].meshes.is_empty(), area + " Godot trigger mesh")
-	_expect(state.transitionCount == 1, area + " missing CX trigger ownership")
+	if not _registered(id, area + " missing CX trigger ownership"): return
 	# nwmain 0x14086fc08..23 always passes on=1 and half=1 together
 	# with the received signed height. Hover changes the alpha separately.
-	for entry in state.transitionSource.entries:
-		_expect(entry.alpha == 0, "unhovered trigger opacity")
-		_expect(entry.active and entry.half and entry.height == absf(row.replicated.field40c),
-				"missing trigger state at creation")
+	var entry: Dictionary = state.transitionSource.entries[0]
+	_expect(entry.alpha == 0, "unhovered trigger opacity")
+	_expect(entry.active and entry.half and entry.height == absf(row.replicated.field40c),
+			"missing trigger state at creation")
 	var hover := preload("res://systems/native_render/world_hover_presentation.gd").new()
 	grid.add_child(hover)
 	hover.configure(grid,picks)
@@ -76,9 +198,10 @@ func _exercise_trigger(grid, area: String) -> void:
 	picks.set_hilite_transition_color(null)
 	hover.select({"id":id},true)
 	_expect(hover.surface_hover == null, "blocked hover retained")
-	for trigger in _trigger_stats().transitionSource.entries:
-		_expect(trigger.active and trigger.half, "hover exit disabled the trigger volume")
-		_expect(trigger.alpha == 0, "blocked hover opacity")
+	if not _registered(id, "blocked hover"): return
+	var blocked: Dictionary = _trigger_stats().transitionSource.entries[0]
+	_expect(blocked.active and blocked.half, "hover exit disabled the trigger volume")
+	_expect(blocked.alpha == 0, "blocked hover opacity")
 	hover.select({"id":id},false)
 	_expect(not targets.receive([row],[],true), "repeat changed owner")
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id)
@@ -94,9 +217,10 @@ func _exercise_trigger(grid, area: String) -> void:
 	_expect(hover.surface_hover != null and hover.surface_hover.get_ref() == targets.instances[id]
 			and targets.instances[id].highlight == null and targets.instances[id].meshes.is_empty(),
 			"nonzero trigger recreated a Godot visual")
-	for trigger in _trigger_stats().transitionSource.entries:
-		_expect(trigger.id == id and trigger.active and trigger.half and trigger.height == 2.0,
-				"reused trigger retained old height")
+	if not _registered(id, "raised re-entry"): return
+	var trigger: Dictionary = _trigger_stats().transitionSource.entries[0]
+	_expect(trigger.id == id and trigger.active and trigger.half and trigger.height == 2.0,
+			"reused trigger retained old height")
 	hover.clear_surface()
 	targets.close()
 	_expect(not picks.entities.has(id) and _trigger_stats().transitionCount == 0, "trigger close")
@@ -155,16 +279,34 @@ func _run() -> void:
 			root.add_child(grid)
 			grid.set_process(false)
 			grid.child_entered_tree.connect(_watch_terrain)
+			var picks := Registry.new()
+			grid.add_child(picks)
+			picks.bind_alloy_pointer(Callable())
+			var targets := Targets.new()
+			grid.add_child(targets)
+			targets.configure(picks, grid.area_id)
+			targets.alloy_failed.connect(func(reason: String): _expect(false, "transition failure " + reason))
+			_early_receipt(targets, picks, _receipts[area])
 			var result := await WindowTerrain.prepare(self,grid,_catalog,area)
-			if _expect(result.is_empty() and grid.ready_for_admission(), area + " admission " + result) \
-					and _seal_cx(grid.terrain,grid.surface,generation,true,Vector3(50,50,120)):
-				await _exercise_trigger(grid,area)
+			if _expect(result.is_empty() and grid.ready_for_admission(), area + " admission " + result):
+				var ready := _creation_grid(grid.terrain, targets, _receipts[area], generation) if _creation_only \
+						else _seal_cx(grid.terrain,grid.surface,generation,true,Vector3(50,50,120))
+				if ready:
+					picks.register_walkmesh(grid.surface)
+					await _exercise_trigger(grid,area,picks,targets)
+			if not targets.closed and not (_creation_only and generation == 91 and _scene_revokes == 1):
+				targets.close()
 			_retire_cx()
-			_expect(_trigger_stats().transitionCount == 0, "trigger survived scene")
+			_empty_triggers("trigger survived scene")
+			_expect(not _remove_trigger(generation, int(_receipts[area].id)).is_empty(), "retired release")
+			targets.close()
+			_expect(not picks.entities.has(int(_receipts[area].id)), "travel target survived scene")
 			grid.close()
 			grid.free()
+		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
 		pool.clear()
 		_shutdown_cx()
 	for reason in _failures: push_error(reason)
-	if _failures.is_empty(): print("DensePerf trigger creation verified")
+	if _failures.is_empty():
+		print("DensePerf trigger creation verified (creation-only)" if _creation_only else "DensePerf trigger creation verified")
 	quit(0 if _failures.is_empty() else 1)

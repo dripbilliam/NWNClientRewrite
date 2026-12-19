@@ -24,17 +24,18 @@ static func world_geometry(object: Dictionary) -> Dictionary:
 
 # The independent Godot renderer and its physics bodies use Y up.
 static func prepare(object: Dictionary) -> Dictionary:
-	var data := world_geometry(object)
+	return gameplay_surface(world_geometry(object))
+
+static func gameplay_surface(data: Dictionary) -> Dictionary:
 	if data.is_empty(): return {}
-	var vertices: PackedVector3Array = data.vertices
+	# The native polygon may still be waiting for its world to open.
+	var vertices := PackedVector3Array()
+	vertices.resize(data.vertices.size())
 	for i in vertices.size():
-		var v := vertices[i]
+		var v: Vector3 = data.vertices[i]
 		vertices[i] = Vector3(v.x,v.z,-v.y)
 	var bounds := AABB(vertices[0],Vector3.ZERO)
 	for vertex in vertices: bounds=bounds.expand(vertex)
 	var faces := PackedVector3Array()
 	for index in data.indices: faces.append(vertices[index])
-	data.vertices = vertices
-	data.faces = faces
-	data.bounds = bounds
-	return data
+	return {"vertices":vertices,"indices":data.indices,"destination":data.destination,"faces":faces,"bounds":bounds}

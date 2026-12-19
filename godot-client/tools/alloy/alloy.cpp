@@ -84,6 +84,8 @@ struct Client {
  int (*check_static_cell)(int);
  int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
  int (*remove)(int, int64_t);
+ int (*trigger_create)(int, int64_t, const float*, int, const int32_t*, int);
+ int (*trigger_remove)(int, int64_t);
  int (*actor)(int, int64_t);
  int (*item)(int, int64_t);
  int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*, int, int);
@@ -231,6 +233,8 @@ void bind_client() {
  bind("CheckStaticCell", api.check_static_cell);
  bind("Pose", api.pose);
  bind("Remove", api.remove);
+ bind("TriggerCreate", api.trigger_create);
+ bind("TriggerRemove", api.trigger_remove);
  bind("Actor", api.actor);
  bind("Item", api.item);
  bind("PieceOnModel", api.piece);
@@ -292,6 +296,7 @@ GDExtensionInterfaceStringNameNewWithUtf8Chars make_name;
 GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
+GDExtensionTypeFromVariantConstructorFunc as_vertices, as_indices;
 GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantConstruct construct_variant;
@@ -301,6 +306,8 @@ GDExtensionInterfaceVariantBooleanize booleanize;
 GDExtensionInterfaceVariantGetIndexed get_indexed;
 GDExtensionInterfaceVariantSetIndexed set_indexed;
 GDExtensionInterfacePackedByteArrayOperatorIndexConst byte_at;
+GDExtensionInterfacePackedVector3ArrayOperatorIndexConst vertex_at;
+GDExtensionInterfacePackedInt32ArrayOperatorIndexConst index_at;
 GDExtensionInterfaceVariantGetObjectInstanceId object_id;
 GDExtensionInterfaceObjectGetInstanceFromId object_from_id;
 GDExtensionInterfaceClassdbGetClassTag class_tag;
@@ -394,6 +401,23 @@ struct ActorEvents {
  }
 };
 std::unordered_map<int64_t, ActorEvents> actor_events;
+
+// Retain the packed array's shared storage while the host borrows its elements.
+struct PackedInput {
+ alignas(8) uint8_t data[16];
+ GDExtensionVariantType kind;
+ int count;
+ PackedInput(GDExtensionConstVariantPtr arg, GDExtensionTypeFromVariantConstructorFunc convert) {
+  Variant value(arg);
+  kind = type_of(value.data);
+  const auto length = Variant(value, "size", nullptr, 0).integer();
+  if (length < 0 || length > INT32_MAX) throw std::runtime_error("Alloy trigger array length exceeds Int32");
+  count = static_cast<int>(length);
+  convert(data, value.data);
+ }
+ ~PackedInput() { destructor(kind)(data); }
+ PackedInput(const PackedInput&) = delete;
+};
 
 struct PackedBytes {
  alignas(8) uint8_t data[16];
@@ -602,7 +626,7 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -669,6 +693,8 @@ Method methods[] = {
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
+ {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
+ {Op::TriggerRemove, "trigger_remove", "iu", {"generation", "id"}},
  {Op::Actor, "actor", "iu", {"generation", "id"}},
  {Op::Item, "item", "iu", {"generation", "id"}},
  {Op::Piece, "piece", "iussfisisii", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent_model", "graft"}},
@@ -719,6 +745,8 @@ GDExtensionVariantType type(char code) {
  return code == 'o' ? GDEXTENSION_VARIANT_TYPE_OBJECT :
         code == 'a' ? GDEXTENSION_VARIANT_TYPE_ARRAY :
         code == 'v' ? GDEXTENSION_VARIANT_TYPE_VECTOR3 :
+        code == 'V' ? GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY :
+        code == 'I' ? GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY :
         code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
         code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
 }
@@ -746,7 +774,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   if (kind != type(code) && !(code == 'f' && kind == GDEXTENSION_VARIANT_TYPE_INT))
    return std::string("Wrong Alloy argument type for ") + method.args[i];
   if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT || kind == GDEXTENSION_VARIANT_TYPE_ARRAY ||
-      kind == GDEXTENSION_VARIANT_TYPE_VECTOR3) continue;
+      kind == GDEXTENSION_VARIANT_TYPE_VECTOR3 || kind == GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY ||
+      kind == GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) continue;
   if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
    if (strings == text.size()) return "Too many Alloy string arguments";
    text[strings++] = Text(args[i]).bytes();
@@ -919,6 +948,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                     numbers[6], numbers[7], numbers[8], numbers[9]);
    break;
   case Op::Remove: rc = client.remove(integers[0], id); break;
+  case Op::TriggerCreate: {
+   PackedInput vertices(args[2], as_vertices), indices(args[3], as_indices);
+   const auto* xyz = vertices.count ? static_cast<const float*>(vertex_at(vertices.data, 0)) : nullptr;
+   const auto* order = indices.count ? index_at(indices.data, 0) : nullptr;
+   if ((vertices.count && !xyz) || (indices.count && !order)) return "Missing Alloy trigger array storage";
+   rc = client.trigger_create(integers[0], id, xyz, vertices.count, order, indices.count);
+   break;
+  }
+  case Op::TriggerRemove: rc = client.trigger_remove(integers[0], id); break;
   case Op::Actor: rc = client.actor(integers[0], id); break;
   case Op::Item: rc = client.item(integers[0], id); break;
   case Op::Piece:
@@ -1230,6 +1268,8 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(get_indexed, "variant_get_indexed");
  LOAD(set_indexed, "variant_set_indexed");
  LOAD(byte_at, "packed_byte_array_operator_index_const");
+ LOAD(vertex_at, "packed_vector3_array_operator_index_const");
+ LOAD(index_at, "packed_int32_array_operator_index_const");
  LOAD(object_id, "variant_get_object_instance_id");
  LOAD(object_from_id, "object_get_instance_from_id");
  LOAD(class_tag, "classdb_get_class_tag");
@@ -1250,6 +1290,9 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_string = to_type(GDEXTENSION_VARIANT_TYPE_STRING);
  as_bytes = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
  as_vector3 = to_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
+ as_vertices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY);
+ as_indices = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY);
+ if (!as_vertices || !as_indices) return false;
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
  from_double = from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);

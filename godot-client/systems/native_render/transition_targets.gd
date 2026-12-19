@@ -3,6 +3,8 @@ extends Node3D
 # Walking into the received polygon lets the original server activate travel.
 const Policy=preload("res://systems/native_interaction_policy.gd")
 const Surface=preload("res://systems/native_data/transition_surface.gd")
+signal alloy_failed(reason: String)
+var _alloy_generation := -1
 var registry
 var area_id:=-1
 var objects: Dictionary={}
@@ -11,6 +13,7 @@ var closed:=false
 var stats:={"registered":0,"removed":0,"invalid":0}
 class Target extends Node3D:
 	var alloy := false
+	var pending_geometry: Dictionary
 	var meshes: Array=[]
 	var pick_surfaces: Array=[]
 	var highlight_vertices: PackedVector3Array
@@ -71,9 +74,47 @@ class Target extends Node3D:
 			highlight.visible=hovered and not is_queued_for_deletion()
 
 func configure(value,area: int) -> void: registry=value; area_id=area
+
+static func _create(generation: int, id: int, geometry: Dictionary) -> String:
+	if geometry.is_empty(): return "No transition geometry pending for " + str(id)
+	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_create", generation, id, geometry.vertices, geometry.indices)
+
+static func _remove(generation: int, id: int) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"trigger_remove", generation, id)
+
+func bind_alloy(generation: int) -> String:
+	var world := get_parent()
+	if closed or generation < 0 or not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false) \
+			or world.get("generation") != generation or world.get("area_id") != area_id:
+		return "Stale Alloy transition owner"
+	if _alloy_generation == generation: return ""
+	if _alloy_generation >= 0: return "Alloy transitions already bound to another area"
+	# A full receipt can precede the SET. Only these accepted targets wait
+	# for the scene, and a failed bind must not remove an existing owner.
+	var admitted: Array[int] = []
+	for id: int in instances:
+		var target: Target = instances[id]
+		var error := _create(generation, id, target.pending_geometry)
+		if not error.is_empty():
+			for previous in admitted:
+				var cleanup := _remove(generation, previous)
+				if not cleanup.is_empty(): error += " " + cleanup
+			return error
+		admitted.append(id)
+	for id in admitted: instances[id].pending_geometry = {}
+	_alloy_generation = generation
+	return ""
+
+func unbind_alloy(generation: int) -> void:
+	# SceneRevoke retires the remaining prisms with this CX scene.
+	if _alloy_generation == generation: _alloy_generation = -1
+
 func forget(id: int) -> void:
 	if instances.has(id):
 		var target: Target=instances[id]
+		if _alloy_generation >= 0:
+			var error := _remove(_alloy_generation, id)
+			if not error.is_empty(): alloy_failed.emit(error)
 		if is_instance_valid(registry) and registry.native_owners.get(id)==target: registry.forget_entity(id)
 		target.set_hovered(false)
 		target.queue_free()
@@ -100,16 +141,22 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 			if objects.has(id): forget(id)
 			continue
 		if objects.has(id) and objects[id]==object: continue
-		var data:=Surface.prepare(object)
+		var geometry := Surface.world_geometry(object)
 		if objects.has(id): forget(id)
-		if data.is_empty(): stats.invalid+=1; continue
+		if geometry.is_empty(): stats.invalid+=1; continue
+		if _alloy_generation >= 0:
+			var error := _create(_alloy_generation, id, geometry)
+			if not error.is_empty():
+				alloy_failed.emit(error)
+				break
+		var data := Surface.gameplay_surface(geometry)
 		var target:=Target.new(); add_child(target)
 		var replicated: Dictionary=object.get("replicated",{})
 		var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
 		target.alloy = registry.alloy_pointer_bound or (get_parent() != null and get_parent().get_meta(&"alloy_world_output",false))
 		if target.alloy:
-			# Until CX can admit type 7, keep only the existing travel collider.
-			# The registry accepts a pick surface without a display mesh.
+			if _alloy_generation < 0: target.pending_geometry = geometry
+			# The gameplay picker still uses this travel collider alone.
 			target.set_meta("native_pick_shape",shape)
 			target.set_meta("native_pick_bounds",data.bounds)
 			target.pick_surfaces.append(target)

@@ -48,6 +48,7 @@ var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
 var _glowing: Dictionary[int, Vector3] = {}
 var _placeable_lights
+var _transition_targets
 var _view_lights: Dictionary[int, bool] = {}
 
 func configure(viewport: Window) -> String:
@@ -58,6 +59,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"trigger_create", &"trigger_remove",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -557,6 +559,10 @@ func retire(owner: Node = null) -> void:
 	_root.transparent_bg = false
 	var world = instance_from_id(_owner_id)
 	_owner_id = 0
+	if is_instance_valid(_transition_targets):
+		_transition_targets.alloy_failed.disconnect(_accept)
+		_transition_targets.unbind_alloy(_generation)
+	_transition_targets = null
 	if is_instance_valid(world) and world.instance_ready.is_connected(_object_changed):
 		world.instance_ready.disconnect(_object_changed)
 		world.instance_state_changed.disconnect(_object_changed)
@@ -617,6 +623,13 @@ func _process(delta: float) -> void:
 		if not _fault.is_empty(): return
 	if not is_instance_valid(world.terrain) or world.terrain.definition.is_empty(): return
 	if not _owner_id and not _begin(world): return
+	# The registry and the terrain definition can arrive in either order.
+	if not is_instance_valid(_transition_targets):
+		var targets = session.get("transition_targets")
+		if not is_instance_valid(targets) or targets.get_parent() != world: return
+		if not _accept(targets.bind_alloy(_generation)): return
+		targets.alloy_failed.connect(_accept)
+		_transition_targets = targets
 	var settings = session.get("render_settings")
 	if not is_instance_valid(settings):
 		_accept("Missing session grass settings")
