@@ -117,6 +117,8 @@ public static unsafe partial class LiveClient
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
                 grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
+                bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,
+                    refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats,
                 timing = _timing?.Snapshot(),
                 lights = area == null ? 0 : FrameInputs.LightCount,
@@ -155,7 +157,8 @@ public static unsafe partial class LiveClient
             _owner = Environment.CurrentManagedThreadId;
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
-            var logs = Program.ConfigureDirectories();
+            var logs = Program.ConfigureDirectories(offscreenCheck &&
+                Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_COLD_BAKE_CHECK") == "1");
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             _log = new ExtenderLog { Tap = _file.WriteLine };
@@ -194,6 +197,7 @@ public static unsafe partial class LiveClient
             };
             _resources = catalog;
             claimed = true;
+            LightmapBake.BeginAreaLoad();
             TexRegistry.SessionSource = catalog;
             MtrFeed.Attach(_log!);
             catalog.InstallModels();
@@ -356,6 +360,7 @@ public static unsafe partial class LiveClient
         if (_area == null && _resources == null) return;
         try
         {
+            if (_area?.AreaAcknowledged != true) LightmapBake.FinishAreaLoad(false);
             if (_area == null) return;
             try { _modelCheck?.ObserveScene(_area.Scene); }
             finally

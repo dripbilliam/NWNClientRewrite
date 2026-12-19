@@ -69,8 +69,19 @@ public sealed unsafe partial class CasterPass
             }
         }
 
-        // GrassMask is the work queued this frame. CX can keep sampling a
-        // previously recorded depth layer between grass-only refreshes.
+        // Count the baked layers from CX's own dispatch list. A cube image
+        // alone can survive several views without receiving any new work.
+        internal static int BakedLightFaces
+        {
+            get
+            {
+                int count = 0;
+                for (int k = 0; k < _vk.Baked; ++k)
+                    if (_qMap[k] == CasterMap.Bake) ++count;
+                return count;
+            }
+        }
+
         internal static int GrassMask { get; private set; }
         internal static int GrassSampled { get; private set; }
         internal static int GrassReuseFrames { get; private set; }

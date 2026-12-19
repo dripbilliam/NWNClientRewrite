@@ -142,24 +142,6 @@ Write-CxResourceBinding 'Db/PltPalettes.cs' 'AAEB8E492C6932889E535DF8AD03EE96614
             if (!SetPalette(s, Default[s])) throw new InvalidDataException($"Cannot load palette {Default[s]}.tga.");'
 })
 
-# Both first reads and program compilation must use the same winning .shd.
-# An authoritative miss does not consult the other executable.
-Write-CxResourceBinding 'Core/ShaderResource.cs' '8997A95FF3720A7076394F9EA7ED35E7A792C07A7C3369BD264573BC13DE9768' ([ordered]@{
-    'bool ChainUp => _resManSym' = 'bool ChainUp => Db.TexRegistry.SessionSource != null || _resManSym'
-    'if (FreshLooseOverride != null)' = 'if (Db.TexRegistry.SessionSource is { } catalog)
-        {
-            byte[]? source = catalog.Read(resref, resType);
-            foundOnDisk = source != null;
-            return source;
-        }
-        if (FreshLooseOverride != null)'
-    'if (foundOnDisk) return null;' = 'if (foundOnDisk || Db.TexRegistry.SessionSource != null) return null;'
-})
-
-Write-CxResourceBinding 'Core/VanillaShader.cs' 'AA30724D518EBFE84CA2DE578F9DE203EC491E36730BCDE95A0F171148EEEF31' ([ordered]@{
-    'if (foundOnDisk) return null;' = 'if (foundOnDisk || Db.TexRegistry.SessionSource != null) return null;'
-})
-
 # NWNAnalog already owns the Win32 Vulkan surface. Use the interval on
 # that surface. There is no SDL swap or GL state to restore in this client.
 Write-CxResourceBinding 'ScreenOwner.cs' '83C624E895BACEF445DD6AEB2492EFC979E44850FE9E1FFBE36C36E335AA2A49' ([ordered]@{

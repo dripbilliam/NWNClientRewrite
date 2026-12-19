@@ -37,28 +37,33 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
-    private bool _areaAcknowledged;
+    internal bool AreaAcknowledged { get; private set; }
 
-    // This is the AreaLoaded send edge only. It does not assert success of
-    // CNWCArea::LoadArea or take ownership of CX's loading hold.
+    // Only the current, sealed area can receive the matching gameplay
+    // acknowledgement. The terrain and object publications have finished.
     internal void AreaLoaded()
     {
-        if (_areaAcknowledged) throw new InvalidOperationException("Duplicate AreaLoaded.");
+        if (AreaAcknowledged) throw new InvalidOperationException("Duplicate AreaLoaded.");
+        if (!Ready || Count != _cells) throw new InvalidOperationException("Incomplete area.");
+        LightmapBake.FinishAreaLoad(true);
+        AreaAcknowledged = true;
         LightmapBake.OnAreaLoaded();
-        _areaAcknowledged = true;
     }
 
     internal void CheckBakeInputs(VkBackend vk, ExtenderLog log)
     {
-        if (!_areaAcknowledged || Count != 16 || _props.Count != 26)
+        if (!AreaAcknowledged || Count != 16 || _props.Count != 26 || Lamps != 6)
             throw new InvalidOperationException("Expected the completed Chapter 1 market.");
         SetLighting(0, false, false, new(.35f), new(.65f), new(.65f, .45f, 1), new(1, 1, 2));
         SetFog(new(.25f, .375f, .5f), .5f, 40, 70, .5f, 90);
         PresentTarget.Ensure(640, 360);
         var focus = new Vector3(20, 20, 1);
         SceneDb.SceneFocus[Scene.Index] = focus;
-        for (int sample = 0; sample < 4; ++sample)
+        int faces = 0;
+        bool newCube = false;
+        for (int sample = 0; sample < 360; ++sample)
         {
+            int previousSteps = LightmapBake.ObservedLightSteps;
             Animate(.05f);
             for (int retry = 0; ; ++retry)
             {
@@ -72,15 +77,45 @@ internal sealed partial class LiveArea
             }
             if (!vk.WaitSubmitted() || vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
                 throw new InvalidOperationException("Invalid offscreen lightmap submission.");
+            // EndFrame periodically clears the per-period counter.
+            int consumed = LightmapBake.ObservedLightSteps - previousSteps;
+            int submitted = CasterPass.ShadowObservation.BakedLightFaces;
             FrameRegistry.Global.Run(FramePhase.PostPresent);
-            log.Info($"CX bake inputs {Generation}: scene={Scene.Value} cells={Count} props={_props.Count} " +
-                $"armed={MeshChart.Armed} offered={MeshChart.Offered} enabled={LightmapBake.Enabled} " +
-                $"set={LightmapBake.SetHash} gather={LightmapBake.WantsGather} cubes={!CasterPass.VkBakeCubes.IsNull} " +
-                $"pages={LightmapBake.VkLivePages} {LightmapBake.Describe()}");
+            // CX may bake a second page while the cache write completes.
+            // Each consumed light step must have exactly six fresh layers.
+            if (submitted != 6 * consumed)
+                throw new InvalidOperationException($"CX submitted {submitted} layers but consumed {consumed} light steps.");
+            faces += submitted;
+            if (submitted != 0 && !CasterPass.VkBakeCubes.IsNull) newCube = true;
+            if (sample == 0 || sample % 30 == 29 || CasterPass.ShadowObservation.BakedLightFaces > 0)
+                log.Info($"CX bake inputs {Generation}/{sample}: scene={Scene.Value} cells={Count} props={_props.Count} " +
+                    $"lamps={Lamps} armed={MeshChart.Armed} offered={MeshChart.Offered} enabled={LightmapBake.Enabled} " +
+                    $"set={LightmapBake.SetHash} gather={LightmapBake.WantsGather} faces={faces} " +
+                    $"pages={LightmapBake.VkLivePages} {LightmapBake.Describe()}");
+            if (!LightmapBake.Enabled || !MeshChart.Armed || MeshChart.Offered == 0 || LightmapBake.SetHash == 0)
+                throw new InvalidOperationException("Missing static light or mesh chart input.");
+            var delivery = LightmapBake.ObserveDelivery();
+            if (LightmapBake.VkLivePages == 0 || !delivery.Ready) continue;
+            int receivers = 0;
+            for (int i = 0; i < AlloyRenderer._oDbPart.Length; ++i)
+            {
+                if (!AlloyRenderer.DbSlot(i) || !LightmapBake.HasRecordForSelfCheck(i)) continue;
+                DbId owner = SceneDb.PartObj[AlloyRenderer._oDbPart[i]];
+                if (!SceneDb.Objects.Valid(owner) || SceneDb.ObjScene[owner.Index] != Scene)
+                    throw new InvalidOperationException("A lightmap record survived its receiver.");
+                ++receivers;
+            }
+            if (receivers == 0) continue;
+            log.Info($"CX bake submitted {Generation}/{sample}: faces={faces} receivers={receivers} {LightmapBake.Describe()}");
+            if (Generation == 91 && (faces == 0 || delivery.Cached == delivery.Landed))
+                throw new InvalidOperationException("The cold market check did not execute an uncached bake.");
+            if (Generation == 92 && delivery.Cached == 0)
+                throw new InvalidOperationException("The return visit did not reuse any installed lighting.");
+            if (faces % 6 != 0 || (delivery.Cached < delivery.Landed && !newCube)
+                || (delivery.Cached == 0 && faces < 6 * Lamps))
+                throw new InvalidOperationException("Incomplete static cube submission.");
+            return;
         }
-        if (!MeshChart.Armed || MeshChart.Offered == 0 || !LightmapBake.Enabled)
-            throw new InvalidOperationException("Missing static mesh chart inputs.");
-        if (LightmapBake.SetHash == 0 || CasterPass.VkBakeCubes.IsNull || LightmapBake.VkLivePages == 0)
-            throw new InvalidOperationException("The installed area did not supply a live baked light page and shadow cubes.");
+        throw new InvalidOperationException("No current lightmap receiver after installed area bake.");
     }
 }

@@ -5,15 +5,18 @@ namespace NWNAnalog.AlloyHost;
 
 internal static class Program
 {
-    internal static string ConfigureDirectories()
+    internal static string ConfigureDirectories(bool freshCache = false)
     {
         var data = Path.Combine(Path.GetDirectoryName(typeof(Program).Assembly.Location)!, "host-data");
         Directory.CreateDirectory(data);
         var logs = Directory.CreateDirectory(Path.Combine(data, "logs")).FullName;
+        // A cold bake check must not delete or consume the live client's cache.
+        var cache = freshCache ? Path.Combine(data, "bake-checks", Guid.NewGuid().ToString("N"))
+                               : Path.Combine(data, "cache");
         string? HostFolder(string alias) => alias switch
         {
             "LOGS" => logs,
-            "CACHE" => Path.Combine(data, "cache"),
+            "CACHE" => cache,
             _ => null
         };
         EngineLink.Wire(() => data, HostFolder, static () => false);

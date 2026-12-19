@@ -14,7 +14,6 @@ public sealed unsafe partial class AlloyRenderer
     internal static long HostDraws => _vkc.Drawn;
     internal static long HostSkipped => _vkc.Skipped;
     // CX latches this diagnostic after a nonempty grass shadow flush.
-    // Reset it on retirement so the next area must establish its own proof.
     internal static bool HostGrassCastLive => _vkGrass.CastLive;
     internal static int RenderWidth { get; private set; }
     internal static int RenderHeight { get; private set; }
@@ -49,6 +48,11 @@ public sealed unsafe partial class AlloyRenderer
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
             throw new InvalidOperationException("CX frame services did not initialize.");
         _armed = true;
+        // CX starts its embedded-only shader worker on the first target.
+        // Finish it before attaching any thread-bound session catalog.
+        PresentTarget.Ensure(640, 360);
+        if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
+        JoinPrewarmCold(vk);
         return vk;
     }
 

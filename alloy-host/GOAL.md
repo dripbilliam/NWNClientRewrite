@@ -207,6 +207,11 @@ The user subsequently approved the following 17 standalone access and startup ch
 16. Supply area reset, tileset, placement and weather state to CX's weather service.
 17. Deliver real actor contacts to CX's footfall service using its clock, cover and body state.
 
+Two subsequent approvals are separate and limited to these exact changes on the standalone branch.
+
+- Have CX allocate the three standalone Vulkan G-buffer images without aliasing at creation or resize. Keep the original game, reflections and validation unchanged.
+- Let ShaderResource.ChainUp recognize the attached standalone shader reader. Retain the original byte reader, shader selection, shader sources and compilation.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

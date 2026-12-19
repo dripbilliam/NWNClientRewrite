@@ -55,7 +55,7 @@ func configure(viewport: Window) -> String:
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"primary_model", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
+	for method in [&"start", &"primary_model", &"begin_area", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -627,9 +627,6 @@ func _process(delta: float) -> void:
 	var atmosphere = session.environment
 	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():
 		if not _accept(atmosphere.advance_alloy_weather(world, _generation, delta, _request_weather)) or not _fault.is_empty(): return
-	if not _area_acknowledged and session.acknowledged == _generation:
-		if not _accept(ClassDB.class_call_static(BACKEND, &"area_loaded", _generation)): return
-		_area_acknowledged = true
 	var visibility = session.native_visibility_runtime
 	if visibility == null:
 		_accept("Missing native tile visibility for Alloy")
@@ -670,6 +667,11 @@ func _process(delta: float) -> void:
 	if not _sync_actors(world, delta, focus, settings.second_story_mode): return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
 	if not _sync_blind_lights(world): return
+	if not _area_acknowledged and session.acknowledged == _generation:
+		# A successful publication can still be waiting for the area's lamp tables.
+		if _placeable_lights.dirty and not _placeable_lights.area_records.is_empty(): return
+		if not _accept(ClassDB.class_call_static(BACKEND, &"area_loaded", _generation)): return
+		_area_acknowledged = true
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
 	if not _sync_highlights(world, session.registry, camera): return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used

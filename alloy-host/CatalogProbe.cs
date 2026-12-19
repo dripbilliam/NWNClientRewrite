@@ -53,7 +53,9 @@ public static unsafe partial class LiveClient
                 MtrFeed.Attach(log);
                 MtrFeed.WarmOne("auditmat");
                 var material = MtrDef.Resolve("auditmat");
-                if (material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
+                if (!ShaderResource.ChainUp || ShaderResource.FreshLooseOverride?.Target != source ||
+                    ShaderResource.Override("cx_no_such_1", log) != null ||
+                    material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
                     material.ShaderFs != "auditfs" ||
                     MtrFeed.ShaderText("auditvs") != "// vertex" || MtrFeed.ShaderText("auditfs") != "// fragment" ||
                     VanillaShader.ChainText("auditvs") != "// vertex" || VanillaShader.ChainText("auditfs") != "// fragment")
@@ -91,6 +93,8 @@ public static unsafe partial class LiveClient
                 {
                     DbFeed.ModuleEdge(null);
                     TexRegistry.RetireCatalogTextures();
+                    if (ShaderResource.FreshLooseOverride != null || ShaderResource.ChainUp)
+                        throw new InvalidOperationException("CX retained the retired shader catalog.");
                 }
                 finally
                 {

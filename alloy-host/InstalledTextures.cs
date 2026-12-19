@@ -4,7 +4,16 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    internal static IResourceSource? SessionSource { get; set; }
+    private static IResourceSource? _sessionSource;
+    internal static IResourceSource? SessionSource
+    {
+        get => _sessionSource;
+        set
+        {
+            ShaderResource.FreshLooseOverride = value == null ? null : value.Read;
+            _sessionSource = value;
+        }
+    }
 
     private static int _noProgressTicks, _loadingTicks;
     private static int? _verifiedSerial;

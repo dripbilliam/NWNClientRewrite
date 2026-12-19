@@ -480,7 +480,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	var stock_quality_bound:=false
 	if stock_shader_quality_pilot and pool.install_live_stock_shader_quality(catalog,stock_shader_quality_surface_pilot):
 		stock_quality_bound=pool.bind_stock_shader_quality_world(self)
-	var stock_legacy_mapped_bound := stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
+	var stock_legacy_mapped_bound: bool = not get_meta(&"alloy_world_output", false) and stock_legacy_mapped_bake_pilot and pool.install_stock_legacy_mapped_source(self,catalog)
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	references.environment_shadow_casters = _environment_shadow_casters
 	pool.bind_creature_environment_mapping_service(references.assets)

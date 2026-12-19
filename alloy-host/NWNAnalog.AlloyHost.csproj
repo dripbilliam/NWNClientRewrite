@@ -24,7 +24,7 @@
     <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs" />
     <!-- The original grass sampler assumes nwmain owns the textures.
          The resource files below are compiled with session catalog access. -->
-    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**;$(Alloy)/Pass/GrassField.Samplers.cs;$(Alloy)/MtrFeed.cs;$(Alloy)/Db/PltPalettes.cs;$(Alloy)/Db/TexRegistry.cs;$(Alloy)/Db/TexRegistry.Load.cs;$(Alloy)/Core/ShaderResource.cs;$(Alloy)/Core/VanillaShader.cs;$(Alloy)/ScreenOwner.cs;$(Alloy)/Core/AlloyGate.cs;$(Alloy)/Db/SeamDraw.cs;$(Alloy)/Scene/FrameDelta.cs;$(Cx)/managed/Framework/FrameRegistry.cs" />
+    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**;$(Alloy)/Pass/GrassField.Samplers.cs;$(Alloy)/MtrFeed.cs;$(Alloy)/Db/PltPalettes.cs;$(Alloy)/Db/TexRegistry.cs;$(Alloy)/Db/TexRegistry.Load.cs;$(Alloy)/ScreenOwner.cs;$(Alloy)/Core/AlloyGate.cs;$(Alloy)/Db/SeamDraw.cs;$(Alloy)/Scene/FrameDelta.cs;$(Cx)/managed/Framework/FrameRegistry.cs" />
     <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
     <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
     <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />
@@ -48,7 +48,7 @@
     </PropertyGroup>
     <Exec Command="pwsh.exe -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)build-cx-resources.ps1&quot; -OutputDirectory &quot;$(CxGenerated)&quot;" />
     <ItemGroup>
-      <Compile Include="$(CxGenerated)/MtrFeed.cs;$(CxGenerated)/PltPalettes.cs;$(CxGenerated)/TexRegistry.cs;$(CxGenerated)/TexRegistry.Load.cs;$(CxGenerated)/ShaderResource.cs;$(CxGenerated)/VanillaShader.cs;$(CxGenerated)/ScreenOwner.cs;$(CxGenerated)/AlloyGate.cs;$(CxGenerated)/SeamDraw.cs;$(CxGenerated)/FrameDelta.cs;$(CxGenerated)/FrameRegistry.cs" />
+      <Compile Include="$(CxGenerated)/MtrFeed.cs;$(CxGenerated)/PltPalettes.cs;$(CxGenerated)/TexRegistry.cs;$(CxGenerated)/TexRegistry.Load.cs;$(CxGenerated)/ScreenOwner.cs;$(CxGenerated)/AlloyGate.cs;$(CxGenerated)/SeamDraw.cs;$(CxGenerated)/FrameDelta.cs;$(CxGenerated)/FrameRegistry.cs" />
     </ItemGroup>
   </Target>
 </Project>
