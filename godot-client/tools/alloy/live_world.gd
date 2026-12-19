@@ -4,6 +4,7 @@ extends Node
 signal failed(reason: String)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
+const SecondStory := preload("res://systems/native_data/stock_second_story_preferences.gd")
 const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
 const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
@@ -55,7 +56,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_actor_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -342,7 +343,7 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
 		desired.x, desired.y, movement.correction)
 
-func _sync_actors(world, delta: float) -> bool:
+func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStory.DEFAULT) -> bool:
 	if not is_instance_valid(world) or _owner_id != world.get_instance_id() or _generation != world.generation \
 			or world.closed or world.retiring:
 		return _accept("Alloy actor motion targets an inactive world")
@@ -379,7 +380,8 @@ func _sync_actors(world, delta: float) -> bool:
 				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
-	if not _accept(ClassDB.class_call_static(BACKEND, &"advance_actor_scene", _generation, delta, controlled)): return false
+	if not _accept(ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, delta, controlled,
+			SecondStory.geometry_flag(mode), focus.x, focus.y, focus.z)): return false
 	for id in pending:
 		var instance: AnimatedModel = world.instances[id]
 		var plan: Array = world.alloy_creature_models.get(id, [])
@@ -653,21 +655,23 @@ func _process(delta: float) -> void:
 	var environment = session.environment
 	if not is_instance_valid(environment) or environment.sample.is_empty() or environment.range_state.is_empty(): return
 	if not _accept(environment.publish_alloy_environment(world, _generation)): return
-	if not _sync_props(world) or not _sync_actors(world, delta): return
-	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
-	if not _sync_blind_lights(world): return
+	if not _sync_props(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
-	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
-	# The creature stream can install the player later in the same tick as
-	# the camera update. Require this area's first successful follow step.
+	# The first camera follow belongs to this generation. Publish the same
+	# view to CX before scene animation, including steps that cannot draw.
 	if _frames == 0 and session.initial_controlled == null: return
-	if not _sync_highlights(world, session.registry, camera): return
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
 		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
-			_accept("No controlled actor position for Alloy point shadows")
+			_accept("No controlled actor position for the Alloy scene")
 		return
+	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
+	if not _sync_actors(world, delta, focus, settings.second_story_mode): return
+	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
+	if not _sync_blind_lights(world): return
+	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
+	if not _sync_highlights(world, session.registry, camera): return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
 	var timing: Dictionary = clock.reveal_timing()
@@ -691,9 +695,8 @@ func _process(delta: float) -> void:
 		return
 	if not _sync_target(session, world): return
 	var wind: Array = wind_source.parameters.wind
-	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
-	if not present_world(focus, delta, int(world.controlled_id), timing.now_ms, wind): return
+	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind): return
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start
@@ -711,7 +714,7 @@ func _hide_world() -> void:
 	_root.transparent_bg = false
 	_accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation))
 
-func present_world(focus: Vector3, delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
+func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
 	var size := _root.size
 	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
 		_hide_world()
@@ -721,7 +724,7 @@ func present_world(focus: Vector3, delta: float, controlled_id: int, now_ms: int
 		_root.transparent_bg = false
 		if not _root.transparent: return _accept("The game UI window refused transparency")
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
-			focus.x, focus.y, focus.z, delta, controlled_id, now_ms, wind[0], wind[1], wind[2])
+			delta, controlled_id, now_ms, wind[0], wind[1], wind[2])
 	if result == "textures_pending":
 		# Retain an aligned image while the next one waits for residency.
 		if size != _presented_size: _root.transparent_bg = false

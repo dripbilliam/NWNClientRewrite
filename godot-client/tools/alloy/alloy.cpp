@@ -59,6 +59,7 @@ struct Client {
  int (*check_borders)(int, int, int);
  int (*set_fogged_by_war)(int, int, int);
  int (*check_exploration)(int, int, int, int);
+ int (*check_tile_fade)(int, int, int, int, int, int);
  int (*set_tile_flames)(int, int, int, int);
  int (*check_tile_flames)(int, int, int, int);
  int (*place_tile)(int, int, const char*, int, int, double, double, double, double, double, double, const char*, int, int, int);
@@ -88,7 +89,6 @@ struct Client {
  int (*remove_actor)(int, int64_t);
  int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
  int (*seal_actor)(int, int64_t);
- int (*advance_actor_scene)(int, double, int64_t);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
  int (*get_animation)(int, int64_t, int, const char*, float*);
  int (*load_add_in_animations)(int, int64_t, int, const char*);
@@ -105,7 +105,7 @@ struct Client {
  int (*cast_ground)(int, int64_t, float*, float*, float*);
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
- int (*draw)(int, int, int, double, double, double, double, int64_t, int, double, double, double);
+ int (*draw)(int, int, int, double, int64_t, int, double, double, double);
  int (*hide_world)(int);
  int (*retire)();
  int (*shutdown)();
@@ -198,6 +198,7 @@ void bind_client() {
  bind("CheckBorders", api.check_borders);
  bind("SetFoggedByWar", api.set_fogged_by_war);
  bind("CheckExploration", api.check_exploration);
+ bind("CheckTileFade", api.check_tile_fade);
  bind("SetTileFlames", api.set_tile_flames);
  bind("CheckTileFlames", api.check_tile_flames);
  bind("SetTileLights", api.set_tile_lights);
@@ -226,7 +227,6 @@ void bind_client() {
  bind("RemoveActor", api.remove_actor);
  bind("SeedActorRun", api.seed_actor_run);
  bind("SealActor", api.seal_actor);
- bind("AdvanceActorScene", api.advance_actor_scene);
  bind("AdvanceWorldScene", api.advance_world_scene);
  bind("GetAnimation", api.get_animation);
  bind("LoadAddInAnimations", api.load_add_in_animations);
@@ -519,8 +519,8 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
-                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceActorScene, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample };
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -563,6 +563,7 @@ Method methods[] = {
  {Op::CheckBorders, "check_borders", "iii", {"generation", "seeds", "width"}},
  {Op::SetFoggedByWar, "set_fogged_by_war", "iii", {"generation", "index", "fogged"}},
  {Op::CheckExploration, "check_exploration", "iiii", {"generation", "index", "fogged", "reveal"}},
+ {Op::CheckTileFade, "check_tile_fade", "iiiiii", {"generation", "index", "geometry", "fade", "reveal", "ticks"}},
  {Op::SetTileFlames, "set_tile_flames", "iiii", {"generation", "index", "first", "second"}},
  {Op::CheckTileFlames, "check_tile_flames", "iiii", {"generation", "index", "first", "second"}},
  {Op::PlaceTile, "place_tile", "iisiiffffffsiii", {"generation", "index", "resref", "elevation", "orientation", "r1", "g1", "b1", "r2", "g2", "b2", "replacement", "loop1", "loop2", "loop3"}},
@@ -594,7 +595,6 @@ Method methods[] = {
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
  {Op::SeedActorRun, "seed_actor_run", "iuiisfifff", {"generation", "id", "model", "queue_index", "clip", "speed", "flags", "time", "weight", "transition"}},
  {Op::SealActor, "seal_actor", "iu", {"generation", "id"}},
- {Op::AdvanceActorScene, "advance_actor_scene", "ifl", {"generation", "delta", "controlled_id"}},
  {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
  {Op::GetAnimation, "get_animation", "iuisa", {"generation", "id", "index", "clip", "times"}},
  {Op::LoadAddInAnimations, "load_add_in_animations", "iuis", {"generation", "id", "index", "resref"}},
@@ -613,7 +613,7 @@ Method methods[] = {
  {Op::CastGround, "cast_ground", "ilvva", {"generation", "surface_mask", "from", "to", "point"}},
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
- {Op::Draw, "draw", "iiiffffuifff", {"generation", "width", "height", "focus_x", "focus_y", "focus_z",
+ {Op::Draw, "draw", "iiifuifff", {"generation", "width", "height",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
  {Op::Retire, "retire", "", {}},
@@ -781,6 +781,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CheckBorders: rc = client.check_borders(integers[0], integers[1], integers[2]); break;
   case Op::SetFoggedByWar: rc = client.set_fogged_by_war(integers[0], integers[1], integers[2]); break;
   case Op::CheckExploration: rc = client.check_exploration(integers[0], integers[1], integers[2], integers[3]); break;
+  case Op::CheckTileFade: rc = client.check_tile_fade(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5]); break;
   case Op::SetTileFlames: rc = client.set_tile_flames(integers[0], integers[1], integers[2], integers[3]); break;
   case Op::CheckTileFlames: rc = client.check_tile_flames(integers[0], integers[1], integers[2], integers[3]); break;
   case Op::PlaceTile:
@@ -840,7 +841,6 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.seed_actor_run(integers[0], id, integers[2], integers[3], text[0].c_str(), numbers[5],
                               integers[6], numbers[7], numbers[8], numbers[9]); break;
   case Op::SealActor: rc = client.seal_actor(integers[0], id); break;
-  case Op::AdvanceActorScene: rc = client.advance_actor_scene(integers[0], numbers[1], signed64); break;
   case Op::AdvanceWorldScene: rc = client.advance_world_scene(integers[0], numbers[1], signed64, integers[3], numbers[4], numbers[5], numbers[6]); break;
   case Op::GetAnimation: {
    Variant output(args[4]);
@@ -959,8 +959,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   }
   case Op::Draw:
-   rc = client.draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], numbers[5],
-                    numbers[6], id, integers[8], numbers[9], numbers[10], numbers[11]);
+   rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
+                    numbers[6], numbers[7], numbers[8]);
    break;
   case Op::HideWorld:
    rc = client.hide_world(integers[0]);

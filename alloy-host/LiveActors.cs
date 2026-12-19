@@ -493,13 +493,6 @@ internal sealed partial class LiveArea
         DbAnim.EndLookAt(body.Root);
     }
 
-    internal void Animate(float dt)
-    {
-        if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
-        RequireCompleteActors();
-        DbAnim.Animate(Scene, dt);
-    }
-
     private void RequireCompleteActors()
     {
         if (_incompleteActors.Count != 0)

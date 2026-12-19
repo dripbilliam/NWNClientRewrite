@@ -109,7 +109,7 @@ func _queue_rollback(actor: Actor) -> bool:
 		var first: String = ClassDB.class_call_static(BACKEND, &"seed_actor_run", _generation, WEARER, 0, 1, "run", 1.2, 0, 0.24, 1.0, 0.2)
 		var duplicate: String = ClassDB.class_call_static(BACKEND, &"seed_actor_run", _generation, WEARER, 0, 1, "run", 1.2, 0, 0.24, 1.0, 0.2)
 		var seal: String = ClassDB.class_call_static(BACKEND, &"seal_actor", _generation, WEARER)
-		var advance: String = ClassDB.class_call_static(BACKEND, &"advance_actor_scene", _generation, 1.0 / 60.0, -1)
+		var advance: String = ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, 1.0 / 60.0, -1, 2, 0.0, 0.0, 0.0)
 		_check(empty.contains("Incomplete initial animation queue")
 			and order.contains("Incorrect initial queue order") and wrong.contains("Unexpected initial run")
 			and reverse.contains("Unexpected initial run") and flags.contains("Unexpected initial run")
@@ -165,7 +165,7 @@ func _late_updates() -> bool:
 		ClassDB.class_call_static(BACKEND, &"play_animation", old, WEARER, 0, "default", 1, 0, 0, 0),
 		ClassDB.class_call_static(BACKEND, &"seed_actor_run", old, WEARER, 0, 0, "run", 1.2, 0, 0.24, 1.0, 0.2),
 		ClassDB.class_call_static(BACKEND, &"seal_actor", old, WEARER),
-		ClassDB.class_call_static(BACKEND, &"advance_actor_scene", old, 1.0 / 60.0, WEARER),
+		ClassDB.class_call_static(BACKEND, &"advance_world_scene", old, 1.0 / 60.0, WEARER, 2, 0.0, 0.0, 0.0),
 		ClassDB.class_call_static(BACKEND, &"begin_look_at", old, WEARER, NEIGHBOR, "", "", 0, 0, 5),
 		ClassDB.class_call_static(BACKEND, &"end_look_at", old, WEARER),
 		ClassDB.class_call_static(BACKEND, &"remove_actor", old, WEARER),
@@ -248,7 +248,7 @@ func _run_actors(install: String) -> void:
 		if not _check(GDExtensionManager.load_extension(EXTENSION) == GDExtensionManager.LOAD_STATUS_OK,
 				"load Alloy extension"): return
 	for method in [&"start_offscreen_check", &"begin_area", &"grass_options", &"grass_material", &"place_tile",
-			&"play_animation", &"seed_actor_run", &"seal_actor", &"actor_motion", &"advance_actor_scene",
+			&"play_animation", &"seed_actor_run", &"seal_actor", &"actor_motion", &"advance_world_scene",
 			&"tile_time", &"actor", &"piece", &"dye", &"actor_pose", &"remove_actor", &"check_equipment", &"stats", &"retire", &"shutdown"]:
 		if not _check(ClassDB.class_has_method(BACKEND, method), "missing " + str(method)): return
 	if not _call(&"start_offscreen_check"): return

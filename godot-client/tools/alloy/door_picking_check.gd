@@ -30,7 +30,7 @@ func _target(eligible: Array, expected: int, label: String, start: Vector3 = STA
 
 func _sync_picks() -> bool:
 	if not _check(_presenter._sync_props(_world) and _presenter._fault.is_empty(), _presenter._fault): return false
-	return _ok(ClassDB.class_call_static(BACKEND, &"advance_actor_scene", GENERATION, 0.0, -1))
+	return _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.0, -1, 2, 0.0, 0.0, 0.0))
 
 func _sight() -> void:
 	var selection := preload("res://systems/native_data/target_selection.gd").new()

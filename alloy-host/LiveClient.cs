@@ -250,22 +250,6 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int AdvanceActorScene(int generation, double delta, long controlled)
-    {
-        try
-        {
-            var area = CurrentArea(generation, 0);
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            area.SetPlayer(controlled);
-            area.PrepareProps();
-            area.Animate((float)delta);
-            _timing?.SceneStep(start);
-            return 0;
-        }
-        catch (Exception error) { return Fail(error); }
-    }
-
-    [UnmanagedCallersOnly]
     public static int HideWorld(int generation)
     {
         try
@@ -281,7 +265,7 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int Draw(int generation, int width, int height, double fx, double fy, double fz,
+    public static int Draw(int generation, int width, int height,
                            double delta, long controlled, int nowMs, double windX, double windY, double windZ)
     {
         LiveTiming? timing = null;
@@ -328,8 +312,6 @@ public static unsafe partial class LiveClient
             area.PreparePresentation(checked((uint)controlled), (float)delta);
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
-            var focus = new Vector3((float)fx, (float)fy, (float)fz);
-            SceneDb.SceneFocus[area.Scene.Index] = focus;
             timing?.Fold();
             if (!AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, out _, true, (float)delta))
             {

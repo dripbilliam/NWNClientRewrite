@@ -8,8 +8,8 @@ namespace NWNAnalog.AlloyHost;
 
 public static unsafe partial class LiveClient
 {
-    // This is a complete scene step. Calling AdvanceActorScene as well would
-    // advance every actor twice. No presentation or texture-wait delta here.
+    // Use the gameplay delta exactly once. A texture or presentation wait
+    // must never be added to the world simulation clock.
     [UnmanagedCallersOnly]
     public static int AdvanceWorldScene(int generation, double delta, long controlled, int geometry,
         double focusX, double focusY, double focusZ)
@@ -17,8 +17,14 @@ public static unsafe partial class LiveClient
         try
         {
             var area = CurrentArea(generation, 0);
+            // Only viewless, unfocused actor checks can step before the
+            // first camera sample. Never classify terrain against a missing view.
+            if (!area.HasSubmittedCamera && (_ui != 0 || focusX != 0 || focusY != 0 || focusZ != 0))
+                throw new InvalidOperationException("Missing camera for the CX world step.");
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             area.AdvanceWorldScene((float)delta, controlled, geometry,
                 new((float)focusX, (float)focusY, (float)focusZ));
+            _timing?.SceneStep(start);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -41,7 +47,7 @@ internal sealed partial class LiveArea
     {
         if (!float.IsFinite(delta) || delta < 0 || !float.IsFinite(focus.LengthSquared()))
             throw new ArgumentException("Invalid scene step or focus.");
-        if (!_cameraReady || !SceneDb.Cameras.Valid(Camera) || SceneDb.CamScene[Camera.Index] != Scene)
+        if (!SceneDb.Cameras.Valid(Camera) || SceneDb.CamScene[Camera.Index] != Scene)
             throw new InvalidOperationException("Expected the current CX world camera before scene animation.");
         RequireCompleteActors();
         nint scene = RequireSceneFacade();
@@ -52,7 +58,19 @@ internal sealed partial class LiveArea
         SetPlayer(controlled);
         PrepareProps();
         FollowCameraTarget(controlled);
+        StepScene(scene, delta);
+    }
+
+    private static unsafe void StepScene(nint scene, float delta) =>
         ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(scene, delta);
+
+    // Isolated content checks can supply a clock before requesting a view.
+    // They still run the scene's animation walk, including its attached camera.
+    internal void Animate(float dt)
+    {
+        if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
+        RequireCompleteActors();
+        StepScene(RequireSceneFacade(), dt);
     }
 
     private void FollowCameraTarget(long controlled)

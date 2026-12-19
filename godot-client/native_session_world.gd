@@ -1248,7 +1248,10 @@ func _publish_stock_world_draw_order() -> int:
 	var began := FrameProfile.begin()
 	var order_frame := -1
 	var grass_order_frame := -1
-	if is_instance_valid(_stock_second_story_scene):
+	if is_instance_valid(_alloy_renderer):
+		render_settings.set_stock_second_story_available(is_instance_valid(world) and is_instance_valid(world.terrain)
+			and world.terrain.alloy_tiles_ready)
+	elif is_instance_valid(_stock_second_story_scene):
 		var available := false
 		if _stock_second_story_scene.sources_complete():
 			var submission := _stock_second_story_scene.publish(camera, controller, native_clock_runtime,

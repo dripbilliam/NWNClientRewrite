@@ -114,10 +114,10 @@ func _frame() -> bool:
 	var motion: Dictionary = _world.motion.objects[WIZARD_ID]
 	var facing: Vector3 = motion.orientation
 	_controller.follow_frame(_actor.global_position, rad_to_deg(atan2(facing.y, facing.x)), motion.animation, dt)
-	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, dt), "world publication " + _presenter._fault): return false
-	if not _ok(_world.placeable_lights.publish_alloy(_world.generation, _presenter._placed)): return false
 	if not _ok(_controller.publish_alloy_camera(_world.generation, _camera.fov)): return false
-	var shown := _presenter.present_world(motion.render, dt, WIZARD_ID, Time.get_ticks_msec(), [0.0, 0.0, 0.0])
+	if not _check(_presenter._sync_props(_world) and _presenter._sync_actors(_world, dt, motion.render), "world publication " + _presenter._fault): return false
+	if not _ok(_world.placeable_lights.publish_alloy(_world.generation, _presenter._placed)): return false
+	var shown := _presenter.present_world(dt, WIZARD_ID, Time.get_ticks_msec(), [0.0, 0.0, 0.0])
 	_ok(_presenter._fault)
 	return shown
 

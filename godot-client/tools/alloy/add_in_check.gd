@@ -76,7 +76,7 @@ func _sequence() -> void:
 	rigs.set_playback(WIZARD_ID, 57, 1.0, true)
 	combat.sync_animation_replacements(WIZARD_ID, {"animationReplacements":[]})
 	if not _ok(rigs.alloy_error) or not _inspect("a_gnome", "plparrys", 1): return
-	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_actor_scene", GENERATION, 0.016, WIZARD_ID)): return
+	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.016, WIZARD_ID, 2, 0.0, 0.0, 0.0)): return
 	if not _inspect("a_gnome", "plparrys", 1): return
 	if not _query("plparrys",1.0,0,true) or not _check(rigs._alloy_animation(0,"plparrys")[0] > 0.0, "stationary native playhead"): return
 	# A normal gameplay request for a shared name must select the installed
@@ -114,7 +114,7 @@ func _remove_sources(rigs, model: Dictionary) -> bool:
 		"2hparrys", 1.0, 64, 0.0, 0)
 	if not _check(fresh.contains("Alloy rejected '2hparrys'"), "borrowed a removed clip " + fresh): return false
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_add_in", GENERATION, PROP, 0, "a_gnome", "2hparrys", 0)): return false
-	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_actor_scene", GENERATION, 0.016, WIZARD_ID)): return false
+	if not _ok(ClassDB.class_call_static(BACKEND, &"advance_world_scene", GENERATION, 0.016, WIZARD_ID, 2, 0.0, 0.0, 0.0)): return false
 	if not _inspect("a_gnome", "pausetrd", 1): return false
 	if not _query("pausetrd",4.0,0,true) or not _query("2hparrys",-1.0): return false
 	model.stock_body_owner.cancel()
