@@ -44,6 +44,7 @@ public static unsafe partial class LiveClient
             if (!_vk.WaitSubmitted() || _vk.HostFrameHeld || _vk.Presents != 0 || _vk.Faults != 0)
                 throw new InvalidOperationException("Invalid offscreen environment frame.");
             FrameRegistry.Global.Run(FramePhase.PostPresent);
+            area.CheckSubmittedSky(_log!);
             DrainEnvironmentUploads();
             _log!.Info($"Tileset generation {generation} CX {AlloyEnvMap.Describe()}");
             return 0;

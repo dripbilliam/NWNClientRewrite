@@ -19,7 +19,32 @@ func _inspect_sky(generation: int, row: int, enabled: bool) -> bool:
 	var names: Array = SLOTS[row]
 	var error: String = ClassDB.class_call_static(BACKEND, &"check_scene_sky", generation, row, int(enabled),
 			names[0], names[1], names[2], names[3])
-	return _check(error.is_empty(), "scene sky %d row %d enabled %s %s" % [generation, row, enabled, error])
+	if not _check(error.is_empty(), "scene sky %d row %d enabled %s %s" % [generation, row, enabled, error]): return false
+	var roles: Array = _stats().skyAlpha.roles
+	if row == 0 or not enabled: return _check(roles.is_empty(), "unexpected sky roles " + str(roles))
+	# The separately installed skyfade1 is the final OVER role even when
+	# two physical sky boxes are crossing. No tint input was supplied.
+	return _check(roles.size() >= 2 and roles[-1].mode == -1 and roles[-1].alpha == 1.0
+			and roles[-1].src == 0 and roles[-1].dst == 1, "missing CX horizon role " + str(roles))
+
+func _missing_horizon(room: LiveWorld, clock: AreaEnvironment) -> bool:
+	# Establish the live object count before any sky objects can be created.
+	# Inspect the failed admission without sending a clear operation.
+	if not _inspect_sky(room.generation,0,true): return false
+	var catalog: Catalog = room.catalog
+	if not _check(catalog.has_resource("skyfade1",2002)
+			and catalog.apply_resource_alias("S",2002,"skyfade1",MISSING)
+			and not catalog.has_resource("skyfade1",2002), "isolate missing skyfade1.mdl"): return false
+	var error := clock.publish_alloy_sky(room, room.generation)
+	if not _check(catalog.apply_resource_alias("C",2002,"skyfade1")
+			and catalog.has_resource("skyfade1",2002), "restore installed skyfade1.mdl"): return false
+	if not _check(error.to_lower().contains("skyfade1") and clock._alloy_sky.is_empty(),
+			"missing horizon did not reject the first sky request " + error): return false
+	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
+			and not is_instance_valid(clock.sky) and room.terrain.assets.serial == 0, "Godot sky after refusal"): return false
+	if not _inspect_sky(room.generation,0,true): return false
+	print("CX rejected missing skyfade1 without retaining a sky ",error.get_slice("\n",0))
+	return true
 
 func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bool) -> bool:
 	clock.source.fields.e0 = row
@@ -37,6 +62,8 @@ func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bo
 
 func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: bool) -> bool:
 	var generation := room.generation
+	if replace and not _missing_horizon(room,clock): return false
+	# Retry the identical area request after restoring its typed MDL binding.
 	if not _publish_sky(room, clock, row, true): return false
 	if not _check(not clock.publish_alloy_sky(room, generation - 1).is_empty(), "stale sky producer"): return false
 	var stale: String = ClassDB.class_call_static(BACKEND, &"area_sky", generation - 1, 0, 1, "", "", "", "")
@@ -103,12 +130,15 @@ func _sky_area(catalog: Catalog, lights: Dictionary, generation: int, area_name:
 	stream.definition = definition
 	stream.light_table = lights
 	var verified := false
+	var before: Dictionary = _stats().retainedShells
 	var error := stream.begin_alloy_area(generation, false, true)
 	if _check(error.is_empty(), "begin sky area " + error):
 		verified = _open_sky(room, stream, row, replace)
 		if _call(&"retire"):
 			var retired := _stats()
 			_check_scene_retirement(retired)
+			_check(retired.retainedShells == before, "CX retained a sky shell %s -> %s" % [before,retired.retainedShells])
+			print("CX retired sky ", generation, " retained shells ", retired.retainedShells)
 			_check(retired.generation == -1 and retired.tiles == 0 and retired.presents == 0
 					and retired.textureReferences == 0 and retired.modelRetirement.remaining == 0
 					and retired.modelRetirement.indexed == 0 and retired.modelRetirement.held == [],

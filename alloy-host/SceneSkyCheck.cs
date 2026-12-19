@@ -26,6 +26,55 @@ public static unsafe partial class LiveClient
 
 internal sealed partial class LiveArea
 {
+    // Match the completed offscreen draw records to the owners returned by
+    // CX. The dedicated sky range starts above the ordinary object slots.
+    internal void CheckSubmittedSky(ExtenderLog log)
+    {
+        var fade = SceneDb.SceneSkyFade[Scene.Index];
+        if (fade.IsNull)
+        {
+            if (!SceneDb.SceneSky(Scene, 0).IsNull) throw new InvalidDataException("Missing CX horizon.");
+            return;
+        }
+        for (int k = 0; k <= SceneDb.SkyBoxSlots; ++k)
+        {
+            var obj = k == SceneDb.SkyBoxSlots ? fade : SceneDb.SceneSky(Scene, k);
+            if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException("Missing CX sky owner.");
+            int first = SceneDb.ObjPartFirst[obj.Index];
+            for (int p = first; p < first + SceneDb.ObjPartCount[obj.Index]; ++p)
+            {
+                int slot = SceneDb.PartSlot[p];
+                if (slot >= 0 && Array.IndexOf(AlloyRenderer._dSlot, slot, 0, AlloyRenderer._drawN) >= 0)
+                    throw new InvalidDataException($"Sky owner {obj.Value} also submitted ordinary slot {slot}.");
+            }
+        }
+        Span<DbSky.Role> roles = stackalloc DbSky.Role[DbSky.MaxRoles];
+        int count = DbSky.Roles(Scene, roles);
+        if (SceneDb.SceneSkyOff[Scene.Index] ? count != 0 : count == 0 || roles[count - 1].Obj != fade)
+            throw new InvalidDataException("Wrong CX horizon role on submitted view.");
+        int records = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            var role = roles[i];
+            int obj = role.Obj.Index, first = SceneDb.ObjPartFirst[obj], before = records;
+            for (int p = first; p < first + SceneDb.ObjPartCount[obj]; ++p)
+            {
+                int recipe = SceneDb.PartRecipe[p];
+                if (recipe < 0 || !SceneDb.PartEnabled[p]) continue;
+                int slot = AlloyRenderer._recOwnCap + records++;
+                int draw = Array.IndexOf(AlloyRenderer._dSlot, slot, 0, AlloyRenderer._drawN);
+                if (draw < 0 || !MeshArena.Draw(DrawRecipe.Range(recipe), 0, out int vertex, out nint offset, out int indices, out _) ||
+                    AlloyRenderer._dCount[draw] != indices || AlloyRenderer._dBase[draw] != vertex ||
+                    AlloyRenderer._dOff[draw] != offset || AlloyRenderer._dData[slot].Alpha != (role.Obj == fade ? 1f : role.Alpha))
+                    throw new InvalidDataException($"Wrong CX sky record {slot} for role {i}, part {p}.");
+            }
+            if (before == records) throw new InvalidDataException($"No CX geometry submitted for sky role {i}.");
+        }
+        if (Array.IndexOf(AlloyRenderer._dSlot, AlloyRenderer._recOwnCap + records, 0, AlloyRenderer._drawN) >= 0)
+            throw new InvalidDataException("Extra CX sky record.");
+        log.Info($"Submitted CX sky {Generation} roles={count} records={records} ordinary=0 off={SceneDb.SceneSkyOff[Scene.Index]}");
+    }
+
     private object[] InspectSkyRoles()
     {
         Span<DbSky.Role> roles = stackalloc DbSky.Role[DbSky.MaxRoles];
@@ -72,14 +121,14 @@ internal sealed partial class LiveArea
                 continue;
             }
             int o = obj.Index;
-            if (!SceneDb.Objects.Valid(obj) || !found.Add(obj) || SceneDb.ObjScene[o] != Scene ||
-                DbScene.Members(Scene).IndexOf(obj) < 0 || SceneDb.ObjModel[o] is not { } model ||
+            if (!SceneDb.Objects.Valid(obj) || !found.Add(obj) || !SceneDb.ObjScene[o].IsNull ||
+                DbScene.Members(Scene).IndexOf(obj) >= 0 || (SceneDb.ObjSceneKinds[o] & SeamShell.InWorld) == 0 || SceneDb.ObjModel[o] is not { } model ||
                 model.Name != expected[i] || ModelCache.RefsOf(model) != expected.Count(name => name == model.Name) ||
                 (SceneDb.ObjFlags[o] & ObjFlag.Sky) == 0 || !SceneDb.ObjVisible[o])
                 throw new InvalidDataException($"Expected {expected[i]} in sky slot {i}, got {obj.Value}.");
             nint shell = Facade.ObjectShell(obj);
-            if (shell == 0 || Facade.ObjectId(shell) != obj || new CX.Engine.Gob(shell).Scene != scene)
-                throw new InvalidDataException($"Missing or detached CX sky shell for {expected[i]} in slot {i}.");
+            if (shell == 0 || Facade.ObjectId(shell) != obj || new CX.Engine.Gob(shell).Scene != 0)
+                throw new InvalidDataException($"Missing or multiply bound CX sky shell for {expected[i]} in slot {i}.");
             int before = draws;
             int first = SceneDb.ObjPartFirst[o], end = first + SceneDb.ObjPartCount[o];
             for (int p = first; p < end; ++p)
@@ -127,8 +176,11 @@ internal sealed partial class LiveArea
         }
         else
         {
-            if (!SceneDb.Objects.Valid(fade) || found.Contains(fade) || SceneDb.ObjScene[fade.Index] != Scene ||
-                horizon == null || SceneDb.ObjModel[fade.Index] != horizon || Facade.ObjectShell(fade) == 0 ||
+            if (!SceneDb.Objects.Valid(fade) || found.Contains(fade) || !SceneDb.ObjScene[fade.Index].IsNull ||
+                DbScene.Members(Scene).IndexOf(fade) >= 0 || !SceneDb.ObjVisible[fade.Index] ||
+                SceneDb.ObjSceneKinds[fade.Index] != SeamShell.InWorld ||
+                horizon == null || ModelCache.RefsOf(horizon) != 1 || SceneDb.ObjModel[fade.Index] != horizon ||
+                Facade.ObjectShell(fade) == 0 || Facade.ObjectId(Facade.ObjectShell(fade)) != fade ||
                 (SceneDb.ObjFlags[fade.Index] & ObjFlag.FogTint) == 0 || (!_checkedHorizon.IsNull && _checkedHorizon != fade))
                 throw new InvalidDataException("Invalid CX horizon identity, tint or lifetime.");
             if (enabled != (active > 0 && roles[active - 1].Obj == fade))

@@ -1,13 +1,21 @@
 extends "res://tools/alloy/scene_sky_check.gd"
 
-# Keep the installed scene admissions and retirements. Exercise the normal
-# camera and frame bracket twice per visit, without calling a map pass.
+# Keep the first and held environment views, then change the live sky
+# through the normal area inputs without calling a renderer pass directly.
 var _rendered := 0
 var _held := 0
 var _visits := 0
 
+func _submitted_roles(roles: Array, exterior: bool, frame: int) -> bool:
+	if not exterior or frame == 2: return _check(roles.is_empty(), "disabled sky roles " + str(roles))
+	if frame == 4:
+		return _check(roles.size() == 3 and roles[0].mode == 0 and roles[1].mode == 1
+				and absf(roles[0].alpha - 0.6) < 0.000001 and absf(roles[1].alpha - 0.4) < 0.000001
+				and roles[2].mode == -1, "crossing dawn and day roles " + str(roles))
+	return _check(roles.size() == 2 and roles[0].mode == 0 and roles[0].alpha == 1.0
+			and roles[1].mode == -1, "settled sky roles " + str(roles))
+
 func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: bool) -> bool:
-	if not _publish_sky(room, clock, row, true): return false
 	var definition: Dictionary = room.terrain.definition
 	var flags := int(definition.area.Flags)
 	var exterior := (flags & 1) == 0
@@ -16,15 +24,26 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, _replace: 
 	var error: String = ClassDB.class_call_static(BACKEND, &"area_lights", generation, flags, 0, 1,
 			0.35, 0.35, 0.35, 0.65, 0.65, 0.65, 0.65, 0.45, 1.0, 1.0, 1.0, 2.0)
 	if not _check(error.is_empty(), "area lights " + error): return false
-	for frame in 2:
+	# Area lights add a scene owner. Establish the stable non-sky count
+	# after installing that owner and before the first sky toggle.
+	if not _publish_sky(room, clock, row, true): return false
+	var views := 5 if exterior else 2
+	for frame in views:
+		if frame == 2 or frame == 3:
+			if not _publish_sky(room, clock, row, frame == 3): return false
+		elif frame == 4:
+			if not _check(row == 1 and SLOTS[row][0] != SLOTS[row][1], "expected distinct dawn and day models"): return false
+			error = ClassDB.class_call_static(BACKEND, &"sky_alpha", generation, 0.4, 1)
+			if not _check(error.is_empty(), "CX sky blend " + error): return false
 		error = ClassDB.class_call_static(BACKEND, &"check_environment_frame", generation)
 		if not _check(error.is_empty(), "CX environment view " + error): return false
 		var stats := _stats()
+		if not _submitted_roles(stats.skyAlpha.roles, exterior, frame): return false
 		var sky: Dictionary = stats.lighting.skyVisibility
 		if exterior:
 			if frame == 0: _rendered += 1
 			else: _held += 1
-		print("CX sky visibility ", generation, "/", frame, " ", sky, " ", stats.skyView)
+		print("CX sky visibility ", generation, "/", frame, " ", sky, " ", stats.skyView, " ", stats.skyAlpha.roles)
 		if not _check(sky.area and sky.wanted and sky.x == definition.width * 10 and sky.y == definition.height * 10
 				and sky.fresh == exterior and sky.fit == exterior and sky.map == exterior
 				and sky.passes == "sky view %d rendered / %d held" % [_rendered, _held]
@@ -40,5 +59,5 @@ func _check_scene_retirement(retired: Dictionary) -> void:
 
 func _run_sky(install: String) -> void:
 	super._run_sky(install)
-	if _check(_finished and _visits == 3 and _rendered == 2 and _held == 2, "exterior, interior and reentry"):
+	if _check(_finished and _visits == 3 and _rendered == 2 and _held == 8, "exterior, interior and reentry"):
 		print("Alloy sky visibility verified")

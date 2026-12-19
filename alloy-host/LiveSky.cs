@@ -1,8 +1,6 @@
-using CX.Alloy.Mdl;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Alloy.Seam;
-using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -27,7 +25,6 @@ public static unsafe partial class LiveClient
             var area = CurrentArea(generation, 0);
             bool show = Flag(enabled);
             area.SetSkyModels(row, show, [Text(dawn), Text(day), Text(dusk), Text(night)]);
-            if (row != 0) area.RequestSkyFade(_log!);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -73,6 +70,7 @@ internal sealed partial class LiveArea
 
         // Stock NewCAurObject owns lookup, construction and failure cleanup.
         // Keep the prior row intact until all four real shells can be committed.
+        nint scene = RequireSceneFacade();
         Span<DbId> prior = stackalloc DbId[SceneDb.SkyBoxSlots];
         Span<DbId> next = stackalloc DbId[SceneDb.SkyBoxSlots];
         Span<nint> shells = stackalloc nint[SceneDb.SkyBoxSlots];
@@ -97,20 +95,24 @@ internal sealed partial class LiveArea
                 fixed (byte* model = key) shells[i] = LiveClient.NewAurObject((nint)model, 0, 0);
                 if (shells[i] == 0) throw new InvalidDataException($"CX refused {names[i]}.mdl.");
                 DbId id = next[i] = Facade.ObjectId(shells[i]);
-                if (!SceneDb.Objects.Valid(id) || SceneDb.ObjModel[id.Index] == null || SceneDb.ObjPartCount[id.Index] == 0)
+                if (!SceneDb.Objects.Valid(id)) throw new InvalidDataException($"Invalid CX sky object {names[i]}.");
+                // Admit each new object to this world while assembling the row.
+                // CX must also own the lifetime of an incomplete row.
+                ObjectSlots.JoinScene(id, shells[i], Scene, scene);
+                if (SceneDb.ObjScene[id.Index] != Scene || SceneDb.ObjModel[id.Index] == null || SceneDb.ObjPartCount[id.Index] == 0)
                     throw new InvalidDataException($"Incomplete CX sky object {names[i]}.");
             }
 
-            nint scene = RequireSceneFacade();
-            if (!prior.SequenceEqual(next))
+            bool changed = !prior.SequenceEqual(next);
+            // Until the distinct horizon is admitted, the four proposed
+            // boxes remain unpublished and can be retired together.
+            RequestSkyFade(scene);
+            if (changed)
             {
+                // Transfer the completed row from ordinary membership to
+                // the scene's sky slots. Never draw it in both passes.
                 for (int i = 0; i < next.Length; ++i)
-                {
-                    if (next[i] == prior[i]) continue;
-                    ObjectSlots.JoinScene(next[i], shells[i], Scene, scene);
-                    if (SceneDb.ObjScene[next[i].Index] != Scene)
-                        throw new InvalidDataException($"CX refused sky scene for {names[i]}.");
-                }
+                    if (next[i] != prior[i]) ObjectSlots.JoinScene(next[i], shells[i], default, 0);
                 ((delegate* unmanaged<nint, nint, nint, nint, nint, void>)SceneSlots.Table[43])(
                     scene, shells[0], shells[1], shells[2], shells[3]);
             }
@@ -131,34 +133,23 @@ internal sealed partial class LiveArea
 
     // The horizon belongs to the area, independent of which of its four
     // sky models is currently active. CX owns all tinting and visibility.
-    private bool _fadeRefused;
-
-    internal unsafe void RequestSkyFade(ExtenderLog log)
+    private unsafe void RequestSkyFade(nint scene)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!SceneDb.SceneSkyFade[Scene.Index].IsNull || _fadeRefused) return;
+        if (!SceneDb.SceneSkyFade[Scene.Index].IsNull) return;
         nint shell;
         fixed (byte* model = "skyfade1"u8)
             shell = LiveClient.NewAurObject((nint)model, 0, 0);
-        if (shell == 0)
-        {
-            if (SeamLayout.GobSize != 0)
-                throw new InvalidDataException("CX refused skyfade1.mdl.");
-            _fadeRefused = true;
-            log.Always($"Warning: CX SetSkyFade unavailable for area {Generation}, skyfade1 object refused, GobSize=0.");
-            return;
-        }
+        if (shell == 0) throw new InvalidDataException("CX refused skyfade1.mdl.");
         DbId obj = Facade.ObjectId(shell);
         if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException("Invalid CX horizon object.");
         try
         {
-            if (SceneDb.ObjModel[obj.Index] == null || SceneDb.ObjPartCount[obj.Index] == 0)
-                throw new InvalidDataException("Missing CX skyfade1 geometry.");
-            nint scene = SceneDb.SceneFacade[Scene.Index];
-            if (scene == 0 || Facade.SceneId(scene) != Scene)
-                throw new InvalidOperationException("CX horizon requires the active scene facade.");
             ObjectSlots.JoinScene(obj, shell, Scene, scene);
-            if (SceneDb.ObjScene[obj.Index] != Scene) throw new InvalidOperationException("CX refused horizon scene.");
+            if (SceneDb.ObjScene[obj.Index] != Scene || SceneDb.ObjModel[obj.Index] == null || SceneDb.ObjPartCount[obj.Index] == 0)
+                throw new InvalidDataException("Missing CX skyfade1 geometry.");
+            // As with the boxes, transfer world ownership to the dedicated
+            // scene slot before the first frame sees the completed sky.
+            ObjectSlots.JoinScene(obj, shell, default, 0);
             ((delegate* unmanaged<nint, nint, void>)SceneSlots.Table[45])(scene, shell);
             if (SceneDb.SceneSkyFade[Scene.Index] != obj) throw new InvalidOperationException("CX refused SetSkyFade.");
         }
@@ -172,16 +163,20 @@ internal sealed partial class LiveArea
     private unsafe void ClearSkyModels()
     {
         nint scene = SceneDb.SceneFacade[Scene.Index];
-        if (scene != 0 && Facade.SceneId(scene) == Scene)
-            ((delegate* unmanaged<nint, void>)SceneSlots.Table[48])(scene);
-        _fadeRefused = false;
+        Span<DbId> prior = stackalloc DbId[SceneDb.SkyBoxSlots];
+        for (int i = 0; i < prior.Length; i++) prior[i] = SceneDb.SceneSky(Scene, i);
         DbId fade = SceneDb.SceneSkyFade[Scene.Index];
-        if (!fade.IsNull) DestroyModelObject(fade);
-        // ObjectSlots.DestroyRecord -> DbScene.Leave clears the matching slot.
-        for (int i = 0; i < SceneDb.SkyBoxSlots; ++i)
+        // ClearSkyBox only disables drawing. Release the actual slots too.
+        if (scene != 0 && Facade.SceneId(scene) == Scene)
         {
-            DbId sky = SceneDb.SceneSky(Scene, i);
-            if (!sky.IsNull) DestroyModelObject(sky);
+            if (!prior[0].IsNull)
+                ((delegate* unmanaged<nint, nint, nint, nint, nint, void>)SceneSlots.Table[43])(scene, 0, 0, 0, 0);
+            ((delegate* unmanaged<nint, void>)SceneSlots.Table[48])(scene);
+            if (!fade.IsNull)
+                ((delegate* unmanaged<nint, nint, void>)SceneSlots.Table[45])(scene, 0);
         }
+        if (SceneDb.Objects.Valid(fade)) DestroyModelObject(fade);
+        foreach (DbId sky in prior)
+            if (!sky.IsNull) DestroyModelObject(sky);
     }
 }
