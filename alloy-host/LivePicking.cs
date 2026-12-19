@@ -72,12 +72,10 @@ public static unsafe partial class LiveClient
         if (!area.CameraPresented || _window?.Aligned != true ||
             width != PresentTarget.Width || height != PresentTarget.Height) return false;
         ref readonly var view = ref AlloyCamera.WorldView;
-        vx = view.X;
-        vy = view.Y;
-        vw = view.W;
-        vh = view.H;
+        SeamFrame.Viewport(out vx, out vy, out vw, out vh);
         guiScale = SeamFrame.GuiScale;
-        return vx == 0 && vy == 0 && vw == width && vh == height;
+        return SeamFrame.ScreenW == width && SeamFrame.ScreenH == height &&
+            vx == view.X && vy == view.Y && vw == view.W && vh == view.H;
     }
 
     [UnmanagedCallersOnly]
@@ -92,8 +90,10 @@ public static unsafe partial class LiveClient
             Vector3 world = new(point[0], point[1], point[2]);
             if (!float.IsFinite(world.LengthSquared())) throw new ArgumentException("Invalid world point.");
             if (!QueryViewport(area, width, height, out float vx, out float vy, out float vw,
-                out float vh, out float guiScale)) return 2;
-            var pixel = DbCamera.MapToScreen(area.Camera, world, false, vx, vy, vw, vh, guiScale);
+                out float vh, out _)) return 2;
+            // This ABI returns physical world pixels for the canvas transform.
+            // The GUI-scaled camera rectangle belongs to CX panel coordinates.
+            var pixel = DbCamera.MapToScreen(area.Camera, world, false, vx, vy, vw, vh, 1f);
             if (pixel.Z == 0 || !float.IsFinite(pixel.LengthSquared())) return 3;
             // Only labels requesting near-plane culling hide behind the camera.
             if (requireFront && -pixel.Z < SceneDb.CamNear[area.Camera.Index]) return 3;

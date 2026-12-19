@@ -126,6 +126,8 @@ public static unsafe partial class LiveClient
                 lights = area == null ? 0 : FrameInputs.LightCount,
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
+                screenW = CX.Alloy.Seam.SeamFrame.ScreenW, screenH = CX.Alloy.Seam.SeamFrame.ScreenH,
+                guiScale = CX.Alloy.Seam.SeamFrame.GuiScale,
                 renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
                 swapWidth = _vk?.HostSwapWidth ?? 0, swapHeight = _vk?.HostSwapHeight ?? 0,
                 textures = textures.Textures, textureReferences = textures.References, width = _width, height = _height
@@ -286,7 +288,7 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int Draw(int generation, int width, int height,
-                           double delta, long controlled, int nowMs, double windX, double windY, double windZ)
+                           double delta, long controlled, int nowMs, double windX, double windY, double windZ, double guiScale)
     {
         LiveTiming? timing = null;
         try
@@ -294,6 +296,8 @@ public static unsafe partial class LiveClient
             RequireOwner();
             var area = _area;
             if (_ui == 0) throw new InvalidOperationException("World presentation requires the game window.");
+            if (!float.IsFinite((float)guiScale) || (float)guiScale <= 0)
+                throw new ArgumentOutOfRangeException(nameof(guiScale));
             if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
             if (!double.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
             var vk = _vk!;
@@ -333,7 +337,7 @@ public static unsafe partial class LiveClient
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             timing?.Fold();
-            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta);
+            AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, true, (float)delta, guiScale: (float)guiScale);
             timing?.Present();
             long previous = vk.Presents;
             if (!ScreenOwner.Present(_window.Handle) || AlloyGate.Failed || vk.Presents != previous + 1 || vk.Faults != 0)
@@ -448,7 +452,7 @@ public static unsafe partial class LiveClient
                 try { _window?.Dispose(); }
                 finally
                 {
-                    AlloyDevice.Forget();
+                    AlloyRenderer.CloseDevice();
                     _file?.Dispose();
                     _vk = null;
                     _window = null;

@@ -732,7 +732,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array) -
 		_root.transparent_bg = false
 		if not _root.transparent: return _accept("The game UI window refused transparency")
 	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
-			delta, controlled_id, now_ms, wind[0], wind[1], wind[2])
+			delta, controlled_id, now_ms, wind[0], wind[1], wind[2], _root.content_scale_factor)
 	if result == "textures_pending":
 		# Retain an aligned image while the next one waits for residency.
 		if size != _presented_size: _root.transparent_bg = false

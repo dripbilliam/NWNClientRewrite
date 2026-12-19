@@ -113,7 +113,7 @@ struct Client {
  int (*cast_ground)(int, int64_t, float*, float*, float*);
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
- int (*draw)(int, int, int, double, int64_t, int, double, double, double);
+ int (*draw)(int, int, int, double, int64_t, int, double, double, double, double);
  int (*hide_world)(int);
  int (*retire)();
  int (*shutdown)();
@@ -694,8 +694,8 @@ Method methods[] = {
  {Op::CastGround, "cast_ground", "ilvva", {"generation", "surface_mask", "from", "to", "point"}},
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
- {Op::Draw, "draw", "iiifuifff", {"generation", "width", "height",
-                                     "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z"}},
+ {Op::Draw, "draw", "iiifuiffff", {"generation", "width", "height",
+                                     "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
@@ -1080,7 +1080,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
-                    numbers[6], numbers[7], numbers[8]);
+                    numbers[6], numbers[7], numbers[8], numbers[9]);
    break;
   case Op::HideWorld:
    rc = client.hide_world(integers[0]);

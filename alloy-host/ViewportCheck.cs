@@ -15,12 +15,19 @@ internal static class ViewportCheck
             var vk = AlloyRenderer.StartHost(log);
             using var world = new InstalledScene(key, "plc_x0_jar");
             TexRegistry.StartPreview(world);
-            foreach (var (w, h) in new[] { (640, 360), (800, 600), (640, 360) })
+            foreach (float invalid in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })
+            {
+                try { WindowInputs.Publish(invalid); }
+                catch (ArgumentOutOfRangeException) { continue; }
+                throw new InvalidOperationException("Accepted invalid GUI scale.");
+            }
+            if (SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0)
+                throw new InvalidOperationException("An invalid request published window inputs.");
+            foreach (var (w, h, scale) in new[] {
+                (640, 360, 1f), (640, 360, 1.5f), (640, 360, 1f), (800, 600, 2f), (640, 360, 1f) })
             {
                 PresentTarget.Ensure(w, h);
-                // Inspect the original frame globals independently of the camera.
-                // The standalone executable has no engine GL window.
-                try { AlloyRenderer.RecordPreview(vk, world, false, 0f); }
+                try { AlloyRenderer.RecordPreview(vk, world, false, 0f, scale); }
                 finally
                 {
                     SeamFrame.Viewport(out float x, out float y, out float width, out float height);
@@ -34,7 +41,11 @@ internal static class ViewportCheck
                 DbCamera.Rect(world.Camera, left, bottom, vw, vh, SeamFrame.GuiScale,
                     out float x0, out float y0, out float cw, out float ch);
                 log.Info($"CX camera viewport {x0},{y0},{cw},{ch}, world {view.X},{view.Y},{view.W},{view.H}.");
-                if (x0 != 0 || y0 != 0 || cw != w || ch != h ||
+                int camera = world.Camera.Index;
+                if (SceneDb.CamViewW[camera] != 0 || SceneDb.CamViewH[camera] != 0 ||
+                    left != 0 || bottom != 0 || vw != w || vh != h ||
+                    SeamFrame.ScreenW != w || SeamFrame.ScreenH != h || SeamFrame.GuiScale != scale ||
+                    cw != w / scale || ch != h / scale || x0 != (w - cw) * .5f || y0 != (h - ch) * .5f ||
                     view.X != 0 || view.Y != 0 || view.W != w || view.H != h || !view.Perspective ||
                     vk.Presents != 0 || vk.Faults != 0 || vk.HostFrameHeld)
                     throw new InvalidOperationException("Invalid offscreen view or target lifetime.");
@@ -44,15 +55,25 @@ internal static class ViewportCheck
                     if (!DbCamera.PickSegment(world.Camera, point.Item1, point.Item2, left, bottom, vw, vh,
                             in up, out var a, out var b) || a == b)
                         throw new InvalidOperationException("CX refused an in-view pick.");
-                    var screen = DbCamera.MapToScreen(world.Camera, (a + b) * 0.5f, false,
-                        left, bottom, vw, vh, SeamFrame.GuiScale);
+                    var point3 = (a + b) * 0.5f;
+                    var gui = DbCamera.MapToScreen(world.Camera, point3, false, left, bottom, vw, vh, SeamFrame.GuiScale);
+                    if (!float.IsFinite(gui.LengthSquared()) || Math.Abs(gui.X - (x0 + point.Item1 / scale)) > .01f ||
+                        Math.Abs(gui.Y - (y0 + point.Item2 / scale)) > .01f)
+                        throw new InvalidOperationException($"CX GUI mapping failed at scale {scale}.");
+                    var screen = DbCamera.MapToScreen(world.Camera, point3, false, left, bottom, vw, vh, 1f);
                     if (!float.IsFinite(screen.LengthSquared()) || Math.Abs(screen.X - point.Item1) > 0.01f ||
                         Math.Abs(screen.Y - point.Item2) > 0.01f)
                         throw new InvalidOperationException($"CX pick {point} projected to {screen}.");
                 }
             }
-            return "CX viewport verified across two target changes";
+            log.Info("Verified frame inputs without a camera override.");
         }
         finally { AlloyRenderer.ClosePreview(); }
+        SeamFrame.Viewport(out _, out _, out float rw, out float rh);
+        if (rw != 0 || rh != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1f)
+            throw new InvalidOperationException("CX retained a released window.");
+        WindowInputs.Attach();
+        WindowInputs.Detach();
+        return "CX viewport verified across two target changes, GUI scale, teardown and reattachment";
     }
 }

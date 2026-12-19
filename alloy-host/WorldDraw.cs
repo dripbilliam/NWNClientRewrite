@@ -19,6 +19,17 @@ public sealed unsafe partial class AlloyRenderer
     internal static int RenderHeight { get; private set; }
     internal static VkBackend StartHost(ExtenderLog log)
     {
+        WindowInputs.Attach();
+        try { return StartHostDevice(log); }
+        catch
+        {
+            WindowInputs.Detach();
+            throw;
+        }
+    }
+
+    private static VkBackend StartHostDevice(ExtenderLog log)
+    {
         _log = log;
         if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
         PresentTarget.Attach(log);
@@ -98,19 +109,25 @@ public sealed unsafe partial class AlloyRenderer
     internal static void ClosePreview()
     {
         try { TexRegistry.EndPreview(); }
-        finally { AlloyDevice.Forget(); }
+        finally { CloseDevice(); }
+    }
+
+    internal static void CloseDevice()
+    {
+        try { AlloyDevice.Forget(); }
+        finally { WindowInputs.Detach(); }
     }
 
     // Standalone probes have no outer game loop. Drive the same admission
     // points with a fixed time step and no extra elapsed time during loading.
     internal static ImageId RecordPreview(VkBackend vk, InstalledScene model,
-                                          bool window, float delta)
+                                          bool window, float delta, float guiScale = 1f)
     {
         bool simulate = window || delta > 0f;
         for (int attempt = 0; attempt < 1800; ++attempt)
         {
             if (TexRegistry.TexturesReady())
-                return RequestWorld(vk, model.Scene, model.Camera, window, delta, simulate);
+                return RequestWorld(vk, model.Scene, model.Camera, window, delta, simulate, guiScale);
             Thread.Sleep(1);
         }
         throw new TimeoutException("Alloy preview did not reach texture residency.");
@@ -119,21 +136,13 @@ public sealed unsafe partial class AlloyRenderer
     internal static float HostDelta { get; private set; }
 
     internal static ImageId RequestWorld(VkBackend vk, DbId scene, DbId camera,
-                                         bool window, float delta, bool simulate = true)
+                                         bool window, float delta, bool simulate = true, float guiScale = 1f)
     {
         if (!AlloyGate.Alloy || AlloyGate.Failed || vk.HostFrameHeld || RenderSnapshot.Building.ViewCount != 0 ||
             DbFeed.ViewCount != 0 || (window && !vk.HostWindowAttached))
             throw new InvalidOperationException($"CX cannot accept a world view. {AlloyGate.Reason} {AlloyGate.CapabilityReason}");
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
-        HostDelta = delta;
-        // The world camera owns a full Vulkan target. Supply its physical
-        // rectangle on admission and resize, before CX snapshots this view.
-        if (!SceneDb.Cameras.Valid(camera) || PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
-            throw new InvalidOperationException("Missing world camera or presentation target.");
-        int c = camera.Index;
-        if (SceneDb.CamViewX[c] != 0 || SceneDb.CamViewY[c] != 0 ||
-            SceneDb.CamViewW[c] != PresentTarget.Width || SceneDb.CamViewH[c] != PresentTarget.Height)
-            DbCamera.SetViewPort(camera, 0, 0, PresentTarget.Width, PresentTarget.Height);
+        if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing world camera.");
         if (LiveClient.FrameArea is { } current)
         {
             if (current.Scene != scene || current.Camera != camera)
@@ -141,6 +150,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         else if (TexRegistry.SessionSource is not InstalledScene)
             throw new InvalidOperationException("Missing area for the world view.");
+        // The stock world camera inherits the frame viewport from CX.
+        WindowInputs.Publish(guiScale);
+        HostDelta = delta;
         RenderSnapshot.RequestView(scene, camera);
         DbFeed.RequestView(scene, camera);
         var building = RenderSnapshot.Building;

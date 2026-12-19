@@ -184,6 +184,7 @@ func _hold(stage: String, mode: Window.Mode, screen: int) -> bool:
 				and _presenter.world_presented(_world, _world.generation) \
 				and root.transparent and root.transparent_bg and root.disable_3d and _hud.is_visible_in_tree() \
 				and Vector2i(state.width, state.height) == root.size and Vector2i(state.renderWidth, state.renderHeight) == root.size \
+				and Vector2i(state.screenW, state.screenH) == root.size and is_equal_approx(state.guiScale, root.content_scale_factor) \
 				and Vector2i(state.swapWidth, state.swapHeight) == root.size and state.draws > 0 \
 				and (mode != Window.MODE_FULLSCREEN or root.size == DisplayServer.screen_get_size(screen))
 		if not hidden and not _area.is_empty():
@@ -304,6 +305,19 @@ func _sequence() -> void:
 	root.position = usable.get_center() - size / 2
 	if other == original and root.position == pos: root.position.x += 16
 	if not await _hold("move", Window.MODE_WINDOWED, other): return
+	var previous_mode := root.content_scale_mode
+	var previous_size := root.content_scale_size
+	var previous_scale := root.content_scale_factor
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_size = size
+	root.content_scale_factor = 1.5
+	if not await _hold("GUI 150%", Window.MODE_WINDOWED, other): return
+	if not _check(root.size == size, "GUI scaling resized physical target"): return
+	_input_check()
+	if _failed: return
+	root.content_scale_factor = previous_scale
+	root.content_scale_size = previous_size
+	root.content_scale_mode = previous_mode
 	root.mode = Window.MODE_MAXIMIZED
 	if not await _hold("maximize", Window.MODE_MAXIMIZED, other): return
 	if not _check(root.size != size, "maximize did not resize the client"): return
@@ -394,8 +408,8 @@ func _change_area(retirement: Retirement, next: String, stage: String, screen: i
 			"area ownership after " + next + " " + str(released)) and not _failed
 
 func _pose_removed() -> void:
-	# Windowed, maximized, fullscreen, restored, then both area changes.
-	if not _failed: _check(_clicks == (4 if _area.is_empty() else 6) and _walked > 0.25,
+	# Windowed, UI scaled, maximized, fullscreen, restored, then both area changes.
+	if not _failed: _check(_clicks == (5 if _area.is_empty() else 7) and _walked > 0.25,
 			"window sequence incomplete, clicks=%d walked=%s" % [_clicks, _walked])
 	if _presenter._started:
 		if _failed: _presenter.retire(_world)

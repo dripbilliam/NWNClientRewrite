@@ -85,7 +85,7 @@ internal static class RasterGpuProbe
                 throw new InvalidOperationException($"Unexpected Vulkan faults {vk.Faults}, presents {vk.Presents}, gate {AlloyGate.CapabilityReason}.");
             return $"Alloy Vulkan {Name}.tga SHA-256 {hash} | {Size}x{Size} RGBA8 exact | {Levels} levels verified through 1x1 | type 11 R8 exact across 3 levels | truncated indexed TGA refused | retired";
         }
-        finally { AlloyDevice.Forget(); }
+        finally { AlloyRenderer.CloseDevice(); }
     }
 
     private static void WaitForTextures()
