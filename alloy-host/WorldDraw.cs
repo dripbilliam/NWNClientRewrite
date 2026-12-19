@@ -33,9 +33,7 @@ public sealed unsafe partial class AlloyRenderer
         FramePump.Deferred = static () =>
         {
             OwnedTextures.Drain();
-            // Live sessions drain before admission so an unfinished asset
-            // never consumes a swapchain image or steps a cycle twice.
-            if (TexRegistry.SessionSource is not SessionCatalog) TexRegistry.Drain();
+            // Both live and standalone sessions drain before frame admission.
             PltColors.Upload();
             ContentTable.Upload();
             if (PltPalettes.Loaded) PltPalettes.Create();
@@ -86,7 +84,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             var vk = StartHost(log);
             using var model = new InstalledScene(keyPath, resref);
-            int textures = TexRegistry.LoadPreview(model);
+            TexRegistry.StartPreview(model);
             using var window = new SecondaryWindow(width, height);
             window.Attach(vk);
             if (!vk.Resize(width, height)) throw new InvalidOperationException("Alloy rejected the window size.");
@@ -94,10 +92,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int i = 0; i < frames; ++i)
             {
                 if (!window.Poll()) throw new OperationCanceledException("Preview window closed.");
-                var target = vk.Screen();
-                if (target.IsNull || !vk.AcquiredHostImage)
-                    throw new InvalidOperationException("Alloy could not acquire the secondary window image.");
-                DrawHostFrame(vk, commands, model.Scene, model.Camera, width, height, target, log, delta: 1f / 60f);
+                RecordPreview(vk, commands, model, width, height, log, true, 1f / 60f);
                 long before = vk.Presents;
                 if (!vk.HoldForPresent(commands) || !vk.Present(1, log) || vk.Presents != before + 1)
                     throw new InvalidOperationException($"Alloy did not present frame {i}.");
@@ -107,20 +102,46 @@ public sealed unsafe partial class AlloyRenderer
             }
             if (resref.Equals("plc_i05", StringComparison.OrdinalIgnoreCase))
                 EmitterSim.CheckBrazier();
+            int textures = TexRegistry.CountOwners(checkLayers: true).Textures;
             return $"Alloy Vulkan {resref}.mdl | {width}x{height} | {textures} textures | {vk.Presents} presents on secondary display | {_vkc.Drawn} draws | {_vkc.Skipped} skipped";
         }
         finally
         {
-            try { TexRegistry.ReleaseInstalled(); }
-            finally { AlloyDevice.Forget(); }
+            ClosePreview();
         }
     }
 
-    internal static void DrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
-                                       int width, int height, ImageId target, ExtenderLog log,
-                                       System.Numerics.Vector3? shadowFocus = null, LiveArea? live = null,
-                                       float delta = 0f)
+    internal static void ClosePreview()
     {
+        try { TexRegistry.EndPreview(); }
+        finally { AlloyDevice.Forget(); }
+    }
+
+    // Standalone probes have no outer game loop. Drive the same admission
+    // points with a fixed time step and no extra elapsed time during loading.
+    internal static ImageId RecordPreview(VkBackend vk, CommandList commands, InstalledScene model,
+                                          int width, int height, ExtenderLog log, bool window, float delta)
+    {
+        bool simulate = window || delta > 0f;
+        for (int attempt = 0; attempt < 1800; ++attempt)
+        {
+            if (TexRegistry.TexturesReady())
+            {
+                if (TryDrawHostFrame(vk, commands, model.Scene, model.Camera, width, height, log, out var target,
+                                     window, delta: delta, simulate: simulate)) return target;
+                delta = 0;
+            }
+            Thread.Sleep(1);
+        }
+        throw new TimeoutException("Alloy preview did not reach texture residency.");
+    }
+
+    internal static bool TryDrawHostFrame(VkBackend vk, CommandList commands, DbId scene, DbId camera,
+                                         int width, int height, ExtenderLog log, out ImageId target, bool window,
+                                         System.Numerics.Vector3? shadowFocus = null, LiveArea? live = null,
+                                         float delta = 0f, LiveTiming? timing = null, bool simulate = true)
+    {
+        target = default;
         if (!DbCamera.BuildView(camera, 0, 0, width, height, width, height, default, out var view)
             || !view.Valid || !view.Perspective)
             throw new InvalidOperationException("Invalid world camera.");
@@ -137,7 +158,6 @@ public sealed unsafe partial class AlloyRenderer
         var frame = RenderSnapshot.Publish();
         try
         {
-            ++_frameSeq;
             live?.FoldLighting(ref frame.Hoist);
             SceneFeed.TickFromView(scene, camera, in frame.Views[0], in frame.Hoist);
             // ReachFog can extend the camera projection during Publish. Keep
@@ -147,6 +167,18 @@ public sealed unsafe partial class AlloyRenderer
             DbViewValid = true;
             DbPassScene = _dbPassScene = scene;
             PassGen++;
+            if (simulate) EmitterSim.HostStep(scene, delta);
+            if (!TexRegistry.ReadyAfterFold())
+            {
+                // Particle pointers are valid only for this capture. Preserve
+                // the simulation and motion history across the skipped draw.
+                if (simulate) Particles.InvalidatePtrs();
+                return false;
+            }
+
+            // Jitter, last-frame visibility and motion vectors count recorded
+            // frames. A rejected attempt must not move their frame number.
+            ++_frameSeq;
             if (DbOrder() == 0) throw new InvalidOperationException("No world geometry in Alloy draw order.");
             DbLights.Walk(scene, in frame.Hoist);
             if (live == null)
@@ -154,9 +186,13 @@ public sealed unsafe partial class AlloyRenderer
                 FrameInputs.AreaAmbient = SceneDb.SceneAmbient[scene.Index];
                 FrameInputs.HasAreaAmbient = true;
             }
+            timing?.Acquire();
+            target = vk.Screen();
+            if (target.IsNull || (window && !vk.AcquiredHostImage))
+                throw new InvalidOperationException("Could not acquire the Alloy Vulkan image.");
+            timing?.Record();
             LatchFrameTarget();
             if (shadowFocus.HasValue) CasterPass.HostShadows.Record(scene, camera, shadowFocus.Value, live!.SunShadows);
-            if (live != null || delta > 0f) EmitterSim.HostStep(scene, delta);
 
             _inColourPass = true;
             int* display = stackalloc int[4];
@@ -178,6 +214,7 @@ public sealed unsafe partial class AlloyRenderer
             if (live != null) GrassField.HostRecorded();
             if (_vkc.Drawn <= 0 || _vkc.Skipped > 0 || AlloyGate.Failed)
                 throw new InvalidOperationException($"Alloy drew {_vkc.Drawn} and skipped {_vkc.Skipped}. {AlloyGate.CapabilityReason}");
+            return true;
         }
         finally
         {
@@ -191,7 +228,7 @@ public sealed unsafe partial class AlloyRenderer
 internal static partial class GpuGolden
 {
     // Offscreen verification only. A live window presents its Vulkan image directly.
-    internal static string CheckWorld(string keyPath, string resref)
+    internal static string CheckWorld(string keyPath, string resref, bool stream = false)
     {
         const int w = 640, h = 360;
         var log = new ExtenderLog { Tap = Console.Error.WriteLine };
@@ -199,16 +236,36 @@ internal static partial class GpuGolden
         {
             var vk = AlloyRenderer.StartHost(log);
             using var model = new InstalledScene(keyPath, resref);
-            int textures = TexRegistry.LoadPreview(model);
+            TexRegistry.StartPreview(model);
             // Alloy's post stack resolves to the screen owned by the device.
             // With no window, this is its native offscreen color attachment.
             if (!vk.Resize(w, h)) throw new InvalidOperationException("Offscreen screen allocation failed.");
-            ImageId target = vk.Screen();
             BufferId read = vk.CreateBuffer(new BufferDesc(w * h * 4, BufferUse.CopyDst | BufferUse.CopySrc,
                 MemoryKind.Device, "installed model readback"));
-            if (target.IsNull || read.IsNull) throw new InvalidOperationException("Offscreen allocation failed.");
+            if (read.IsNull) throw new InvalidOperationException("Offscreen allocation failed.");
             var commands = new CommandList("installed model draw", 4 << 20, log);
-            AlloyRenderer.DrawHostFrame(vk, commands, model.Scene, model.Camera, w, h, target, log);
+            ImageId target = AlloyRenderer.RecordPreview(vk, commands, model, w, h, log, false, 0f);
+            if (stream)
+            {
+                // Draw the dormant brazier, then start its actual emitters.
+                // A preload would make this first-use transition disappear.
+                if (!vk.Submit(commands) || PostRead(vk, log, target, w, h, 4, read) == null)
+                    throw new InvalidOperationException("Inactive brazier readback failed.");
+                PostChain.Painted();
+                FramePump.OnFrame();
+                int dormant = TexRegistry.CountOwners().Textures;
+                int previous = AlloyRenderer.FrameSeq, late = TexRegistry.LateTextureWaits;
+                target = AlloyRenderer.RecordPreview(vk, commands, model, w, h, log, false, .2f);
+                int active = TexRegistry.CountOwners().Textures;
+                if (active <= dormant || TexRegistry.LateTextureWaits <= late ||
+                    AlloyRenderer.FrameSeq != previous + 1 || !TexRegistry.ReadyAfterFold())
+                    throw new InvalidOperationException($"Expected first-use emitter atlas admission. Textures {dormant} to {active}, waits {late} to {TexRegistry.LateTextureWaits}, frame {previous} to {AlloyRenderer.FrameSeq}.");
+                log.Info($"First-use particle test. Textures {dormant} to {active}, waits {late} to {TexRegistry.LateTextureWaits}, frame {previous} to {AlloyRenderer.FrameSeq}.");
+                EmitterSim.CheckBrazier();
+            }
+            var owned = TexRegistry.CountOwners(checkLayers: true);
+            int textures = owned.Textures;
+            log.Info($"Texture owners {owned.References}, {System.Text.Json.JsonSerializer.Serialize(TexRegistry.StreamingStats)}");
             if (!vk.Submit(commands)) throw new InvalidOperationException("World submit failed.");
             var pixels = PostRead(vk, log, target, w, h, 4, read)
                 ?? throw new InvalidOperationException("World readback failed.");
@@ -227,8 +284,7 @@ internal static partial class GpuGolden
         }
         finally
         {
-            try { TexRegistry.ReleaseInstalled(); }
-            finally { AlloyDevice.Forget(); }
+            AlloyRenderer.ClosePreview();
         }
     }
 }

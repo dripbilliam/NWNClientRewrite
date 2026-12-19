@@ -44,6 +44,16 @@ All ten rows matched for each of 152 complete unmasked body schemes in the local
 
 Ordinary live verification on the secondary display is pending for these changes. Another game was open and normal startup can take focus. Check admitted rows and visual output, including non-body models, and compare the separately selected Godot client. Within this topic the host still pins model dependencies for the area. Also open are server changes and development reloads, full model and alternate resource ownership, remaining Godot asset processing, and material and shader output checks.
 
+### Texture ownership and first use
+
+Removed the host's InstalledNames and PreloadedModels collections, its model and emitter scan, and the extra diffuse, glow and water acquisitions. CX DrawRecipe owns authored textures and ObjectTex owns instance overrides. GobGlow, FrameSnapshot and EmitterSim hold their own references. Each active grass material holds its own atlas until release. Diagnostics count real registry slots, references, resident and idle bytes, uploads, shared acquisitions and early and late waits. Retirement checks detached slots too.
+
+The headless test used two actors sharing a palette. Removing the first left the second intact. Removing the second made the texture idle. A separate two-placement fixture observed one CX recipe, one job and one catalog raster read. The recipe remained cached at zero model owners and released the texture on actual CX eviction. The installed CPU checks now bind their explicit KEY to recipe requests. They both passed. The client suites passed 44 renderer, 23 tile order and five network creature checks, the actor and catalog checks and 152 palette cases.
+
+In a two-frame offscreen brazier probe the dormant scene held four textures. Actual particle simulation requested two more. Five particles reached two GPU groups with zero missing textures. The second draw waited once and advanced the draw sequence once. The jar and head offscreen checks had 37,132 and 40,393 non-background pixels and zero skipped draws. These checks do not prove identical pixels, live performance or normal window presentation.
+
+The first-use test exposed a frame ownership dependency in findings 06 and 09. The host was advancing the jitter index on an attempt that exited before recording. Delaying that increment fixed the observed case. Hand back the actual frame and presentation entry points to CX and run the same test with the host increment and recording path disconnected. The active resource topic remains open. The client still holds models for the area, independently of the removed texture preload references. Verify shared model and supermodel release, pending admission, equipment churn, travel and live residency in the ordinary client.
+
 ## Remaining topics in order
 
 1. Native object ownership, lifetime, duplicated render work, props and animation. Retain the game’s interaction and disclosure authority.
@@ -74,7 +84,7 @@ Each label is the original audit classification. A status is a work state. The f
 | 12 | Server resource changes and development reloads | Missing | Open |
 | 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
 | 14 | Materials and texture format selection | Bridge | Creature installers bypass Godot materials in tests. Other paths and live checks open |
-| 15 | Texture loading and residency | Duplicate | CX workers and retirement tested. Live admission and area-wide preload references pending |
+| 15 | Texture loading and residency | Duplicate | Host texture preloads removed. Model lifetimes, native frame admission and live churn pending |
 | 16 | PLT palettes, dyes and item slot binding | Bridge | Backend rows and CX binding tested headlessly. Non-body bank choices and live output pending |
 | 17 | Child reference models and alternate models | Missing | Open |
 | 18 | Visual quality and recovery policy | Partial | Open |

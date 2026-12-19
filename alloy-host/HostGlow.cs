@@ -42,11 +42,11 @@ internal static unsafe class HostGlow
         return image != 0 && name == SceneFeed.HighlightTexture(_scene) && VkTextures.Resident(image);
     }
 
-    internal static void Begin(DbId scene, SessionCatalog resources)
+    internal static void Begin(DbId scene)
     {
         if (!_scene.IsNull || !Off(State) || !SceneDb.Scenes.Valid(scene))
             throw new InvalidOperationException("Alloy glow requires one live scene.");
-        SceneDb.SceneHighlightTex[scene.Index] = TexRegistry.LoadGlow(resources);
+        SceneDb.SceneHighlightTex[scene.Index] = "fxpa_dot02";
         SceneFeed.HighlightChanged(scene);
         _scene = scene;
         // LoadArea constants in a process-lifetime pinned array.
@@ -82,8 +82,7 @@ internal static unsafe class HostGlow
         if (_scene.IsNull) return;
         if (scene != _scene) throw new InvalidOperationException("Wrong scene retiring Alloy glow.");
         if (SceneDb.Scenes.Valid(scene)) SceneDb.SceneHighlightTex[scene.Index] = "";
-        // The stock name transition drops GobGlow's own TexId. The separate
-        // preload reference belongs to TexRegistry.ReleaseInstalled.
+        // The stock name transition drops GobGlow's reference.
         Values[4] = 0f;
         GobGlow.Begin(scene, default);
         Off(State) = true;

@@ -17,6 +17,7 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     private delegate* unmanaged<byte*, int> _raster;
     private int _models, _walkmeshes, _rasters, _plts, _materials, _txis;
     private long _bytes;
+    internal int RasterReads => _rasters;
     internal int MaterialRequests { get; private set; }
     internal int ShaderRequests { get; private set; }
 

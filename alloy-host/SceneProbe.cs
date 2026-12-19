@@ -92,30 +92,73 @@ internal static class SceneProbe
         return model;
     }
 
-    // The catalog probe holds the genuine worker request throughout this
-    // check. Every assignment must share this exact CX texture slot.
+    // The catalog probe transfers one reference to the real worker request.
+    // Each actor sharing the model must own its own CX override reference.
     internal static void CheckCatalogItemPalette(TexId held)
     {
-        var model = ProbeModel();
-        DbId obj = SceneDb.Objects.Alloc();
-        if (obj.IsNull) throw new InvalidOperationException("No item probe object.");
-        try
+        static void Build(ModelDef model, ref DbId obj)
         {
+            obj = SceneDb.Objects.Alloc();
+            if (obj.IsNull) throw new InvalidOperationException("No item probe object.");
             DbFeed.InitObject(obj.Index);
             SceneDb.ObjKindOf[obj.Index] = ObjKind.Model;
             SceneDb.ObjModel[obj.Index] = model;
             if (!PartTree.Build(obj, model) || SceneDb.ObjPartCount[obj.Index] != 2)
                 throw new InvalidOperationException("Missing item probe part tree.");
-            CheckItemPalette(obj, model.Nodes[1].Mesh!, held);
-            CheckStagedPalette(obj, SceneDb.ObjPartFirst[obj.Index] + 1);
         }
-        finally
+        static void Retire(ref DbId obj)
         {
-            PltColors.Clear(0);
+            if (obj.IsNull) return;
+            CX.Alloy.Seam.ObjectTex.Free(obj);
             PltColors.Free(obj);
             PartTree.Free(obj);
             SceneDb.ObjModel[obj.Index] = null;
             SceneDb.Objects.Free(obj);
+            obj = default;
+        }
+        static int Diffuse(DbId obj)
+            => SceneDb.PartTexId[(SceneDb.ObjPartFirst[obj.Index] + 1) * CX.Alloy.Seam.PartSlots.Slots];
+
+        const string name = "nwa_pltprobe";
+        DbId a = default, b = default;
+        var model = ProbeModel();
+        try
+        {
+            Build(model, ref a);
+            CheckItemPalette(a, model.Nodes[1].Mesh!, held);
+            CheckStagedPalette(a, SceneDb.ObjPartFirst[a.Index] + 1);
+            // The registry key excludes kind. An existing PLT must not satisfy
+            // a plain override just because its resref matches.
+            try
+            {
+                LiveArea.ApplyBitmap(a, name, isPlt: false);
+                throw new InvalidOperationException("A plain override accepted a shared PLT.");
+            }
+            catch (InvalidDataException) when (Diffuse(a) == (int)held.Value) { }
+            CX.Alloy.Seam.ObjectTex.Free(a);
+
+            Build(model, ref b);
+            LiveArea.ApplyBitmap(a, name, isPlt: true);
+            LiveArea.ApplyBitmap(b, name, isPlt: true);
+            TexId shared = held;
+            if (Diffuse(a) != (int)shared.Value || Diffuse(b) != (int)shared.Value)
+                throw new InvalidOperationException("Shared actors did not bind the same CX palette.");
+            TexRegistry.Release(held);
+            held = default;
+            Retire(ref a);
+            if (Diffuse(b) != (int)shared.Value || TexRegistry.Forget(name) ||
+                TexRegistry.StateOf(shared) != TexState.Loading)
+                throw new InvalidOperationException("Retiring one actor lost another actor's palette.");
+            Retire(ref b);
+            if (TexRegistry.StateOf(shared) != TexState.Idle)
+                throw new InvalidOperationException("The final actor left an extra palette reference.");
+        }
+        finally
+        {
+            if (!held.IsNull) TexRegistry.Release(held);
+            PltColors.Clear(0);
+            Retire(ref b);
+            Retire(ref a);
             DrawRecipe.Forget(model);
         }
     }
@@ -155,7 +198,7 @@ internal static class SceneProbe
     {
         static void Reject(DbId owner)
         {
-            try { LiveArea.ItemPaletteSlots(owner); }
+            try { LiveArea.ItemPaletteSlots(owner, "nwa_pltprobe"); }
             catch (InvalidDataException) { return; }
             throw new InvalidOperationException("Alloy accepted an invalid item part range or owner.");
         }
@@ -178,7 +221,9 @@ internal static class SceneProbe
         SceneDb.PartObj[quad] = obj;
 
         const string name = "nwa_pltprobe";
-        Expect(LiveArea.ItemPaletteSlots(obj) == 1, "empty diffuse");
+        Expect(LiveArea.ItemPaletteSlots(obj, name) == 1 && SceneDb.PartTexId[diffuse] == (int)held.Value,
+               "empty diffuse");
+        CX.Alloy.Seam.ObjectTex.Free(obj);
         mesh.Textures[0] = "authored";
         Expect(LiveArea.ItemPaletteSlots(obj, name) == 0 && SceneDb.PartTexId[diffuse] == 0,
                "authored-only item");
@@ -202,7 +247,7 @@ internal static class SceneProbe
         mesh.Textures[1] = "authored";
         try
         {
-            Expect(LiveArea.ItemPaletteSlots(obj) == 2 && LiveArea.ItemPaletteSlots(obj, name) == 2 &&
+            Expect(LiveArea.ItemPaletteSlots(obj, name) == 2 &&
                    SceneDb.PartTexId[first] == (int)held.Value && SceneDb.PartTexId[diffuse] == (int)held.Value &&
                    SceneDb.PartTexId[first + 1] == 0 && SceneDb.PartTexId[diffuse + 1] == 0 &&
                    mesh.Textures[0] == "" && mesh.Textures[1] == "authored", "all eligible diffuse slots");

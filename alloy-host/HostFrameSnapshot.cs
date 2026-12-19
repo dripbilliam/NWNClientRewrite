@@ -2,8 +2,7 @@ namespace CX.Alloy;
 
 internal static unsafe partial class FrameSnapshot
 {
-    // The host can change catalogs without restarting CX. Drop the water
-    // shader's own solid_noise reference separately from the area preload.
+    // The water pass owns this reference until its catalog changes.
     internal static void ReleaseHostNoise()
     {
         var previous = _ownNoise;

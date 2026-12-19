@@ -77,6 +77,7 @@ public static unsafe partial class LiveClient
         try
         {
             var area = _area;
+            var textures = TexRegistry.CountOwners();
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
@@ -86,7 +87,7 @@ public static unsafe partial class LiveClient
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
                 controlledPaletteRows = area?.ControlledPaletteRows(),
-                plt = TexRegistry.InstalledPlts, actorMoves = area?.ActorMoves ?? 0,
+                plt = textures.Plts, actorMoves = area?.ActorMoves ?? 0,
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
                 grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
@@ -96,7 +97,7 @@ public static unsafe partial class LiveClient
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
                 renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
-                textures = TexRegistry.InstalledCount, width = _width, height = _height
+                textures = textures.Textures, textureReferences = textures.References, width = _width, height = _height
             }));
         }
         catch (Exception error) { Fail(error); return 0; }
@@ -147,7 +148,8 @@ public static unsafe partial class LiveClient
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(catalog, generation, width, height, transition);
             GrassField.HostBegin(_area.Scene, _log!);
-            HostGlow.Begin(_area.Scene, catalog);
+            HostGlow.Begin(_area.Scene);
+            FrameSnapshot.OwnNoise();
             _timing = timing;
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
             return 0;
@@ -231,12 +233,14 @@ public static unsafe partial class LiveClient
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
             SceneDb.SceneFocus[area.Scene.Index] = focus;
-            timing?.Acquire();
-            var target = vk.Screen();
-            if (target.IsNull || !vk.AcquiredHostImage)
-                throw new InvalidOperationException("Could not acquire the client Vulkan image.");
-            timing?.Record();
-            AlloyRenderer.DrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, target, _log!, focus, area, (float)delta);
+            timing?.Fold();
+            if (!AlloyRenderer.TryDrawHostFrame(vk, _commands!, area.Scene, area.Camera, width, height, _log!,
+                                                out _, true, focus, area, (float)delta, timing))
+            {
+                // This attempt already advanced the scene. Only an early wait above banks its delta.
+                timing?.Cancel();
+                return 2;
+            }
             timing?.Present();
             long previous = vk.Presents;
             if (!vk.HoldForPresent(_commands!) || !vk.Present(0, _log!) || vk.Presents != previous + 1 || vk.Faults != 0)
@@ -280,10 +284,9 @@ public static unsafe partial class LiveClient
         {
             _timing = null;
             _area = null;
-            TexRegistry.SessionSource = null;
+            TexRegistry.EndCatalog();
             _resources?.Dispose();
             _resources = null;
-            TexRegistry.ReleaseInstalled();
             FrameSnapshot.ReleaseHostNoise();
             DbFeed.ModuleEdge(_log);
             Programs.State.SpliceStale = true;

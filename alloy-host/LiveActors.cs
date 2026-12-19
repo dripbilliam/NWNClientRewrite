@@ -151,8 +151,6 @@ internal sealed partial class LiveArea
             if (SceneDb.ObjAttachPart[previous.Index] == at && ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
                 throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
 
-        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt);
-        TexRegistry.LoadInstalled(_resources, def);
         DbId obj = SceneDb.Objects.Alloc();
         if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate actor {id} ({model}).");
         int o = obj.Index;
@@ -200,17 +198,12 @@ internal sealed partial class LiveArea
         Body body = BodyOf(id);
         if (body.Posed || body.Pieces.Count == 0 || body.Dyed || string.IsNullOrWhiteSpace(bitmap))
             throw new InvalidDataException($"Invalid item palette request for {id}.");
-        DbId obj = body.Pieces[^1];
-        int eligible = ItemPaletteSlots(obj);
-        if (eligible == 0) return; // Authored-only items need no PLT resource.
-        TexRegistry.LoadActorBitmap(_resources, bitmap, isPlt: true);
-        if (ItemPaletteSlots(obj, bitmap) != eligible)
-            throw new InvalidDataException($"Alloy item slots changed during admission of {id}.");
+        ItemPaletteSlots(body.Pieces[^1], bitmap);
     }
 
-    // ObjectTex.Replace treats an empty source as a wildcard. Walk CX's own
-    // diffuse slots on this piece only, first to discover demand, then to bind.
-    internal static int ItemPaletteSlots(DbId obj, string? bitmap = null)
+    // ObjectTex.Replace treats an empty source as a wildcard. Walk this
+    // piece's CX slots once. An authored-only item requests no texture.
+    internal static int ItemPaletteSlots(DbId obj, string bitmap)
     {
         if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjModel[obj.Index] == null)
             throw new InvalidDataException("Missing Alloy item model.");
@@ -221,7 +214,7 @@ internal sealed partial class LiveArea
         return PartSlots.ForEach(obj, 0, grafts: false, ref slots);
     }
 
-    private readonly struct ItemDiffuse(DbId owner, string? bitmap) : IPartSlots
+    private readonly struct ItemDiffuse(DbId owner, string bitmap) : IPartSlots
     {
         public int At(int p, int slot)
         {
@@ -232,48 +225,46 @@ internal sealed partial class LiveArea
                 mesh.MaterialName.Length != 0 || mesh.Textures[slot].Length != 0 ||
                 SceneDb.PartMtrOverride[p] || SceneDb.PartMtr[p] != null || SceneDb.PartTexId[at] != 0)
                 return 0;
-            if (bitmap == null) return 1;
             TexId tex = TexRegistry.Swap(default, bitmap, TexKind.Plt);
             SceneDb.PartTexId[at] = (int)tex.Value;
-            RequireBitmap(tex, bitmap, true, p);
+            RequireBitmap(tex, bitmap, TexKind.Plt, p);
             return 1;
         }
 
         public void Done(DbId obj, int changed)
         {
-            if (changed != 0 && bitmap != null) SceneDb.Touch(obj, Dirty.Texture);
+            if (changed != 0) SceneDb.Touch(obj, Dirty.Texture);
         }
     }
 
-    private static void RequireBitmap(TexId tex, string bitmap, bool isPlt, int p)
+    private static void RequireBitmap(TexId tex, string bitmap, TexKind kind, int p)
     {
-        // Verify the assignment here. TexRegistry checks the actual Vulkan
-        // handle and any unresolved kind before admitting the first draw.
         if (tex.IsNull || TexRegistry.StateOf(tex) is not (TexState.Loading or TexState.Resident) ||
-            !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase) ||
-            (TexRegistry.KindOf(tex) != TexKind.Auto && (TexRegistry.KindOf(tex) == TexKind.Plt) != isPlt))
+            !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Wrong Alloy diffuse override {bitmap} on part {p}.");
+        // A shared slot can still be waiting for its first Auto offer.
+        TexRegistry.ExpectKind(tex, kind);
     }
 
-    private static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
+    internal static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
     {
-        int matched = ObjectTex.Replace(obj, null, bitmap, kind: isPlt ? TexKind.Plt : TexKind.Auto);
+        TexKind kind = isPlt ? TexKind.Plt : TexKind.Plain;
+        int matched = ObjectTex.Replace(obj, null, bitmap, kind: kind);
         int first = SceneDb.ObjPartFirst[obj.Index], end = first + SceneDb.ObjPartCount[obj.Index];
         bool authored = false;
         for (int p = first; p < end; ++p)
         {
-            if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
             int raw = SceneDb.PartTexId[p * PartSlots.Slots];
-            if (raw == 0)
+            if (raw != 0)
             {
-                // A material can reserve slot zero. Its named immutable image
-                // was checked by LoadInstalled before the tree was built.
-                if (SceneDb.PartMtr[p] is { } m && m.Textures[0].Length != 0 &&
-                    !m.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)) authored = true;
-                else throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
+                RequireBitmap(new((uint)raw), bitmap, kind, p);
                 continue;
             }
-            RequireBitmap(new((uint)raw), bitmap, isPlt, p);
+            if (SceneDb.PartMeshDef[p] is not { Render: true }) continue;
+            // A material can reserve slot zero. DrawRecipe owns its texture.
+            if (SceneDb.PartMtr[p] is { } m && m.Textures[0].Length != 0 &&
+                !m.Textures[0].Equals("null", StringComparison.OrdinalIgnoreCase)) authored = true;
+            else throw new InvalidDataException($"Missing Alloy diffuse override {bitmap} on part {p}.");
         }
         if (matched == 0 && !authored)
             throw new InvalidDataException($"No Alloy mesh accepted diffuse override {bitmap}.");

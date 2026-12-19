@@ -9,7 +9,7 @@ namespace NWNAnalog.AlloyHost;
 internal sealed class LiveTiming
 {
     private readonly VkBackend _vk;
-    private long _start, _animation, _camera, _acquire, _record, _present, _presented, _window;
+    private long _start, _animation, _camera, _fold, _acquire, _record, _present, _presented, _window;
     private long _animationTicks, _cameraTicks, _acquireTicks, _recordTicks, _presentTicks, _endTicks, _windowTicks;
     private double _shadowPrepareMs, _timelineWaitMs, _imageWaitMs, _commandsMs, _graphicsMs, _shadowMs;
     private long _gpuFrames, _gpuIntervals, _shadowIntervals;
@@ -28,6 +28,7 @@ internal sealed class LiveTiming
     internal void Begin() => _start = Stopwatch.GetTimestamp();
     internal void Animation() => _animation = Stopwatch.GetTimestamp();
     internal void Camera() => _camera = Stopwatch.GetTimestamp();
+    internal void Fold() => _fold = Stopwatch.GetTimestamp();
     internal void Acquire() => _acquire = Stopwatch.GetTimestamp();
 
     internal void Record()
@@ -54,9 +55,9 @@ internal sealed class LiveTiming
         long end = Stopwatch.GetTimestamp();
         _windowTicks += (_animation - _start) + (end - _window);
         _animationTicks += _camera - _animation;
-        _cameraTicks += _acquire - _camera;
+        _cameraTicks += _fold - _camera;
         _acquireTicks += _record - _acquire;
-        _recordTicks += _present - _record;
+        _recordTicks += (_acquire - _fold) + (_present - _record);
         _presentTicks += _presented - _present;
         _endTicks += _window - _presented;
 

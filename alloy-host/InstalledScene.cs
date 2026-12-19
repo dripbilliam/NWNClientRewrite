@@ -198,6 +198,8 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
         try
         {
             using var world = new InstalledScene(keyPath, resref);
+            TexRegistry.Attach(new CX.Framework.ExtenderLog());
+            TexRegistry.StartPreview(world, draw: false);
             nodes = world.Model.Nodes.Length;
             if (DbFeed.TakeFrame() == 0 || DbFeed.Retrying != 0)
                 throw new InvalidOperationException($"Alloy did not stage all geometry for {resref}.");
@@ -240,9 +242,13 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
         }
         finally
         {
-            DbFeed.TakeFrame();
-            SceneDb.Cameras.TakeDirty();
-            SceneDb.Scenes.TakeDirty();
+            try
+            {
+                DbFeed.TakeFrame();
+                SceneDb.Cameras.TakeDirty();
+                SceneDb.Scenes.TakeDirty();
+            }
+            finally { TexRegistry.EndPreview(); }
         }
         if (!Empty() || AlloyRenderer.DbTableSnapshot().OwnLive != initialSlots)
             throw new InvalidOperationException("Alloy retained scene records after disposal.");

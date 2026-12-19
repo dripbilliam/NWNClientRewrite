@@ -53,6 +53,14 @@ internal static unsafe partial class TexRegistry
         }
         // CX owns handle retirement and deferred Vulkan image deletion.
         Drain();
+        lock (_lock)
+        {
+            // Detached slots are absent from name lookup but can still leak
+            // real owners. Include them in the module boundary assertion.
+            for (int i = 1; i < _highCache; ++i)
+                if (_state[i] != TexState.Free && cxrs_tex_slot_refs(_tbl, i) > 0)
+                    throw new InvalidOperationException($"Texture {_resref[i]} still held after catalog retirement.");
+        }
     }
 
     private static void CancelJobs(Queue<Job> queue, ref int pending)

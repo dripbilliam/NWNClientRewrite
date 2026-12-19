@@ -81,7 +81,7 @@ namespace CX.Alloy
         }
 
         internal static void HostMaterial(int index, string name, float density, float height,
-            Vector3 ambient, Vector3 diffuse, Vector4 weights, SessionCatalog resources)
+            Vector3 ambient, Vector3 diffuse, Vector4 weights)
         {
             if (_hostScene.IsNull || !_binBucket.IsNull || (uint)index >= MaxGrassMaterials ||
                 string.IsNullOrWhiteSpace(name) || name.Length > 31 || name.Any(c => c is < ' ' or > '~') ||
@@ -92,11 +92,18 @@ namespace CX.Alloy
             _grassInfo.Count = Math.Max(_grassInfo.Count, index + 1);
             var info = GrassInfo(index);
             if (info.InUse != 0) throw new InvalidDataException($"Duplicate grass material {index}.");
-            TexId atlas = TexRegistry.LoadGrass(resources, name);
-            if (atlas.IsNull || !name.Equals(TexRegistry.ResrefOf(atlas), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Unresolved grass atlas {index} ({name}).");
-            WriteGrass(info, name, density, height, ambient, diffuse, weights);
-            Atlases[index] = atlas;
+            TexId atlas = TexRegistry.Acquire(name, TexKind.Plain, cuts: true);
+            try
+            {
+                TexRegistry.ExpectKind(atlas, TexKind.Plain);
+                WriteGrass(info, name, density, height, ambient, diffuse, weights);
+                Atlases[index] = atlas;
+            }
+            catch
+            {
+                TexRegistry.Release(atlas);
+                throw;
+            }
             ++_hostMaterials;
         }
 
@@ -223,6 +230,8 @@ namespace CX.Alloy
             Array.Clear(_vkg.Live);
             Array.Clear(Heads);
             Array.Clear(Records);
+            foreach (TexId atlas in Atlases)
+                if (!atlas.IsNull) TexRegistry.Release(atlas);
             Array.Clear(Atlases);
             Array.Clear(Distances);
             Array.Clear(Enabled);
@@ -296,7 +305,7 @@ namespace NWNAnalog.AlloyHost
                 string name = Text(texture);
                 GrassField.HostMaterial(index, name, (float)density, (float)height,
                     new((float)ar, (float)ag, (float)ab), new((float)dr, (float)dg, (float)db),
-                    new((float)q0, (float)q1, (float)q2, (float)q3), _resources!);
+                    new((float)q0, (float)q1, (float)q2, (float)q3));
                 return 0;
             }
             catch (Exception error) { return Fail(error); }

@@ -8,8 +8,8 @@ using CX.Alloy.Mdl;
 
 namespace NWNAnalog.AlloyHost;
 
-/// <summary>One server area generation on Alloy's world thread. The session owns the catalog
-/// and texture preload references. Dispose the old area before starting the next grid.</summary>
+/// <summary>One server area generation on Alloy's world thread. The session owns the
+/// catalog. Dispose the old area before starting the next grid.</summary>
 internal sealed partial class LiveArea : IDisposable
 {
     internal DbId Scene { get; }
@@ -109,7 +109,6 @@ internal sealed partial class LiveArea : IDisposable
         model.Name = name; // ModelCache also keys parsed files by the requested resref.
         MtrFeed.Warm(model);
         _models.Add(name, model);
-        TexRegistry.LoadInstalled(_resources, model);
         return model;
     }
 

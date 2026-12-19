@@ -46,6 +46,7 @@ internal static unsafe partial class TexRegistry
             CheckCatalogTexture("auditpixel", malformed: false);
             CheckCatalogTexture("auditgrid", malformed: false);
             CheckCatalogTexture("auditrgb", malformed: true);
+            CheckRecipeOwners();
         }
         finally
         {
@@ -125,7 +126,9 @@ internal static unsafe partial class TexRegistry
                 if (job.Kind != TexKind.Plt || job.Why != null || job.Data == null || job.W != 1 || job.H != 1 ||
                     job.PltLayers != 1 << 3 || job.Data[0] != 30 || job.Data[1] != 3)
                     throw new InvalidDataException($"CX did not decode the item palette. {job.Why}");
-                NWNAnalog.AlloyHost.SceneProbe.CheckCatalogItemPalette(id);
+                TexId palette = id;
+                id = default; // The two-owner test releases the worker reference before either object.
+                NWNAnalog.AlloyHost.SceneProbe.CheckCatalogItemPalette(palette);
                 return;
             }
             if (job.Kind != TexKind.Plain || job.Fast || job.Tail)
@@ -156,7 +159,7 @@ internal static unsafe partial class TexRegistry
         finally
         {
             if (job != null) Recycle(job);
-            Release(id);
+            if (!id.IsNull) Release(id);
         }
     }
 }
