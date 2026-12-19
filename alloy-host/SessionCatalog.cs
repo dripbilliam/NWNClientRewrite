@@ -7,25 +7,29 @@ namespace CX.Alloy.Db;
 internal interface IResourceSource
 {
     byte[]? Read(string name, ushort type);
-    ushort RasterType(string name);
+    int StorageKind(string name, ushort type);
 }
 
-internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
+internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposable
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private delegate* unmanaged<byte*, int, byte**, int> _read;
-    private delegate* unmanaged<byte*, int> _raster;
+    private delegate* unmanaged<byte*, int, int> _kind;
     private int _models, _walkmeshes, _rasters, _plts, _materials, _txis;
     private long _bytes;
     internal int RasterReads => _rasters;
     internal int MaterialRequests { get; private set; }
     internal int ShaderRequests { get; private set; }
 
-    internal SessionCatalog(delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int> raster)
+    internal SessionCatalog(delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
+                            delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
     {
-        if (read == null || raster == null) throw new ArgumentNullException(nameof(read));
+        if (read == null) throw new ArgumentNullException(nameof(read));
+        if (kind == null) throw new ArgumentNullException(nameof(kind));
+        if (locate == null) throw new ArgumentNullException(nameof(locate));
         _read = read;
-        _raster = raster;
+        _kind = kind;
+        _locate = locate;
     }
 
     private void Name(string name, Span<byte> destination)
@@ -43,6 +47,8 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
+        if (type is 2002 or 2016)
+            throw new InvalidOperationException("Model and walkmesh reads require CX ModelCache.");
         if (type == MtrFeed.MtrResType) ++MaterialRequests;
         if (type == ShaderResource.ResTypeShd) ++ShaderRequests;
         byte* data = null;
@@ -54,11 +60,9 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
         // The native PackedByteArray is borrowed until the next catalog call.
         // CX parsers and texture jobs own the bytes they take from this call.
         byte[] bytes = new ReadOnlySpan<byte>(data, length).ToArray();
-        _bytes += length;
+        Interlocked.Add(ref _bytes, length);
         switch (type)
         {
-            case 2002: ++_models; break;
-            case 2016: ++_walkmeshes; break;
             case 3 or 2033: ++_rasters; break;
             case 6: ++_plts; break;
             case MtrFeed.MtrResType: ++_materials; break;
@@ -67,16 +71,17 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
         return bytes;
     }
 
-    public ushort RasterType(string name)
+    public int StorageKind(string name, ushort type)
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
-        fixed (byte* p = key) return checked((ushort)_raster(p));
+        fixed (byte* p = key) return _kind(p, type);
     }
 
     internal object Stats => new
     {
-        bytes = _bytes, models = _models, walkmeshes = _walkmeshes,
+        bytes = Interlocked.Read(ref _bytes), models = ModelReads, walkmeshes = WalkmeshReads,
+        workerParses = Volatile.Read(ref _modelParses), residentModels = Mdl.ModelCache.Resident,
         rasters = _rasters, plts = _plts, materials = _materials, txis = _txis,
         materialRequests = MaterialRequests, shaderRequests = ShaderRequests
     };
@@ -84,6 +89,7 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     public void Dispose()
     {
         _read = null;
-        _raster = null;
+        _kind = null;
+        _locate = null;
     }
 }

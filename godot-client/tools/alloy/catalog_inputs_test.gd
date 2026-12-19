@@ -3,6 +3,7 @@ extends SceneTree
 const Catalog := preload("res://systems/native_data/resource_catalog.gd")
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const MDL := 2002
+const WOK := 2016
 const TGA := 3
 const DDS := 2033
 var _failed := false
@@ -22,11 +23,79 @@ func _save(path: String, data: PackedByteArray) -> bool:
 	file.close()
 	return _check(written, "write " + path)
 
+# Each placement is a real ASCII CX model with an attachment and a triangle.
+# Two catalogs use the same requested name with different geometry.
+func _model(name: String, parent: String = "null", extent: int = 1) -> PackedByteArray:
+	var mdl := """newmodel {name}
+setsupermodel {name} {parent}
+classification character
+beginmodelgeom {name}
+  node dummy rootnode
+    parent NULL
+  endnode
+  node trimesh grip
+    parent rootnode
+    verts 3
+      0 0 0
+      {extent} 0 0
+      0 1 0
+    faces 1
+      0 1 2 0 0 0 0 1
+  endnode
+endmodelgeom {name}
+donemodel {name}
+"""
+	return mdl.format({"name":name, "parent":parent, "extent":extent}).to_ascii_buffer()
+
+func _placement_files(loose: String) -> bool:
+	# A readable binary wrapper claims a missing model block. The archive
+	# supplies a valid model of the same name, which must stay hidden.
+	var broken := PackedByteArray()
+	broken.resize(12)
+	broken.encode_u32(4, 128)
+	var floor_data := """#MAXWALKMESH ASCII
+beginwalkmeshgeom auditbody
+node aabb floor
+  parent NULL
+  verts 3
+    0 0 0
+    1 0 0
+    0 1 0
+  faces 1
+    0 1 2 1 0 0 0 4
+  aabb 0 0 0 1 1 0 0
+endnode
+endwalkmeshgeom
+"""
+	var files := {
+		"auditfirst.mdl":_model("auditfirst", "auditbase"),
+		"auditsecond.mdl":_model("auditsecond", "auditbase", 2),
+		"auditbase.mdl":_model("auditbase"),
+		"auditorphan.mdl":_model("auditorphan", "auditnone"),
+		"auditcyclea.mdl":_model("auditcyclea", "auditcycleb"),
+		"auditcycleb.mdl":_model("auditcycleb", "auditcyclea"),
+		"auditbad.mdl":broken,
+		"auditfloor.wok":floor_data.replace("\n", "\r\n").to_ascii_buffer()
+	}
+	for filename: String in files:
+		if not _save(loose.path_join(filename), files[filename]): return false
+	return true
+
+func _placement_aliases(catalog: Catalog, target: String, extent: int) -> bool:
+	if not _check(catalog.apply_resource_alias("S", MDL, "auditbody", target)
+			and catalog.apply_resource_alias("S", MDL, target, "auditbad")
+			and catalog.apply_resource_alias("S", WOK, "auditbody", "auditfloor")
+			and catalog.apply_resource_alias("S", WOK, "auditfloor", "auditnone"), "typed placement aliases"): return false
+	_expect(catalog, "auditbody", MDL, _model(target, "auditbase", extent))
+	return not _failed
+
 # A real ERF V1.0 index and payload. No game installation or renderer is required.
 func _archive() -> PackedByteArray:
 	var data := "ERF V1.0".to_ascii_buffer()
 	data.resize(160)
-	var entries := [["auditmdl", MDL, 11], ["auditone", MDL, 22], ["auditrgb", DDS, 33], ["auditpixel", DDS, 66]]
+	var entries := [["auditmdl", MDL, PackedByteArray([11])], ["auditone", MDL, PackedByteArray([22])],
+			["auditrgb", DDS, PackedByteArray([33])], ["auditpixel", DDS, PackedByteArray([66])],
+			["auditbad", MDL, _model("auditbad")]]
 	data.encode_u32(16, entries.size())
 	data.encode_u32(24, 160)
 	data.encode_u32(28, 160 + entries.size() * 24)
@@ -36,13 +105,16 @@ func _archive() -> PackedByteArray:
 		key.encode_u32(16, i)
 		key.encode_u16(20, entries[i][1])
 		data.append_array(key)
-	for i in entries.size():
+	var offset := 160 + entries.size() * 32
+	for entry in entries:
+		var payload: PackedByteArray = entry[2]
 		var location := PackedByteArray()
 		location.resize(8)
-		location.encode_u32(0, 160 + entries.size() * 32 + i)
-		location.encode_u32(4, 1)
+		location.encode_u32(0, offset)
+		location.encode_u32(4, payload.size())
 		data.append_array(location)
-	for entry in entries: data.append(entry[2])
+		offset += payload.size()
+	for entry in entries: data.append_array(entry[2])
 	return data
 
 func _expect(catalog: Catalog, name: String, kind: int, bytes: PackedByteArray) -> void:
@@ -58,6 +130,7 @@ func _run(folder: String, loose: String) -> void:
 	var broken := folder.path_join("broken.erf")
 	var expected := PackedByteArray([0, 1, 127, 128, 255])
 	if not _save(base, _archive()) or not _save(broken, _archive()): return
+	if not _placement_files(loose): return
 	if not _save(loose.path_join("auditone.mdl"), expected): return
 	if not _save(loose.path_join("audittwo.mdl"), PackedByteArray([99])): return
 	if not _save(loose.path_join("auditmdl.tga"), PackedByteArray([77])): return
@@ -103,8 +176,15 @@ func _run(folder: String, loose: String) -> void:
 	if not _save(loose.path_join("auditfs.shd"), "// fragment".to_utf8_buffer()): return
 
 	var catalog := Catalog.new()
+	var install := OS.get_environment("NWNANALOG_CATALOG_TEST_INSTALL")
+	if not install.is_empty():
+		if not _check(catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1),
+				"installed archive " + catalog.failure): return
+		for name in ["plc_x0_jar", "pmh0_head001", "fx_placeable01"]:
+			if not _check(catalog.has_resource(name, MDL), "missing installed model " + name): return
 	if not _check(catalog.mount_erf(base, 100), "base ERF"): return
 	_expect(catalog, "auditone", MDL, PackedByteArray([22]))
+	_expect(catalog, "auditbad", MDL, _model("auditbad"))
 	_check(catalog.raster_type("auditrgb") == DDS, "archive raster before overlay")
 	_check(catalog.raster_type("auditpixel") == DDS, "archive pixel before overlay")
 	if not _check(catalog.mount_directory(loose, 200), "loose layer"): return
@@ -125,6 +205,14 @@ func _run(folder: String, loose: String) -> void:
 	_expect(catalog, "auditmdl", MDL, PackedByteArray([11]))
 	_check(catalog.apply_resource_alias("S", MDL, "auditmdl", "auditone"), "restore alias")
 
+	if not _placement_aliases(catalog, "auditfirst", 1): return
+	var next := Catalog.new()
+	if not _check(next.mount_erf(base, 100) and next.mount_directory(loose, 200), "replacement catalog"): return
+	next.build_resource_index()
+	if not _check(next.apply_resource_alias("S", MDL, "auditmdl", "auditone")
+			and next.apply_resource_alias("S", MDL, "auditone", "audittwo"), "replacement model aliases"): return
+	if not _placement_aliases(next, "auditsecond", 2): return
+
 	# Both catalogs include a working model. Damage the selected higher layer
 	# after indexing, before either its payload or its source cache is read.
 	var bad := Catalog.new()
@@ -140,9 +228,10 @@ func _run(folder: String, loose: String) -> void:
 				"load Alloy extension"): return
 	if not _check(ClassDB.class_has_method(&"NwnAlloy", &"check_catalog"), "catalog check registered"): return
 	if not _native_check(catalog): return
+	if not install.is_empty(): print("Alloy installed catalog placements verified")
 	var rejected: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
 	_check(rejected is String and not rejected.is_empty(), "native read must reject the second catalog")
-	_native_check(catalog)
+	_native_check(next)
 
 func _initialize() -> void:
 	var folder := ProjectSettings.globalize_path("res://.cache/alloy").path_join(

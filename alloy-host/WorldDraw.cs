@@ -35,6 +35,8 @@ public sealed unsafe partial class AlloyRenderer
         FrameDelta.Resolve(log);
         SeamDraw.Install(log);
         AlloyGate.Arm(log);
+        if (!FrameRegistry.Global.Register(FramePhase.Start, 9, Mdl.ModelCache.Pump, "ModelCache.pump", log))
+            throw new InvalidOperationException("CX refused model cache maintenance.");
         FrameRegistry.Global.Seal();
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
             throw new InvalidOperationException("CX frame services did not initialize.");

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -61,44 +62,85 @@ internal sealed partial class LiveArea
     private readonly HashSet<DbId> _unposed = new();
     internal int PropCount => _props.Count;
 
+    // Acquire only after reserving the object. From the assignment onward,
+    // ObjectSlots.DestroyRecord owns the release, including an unbuilt tree.
+    private static DbId AllocateModelObject(string name)
+    {
+        DbId obj = SceneDb.Objects.Alloc();
+        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate {name}.mdl.");
+        try
+        {
+            int o = obj.Index;
+            DbFeed.InitObject(o);
+            SceneDb.ObjKindOf[o] = ObjKind.Model;
+            SceneDb.SetAttachTo(o, default);
+            SceneDb.SetAttachPart(o, -1);
+            SceneDb.ObjModel[o] = AcquireModel(name);
+            return obj;
+        }
+        catch
+        {
+            SceneDb.Objects.Free(obj);
+            throw;
+        }
+    }
+
+    private static void DestroyModelObject(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj))
+            throw new InvalidOperationException($"Stale Alloy model object {obj.Value}.");
+        ObjectSlots.DestroyRecord(obj);
+    }
+
     internal void Place(uint id, string resref, int kind)
     {
-        if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id))
+        if (kind is not (9 or 10) || string.IsNullOrWhiteSpace(resref) || _props.ContainsKey(id) || _actors.ContainsKey(id))
             throw new InvalidDataException($"Invalid or duplicate placement {id}, type {kind}, model '{resref}'.");
-        if (!_models.TryGetValue(resref, out var model))
-            model = LoadModel(resref.ToLowerInvariant());
-
-        var obj = SceneDb.Objects.Alloc();
-        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate {id} ({resref}).");
-        int o = obj.Index;
-        DbFeed.InitObject(o);
-        SceneDb.ObjKindOf[o] = ObjKind.Model;
-        SceneDb.ObjModel[o] = model;
-        _props.Add(id, obj);
-        _unposed.Add(obj);
+        var obj = AllocateModelObject(resref);
+        try
+        {
+            _unposed.Add(obj);
+            _props.Add(id, obj);
+        }
+        catch
+        {
+            FreeProp(obj);
+            throw;
+        }
     }
 
     internal void Pose(uint id, Vector3 position, Quaternion rotation, float scale)
     {
         if (!_props.TryGetValue(id, out var obj) || !SceneDb.Objects.Valid(obj))
             throw new InvalidDataException($"Pose for missing Alloy object {id}.");
-        if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()) ||
-            rotation.LengthSquared() < 1e-8f || !float.IsFinite(scale) || scale <= 0)
-            throw new InvalidDataException($"Invalid world pose for object {id}.");
-        int o = obj.Index;
-        SceneDb.ObjPos[o] = position;
-        SceneDb.ObjRot[o] = Quaternion.Normalize(rotation);
-        SceneDb.ObjScale[o] = scale;
-        if (_unposed.Remove(obj))
+        bool initial = _unposed.Contains(obj);
+        try
         {
-            var model = SceneDb.ObjModel[o]!;
-            DbScene.JoinNew(Scene, obj);
-            if (!PartTree.Build(obj, model))
-                throw new InvalidOperationException($"Alloy could not build {model.Name} for object {id}.");
-            DbAnim.ObjectCreated(obj);
+            if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()) ||
+                rotation.LengthSquared() < 1e-8f || !float.IsFinite(scale) || scale <= 0)
+                throw new InvalidDataException($"Invalid world pose for object {id}.");
+            int o = obj.Index;
+            SceneDb.ObjPos[o] = position;
+            SceneDb.ObjRot[o] = Quaternion.Normalize(rotation);
+            SceneDb.ObjScale[o] = scale;
+            if (initial)
+            {
+                var model = SceneDb.ObjModel[o]!;
+                DbScene.JoinNew(Scene, obj);
+                if (!PartTree.Build(obj, model))
+                    throw new InvalidOperationException($"Alloy could not build {model.Name} for object {id}.");
+                DbAnim.ObjectCreated(obj);
+            }
+            else SceneDb.Objects.Mark(o, Dirty.Xform);
+            DbAnim.ComposeFor(obj);
+            if (initial) _unposed.Remove(obj);
         }
-        else SceneDb.Objects.Mark(o, Dirty.Xform);
-        DbAnim.ComposeFor(obj);
+        catch when (initial)
+        {
+            _props.Remove(id);
+            FreeProp(obj);
+            throw;
+        }
     }
 
     internal void PrepareProps()
@@ -137,14 +179,8 @@ internal sealed partial class LiveArea
 
     private void FreeProp(DbId obj)
     {
-        if (!_unposed.Remove(obj))
-        {
-            DbScene.ObjectDied(obj);
-            DbAnim.ObjectRetired(obj);
-            PartTree.Free(obj);
-        }
-        SceneDb.ObjModel[obj.Index] = null;
-        SceneDb.Objects.Free(obj);
+        _unposed.Remove(obj);
+        DestroyModelObject(obj);
     }
 
     private void ClearProps()

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace NWNAnalog.AlloyHost;
@@ -9,29 +10,44 @@ public static unsafe partial class LiveClient
 {
     // Exercise the same native callbacks without starting a window or a GPU.
     [UnmanagedCallersOnly]
-    public static int CheckCatalog(delegate* unmanaged<byte*, int, byte**, int> read,
-                                   delegate* unmanaged<byte*, int> raster)
+    public static int CheckCatalogWithSource(delegate* unmanaged<byte*, int, byte**, int> read,
+                                   delegate* unmanaged<byte*, int, int> kind,
+                                   delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
     {
         try
         {
             if (_resources != null || _area != null || _vk != null)
                 throw new InvalidOperationException("The catalog check requires an idle headless client.");
-            using var source = new SessionCatalog(read, raster);
-            byte[]? model = source.Read("auditmdl", 2002);
+            // The same library root as StartWindow. MeshArena's CPU allocations
+            // use the staged VMA library even when there is no Vulkan device.
+            Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
+            using var source = new SessionCatalog(read, kind, locate);
+            byte[]? model = source.ReadFixture("auditmdl", 2002);
             if (model == null || !model.AsSpan().SequenceEqual(new byte[] { 0, 1, 127, 128, 255 }))
                 throw new InvalidDataException("Wrong catalog model or alias.");
-            if (source.RasterType("auditrgb") != 3 ||
+            if (TexLoad.CatalogRaster(source, "auditrgb") != 3 ||
+                TexLoad.CatalogRaster(source, "audittie") != 2033 ||
+                source.StorageKind("auditrgb", 3) != 2 || source.StorageKind("auditrgb", 2033) != 3 ||
                 source.Read("auditrgb", 3) is not byte[] image ||
                 !image.AsSpan().SequenceEqual(new byte[] { 255, 3, 0 }))
                 throw new InvalidDataException("Wrong winning catalog raster.");
-            if (source.Read("auditnone", 2002) != null || source.RasterType("auditnone") != 0)
+            if (source.ReadFixture("auditnone", 2002) != null || TexLoad.CatalogRaster(source, "auditnone") != 0)
                 throw new InvalidDataException("Unexpected data for a missing resource.");
+            foreach (ushort type in new ushort[] { 2002, 2016 })
+            {
+                try { source.Read("auditmdl", type); }
+                catch (InvalidOperationException) { continue; }
+                throw new InvalidOperationException("The synchronous model path is still reachable.");
+            }
             // Exercise production CX material and shader resolution against a
             // fresh catalog, including repeated misses on bitmap-only assets.
             TexRegistry.SessionSource = source;
             try
             {
                 var log = new ExtenderLog();
+                ModelCache.Attach(log);
+                MeshArena.Attach(log);
+                TileBuild.Attach(log);
                 TexRegistry.Attach(log);
                 PltColors.Attach(log);
                 MtrFeed.Attach(log);
@@ -52,12 +68,22 @@ public static unsafe partial class LiveClient
                 if (source.MaterialRequests != 2)
                     throw new InvalidDataException($"Expected two material reads, got {source.MaterialRequests}.");
                 TexRegistry.CheckCatalogTextures();
+                source.InstallModels();
+                CatalogModelProbe.Check(source);
+                if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
             }
             finally
             {
                 TexRegistry.SessionSource = null;
-                MtrFeed.ModuleEdge();
-                MtrDef.Forget();
+                try
+                {
+                    DbFeed.ModuleEdge(null);
+                    TexRegistry.RetireCatalogTextures();
+                }
+                finally
+                {
+                    if (ReferenceEquals(ModelCache.Source, source)) ModelCache.SetSource(null);
+                }
             }
             source.Dispose();
             try { source.Read("auditmdl", 2002); }

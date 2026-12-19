@@ -26,6 +26,7 @@ var ambient_audio_catalog: RefCounted
 var resolved: Dictionary={}
 var resolved_ready:=false
 var resource_alias_revision := 0
+var _mount_revision := 1
 var _resource_aliases: Dictionary = {}
 var _resource_alias_identity := ""
 const DEVELOPMENT_PRIORITY := 22500000
@@ -57,6 +58,7 @@ func debug_mounted_sources() -> Array[Dictionary]:
 	return sources
 
 func invalidate() -> void:
+	_mount_revision += 1
 	# Detach bindings instead of mutating an index retained by existing forks.
 	_ui_asset_owner=null
 	resolved={}; resolved_ready=false; source_store=Residency.make_source_store(); prepared_store.clear()
@@ -116,6 +118,7 @@ func _set_development_entries(entries: Dictionary) -> void:
 	prepared_store.maximum_entries = 2048
 
 func reset() -> void:
+	_mount_revision += 1
 	_development_entries = {}
 	_development_identity = ""
 	clear_resource_aliases()
@@ -143,6 +146,7 @@ func fork() -> RefCounted:
 	# still opens its own file handle; workers never share a seek position.
 	var copy = get_script().new(false)
 	copy.layers = layers.duplicate()
+	copy._mount_revision = _mount_revision
 	copy.resolved=resolved; copy.resolved_ready=resolved_ready
 	if not _resource_aliases.is_empty():
 		# Workers keep the descriptor current when their request was admitted.
@@ -287,6 +291,11 @@ func _development_binding(key: String) -> Dictionary:
 		"entry":_development_entries[key]}
 
 func has_resource(name: String, type: int) -> bool: return not location(name, type).is_empty()
+
+# A positive value identifies the immutable bindings used by the next fork.
+# Reject in-flight reads when a mount, alias or development override changes.
+func resource_stamp(name: String, type: int) -> int:
+	return _mount_revision + resource_alias_revision if has_resource(name, type) else 0
 func has_installed_model_binding(name: String) -> bool:
 	return has_installed_archive_binding(name,2002)
 func has_installed_archive_binding(name: String,type: int) -> bool:
@@ -310,16 +319,20 @@ func raster_location(name: String) -> Dictionary:
 	var selected_type := raster_type(name)
 	return {"name":name.to_lower(), "type":selected_type} if selected_type != 0 else {}
 
+# CExoKeyTable.Kind for the winning binding of one typed resource.
+func resource_kind(name: String, type: int) -> int:
+	var found := location(name, type)
+	if found.is_empty(): return 0
+	return found.layer.get("storage_class", 1 if found.layer.kind == "key" else 3)
+
 func raster_type(name: String) -> int:
 	# Resolve each typed alias and winning layer once. Storage rank decides
 	# across formats. Earlier formats retain priority on equal storage ranks.
 	var selected_type := 0
 	var best_rank := RASTER_STORAGE_ORDER.size()
 	for type in RASTER_FORMAT_ORDER:
-		var found := location(name, type)
-		if found.is_empty():
-			continue
-		var storage: int = found.layer.get("storage_class", 1 if found.layer.kind == "key" else 3)
+		var storage := resource_kind(name, type)
+		if storage == 0: continue
 		var rank := RASTER_STORAGE_ORDER.find(storage)
 		if rank < 0 or rank >= best_rank:
 			continue

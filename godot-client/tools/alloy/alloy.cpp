@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <list>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -21,11 +22,13 @@ namespace {
 namespace fs = std::filesystem;
 
 using ReadFn = int (*)(const char*, int, const uint8_t**);
-using RasterFn = int (*)(const char*);
+using KindFn = int (*)(const char*, int);
+using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
+using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
 struct Client {
  int (*start_window)(int64_t);
- int (*open_area)(int, int, int, double, int, int, ReadFn, RasterFn);
- int (*check_catalog)(ReadFn, RasterFn);
+ int (*open_area)(int, int, int, double, int, int, ReadFn, KindFn, LocateFn);
+ int (*check_catalog)(ReadFn, KindFn, LocateFn);
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
@@ -112,8 +115,8 @@ void bind_client() {
  };
  Client api{};
  bind("StartWindow", api.start_window);
- bind("OpenArea", api.open_area);
- bind("CheckCatalog", api.check_catalog);
+ bind("OpenAreaWithSource", api.open_area);
+ bind("CheckCatalogWithSource", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
@@ -172,6 +175,12 @@ GDExtensionInterfaceVariantGetObjectInstanceId object_id;
 GDExtensionInterfaceObjectGetInstanceFromId object_from_id;
 GDExtensionInterfaceClassdbGetClassTag class_tag;
 GDExtensionInterfaceObjectCastTo cast_object;
+GDExtensionInterfaceGlobalGetSingleton singleton;
+GDExtensionInterfaceClassdbGetMethodBind method_bind;
+GDExtensionInterfaceObjectMethodBindPtrcall ptrcall;
+GDExtensionInterfaceWorkerThreadPoolAddNativeTask add_task;
+GDExtensionObjectPtr worker_pool;
+GDExtensionMethodBindPtr task_completed, wait_task;
 
 struct Name {
  alignas(8) uint8_t data[8];
@@ -230,6 +239,82 @@ struct PackedBytes {
  PackedBytes(const PackedBytes&) = delete;
 };
 
+// Storage belongs to this read. A synchronous call borrows it from the
+// invocation, a scheduled call from the worker stack until CompleteRead returns.
+int catalog_bytes(Variant& source, Variant& resource, int type_id,
+                  std::optional<PackedBytes>& storage, const uint8_t** data) {
+ storage.reset();
+ Variant kind(static_cast<int64_t>(type_id));
+ GDExtensionConstVariantPtr args[] = {resource.data, kind.data};
+ Variant result(source, "resource_bytes", args, 2);
+ const auto tag = type_of(result.data);
+ if (tag == GDEXTENSION_VARIANT_TYPE_NIL) return 0;
+ if (tag == GDEXTENSION_VARIANT_TYPE_STRING)
+  throw std::runtime_error(Text(result.data).bytes());
+ if (tag != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)
+  throw std::runtime_error("Expected raw catalog bytes");
+ const auto count = Variant(result, "size", nullptr, 0).integer();
+ if (count <= 0 || count > INT32_MAX) throw std::runtime_error("Invalid catalog payload length");
+ storage.emplace(result);
+ *data = byte_at(storage->data, 0);
+ if (!*data) throw std::runtime_error("Missing catalog byte storage");
+ return static_cast<int>(count);
+}
+
+// The scene thread owns the list and all task IDs. Stable nodes keep the
+// independent catalog and original key alive through Godot's completion fence.
+struct CatalogRead {
+ Variant reader, resource;
+ int type_id;
+ void* context;
+ CompleteRead complete;
+ int64_t task = -1;
+ CatalogRead(Variant& source, Variant& key, int kind, void* ctx, CompleteRead callback)
+  : reader(source, "fork", nullptr, 0), resource(key.data), type_id(kind), context(ctx), complete(callback) {
+  if (type_of(reader.data) != GDEXTENSION_VARIANT_TYPE_OBJECT ||
+      object_id(reader.data) == object_id(source.data))
+   throw std::runtime_error("Expected an independent Alloy catalog fork");
+  auto object = object_from_id(object_id(reader.data));
+  if (!object || !cast_object(object, class_tag(Name("RefCounted").data)))
+   throw std::runtime_error("Missing RefCounted Alloy catalog fork");
+ }
+};
+std::list<CatalogRead> reads;
+
+void read_on_worker(void* userdata) noexcept {
+ auto& job = *static_cast<CatalogRead*>(userdata);
+ std::optional<PackedBytes> storage;
+ const uint8_t* data = nullptr;
+ int count;
+ try {
+  count = catalog_bytes(job.reader, job.resource, job.type_id, storage, &data);
+ } catch (const std::exception& ex) {
+  job.complete(job.context, nullptr, 0, ex.what());
+  return;
+ } catch (...) {
+  job.complete(job.context, nullptr, 0, "Alloy catalog worker failed");
+  return;
+ }
+ job.complete(job.context, data, count, count ? nullptr : "Located Alloy resource disappeared");
+}
+
+bool reap_reads(bool all) noexcept {
+ bool ok = true;
+ for (auto it = reads.begin(); it != reads.end();) {
+  GDExtensionConstTypePtr args[] = {&it->task};
+  if (!all) {
+   GDExtensionBool done = 0;
+   ptrcall(task_completed, worker_pool, args, &done);
+   if (!done) { ++it; continue; }
+  }
+  int64_t error = -1;
+  ptrcall(wait_task, worker_pool, args, &error);
+  if (error != 0) { ok = false; ++it; continue; }
+  it = reads.erase(it);
+ }
+ return ok;
+}
+
 struct Invocation;
 Invocation* active = nullptr;
 struct Invocation {
@@ -242,7 +327,7 @@ struct Invocation {
  Invocation() { active = this; }
  ~Invocation() {
   bytes.reset();
-  if (drop_catalog) catalog.reset();
+  if (drop_catalog && reap_reads(true)) catalog.reset();
   active = nullptr;
  }
  Invocation(const Invocation&) = delete;
@@ -256,13 +341,13 @@ struct Invocation {
  }
 };
 
-template<class F> int with_catalog(const char* name, F fn) noexcept {
+template<class R = int, class F> R with_catalog(const char* name, F fn) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !catalog || active->reading ||
      !active->failure.empty() || !name || !*name) return -1;
  active->reading = true;
  try {
   Variant resource(name);
-  int result = fn(resource);
+  R result = fn(resource);
   active->reading = false;
   return result;
  } catch (const std::exception& ex) {
@@ -275,33 +360,43 @@ template<class F> int with_catalog(const char* name, F fn) noexcept {
 int read_resource(const char* name, int type_id, const uint8_t** data) noexcept {
  if (!data) return -1;
  *data = nullptr;
+ if (type_id == 2002 || type_id == 2016) return -1; // Only the scheduled catalog can supply model workers.
  if (type_id < 0 || type_id > UINT16_MAX) return -1;
  return with_catalog(name, [&](Variant& resource) {
-  active->bytes.reset();
-  Variant kind(static_cast<int64_t>(type_id));
-  GDExtensionConstVariantPtr args[] = {resource.data, kind.data};
-  Variant result(*catalog, "resource_bytes", args, 2);
-  const auto tag = type_of(result.data);
-  if (tag == GDEXTENSION_VARIANT_TYPE_NIL) return 0;
-  if (tag == GDEXTENSION_VARIANT_TYPE_STRING)
-   throw std::runtime_error(Text(result.data).bytes());
-  if (tag != GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY)
-   throw std::runtime_error("Expected raw catalog bytes");
-  const auto count = Variant(result, "size", nullptr, 0).integer();
-  if (count <= 0 || count > INT32_MAX) throw std::runtime_error("Invalid catalog payload length");
-  active->bytes.emplace(result);
-  *data = byte_at(active->bytes->data, 0);
-  if (!*data) throw std::runtime_error("Missing catalog byte storage");
-  return static_cast<int>(count);
+  return catalog_bytes(*catalog, resource, type_id, active->bytes, data);
  });
 }
 
-int raster_type(const char* name) noexcept {
- return with_catalog(name, [](Variant& resource) {
-  GDExtensionConstVariantPtr args[] = {resource.data};
-  Variant result(*catalog, "raster_type", args, 1);
-  const auto kind = result.integer();
-  if (kind < 0 || kind > UINT16_MAX) throw std::runtime_error("Invalid catalog raster type");
+int64_t locate_resource(const char* name, int type_id, void* context, CompleteRead complete) noexcept {
+ if (type_id < 0 || type_id > UINT16_MAX || (!context != !complete)) return -1;
+ return with_catalog<int64_t>(name, [&](Variant& resource) -> int64_t {
+  Variant kind(static_cast<int64_t>(type_id));
+  GDExtensionConstVariantPtr args[] = {resource.data, kind.data};
+  const int64_t stamp = Variant(*catalog, "resource_stamp", args, 2).integer();
+  if (stamp <= 0 || !complete) return stamp;
+  if (!worker_pool || !task_completed || !wait_task)
+   throw std::runtime_error("Alloy requires the Godot worker pool");
+  if (!reap_reads(false)) throw std::runtime_error("Cannot reap an Alloy resource task");
+  // Allocate everything before submission. Even immediate completion cannot
+  // release the node, and a positive stamp transfers exactly one completion.
+  Text description("NWNAnalog catalog read");
+  auto& job = reads.emplace_back(*catalog, resource, type_id, context, complete);
+  job.task = add_task(worker_pool, read_on_worker, &job, 1, description.data);
+  if (job.task < 0) {
+   reads.pop_back();
+   throw std::runtime_error("Godot refused the Alloy resource task");
+  }
+  return stamp;
+ });
+}
+
+int resource_kind(const char* name, int type_id) noexcept {
+ if (type_id < 0 || type_id > UINT16_MAX) return -1;
+ return with_catalog(name, [&](Variant& resource) {
+  Variant type(static_cast<int64_t>(type_id));
+  GDExtensionConstVariantPtr args[] = {resource.data, type.data};
+  const auto kind = Variant(*catalog, "resource_kind", args, 2).integer();
+  if (kind < 0 || kind > INT32_MAX) throw std::runtime_error("Invalid catalog storage class");
   return static_cast<int>(kind);
  });
 }
@@ -364,6 +459,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
  if (active) return "Alloy calls cannot reenter the managed host";
  Invocation invocation;
+ if (!reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
+  return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
  double numbers[MaxArgs]{};
@@ -409,12 +506,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::BeginArea:
    invocation.bind(args[6]);
    rc = client.open_area(integers[0], integers[1], integers[2], numbers[3], integers[4], integers[5],
-                         read_resource, raster_type);
+                         read_resource, resource_kind, locate_resource);
    if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
    break;
   case Op::CheckCatalog:
    invocation.bind(args[0]);
-   rc = client.check_catalog(read_resource, raster_type);
+   rc = client.check_catalog(read_resource, resource_kind, locate_resource);
    break;
   case Op::GrassOptions:
    rc = client.grass_options(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], integers[6]); break;
@@ -491,6 +588,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Stats: return output(client.stats);
   default: return "Unknown Alloy entry";
  }
+ if (invocation.drop_catalog && !reap_reads(true)) return "Godot could not finish the Alloy resource tasks";
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
  if (method.op == Op::Draw && rc == 2) return "textures_pending";
@@ -513,6 +611,11 @@ void free_instance(void*, GDExtensionClassInstancePtr) {}
 void initialize(void*, GDExtensionInitializationLevel level) {
  if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
  owner_thread = GetCurrentThreadId();
+ // Godot 4.7.2 extension_api.json, WorkerThreadPool task IDs are int64.
+ Name pool_name("WorkerThreadPool");
+ worker_pool = singleton(pool_name.data);
+ task_completed = method_bind(pool_name.data, Name("is_task_completed").data, 1116898809);
+ wait_task = method_bind(pool_name.data, Name("wait_for_task_completion").data, 844576869);
  Name owner("NwnAlloy"), base("RefCounted"), empty("");
  Text hint("");
  GDExtensionClassCreationInfo6 info{};
@@ -553,6 +656,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
 
 void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+ if (!reap_reads(true)) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
  catalog.reset();
  started = false;
@@ -578,6 +682,10 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(object_from_id, "object_get_instance_from_id");
  LOAD(class_tag, "classdb_get_class_tag");
  LOAD(cast_object, "object_cast_to");
+ LOAD(singleton, "global_get_singleton");
+ LOAD(method_bind, "classdb_get_method_bind");
+ LOAD(ptrcall, "object_method_bind_ptrcall");
+ LOAD(add_task, "worker_thread_pool_add_native_task");
  LOAD(destructor, "variant_get_ptr_destructor");
  LOAD(make_name, "string_name_new_with_utf8_chars");
  LOAD(make_string, "string_new_with_utf8_chars");

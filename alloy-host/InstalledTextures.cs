@@ -165,9 +165,9 @@ internal static unsafe partial class TexRegistry
         var resources = SessionSource ?? throw new InvalidOperationException("No active texture catalog.");
         string name = job.Resref;
         TexKind kind = job.Kind;
-        // The catalog ranks storage before format. Never probe a lower layer
+        // CX ranks storage before format. Never probe a lower layer
         // when an unsupported or unreadable resource wins.
-        ushort type = kind == TexKind.Plt ? PltResType : resources.RasterType(name);
+        ushort type = kind == TexKind.Plt ? PltResType : TexLoad.CatalogRaster(resources, name);
         if (type == 0 && kind == TexKind.Auto) type = PltResType;
         if (type == 0) throw new FileNotFoundException($"Missing raster for {name}.");
         if (type is not (DdsResType or TgaResType or PltResType))

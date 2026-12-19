@@ -514,6 +514,10 @@ func _process(_delta: float) -> void:
 					or catalog.get("plts",0) <= 0 or catalog.get("rasters",0) <= 0 or catalog.get("materialRequests",0) <= 0:
 				_fail("Missing native session catalog reads")
 				return
+			var expected_parses := int(catalog.models) + int(catalog.get("walkmeshes", 0))
+			if int(catalog.get("residentModels", 0)) <= 0 or int(catalog.get("workerParses", -1)) != expected_parses:
+				_fail("CX model workers and catalog deliveries disagree • " + str(catalog))
+				return
 			var inputs: Dictionary = session.world.get_meta(&"alloy_emitter_stats", {}).duplicate()
 			if inputs.get("models",0) <= 0 or inputs.get("emitter_models",0) <= 0 or inputs.get("textures",-1) != 0 \
 					or current.particles.gpuParticles <= 0 or current.particles.missingTextures != 0:

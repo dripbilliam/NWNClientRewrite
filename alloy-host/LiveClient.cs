@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -125,19 +126,21 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int OpenArea(int generation, int width, int height, double transition, int shadowLights,
-                               int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int> raster)
+    public static int OpenAreaWithSource(int generation, int width, int height, double transition, int shadowLights,
+                               int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
+                               delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
     {
         try
         {
             RequireOwner();
-            if (_area != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
+            if (_area != null || _resources != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
-            var catalog = new SessionCatalog(read, raster);
+            var catalog = new SessionCatalog(read, kind, locate);
             _resources = catalog;
             TexRegistry.SessionSource = catalog;
             MtrFeed.Attach(_log!);
+            catalog.InstallModels();
             InstalledPalettes.Load();
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
@@ -284,10 +287,14 @@ public static unsafe partial class LiveClient
             _timing = null;
             _area = null;
             TexRegistry.EndCatalog();
-            _resources?.Dispose();
-            _resources = null;
             FrameSnapshot.ReleaseHostNoise();
-            DbFeed.ModuleEdge(_log);
+            try { DbFeed.ModuleEdge(_log); }
+            finally
+            {
+                if (ReferenceEquals(ModelCache.Source, _resources)) ModelCache.SetSource(null);
+                _resources?.Dispose();
+                _resources = null;
+            }
             Programs.State.SpliceStale = true;
             TexRegistry.RetireCatalogTextures();
             // EndCatalog cleared the module gate. Release any remaining pages now.

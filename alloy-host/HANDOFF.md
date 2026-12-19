@@ -66,6 +66,20 @@ Still open in the resource topic are per-placement model cache ownership, superm
 
 Godot still controls the outer tick, UI, input, session, audio, gameplay camera and queries. Its presenter checks node membership and publishes actors, props, lights, environment, camera and targeting state. The remaining ownership work includes duplicated rigs, state publication, host shadow scheduling and unlit target allocation. Check the particle wind source separately from shader wind. Resolve the collision between the host timing collector and VulkanFrame's periodic counter reads before interpreting GPU totals. The driver's image wait now falls within recording time.
 
+### Native model source and placement ownership
+
+For findings 11, 13, 14, 15 and part of 17, the session catalog now implements the original CX IModelSource. ModelCache, MdlParser, ObjectSlots, PartTree, TileBuild and TexLoad are compiled from the pinned sources without rewriting those files. The new model and format changes are entirely in NWNAnalog. The area and actor model dictionaries, manual supermodel recursion and insertion, separate walkmesh preparation and bulk model releases are gone. Both the native and managed synchronous session read paths reject types 2002 and 2016.
+
+Locate takes a binding revision and requests the original typed bytes from an independent session catalog fork on the Godot worker pool. It passes the original name so each lookup applies aliases once. The CX model worker receives the bytes without calling the blocked scene thread. StillValid checks the original catalog and binding revision before CX publishes. Rejected data has no second source. CX owns the cache, parse, supermodel links, eviction and mesh lifetimes. Actor pieces, props and lamps release through ObjectSlots.DestroyRecord. TileBuild takes its own references for tiles and separate floors. The catalog now returns the winning storage kind per resource type. CX TexLoad.Pick uses its own FormatOrder and KindOrder. The independent Godot client keeps its own format selector.
+
+The portable headless test loaded two different models under the same name on successive catalogs, with a damaged catalog in between. It checked two actors sharing one model, a graft, a prop, unposed removal, duplicates, idle eviction and reacquisition, supermodel ownership, invalid and cyclic parent chains, and two tiles sharing one typed walkmesh. An invalid winning MDL was refused with a valid lower copy present. References were checked before removing the source, since changing sources clears even held models. The CPU test now loads VMA from the same library location as the live client and requires a real allocated tile range. CX reports one shared walkmesh range still held during eviction of the first fixture. Its triangle matches the cached tile geometry. Before the module edge only the tile plan holds the range. After CX drains the releases, both mesh and holder counts return to baseline.
+
+An additional headless run used the installed base KEY through the session catalog for two jars, an attached light including a colour update, and a head. The CPU scene, installed models, offscreen jar, head and brazier, hidden three-present secondary-window check, headless input tests, 44 renderer checks, 23 tile-order checks, 152 palette rows and five creature network checks passed. The live check now requires resident CX models and matching worker and delivery counts. A new ordinary DensePerf run is pending. No performance conclusion follows from these checks.
+
+**Remaining source changes to remove.** The checkout is clean, but the existing build still rewrites 16 intermediate copies. Resource code includes MtrFeed, TexRegistry, TexRegistry.Load, PltPalettes, ShaderResource and VanillaShader. Frame code includes FrameRegistry, FramePump, FrameDelta, SeamFrame, FrameHoist, ScreenOwner, AlloyGate, SeamDraw, AlloyRenderer and AlloyRenderer.DbPass. The build also substitutes the grass texture lookup for GrassField.Samplers. Inspect actual compiled inputs when verifying this requirement. Preserving the reference checkout alone does not establish an unchanged build. In particular, test a real shader override and include against CX's content-origin decision.
+
+Still open are live changes to already resident assets, nested tile references and release, reference children and alternate models, residual Godot parsing and rig work, full mounted-content coverage, and ordinary live travel, equipment changes and rejoin. The revision check protects in-flight reads only.
+
 ## Remaining topics in order
 
 1. Native object ownership, lifetime, duplicated render work, props and animation. Retain the game’s interaction and disclosure authority.
@@ -94,11 +108,11 @@ Each label is the original audit classification. A status is a work state. The f
 | 10 | Renderer lifecycle beyond normal travel | Partial | Open |
 | 11 | Resource selection and precedence | Duplicate | Session binding verified in b91 and b92. Full mounted-content coverage pending |
 | 12 | Server resource changes and development reloads | Missing | Open |
-| 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
-| 14 | Materials and texture format selection | Bridge | Creature installers bypass Godot materials in tests. Other paths and live checks open |
-| 15 | Texture loading and residency | Duplicate | Host preloads removed. Native admission tested offscreen. Model lifetimes and live churn pending |
+| 13 | Model, supermodel and walkmesh preparation | Duplicate | Native IModelSource and per-placement owners tested. Remaining client preparation and live coverage open |
+| 14 | Materials and texture format selection | Bridge | CX chooses format from native storage kinds. Material source, other paths and live checks open |
+| 15 | Texture loading and residency | Duplicate | Preloads removed, native admission and model releases tested. Live churn and remaining source edits open |
 | 16 | PLT palettes, dyes and item slot binding | Bridge | Backend rows and CX binding tested headlessly. Non-body bank choices and live output pending |
-| 17 | Child reference models and alternate models | Missing | Open |
+| 17 | Child reference models and alternate models | Missing | General model source connected. Nested references, alternate models and destruction open |
 | 18 | Visual quality and recovery policy | Partial | Open |
 | 19 | Custom material programs | Missing | CX shader reads tested. Program output pending |
 | 20 | Actor installation and model plans | Duplicate | Open |

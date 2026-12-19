@@ -16,12 +16,8 @@ internal sealed class InstalledScene : IDisposable, IResourceSource
 
     // The standalone probe takes an explicit archive. The client never creates this scene.
     byte[]? IResourceSource.Read(string name, ushort type) => Resources.Read(name, type);
-    ushort IResourceSource.RasterType(string name)
-    {
-        var key = name.ToLowerInvariant();
-        if (Resources.Resources.Contains((key, (ushort)2033))) return 2033;
-        return Resources.Resources.Contains((key, (ushort)3)) ? (ushort)3 : (ushort)0;
-    }
+    int IResourceSource.StorageKind(string name, ushort type) =>
+        Resources.Resources.Contains((name.ToLowerInvariant(), type)) ? 1 : 0;
     internal ModelDef Model { get; }
     internal DbId Scene { get; }
     internal DbId Camera { get; }

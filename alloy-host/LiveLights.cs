@@ -52,30 +52,43 @@ internal sealed partial class LiveArea
         if (attached && (!_props.TryGetValue(id, out parent) || !SceneDb.Objects.Valid(parent) || _unposed.Contains(parent)))
             throw new InvalidOperationException($"Missing root for light {id}.");
 
-        const string name = "fx_placeable01";
-        if (!_models.TryGetValue(name, out var model)) model = LoadModel(name);
-        if (!_lamps.TryGetValue(id, out var obj))
+        if (_lamps.TryGetValue(id, out var obj))
         {
-            obj = SceneDb.Objects.Alloc();
-            if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate light {id}.");
-            _lamps.Add(id, obj);
+            if (!SceneDb.Objects.Valid(obj))
+                throw new InvalidOperationException($"Stale Alloy light {id}.");
+            ApplyLight(obj, parent, position, colour);
+            return;
+        }
+
+        const string name = "fx_placeable01";
+        obj = AllocateModelObject(name);
+        try
+        {
             int i = obj.Index;
-            DbFeed.InitObject(i);
-            SceneDb.ObjKindOf[i] = ObjKind.Model;
-            SceneDb.ObjModel[i] = model;
             SceneDb.ObjScale[i] = 1f;
             SceneDb.ObjPos[i] = Vector3.Zero;
             SceneDb.ObjRot[i] = Quaternion.Identity;
             DbScene.JoinNew(Scene, obj);
-            if (!PartTree.Build(obj, model))
+            if (!PartTree.Build(obj, SceneDb.ObjModel[i]!))
                 throw new InvalidOperationException($"Alloy cannot build {name}.");
             DbAnim.ObjectCreated(obj);
+            ApplyLight(obj, parent, position, colour);
+            _lamps.Add(id, obj);
         }
+        catch
+        {
+            DestroyModelObject(obj);
+            throw;
+        }
+    }
 
+    private static void ApplyLight(DbId obj, DbId parent, Vector3 position, Vector3 colour)
+    {
         int o = obj.Index, root = Root(obj);
+        var model = SceneDb.ObjModel[o] ?? throw new InvalidOperationException("Missing Alloy light model.");
+        bool attached = !parent.IsNull;
         SceneDb.SetAttachTo(o, parent);
-        if (attached) SceneDb.SetAttachPart(o, Root(parent));
-        else SceneDb.ObjAttachPart[o] = -1;
+        SceneDb.SetAttachPart(o, attached ? Root(parent) : -1);
         SceneDb.ObjPos[o] = attached ? Vector3.Zero : position;
         SceneDb.PartPos[root] = model.Nodes[SceneDb.PartNode[root]].Position + (attached ? position : Vector3.Zero);
         SceneDb.Touch(obj, Dirty.Anim | Dirty.Xform);
@@ -84,15 +97,14 @@ internal sealed partial class LiveArea
         long applied = DbLightSet.Recoloured;
         DbLightSet.SetPartColour(obj, "AuroraLight01", colour);
         if (DbLightSet.Recoloured != applied + 1)
-            throw new InvalidDataException($"Could not set the installed {name} light colour.");
+            throw new InvalidDataException($"Could not set the installed {model.Name} light colour.");
     }
 
     internal void Unlight(uint id)
     {
         if (!_lamps.Remove(id, out var obj) || !SceneDb.Objects.Valid(obj))
             throw new InvalidDataException($"Missing Alloy light {id}.");
-        SceneDb.SetAttachTo(obj.Index, default);
-        FreeProp(obj);
+        DestroyModelObject(obj);
     }
 
     private void ClearLights()

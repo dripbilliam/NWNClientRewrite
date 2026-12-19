@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using CX.Alloy;
@@ -21,13 +20,13 @@ internal sealed partial class LiveArea : IDisposable
     private readonly SessionCatalog _resources;
     private readonly int _width, _cells;
     private readonly DbId _cameraObject;
-    private readonly Dictionary<string, ModelDef> _models = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<ModelDef> _walkmeshes = new();
     private bool _disposed;
 
     internal LiveArea(SessionCatalog resources, int generation, int width, int height, double transition)
     {
         ArgumentNullException.ThrowIfNull(resources);
+        if (!ReferenceEquals(ModelCache.Source, resources) || !ReferenceEquals(TexRegistry.SessionSource, resources))
+            throw new InvalidOperationException("An Alloy area must use its active CX resource catalog.");
         if (width <= 0 || height <= 0 || (long)width * height >= SceneDb.MaxTiles)
             throw new InvalidDataException($"Invalid Alloy tile grid {width}x{height}.");
         float step = (float)transition;
@@ -78,11 +77,20 @@ internal sealed partial class LiveArea : IDisposable
         if (TileBuild.At(Scene, x, y) >= 0)
             throw new InvalidDataException($"Duplicate tile {index} in area generation {Generation}.");
 
-        if (!_models.TryGetValue(resref, out var model))
-            model = LoadTileModel(resref.ToLowerInvariant());
         Vector3 pos = TileBuild.CellPos(x, y, elevation);
         if (!float.IsFinite(pos.Z)) throw new InvalidDataException($"Invalid elevation for tile {index}.");
-        int tile = TileBuild.Place(Scene, model, pos, orientation, 0);
+        var model = AcquireModel(resref);
+        int tile;
+        try
+        {
+            // TileBuild owns a reference for each placed tile, including
+            // separate walkmeshes. This lookup owns only the call to Place.
+            tile = TileBuild.Place(Scene, model, pos, orientation, 0);
+            if (tile >= 0 && TileBuild.Plan(model).AabbNodes == 0 &&
+                ModelCache.FindModel(model.Name + ModelFeed.WokSuffix) == null && _resources.HasWalkmesh(model.Name))
+                throw new InvalidDataException($"Alloy refused the active walkmesh for {model.Name}.");
+        }
+        finally { ModelCache.Release(model); }
         if (tile < 0 || TileBuild.At(Scene, x, y) != tile || !SceneDb.Objects.Valid(SceneDb.TileObj[tile]))
             throw new InvalidOperationException($"Alloy failed to place tile {index} ({resref}).");
         TileBuild.SetTileLights(Scene, pos, first, second);
@@ -98,39 +106,29 @@ internal sealed partial class LiveArea : IDisposable
         Ready = true;
     }
 
-    private ModelDef LoadModel(string name)
+    // One CX reference for the new placement. CX resolves, links and retains
+    // the entire supermodel chain. A partial chain cannot animate correctly.
+    private static ModelDef AcquireModel(string name)
     {
-        byte[] mdl = _resources.Read(name, 2002)
-            ?? throw new FileNotFoundException($"Missing session model {name}.mdl.");
-        ModelDef model = MdlParser.Parse(mdl, name, out string? error)
-            ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {error}");
-        if (model.Refusals != 0)
-            throw new InvalidDataException($"Incomplete model {name}.mdl. {model.RefusalNote}");
-        model.Name = name; // ModelCache also keys parsed files by the requested resref.
-        MtrFeed.Warm(model);
-        _models.Add(name, model);
-        return model;
-    }
-
-    private ModelDef LoadTileModel(string name)
-    {
-        var model = LoadModel(name);
-
-        // TileBuild.Walkmesh acquires this exact cache key for a separate invisible
-        // floor. Its placement and reference counts belong to Alloy.
-        string key = name + ModelFeed.WokSuffix;
-        if (TileBuild.Plan(model).AabbNodes == 0 && ModelCache.FindModel(key) == null &&
-            _resources.Read(name, 2016) is byte[] bytes)
+        ModelDef model = ModelCache.Acquire(name, out string? why)
+            ?? throw new InvalidDataException($"Alloy refused {name}.mdl. {why}");
+        try
         {
-            ModelDef wok = MdlParser.Parse(bytes, name, out string? why)
-                ?? throw new InvalidDataException($"Cannot parse {key}. {why}");
-            wok.Name = key;
-            ModelCache.InsertModel(wok);
-            if (!ReferenceEquals(ModelCache.FindModel(key), wok))
-                throw new InvalidOperationException($"Alloy failed to cache {key}.");
-            _walkmeshes.Add(wok);
+            for (var current = model; current != null; current = current.Super)
+            {
+                string parent = current.SuperName;
+                if (!string.IsNullOrEmpty(parent) && !parent.Equals("null", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(current.Super?.Name, parent, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Unresolved Alloy supermodel '{parent}' for {current.Name}.mdl.");
+                MtrFeed.Warm(current);
+            }
+            return model;
         }
-        return model;
+        catch
+        {
+            ModelCache.Release(model);
+            throw;
+        }
     }
 
     private void VerifyTerrain()
@@ -207,18 +205,6 @@ internal sealed partial class LiveArea : IDisposable
                 SceneDb.SceneObjects[Scene.Index] = null;
             DbScene.Destroy(Scene);
         }
-        foreach (var model in _models.Values)
-        {
-            DrawRecipe.Forget(model);
-            TileBuild.Forget(model);
-        }
-        foreach (var wok in _walkmeshes)
-        {
-            TileBuild.Forget(wok);
-            if (ReferenceEquals(ModelCache.FindModel(wok.Name), wok)) ModelCache.Invalidate(wok.Name);
-        }
-        _models.Clear();
-        _walkmeshes.Clear();
         DbAnim.Settle();
         DbFeed.FoldFrame();
     }

@@ -17,7 +17,6 @@ internal sealed partial class LiveArea
     }
 
     private readonly Dictionary<uint, Body> _actors = new();
-    private readonly Dictionary<string, ModelDef> _actorModels = new(StringComparer.OrdinalIgnoreCase);
     internal long ActorMoves { get; private set; }
     internal int ActorCount => _actors.Count;
     internal int PlayingActors => _actors.Values.Count(body => body.Posed && DbAnim.CurrentAnimation(body.Root) != null);
@@ -89,43 +88,6 @@ internal sealed partial class LiveArea
         }
     }
 
-    // Install the chain from the same catalog as the world. Acquire performs CX's
-    // supermodel linking, ASCII node re-keying and animation scale resolution.
-    private ModelDef ActorModel(string name, int depth = 0)
-    {
-        if (_actorModels.TryGetValue(name, out var model)) return model;
-        if (depth >= 64 || string.IsNullOrWhiteSpace(name) || name == "null")
-            throw new InvalidDataException($"Invalid or cyclic Alloy actor model chain at '{name}'.");
-        if (!_models.TryGetValue(name, out model))
-        {
-            byte[] bytes = _resources.Read(name, 2002)
-                ?? throw new FileNotFoundException($"Missing session actor model {name}.mdl.");
-            model = MdlParser.Parse(bytes, name, out string? why)
-                ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {why}");
-            if (model.Refusals != 0)
-                throw new InvalidDataException($"Incomplete actor model {name}.mdl. {model.RefusalNote}");
-            model.Name = name;
-            MtrFeed.Warm(model);
-            _models.Add(name, model);
-        }
-        string parent = model.SuperName.ToLowerInvariant();
-        ModelDef? super = parent is "" or "null" ? null : ActorModel(parent, depth + 1);
-        if (ModelCache.FindModel(name) != null)
-            throw new InvalidOperationException($"Conflicting installed Alloy model {name}.");
-        ModelCache.InsertModel(model);
-        if (!ReferenceEquals(ModelCache.FindModel(name), model))
-            throw new InvalidOperationException($"Alloy could not register {name}.mdl.");
-        ModelDef? held = ModelCache.Acquire(name, out string? error);
-        if (!ReferenceEquals(held, model) || !ReferenceEquals(model.Super, super))
-        {
-            if (held != null) ModelCache.Release(held);
-            ModelCache.Invalidate(name);
-            throw new InvalidDataException($"Unresolved Alloy supermodel for {name}.mdl. {error}");
-        }
-        _actorModels.Add(name, model);
-        return model;
-    }
-
     internal void Actor(uint id)
     {
         if (_props.ContainsKey(id) || !_actors.TryAdd(id, new Body()))
@@ -143,54 +105,62 @@ internal sealed partial class LiveArea
         if (body.Posed || (root.IsNull && anchor.Length != 0) || !float.IsFinite(scale) || scale <= 0 ||
             (isPlt && string.IsNullOrWhiteSpace(bitmap)))
             throw new InvalidDataException($"Invalid Alloy piece {id} ({model}, '{anchor}').");
+        // The first entry is the root. Do not link a graft CX could never
+        // reach during the bounded owned-piece teardown.
+        if (body.Pieces.Count > SceneDb.PieceWalkCap)
+            throw new InvalidDataException($"Actor {id} exceeds the CX graft limit.");
         int at = root.IsNull ? -1 : ObjectSlots.PartByName(root, anchor);
         if (!root.IsNull && at < 0)
             throw new InvalidDataException($"Actor {id} has no '{anchor}' anchor for {model}.mdl.");
-        var def = ActorModel(model.ToLowerInvariant());
         foreach (var previous in body.Pieces)
-            if (SceneDb.ObjAttachPart[previous.Index] == at && ReferenceEquals(SceneDb.ObjModel[previous.Index], def))
+            if (SceneDb.ObjAttachPart[previous.Index] == at &&
+                string.Equals(SceneDb.ObjModel[previous.Index]?.Name, model, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Duplicate Alloy piece {id} ({model}, '{anchor}').");
 
-        DbId obj = SceneDb.Objects.Alloc();
-        if (obj.IsNull) throw new InvalidOperationException($"Alloy cannot allocate actor {id} ({model}).");
-        int o = obj.Index;
-        DbFeed.InitObject(o);
+        body.Pieces.EnsureCapacity(body.Pieces.Count + 1);
+        DbId obj = AllocateModelObject(model);
+        try
+        {
+            int o = obj.Index;
+            var def = SceneDb.ObjModel[o]!;
+            SceneDb.ObjSeamModelName[o] = def.Name;
+            SceneDb.ObjFlags[o] = ObjFlag.Creature;
+            SceneDb.ObjSeamFlags[o] = (uint)(SeamFlag.Shadows | SeamFlag.InView | SeamFlag.Animate |
+                                           SeamFlag.Character | SeamFlag.PropagateHighlight);
+            SceneDb.ObjPos[o] = Vector3.Zero;
+            SceneDb.ObjRot[o] = Quaternion.Identity;
+            SceneDb.ObjScale[o] = scale;
+            DbScene.JoinNew(Scene, obj);
+            if (!PartTree.Build(obj, def))
+                throw new InvalidOperationException($"Alloy could not build actor {id} ({model}).");
+            ObjectSlots.NoteSkinned(obj);
+            DbAnim.ObjectCreated(obj);
+            if (!root.IsNull)
+            {
+                SceneDb.SetAttachTo(o, root);
+                SceneDb.SetAttachPart(o, at);
+                ObjectSlots.Flag(obj, SeamFlag.Composed, true);
+                PltColors.Inherit(obj, root);
+                ObjectTex.InheritEnvMap(obj, root);
+                DbAnim.SetSynchronizeAnimations(obj, follow);
+            }
+            if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
+            if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
+            SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
+            // Publish the graft only after its tree and material overrides
+            // succeeded. The body owns even grafts anchored on earlier pieces.
+            if (!root.IsNull && !SceneDb.PieceLink(root, obj))
+                throw new InvalidOperationException($"Alloy rejected actor {id} graft {model}.");
+        }
+        catch
+        {
+            DestroyModelObject(obj);
+            throw;
+        }
+        if (root.IsNull) body.BaseScale = scale;
         body.Pieces.Add(obj);
         body.Dyed = false;
-        SceneDb.ObjKindOf[o] = ObjKind.Model;
-        SceneDb.ObjModel[o] = def;
-        SceneDb.ObjSeamModelName[o] = def.Name;
-        SceneDb.ObjFlags[o] = ObjFlag.Creature;
-        SceneDb.ObjSeamFlags[o] = (uint)(SeamFlag.Shadows | SeamFlag.InView | SeamFlag.Animate |
-                                       SeamFlag.Character | SeamFlag.PropagateHighlight);
-        SceneDb.ObjPos[o] = Vector3.Zero;
-        SceneDb.ObjRot[o] = Quaternion.Identity;
-        SceneDb.ObjScale[o] = scale;
-        if (root.IsNull) body.BaseScale = scale;
-        SceneDb.SetAttachTo(o, default);
-        SceneDb.SetAttachPart(o, -1);
-        DbScene.JoinNew(Scene, obj);
-        if (!PartTree.Build(obj, def))
-            throw new InvalidOperationException($"Alloy could not build actor {id} ({model}).");
-        ObjectSlots.NoteSkinned(obj);
-        DbAnim.ObjectCreated(obj);
-        if (!root.IsNull)
-        {
-            // Gob::Append keeps a flat list on the body even for an anchor
-            // supplied by an earlier graft. DbAnim poses and skins this tree.
-            SceneDb.SetAttachTo(o, root);
-            SceneDb.SetAttachPart(o, at);
-            ObjectSlots.Flag(obj, SeamFlag.Composed, true);
-            if (!SceneDb.PieceLink(root, obj))
-                throw new InvalidOperationException($"Alloy rejected actor {id} graft {model}.");
-            PltColors.Inherit(obj, root);
-            ObjectTex.InheritEnvMap(obj, root);
-            DbAnim.SetSynchronizeAnimations(obj, follow);
-            for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
-        }
-        if (envmap.Length != 0) ObjectTex.SetEnvMap(obj, envmap);
-        if (bitmap.Length != 0) ApplyBitmap(obj, bitmap, isPlt);
-        SceneDb.Touch(obj, Dirty.Created | Dirty.Tree | Dirty.Xform);
+        for (int p = at; p >= 0; p = SceneDb.PartParent[p]) SceneDb.PartEnabled[p] = true;
     }
 
     internal void ItemPalette(uint id, string bitmap)
@@ -430,36 +400,13 @@ internal sealed partial class LiveArea
 
     private static void FreeBody(Body body)
     {
-        if (body.Root.IsNull) return;
-        SceneDb.PieceDropAll(body.Root);
-        for (int k = body.Pieces.Count - 1; k >= 0; --k)
-        {
-            DbId obj = body.Pieces[k];
-            int o = obj.Index;
-            DbScene.ObjectDied(obj);
-            DbAnim.ObjectRetired(obj);
-            SceneDb.SetAttachTo(o, default);
-            SceneDb.SetAttachPart(o, -1);
-            SceneDb.PieceForget(o);
-            ObjectTex.Free(obj);
-            PltColors.Free(obj);
-            PartTree.Free(obj);
-            SceneDb.ObjModel[o] = null;
-            SceneDb.ObjSeamModelName[o] = null;
-            SceneDb.ObjEnvMap[o] = null;
-            SceneDb.Objects.Free(obj);
-        }
+        // CX recursively retires the linked grafts before releasing the root.
+        if (!body.Root.IsNull) DestroyModelObject(body.Root);
     }
 
     private void ClearActors()
     {
         foreach (var body in _actors.Values) FreeBody(body);
         _actors.Clear();
-        foreach (var model in _actorModels.Values.Reverse())
-        {
-            ModelCache.Release(model);
-            if (ReferenceEquals(ModelCache.FindModel(model.Name), model)) ModelCache.Invalidate(model.Name);
-        }
-        _actorModels.Clear();
     }
 }

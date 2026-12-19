@@ -51,6 +51,12 @@ The project compiles [NWNCX:EE at f95ec922](https://github.com/nwncxee/cx/tree/f
 
 `InstalledScene` uses CX's own KEY/BIF reader and MDL parser. Alloy's recipes, per-instance overrides and passes acquire their own textures. The selected catalog supplies the original bytes to CX workers. Standalone checks wait for the jobs they trigger. The preview supports a single base KEY and DDS, TGA and PLT textures. It has no NWN executable hooks. The game client uses the same code in-process through its opt-in GDExtension. The host provides its Win32 window handle directly for Vulkan surface creation. The host triggers CX's registered phases. `SeamDraw` publishes the scene and dispatches `DbWorldPass`. `VulkanFrame` records and submits. `ScreenOwner` presents the attached window and CX advances its frame sequence at `PostPresent`. The build scripts bind the pinned sources to this client's viewport, area, resources, frame clock and Win32 surface. See [the handoff log](HANDOFF.md) for the remaining host responsibilities.
 
+### Model source checks
+
+The live session implements CX's IModelSource. The session provides the winning original bytes on an independent catalog worker. CX parses them on its own model workers, resolves supermodels and owns the model cache. Live MDL and WOK reads cannot use the synchronous resource call. CX chooses the texture format using its native table-kind ranking. The pinned checkout is unchanged. Other resource and frame code still compiles from modified copies listed in [HANDOFF.md](HANDOFF.md).
+
+After building the host and running `godot-client/tools/alloy/ensure-alloy.ps1`, run `res://tools/alloy/catalog_inputs_test.gd` through the project's headless Godot executable. Set `NWNANALOG_CATALOG_TEST_INSTALL` to the installation directory containing `data/nwn_base.key` to include the installed prop, lamp and actor checks. Leave it unset for portable fixtures.
+
 ## Findings from the first run
 
 The RTX 5070 Ti presented the textured jar on the secondary display. Its four visible mesh slots used 2,682 indices. All five texture images including `solid_noise` reached Vulkan. The model's light extends far beyond the mesh, so the preview camera fits the rendered triangles.
