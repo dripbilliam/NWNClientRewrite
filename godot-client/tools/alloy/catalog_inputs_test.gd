@@ -26,7 +26,7 @@ func _save(path: String, data: PackedByteArray) -> bool:
 func _archive() -> PackedByteArray:
 	var data := "ERF V1.0".to_ascii_buffer()
 	data.resize(160)
-	var entries := [["auditmdl", MDL, 11], ["auditone", MDL, 22], ["auditrgb", DDS, 33]]
+	var entries := [["auditmdl", MDL, 11], ["auditone", MDL, 22], ["auditrgb", DDS, 33], ["auditpixel", DDS, 66]]
 	data.encode_u32(16, entries.size())
 	data.encode_u32(24, 160)
 	data.encode_u32(28, 160 + entries.size() * 24)
@@ -62,6 +62,31 @@ func _run(folder: String, loose: String) -> void:
 	if not _save(loose.path_join("audittwo.mdl"), PackedByteArray([99])): return
 	if not _save(loose.path_join("auditmdl.tga"), PackedByteArray([77])): return
 	if not _save(loose.path_join("auditrgb.tga"), PackedByteArray([255, 3, 0])): return
+	# One 24-bit BGR pixel. CX's worker expands it to RGBA and receives the
+	# sampler settings from the matching loose TXI.
+	var pixel := PackedByteArray([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, 30, 70, 140])
+	if not _save(loose.path_join("auditpixel.tga"), pixel): return
+	if not _save(loose.path_join("auditpixel.txi"), "clamp 1\nfilter 0\nmipmap 0\n".to_ascii_buffer()): return
+	# A native two-cell cycle requires the TGA even beside a DDS.
+	var grid := pixel.duplicate()
+	grid.encode_u16(12, 2)
+	grid.append_array(PackedByteArray([17, 23, 42]))
+	var cycle := "proceduretype cycle\nnumx 2\nnumy 1\nfps 5\n".to_ascii_buffer()
+	if not _save(loose.path_join("auditgrid.dds"), PackedByteArray([42])): return
+	if not _save(loose.path_join("auditgrid.tga"), grid): return
+	if not _save(loose.path_join("auditgrid.txi"), cycle): return
+	if not _save(loose.path_join("auditnogrid.dds"), PackedByteArray([42])): return
+	if not _save(loose.path_join("auditnogrid.txi"), cycle): return
+
+	# Each native palette slot has two authored rows with distinct alpha.
+	var palette := PackedByteArray([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 32, 8])
+	var banks := ["pal_skin01", "pal_hair01", "pal_armor01", "pal_armor02", "pal_cloth01", "pal_leath01", "pal_tattoo01"]
+	for bank in banks.size():
+		var pixels := palette.duplicate()
+		for row in 2:
+			for x in 256:
+				pixels.append_array(PackedByteArray([x, bank, row, 128 if row == 1 else 255]))
+		if not _save(loose.path_join(banks[bank] + ".tga"), pixels): return
 	if not _save(loose.path_join("audittie.tga"), PackedByteArray([44])): return
 	if not _save(loose.path_join("audittie.dds"), PackedByteArray([55])): return
 	var material := "texture0 auditrgb\ncustomShaderVS auditvs\ncustomShaderFS auditfs\n"
@@ -73,9 +98,11 @@ func _run(folder: String, loose: String) -> void:
 	if not _check(catalog.mount_erf(base, 100), "base ERF"): return
 	_expect(catalog, "auditone", MDL, PackedByteArray([22]))
 	_check(catalog.raster_type("auditrgb") == DDS, "archive raster before overlay")
+	_check(catalog.raster_type("auditpixel") == DDS, "archive pixel before overlay")
 	if not _check(catalog.mount_directory(loose, 200), "loose layer"): return
 	catalog.build_resource_index()
 	_check(catalog.raster_type("auditrgb") == TGA, "loose TGA outranks archived DDS")
+	_check(catalog.raster_type("auditpixel") == TGA, "worker fixture selects loose TGA over archived DDS")
 	_check(catalog.raster_type("audittie") == DDS, "DDS outranks TGA in the same layer")
 	_expect(catalog, "auditrgb", DDS, PackedByteArray([33]))
 	_expect(catalog, "auditrgb", TGA, PackedByteArray([255, 3, 0]))

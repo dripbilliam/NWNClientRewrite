@@ -22,7 +22,15 @@ The host build now checks the normalized source hashes of four CX files and comp
 
 The ordinary Godot emitter atlas preparation is disconnected in Alloy world model jobs, including cached bundles. The headless test replaces the old loader with an error and checks normal and UI jobs separately. Live b92 on the secondary monitor passed with 10 emitter-bearing deliveries per sample, zero Godot emitter textures, and 2,775, 2,631 and 2,837 CX GPU particles across entry, travel and rejoin. Four point maps stayed active and no draws were skipped. The headless catalog and actor tests, 23 tile-order checks, 44 renderer tests and isolated scene check passed. The engine logged three Unicode warnings before world entry and no script errors. Do not use b91 or b92 for performance comparison because another game was running.
 
-Open within this topic — native texture streaming, live asset changes, full model and alternate resource ownership, remaining Godot asset processing, material and shader output tests, and separately selected Godot regression coverage.
+### Headless and offscreen verification — CX texture jobs and palette loading
+
+Removed the host's UploadInstalled routine, the synthetic BIF location, the direct decoder and upload calls, and manual removal of upload receipts. The session supplies encoded bytes and the selected resource type at CX offer time. The catalog stays on the owning thread. CX Acquire, the normal full-image worker queue, Drain and Tick own decode, revision checks, Vulkan upload and completion. In the live path, a pending attempt returns to the game loop before acquiring a swapchain image. It does not count as a present. The next presented frame includes the elapsed animation time after initial admission. Record pending attempts and texture work separately when evaluating delivery. Queue progress is checked on active ticks only. Retirement releases water noise, cancels work still queued and reclaims completed jobs and stale receipts before the next catalog opens.
+
+The host stopped writing private CX palette fields. CX LoadDefaults and SetPalette now consume the seven original catalog TGAs and own orientation, grading and publication. Six pinned source files are bound at build time in the intermediate directory. The reference checkout is unchanged.
+
+The headless test checked an exact worker pixel and sampler flags, a two-cell cycle beside a DDS, a missing source TGA, a corrupt winning TGA, an absent raster, superseded revisions, and all seven palette banks including row order, alpha and empty padding. It retired 137 requests in one batch with nine waiting behind the full queue and a real unfiled failure receipt. Repeat catalog binding, the CPU scene check, actor and emitter checks, 23 tile-order checks and 44 renderer tests passed. Two 640×360 offscreen Vulkan draws of plc_x0_jar and pmh0_head001 produced 37,132 and 40,393 non-background pixels with no skips or Vulkan faults. The two intentional texture refusals in the headless log are the missing-raster and missing-cycle tests.
+
+This step still needs ordinary live verification on the secondary display. Another game was open and the normal startup can take focus. The offscreen model probes use the explicit standalone KEY. They do not prove live admission or performance. The host still pins model dependency references for the area and constructs absolute PLT rows from selectors. Resolve those paths and test the authoritative row producer against unmasked game rows. Also open within this topic are server changes and development reloads, full model and alternate resource ownership, remaining Godot asset processing, material and shader output tests, and separately selected Godot regression coverage.
 
 ## Remaining topics in order
 
@@ -54,8 +62,8 @@ Each label is the original audit classification. A status is a work state. The f
 | 12 | Server resource changes and development reloads | Missing | Open |
 | 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
 | 14 | Materials and texture format selection | Bridge | Open |
-| 15 | Texture loading and residency | Duplicate | Godot emitter loader disconnected. CX streaming pending |
-| 16 | PLT palettes, dyes and item slot binding | Bridge | Open |
+| 15 | Texture loading and residency | Duplicate | CX workers and retirement tested. Live admission and area-wide preload references pending |
+| 16 | PLT palettes, dyes and item slot binding | Bridge | Native palette loads tested. Backend row selection and binding pending |
 | 17 | Child reference models and alternate models | Missing | Open |
 | 18 | Visual quality and recovery policy | Partial | Open |
 | 19 | Custom material programs | Missing | CX shader reads tested. Program output pending |

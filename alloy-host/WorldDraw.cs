@@ -33,7 +33,9 @@ public sealed unsafe partial class AlloyRenderer
         FramePump.Deferred = static () =>
         {
             OwnedTextures.Drain();
-            TexRegistry.Drain();
+            // Live sessions drain before admission so an unfinished asset
+            // never consumes a swapchain image or steps a cycle twice.
+            if (TexRegistry.SessionSource is not SessionCatalog) TexRegistry.Drain();
             PltColors.Upload();
             ContentTable.Upload();
             if (PltPalettes.Loaded) PltPalettes.Create();

@@ -494,6 +494,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  }
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
+ if (method.op == Op::Draw && rc == 2) return "textures_pending";
  auto message = output(client.last_error);
  return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
 }

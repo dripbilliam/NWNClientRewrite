@@ -27,6 +27,7 @@ public static unsafe partial class LiveClient
     private static LiveTiming? _timing;
     private static int _width, _height, _frames, _retired;
     private static long _areaStart;
+    private static double _pendingDelta, _textureWorkMs;
 
     private static int Fail(Exception error)
     {
@@ -79,7 +80,7 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
-                catalog = _resources?.Stats,
+                catalog = _resources?.Stats, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
@@ -136,11 +137,12 @@ public static unsafe partial class LiveClient
             _resources = catalog;
             TexRegistry.SessionSource = catalog;
             MtrFeed.Attach(_log!);
-            InstalledPalettes.Load(catalog);
+            InstalledPalettes.Load();
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
             _areaStart = _vk!.Presents;
             _frames = 0;
+            _pendingDelta = _textureWorkMs = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(catalog, generation, width, height, transition);
             GrassField.HostBegin(_area.Scene, _log!);
@@ -193,6 +195,17 @@ public static unsafe partial class LiveClient
             RequireOwner();
             var area = _area;
             if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
+            if (!double.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool ready = TexRegistry.TexturesReady();
+            _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (!ready)
+            {
+                if (_frames > 0) _pendingDelta += delta;
+                return 2;
+            }
+            delta += _pendingDelta;
+            _pendingDelta = 0;
             var vk = _vk!;
             timing = _timing;
             timing?.Begin();
@@ -270,9 +283,10 @@ public static unsafe partial class LiveClient
             _resources?.Dispose();
             _resources = null;
             TexRegistry.ReleaseInstalled();
+            FrameSnapshot.ReleaseHostNoise();
             DbFeed.ModuleEdge(_log);
             Programs.State.SpliceStale = true;
-            TexRegistry.Drain();
+            TexRegistry.RetireCatalogTextures();
             // The extender's GameGate does not own this client. A live area
             // keeps its lightmap pages until the session actually retires it.
             LightmapBake.ReleaseIdle();

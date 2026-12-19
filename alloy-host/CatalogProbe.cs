@@ -14,8 +14,8 @@ public static unsafe partial class LiveClient
     {
         try
         {
-            if (_resources != null || _area != null)
-                throw new InvalidOperationException("An area already owns the resource catalog.");
+            if (_resources != null || _area != null || _vk != null)
+                throw new InvalidOperationException("The catalog check requires an idle headless client.");
             using var source = new SessionCatalog(read, raster);
             byte[]? model = source.Read("auditmdl", 2002);
             if (model == null || !model.AsSpan().SequenceEqual(new byte[] { 0, 1, 127, 128, 255 }))
@@ -31,7 +31,9 @@ public static unsafe partial class LiveClient
             TexRegistry.SessionSource = source;
             try
             {
-                MtrFeed.Attach(new ExtenderLog());
+                var log = new ExtenderLog();
+                TexRegistry.Attach(log);
+                MtrFeed.Attach(log);
                 MtrFeed.WarmOne("auditmat");
                 var material = MtrDef.Resolve("auditmat");
                 if (material?.Textures[0] != "auditrgb" || material.ShaderVs != "auditvs" ||
@@ -48,6 +50,7 @@ public static unsafe partial class LiveClient
                 }
                 if (source.MaterialRequests != 2)
                     throw new InvalidDataException($"Expected two material reads, got {source.MaterialRequests}.");
+                TexRegistry.CheckCatalogTextures();
             }
             finally
             {

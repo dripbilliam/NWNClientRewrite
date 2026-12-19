@@ -477,6 +477,12 @@ func _process(_delta: float) -> void:
 						"wind":options.grass_wind_scale, "parting":options.grass_character_parting}}
 				_fail("Missing, incomplete or mismatched DensePerf grass")
 				return
+			var streaming: Variant = current.get("streaming")
+			if not streaming is Dictionary or streaming.get("uploads", 0) < current.get("textures", 0) \
+					or streaming.get("uploads", 0) <= 0 or streaming.get("loadingTicks", -1) < 0 \
+					or streaming.get("failed", -1) != 0 or streaming.get("inFlight", -1) != 0 or streaming.get("receipts", -1) != 0:
+				_fail("CX texture queue did not finish cleanly • " + str(streaming))
+				return
 			var catalog: Variant = current.get("catalog")
 			if not catalog is Dictionary or catalog.get("models",0) <= 0 or catalog.get("bytes",0) <= 0 \
 					or catalog.get("plts",0) <= 0 or catalog.get("rasters",0) <= 0 or catalog.get("materialRequests",0) <= 0:

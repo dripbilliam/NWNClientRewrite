@@ -66,12 +66,12 @@ internal static unsafe class HostGlow
         Log(State) = AlloyRenderer._log;
         Off(State) = false;
         GobGlow.Begin(scene, default);
-        if (!Resident()) throw new InvalidOperationException("Alloy glow texture is unavailable.");
     }
 
     internal static void Advance(float delta)
     {
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
+        if (!Resident()) throw new InvalidOperationException("Alloy glow texture is unavailable.");
         Values[4] = delta;
         // StageGlowVk skips GobGlow.Begin entirely when there are no roots.
         Quads(State) = 0;

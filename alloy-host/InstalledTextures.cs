@@ -1,4 +1,3 @@
-using System.Text;
 using CX.Alloy.Mdl;
 using static CX.Alloy.TexLoadRead;
 
@@ -6,15 +5,17 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
-    internal static SessionCatalog? SessionSource { get; set; }
+    internal static IResourceSource? SessionSource { get; set; }
 
-    // Drain on the Vulkan thread before the first recipe fold. The active
-    // area owns the references and the catalog decides every resource winner.
-    private static readonly List<TexId> InstalledRefs = new();
+    // No CPU-side pixel cache. The active area retains CX references until
+    // its objects and passes relinquish their own references on retirement.
+    private static int _noProgressTicks;
+    private static bool _verifyInstalled;
+    private static int _loadingTicks;
     private static readonly Dictionary<string, TexId> InstalledNames = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<ModelDef> PreloadedModels = new();
-    internal static int InstalledCount => InstalledRefs.Count;
-    internal static int InstalledPlts => InstalledRefs.Count(id => KindOf(id) == TexKind.Plt);
+    internal static int InstalledCount => InstalledNames.Count;
+    internal static int InstalledPlts => InstalledNames.Values.Count(id => KindOf(id) == TexKind.Plt);
 
     internal static TexId LoadGrass(SessionCatalog resources, string name)
     {
@@ -31,13 +32,17 @@ internal static unsafe partial class TexRegistry
 
     internal static int LoadPreview(NWNAnalog.AlloyHost.InstalledScene scene)
     {
-        InstalledPalettes.Load(scene);
+        if (SessionSource != null) throw new InvalidOperationException("A catalog is already bound.");
+        SessionSource = scene;
+        InstalledPalettes.Load();
         int count = LoadInstalled(scene, scene.Model);
+        // The standalone single-model probe has no game loop.
+        while (!TexturesReady()) Thread.Sleep(1);
         _log?.Info(PltPalettes.Note());
         if (InstalledPlts == 0) return count;
         // Fixed dye indices are for the standalone preview only.
         InstalledPalettes.Apply(scene.ObjectId, [5, 11, 44, 46, 55, 56, 90, 91, 110, 111], false);
-        foreach (TexId id in InstalledRefs)
+        foreach (TexId id in InstalledNames.Values)
         {
             if (KindOf(id) != TexKind.Plt) continue;
             if (PltLayersOf(id) == 0) throw new InvalidDataException("Alloy did not decode any PLT layers.");
@@ -52,20 +57,25 @@ internal static unsafe partial class TexRegistry
         // a texture slot. Resolve the game's chosen diffuse override first.
         if (bitmap.Length != 0)
         {
-            if (!InstalledNames.ContainsKey(bitmap))
-                LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [bitmap] = true }, isPlt ? TexKind.Plt : TexKind.Auto);
-            if ((KindOf(InstalledNames[bitmap]) == TexKind.Plt) != isPlt)
-                throw new InvalidOperationException($"Resident texture kind disagrees with the selected material for {bitmap}.");
+            var kind = isPlt ? TexKind.Plt : TexKind.Plain;
+            if (!InstalledNames.TryGetValue(bitmap, out TexId id))
+            {
+                LoadNames(resources, new(StringComparer.OrdinalIgnoreCase) { [bitmap] = true }, kind);
+                id = InstalledNames[bitmap];
+            }
+            if (KindOf(id) != kind && KindOf(id) != TexKind.Auto)
+                throw new InvalidOperationException($"Texture kind disagrees with the selected material for {bitmap}.");
+            // Under queue pressure an Auto request may still await its offer.
+            if (KindOf(id) == TexKind.Auto && !_checkKind.TryAdd(id, kind) && _checkKind[id] != kind)
+                throw new InvalidDataException($"Conflicting pending material types for {bitmap}.");
         }
     }
 
     internal static int LoadInstalled(IResourceSource resources, ModelDef model)
     {
-        if (!PreloadedModels.Add(model)) return InstalledRefs.Count;
+        if (!PreloadedModels.Add(model)) return InstalledNames.Count;
         if (AlloyDevice.VulkanMade == null || VkTextures.Device(_log) == null)
             throw new InvalidOperationException(VkTextures.Absent(_log));
-        if (InFlight != 0)
-            throw new InvalidOperationException("Installed textures require a fresh, idle scene.");
 
         var names = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in model.Nodes)
@@ -91,56 +101,83 @@ internal static unsafe partial class TexRegistry
 
     private static int LoadNames(IResourceSource resources, Dictionary<string, bool> names, TexKind kind)
     {
-        try
+        if (!ReferenceEquals(resources, SessionSource))
+            throw new InvalidOperationException("Texture request from a different catalog.");
+        foreach (var (name, cuts) in names)
         {
-            var pending = new List<(string Name, TexId Id)>();
-            foreach (var (name, cuts) in names)
-            {
-                if (InstalledNames.ContainsKey(name)) continue;
-                TexId id = Alloc(name, kind, 0, out bool offer);
-                if (id.IsNull) throw new InvalidOperationException($"Cannot allocate Alloy texture {name}.");
-                InstalledRefs.Add(id);
-                InstalledNames.Add(name, id);
-                if (offer) UploadInstalled(resources, name.ToLowerInvariant(), id, cuts, kind);
-                pending.Add((name, id));
-            }
-            // Alloc can reuse an idle image whose old bindless handle retired
-            // on area exit. Alloy remints those handles at its Vulkan drain.
-            if (pending.Count > 0) Drain();
-            foreach (var (name, id) in pending)
-            {
-                if (!TryResident(id, out uint image, out ulong handle) || handle == 0 || !VkTextures.Resident(image))
-                    throw new InvalidOperationException($"Alloy texture {name} did not reach Vulkan.");
-                _log?.Info($"Installed texture {name} resident as image {image}.");
-            }
-            return InstalledRefs.Count;
+            if (InstalledNames.ContainsKey(name)) continue;
+            TexId id = Acquire(name, kind, cuts: cuts, priority: false);
+            InstalledNames.Add(name, id);
+            _verifyInstalled = true;
         }
-        catch { ReleaseInstalled(); throw; }
+        return InstalledNames.Count;
     }
+
+    private static readonly Dictionary<TexId, TexKind> _checkKind = new();
+
+    // Run on the owning thread before acquiring a swapchain image. A pending
+    // attempt returns to the normal game loop without claiming a present.
+    // Drain once per attempt, then file receipts before checking residency.
+    // Work already decoded between frames can draw immediately.
+    internal static bool TexturesReady()
+    {
+        int pending = InFlight;
+        long before = _uploads;
+        Drain();
+        Tick();
+        if (pending != 0 || before != _uploads) _verifyInstalled = true;
+        int remaining = InFlight;
+        if (remaining != 0 || FastInFlight != 0)
+        {
+            ++_loadingTicks;
+            // The game can be minimized for an arbitrary time between calls.
+            if (remaining != pending || before != _uploads) _noProgressTicks = 0;
+            else if (++_noProgressTicks > 1800)
+                throw new TimeoutException($"CX texture queue stalled with {remaining} jobs.");
+            return false;
+        }
+        _noProgressTicks = 0;
+        if (!_verifyInstalled) return true;
+        foreach (var (name, id) in InstalledNames)
+        {
+            if (!TryResident(id, out uint image, out ulong handle) || handle == 0 || !VkTextures.Resident(image))
+                throw new InvalidOperationException($"Alloy texture {name} did not reach Vulkan.");
+            if (_checkKind.TryGetValue(id, out var expected) && KindOf(id) != expected)
+                throw new InvalidDataException($"Unexpected texture kind for {name}.");
+        }
+        _checkKind.Clear();
+        _verifyInstalled = false;
+        return true;
+    }
+
+    internal static object StreamingStats => new
+    {
+        inFlight = InFlight, receipts = FastInFlight, loadingTicks = _loadingTicks,
+        uploads = _uploads - _initialUploads, failed = _failed - _initialFailed
+    };
+    private static long _initialUploads, _initialFailed;
 
     internal static void ReleaseInstalled()
     {
-        foreach (TexId id in InstalledRefs) Release(id);
-        InstalledRefs.Clear();
+        foreach (TexId id in InstalledNames.Values) Release(id);
         InstalledNames.Clear();
         PreloadedModels.Clear();
+        _checkKind.Clear();
+        _verifyInstalled = false;
+        _noProgressTicks = 0;
+        _loadingTicks = 0;
+        _initialUploads = _uploads;
+        _initialFailed = _failed;
+        SessionSource = null;
     }
 
-    private static void UploadInstalled(IResourceSource resources, string name, TexId id, bool cuts, TexKind kind)
+    // Called only by CX Offer. Read the winning encoded asset while the
+    // session owns its catalog. The job takes no callback onto cx-tex.
+    private static TexKind ReadCatalogTexture(Job job, bool isRaw)
     {
-        int i = id.Index;
-        string? txi = resources.Read(name, TextFontLoad.ResTxi) is byte[] text ? Encoding.ASCII.GetString(text) : null;
-        var job = new Job
-        {
-            Slot = i, Gen = id.Gen, Resref = name, Kind = TexKind.Plain, Cuts = cuts,
-            EnvMap = TxiNamesEnvMap(txi), BumpyShiny = TxiNamesBumpyShiny(txi)
-        };
-        TxiSampler(i, txi);
-        TxiMaterial(i, txi, job);
-        job.Clamp = _clamp[i];
-        job.Nearest = _nearest[i];
-        job.Mip = _mipmap[i];
-
+        var resources = SessionSource ?? throw new InvalidOperationException("No active texture catalog.");
+        string name = job.Resref;
+        TexKind kind = job.Kind;
         // The catalog ranks storage before format. Never probe a lower layer
         // when an unsupported or unreadable resource wins.
         ushort type = kind == TexKind.Plt ? PltResType : resources.RasterType(name);
@@ -148,43 +185,14 @@ internal static unsafe partial class TexRegistry
         if (type == 0) throw new FileNotFoundException($"Missing raster for {name}.");
         if (type is not (DdsResType or TgaResType or PltResType))
             throw new InvalidDataException($"CX cannot decode the winning texture {name}:{type}.");
-        // CX grid controllers use the original TGA when the asset supplies one.
-        byte[]? source = null;
-        if (type == DdsResType && TxiIsProcedural(job.Arturo, job.GridX, job.GridY))
-        {
-            source = resources.Read(name, TgaResType);
-            if (source != null) type = TgaResType;
-        }
-        byte[] raw = source ?? resources.Read(name, type)
+        // Only the original TGA can supply the grid or ripple controller.
+        if (type == DdsResType && isRaw) type = TgaResType;
+        byte[] raw = resources.Read(name, type)
             ?? throw new FileNotFoundException($"Missing texture {name}:{type}.");
-        if (type == PltResType)
-        {
-            if (!PltPalettes.Ready) throw new InvalidOperationException($"No installed palette for {name}.plt.");
-            job.Kind = TexKind.Plt;
-        }
-        // Decode needs the resource type, never a second filesystem read.
-        job.Loc = new TexLocation(KindBif, 0, name, 0, raw.Length, raw.Length, false, type);
-        lock (_lock)
-        {
-            _cuts[i] = cuts;
-            _kind[i] = job.Kind;
-            job.Revision = cxrs_tex_slot_revision(_tbl, i);
-            cxrs_tex_set_pend(_tbl, i, PendFlight);
-        }
-        try
-        {
-            Decode(job, raw);
-            Finish(job);
-            Landed arrival;
-            lock (_gate)
-            {
-                if (!_landed.TryPeek(out arrival) || arrival.Id != id || arrival.Revision != job.Revision)
-                    throw new InvalidOperationException($"Missing Alloy upload receipt for {name}.");
-                _landed.Dequeue();
-            }
-            FileArrival(arrival);
-            if (arrival.Why != null) throw new InvalidDataException($"Alloy refused {name}. {arrival.Why}");
-        }
-        finally { Recycle(job); }
+        if (type == PltResType && !PltPalettes.Ready)
+            throw new InvalidOperationException($"No installed palette for {name}.plt.");
+        job.CatalogType = type;
+        job.CatalogBytes = raw;
+        return type == PltResType ? TexKind.Plt : TexKind.Plain;
     }
 }

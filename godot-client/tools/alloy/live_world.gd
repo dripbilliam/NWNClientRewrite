@@ -420,9 +420,11 @@ func _process(delta: float) -> void:
 	var wind: Array = wind_source.parameters.wind
 	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
-	if not _accept(ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
 			focus.x, focus.y, focus.z, delta, int(world.controlled_id),
-			timing.now_ms, wind[0], wind[1], wind[2])): return
+			timing.now_ms, wind[0], wind[1], wind[2])
+	if result == "textures_pending": return
+	if not _accept(result): return
 	published_world_ms = timing.now_ms
 	if _profile:
 		publication_us = draw_start - publication_start

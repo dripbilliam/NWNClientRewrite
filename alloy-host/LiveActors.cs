@@ -215,10 +215,12 @@ internal sealed partial class LiveArea
 
     private static void RequireBitmap(TexId tex, string bitmap, bool isPlt, int p)
     {
-        if (tex.IsNull || !TexRegistry.TryResident(tex, out _, out ulong handle) || handle == 0 ||
+        // Verify the assignment here. TexRegistry checks the actual Vulkan
+        // handle and any unresolved kind before admitting the first draw.
+        if (tex.IsNull || TexRegistry.StateOf(tex) is not (TexState.Loading or TexState.Resident) ||
             !TexRegistry.ResrefOf(tex).Equals(bitmap, StringComparison.OrdinalIgnoreCase) ||
-            ((TexRegistry.KindOf(tex) == TexKind.Plt) != isPlt))
-            throw new InvalidDataException($"Alloy diffuse override {bitmap} is not resident on part {p}.");
+            (TexRegistry.KindOf(tex) != TexKind.Auto && (TexRegistry.KindOf(tex) == TexKind.Plt) != isPlt))
+            throw new InvalidDataException($"Wrong Alloy diffuse override {bitmap} on part {p}.");
     }
 
     private static void ApplyBitmap(DbId obj, string bitmap, bool isPlt)
