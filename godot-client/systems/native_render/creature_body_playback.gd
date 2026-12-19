@@ -257,7 +257,7 @@ func _run_alive() -> bool:
 	return not _closed and not failed and _storage != null
 
 func _can_change_runs() -> bool:
-	return _run_alive() and (not _advancing or _cue_depth > 0)
+	return not _gob.has("play_animation") and _run_alive() and (not _advancing or _cue_depth > 0)
 
 func _dispatch_cue(cue: Variant) -> bool:
 	if _cue_depth >= MAX_CUE_DEPTH:
@@ -285,26 +285,51 @@ func bind_play_animation(play_animation: Callable, admit: Callable = Callable())
 		if _look != null and is_same(run, _look.run): continue
 		play_animation.call(str(run.clip0.name), float(run.speed8), int(run.flagsC), float(run.time14))
 
+func release_gameplay_runs() -> void:
+	# The bound Gob has already accepted these slots. Drop only the local
+	# records, without another PlayAnimation request or lifecycle callback.
+	_gob.runsE0.clear()
+	_clear_run_state()
+
+# Disclosure ended, but this gameplay owner is still alive. Reopen its
+# actual last runs without advancing them or sending callbacks back to CX.
+func resume_gameplay_runs(slots: Array) -> bool:
+	if _gob.has("play_animation") or not _can_change_runs(): return false
+	for index in range(slots.size() - 1, -1, -1):
+		var row: Array = slots[index]
+		if not play(row[0], row[2], row[1], row[3]): return false
+	if not restore_run_times(_gob.runsE0, slots): return false
+	lifecycle_events.clear()
+	replacement_weapon_completions.clear()
+	_update_clock()
+	return true
+
+static func restore_run_times(runs: Array, slots: Array) -> bool:
+	if runs.size() != slots.size(): return false
+	for index in runs.size():
+		var run: Dictionary = runs[index]
+		var row: Array = slots[index]
+		if str(run.clip0.name).nocasecmp_to(row[0]) != 0 or run.flagsC != row[1]: return false
+		run.time14 = row[3]
+		run.weight18 = row[4]
+		run.transition1c = row[5]
+	return true
+
 func play(name: Variant, rate: float, flags: int, start: float = 0.0) -> bool:
+	var request := "" if name == null else str(name)
+	if _gob.has("play_animation"):
+		return _gob.play_animation.call(request, rate, flags, start)
 	if not _can_change_runs():
 		return _reject("Creature body playback cannot accept a run now.")
-	var bound := _gob.has("play_animation")
-	var request := "" if name == null else str(name)
-	# CX takes the request before any prepared gameplay clip is consulted.
-	# A local cue provider has no authority to reject or repeat the request.
-	if bound:
-		if not _gob.play_animation.call(request, rate, flags, start): return false
-	elif not is_finite(Runs.f(rate)) or not is_finite(Runs.f(start)) or (flags & ~RUN_FLAGS) != 0:
+	if not is_finite(Runs.f(rate)) or not is_finite(Runs.f(start)) or (flags & ~RUN_FLAGS) != 0:
 		return _reject("Creature body playback flags, rate or start are unsupported.")
 	var key := Runs.lower(request)
 	if key in ["", "null"]:
 		_clear_gameplay_runs()
 		return true
 	if key != "current" and (flags & 128) == 0 and not prepare_clip(key):
-		if bound: failure = ""
-		return bound
+		return false
 	if Runs.play(_gob, key, rate, flags, start, _providers) == 0:
-		if bound: return true
 		return _reject("Creature body run could not be admitted: " + key)
 	if not _run_alive():
 		return false
@@ -317,6 +342,8 @@ func play(name: Variant, rate: float, flags: int, start: float = 0.0) -> bool:
 	return true
 
 func play_overlay(name: String, rate: float, phase: float = 0.0) -> bool:
+	if _gob.has("play_animation"):
+		return _gob.play_animation.call(name, rate, OVERLAY_FLAGS, phase)
 	var key := Runs.lower(name)
 	if key in ["", "null", "current"]:
 		return _reject("Creature body overlay requires an authored clip name.")
@@ -336,13 +363,14 @@ func play_overlay(name: String, rate: float, phase: float = 0.0) -> bool:
 # A missing named run is a normal no-op. A reserved selector or unavailable
 # receiver reports a failure without reaching the clear-all path.
 func end_named_run(name: String) -> bool:
+	if _gob.has("play_animation"):
+		return _gob.play_animation.call(name, 1.0, 128, 0.0)
 	if not _can_change_runs():
 		return _reject("Creature body playback cannot end a run now.")
 	var key := Runs.lower(name)
 	if key in ["", "null", "current"]:
 		return _reject("Creature body end requires an authored clip name.")
 	failure = ""
-	if _gob.has("play_animation") and not _gob.play_animation.call(name, 1.0, 128, 0.0): return false
 	# The explicit Parts caller publishes this Done in member order.
 	_ending_named_run = true
 	var removed := Runs.play(_gob, key, 1.0, 128, 0.0, _providers)
@@ -404,7 +432,7 @@ func _control_look() -> void:
 		_update_clock()
 
 func advance(delta: float) -> void:
-	if _closed or failed or not active or _advancing or delta < 0.0:
+	if _gob.has("play_animation") or _closed or failed or not active or _advancing or delta < 0.0:
 		return
 	var step := Runs.f(delta)
 	if not is_finite(step):
@@ -485,13 +513,18 @@ func _advance_steady_loop(step: float) -> bool:
 	return true
 
 func cancel() -> void:
+	if _gob.has("play_animation"):
+		_gob.play_animation.call("", 1.0, 0, 0.0)
+		return
 	if _closed or _storage == null or (_advancing and _cue_depth == 0):
 		return
-	if _gob.has("play_animation") and not _gob.play_animation.call("", 1.0, 0, 0.0): return
 	_clear_gameplay_runs()
 
 func _clear_gameplay_runs() -> void:
 	Runs.play(_gob, null, 1.0, 0, 0.0, _providers)
+	_clear_run_state()
+
+func _clear_run_state() -> void:
 	_look = null
 	events.clear()
 	if _cue_depth == 0:

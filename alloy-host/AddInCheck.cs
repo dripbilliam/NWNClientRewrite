@@ -38,7 +38,11 @@ public static unsafe partial class LiveClient
             nint token = DbAnim.GetAnimation(obj, name, out float time, out float length);
             string detail = $"Object {id} model {index}, '{name}': run={token != 0}, time={time}, length={length}";
             if (playing == 1 && name == "plparrys")
-                _log!.Info($"Add-in callback owner={id}/{index}, facade={SceneDb.ObjFacade[obj.Index] != 0}. {DbAnim.EventPeriod()}");
+            {
+                if (SceneDb.ObjFacade[obj.Index] == 0 || area.ActorEventOwners == 0 || area.ActorEventDeliveries == 0)
+                    throw new InvalidOperationException("Active CX add-in did not reach an actor listener.");
+                _log!.Info($"Add-in callback owner={id}/{index}, listeners={area.ActorEventOwners}, delivered={area.ActorEventDeliveries}. {DbAnim.EventPeriod()}");
+            }
             if (playing == -1)
             {
                 if (token != 0 || time != -1f || length != -1f)

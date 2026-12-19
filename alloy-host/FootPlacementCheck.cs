@@ -45,7 +45,7 @@ internal sealed partial class LiveArea
         }
         Require(actor.Posed && actor.Pieces.SequenceEqual(_poseHandles) && ActorCount == 1 &&
             source.Player == root && PoseOwners == _poseHandles.Length &&
-            _poseHandles.All(o => SceneDb.ObjFacade[o.Index] == 0 && source.TryActor(o, out var a) &&
+            _poseHandles.All(o => SceneDb.ObjFacade[o.Index] != 0 && CX.Alloy.Seam.Facade.ObjectId(SceneDb.ObjFacade[o.Index]) == o && source.TryActor(o, out var a) &&
                 a.Owner == root && PoseService.StandaloneObject((nint)o.Value) == o), "changed owner or facade");
         for (int i = 0; !TexRegistry.TexturesReady(); ++i)
         {

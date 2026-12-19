@@ -61,11 +61,12 @@ internal sealed partial class LiveArea
         StepScene(scene, delta);
     }
 
-    private static unsafe void StepScene(nint scene, float delta) =>
+    private unsafe void StepScene(nint scene, float delta)
+    {
         ((delegate* unmanaged<nint, float, void>)SceneSlots.Table[5])(scene, delta);
+        CheckActorEvents();
+    }
 
-    // Isolated content checks can supply a clock before requesting a view.
-    // They still run the scene's animation walk, including its attached camera.
     internal void Animate(float dt)
     {
         if (!float.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));

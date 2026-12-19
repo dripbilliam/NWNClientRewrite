@@ -11,6 +11,8 @@ const Orientation=preload("res://systems/native_data/projectile_orientation.gd")
 const Parts=preload("res://systems/native_data/model_random_part.gd")
 const Query=preload("res://systems/native_data/visual_definition.gd")
 const SceneQuery=preload("res://systems/native_render/projectile_scene.gd")
+const ActorInstance=preload("res://systems/native_render/actor_instance.gd")
+const ModelRigs=preload("res://systems/model_rigs.gd")
 var manager
 var table: Dictionary={}
 var spell_table_revision:=0
@@ -171,6 +173,13 @@ func object_view(id: int) -> Variant:
 func model_view(object: Dictionary,_part: int=255,_flags: int=1) -> Variant:
 	return object.model if object.has("model") else manager.host(int(object.id),int(object.get("privateToken",0)))
 func node_pose(model: Node3D,name: String,point: Array,q: Array) -> int:
+	if model is ActorInstance and model.rigs is ModelRigs and model.rigs.alloy_actor_bound(model.object_id):
+		if model.retired: return 0
+		var pose: Array = model.rigs.alloy_actor_part_pose(model.object_id, 0, name)
+		if pose.is_empty(): return 0
+		point.assign(pose.slice(0, 3))
+		q.assign(pose.slice(3))
+		return 1
 	var node: Node3D=null
 	if model.has_method("physical_part"): node=model.physical_part(name)
 	elif model.has_method("node_for"): node=model.node_for(0,name)

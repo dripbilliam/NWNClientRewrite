@@ -1,0 +1,172 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy.Db;
+using CX.Alloy.Seam;
+using CX.Services.Anim;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int BindActorEvents(int generation, long id, long serial, nint receiver)
+    {
+        try
+        {
+            CurrentArea(generation, id).BindActorEvents((uint)id, serial, receiver,
+                (nint)(delegate* unmanaged<nint, nint, nint, void>)&ActorEvent);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int UnbindActorEvents(int generation, long id, long serial)
+    {
+        try { CurrentArea(generation, id).UnbindActorEvents((uint)id, serial); return 0; }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    // CX may pass event-specific data instead of the listener's user data.
+    // The live Gob itself is the identity. Never unwind across its vtable.
+    [UnmanagedCallersOnly]
+    private static void ActorEvent(nint self, nint name, nint data)
+    {
+        var area = _area;
+        if (area == null) return;
+        try { area.DeliverActorEvent(self, name); }
+        catch (Exception error) { area.EventFailure ??= error; }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int ActorPartPose(int generation, long id, int index, byte* name, float* pose)
+    {
+        try
+        {
+            if (name == null || pose == null) throw new ArgumentException("Missing part pose arguments.");
+            DbId owner = CurrentArea(generation, id).AnimationOwner((uint)id, index);
+            int part = ObjectSlots.PartByName(owner, name);
+            if (part < 0) return 2;
+            DbAnim.PartGetWorld(part, out var position, out var rotation);
+            pose[0] = position.X;
+            pose[1] = position.Y;
+            pose[2] = position.Z;
+            pose[3] = rotation.W;
+            pose[4] = rotation.X;
+            pose[5] = rotation.Y;
+            pose[6] = rotation.Z;
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    // Read only at withdrawal. An undisclosed gameplay owner resumes from
+    // the actual CX queue, without having to advance another copy in parallel.
+    [UnmanagedCallersOnly]
+    public static int ActorRuns(int generation, long id, int index, nint receive, nint context)
+    {
+        try
+        {
+            if (receive == 0) throw new ArgumentNullException(nameof(receive));
+            var owner = CurrentArea(generation, id).AnimationOwner((uint)id, index);
+            var write = (delegate* unmanaged<nint, byte*, int, float, float, float, float, int>)receive;
+            int count = DbAnim.RunCount(owner);
+            for (int i = 0; i < count; ++i)
+            {
+                var run = new RunRef(DbAnim.RunSlot(owner, i));
+                if (run.IsNull || run.Clip == null)
+                    throw new InvalidDataException($"Missing CX run for {id}/{index} slot {i}.");
+                fixed (byte* name = Encoding.UTF8.GetBytes(run.Clip.Name + "\0"))
+                    if (write(context, name, (int)run.Flags, run.Rate, run.Time, run.Blend, run.BlendTime) != 1)
+                        throw new InvalidDataException($"Could not return CX run for {id}/{index} slot {i}.");
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    private readonly record struct Listener(uint Id, int Model, long Serial, nint Receiver, nint Handle);
+    private readonly Dictionary<DbId, Listener> _listeners = new();
+    internal int ActorEventOwners => _listeners.Count;
+    internal long ActorEventDeliveries { get; private set; }
+    internal Exception? EventFailure;
+
+    private static unsafe nint GobSlot(nint shell, int slot)
+    {
+        int logical = SeamVtables.Logical(SeamTable.Gob, slot);
+        int physical = SeamVtables.Order(SeamTable.Gob).IndexOf((short)logical);
+        if (logical < 0 || physical < 0 || shell == 0 || (*(nint**)shell)[physical] == 0)
+            throw new InvalidOperationException($"Missing CX Gob callback slot {slot}.");
+        return (*(nint**)shell)[physical];
+    }
+
+    internal unsafe void BindActorEvents(uint id, long serial, nint receiver, nint handler)
+    {
+        Body body = BodyOf(id);
+        if (!body.Posed || serial <= 0 || receiver == 0 || _listeners.ContainsKey(body.Root))
+            throw new InvalidOperationException($"Invalid or duplicate actor event owner {id}.");
+        _listeners.EnsureCapacity(_listeners.Count + body.Pieces.Count);
+        try
+        {
+            for (int i = 0; i < body.Pieces.Count; ++i)
+            {
+                DbId obj = body.Pieces[i];
+                nint shell = Facade.ObjectShell(obj);
+                if (shell == 0 || Facade.ObjectId(shell) != obj)
+                    throw new InvalidOperationException($"Missing CX actor object {id}/{i}.");
+                var register = (delegate* unmanaged<nint, nint, nint, nint, nint>)GobSlot(shell, 11);
+                nint handle = register(shell, handler, 0, 0);
+                if (handle == 0) throw new InvalidOperationException($"CX refused listener for {id}/{i}.");
+                _listeners.Add(obj, new(id, i, serial, receiver, handle));
+            }
+        }
+        catch
+        {
+            StopActorEvents(body);
+            throw;
+        }
+    }
+
+    internal void UnbindActorEvents(uint id, long serial)
+    {
+        var body = BodyOf(id);
+        if (!_listeners.TryGetValue(body.Root, out var owner) || owner.Serial != serial)
+            throw new InvalidOperationException($"Stale actor event owner {id}.");
+        StopActorEvents(body);
+    }
+
+    private unsafe void StopActorEvents(Body body)
+    {
+        foreach (DbId obj in body.Pieces)
+        {
+            if (!_listeners.Remove(obj, out var listener)) continue;
+            nint shell = Facade.ObjectShell(obj);
+            var release = (delegate* unmanaged<nint, nint, void>)GobSlot(shell, 83);
+            release(shell, listener.Handle);
+        }
+    }
+
+    internal unsafe void DeliverActorEvent(nint shell, nint name)
+    {
+        DbId obj = Facade.ObjectId(shell);
+        if (EventFailure != null || !_listeners.TryGetValue(obj, out var listener) ||
+            !_actors.TryGetValue(listener.Id, out var body) || body.AdmissionOpen ||
+            body.Pieces[listener.Model] != obj || Facade.ObjectShell(obj) != shell) return;
+        var send = (delegate* unmanaged<long, long, long, int, byte*, int>)listener.Receiver;
+        var key = Encoding.Latin1.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)name));
+        fixed (byte* text = Encoding.UTF8.GetBytes(key + "\0"))
+            if (send(Generation, listener.Id, listener.Serial, listener.Model, text) != 1)
+                throw new InvalidOperationException($"Actor {listener.Id}/{listener.Model} rejected CX event '{key}'.");
+        ++ActorEventDeliveries;
+    }
+
+    private void CheckActorEvents()
+    {
+        if (EventFailure is not { } error) return;
+        EventFailure = null;
+        throw new InvalidOperationException("CX gameplay callback failed.", error);
+    }
+}

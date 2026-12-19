@@ -115,6 +115,8 @@ public static unsafe partial class LiveClient
                 poseOwners = area?.PoseOwners ?? 0, poseArmed = RustHost.AnimPoseArmed(),
                 plt = textures.Plts, actorMoves = area?.ActorMoves ?? 0,
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
+                actorEventOwners = area?.ActorEventOwners ?? 0, actorEventDeliveries = area?.ActorEventDeliveries ?? 0,
+                cxCallbacks = CX.Alloy.Seam.CallbackList.Alive,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
                 grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, glow = HostGlow.Stats,
                 bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,

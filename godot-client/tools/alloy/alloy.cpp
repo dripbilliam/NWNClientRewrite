@@ -15,6 +15,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -26,6 +27,8 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
+using ActorEventFn = int (*)(int64_t, int64_t, int64_t, int, const char*);
+using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
  int (*start_offscreen_check)(int);
@@ -91,6 +94,10 @@ struct Client {
  int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
  int (*seal_actor)(int, int64_t);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
+ int (*bind_actor_events)(int, int64_t, int64_t, ActorEventFn);
+ int (*unbind_actor_events)(int, int64_t, int64_t);
+ int (*actor_runs)(int, int64_t, int, RunFn, void*);
+ int (*actor_part_pose)(int, int64_t, int, const char*, float*);
  int (*get_animation)(int, int64_t, int, const char*, float*);
  int (*load_add_in_animations)(int, int64_t, int, const char*);
  int (*remove_add_in_animations)(int, int64_t, int);
@@ -230,6 +237,10 @@ void bind_client() {
  bind("SeedActorRun", api.seed_actor_run);
  bind("SealActor", api.seal_actor);
  bind("AdvanceWorldScene", api.advance_world_scene);
+ bind("BindActorEvents", api.bind_actor_events);
+ bind("UnbindActorEvents", api.unbind_actor_events);
+ bind("ActorRuns", api.actor_runs);
+ bind("ActorPartPose", api.actor_part_pose);
  bind("GetAnimation", api.get_animation);
  bind("LoadAddInAnimations", api.load_add_in_animations);
  bind("RemoveAddInAnimations", api.remove_add_in_animations);
@@ -275,6 +286,7 @@ GDExtensionInterfaceStringToUtf8Chars utf8;
 GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
 GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3;
 GDExtensionInterfaceVariantNewCopy copy_variant;
+GDExtensionInterfaceVariantConstruct construct_variant;
 GDExtensionInterfaceVariantDestroy destroy_variant;
 GDExtensionInterfaceVariantCall variant_call;
 GDExtensionInterfaceVariantBooleanize booleanize;
@@ -324,6 +336,11 @@ struct Variant {
  explicit Variant(int64_t value) { from_int(data, &value); }
  explicit Variant(double value) { from_double(data, &value); }
  explicit Variant(float* xyz) { from_vector3(data, xyz); }
+ explicit Variant(GDExtensionVariantType kind) {
+  GDExtensionCallError err{};
+  construct_variant(kind, data, nullptr, 0, &err);
+  if (err.error != GDEXTENSION_CALL_OK) throw std::runtime_error("Cannot construct Alloy result array");
+ }
  Variant(const Variant& array, int index) {
   GDExtensionBool valid{}, oob{};
   get_indexed(array.data, index, data, &valid, &oob);
@@ -337,11 +354,15 @@ struct Variant {
   variant_call(owner.data, Name(method).data, args, count, data, &err);
   if (err.error != GDEXTENSION_CALL_OK) {
    destroy_variant(data);
-   throw std::runtime_error(std::string("Alloy catalog call failed: ") + method);
+   throw std::runtime_error(std::string("Alloy Variant call failed: ") + method);
   }
  }
  ~Variant() { destroy_variant(data); }
  Variant(const Variant&) = delete;
+ void append(const Variant& item) {
+  GDExtensionConstVariantPtr args[] = {item.data};
+  Variant(*this, "append", args, 1);
+ }
  int64_t integer() {
   if (type_of(data) != GDEXTENSION_VARIANT_TYPE_INT)
    throw std::runtime_error("Expected an integer from the Alloy catalog");
@@ -351,6 +372,20 @@ struct Variant {
  }
 };
 std::optional<Variant> catalog;
+
+// A Node Variant does not keep a freed Node alive. Check the instance ID
+// before calling, even if the gameplay rig disappeared without unbinding.
+struct ActorEvents {
+ int generation;
+ int64_t serial;
+ Variant rig;
+ ActorEvents(int gen, int64_t binding, GDExtensionConstVariantPtr owner)
+     : generation(gen), serial(binding), rig(owner) {}
+ bool live() {
+  return object_from_id(object_id(rig.data)) && !booleanize(Variant(rig, "is_queued_for_deletion", nullptr, 0).data);
+ }
+};
+std::unordered_map<int64_t, ActorEvents> actor_events;
 
 struct PackedBytes {
  alignas(8) uint8_t data[16];
@@ -438,8 +473,10 @@ bool reap_reads(bool all) noexcept {
 struct Invocation;
 Invocation* active = nullptr;
 struct Invocation {
+ Invocation* outer = active;
  bool drop_catalog = false;
  bool reading = false;
+ bool calling_rig = false;
  std::string failure;
  // A read lends a packed array until the next read or end of this call.
  // The managed owner copies the original payload immediately.
@@ -447,8 +484,11 @@ struct Invocation {
  Invocation() { active = this; }
  ~Invocation() {
   bytes.reset();
-  if (drop_catalog && reap_reads(true)) catalog.reset();
-  active = nullptr;
+  if (drop_catalog) {
+   actor_events.clear();
+   if (reap_reads(true)) catalog.reset();
+  }
+  active = outer;
  }
  Invocation(const Invocation&) = delete;
  void bind(GDExtensionConstVariantPtr source) {
@@ -460,6 +500,39 @@ struct Invocation {
   catalog.emplace(source);
  }
 };
+
+int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const char* name) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || active->reading || active->calling_rig || !name) return 0;
+ try {
+  auto it = actor_events.find(id);
+  if (it == actor_events.end() || it->second.generation != generation ||
+      it->second.serial != serial || !it->second.live()) return 0;
+  Variant gen(generation), object(id), binding(serial), index(static_cast<int64_t>(model)), event(name);
+  GDExtensionConstVariantPtr args[] = {gen.data, object.data, binding.data, index.data, event.data};
+  struct CallbackScope {
+   Invocation& invocation;
+   explicit CallbackScope(Invocation& current) : invocation(current) { invocation.calling_rig = true; }
+   ~CallbackScope() { invocation.calling_rig = false; }
+  } scope(*active);
+  Variant accepted(it->second.rig, "alloy_animation_event", args, 5);
+  return type_of(accepted.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(accepted.data) ? 1 : 0;
+ } catch (...) { return 0; }
+}
+
+// The managed owner walks its own queue synchronously. Copy each native
+// tuple in that order while the clip pointer is valid.
+int actor_run(void* context, const char* clip, int flags, float rate, float time,
+              float blend, float blend_time) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || !context || !clip) return 0;
+ try {
+  Variant row(GDEXTENSION_VARIANT_TYPE_ARRAY);
+  row.append(Variant(clip));
+  row.append(Variant(static_cast<int64_t>(flags)));
+  for (float value : {rate, time, blend, blend_time}) row.append(Variant(static_cast<double>(value)));
+  static_cast<Variant*>(context)->append(row);
+  return 1;
+ } catch (...) { return 0; }
+}
 
 template<class R = int, class F> R with_catalog(const char* name, F fn) noexcept {
  if (GetCurrentThreadId() != owner_thread || !active || !catalog || active->reading ||
@@ -522,6 +595,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -599,6 +673,10 @@ Method methods[] = {
  {Op::SeedActorRun, "seed_actor_run", "iuiisfifff", {"generation", "id", "model", "queue_index", "clip", "speed", "flags", "time", "weight", "transition"}},
  {Op::SealActor, "seal_actor", "iu", {"generation", "id"}},
  {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
+ {Op::BindActorEvents, "bind_actor_events", "iuol", {"generation", "id", "rig", "binding_serial"}},
+ {Op::UnbindActorEvents, "unbind_actor_events", "iul", {"generation", "id", "binding_serial"}},
+ {Op::ActorPartPose, "actor_part_pose", "iuis", {"generation", "id", "model_index", "part"}},
+ {Op::ActorRuns, "actor_runs", "iui", {"generation", "id", "model_index"}},
  {Op::GetAnimation, "get_animation", "iuisa", {"generation", "id", "index", "clip", "times"}},
  {Op::LoadAddInAnimations, "load_add_in_animations", "iuis", {"generation", "id", "index", "resref"}},
  {Op::RemoveAddInAnimations, "remove_add_in_animations", "iui", {"generation", "id", "index"}},
@@ -633,11 +711,14 @@ GDExtensionVariantType type(char code) {
         code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
 }
 
-std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count) {
+std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args, GDExtensionInt count,
+                   std::optional<Variant>& result) {
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
- if (active) return "Alloy calls cannot reenter the managed host";
+ if (active && (!active->calling_rig || (method.op != Op::RequestAnimation &&
+     method.op != Op::PlayAnimation && method.op != Op::GetAnimation && method.op != Op::ActorPartPose)))
+  return "Alloy calls cannot reenter the managed host";
  Invocation invocation;
- if (!reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
+ if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
   return "Godot could not finish the Alloy resource tasks";
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
@@ -846,6 +927,41 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                               integers[6], numbers[7], numbers[8], numbers[9]); break;
   case Op::SealActor: rc = client.seal_actor(integers[0], id); break;
   case Op::AdvanceWorldScene: rc = client.advance_world_scene(integers[0], numbers[1], signed64, integers[3], numbers[4], numbers[5], numbers[6]); break;
+  case Op::BindActorEvents: {
+   if (!object_from_id(object_id(args[2]))) return "Invalid Alloy animation rig";
+   Variant rig(args[2]), method_name("alloy_animation_event");
+   GDExtensionConstVariantPtr query[] = {method_name.data};
+   if (booleanize(Variant(rig, "is_queued_for_deletion", nullptr, 0).data) ||
+       !booleanize(Variant(rig, "has_method", query, 1).data))
+    return "Expected a live Alloy animation event receiver";
+   auto [it, inserted] = actor_events.try_emplace(id, integers[0], signed64, args[2]);
+   if (!inserted) return "Duplicate Alloy animation event binding";
+   rc = client.bind_actor_events(integers[0], id, signed64, actor_event);
+   if (rc || !invocation.failure.empty()) actor_events.erase(it);
+   break;
+  }
+  case Op::UnbindActorEvents: {
+   auto it = actor_events.find(id);
+   if (it == actor_events.end() || it->second.generation != integers[0] || it->second.serial != signed64)
+    return "Stale Alloy animation event binding";
+   rc = client.unbind_actor_events(integers[0], id, signed64);
+   if (!rc) actor_events.erase(it);
+   break;
+  }
+  case Op::ActorPartPose: {
+   float pose[7]{};
+   rc = client.actor_part_pose(integers[0], id, integers[2], text[0].c_str(), pose);
+   if (rc == 0 || rc == 2) {
+    result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+    if (!rc) for (float component : pose) result->append(Variant(static_cast<double>(component)));
+    rc = 0;
+   }
+   break;
+  }
+  case Op::ActorRuns:
+   result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
+   rc = client.actor_runs(integers[0], id, integers[2], actor_run, &*result);
+   break;
   case Op::GetAnimation: {
    Variant output(args[4]);
    if (Variant(output, "size", nullptr, 0).integer() != 2 ||
@@ -982,6 +1098,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::Stats: return output(client.stats);
   default: return "Unknown Alloy entry";
  }
+ if (!rc && (method.op == Op::Remove || method.op == Op::RemoveActor)) actor_events.erase(id);
  if (invocation.drop_catalog && !reap_reads(true)) return "Godot could not finish the Alloy resource tasks";
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
@@ -1003,8 +1120,10 @@ void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVar
           GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
  error->error = GDEXTENSION_CALL_OK;
  try {
-  auto message = invoke(*static_cast<Method*>(userdata), args, count);
-  from_string(result, Text(message.c_str()).data);
+  std::optional<Variant> value;
+  auto message = invoke(*static_cast<Method*>(userdata), args, count, value);
+  if (value && message.empty()) copy_variant(result, value->data);
+  else from_string(result, Text(message.c_str()).data);
  } catch (const std::exception& ex) {
   from_string(result, Text(ex.what()).data);
  }
@@ -1051,6 +1170,10 @@ void initialize(void*, GDExtensionInitializationLevel level) {
   }
   binding.arguments_info = args;
   binding.arguments_metadata = metadata;
+  if (method.op == Op::ActorRuns || method.op == Op::ActorPartPose) {
+   result.type = GDEXTENSION_VARIANT_TYPE_NIL;
+   result.usage |= 131072; // PROPERTY_USAGE_NIL_IS_VARIANT: Array or diagnostic String.
+  }
   register_method(library, owner.data, &binding);
   for (uint32_t i = 0; i < binding.argument_count; ++i)
    destructor(GDEXTENSION_VARIANT_TYPE_STRING_NAME)(names[i]);
@@ -1061,6 +1184,7 @@ void deinitialize(void*, GDExtensionInitializationLevel level) {
  if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
  if (!reap_reads(true)) return;
  if (started && GetCurrentThreadId() == owner_thread) client.shutdown();
+ actor_events.clear();
  catalog.reset();
  started = false;
  unregister_class(library, Name("NwnAlloy").data);
@@ -1078,6 +1202,7 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(unregister_class, "classdb_unregister_extension_class");
  LOAD(type_of, "variant_get_type");
  LOAD(copy_variant, "variant_new_copy");
+ LOAD(construct_variant, "variant_construct");
  LOAD(destroy_variant, "variant_destroy");
  LOAD(variant_call, "variant_call");
  LOAD(booleanize, "variant_booleanize");

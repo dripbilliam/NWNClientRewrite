@@ -120,6 +120,16 @@ public static unsafe partial class EngineLayout
 
         // SceneFns writes the name and fog on construction. SceneShell and
         // Facade use the list words through retirement, even for an empty area.
+        record = "CallBack";
+        SeamCallBackSizeof = Value("seamSizeof");
+        if (SeamCallBackSizeof != 0x30) throw new InvalidDataException("Unexpected CX callback size.");
+        occupied = new bool[SeamCallBackSizeof];
+        SeamCallBackName = Member("seamName", 0x20);
+        SeamCallBackFn = Member("seamFn", sizeof(nint));
+        SeamCallBackData = Member("seamData", sizeof(nint));
+        if (SeamCallBackName != 0 || SeamCallBackFn != 0x20 || SeamCallBackData != 0x28)
+            throw new InvalidDataException("Unexpected CX callback fields.");
+
         record = "Scene";
         SeamSceneSizeof = Value("seamSizeof");
         if (SeamSceneSizeof != 0x518)

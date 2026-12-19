@@ -108,7 +108,7 @@ internal sealed partial class LiveArea
     private Body BodyOf(uint id) => _actors.TryGetValue(id, out var body)
         ? body : throw new InvalidDataException($"Missing Alloy actor {id}.");
 
-    internal void Piece(uint id, string model, string anchor, float scale, bool follow,
+    internal unsafe void Piece(uint id, string model, string anchor, float scale, bool follow,
                         string bitmap, bool isPlt, string envmap, int parentIndex, bool graft)
     {
         Body body = BodyOf(id);
@@ -140,11 +140,17 @@ internal sealed partial class LiveArea
             if (graft) RequireChildSlot(root);
         }
         body.Pieces.EnsureCapacity(body.Pieces.Count + 1);
-        DbId obj = AllocateModelObject(model);
+        nint shell;
+        byte[] key = System.Text.Encoding.UTF8.GetBytes(model + "\0");
+        fixed (byte* name = key) shell = LiveClient.NewAurObject((nint)name, 0, 0);
+        if (shell == 0) throw new InvalidDataException($"Alloy refused {model}.mdl.");
+        DbId obj = Facade.ObjectId(shell);
+        if (!SceneDb.Objects.Valid(obj)) throw new InvalidDataException($"Invalid CX object for {model}.mdl.");
         try
         {
             int o = obj.Index;
-            var def = SceneDb.ObjModel[o]!;
+            if (SceneDb.ObjModel[o] is not { } def || SceneDb.ObjPartCount[o] == 0)
+                throw new InvalidDataException($"Incomplete CX object for {model}.mdl.");
             // Resolve a .lod's primary before testing the physical graft.
             foreach (var previous in body.Pieces)
                 if (SceneDb.ObjAttachPart[previous.Index] == at &&
@@ -153,17 +159,13 @@ internal sealed partial class LiveArea
             // A loose item is an ordinary model Gob, including its B/M/T attachments.
             // Only a creature and its worn equipment carry the character markers.
             SceneDb.ObjFlags[o] = body.IsItem ? ObjFlag.None : ObjFlag.Creature;
-            SceneDb.ObjSeamFlags[o] = (uint)(SeamFlag.Shadows | SeamFlag.InView | SeamFlag.Animate |
-                SeamFlag.PropagateHighlight | (body.IsItem ? SeamFlag.None : SeamFlag.Character));
-            SceneDb.ObjPos[o] = Vector3.Zero;
-            SceneDb.ObjRot[o] = Quaternion.Identity;
-            SceneDb.ObjScale[o] = scale;
-            DbScene.JoinNew(Scene, obj);
-            BuildObjectTree(obj);
-            if (!root.IsNull)
+            if (!body.IsItem) ObjectSlots.Flag(obj, SeamFlag.Character, true);
+            if (ObjectSlots.ApplyScale(obj, shell, scale, 0) == 0)
+                throw new InvalidDataException($"CX refused scale for {model}.mdl.");
+            if (root.IsNull) ObjectSlots.JoinScene(obj, shell, Scene, RequireSceneFacade());
+            else
             {
-                SceneDb.SetAttachTo(o, parent);
-                SceneDb.SetAttachPart(o, at);
+                ObjectSlots.AttachAt(obj, shell, parent, at, ObjectSlots.Mode(0));
                 if (graft) ObjectSlots.Flag(obj, SeamFlag.Composed, true);
                 PltColors.Inherit(obj, root);
                 ObjectTex.InheritEnvMap(obj, root);
@@ -320,14 +322,14 @@ internal sealed partial class LiveArea
         bool resized = SceneDb.ObjScale[i] != scale;
         if (resized)
         {
-            if (ObjectSlots.ApplyScale(root, 0, scale, 0) == 0)
+            if (ObjectSlots.ApplyScale(root, Facade.ObjectShell(root), scale, 0) == 0)
                 throw new InvalidOperationException("Alloy rejected the actor's root scale.");
             // Independent attachments inherit only the ancestor visual channel.
             DbAnim.SetVisualScale(root, visualScale, 0);
         }
         Vector4 tint = SceneDb.ObjTint[i];
         if (tint.W != opacity)
-            ObjectSlots.Shift(root, 0, 0, new Vector3(tint.X, tint.Y, tint.Z), opacity, false, false, 0);
+            ObjectSlots.Shift(root, Facade.ObjectShell(root), 0, new Vector3(tint.X, tint.Y, tint.Z), opacity, false, false, 0);
         return resized;
     }
 
@@ -349,7 +351,7 @@ internal sealed partial class LiveArea
             {
                 if (piece == root || DbAnim.Grafted(piece.Index)) continue;
                 var tint = SceneDb.ObjTint[piece.Index];
-                ObjectSlots.Shift(piece, 0, 0, new(tint.X, tint.Y, tint.Z), opacity, false, false, 0);
+                ObjectSlots.Shift(piece, Facade.ObjectShell(piece), 0, new(tint.X, tint.Y, tint.Z), opacity, false, false, 0);
             }
         }
         if (body.Posed && !resized && SceneDb.ObjPos[i] == position && SceneDb.ObjRot[i] == rotation) return;
@@ -359,9 +361,7 @@ internal sealed partial class LiveArea
             DbAnim.TreeChanged(root);
         }
         else if (!body.IsItem) ++ActorMoves;
-        SceneDb.ObjPos[i] = position;
-        SceneDb.ObjRot[i] = rotation;
-        SceneDb.Touch(root, Dirty.Xform);
+        Facade.SetXform(root, Facade.ObjectShell(root), position, rotation);
         DbAnim.ComposeFor(root);
         if (!body.Posed)
             foreach (var obj in body.Pieces)
@@ -428,7 +428,9 @@ internal sealed partial class LiveArea
             (index == body.AdmissionModel && (!body.CollectingRuns || !initialRun)) ||
             (index != body.AdmissionModel && body.NextSeed >= 0)))
             throw new InvalidDataException($"Invalid initial playback order for actor {id} model {index}.");
-        if (!RequestAnimation(obj, clip, speed, flags, start)) return false;
+        bool played = RequestAnimation(obj, clip, speed, flags, start);
+        CheckActorEvents();
+        if (!played) return false;
         if (body.AdmissionOpen)
         {
             body.AdmissionModel = index;
@@ -515,6 +517,7 @@ internal sealed partial class LiveArea
 
     private void FreeBody(Body body)
     {
+        StopActorEvents(body);
         if (!body.Root.IsNull) ClearViewLights(body.Root);
         if (!body.IsItem) RetirePoseOwner(body);
         // ObjectRetired clears the source slot. Drop its CX reference while

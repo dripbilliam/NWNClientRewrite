@@ -56,7 +56,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
@@ -228,13 +228,14 @@ func _unplace(id: int) -> bool:
 func _admitted(world, id: int, instance: Variant) -> bool:
 	return world.generation == _generation and world.alloy_placement_current(id, instance)
 
-func _remove_actor(id: int) -> bool:
+func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	if not _actors.has(id): return true
 	var rigs = _actors[id].rigs
 	var pending: String = ""
 	if is_instance_valid(rigs):
 		pending = rigs.alloy_error
-		rigs.unbind_alloy_models(_generation, id)
+		var released: String = rigs.unbind_alloy_models(_generation, id, resume_gameplay)
+		if not released.is_empty(): pending = released if pending.is_empty() else pending + "\n" + released
 	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
 	_glowing.erase(id)
 	_actors.erase(id)
@@ -359,7 +360,12 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		# Retire its native queues before a new binding seeds its own clips.
 		if not _admitted(world, id, instance) or not is_instance_valid(instance.rigs) \
 				or (not loose_item and (not world.motion.objects.has(id) or targets.get(id) != instance.rigs)):
-			if not _remove_actor(id): return false
+			# Only withdrawal of an otherwise live rig needs its CX queue back.
+			var resume: bool = not loose_item and _actors.has(id) and is_instance_valid(instance) \
+					and _actors[id].owner == instance.get_instance_id() and not instance.retired \
+					and is_instance_valid(instance.rigs) and _actors[id].rigs == instance.rigs \
+					and world.motion.objects.has(id) and targets.get(id) == instance.rigs
+			if not _remove_actor(id, resume): return false
 			continue
 		var owner: int = instance.get_instance_id()
 		var key: String = world.installed[id]

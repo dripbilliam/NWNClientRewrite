@@ -15,20 +15,21 @@ func _sync_disclosure(disclosed: bool, delta: float) -> bool:
 			"disclosure changed gameplay ownership or leaked a native actor"): return false
 	if not disclosed:
 		var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
-		return _check(stats.actors == 0 and stats.pieces == 0, "actor still present during withdrawal")
-	return true
+		return _check(stats.actors == 0 and stats.pieces == 0 and stats.actorEventOwners == 0
+			and not _actor.rigs._actor_events_bound, "actor still present during withdrawal")
+	return _check_cold()
 
 func _check_sealed() -> bool:
-	var runs: Array = _members[0]._gob.runsE0
-	if not _check(runs.size() == 2 and runs[0].clip0.name == STRIKE and runs[1].clip0.name == "run"
-			and absf(runs[0].time14 - 0.2) < 0.0001 and absf(runs[0].weight18 - 0.8) < 0.0001
-			and is_equal_approx(runs[0].transition1c, 0.25), "not a partial strike at admission"): return false
+	var runs := _native_runs(0)
+	if not _check(runs.size() == 2 and runs[0][0] == STRIKE and runs[1][0] == "run"
+			and absf(runs[0][3] - 0.2) < 0.0001 and absf(runs[0][4] - 0.8) < 0.0001
+			and is_equal_approx(runs[0][5], 0.25), "not a partial strike at admission"): return false
 	# Supply a valid duplicate so only the closed admission can reject it.
-	var hit: Dictionary = runs[0]
+	var hit: Array = runs[0]
 	var play: String = ClassDB.class_call_static(BACKEND, &"play_animation", GENERATION, WIZARD_ID,
-		0, hit.clip0.name, hit.speed8, hit.flagsC, hit.time14, 1)
+		0, hit[0], hit[2], hit[1], hit[3], 1)
 	var seed: String = ClassDB.class_call_static(BACKEND, &"seed_actor_run", GENERATION, WIZARD_ID,
-		0, 0, hit.clip0.name, hit.speed8, hit.flagsC, hit.time14, hit.weight18, hit.transition1c)
+		0, 0, hit[0], hit[2], hit[1], hit[3], hit[4], hit[5])
 	var seal: String = ClassDB.class_call_static(BACKEND, &"seal_actor", GENERATION, WIZARD_ID)
 	return _check(play.contains("closed") and seed.contains("closed") and seal.contains("closed"),
 		"initial run, seed or seal accepted after admission " + str([play,seed,seal]))
@@ -68,12 +69,5 @@ func _playback_removed() -> void:
 		_check(_samples == 67 and _run_ticks == 80 and _strike_ticks == 60 and _mismatches.is_empty()
 			and _presenter.actor_count() == 0, "late playback samples or mismatches " + str([_samples,_mismatches]))
 		_draw_playback("late_removed", 0.0)
-	if _presenter._owner_id != 0: _presenter.retire(_world)
-	else: _ok(ClassDB.class_call_static(BACKEND, &"retire"))
-	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
-	_check(stats.get("generation") == -1 and stats.get("actors") == 0 and stats.get("pieces") == 0
-		and stats.get("textureReferences") == 0 and stats.modelRetirement.remaining == 0
-		and stats.modelRetirement.held.is_empty(), "retained late playback owners " + str(stats))
-	_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
-	_presenter.free()
+	_close_playback()
 	if not _failed: print("Alloy late playback verified")
