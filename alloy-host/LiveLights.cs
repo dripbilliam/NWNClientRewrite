@@ -69,9 +69,7 @@ internal sealed partial class LiveArea
             SceneDb.ObjPos[i] = Vector3.Zero;
             SceneDb.ObjRot[i] = Quaternion.Identity;
             DbScene.JoinNew(Scene, obj);
-            if (!PartTree.Build(obj, SceneDb.ObjModel[i]!))
-                throw new InvalidOperationException($"Alloy cannot build {name}.");
-            DbAnim.ObjectCreated(obj);
+            BuildObjectTree(obj);
             ApplyLight(obj, parent, position, colour);
             _lamps.Add(id, obj);
         }

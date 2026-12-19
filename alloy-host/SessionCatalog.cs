@@ -17,6 +17,9 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
     private delegate* unmanaged<byte*, int, int> _kind;
     private int _models, _walkmeshes, _rasters, _plts, _materials, _txis;
     private long _bytes;
+    internal string? TraceName { get; } = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_TRACE_TEXTURE");
+    internal string? TraceDigest { get; private set; }
+    internal int TraceReads { get; private set; }
     internal int RasterReads => _rasters;
     internal int MaterialRequests { get; private set; }
     internal int ShaderRequests { get; private set; }
@@ -60,6 +63,11 @@ internal sealed unsafe partial class SessionCatalog : IResourceSource, IDisposab
         // The native PackedByteArray is borrowed until the next catalog call.
         // CX parsers and texture jobs own the bytes they take from this call.
         byte[] bytes = new ReadOnlySpan<byte>(data, length).ToArray();
+        if (TraceName != null && name == TraceName && type is 3 or 2033)
+        {
+            TraceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            ++TraceReads;
+        }
         Interlocked.Add(ref _bytes, length);
         switch (type)
         {

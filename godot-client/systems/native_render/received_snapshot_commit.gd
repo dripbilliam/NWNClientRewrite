@@ -66,7 +66,10 @@ func _unit() -> void:
 			owner.base_scenery_forget_omitted(int(object.get("id",-1)))
 			# begin() requires an empty instance map. Static-draw invalidation
 			# only withdraws an installed instance, so there is none to visit.
-			if int(object.get("areaId",-1))!=owner.area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10]:owner.note_omitted_base_scenery(object);return
+			if int(object.get("areaId",-1))!=owner.area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] \
+					or owner._nonworld_alloy_item(object):
+				owner.note_omitted_base_scenery(object)
+				return
 			if (prepared.pose if not prepared.is_empty() else owner.object_pose(object)).is_empty():owner.note_omitted_base_scenery(object);return
 			# Admission required an empty world, so retire_replaced_lifetime is
 			# provably a no-op here; no existing model is exposed midway.

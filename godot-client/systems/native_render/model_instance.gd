@@ -18,7 +18,7 @@ var install_timings: Dictionary={}
 func install(bundle: Dictionary, pool) -> bool:
 	# Preserve the synchronous pool seam. Only cooperative requests require
 	# suspend/resume; legacy begin/end-only pools retain their original bracket.
-	if pool.has_method("begin_native_model") and (not pool.has_method("suspend_native_model") or not pool.has_method("resume_native_model")):
+	if not bundle.get("alloy_static_geometry", false) and pool.has_method("begin_native_model") and (not pool.has_method("suspend_native_model") or not pool.has_method("resume_native_model")):
 		var context: Dictionary=pool.begin_native_model(bundle);_legacy_capture_active=true
 		var accepted:=install_original(bundle,pool);_legacy_capture_active=false
 		if not context.is_empty():pool.end_native_model(context)
@@ -34,15 +34,17 @@ func _end_install_capture() -> void:
 func begin_install(bundle: Dictionary,pool) -> bool:
 	if OS.get_thread_caller_id()!=OS.get_main_thread_id():failure="Native model publication requires main thread";return false
 	if installed or retired or not _installation.is_empty():failure="Native model owner already used";return false
-	if pool.has_method("begin_native_model") and (not pool.has_method("suspend_native_model") or not pool.has_method("resume_native_model")) and not _legacy_capture_active:
+	var gameplay_only: bool = bundle.get("alloy_static_geometry", false)
+	if not gameplay_only and pool.has_method("begin_native_model") and (not pool.has_method("suspend_native_model") or not pool.has_method("resume_native_model")) and not _legacy_capture_active:
 		failure="Pool does not support cooperative native capture";return false
 	if not str(bundle.get("error","")).is_empty():failure=str(bundle.error);return false
-	set_meta("native_light_source",true)
+	if gameplay_only: set_meta(&"alloy_static_geometry", true)
+	else: set_meta("native_light_source", true)
 	var model: Dictionary=bundle.value
 	set_meta("native_model_name",str(bundle.get("resource_name",model.name)))
 	limitations.append_array(model.get("rig_asset",{}).get("unsupported",[]))
-	_installation={"bundle":bundle,"pool":pool,"model":model,"parents":{},"index":0,"phase":"parents" if pool.compact_static_parts else "parts","basis":Quaternion(Vector3.RIGHT,-PI/2)}
-	if pool.has_method("begin_native_model") and pool.has_method("suspend_native_model") and pool.has_method("resume_native_model"):
+	_installation={"bundle":bundle,"pool":pool,"model":model,"parents":{},"index":0,"phase":"parents" if not gameplay_only and pool.compact_static_parts else "parts","basis":Quaternion(Vector3.RIGHT,-PI/2)}
+	if not gameplay_only and pool.has_method("begin_native_model") and pool.has_method("suspend_native_model") and pool.has_method("resume_native_model"):
 		_capture_pool=pool;_install_capture=pool.begin_native_model(bundle);pool.suspend_native_model(_install_capture)
 	elif _legacy_capture_active:
 		install_timings.native_draw_capture_mode="synchronous-legacy"
@@ -82,7 +84,8 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	# A leaf renderable can be the physical Part itself, as in a native
 	# PartTriMesh. Keep source transforms/data unchanged; never absorb a
 	# parent, hidden collision part, emitter, reference or model light.
-	var compact: bool=pool.compact_static_parts and not parents.has(index) and not row.mesh.is_empty() and not row.mesh.indices.is_empty() and bool(row.mesh.render) and not row.has("emitter") and not row.has("reference") and row.get("light",{}).is_empty() and not row.features.any(func(feature):return feature in ["skin","animated-mesh","dangly"])
+	var gameplay_only: bool = bundle.get("alloy_static_geometry", false)
+	var compact: bool=not gameplay_only and pool.compact_static_parts and not parents.has(index) and not row.mesh.is_empty() and not row.mesh.indices.is_empty() and bool(row.mesh.render) and not row.has("emitter") and not row.has("reference") and row.get("light",{}).is_empty() and not row.features.any(func(feature):return feature in ["skin","animated-mesh","dangly"])
 	var part: Node3D=MeshInstance3D.new() if compact else Node3D.new()
 	part.name = "part_"+str(index); part.set_meta("native_part_name",row.name); part.set_meta("native_part_index",index)
 	if not row.mesh.is_empty():
@@ -103,11 +106,11 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 	part.quaternion = basis * q.normalized() * basis.inverse(); part.scale = Vector3.ONE * float(row.scale)
 	for feature in row.features:
 		if not limitations.has(feature): limitations.append(feature)
-	if row.features.has("light") and not row.get("light",{}).is_empty():
+	if not gameplay_only and row.features.has("light") and not row.get("light",{}).is_empty():
 		var light:=ModelPointLight.new(); light.set_meta("native_enhanced_light",pool.native_lighting and not pool.unshaded); light.configure(row.light); part.add_child(light)
 	if row.has("reference"):
 		var reference:=ModelReference.new(); reference.name="native_reference"; reference.original_header=row.reference; reference.origin_resource=str(bundle.get("resource_name",model.name)); part.add_child(reference)
-	if row.has("emitter"):
+	if not gameplay_only and row.has("emitter"):
 		var emitter:=ParticleEmitter.new(); emitter.name="native_emitter"; emitter.original_properties=row.emitter; emitter.channel_asset=model.get("rig_asset",{}); emitter.physical_part=index
 		emitter.origin_resource=str(bundle.get("resource_name",model.name))
 		emitter.source_model_flags=int(model.get("classification_flags",-1))
@@ -122,13 +125,15 @@ func _install_part(bundle: Dictionary,pool,model: Dictionary,index: int,parents:
 		emitter.source_path=NodePath("../"+str(part.get_path_to(self))); part.add_child(emitter)
 	# Reference nodes are already constructed in source-index order; their
 	# parent emitter exists because physical parents always precede children.
-	if row.has("reference") and int(row.parent)>=0:
+	if not gameplay_only and row.has("reference") and int(row.parent)>=0:
 		var parent_emitter=parts[int(row.parent)].get_node_or_null("native_emitter")
 		if parent_emitter!=null:parent_emitter.reference_paths.append(parent_emitter.get_path_to(part.get_node("native_reference")))
 	var data: Dictionary = row.mesh
 	if phase_began>0: install_timings.parts_ms=float(install_timings.get("parts_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0; phase_began=Time.get_ticks_usec()
-	if data.is_empty() or data.indices.is_empty(): return true
-	if not data.render:
+	if data.is_empty() or (data.indices.is_empty() and (not gameplay_only or data.get("collision_indices", []).is_empty())): return true
+	# Alloy owns the draw. Camera and support traces use the existing CPU
+	# pick surfaces for both visible faces and authored hidden collision.
+	if gameplay_only or not data.render:
 		var hit=pool.hidden_geometry(str(bundle.sha256),index,data)
 		if phase_began>0: install_timings.hidden_ms=float(install_timings.get("hidden_ms",0.0))+(Time.get_ticks_usec()-phase_began)/1000.0
 		if hit==null: failure=pool.failure; _clear_parts(); return false

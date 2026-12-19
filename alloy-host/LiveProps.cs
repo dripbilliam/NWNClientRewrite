@@ -75,7 +75,7 @@ internal sealed partial class LiveArea
             SceneDb.ObjKindOf[o] = ObjKind.Model;
             SceneDb.SetAttachTo(o, default);
             SceneDb.SetAttachPart(o, -1);
-            SceneDb.ObjModel[o] = AcquireModel(name);
+            AcquireObjectModels(o, name);
             return obj;
         }
         catch
@@ -100,6 +100,7 @@ internal sealed partial class LiveArea
         try
         {
             _unposed.Add(obj);
+            if (kind == 9) _placeables.Add(obj);
             _props.Add(id, obj);
         }
         catch
@@ -113,6 +114,8 @@ internal sealed partial class LiveArea
     {
         if (!_props.TryGetValue(id, out var obj) || !SceneDb.Objects.Valid(obj))
             throw new InvalidDataException($"Pose for missing Alloy object {id}.");
+        if (SceneDb.HitObjStatic[obj.Index])
+            throw new InvalidDataException($"Area scenery {id} cannot receive a dynamic pose.");
         bool initial = _unposed.Contains(obj);
         try
         {
@@ -120,16 +123,16 @@ internal sealed partial class LiveArea
                 rotation.LengthSquared() < 1e-8f || !float.IsFinite(scale) || scale <= 0)
                 throw new InvalidDataException($"Invalid world pose for object {id}.");
             int o = obj.Index;
+            var turn = Quaternion.Normalize(rotation);
+            if (!initial && SceneDb.ObjPos[o] == position && SceneDb.ObjRot[o] == turn &&
+                SceneDb.ObjScale[o] == scale) return;
             SceneDb.ObjPos[o] = position;
-            SceneDb.ObjRot[o] = Quaternion.Normalize(rotation);
+            SceneDb.ObjRot[o] = turn;
             SceneDb.ObjScale[o] = scale;
             if (initial)
             {
-                var model = SceneDb.ObjModel[o]!;
                 DbScene.JoinNew(Scene, obj);
-                if (!PartTree.Build(obj, model))
-                    throw new InvalidOperationException($"Alloy could not build {model.Name} for object {id}.");
-                DbAnim.ObjectCreated(obj);
+                BuildObjectTree(obj);
             }
             else SceneDb.Objects.Mark(o, Dirty.Xform);
             DbAnim.ComposeFor(obj);
@@ -171,21 +174,34 @@ internal sealed partial class LiveArea
 
     internal void Remove(uint id)
     {
-        if (!_props.Remove(id, out var obj) || !SceneDb.Objects.Valid(obj))
+        if (!_props.TryGetValue(id, out var obj) || !SceneDb.Objects.Valid(obj))
             throw new InvalidDataException($"Removal for missing Alloy object {id}.");
+        if (_lamps.TryGetValue(id, out var lamp) && SceneDb.Objects.Valid(lamp) && SceneDb.ObjAttachTo[lamp.Index] == obj)
+            throw new InvalidOperationException($"Detach the light before removing Alloy object {id}.");
         DbScene.RemoveHighlight(Scene, obj);
+        // A gameplay instance can be withdrawn or replaced while the
+        // terrain cell keeps its original ClientArea placement.
+        if (SceneDb.HitObjStatic[obj.Index]) return;
+        _props.Remove(id);
         FreeProp(obj);
     }
 
     private void FreeProp(DbId obj)
     {
         _unposed.Remove(obj);
+        ClearViewLights(obj);
+        _placeables.Remove(obj);
+        DbAnim.RemoveAddInAnimations(obj);
         DestroyModelObject(obj);
     }
 
     private void ClearProps()
     {
-        foreach (var obj in _props.Values) FreeProp(obj);
+        foreach (var obj in _props.Values)
+        {
+            if (SceneDb.HitObjStatic[obj.Index]) _placeables.Remove(obj);
+            else FreeProp(obj);
+        }
         _props.Clear();
     }
 }

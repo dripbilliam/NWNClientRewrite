@@ -100,6 +100,10 @@ static func configured_verified_packet() -> bool:
 var received_metadata_stats:={"prepared_boundaries":0,"prepared_rows":0,"verified_staged":0,"full_staged":0,"rejected":0}
 var installed: Dictionary={}
 var instances: Dictionary={}
+# Original ordered appearance inputs, transferred once with the installed
+# creature or loose item. Eligibility is still decided by alloy_placement_current.
+var alloy_creature_models: Dictionary[int, Array] = {}
+const InteractionPolicy := preload("res://systems/native_interaction_policy.gd")
 var _departing_creature_visuals: Dictionary = {}
 var _animating_creature_removals: Dictionary = {}
 var _reattached_animation_rigs: Dictionary = {}
@@ -436,6 +440,12 @@ func configure_stock_model_lod(preferences: Callable) -> void:
 	if is_instance_valid(terrain) or not preferences.is_valid(): return
 	set_meta(Objects.STOCK_LOD_PREFERENCES_SCOPE, preferences)
 
+func _terrain_definition_ready(value: Dictionary) -> void:
+	if is_instance_valid(model_environment): model_environment.receive_definition(value)
+	surface=Surface.new(); add_child(surface); surface.configure(catalog,value,cache_path)
+	if has_priority_origin: surface.set_priority_origin(priority_origin)
+	motion.height_query=surface.height
+
 func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool=null,entry: Dictionary={}) -> void:
 	_classify_remote_special_pose = get_script().resource_path == "res://systems/native_render/live_world_pending_appearances.gd"
 	if not bool(drive_collision_configuration.valid):
@@ -455,6 +465,7 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	_entry_prop_priority_pending.clear()
 	_entry_prop_grants = 0
 	stats.erase("placeable_visual_upgrades")
+	if get_meta(&"alloy_world_output", false): base_draw_merge_enabled = false
 	if base_draw_merge_enabled:
 		base_draw_merge=preload("res://systems/native_render/base_static_draw_merge.gd").new();add_child(base_draw_merge)
 		var context: Variant=get_meta("native_static_draw_context_provider",Callable())
@@ -462,7 +473,10 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	border_disabled=border_disabled_from_network(area)
 	if is_instance_valid(point_wind): point_wind.set_area(area.get("fields",{}))
 	opened_at=Time.get_ticks_usec()
-	model_environment=preload("res://systems/native_render/model_environment.gd").new(); add_child(model_environment); model_environment.configure(catalog,pool)
+	if not get_meta(&"alloy_world_output", false):
+		model_environment=preload("res://systems/native_render/model_environment.gd").new()
+		add_child(model_environment)
+		model_environment.configure(catalog,pool)
 	var stock_quality_bound:=false
 	if stock_shader_quality_pilot and pool.install_live_stock_shader_quality(catalog,stock_shader_quality_surface_pilot):
 		stock_quality_bound=pool.bind_stock_shader_quality_world(self)
@@ -470,7 +484,11 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	references=ReferenceAssets.new(); add_child(references); references.configure(catalog,pool,cache_path); set_meta("native_reference_hub",references)
 	references.environment_shadow_casters = _environment_shadow_casters
 	pool.bind_creature_environment_mapping_service(references.assets)
-	native_sky=preload("res://systems/native_render/sky_world.gd").new(); add_child(native_sky); native_sky.configure(self,catalog,pool,cache_path); set_meta("native_sky_owner",native_sky)
+	if not get_meta(&"alloy_world_output", false):
+		native_sky=preload("res://systems/native_render/sky_world.gd").new()
+		add_child(native_sky)
+		native_sky.configure(self,catalog,pool,cache_path)
+		set_meta("native_sky_owner",native_sky)
 	effects=preload("res://systems/native_render/effect_world.gd").new(); add_child(effects); effects.configure(self)
 	placeable_lights=preload("res://systems/native_render/placeable_lights.gd").new(); add_child(placeable_lights); placeable_lights.configure(self,catalog,pool,cache_path,area.get("placeableLights",[]))
 	# Selection shapes are lazy and instance eligibility is decided from the
@@ -487,13 +505,9 @@ func open(source,area: Dictionary,epoch: int,cache_directory: String,shared_pool
 	var entry_position: Variant=entry.get("position")
 	if entry_position is Array and entry_position.size()==3:
 		set_priority_origin(Vector3(float(entry_position[0]),float(entry_position[2]),-float(entry_position[1])))
-	terrain.definition_ready.connect(func(value):
-		if is_instance_valid(model_environment): model_environment.receive_definition(value)
-		surface=Surface.new(); add_child(surface); surface.configure(catalog,value,cache_path)
-		if has_priority_origin: surface.set_priority_origin(priority_origin)
-		motion.height_query=surface.height)
+	terrain.definition_ready.connect(_terrain_definition_ready)
 	terrain.open_network_area(catalog,area,pool,cache_path)
-	if stock_grass_source_requested:
+	if stock_grass_source_requested and not get_meta(&"alloy_world_output", false):
 		stock_grass_world = StockGrassWorld.new()
 		add_child(stock_grass_world)
 		if not stock_grass_world.watch(self):
@@ -512,6 +526,7 @@ static func border_disabled_from_network(area: Dictionary) -> Variant:
 func start_area_border() -> void:
 	if borders_started or closed or retiring or not ready_for_control():return
 	borders_started=true
+	if get_meta(&"alloy_world_output", false):return
 	# Match the original caller's short-circuit gates. Off/area-disabled needs
 	# no decorative service or catalog work; an absent flag stays unavailable.
 	if not tile_borders_enabled or not border_disabled is bool or border_disabled:return
@@ -649,8 +664,45 @@ func _entry_prop_precedes(a: Dictionary, b: Dictionary) -> bool:
 		return a.upgrade
 	return a.distance < b.distance or (a.distance == b.distance and int(a.object.id) < int(b.object.id))
 
+# A pending gear change may span several receive frames. Remember only
+# which installed actor it replaces. Sample its live clock at adoption.
+func _equipment_change(id: int, source: Dictionary) -> bool:
+	var previous: Dictionary = desired.get(id, {})
+	var actor: Variant = instances.get(id)
+	if not actor is DevelopmentActorInstance or actor.retired or previous.is_empty(): return false
+	var pending: bool = previous.get("equipment_from") == actor.get_instance_id()
+	if not pending and previous.key != installed.get(id): return false
+	var prior: Dictionary = previous.object
+	var lifetime := EntityLifetime.token(prior)
+	if not lifetime[0][1] or not lifetime[1][1] or not EntityLifetime.matches(source, lifetime): return false
+	if prior.get("nativeAddAnimation") != source.get("nativeAddAnimation") \
+			or prior.get("nativeBodyPartsRevision") != source.get("nativeBodyPartsRevision"): return false
+	var old: Dictionary = prior.get("appearance", {}).duplicate()
+	var next: Dictionary = source.get("appearance", {}).duplicate()
+	if not pending and old.get("equipment", []) == next.get("equipment", []): return false
+	for field in ["name", "equipment"]:
+		old.erase(field)
+		next.erase(field)
+	return old == next
+
+func _equipment_gait(id: int, prior: Node3D, next: Node3D, wanted: Dictionary) -> Dictionary:
+	if not prior is DevelopmentActorInstance or not next is DevelopmentActorInstance \
+			or prior.get_instance_id() != wanted.equipment_from or prior.retired or not is_instance_valid(prior.rigs) \
+			or prior.primary_resource_name.is_empty() or prior.primary_resource_name != next.primary_resource_name: return {}
+	var movement: Dictionary = motion.objects.get(id, {})
+	var code := int(movement.get("animation", -1))
+	if not movement.get("active", false) or not Motion.path_animation(code): return {}
+	var clock: Dictionary = prior.rigs.playback_state(id, 0)
+	if clock.is_empty() or clock.clip != prior.rigs.clip_name(id, code) or clock.time <= 0.0 \
+			or not is_equal_approx(clock.time, prior.rigs.retained_animation_time(id, code)): return {}
+	return {"code":code, "clip":clock.clip, "time":clock.time, "movement":movement,
+		"length":prior.rigs.primary_clip_length(id, code)}
+
 func received_desired_row(object: Dictionary,key: String,late_delta_candidate: bool=false) -> Dictionary:
 	var wanted := {"object":object,"key":key}
+	var id := int(object.id)
+	if int(object.objectType) == 5 and installed.has(id) and installed[id] != key and _equipment_change(id, object):
+		wanted.equipment_from = instances[id].get_instance_id()
 	if int(object.objectType) == 9 and ((entry_prop_upgrade_trace and _entry_prop_collecting) or not _entry_prop_pending.is_empty() or _entry_live_prop_refill_open()):
 		_track_entry_prop_upgrade(wanted,late_delta_candidate)
 	# The live session publishes replacement wire rows. Memoize only a
@@ -924,7 +976,8 @@ func _receive_base_scenery_boundary(objects: Array,controlled: int,prepared_rows
 			continue
 		base_scenery_forget_omitted(int(object.get("id",-1)))
 		invalidate_static_draw(int(object.get("id",-1)),"received-full-state")
-		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10]:
+		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] \
+				or _nonworld_alloy_item(object):
 			if object.get("replicationRemoved",false):
 				var source := _creature_departure_source(object)
 				if not source.is_empty(): departures[int(object.id)] = source
@@ -1097,7 +1150,7 @@ func _retry_stock_path_repairs() -> void:
 			if displayed != state.render:
 				motion.note_display_pose_changed(id)
 
-func observe_movement(records: Array) -> Array:
+func observe_movement(records: Array, accepted: Array = []) -> Array:
 	var mirrored: Array = []
 	if closed or retiring: return mirrored
 	var stock_receive: bool = is_instance_valid(drive_collision) and drive_collision.has_method("uses_stock_clearance") and drive_collision.uses_stock_clearance()
@@ -1105,12 +1158,16 @@ func observe_movement(records: Array) -> Array:
 		var id:=int(row.id); var revision:=int(row.revision)
 		var source: Dictionary = desired.get(id, {}).get("object", {})
 		var known_lifetime: Variant = source.get("clientKnownLifetime")
-		if row.get("rawMotionMirror", false) and known_lifetime != null and row.get("clientKnownLifetime") != known_lifetime:
+		# New disclosures can send their first position before the snapshot
+		# replaces an existing actor. That snapshot seeds the new pose.
+		# A first-ever create has no prior owner and can still arrive early.
+		if known_lifetime != null and row.get("clientKnownLifetime") != known_lifetime:
 			stats.stale_movement_records += 1
 			continue
 		if revision<=int(motion_revisions.get(id,-1)):
 			stats.stale_movement_records+=1; continue
 		motion_revisions[id]=revision
+		accepted.append(row)
 		var state: Dictionary=motion.objects.get(id,{})
 		var previous_render: Vector3 = state.get("render", Vector3.ZERO)
 		var previous_facing: Vector3 = state.get("orientation", Vector3.ZERO)
@@ -1201,7 +1258,8 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 			continue
 		base_scenery_forget_omitted(id)
 		invalidate_static_draw(id,"received-delta-state")
-		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] or object_pose(object).is_empty():
+		if int(object.get("areaId",-1))!=area_id or object.get("replicationRemoved",false) or int(object.get("objectType",0)) not in [5,6,9,10] \
+				or _nonworld_alloy_item(object) or object_pose(object).is_empty():
 			remove[id] = _creature_departure_source(object) if object.get("replicationRemoved",false) else {}
 			note_omitted_base_scenery(object);continue
 		var key:=signature(object)
@@ -1532,9 +1590,32 @@ func _foot_placement_grounded(id: int, reference: WeakRef) -> bool:
 		return false
 	return combat.visual_animation(id, animation) in [0, 1, 2, 3, 4]
 
+func _nonworld_alloy_item(object: Dictionary) -> bool:
+	return int(object.get("objectType", 0)) == 6 and get_meta(&"alloy_world_output", false) \
+		and not InteractionPolicy.eligible(object, area_id)
+
+# Only a committed gameplay instance can publish a native object. A pending
+# retained shell still carries the previous identity until its lease commits.
+# The gameplay node and its parents need no Godot draw visibility.
+func alloy_placement_current(id: int, instance: Variant) -> bool:
+	if closed or retiring or hidden.has(id) or _same_packet_shell_leases.has(id) or not desired.has(id): return false
+	if not is_instance_valid(instance) or instances.get(id) != instance or not instance.is_inside_tree() or instance.is_queued_for_deletion() \
+			or instance.get("retired") == true or instance.get_meta(&"world_object_id", -1) != id: return false
+	var wanted: Dictionary = desired[id]
+	var key: Variant = wanted.get("key")
+	if not key is String or key.is_empty() or installed.get(id) != key: return false
+	var source: Dictionary = wanted.object
+	if source.get("id") != id or source.get("areaId") != area_id \
+			or source.get("replicationRemoved", false) or source.get("destroyed", false): return false
+	if instance.has_method("presentation_draw_enabled") and not instance.presentation_draw_enabled(): return false
+	var kind := int(source.objectType)
+	if kind == 9 and not instance is DevelopmentActorInstance: return true
+	return kind in [5, 6, 9, 10] and not _nonworld_alloy_item(source) and instance.get("object_id") == id and instance.get("failure") == "" \
+			and instance.get("installation_complete") == true and is_instance_valid(instance.get("rigs"))
+
 func _emit_instance_ready(id: int,source: Dictionary,instance: Node3D) -> void:
-	# Alloy poses the visible legs in DbAnim. Keep authored animation and hit
-	# anchors in sync without solving a different pose on the hidden rig.
+	# Keep Godot foot corrections out of the hidden gameplay rig. An Alloy
+	# pose service must operate on the native actor and its own scene.
 	if not get_meta("alloy_world_output", false):
 		_configure_foot_placement(id, source, instance)
 	var began:=FrameProfile.begin()
@@ -1556,6 +1637,8 @@ func publish_programmed_actor_model(lease: Dictionary,replacement: Node3D) -> bo
 		return false
 	var retained: Dictionary=previous.retain_decoded_data() if previous.has_method("retain_decoded_data") else {}
 	static_collision_index.erase(previous.get_instance_id())
+	# A programmed replacement did not come from this appearance stream.
+	alloy_creature_models.erase(id)
 	instances[id]=replacement
 	_register_creature_wind(id,replacement)
 	replacement.remove_meta(GoreModel.PREPARED)
@@ -1774,6 +1857,11 @@ func _animation_departure_witness(id: int, source: Dictionary) -> Dictionary:
 		return {}
 	if not effects.can_retain_actor_shell(id, instance, record.lifetime):
 		return {}
+	# Only the receipt for this physical actor may return its models. The
+	# active entry is removed with the actor even while its rig is retained.
+	if alloy_creature_models.has(id):
+		record.alloy_models = alloy_creature_models[id]
+		record.alloy_generation = generation
 	return record
 
 func _try_resume_departing_animation(id: int, source: Dictionary, key: String) -> Dictionary:
@@ -1811,10 +1899,15 @@ func _try_resume_departing_animation(id: int, source: Dictionary, key: String) -
 	old_identity.clientKnownLifetime = witness.previousKnownLifetime
 	if signature(old_identity) != signature(departing.source):
 		return {}
+	if witness.get("alloy_generation", generation) != generation: return {}
 	if departing.get("detached", false) and not instance.set_retained_animation_suspended(false):
+		return {}
+	if closed or retiring or instances.has(id) or not _owns_stock_departure(id, departing, witness, instance):
 		return {}
 	_forget_departing_creature(id)
 	instances[id] = instance
+	if witness.has("alloy_models"):
+		alloy_creature_models[id] = witness.alloy_models
 	instance.show()
 	var opacity: float = instance.renderer_disclosure_opacity()
 	instance.set_meta("native_disclosure_handoff_opacity", opacity)
@@ -1922,10 +2015,16 @@ func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {})
 	var had_instance:=instances.has(id) or hidden.has(id)
 	if desired.has(id) and not BaseScenery.classify(desired[id].object,area_id).base:base_live_revision+=1
 	var removal_began:=FrameProfile.begin()
+	var leaving: Variant = instances.get(id)
 	if is_instance_valid(combat): combat.forget(id,not desired.has(id))
 	invalidate_static_draw(id,"world-instance-removal")
 	_remove_creature_wind(id)
+	# Same-packet leases also emit instance_removed, but keep the physical
+	# actor. Release its appearance here only on actual removal.
+	if not is_same(instances.get(id), leaving): return
+	alloy_creature_models.erase(id)
 	if instances.has(id): instance_removed.emit(id)
+	if not is_same(instances.get(id), leaving): return
 	if instances.has(id) and is_instance_valid(instances[id]):
 		var instance: Node3D = instances[id]
 		static_collision_index.erase(instance.get_instance_id())
@@ -1933,12 +2032,18 @@ func _remove_instance_base_scenery_boundary(id: int, departure: Dictionary = {})
 		# The old body may draw until the renderer-only transition completes.
 		if not _start_departing_creature(id, instance, departure):
 			_retire_instance_visual(instance)
+		if not is_same(instances.get(id), leaving): return
 	instances.erase(id); installed.erase(id); animations.erase(id); hidden.erase(id)
 	base_scenery_refresh_slot(id)
 	if had_instance and desired.has(id):base_stream_note_desired(id,desired[id])
 	FrameProfile.finish("entity_removal",removal_began)
 static func object_pose(object: Dictionary) -> Dictionary:
 	return Creatures.pose(object) if int(object.get("objectType",0)) in [5,6] else Objects.pose(object)
+func _actor_visual_timer() -> Variant:
+	if not is_inside_tree(): return null
+	var clock = get_tree().get("native_clock_runtime")
+	return clock.actor_visual_timer(self) if clock != null else null
+
 func apply_poses(include_statics: bool=false, dirty_transforms_only: bool=false) -> void:
 	look_targets.begin_frame()
 	# Keep animation and effect input order. Transform publication can be
@@ -2004,22 +2109,38 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		var rotation: float
 		var visual := Transform3D.IDENTITY
 		if creature:
+			# Forward the existing movement owner's change notification. A small
+			# accepted correction can be below the gameplay pivot's epsilon.
+			if instance is DevelopmentActorInstance and get_meta("alloy_world_output", false):
+				instance.alloy_pose_pending = true
 			position = Vector3(movement.render.x, movement.render.z, -movement.render.y)
 			rotation = -atan2(movement.orientation.x, movement.orientation.y)
 		else:
-			var model_pose := int(object.objectType) in [9, 10] and bool(get_meta("alloy_world_output", false))
-			var pose: Dictionary = Objects.pose(object, true) if model_pose else object_pose(object)
-			if model_pose:
+			var native := bool(get_meta("alloy_world_output", false))
+			var pose: Dictionary
+			if native and int(object.objectType) == 6:
+				pose = Creatures.pose(object, true)
+				var item_pose: Dictionary = pose.get("model", {})
+				if instance is DevelopmentActorInstance and wanted.get("model_pose") != item_pose:
+					instance.alloy_pose_pending = true
+				wanted.model_pose = item_pose
+			elif native and int(object.objectType) in [9, 10] and not object.has("staticState"):
+				pose = Objects.pose(object, true)
 				wanted.model_pose = pose.get("model", {})
 				visual = pose.get("visual", Transform3D.IDENTITY)
-			elif int(object.objectType) == 9:
-				visual = Objects.placeable_visual_pose(state.get("visualTransform"))
+			else:
+				pose = object_pose(object)
+				if int(object.objectType) == 9:
+					visual = Objects.placeable_visual_pose(state.get("visualTransform"))
 			if pose.is_empty():return
 			position = pose.position
 			rotation = float(pose.rotation)
 			stats.static_pose_evaluations += 1
 		stats.pose_evaluations += 1
 		var has_visual_pose := not creature and int(object.objectType) == 9 and instance.has_meta("native_placeable_visual_pose")
+		var moved := not instance.position.is_equal_approx(position)
+		if creature and movement.erase("display_snapped") and moved and get_meta("alloy_world_output", false):
+			instance.set_meta(&"alloy_camera_snap", true)
 		if visual != Transform3D.IDENTITY or has_visual_pose:
 			var rendered := Transform3D(Basis(Vector3.UP, rotation), position) * visual
 			if not instance.transform.is_equal_approx(rendered):
@@ -2030,7 +2151,7 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 				instance.remove_meta("native_placeable_visual_pose")
 			elif not has_visual_pose:
 				instance.set_meta("native_placeable_visual_pose", true)
-		elif not instance.position.is_equal_approx(position) or not is_equal_approx(instance.rotation.y, rotation):
+		elif moved or not is_equal_approx(instance.rotation.y, rotation):
 			invalidate_static_draw(id, "world-pose-change")
 			instance.position = position
 			instance.rotation.y = rotation
@@ -2040,7 +2161,11 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		if not static_collision_index.entries.has(node_id) or static_collision_index.entries[node_id].pose!=instance.global_transform: static_collision_index.put(instance)
 	elif static_collision_index.entries.has(node_id): static_collision_index.erase(node_id)
 	if creature:
-		instance.sync_creature_visual_scale(state.get("visualTransform"))
+		var transform_input: Variant = state.get("visualTransform")
+		if transform_input != null and get_meta("alloy_world_output", false):
+			instance.sync_creature_visual_scale(transform_input, null, _actor_visual_timer)
+		else:
+			instance.sync_creature_visual_scale(transform_input)
 		var code:=int(movement.animation)
 		var playback_speed := 1.0
 		var gait: Dictionary = {}
@@ -2200,23 +2325,49 @@ func _profile_process(delta: float) -> void:
 			adoption_count_stops+=1
 			break
 		var batch: Dictionary=candidate.batch; var id:=int(candidate.id); var owner=batch.owner
+		if owner == null or (owner is Object and not is_instance_valid(owner)): continue
 		var prepared: Dictionary=owner.actors if batch.actors else owner.instances
+		if not prepared.has(id): continue
 		var install_began:=Time.get_ticks_usec()
 		adoption_attempts+=1
 		var instance: Node3D=prepared[id]
-		if not desired.has(id) or str(desired[id].key)!=str(batch.keys.get(id,"")) \
+		var creature_stream: Creatures = owner if batch.actors and owner is Creatures and get_meta(&"alloy_world_output", false) else null
+		var adoption_key := str(batch.keys.get(id, ""))
+		var adoption_generation := generation
+		if not desired.has(id) or str(desired[id].key)!=adoption_key \
 				or (entry_live_prop_refill and not batch.actors and not owner.live_entry_refill_current(id)):
+			if creature_stream != null: creature_stream.alloy_creature_models.erase(id)
 			stats.stale_results+=1;prepared.erase(id);instance.retire();release_base_reservation(batch,id)
 			if pool.has_method("publication_finished"):pool.publication_finished(install_began)
 			continue
 		var previous: Node3D = instances.get(id)
+		var wanted: Dictionary = desired[id]
+		var gait := _equipment_gait(id, previous, instance, wanted) if wanted.has("equipment_from") else {}
 		var disclosure_opacity := 1.0
 		if is_instance_valid(previous) and previous.has_method("renderer_disclosure_opacity"):
 			disclosure_opacity = previous.renderer_disclosure_opacity()
 		remove_instance(id)
 		# Live streams attach directly to the final parent. Reparenting an
 		# already-active model invokes _exit_tree and retires its effects.
+		if closed or retiring: return
+		if not is_instance_valid(instance) or prepared.get(id) != instance: continue
 		if instance.get_parent()!=self: instance.reparent(self,true)
+		if creature_stream != null:
+			# Removal and reparenting can run callbacks. Never let a stale
+			# entry-preparation batch overwrite a newer owner of this ID.
+			if closed or retiring: return
+			if not is_instance_valid(creature_stream) or creature_stream.closed or prepared.get(id) != instance: continue
+			if generation != adoption_generation or instances.has(id) or desired.get(id, {}).get("key") != adoption_key \
+					or batch.keys.get(id) != adoption_key or not creature_stream.publication_current(id):
+				creature_stream.alloy_creature_models.erase(id)
+				prepared.erase(id)
+				if instances.get(id) != instance: instance.retire()
+				stats.stale_results += 1
+				if pool.has_method("publication_finished"): pool.publication_finished(install_began)
+				continue
+			if creature_stream.alloy_creature_models.has(id):
+				alloy_creature_models[id] = creature_stream.alloy_creature_models[id]
+			creature_stream.alloy_creature_models.erase(id)
 		prepared.erase(id)
 		failed_objects.erase(id)
 		instances[id]=instance; installed[id]=batch.keys[id]; stats.replacements+=1
@@ -2224,6 +2375,12 @@ func _profile_process(delta: float) -> void:
 			desired[id].entry_prop_upgrade.adopted_usec = Time.get_ticks_usec()
 			desired[id].erase("entry_prop_upgrade")
 		combat.sync(id,desired[id].object,instance)
+		if not gait.is_empty() and not closed and not retiring and generation == adoption_generation \
+				and is_same(desired.get(id), wanted) and installed.get(id) == adoption_key \
+				and instances.get(id) == instance and is_same(motion.objects.get(id), gait.movement) \
+				and gait.movement.active and gait.movement.animation == gait.code and not instance.retired:
+			instance.rigs.resume_equipment_gait(id, gait.code, gait.clip, gait.length, gait.time)
+		if wanted.has("equipment_from"): wanted.erase("equipment_from")
 		adopted+=1
 		if owner==_entry_npc_prep:
 			var prep_stats: Dictionary=stats.entry_npc_prep
@@ -2453,6 +2610,7 @@ func consume_stream_failure(batch: Dictionary,id: int,error: Dictionary) -> void
 	if is_instance_valid(previous) and previous.get_meta(DEVELOPMENT_PREVIOUS_MODEL,"") == key:
 		previous.remove_meta(DEVELOPMENT_PREVIOUS_MODEL)
 		installed[id] = key
+		if get_meta("alloy_world_output", false): instance_state_changed.emit(id, desired[id].object)
 		if has_method("_pending_touch"): call("_pending_touch",id)
 		stats.development_model_rejections = int(stats.get("development_model_rejections",0)) + 1
 		return
@@ -2956,6 +3114,7 @@ func begin_retirement() -> void:
 	if closed or retiring: return
 	var began:=FrameProfile.begin()
 	retiring=true
+	alloy_creature_models.clear()
 	if is_instance_valid(particle_stream_group):
 		particle_stream_group.cancel_loading_pipeline_preparation()
 	set_material_screen_reflections(false)
@@ -3088,6 +3247,7 @@ func close() -> void:
 	if is_instance_valid(native_sky): native_sky.close()
 	if closed: return
 	closed=true
+	alloy_creature_models.clear()
 	set_material_screen_reflections(false)
 	set_material_reflection_probe(false)
 	set_flexible_mesh_wind(false)

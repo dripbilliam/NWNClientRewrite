@@ -5,7 +5,9 @@ import path from 'node:path';
 const maximumDirectoryEntries = 4096;
 const maximumObservedAssets = 512;
 const debounceMilliseconds = 180;
-const acceptedAsset = /^[a-z0-9_-]{1,32}\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$/i;
+const acceptedAsset = process.argv.includes('--alloy-renderer')
+  ? /^[a-z0-9_-]{1,32}\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$/i
+  : /^[a-z0-9_-]{1,32}\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$/i;
 
 function ordinaryDirectoryName(directory) {
   return typeof directory === 'string' && directory.length < 1024 && path.isAbsolute(directory) &&

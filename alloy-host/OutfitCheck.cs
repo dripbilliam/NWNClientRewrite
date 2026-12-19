@@ -1,0 +1,191 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Graphics.Rhi;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int CheckOutfitStep(long id, byte* stage, byte* clip, double time, double delta)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui != 0 || _window != null || _area is not { Ready: true } area)
+                throw new InvalidOperationException("Expected an offscreen outfit check.");
+            area.CheckOutfit(_vk!, _log!, checked((uint)id), Text(stage), Text(clip), (float)time, (float)delta);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}
+
+internal sealed partial class LiveArea
+{
+    // No model or texture references. Observe the actor the presenter actually submitted.
+    private DbId[] _outfitModels = [];
+    private byte[]? _bowImage;
+    private Vector3 _initialLeftHand;
+    private float _armMotion, _maxClockError;
+    private int _walkTicks;
+
+    internal void CheckOutfit(VkBackend vk, ExtenderLog log, uint id, string stage, string clip, float time, float delta)
+    {
+        void Require(bool ok, string detail)
+        {
+            if (!ok) throw new InvalidDataException($"Equipment {stage} failed. {detail}");
+        }
+
+        // This control compares exact authored clip times. Active stride
+        // and matching equipment poses are exercised in PlaybackCheck.
+        if (stage == "authored")
+        {
+            Require(ActorCount == 0 && _walkTicks == 0, "late control request");
+            IsolateAuthoredClips();
+            return;
+        }
+        if (stage == "tick")
+        {
+            Require(delta is >= 0 and <= 0.05f, "invalid tick");
+            var moving = BodyOf(id);
+            int hand = DbAnim.PartByName(moving.Root, "lhand");
+            Require(hand >= 0, "left hand");
+            var local = SceneDb.PartWorld[hand].Translation - SceneDb.ObjWorld[moving.Root.Index].Translation;
+            if (delta == 0)
+            {
+                _initialLeftHand = local;
+                _armMotion = _maxClockError = 0;
+                _walkTicks = 0;
+            }
+            else
+            {
+                string? nativeClip = DbAnim.CurrentAnimation(moving.Root);
+                DbAnim.GetAnimation(moving.Root, nativeClip, out float nativeTime, out float length);
+                Require(nativeClip == clip && length > 0, $"clip mismatch {nativeClip} vs {clip}");
+                float err = Math.Abs(MathF.IEEERemainder(nativeTime - time, length));
+                _maxClockError = Math.Max(_maxClockError, err);
+                _armMotion = Math.Max(_armMotion, Vector3.Distance(_initialLeftHand, local));
+                _walkTicks++;
+            }
+            return;
+        }
+        Require(stage is "shield" or "bow" or "dye" or "restored" or "removed", "unknown stage");
+        Require(_outfitModels.All(model => !SceneDb.Objects.Valid(model)), "previous models still alive");
+        if (stage == "removed")
+        {
+            Require(_outfitModels.Length > 0 && ActorCount == 0 && ActorParts == 0 && vk.Faults == 0, "retirement");
+            log.Info($"Equipment removed {_outfitModels.Length} model handles");
+            return;
+        }
+        var body = BodyOf(id);
+        Require(ActorCount == 1 && body.Posed, "wrong population");
+        _outfitModels = body.Pieces.ToArray();
+        if (stage == "shield")
+        {
+            SetLighting(0, false, true, new(.68f), new(.75f), new(.5f, .45f, 1), new(1, 1, 2));
+            SetFog(Vector3.Zero, 0, 60, 85, .25f, 100);
+            PresentTarget.Ensure(640, 360);
+        }
+        log.Info($"Equipment {stage} ticks={_walkTicks} leftHandMotion={_armMotion} maxClockError={_maxClockError}");
+        Require(_walkTicks >= 8 && _armMotion > .05f && _maxClockError < .002f, "stationary arm or clock drift");
+        var origin = SceneDb.ObjPos[body.Root.Index];
+        var focus = origin + new Vector3(0, 0, .74f);
+        var direction = Vector3.Normalize(new Vector3(-.52f, 1, .18f));
+        var camera = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -direction, Vector3.UnitZ));
+        SceneDb.SceneFocus[Scene.Index] = focus;
+        AlloyRenderer.CameraCut();
+        byte[] pixels = [];
+        for (int i = 0; i < 5; i++)
+            pixels = TilePixelCheck.ReadFrame(this, vk, focus + direction * 3.2f, camera, 40);
+        File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(typeof(LiveArea).Assembly.Location)!,
+            "host-data", $"outfit-{stage}.bgra"), pixels);
+        var left = SceneDb.PartWorld[DbAnim.PartByName(body.Root, "lhand")].Translation - origin;
+        log.Info($"Equipment {stage} hand={left}");
+        string? run = DbAnim.CurrentAnimation(body.Root);
+        DbAnim.GetAnimation(body.Root, run, out float phase, out _);
+        log.Info($"Equipment {stage} models={body.Pieces.Count} parts={ActorParts} phase={run}/{phase} gameplay={clip}/{time} pos={origin} " +
+            string.Join(",", body.Pieces.Select(x => SceneDb.ObjModel[x.Index]?.Name)));
+        Require(!string.IsNullOrEmpty(clip) && run == clip && Math.Abs(phase - time) < .002f, "animation clock");
+        bool bow = stage is "bow" or "dye";
+        int carried = 0, shield = 0, torso = 0, cloak = 0, helm = 0;
+        DbId primary = default;
+        foreach (DbId obj in body.Pieces)
+        {
+            int o = obj.Index;
+            string name = SceneDb.ObjModel[o]!.Name;
+            if (name.EndsWith("_chest019", StringComparison.Ordinal))
+            {
+                ushort cloth1 = PltColors.Row(obj, 4), cloth2 = PltColors.Row(obj, 5);
+                log.Info($"Equipment {stage} {name} cloth={cloth1}/{cloth2}");
+                Require(DbAnim.Grafted(o) && SceneDb.ObjAttachTo[o] == body.Root &&
+                    SceneDb.ObjAttachPart[o] == DbAnim.PartByName(body.Root, "torso_g"), "chest owner");
+                Require(cloth1 == 1024 + (stage == "dye" ? 2 : 52) &&
+                    cloth2 == 1024 + (stage == "dye" ? 13 : 45), "chest dye");
+                torso++;
+            }
+            if (name == "pma0_cloak_001")
+            {
+                int first = SceneDb.ObjPartFirst[o];
+                for (int p = first; p < first + SceneDb.ObjPartCount[o]; ++p)
+                {
+                    int recipe = SceneDb.PartRecipe[p];
+                    if (recipe < 0) continue;
+                    var tex = SceneDb.PartTex(p, recipe, 0);
+                    var map = DrawRecipe.Tex(recipe, 0);
+                    Require(!tex.IsNull && map.Value == tex.Value && TexRegistry.Resident(tex) &&
+                        TexRegistry.KindOf(tex) == TexKind.Plt && TexRegistry.ResrefOf(tex) == "cloak_010", "cloak diffuse");
+                    Require(!DbAnim.Grafted(o) && SceneDb.ObjAttachTo[o] == body.Root, "cloak parent");
+                    log.Info($"Equipment {stage} cloak sampled={TexRegistry.ResrefOf(tex)} recipe={recipe}");
+                    ++cloak;
+                }
+            }
+            if (name == "helm_006")
+            {
+                Require(SceneDb.ObjAttachTo[o] == body.Root && !DbAnim.Grafted(o) &&
+                    SceneDb.ObjAttachPart[o] == DbAnim.PartByName(body.Root, "head_g") &&
+                    Math.Abs(Vector3.TransformNormal(Vector3.UnitX, SceneDb.ObjWorld[o]).Length() - .7875f) < .001f, "helmet attachment");
+                ++helm;
+            }
+            bool isShield = name.StartsWith("ashsw_", StringComparison.Ordinal);
+            bool isBow = name.StartsWith("wbw", StringComparison.Ordinal);
+            if (!isShield && !isBow && !name.StartsWith("wswls_", StringComparison.Ordinal)) continue;
+            Require(isShield ? !bow : isBow == bow, $"wrong item {name}");
+            bool component = isBow && !name.Contains("_b_");
+            DbId parent = component ? primary : body.Root;
+            Require(SceneDb.Objects.Valid(parent), $"unresolved primary {name}");
+            int anchor = component ? SceneDb.ObjPartFirst[parent.Index] :
+                DbAnim.PartByName(parent, isShield ? "lforearm" : isBow ? "lhand" : "rhand");
+            float scale = Vector3.TransformNormal(Vector3.UnitX, SceneDb.ObjWorld[o]).Length();
+            log.Info($"Equipment {stage} {name} parent={SceneDb.ObjModel[parent.Index]?.Name} part={SceneDb.ObjAttachPart[o]} expected={anchor} scale={scale}");
+            Require(!DbAnim.Grafted(o) && SceneDb.ObjSeamAppendOwner[o].IsNull &&
+                SceneDb.ObjAttachTo[o] == parent && anchor >= 0 && SceneDb.ObjAttachPart[o] == anchor &&
+                Vector3.Distance(SceneDb.ObjWorld[o].Translation, SceneDb.PartWorld[anchor].Translation) < .002f,
+                $"wrong owner or attachment of {name}");
+            Require(Math.Abs(scale - .9f) < .001f, $"wrong inherited scale for {name}");
+            if (isBow && !component) primary = obj;
+            if (isShield) shield++; else carried++;
+        }
+        Require(carried == 3 && shield == (bow ? 0 : 1) && torso == 1 && cloak > 0 && helm == 1, "incomplete gear");
+        Require(ActorParts > 0 && vk.Faults == 0 && vk.Presents == 0, "Vulkan draw");
+        if (stage == "bow") _bowImage = pixels;
+        if (stage == "dye")
+        {
+            Require(_bowImage != null, "missing bow control");
+            int changed = 0;
+            // Compare only the chest. The ground moves underneath the actor.
+            for (int y = 127; y < 151; y++)
+            for (int x = 306; x < 334; x++)
+            {
+                int i = (y * 640 + x) * 4;
+                if (Math.Abs(_bowImage![i] - pixels[i]) + Math.Abs(_bowImage[i+1] - pixels[i+1]) +
+                    Math.Abs(_bowImage[i+2] - pixels[i+2]) > 55) ++changed;
+            }
+            log.Info($"Equipment dye pixels {changed} of 672");
+            Require(changed > 140, "unchanged armor");
+        }
+    }
+}

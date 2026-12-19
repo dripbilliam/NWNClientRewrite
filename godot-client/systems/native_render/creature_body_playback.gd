@@ -271,12 +271,15 @@ func _dispatch_cue(cue: Variant) -> bool:
 		close()
 	return _run_alive()
 
-func bind_play_animation(play_animation: Callable) -> void:
+func bind_play_animation(play_animation: Callable, admit: Callable = Callable()) -> void:
 	if not play_animation.is_valid():
 		_gob.erase("play_animation")
 		return
 	_gob.play_animation = play_animation
 	var runs: Array = _gob.runsE0
+	if admit.is_valid():
+		admit.call(runs, _look.run if _look != null else null)
+		return
 	for i in range(runs.size() - 1, -1, -1):
 		var run: Dictionary = runs[i]
 		if _look != null and is_same(run, _look.run): continue
@@ -285,15 +288,23 @@ func bind_play_animation(play_animation: Callable) -> void:
 func play(name: Variant, rate: float, flags: int, start: float = 0.0) -> bool:
 	if not _can_change_runs():
 		return _reject("Creature body playback cannot accept a run now.")
-	if not is_finite(Runs.f(rate)) or not is_finite(Runs.f(start)) or (flags & ~RUN_FLAGS) != 0:
+	var bound := _gob.has("play_animation")
+	var request := "" if name == null else str(name)
+	# CX takes the request before any prepared gameplay clip is consulted.
+	# A local cue provider has no authority to reject or repeat the request.
+	if bound:
+		if not _gob.play_animation.call(request, rate, flags, start): return false
+	elif not is_finite(Runs.f(rate)) or not is_finite(Runs.f(start)) or (flags & ~RUN_FLAGS) != 0:
 		return _reject("Creature body playback flags, rate or start are unsupported.")
-	var key := "" if name == null else Runs.lower(str(name))
+	var key := Runs.lower(request)
 	if key in ["", "null"]:
-		cancel()
+		_clear_gameplay_runs()
 		return true
 	if key != "current" and (flags & 128) == 0 and not prepare_clip(key):
-		return false
+		if bound: failure = ""
+		return bound
 	if Runs.play(_gob, key, rate, flags, start, _providers) == 0:
+		if bound: return true
 		return _reject("Creature body run could not be admitted: " + key)
 	if not _run_alive():
 		return false
@@ -331,6 +342,7 @@ func end_named_run(name: String) -> bool:
 	if key in ["", "null", "current"]:
 		return _reject("Creature body end requires an authored clip name.")
 	failure = ""
+	if _gob.has("play_animation") and not _gob.play_animation.call(name, 1.0, 128, 0.0): return false
 	# The explicit Parts caller publishes this Done in member order.
 	_ending_named_run = true
 	var removed := Runs.play(_gob, key, 1.0, 128, 0.0, _providers)
@@ -475,6 +487,10 @@ func _advance_steady_loop(step: float) -> bool:
 func cancel() -> void:
 	if _closed or _storage == null or (_advancing and _cue_depth == 0):
 		return
+	if _gob.has("play_animation") and not _gob.play_animation.call("", 1.0, 0, 0.0): return
+	_clear_gameplay_runs()
+
+func _clear_gameplay_runs() -> void:
 	Runs.play(_gob, null, 1.0, 0, 0.0, _providers)
 	_look = null
 	events.clear()

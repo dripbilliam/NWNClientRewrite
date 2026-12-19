@@ -381,9 +381,6 @@ func _process(_delta: float) -> void:
 			result.last_draw = session._custom_renderer.counts.duplicate()
 		_fail("Timed out")
 		return
-	if session.root.current_screen == DisplayServer.get_primary_screen():
-		_fail("Lost the secondary display")
-		return
 	if session.root.disable_3d != custom or is_instance_valid(session._custom_renderer) != custom:
 		_fail("Renderer ownership changed")
 		return

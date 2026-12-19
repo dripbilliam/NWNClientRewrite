@@ -384,8 +384,7 @@ func _labels(ids: Array,hovered: int,tab_held: bool,tab_sweep: bool) -> void:
 			# Explicit offline/debug inspection retains its older AABB, culling
 			# and footprint policy. This branch is not native popup acceptance.
 			var point: Vector3=registry.nameplate_position(id,camera.global_position)
-			if camera.is_position_behind(point):continue
-			screen=camera.unproject_position(point)
+			screen=preload("res://systems/native_data/gui_projection.gd").world_point(camera,point,true)
 			if not screen.is_finite() or not viewport.has_point(screen):continue
 			screen=NameplateAnchor.screen(screen)
 		var plate: Control=nameplates.get(id)

@@ -29,6 +29,10 @@ public sealed unsafe partial class AlloyRenderer
         RenderSnapshot.Attach(log);
         new FramePump().Initialize(log);
         AttachWorldPasses(log);
+        // Approved standalone startup exception. CX normally reads this setting
+        // after nwmain's symbol checks, before building the vertex programs.
+        _skinning = Renderer.OwnSkin.Boot;
+        if (!Skinning) throw new InvalidOperationException("Alloy requires ownskin for the standalone world.");
         var vk = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
         if (vk.Faults != 0) throw new InvalidOperationException("Alloy could not start Vulkan cleanly.");
         FramePump.Available = true;
@@ -181,6 +185,14 @@ public sealed unsafe partial class AlloyRenderer
             throw new InvalidOperationException($"CX cannot accept a world view. {AlloyGate.Reason} {AlloyGate.CapabilityReason}");
         if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
         HostDelta = delta;
+        // The world camera owns a full Vulkan target. Supply its physical
+        // rectangle on admission and resize, before CX snapshots this view.
+        if (!SceneDb.Cameras.Valid(camera) || PresentTarget.Width <= 0 || PresentTarget.Height <= 0)
+            throw new InvalidOperationException("Missing world camera or presentation target.");
+        int c = camera.Index;
+        if (SceneDb.CamViewX[c] != 0 || SceneDb.CamViewY[c] != 0 ||
+            SceneDb.CamViewW[c] != PresentTarget.Width || SceneDb.CamViewH[c] != PresentTarget.Height)
+            DbCamera.SetViewPort(camera, 0, 0, PresentTarget.Width, PresentTarget.Height);
         RenderSnapshot.RequestView(scene, camera);
         DbFeed.RequestView(scene, camera);
         var building = RenderSnapshot.Building;

@@ -31,6 +31,7 @@ var sampled_lights:=0
 var excluded_lights:=0
 var peak_ms:=0.0
 var history
+var _alloy_output := false
 var history_maximum:=DEFAULT_MAXIMUM
 var enhanced_curve := LightPolicy.DEFAULT_CURVE
 var history_radius:=45.0
@@ -103,8 +104,11 @@ func _input_registry_failure(reason: String) -> void:
 func configure(owner: Node3D) -> void:
 	if _input_registry.effective=="unavailable":history_error=_input_registry.failure;set_process(false);return
 	world=owner; world.set_meta("native_focus_light_owner",weakref(self)); process_priority=100
+	_alloy_output = world.get_meta(&"alloy_world_output", false)
 	for light in world.get_tree().get_nodes_in_group("native_original_model_lights"):
 		if world.is_ancestor_of(light): register(light)
+	# Gameplay still samples the focus owner. CX owns frame light selection.
+	if _alloy_output: return
 	# Separate research candidate until native BSP collection is mapped. The
 	# enhanced material switch alone does not silently replace world admission.
 	if world.get_meta("native_enhanced_lighting",false) and OS.get_cmdline_user_args().has("--native-light-history"):
@@ -132,7 +136,7 @@ func set_enhanced_curve(curve: Vector3) -> void:
 		if is_instance_valid(light): light.set_enhanced_curve(curve)
 
 func enable_history(maximum: int=DEFAULT_MAXIMUM) -> void:
-	if closed or history!=null: return
+	if _alloy_output or closed or history!=null: return
 	if _input_registry.effective=="unavailable":history_error=_input_registry.failure;return
 	if _input_registry.effective=="builtin":
 		var reset: Dictionary=_input_registry.reset_publications()
@@ -615,6 +619,7 @@ func unregister(light: Node3D) -> void:
 	history_draw_ids.erase(id); history_static_ids.erase(id)
 func set_controlled(owner: Node3D) -> void: controlled=weakref(owner) if is_instance_valid(owner) else null
 func set_blind_lights(owner: Node3D=null) -> bool:
+	if _alloy_output: return false
 	# Scene::SetBlindLights sets the exact physical Gob identity, not a race,
 	# effect ID, logical character ID or every attached visual model. Its caller
 	# policy remains separate; do not infer blindness from a vision light model.
@@ -815,7 +820,7 @@ func _process(_delta: float) -> void:
 	var frame := Engine.get_process_frames() if shadow_order else -1
 	if shadow_order:
 		stock_shadow_world_draw_phase.emit(frame, true)
-	history_frame(_delta)
+	if not _alloy_output: history_frame(_delta)
 	if shadow_order:
 		stock_shadow_world_draw_phase.emit(frame, false)
 	if not requested or closed: return

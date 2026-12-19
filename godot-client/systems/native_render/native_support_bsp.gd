@@ -153,9 +153,12 @@ func add_reference(instance: Node3D, reference: Node3D, model: Node3D, bundle: D
 	prefix = prefix.duplicate()
 	prefix.append(2147483647)
 	var rows: Array = bundle.value.nodes
-	var rig: Variant = model.rigs
-	var model_parts: Array = rig.entities.get(0,{}).get("model_parts",[])
-	if model_parts.is_empty() or model_parts[0].size()!=rows.size():
+	var direct: bool = model.get_meta(&"alloy_static_geometry", false)
+	var rig: Variant = null if direct else model.rigs
+	var model_parts: Array = [] if direct else rig.entities.get(0,{}).get("model_parts",[])
+	if direct:
+		if model.parts.size() != rows.size(): return false
+	elif model_parts.is_empty() or model_parts[0].size()!=rows.size():
 		return false
 	var paths: Array = []
 	var candidates: Array = []
@@ -171,7 +174,7 @@ func add_reference(instance: Node3D, reference: Node3D, model: Node3D, bundle: D
 		var is_aabb: bool = source.features.has("aabb")
 		if not is_aabb and not source.has("reference"):
 			continue
-		var part: Node3D = rig.node_at(0,model_parts[0][index])
+		var part: Node3D = model.parts[index] if direct else rig.node_at(0,model_parts[0][index])
 		if not is_instance_valid(part):
 			return false
 		if source.has("reference"):
@@ -185,7 +188,7 @@ func add_reference(instance: Node3D, reference: Node3D, model: Node3D, bundle: D
 			return false
 		if int(mesh.native_tilefade) in [2,4]:
 			continue
-		var geometry: Resource = pool.hidden_geometry(str(bundle.sha256),index,mesh)
+		var geometry: Resource = part.get_meta(&"native_pick_geometry", null) if direct else pool.hidden_geometry(str(bundle.sha256),index,mesh)
 		if geometry == null:
 			return false
 		candidates.append({"order":path,"part":{"node":part,"data":geometry.get_meta(&"native_scene_geometry")}})

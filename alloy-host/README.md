@@ -10,13 +10,21 @@ See [the handoff ledger](HANDOFF.md) for the active topic, tests and unresolved 
 
 The branch goal is to run CX itself. The project compiles its managed sources and GLSL from the pinned CX checkout. The host starts its Vulkan device, scene database, animation system, render passes and presentation. The GDExtension exposes calls to the in-process .NET host. Adding an input means changing the NWNAnalog owner that knows the value and supplying it to CX. The server still owns gameplay and disclosure. The installed resource catalogue, motion interpolation, equipment choices and camera belong to the client backend.
 
-The backend now supplies accepted animations, resolved actor materials, placements, changed lamps, the area light and fog, and the camera. Normal follow uses the NWN position and the complete scalar-first quaternion, including camera obstruction corrections. Detached mode has its own camera controls and uses their rolled view. The host sets DbCamera directly. Point shadows use the controlled actor's NWN motion position. A missing follow camera during entry delays the first draw until the player has been anchored. An invalid active view fails the session. CX performs skinning for admitted actors. The client keeps gameplay bones, bounds, attachments and animation events for picking and simulation.
+The backend now supplies accepted animations, resolved actor materials, placements, changed lamps, the area light and fog, and the camera. Normal follow uses the NWN position and the complete scalar-first quaternion, including camera obstruction corrections. Detached mode has its own camera controls and uses their rolled view. The host sets DbCamera directly. Point shadows use the controlled actor's NWN motion position. A missing follow camera during entry delays the first draw until the player has been anchored. An invalid active view fails the session. Standalone startup reads CX’s own skinning setting under the approved exception. The installed crowd check now verifies skinned draw slots, bone motion and visible deformation. Earlier live measurements predate this correction. The client keeps gameplay bones, bounds, attachments and animation events for picking and simulation.
 
 This is incomplete. The client still builds Godot objects and uses its camera for gameplay and input. The area backend submits tiles and palettes. The presenter still checks world and entity lifetimes. Verify new features against actual CX output before counting them as complete. The b83 live check compared camera position, field of view and all three basis axes 366 times over three visits. It confirmed four point shadows, four sun cascades and no Godot directional light. The b81 performance comparison below predates this camera and environment change.
 
 The gameplay backend also passes the accepted look target, authored part names, angular limits and range to CX. DbAnim owns the rendered head turn and fade. In live check b89, CX reported two actors looking at a target in each of the entry, travel and rejoin samples. The 712, 282 and 280 accepted requests include repeated selections. The isolated scene check verifies that a named look starts and fades out. Live combat and spell effects still need verification.
 
 The b88 comparison covers three runs per renderer before the head tracking change. At 1280×800 with four active point shadows, live walking averaged 68.6 FPS on Alloy and 73.3 on Godot. Matching instance and moving NPC counts left 44 equivalent walking frames per renderer, averaging 65.8 and 74.0 FPS respectively. The local report `godot-client/reports/alloy-live-compare-b88.html` includes percentiles and both client captures.
+
+The [creature handoff](HANDOFF.md) covers both installation modes. `./alloy-host/verify.ps1 -ModelLifetime` runs the installed 51-character offscreen check with staged publication, plus ownership and helper tests. Godot retains gameplay transforms and CPU picking. Alloy owns the rendered bodies, meshes, skins and shadows. A separate root attachment lets the wizard's robe use its own bone indices. The [idle](../.cache/alloy-host/creature-0.png), [walk](../.cache/alloy-host/creature-40.png) and [crowd](../.cache/alloy-host/creature-crowd.png) captures come from controlled inputs.
+
+The equipment exercise in the same suite changes a moving character from [sword and shield](../.cache/alloy-host/outfit-shield.png) to a [bow](../.cache/alloy-host/outfit-bow.png), [dyes the armor](../.cache/alloy-host/outfit-dye.png) and restores the first outfit. Each model names its physical parent. The test checks the selected cloak PLT, hand motion, gait timing, scale, selection and release. See item 21 in [the ledger](HANDOFF.md) for the limits of this controlled test.
+
+The movement check runs the same installed actors through the independent Godot control and offscreen Alloy. Inspect the [turn](../.cache/alloy-host/pose-turning.png), [correction](../.cache/alloy-host/pose-correction.png), [teleport](../.cache/alloy-host/pose-teleport.png), [scale change](../.cache/alloy-host/pose-scaled.png) and [transfer of control](../.cache/alloy-host/pose-transferred.png). The checks cover selection, native draw records, visible movement, stale messages and release. Item 22 in [the ledger](HANDOFF.md) records the clock test and remaining live checks.
+
+The playback test uses a [running wizard](../.cache/alloy-host/playback-run-30.png) and a [moving strike](../.cache/alloy-host/playback-strike-30.png) at the same gait phase. Compare the [uninterrupted windup](../.cache/alloy-host/playback-strike-12.png) with [withdrawal](../.cache/alloy-host/playback-hidden-11.png), [reappearance](../.cache/alloy-host/playback-late-1.png) and [the resumed strike](../.cache/alloy-host/playback-continued-18.png). Both cameras follow the same path so CX has the same reflection history. Under the approved exception for item 23, only a new matching run receives its existing time, blend and transition duration. CX advances existing actors once per gameplay update even if the window or textures delay presentation.
 
 ## Build
 
@@ -30,20 +38,35 @@ git -C references/cx checkout --detach f95ec922b75d9b34d6577016e6deb6f0a8e84281
 ```powershell
 ./alloy-host/build.ps1
 ./alloy-host/verify.ps1
+./alloy-host/verify.ps1 -TilePixels
+./alloy-host/verify.ps1 -ModelLifetime
 ./alloy-host/verify.ps1 -Stream -Present
 ./alloy-host/verify.ps1 -Show
+./alloy-host/verify.ps1 -WindowWorld
 ./alloy-host/verify.ps1 -Model pmh0_head001 -Show
 ./alloy-host/verify.ps1 -Model plc_i05
 ./alloy-host/verify.ps1 -DeferredReferences
 ```
 
+- For 23A the build also verifies a separate CX commit, `3a626f5a74ebc24dc83591b8dc9f5c43e0783cb5`. On a fresh checkout it imports [the incremental source bundle](standalone-pose.bundle) locally and checks it out at `references/cx-standalone-pose`. An existing worktree must match. The original checkout stays pinned. Review the approved standalone service and wearer dependency with `git -C references/cx-standalone-pose diff HEAD^ HEAD`.
 - The build checks the revision and source tree. It prepares .NET SDK 10.0.405, locked NuGet dependencies, Rust 1.95.0, FidelityFX and xatlas under `.cache`. Use `-RebuildNative` on the build script to rebuild the three DLLs.
 - Verification builds first. It runs the scene lifecycle, installed model and offscreen Vulkan checks in separate processes. The default model is `plc_x0_jar` in the Steam installation. Use `-Key 'D:\Games\Neverwinter Nights\data\nwn_base.key' -Model plc_x0_jar` to specify another installation. No game assets are stored in this branch.
+- `-WindowWorld` prefers a secondary display. It runs the headless loading checks and requires an aligned first present before control on each of three area visits. It uses the local DensePerf module, installed game assets and an isolated test population. It checks the production window path, test HUD input, actor selection, walking, four current shadow maps and retirement across A → B → A. The local module must be at `runtime-logs/dense-performance-server/modules/DensePerf.mod`. Use the live check below for server entry, travel and rejoin.
 - `-Stream` runs the two-frame offscreen brazier test before the selected model. It checks first-use particle atlas requests, actual GPU groups, the frame count across a wait and texture release.
 - `-Present` runs three actual Vulkan presents on a hidden 640×360 secondary-display window. It checks invalid target rejection and the CX frame count. It fails without a suitable secondary monitor.
 - `-Show` additionally runs a 960×540 preview for 120 presents on a verified secondary monitor. It fails if no suitable secondary monitor exists. The host checks the acquired window image, Vulkan faults, skipped draws and actual presentation count. No frame readback takes place in the preview.
 - `-DeferredReferences` additionally runs Alloy's original deferred walk tests. These compare authored G-buffer inputs with upstream recordings. A mismatch returns a failure. This check currently fails on the test GPU.
 - Logs and the 640×360 offscreen diagnostic image `world.png` are under `.cache/alloy-host`. The image coverage check detects a missing or badly framed object. It cannot establish lighting accuracy.
+
+## Standalone raster checks
+
+Current status is recorded in the [handoff ledger](HANDOFF.md). The [source inventory](CAPABILITY-INVENTORY.md) and [filterable copy](CAPABILITY-INVENTORY.html) are snapshots. Keep the CX source unchanged and make the backend supply its native inputs.
+
+The host option `--check-raster [specular.tga]` tests CX's pure parser and decoder. `--check-raster-loader [specular.tga]` runs the separate production ownership check. The latter requires the approved one-time standalone ownership setting. The original plugin hook initialization remains unchanged. The optional input must be the original encoded `wspsc_031_s` matching SHA-256 `CA362509EB275A0A7B9E1492842161AD082EBAAF34F84C9815AC7B9BFC075B2F`.
+
+`./alloy-host/verify.ps1 -Raster <path>` checks those stages in order before running `--check-raster-gpu` on the native worker and its Vulkan mip chain. A loader refusal stops this verification. A pure codec pass alone cannot certify the world.
+
+For a live reproduction, set `NWNANALOG_ALLOY_RASTER_CHECK` to the local directory containing the seven raw files listed in [the fixture](../godot-client/tools/alloy/raster_live_check.gd), then use the ordinary Alloy live check below. The optional test mounts those bytes on the local test catalog, places three client-only pieces and checks the original material. It requests a game rectangle capture, checks the shared image through reuse and restores the catalog. The test selects `NWNANALOG_ALLOY_TRACE_TEXTURE` for the active placement. The backend inspects the selected file digest and the matched parts and published CX texture IDs and image dimensions without acquiring extra references. Leave the variables unset during normal play.
 
 ## Source and scope
 
@@ -54,6 +77,18 @@ The project compiles [NWNCX:EE at f95ec922](https://github.com/nwncxee/cx/tree/f
 ### Model source checks
 
 The live session implements CX's IModelSource. The session provides the winning original bytes on an independent catalog worker. CX parses them on its own model workers, resolves supermodels and owns the model cache. Live MDL and WOK reads cannot use the synchronous resource call. CX chooses the texture format using its native table-kind ranking. The pinned checkout is unchanged. Other resource and frame code still compiles from modified copies listed in [HANDOFF.md](HANDOFF.md).
+
+Use `./alloy-host/verify.ps1 -TilePixels` for the windowless 40A, 40B and 17A checks. It loads the installed replacement table, tests invalid and empty rows, and places a custom tile twice through the real area and catalog bindings. The two placements have different texture rows. The first changes to the second texture and then clears, while the neighbor stays green. Two nested child meshes keep their own colors on each placement. A fourth frame verifies removal of the first tile and both children. CX Vulkan readback checks six 32×32 patches per frame. See `.cache/alloy-host/tile-initial.png`, `tile-shared.png`, `tile-cleared.png` and `tile-deleted.png`. The same run checks eight installed tile pairs, including the TTR01 windmill, the day and night window, all three mill loops, the static DensePerf model and the two fx_ref occurrences on each TDE01 tile. It saves `windmill-before.png`, `windmill-after.png`, `window-day.png`, `window-night.png` and `tile-references.png` in the same directory. These checks never start a game window or a server.
+
+The same command follows a committed placeable from a received appearance to the first CX draw for 04. See `admission-0.png` through `admission-3.png` for first draw, unchanged state, movement and removal with the gameplay proxy hidden. The check asserts actual object identity, native slot enrollment, rewrite counts and the old and new pixel regions.
+
+For 28 the same command checks an installed door, chest, torch and jar through the session object stream. Compare `prop-closed.png`, `prop-opening_end.png`, `prop-open.png`, `prop-closed_again.png` and their sun-off controls. See [the handoff ledger](HANDOFF.md) for the physical DWK and PWK results, shadow receivers, light fading and the visible residual after abrupt removal. The message for ID 799 is an intentional wrong-rig test. Both prop scripts must emit their success markers after the negative checks.
+
+The same command checks 17. It publishes the installed vim_raychain → fx_arrow reference and a nested moving model with an installed light, tests rollback of an incomplete graph and checks the ordinary Godot path independently. `object-before.png` and `object-after.png` show the child clip, `object-moved.png` shows the parent move and turn, and `object-retired.png` shows removal. It also runs both immediate and staged object publication, including an independent effect mounted under a static prop.
+
+For 17B the same run checks authored level selection in the catalog, gameplay inputs, both directions of a camera sweep, shared-model ownership, primary animation and a visible sun shadow at each distance. Compare `lod-0.png`, `lod-1.png` and `lod-2.png` in the output directory. The installed models use a test-authored mapping. The images use a separate three-colour test actor.
+
+Use `./alloy-host/verify.ps1 -ModelLifetime` for the installed model and equipment checks. This runs the Node motion and snapshot tests, headless client disclosure and entity notification checks, 64 swaps under eviction pressure and 36 offscreen equipment changes across three areas. Each subsequent visit sends 15 stale object calls against reused IDs. Inspect `modelRetirement.scene` for CX ownership measured while both sources remain bound. Intentional errors include an invalid first prop pose. Check the final success marker and the actual retirement figures before the catalog is cleared. The stock “still held” counter is cumulative during the model walk and includes parents released recursively later in that call. The two weapon views are saved under `.cache/alloy-host` as `wswls.png` and `wspsc.png`.
 
 After building the host and running `godot-client/tools/alloy/ensure-alloy.ps1`, run `res://tools/alloy/catalog_inputs_test.gd` through the project's headless Godot executable. Set `NWNANALOG_CATALOG_TEST_INSTALL` to the installation directory containing `data/nwn_base.key` to include the installed prop, lamp and actor checks. Leave it unset for portable fixtures.
 
@@ -69,6 +104,31 @@ CX `PltPalettes.LoadDefaults` reads all seven palette TGAs from the session cata
 
 With no point lights the deferred walk can return without consuming its G-buffer. Reuse of that memory by reflections triggered three alias faults for both `plc_i05` and the head. In this case the host now gives the three attachments separate Vulkan storage until resize. That can cost up to 40 extra bytes per render pixel, about 39 MiB at 1280×800. The head, brazier and jar checks all passed with reflections and hazard checks enabled.
 
+## Check a new DensePerf grid without replacing the server module
+
+From the repository root, build the authored terrain in a separate folder and compare it to the current local module. These two commands use the installed SET, model and walkmesh files. They do not run a client or start a server.
+
+```powershell
+node scripts/create-dense-server-fixture.mjs --stage
+node scripts/verify-dense-terrain.mjs
+```
+
+The staged MOD and NWM live under `.cache/alloy-host/denseperf`. Omitting `--stage` writes the normal server fixture, so keep the switch for offline work. The checker compares all interior joins, validates the native tile fields, checks walkable starts and samples the player route. It also reports props above nonwalkable surfaces.
+
+To compare client ground clicks, heights and materials with the server code, run these commands on the staged module in PowerShell 7. The headless script loads A, B and A again from the local files. Each visit checks 94 route positions and 48 creature starts against the movement support provider and three click ray lengths. The Node check requires the same module digest and all 426 samples. It checks WOK heights and materials against the server and reports the largest difference between movement support on the model and the walkmesh. Neither command opens a session.
+
+```powershell
+$env:NWNANALOG_CATALOG_TEST_INSTALL = (Resolve-Path '../FullDecomp/NwnRootInstall').Path
+$log = '.cache/alloy-host/dense_terrain_inputs_check.log'
+& ./godot-client/.tools/Godot_v4.7.2-stable_win64_console.exe --headless --path godot-client --script res://tools/alloy/dense_terrain_inputs_check.gd *> $log
+if ($LASTEXITCODE) { throw "See $log" }
+node scripts/verify-dense-terrain.mjs --client
+```
+
+Alloy worlds retain original MDL collision faces and the movement WOK. Ground selection reads the same indexed walkable faces with exact quarter turns. No Godot terrain uploads, material jobs or per-tile floor colliders are needed there. The separately selected Godot client keeps its own floor shapes. For the installed Chapter 1 ramp and landing, run `res://tools/alloy/terrain_physics_check.gd` with the same headless command and install variable. Repeat with `-- --model-template=packed` for the second loading mode.
+
+When graphical checks resume, `./alloy-host/verify.ps1 -WindowWorld -StagedDensePerf` explicitly mounts the staged MOD. The launcher checks the reported file digest and stores the log in the staging directory. Plain `-WindowWorld` still selects the existing server module. Neither option changes the live server.
+
 ## Live DensePerf check
 
 With the local DensePerf server already running on UDP 5123, run this from the repository root.
@@ -77,7 +137,30 @@ With the local DensePerf server already running on UDP 5123, run this from the r
 ./godot-client/join-native.ps1 -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5123 -ShadowLights 4 -Run alloy-live-check
 ```
 
-Omit `-AlloyLiveCheck` for manual play. Omit both Alloy switches for the normal Godot renderer. The live check requires a secondary display. It uses the normal browser, installed wizard and disconnect controls. The session backend passes the active area's tile IDs, SET models, elevations and orientations to Alloy's tile grid. It supplies the current camera every frame. The viewport stays opaque in menus and only reveals the Vulkan surface after the first successful present. Failures stop the Alloy run.
+An optional isolated instance uses a separate home and the same installed DensePerf module. Start it explicitly when the usual server should stay untouched.
+
+```powershell
+./scripts/dense-performance-server.ps1 -RendererTrial -Action Start
+```
+
+Wait for the trial process to bind UDP 5135 and log `Loading Module: DensePerf` in `runtime-logs/dense-performance-renderer-trial/logs/nwengineLog.txt`. Run the live check against that specific instance.
+
+```powershell
+./godot-client/join-native.ps1 -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run alloy-isolated-check
+```
+
+Stop only a trial you started with `./scripts/dense-performance-server.ps1 -RendererTrial -Action Stop`. The launcher checks the owner, build and module, plus the launch receipt for the trial. It never switches endpoints after a rejection. Login failure leaves the live check incomplete.
+
+For a no-network startup comparison, run the same gameplay profile twice.
+
+```powershell
+./godot-client/join-native.ps1 -MenuCheck -RenderProfile gameplay -AlloyRenderer -Run alloy-startup-check
+./godot-client/join-native.ps1 -MenuCheck -RenderProfile gameplay -Run godot-startup-check
+```
+
+Compare `material_prewarm`, `native_scene_output`, `clean_exit` and `workers_remaining` in the two `godot-client/reports/<run>.native.json` files. Alloy should omit both Godot rendering objects. These checks stop at the menu.
+
+Omit `-AlloyLiveCheck` for manual play. Omit both Alloy switches for the normal Godot renderer. The live check prefers a secondary display and can also run on a single monitor. Set `$env:NWNANALOG_ALLOY_DISPLAY_CHECK='1'` for the additional window transition checks. It uses the normal browser, installed wizard and disconnect controls. The session backend passes the active area's tile IDs, SET models, elevations and orientations to Alloy's tile grid. It supplies the current camera every frame. The viewport stays opaque in menus. In each area the loading screen and gameplay input wait for the first aligned Vulkan present from that area. Failures stop the Alloy run.
 
 The terrain check on display 2 at 1280×800 joined twice, placed all 100 tiles and loaded 11 textures on each visit, turned the camera about 21° and retired both scenes. The client-only screen capture showed the HUD over the landscape and a black gap along one riverbank. The live reports under `godot-client/reports` include the frame, draw, retirement and Vulkan counters. Keep the native sources unchanged during a check.
 
@@ -85,7 +168,9 @@ The live object path takes original appearance-table model names and world poses
 
 ## Local lights and movement
 
-The client supplies tile palette colors to `TileBuild.SetTileLights`. DensePerf assigns both main slots to row zero (black). Its braziers are ordinary props with separate `fx_placeable01` models. The backend places those lights according to the area and object updates, attaches dynamic lights to their owner's original part tree and sets `AuroraLight01` from the two appearance tables. Their installed model defines range and shadow eligibility.
+The client supplies tile palette colors to `TileBuild.SetTileLights`. Area message 4/5 updates existing cells and the initial colors of cells still loading. NWNAnalog consumes the public CX light change list after presentation so a second write reaches the stock lighting walk. The [ID 40 checks](HANDOFF.md#40--live-tile-lighting-inputs-and-cx-light-consumption) cover installed inputs, retirement and CPU lighting output. A live visual check remains open.
+
+DensePerf assigns both main slots to row zero (black). Its braziers are ordinary props with separate `fx_placeable01` models. The backend places those lights according to the area and object updates, attaches dynamic lights to their owner's original part tree and sets `AuroraLight01` from the two appearance tables. Their installed model defines range and shadow eligibility.
 
 The host schedules Alloy's caster gather, point-light cube bake and receiver binding after the light walk. It uses the original mesh arena and Vulkan programs. The host replaces the stock executable's hook scheduling and guards the active camera and area lifetime. The shadow budget includes Alloy's additional slots for fading lights. The check counts the actual maps bound to receivers and the views, dispatches and draw calls recorded for each visit.
 

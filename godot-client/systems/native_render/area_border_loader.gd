@@ -39,24 +39,25 @@ func pump()->void:
 	if closed or task!=-1 or pending.is_empty():return
 	var job:=pending;pending={};stats.submitted+=1
 	task=WorkerThreadPool.add_task(load_plan.bind(job),false,"Original decorative area border plan")
-func load_plan(job: Dictionary)->void:
-	var began:=Time.get_ticks_usec();var definition: Dictionary=job.definition
+static func source_plan(catalog, definition: Dictionary, gate: Dictionary, native_grid: bool = false) -> Dictionary:
 	var value:={"ready":false,"reason":"Original border source definition is unavailable."};var resource:="";var known_missing:=false
-	if definition.has_all(["width","height","tiles","tileset","tileset_name"]) and job.gate.get("enabled") is bool and job.gate.get("disabled") is bool:
-		var area:={"width":definition.width,"height":definition.height,"tiles":definition.tiles}
+	if definition.has_all(["width","height","tiles","tileset","tileset_name"]) and gate.get("enabled") is bool and gate.get("disabled") is bool:
 		resource=Border.resource_name(str(definition.tileset_name))
-		if not job.gate.enabled or job.gate.disabled:
-			value=Border.plan(area,definition.tileset,null,job.gate)
-		elif not job.catalog.has_resource(resource,2017):
-			known_missing=true;value=Border.plan(area,definition.tileset,null,job.gate)
+		known_missing=gate.enabled and not gate.disabled and not catalog.has_resource(resource,2017)
+		if not gate.enabled or gate.disabled or known_missing:
+			value=Border.plan(definition,definition.tileset,null,gate,native_grid)
 		else:
-			var bytes: PackedByteArray=job.catalog.get_resource(resource,2017)
-			if not str(job.catalog.failure).is_empty():value={"ready":false,"reason":"Original optional Edge2DA could not be read."}
+			var bytes: PackedByteArray=catalog.get_resource(resource,2017)
+			if not str(catalog.failure).is_empty():value={"ready":false,"reason":"Original optional Edge2DA could not be read."}
 			else:
 				var parser:=Table.new();var table:=parser.parse(Binary.new(bytes).text(0,bytes.size()))
 				if not parser.failure.is_empty():value={"ready":false,"reason":"Original optional Edge2DA could not be decoded."}
-				else:value=Border.plan(area,definition.tileset,table,job.gate)
-	var prepared:={"ticket":job.ticket,"generation":job.generation,"scope":job.scope,"plan":value,"render":render_plan(value),"edge_resource":resource,"known_missing":known_missing,"worker_ms":(Time.get_ticks_usec()-began)/1000.0,"thread":OS.get_thread_caller_id()}
+				else:value=Border.plan(definition,definition.tileset,table,gate,native_grid)
+	return {"plan":value,"edge_resource":resource,"known_missing":known_missing}
+func load_plan(job: Dictionary)->void:
+	var began:=Time.get_ticks_usec()
+	var prepared:=source_plan(job.catalog,job.definition,job.gate)
+	prepared.merge({"ticket":job.ticket,"generation":job.generation,"scope":job.scope,"render":render_plan(prepared.plan),"worker_ms":(Time.get_ticks_usec()-began)/1000.0,"thread":OS.get_thread_caller_id()})
 	mutex.lock();result=prepared;mutex.unlock()
 func poll()->void:
 	if task==-1 or not WorkerThreadPool.is_task_completed(task):return

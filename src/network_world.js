@@ -16,6 +16,7 @@ import {scriptStringBytes} from './script_string.js';
 import {applyNetworkAutomap} from './network_automap.js';
 import {NuiState} from './nui_state.js';
 import {applyAreaWeather} from './network_area_weather.js';
+import {applyAreaStaticLighting} from './network_area_static_lighting.js';
 import {applyAreaWind} from './network_area_wind.js';
 import {applyNetworkBarter,retireNetworkBarter} from './network_barter.js';
 import {applyInventoryEquipmentResult,setClientEquipmentSlot} from './network_equipment_cache.js';
@@ -60,6 +61,7 @@ export class NetworkWorld {
  #clockLifecycleFailures;
  #primaryContainerReceipt;
  #debugAssertObserver;
+ #areaLightTiles;
  #rawObjectChanges=null;
  #rawObjectsNeedScan=true;
  #rawMovementSources=new WeakMap();
@@ -70,7 +72,7 @@ export class NetworkWorld {
   this.onDiagnostic=onDiagnostic;
   this.reset();
  }
- reset(){this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
+ reset(){this.#areaLightTiles=new WeakMap();this.#creatureAdmissionAppearance=new WeakMap();this.#animationDepartures=new WeakMap();this.#animationReturnRows=new Map();this.#retainedPositionArms=new Map();this.#retainedPositionMarks=new WeakMap();this.#creatureReentries=new WeakMap();this.#rawObjectChanges=null;this.#rawObjectsNeedScan=true;this.#rawMovementSources=new WeakMap();this.#primaryContainerReceipt=null;this.#clockLifecycle=new NativeClientClockLifecycle({owner:this,recordHistoryComplete:true,externalRegistryHistoryComplete:true});this.#clockLifecycleRecords=new WeakMap();this.#clockLifecycleFailures=0;this.#actorNameStates=new WeakMap();this.#actorNameHistoryComplete=true;this.#actorNameSequence=0;this.playerRosterKnown=false;this.gameMasterPermission=null;this.inventoryWindows=new NetworkInventoryWindows();this.entityDisclosures??=new EntityDisclosureLifetimes();this.entityDisclosures.reset();this.guiPanelAccess=new GuiPanelAccess();this.partyListRevision=0;this.partyInviteNotice=null;this.spellTargetingOverrides=new Map();this.scriptTargeting=null;this.scriptTargetingData=null;this.scriptTargetVersion=0;this.nui=new NuiState();this.store=null;this.registry=new GameObjectArray({clientMode:true,cacheBits:this.#gameObjectCacheBits});this.module=null;this.areaId=OBJECT_INVALID;this.entry=null;this.time={};this.controls=new Map();this.players=new Map();this.party=[];this.inventories=new Map();this.containers=new Map();this.quickbar=Array.from({length:36},emptyQuickbarButton);this.presentationChanges=[];this.localObjectId=OBJECT_INVALID;this.journal={entries:new Map(),worldEntries:new Map(),loaded:false};this.customTokens={records:[]};this.tlkOverrides=new Map();this.tlkOverrideVersion=0;this.playerAttitudes=new Map();this.mapPins=new Map();this.timing=null;this.barter={open:false,serial:0};}
  // The renderer bridge takes this accumulator when it plans a snapshot.
  // Later mutations stay in a fresh set while that snapshot awaits its ACK.
  takeRawWorldObjectChanges(){
@@ -80,6 +82,7 @@ export class NetworkWorld {
   return changed;
  }
  rawMovementSource(event){return this.#rawMovementSources.get(event);}
+ acceptedAreaLightTiles(message){return this.#areaLightTiles.get(message)??null;}
  retainedPositionMark(event){return this.#retainedPositionMarks.get(event)??null;}
  #trackRawObject(id){this.#rawObjectChanges?.add(id);}
  #scanRawObjects(){this.#rawObjectsNeedScan=true;}
@@ -179,6 +182,13 @@ export class NetworkWorld {
   if(message.kind==='quickbar')return this.applyQuickbar(message);
   if(message.kind==='module-info'){this.#retainedPositionArms.clear();this.#clearAnimationReturns();this.module=structuredClone(message.module);return true;}
   if(message.kind==='module-time'){Object.assign(this.time,message.changes);return true;}
+  if(message.kind==='area-static-lighting'){
+   this.#areaLightTiles.delete(message);
+   const accepted=applyAreaStaticLighting(this,message,id=>this.#trackRawObject(id));
+   if(accepted===null)return false;
+   this.#areaLightTiles.set(message,accepted);
+   return true;
+  }
   if(message.kind==='area-weather'||message.kind==='area-wind'){
    const applied=message.kind==='area-weather'?applyAreaWeather(this,message):applyAreaWind(this,message);
    if(applied)this.#trackRawObject(this.areaId);
@@ -241,8 +251,12 @@ export class NetworkWorld {
    const previousArea=this.registry.get(this.areaId)?.state;
    for(const old of [...this.registry.objects.values()])if(old.objectType===GAME_OBJECT_TYPE.sound&&old.areaId===this.areaId)this.registry.delete(old.id);
    if(previousArea?.sounds)previousArea.sounds=[];
+   this.#areaLightTiles=new WeakMap();
    for(const record of records.values()){
     const old=this.registry.get(record.id);
+    // A fresh 4/1 lamp list establishes this area's initial lit set. Do
+    // not carry a previous visit's 4/5 or 5/1 switch over that baseline.
+    if(record.objectType===GAME_OBJECT_TYPE.placeable&&old?.replicated)delete old.replicated.lightOn;
     if(old)Object.assign(old,record);else this.registry.addObjectAtPos(record.id,record);
    }
    this.#primaryContainerReceipt=null;

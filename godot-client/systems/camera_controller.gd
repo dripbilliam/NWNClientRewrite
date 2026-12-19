@@ -61,6 +61,27 @@ var _detached_follow_fov := 45.0
 var follow_height := NAN
 var key_bindings
 var physical_camera_keys: Dictionary={}
+
+# Keep a discontinuity until the new camera is accepted. Only CX owns history.
+var _alloy_cut_pending := false
+var _follow_owner := 0
+
+func notify_camera_cut() -> void:
+	_alloy_cut_pending = true
+
+# Only consume a snap when the camera samples that actor's displayed pivot.
+func _observe_follow_subject(subject: Node3D) -> void:
+	if detached_view_active or _target_tracking_active: return
+	if _follow_owner != subject.get_instance_id():
+		_follow_owner = subject.get_instance_id()
+		notify_camera_cut()
+	observe_subject_snap(subject)
+
+func observe_subject_snap(subject: Node3D) -> void:
+	if subject.has_meta(&"alloy_camera_snap"):
+		subject.remove_meta(&"alloy_camera_snap")
+		notify_camera_cut()
+
 func detached_view_range() -> float:
 	if not is_instance_valid(camera) or not camera.current or dragging or gameplay_input_blocked or _camera_profile_suspended: return 0.0
 	if follow_state == null or not follow_state.detached_view_allowed(): return 0.0
@@ -72,11 +93,13 @@ func begin_detached_view() -> bool:
 	_detached_follow_transform = camera.global_transform
 	_detached_follow_fov = camera.fov
 	detached_view_active = true
+	notify_camera_cut()
 	return true
 
 func end_detached_view() -> void:
 	if not detached_view_active: return
 	detached_view_active = false
+	notify_camera_cut()
 	if is_instance_valid(camera):
 		camera.global_transform = _detached_follow_transform
 		camera.fov = _detached_follow_fov
@@ -107,6 +130,7 @@ func binding_capture(active: bool) -> void:
 
 func enable_follow(mode: int, position: Vector3, height: float = 1.0, remembered: Dictionary = {}, persistent: Variant = null) -> void:
 	camera_obstruction_query.retire()
+	notify_camera_cut()
 	if persistent != null:
 		follow_state = persistent
 		follow_state.set_height(height,true)
@@ -138,6 +162,7 @@ func set_follow_mode(mode: int) -> bool:
 	if follow_state == null: return false
 	var previous_mode: int = follow_state.state.mode
 	if not follow_state.set_mode(mode): return false
+	if previous_mode != mode and not detached_view_active: notify_camera_cut()
 	if _camera_profiles_enabled and not _camera_profile_suspended and previous_mode != mode:
 		cancel_manual_input()
 		follow_state.clear_profile_input()
@@ -191,11 +216,15 @@ func _profile_for_mode(mode: int) -> Dictionary:
 
 func _apply_camera_profile(apply_pitch: bool, reset_pitch: bool = false) -> void:
 	_profile_mode = int(follow_state.state.mode)
+	var previous_fov: Variant = _active_profile.get("fov_degrees")
 	_active_profile = _profile_for_mode(_profile_mode)
+	if not detached_view_active and previous_fov != _active_profile.get("fov_degrees"):
+		notify_camera_cut()
 	follow_state.configure_profile(_active_profile)
 	_refresh_profile_limits()
 	if apply_pitch and (_active_profile.has("pitch_degrees") or reset_pitch):
 		follow_state.set_profile_pitch(float(_active_profile.get("pitch_degrees", Profiles.DEFAULT_PITCH)))
+		if not detached_view_active: notify_camera_cut()
 	camera_profile_changed.emit()
 
 func _refresh_profile_limits() -> void:
@@ -265,7 +294,7 @@ func current_edge_rate() -> float:
 	var id := window.get_window_id()
 	return screen_edge_rate(DisplayServer.mouse_get_position()-DisplayServer.window_get_position(id),DisplayServer.window_get_size(id))
 
-func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}) -> void:
+func follow_frame(position: Vector3, facing: float, animation: int, delta: float, height: float = 1.0, dialog_inputs: Dictionary = {}, obstruction_inputs: Dictionary = {}, alloy_subject: Node3D = null) -> void:
 	if follow_state == null: return
 	# A restored server camera can switch the Follow mode directly.
 	if _camera_profiles_enabled and not _camera_profile_suspended and _profile_mode != int(follow_state.state.mode):
@@ -303,6 +332,7 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 	var s: Dictionary = follow_state.state; var p: Array = s.position; var q: Array = s.quaternion; var center: Array = s.focus
 	var view := Transform3D(Basis(Quaternion(Vector3.RIGHT,-PI/2)*Quaternion(q[1],q[2],q[3],q[0])),Vector3(p[0],p[2],-p[1]))
 	var follow_focus := Vector3(center[0], center[2], -center[1])
+	var was_tracking := _target_tracking_active
 	_target_tracking_active = false
 	if target_tracking_focus.is_valid() and not detached_view_active and follow_state.detached_view_allowed():
 		var focus_point: Variant = target_tracking_focus.call()
@@ -320,6 +350,8 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 					var point := Vector3(hit[0], hit[2], -hit[1])
 					view.origin = point.move_toward(focus_point, 0.05)
 			_tracking_eye = Vector3(view.origin.x, -view.origin.z, view.origin.y)
+	if was_tracking != _target_tracking_active and not detached_view_active: notify_camera_cut()
+	if is_instance_valid(alloy_subject): _observe_follow_subject(alloy_subject)
 	var current_view := camera.global_transform
 	# Camera3D can normalize the applied basis. Retain both transforms so
 	# an identical follow request does not republish the same effective view.
@@ -336,12 +368,17 @@ func follow_frame(position: Vector3, facing: float, animation: int, delta: float
 # Follow state is stored in NWN coordinates, with the scalar quaternion
 # component first. Preserve roll, shoulder offsets and obstruction corrections.
 func publish_alloy_camera(generation: int, stock_fov: float) -> String:
+	var error := _submit_alloy_camera(generation, stock_fov)
+	if error.is_empty(): _alloy_cut_pending = false
+	return error
+
+func _submit_alloy_camera(generation: int, stock_fov: float) -> String:
 	if detached_view_active:
 		# Free camera controls author their own rolled pose and FOV directly.
 		var view := camera.global_transform
 		var q := Quaternion(Vector3.RIGHT, PI / 2) * view.basis.get_rotation_quaternion()
 		return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
-			view.origin.x, -view.origin.z, view.origin.y, q.w, q.x, q.y, q.z, camera.fov)
+			view.origin.x, -view.origin.z, view.origin.y, q.w, q.x, q.y, q.z, camera.fov, int(_alloy_cut_pending))
 	if follow_state == null or not follow_state.state.get("position") is Array or not follow_state.state.get("quaternion") is Array:
 		return "Missing NWN follow camera"
 	var p: Array = follow_state.state.position
@@ -349,7 +386,7 @@ func publish_alloy_camera(generation: int, stock_fov: float) -> String:
 	if p.size() != 3 or orientation.size() != 4: return "Invalid NWN follow camera"
 	var eye := _tracking_eye if _target_tracking_active else Vector3(p[0], p[1], p[2])
 	return ClassDB.class_call_static(&"NwnAlloy", &"camera", generation,
-		eye.x, eye.y, eye.z, orientation[0], orientation[1], orientation[2], orientation[3], effective_profile_fov(stock_fov))
+		eye.x, eye.y, eye.z, orientation[0], orientation[1], orientation[2], orientation[3], effective_profile_fov(stock_fov), int(_alloy_cut_pending))
 
 func follow_valid(position: Vector3) -> bool:
 	if follow_state == null or follow_state.state.get("position") == null: return false

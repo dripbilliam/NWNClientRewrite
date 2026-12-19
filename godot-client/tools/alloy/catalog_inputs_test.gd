@@ -25,7 +25,7 @@ func _save(path: String, data: PackedByteArray) -> bool:
 
 # Each placement is a real ASCII CX model with an attachment and a triangle.
 # Two catalogs use the same requested name with different geometry.
-func _model(name: String, parent: String = "null", extent: int = 1) -> PackedByteArray:
+func _model(name: String, parent: String = "null", extent: int = 1, references: Array = []) -> PackedByteArray:
 	var mdl := """newmodel {name}
 setsupermodel {name} {parent}
 classification character
@@ -42,10 +42,51 @@ beginmodelgeom {name}
     faces 1
       0 1 2 0 0 0 0 1
   endnode
-endmodelgeom {name}
-donemodel {name}
 """
+	for ref: Array in references:
+		mdl += """  node reference %s
+    parent rootnode
+    position %s
+    refModel %s
+    reattachable 0
+  endnode
+""" % ref
+	mdl += "endmodelgeom {name}\ndonemodel {name}\n"
 	return mdl.format({"name":name, "parent":parent, "extent":extent}).to_ascii_buffer()
+
+# CX expands these reference nodes into the tile's own part range. Give
+# every model distinct geometry and material without asking for a texture.
+func _reference_model(name: String, width: float, target: String = "", offset: String = "0 0 0",
+		sibling: String = "") -> PackedByteArray:
+	var mdl := """newmodel {name}
+setsupermodel {name} null
+classification tile
+beginmodelgeom {name}
+  node dummy {name}_r
+    parent NULL
+  endnode
+  node trimesh {name}_m
+    parent {name}_r
+    diffuse {width} 0.5 1
+    verts 3
+      0 0 0
+      {width} 0 0
+      0 1 0
+    faces 1
+      0 1 2 0 0 0 0 1
+  endnode
+"""
+	for edge: Array in [["x", target], ["y", sibling]]:
+		if edge[1].is_empty(): continue
+		mdl += """  node reference {name}_%s
+    parent {name}_r
+    position {offset}
+    refModel %s
+    reattachable 0
+  endnode
+""" % edge
+	mdl += "endmodelgeom {name}\ndonemodel {name}\n"
+	return mdl.format({"name":name, "width":width, "offset":offset}).to_ascii_buffer()
 
 func _placement_files(loose: String) -> bool:
 	# A readable binary wrapper claims a missing model block. The archive
@@ -74,9 +115,44 @@ endwalkmeshgeom
 		"auditorphan.mdl":_model("auditorphan", "auditnone"),
 		"auditcyclea.mdl":_model("auditcyclea", "auditcycleb"),
 		"auditcycleb.mdl":_model("auditcycleb", "auditcyclea"),
+		"auditobjroot.mdl":_model("auditobjroot", "null", 1,
+				[["port", "1 0 0", "auditobjmid"], ["starboard", "-1 0 0", "auditobjmid"]]),
+		"auditobjmid.mdl":_model("auditobjmid", "null", 1, [["tip", "0 2 0", "auditobjleaf"]]),
+		"auditobjleaf.mdl":_model("auditobjleaf"),
+		"auditobjbad.mdl":_model("auditobjbad", "null", 1,
+				[["good", "0 0 0", "auditobjmid"], ["bad", "0 0 1", "auditobjgone"]]),
+		"auditobjcycle.mdl":_model("auditobjcycle", "null", 1, [["again", "1 0 0", "auditobjcycle"]]),
+		"auditobjlamp.mdl":_model("auditobjlamp", "null", 1, [["socket", "0 0 2", "fx_placeable01"]]),
+		# No auditlod.mdl exists. The companion selects the actual primary.
+		"auditlod.lod":"auditlod0\r\n6.5 auditlod1\r\n23 auditlod2\r\n".to_ascii_buffer(),
+		"auditlodone.lod":"auditlod0\n".to_ascii_buffer(),
+		"auditlodmiss.lod":"auditlod0\n6.5 auditlodgone\n23 auditlod2\n".to_ascii_buffer(),
+		"auditlodbad.lod":"auditlod0\n6.5 auditlod1\n23 auditbad\n".to_ascii_buffer(),
+		"auditlod0.mdl":_model("auditlod0", "null", 3),
+		"auditlod1.mdl":_model("auditlod1", "null", 2, [["unused", "1 0 0", "auditlodextra"]]),
+		"auditlod2.mdl":_model("auditlod2"),
+		"auditlodextra.mdl":_model("auditlodextra"),
+		"auditlodhost.mdl":_model("auditlodhost", "null", 1, [["socket", "0 0 2", "auditlod"]]),
+		"auditlodloop.lod":"auditlodback\n6.5 auditlod1\n23 auditlod2\n".to_ascii_buffer(),
+		"auditlodback.mdl":_model("auditlodback", "null", 1, [["again", "1 0 0", "auditlodloop"]]),
+		# The installed placeables are real. This test supplies their .lod.
+		"auditlodjar.lod":"plc_x0_jar\n6.5 plc_x0pot\n23 plc_x0_pot\n".to_ascii_buffer(),
+		"auditreftile.mdl":_reference_model("auditreftile", 0.3, "auditrefmid", "1 2 0"),
+		"auditrefmid.mdl":_reference_model("auditrefmid", 0.4, "auditrefleaf", "0 1 3"),
+		"auditrefleaf.mdl":_reference_model("auditrefleaf", 0.5),
+		"auditrefmiss.mdl":_reference_model("auditrefmiss", 0.6, "auditrefgone"),
+		"auditrefsplit.mdl":_reference_model("auditrefsplit", 0.6, "auditrefmid", "0 0 0", "auditrefgone"),
+		"auditrefparent.mdl":_reference_model("auditrefparent", 0.6, "auditrefmid", "0 0 0", "auditorphan"),
+		"auditrefa.mdl":_reference_model("auditrefa", 0.7, "auditrefb"),
+		"auditrefb.mdl":_reference_model("auditrefb", 0.8, "auditrefa"),
 		"auditbad.mdl":broken,
 		"auditfloor.wok":floor_data.replace("\n", "\r\n").to_ascii_buffer()
 	}
+	# Starting at 1 gives exactly eight reference edges. Starting at 0 adds a ninth.
+	for depth in 10:
+		var model := "auditdepth%d" % depth
+		var target := "auditdepth%d" % (depth + 1) if depth < 9 else ""
+		files[model + ".mdl"] = _reference_model(model, 0.25, target, "1 0 0")
 	for filename: String in files:
 		if not _save(loose.path_join(filename), files[filename]): return false
 	return true
@@ -180,6 +256,11 @@ func _run(folder: String, loose: String) -> void:
 	if not install.is_empty():
 		if not _check(catalog.mount_key(install.path_join("data/nwn_base.key"), install, 1),
 				"installed archive " + catalog.failure): return
+		var parser := preload("res://systems/native_data/area_definition.gd").new()
+		var area := parser.load_network(catalog.fork(), {"tileset":"ttr01","width":2,"height":1,"tiles":[
+			{"fields":{"14":0,"18":0,"24":0}}, {"fields":{"14":0,"18":0,"24":1,"2c":1}}]}, true)
+		if not _check(not area.is_empty() and area.tiles[0].replacement_texture == "t_flag02" and
+				area.tiles[1].replacement_texture == "t_flag02", "installed replacement table " + parser.failure): return
 		for name in ["plc_x0_jar", "pmh0_head001", "fx_placeable01"]:
 			if not _check(catalog.has_resource(name, MDL), "missing installed model " + name): return
 	if not _check(catalog.mount_erf(base, 100), "base ERF"): return
@@ -228,6 +309,15 @@ func _run(folder: String, loose: String) -> void:
 				"load Alloy extension"): return
 	if not _check(ClassDB.class_has_method(&"NwnAlloy", &"check_catalog"), "catalog check registered"): return
 	if not _native_check(catalog): return
+	# No live owner exists here. Exercise actual native argument handling and
+	# the managed lifetime rejection without opening the renderer.
+	var inactive: Variant = ClassDB.class_call_static(&"NwnAlloy", &"set_tile_lights",
+		40, 1, 1.0, 0.15, 0.1, 0.4, 0.4, 0.95)
+	if not _check(inactive is String and inactive.contains("Alloy is not running on its owner thread"),
+			"tile lights reached an inactive session — " + str(inactive)): return
+	var invalid: Variant = ClassDB.class_call_static(&"NwnAlloy", &"set_tile_lights",
+		40, 1, 1.0, 0.15, 0.1, 0.4, 0.4, NAN)
+	if not _check(invalid == "Nonfinite Alloy argument", "nonfinite color reached the host"): return
 	if not install.is_empty(): print("Alloy installed catalog placements verified")
 	var rejected: Variant = ClassDB.class_call_static(&"NwnAlloy", &"check_catalog", bad)
 	_check(rejected is String and not rejected.is_empty(), "native read must reject the second catalog")

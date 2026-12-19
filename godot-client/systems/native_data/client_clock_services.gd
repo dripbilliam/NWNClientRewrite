@@ -369,6 +369,13 @@ func _reveal_frame_ready(frame_value: Variant) -> bool:
 	return _constructed and _connection >= 0 and ObjectClocks.natural(frame_value) and frame_value == _frame \
 		and (_phase == "receive" or _phase == "complete") and _clock_complete and _transport_complete
 
+# VisualCurve reads calendar time and the module day length. Borrow the
+# already-sampled owner for this call only, including during receive.
+func actor_visual_timer(frame: int, scope: Array) -> WorldClock:
+	if not _reveal_frame_ready(frame) or scope.is_empty() or scope != _scope: return null
+	var timer: WorldClock = _timers.get("world")
+	return timer if is_instance_valid(timer) and timer.time().get("ready", false) else null
+
 # Scene records have no expiry. Departures use reveal_timing() separately.
 # 0x140762e50 jumps past GetSnapshotTimeDifference when status == desired.
 const SETTLED_SCENE := {"available":true, "settled_only":true}

@@ -37,6 +37,7 @@ var limitations: Array=[]
 var failure:=""
 var reference_rows: Array=[]
 var source_model_name:=""
+var gameplay_geometry := false
 var static_draw_proof: Dictionary={}
 var stock_static_gob: Dictionary={}
 var preparation_timings: Dictionary={}
@@ -115,6 +116,14 @@ class Placement:
 		return _highlight_clip_certificate
 	func invalidate_renderer_highlight_clip_certificate() -> void:
 		_highlight_clip_certificate.clear()
+	var _draw_listener: Callable
+	func watch_draw_admission(listener: Callable) -> void:
+		_draw_listener = listener
+		if renderer_alpha != null: renderer_alpha.watch_draw_admission(listener)
+
+	func presentation_draw_enabled() -> bool:
+		return renderer_alpha == null or renderer_alpha.root_draw_enabled()
+
 	func _ensure_renderer_alpha() -> bool:
 		if retired:return false
 		if renderer_alpha!=null:return true
@@ -122,8 +131,12 @@ class Placement:
 		# Nonanimated template clones have private MeshInstances and no native
 		# pose owner caching their materials. Enroll only on first alpha command.
 		var owner:=preload("res://systems/native_render/actor_alpha/actor-alpha-owner.gd").new();owner.begin_model(0)
-		for mesh in meshes:
-			if not owner.enroll(mesh,0):owner.close();return false
+		# A native placement needs the reveal state, without attaching
+		# Godot materials to its gameplay geometry.
+		if not get_meta(&"alloy_static_references", false):
+			for mesh in meshes:
+				if not owner.enroll(mesh,0):owner.close();return false
+		if _draw_listener.is_valid(): owner.watch_draw_admission(_draw_listener)
 		renderer_alpha=owner;return true
 	func set_renderer_visibility_fade_word(word: int) -> bool:
 		StaticDrawInvalidation.withdraw(self, "renderer-alpha")
@@ -162,6 +175,11 @@ class Placement:
 		for child in get_children(): child.free()
 		parts.clear(); meshes.clear(); pick_surfaces.clear(); reference_graph=null; random_part_model.clear(); queue_free()
 static func identity(bundle: Dictionary, pool) -> String:
+	# A textureless ordinary model may have the same MDL and no bitmaps.
+	# Its drawable template can never satisfy a CPU-only request or vice versa.
+	if bundle.get("alloy_static_geometry", false):
+		return Cache.digest(var_to_bytes(["alloy-static-geometry", bundle.sha256,
+			bundle.get("resource_name", bundle.value.name), Recipe.REVISION if cooperative(pool) else "packed"]))
 	var textures: Array=[]; var names: Array=bundle.get("textures",{}).keys(); names.sort()
 	for name in names:
 		var raster: Dictionary = bundle.textures[name]
@@ -211,6 +229,7 @@ func build(bundle: Dictionary, pool) -> bool:
 	physical_part_count=bundle.value.nodes.size()
 	var source:=Instance.new()
 	if not source.install(bundle,pool): failure=source.failure; source.free(); return false
+	gameplay_geometry = source.get_meta(&"alloy_static_geometry", false)
 	if bundle.value.has("stock_static_gob"):stock_static_gob=StaticGob.template_data(bundle)
 	source_model_name=str(source.get_meta("native_model_name",""))
 	if OS.get_cmdline_user_args().has("--base-scenery-draw=merged") and bundle.get("static_draw_proof") is Dictionary:static_draw_proof=bundle.static_draw_proof.duplicate(true)
@@ -301,6 +320,7 @@ func begin_staged_build(bundle: Dictionary,pool) -> bool:
 	if diagnose_staged:staged_diagnostic_peak_step={};staged_diagnostic_phase_max_us={}
 	var source:=Instance.new()
 	if not source.begin_install(bundle,pool):failure=source.failure;source.free();return false
+	gameplay_geometry = source.get_meta(&"alloy_static_geometry", false)
 	_build_progress={"phase":"install","bundle":bundle,"pool":pool,"source":source,"root":null,"surfaces":[],"index":0,"bounds":{"valid":false,"bounds":AABB()},"reference_rows":[],"has_references":false,"move_roots":[],"owners":[],"candidate":null,"node_count":1,"cpu_us":0}
 	return true
 func cancel_staged_build() -> void:

@@ -120,14 +120,18 @@ func diagnose(message: String) -> void:
 	if not diagnostics.has(message): diagnostics.append(message)
 
 func play(name: Variant, speed: float, flags: int, time: float) -> bool:
+	var bound := gob.has("play_animation")
+	if bound and not gob.play_animation.call("" if name == null else str(name), speed, flags, time): return false
 	if flags & 256:
+		if bound: return true
 		diagnose("native motion-run controller provider unavailable")
 		return false
 	var key := Runs.lower(str(name)) if name != null else ""
 	if descriptors.has(key) and not descriptors[key].native.has("root"):
+		if bound: return true
 		diagnose(str(descriptors[key].native.get("unavailable", "native clip storage unavailable")))
 		return false
-	return Runs.play(gob, name, speed, flags, time, providers) != 0
+	return Runs.play(gob, name, speed, flags, time, providers) != 0 or bound
 
 func advance(delta: float) -> void:
 	if not _advance_single(delta):

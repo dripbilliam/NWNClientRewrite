@@ -33,6 +33,8 @@ public sealed unsafe partial class CasterPass
     internal static class HostShadows
     {
         private static int _owner, _slots, _orderGen, _recorded, _queued, _bound, _pages, _locals;
+        private static int _departing, _framesWithDepartures, _peakDeparting;
+        private static int CurrentBound => _bound - _departing;
         private static long _dispatchStart, _drawStart;
         private static long _viewsRecorded, _dispatches, _drawCalls;
         private static int _framesAtBudget, _sunFrames, _sunViews;
@@ -123,7 +125,7 @@ public sealed unsafe partial class CasterPass
 
                 long start = Stopwatch.GetTimestamp();
                 ++_frameSeq;
-                LastViews = _queued = _bound = _pages = 0;
+                LastViews = _queued = _bound = _departing = _pages = 0;
                 _locals = FrameInputs.LocalLightCount;
                 _dispatchStart = CasterGather.LayerDispatches;
                 _drawStart = _mdiCalls;
@@ -146,6 +148,12 @@ public sealed unsafe partial class CasterPass
                 if (sun && _was.SunDark) _invalidate = true;
                 _was.SunDark = !sun;
                 bool local = _cubeLights > 0 && _locals > 0;
+                // CubePass keeps a departing light bound while its raw slot fade
+                // decreases. The receiver's CubeFade also varies with distance.
+                Span<float> previousFade = stackalloc float[_cubeLights];
+                Span<IntPtr> previousKey = stackalloc IntPtr[_cubeLights];
+                _cubeFade.AsSpan(0, _cubeLights).CopyTo(previousFade);
+                _cubeKeyId.AsSpan(0, _cubeLights).CopyTo(previousKey);
                 if (!_warming && (local || sun))
                 {
                     if (!CasterGatherVk.BoundsStanding)
@@ -203,6 +211,9 @@ public sealed unsafe partial class CasterPass
                     if ((seen & bit) != 0) continue;
                     seen |= bit;
                     ++_bound;
+                    // A new light can take a fading slot with a lower initial strength.
+                    if (previousKey[slot] == CubeLightId[slot] && _cubeFade[slot] < previousFade[slot])
+                        ++_departing;
                     if (CubeDynPage[slot] > 0) ++_pages;
                 }
                 LastShadowMs = (float)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -242,12 +253,19 @@ public sealed unsafe partial class CasterPass
                 }
                 if (GrassMask == 0 && GrassSampled != 0) ++GrassReuseFrames;
             }
-            if (!_warming && _slots > 0 && _bound >= _slots) ++_framesAtBudget;
+            if (!_warming && _slots > 0 && CurrentBound == _slots) ++_framesAtBudget;
+            if (_departing > 0)
+            {
+                ++_framesWithDepartures;
+                _peakDeparting = Math.Max(_peakDeparting, _departing);
+            }
         }
 
         internal static object Stats => new
         {
             requested = _slots, warming = _warming, localLights = _locals, boundMaps = _bound,
+            currentBound = CurrentBound, departing = _departing, fadeReserve = _cubeLights - _slots,
+            framesWithDepartures = _framesWithDepartures, peakDeparting = _peakDeparting,
             cascades = CascadesFresh ? CascadeCount : 0, sunFrames = _sunFrames, sunViews = _sunViews,
             movingPages = _pages, casters = _gStaged ? _liveCount : 0,
             gatherActive = _gStaged && CasterGatherVk.Active, staged = _gStaged ? _gDrawN : 0,
@@ -266,6 +284,7 @@ public sealed unsafe partial class CasterPass
             CasterGatherVk.Stand();
             _vk.Cmds?.Reset();
             _vk.Queued = _qN = _queued = _bound = _pages = _locals = LastViews = 0;
+            _departing = _framesWithDepartures = _peakDeparting = 0;
             ClearGrassReceipt();
             LastShadowMs = 0;
             _warming = _gStaged = AlloyRenderer.PosedByShadow = false;

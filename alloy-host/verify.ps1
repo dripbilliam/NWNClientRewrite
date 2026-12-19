@@ -4,14 +4,29 @@ param(
     [string]$Key = (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Steam/steamapps/common/Neverwinter Nights/data/nwn_base.key'),
     [string]$Model = 'plc_x0_jar',
     [switch]$Show,
+    [switch]$WindowWorld,
+    [switch]$StagedDensePerf,
     [switch]$Stream,
     [switch]$Present,
-    [switch]$DeferredReferences
+    [switch]$TilePixels,
+    [switch]$ModelLifetime,
+    [switch]$DeferredReferences,
+    [string]$Raster
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root '.cache/alloy-host'
+if ($StagedDensePerf -and -not $WindowWorld) { throw '-StagedDensePerf requires -WindowWorld.' }
+if ($StagedDensePerf) {
+    $candidate = Join-Path $out 'denseperf/modules/DensePerf.mod'
+    $candidateHash = (Get-FileHash -LiteralPath $candidate).Hash.ToLowerInvariant()
+    Push-Location $root
+    try {
+        node scripts/verify-dense-terrain.mjs
+        if ($LASTEXITCODE) { throw 'Staged DensePerf terrain verification failed.' }
+    } finally { Pop-Location }
+}
 $keyPath = (Resolve-Path -LiteralPath $Key).Path
 & "$PSScriptRoot/build.ps1"
 $dotnet = Join-Path $root '.cache/alloy-toolchain/dotnet/dotnet.exe'
@@ -27,25 +42,225 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
     }
 }
 
+function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
+    $log = Join-Path $out "$Name$LogSuffix.log"
+    & "$project/.tools/Godot_v4.7.2-stable_win64_console.exe" --headless --path $project --script "res://tools/alloy/$Name.gd" @Parameters 2>&1 |
+        Tee-Object -FilePath $log | Select-Object -Last 1
+    if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+        ($Marker -and !(Select-String -LiteralPath $log -SimpleMatch $Marker -Quiet))) {
+        throw "Failed $Name$LogSuffix. See $log"
+    }
+}
+
+function Get-PlaybackTrace([string]$Name) {
+    $trace = @(Select-String -LiteralPath "$out/$Name.log" -Pattern '^Playback wrist trace (.*)$')
+    if ($trace.Count -ne 1) { throw "Missing wrist trace for $Name" }
+    $trace[0].Matches[0].Groups[1].Value | ConvertFrom-Json
+}
+
+function Compare-PlaybackTraces {
+    $normal = @(Get-PlaybackTrace 'playback_pixels_check')
+    $late = @(Get-PlaybackTrace 'playback_late_check')
+    if ($normal.Count -ne 67 -or $late.Count -ne 67) { throw 'Incomplete playback comparison' }
+    $max = 0.0
+    for ($i = 0; $i -lt $normal.Count; ++$i) {
+        if ($normal[$i].Count -ne 3 -or $late[$i].Count -ne 3) { throw "Bad wrist sample $i" }
+        for ($axis = 0; $axis -lt 3; ++$axis) {
+            $errorOnAxis = [Math]::Abs($normal[$i][$axis] - $late[$i][$axis])
+            if (!($errorOnAxis -lt 0.0001)) { throw "Reappearing wrist diverged at sample $i by $errorOnAxis" }
+            $max = [Math]::Max($max, $errorOnAxis)
+        }
+    }
+    Write-Host "Alloy wrist matched through 67 frames after reappearance, largest component error $max"
+}
+
+# CX keeps procedural gait history while a body is disclosed. A new
+# disclosure resumes from accepted runs without that history. Bound the
+# first draw and measure the full divergence separately from raw clips.
+function Compare-ProceduralPlayback {
+    $normal = @(Get-PlaybackTrace 'playback_pixels_check-active')
+    $late = @(Get-PlaybackTrace 'playback_late_check-active')
+    if ($normal.Count -ne 67 -or $late.Count -ne 67) { throw 'Incomplete procedural playback' }
+    $max = 0.0
+    for ($i = 0; $i -lt $normal.Count; ++$i) {
+        if ($normal[$i].Count -ne 3 -or $late[$i].Count -ne 3) { throw "Invalid wrist sample $i" }
+        $squared = 0.0
+        for ($axis = 0; $axis -lt 3; ++$axis) {
+            $squared += [Math]::Pow($normal[$i][$axis] - $late[$i][$axis], 2)
+        }
+        $distance = [Math]::Sqrt($squared)
+        if ($i -eq 0) { $first = $distance }
+        if (!($distance -lt 0.08)) { throw "Procedural wrist diverged by $distance m at $i" }
+        $max = [Math]::Max($max, $distance)
+    }
+    Write-Host "Alloy procedural wrist over 67 frames, first $first m, peak $max m, last $distance m"
+    if (!($first -lt 0.01 -and $distance -lt 0.01)) { throw 'Procedural wrist jumped on reveal or did not settle' }
+}
+
 # Each check owns a fresh process. Alloy keeps global scene and device state.
 Invoke-AlloyHostCheck '--check-scene'
+if ($Raster) {
+    $rasterPath = (Resolve-Path -LiteralPath $Raster).Path
+    Invoke-AlloyHostCheck '--check-raster' @($rasterPath)
+    Invoke-AlloyHostCheck '--check-raster-loader' @($rasterPath)
+    Invoke-AlloyHostCheck '--check-raster-gpu' @($rasterPath, $keyPath)
+} else {
+    Invoke-AlloyHostCheck '--check-raster'
+}
 Invoke-AlloyHostCheck '--check-model' @($keyPath, $Model)
 if ($Stream) { Invoke-AlloyHostCheck '--check-stream' @($keyPath) }
 if ($Present) { Invoke-AlloyHostCheck '--check-present' @($keyPath) }
 Invoke-AlloyHostCheck '--check-draw' @($keyPath, $Model)
 
+if ($WindowWorld) {
+    $project = Join-Path $root 'godot-client'
+    . "$project/tools/native-window-screen.ps1"
+    $screenArgs = @()
+    try {
+        $screen = Get-NativeSecondaryScreen
+        if ($screen -ge 0) { $screenArgs = @('--screen', $screen) }
+    } catch {
+        Write-Warning 'Display discovery failed. Using the default display for the window check.'
+    }
+    & "$project/tools/alloy/ensure-alloy.ps1"
+    Invoke-AlloyClientCheck 'first_reveal_check' 'Alloy first reveal loading checks passed'
+    $oldInstall = $env:NWNANALOG_CATALOG_TEST_INSTALL
+    try {
+        $env:NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
+        $worldArgs = @('--dense','--crowd')
+        $log = Join-Path $out 'window_world_check.log'
+        if ($StagedDensePerf) {
+            $oldTerrainCheck = $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK
+            try {
+                $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+                Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
+            } finally { $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldTerrainCheck }
+            Push-Location $root
+            try {
+                node scripts/verify-dense-terrain.mjs --client
+                if ($LASTEXITCODE) { throw 'Staged DensePerf client terrain disagrees with server data.' }
+            } finally { Pop-Location }
+            $worldArgs += '--staged-dense'
+            $log = Join-Path $out 'denseperf/window_world_check.log'
+        }
+        & "$project/.tools/Godot_v4.7.2-stable_win64_console.exe" @screenArgs --windowed --resolution 1280x800 `
+            --path $project --max-fps 48 --quit-after 5600 --script res://tools/alloy/window_world_check.gd -- @worldArgs 2>&1 |
+            Tee-Object -FilePath $log | Select-String '^ALLOY window (stable|verified|check passed)'
+        if ($LASTEXITCODE -or (Select-String -LiteralPath $log -Pattern 'SCRIPT ERROR:|^ERROR:' -Quiet) -or
+            ($StagedDensePerf -and !(Select-String -LiteralPath $log -Pattern "^ALLOY staged terrain $candidateHash$" -Quiet)) -or
+            @(Select-String -LiteralPath $log -Pattern '^ALLOY first reveal verified ').Count -ne 3 -or
+            !(Select-String -LiteralPath $log -Pattern 'ALLOY window check passed' -Quiet)) { throw "Window check failed. See $log" }
+    } finally {
+        $env:NWNANALOG_CATALOG_TEST_INSTALL = $oldInstall
+    }
+}
+
+if ($TilePixels -or $ModelLifetime) {
+    $project = Join-Path $root 'godot-client'
+    & "$project/tools/alloy/ensure-alloy.ps1"
+    $oldInstall, $oldCheck = $env:NWNANALOG_CATALOG_TEST_INSTALL, $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK
+    try {
+        $env:NWNANALOG_CATALOG_TEST_INSTALL = Split-Path -Parent (Split-Path -Parent $keyPath)
+        $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = '1'
+        $checks = @('actor_inputs_test', 'catalog_inputs_test')
+        if ($TilePixels) {
+            $checks += 'tile_pixels_check', 'tile_animation_inputs_check', 'tile_reference_inputs_check', 'object_reference_inputs_check', 'object_lod_inputs_check', 'palette_inputs_test', 'tile_motion_check'
+            $checks += 'prop_material_inputs_check', 'placeable_light_inputs_check'
+            & node --test "$root/scripts/verify-area-static-lighting.mjs" 2>&1 |
+                Tee-Object -FilePath (Join-Path $out 'area-static-lighting.log') | Select-Object -Last 7
+            if ($LASTEXITCODE) { throw "Failed area light messages. See $out/area-static-lighting.log" }
+        }
+        if ($ModelLifetime) {
+            & node --test "$project/tools/alloy/motion_identity_check.mjs" "$project/tools/raw-world-deltas.test.cjs" 2>&1 |
+                Tee-Object -FilePath (Join-Path $out 'motion-identity.log') | Select-Object -Last 7
+            if ($LASTEXITCODE) { throw "Failed motion ownership checks. See $out/motion-identity.log" }
+            $checks += 'object_identity_check', 'session_motion_check', 'actor_lifetime_check'
+        }
+        foreach ($name in $checks) { Invoke-AlloyClientCheck $name }
+        if ($TilePixels) {
+            if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile main lights verified' -Quiet)) {
+                throw 'Missing installed tile main light evidence'
+            }
+            Invoke-AlloyClientCheck 'tile_light_inputs_check' 'Installed tile light inputs verified'
+            Invoke-AlloyClientCheck 'tile_light_scope_check' 'Alloy tile light scope verified'
+            if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile seams verified' -Quiet)) {
+                throw 'Missing installed terrain seam evidence'
+            }
+            Invoke-AlloyClientCheck 'terrain_physics_check' 'Alloy physical terrain verified with Chapter 1 ramp and landing'
+            Invoke-AlloyClientCheck 'terrain_physics_check' 'Alloy physical terrain verified with Chapter 1 ramp and landing' @('--', '--model-template=packed') '-packed'
+            Invoke-AlloyClientCheck 'prop_pixels_check' 'Alloy installed prop pixels verified'
+            Invoke-AlloyClientCheck 'prop_light_pixels_check' 'Alloy installed prop light pixels verified'
+        }
+        if ($ModelLifetime) {
+            Invoke-AlloyClientCheck 'creature_helpers_check' 'Alloy creature helpers verified'
+            Invoke-AlloyClientCheck 'creature_helpers_check' 'Alloy creature helpers verified' @('--', '--model-template=recipe') '-recipe'
+            Invoke-AlloyClientCheck 'creature_owner_check' 'Alloy creature model ownership verified'
+            Invoke-AlloyClientCheck 'equipment_failure_check' 'Held equipment failure scope verified'
+            Invoke-AlloyClientCheck 'equipment_failure_check' 'Held equipment failure scope verified' @('--', '--model-template=recipe') '-recipe'
+            Invoke-AlloyClientCheck 'creature_pixels_check' 'Alloy installed creature pixels verified' @('--', '--crowd', '--skins', '--authored') '-authored'
+            Invoke-AlloyClientCheck 'creature_pixels_check' 'Alloy installed creature pixels verified' @('--', '--crowd', '--skins')
+            Invoke-AlloyClientCheck 'equipment_clock_check' 'Equipment clock guards verified'
+            Invoke-AlloyClientCheck 'equipment_pixels_check' 'Alloy equipment pixels verified'
+            Invoke-AlloyClientCheck 'pose_clock_check' 'Alloy pose clock verified'
+            Invoke-AlloyClientCheck 'pose_gameplay_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
+            Invoke-AlloyClientCheck 'pose_pixels_check' 'Alloy pose pixels verified'
+            Invoke-AlloyClientCheck 'foot_inputs_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
+            Invoke-AlloyClientCheck 'foot_inputs_check' 'Alloy foot placement verified'
+            Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified'
+            Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified' @('--', '--stock-motion') '-stock'
+            Invoke-AlloyClientCheck 'playback_late_check' 'Alloy late playback verified'
+            Compare-PlaybackTraces
+            Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified' @('--', '--procedural', '--churn') '-churn'
+            Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified' @('--', '--procedural') '-active'
+            Invoke-AlloyClientCheck 'playback_late_check' 'Alloy late playback verified' @('--', '--procedural') '-active'
+            Compare-ProceduralPlayback
+        }
+    } finally {
+        $env:NWNANALOG_CATALOG_TEST_INSTALL, $env:NWNANALOG_ALLOY_OFFSCREEN_CHECK = $oldInstall, $oldCheck
+    }
+}
+
 # Preserve a human-readable test image. The interactive window presents its
 # own Vulkan swapchain, with no CPU pixels in the display path.
 Add-Type -AssemblyName System.Drawing
-$pixels = [IO.File]::ReadAllBytes("$bin/host-data/world.bgra")
-if ($pixels.Length -ne 640 * 360 * 4) { throw 'Invalid offscreen readback size.' }
-$pin = [Runtime.InteropServices.GCHandle]::Alloc($pixels, [Runtime.InteropServices.GCHandleType]::Pinned)
-try {
-    $bitmap = [Drawing.Bitmap]::new(640, 360, 640 * 4, [Drawing.Imaging.PixelFormat]::Format32bppRgb, $pin.AddrOfPinnedObject())
-    try { $bitmap.Save("$out/world.png", [Drawing.Imaging.ImageFormat]::Png) }
-    finally { $bitmap.Dispose() }
-} finally { $pin.Free() }
-Write-Host "Offscreen image saved to $out/world.png"
+function Save-AlloyCheckImage([string]$name) {
+    $pixels = [IO.File]::ReadAllBytes("$bin/host-data/$name.bgra")
+    if ($pixels.Length -ne 640 * 360 * 4) { throw 'Invalid offscreen readback size.' }
+    $pin = [Runtime.InteropServices.GCHandle]::Alloc($pixels, [Runtime.InteropServices.GCHandleType]::Pinned)
+    try {
+        $bitmap = [Drawing.Bitmap]::new(640, 360, 640 * 4, [Drawing.Imaging.PixelFormat]::Format32bppRgb, $pin.AddrOfPinnedObject())
+        try { $bitmap.Save("$out/$name.png", [Drawing.Imaging.ImageFormat]::Png) }
+        finally { $bitmap.Dispose() }
+    } finally { $pin.Free() }
+    Write-Host "Offscreen image saved to $out/$name.png"
+}
+Save-AlloyCheckImage 'world'
+if ($TilePixels) {
+    foreach ($stage in 'closed', 'opening_end', 'open', 'closing_mid', 'closed_again', 'rebound', 'removed-first', 'removed-eight', 'removed', 'removed-cut',
+            'closed-sunoff', 'open-sunoff', 'light_on', 'light_off-first', 'light_off', 'light_relit', 'light_damage', 'light_die', 'light_removed') {
+        Save-AlloyCheckImage "prop-$stage"
+    }
+    foreach ($stage in 'admission-0', 'admission-1', 'admission-2', 'admission-3', 'tile-initial', 'tile-shared', 'tile-cleared', 'tile-deleted', 'object-before', 'object-after', 'object-moved', 'object-retired', 'lod-0', 'lod-1', 'lod-2', 'windmill-before', 'windmill-after', 'window-day', 'window-night', 'tile-references') { Save-AlloyCheckImage $stage }
+}
+
+if ($ModelLifetime) {
+    foreach ($stage in 'ramp', 'turn', 'turned', 'stairs') { Save-AlloyCheckImage "feet-$stage" }
+    Save-AlloyCheckImage 'wswls'
+    Save-AlloyCheckImage 'wspsc'
+    foreach ($stage in 'walk-24', 'reverse-12', 'interrupt-12', 'run-30', 'strike-12', 'strike-24', 'strike-30', 'strike-36', 'recover-18', 'hidden-11', 'late-1', 'continued-18') {
+        Save-AlloyCheckImage "playback-$stage"
+        Save-AlloyCheckImage "playback-active-$stage"
+    }
+    foreach ($stage in 'initial','stationary','turning','turned','correction','corrected','teleport','scaled','recycled','stale','moved','transferred','targeted','removed','settled') {
+        Save-AlloyCheckImage "pose-$stage"
+    }
+    foreach ($stage in 'shield', 'bow', 'dye', 'restored') {
+        Save-AlloyCheckImage "outfit-$stage"
+    }
+    foreach ($stage in '0', '20', '40', 'empty', 'crowd', 'skins-0', 'skins-20', 'skins-40') {
+        Save-AlloyCheckImage "creature-$stage"
+    }
+}
 
 if ($Show) { Invoke-AlloyHostCheck '--show' @($keyPath, $Model) }
 if ($DeferredReferences) { Invoke-AlloyHostCheck '--check-gpu' }

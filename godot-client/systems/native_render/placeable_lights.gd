@@ -45,9 +45,15 @@ func configure(owner,source,shared_pool,cache_path: String,area_lights: Array) -
 	world=owner; pool=shared_pool
 	assets=Assets.new(); add_child(assets); assets.maximum_workers=2; assets.configure(source); assets.cache_directory=cache_path; assets.completed.connect(prepared)
 	for name in ["placeables","lightcolor"]: requests[assets.request(name,2017,"2da")]=name
-	requests[assets.request("fx_placeable01",2002,"actor-model")]="fx_placeable01"
-	world.instance_ready.connect(instance_ready); world.instance_removed.connect(instance_removed)
+	# Renderer selection precedes area binding. CX loads fx_placeable01 and
+	# attaches its own lamp to the admitted prop, even before any Godot Part
+	# exists. Only the separately selected Godot renderer needs an FX rig.
+	if not _alloy_world():
+		requests[assets.request("fx_placeable01",2002,"actor-model")]="fx_placeable01"
+		world.instance_ready.connect(instance_ready); world.instance_removed.connect(instance_removed)
 	receive_area(area_lights)
+func _alloy_world() -> bool:
+	return world is Node and is_instance_valid(world) and world.get_meta(&"alloy_world_output", false) == true
 func receive_area(lights: Array) -> void:
 	if closed:return
 	var next: Dictionary={}
@@ -101,9 +107,22 @@ func plans() -> Dictionary:
 		if not state.lightOn: result.erase(id); continue
 		var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
 		var plan:=definition(tables.get("placeables",{}),tables.get("lightcolor",{}),int(state.get("appearance",fixed.get("appearance",-1))))
-		var point := Objects.nwn_position(object)
-		if plan.is_empty() or point.is_empty():result.erase(id);continue
-		plan.position=point; plan.dynamic=true; result[id]=plan
+		if plan.is_empty():result.erase(id);continue
+		# A 4/5 switch on a fixed 4/1 lamp doesn't introduce a replicated
+		# placement. Re-enable it at the server's original world position
+		# even if there is no dynamic model to attach to.
+		if not state.has("position") and not state.has("appearance") and fixed.has("position"):
+			plan.position=fixed.position
+			plan.dynamic=false
+			result[id]=plan
+			continue
+		# CX already owns the root pose. A light-only state update does not
+		# require or resubmit that pose, and motion cannot recreate the lamp.
+		if not _alloy_world():
+			var point := Objects.nwn_position(object)
+			if point.is_empty():result.erase(id);continue
+			plan.position=point
+		plan.dynamic=true; result[id]=plan
 	return result
 func anchor(id: int) -> Node3D:
 	var instance: Node=world.instances.get(id)
@@ -131,6 +150,9 @@ func _fixture_lights(model: OriginalModel) -> Array:
 	return [] if part == null else part.get_children().filter(func(node): return node is OmniLight3D)
 
 func install_light(id: int,plan: Dictionary) -> bool:
+	if _alloy_world():
+		errors.append({"id":id,"error":"Godot light requested for an Alloy world"})
+		return false
 	var model:=OriginalModel.new(); add_child(model)
 	if not model.load_model(bundle,pool):
 		errors.append({"id":id,"error":model.failure});model.retire();failed[id]=true;return false
@@ -155,7 +177,6 @@ func apply(id: int,plan: Dictionary) -> bool:
 		# set_part_local_pose uses native [w,x,y,z] quaternion representation.
 		model.set_part_local_pose("root",p,[q.w,q.x,-q.z,q.y])
 		configurations[id]=plan.duplicate(true)
-		if _alloy_generation >= 0: _pending_lights[id] = true
 	var target:=anchor(id) if plan.dynamic else null
 	if is_instance_valid(target):model.attach_to(target)
 	else:
@@ -166,7 +187,7 @@ func erase(id: int) -> void:
 	configurations.erase(id);failed.erase(id)
 	if _alloy_generation >= 0: _pending_lights[id] = true
 func bind_alloy(generation: int) -> String:
-	if closed or _alloy_generation >= 0 or world.generation != generation:
+	if closed or generation < 0 or _alloy_generation >= 0 or not _alloy_world() or world.generation != generation:
 		return "Invalid placeable light binding"
 	_alloy_generation = generation
 	for id in configurations: _pending_lights[id] = true
@@ -179,12 +200,12 @@ func unbind_alloy(generation: int) -> void:
 	_attached.clear()
 
 func _remove_lamp(id: int) -> String:
-	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"unlight", _alloy_generation, id)
+	var error := _unpublish_lamp(id)
 	if error.is_empty(): _attached.erase(id)
 	return error
 
 func detach_alloy(generation: int, id: int) -> String:
-	if generation != _alloy_generation: return "Stale placeable light removal"
+	if generation < 0 or generation != _alloy_generation: return "Stale placeable light removal"
 	if not _attached.get(id, false): return ""
 	_pending_lights[id] = true
 	return _remove_lamp(id)
@@ -193,12 +214,23 @@ func _publish_lamp(id: int, attached: bool, point: Vector3, color: Array) -> Str
 	return ClassDB.class_call_static(&"NwnAlloy", &"light", _alloy_generation, id, int(attached),
 		point.x, point.y, point.z, color[0], color[1], color[2])
 
+func _unpublish_lamp(id: int) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"unlight", _alloy_generation, id)
+
 func publish_alloy(generation: int, placed: Dictionary) -> String:
-	if closed or generation != _alloy_generation: return "Stale placeable light publication"
+	if closed or generation < 0 or generation != _alloy_generation or not _alloy_world() or world.generation != generation:
+		return "Stale placeable light publication"
+	if not errors.is_empty(): return "Alloy placeable light inputs failed — " + str(errors[0])
+	# Receive may run before the presenter's process callback this frame.
+	# Reconcile first so an off state or deletion cannot publish a stale lamp.
+	if dirty: _reconcile()
 	if _pending_lights.is_empty(): return ""
 	for id: int in _pending_lights.keys():
 		var plan: Dictionary = configurations.get(id, {})
 		var waiting: bool = not plan.is_empty() and plan.dynamic and not placed.has(id)
+		# Preserve the existing independent area lamp until a new dynamic
+		# owner can take it, unless the area record itself was withdrawn.
+		if waiting and _attached.has(id) and not _attached[id] and area_records.has(id): continue
 		if _attached.has(id) and (plan.is_empty() or waiting or _attached[id] != plan.dynamic):
 			var removal := _remove_lamp(id)
 			if not removal.is_empty(): return removal
@@ -218,11 +250,26 @@ func publish_alloy(generation: int, placed: Dictionary) -> String:
 	return ""
 
 func _process(_delta: float) -> void:
-	if closed or not dirty or not requests.is_empty() or not tables.has_all(["placeables","lightcolor"]) or bundle.is_empty():return
+	if dirty: _reconcile()
+
+func _reconcile() -> void:
+	if closed or not dirty or not requests.is_empty() or not tables.has_all(["placeables","lightcolor"]):return
+	var native := _alloy_world()
+	if not native and bundle.is_empty(): return
 	var reconcile_began:=Timing.begin()
 	dirty=false
 	reconciliations+=1
 	var desired:=plans()
+	if native:
+		# The table plans are sufficient. No Godot fixture, model anchor,
+		# light node or rig is created or queried for the CX world.
+		for id in configurations:
+			if not desired.has(id): _pending_lights[id] = true
+		for id in desired:
+			if configurations.get(id, {}) != desired[id]: _pending_lights[id] = true
+		configurations = desired
+		Timing.finish("placeable_lights_reconcile_ms",reconcile_began)
+		return
 	for id in instances.keys():
 		if not desired.has(id):erase(id)
 	var began:=Time.get_ticks_usec();var count:=0
@@ -241,11 +288,14 @@ func snapshot() -> Dictionary:
 	for id in instances:
 		var plan: Dictionary=configurations.get(id,{})
 		lights.append({"id":id,"appearance":plan.get("appearance"),"color":plan.get("color"),"offset":plan.get("offset"),"dynamic":plan.get("dynamic",false)})
-	return {"count":instances.size(),"created":created,"removed":removed,"reconciliations":reconciliations,"pending":requests.size(),"errors":errors.duplicate(true),"lights":lights}
+	return {"count":instances.size(),"created":created,"removed":removed,"reconciliations":reconciliations,"pending":requests.size(),"errors":errors.duplicate(true),"lights":lights,
+		"alloy_lamps":_attached.size(),"alloy_pending":_pending_lights.size()}
 func close() -> void:
 	if closed:return
 	closed=true;set_process(false)
 	if is_instance_valid(assets):assets.close()
 	for id in instances.keys():erase(id)
+	if _alloy_generation >= 0: unbind_alloy(_alloy_generation)
+	configurations.clear();requests.clear();_pending_lights.clear()
 	area_records.clear();objects.clear();bundle={};tables.clear();world=null;pool=null
 func _exit_tree() -> void:close()

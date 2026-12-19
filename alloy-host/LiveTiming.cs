@@ -4,7 +4,7 @@ using CX.Graphics.Rhi;
 
 namespace NWNAnalog.AlloyHost;
 
-// Owner-thread totals for one profiled area. Collect timestamps in Draw, build
+// Owner-thread totals for one profiled area. Collect timestamps on step and draw, build
 // the diagnostic object only when Stats is requested.
 internal sealed class LiveTiming
 {
@@ -25,6 +25,7 @@ internal sealed class LiveTiming
         vk.TakePassMs();
     }
 
+    internal void SceneStep(long start) => _animationTicks += Stopwatch.GetTimestamp() - start;
     internal void Begin() => _start = Stopwatch.GetTimestamp();
     internal void Animation() => _animation = Stopwatch.GetTimestamp();
     internal void Camera() => _camera = Stopwatch.GetTimestamp();

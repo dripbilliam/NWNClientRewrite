@@ -15,7 +15,7 @@ static func project(row: Dictionary,identity: Array,scope: Array,context: Dictio
 	if not (height is int or height is float) or not is_finite(float(height)):return {"ready":false}
 	var point: Vector3=position
 	point.y=F.f(F.f(point.y)+F.f(float(height)))
-	var screen:=camera.unproject_position(point)
+	var screen:=preload("res://systems/native_data/gui_projection.gd").world_point(camera,point)
 	var viewport_height:=camera.get_viewport().get_visible_rect().size.y
 	if not point.is_finite() or not screen.is_finite() or not is_finite(viewport_height) or viewport_height<=0:return {"ready":false}
 	return {"ready":true,"point":point,"screen":screen,"viewportHeight":float(viewport_height)}

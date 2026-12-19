@@ -35,8 +35,19 @@ namespace CX.Graphics.Rhi
             HostWindowHandle = hwnd;
         }
 
+        // Win32 dictates the swapchain extent. Tell CX the surface changed
+        // before its next acquire. CX recreates the chain in EnsureSwapchain.
+        internal void HostWindowResized()
+        {
+            if (HostFrameHeld || AcquiredHostImage || !HostWindowAttached)
+                throw new InvalidOperationException("Unexpected frame ownership during a window resize.");
+            if (_swap.Chain.IsNotNull) _swap.Stale = true;
+        }
+
         internal nint HostWindowHandle { get; private set; }
         internal int HostInterval => _scr.Interval;
+        internal int HostSwapWidth => _swap.W;
+        internal int HostSwapHeight => _swap.H;
         internal bool HostFrameHeld => _held.Slot != null;
         internal bool AcquiredHostImage => _scr.Index >= 0 && !_scr.Now.IsNull;
         internal bool HostWindowAttached => _swap.Surface.IsNotNull && !_swap.Refused;
@@ -52,14 +63,14 @@ namespace NWNAnalog.AlloyHost
         private readonly int _thread = Environment.CurrentManagedThreadId;
         private readonly string _className = $"NWNAnalog.Alloy.{Guid.NewGuid():N}";
         private int _width, _height;
-        private nint _ui;
+        private readonly nint _ui;
         private bool _shown, _hiddenProbe;
-        private readonly nint _instance, _monitor;
+        private readonly nint _instance;
         private nint _oldDpi, _hwnd;
         private bool _registered;
         private VkBackend? _backend;
 
-        internal SecondaryWindow(int clientWidth, int clientHeight)
+        internal SecondaryWindow(int clientWidth, int clientHeight, nint ui = 0)
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(clientWidth);
@@ -70,78 +81,147 @@ namespace NWNAnalog.AlloyHost
             if (_oldDpi == 0) throw new Win32Exception();
             try
             {
-                // Match the Godot launcher's largest secondary work area.
-                nint selected = 0;
-                Rect work = default;
-                if (!EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+                _ui = ui;
+                Point at = default;
+                if (ui == 0)
                 {
-                    var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-                    if (GetMonitorInfoW(monitor, ref info) && (info.Flags & 1) == 0 &&
-                        info.Work.Width >= _width && info.Work.Height >= _height &&
-                        (long)info.Work.Width * info.Work.Height > (long)work.Width * work.Height)
-                        (selected, work) = (monitor, info.Work);
-                    return true;
-                }, 0)) throw new Win32Exception();
-                if (selected == 0)
-                    throw new InvalidOperationException($"No secondary display fits {_width} × {_height}.");
-                _monitor = selected;
+                    // Only the standalone probe needs to choose a display.
+                    Rect work = default;
+                    if (!EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+                    {
+                        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+                        if (GetMonitorInfoW(monitor, ref info) && (info.Flags & 1) == 0 &&
+                            info.Work.Width >= _width && info.Work.Height >= _height &&
+                            (long)info.Work.Width * info.Work.Height > (long)work.Width * work.Height)
+                            work = info.Work;
+                        return true;
+                    }, 0)) throw new Win32Exception();
+                    if (work.Width == 0)
+                        throw new InvalidOperationException($"No secondary display fits {_width} × {_height}.");
+                    at.X = work.Left + (work.Width - _width) / 2;
+                    at.Y = work.Top + (work.Height - _height) / 2;
+                }
+                else if (GetWindowThreadProcessId(ui, out uint pid) == 0 || pid != Environment.ProcessId ||
+                         !ClientToScreen(ui, ref at))
+                    throw new InvalidOperationException("Expected the game's own window.");
                 _instance = GetModuleHandleW(null);
                 var wc = new WindowClass { Instance = _instance, Name = _className, Procedure = Callback };
                 if (RegisterClassW(ref wc) == 0) throw new Win32Exception();
                 _registered = true;
-                // WS_EX_NOACTIVATE | WS_EX_APPWINDOW, WS_POPUP without WS_VISIBLE.
-                _hwnd = CreateWindowExW(0x08040000, _className, "NWNAnalog • Alloy", 0x80000000,
-                    work.Left + (work.Width - _width) / 2, work.Top + (work.Height - _height) / 2,
+                // Only the standalone preview belongs on the taskbar. The UI
+                // is the live client's sole selectable window.
+                uint style = ui == 0 ? 0x08040000u : 0x08000080u; // NOACTIVATE | APPWINDOW or TOOLWINDOW
+                _hwnd = CreateWindowExW(style, _className, "NWNAnalog • Alloy", 0x80000000,
+                    at.X, at.Y,
                     _width, _height, 0, 0, _instance, 0);
                 if (_hwnd == 0) throw new Win32Exception();
-                VerifyPlacement();
+                if (ui == 0) VerifyPreviewLaunch();
             }
             catch { Dispose(); throw; }
         }
 
         // The UI window stays in front and receives all input. Windows composes
         // its transparent client area over Alloy's own Vulkan window.
-        internal void AttachBelow(VkBackend vk, nint ui)
+        internal void AttachBelow(VkBackend vk)
         {
             RequireOwner();
-            if (_backend != null || ui == 0 || GetWindowThreadProcessId(ui, out uint pid) == 0 ||
-                pid != Environment.ProcessId)
-                throw new InvalidOperationException("Expected the game's own window.");
-            _ui = ui;
-            PlaceBelow(_width, _height, false);
+            if (_backend != null || _ui == 0)
+                throw new InvalidOperationException("Expected an unattached game window.");
             vk.AttachHostWindow(_hwnd, 0);
             _backend = vk;
         }
 
-        internal void PlaceBelow(int width, int height, bool show)
+        private bool ClientBounds(int viewWidth, int viewHeight, out Point at, out Rect client)
+        {
+            at = default;
+            if (!GetClientRect(_ui, out client) || !ClientToScreen(_ui, ref at)) return false;
+            if (client.Width == viewWidth && client.Height == viewHeight) return true;
+
+            // Borderless fullscreen can extend beyond the display on Win32.
+            // Use the visible viewport when it covers exactly that display.
+            // Ordinary resizes and windows spanning displays use the actual
+            // client rect, even during a move between different DPI settings.
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfoW(MonitorFromWindow(_ui, 0), ref info)) return true;
+            var m = info.Monitor;
+            if (viewWidth == m.Width && viewHeight == m.Height &&
+                at.X <= m.Left && at.Y <= m.Top &&
+                at.X + client.Width >= m.Right && at.Y + client.Height >= m.Bottom)
+            {
+                at = new Point { X = m.Left, Y = m.Top };
+                client = new Rect { Right = viewWidth, Bottom = viewHeight };
+            }
+            return true;
+        }
+
+        internal bool TryPlaceBelow(ref int width, ref int height, bool show)
         {
             RequireOwner();
-            var at = new Point();
-            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-            Rect client = default;
-            if (_ui == 0 || !GetClientRect(_ui, out client) || !ClientToScreen(_ui, ref at) ||
-                client.Width != width || client.Height != height || width <= 0 || height <= 0 ||
-                MonitorFromWindow(_ui, 0) != _monitor || !GetMonitorInfoW(_monitor, ref info) ||
-                (info.Flags & 1) != 0 || at.X < info.Monitor.Left || at.Y < info.Monitor.Top ||
-                at.X + width > info.Monitor.Right || at.Y + height > info.Monitor.Bottom)
+            if (!ClientBounds(width, height, out var at, out var client))
+                throw new InvalidOperationException("Lost the game's client window.");
+            if (client.Width <= 0 || client.Height <= 0 || IsIconic(_ui) ||
+                (show && (client.Width != width || client.Height != height)))
             {
                 Hide();
-                throw new InvalidOperationException($"Alloy requires the entire {width}x{height} game viewport on its secondary display. Client {client.Width}x{client.Height} at {at.X},{at.Y}.");
+                return false;
             }
 
+            // The caller requests a visible game window. On Windows a mode
+            // change can clear WS_VISIBLE while Godot still reports visible
+            // and maximized. Preserve the UI's focus, z-order and new bounds.
+            if (!IsWindowVisible(_ui))
+            {
+                if (!show && !SetWindowPos(_ui, 0, 0, 0, 0, 0, 0x57u))
+                    throw new Win32Exception();
+                if (!IsWindowVisible(_ui))
+                {
+                    Hide();
+                    return false;
+                }
+            }
+
+            // A size change during a present belongs to the next acquire.
+            if (!show)
+            {
+                width = client.Width;
+                height = client.Height;
+            }
+            bool resized = width != _width || height != _height;
             _width = width;
             _height = height;
             if (!GetWindowRect(_hwnd, out var rect) || rect.Left != at.X || rect.Top != at.Y ||
-                rect.Width != width || rect.Height != height || (show && (!_shown || GetWindow(_ui, 2) != _hwnd)))
+                rect.Width != width || rect.Height != height || (show && !Visible) || ((_shown || show) && GetWindow(_ui, 2) != _hwnd))
             {
                 // SWP_NOACTIVATE, optionally SWP_SHOWWINDOW. The insertion point is
                 // immediately below the normal UI, never the top of the desktop.
                 if (!SetWindowPos(_hwnd, _ui, at.X, at.Y, width, height, show ? 0x50u : 0x10u))
                     throw new Win32Exception();
             }
-            VerifyPlacement();
+            if (resized) _backend!.HostWindowResized();
             if (show) _shown = true;
             if (_shown && !Poll()) throw new InvalidOperationException("The Alloy world surface closed.");
+            if (show && !Aligned)
+            {
+                Hide();
+                return false;
+            }
+            return true;
+        }
+
+        internal bool Visible => _shown && IsWindowVisible(_hwnd);
+
+        // A compositor can change placement while Vulkan is submitting. Only
+        // reveal the transparent client when the presented surface still fits.
+        internal bool Aligned
+        {
+            get
+            {
+                return _ui != 0 && Visible && IsWindowVisible(_ui) && !IsIconic(_ui) &&
+                    GetWindow(_ui, 2) == _hwnd && ClientBounds(_width, _height, out var at, out var client) &&
+                    GetWindowRect(_hwnd, out var world) &&
+                    world.Left == at.X && world.Top == at.Y && world.Width == client.Width &&
+                    world.Height == client.Height && client.Width == _width && client.Height == _height;
+            }
         }
 
         internal void Hide()
@@ -157,10 +237,9 @@ namespace NWNAnalog.AlloyHost
         {
             RequireOwner();
             if (_backend != null) throw new InvalidOperationException("Window already attached.");
-            VerifyPlacement();
+            VerifyPreviewLaunch();
             vk.AttachHostWindow(_hwnd, 1);
             _backend = vk;
-            VerifyPlacement();
             _hiddenProbe = hidden;
             if (!hidden) ShowWindow(_hwnd, 4); // SW_SHOWNOACTIVATE
             if (!Poll()) throw new InvalidOperationException("The Alloy window closed during startup.");
@@ -175,23 +254,22 @@ namespace NWNAnalog.AlloyHost
                 DispatchMessageW(ref message);
             }
             if (IsWindowVisible(_hwnd) == _hiddenProbe) return false;
-            VerifyPlacement();
             if (_backend is not { HostWindowAttached: true })
                 throw new InvalidOperationException("Alloy lost its Win32 Vulkan surface.");
             return true;
         }
 
-        private void VerifyPlacement()
+        private void VerifyPreviewLaunch()
         {
             var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-            if (MonitorFromWindow(_hwnd, 0) == _monitor && GetMonitorInfoW(_monitor, ref info) &&
+            if (GetMonitorInfoW(MonitorFromWindow(_hwnd, 0), ref info) &&
                 (info.Flags & 1) == 0 && GetWindowRect(_hwnd, out var rect) &&
                 rect.Left >= info.Monitor.Left && rect.Top >= info.Monitor.Top &&
                 rect.Right <= info.Monitor.Right && rect.Bottom <= info.Monitor.Bottom &&
                 rect.Width == _width && rect.Height == _height && GetClientRect(_hwnd, out var client) &&
                 client.Width == _width && client.Height == _height) return;
             ShowWindow(_hwnd, 0);
-            throw new InvalidOperationException("The Alloy window must fit entirely on its original secondary display.");
+            throw new InvalidOperationException("The preview must start entirely on a secondary display.");
         }
 
         private void RequireOwner()
@@ -215,7 +293,9 @@ namespace NWNAnalog.AlloyHost
 
         private static readonly WindowProc Callback = (hwnd, msg, wp, lp) =>
         {
-            if (msg is 0x0010 or 0x007e or 0x02e0) // close, display change, DPI change
+            // The client supplies physical pixels after a DPI change.
+            if (msg == 0x02e0) return 0;
+            if (msg == 0x0010) // close
             {
                 ShowWindow(hwnd, 0);
                 return 0;
@@ -262,6 +342,7 @@ namespace NWNAnalog.AlloyHost
         private static extern nint CreateWindowExW(uint ex, string cls, string title, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
         [DllImport("user32.dll")] private static extern bool DestroyWindow(nint hwnd);
         [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int command);
+        [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
         [DllImport("user32.dll")] private static extern nint DefWindowProcW(nint hwnd, uint msg, nuint wp, nint lp);
         [DllImport("user32.dll")] private static extern bool PeekMessageW(out Message msg, nint hwnd, uint min, uint max, uint flags);

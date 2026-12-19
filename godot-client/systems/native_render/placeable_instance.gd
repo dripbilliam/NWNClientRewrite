@@ -19,6 +19,7 @@ var _pick_bundle: Dictionary={}
 var _pick_pool
 
 func attach_hidden_pick_surfaces(bundle: Dictionary,shared_pool) -> void:
+	if bundle.get("alloy_actor_materials",false): return
 	if retired or not is_instance_valid(rigs) or not rigs.entities.has(object_id):return
 	var parts: Array=rigs.entities[object_id].model_parts[0]
 	for index in bundle.get("value",{}).get("nodes",[]).size():

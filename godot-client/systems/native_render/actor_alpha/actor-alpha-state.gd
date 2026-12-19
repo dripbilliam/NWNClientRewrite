@@ -4,6 +4,8 @@ const OPACITY_KERNEL := &"NwnParticleKernel"
 const OPACITY_PUBLISH := &"actor_opacity_publish_run"
 const ENHANCED_ALPHA_PATH := "res://systems/native_render/actor_alpha/actor-alpha-enhanced.gd"
 # One model/Gob's renderer alpha. No server state or animation clock is owned.
+signal draw_admission_changed
+var _draw_admitted := true
 signal highlight_state_changed
 signal scene_glow_membership_changed
 var alpha:=1.0
@@ -260,7 +262,15 @@ func _publish_native_opacity(previous_generation: int) -> bool:
 	native_opacity_batches += 1
 	return true
 
+func draw_admitted() -> bool:
+	return not closed and presentation_draw_enabled and alpha > 0.0 and disclosure_opacity > 0.0
+
 func publish(previous_generation: int = -1, previous_effect_rgb: int = -1) -> bool:
+	# An opacity step inside the visible range does not change ownership.
+	var admitted := draw_admitted()
+	if admitted != _draw_admitted:
+		_draw_admitted = admitted
+		draw_admission_changed.emit()
 	plain=alpha==1.0 and presentation_draw_enabled and disclosure_opacity==1.0 and not vector_active.has(1)
 	if previous_generation >= 0 and materials.size() >= 2:
 		var published := _publish_native_opacity(previous_generation)

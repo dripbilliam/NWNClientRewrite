@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $target = 'x86_64-pc-windows-msvc'
 $rust = Join-Path $root '.cache/alloy-toolchain/rust-1.95.0'
 $native = Join-Path $root '.cache/alloy-host/native'
-$cx = Join-Path $root 'references/cx'
+$cx = Join-Path $root 'references/cx-standalone-pose'
 New-Item -ItemType Directory -Force -Path $rust, "$native/cargo", "$native/tmp" | Out-Null
 
 # Official channel-rust-1.95.0.toml, Windows MSVC .tar.gz component digests.
@@ -58,9 +58,10 @@ $built = "$native/target/$target/release/cx_rs.dll"
 $api = Get-Content -LiteralPath "$cx/managed/Graphics/Vulkan/VkBackend.RustState.cs" -Raw
 $symbols = [regex]::Matches($api, '\bcxrs_vk_\w+(?=\()').Value | Sort-Object -Unique
 if (-not $symbols) { throw 'No Vulkan imports found' }
+$symbols += 'cxrs_anim_pose_standalone_init', 'cxrs_anim_pose_standalone_retire', 'cxrs_anim_pose_standalone_shutdown'
 $lib = [System.Runtime.InteropServices.NativeLibrary]::Load($built)
 try {
     foreach ($symbol in $symbols) { [void][System.Runtime.InteropServices.NativeLibrary]::GetExport($lib, $symbol) }
 } finally { [System.Runtime.InteropServices.NativeLibrary]::Free($lib) }
 Copy-Item -LiteralPath $built -Destination "$native/cxrs.dll" -Force
-Write-Host "Verified $($symbols.Count) Vulkan exports in $native/cxrs.dll"
+Write-Host "Verified $($symbols.Count) Vulkan and pose exports in $native/cxrs.dll"

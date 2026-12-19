@@ -73,7 +73,7 @@ static func project_in_scope(instance: Node3D,row: Dictionary,identity: Array,sc
 	# transform that vector by the item's model/parent scale or rotation.
 	var head:=instance.global_position+Vector3(0,height,0) if type==6 else instance.to_global(Vector3(0,height,0))
 	var point:=Anchor.lift(head,camera.global_position)
-	var screen:=camera.unproject_position(point)
+	var screen:=preload("res://systems/native_data/gui_projection.gd").world_point(camera,point)
 	if not point.is_finite() or not screen.is_finite():return {"ready":false}
 	# Bubble.place owns the single native trunc(point+0.5). Returning a rounded
 	# negative coordinate here would round it twice and drift offscreen speech.

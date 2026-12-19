@@ -5,15 +5,18 @@ signal failed(reason: String)
 const EXTENSION := "res://tools/alloy/alloy.gdextension"
 const BACKEND := &"NwnAlloy"
 const GrassGeometry := preload("res://systems/native_render/native_grass_geometry.gd")
+const AnimatedModel := preload("res://systems/native_render/actor_instance.gd")
 const Objects := preload("res://systems/native_render/object_stream.gd")
-const Creatures := preload("res://systems/native_render/creature_stream.gd")
 const Target := preload("res://systems/native_render/native_target_preview_shader.gd")
 
 var _started := false
 var _fault := ""
 var _owner_id := 0
 var _generation := -1
+var _area_acknowledged := false
+var _weather_unavailable := false
 var _frames := 0
+var _presented_size := Vector2i.ZERO
 var _profile := false
 # Live check only. Match the actor's backend coordinates to the exact
 # presented frame, even when the next simulation step precedes the probe.
@@ -34,24 +37,26 @@ var _grass_parting := false
 var frame_count: int:
 	get: return _frames
 var _root: Window
-# Only object-stream publications enter this set. A hidden prop stays a candidate
-# because disclosure and tree visibility can change between network messages.
+# Coalesce publication, placement and gameplay draw changes until the frame.
+# A full snapshot finishes installing its poses after its state signals.
 var _prop_dirty: Dictionary[int, bool] = {}
 var _placed: Dictionary[int, int] = {}
-var _creatures: Dictionary[int, bool] = {}
+# CreatureStream delivers both creature rigs (5) and ground items (6).
+var _creatures: Dictionary[int, int] = {}
 var _actors: Dictionary[int, Dictionary] = {}
 var _glowing: Dictionary[int, Vector3] = {}
 var _placeable_lights
+var _view_lights: Dictionary[int, bool] = {}
 
 func configure(viewport: Window) -> String:
-	if DisplayServer.get_name() == "headless" or viewport.current_screen == DisplayServer.get_primary_screen():
-		return "Alloy requires a secondary display"
+	if DisplayServer.get_name() == "headless":
+		return "Alloy requires a graphical client"
 	if not GDExtensionManager.is_extension_loaded(EXTENSION):
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
-	for method in [&"start", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"place_tile", &"place", &"pose", &"remove",
-			&"actor", &"piece", &"item_palette", &"dye", &"actor_pose", &"play_animation", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"light", &"unlight", &"highlight", &"target", &"camera", &"draw", &"retire", &"shutdown", &"stats", &"player_sample"]:
+	for method in [&"start", &"primary_model", &"begin_area", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_actor_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
 			return "Alloy is missing " + str(method)
 	_profile = OS.get_cmdline_user_args().has("--alloy-live-check")
@@ -72,6 +77,53 @@ func _accept(reply: Variant) -> bool:
 func player_sample() -> Dictionary:
 	return _read_stats(&"player_sample")
 
+func world_presented(world, generation: int) -> bool:
+	# Only a successful, aligned Draw opens this generation's window. The
+	# managed frame counter can also include a present overtaken by a resize.
+	return _frames > 0 and _fault.is_empty() and is_instance_valid(world) \
+		and world.get_instance_id() == _owner_id and generation == _generation \
+		and world.generation == generation and not world.closed and not world.retiring \
+		and _root.visible and _root.mode != Window.MODE_MINIMIZED and _root.transparent \
+		and _root.transparent_bg and _root.size == _presented_size
+
+func bind_camera(camera: Camera3D, registry, world) -> void:
+	var owner: WeakRef = weakref(world)
+	registry.bind_alloy_pointer(pick_segment.bind(owner))
+	camera.set_meta(&"alloy_map_to_screen", map_to_screen.bind(owner))
+
+func map_to_screen(camera: Camera3D, point: Vector3, front_only: bool, owner_ref: WeakRef) -> Vector2:
+	if not world_presented(owner_ref.get_ref(), _generation) or not is_instance_valid(camera) \
+			or camera != _root.get_camera_3d():
+		return Vector2.INF
+	return _map_point(_generation, point, front_only, _root.get_final_transform(), _presented_size)
+
+func _map_point(generation: int, point: Vector3, front_only: bool, viewport_transform: Transform2D, size: Vector2i) -> Vector2:
+	var output: Array[Vector3] = [Vector3.ZERO]
+	var reply: String = ClassDB.class_call_static(BACKEND, &"map_to_screen", generation, point,
+		size.x, size.y, int(front_only), output)
+	if reply == "view_pending" or reply == "not_projected" or not _accept(reply): return Vector2.INF
+	# CX returns fractional physical pixels from the bottom left. The widget
+	# owns its logical coordinates and any final text rounding.
+	var pixel := output[0]
+	return viewport_transform.affine_inverse() * Vector2(pixel.x, size.y - pixel.y)
+
+func pick_segment(camera: Camera3D, screen: Vector2, owner_ref: WeakRef) -> PackedVector3Array:
+	if not world_presented(owner_ref.get_ref(), _generation) or not is_instance_valid(camera) \
+			or camera != _root.get_camera_3d():
+		return PackedVector3Array()
+	return _pick_pixel(_generation, screen, _root.get_final_transform(), _presented_size)
+
+func _pick_pixel(generation: int, screen: Vector2, viewport_transform: Transform2D, size: Vector2i) -> PackedVector3Array:
+	var pixel := viewport_transform * screen
+	if not pixel.is_finite() or not Rect2(Vector2.ZERO, Vector2(size)).has_point(pixel):
+		return PackedVector3Array()
+	# CX takes integer native pixels with the bottom of the viewport at zero.
+	var endpoints: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var reply: String = ClassDB.class_call_static(BACKEND, &"pick_segment", generation,
+		int(pixel.x), size.y - int(pixel.y), size.x, size.y, endpoints)
+	if reply == "view_pending" or not _accept(reply): return PackedVector3Array()
+	return PackedVector3Array(endpoints)
+
 func stats() -> Dictionary:
 	return _read_stats(&"stats")
 
@@ -91,10 +143,14 @@ func _begin(world) -> bool:
 		if not _accept(ClassDB.class_call_static(BACKEND, &"start", handle)):
 			return false
 	_generation = world.generation
+	_area_acknowledged = false
 	_owner_id = world.get_instance_id()
 	_frames = 0
 	if not _accept(world.terrain.begin_alloy_area(_generation, int(get_tree().native_point_shadow_limit()), _profile)):
 		return false
+	return _bind_objects(world)
+
+func _bind_objects(world) -> bool:
 	_placeable_lights = world.placeable_lights
 	if not is_instance_valid(_placeable_lights): return _accept("Missing placeable light owner")
 	if not _accept(_placeable_lights.bind_alloy(_generation)): return false
@@ -103,7 +159,7 @@ func _begin(world) -> bool:
 	world.instance_removed.connect(_object_removed)
 	# The terrain definition may arrive after the first object publications.
 	for id in world.instances:
-		if world.desired.has(id): _object_changed(id, world.desired[id].object)
+		if world.desired.has(id): _object_changed(id, world.desired[id].object, world.instances[id])
 	return true
 
 func prop_count() -> int:
@@ -113,7 +169,10 @@ func owns_prop(id: int, owner: Node3D) -> bool:
 	return is_instance_valid(owner) and _placed.get(id, 0) == owner.get_instance_id()
 
 func actor_count() -> int:
-	return _actors.size()
+	var count := 0
+	for id in _actors:
+		if _creatures.get(id) == 5: count += 1
+	return count
 
 func owns_actor(id: int, owner: Node3D) -> bool:
 	return is_instance_valid(owner) and _actors.has(id) and _actors[id].owner == owner.get_instance_id()
@@ -121,23 +180,44 @@ func owns_actor(id: int, owner: Node3D) -> bool:
 func has_actor(id: int) -> bool:
 	return _actors.has(id)
 
-func _object_changed(id: int, source: Dictionary, _instance: Node3D = null) -> void:
+func _draw_changed(id: int, owner_id: int, world_id: int) -> void:
+	if world_id != _owner_id or world_id == 0: return
+	var world = instance_from_id(world_id)
+	if not is_instance_valid(world): return
+	var current: Variant = world.instances.get(id)
+	if is_instance_valid(current) and current.get_instance_id() == owner_id:
+		_prop_dirty[id] = true
+
+func _object_changed(id: int, source: Dictionary, instance: Node3D = null) -> void:
 	var kind := int(source.get("objectType", -1))
-	if kind == 5:
-		_creatures[id] = true
+	if kind == 5 or kind == 6:
+		if _creatures.get(id, kind) != kind and not _remove_actor(id): return
+		_creatures[id] = kind
 	elif _creatures.erase(id):
 		_remove_actor(id)
 	if kind == 9 or kind == 10:
 		_prop_dirty[id] = true
-	elif _prop_dirty.erase(id):
+		if is_instance_valid(instance):
+			var listener := _draw_changed.bind(id, instance.get_instance_id(), _owner_id)
+			if instance.has_method("watch_draw_admission"): instance.watch_draw_admission(listener)
+			if not instance.tree_exiting.is_connected(listener): instance.tree_exiting.connect(listener)
+	else:
+		_prop_dirty.erase(id)
 		_unplace(id)
 
 func _object_removed(id: int) -> void:
 	if _creatures.erase(id): _remove_actor(id)
-	if _prop_dirty.erase(id): _unplace(id)
+	_prop_dirty.erase(id)
+	_unplace(id)
+
+func _unbind_prop(id: int) -> void:
+	var instance := instance_from_id(_placed[id])
+	if is_instance_valid(instance) and instance is AnimatedModel and is_instance_valid(instance.rigs):
+		instance.rigs.unbind_alloy_models(_generation, id)
 
 func _unplace(id: int) -> bool:
 	if not _placed.has(id): return true
+	_unbind_prop(id)
 	if not _accept(_placeable_lights.detach_alloy(_generation, id)): return false
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
 	_glowing.erase(id)
@@ -145,23 +225,7 @@ func _unplace(id: int) -> bool:
 	return true
 
 func _admitted(world, id: int, instance: Variant) -> bool:
-	if world.hidden.has(id) or not world.desired.has(id): return false
-	var wanted: Dictionary = world.desired[id]
-	var key: Variant = wanted.get("key")
-	if not key is String or key.is_empty() or world.installed.get(id) != key: return false
-	var source: Dictionary = wanted.object
-	if source.get("id") != id or source.get("areaId") != world.area_id \
-			or source.get("replicationRemoved", false) or source.get("destroyed", false):
-		return false
-	if not is_instance_valid(instance) or instance.get_parent() != world or instance.is_queued_for_deletion() \
-			or not instance.is_visible_in_tree() or instance.get("retired") == true \
-			or instance.get_meta(&"world_object_id", -1) != id:
-		return false
-	if instance.has_method("renderer_disclosure_opacity") and instance.renderer_disclosure_opacity() <= 0.0:
-		return false
-	var kind := int(source.objectType)
-	return kind == 9 or ((kind == 5 or kind == 10) and instance.get("object_id") == id and instance.get("failure") == "" \
-			and instance.get("installation_complete") == true and instance.get("rigs") != null)
+	return world.generation == _generation and world.alloy_placement_current(id, instance)
 
 func _remove_actor(id: int) -> bool:
 	if not _actors.has(id): return true
@@ -169,64 +233,250 @@ func _remove_actor(id: int) -> bool:
 	var pending: String = ""
 	if is_instance_valid(rigs):
 		pending = rigs.alloy_error
-		rigs.unbind_alloy_actor(_generation, id)
+		rigs.unbind_alloy_models(_generation, id)
 	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
 	_glowing.erase(id)
 	_actors.erase(id)
-	return _accept(pending) and _accept(result)
+	if not pending.is_empty() and not result.is_empty():
+		return _accept(pending.left(750) + "\nAlloy actor removal failed for " + str(id) + " — " + result)
+	return _accept(result if pending.is_empty() else pending)
 
-func _sync_actors(world) -> bool:
+# Called only after this lifetime passes the session's disclosure gate.
+# The appearance owner already selected the model, bitmap and master rows.
+static func admit_actor(generation: int, id: int, instance: AnimatedModel, plan: Array, movement: Dictionary,
+		appearance: int, animation: int, step_ms: int) -> String:
+	if id != instance.object_id or instance.retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
+	if not plan[0] is Dictionary or not plan[0].has("plt_rows"): return "Missing root palette rows for " + str(id)
+	if not movement.get("render") is Vector3 or not movement.get("orientation") is Vector3:
+		return "Missing initial Alloy pose for " + str(id)
+	# A rejected create may name a different, live owner. Only a successful
+	# create gives this admission the right to destroy the native actor.
+	var error: String = ClassDB.class_call_static(BACKEND, &"actor", generation, id)
+	if not error.is_empty(): return error
+	error = _admit_alloy_pieces(generation, id, plan)
+	if error.is_empty(): error = publish_actor_pose(generation, id, instance, movement)
+	if error.is_empty(): error = publish_actor_motion(generation, id, movement, appearance, animation, step_ms)
+	return _seal_models(generation, id, instance, plan.size(), error)
+
+static func _admit_item(generation: int, id: int, instance: AnimatedModel, plan: Array, pose: Dictionary) -> String:
+	if id != instance.object_id or instance.retired or plan.is_empty(): return "Missing loose item plan for " + str(id)
+	var error: String = ClassDB.class_call_static(BACKEND, &"item", generation, id)
+	if not error.is_empty(): return error
+	error = _admit_alloy_pieces(generation, id, plan)
+	if error.is_empty(): error = _publish_item_pose(generation, id, instance, pose)
+	return _seal_models(generation, id, instance, plan.size(), error)
+
+static func _seal_models(generation: int, id: int, instance: AnimatedModel, count: int, error: String) -> String:
+	if error.is_empty():
+		var rigs = instance.rigs
+		if not is_instance_valid(rigs):
+			error = "Missing Alloy rig for " + str(id)
+		else:
+			error = rigs.bind_alloy_models(generation, id, count, Callable(), true)
+			if error.is_empty(): error = ClassDB.class_call_static(BACKEND, &"seal_actor", generation, id)
+			if not error.is_empty(): rigs.unbind_alloy_models(generation, id)
+	if error.is_empty(): return ""
+	var cleanup: String = ClassDB.class_call_static(BACKEND, &"remove_actor", generation, id)
+	if not cleanup.is_empty():
+		return error.left(750) + "\nAlloy actor rollback failed for " + str(id) + " — " + cleanup
+	return error
+
+static func _admit_alloy_pieces(generation: int, id: int, plan: Array) -> String:
+	for piece in plan:
+		if not piece is Dictionary or not piece.has_all(["model", "anchor", "follow", "bitmap", "is_plt", "parent_model"]):
+			return "Incomplete Alloy piece for " + str(id)
+		if not piece.parent_model is int or not piece.get("graft", false) is bool:
+			return "Invalid Alloy piece ownership for " + str(id)
+		if piece.has("scale") and not (piece.scale is float or piece.scale is int):
+			return "Invalid Alloy piece scale for " + str(id)
+		if not (piece.follow is bool or piece.follow is int) or not (piece.is_plt is bool or piece.is_plt is int):
+			return "Invalid Alloy piece flags for " + str(id)
+		var error: String = ClassDB.class_call_static(BACKEND, &"piece", generation, id,
+			piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
+			piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")),
+			piece.parent_model, int(piece.get("graft", false)))
+		if not error.is_empty(): return error
+		if piece.has("itemPalette"):
+			error = ClassDB.class_call_static(BACKEND, &"item_palette", generation, id, piece.itemPalette)
+			if not error.is_empty(): return error
+		if not piece.has("plt_rows"): continue
+		if not piece.plt_rows is Array or piece.plt_rows.size() != 10:
+			return "Expected ten master palette rows for " + str(piece.model)
+		var rows: Array = piece.plt_rows
+		error = ClassDB.class_call_static(BACKEND, &"dye", generation, id,
+			rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], rows[7], rows[8], rows[9])
+		if not error.is_empty(): return error
+	return ""
+
+static func publish_actor_pose(generation: int, id: int, instance: AnimatedModel, movement: Dictionary) -> String:
+	# The session owns the NWN coordinates. Never derive them from
+	# the transform of the hidden gameplay rig.
+	var point: Vector3 = movement.render
+	var facing: Vector3 = movement.orientation
+	return _publish_model_pose(generation, id, instance, point, -atan2(facing.x, facing.y))
+
+static func _publish_item_pose(generation: int, id: int, instance: AnimatedModel, pose: Dictionary) -> String:
+	if not pose.get("point") is Vector3 or not pose.get("yaw") is float:
+		return "Missing loose item pose for " + str(id)
+	return _publish_model_pose(generation, id, instance, pose.point, pose.yaw)
+
+static func _publish_model_pose(generation: int, id: int, instance: AnimatedModel, point: Vector3, yaw: float) -> String:
+	var opacity := instance.renderer_disclosure_opacity()
+	var scale_value := instance.renderer_visual_scale()
+	# The native scene already owns the previous pose and dirties only changes.
+	var error: String = ClassDB.class_call_static(BACKEND, &"actor_pose", generation, id,
+		point.x, point.y, point.z, yaw, scale_value, opacity)
+	if error.is_empty(): instance.alloy_pose_pending = false
+	return error
+
+const MOTION_FIELDS := ["walkRate", "runRate", "script", "newPath", "factor", "acceleration", "correction"]
+
+static func publish_actor_motion(generation: int, id: int, movement: Dictionary, appearance: int, animation: int, step_ms: int) -> String:
+	if not movement.has_all(MOTION_FIELDS) or not movement.get("path") is Array or not movement.get("position") is Vector3:
+		return "Missing gameplay motion for Alloy actor " + str(id)
+	var desired: Vector3 = movement.position
+	# The visual animation word can already differ from the resting base.
+	# CX reads the waypoint count and both factors and selects the gait itself.
+	return ClassDB.class_call_static(BACKEND, &"actor_motion", generation, id, appearance,
+		animation, movement.walkRate, movement.runRate, movement.path.size(),
+		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
+		desired.x, desired.y, movement.correction)
+
+func _sync_actors(world, delta: float) -> bool:
+	if not is_instance_valid(world) or _owner_id != world.get_instance_id() or _generation != world.generation \
+			or world.closed or world.retiring:
+		return _accept("Alloy actor motion targets an inactive world")
+	var pending: Array[int] = []
+	var controlled := -1
+	var step_ms: int = world.motion.last_delta_ms
 	var combat = world.combat
 	var targets: Dictionary = combat.rigs.targets if is_instance_valid(combat) and is_instance_valid(combat.rigs) else {}
 	for id in _creatures:
 		var instance: Variant = world.instances.get(id)
+		var loose_item := _creatures[id] == 6
 		# A rig detached by a replacement or death no longer owns any runs.
 		# Retire its native queues before a new binding seeds its own clips.
-		if not _admitted(world, id, instance) or not world.motion.objects.has(id) \
-				or not is_instance_valid(instance.rigs) or targets.get(id) != instance.rigs:
+		if not _admitted(world, id, instance) or not is_instance_valid(instance.rigs) \
+				or (not loose_item and (not world.motion.objects.has(id) or targets.get(id) != instance.rigs)):
 			if not _remove_actor(id): return false
 			continue
 		var owner: int = instance.get_instance_id()
 		var key: String = world.installed[id]
 		if _actors.has(id) and (_actors[id].owner != owner or _actors[id].key != key or _actors[id].rigs != instance.rigs):
 			if not _remove_actor(id): return false
+		if not loose_item and id == world.controlled_id: controlled = id
 		if not _actors.has(id):
-			if not _accept(instance.admit_alloy(_generation, id)): return false
-			_actors[id] = {"owner": owner, "key": key, "rigs": instance.rigs}
-			if not _accept(instance.publish_alloy_pose(_generation, world.motion.objects[id])): return false
-			if not _accept(instance.rigs.bind_alloy_actor(_generation, id, instance.get_meta(Creatures.MODEL_PLAN_META).size())): return false
+			pending.append(id)
+			continue
+		if not _accept(instance.rigs.alloy_error): return false
+		if loose_item:
+			if instance.alloy_pose_pending and not _accept(_publish_item_pose(_generation, id, instance, world.desired[id].get("model_pose", {}))): return false
+			continue
+		var movement: Dictionary = world.motion.objects[id]
+		if instance.alloy_pose_pending and not _accept(publish_actor_pose(_generation, id, instance, movement)): return false
+		# Animation, drive and path facts can change without a transform update.
+		if not _accept(publish_actor_motion(_generation, id, movement,
+				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
+	# Advance existing queues exactly once. New actors already carry the
+	# current gameplay sample, even when the previous draw had to wait.
+	if not _accept(ClassDB.class_call_static(BACKEND, &"advance_actor_scene", _generation, delta, controlled)): return false
+	for id in pending:
+		var instance: AnimatedModel = world.instances[id]
+		var plan: Array = world.alloy_creature_models.get(id, [])
+		if _creatures[id] == 6:
+			if not _accept(_admit_item(_generation, id, instance, plan, world.desired[id].get("model_pose", {}))): return false
 		else:
-			if not _accept(instance.rigs.alloy_error): return false
-			if not _accept(instance.publish_alloy_pose(_generation, world.motion.objects[id])): return false
+			var movement: Dictionary = world.motion.objects[id]
+			if not _accept(admit_actor(_generation, id, instance, plan, movement,
+					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
+		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
 	return true
 
 func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
-	if not wanted.has("model_pose"): return _accept("Missing model placement for " + str(id))
+	# The ClientArea list already populated CX before this gameplay
+	# instance arrived. Retain identity for interaction and lamp ownership.
+	if wanted.object.has("staticState"):
+		if int(wanted.object.objectType) != 9 or not wanted.object.staticState is Dictionary \
+				or wanted.object.staticState.get("id") != id:
+			return _accept("Invalid static scenery owner " + str(id))
+		_placed[id] = instance.get_instance_id()
+		return true
+	if not wanted.get("model_pose") is Dictionary: return _accept("Missing model placement for " + str(id))
 	var pose: Dictionary = wanted.model_pose
-	if pose.is_empty() or pose.scale == 0.0: return _unplace(id)
-	if not _placed.has(id):
+	if pose.is_empty(): return _unplace(id)
+	# The native binding refuses malformed arguments before LiveArea.Pose
+	# can release an unposed model. Check the complete pose before placing.
+	if not (pose.get("scale") is float or pose.get("scale") is int):
+		return _accept("Invalid model scale for " + str(id))
+	var scale := float(pose.scale)
+	if scale == 0.0: return _unplace(id)
+	if not pose.get("point") is Vector3 or not pose.get("turn") is Quaternion:
+		return _accept("Invalid model placement for " + str(id))
+	var point: Vector3 = pose.point
+	var turn: Quaternion = pose.turn
+	if not point.is_finite() or not turn.is_finite() or not is_finite(scale):
+		return _accept("Nonfinite model placement for " + str(id))
+	var initial := not _placed.has(id)
+	if initial:
 		var resref := str(instance.get_meta(Objects.MODEL_RESREF_META, ""))
 		if resref.is_empty(): return _accept("No appearance model for object " + str(id))
 		if not _accept(ClassDB.class_call_static(BACKEND, &"place", _generation, id, resref, int(wanted.object.objectType))): return false
+	# LiveArea.Pose destroys a rejected first placement. Publish the owner
+	# only when the native pose has committed.
+	if not _accept(ClassDB.class_call_static(BACKEND, &"pose", _generation, id,
+			point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w, scale)): return false
+	if initial:
+		if instance is AnimatedModel:
+			# The gameplay rig already selected the authoritative clip, flags
+			# and start time. Bind it to this placement only after the pose.
+			var error: String = instance.rigs.bind_alloy_models(_generation, id, 1, _accept)
+			if not error.is_empty():
+				instance.rigs.unbind_alloy_models(_generation, id)
+				var rollback: String = ClassDB.class_call_static(BACKEND, &"remove", _generation, id)
+				if not rollback.is_empty(): error += "\nProp rollback failed — " + rollback
+				return _accept(error)
 		_placed[id] = instance.get_instance_id()
-	var point: Vector3 = pose.point
-	var turn: Quaternion = pose.turn
-	return _accept(ClassDB.class_call_static(BACKEND, &"pose", _generation, id,
-		point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w, pose.scale))
+	return true
 
 func _sync_props(world) -> bool:
-	for id in _prop_dirty:
+	if _prop_dirty.is_empty(): return true
+	var updates := _prop_dirty
+	_prop_dirty = {}
+	for id in updates:
 		var instance: Variant = world.instances.get(id)
 		if not _admitted(world, id, instance):
 			if not _unplace(id): return false
 			continue
-		if _placed.has(id):
-			if _placed[id] == instance.get_instance_id():
-				if not _prop_dirty[id]: continue
-			elif not _unplace(id): return false
+		if _placed.has(id) and _placed[id] != instance.get_instance_id() and not _unplace(id): return false
 		if not _publish_prop(id, world.desired[id], instance): return false
-		_prop_dirty[id] = false
 	return true
+
+func _sync_blind_lights(world) -> bool:
+	var active: Dictionary = world.effects.alloy_view_lights if is_instance_valid(world.effects) else {}
+	if active.is_empty() and _view_lights.is_empty(): return true
+	var selected := 0
+	var live: Dictionary[int, bool] = {}
+	for effect: int in active:
+		var runtime = active[effect]
+		var attached := bool(runtime.state.attached114)
+		if not attached and not _view_lights.has(effect): continue
+		var id := int(runtime.state.target54)
+		var owner: Node3D = world.instances.get(id)
+		if not owns_actor(id, owner) and not owns_prop(id, owner): continue
+		var program: Dictionary = runtime.definition.alloy_view_programs[runtime.current_program()]
+		var view: Dictionary = runtime.definition.hosts[str(id)]
+		var offset: Vector2 = runtime.type4_offset(view)
+		if not _accept(ClassDB.class_call_static(BACKEND, &"view_light", _generation, id, effect, program.id,
+				program.resource, program.string.param1.value, program.float.param2.value,
+				runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached))):
+			return false
+		live[effect] = true
+		if attached and id == world.controlled_id and int(program.integer.param6.value) != 0: selected = effect
+	for effect: int in _view_lights:
+		if not live.has(effect) and not _accept(ClassDB.class_call_static(BACKEND, &"remove_view_light", _generation, effect)):
+			return false
+	_view_lights = live
+	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
 # Only use the activation and pointer data belonging to this desktop.
 # The shader implementation lives in CX. No Godot material is submitted.
@@ -304,8 +554,10 @@ func retire(owner: Node = null) -> void:
 	# LiveArea.Dispose releases attached lamps before their parent props.
 	if is_instance_valid(_placeable_lights): _placeable_lights.unbind_alloy(_generation)
 	_placeable_lights = null
+	for id in _placed: _unbind_prop(id)
 	_placed.clear()
 	_glowing.clear()
+	_view_lights.clear()
 	_generation = -1
 	published_world_ms = -1
 	_target_visible = false
@@ -313,6 +565,7 @@ func retire(owner: Node = null) -> void:
 	_grass_mode = -1
 	_grass_distance = -1.0
 	_frames = 0
+	_presented_size = Vector2i.ZERO
 	_accept(ClassDB.class_call_static(BACKEND, &"retire"))
 
 func _exit_tree() -> void:
@@ -323,6 +576,14 @@ func _exit_tree() -> void:
 	_accept(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_started = false
 
+func _request_weather(row: int, percent: float) -> void:
+	if _weather_unavailable: return
+	if not ClassDB.class_has_method(BACKEND, &"area_weather"):
+		_weather_unavailable = true
+		push_warning("CX has no standalone SetWeather receiver. Area weather is unavailable.")
+		return
+	_accept(ClassDB.class_call_static(BACKEND, &"area_weather", _generation, row, percent))
+
 func _process(delta: float) -> void:
 	var session := get_tree()
 	if session.get("closing") or not _fault.is_empty(): return
@@ -330,6 +591,8 @@ func _process(delta: float) -> void:
 		_root.disable_3d = true
 		_accept("The session re-enabled the Godot 3D viewport")
 		return
+	if _owner_id and _root.mode == Window.MODE_MINIMIZED and _root.transparent_bg:
+		_hide_world()
 	var world = session.get("world")
 	if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.get("epoch"):
 		retire()
@@ -359,9 +622,28 @@ func _process(delta: float) -> void:
 	# A client-area event can detach the previous clock or advance its scope
 	# before snapshot preparation starts. Publish nothing from a mixed pair.
 	if session.snapshot_transition_waiting(): return
+	var atmosphere = session.environment
+	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():
+		if not _accept(atmosphere.advance_alloy_weather(world, _generation, delta, _request_weather)) or not _fault.is_empty(): return
+	if not _area_acknowledged and session.acknowledged == _generation:
+		if not _accept(ClassDB.class_call_static(BACKEND, &"area_loaded", _generation)): return
+		_area_acknowledged = true
+	var visibility = session.native_visibility_runtime
+	if visibility == null:
+		_accept("Missing native tile visibility for Alloy")
+		return
+	# The accepted gameplay scope can trail terrain and the control handoff.
+	if visibility.alloy_exploration_current(world):
+		if not _accept(visibility.publish_alloy_exploration(world, _generation)): return
+	elif (int(world.terrain.definition.network_area.fields["8"]) & 3) != 0:
+		return
+	if world.borders_started and not _accept(world.terrain.publish_alloy_borders(
+			_generation, world.tile_borders_enabled, world.border_disabled)): return
 	var clock = session.native_clock_runtime
 	if clock == null or not clock.ready:
-		if session.gameplay_presentation_allowed(): _accept("Missing active world clock for Alloy")
+		# The process clock is configured once before connecting. Waiting for
+		# gameplay reveal here would wait for this very frame.
+		_accept("Missing active world clock for Alloy")
 		return
 	if not clock.module_present or not clock.area_present \
 			or clock.current_scope != [session.session_connection, _generation, world.area_id]: return
@@ -371,8 +653,9 @@ func _process(delta: float) -> void:
 	var environment = session.environment
 	if not is_instance_valid(environment) or environment.sample.is_empty() or environment.range_state.is_empty(): return
 	if not _accept(environment.publish_alloy_environment(world, _generation)): return
-	if not _sync_props(world) or not _sync_actors(world): return
+	if not _sync_props(world) or not _sync_actors(world, delta): return
 	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
+	if not _sync_blind_lights(world): return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
@@ -382,19 +665,9 @@ func _process(delta: float) -> void:
 	if not _sync_highlights(world, session.registry, camera): return
 	var focus: Variant = world.motion.objects.get(world.controlled_id, {}).get("render")
 	if not focus is Vector3 or not focus.is_finite():
-		if session.gameplay_presentation_allowed():
+		if session.gameplay_presentation_allowed() or (session.loading_screen.epoch == _generation and session.loading_screen.world_ready()):
 			_accept("No controlled actor position for Alloy point shadows")
 		return
-	if _root.current_screen == DisplayServer.get_primary_screen():
-		_accept("World window moved onto the primary display")
-		return
-	if not _root.transparent:
-		_root.transparent = true
-		if not _root.transparent:
-			_accept("The game UI window refused transparency")
-			return
-	var size := _root.size
-	if size.x <= 0 or size.y <= 0: return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
 	var timing: Dictionary = clock.reveal_timing()
@@ -420,12 +693,7 @@ func _process(delta: float) -> void:
 	var wind: Array = wind_source.parameters.wind
 	if not _accept(session.controller.publish_alloy_camera(_generation, settings.fov_degrees)): return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
-	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
-			focus.x, focus.y, focus.z, delta, int(world.controlled_id),
-			timing.now_ms, wind[0], wind[1], wind[2])
-	if result == "textures_pending": return
-	if not _accept(result): return
-	published_world_ms = timing.now_ms
+	if not present_world(focus, delta, int(world.controlled_id), timing.now_ms, wind): return
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start
@@ -435,10 +703,38 @@ func _process(delta: float) -> void:
 		var player: Node3D = world.instances.get(world.controlled_id)
 		if _actors.has(world.controlled_id) and is_instance_valid(player) and world.motion.objects.has(world.controlled_id):
 			var facing: Vector3 = world.motion.objects[world.controlled_id].orientation
-			checked_position = Vector3(player.position.x, -player.position.z, player.position.y)
+			checked_position = focus
 			checked_direction = Vector2(facing.x, facing.y)
 			checked_player = int(world.controlled_id)
-	if _frames == 0:
-		_root.transparent_bg = true
-		print("ALLOY first world present ", stats())
+
+func _hide_world() -> void:
+	_root.transparent_bg = false
+	_accept(ClassDB.class_call_static(BACKEND, &"hide_world", _generation))
+
+func present_world(focus: Vector3, delta: float, controlled_id: int, now_ms: int, wind: Array) -> bool:
+	var size := _root.size
+	if not _root.visible or _root.mode == Window.MODE_MINIMIZED or size.x <= 0 or size.y <= 0:
+		_hide_world()
+		return false
+	if not _root.transparent:
+		_root.transparent = true
+		_root.transparent_bg = false
+		if not _root.transparent: return _accept("The game UI window refused transparency")
+	var result: Variant = ClassDB.class_call_static(BACKEND, &"draw", _generation, size.x, size.y,
+			focus.x, focus.y, focus.z, delta, controlled_id, now_ms, wind[0], wind[1], wind[2])
+	if result == "textures_pending":
+		# Retain an aligned image while the next one waits for residency.
+		if size != _presented_size: _root.transparent_bg = false
+		return false
+	if result == "window_pending":
+		_root.transparent_bg = false
+		return false
+	if not _accept(result):
+		_root.transparent_bg = false
+		return false
+	published_world_ms = now_ms
+	_presented_size = size
+	if not _root.transparent_bg: _root.transparent_bg = true
+	if _frames == 0: print("ALLOY first world present ", stats())
 	_frames += 1
+	return true

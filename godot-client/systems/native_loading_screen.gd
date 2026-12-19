@@ -8,6 +8,8 @@ const Rich=preload("res://systems/native_data/rich_text.gd")
 const MINIMUM_VISIBLE_MS:=3000
 var veil: Control
 var _show_world_while_loading := false
+var _require_world_present := false
+var _dismiss_pending := false
 var _backdrop: ColorRect
 var _center: CenterContainer
 var _badge: PanelContainer
@@ -91,10 +93,14 @@ func set_show_world_while_loading(enabled: bool) -> void:
 	_show_world_while_loading = enabled
 	_refresh_loading_presentation()
 
+func require_world_present(enabled: bool) -> void:
+	_require_world_present = enabled
+	_refresh_loading_presentation()
+
 func _refresh_loading_presentation() -> void:
 	if not is_instance_valid(_badge): return
 	# The full-window veil remains the modal and the first-frame timer owner.
-	var compact := _show_world_while_loading and error.is_empty()
+	var compact: bool = _show_world_while_loading and error.is_empty() and (not _require_world_present or milestones.get("presented",false) == true)
 	_backdrop.visible = not compact
 	image.visible = not compact
 	_center.visible = not compact
@@ -202,6 +208,7 @@ func visible_elapsed_ms() -> int:
 func minimum_visible_time_met() -> bool:
 	return visible_elapsed_ms()>=MINIMUM_VISIBLE_MS
 func world_ready() -> bool:
+	# CPU readiness still drives publication budgets and the cancel action.
 	return milestones.get("terrain",false) and milestones.get("player",false) and milestones.get("camera",false)
 func begin(generation: int,area: String,entry: Dictionary={},official_campaign: int=0) -> void:
 	# The lobby announces entry before the actual area snapshot arrives.
@@ -213,6 +220,7 @@ func begin(generation: int,area: String,entry: Dictionary={},official_campaign: 
 		back.disabled=false
 		_badge_cancel.disabled=false
 	modal_lease.retire()
+	_dismiss_pending=false
 	epoch=generation; active=true; dismissed=false; error=""; milestones={}; started=Time.get_ticks_msec(); stats.shown+=1
 	# A new target makes delayed archive-image callbacks harmless on transition.
 	replace_image(); art_resource=""; art_key=""; art_error=table_error; chosen_row=-1; update_art_notice()
@@ -232,7 +240,8 @@ func advance(generation: int,values: Dictionary) -> void:
 	if generation!=epoch or not active:return
 	var errors: Array=values.get("errors",[])
 	var terrain:=bool(values.get("terrain",false)); var player:=bool(values.get("player",false)); var camera:=bool(values.get("camera",false))
-	var can_reveal:=terrain and player and camera and errors.is_empty() and (dismissed or bool(values.get("entities",false)) or minimum_visible_time_met())
+	var presented: bool=not _require_world_present or values.get("presented",false) == true
+	var can_reveal: bool=terrain and player and camera and presented and errors.is_empty() and (dismissed or _dismiss_pending or bool(values.get("entities",false)) or minimum_visible_time_met())
 	if milestones!=values:
 		milestones=values.duplicate(true)
 		if not errors.is_empty():
@@ -243,9 +252,14 @@ func advance(generation: int,values: Dictionary) -> void:
 			var tiles:=int(values.get("tiles",0)); var total:=int(values.get("total_tiles",0))
 			progress.value=0.6*(float(tiles)/maxi(1,total))+0.25*int(player)+0.15*int(camera)
 			status.text="Preparing terrain…" if not terrain else "Loading your character…" if not player else "Positioning camera…" if not camera else "Loading area objects…"
+			if terrain and player and camera and not presented:status.text="Preparing the first view…"
 			details.text="Terrain %d / %d · Character %s · Camera %s"%[tiles,total,"ready" if player else "loading","ready" if camera else "waiting"]
 		_refresh_loading_presentation()
 	if not can_reveal:return
+	if _dismiss_pending:
+		_dismiss_pending=false
+		dismissed=true
+		stats.early_dismissals+=1
 	stats.completed+=1
 	if history.size()<32:
 		var receipt:={"generation":epoch,"elapsed_ms":Time.get_ticks_msec()-started,"dismissed_early":dismissed,"milestones":milestones.duplicate(true)}
@@ -255,13 +269,18 @@ func advance(generation: int,values: Dictionary) -> void:
 	modal_lease.retire();active=false; hint_ref=-1; veil.hide()
 func dismiss_early() -> void:
 	if active and not dismissed:
+		# A request can arrive before the first advance, or between a window
+		# change and the next frame. Recheck this generation on advance.
+		if _require_world_present:
+			_dismiss_pending=true
+			return
 		stop_visible_frame_wait()
 		modal_lease.retire();dismissed=true; stats.early_dismissals+=1; veil.hide()
 func blocks_input() -> bool: return active and not dismissed
 
 func has_opaque_loading_cover(generation: int) -> bool:
 	return epoch==generation and blocks_input() and error.is_empty() and visible_started>=0 \
-		and not _show_world_while_loading and veil.is_visible_in_tree() \
+		and veil.is_visible_in_tree() \
 		and _backdrop.is_visible_in_tree() and _backdrop.color.a==1.0
 func clear_loading_hint() -> void:
 	hint_ref=-1
@@ -271,6 +290,8 @@ func clear_loading_hint() -> void:
 func reset() -> void:
 	stop_visible_frame_wait()
 	visible_started=-1
+	_dismiss_pending=false
+	milestones={}
 	modal_lease.retire()
 	clear_loading_hint()
 	hint_job=-1

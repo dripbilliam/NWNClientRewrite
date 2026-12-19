@@ -16,56 +16,105 @@ signal model_event(id: int, model_index: int, name: String, serial: int)
 
 var entities: Dictionary = {}
 
-# The world binds only an admitted, posed creature. Each model owns its
-# PlayAnimation entry point until the actor leaves this scene.
+# Bind after the world commits a posed owner. A prop has one model and
+# a creature may have several. Neither sends Godot poses to the renderer.
 var _alloy_generation := -1
-var _alloy_actor := -1
+var _alloy_object := -1
 var alloy_error := ""
 
 var _binding_serial := 0
+var _binding_initial_runs := false
+var _alloy_failure: Callable
 
-func _play_animation(clip: String, speed: float, flags: int, start: float, index: int, serial: int) -> void:
-	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return
-	alloy_error = _send_animation(clip, speed, flags, start, index)
+func _play_animation(clip: String, speed: float, flags: int, start: float, index: int, serial: int) -> bool:
+	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return false
+	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"request_animation",
+		_alloy_generation, _alloy_object, index, clip, speed, flags, start)
+	if result == "unplayed":
+		if not _binding_initial_runs: return false
+		result = "CX rejected initial clip %s on piece %d" % [clip,index]
+	alloy_error = result
+	if not alloy_error.is_empty() and _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
+	return alloy_error.is_empty()
 
-func _send_animation(clip: String, speed: float, flags: int, start: float, index: int) -> String:
+# An explicit Gob request takes a model resref. Clip replacements and overlay
+# flags do not select a model. Keep the extra source entirely in CX.
+func load_add_in_animations(id: int, index: int, resref: String) -> String:
+	if id != _alloy_object or _alloy_generation < 0: return "No bound Alloy animation owner for " + str(id)
+	return ClassDB.class_call_static(&"NwnAlloy", &"load_add_in_animations", _alloy_generation, id, index, resref)
+
+func remove_add_in_animations(id: int, index: int) -> String:
+	if id != _alloy_object or _alloy_generation < 0: return "No bound Alloy animation owner for " + str(id)
+	return ClassDB.class_call_static(&"NwnAlloy", &"remove_add_in_animations", _alloy_generation, id, index)
+
+func _send_animation(clip: String, speed: float, flags: int, start: float, index: int, initial_run := false) -> String:
 	return ClassDB.class_call_static(&"NwnAlloy", &"play_animation", _alloy_generation,
-		_alloy_actor, index, clip, speed, flags, start)
+		_alloy_object, index, clip, speed, flags, start, int(initial_run))
 
-func bind_alloy_actor(generation: int, id: int, pieces: int) -> String:
+# Only for a new native actor. Hand CX the already accepted runs in
+# insertion order, then verify its final slots before the first advance.
+func _admit_actor_runs(runs: Array, look: Variant, index: int) -> void:
+	var active: Array = []
+	for run: Dictionary in runs:
+		# A completed one-shot is waiting only for gameplay's Done event.
+		if run.done24 or is_same(run, look): continue
+		active.append(run)
+	for i in range(active.size() - 1, -1, -1):
+		var run: Dictionary = active[i]
+		alloy_error = _send_animation(str(run.clip0.name), run.speed8, run.flagsC, run.time14, index, true)
+		if not alloy_error.is_empty(): return
+	for i in range(active.size() - 1, -1, -1):
+		var run: Dictionary = active[i]
+		alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"seed_actor_run", _alloy_generation,
+			_alloy_object, index, i, str(run.clip0.name), run.speed8, run.flagsC, run.time14,
+			run.weight18, run.transition1c)
+		if not alloy_error.is_empty(): return
+
+func bind_alloy_models(generation: int, id: int, pieces: int, failed: Callable = Callable(), admitting_actor: bool = false) -> String:
 	if _alloy_generation >= 0 or not entities.has(id) or entities[id].models.size() != pieces:
-		return "Alloy actor binding disagrees with the admitted rig for " + str(id)
+		return "Alloy model binding disagrees with the admitted rig for " + str(id)
 	_binding_serial += 1
+	_binding_initial_runs = true
 	_alloy_generation = generation
-	_alloy_actor = id
+	_alloy_object = id
 	alloy_error = ""
 	var models: Array = entities[id].models
 	for index in models.size():
 		var model: Dictionary = models[index]
 		var play := _play_animation.bind(index, _binding_serial)
 		model.play_animation = play
+		model.alloy_piece = index
 		# Admission can occur partway through a run. Seed the active queues
 		# once in their original insertion order, then use live requests.
 		if model.has("stock_body_owner"):
-			model.stock_body_owner.bind_play_animation(play)
+			model.stock_body_owner.bind_play_animation(play, _admit_actor_runs.bind(index) if admitting_actor else Callable())
 		elif model.has("native_owner"):
 			var gob: Dictionary = model.native_owner.gob
 			gob.play_animation = play
-			for i in range(gob.runsE0.size() - 1, -1, -1):
-				var run: Dictionary = gob.runsE0[i]
-				play.call(str(run.clip0.name), float(run.speed8), int(run.flagsC), float(run.time14))
+			if admitting_actor:
+				_admit_actor_runs(gob.runsE0, null, index)
+			else:
+				for i in range(gob.runsE0.size() - 1, -1, -1):
+					var run: Dictionary = gob.runsE0[i]
+					play.call(str(run.clip0.name), float(run.speed8), int(run.flagsC), float(run.time14))
 		elif is_instance_valid(model.get("player")) and model.player.is_playing() and not str(model.clip).is_empty():
-			if not model.has("base_run_flags"): return "Missing authored run flags for " + str(id)
+			if not model.has("base_run_flags"):
+				alloy_error = "Missing authored run flags for " + str(id)
+				break
 			play.call(str(model.clip), float(model.speed), int(model.base_run_flags), model.player.current_animation_position)
 		if not alloy_error.is_empty(): break
+	_binding_initial_runs = false
+	if alloy_error.is_empty(): _alloy_failure = failed
 	return alloy_error
 
-func unbind_alloy_actor(generation: int, id: int) -> void:
-	if _alloy_generation != generation or _alloy_actor != id: return
+func unbind_alloy_models(generation: int, id: int) -> void:
+	if _alloy_generation != generation or _alloy_object != id: return
 	_alloy_generation = -1
-	_alloy_actor = -1
+	_alloy_object = -1
+	_alloy_failure = Callable()
 	for model: Dictionary in entities.get(id, {}).get("models", []):
 		model.erase("play_animation")
+		model.erase("alloy_piece")
 		if model.has("stock_body_owner"): model.stock_body_owner.bind_play_animation(Callable())
 		if model.has("native_owner"): model.native_owner.gob.erase("play_animation")
 
@@ -383,7 +432,9 @@ func node_at(id: int,index: int) -> Node3D:
 func playback_state(id: int,model_index: int) -> Dictionary:
 	if not entities.has(id) or model_index<0 or model_index>=entities[id].models.size(): return {}
 	var model: Dictionary=entities[id].models[model_index]
-	return {"clip":str(model.get("clip","")),"time":float(model.get("last_time",0.0)),"serial":int(model.get("play_serial",0))}
+	var clip := str(model.get("clip",""))
+	var phase := maxf(0.0, _alloy_animation(model_index, clip)[0]) if _alloy_generation >= 0 and id == _alloy_object else float(model.get("last_time",0.0))
+	return {"clip":clip,"time":phase,"serial":int(model.get("play_serial",0))}
 
 # The native particle stream consumes clip and time synchronously before
 # calling another emitter. Reuse the container only, never the sampled values.
@@ -395,7 +446,7 @@ func _particle_playback(id: int, model_index: int) -> Dictionary:
 	if entity == null or model_index < 0 or model_index >= entity.models.size(): return EMPTY
 	var model: Dictionary = entity.models[model_index]
 	_particle_clock_sample.clip = str(model.get("clip", ""))
-	_particle_clock_sample.time = float(model.get("last_time", 0.0))
+	_particle_clock_sample.time = maxf(0.0, _alloy_animation(model_index, _particle_clock_sample.clip)[0]) if _alloy_generation >= 0 and id == _alloy_object else float(model.get("last_time", 0.0))
 	return _particle_clock_sample
 
 func set_manual_pose(id: int, node: Node3D, position: Vector3, quaternion: Quaternion) -> bool:
@@ -418,7 +469,8 @@ func play_native(id: int, model_index: int, clip: Variant, speed: float, flags: 
 	if not entities.has(id) or model_index < 0 or model_index >= entities[id].models.size(): return false
 	var entry: Dictionary = entities[id]
 	var model: Dictionary = entry.models[model_index]
-	if model.has("stock_body_owner") or not model.asset_source.get("nativeAnimation") is Dictionary: return false
+	if model.has("stock_body_owner") or not model.asset_source.get("nativeAnimation") is Dictionary:
+		return model.has("play_animation") and model.play_animation.call("" if clip == null else str(clip), speed, flags, time)
 	if not model.has("native_owner"):
 		var native_owner := NativeAnimation.new()
 		native_owner.configure(model.asset_source, model.part_source, entry)
@@ -608,6 +660,9 @@ func _deferred_clip(model: Dictionary,name: String) -> Dictionary:
 	return model.get("deferred", EMPTY).get(name, EMPTY)
 
 func _play(model: Dictionary, name: String, loop: bool, speed: float, time: float = 0.0, restart: bool = false, blend_clip_change: bool = false, immediate: bool = false, resume: bool = false) -> void:
+	if model.has("play_animation"):
+		var flags := (0 if loop else 1) | (2 if immediate else 0) | (64 if restart and not resume else 0)
+		if not model.play_animation.call(name, speed, flags, time): return
 	var deferred_clip: Dictionary=_deferred_clip(model,name) if not model.names.has(name) else {}
 	if not model.names.has(name) and not deferred_clip.is_empty():
 		var builder: Dictionary = model.clip_builder
@@ -668,12 +723,6 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 		elif resume and time != start:
 			# A stock run can start just outside the first or last authored key.
 			model.playback_event_origin = time
-	if model.has("play_animation"):
-		if starts_run:
-			model.play_animation.call(name, speed, model.base_run_flags, time)
-		elif speed != model.speed and player.is_playing():
-			# A rate change reuses the existing run and never restarts it.
-			model.play_animation.call(name, speed, int(model.base_run_flags) & ~64, 0.0)
 	model.clip = name
 	model.loop = loop
 	model.speed = speed
@@ -722,7 +771,14 @@ static func _playback_scope(model: Dictionary) -> int:
 	const EMPTY := {}
 	return int(model.get("part_source", EMPTY).get("moving_melee_scope", -1))
 
+static func _follows_playback(model: Dictionary) -> bool:
+	if model.has("alloy_piece"): return model.part_source.get("follow", true)
+	return model.get("follow", false)
+
 func _auxiliary_clip(model: Dictionary, name: String) -> String:
+	if model.has("alloy_piece"):
+		if _alloy_animation(model.alloy_piece, name)[1] >= 0.0: return name
+		return "default" if _alloy_animation(model.alloy_piece, "default")[1] >= 0.0 else ""
 	if model.names.has(name) or not _deferred_clip(model, name).is_empty():
 		return name
 	# Robe and cloak (0x14099fadf/0x14099fb64) and tail and wing
@@ -741,7 +797,7 @@ func _play_garments(id: int, entry: Dictionary, animated: Array, animation: int,
 		for index in animated:
 			if index == 0: continue
 			var model: Dictionary = entry.models[index]
-			if not model.get("follow", false) or _playback_scope(model) != scope: continue
+			if not _follows_playback(model) or _playback_scope(model) != scope: continue
 			var chosen := _auxiliary_clip(model, name)
 			if chosen.is_empty(): continue
 			var rate := _body_playback_speed(entry, model, animation, speed)
@@ -759,7 +815,7 @@ func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPl
 	var desired := ""
 	if animation == 0 and owner.loop and owner.clip == "pause1" and (int(entry.get("context", {}).get("fieldDD", 0)) & 0xff) in [7, 8]:
 		var name := _remapped_animation_name(entry, "plpause1")
-		if name not in ["", "null", "current", owner.clip] and (model.names.has(name) or not _deferred_clip(model, name).is_empty()):
+		if name not in ["", "null", "current", owner.clip] and (model.has("play_animation") or model.names.has(name) or not _deferred_clip(model, name).is_empty()):
 			desired = name
 	var previous: String = model.get("pole_idle", "")
 	if not previous.is_empty() and previous != desired:
@@ -772,6 +828,7 @@ func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPl
 func _play_stock_body(id: int, model_index: int, animation: int, name: String, rate: float, loop: bool, start_time: float, immediate: bool) -> bool:
 	var entry: Dictionary = entities[id]
 	var model: Dictionary = entry.models[model_index]
+	if model.has("play_animation") and not model.has("stock_body_owner"): return false
 	if model.has("stock_body_rejected") or model.has("native_owner") or not model.has("asset_source") or model.part_source.has("skeleton_target"):
 		return false
 	var player: AnimationPlayer = model.player
@@ -795,8 +852,9 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 		same_run = true
 		start = player.current_animation_position
 		flags |= 2
-	if adopting and model.has("play_animation"): owner.bind_play_animation(model.play_animation)
 	if not owner.play(name, rate, flags, start):
+		# A missing optional CX clip leaves its owner and previous run intact.
+		if model.has("play_animation"): return true
 		# Gob::PlayAnimation searches the selected name on every request.
 		# The prepared clip can be unsupported even on a valid rig. Keep
 		# structural, binding and interrupted playback failures model-wide.
@@ -858,6 +916,8 @@ func _close_playback(model: Dictionary) -> void:
 	if model.has("stock_body_owner"): model.stock_body_owner.close()
 
 func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int, zero_base: bool = false) -> bool:
+	# Only CX knows which run can be reused after a source or rate change.
+	if _alloy_generation >= 0 and _alloy_object == id: return false
 	if not is_finite(speed) or speed <= 0.0:
 		return false
 	const EMPTY_ENTRY := {}
@@ -960,12 +1020,12 @@ func begin_look(id: int, actor: Node3D, index: int, target: Node3D, aim: Node3D,
 	return true
 
 func begin_alloy_look(id: int, target: int, target_part: String, own_part: String, arcs: Vector2, radius: float) -> void:
-	if _alloy_generation < 0 or id != _alloy_actor or not alloy_error.is_empty(): return
+	if _alloy_generation < 0 or id != _alloy_object or not alloy_error.is_empty(): return
 	alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"begin_look_at", _alloy_generation, id, target,
 		target_part, own_part, arcs.x, arcs.y, radius)
 
 func end_look(id: int) -> void:
-	if _alloy_generation >= 0 and id == _alloy_actor and alloy_error.is_empty():
+	if _alloy_generation >= 0 and id == _alloy_object and alloy_error.is_empty():
 		alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"end_look_at", _alloy_generation, id)
 	if not entities.has(id) or entities[id].models.is_empty():
 		return
@@ -978,13 +1038,14 @@ func clear_attack_overlays(id: int) -> void:
 	if not stock_creature_pose or not entry.get("creature_playback", false):
 		return
 	var primary: CreatureBodyPlayback = entry.models[0].get("stock_body_owner")
-	if primary == null or not primary.active:
+	if primary == null or ((_alloy_generation < 0 or id != _alloy_object) and not primary.active):
 		return
 	# The stock overlay query requires a positive primary Gob phase. The
 	# Parts wrapper removes the same named run from its members first.
 	for original in ["xbowr", "plpause1"]:
 		var name := _remapped_animation_name(entry, original)
-		if primary.retained_clip_time(name) <= 0.0:
+		var phase := _alloy_animation(0, name)[0] if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
+		if phase <= 0.0:
 			continue
 		for index in _attack_overlay_models(entry):
 			if not entities.has(id) or not is_same(entities[id], entry):
@@ -1037,12 +1098,14 @@ func request_moving_melee(id: int, name: String) -> bool:
 		return true
 	# Parts sends the primary Gob's active phase to the robe and cloak first.
 	# The inherited body request retains its existing run or starts at zero.
-	var start := primary.retained_clip_time(name)
+	var start := maxf(0.0, _alloy_animation(0, name)[0]) if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
 	var admitted := false
 	for index in _attack_overlay_models(entry):
 		var model: Dictionary = entry.models[index]
 		var member: CreatureBodyPlayback = model.get("stock_body_owner")
-		if member != null and member.play_overlay(name, 1.0, 0.0 if index == 0 else start):
+		if member == null and model.has("play_animation"):
+			if model.play_animation.call(name, 1.0, 9, 0.0 if index == 0 else start): admitted = true
+		elif member != null and member.play_overlay(name, 1.0, 0.0 if index == 0 else start):
 			# Flags 9 can create the only live run on a stopped Gob.
 			model.dormant_finished = false
 			admitted = true
@@ -1050,11 +1113,29 @@ func request_moving_melee(id: int, name: String) -> bool:
 		_refresh_processing()
 	return true
 
+# The prepared player owns the initial pose until the first base request.
+# Resume its existing run so stock playback adopts that cursor and the next
+# authored event window starts there. Never restart a run on the old actor.
+func resume_equipment_gait(id: int, animation: int, clip: String, length: float, time: float) -> void:
+	if _alloy_generation >= 0 or clip.is_empty() or clip != clip_name(id, animation) \
+			or playback_state(id, 0).get("clip") != clip \
+			or not is_finite(time) or time <= 0.0 or time > length or primary_clip_length(id, animation) != length: return
+	var entry: Dictionary = entities[id]
+	for model: Dictionary in entry.models:
+		if not model.get("follow", false) or model.clip != clip or not model.loop \
+				or model.has("stock_body_owner") or model.has("native_owner") \
+				or not is_instance_valid(model.player) or not model.player.is_playing(): continue
+		_play(model, clip, true, model.speed, time, true, false, true, true)
+		if not is_same(entities.get(id), entry): return
+
 func retained_animation_time(id: int, animation: int) -> float:
 	var name := clip_name(id, animation)
 	if name.is_empty(): return 0.0
-	for model: Dictionary in entities[id].models:
+	for index in entities[id].models.size():
+		var model: Dictionary = entities[id].models[index]
 		if not model.get("event_source", false): continue
+		if _alloy_generation >= 0 and id == _alloy_object:
+			return maxf(0.0, _alloy_animation(index, name)[0])
 		if model.has("stock_body_owner"):
 			return model.stock_body_owner.retained_clip_time(name)
 		if model.clip == name and is_instance_valid(model.player) and model.player.is_playing():
@@ -1076,7 +1157,7 @@ func _play_tail_and_wing(id: int, entry: Dictionary, animated: Array, animation:
 		for index in animated:
 			if index == 0: continue
 			var model: Dictionary = entry.models[index]
-			if not model.get("follow", false) or _playback_scope(model) != scope: continue
+			if not _follows_playback(model) or _playback_scope(model) != scope: continue
 			var chosen := _auxiliary_clip(model, name)
 			if chosen.is_empty():
 				# Both lookups failed. Leave this player's prior run untouched.
@@ -1112,7 +1193,9 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 			_refresh_processing()
 		return
 	var loop: bool = entry.loop_map.get(str(animation), animation not in [5, 6, 7, 8, 9]) if loop_override == null else bool(loop_override)
-	var animated: Array = entry.animated_models if entry.has("animated_models") else range(entry.models.size())
+	var bound := _alloy_generation >= 0 and id == _alloy_object
+	# CX models can resolve add-ins even when they have no Godot player.
+	var animated: Array = entry.animated_models if not bound and entry.has("animated_models") else range(entry.models.size())
 	var parts: bool = stock_creature_pose and entry.get("creature_playback", false)
 	var followers: bool = parts and (animated.size() > 1 or (animated.size() == 1 and animated[0] != 0))
 	if followers:
@@ -1120,7 +1203,8 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 		if not is_same(entities.get(id), entry): return
 	# Stock Wield requests the selected clip on the separate item Gobs
 	# before the body. An absent item clip leaves its current run alone.
-	for model_index in entry.get("compound_item_models",[]):
+	for model_index in animated if bound else entry.get("compound_item_models",[]):
+		if bound and not entry.models[model_index].part_source.get("compound_item_playback", false): continue
 		_play(entry.models[model_index], name, loop, speed, start_time, restart, true, immediate)
 	if followers:
 		_play_tail_and_wing(id, entry, animated, animation, name, speed, loop, start_time, restart, immediate)
@@ -1129,11 +1213,11 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 	var replaced_serial := 0
 	for model_index in animated:
 		var model: Dictionary=entry.models[int(model_index)]
-		if not model.get("follow", false):
+		if not _follows_playback(model):
 			continue
 		if parts and model_index != 0 and _playback_scope(model) in [18, 243, 253, 252]:
 			continue
-		if not model.names.has(name) and _deferred_clip(model, name).is_empty():
+		if not bound and not model.names.has(name) and _deferred_clip(model, name).is_empty():
 			if not model.names.is_empty():
 				_report_missing_clip(id, animation, name)
 			# A missing clip on a follower leaves that Gob's current run intact.
@@ -1158,13 +1242,23 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 		for cue: String in replacement_completions:
 			animation_event.emit(id, cue, replaced_serial)
 
+# The two raw results have different meanings. An idle clip still has a
+# length. A live run can retain its source after an add-in is removed.
+func _alloy_animation(index: int, name: String) -> Array[float]:
+	var times: Array[float] = [-1.0, -1.0]
+	if not alloy_error.is_empty(): return times
+	alloy_error = ClassDB.class_call_static(&"NwnAlloy", &"get_animation", _alloy_generation,
+		_alloy_object, index, name, times)
+	if not alloy_error.is_empty() and _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
+	return times
+
 func clip_length(id: int, animation: int, side: int = -1) -> float:
 	if not entities.has(id):
 		return 0.0
 	var entry: Dictionary = entities[id]
 	var name := clip_name(id, animation, side)
-	for model in entry.models:
-		var length := _model_clip_length(model, name)
+	for index in entry.models.size():
+		var length := _model_clip_length(id, index, entry.models[index], name)
 		if length > 0.0:
 			return length
 	return 0.0
@@ -1174,11 +1268,13 @@ func primary_clip_length(id: int, animation: int) -> float:
 	if models.is_empty():
 		return 0.0
 	# Stock gait lengths come from the primary Gob, even with animated equipment.
-	return _model_clip_length(models[0], clip_name(id, animation))
+	return _model_clip_length(id, 0, models[0], clip_name(id, animation))
 
-func _model_clip_length(model: Dictionary, name: String) -> float:
-	if not model.get("follow", false):
+func _model_clip_length(id: int, index: int, model: Dictionary, name: String) -> float:
+	if not _follows_playback(model):
 		return 0.0
+	if _alloy_generation >= 0 and _alloy_object == id:
+		return maxf(0.0, _alloy_animation(index, name)[1])
 	var deferred_clip := _deferred_clip(model, name)
 	if not deferred_clip.is_empty():
 		return maxf(0.001, float(deferred_clip.length))
@@ -1331,7 +1427,7 @@ func _profile_process(delta: float) -> void:
 	_update(delta)
 
 func _exit_tree() -> void:
-	if _alloy_generation >= 0: unbind_alloy_actor(_alloy_generation, _alloy_actor)
+	if _alloy_generation >= 0: unbind_alloy_models(_alloy_generation, _alloy_object)
 	set_foot_placement(null)
 	cancel_configure()
 	_event_batches.clear()
@@ -1569,7 +1665,7 @@ func _update(delta: float) -> void:
 			if phase_began>0:FrameProfile.finish("actor_attachments",phase_began)
 		# Gameplay owns cues, hit anchors, bounds and attachments above.
 		# An admitted Alloy actor is skinned by CX on its own part tree.
-		if entry.skins.is_empty() or (_alloy_generation >= 0 and id == _alloy_actor):
+		if entry.skins.is_empty() or (_alloy_generation >= 0 and id == _alloy_object):
 			continue
 		phase_began=FrameProfile.begin() if FrameProfile.enabled else 0
 		var skin_start_usec := Time.get_ticks_usec() if sample_skin_boundary else -1

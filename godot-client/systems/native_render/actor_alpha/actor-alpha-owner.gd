@@ -96,6 +96,16 @@ func set_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=false,colo
 	var word := Alpha.word(value)
 	return _apply_alpha_word(selected, word, Alpha.scalar(word), gob_flag18, colour_shift)
 
+# Read the game-owned root state without consulting a rendered mesh.
+func root_draw_enabled() -> bool:
+	var state: State = models.get(0)
+	return not closed and state != null and state.draw_admitted()
+
+func watch_draw_admission(listener: Callable) -> void:
+	var state: State = models.get(0)
+	if state != null and not state.draw_admission_changed.is_connected(listener):
+		state.draw_admission_changed.connect(listener)
+
 func set_disclosure_opacity(value: float) -> bool:
 	if closed or models.is_empty() or not is_finite(value): return false
 	var opacity := clampf(value, 0.0, 1.0)

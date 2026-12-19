@@ -20,6 +20,9 @@ var camera: WeakRef
 var phase:=0.0
 var revision:=0
 var closed:=false
+# Selection still publishes membership and colour to the current world.
+# CX projects the selected owners without a second screen-space bounds pass.
+var alloy_projection := false
 var glow_enabled:=true
 var style := "glow"
 var outline_hulls: OutlineHull
@@ -40,7 +43,7 @@ func _init(retained_gpu_default: bool=false) -> void:
 	bounds=make_bounds();add_child(bounds);set_process(false)
 func configure(view: Camera3D) -> void:
 	camera=weakref(view) if is_instance_valid(view) else null
-	set_process(camera!=null)
+	set_process(camera!=null and not alloy_projection)
 func configure_assets(assets: Node,catalog,pool: RefCounted) -> bool:
 	if closed or texture_source!=null:return false
 	texture_source=preload("res://systems/native_render/selection_highlight_texture.gd").new();add_child(texture_source)
@@ -357,6 +360,7 @@ func _sync_glow_selection() -> void:
 			_sync_selection_style(id, entries[id])
 func _refresh_glow() -> void:
 	_glow_members_changed=false
+	if alloy_projection:return
 	if not glow_enabled:
 		if not bounds.selected.is_empty():bounds.mark([])
 		return
@@ -411,6 +415,7 @@ func _process(delta: float) -> void:
 	_selection_step(delta)
 	Timing.finish("callback_selection",began)
 func _selection_step(delta: float) -> void:
+	if alloy_projection:return
 	if closed:return
 	if _glow_members_changed:_refresh_glow()
 	if bounds.selected.is_empty():return

@@ -17,12 +17,7 @@ var registry: Registry
 var current: Dictionary = {}
 var requests: Array[Dictionary] = []
 var cast: Dictionary = {}
-var _door_ray := PhysicsRayQueryParameters3D.new()
-
-func _init() -> void:
-	_door_ray.collision_mask = Registry.TARGET_LAYER
-	_door_ray.hit_back_faces = true
-	_door_ray.hit_from_inside = true
+var _door_ray: PhysicsRayQueryParameters3D
 
 func configure(value: Registry, context: Callable, source: Callable, sight: Callable) -> void:
 	clear()
@@ -153,7 +148,22 @@ func _visible(state: Dictionary, candidate: Dictionary) -> bool:
 	# End just short of the candidate’s own mesh to avoid treating its surface
 	# as a wall. The dynamic door query ignores both original participants.
 	var end := point - direction.normalized() * minf(0.05, direction.length() * 0.5)
+	if registry.alloy_pointer_bound:
+		# The server tells us which doors are closed. CX tests their actual
+		# geometry together with static scenery and terrain in the same cast.
+		var doors := []
+		for id in registry.eligible_ids():
+			if id == candidate.id or id == state.actor_id: continue
+			if int(registry.entities[id].get("type", -1)) != 10 or not registry._owner_pickable(id): continue
+			var source: Dictionary = object_source.call(id)
+			if DoorAnimation.door_state(source.get("replicated", {})) == 0: doors.append(id)
+		return registry.alloy_sight_clear(start, end, doors)
 	if sight_query.is_valid() and not sight_query.call(start, end): return false
+	if _door_ray == null:
+		_door_ray = PhysicsRayQueryParameters3D.new()
+		_door_ray.collision_mask = Registry.TARGET_LAYER
+		_door_ray.hit_back_faces = true
+		_door_ray.hit_from_inside = true
 	var exclude: Array[RID] = []
 	for id in [int(state.actor_id), int(candidate.id)]:
 		for body in registry.native_bodies.get(id, []):

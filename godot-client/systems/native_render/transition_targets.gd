@@ -10,7 +10,7 @@ var instances: Dictionary={}
 var closed:=false
 var stats:={"registered":0,"removed":0,"invalid":0}
 class Target extends Node3D:
-	const Highlight=preload("res://systems/native_render/transition_surface_highlight.gdshader")
+	var alloy := false
 	var meshes: Array=[]
 	var pick_surfaces: Array=[]
 	var highlight_vertices: PackedVector3Array
@@ -27,6 +27,7 @@ class Target extends Node3D:
 			highlight_bounds=bounds
 
 	func set_highlight_color(color: Variant) -> void:
+		if alloy: return
 		var next: Variant=Color(color.r,color.g,color.b,0.25) if color is Color else null
 		if _highlight_color==next: return
 		_highlight_color=next
@@ -34,6 +35,7 @@ class Target extends Node3D:
 			highlight.material_override.set_shader_parameter("volume_color",_highlight_color)
 
 	func set_highlight_style(style: String) -> void:
+		if alloy: return
 		var next := 1 if style == "outline" else 2
 		if _highlight_style == next: return
 		_highlight_style = next
@@ -41,13 +43,14 @@ class Target extends Node3D:
 			highlight.material_override.set_shader_parameter("highlight_style", _highlight_style)
 
 	func set_hovered(hovered: bool) -> void:
+		if alloy: return
 		if hovered and highlight==null and highlight_half_height>0.0 and not is_queued_for_deletion():
 			var center:=highlight_bounds.get_center()
 			var offsets:=PackedVector3Array()
 			for vertex in highlight_vertices:
 				offsets.append(vertex-center)
 			var material:=ShaderMaterial.new()
-			material.shader=Highlight
+			material.shader=load("res://systems/native_render/transition_surface_highlight.gdshader")
 			material.set_shader_parameter("polygon",offsets)
 			material.set_shader_parameter("vertex_count",offsets.size())
 			material.set_shader_parameter("half_height",highlight_half_height)
@@ -102,20 +105,28 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 		if data.is_empty(): stats.invalid+=1; continue
 		var target:=Target.new(); add_child(target)
 		var replicated: Dictionary=object.get("replicated",{})
-		var transition_flags: Variant=replicated.get("interactionFlags")
-		# For a nontrap trigger, 1407b1d30 replaces the transition flag with
-		# the first received bit. This only gates presentation here.
-		if not transition_flags is Array or transition_flags.is_empty() or bool(transition_flags[0]):
-			# 1407b1670 receives the half-height before the vertex count.
-			target.configure_highlight(data.vertices,data.bounds,replicated.get("field40c"))
-		var arrays: Array=[]; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX]=data.vertices; arrays[Mesh.ARRAY_INDEX]=data.indices
-		var mesh:=ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		var visual:=MeshInstance3D.new(); visual.mesh=mesh
-		var material:=StandardMaterial3D.new(); material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA; material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED; material.albedo_color=Color(0,0,0,0); material.cull_mode=BaseMaterial3D.CULL_DISABLED; material.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED
-		visual.material_override=material; visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		material.set_meta("native_invisible_pick",true)
 		var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
-		visual.set_meta("native_pick_shape",shape); visual.set_meta("native_pick_bounds",data.bounds); target.add_child(visual); target.meshes=[visual]
+		target.alloy = registry.alloy_pointer_bound or (get_parent() != null and get_parent().get_meta(&"alloy_world_output",false))
+		if target.alloy:
+			# Until CX can admit type 7, keep only the existing travel collider.
+			# The registry accepts a pick surface without a display mesh.
+			target.set_meta("native_pick_shape",shape)
+			target.set_meta("native_pick_bounds",data.bounds)
+			target.pick_surfaces.append(target)
+		else:
+			var transition_flags: Variant=replicated.get("interactionFlags")
+			# For a nontrap trigger, 1407b1d30 replaces the transition flag with
+			# the first received bit. This only gates presentation here.
+			if not transition_flags is Array or transition_flags.is_empty() or bool(transition_flags[0]):
+				# 1407b1670 receives the half-height before the vertex count.
+				target.configure_highlight(data.vertices,data.bounds,replicated.get("field40c"))
+			var arrays: Array=[]; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX]=data.vertices; arrays[Mesh.ARRAY_INDEX]=data.indices
+			var mesh:=ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+			var visual:=MeshInstance3D.new(); visual.mesh=mesh
+			var material:=StandardMaterial3D.new(); material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA; material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED; material.albedo_color=Color(0,0,0,0); material.cull_mode=BaseMaterial3D.CULL_DISABLED; material.depth_draw_mode=BaseMaterial3D.DEPTH_DRAW_DISABLED
+			visual.material_override=material; visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			material.set_meta("native_invisible_pick",true)
+			visual.set_meta("native_pick_shape",shape); visual.set_meta("native_pick_bounds",data.bounds); target.add_child(visual); target.meshes=[visual]
 		var raw_name: Variant=replicated.get("name",{})
 		var name:=str(raw_name.get("text","Area transition")) if raw_name is Dictionary else "Area transition"
 		objects[id]=object; instances[id]=target

@@ -63,7 +63,7 @@ var development_watch_revision := 0
 var development_watch_directory := ""
 var development_watch_files: Dictionary = {}
 var development_assets_started := false
-var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$")
+var development_asset_names := RegEx.create_from_string("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$")
 var particle_visibility
 var material_prewarm
 var settings_at:=0
@@ -203,9 +203,10 @@ func native_clock_prefix()->void:
 	if native_clock_runtime!=null:native_clock_runtime.prefix(Engine.get_process_frames())
 	poll_snapshot_preparation()
 func native_material_policy_ready() -> void:
-	KeyholeShader.reset()
-	_prepare_stock_second_story_scene()
-	_prepare_stock_ambient_occlusion_world()
+	if not is_instance_valid(_alloy_renderer):
+		KeyholeShader.reset()
+		_prepare_stock_second_story_scene()
+		_prepare_stock_ambient_occlusion_world()
 	prepare_stock_legacy_lighting_world()
 	if is_instance_valid(material_prewarm):material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
 	if is_instance_valid(render_settings):
@@ -245,19 +246,20 @@ func stock_shader_quality_profile_supported() -> bool:
 	return not (arguments.has("--static-scenery=merged") or arguments.has("--static-scenery=batched") or arguments.has("--base-scenery-draw=merged"))
 
 func configure_stock_shader_quality_world(opening: Node3D) -> void:
-	opening.retain_development_tile_grass_sources = is_instance_valid(render_settings) and render_settings.development_assets_enabled
+	opening.retain_development_tile_grass_sources = not is_instance_valid(_alloy_renderer) and is_instance_valid(render_settings) and render_settings.development_assets_enabled
 	opening.recover_invalid_visuals = not is_instance_valid(render_settings) or render_settings.recover_invalid_visuals
 	# Keep normal session state and asset publication. Only the owning world
 	# renderer schedules GPU particle presentation and shadow resources.
 	if is_instance_valid(_alloy_renderer):
 		opening.set_meta("alloy_world_output", true)
-	elif (StockShadowSessionView.renderer_supported(args) and native_clock_runtime != null
+		return
+	if (StockShadowSessionView.renderer_supported(args) and native_clock_runtime != null
 			and native_clock_runtime.ready and native_clock_runtime.source.process_owned):
 		opening.configure_environment_shadows(true, true)
 	if not stock_shader_quality_profile_supported(): return
 	opening.stock_shader_quality_pilot=true
 	opening.stock_shader_quality_surface_pilot=render_pool.native_surface_output
-	opening.stock_grass_source_requested = (not is_instance_valid(_alloy_renderer) and render_pool.native_surface_output
+	opening.stock_grass_source_requested = (render_pool.native_surface_output
 		and StockGrassDraw.renderer_available()
 		and native_clock_runtime != null and native_clock_runtime.ready
 		and ClassDB.class_exists("NwnWindManager"))
@@ -432,6 +434,7 @@ func apply_area_mix_preferences() -> void:
 	SoundOptions.configure_spatial_mix(render_settings.spatial_audio_mode, spatial.distance, spatial.walls, spatial.reverb)
 
 func configure_stock_model_lod_world(opening: Node3D) -> void:
+	if opening.get_meta(&"alloy_world_output", false): return
 	if is_instance_valid(render_settings) and render_settings.stock_model_lod_available:
 		opening.configure_stock_model_lod(render_settings.stock_model_lod_options)
 
@@ -703,15 +706,19 @@ func stock_depth_of_field_frame(optics: Dictionary) -> PackedFloat32Array:
 		camera, controller.target, depth_of_field_camera_phases(), optics)
 
 func configure_keyhole_profile(source) -> void:
-	KeyholeShader.load_profile(source)
-	var available := AreaStream.keyhole_renderer_available(render_pool)
+	# Keep the session's toggle, tooltip and collision preferences independent
+	# of Godot material support. Only Godot consumes an adapted shader profile.
+	var available := is_instance_valid(_alloy_renderer)
+	if not available:
+		KeyholeShader.load_profile(source)
+		available = AreaStream.keyhole_renderer_available(render_pool)
 	if render_settings.keyhole_available != available:
 		render_settings.keyhole_available = available
 		render_settings.stock_values_changed.emit()
 
 func apply_keyhole_preferences() -> void:
 	keyhole_policy.configure(render_settings.keyhole_preferences)
-	if not keyhole_policy.active(): KeyholeShader.reset()
+	if not is_instance_valid(_alloy_renderer) and not keyhole_policy.active(): KeyholeShader.reset()
 
 const ARELITH_SKILL_WAIT_SECONDS := 3.0
 const ARELITH_SKILL_IDLE_SECONDS := 12.0
@@ -976,7 +983,7 @@ func query_stock_dm_scene(action: int, pixel: Vector2) -> Dictionary:
 func toggle_keyhole() -> bool:
 	if not gameplay_presentation_allowed(): return false
 	keyhole_policy.toggle()
-	if not keyhole_policy.active(): KeyholeShader.reset()
+	if not is_instance_valid(_alloy_renderer) and not keyhole_policy.active(): KeyholeShader.reset()
 	return true
 
 func native_camera_obstruction_inputs() -> Dictionary:
@@ -1035,7 +1042,7 @@ func _read_stock_gob_shadow_options() -> Array:
 
 func native_camera_view_updated(player_position: Vector3) -> void:
 	var began := FrameProfile.begin()
-	if render_settings.keyhole_available and controller.follow_state != null:
+	if not is_instance_valid(_alloy_renderer) and render_settings.keyhole_available and controller.follow_state != null:
 		var view: Dictionary = controller.follow_state.state
 		KeyholeShader.present(keyhole_policy, camera.global_transform, controller.target, player_position,
 			float(view.pitch), float(view.distance), camera.get_camera_rid())
@@ -2037,10 +2044,11 @@ func run() -> void:
 	entity_inspector.setup(func():return {"world":world,"generation":epoch,"connection":session_connection,"registry":registry,"camera":camera,"known_objects":gameplay_ui.text.objects if is_instance_valid(gameplay_ui) and gameplay_ui.text!=null else {}},object_name,str(args.report).trim_suffix(".json"),str(args.get("menu-layout","user://native-menu-layout.cfg")))
 	render_settings.entity_inspector_requested.connect(open_entity_inspector)
 	set_profiling(render_settings.profiling_enabled)
-	material_prewarm=MaterialPrewarm.new(); host.add_child(material_prewarm)
-	material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
-	material_prewarm.start(str(args.get("material-prewarm","true"))=="true" and DisplayServer.get_name()!="headless")
-	report.material_prewarm=material_prewarm.stats
+	if not is_instance_valid(_alloy_renderer):
+		material_prewarm=MaterialPrewarm.new(); host.add_child(material_prewarm)
+		material_prewarm.configure_policy(MaterialPrewarm.policy_from_pool(render_pool))
+		material_prewarm.start(str(args.get("material-prewarm","true"))=="true" and DisplayServer.get_name()!="headless")
+		report.material_prewarm=material_prewarm.stats
 	render_menu=MainMenu.new(); host.add_child(render_menu); render_menu.layout_path=str(args.get("menu-layout","user://native-menu-layout.cfg"))
 	render_menu.client_theme_changed.connect(func(value):
 		if is_instance_valid(server_browser): server_browser.panel.theme=value
@@ -2173,6 +2181,10 @@ func request_development_watch() -> void:
 	if not authenticated or args.get("offline-replay", "") == "true": return
 	send({"kind": "development-assets-watch", "requestId": development_watch_revision, "directory": directory})
 
+func _development_filename(file: Variant) -> bool:
+	return file is String and development_asset_names.search(file.to_lower()) != null \
+		and (is_instance_valid(_alloy_renderer) or not file.to_lower().ends_with(".wok"))
+
 func accept_development_watch(message: Dictionary) -> void:
 	if int(message.get("requestId", -1)) != development_watch_revision: return
 	if message.has("error"):
@@ -2182,7 +2194,7 @@ func accept_development_watch(message: Dictionary) -> void:
 	var files: Variant = message.get("files")
 	if files is Array:
 		for file in files:
-			if file is String and development_asset_names.search(file.to_lower()) != null:
+			if _development_filename(file):
 				development_watch_files[file] = true
 	if development_watch_directory.is_empty():
 		render_settings.set_development_assets_status("Choose a local asset folder." if render_settings.development_assets_enabled else "Development asset reload is off.")
@@ -2198,19 +2210,23 @@ func receive_development_assets(message: Dictionary) -> void:
 	var files: Variant = message.get("files")
 	if files is Array:
 		for file in files:
-			if not file is String or development_asset_names.search(file.to_lower()) == null: continue
+			if not _development_filename(file): continue
 			if FileAccess.file_exists(development_watch_directory.path_join(file)):
 				development_watch_files[file] = true
 			else:
 				development_watch_files.erase(file)
 	if is_instance_valid(development_assets): development_assets.receive(message)
 
-func bind_development_assets() -> void:
-	if development_watch_directory.is_empty(): return
+func _ensure_development_assets() -> void:
 	if not is_instance_valid(development_assets):
 		development_assets = preload("res://systems/native_data/development_asset_reload.gd").new()
+		development_assets.alloy_output = is_instance_valid(_alloy_renderer)
 		host.add_child(development_assets)
 		development_assets.status_changed.connect(render_settings.set_development_assets_status)
+
+func bind_development_assets() -> void:
+	if development_watch_directory.is_empty(): return
+	_ensure_development_assets()
 	if development_assets.catalog != catalog or development_assets.directory.is_empty():
 		development_assets.configure(catalog, world, development_watch_directory, "", development_watch_files.keys())
 
@@ -2300,13 +2316,16 @@ func playing_options_blocks_gameplay() -> bool:
 	return not is_instance_valid(stock_options) or not stock_options.is_visible_in_tree() \
 		or stock_options.licences_open() or render_settings.block_gameplay_input_in_options
 
+func camera_input_blocked() -> bool:
+	return super.camera_input_blocked() or playing_options_blocks_gameplay()
+
 func apply_playing_options_input() -> void:
 	var blocked := playing_options_blocks_gameplay()
 	if blocked and is_instance_valid(keyboard) and (not is_instance_valid(gameplay_ui) or not gameplay_ui.playing_options_active):
 		# Stop while keyboard still has the movement context for the server.
 		keyboard.stop()
 	if is_instance_valid(gameplay_ui): gameplay_ui.set_playing_options_active(blocked)
-	if is_instance_valid(controller): controller.set_gameplay_input_blocked(blocked)
+	if is_instance_valid(controller): controller.set_gameplay_input_blocked(blocked or alloy_entry_blocks_input())
 
 func options_capture_active() -> bool:
 	return is_instance_valid(stock_options) and stock_options.captures_gameplay_input()
@@ -2323,7 +2342,7 @@ func configure_camera_preferences() -> void:
 	apply_camera_profiles()
 	camera_fov_binding.set_profile_controller(controller)
 	controller.pointer_input_block = stock_options_blocks_pointer
-	controller.set_gameplay_input_blocked(playing_options_blocks_gameplay())
+	controller.set_gameplay_input_blocked(camera_input_blocked())
 
 func set_camera_cutscene(enabled: bool) -> void:
 	super.set_camera_cutscene(enabled)
@@ -2463,8 +2482,7 @@ static func refresh_entry_menu_scope(menu: Object,value: Array) -> bool:
 	menu.set_native_scope(value);return true
 func receive(message: Dictionary) -> void:
 	if not FrameProfile.enabled:
-		receive_profiled(message); entity_api_movement(message)
-		if message.get("kind")=="movement" and native_visibility_runtime!=null:native_visibility_runtime.receive_movement(message)
+		receive_profiled(message)
 		return
 	# Finite labels keep untrusted message names out of profiler key cardinality.
 	# These spans cover synchronous handler work; awaited continuations remain
@@ -2472,16 +2490,20 @@ func receive(message: Dictionary) -> void:
 	var kind:=preload("res://systems/native_render/protocol_profile_labels.gd").message_kind(str(message.get("kind","")))
 	var began:=FrameProfile.begin()
 	receive_profiled(message)
-	entity_api_movement(message)
-	if message.get("kind")=="movement" and native_visibility_runtime!=null:native_visibility_runtime.receive_movement(message)
 	FrameProfile.finish("protocol_message_"+kind+"_ms",began)
 	FrameProfile.count("count_protocol_message_"+kind,1)
 func apply_server_resource_override(message: Dictionary) -> void:
 	var action := "S" if message.operation == "set" else "C"
 	var source := str(message.source)
 	var type := int(message.resourceType)
+	var reload_model := type in [2002, 2016] and is_instance_valid(_alloy_renderer) and is_instance_valid(world)
+	var previous: String = catalog.resolve_resource_alias(source, type) if reload_model else ""
 	if not catalog.apply_resource_alias(action, type, source, str(message.replacement) if action == "S" else ""):
 		return
+	if reload_model and previous != catalog.resolve_resource_alias(source, type):
+		# Alias changes apply even when local directory watching is disabled.
+		_ensure_development_assets()
+		development_assets.reload_alloy_alias(catalog, world, source.to_lower(), type)
 	if type == 0x7d1 and is_instance_valid(world) and is_instance_valid(world.terrain):
 		world.terrain.refresh_server_texture(source)
 
@@ -2565,7 +2587,16 @@ func receive_profiled(message: Dictionary) -> void:
 		_receive_actor_reentry(message)
 		return
 	if message.get("kind") == "movement":
-		super.receive(_apply_actor_reentry_movement(message))
+		var motion_message := _apply_actor_reentry_movement(message)
+		var accepted := _apply_world_movement(motion_message)
+		if accepted.is_empty(): return
+		# Entity and visibility observers must share the same admission
+		# decision, including mixed batches with an obsolete disclosure.
+		if accepted.size() != motion_message.records.size():
+			motion_message = motion_message.duplicate()
+			motion_message.records = accepted
+		entity_api_movement(motion_message)
+		if native_visibility_runtime != null: native_visibility_runtime.receive_movement(motion_message)
 		return
 	if message.get("kind") in ["raw-visual-events","raw-combat-events"]:
 		_invalidate_actor_reentry_effects(message)
@@ -2994,7 +3025,7 @@ func reset_session() -> void:
 	_actor_reentry_positions.clear()
 	_actor_reentry_scope = []
 	_actor_reentry_serial = 0
-	KeyholeShader.reset()
+	if not is_instance_valid(_alloy_renderer): KeyholeShader.reset()
 	close_stock_legacy_lighting_world()
 	_stock_legacy_lighting_catalog_supported=_stock_legacy_lighting_installed
 	if is_instance_valid(native_output) and is_instance_valid(render_settings):
@@ -3018,8 +3049,9 @@ func reset_session() -> void:
 	if is_instance_valid(character_lobby): character_lobby.close_native()
 	preload("res://systems/native_data/prework_store.gd").forget(catalog)
 	pending_combat.clear(); pending_visual.clear(); pending_voice.clear(); pending_script_sounds.clear()
-	pending_area_audio.clear(); area_audio_pause_flags=0; area_audio_paused=false
+	pending_area_audio.clear(); pending_area_weather.clear(); area_audio_pause_flags=0; area_audio_paused=false
 	pending_area_shadow_directions.clear()
+	pending_area_tile_lights.clear()
 	pending_resource_overrides.clear()
 	resource_override_catalog_ready = false
 	_stock_shadow_projection_history = null
@@ -3071,7 +3103,7 @@ func shutdown() -> void:
 	if is_instance_valid(login_profiles): login_profiles.reset()
 	if is_instance_valid(character_lobby) and is_instance_valid(character_lobby.native_preview): character_lobby.native_preview.close(); report.character_preview=character_lobby.native_preview.snapshot()
 	if closing: return
-	KeyholeShader.reset()
+	if not is_instance_valid(_alloy_renderer): KeyholeShader.reset()
 	if is_instance_valid(native_output):
 		native_output.clear_stock_hdr_bloom(true)
 		native_output.clear_stock_ambient_occlusion()
@@ -3212,7 +3244,7 @@ func nearby_interaction_object(id: int) -> Dictionary:
 	return object
 
 func native_pointer_blocked(point: Vector2) -> bool:
-	if closing or snapshot_transition_waiting() or not is_instance_valid(world): return true
+	if closing or snapshot_transition_waiting() or not is_instance_valid(world) or alloy_entry_blocks_input(): return true
 	if is_instance_valid(stock_debug_selector) and stock_debug_selector.blocks_pointer(point): return true
 	if playing_options_blocks_gameplay() or stock_options_blocks_pointer(point): return true
 	return (is_instance_valid(login_profiles) and login_profiles.visible and login_profiles.get_global_rect().has_point(point)) or (is_instance_valid(server_browser) and server_browser.blocks_pointer(point)) or (is_instance_valid(character_lobby) and character_lobby.blocks_pointer(point)) or (is_instance_valid(gameplay_ui) and gameplay_ui.blocks_pointer(point)) or (is_instance_valid(render_menu) and render_menu.blocks_pointer(point)) or (is_instance_valid(entity_inspector) and entity_inspector.blocks_pointer(point))

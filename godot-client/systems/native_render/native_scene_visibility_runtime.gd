@@ -23,6 +23,7 @@ var _placeable_shadows: PlaceableShadows
 var _late_creature_scope_enabled := false
 var _late_creature_shadows := false
 var _fog
+var _alloy_fog_error := ""
 var _scope: Dictionary={}
 var _area_scope: Array=[]
 var _states: Array=[] # Native CNWCTile map states; no copied entity store.
@@ -128,6 +129,7 @@ func _retire_world() -> void:
 			client.call("native_tab_reveal_scope_retired",retired_world)
 	if _fog!=null:_fog.close()
 	_bridge=null;_fog=null;_world=null;_scope={};_references.clear()
+	_alloy_fog_error = ""
 	if notify_creature_scope and is_instance_valid(retired_world):
 		_notify_stock_creature_shadow_scope(retired_world, retired_generation, false)
 
@@ -244,9 +246,54 @@ func _fade_timing(settled: bool = false) -> Dictionary:
 		return clock.services.scene_fade_timing(clock.current_frame,settled)
 	var result: Variant=clock.call("reveal_timing")
 	return result if result is Dictionary else {"available":false}
+
+# The backend owns the received CNWCTile states even before terrain exists.
+# Bind the current values once per active grid, then send the ordered setters
+# directly. CX resolves the tile position and owns all reveal state.
+func alloy_exploration_current(world: Node) -> bool:
+	return _bridge != null and world == _world_current() and _scope_current(_scope, world)
+
+func publish_alloy_exploration(world: Node, generation: int) -> String:
+	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false) \
+			or not alloy_exploration_current(world) or _scope.area_generation != generation:
+		return "Stale Alloy exploration scope"
+	var terrain = world.get("terrain")
+	if not is_instance_valid(terrain) or not terrain.alloy_tiles_ready \
+			or terrain._alloy_generation != generation or terrain.closed:
+		return "Missing active terrain for Alloy exploration"
+	if not _alloy_fog_error.is_empty(): return _alloy_fog_error
+	if terrain.alloy_exploration_bound: return ""
+	if int(terrain.definition.width) != _width or int(terrain.definition.height) != _height \
+			or _states.size() != _width * _height:
+		return "Mismatched Alloy exploration grid"
+	if (_flags & 3) != 0:
+		for index in _states.size():
+			_alloy_fog_error = ClassDB.class_call_static(&"NwnAlloy", &"set_fogged_by_war",
+				generation, index, int(_states[index] == 0))
+			if not _alloy_fog_error.is_empty(): return _alloy_fog_error
+	terrain.alloy_exploration_bound = true
+	return ""
+
 func _tile_fog(event: Dictionary) -> bool:
+	var world := _world_current()
+	if is_instance_valid(world) and world.get_meta(&"alloy_world_output", false):
+		if not _scope_current(_scope, world) or not _alloy_fog_error.is_empty(): return false
+		var terrain = world.get("terrain")
+		# apply_operation stores the new value in _states after this callback.
+		if not is_instance_valid(terrain) or not terrain.alloy_exploration_bound: return true
+		if terrain.closed or terrain._alloy_generation != _scope.area_generation: return false
+		_alloy_fog_error = ClassDB.class_call_static(&"NwnAlloy", &"set_fogged_by_war",
+			_scope.area_generation, int(event.tile_index), int(event.fogged))
+		return _alloy_fog_error.is_empty()
 	if _fog==null:_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1");return false
 	return _fog.receive(event)
+
+func _fog_available() -> bool:
+	var world := _world_current()
+	if not is_instance_valid(world) or not world.get_meta(&"alloy_world_output", false): return _fog != null
+	var terrain = world.get("terrain")
+	return is_instance_valid(terrain) and terrain.alloy_exploration_bound and _alloy_fog_error.is_empty()
+
 func _tile_center(_index: int,x: int,y: int) -> Array:return [float(x*10+5),float(y*10+5)]
 func _native_position(source: Dictionary) -> Array:
 	var world:=_world_current();var id: int=int(source.get("id",-1))
@@ -438,15 +485,15 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			for owner in [world.get("effects"), world.get("placeable_lights")]:
 				if is_instance_valid(owner):
 					_link(owner.get("assets"), "completed", _shadowblob_asset_ready)
-		# Fog remains default1 until the existing renderer supplies exact draw
-		# collection order + DeltaT. Black tiles without a ramp are forbidden.
-		_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1")
+		if not world.get_meta(&"alloy_world_output", false):
+			_issue("native-draw-collected-tile-owner-unavailable/fog-kept-at-default1")
 		_link(world,"instance_ready",_ready_signal);_link(world,"instance_state_changed",_state_signal);_link(world,"instance_removed",_removed_signal)
 		_link(world.get("effects"),"native_reveal_written",_programmed_reveal_written)
 		var motion: Variant=world.get("motion")
 		if is_instance_valid(motion) and motion.has_method("position_change_is_current"):_link(motion,"positions_changed",_motion_signal.bind(weakref(motion)))
 		var terrain: Variant=world.get("terrain")
-		if is_instance_valid(terrain):_link(terrain,"tile_published",_tile_signal)
+		if is_instance_valid(terrain) and not world.get_meta(&"alloy_world_output", false):
+			_link(terrain,"tile_published",_tile_signal)
 		stats.area_bindings+=1
 	var objects: Variant=data.get("objects")
 	if not objects is Array:return _issue("accepted-native-object-boundary-unavailable")
@@ -470,7 +517,7 @@ func accepted_world(data: Dictionary) -> Dictionary:
 			var source:=_known(int(id));_ready_signal(int(id),source,world.get("instances")[id])
 		if _late_creature_scope_enabled and _scope_current(scope):
 			_notify_stock_creature_shadow_scope(world, scope.area_generation, true)
-	stats.accepted_worlds+=1;return {"available":true,"bound":true,"scope":_scope.duplicate(true),"fog_available":false}
+	stats.accepted_worlds+=1;return {"available":true,"bound":true,"scope":_scope.duplicate(true),"fog_available":_fog_available()}
 func position_changed(id: int,native_position: Array,explicit_setter: bool=true) -> void:
 	if _bridge==null or not _scope_current(_scope):return
 	var source:=_known(id)
@@ -554,7 +601,10 @@ func shadow_detail_changed(_detail: Variant=null) -> void:
 func receive_connection_permission(permission: bool) -> Dictionary:
 	return _fields.receive_connection_permission(permission) if _ensure_connection() else {"available":false}
 func snapshot() -> Dictionary:
-	return {"closed":_closed,"connection":_connection,"scope":_scope.duplicate(true),"pending":_pending.size(),"units":_units,"tile_count":_states.size(),"tiles":_states.duplicate(),"references":_references.size(),"stats":stats.duplicate(),"issues":_issues.duplicate(),"fields":_fields.snapshot() if _fields!=null else {},"bridge":_bridge.snapshot() if _bridge!=null else {},"fog_available":_fog!=null,"limitations":["native-D0-shadowblob-owner","native-render-owner-virtual8","draw-collected-tile-owner","positive-DM-AI-getter-and-GUI-owner"]}
+	var limitations := ["native-D0-shadowblob-owner","native-render-owner-virtual8","positive-DM-AI-getter-and-GUI-owner"]
+	var fog_available := _fog_available()
+	if not fog_available: limitations.insert(2, "draw-collected-tile-owner")
+	return {"closed":_closed,"connection":_connection,"scope":_scope.duplicate(true),"pending":_pending.size(),"units":_units,"tile_count":_states.size(),"tiles":_states.duplicate(),"references":_references.size(),"stats":stats.duplicate(),"issues":_issues.duplicate(),"fields":_fields.snapshot() if _fields!=null else {},"bridge":_bridge.snapshot() if _bridge!=null else {},"fog_available":fog_available,"limitations":limitations}
 func cleanup_connection() -> void:
 	_retire_world()
 	if _fields!=null:_fields.close()

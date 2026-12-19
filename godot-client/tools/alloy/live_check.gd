@@ -4,11 +4,10 @@ extends Node
 const Target = preload("res://systems/native_render/native_target_preview_shader.gd")
 const Rules = preload("res://systems/native_data/game_ui_rules.gd")
 const Descriptor = preload("res://systems/native_data/spell_targeting_descriptor.gd")
-const Creatures = preload("res://systems/native_render/creature_stream.gd")
 const Phases = preload("res://tools/alloy/live_phases.gd")
 const MapCheck = preload("res://tools/custom-renderer/live_map_check.gd")
 const DenseTarget = preload("res://tools/dense_target.gd")
-const ENDPOINT := "127.0.0.1:5123"
+const ENDPOINTS := ["127.0.0.1:5123", "127.0.0.1:5135"]
 const CHARACTER := "installed:wizard.bic"
 var session
 var result := {"success": false, "visits": []}
@@ -29,6 +28,8 @@ var _start_server := Vector3.ZERO
 var _start_client := Vector3.ZERO
 var _presents_before_walk := 0
 var _lit_frames_before_walk := 0
+var _departures_before_walk := 0
+var _lit_frames_before_camera := 0
 var _sun_frames_before_walk := 0
 var _start_alloy := Vector3.ZERO
 var _walk_poses := {}
@@ -55,6 +56,14 @@ func _ready() -> void:
 	session.report.alloy_live_check = result
 	if not OS.get_cmdline_user_args().has("--alloy-live-check") or DisplayServer.get_name() == "headless":
 		_fail("Expected explicit Alloy live check")
+		return
+	if not OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK").is_empty():
+		# Select the diagnostic before the standalone runtime starts.
+		OS.set_environment("NWNANALOG_ALLOY_TRACE_TEXTURE", "wspsc_031_s")
+	if is_instance_valid(session.native_output) or is_instance_valid(session.material_prewarm) \
+			or session.model_pipeline_warmup != null or session.glow_pipeline_warmup != null \
+			or session.render_pool.native_lighting or session.render_pool.native_surface_output:
+		_fail("Unexpected Godot world preparation during Alloy startup")
 		return
 	result.screen = session.root.current_screen
 	_advance("main menu")
@@ -90,7 +99,6 @@ func _fail(reason: String) -> void:
 
 func _same_visit(world, visit: Dictionary) -> bool:
 	return is_processing() and session.root.disable_3d and is_instance_valid(session._alloy_renderer) \
-		and session.root.current_screen == result.screen and session.root.current_screen != DisplayServer.get_primary_screen() \
 		and is_instance_valid(world) and world == session.world and not world.closed and not world.retiring \
 		and session.session_connection == visit.connection and session.epoch == visit.epoch \
 		and world.generation == visit.epoch and world.area_id == visit.area_id \
@@ -114,6 +122,111 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 	visit.map.presents = int(after.presents) - before
 	if after.generation != visit.generation or visit.map.presents < 2 or after.faults != 0:
 		_fail("Alloy stopped presenting behind the area map")
+		return false
+	return true
+
+# DensePerf has one light per slot. A fading light still binds its old map
+# while the new selection fills the entire requested budget.
+static func _point_shadows_at_budget(state: Dictionary, requested: int) -> bool:
+	var point: Dictionary = state.shadows
+	return not point.warming and int(point.requested) == requested and int(point.currentBound) == requested \
+		and int(point.departing) >= 0 and int(point.departing) <= int(point.fadeReserve) \
+		and int(point.boundMaps) == requested + int(point.departing) and int(state.shadowLights) == int(point.boundMaps)
+
+# Opt-in, before all measurements. Use the live client window without
+# changing saved settings or the desktop's physical display mode.
+func _check_window_changes(visit: Dictionary) -> bool:
+	var window: Window = session.root
+	var world = session.world
+	var renderer = session._alloy_renderer
+	var original := window.current_screen
+	var pos := window.position
+	var size := window.size
+	var other := original
+	for screen in DisplayServer.get_screen_count():
+		if screen == original or screen == DisplayServer.get_primary_screen(): continue
+		var usable := DisplayServer.screen_get_usable_rect(screen)
+		if usable.size.x >= size.x + 32 and usable.size.y >= size.y + 80:
+			other = screen
+			break
+	if window.mode != Window.MODE_WINDOWED:
+		_fail("Start the window transition check in windowed mode")
+		return false
+	visit.windowChanges = []
+	var issue := ""
+	for stage: String in ["move", "maximize", "fullscreen", "minimize", "restore"]:
+		_advance("window " + stage, 20)
+		var screen := original if stage == "restore" else other
+		var mode := Window.MODE_WINDOWED
+		match stage:
+			"move":
+				var room := DisplayServer.screen_get_usable_rect(other)
+				window.position = room.get_center() - size / 2
+				if other == original and window.position == pos and room.size.x >= size.x + 32:
+					window.position.x += 16
+			"maximize":
+				mode = Window.MODE_MAXIMIZED
+				window.mode = mode
+			"fullscreen":
+				mode = Window.MODE_FULLSCREEN
+				window.mode = mode
+			"minimize":
+				mode = Window.MODE_MINIMIZED
+				window.mode = mode
+			"restore":
+				window.mode = mode
+				window.size = size
+				window.position = pos
+		var start: int = renderer.stats().presents
+		var stable := 0
+		var last := start
+		for i in 240:
+			await get_tree().process_frame
+			if session.closing or not is_processing(): return false
+			if not _same_visit(world, visit) or renderer != session._alloy_renderer:
+				issue = "Area or renderer changed during " + stage
+				break
+			var state: Dictionary = renderer.stats()
+			if state.faults or state.skipped or state.generation != visit.generation or state.frames != state.presents:
+				issue = "Lost an Alloy frame during " + stage
+				break
+			if stage == "minimize":
+				if window.mode != mode or state.surfaceVisible or window.transparent_bg: continue
+				if state.presents != start:
+					issue = "Presented with a minimized client"
+					break
+				stable += 1
+				if stable >= 6:
+					visit.windowChanges.append({"stage":stage, "presents":0, "stable":stable, "visible":false})
+					break
+				continue
+			if not state.surfaceAligned or not state.surfaceVisible or not window.transparent_bg \
+					or window.current_screen != screen or window.mode != mode or window.size.x != state.width \
+					or window.size.y != state.height or state.renderWidth != state.width or state.renderHeight != state.height \
+					or state.swapWidth != state.width or state.swapHeight != state.height \
+					or not _point_shadows_at_budget(state, session.native_point_shadow_limit()) \
+					or (stage == "fullscreen" and window.size != DisplayServer.screen_get_size(screen)) \
+					or (stage == "maximize" and window.size == size) or (stage == "restore" and window.size != size):
+				stable = 0
+				continue
+			if state.presents == last: continue
+			last = int(state.presents)
+			stable += 1
+			if stable >= 24:
+				visit.windowChanges.append({"stage":stage, "screen":screen, "width":state.width, "height":state.height,
+					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
+					"requested":state.shadows.requested, "departing":state.shadows.departing, "boundMaps":state.shadows.boundMaps,
+					"framesAtBudget":state.shadows.framesAtBudget, "framesWithDepartures":state.shadows.framesWithDepartures})
+				break
+		if not issue.is_empty(): break
+		if stable < (6 if stage == "minimize" else 24):
+			issue = "No stable Alloy presentation after %s at %s on display %d" % [stage, window.size, window.current_screen]
+			break
+	if not issue.is_empty():
+		window.mode = Window.MODE_WINDOWED
+		window.size = size
+		window.position = pos
+		_fail(issue)
 		return false
 	return true
 
@@ -181,7 +294,7 @@ func _fog_matches(frame: Dictionary) -> bool:
 	if not is_instance_valid(env) or env.range_state.is_empty() or env.sample.is_empty(): return false
 	var limits: Dictionary = env.range_state
 	var rgb: Array = env.sample.fog
-	var colour := Vector3.ZERO if source.only_light_owner() else Vector3(rgb[0], rgb[1], rgb[2])
+	var colour := Vector3.ZERO if frame.blind else Vector3(rgb[0], rgb[1], rgb[2])
 	return frame.fog and frame.followsPlayer and frame.fogAmount == env.sample.amount \
 			and is_equal_approx(frame.fogStart, limits.start) and is_equal_approx(frame.fogEnd, limits.end) \
 			and Vector3(frame.fogR, frame.fogG, frame.fogB).is_equal_approx(colour) \
@@ -208,9 +321,9 @@ func _pick_actor(world, renderer) -> Dictionary:
 		var upper: bool = prior.get("owner", 0) == owner
 		if upper and origin.distance_to(prior.origin) < 0.1: continue
 		var center := origin + Vector3.UP * (1.12 if upper else 0.29)
-		if camera.is_position_behind(center): continue
 		for dx in [0.0, -0.13, 0.13, -0.24, 0.24]:
-			var pixel := camera.unproject_position(center + camera.global_basis.x * float(dx))
+			var pixel := preload("res://systems/native_data/gui_projection.gd").world_point(camera,center + camera.global_basis.x * float(dx),true)
+			if not pixel.is_finite(): continue
 			if not viewport.has_point(pixel) or session.hud.blocks_pointer(pixel): continue
 			var hit: Dictionary = registry.pick(camera, pixel)
 			if hit.get("id", -1) != id: continue
@@ -262,9 +375,6 @@ func _process(_delta: float) -> void:
 	if Time.get_ticks_msec() >= deadline:
 		_fail("Timed out")
 		return
-	if session.root.current_screen == DisplayServer.get_primary_screen():
-		_fail("Lost the secondary display")
-		return
 	var renderer = session._alloy_renderer
 	if not session.root.disable_3d or not is_instance_valid(renderer) or is_instance_valid(session._custom_renderer):
 		_fail("Renderer ownership changed")
@@ -305,8 +415,13 @@ func _process(_delta: float) -> void:
 		"direct connect":
 			if not is_instance_valid(browser.direct_dialog) or not browser.direct_dialog.is_visible_in_tree() or browser.state.get("busy", true):
 				return
+			# The ordinary browser already received the launcher-selected endpoint.
+			var address: String = browser.direct_dialog.edits.ipeditbox.text
+			if address not in ENDPOINTS or address != result.get("endpoint", address):
+				_fail("Expected the selected local DensePerf address")
+				return
+			result.endpoint = address
 			_advance("character chooser", 75)
-			browser.direct_dialog.edits.ipeditbox.text = ENDPOINT
 			browser.direct_dialog.invoke("okbutton")
 		"character chooser":
 			if not lobby.state.get("connected", false) and not lobby.state.get("busy", false) and not str(lobby.state.get("error", "")).is_empty():
@@ -342,11 +457,17 @@ func _process(_delta: float) -> void:
 			if not is_instance_valid(world) or world.retiring or world.closed or world.generation != session.epoch: return
 			if _traveling and (session.epoch <= result.visits[0].generation or world.area_id == result.visits[0].area_id): return
 			if not world.ready_for_control() or not world.terrain.done or not world.object_visuals_complete(): return
-			if is_instance_valid(session.loading_screen) and session.loading_screen.blocks_input(): return
+			if not is_instance_valid(session.loading_screen) or session.loading_screen.blocks_input(): return
+			if session.loading_screen.epoch != session.epoch or not session.loading_screen.milestones.get("presented", false) \
+					or not renderer.world_presented(world, session.epoch):
+				_fail("Loading released without the current Alloy image")
+				return
 			if is_instance_valid(session.environment.sunlight):
 				_fail("Godot sun active during Alloy output")
 				return
 			if not world.get_meta("alloy_world_output", false) or is_instance_valid(world.particle_stream_group) \
+					or is_instance_valid(world.model_environment) or is_instance_valid(session.gamma_controller.camera) \
+					or world.focus_lighting.history != null or world.focus_lighting.input_registry_snapshot().operations.polls != 0 \
 					or world.has_meta("native_point_shadow_budget") or world.stock_grass_source_requested \
 					or is_instance_valid(world.stock_grass_world) or is_instance_valid(world.material_reflection_probe) \
 					or world.material_screen_reflections != null:
@@ -367,7 +488,11 @@ func _process(_delta: float) -> void:
 			if int(current.generation) != session.epoch or int(current.tiles) != world.terrain.definition.tiles.size() or int(current.tiles) != 100:
 				_fail("Alloy did not consume the complete live DensePerf grid")
 				return
-			if not session.root.transparent or not session.root.transparent_bg or not is_instance_valid(session.gameplay_ui):
+			if not current.poseArmed or int(current.poseOwners) != int(current.pieces):
+				_fail("Incomplete CX pose ownership for the current actors")
+				return
+			if not current.surfaceVisible or not current.surfaceAligned or not session.root.transparent \
+					or not session.root.transparent_bg or not is_instance_valid(session.gameplay_ui):
 				_fail("The normal UI is not active over the Alloy view")
 				return
 			if int(current.renderWidth) != int(current.width) or int(current.renderHeight) != int(current.height):
@@ -376,6 +501,7 @@ func _process(_delta: float) -> void:
 			# DensePerf authors 80 placements with 48 enabled light objects.
 			if int(current.props) != 80 or int(current.placeableLights) != 48 or int(current.localLights) != 48: return
 			_shadow_min = session.native_point_shadow_limit()
+			_lit_frames_before_camera = int(current.shadows.framesAtBudget)
 			_shadow_samples = 0
 			_grass_refresh_start = -1
 			_start_frames = int(current.frames)
@@ -396,7 +522,11 @@ func _process(_delta: float) -> void:
 					result.failed_camera = {"native":current.lighting, "view":str(renderer.checked_view), "fov":renderer.checked_fov}
 					_fail("The Alloy camera differs from the active picking camera")
 					return
-				_shadow_min = mini(_shadow_min, mini(int(current.shadowLights), int(current.shadows.boundMaps)))
+				if not _point_shadows_at_budget(current, requested):
+					result.failed_shadows = current.shadows
+					_fail("Inconsistent Alloy point shadows during camera motion")
+					return
+				_shadow_min = mini(_shadow_min, int(current.shadows.currentBound))
 				_shadow_samples += 1
 			_peak = maxf(_peak, _first_axis.angle_to(session.camera.global_basis.z))
 			if samples < 90:
@@ -408,6 +538,7 @@ func _process(_delta: float) -> void:
 			if not _fog_matches(current.lighting):
 				_fail("Alloy fog, player origin or clip planes differ from the active area")
 				return
+			current.entryPresented = session.loading_screen.epoch == session.epoch and session.loading_screen.milestones.get("presented", false)
 			current.fogVerified = true
 			current.cameraChecks = _shadow_samples
 			var flags := int(session.world.focus_lighting.history_environment.get_ref().source.fields["8"])
@@ -426,7 +557,8 @@ func _process(_delta: float) -> void:
 					or int(shadows.sunFrames) != int(current.frames) - 1:
 				_fail("Expected all DensePerf sun cascades after the first bounds upload")
 				return
-			if int(shadows.requested) != requested or _shadow_min != requested or _shadow_samples < 120 \
+			current.cameraFramesAtBudget = int(shadows.framesAtBudget) - _lit_frames_before_camera
+			if int(current.cameraFramesAtBudget) != (samples if requested > 0 else 0) or _shadow_min != requested or _shadow_samples < 120 \
 					or (requested > 0 and (int(shadows.areaViews) <= 0 or int(shadows.areaDispatches) <= 0 \
 					or int(shadows.areaDrawCalls) <= 0 or int(shadows.staged) <= 0 or not shadows.gatherActive)):
 				_fail("Alloy failed to record and maintain the requested point shadows")
@@ -444,7 +576,7 @@ func _process(_delta: float) -> void:
 				_fail("Missing live player, crowd or dyed actor geometry")
 				return
 			var wearer = session.world.instances.get(session.world.controlled_id)
-			var pieces: Array = wearer.get_meta(Creatures.MODEL_PLAN_META, [])
+			var pieces: Array = session.world.alloy_creature_models.get(session.world.controlled_id, [])
 			var body: Dictionary = current.controlled
 			if pieces.is_empty() or int(body.pieces) != pieces.size() \
 					or not is_equal_approx(body.scale, float(pieces[0].get("scale", 1.0)) * wearer.renderer_visual_scale()) \
@@ -538,8 +670,20 @@ func _process(_delta: float) -> void:
 				_traveling = false
 				_advance("disconnect")
 				return
+			var raster_folder := OS.get_environment("NWNANALOG_ALLOY_RASTER_CHECK")
+			if not raster_folder.is_empty():
+				current.epoch = int(current.generation)
+				_advance("indexed weapon texture", 30)
+				var issue: String = await preload("res://tools/alloy/raster_live_check.gd").run(self, current, raster_folder)
+				if session.closing or not is_processing(): return
+				if not issue.is_empty():
+					_fail(issue)
+					return
 			result.visits.append(current)
 			if result.visits.size() == 1:
+				if OS.get_environment("NWNANALOG_ALLOY_DISPLAY_CHECK") == "1":
+					current.epoch = int(current.generation)
+					if not await _check_window_changes(current): return
 				_phases = Phases.new(session)
 				_advance("wait for moving NPCs", 30)
 				if not await _phases.wait_for_crowd():
@@ -572,6 +716,7 @@ func _process(_delta: float) -> void:
 			_start_alloy = Vector3(before.controlled.x, before.controlled.y, before.controlled.z)
 			_presents_before_walk = int(before.presents)
 			_lit_frames_before_walk = int(before.shadows.framesAtBudget)
+			_departures_before_walk = int(before.shadows.framesWithDepartures)
 			_sun_frames_before_walk = int(before.shadows.sunFrames)
 			var commands := int(session.report.get("pointer_commands", 0))
 			_advance("ground click", 20)
@@ -636,11 +781,15 @@ func _process(_delta: float) -> void:
 				_fail("Sun shadow coverage dropped during the walk")
 				return
 			var lit_frames := int(current.shadows.framesAtBudget) - _lit_frames_before_walk
-			if session.native_point_shadow_limit() > 0 and lit_frames != presented:
+			var requested: int = session.native_point_shadow_limit()
+			if not _point_shadows_at_budget(current, requested) or lit_frames != (presented if requested > 0 else 0):
+				result.failed_shadows = current.shadows
 				_fail("Point shadows dropped during the walk (%d/%d presents at budget)" % [lit_frames, presented])
 				return
 			result.visits[0].walk = {"ground_hit": true, "server_distance": distance, "lit_frames": lit_frames, "sun_frames": sun_frames,
 				"client_distance": predicted, "presents": presented, "alloy_distance": alloy_distance,
+				"requested": requested, "currentBound": current.shadows.currentBound, "departing": current.shadows.departing,
+				"boundMaps": current.shadows.boundMaps, "framesWithDepartures": int(current.shadows.framesWithDepartures) - _departures_before_walk,
 				"joint_poses": _walk_poses.size(), "clips": _walk_clips.keys()}
 			var measured := _phases.finish()
 			if measured.is_empty():
@@ -808,6 +957,9 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
+			if current.textures != 0 or current.textureReferences != 0:
+				_fail("Alloy texture owners survived disconnect")
+				return
 			if current.get("catalog") != null:
 				_fail("The retired session catalog is still bound")
 				return
@@ -820,13 +972,15 @@ func _process(_delta: float) -> void:
 					or current.grass.sampledMask or current.grass.reuseFrames:
 				_fail("Grass data outlived the Alloy area")
 				return
-			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0:
+			if int(current.placeableLights) != 0 or int(current.shadows.boundMaps) != 0 or int(current.shadowLights) != 0 \
+					or int(current.shadows.currentBound) != 0 or int(current.shadows.departing) != 0 \
+					or int(current.shadows.framesAtBudget) != 0 or int(current.shadows.framesWithDepartures) != 0:
 				_fail("Alloy retained lights from the previous visit")
 				return
 			if int(current.props) != 0 or int(current.propParts) != 0 or renderer.prop_count() != 0:
 				_fail("Alloy retained objects from the previous visit")
 				return
-			if session.root.transparent_bg or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1:
+			if session.root.transparent_bg or current.surfaceVisible or int(current.poseOwners) != 0 or int(current.generation) != -1 or int(current.retired) != result.visits.size() + 1:
 				_fail("Previous area was not retired")
 				return
 			if result.visits.size() < 2:

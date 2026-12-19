@@ -7,7 +7,8 @@ const SafeLoose = preload("res://systems/native_data/loose_index.gd")
 const MaterialRecipe = preload("res://systems/native_data/programmed_material_recipe.gd")
 const EnhancedMaterialSource = preload("res://systems/native_data/enhanced_material_source.gd")
 const TextureController = preload("res://systems/native_data/native_texture_controller.gd")
-const Types = {"tga":3, "dds":2033, "ktx":2073, "mdl":2002, "mtr":2072, "txi":2022, "ttf":2074}
+const Types = {"tga":3, "dds":2033, "ktx":2073, "mdl":2002, "wok":2016, "mtr":2072, "txi":2022, "ttf":2074}
+const ModelTypes = [2002, 2016]
 const Rasters = [3, 2033, 2073]
 const RASTER_EXTENSIONS = ["tga", "dds", "ktx"]
 const FONT_OWNERS := &"native_development_font_owners"
@@ -19,6 +20,9 @@ const REFRESH_BATCH := 32
 
 var catalog
 var world
+var alloy_output := false
+var _alloy_edits: Dictionary = {}
+var _alloy_alias_keys: Dictionary = {}
 var directory := ""
 var pending: Dictionary = {}
 var versions: Dictionary = {}
@@ -37,8 +41,12 @@ var queued_refresh: Dictionary = {}
 var last_status := ""
 
 func _init() -> void:
-	names.compile("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|mtr|txi|ttf)$")
+	names.compile("^[a-z0-9_-]{1,32}\\.(?:tga|dds|ktx|mdl|wok|mtr|txi|ttf)$")
 	set_process(false)
+
+func _allowed_file(filename: Variant) -> bool:
+	return filename is String and names.search(filename.to_lower()) != null \
+		and (alloy_output or not filename.to_lower().ends_with(".wok"))
 
 func configure(source, target_world, absolute_directory: String, _cache_path: String, initial_files: Array = []) -> void:
 	if source == null or absolute_directory.is_empty() or not absolute_directory.is_absolute_path():
@@ -50,7 +58,7 @@ func configure(source, target_world, absolute_directory: String, _cache_path: St
 	if catalog == source:
 		var carried := {}
 		for filename in initial_files:
-			if filename is String and names.search(filename.to_lower()) != null:
+			if _allowed_file(filename):
 				var resref: String = filename.get_basename().to_lower()
 				var type := int(Types[filename.get_extension().to_lower()])
 				carried[resref + ":" + str(type)] = true
@@ -77,12 +85,15 @@ func _queue(files: Array) -> void:
 		_report("The development asset update exceeds its file limit.")
 		return
 	for filename in files:
-		if not filename is String or names.search(filename.to_lower()) == null:
+		if not _allowed_file(filename):
 			continue
 		var key: String = filename.to_lower()
 		if not pending.has(key) and pending.size() >= MAX_FILES:
 			_report("The development asset queue is full.")
 			break
+		var type := int(Types[key.get_extension()])
+		if alloy_output and type in ModelTypes:
+			_alloy_edits.erase(key.get_basename() + ":" + str(type))
 		revisions += 1
 		pending[key] = filename
 		versions[key] = revisions
@@ -123,6 +134,7 @@ func _prepare_next() -> void:
 	var requested := {}
 	for request: Dictionary in requests:
 		var type: int = Types[request.filename.get_extension().to_lower()]
+		request.alloy_model = alloy_output and type in ModelTypes
 		if type in Rasters or type == 2022:
 			var alias: String = catalog.resolve_resource_alias(request.filename.get_basename().to_lower(), type)
 			requested[alias] = type
@@ -177,18 +189,19 @@ func _start_scan(requests: Array[Dictionary]) -> void:
 	var baseline = catalog.development_candidate({})
 	task = WorkerThreadPool.add_task(func() -> void:
 		var output: Array[Dictionary] = []
-		var decoder := Assets.new()
+		var decoder: Node = Assets.new() if requests.any(func(row): return not row.alloy_model) else null
 		for row in requests:
 			output.append(_prepare_file(selected, row, prior, baseline, decoder))
 		_validate_raster_removals(output, prior, baseline, decoder)
 		_validate_material_inputs(output, prior, baseline, decoder)
-		decoder.free()
+		if decoder != null: decoder.free()
 		scan_results = output, false, "Development asset validation")
 
 static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, baseline, decoder: Node) -> Dictionary:
 	var filename: String = row.filename
 	var name := filename.get_basename().to_lower()
 	var type := int(Types[filename.get_extension().to_lower()])
+	var alloy_model: bool = row.get("alloy_model", false)
 	var key := name + ":" + str(type)
 	var result := {"filename":filename, "name":name, "type":type, "key":key,
 		"version":row.version, "entry":{}, "error":""}
@@ -200,6 +213,12 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 		if not prior.has(key): return result
 		if type in Rasters:
 			result.removed_raster = true
+			return result
+		if alloy_model:
+			# The selected installed bytes will be probed by CX after removal.
+			var sources: Array[String] = baseline.resource_alias_sources(name, type)
+			if not sources.is_empty() and not baseline.has_resource(sources[0], type):
+				result.error = "The file was deleted and no replacement is available."
 			return result
 		if not baseline.has_resource(name, type):
 			result.error = "The file was deleted and no replacement is available."
@@ -222,7 +241,8 @@ static func _prepare_file(base: String, row: Dictionary, prior: Dictionary, base
 	if bytes.size() != size or stamp != FileAccess.get_modified_time(path):
 		result.error = "The file changed during the read."
 		return result
-	result.error = _validate_companion(decoder, bytes, type) if row.get("enhanced_companion", false) else _validate(decoder, bytes, type)
+	if not alloy_model:
+		result.error = _validate_companion(decoder, bytes, type) if row.get("enhanced_companion", false) else _validate(decoder, bytes, type)
 	if result.error.is_empty():
 		var digest := HashingContext.new()
 		digest.start(HashingContext.HASH_SHA256)
@@ -438,10 +458,14 @@ func _publish(results: Array[Dictionary]) -> void:
 				continue
 		var previous_bytes: int = previous.bytes.size() if previous.has("bytes") else 0
 		var next_bytes: int = entry.bytes.size() if entry.has("bytes") else 0
-		if resident_bytes - previous_bytes + next_bytes > MAX_RESIDENT_BYTES or (entries.size() >= MAX_FILES and previous.is_empty()):
+		if not _can_admit(key, previous_bytes, next_bytes):
 			failed.append(filename + "  The development cache is full.")
 			continue
 		retained_raster_removals.erase(filename_key)
+		if alloy_output and result.type in ModelTypes:
+			# A pending edit must never become the source for initial placement.
+			_alloy_edits[key] = {"name":result.name, "type":result.type, "entry":entry}
+			continue
 		resident_bytes += next_bytes - previous_bytes
 		if entry.is_empty(): entries.erase(key)
 		else: entries[key] = entry
@@ -450,12 +474,15 @@ func _publish(results: Array[Dictionary]) -> void:
 	if not accepted.is_empty():
 		catalog.install_development_entries(entries)
 		for change in accepted.values():
+			if alloy_output and change.type in ModelTypes: continue
 			if change.type in Rasters or change.type == 2022: _retry_material_raster(change.name, change.type)
 			var active_binding: Dictionary = catalog.location(change.name,change.type)
 			if change.was_visible or active_binding.get("layer",{}).get("kind")=="development":
 				_refresh_dependencies(change.name, change.type)
 	if not failed.is_empty():
 		_report("Kept the last working assets. " + failed[0])
+	elif not _alloy_edits.is_empty():
+		_report("Queued development model changes for Alloy.")
 	elif not accepted.is_empty():
 		_report("Accepted %d development asset change%s." % [accepted.size(), "" if accepted.size()==1 else "s"])
 
@@ -491,8 +518,96 @@ func _queue_world_refresh(name: String, type: int) -> void:
 	if not queued_refresh.has(name): queued_refresh[name] = []
 	if type not in queued_refresh[name]: queued_refresh[name].append(type)
 
+func _can_admit(key: String, old_size: int, new_size: int) -> bool:
+	var occupied := resident_bytes - old_size + new_size
+	var count := entries.size() + int(not entries.has(key))
+	# Reserve only growth. A proposed deletion or shrink cannot free space
+	# for other edits before the active native owner accepts it.
+	for staged: String in _alloy_edits:
+		if staged == key: continue
+		var proposed: Dictionary = _alloy_edits[staged].entry
+		if proposed.is_empty(): continue
+		var current: Dictionary = entries.get(staged, {})
+		if current.is_empty(): count += 1
+		occupied += maxi(0, proposed.bytes.size() - (0 if current.is_empty() else current.bytes.size()))
+	return occupied <= MAX_RESIDENT_BYTES and (count <= MAX_FILES or new_size == 0)
+
+static func _model_key(name: String, type: int) -> String:
+	return name + ".wok" if type == 2016 else name
+
+func reload_alloy_alias(source, target_world: Node, name: String, type: int) -> void:
+	if not alloy_output or type not in ModelTypes: return
+	if catalog != source:
+		close()
+		catalog = source
+	set_world(target_world)
+	if not _has_live_world(): return
+	_alloy_alias_keys[_model_key(name, type)] = true
+	set_process(true)
+
+func _reload_models(keys: Array[String]) -> String:
+	if not ClassDB.class_has_method(&"NwnAlloy", &"reload_models"):
+		return "Missing Alloy model reload binding."
+	return ClassDB.class_call_static(&"NwnAlloy", &"reload_models", world.generation, keys)
+
+func _refresh_alloy_models() -> void:
+	if not is_instance_valid(world.terrain) or not world.terrain.alloy_tiles_ready: return
+	var failure := ""
+	var accepted := 0
+	# Expose one proposed file to the live source only during its synchronous
+	# CX probe. No unverified bytes escape to initial tile or gameplay loads.
+	for key: String in _alloy_edits.keys():
+		var edit: Dictionary = _alloy_edits[key]
+		var sources: Array[String] = catalog.resource_alias_sources(edit.name, edit.type)
+		var was_visible: bool = not sources.is_empty() and \
+			catalog.location(sources[0], edit.type).get("layer", {}).get("kind") == "development"
+		var proposed := entries.duplicate()
+		if edit.entry.is_empty(): proposed.erase(key)
+		else: proposed[key] = edit.entry
+		catalog.install_development_entries(proposed)
+		var keys: Array[String] = []
+		if not sources.is_empty() and (was_visible or \
+				catalog.location(sources[0], edit.type).get("layer", {}).get("kind") == "development"):
+			for name in sources: keys.append(_model_key(name, edit.type))
+		var error := "" if keys.is_empty() else _reload_models(keys)
+		if not error.is_empty(): catalog.install_development_entries(entries)
+		if error == "area_pending": break
+		_alloy_edits.erase(key)
+		if error.is_empty():
+			if entries.has(key): resident_bytes -= entries[key].bytes.size()
+			if not edit.entry.is_empty(): resident_bytes += edit.entry.bytes.size()
+			entries = proposed
+			for name in keys: _alloy_alias_keys.erase(name)
+			accepted += 1
+			continue
+		if failure.is_empty(): failure = "Alloy reload failed. Restored the previous catalog entry for " + key + ". " + error
+	if _alloy_edits.is_empty() and not _alloy_alias_keys.is_empty():
+		var keys: Array[String] = []
+		keys.assign(_alloy_alias_keys.keys())
+		var error := _reload_models(keys)
+		if error != "area_pending":
+			_alloy_alias_keys.clear()
+			if not error.is_empty():
+				failure = "Alloy server model override failed. " + error
+				push_error(failure)
+	if not failure.is_empty(): _report(failure)
+	elif accepted > 0: _report("Accepted %d Alloy development asset change(s)." % accepted)
+
 func set_world(target_world: Node) -> void:
 	if world == target_world: return
+	# Server aliases are already installed for a new area. A pending reload
+	# of the previous area's existing instances must not cross generations.
+	_alloy_alias_keys.clear()
+	# If the owner retired between disabling a watch and its next process,
+	# restore the committed catalog before a new owner can place any tiles.
+	var restored := false
+	for key: String in _alloy_edits.keys():
+		if not _alloy_edits[key].get("restore", false): continue
+		_alloy_edits.erase(key)
+		resident_bytes -= entries[key].bytes.size()
+		entries.erase(key)
+		restored = true
+	if restored: catalog.install_development_entries(entries)
 	# A new area may already have requested source data. Redeliver accepted
 	# changes there with its own placements and cursor.
 	if not presentation.is_empty():
@@ -507,12 +622,15 @@ func _has_live_world() -> bool:
 	return is_instance_valid(world) and not world.closed and not world.retiring
 
 func _has_scene_work() -> bool:
-	return _has_live_world() and (not presentation.is_empty() or not queued_refresh.is_empty())
+	return _has_live_world() and (not presentation.is_empty() or not queued_refresh.is_empty() \
+		or not _alloy_edits.is_empty() or not _alloy_alias_keys.is_empty())
 
 func _refresh_scene() -> void:
 	if not _has_live_world():
 		set_world(null)
 		return
+	if alloy_output and (not _alloy_edits.is_empty() or not _alloy_alias_keys.is_empty()):
+		_refresh_alloy_models()
 	if presentation.is_empty():
 		if queued_refresh.is_empty(): return
 		if is_instance_valid(world.terrain):
@@ -549,6 +667,7 @@ func stop_reading() -> void:
 	await_scope_task()
 	directory = ""
 	pending.clear()
+	_alloy_edits.clear()
 	versions.clear()
 	retained_raster_removals.clear()
 	sampler_preflight.clear()
@@ -588,7 +707,11 @@ func _restore_installed_except(carried: Dictionary) -> void:
 		var name := key.get_slice(":", 0)
 		var type := key.get_slice(":", 1).to_int()
 		var layer: Dictionary = catalog.location(name, type).get("layer", {})
-		if layer.get("kind") == "development":
+		if alloy_output and type in ModelTypes:
+			if _has_live_world():
+				_alloy_edits[key] = {"name":name, "type":type, "entry":{}, "restore":true}
+				continue
+		elif layer.get("kind") == "development":
 			removed.append({"name":name, "type":type})
 		resident_bytes -= entries[key].bytes.size()
 		entries.erase(key)
@@ -603,6 +726,7 @@ func close() -> void:
 		catalog.install_development_entries({})
 	catalog = null
 	world = null
+	_alloy_alias_keys.clear()
 	entries.clear()
 	presentation.clear()
 	presentation_cursor = 0

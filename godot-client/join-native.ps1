@@ -48,15 +48,22 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  $denseAllowed=@('LocalOnly','Server','Run','ShadowLights','DetailedProfiling')
  if($AlloyLiveCheck){$denseAllowed+=@('AlloyLiveCheck','AlloyRenderer')}
  else{$denseAllowed+=@('DenseRendererCheck','CustomRenderer')}
- if(-not $LocalOnly -or $Server -cne '127.0.0.1:5123' -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
-  if($AlloyLiveCheck){throw 'AlloyLiveCheck requires ordinary -AlloyRenderer -LocalOnly -Server 127.0.0.1:5123 with optional -ShadowLights, -Run and -DetailedProfiling.'}
+ $isolatedTrial = $AlloyLiveCheck -and $Server -ceq '127.0.0.1:5135'
+ if(-not $LocalOnly -or ($Server -cne '127.0.0.1:5123' -and -not $isolatedTrial) -or @($PSBoundParameters.Keys | Where-Object {$_ -notin $denseAllowed}).Count -or $env:NWN_RECORD_LOADING -eq '1' -or $env:NWN_GODOT_RUNTIME -or $env:NWN_PORTABLE_DATA){
+  if($AlloyLiveCheck){throw 'AlloyLiveCheck requires ordinary -AlloyRenderer -LocalOnly -Server 127.0.0.1:5123 or the isolated 127.0.0.1:5135 with optional -ShadowLights, -Run and -DetailedProfiling.'}
   throw 'DenseRendererCheck requires ordinary -LocalOnly -Server 127.0.0.1:5123 with optional -CustomRenderer, -ShadowLights, -Run and -DetailedProfiling.'
  }
  # Verify the existing fixture without starting or stopping any process.
  $denseHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-server'
  $denseServer=[IO.Path]::GetFullPath((Join-Path $nativeRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
  $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($denseHome)+'(?:\\launch-[a-f0-9]{32})?)"(?=\s|$)'
- $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort 5123 -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
+ $densePort=5123
+ if($isolatedTrial){
+  $densePort=5135
+  $trialHome=Join-Path $nativeRoot 'runtime-logs/dense-performance-renderer-trial'
+  $profilePattern='(?i)(?:^|\s)-userdirectory\s+"('+[regex]::Escape($trialHome)+')"(?=\s|$)'
+ }
+ $denseEndpoints=@(Get-NetUDPEndpoint -LocalPort $densePort -ErrorAction SilentlyContinue | Where-Object {$_.LocalAddress -in @('127.0.0.1','0.0.0.0')})
  $denseOwners=@(Get-CimInstance Win32_Process -Filter "Name = 'nwserver.exe'" | Where-Object {
   $_.ProcessId -in $denseEndpoints.OwningProcess -and $_.ExecutablePath -eq $denseServer -and $_.CommandLine -and
   $_.CommandLine -match $profilePattern -and $_.CommandLine -match '(?:^|\s)-module\s+"?DensePerf"?(?:\s|$)' -and
@@ -64,9 +71,16 @@ if($DenseRendererCheck -or $AlloyLiveCheck){
  })
  if($denseEndpoints.Count -ne 1 -or $denseOwners.Count -ne 1 -or
     (Get-FileHash -LiteralPath $denseServer -Algorithm SHA256).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6'){
-  throw 'Renderer checks require the running owned DensePerf server on UDP 5123.'
+  throw "Renderer checks require the running owned DensePerf server on UDP $densePort."
  }
  $activeHome=[regex]::Match($denseOwners[0].CommandLine,$profilePattern).Groups[1].Value
+ if($isolatedTrial){
+  $trialReceipt=Get-Content -LiteralPath (Join-Path $activeHome 'launch.json') -Raw | ConvertFrom-Json
+  if($trialReceipt.processId -ne $denseOwners[0].ProcessId -or
+     [long]$trialReceipt.startedUtcTicks -ne (Get-Process -Id $denseOwners[0].ProcessId).StartTime.ToUniversalTime().Ticks){
+   throw 'The isolated DensePerf renderer trial process does not match its launch receipt.'
+  }
+ }
  if((Get-FileHash -LiteralPath (Join-Path $activeHome 'modules/DensePerf.mod')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $denseHome 'modules/DensePerf.mod')).Hash -or
     -not (Select-String -LiteralPath (Join-Path $activeHome 'logs/nwengineLog.txt') -Pattern 'Loading Module: DensePerf(?:\s|$)' -Quiet)){
   throw 'The local server did not load the expected DensePerf module.'
@@ -115,13 +129,17 @@ if($PSBoundParameters.ContainsKey('ShadowLights')){$nativeStart.ArgumentList.Add
 if($nativeRuntime-eq'release'){$nativePackage=& (Join-Path $PSScriptRoot 'tools/prepare-release-test.ps1');$nativeStart.ArgumentList.Add('--native-runtime-package='+$nativePackage.selection)}
 if(-not$Headless){
  . (Join-Path $PSScriptRoot 'tools/native-window-screen.ps1')
- $nativeSecondaryScreen=Get-NativeSecondaryScreen
+ try { $nativeSecondaryScreen=Get-NativeSecondaryScreen }
+ catch {
+  if(-not $AlloyRenderer){throw}
+  Write-Warning 'Display discovery failed. Using the default display for Alloy.'
+  $nativeSecondaryScreen=-1
+ }
  if($DenseRendererCheck){
   if($nativeSecondaryScreen -lt 0){throw 'DenseRendererCheck requires a secondary display.'}
   $nativeStart.ArgumentList.Add('--dense-renderer-trial')
  }
  if($AlloyLiveCheck){
-  if($nativeSecondaryScreen -lt 0){throw 'AlloyLiveCheck requires a secondary display.'}
   $nativeStart.ArgumentList.Add('--alloy-live-trial')
  }
  if($nativeSecondaryScreen-ge0){$nativeStart.ArgumentList.Add('--native-screen='+$nativeSecondaryScreen)}

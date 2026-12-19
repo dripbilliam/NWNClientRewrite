@@ -15,6 +15,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -27,33 +28,85 @@ using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
 struct Client {
  int (*start_window)(int64_t);
+ int (*start_offscreen_check)();
+ int (*primary_model)(const char*, const uint8_t*, int, char*, int);
+ int (*check_tile_pixels)();
+ int (*check_tile_motion)();
+ int (*check_prop_animation)(const char*, double);
+ int (*check_door_owner)(int, int64_t, const char*);
+ int (*area_loaded)(int);
+ int (*check_bake_inputs)(int);
+ int (*check_admission)(int64_t, int);
+ int (*check_creature)(int64_t, int, int);
+ int (*check_equipment)(int64_t, int);
+ int (*check_outfit)(int64_t, const char*, const char*, double, double);
+ int (*check_playback)(int64_t, const char*, double, double, double, double);
+ int (*check_pose)(int64_t, const char*, double, double, double, double, double, double, double);
  int (*open_area)(int, int, int, double, int, int, ReadFn, KindFn, LocateFn);
+ int (*reload_models)(int, const char* const*, int);
  int (*check_catalog)(ReadFn, KindFn, LocateFn);
  int (*grass_options)(int, int, double, double, double, double, int);
  int (*grass_material)(int, int, const char*, double, double, double, double, double,
                        double, double, double, double, double, double, double);
  int (*area_lights)(int, int, int, int, double, double, double, double, double, double,
                     double, double, double, double, double, double);
- int (*area_fog)(int, int, double, double, double, double, double, double, double, double);
- int (*place_tile)(int, int, const char*, int, int, double, double, double, double, double, double);
+ int (*area_sky)(int, int, int, const char*, const char*, const char*, const char*);
+ int (*sky_alpha)(int, double, int);
+ int (*check_scene_sky)(int, int, int, const char*, const char*, const char*, const char*);
+ int (*area_fog)(int, double, double, double, double, double, double, double, double);
+ int (*tile_time)(int, int, int, int, double, double);
+ int (*place_border)(int, const char*, int, int, int, int, int);
+ int (*check_borders)(int, int, int);
+ int (*set_fogged_by_war)(int, int, int);
+ int (*check_exploration)(int, int, int, int);
+ int (*set_tile_flames)(int, int, int, int);
+ int (*check_tile_flames)(int, int, int, int);
+ int (*place_tile)(int, int, const char*, int, int, double, double, double, double, double, double, const char*, int, int, int);
+ int (*set_tile_lights)(int, int, double, double, double, double, double, double);
  int (*light)(int, int64_t, int, double, double, double, double, double, double);
  int (*unlight)(int, int64_t);
+ int (*view_light)(int, int64_t, int, int, const char*, const char*, double, const char*, const char*, double, double, int);
+ int (*remove_view_light)(int, int);
+ int (*blind_lights)(int, int);
+ int (*check_blind_lights)(int, int, int);
  int (*place)(int, int64_t, const char*, int);
+ int (*place_static)(int, int64_t, const char*, double, double, double, double, double, double, double);
+ int (*check_static_scenery)(int, int64_t, const char*, double, double, double, double, double, double, double);
+ int (*check_static_count)(int, int, int);
+ int (*check_static_cell)(int);
  int (*pose)(int, int64_t, double, double, double, double, double, double, double, double);
  int (*remove)(int, int64_t);
  int (*actor)(int, int64_t);
- int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*);
+ int (*item)(int, int64_t);
+ int (*piece)(int, int64_t, const char*, const char*, double, int, const char*, int, const char*, int, int);
  int (*item_palette)(int, int64_t, const char*);
  int (*dye_rows)(int, int64_t, const int*, int);
  int (*actor_pose)(int, int64_t, double, double, double, double, double, double);
+ int (*actor_motion)(int, int64_t, int, int, double, double, int, int, int, double, double, int, double, double, int);
  int (*begin_look_at)(int, int64_t, int64_t, const char*, const char*, double, double, double);
  int (*end_look_at)(int, int64_t);
  int (*remove_actor)(int, int64_t);
- int (*play_animation)(int, int64_t, int, const char*, double, int, double);
+ int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
+ int (*seal_actor)(int, int64_t);
+ int (*advance_actor_scene)(int, double, int64_t);
+ int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
+ int (*get_animation)(int, int64_t, int, const char*, float*);
+ int (*load_add_in_animations)(int, int64_t, int, const char*);
+ int (*remove_add_in_animations)(int, int64_t, int);
+ int (*check_add_in)(int, int64_t, int, const char*, const char*, int);
+ int (*check_chunk_retirement)(int, int64_t, int);
+ int (*play_animation)(int, int64_t, int, const char*, double, int, double, int);
  int (*highlight)(int, int64_t, int, double, double, double);
  int (*target)(int, int, int, int, int, int, double, double, double, double, double, double, double, double, double, double);
- int (*camera)(int, double, double, double, double, double, double, double, double);
+ int (*camera)(int, double, double, double, double, double, double, double, double, int);
+ int (*check_camera_cut)(int, int);
+ int (*map_to_screen)(int, float*, int, int, int, float*);
+ int (*pick_segment)(int, int, int, int, int, float*);
+ int (*cast_ground)(int, int64_t, float*, float*, float*);
+ int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
+ int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*draw)(int, int, int, double, double, double, double, int64_t, int, double, double, double);
+ int (*hide_world)(int);
  int (*retire)();
  int (*shutdown)();
  using Output = int (*)(char*, int);
@@ -115,31 +168,83 @@ void bind_client() {
  };
  Client api{};
  bind("StartWindow", api.start_window);
+ bind("StartOffscreenCheck", api.start_offscreen_check);
+ bind("PrimaryModel", api.primary_model);
+ bind("CheckTilePixels", api.check_tile_pixels);
+ bind("CheckTileMotion", api.check_tile_motion);
+ bind("CheckAdmission", api.check_admission);
+ bind("CheckPropAnimation", api.check_prop_animation);
+ bind("CheckDoorOwner", api.check_door_owner);
+ bind("AreaLoaded", api.area_loaded);
+ bind("CheckBakeInputs", api.check_bake_inputs);
+ bind("CheckCreature", api.check_creature);
+ bind("CheckEquipment", api.check_equipment);
+ bind("CheckOutfitStep", api.check_outfit);
+ bind("CheckPlaybackAt", api.check_playback);
+ bind("CheckPose", api.check_pose);
  bind("OpenAreaWithSource", api.open_area);
+ bind("ReloadModels", api.reload_models);
  bind("CheckCatalogWithSource", api.check_catalog);
  bind("GrassOptions", api.grass_options);
  bind("GrassMaterial", api.grass_material);
  bind("AreaLights", api.area_lights);
- bind("AreaFog", api.area_fog);
- bind("PlaceTile", api.place_tile);
+ bind("AreaFogInput", api.area_fog);
+ bind("AreaSky", api.area_sky);
+ bind("SkyAlpha", api.sky_alpha);
+ bind("CheckSceneSky", api.check_scene_sky);
+ bind("TileTime", api.tile_time);
+ bind("PlaceTileWithLoops", api.place_tile);
+ bind("PlaceBorder", api.place_border);
+ bind("CheckBorders", api.check_borders);
+ bind("SetFoggedByWar", api.set_fogged_by_war);
+ bind("CheckExploration", api.check_exploration);
+ bind("SetTileFlames", api.set_tile_flames);
+ bind("CheckTileFlames", api.check_tile_flames);
+ bind("SetTileLights", api.set_tile_lights);
  bind("Light", api.light);
  bind("Unlight", api.unlight);
+ bind("ViewLight", api.view_light);
+ bind("RemoveViewLight", api.remove_view_light);
+ bind("BlindLights", api.blind_lights);
+ bind("CheckBlindLights", api.check_blind_lights);
  bind("Place", api.place);
+ bind("PlaceStatic", api.place_static);
+ bind("CheckStaticScenery", api.check_static_scenery);
+ bind("CheckStaticCount", api.check_static_count);
+ bind("CheckStaticCell", api.check_static_cell);
  bind("Pose", api.pose);
  bind("Remove", api.remove);
  bind("Actor", api.actor);
- bind("Piece", api.piece);
+ bind("Item", api.item);
+ bind("PieceOnModel", api.piece);
  bind("ItemPalette", api.item_palette);
  bind("DyeRows", api.dye_rows);
  bind("ActorPose", api.actor_pose);
+ bind("ActorMotion", api.actor_motion);
  bind("BeginLookAt", api.begin_look_at);
  bind("EndLookAt", api.end_look_at);
  bind("RemoveActor", api.remove_actor);
- bind("PlayAnimation", api.play_animation);
+ bind("SeedActorRun", api.seed_actor_run);
+ bind("SealActor", api.seal_actor);
+ bind("AdvanceActorScene", api.advance_actor_scene);
+ bind("AdvanceWorldScene", api.advance_world_scene);
+ bind("GetAnimation", api.get_animation);
+ bind("LoadAddInAnimations", api.load_add_in_animations);
+ bind("RemoveAddInAnimations", api.remove_add_in_animations);
+ bind("CheckAddIn", api.check_add_in);
+ bind("CheckChunkRetirement", api.check_chunk_retirement);
+ bind("PlayAnimationWithAdmission", api.play_animation);
  bind("Highlight", api.highlight);
  bind("Target", api.target);
- bind("Camera", api.camera);
+ bind("CameraWithCut", api.camera);
+ bind("CheckCameraCut", api.check_camera_cut);
+ bind("MapToScreen", api.map_to_screen);
+ bind("PickSegment", api.pick_segment);
+ bind("CastGround", api.cast_ground);
+ bind("PickWorld", api.pick_world);
+ bind("CastSight", api.cast_sight);
  bind("Draw", api.draw);
+ bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
  bind("Shutdown", api.shutdown);
  bind("Stats", api.stats);
@@ -165,11 +270,14 @@ GDExtensionInterfaceVariantGetPtrDestructor destructor;
 GDExtensionInterfaceStringNameNewWithUtf8Chars make_name;
 GDExtensionInterfaceStringNewWithUtf8Chars make_string;
 GDExtensionInterfaceStringToUtf8Chars utf8;
-GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes;
-GDExtensionVariantFromTypeConstructorFunc from_string, from_int;
+GDExtensionTypeFromVariantConstructorFunc as_int, as_double, as_string, as_bytes, as_vector3;
+GDExtensionVariantFromTypeConstructorFunc from_string, from_int, from_double, from_vector3;
 GDExtensionInterfaceVariantNewCopy copy_variant;
 GDExtensionInterfaceVariantDestroy destroy_variant;
 GDExtensionInterfaceVariantCall variant_call;
+GDExtensionInterfaceVariantBooleanize booleanize;
+GDExtensionInterfaceVariantGetIndexed get_indexed;
+GDExtensionInterfaceVariantSetIndexed set_indexed;
 GDExtensionInterfacePackedByteArrayOperatorIndexConst byte_at;
 GDExtensionInterfaceVariantGetObjectInstanceId object_id;
 GDExtensionInterfaceObjectGetInstanceFromId object_from_id;
@@ -212,6 +320,16 @@ struct Variant {
  explicit Variant(GDExtensionConstVariantPtr value) { copy_variant(data, value); }
  explicit Variant(const char* value) { from_string(data, Text(value).data); }
  explicit Variant(int64_t value) { from_int(data, &value); }
+ explicit Variant(double value) { from_double(data, &value); }
+ explicit Variant(float* xyz) { from_vector3(data, xyz); }
+ Variant(const Variant& array, int index) {
+  GDExtensionBool valid{}, oob{};
+  get_indexed(array.data, index, data, &valid, &oob);
+  if (!valid || oob) {
+   destroy_variant(data);
+   throw std::runtime_error("Cannot read Alloy segment endpoint");
+  }
+ }
  Variant(Variant& owner, const char* method, const GDExtensionConstVariantPtr* args, int count) {
   GDExtensionCallError err{};
   variant_call(owner.data, Name(method).data, args, count, data, &err);
@@ -401,8 +519,8 @@ int resource_kind(const char* name, int type_id) noexcept {
  });
 }
 
-enum class Op { Start, BeginArea, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, PlaceTile, Light, Unlight, Place, Pose, Remove,
-                Actor, Piece, ItemPalette, Dye, ActorPose, BeginLookAt, EndLookAt, RemoveActor, PlayAnimation, Highlight, Target, Camera, Draw, Retire, Shutdown, Stats, PlayerSample };
+enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove,
+                Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceActorScene, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
  Op op;
@@ -412,7 +530,22 @@ struct Method {
 };
 Method methods[] = {
  {Op::Start, "start", "l", {"window_handle"}},
+ {Op::StartOffscreenCheck, "start_offscreen_check", "", {}},
+ {Op::PrimaryModel, "primary_model", "os", {"catalog", "resref"}},
+ {Op::CheckTilePixels, "check_tile_pixels", "", {}},
+ {Op::CheckTileMotion, "check_tile_motion", "", {}},
+ {Op::CheckPropAnimation, "check_prop_animation", "sf", {"stage", "delta"}},
+ {Op::CheckDoorOwner, "check_door_owner", "ils", {"generation", "object_id", "stage"}},
+ {Op::AreaLoaded, "area_loaded", "i", {"generation"}},
+ {Op::CheckBakeInputs, "check_bake_inputs", "i", {"generation"}},
+ {Op::CheckAdmission, "check_admission", "ui", {"object", "step"}},
+ {Op::CheckCreature, "check_creature", "uii", {"actor", "frame", "population"}},
+ {Op::CheckEquipment, "check_equipment", "ui", {"actor", "turn"}},
+ {Op::CheckOutfit, "check_outfit", "ussff", {"actor", "stage", "clip", "time", "delta"}},
+ {Op::CheckPlayback, "check_playback", "usffff", {"actor", "stage", "delta", "x", "y", "z"}},
+ {Op::CheckPose, "check_pose", "usfffffff", {"actor", "stage", "delta", "x", "y", "z", "dx", "dy", "scale"}},
  {Op::BeginArea, "begin_area", "iiifiio", {"generation", "width", "height", "transition", "shadow_lights", "profile", "catalog"}},
+ {Op::ReloadModels, "reload_models", "ia", {"generation", "keys"}},
  {Op::CheckCatalog, "check_catalog", "o", {"catalog"}},
  {Op::GrassOptions, "grass_options", "iiffffi", {"generation", "mode", "far_squared", "near_squared", "density_scale", "wind_scale", "parting"}},
  {Op::GrassMaterial, "grass_material", "iisffffffffffff", {"generation", "index", "texture", "density", "height",
@@ -420,29 +553,69 @@ Method methods[] = {
  {Op::AreaLights, "area_lights", "iiiiffffffffffff", {"generation", "area_flags", "night", "shadows",
     "ambient_r", "ambient_g", "ambient_b", "diffuse_r", "diffuse_g", "diffuse_b", "to_x", "to_y", "to_z",
     "radius_multiplier", "at_range", "maximum"}},
- {Op::AreaFog, "area_fog", "iiffffffff", {"generation", "blind", "red", "green", "blue", "amount",
+ {Op::AreaSky, "area_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
+ {Op::SkyAlpha, "sky_alpha", "ifi", {"generation", "value", "mode"}},
+ {Op::CheckSceneSky, "check_scene_sky", "iiissss", {"generation", "row", "enabled", "dawn", "day", "dusk", "night"}},
+ {Op::AreaFog, "area_fog", "iffffffff", {"generation", "red", "green", "blue", "amount",
     "start", "end", "near", "far"}},
- {Op::PlaceTile, "place_tile", "iisiiffffff", {"generation", "index", "resref", "elevation", "orientation", "r1", "g1", "b1", "r2", "g2", "b2"}},
+ {Op::TileTime, "tile_time", "iiiiff", {"generation", "period", "cycle", "fixed_night", "elapsed", "duration"}},
+ {Op::PlaceBorder, "place_border", "isiiiii", {"generation", "model", "x", "y", "height", "orientation", "border"}},
+ {Op::CheckBorders, "check_borders", "iii", {"generation", "seeds", "width"}},
+ {Op::SetFoggedByWar, "set_fogged_by_war", "iii", {"generation", "index", "fogged"}},
+ {Op::CheckExploration, "check_exploration", "iiii", {"generation", "index", "fogged", "reveal"}},
+ {Op::SetTileFlames, "set_tile_flames", "iiii", {"generation", "index", "first", "second"}},
+ {Op::CheckTileFlames, "check_tile_flames", "iiii", {"generation", "index", "first", "second"}},
+ {Op::PlaceTile, "place_tile", "iisiiffffffsiii", {"generation", "index", "resref", "elevation", "orientation", "r1", "g1", "b1", "r2", "g2", "b2", "replacement", "loop1", "loop2", "loop3"}},
+ {Op::SetTileLights, "set_tile_lights", "iiffffff", {"generation", "index", "r1", "g1", "b1", "r2", "g2", "b2"}},
  {Op::Light, "light", "iuiffffff", {"generation", "id", "dynamic", "x", "y", "z", "r", "g", "b"}},
  {Op::Unlight, "unlight", "iu", {"generation", "id"}},
+ {Op::ViewLight, "view_light", "iuiissfssffi", {"generation", "id", "effect", "program", "model", "clip", "speed", "anchor", "head", "forward", "up", "attached"}},
+ {Op::RemoveViewLight, "remove_view_light", "ii", {"generation", "effect"}},
+ {Op::BlindLights, "blind_lights", "ii", {"generation", "effect"}},
+ {Op::CheckBlindLights, "check_blind_lights", "iii", {"generation", "selected", "count"}},
+ {Op::PlaceStatic, "place_static", "iusfffffff", {"generation", "id", "model", "x", "y", "z", "qx", "qy", "qz", "qw"}},
+ {Op::CheckStaticScenery, "check_static_scenery", "iusfffffff", {"generation", "id", "model", "x", "y", "z", "qx", "qy", "qz", "qw"}},
+ {Op::CheckStaticCell, "check_static_cell", "i", {"generation"}},
+ {Op::CheckStaticCount, "check_static_count", "iii", {"generation", "statics", "dynamic"}},
  {Op::Place, "place", "iusi", {"generation", "id", "resref", "kind"}},
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::Actor, "actor", "iu", {"generation", "id"}},
- {Op::Piece, "piece", "iussfisis", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap"}},
+ {Op::Item, "item", "iu", {"generation", "id"}},
+ {Op::Piece, "piece", "iussfisisii", {"generation", "id", "model", "anchor", "scale", "follow", "bitmap", "is_plt", "envmap", "parent_model", "graft"}},
  {Op::ItemPalette, "item_palette", "ius", {"generation", "id", "bitmap"}},
  {Op::Dye, "dye", "iuiiiiiiiiii", {"generation", "id", "row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
+ {Op::ActorMotion, "actor_motion", "iuiiffiiiffiffi", {"generation", "id", "appearance", "animation", "walk_rate", "run_rate",
+                                                     "waypoint_count", "driving", "path_from_server", "special_walk", "speed_factor", "step_ms",
+                                                     "desired_x", "desired_y", "correction_ms"}},
  {Op::BeginLookAt, "begin_look_at", "iuussfff", {"generation", "id", "target", "target_part", "own_part", "yaw", "pitch", "range"}},
  {Op::EndLookAt, "end_look_at", "iu", {"generation", "id"}},
  {Op::RemoveActor, "remove_actor", "iu", {"generation", "id"}},
- {Op::PlayAnimation, "play_animation", "iuisfif", {"generation", "id", "index", "clip", "speed", "flags", "start"}},
+ {Op::SeedActorRun, "seed_actor_run", "iuiisfifff", {"generation", "id", "model", "queue_index", "clip", "speed", "flags", "time", "weight", "transition"}},
+ {Op::SealActor, "seal_actor", "iu", {"generation", "id"}},
+ {Op::AdvanceActorScene, "advance_actor_scene", "ifl", {"generation", "delta", "controlled_id"}},
+ {Op::AdvanceWorldScene, "advance_world_scene", "iflifff", {"generation", "delta", "controlled_id", "geometry", "focus_x", "focus_y", "focus_z"}},
+ {Op::GetAnimation, "get_animation", "iuisa", {"generation", "id", "index", "clip", "times"}},
+ {Op::LoadAddInAnimations, "load_add_in_animations", "iuis", {"generation", "id", "index", "resref"}},
+ {Op::RemoveAddInAnimations, "remove_add_in_animations", "iui", {"generation", "id", "index"}},
+ {Op::CheckAddIn, "check_add_in", "iuissi", {"generation", "id", "index", "source", "clip", "playing"}},
+ {Op::CheckChunkRetirement, "check_chunk_retirement", "iui", {"generation", "object_id", "step"}},
+ {Op::RequestAnimation, "request_animation", "iuisfif", {"generation", "id", "index", "clip", "speed", "flags", "start"}},
+ {Op::PlayAnimation, "play_animation", "iuisfifi", {"generation", "id", "index", "clip", "speed", "flags", "start", "initial_run"}},
  {Op::Highlight, "highlight", "iuifff", {"generation", "id", "enabled", "red", "green", "blue"}},
  {Op::Target, "target", "iiiiiiffffffffff", {"generation", "type", "shape", "flags", "spell", "feat",
     "size_x", "size_y", "range", "x", "y", "z", "r", "g", "b", "a"}},
- {Op::Camera, "camera", "iffffffff", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy"}},
+ {Op::Camera, "camera", "iffffffffi", {"generation", "x", "y", "z", "w", "qx", "qy", "qz", "fovy", "cut"}},
+ {Op::CheckCameraCut, "check_camera_cut", "ii", {"generation", "expected"}},
+ {Op::MapToScreen, "map_to_screen", "iviiia", {"generation", "point", "width", "height", "front_only", "output"}},
+ {Op::PickSegment, "pick_segment", "iiiiia", {"generation", "px", "py", "width", "height", "endpoints"}},
+ {Op::CastGround, "cast_ground", "ilvva", {"generation", "surface_mask", "from", "to", "point"}},
+ {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
+ {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::Draw, "draw", "iiiffffuifff", {"generation", "width", "height", "focus_x", "focus_y", "focus_z",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z"}},
+ {Op::HideWorld, "hide_world", "i", {"generation"}},
  {Op::Retire, "retire", "", {}},
  {Op::Shutdown, "shutdown", "", {}},
  {Op::PlayerSample, "player_sample", "", {}},
@@ -451,6 +624,8 @@ Method methods[] = {
 
 GDExtensionVariantType type(char code) {
  return code == 'o' ? GDEXTENSION_VARIANT_TYPE_OBJECT :
+        code == 'a' ? GDEXTENSION_VARIANT_TYPE_ARRAY :
+        code == 'v' ? GDEXTENSION_VARIANT_TYPE_VECTOR3 :
         code == 's' ? GDEXTENSION_VARIANT_TYPE_STRING :
         code == 'f' ? GDEXTENSION_VARIANT_TYPE_FLOAT : GDEXTENSION_VARIANT_TYPE_INT;
 }
@@ -464,7 +639,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (count != static_cast<GDExtensionInt>(std::strlen(method.signature))) return "Wrong Alloy argument count";
  int integers[MaxArgs]{};
  double numbers[MaxArgs]{};
- int64_t hwnd = 0, id = 0, target = 0;
+ int64_t signed64 = 0, id = 0, target = 0;
  // Keep every UTF-8 argument alive through the direct call, including empty piece fields.
  std::array<std::string, 4> text;
  size_t strings = 0;
@@ -474,7 +649,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   const char code = method.signature[i];
   if (kind != type(code) && !(code == 'f' && kind == GDEXTENSION_VARIANT_TYPE_INT))
    return std::string("Wrong Alloy argument type for ") + method.args[i];
-  if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT) continue;
+  if (kind == GDEXTENSION_VARIANT_TYPE_OBJECT || kind == GDEXTENSION_VARIANT_TYPE_ARRAY ||
+      kind == GDEXTENSION_VARIANT_TYPE_VECTOR3) continue;
   if (kind == GDEXTENSION_VARIANT_TYPE_STRING) {
    if (strings == text.size()) return "Too many Alloy string arguments";
    text[strings++] = Text(args[i]).bytes();
@@ -484,7 +660,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   } else {
    int64_t number;
    as_int(&number, value);
-   if (code == 'l') hwnd = number;
+   if (code == 'l') signed64 = number;
    else if (code == 'u') {
     if (number < 0 || number > UINT32_MAX) return "Alloy object ID exceeds UInt32";
     // The look command has two independent unsigned object IDs.
@@ -500,8 +676,53 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  int rc;
  switch (method.op) {
   case Op::Start:
-   rc = client.start_window(hwnd);
+   rc = client.start_window(signed64);
    if (!rc) started = true;
+   break;
+  case Op::StartOffscreenCheck:
+   rc = client.start_offscreen_check();
+   if (!rc) started = true;
+   break;
+  case Op::PrimaryModel: {
+   // A model request can precede begin_area. Never replace the active
+   // catalog or bind the caller's catalog beyond this synchronous read.
+   Variant source(args[0]), resource(args[1]);
+   const uint8_t* data = nullptr;
+   const int size = catalog_bytes(source, resource, 2078, invocation.bytes, &data);
+   char name[256]{};
+   rc = client.primary_model(text[0].c_str(), data, size, name, sizeof(name));
+   if (!rc) return name;
+   break;
+  }
+  case Op::AreaLoaded: rc = client.area_loaded(integers[0]); break;
+  case Op::CheckBakeInputs: rc = client.check_bake_inputs(integers[0]); break;
+  case Op::CheckDoorOwner: rc = client.check_door_owner(integers[0], signed64, text[0].c_str()); break;
+  case Op::CheckPropAnimation:
+   rc = client.check_prop_animation(text[0].c_str(), numbers[1]);
+   break;
+  case Op::CheckAdmission:
+   rc = client.check_admission(id, integers[1]);
+   break;
+  case Op::CheckCreature:
+   rc = client.check_creature(id, integers[1], integers[2]);
+   break;
+  case Op::CheckOutfit:
+   rc = client.check_outfit(id, text[0].c_str(), text[1].c_str(), numbers[3], numbers[4]);
+   break;
+  case Op::CheckPlayback:
+   rc = client.check_playback(id, text[0].c_str(), numbers[2], numbers[3], numbers[4], numbers[5]);
+   break;
+  case Op::CheckPose:
+   rc = client.check_pose(id, text[0].c_str(), numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7], numbers[8]);
+   break;
+  case Op::CheckEquipment:
+   rc = client.check_equipment(id, integers[1]);
+   break;
+  case Op::CheckTileMotion:
+   rc = client.check_tile_motion();
+   break;
+  case Op::CheckTilePixels:
+   rc = client.check_tile_pixels();
    break;
   case Op::BeginArea:
    invocation.bind(args[6]);
@@ -509,6 +730,23 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                          read_resource, resource_kind, locate_resource);
    if (!rc && invocation.failure.empty()) invocation.drop_catalog = false;
    break;
+  case Op::ReloadModels: {
+   if (!catalog) return "area_pending";
+   Variant keys(args[1]);
+   const auto n = Variant(keys, "size", nullptr, 0).integer();
+   if (n < 0 || n > INT32_MAX) return "Invalid Alloy model key count";
+   // Preserve the source names and keep their UTF-8 storage stable until the call returns.
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant key(keys, i);
+    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected string Alloy model keys";
+    names[i] = Text(key.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   rc = client.reload_models(integers[0], pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n));
+   break;
+  }
   case Op::CheckCatalog:
    invocation.bind(args[0]);
    rc = client.check_catalog(read_resource, resource_kind, locate_resource);
@@ -524,19 +762,53 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                            numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9],
                            numbers[10], numbers[11], numbers[12], numbers[13], numbers[14], numbers[15]);
    break;
-  case Op::AreaFog:
-   rc = client.area_fog(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5],
-                        numbers[6], numbers[7], numbers[8], numbers[9]);
+  case Op::SkyAlpha: rc = client.sky_alpha(integers[0], numbers[1], integers[2]); break;
+  case Op::AreaSky:
+  case Op::CheckSceneSky:
+   rc = (method.op == Op::AreaSky ? client.area_sky : client.check_scene_sky)(
+           integers[0], integers[1], integers[2], text[0].c_str(), text[1].c_str(), text[2].c_str(), text[3].c_str());
    break;
+  case Op::AreaFog:
+   rc = client.area_fog(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
+                        numbers[5], numbers[6], numbers[7], numbers[8]);
+   break;
+  case Op::TileTime:
+   rc = client.tile_time(integers[0], integers[1], integers[2], integers[3], numbers[4], numbers[5]);
+   break;
+  case Op::PlaceBorder:
+   rc = client.place_border(integers[0], text[0].c_str(), integers[2], integers[3], integers[4], integers[5], integers[6]);
+   break;
+  case Op::CheckBorders: rc = client.check_borders(integers[0], integers[1], integers[2]); break;
+  case Op::SetFoggedByWar: rc = client.set_fogged_by_war(integers[0], integers[1], integers[2]); break;
+  case Op::CheckExploration: rc = client.check_exploration(integers[0], integers[1], integers[2], integers[3]); break;
+  case Op::SetTileFlames: rc = client.set_tile_flames(integers[0], integers[1], integers[2], integers[3]); break;
+  case Op::CheckTileFlames: rc = client.check_tile_flames(integers[0], integers[1], integers[2], integers[3]); break;
   case Op::PlaceTile:
    rc = client.place_tile(integers[0], integers[1], text[0].c_str(), integers[3], integers[4],
-                          numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], numbers[10]);
+                          numbers[5], numbers[6], numbers[7], numbers[8], numbers[9], numbers[10], text[1].c_str(), integers[12], integers[13], integers[14]);
+   break;
+  case Op::SetTileLights:
+   rc = client.set_tile_lights(integers[0], integers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]);
    break;
   case Op::Light:
    rc = client.light(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5],
                      numbers[6], numbers[7], numbers[8]);
    break;
   case Op::Unlight: rc = client.unlight(integers[0], id); break;
+  case Op::ViewLight:
+   rc = client.view_light(integers[0], id, integers[2], integers[3], text[0].c_str(), text[1].c_str(),
+                          numbers[6], text[2].c_str(), text[3].c_str(), numbers[9], numbers[10], integers[11]);
+   break;
+  case Op::RemoveViewLight: rc = client.remove_view_light(integers[0], integers[1]); break;
+  case Op::BlindLights: rc = client.blind_lights(integers[0], integers[1]); break;
+  case Op::CheckBlindLights: rc = client.check_blind_lights(integers[0], integers[1], integers[2]); break;
+  case Op::PlaceStatic:
+  case Op::CheckStaticScenery:
+   rc = (method.op == Op::PlaceStatic ? client.place_static : client.check_static_scenery)(
+           integers[0], id, text[0].c_str(), numbers[3], numbers[4], numbers[5], numbers[6], numbers[7], numbers[8], numbers[9]);
+   break;
+  case Op::CheckStaticCell: rc = client.check_static_cell(integers[0]); break;
+  case Op::CheckStaticCount: rc = client.check_static_count(integers[0], integers[1], integers[2]); break;
   case Op::Place: rc = client.place(integers[0], id, text[0].c_str(), integers[3]); break;
   case Op::Pose:
    rc = client.pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5],
@@ -544,9 +816,10 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::Remove: rc = client.remove(integers[0], id); break;
   case Op::Actor: rc = client.actor(integers[0], id); break;
+  case Op::Item: rc = client.item(integers[0], id); break;
   case Op::Piece:
    rc = client.piece(integers[0], id, text[0].c_str(), text[1].c_str(), numbers[4], integers[5],
-                     text[2].c_str(), integers[7], text[3].c_str());
+                     text[2].c_str(), integers[7], text[3].c_str(), integers[9], integers[10]);
    break;
   case Op::ItemPalette:
    rc = client.item_palette(integers[0], id, text[0].c_str());
@@ -555,12 +828,50 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.dye_rows(integers[0], id, integers + 2, static_cast<int>(count - 2));
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
+  case Op::ActorMotion:
+   rc = client.actor_motion(integers[0], id, integers[2], integers[3], numbers[4], numbers[5], integers[6],
+                            integers[7], integers[8], numbers[9], numbers[10], integers[11],
+                            numbers[12], numbers[13], integers[14]); break;
   case Op::BeginLookAt:
    rc = client.begin_look_at(integers[0], id, target, text[0].c_str(), text[1].c_str(), numbers[5], numbers[6], numbers[7]); break;
   case Op::EndLookAt: rc = client.end_look_at(integers[0], id); break;
   case Op::RemoveActor: rc = client.remove_actor(integers[0], id); break;
+  case Op::SeedActorRun:
+   rc = client.seed_actor_run(integers[0], id, integers[2], integers[3], text[0].c_str(), numbers[5],
+                              integers[6], numbers[7], numbers[8], numbers[9]); break;
+  case Op::SealActor: rc = client.seal_actor(integers[0], id); break;
+  case Op::AdvanceActorScene: rc = client.advance_actor_scene(integers[0], numbers[1], signed64); break;
+  case Op::AdvanceWorldScene: rc = client.advance_world_scene(integers[0], numbers[1], signed64, integers[3], numbers[4], numbers[5], numbers[6]); break;
+  case Op::GetAnimation: {
+   Variant output(args[4]);
+   if (Variant(output, "size", nullptr, 0).integer() != 2 ||
+       booleanize(Variant(output, "is_read_only", nullptr, 0).data) ||
+       type_of(Variant(output, 0).data) != GDEXTENSION_VARIANT_TYPE_FLOAT ||
+       type_of(Variant(output, 1).data) != GDEXTENSION_VARIANT_TYPE_FLOAT)
+    return "Expected two writable floats for Alloy animation time and length";
+   float times[2];
+   rc = client.get_animation(integers[0], id, integers[2], text[0].c_str(), times);
+   if (rc || !invocation.failure.empty()) break;
+   for (int i = 0; i < 2; ++i) {
+    Variant value(static_cast<double>(times[i]));
+    GDExtensionBool valid{}, oob{};
+    set_indexed(output.data, i, value.data, &valid, &oob);
+    if (!valid || oob) return "Cannot write Alloy animation time and length";
+   }
+   break;
+  }
+  case Op::LoadAddInAnimations:
+   rc = client.load_add_in_animations(integers[0], id, integers[2], text[0].c_str()); break;
+  case Op::RemoveAddInAnimations:
+   rc = client.remove_add_in_animations(integers[0], id, integers[2]); break;
+  case Op::CheckAddIn:
+   rc = client.check_add_in(integers[0], id, integers[2], text[0].c_str(), text[1].c_str(), integers[5]); break;
+  case Op::CheckChunkRetirement:
+   rc = client.check_chunk_retirement(integers[0], id, integers[2]); break;
+  case Op::RequestAnimation:
   case Op::PlayAnimation:
-   rc = client.play_animation(integers[0], id, integers[2], text[0].c_str(), numbers[4], integers[5], numbers[6]); break;
+   rc = client.play_animation(integers[0], id, integers[2], text[0].c_str(), numbers[4], integers[5], numbers[6],
+                              method.op == Op::PlayAnimation ? integers[7] : 0); break;
   case Op::Highlight: rc = client.highlight(integers[0], id, integers[2], numbers[3], numbers[4], numbers[5]); break;
   case Op::Target:
    rc = client.target(integers[0], integers[1], integers[2], integers[3], integers[4], integers[5],
@@ -569,11 +880,90 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    break;
   case Op::Camera:
    rc = client.camera(integers[0], numbers[1], numbers[2], numbers[3], numbers[4],
-                      numbers[5], numbers[6], numbers[7], numbers[8]);
+                      numbers[5], numbers[6], numbers[7], numbers[8], integers[9]);
    break;
+  case Op::CheckCameraCut:
+   rc = client.check_camera_cut(integers[0], integers[1]);
+   break;
+  case Op::MapToScreen:
+  case Op::PickSegment:
+  case Op::CastSight:
+  case Op::PickWorld:
+  case Op::CastGround: {
+   // Array storage is shared by Variant copies. Publish only a complete result.
+   const bool ground = method.op == Op::CastGround;
+   const bool sight = method.op == Op::CastSight;
+   const bool world = method.op == Op::PickWorld || sight;
+   const bool project = method.op == Op::MapToScreen;
+   const int slots = method.op == Op::PickSegment ? 2 : 1;
+   Variant endpoints(args[count - 1]);
+   if (Variant(endpoints, "size", nullptr, 0).integer() != (world ? 2 : slots) ||
+       booleanize(Variant(endpoints, "is_read_only", nullptr, 0).data))
+    return world ? "Expected a writable Alloy pick result" :
+           slots == 1 ? "Expected one writable Alloy point" : "Expected two writable Alloy segment endpoints";
+   if (world && (booleanize(Variant(endpoints, "is_typed", nullptr, 0).data) ||
+                 type_of(Variant(endpoints, 1).data) != GDEXTENSION_VARIANT_TYPE_INT))
+    return "Expected an untyped Alloy pick result [Vector3, int]";
+   for (int i = 0; i < slots; ++i)
+    if (type_of(Variant(endpoints, i).data) != GDEXTENSION_VARIANT_TYPE_VECTOR3)
+     return slots == 1 ? "Expected a Vector3 Alloy point" : "Expected Vector3 Alloy segment endpoints";
+   float xyz[6]{};
+   int64_t picked = -2;
+   if (project) {
+    float point[3];
+    as_vector3(point, const_cast<void*>(args[1]));
+    rc = client.map_to_screen(integers[0], point, integers[2], integers[3], integers[4], xyz);
+   } else if (ground || world) {
+    float from[3], to[3];
+    const int start = sight ? 1 : 2;
+    as_vector3(from, const_cast<void*>(args[start]));
+    as_vector3(to, const_cast<void*>(args[start + 1]));
+    for (int i = 0; i < 3; ++i)
+     if (!std::isfinite(from[i]) || !std::isfinite(to[i])) return "Nonfinite Alloy pick segment";
+    if (world) {
+     Variant eligible(args[start + 2]);
+     const auto n = Variant(eligible, "size", nullptr, 0).integer();
+     if (n < 0 || n > INT32_MAX) return "Invalid Alloy eligible count";
+     std::vector<uint32_t> ids;
+     ids.reserve(static_cast<size_t>(n));
+     for (int i = 0; i < n; ++i) {
+      Variant entry(eligible, i);
+      if (type_of(entry.data) != GDEXTENSION_VARIANT_TYPE_INT) return "Expected integer Alloy eligible IDs";
+      const auto value = entry.integer();
+      if (value < 0 || value > UINT32_MAX) return "Alloy eligible ID exceeds UInt32";
+      ids.push_back(static_cast<uint32_t>(value));
+     }
+     auto* data = ids.empty() ? nullptr : ids.data();
+     rc = sight ? client.cast_sight(integers[0], from, to, data, static_cast<int>(n), xyz, &picked)
+                : client.pick_world(integers[0], signed64, from, to, data, static_cast<int>(n), xyz, &picked);
+    } else rc = client.cast_ground(integers[0], signed64, from, to, xyz);
+   } else {
+    rc = client.pick_segment(integers[0], integers[1], integers[2], integers[3], integers[4], xyz);
+   }
+   if (rc || !invocation.failure.empty()) break;
+   if (world && (picked < -1 || picked > UINT32_MAX ||
+                 !std::isfinite(xyz[0]) || !std::isfinite(xyz[1]) || !std::isfinite(xyz[2])))
+    return "Invalid Alloy pick result";
+   for (int i = 0; i < slots; ++i) {
+    Variant point(xyz + 3 * i);
+    GDExtensionBool valid{}, oob{};
+    set_indexed(endpoints.data, i, point.data, &valid, &oob);
+    if (!valid || oob) return slots == 1 ? "Cannot write Alloy point" : "Cannot write Alloy segment endpoint";
+   }
+   if (world) {
+    Variant hit_id(picked);
+    GDExtensionBool valid{}, oob{};
+    set_indexed(endpoints.data, 1, hit_id.data, &valid, &oob);
+    if (!valid || oob) return "Cannot write Alloy pick ID";
+   }
+   break;
+  }
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], numbers[4], numbers[5],
                     numbers[6], id, integers[8], numbers[9], numbers[10], numbers[11]);
+   break;
+  case Op::HideWorld:
+   rc = client.hide_world(integers[0]);
    break;
   case Op::Retire:
    invocation.drop_catalog = true;
@@ -591,7 +981,16 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (invocation.drop_catalog && !reap_reads(true)) return "Godot could not finish the Alloy resource tasks";
  if (!invocation.failure.empty()) return "Alloy catalog read failed for " + invocation.failure;
  if (!rc) return {};
+ if (method.op == Op::ReloadModels && rc == 3) return "area_pending";
+ if ((method.op == Op::SkyAlpha || method.op == Op::AreaSky) && rc == 3) return "scene_unavailable";
+ if (method.op == Op::RequestAnimation && rc == 2) return "unplayed";
+ if (method.op == Op::PlayAnimation && rc == 2) return "Alloy rejected '" + text[0] + "'";
+ if ((method.op == Op::PickSegment || method.op == Op::MapToScreen) && rc == 2) return "view_pending";
+ if (method.op == Op::MapToScreen && rc == 3) return "not_projected";
+ if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
+ if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
  if (method.op == Op::Draw && rc == 2) return "textures_pending";
+ if (method.op == Op::Draw && rc == 3) return "window_pending";
  auto message = output(client.last_error);
  return message.empty() ? "Alloy call failed " + std::to_string(rc) : message;
 }
@@ -677,6 +1076,9 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  LOAD(copy_variant, "variant_new_copy");
  LOAD(destroy_variant, "variant_destroy");
  LOAD(variant_call, "variant_call");
+ LOAD(booleanize, "variant_booleanize");
+ LOAD(get_indexed, "variant_get_indexed");
+ LOAD(set_indexed, "variant_set_indexed");
  LOAD(byte_at, "packed_byte_array_operator_index_const");
  LOAD(object_id, "variant_get_object_instance_id");
  LOAD(object_from_id, "object_get_instance_from_id");
@@ -697,9 +1099,12 @@ extern "C" __declspec(dllexport) GDExtensionBool nwn_alloy_init(
  as_double = to_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
  as_string = to_type(GDEXTENSION_VARIANT_TYPE_STRING);
  as_bytes = to_type(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY);
+ as_vector3 = to_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
  from_string = from_type(GDEXTENSION_VARIANT_TYPE_STRING);
  from_int = from_type(GDEXTENSION_VARIANT_TYPE_INT);
- if (!as_int || !as_double || !as_string || !as_bytes || !from_string || !from_int) return false;
+ from_double = from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
+ from_vector3 = from_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
+ if (!as_int || !as_double || !as_string || !as_bytes || !as_vector3 || !from_string || !from_int || !from_double || !from_vector3) return false;
  init->minimum_initialization_level = GDEXTENSION_INITIALIZATION_SCENE;
  init->userdata = nullptr;
  init->initialize = initialize;

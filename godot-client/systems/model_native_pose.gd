@@ -121,7 +121,8 @@ func configure(data: Dictionary, source: Dictionary, rig_nodes: Array, manual: D
 		var materials: Array = []
 		if original.type == "trimesh":
 			for child in object.get_children():
-				if child is MeshInstance3D:
+				# A physical pick anchor in an Alloy rig has no Godot draw surfaces.
+				if child is MeshInstance3D and child.mesh != null:
 					# A geometry-wide override wins over surface overrides. Animate
 					# a private copy of the binding that is actually drawn; leaving
 					# the shared pool override in place hides all controller changes.

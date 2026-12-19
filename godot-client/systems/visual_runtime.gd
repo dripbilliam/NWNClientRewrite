@@ -244,7 +244,8 @@ func place_models() -> void:
 
 func attach_models() -> void:
 	var view: Variant = _view(int(state.target54))
-	if view == null or _anchor(view, "root") == null:
+	if view == null: return
+	if not definition.get("alloy_view_programs", {}).has(current_program()) and _anchor(view, "root") == null:
 		return
 	if _ordinary_phase_host_read and not state.attached114:
 		manager.phase_admissions.erase(_target_id)
@@ -307,6 +308,10 @@ func _query(id: int, kind: String, column: String, fallback: Variant = 0) -> Var
 
 func _load_program(_effect: Dictionary, id: int) -> int:
 	var type := _type(id)
+	if definition.get("alloy_view_programs", {}).has(id):
+		# The program has no Godot procedural model. The physical owner
+		# is admitted after its target by the native scene publisher.
+		return 1
 	if type in [4, 7, 12]:
 		var resource: Variant = _program(id).get("resource")
 		state.proceduralB8 = _new_model(str(resource)) if resource != null else null
@@ -426,7 +431,11 @@ func update_bound_alpha(step: int) -> void:
 	result.commands = [{"kind":"set_alpha", "scope":255, "alpha_word":current.alpha_word}]
 	_alpha_apply(result, AlphaPublication.UPDATE)
 
+func _release_view_light() -> void:
+	if definition.has("alloy_view_programs"): manager.alloy_view_lights.erase(effect_id)
+
 func _clear_program(_effect: Dictionary) -> void:
+	_release_view_light()
 	beam_signature.clear()
 	if is_instance_valid(state.proceduralB8):
 		_unparent(state.proceduralB8)
@@ -442,11 +451,18 @@ func _play(model, name: String, speed: float, flags: int, time: float) -> int:
 		_diagnose("visual.single-clip-profile", "original stacked runs/blend weights still pending")
 	return 1 if result else 0
 
+func type4_head(view: Dictionary) -> String:
+	return "headconjure" if view.type == 5 else (view.prefix + "_head_hit" if view.type == 9 else (view.prefix + "hhit" if view.type == 10 else ""))
+
+func type4_offset(view: Dictionary) -> Vector2:
+	return Vector2(0.75, 0.5) if view.type == 5 else Vector2(0.375, 0.25)
+
 func _attach_type4(view: Dictionary) -> void:
 	var model = state.proceduralB8
 	if not is_instance_valid(model):
 		return
-	var name: String = "headconjure" if view.type == 5 else (view.prefix + "_head_hit" if view.type == 9 else (view.prefix + "hhit" if view.type == 10 else ""))
+	var name := type4_head(view)
+	var offset := type4_offset(view)
 	var position := [0.0, 0.0, 0.0]
 	var quaternion := [1.0, 0.0, 0.0, 0.0]
 	if name != "":
@@ -454,8 +470,8 @@ func _attach_type4(view: Dictionary) -> void:
 		if node != null:
 			position = [node.position.x, -node.position.z, node.position.y]
 			quaternion = [node.quaternion.w, node.quaternion.x, -node.quaternion.z, node.quaternion.y]
-		position[1] = Phases.f32(Phases.f32(position[1]) + (0.75 if view.type == 5 else 0.375))
-		position[2] = Phases.f32(Phases.f32(position[2]) + (0.5 if view.type == 5 else 0.25))
+		position[1] = Phases.f32(Phases.f32(position[1]) + offset.x)
+		position[2] = Phases.f32(Phases.f32(position[2]) + offset.y)
 	model.set_part_local_pose("root", position, quaternion)
 	_attach(model, view, _slot_anchor(view, 0), 0)
 
@@ -463,7 +479,9 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 	if not state.updateProgramD8:
 		return
 	var type := _type(id)
-	if type == 4 and is_instance_valid(state.proceduralB8):
+	var view_light: bool = definition.get("alloy_view_programs", {}).has(id)
+	if not view_light: _release_view_light()
+	if type == 4 and (view_light or is_instance_valid(state.proceduralB8)):
 		var view: Variant = _view(int(state.target54))
 		if view == null:
 			return
@@ -472,6 +490,10 @@ func _start_program(_effect: Dictionary, id: int) -> void:
 		state.field110 = int(_query(id, "integer", "param5"))
 		state.scope10c = int(_query(id, "integer", "param4")) & 255
 		state.shadow108 = 1 if int(_query(id, "integer", "param3")) != 0 else 0
+		if view_light:
+			_release_view_light()
+			manager.alloy_view_lights[effect_id] = self
+			return
 		_attach_type4(view)
 		_play(state.proceduralB8, str(_query(id, "string", "param1", "")), float(_query(id, "float", "param2")), 3, 0)
 		if int(_query(id, "integer", "param6")):
@@ -512,6 +534,7 @@ func _stop_program(_effect: Dictionary, id: int) -> void:
 	if _type(id) == 7:
 		Beam.stop(state,_beam_providers());beam_signature.clear()
 	elif _type(id) == 4:
+		_release_view_light()
 		_unparent(state.proceduralB8)
 		_unscene(state.proceduralB8)
 	elif _type(id) == 5:
@@ -565,6 +588,7 @@ func close() -> void:
 	if closed:
 		return
 	closed = true
+	_release_view_light()
 	_clear_geometry_anchors()
 	if clock != null:
 		clock.close()

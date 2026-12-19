@@ -42,7 +42,7 @@ internal sealed partial class LiveArea : IDisposable
         try
         {
             SceneDb.SceneIsWorld[Scene.Index] = true;
-            TileBuild.InitGrid(Scene, width, height, 0, TileBuild.TileSize);
+            TileBuild.InitGrid(Scene, width, height, TileBuild.EngineRing, TileBuild.TileSize);
             TileBuild.SetTileset(step);
 
             _cameraObject = SceneDb.Objects.Alloc();
@@ -66,13 +66,24 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
-    internal void Tile(int index, string resref, int elevation, int orientation, Vector3 first, Vector3 second)
+    // Placement texture overrides are owned and released by CX. The original
+    // placeholder name stays constant across changes and an empty row clears it.
+    internal static void ApplyTileTexture(DbId scene, Vector3 pos, string texture)
+    {
+        if (TileBuild.At(scene, pos) < 0)
+            throw new InvalidDataException("Tile texture targets an unplaced cell.");
+        TileBuild.ReplaceTileTexture(scene, pos, texture, TileBuild.ReplaceSlot);
+    }
+
+    internal void Tile(int index, string resref, int elevation, int orientation, Vector3 first, Vector3 second,
+                       string replacement, int loop1, int loop2, int loop3)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)index >= (uint)_cells || (uint)orientation > 3)
             throw new InvalidDataException($"Invalid tile index {index} or orientation {orientation}.");
-        if (!float.IsFinite(first.LengthSquared()) || !float.IsFinite(second.LengthSquared()))
-            throw new InvalidDataException($"Invalid palette for tile {index}.");
+        CheckTilePalette(index, first, second);
+        if ((uint)loop1 > 255 || (uint)loop2 > 255 || (uint)loop3 > 255)
+            throw new InvalidDataException($"Invalid animation loop byte for tile {index}.");
         int x = index % _width, y = index / _width;
         if (TileBuild.At(Scene, x, y) >= 0)
             throw new InvalidDataException($"Duplicate tile {index} in area generation {Generation}.");
@@ -80,30 +91,44 @@ internal sealed partial class LiveArea : IDisposable
         Vector3 pos = TileBuild.CellPos(x, y, elevation);
         if (!float.IsFinite(pos.Z)) throw new InvalidDataException($"Invalid elevation for tile {index}.");
         var model = AcquireModel(resref);
-        int tile;
         try
         {
-            // TileBuild owns a reference for each placed tile, including
-            // separate walkmeshes. This lookup owns only the call to Place.
-            tile = TileBuild.Place(Scene, model, pos, orientation, 0);
-            if (tile >= 0 && TileBuild.Plan(model).AabbNodes == 0 &&
+            int tile = PlaceTile(index, model, pos, orientation);
+            if (TileBuild.Plan(model).AabbNodes == 0 &&
                 ModelCache.FindModel(model.Name + ModelFeed.WokSuffix) == null && _resources.HasWalkmesh(model.Name))
                 throw new InvalidDataException($"Alloy refused the active walkmesh for {model.Name}.");
+            TileBuild.SetTileLights(Scene, pos, first, second);
+            ApplyTileTexture(Scene, pos, replacement);
+            StartTileLoops(tile, loop1, loop2, loop3);
+            if (Count + 1 == _cells)
+            {
+                // Seal once all cells have a verified resident draw.
+                DbAnim.Settle();
+                DbFeed.FoldFrame();
+                MeshArena.Pump();
+                VerifyTerrain();
+                GrassField.HostSeal(Scene);
+                Ready = true;
+            }
+            ++Count;
+        }
+        catch
+        {
+            RemovePlacement(index, pos);
+            throw;
         }
         finally { ModelCache.Release(model); }
-        if (tile < 0 || TileBuild.At(Scene, x, y) != tile || !SceneDb.Objects.Valid(SceneDb.TileObj[tile]))
-            throw new InvalidOperationException($"Alloy failed to place tile {index} ({resref}).");
-        TileBuild.SetTileLights(Scene, pos, first, second);
-        if (++Count != _cells) return;
+    }
 
-        // Finish the same production fold as a published view, including tile seam
-        // stitching. The first draw can now use the real resident arena ranges.
-        DbAnim.Settle();
-        DbFeed.FoldFrame();
-        MeshArena.Pump();
-        VerifyTerrain();
-        GrassField.HostSeal(Scene);
-        Ready = true;
+    internal void DeleteTile(int index)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)index >= (uint)_cells) throw new ArgumentOutOfRangeException(nameof(index));
+        int x = index % _width, y = index / _width;
+        if (TileBuild.At(Scene, x, y) < 0) return;
+        RemovePlacement(index, TileBuild.CellPos(x, y, 0));
+        Count--;
+        Ready = false;
     }
 
     // One CX reference for the new placement. CX resolves, links and retains
@@ -156,7 +181,16 @@ internal sealed partial class LiveArea : IDisposable
         }
     }
 
+    internal void PreparePresentation(uint controlled, float delta)
+    {
+        RequireCompleteActors();
+        ControlledId = controlled;
+        HostGlow.Advance(delta);
+    }
+
     private bool _cameraReady;
+    internal bool HasSubmittedCamera => _cameraReady;
+    internal bool CameraPresented { get; set; }
 
     internal void SetCamera(Vector3 eye, Quaternion orientation, float fovy)
     {
@@ -164,6 +198,7 @@ internal sealed partial class LiveArea : IDisposable
         if (!float.IsFinite(eye.LengthSquared()) || !float.IsFinite(orientation.LengthSquared()) ||
             MathF.Abs(orientation.LengthSquared() - 1f) > .001f || !(fovy > 0f && fovy < 180f))
             throw new ArgumentException("Invalid world camera pose or field of view.");
+        CameraPresented = false;
         DbCamera.SetPosition(Camera, eye);
         DbCamera.SetOrientation(Camera, orientation);
         DbCamera.SetViewAngle(Camera, fovy);
@@ -175,8 +210,7 @@ internal sealed partial class LiveArea : IDisposable
     {
         if (!_cameraReady) throw new InvalidOperationException("Missing camera for this Alloy frame.");
         _cameraReady = false;
-        SceneDb.CamFollow[Camera.Index] = _actors.TryGetValue(ControlledId, out var body) && body.Posed
-            ? body.Root : default;
+        FollowCameraTarget(ControlledId);
         AlloyRenderer.HostCamera(Camera, nowMs, _areaFlags, wind);
     }
 
@@ -188,8 +222,12 @@ internal sealed partial class LiveArea : IDisposable
         GrassField.HostEnd(Scene);
         AlloyRenderer.ReleaseHostCamera();
         if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
-        ClearActors();
+        ClearViewLights();
+        try { ClearActors(); }
+        finally { EndPoses(); }
         ClearLights();
+        RetireAreaFlames();
+        ClearSkyModels();
         ClearAreaLights();
         ClearProps();
         if (SceneDb.Objects.Valid(_cameraObject))
@@ -198,12 +236,15 @@ internal sealed partial class LiveArea : IDisposable
             if (Camera.IsNull) SceneDb.Objects.Free(_cameraObject);
         }
         DbCamera.Destroy(Camera);
+        if (SceneDb.Scenes.Valid(Scene)) TileBuild.SceneRevoke(Scene);
+        foreach (var children in _tileReferences.Values)
+            foreach (var child in children) ModelCache.Release(child);
+        _tileReferences.Clear();
         if (SceneDb.Scenes.Valid(Scene))
         {
-            TileBuild.SceneRevoke(Scene);
             if (SceneDb.SceneObjects[Scene.Index] is { Count: 0 })
                 SceneDb.SceneObjects[Scene.Index] = null;
-            DbScene.Destroy(Scene);
+            DestroyScene();
         }
         DbAnim.Settle();
         DbFeed.FoldFrame();

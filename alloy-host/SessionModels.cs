@@ -12,6 +12,7 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
     internal int ModelReads => Volatile.Read(ref _models);
     internal int WalkmeshReads => Volatile.Read(ref _walkmeshes);
     private int _modelParses;
+    internal Action<ModelDef>? ObserveParsedModel { get; init; }
 
     internal void InstallModels()
     {
@@ -96,6 +97,7 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
         if (bytes == null) { why = error; return null; }
         Interlocked.Increment(ref _modelParses);
         var result = MdlParser.Parse(bytes, location.Name, out why);
+        if (result is { Refusals: 0 }) ObserveParsedModel?.Invoke(result);
         if (result is not { Refusals: > 0 }) return result;
         why = $"Incomplete {location.Name}. {result.RefusalNote}";
         return null;
@@ -112,6 +114,14 @@ internal sealed unsafe partial class SessionCatalog : IModelSource
         }
         why = $"Stale catalog binding for {location.Name}:{location.Type}.";
         return false;
+    }
+
+    // CX distinguishes an absent model from a catalog winner it could not parse.
+    internal bool HasModel(string name)
+    {
+        long stamp = Locate(name, 2002);
+        if (stamp < 0) throw new InvalidDataException($"Could not check the model for {name}.");
+        return stamp > 0;
     }
 
     // Missing walkmeshes are optional. Reject a present but unreadable winner.

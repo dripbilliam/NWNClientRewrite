@@ -15,6 +15,7 @@ import {decodeGffText} from './gff_text.js';
 import {satisfiesNativeBuild} from './network_build.js';
 import {readClientArea} from './network_area.js';
 import {readAreaWeather} from './network_area_weather.js';
+import {readAreaStaticLighting} from './network_area_static_lighting.js';
 import {readAreaWind} from './network_area_wind.js';
 import {readPlayerList} from './network_players.js';
 import {readObjectUpdates} from './network_object_updates.js';
@@ -201,6 +202,13 @@ export function decodeServerGameMessage(bytes,{clientBuild=null,serverBuild=null
  const moduleMessage=major===3&&minor===1;
  const resourceMessage=major===1&&minor===3;
  const areaMessage=major===4&&minor===1;
+ if(major===4&&minor===5){
+  const errors=[],r=serverMessageReader(errors,onDebugAssert);
+  if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native static lighting streams');
+  const value=readAreaStaticLighting(r);
+  if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native static lighting fields');
+  return {...value,major,minor};
+ }
  if(major===4&&minor===4){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native weather streams');const value=readAreaWeather(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native weather fields');return{...value,major,minor};}
  if(major===4&&minor===13){const errors=[],r=serverMessageReader(errors,onDebugAssert);if(!r.setReadMessage(body,body.length,0xffffffff,1))throw Error('Invalid native wind streams');const value=readAreaWind(r);if(r.messageReadOverflow()||r.messageReadUnderflow()||errors.length)throw Error('Invalid native wind fields');return{...value,major,minor};}
  if(major===4&&(minor===16||minor===19)){

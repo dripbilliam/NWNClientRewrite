@@ -29,6 +29,11 @@ func set_visual(type: int, percent: float) -> void:
 	samples += 1
 
 func advance(milliseconds: int, fade_times: Dictionary) -> void:
+	advance_requests(milliseconds, fade_times, set_visual)
+
+# Area update 1407e8f21 supplies the raw percentage before the selected
+# receiver clamps it, changes the current emitter row or allocates models.
+func advance_requests(milliseconds: int, fade_times: Dictionary, submit: Callable) -> void:
 	if remaining == 0: return
 	if milliseconds < remaining:
 		var duration := int(fade_times.get(str(current),6000))
@@ -37,11 +42,11 @@ func advance(milliseconds: int, fade_times: Dictionary) -> void:
 		# unsigned wrapping, including unusual custom FadeTime values.
 		var numerator := (duration-remaining)&0xffffffff if target != 0 else remaining
 		var ratio := F.f(F.f(float(numerator))/F.f(float(duration))) if duration != 0 else NAN if numerator == 0 else INF
-		set_visual(type,F.f(ratio*100.0))
+		submit.call(type,F.f(ratio*100.0))
 		remaining -= milliseconds
 	else:
 		remaining = 0
-		set_visual(target,100.0 if target != 0 else 0.0)
+		submit.call(target,100.0 if target != 0 else 0.0)
 
 func snapshot() -> Dictionary:
 	return {"current":current,"target":target,"remainingMs":remaining,"intensity":intensity,"clipFraction":F.f(intensity/100.0),"plannedInstances":instances,"created":created,"removed":removed,"samples":samples,"presentationPending":true}

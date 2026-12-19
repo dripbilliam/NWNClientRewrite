@@ -1100,8 +1100,10 @@ func update_floating() -> void:
 		var point:=Vector3(pose[0],pose[2]+2.4,-pose[1])
 		if is_instance_valid(world_registry) and world_registry.bounds.has(int(row.id)):
 			var bounds: AABB=world_registry.bounds[int(row.id)]; point.y=maxf(point.y,bounds.end.y+0.3)
-		row.label.visible=not world_camera.is_position_behind(point)
-		var screen:=world_camera.unproject_position(point); row.label.position=screen-Vector2(250,elapsed*14+(floating_rows.size()-index-1)*20); row.label.modulate.a=minf(1.0,(4.5-elapsed)*2)
+		var screen:=preload("res://systems/native_data/gui_projection.gd").world_point(world_camera,point,true)
+		row.label.visible=screen.is_finite()
+		if not row.label.visible:continue
+		row.label.position=screen-Vector2(250,elapsed*14+(floating_rows.size()-index-1)*20); row.label.modulate.a=minf(1.0,(4.5-elapsed)*2)
 func dialogue_change_queued() -> bool:
 	# The host may already have replaced the conversation while the UI
 	# is still presenting one queued message per frame.

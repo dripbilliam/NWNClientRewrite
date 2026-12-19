@@ -2,18 +2,74 @@ const {isDeepStrictEqual}=require('node:util');
 
 const MAX_RECEIPTS=128;
 const MAX_PENDING_ACTORS=1024;
-const MOTION_FIELDS=['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag','animationTime','animationSpeed'];
+const movementKeys=['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'];
+const MOTION_FIELDS=[...movementKeys,'animationTime','animationSpeed'];
 const counters=()=>({accepted:0,rejected:0,suppressed:0,marked:0});
 const validId=id=>Number.isSafeInteger(id)&&id>=0&&id<=0xffffffff;
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 
 class RawWorldMotion {
- constructor(){this.counts=counters();this.reset();}
+ constructor(){this.revision=0;this.counts=counters();this.reset();}
  reset(){this.scope=null;this.sent=new Map();}
  bind(connection,generation,areaId){
   if(this.scope?.connection===connection&&this.scope?.generation===generation&&this.scope?.areaId===areaId)return;
   this.scope={connection,generation,areaId};
   this.sent.clear();
+ }
+ records(world,connection,areaGeneration,creatureReentry,receipts,base,rawCombat){
+  const records=[];
+  const reentering=creatureReentry?new Set(creatureReentry.receipts.map(row=>row.objectId)):null;
+  const mirrored=receipts?new Map():null;
+  const createdActors=mirrored?new Set():null;
+  if(mirrored)this.bind(connection,areaGeneration,world.areaId);
+  // The registry now contains the final disclosure of this transaction.
+  // Motion preceding its last delete belongs to an earlier occupant.
+  const events=world.presentationChanges;
+  let lastDelete;
+  for(let i=0;i<events.length;i++){
+   if(events[i].action==='delete')(lastDelete??=new Map()).set(events[i].id,i);
+  }
+  for(let i=0;i<events.length;i++){
+   const event=events[i];
+   if(event.action!=='movement'||i<(lastDelete?.get(event.id)??-1))continue;
+   const object=world.registry.get(event.id);
+   if(!object||object.objectType!==5||object.areaId!==world.areaId||object.replicationRemoved)continue;
+   // send encodes this DTO synchronously. Borrow already-owned values for
+   // the wire instead of cloning the same movement fields a second time.
+   const initial={};
+   let changes=event.changes;
+   const retainedPosition=world.retainedPositionMark(event);
+   if(mirrored&&event.created){createdActors.add(event.id);mirrored.delete(event.id);}
+   const eventSource=mirrored?world.rawMovementSource(event):null;
+   if(eventSource){
+    changes={...changes};
+    for(const key of ['animationTime','animationSpeed'])if(eventSource[key]!==undefined)changes[key]=eventSource[key];
+   }
+   const keys=event.retainedPositionOnly?[]:eventSource?MOTION_FIELDS:movementKeys;
+   for(const key of keys){
+    const value=object.replicated[key];
+    if(value!==undefined&&(!eventSource||!Object.hasOwn(changes,key)||!Object.is(eventSource[key],value)))initial[key]=value;
+   }
+   // A movement can precede its snapshot even with receipts disabled.
+   const record={id:event.id,revision:++this.revision,clientKnownLifetime:world.entityDisclosures.token(object),
+    created:Boolean(event.created),changes,initial};
+   if(reentering?.has(event.id))record.reentrySerial=creatureReentry.serial;
+   if(retainedPosition)record.retainedPosition={...retainedPosition,nativeLifetime:rawCombat.identity(object)};
+   if(eventSource){
+    record.sparseInitial=true;
+    mirrored.set(event.id,{record,object});
+   }
+   records.push(record);
+  }
+  if(mirrored)for(const {record,object} of mirrored.values()){
+   // A row cannot attest an unknown or still-initializing canonical actor.
+   // The receiver additionally validates installed identity before receipt.
+   if(createdActors.has(record.id)||base?.generation!==areaGeneration||!base.records.has(record.id))continue;
+   if(record.clientKnownLifetime===null)continue;
+   record.rawMotionMirror=true;
+   this.remember(record,object);
+  }
+  return records;
  }
  remember(record,object){
   const lifetime=record.clientKnownLifetime,revision=record.revision;

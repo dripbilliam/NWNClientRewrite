@@ -20,7 +20,9 @@ const FootstepStock := "--stock-footstep-scene-bsp"
 const FOOTSTEP_TILE := 0
 const FOOTSTEP_STATIC := 1
 const FOOTSTEP_EDGE := 2
-var _footstep_scene_enabled := OS.get_cmdline_user_args().has(FootstepStock)
+var _footstep_scene_requested := OS.get_cmdline_user_args().has(FootstepStock)
+var _footstep_scene_enabled: bool:
+	get: return _footstep_scene_requested and not get_meta(&"alloy_world_output", false)
 var _footstep_static_order: Dictionary
 var _footstep_static_order_available := false
 var _footstep_edge_count := -1

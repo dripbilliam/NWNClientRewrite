@@ -1,6 +1,6 @@
 extends Node3D
 signal equipment_colour_changed(slot: int,scope: int,rgb: Variant)
-const MODEL_PLAN_META := &"native_creature_model_plan"
+const MODEL_RESREF_META := &"native_model_resref"
 const ColourScopes=preload("res://systems/native_data/model_colour_scopes.gd")
 const StockGobShadow=preload("res://systems/native_render/native_stock_gob_shadow_source.gd")
 const StockAppendTree=preload("res://systems/native_render/native_stock_append_model_tree.gd")
@@ -40,6 +40,9 @@ var source_dependencies: Array=[]
 var registry: Dictionary={"meshes_by_name":{}}
 var retired:=false
 var use_skeleton:=false
+# The world object stream marks CX-owned models before installation.
+# Keep the authored Part as an anchor, without creating another child model.
+var alloy_object_references := false
 var reference_graphs: Array=[]
 var emitter_listeners: Array=[]
 var _install_activating:=false
@@ -63,81 +66,44 @@ var _visual_scale_source: Dictionary={}
 var _visual_scale_curve: Dictionary={}
 var _visual_base_scale:=Vector3.ONE
 var _visual_scale:=1.0
-
-# Called only after this lifetime passes the session's disclosure gate.
-# The appearance owner already selected the model, bitmap and master rows.
-func admit_alloy(generation: int, id: int) -> String:
-	var plan: Array = get_meta(MODEL_PLAN_META, [])
-	if id != object_id or retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
-	if not plan[0].has("plt_rows"): return "Missing root palette rows for " + str(id)
-	_published_position = Vector3.INF
-	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor", generation, id)
-	if not error.is_empty(): return error
-	for piece: Dictionary in plan:
-		error = ClassDB.class_call_static(&"NwnAlloy", &"piece", generation, id,
-			piece.model, piece.anchor, float(piece.get("scale", 1.0)), int(piece.follow),
-			piece.bitmap, int(piece.is_plt), str(piece.get("reflectionMap", "")))
-		if not error.is_empty(): return error
-		if piece.has("itemPalette"):
-			error = ClassDB.class_call_static(&"NwnAlloy", &"item_palette", generation, id, piece.itemPalette)
-			if not error.is_empty(): return error
-		if not piece.has("plt_rows"): continue
-		var rows: Array = piece.plt_rows
-		if rows.size() != 10: return "Expected ten master palette rows for " + str(piece.model)
-		error = ClassDB.class_call_static(&"NwnAlloy", &"dye", generation, id,
-			rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6], rows[7], rows[8], rows[9])
-		if not error.is_empty(): return error
-	return ""
-
-var _published_position := Vector3.INF
-var _published_facing := Vector3.INF
-var _published_scale := -1.0
-var _published_opacity := -1.0
-
-func publish_alloy_pose(generation: int, movement: Dictionary) -> String:
-	# The motion owner already holds NWN world coordinates. Never round-trip
-	# them through the Godot scene transform.
-	var point: Vector3 = movement.render
-	var facing: Vector3 = movement.orientation
-	var opacity := renderer_disclosure_opacity()
-	if point == _published_position and facing == _published_facing and _visual_scale == _published_scale and opacity == _published_opacity:
-		return ""
-	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor_pose", generation, object_id,
-		point.x, point.y, point.z, -atan2(facing.x, facing.y), _visual_scale, opacity)
-	if error.is_empty():
-		_published_position = point
-		_published_facing = facing
-		_published_scale = _visual_scale
-		_published_opacity = opacity
-	return error
+# The gameplay owner schedules one publication for any number of updates.
+# Only the native scene retains and compares the last submitted transform.
+var alloy_pose_pending := false
 
 func renderer_visual_scale() -> float:
 	return _visual_scale
 
-func sync_creature_visual_scale(input: Variant,world_timer: Variant=null) -> void:
+func sync_creature_visual_scale(input: Variant,world_timer: Variant=null, timer_query: Callable=Callable()) -> void:
+	var source := _visual_scale_source
 	if is_same(input,_visual_scale_input):
 		if _visual_scale_curve.is_empty() or int(_visual_scale_curve.kind)==0:return
 	else:
-		_visual_scale_input=input
 		var root: Variant=null
 		if input is Dictionary:
 			root=input.get("legacy")
 			if root==null:
 				for entry in input.get("entries",[]):
 					if int(entry.key)==0:root=entry.value;break
-		var source: Dictionary={}
+		source = {}
 		if root is Dictionary and not root.get("identity",false):
 			var channels: Array=root.get("channels",[])
 			if not channels.is_empty() and channels[0] is Dictionary:source=channels[0]
-		if source!=_visual_scale_source:
-			_visual_scale_source=source
-			_visual_scale_curve=VisualCurve.copy_channel(source,0,world_timer) if not source.is_empty() else {}
+	# A world-time curve needs its owning calendar both at admission and on
+	# every sample. Do not consume a new input during an area transition.
+	if timer_query.is_valid() and int(source.get("type",0)) == 1 and int(source.get("duration",0)) != 0:
+		world_timer = timer_query.call()
+		if world_timer == null: return
+	_visual_scale_input = input
+	if source!=_visual_scale_source:
+		_visual_scale_source=source
+		_visual_scale_curve=VisualCurve.copy_channel(source,0,world_timer) if not source.is_empty() else {}
 	var value:=1.0 if _visual_scale_curve.is_empty() else VisualCurve.sample(_visual_scale_curve,world_timer)
 	if not is_finite(value) or value==_visual_scale:return
 	# Scope zero adjusts the rendered model and its children. The published
 	# movement position and the authored scales inside the rig stay intact.
 	if _visual_scale==1.0:_visual_base_scale=scale
 	_visual_scale=value
+	alloy_pose_pending = true
 	scale=_visual_base_scale*value
 	if not use_skeleton and is_instance_valid(rigs) and rigs.entities.has(object_id):
 		rigs.entities[object_id]["wearer_visual_scale"]=value
@@ -174,12 +140,12 @@ static func _earlier_body_anchor(admitted: Array, anchor: String) -> Array[int]:
 				return [model_index, part_index]
 	return []
 
-func admitted_pieces(pieces: Array) -> Array:
+func admitted_pieces(pieces: Array, models: Array = []) -> Array:
 	# The unbundled model inputs follow exactly the same attachment decisions
 	# as the actor. Preserve order, including repeated models on distinct parts.
-	var original_plan: Array = get_meta(MODEL_PLAN_META, [])
 	var kept: Array = []
 	var accepted: Array=[]; var anchors: Dictionary={}
+	var right_primary := -1
 	for index in pieces.size():
 		var piece: Dictionary=pieces[index]
 		if index==0:
@@ -191,6 +157,8 @@ func admitted_pieces(pieces: Array) -> Array:
 			# the creature. Do not fabricate a hand or draw the item at the origin.
 			unattached_equipment.append({"model":piece.get("bundle",{}).get("value",{}).get("name",""),"anchor":anchor,"reason":"Original equipment attachment has no matching physical part"})
 			continue
+		var parent_model := -1 if index == 0 else 0
+		var parent_part := -1
 		if index > 0 and piece.get("optional_appearance_anchor", false) and not anchor.is_empty() and not anchors.has(anchor):
 			var source := _earlier_body_anchor(accepted, anchor)
 			if source.is_empty():
@@ -198,19 +166,43 @@ func admitted_pieces(pieces: Array) -> Array:
 				unattached_appearance.append({"model":bundle.get("resource_name", bundle.get("value", {}).get("name","")),
 					"anchor":anchor, "reason":"Optional appearance attachment has no matching physical part"})
 				continue
+			parent_model = source[0]
+			parent_part = source[1]
+		# Select the physical owner once for the rig and CX. A bow's other
+		# components attach to the primary model's root, away from the hand.
+		if StockAppendTree.dropped_compound_secondary(piece):
+			parent_part = 0
+		elif int(piece.get("equipmentSlot", 0)) == 16:
+			if right_primary < 0:
+				right_primary = accepted.size()
+			elif piece.get("nativeVisualScope") in [254,253] and StockAppendTree.bow_attachment(piece) \
+					and accepted[right_primary].get("nativeVisualScope") == 255 and StockAppendTree.bow_attachment(accepted[right_primary]):
+				parent_model = right_primary
+				parent_part = 0
+		if parent_part >= 0:
 			piece = piece.duplicate()
-			piece.earlier_body_anchor = source
+			piece.anchor_part = [parent_model, parent_part]
 		accepted.append(piece)
-		if not original_plan.is_empty(): kept.append(original_plan[index])
-	if kept.size() != original_plan.size(): set_meta(MODEL_PLAN_META, kept)
+		if not models.is_empty():
+			var input: Dictionary = models[index]
+			input.parent_model = parent_model
+			if parent_part == 0: input.anchor = "root"
+			kept.append(input)
+	# Keep the exact producer array in the stream. Only the admitted rows
+	# survive. A gameplay bundle never enters the native model list.
+	if kept.size() != models.size(): models.assign(kept)
 	return accepted
 # Check the original order before attachment filtering or creating any rig nodes.
-# An Alloy plan and its actor bundles must have the same material owner, including
-# on cache hits. Ordinary previews and Godot actors have no native plan.
-func _validate_actor_materials(pieces: Array) -> bool:
-	var plan: Array = get_meta(MODEL_PLAN_META, [])
-	var native := not plan.is_empty()
-	if native and plan.size() != pieces.size():
+# A CX creature has a model plan. A door or animated placeable has a single
+# appearance-table resref. Neither can borrow a cached Godot material bundle.
+func _validate_actor_materials(pieces: Array, plan: Array) -> bool:
+	var native := not plan.is_empty() or alloy_object_references
+	if alloy_object_references and plan.is_empty():
+		var placement: Variant = get_meta(MODEL_RESREF_META, "")
+		if not placement is String or placement.is_empty() or pieces.size() != 1:
+			failure = "Missing Alloy model placement for animated object"
+			return false
+	elif not plan.is_empty() and (plan.size() != pieces.size() or has_meta(MODEL_RESREF_META)):
 		failure = "Alloy actor model plan does not match the prepared pieces"
 		return false
 	for piece: Dictionary in pieces:
@@ -220,19 +212,19 @@ func _validate_actor_materials(pieces: Array) -> bool:
 			failure = "Actor material owner does not match the Alloy model plan"
 			return false
 		if native and (bundle.has("textures") or bundle.has("enhanced_material_textures") or bundle.has("emitter_textures")
-				or bundle.has("_raster_upload_sidecar") or bundle.has("_initial_creature_environment_images")):
+				or bundle.has("native_draw_cache") or bundle.has("_raster_upload_sidecar") or bundle.has("_initial_creature_environment_images")):
 			failure = "Alloy actor bundle contains Godot texture data"
 			return false
 	return true
 
-func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
+func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={},native_models: Array=[]) -> bool:
 	if rigs!=null or retired or pieces.is_empty(): failure="Native actor owner is unavailable/already used"; return false
-	if not _validate_actor_materials(pieces): return false
+	if not _validate_actor_materials(pieces, native_models): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
 	set_meta("native_light_source",true)
 	var began:=Timing.begin()
 	object_id=id
-	pieces=admitted_pieces(pieces)
+	pieces=admitted_pieces(pieces, native_models)
 	renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var nodes: Array=[]; var models: Array=[]; var assets: Array=[]; var bindings: Array=[]; var anchors: Dictionary={}; var lights: Array=[]; var attachments: Array=[]; var emitters: Array=[]; var references: Array=[]
 	var provenance: Array=[]
@@ -251,13 +243,12 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		if model_index == 0: primary_resource_name = str(bundle.get("resource_name", model.name))
 		var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 		if model_index>0:
-			if anchor_name.is_empty(): parent=0
-			elif piece.has("earlier_body_anchor"):
-				var source: Array = piece.earlier_body_anchor
+			if piece.has("anchor_part"):
+				var source: Array = piece.anchor_part
 				parent = int(models[source[0]].parts[source[1]])
+			elif anchor_name.is_empty(): parent=0
 			elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 			else: parent=int(anchors[anchor_name])
-		parent=_compound_component_anchor(piece,pieces,models,parent)
 		var root_index:=nodes.size(); var scale_value:=float(piece.get("scale",1.0))
 		var physical_parent:=parent if parent>0 else int(models[0].parts[0]) if model_index>0 else -1
 		if str(piece.get("attachment",""))=="pq":
@@ -275,9 +266,9 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			if not impact_lookup.has(str(row.name).to_lower()): impact_lookup[str(row.name).to_lower()]=target
 			nodes.append({"name":row.name,"parent":root_index if original_parent<0 else parts[original_parent],"position":rest.position,"quaternion":rest.quaternion,"scale":rest.scale,"visible":true})
 			if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
-			if row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
-			if row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-			if row.has("emitter"):
+			if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
+			if not alloy_object_references and row.has("reference"): references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
+			if not bundle.get("alloy_actor_materials", false) and row.has("emitter"):
 				var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
 				if emitter_input.is_empty(): holder.free(); return false
 				emitters.append(emitter_input)
@@ -298,7 +289,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 	if not rigs.stats.failures.is_empty(): failure=str(rigs.stats.failures); holder.queue_free(); return false
 	for source_row in provenance:
 		var part: Node3D=rigs.node_at(id,int(source_row.node))
-		if is_instance_valid(part): part.set_meta("native_mesh_source",source_row.facts)
+		_publish_actor_source(part, source_row)
 	for row in lights:
 		var light:=PointLight.new(); light.set_meta("native_enhanced_light",shared_pool.native_lighting and not shared_pool.unshaded); light.configure(row.data); rigs.node_at(id,int(row.node)).add_child(light)
 	for row in references:
@@ -313,10 +304,11 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		emitter.origin_resource=str(pieces[int(row.model)].bundle.get("resource_name",piece_model.name))
 		# Source Gob owns the primary model, including held-part emitters.
 		emitter.source_model_flags=int(pieces[0].bundle.value.get("classification_flags",-1))
-		for child in piece_model.nodes.size():
-			if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
-				var reference=rigs.node_at(id,int(models[int(row.model)].parts[child])).get_node("native_reference")
-				emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference))))
+		if not alloy_object_references:
+			for child in piece_model.nodes.size():
+				if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
+					var reference=rigs.node_at(id,int(models[int(row.model)].parts[child])).get_node("native_reference")
+					emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference))))
 		emitter.source_path=NodePath("../"+str(target.get_path_to(source_root))); target.add_child(emitter)
 		# Original MdlNodeEmitter::InternalCreateInstance 1400622aa..2c7
 		# registers Detonate on this Gob only for Explosion emitters.
@@ -327,7 +319,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 			rigs.model_event.connect(listener); emitter_listeners.append(listener)
 	for model_index in pieces.size():
 		var original: Dictionary=pieces[model_index].bundle.value; var physical: Array=[]; var part_indices: Array=models[model_index].parts
-		if not original.nodes.any(func(row):return row.has("reference")): reference_graphs.append(null); continue
+		if alloy_object_references or not original.nodes.any(func(row):return row.has("reference")): reference_graphs.append(null); continue
 		for index in part_indices: physical.append(rigs.node_at(id,int(index)))
 		var owner_index:=int(nodes[int(part_indices[0])].parent); var graph:=ReferenceGraph.new()
 		if not graph.configure(rigs.node_at(id,owner_index),original.nodes,physical): failure=graph.failure; holder.queue_free(); return false
@@ -344,24 +336,15 @@ var _actor_install: Dictionary={}
 var installation_complete:=false
 var installation_steps:=0
 var installation_max_step_us:=0
-func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={}) -> bool:
+func begin_install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animation: int=0,animation_context: Dictionary={},native_models: Array=[]) -> bool:
 	if _install_activating:failure="Actor installation cannot restart during helper activation";return false
 	if rigs!=null or retired or pieces.is_empty() or not _actor_install.is_empty() or OS.get_thread_caller_id()!=OS.get_main_thread_id():failure="Native actor owner is unavailable/already used";return false
-	if not _validate_actor_materials(pieces): return false
+	if not _validate_actor_materials(pieces, native_models): return false
 	if actor_alpha_enabled:actor_alpha=ActorAlpha.new()
-	set_meta("native_light_source",true);object_id=id;pieces=admitted_pieces(pieces);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
+	set_meta("native_light_source",true);object_id=id;pieces=admitted_pieces(pieces, native_models);renderer_alpha_primary_models=ActorAlpha.primary_model_indices(pieces)
 	var holder:=Node3D.new();add_child(holder)
 	_actor_install={"pieces":pieces,"pool":shared_pool,"id":id,"maps":maps,"initial_animation":initial_animation,"animation_context":animation_context,"holder":holder,"phase":"model","model_index":0,"index":0,"nodes":[],"models":[],"assets":[],"bindings":[],"anchors":{},"lights":[],"attachments":[],"emitters":[],"references":[],"provenance":[],"current":{},"reference_models":{},"helper_lights":[],"helper_references":[],"helper_emitters":[],"helper_refs":{},"helper_listeners":[]}
 	return true
-func _compound_component_anchor(piece: Dictionary,pieces: Array,models: Array,anchor: int) -> int:
-	# Gob::FindPart resolves the literal "root" to the primary Part regardless of its authored name.
-	if StockAppendTree.dropped_compound_secondary(piece):return int(models[0].parts[0])
-	if not StockAppendTree.bow_attachment(piece) or piece.get("nativeVisualScope") not in [254,253]:return anchor
-	var slot_models: Array = equipment_models[16]
-	var primary := int(slot_models[0])
-	if primary>=models.size() or pieces[primary].get("nativeVisualScope")!=255 or not StockAppendTree.bow_attachment(pieces[primary]):return anchor
-	return int(models[primary].parts[0])
-
 func _install_model_begin(state: Dictionary) -> bool:
 	var pieces: Array=state.pieces
 	var nodes: Array=state.nodes
@@ -383,13 +366,12 @@ func _install_model_begin(state: Dictionary) -> bool:
 	if model_index == 0: primary_resource_name = str(bundle.get("resource_name", model.name))
 	var anchor_name:=str(piece.get("anchor","")).to_lower(); var parent:=-1
 	if model_index>0:
-		if anchor_name.is_empty(): parent=0
-		elif piece.has("earlier_body_anchor"):
-			var source: Array = piece.earlier_body_anchor
+		if piece.has("anchor_part"):
+			var source: Array = piece.anchor_part
 			parent = int(models[source[0]].parts[source[1]])
+		elif anchor_name.is_empty(): parent=0
 		elif not anchors.has(anchor_name): failure="Original actor attachment anchor is absent: "+anchor_name; holder.free(); return false
 		else: parent=int(anchors[anchor_name])
-	parent=_compound_component_anchor(piece,pieces,models,parent)
 	var root_index:=nodes.size(); var scale_value:=float(piece.get("scale",1.0))
 	var physical_parent:=parent if parent>0 else int(models[0].parts[0]) if model_index>0 else -1
 	if str(piece.get("attachment",""))=="pq":
@@ -424,9 +406,9 @@ func _install_model_part(state: Dictionary) -> bool:
 	if not impact_lookup.has(str(row.name).to_lower()): impact_lookup[str(row.name).to_lower()]=target
 	nodes.append({"name":row.name,"parent":root_index if original_parent<0 else parts[original_parent],"position":rest.position,"quaternion":rest.quaternion,"scale":rest.scale,"visible":true})
 	if model_index==0 and not anchors.has(str(row.name).to_lower()): anchors[str(row.name).to_lower()]=target
-	if row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
-	if row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
-	if row.has("emitter"):
+	if not bundle.get("alloy_actor_materials", false) and row.features.has("light") and not row.get("light",{}).is_empty(): lights.append({"node":target,"data":row.light})
+	if not alloy_object_references and row.has("reference"):state.reference_models[model_index]=true;references.append({"node":target,"data":row.reference,"origin":bundle.get("resource_name",model.name)})
+	if not bundle.get("alloy_actor_materials", false) and row.has("emitter"):
 		var emitter_input := _actor_emitter(shared_pool, bundle, row, target, root_index, index, model_index, converted)
 		if emitter_input.is_empty(): holder.free(); return false
 		emitters.append(emitter_input)
@@ -438,7 +420,6 @@ func _install_model_part(state: Dictionary) -> bool:
 func _actor_emitter(shared_pool, bundle: Dictionary, row: Dictionary, target: int, root_index: int, index: int, model_index: int, converted: Dictionary) -> Dictionary:
 	var input := {"node":target, "root":root_index, "part":index, "model":model_index, "properties":row.emitter, "asset":converted,
 		"texture":null, "texture_absent":false, "anisotropic_texture":false}
-	if bundle.get("alloy_actor_materials", false): return input
 	var texture_name := str(row.emitter.get("texture", "")).to_lower()
 	var emitter_bitmaps: Dictionary = bundle.get("emitter_textures", {})
 	var raster: Dictionary = emitter_bitmaps.get(texture_name, {})
@@ -466,23 +447,32 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 	if row.features.has("skin") and not row.has("skin"):
 		failure = "Original ASCII skin data requires native decoding: " + str(model.name)
 		return false
-	var geometry = shared_pool.geometry(bundle.sha256, index, data, use_skeleton and not row.has("skin"))
-	if geometry == null: failure = shared_pool.failure; return false
 	var native: bool = bundle.get("alloy_actor_materials", false)
+	if native and (use_skeleton or data.has("native_upload") or data.has("native_draw_buffers") or row.get("skin", {}).has("native_upload")):
+		failure = "Unexpected Godot draw or skin data on an Alloy rig"
+		return false
+	var geometry = shared_pool.hidden_geometry(bundle.sha256, index, data) if native else shared_pool.geometry(
+		bundle.sha256, index, data, use_skeleton and not row.has("skin"))
+	if geometry == null: failure = shared_pool.failure; return false
 	var mesh: MeshInstance3D = MeshInstance3D.new() if native else ShadowMesh.new()
 	mesh.name = "actor_mesh_" + str(object_id) + "_" + str(bindings.size())
-	mesh.mesh = geometry
 	mesh.visible = float(row.get("alpha", 1)) > 0
 	mesh.set_meta("native_source_part_index", index)
 	mesh.set_meta("native_source_model_index", model_index)
 	mesh.set_meta("native_mesh_source", source_facts)
 	var bind_keyhole := false
 	if native:
-		# EntityRegistry reads visible pick geometry attached to the animated rig.
-		# Keep the same visibility and transforms without a Godot draw or caster.
+		# Rig bindings and EntityRegistry keep a typed anchor, with only the
+		# shared CPU triangles. No draw surface, skeleton, material or caster.
 		mesh.layers = 0
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.set_meta("native_pick_geometry", geometry)
+		mesh.set_meta("native_pick_bounds", geometry.bounds)
+		if not source_facts.is_empty(): provenance.back().pick_geometry = geometry
 	else:
+		mesh.mesh = geometry
+		if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape", geometry.get_meta("native_pick_shape"))
+		mesh.set_meta("native_pick_geometry", geometry.get_meta("native_pick_geometry"))
 		var raster: Dictionary = {}
 		var texture_name := primary_raster_name(row)
 		if not texture_name.is_empty():
@@ -502,14 +492,14 @@ func _install_actor_mesh(shared_pool, piece: Dictionary, row: Dictionary, proven
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if data.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_stamp_flexible_mesh(mesh, data, parts)
 		bind_keyhole = keyhole and material is ShaderMaterial and material.get("stock_keyhole_terrain") == true
-	if geometry.has_meta("native_pick_shape"): mesh.set_meta("native_pick_shape", geometry.get_meta("native_pick_shape"))
-	mesh.set_meta("native_pick_geometry", geometry.get_meta("native_pick_geometry"))
 	holder.add_child(mesh)
 	meshes.append(mesh)
 	registry.meshes_by_name[str(mesh.name)] = mesh
 	if bind_keyhole: Keyhole.bind_terrain_part(mesh)
 	var binding := {"name":str(mesh.name), "objectId":object_id, "rigNode":target, "rigLocal":{"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}
-	if row.has("skin"): binding.skin = skin_source(row, model_index, index)
+	# Bind the physical Part for picking on both renderers. Only Godot
+	# consumes an expanded skin, bind palette and rendering skeleton.
+	if not native and row.has("skin"): binding.skin = skin_source(row, model_index, index)
 	bindings.append(binding)
 	return true
 
@@ -574,11 +564,18 @@ func _install_rigs_begin(state: Dictionary) -> bool:
 		rigs.set_meta("_nwn_rig_phase_owner", true)
 	add_child(rigs)
 	return rigs.begin_configure(registry,{id:self},{"rigs":{"version":1,"assets":assets,"entities":[source]},"meshes":bindings})
+func _publish_actor_source(part: Node3D, source_row: Dictionary) -> void:
+	if not is_instance_valid(part): return
+	part.set_meta("native_mesh_source", source_row.facts)
+	# Stock scene picks query the physical Part directly when there is no
+	# rendered surface. Share the exact geometry registered on its anchor.
+	if source_row.has("pick_geometry"): part.set_meta("native_pick_geometry", source_row.pick_geometry)
+
 func _install_helper_provenance(state: Dictionary) -> bool:
 	var id:=int(state.id)
 	var source_row: Dictionary=state.provenance[int(state.index)]
 	var part: Node3D=rigs.node_at(id,int(source_row.node))
-	if is_instance_valid(part): part.set_meta("native_mesh_source",source_row.facts)
+	_publish_actor_source(part, source_row)
 	return true
 func _install_helper_light(state: Dictionary) -> bool:
 	var shared_pool=state.pool
@@ -606,10 +603,11 @@ func _install_helper_emitter(state: Dictionary) -> bool:
 	emitter.origin_resource=str(pieces[int(row.model)].bundle.get("resource_name",piece_model.name))
 	# Source Gob owns the primary model, including held-part emitters.
 	emitter.source_model_flags=int(pieces[0].bundle.value.get("classification_flags",-1))
-	for child in piece_model.nodes.size():
-		if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
-			var reference_parent: Node3D=rigs.node_at(id,int(models[int(row.model)].parts[child]))
-			emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference_parent))+"/native_reference"))
+	if not alloy_object_references:
+		for child in piece_model.nodes.size():
+			if int(piece_model.nodes[child].parent)==int(row.part) and piece_model.nodes[child].has("reference"):
+				var reference_parent: Node3D=rigs.node_at(id,int(models[int(row.model)].parts[child]))
+				emitter.reference_paths.append(NodePath("../"+str(target.get_path_to(reference_parent))+"/native_reference"))
 	emitter.source_path=NodePath("../"+str(target.get_path_to(source_root))); state.helper_emitters.append({"target":target,"helper":emitter})
 	# Original MdlNodeEmitter::InternalCreateInstance 1400622aa..2c7
 	# registers Detonate on this Gob only for Explosion emitters.
@@ -783,11 +781,19 @@ func set_renderer_alpha(value: float,model_indices: Array=[0],gob_flag18: bool=f
 func set_renderer_visibility_fade_word(word: int) -> bool:
 	return not retired and actor_alpha != null and actor_alpha.set_visibility_fade_word(word)
 
+func watch_draw_admission(listener: Callable) -> void:
+	if actor_alpha != null: actor_alpha.watch_draw_admission(listener)
+
+func presentation_draw_enabled() -> bool:
+	return actor_alpha == null or actor_alpha.root_draw_enabled()
+
 func renderer_disclosure_opacity() -> float:
 	return actor_alpha.disclosure_opacity if actor_alpha != null else 1.0
 
 func set_renderer_disclosure_opacity(value: float) -> bool:
-	return not retired and actor_alpha != null and actor_alpha.set_disclosure_opacity(value)
+	if retired or actor_alpha == null or not actor_alpha.set_disclosure_opacity(value): return false
+	alloy_pose_pending = true
+	return true
 
 func start_renderer_disclosure_fade(target: float, from: float = -1.0) -> Tween:
 	if (retired or not is_inside_tree() or actor_alpha == null or actor_alpha.closed or actor_alpha.models.is_empty()

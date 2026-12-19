@@ -215,7 +215,9 @@ func _set_detached_fov(value: float) -> void:
 func _aim_detached_camera() -> void:
 	var context := _validate_detached_camera()
 	if context.is_empty(): return
+	var before := camera.global_basis
 	_detached_camera.aim_at(camera, context.anchor + Vector3.UP * 1.25)
+	if camera.global_basis != before: camera_controller.notify_camera_cut()
 	_detached_controls.set_focus_distance(_detached_camera.focus_distance)
 
 func _nudge_detached_camera(direction: Vector3, distance: float) -> void:
@@ -658,7 +660,13 @@ func _physics_process(delta: float) -> void:
 		_dispatch_nearby_interaction()
 	if _target_selection != null and _target_selection.values.get("enabled", false):
 		if not _target_selection.selected.is_empty() or not _target_selection.requests.is_empty():
+			var previous_target: Dictionary = _target_selection.selected
 			_target_selection.step()
+			if is_instance_valid(camera_controller) and camera_controller._target_tracking_active \
+					and not camera_controller.detached_view_active and not _target_selection.current.is_empty():
+				if previous_target != _target_selection.selected: camera_controller.notify_camera_cut()
+				var subject: Node3D = registry.native_owners.get(_target_selection.current.id)
+				if is_instance_valid(subject): camera_controller.observe_subject_snap(subject)
 			_sync_target_frame()
 	var phase_began:=FrameProfile.begin()
 	_pointer_step(delta)
@@ -686,7 +694,20 @@ func _pointer_step(delta: float) -> void:
 	elif since_pick >= 0.05:
 		since_pick = 0.0
 		var excluded: int = left_click_exclusion.call(pending_ctrl) if pending_button == MOUSE_BUTTON_LEFT and left_click_exclusion.is_valid() else -1
-		var hit: Dictionary = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
+		var segment := PackedVector3Array()
+		var hit: Dictionary
+		if registry.get("alloy_pointer_bound") == true:
+			segment = registry.alloy_segment(camera, point)
+			if segment.is_empty():
+				# An unpresented camera cannot resolve a click or deselect a target.
+				pending_button = 0
+				return
+			hit = registry.pick_from_segment(segment, excluded, false)
+			if registry.alloy_ground_pending:
+				pending_button = 0
+				return
+		else:
+			hit = registry.pick(camera, point, excluded) if excluded >= 0 else registry.pick(camera, point)
 		last_hit = hit
 		hovered = int(hit.get("id", -1))
 		if not registry.entities.get(hovered, {}).get("eligible", false):
@@ -697,7 +718,9 @@ func _pointer_step(delta: float) -> void:
 			if pending_button == MOUSE_BUTTON_LEFT and action.is_valid():
 				# A miss can supply a movement destination, never a hover, spell or
 				# context target. Keep the original pick for all other consumers.
-				var click: Dictionary = ground_miss.call(point) if hit.is_empty() and ground_miss.is_valid() else hit
+				var click := hit
+				if hit.is_empty() and ground_miss.is_valid():
+					click = ground_miss.call(point) if segment.is_empty() else ground_miss.call(point, registry.gameplay_segment(segment))
 				if not click.is_empty():
 					action.call(click.merged({"shift_pressed":pending_shift,"ctrl_pressed":pending_ctrl,"double_click":pending_double_click},true))
 			selected = hovered
@@ -754,9 +777,8 @@ func _run_smoke() -> void:
 	var id := -1
 	for candidate in registry.eligible_ids():
 		var center: Vector3 = registry.bounds[candidate].get_center()
-		if camera.is_position_behind(center):
-			continue
-		var point := camera.unproject_position(center)
+		var point := preload("res://systems/native_data/gui_projection.gd").world_point(camera,center,true)
+		if not point.is_finite(): continue
 		if not get_viewport().get_visible_rect().has_point(point):
 			continue
 		var hit: Dictionary = registry.pick(camera, point)

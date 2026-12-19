@@ -42,12 +42,17 @@ func plan(item: Dictionary,tables: Dictionary,master_rows: bool=false) -> Dictio
 	for part in (3 if type==2 else 1):
 		models.append({"primary":"gi_cloak01" if type==1 and int(item.baseItem)==80 else resource_ref(type,prefix,part,int(parts[part])),"fallback":fallback,"probe":true,"selector":255-part})
 	return {"modelType":type,palette_field:palette,"defaultAnimation":true,"models":models}
-func select(plan_data: Dictionary,catalog) -> Array:
+# A CX-owned piece can be named by its LOD file alone. Presence decides
+# the appearance choice, then CX identifies the primary for gameplay.
+static func model_available(catalog, name: String, alloy: bool) -> bool:
+	return catalog.has_resource(name, 2002) or (alloy and catalog.has_resource(name, 2078))
+
+func select(plan_data: Dictionary,catalog,alloy: bool = false) -> Array:
 	var output: Array=[]
 	for model in plan_data.get("models",[]):
 		var name:=str(model.primary); var used_fallback:=false
-		if model.probe and not catalog.has_resource(name,2002):
+		if model.probe and not model_available(catalog,name,alloy):
 			name=str(model.get("fallback","")); used_fallback=true
-			if name.is_empty() or not catalog.has_resource(name,2002): failure="Original item model and fallback are absent: "+str(model.primary); return []
+			if name.is_empty() or not model_available(catalog,name,alloy): failure="Original item model and fallback are absent: "+str(model.primary); return []
 		output.append({"name":name.to_lower(),"selector":model.selector,"fallback":used_fallback})
 	return output

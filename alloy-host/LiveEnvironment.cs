@@ -8,15 +8,15 @@ namespace NWNAnalog.AlloyHost;
 public static unsafe partial class LiveClient
 {
     [UnmanagedCallersOnly]
-    public static int AreaFog(int generation, int blind, double red, double green, double blue,
+    public static int AreaFogInput(int generation, double red, double green, double blue,
                               double amount, double start, double end, double near, double far)
     {
         try
         {
             RequireOwner();
-            if (_area == null || _area.Generation != generation || blind is not (0 or 1))
+            if (_area == null || _area.Generation != generation)
                 throw new InvalidOperationException("Invalid area fog state.");
-            _area.SetFog(blind != 0, new((float)red, (float)green, (float)blue),
+            _area.SetFog(new((float)red, (float)green, (float)blue),
                          (float)amount, (float)start, (float)end, (float)near, (float)far);
             return 0;
         }
@@ -119,7 +119,7 @@ internal sealed partial class LiveArea
 
     // RenderSnapshot.Publish reads the scene columns before the first view. A
     // zero amount still has a range. Negative starts are valid in dense fog.
-    internal void SetFog(bool blind, Vector3 colour, float amount, float start, float end, float near, float far)
+    internal void SetFog(Vector3 colour, float amount, float start, float end, float near, float far)
     {
         if (!_lighting.HaveArea || !float.IsFinite(colour.LengthSquared()) || !float.IsFinite(amount) ||
             !float.IsFinite(start) || !float.IsFinite(end) || !float.IsFinite(near) || !float.IsFinite(far) ||
@@ -129,16 +129,20 @@ internal sealed partial class LiveArea
         _lighting.HaveAreaScene = SceneDb.SceneFogOn[s] = true;
         _lighting.AreaFogStart = SceneDb.SceneFogNear[s] = start;
         _lighting.AreaFogEnd = SceneDb.SceneFogFar[s] = end;
-        _lighting.FogColour = SceneDb.SceneFogColor[s] = blind ? Vector3.Zero : colour;
+        _lighting.FogColour = SceneDb.SceneFogColor[s] = colour;
         _lighting.FogAmount = amount;
         colour.CopyTo(ScreenOwner.ClearRgba);
+        CameraPresented = false;
         DbCamera.SetClipDist(Camera, near, far);
     }
 
-    // Publish() folds stock game globals. This host owns the globals and
-    // supplies their values before any consumer can see the published view.
-    internal void FoldLighting(ref FrameHoist h)
+    // CX has already read each view's fog from the scene and extended
+    // its projection. Only the standalone area facts are absent.
+    internal void FoldLighting(RenderSnapshot.Frame frame)
     {
+        ref FrameHoist h = ref frame.Hoist;
+        if (h.HaveArea || h.Area != 0)
+            throw new InvalidOperationException("Another area provider owns this snapshot.");
         if (!_lighting.HaveAreaScene) throw new InvalidOperationException("Missing area lighting or fog state.");
         h = _lighting;
         h.PlaceableLights = Lamps;
@@ -156,6 +160,18 @@ internal sealed partial class LiveArea
         latched = AlloyLights.AttenLatched, radius = _lighting.RadiusMult,
         inverse = AlloyLights.Atten.X, factor = AlloyLights.Atten.Y, dayDim = AlloyLights.DayDim,
         ambient = FrameInputs.HasAreaAmbient, diffuse = FrameInputs.HasAreaDiffuse, sun = FrameInputs.HasSun,
+        skyVisibility = new
+        {
+            area = FrameInputs.AreaPtr == (nint)Scene.Value, x = FrameInputs.AreaExtent.X, y = FrameInputs.AreaExtent.Y,
+            wanted = SkyView.Wanted, fresh = CasterPass.SkyFresh, fit = !CasterPass.SkyMapFit.IsNone,
+            map = !AlloyRenderer.VkSkyMap.IsNull, passes = CasterPass.SkyStats()
+        },
+        rainCover = new
+        {
+            wanted = Weather.CoverWanted, fresh = CasterPass.CoverFresh,
+            layer = CasterPass.CoverLayer, bakes = CasterPass.CoverBakes, held = CasterPass.CoverHeld,
+            focus = FrameInputs.HasFocus, interior = FrameInputs.Interior
+        },
         sunShadows = SunShadows, ambientR = FrameInputs.AreaAmbient.X, diffuseR = FrameInputs.AreaDiffuse.X,
         directionZ = FrameInputs.AreaDiffuseDir.Z,
         followsPlayer = SceneDb.Objects.Valid(SceneDb.CamFollow[Camera.Index]) &&
@@ -165,7 +181,7 @@ internal sealed partial class LiveArea
         windX = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.X : 0f,
         windY = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Y : 0f,
         windZ = AlloyRenderer.HasRuntime ? AlloyRenderer.Rt.AreaWind.Z : 0f,
-        fog = FrameInputs.FogOn, fogStart = FrameInputs.FogStart, fogEnd = FrameInputs.FogEnd,
+        blind = FrameInputs.Blind, fog = FrameInputs.FogOn, fogStart = FrameInputs.FogStart, fogEnd = FrameInputs.FogEnd,
         fogR = FrameInputs.FogColor.X, fogG = FrameInputs.FogColor.Y, fogB = FrameInputs.FogColor.Z,
         fogAmount = _lighting.FogAmount, near = FrameInputs.CamNear, far = FrameInputs.CamFar
     };

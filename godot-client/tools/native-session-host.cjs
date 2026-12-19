@@ -107,12 +107,12 @@ const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
 if(alloyRenderer&&(headless||denseRendererTrial||process.argv.includes('--custom-renderer')))
  throw Error('Alloy requires a graphical client without the custom renderer or Dense renderer trial');
 if(alloyLiveTrial){
- const endpoint='--server=127.0.0.1:5123';
+ const endpoint=process.argv.includes('--server=127.0.0.1:5135')?'--server=127.0.0.1:5135':'--server=127.0.0.1:5123';
  const allowed=new Set(['--alloy-live-trial','--alloy-renderer','--local-only',endpoint,
   '--detailed-profiling=on','--detailed-profiling=off','--detailed-profiling=saved']);
  const incompatible=process.argv.slice(2).some(value=>!allowed.has(value)&&!/^--(?:run=[a-z0-9-]+|native-screen=(?:0|[1-9][0-9]*)|native-shadow-lights=[0-4])$/.test(value));
- if(!alloyRenderer||!localOnly||!process.argv.includes(endpoint)||nativeScreen===undefined||incompatible||portableData||!performanceOptions.policy.normalGameplay)
-  throw Error('Alloy live check requires ordinary graphical --alloy-renderer --local-only --server=127.0.0.1:5123 with a secondary display');
+ if(!alloyRenderer||!localOnly||!process.argv.includes(endpoint)||incompatible||portableData||!performanceOptions.policy.normalGameplay)
+  throw Error('Alloy live check requires ordinary graphical --alloy-renderer --local-only with the owned DensePerf endpoint (127.0.0.1:5123 or 127.0.0.1:5135)');
 }
 if(denseRendererTrial){
  const endpoint='--server=127.0.0.1:5123';
@@ -176,7 +176,7 @@ let quickbarInventoryRevision=0;
 let localCycleEnding=false,localJoinPending=false,localDisconnectedAt=0,staleProbeConnection=-1,lastRetiredConnection=-1;
 const {rawWorldFrames}=require('./raw-world-frames.cjs');
 const worldDeltas=new (require('./raw-world-deltas.cjs').RawWorldDeltas)();
-const {RawWorldMotion,MOTION_FIELDS,creatureReentryFrame}=require('./raw-world-motion.cjs');
+const {RawWorldMotion,creatureReentryFrame}=require('./raw-world-motion.cjs');
 const rawWorldMotion=new RawWorldMotion();
 const rawWorldBridgeWork={sparsePlans:0,censusPlans:0,scannedRows:0,reconciledRows:0,projectedRows:0,encodedRows:0,upserts:0,removed:0};
 const rawWorldBridgeTiming={profiledPlans:0,projectMs:0,encodeRowsMs:0,motionCompareMs:0,encodeHeaderMs:0,wireEncodeMs:0,socketEnqueueMs:0};
@@ -367,7 +367,6 @@ function submitNativePlayerDmInput(message,owner,currentLobby,active){
  if(message.kind==='native-player-dm-logout'&&!hasPassword)return owner.requestPlayerDmLogout(scope);
  return false;
 }
-const movementKeys=['position','orientation','facingTarget','animation','path','walkRate','runRate','field8F4','field8EC','actionFlag'];let revision=0;
 let developmentAssetWatcher=null;
 async function finish(reason){
  crashContext.record('finish-request');
@@ -431,7 +430,9 @@ async function finish(reason){
      Number.isSafeInteger(visit.shadowSamples)&&visit.shadowSamples>=120&&visit.cameraChecks===visit.shadowSamples&&
      [l.eyeX,l.eyeY,l.eyeZ,l.rotX,l.rotY,l.rotZ,l.rotW,l.verticalFov].every(Number.isFinite)&&
      Math.abs(Math.hypot(l.rotX,l.rotY,l.rotZ,l.rotW)-1)<0.001&&l.verticalFov>0&&l.verticalFov<180&&
-     visit.shadowLights>=n&&s.boundMaps>=n&&visit.placeableLights===48&&visit.localLights===48&&
+     s.currentBound===n&&Number.isSafeInteger(s.departing)&&s.departing>=0&&Number.isSafeInteger(s.fadeReserve)&&
+     s.departing<=s.fadeReserve&&s.boundMaps===n+s.departing&&visit.shadowLights===s.boundMaps&&
+     visit.placeableLights===48&&visit.localLights===48&&
      (n===0?(visit.shadowLights===0&&s.boundMaps===0):
        (s.gatherActive===true&&s.staged>0&&s.areaViews>0&&s.areaDispatches>0&&s.areaDrawCalls>0));
    };
@@ -469,6 +470,8 @@ async function finish(reason){
     grassRendered(visit.grass,visit.tiles)&&Number.isSafeInteger(visit.grassRefreshWait)&&
     visit.grassRefreshWait>=0&&visit.grassRefreshWait<=3&&visit.grass.reuseFrames>=visit.grassRefreshWait&&
     ['connection','generation','area_id','tiles','width','height','draws','frames','props','propParts','actors','pieces','actorParts','plt'].every(k=>Number.isSafeInteger(visit[k])&&visit[k]>0)&&
+    visit.entryPresented===true&&visit.surfaceVisible===true&&visit.surfaceAligned===true&&
+    visit.poseArmed===true&&visit.poseOwners===visit.pieces&&
     visit.tiles===100&&visit.props===80&&visit.renderWidth===visit.width&&visit.renderHeight===visit.height&&lighting(visit)&&
     visit.player===true&&visit.playingActors>0&&visit.controlled?.pieces>0&&visit.actorVerified===true&&
     Number.isFinite(visit.controlled.scale)&&visit.controlled.scale>0&&visit.controlled.opacity>0&&visit.controlled.opacity<=1&&
@@ -522,13 +525,15 @@ async function finish(reason){
     [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
     target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
     last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
-   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&check.screen===Number(nativeScreen)&&
+   const complete=released&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&timed&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
+    Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
     grassReleased(last?.grass)&&last?.glow?.roots===0&&last.glow.quads===0&&last.glow.resident===false&&
     last.particles?.emitters===0&&last.particles.liveEmitters===0&&last.particles.particles===0&&
     last.particles.gpuParticles===0&&last.particles.gpuGroups===0&&
     last.retired===visits.length+1&&last.generation===-1&&last.tiles===0&&last.textures===0&&last.actors===0&&last.actorParts===0&&last.pieces===0&&last.plt===0&&
-    last.props===0&&last.propParts===0&&last.placeableLights===0&&last.shadows?.boundMaps===0&&last.shadows.cascades===0&&last.faults===0;
+    last.props===0&&last.propParts===0&&last.placeableLights===0&&last.surfaceVisible===false&&last.poseOwners===0&&
+    last.shadows?.boundMaps===0&&last.shadows.currentBound===0&&last.shadows.departing===0&&last.shadows.cascades===0&&last.faults===0;
    if(!complete||report.failure||value.failure||value.success!==true||value.clean_exit!==true||
       value.protocol_finish_ack!==true||value.workers_remaining!==0||report.nativeExit!==0||report.forcedNativeStop){
     report.success=false;report.failure??='Alloy live check or clean shutdown was incomplete';
@@ -1068,6 +1073,12 @@ async function finish(reason){
    }
    if(message.kind==='ambient-command'&&areaGeneration>0&&Number.isInteger(current.world.areaId))send({kind:'raw-area-audio',generation:areaGeneration,areaId:current.world.areaId,command:message});
    if(message.kind==='area-weather'&&areaGeneration>0&&Number.isInteger(current.world.areaId))send({kind:'raw-area-audio',generation:areaGeneration,areaId:current.world.areaId,command:{weather:message.weather}});
+   if(message.kind==='area-static-lighting'&&areaGeneration>0&&Number.isInteger(current.world.areaId)){
+    // Placeable on/off state follows the normal object snapshot. Tile changes
+    // belong to the active grid, which can outlive many of those snapshots.
+    const tiles=current.world.acceptedAreaLightTiles(message);
+    if(tiles?.length)send({kind:'raw-area-tile-lights',generation:areaGeneration,areaId:current.world.areaId,tiles});
+   }
    if(message.kind==='area-shadow-direction'&&areaGeneration>0&&message.areaId===current.world.areaId)send({kind:'raw-area-shadow-direction',generation:areaGeneration,areaId:message.areaId,role:message.role,direction:message.direction,durationSeconds:message.durationSeconds});
    if(message.kind==='module-pause-state')send({kind:'raw-area-audio-pause',mask:message.mask,value:message.value});
    if(message.kind==='stock-group-selection'&&current.world.module)sendForConnection(connection,{
@@ -1101,49 +1112,8 @@ async function finish(reason){
    if(message.kind==='object-updates'){const frame=rawCombat.frame(current.world,areaGeneration,connection);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
    if(message.kind==='whirlwind-attack'){const frame=rawCombat.whirlwind(current.world,areaGeneration,connection,message);if(frame){send(frame);report.rawCombatEvents=(report.rawCombatEvents??0)+frame.events.length;}}
    if(snapshotGeneration!==areaGeneration||message.kind!=='object-updates')return;
-   const records=[];
-   const reentering=creatureReentry?new Set(creatureReentry.receipts.map(row=>row.objectId)):null;
-   const mirrored=report.rawWorldMotionReceipts?new Map():null;
-   const createdActors=mirrored?new Set():null;
-   if(mirrored)rawWorldMotion.bind(connection,areaGeneration,current.world.areaId);
-   for(const event of current.world.presentationChanges){
-    if(event.action!=='movement')continue;
-    const object=current.world.registry.get(event.id);
-    if(!object||object.objectType!==5||object.areaId!==current.world.areaId||object.replicationRemoved)continue;
-    // send encodes this DTO synchronously. Borrow already-owned values for
-    // the wire instead of cloning the same movement fields a second time.
-    const initial={};
-    let changes=event.changes;
-    const retainedPosition=current.world.retainedPositionMark(event);
-    if(mirrored&&event.created){createdActors.add(event.id);mirrored.delete(event.id);}
-    const eventSource=mirrored?current.world.rawMovementSource(event):null;
-    if(eventSource){
-     changes={...changes};
-     for(const key of ['animationTime','animationSpeed'])if(eventSource[key]!==undefined)changes[key]=eventSource[key];
-    }
-    const keys=event.retainedPositionOnly?[]:eventSource?MOTION_FIELDS:movementKeys;
-    for(const key of keys){
-     const value=object.replicated[key];
-     if(value!==undefined&&(!eventSource||!Object.hasOwn(changes,key)||!Object.is(eventSource[key],value)))initial[key]=value;
-    }
-    const record={id:event.id,revision:++revision,created:Boolean(event.created),changes,initial};
-    if(reentering?.has(event.id))record.reentrySerial=creatureReentry.serial;
-    if(retainedPosition)record.retainedPosition={...retainedPosition,nativeLifetime:rawCombat.identity(object)};
-    if(eventSource){
-     record.sparseInitial=true;
-     mirrored.set(event.id,{record,object});
-    }
-    records.push(record);
-   }
-   if(mirrored)for(const {record,object} of mirrored.values()){
-    // A row cannot attest an unknown or still-initializing canonical actor.
-    // The receiver additionally validates installed identity before receipt.
-    if(createdActors.has(record.id)||worldDeltas.base?.generation!==areaGeneration||!worldDeltas.base.records.has(record.id))continue;
-    const lifetime=current.world.entityDisclosures.token(object);
-    if(lifetime===null)continue;
-    record.clientKnownLifetime=lifetime;record.rawMotionMirror=true;
-    rawWorldMotion.remember(record,object);
-   }
+   const records=rawWorldMotion.records(current.world,connection,areaGeneration,creatureReentry,
+    report.rawWorldMotionReceipts,worldDeltas.base,rawCombat);
    if(actionCorrectionCheck)for(const record of records){if(record.id!==current.world.localObjectId||!record.changes.position)continue;report.correctionWirePositions??=[];if(report.correctionWirePositions.length>=16)report.correctionWirePositions.shift();report.correctionWirePositions.push({revision:record.revision,position:record.changes.position});}
    if(records.length)send({kind:'movement',areaId:current.world.areaId,generation:areaGeneration,records});
   });

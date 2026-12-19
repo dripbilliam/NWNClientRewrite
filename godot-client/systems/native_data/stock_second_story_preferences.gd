@@ -9,6 +9,10 @@ const LABELS := [["Always", Tiles.Mode.ALWAYS], ["Auto", Tiles.Mode.AUTO], ["Nev
 static func valid(value: Variant) -> bool:
 	return value is int and value in [Tiles.Mode.ALWAYS, Tiles.Mode.AUTO, Tiles.Mode.NEVER]
 
+# Scene::SetGeomFadeProperties consumes the stock flag for this option.
+static func geometry_flag(mode: int) -> int:
+	return (1 << mode) if valid(mode) else 0
+
 static func load_mode(saved: ConfigFile, installed_profile: String) -> int:
 	var value: Variant = saved.get_value(SECTION, "mode", "")
 	if valid(value):

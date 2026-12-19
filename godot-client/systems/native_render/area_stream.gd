@@ -8,6 +8,8 @@ signal tile_part_source_ready(index: int, placement: Node3D, authored_model: Dic
 signal definition_ready(value: Dictionary)
 signal development_tile_reload_finished(name: String, success: bool, reason: String)
 const Definition = preload("res://systems/native_data/area_definition.gd")
+const BorderSource = preload("res://systems/native_render/area_border_loader.gd")
+const Objects = preload("res://systems/native_render/object_stream.gd")
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const ServerTextureBinding = preload("res://systems/native_render/actor_program_material.gd")
 const ServerTextureFilter = preload("res://systems/native_render/native_texture_anisotropy.gd")
@@ -185,22 +187,89 @@ var diagnostics := {}
 var _tile_palettes := {}
 var _alloy_generation := -1
 var _alloy_cursor := 0
+var _alloy_border_result: Variant
 var alloy_tiles_ready := false
+var alloy_exploration_bound := false
 
 func _tile_colors(index: int) -> Array:
 	if not _tile_palettes.has(index):
-		_tile_palettes[index] = TileLights.colors(definition.tiles[index].main_lights, light_table)
+		_tile_palettes[index] = Definition.tile_main_colors(definition.tiles[index].main_lights, light_table)
 	return _tile_palettes[index]
+
+func _set_alloy_tile_lights(index: int, colors: Array) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"set_tile_lights", _alloy_generation, index,
+		colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])
+
+func _set_alloy_tile_flames(index: int, source1: int, source2: int) -> String:
+	return ClassDB.class_call_static(&"NwnAlloy", &"set_tile_flames", _alloy_generation, index, source1, source2)
+
+func _godot_tile_lights(index: int, instance: Node3D) -> Dictionary:
+	if _alloy_world() or _alloy_generation >= 0: return {}
+	var tile: Dictionary = definition.tiles[index]
+	return {"index":index, "model":tile.model, "indices":tile.main_lights.duplicate(),
+		"lights":TileLights.apply(instance, tile.model, _tile_colors(index))}
+
+func apply_tile_light_changes(changes: Array) -> String:
+	if closed or is_queued_for_deletion() or definition.is_empty():
+		return "No active terrain for tile lights"
+	var world := get_parent()
+	if is_instance_valid(world) and (world.is_queued_for_deletion() or world.get("closed") == true \
+			or world.get("retiring") == true or (world.get("terrain") != null and world.get("terrain") != self)):
+		return "Retired terrain for tile lights"
+	var native := _alloy_world() or _alloy_generation >= 0
+	if _alloy_generation >= 0 and is_instance_valid(world) and world.get("generation") != null \
+			and (not _alloy_world() or world.get("generation") != _alloy_generation):
+		return "Stale Alloy tile light generation"
+	var parser := Definition.new()
+	var edits := parser.tile_light_changes(definition, changes)
+	if not parser.failure.is_empty(): return parser.failure
+	for index: int in edits:
+		var tile: Dictionary = definition.tiles[index]
+		var edit: Dictionary = edits[index]
+		var main := [edit.get("main1", tile.main_lights[0]), edit.get("main2", tile.main_lights[1])]
+		var changed: bool = main != tile.main_lights
+		# The native placement cursor and the CPU collision grid can advance
+		# independently. Pending cells receive both pairs at placement.
+		if native and index < _alloy_cursor:
+			if _alloy_generation < 0: return "Missing active Alloy tile generation"
+			if changed:
+				if light_table.get("orderedRows", []).is_empty(): return "Missing active Alloy tile palette"
+				var error := _set_alloy_tile_lights(index, Definition.tile_main_colors(main, light_table))
+				if not error.is_empty(): return error
+			var source1: int = edit.get("source1", tile.source_lights[0])
+			var source2: int = edit.get("source2", tile.source_lights[1])
+			if source1 != tile.source_lights[0] or source2 != tile.source_lights[1]:
+				var error := _set_alloy_tile_flames(index, source1, source2)
+				if not error.is_empty(): return error
+		Definition.set_tile_lights(tile, edit)
+		if not changed: continue
+		_tile_palettes.erase(index)
+		if native or use_terrain_batches or not instances.has(index): continue
+		var instance: Node3D = instances[index]
+		if not is_instance_valid(instance) or instance.is_queued_for_deletion(): continue
+		var record := _godot_tile_lights(index, instance)
+		for slot in diagnostics.tile_lights.size():
+			if diagnostics.tile_lights[slot].index == index:
+				diagnostics.tile_lights[slot] = record
+				break
+	return ""
 
 func _reset_tile_inputs() -> void:
 	_tile_palettes.clear()
 	_alloy_generation = -1
 	_alloy_cursor = 0
+	_alloy_border_result = null
 	alloy_tiles_ready = false
+	alloy_exploration_bound = false
 
-func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool) -> String:
-	if closed or not definition.has("network_area") or definition.tiles.size() != int(definition.width) * int(definition.height):
+func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool, original_area: bool = false) -> String:
+	if original_area:
+		if definition.has("network_area") or not definition.has("are_sha256") or not definition.has("set_sha256"):
+			return "Expected an original ARE and SET for Alloy"
+	elif not definition.has("network_area"):
 		return "Expected the active server's complete tile grid"
+	if closed or definition.tiles.size() != int(definition.width) * int(definition.height):
+		return "Expected a complete tile grid for Alloy"
 	if not definition.get("grass_materials") is Dictionary:
 		return "Missing grass definitions for the current area"
 	if not is_instance_valid(assets) or not is_instance_valid(assets.catalog) \
@@ -221,13 +290,20 @@ func begin_alloy_area(world_generation: int, point_shadows: int, profile: bool) 
 	# owning world's generation across the entire area.
 	_alloy_generation = world_generation
 	_alloy_cursor = 0
+	_alloy_border_result = null
 	alloy_tiles_ready = false
+	alloy_exploration_bound = false
 	return ""
 
 func _place_alloy_tile(tile: Dictionary, colors: Array) -> String:
+	var original := not definition.has("network_area")
+	var fields: Dictionary = tile.fields if original else tile.fields.wire_fields
 	return ClassDB.class_call_static(&"NwnAlloy", &"place_tile", _alloy_generation, int(tile.index),
 		str(tile.model), int(tile.height), int(tile.orientation),
-		colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2])
+		colors[0][0], colors[0][1], colors[0][2], colors[1][0], colors[1][1], colors[1][2], tile.replacement_texture,
+		int(bool(fields.get("Tile_AnimLoop1", 0))) if original else int(fields.get("2d", 0)),
+		int(bool(fields.get("Tile_AnimLoop2", 0))) if original else int(fields.get("2e", 0)),
+		int(bool(fields.get("Tile_AnimLoop3", 0))) if original else int(fields.get("2f", 0)))
 
 func publish_alloy_tiles(world_generation: int) -> String:
 	if closed or _alloy_generation < 0 or world_generation != _alloy_generation:
@@ -240,13 +316,85 @@ func publish_alloy_tiles(world_generation: int) -> String:
 	while _alloy_cursor < definition.tiles.size():
 		var tile: Dictionary = definition.tiles[_alloy_cursor]
 		if int(tile.index) != _alloy_cursor: return "Unexpected tile index " + str(tile.index)
+		if not tile.get("replacement_texture") is String: return "Missing replacement texture input for tile " + str(tile.index)
 		var colors := _tile_colors(_alloy_cursor)
 		if colors.size() != 2: return "Expected two main light colors for tile " + str(tile.index)
 		var error := _place_alloy_tile(tile, colors)
 		if not error.is_empty(): return error
+		error = _set_alloy_tile_flames(_alloy_cursor, tile.source_lights[0], tile.source_lights[1])
+		if not error.is_empty(): return error
 		_alloy_cursor += 1
 		if Time.get_ticks_usec() >= until: return ""
+	var area: Dictionary = definition.get("network_area", {})
+	if area.has("staticPlaceables"):
+		if not area.staticPlaceables is Array: return "Invalid ClientArea static placeable list"
+		var static_error := publish_alloy_statics(world_generation, area.staticPlaceables)
+		if not static_error.is_empty(): return static_error
 	alloy_tiles_ready = true
+	return ""
+
+func publish_alloy_borders(world_generation: int, enabled: bool, disabled: Variant) -> String:
+	if closed or _alloy_generation < 0 or world_generation != _alloy_generation:
+		return "Stale border for Alloy"
+	if _alloy_border_result != null: return _alloy_border_result
+	if not enabled or not disabled is bool or disabled: return ""
+	if not alloy_tiles_ready: return "Missing Alloy terrain before area border"
+	if not is_instance_valid(assets) or not is_instance_valid(assets.catalog):
+		return "Missing area border catalog"
+	# Preserve LoadBorder order. A partial failure must never replay prior cells.
+	var input := BorderSource.source_plan(assets.catalog, definition, {"enabled":enabled, "disabled":disabled}, true)
+	var plan: Dictionary = input.plan
+	if not plan.ready:
+		_alloy_border_result = plan.reason
+		return _alloy_border_result
+	for row in plan.placements:
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"place_border", world_generation,
+			row.model, row.x, row.y, row.height, row.orientation, row.nativeSpawnFlags)
+		if not error.is_empty():
+			_alloy_border_result = error
+			return error
+	_alloy_border_result = ""
+	return ""
+
+# ClientArea sends the area-owned placements separately from lamps and
+# dynamic objects. Preserve its order, independent of gameplay model jobs.
+func publish_alloy_statics(world_generation: int, rows: Array) -> String:
+	if closed or _alloy_generation < 0 or world_generation != _alloy_generation:
+		return "Stale static scenery for Alloy"
+	if _alloy_cursor != definition.tiles.size(): return "Missing Alloy terrain before static scenery"
+	if rows.is_empty(): return ""
+	if not is_instance_valid(assets) or not is_instance_valid(assets.catalog):
+		return "Missing static scenery catalog"
+	var catalog = assets.catalog
+	var raw: PackedByteArray = catalog.get_resource("placeables", 2017)
+	if not catalog.failure.is_empty(): return catalog.failure
+	var decoded: Dictionary = assets.decode(raw, 2017, "2da", "", assets.decoded_store(catalog), true)
+	if not decoded.error.is_empty(): return "placeables.2da " + str(decoded.error)
+	# Reject a malformed receipt before handing any of its placements to CX.
+	var seen := {}
+	var names := {}
+	for row in rows:
+		if not row is Dictionary or not Objects.BaseScenery.integer(row.get("id"), 0, 0xffffffff) \
+				or not Objects.BaseScenery.integer(row.get("appearance"), 0, 65535) \
+				or not Objects.BaseScenery.vector(row.get("position")) or not Objects.BaseScenery.vector(row.get("orientation")):
+			return "Invalid ClientArea static placeable at index " + str(seen.size())
+		var id := int(row.id)
+		if seen.has(id): return "Duplicate ClientArea static placeable " + str(id)
+		seen[id] = true
+		var appearance := int(row.appearance)
+		if names.has(appearance): continue
+		var rule := Objects.appearance_row(decoded.value, appearance)
+		var model := Objects.appearance_model(rule)
+		if not rule.has("ModelName") or model in ["", "****"]:
+			return "Missing placeables.2da ModelName for static appearance " + str(appearance)
+		names[appearance] = model
+	for row in rows:
+		var pose := Objects.model_placement(row.position, Objects.placement_yaw(row.orientation))
+		var point: Vector3 = pose.point
+		var turn: Quaternion = pose.turn
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"place_static", world_generation,
+			int(row.id), names[int(row.appearance)], point.x, point.y, point.z, turn.x, turn.y, turn.z, turn.w)
+		if not error.is_empty(): return error
 	return ""
 
 func open_area(catalog, area_name: String, shared_pool, cache_path: String = "") -> void:
@@ -258,15 +406,20 @@ func open_source(catalog, area_name: String, shared_pool, cache_path: String, ne
 	retire_scope(); pool=shared_pool; load_started=Time.get_ticks_usec()
 	enforce_native_order_batch_contract()
 	var world := get_parent()
-	_stock_water_companions = (static_scenery_mode == "individual" and not use_terrain_batches
+	if _alloy_world():
+		# Keep per-tile collision and query data. Only CX owns the visible grid.
+		use_terrain_batches = false
+		static_scenery_mode = "individual"
+	_stock_water_companions = (not _alloy_world() and static_scenery_mode == "individual" and not use_terrain_batches
 		and is_instance_valid(world) and world.get_meta(StockWaterView.PREPARE_COMPANIONS, false))
 	if not is_instance_valid(assets):
 		assets=Assets.new(); add_child(assets); assets.completed.connect(model_prepared)
-	if not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
+	if not _alloy_world() and not is_instance_valid(batcher): batcher=TerrainBatches.new(); add_child(batcher)
 	if static_scenery_mode!="individual" and not is_instance_valid(static_scenery_batches):
 		static_scenery_batches=StaticSceneryMerge.new() if static_scenery_mode=="merged" else StaticSceneryBatches.new();add_child(static_scenery_batches)
 	assets.configure(catalog);assets.completion_pool=pool; assets.cache_directory=cache_path
-	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area}
+	definition_wait={"catalog":catalog.fork(),"name":area_name,"generation":generation,"network_area":network_area,
+		"alloy_tile_inputs":is_instance_valid(world) and world.get_meta("alloy_world_output", false)}
 	diagnostics={"generation":generation,"name":area_name,"unique_models":0,"model_jobs":0,"worker_ms":0.0,"publish_ms":0.0,"publish_frames":0,"max_publish_ms":0.0,"max_tile_publish_ms":0.0,"template_ms":0.0,"clone_ms":0.0,"attach_ms":0.0,"batch_prepare_ms":0.0,"batches_published":0,"batched":use_terrain_batches,"templates_built":0,"templates_reused":0,"cache_hits":0,"limitations":[],"errors":[],"definition_thread":0}
 	diagnostics.tile_lights=[]
 	diagnostics.visual_omissions = {}
@@ -279,7 +432,7 @@ func start_definition() -> void:
 	definition_task=WorkerThreadPool.add_task(load_definition.bind(job),false,"Native original area definition")
 func load_definition(job: Dictionary) -> void:
 	var begin := Time.get_ticks_usec(); var parser := Definition.new()
-	var value: Dictionary=parser.load_original(job.catalog,job.name) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area)
+	var value: Dictionary=parser.load_original(job.catalog,job.name,job.get("alloy_tile_inputs", false)) if job.get("network_area",{}).is_empty() else parser.load_network(job.catalog,job.network_area,job.get("alloy_tile_inputs", false))
 	var bsp := _prepare_stock_scene_bsp(value)
 	var result := {"generation":job.generation,"value":value,"error":parser.failure,"thread":OS.get_thread_caller_id(),"ms":(Time.get_ticks_usec()-begin)/1000.0,"stock_scene_bsp":bsp}
 	definition_mutex.lock(); definition_result=result; definition_mutex.unlock()
@@ -295,7 +448,7 @@ func poll_definition() -> void:
 			definition=result.value; waiting=definition.models.keys(); diagnostics.unique_models=waiting.size(); priority_dirty=true
 			_stock_scene_bsp=result.get("stock_scene_bsp")
 			_stock_bsp_definition=definition if result.has("stock_scene_bsp") else {}
-			if stock_grass_source_requested:
+			if stock_grass_source_requested and not _alloy_world():
 				_stock_grass_source = StockGrassAreaSource.new(generation, definition, retain_development_tile_grass_sources)
 			definition_ready.emit(definition)
 	start_definition()
@@ -331,6 +484,7 @@ func _server_texture_meshes(source: String, development: bool = false) -> Array[
 	return matches
 
 func refresh_server_texture(source: String, development: bool = false) -> void:
+	if _alloy_world() or _alloy_generation >= 0: return
 	# Stock visual resource overrides change existing references as well as
 	# later lookups. Touch only the matching authored terrain texture slots.
 	if closed or not is_instance_valid(assets):
@@ -375,6 +529,8 @@ func _complete_server_texture_refresh(source: String, result: Dictionary, develo
 		diagnostics.server_texture_refreshes = int(diagnostics.get("server_texture_refreshes", 0)) + 1
 
 func refresh_development_tile_model(name: String) -> bool:
+	# Alloy consumes the catalog edit once for every live owner.
+	if _alloy_world() or _alloy_generation >= 0: return false
 	if closed or not is_instance_valid(assets) or definition.is_empty(): return false
 	var catalog = assets.catalog
 	var changed := name.to_lower()
@@ -390,6 +546,8 @@ func refresh_development_tile_model(name: String) -> bool:
 	return queued
 
 func _development_tile_plan(name: String) -> Dictionary:
+	if _alloy_world() or _alloy_generation >= 0:
+		return {"error":"Alloy owns live model replacement."}
 	if use_terrain_batches or static_scenery_mode != "individual" or not diagnostics.errors.is_empty():
 		return {"error":"Re-enter the area to apply terrain outside the individual-tile renderer."}
 	if _stock_grass_source != null and not _stock_grass_source.can_prepare_replacement(generation):
@@ -412,6 +570,7 @@ func _development_tile_plan(name: String) -> Dictionary:
 	return {"previous":previous,"surface":surface}
 
 func _development_tile_bundle(bundle: Dictionary) -> Dictionary:
+	if _alloy_world(): return bundle
 	if pool.get("weather_surface_supported") == true:
 		bundle = bundle.merged({"weather_surface": true})
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if keyhole_renderer_available(pool) else bundle
@@ -467,8 +626,7 @@ func _commit_development_tiles(job: Dictionary) -> String:
 		if replacement.has_meta("native_scene_bounds"): replacement.set_meta("native_support_fixed_parts", true)
 		if environment_shadow_casters != null:
 			environment_shadow_casters.track_stamped_model(replacement, bundle.value, false, index, str(bundle.get("sha256", "")))
-		new_light_rows[index] = {"index":index, "model":job.name, "indices":tile.main_lights.duplicate(),
-			"lights":TileLights.apply(replacement, job.name, _tile_colors(index))}
+		new_light_rows[index] = _godot_tile_lights(index, replacement)
 	for slot in diagnostics.tile_lights.size():
 		var index: int = diagnostics.tile_lights[slot].index
 		if new_light_rows.has(index): diagnostics.tile_lights[slot] = new_light_rows[index]
@@ -491,7 +649,13 @@ func _development_tile_result(name: String, success: bool, reason: String) -> vo
 	diagnostics.development_tile_reload = {"name":name, "success":success, "reason":reason.left(256)}
 	development_tile_reload_finished.emit(name, success, reason)
 
+func _alloy_world() -> bool:
+	var world := get_parent()
+	return is_instance_valid(world) and world.get_meta(&"alloy_world_output", false) == true
+
 func _tile_model_options() -> Dictionary:
+	if _alloy_world():
+		return {Assets.ALLOY_STATIC_GEOMETRY:true}
 	var options := {}
 	if recover_invalid_visuals: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
 	if _stock_water_companions: options.stock_bumpy_shiny_companions = true
@@ -523,15 +687,17 @@ func model_prepared(id: int, result: Dictionary) -> void:
 		return
 	if closed or not requests.has(id): return
 	var model_name := str(requests[id]); requests.erase(id)
-	if str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches and static_scenery_mode == "individual":
+	if not _alloy_world() and str(result.error).is_empty() and stock_tile_lod_preferences.is_valid() and not use_terrain_batches and static_scenery_mode == "individual":
 		if _tile_lod == null: _tile_lod = TileLodPublication.new()
 		if _tile_lod.request(assets, model_name, result, stock_tile_lod_preferences): return
 	accept_model(model_name, result)
 
 func accept_model(model_name: String, result: Dictionary) -> void:
 	diagnostics.worker_ms+=float(result.worker_ms)
+	if str(result.error).is_empty() and _alloy_world() and not Assets.tile_reference_geometry(result):
+		result = result.merged({"error":"Expected gameplay-only tile geometry for " + model_name}, true)
 	if not str(result.error).is_empty():
-		if recover_invalid_visuals and native_order_active() and result.get(Assets.REJECTED_STATIC_MODEL, false):
+		if not _alloy_world() and recover_invalid_visuals and native_order_active() and result.get(Assets.REJECTED_STATIC_MODEL, false):
 			if _stock_grass_source != null: _stock_grass_source.accept_model(model_name, {}, generation)
 			queue_model_rows(model_name, str(result.error).left(256))
 			return
@@ -543,7 +709,7 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 	if result.cache_hit: diagnostics.cache_hits+=1
 	if _stock_grass_source != null:
 		_stock_grass_source.accept_model(model_name, result.value, generation)
-	if pool.get("weather_surface_supported") == true:
+	if not _alloy_world() and pool.get("weather_surface_supported") == true:
 		result = result.merged({"weather_surface": true})
 	if use_terrain_batches:
 		var tiles: Array=[]
@@ -558,7 +724,7 @@ func accept_model(model_name: String, result: Dictionary) -> void:
 		if prepared.groups.is_empty(): completed_tiles+=tiles.size(); batch_remaining.erase(model_name)
 		for group in prepared.groups: group.model_name=model_name; batch_queue.append(group)
 		return
-	if static_scenery_mode == "individual" and keyhole_renderer_available(pool):
+	if not _alloy_world() and static_scenery_mode == "individual" and keyhole_renderer_available(pool):
 		result = KeyholePolicy.ownerless_placement_bundle(result)
 	bundles[model_name]=result
 	template_keys[model_name]=Template.identity(result,pool)
@@ -707,7 +873,7 @@ func _profile_process(_delta: float) -> void:
 			add_child(model)
 			diagnostics.attach_ms+=(Time.get_ticks_usec()-attach_begin)/1000.0
 			model.position=tile.position; model.rotation.y=float(tile.rotation_y); model.set_meta("native_tile_index",int(row.index)); instances[int(row.index)]=model; completed_tiles+=1
-			if environment_shadow_casters != null and static_scenery_mode == "individual":
+			if not _alloy_world() and environment_shadow_casters != null and static_scenery_mode == "individual":
 				environment_shadow_casters.track_stamped_model(model, bundles[row.model].value, has_tile_gob,
 					int(row.index), str(bundles[row.model].get("sha256", "")))
 			if not diagnostics.has("first_tile_ms"): diagnostics.first_tile_ms=(Time.get_ticks_usec()-load_started)/1000.0
@@ -716,7 +882,8 @@ func _profile_process(_delta: float) -> void:
 			# graphs can change physical descendants and use live Part checks.
 			if not has_tile_gob and model.reference_graph==null and model.has_meta("native_scene_bounds"):
 				model.set_meta("native_support_fixed_parts",true)
-			diagnostics.tile_lights.append({"index":int(row.index),"model":row.model,"indices":tile.main_lights.duplicate(),"lights":TileLights.apply(model,str(row.model),_tile_colors(int(row.index)))})
+			if not _alloy_world() and _alloy_generation < 0:
+				diagnostics.tile_lights.append(_godot_tile_lights(int(row.index), model))
 			if tile_part_source_ready.has_connections():
 				tile_part_source_ready.emit(int(row.index), model, bundles[row.model].value, has_tile_gob)
 				if generation != row_generation: return
@@ -724,7 +891,7 @@ func _profile_process(_delta: float) -> void:
 				_offer_stock_water_parts(model, bundles[row.model].value, int(tile.orientation))
 			tile_published.emit(int(row.index),model)
 			if native_order_active() and generation!=row_generation:return
-			if is_instance_valid(static_scenery_batches):static_scenery_batches.consider_tile(int(row.index),model)
+			if not _alloy_world() and is_instance_valid(static_scenery_batches):static_scenery_batches.consider_tile(int(row.index),model)
 			for feature in model.limitations:
 				if not diagnostics.limitations.has(feature): diagnostics.limitations.append(feature)
 		published+=1

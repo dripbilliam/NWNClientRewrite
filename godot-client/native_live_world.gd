@@ -75,8 +75,8 @@ var world_retirement
 var data_retirement
 var prepared_write_session_lease:=false
 var loading_screen
-var model_pipeline_warmup:=preload("res://systems/native_render/native_model_pipeline_warmup.gd").new()
-var glow_pipeline_warmup:=preload("res://systems/native_render/highlighting/native_glow_pipeline_warmup.gd").new()
+var model_pipeline_warmup
+var glow_pipeline_warmup
 var camera_memory: Dictionary={}
 var active_camera_mode:=1
 var last_non_driving_camera_mode:=1
@@ -274,6 +274,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false";world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5));world.use_skeleton=args.get("skeleton","")=="true"
 			host.add_child(world)
 			world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
+			bind_area_tile_lights()
 			if is_instance_valid(world.particle_stream_group):
 				world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 			if not native_entry_snapshot_current(state):return
@@ -281,11 +282,14 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 		"camera":
 			if camera==null:
 				camera=Camera3D.new();host.add_child(camera);camera.near=0.1;camera.far=150;camera.current=true;camera.position=Vector3(0,15,15)
-				gamma_controller.attach(camera);controller=CameraController.new();host.add_child(controller);controller.configure(camera,Vector3.ZERO)
+				if not is_instance_valid(_alloy_renderer): gamma_controller.attach(camera)
+				controller=CameraController.new();host.add_child(controller);controller.configure(camera,Vector3.ZERO)
 				configure_camera_preferences()
 			controller.keyboard_pan=false;_native_entry_next(state,"registry")
 		"registry":
-			registry=Registry.new();host.add_child(registry);gameplay_ui.world_camera=camera;gameplay_ui.world_registry=registry
+			registry=Registry.new()
+			if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_camera(camera, registry, world)
+			host.add_child(registry);gameplay_ui.world_camera=camera;gameplay_ui.world_registry=registry
 			configure_world_highlights()
 			gameplay_ui.world_camera_yaw=func():return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 			transition_targets=preload("res://systems/native_render/transition_targets.gd").new();world.add_child(transition_targets);transition_targets.configure(registry,world.area_id)
@@ -299,7 +303,7 @@ func _native_entry_snapshot_unit(state: Dictionary,deadline_usec: int) -> void:
 			world_input.left_click_exclusion=pointer_click_excluded_actor
 			world_input.ground_miss=project_missed_ground_click
 			var hover=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover);hover.configure(world,registry);world_input.hover_presentation=hover.select
-			world_input.extra_pointer_block=func(point):return native_snapshot_transition_waiting() or gameplay_ui.blocks_pointer(point)
+			world_input.extra_pointer_block=func(point):return native_snapshot_transition_waiting() or alloy_entry_blocks_input() or gameplay_ui.blocks_pointer(point)
 			world_input.context_action=gameplay_ui.desktop.open_radial;world_input.cursor_action=gameplay_ui.mouse_cursor.world_pointer
 			world.instance_ready.connect(instance_ready)
 			world.whirlwind_feedback.connect(receive_whirlwind_feedback)
@@ -377,7 +381,9 @@ var pending_visual: Array=[]
 var pending_voice: Array=[]
 var pending_script_sounds: Array=[]
 var pending_area_audio: Array[Dictionary]=[]
+var pending_area_weather: Array[Dictionary]=[]
 var pending_area_shadow_directions: Array[Dictionary]=[]
+var pending_area_tile_lights: Array[Dictionary]=[]
 var area_audio_pause_flags:=0
 var area_audio_paused:=false
 # Private native-only sidecar; decoded bridge fields never populate it.
@@ -549,23 +555,32 @@ func run() -> void:
 	# releases this lease only after every asset owner has joined at shutdown.
 	if GameplayUi.Assets.CacheWrites.configured_enabled(): GameplayUi.Assets.CacheWrites.acquire(); prepared_write_session_lease=true
 	host=Node3D.new(); root.add_child(host); var canvas:=CanvasLayer.new(); host.add_child(canvas); label=Label.new(); canvas.add_child(label); label.position=Vector2(12,12); label.add_theme_color_override("font_shadow_color",Color.BLACK); label.add_theme_constant_override("shadow_offset_x",2); label.add_theme_constant_override("shadow_offset_y",2); label.text="Opening native Prelude renderer…"
-	render_pool.native_lighting=args.get("native-lighting","")=="enhanced"
+	# Retain the settings binding in both clients. The Alloy camera is used for
+	# gameplay rays and view publication, with no Godot world compositor.
 	gamma_controller=preload("res://systems/native_render/native_gamma.gd").new(); host.add_child(gamma_controller)
-	native_output_settings=preload("res://systems/native_render/native_scene_output.gd").options(args,OS.get_cmdline_user_args().has("--native-light-history"))
-	if native_output_settings.has("error"):
-		report.failure=native_output_settings.error; call_deferred("shutdown"); return
-	render_pool.native_surface_output=bool(native_output_settings.enabled)
-	render_pool.weather_surface_supported = render_pool.native_surface_output \
-		and World.particle_presentation_mode() == "cx" \
-		and preload("res://systems/native_render/native_weather_surface_state.gd").supports_renderer()
-	if render_pool.native_surface_output:
-		gamma_controller.effect.set_surface_output(true)
-		native_output=preload("res://systems/native_render/native_scene_output.gd").new(); host.add_child(native_output)
+	if not is_instance_valid(_alloy_renderer):
+		model_pipeline_warmup=preload("res://systems/native_render/native_model_pipeline_warmup.gd").new()
+		glow_pipeline_warmup=preload("res://systems/native_render/highlighting/native_glow_pipeline_warmup.gd").new()
+		render_pool.native_lighting=args.get("native-lighting","")=="enhanced"
+		native_output_settings=preload("res://systems/native_render/native_scene_output.gd").options(args,OS.get_cmdline_user_args().has("--native-light-history"))
+		if native_output_settings.has("error"):
+			report.failure=native_output_settings.error; call_deferred("shutdown"); return
+		render_pool.native_surface_output=bool(native_output_settings.enabled)
+		render_pool.weather_surface_supported = render_pool.native_surface_output \
+			and World.particle_presentation_mode() == "cx" \
+			and preload("res://systems/native_render/native_weather_surface_state.gd").supports_renderer()
+		if render_pool.native_surface_output:
+			gamma_controller.effect.set_surface_output(true)
+			native_output=preload("res://systems/native_render/native_scene_output.gd").new(); host.add_child(native_output)
+		if render_pool.native_lighting: host.add_child(preload("res://systems/native_render/native_light_palette.gd").new())
 	if args.has("native-gamma") and str(args["native-gamma"]).is_valid_float(): gamma_controller.set_gamma(float(args["native-gamma"]))
-	if render_pool.native_lighting: host.add_child(preload("res://systems/native_render/native_light_palette.gd").new())
 	world_retirement=WorldRetirement.new(); host.add_child(world_retirement)
 	data_retirement=preload("res://systems/native_data/data_retirement.gd").new(); host.add_child(data_retirement)
 	loading_screen=preload("res://systems/native_loading_screen.gd").new(); host.add_child(loading_screen); loading_screen.back_requested.connect(cancel_loading)
+	if is_instance_valid(_alloy_renderer):
+		loading_screen.require_world_present(true)
+		loading_screen.area_loading_started.connect(func(_generation: int):
+			if is_instance_valid(controller): controller.set_gameplay_input_blocked(true))
 	loading_screen.hint_for_chat=native_loadscreen_hints_in_chatlog
 	if args.get("profile","")=="true":
 		frame_profile=FrameProfile.new(); host.add_child(frame_profile); frame_profile.configure(root,frame_hitch_context); frame_profile.control_file=str(args.get("profile-control","")); frame_profile.control.connect(profile_control)
@@ -629,6 +644,14 @@ func creation_trace(stage: String) -> void:
 	send(value)
 func set_module_resource_assert_observer(observer: Callable) -> void:
 	_module_resource_assert_observer=observer
+
+func _apply_world_movement(message: Dictionary) -> Array:
+	var accepted: Array = []
+	if is_instance_valid(world) and int(message.get("generation",-1)) == epoch and int(message.get("areaId",-1)) == world.area_id:
+		var mirrored: Array = world.observe_movement(message.records, accepted)
+		if not mirrored.is_empty() and is_instance_valid(gameplay_ui):
+			gameplay_ui.mirror_world_movement(epoch, world.area_id, mirrored)
+	return accepted
 
 func receive(message: Dictionary) -> void:
 	if closing and message.get("kind")!="finish-ack": return
@@ -760,6 +783,7 @@ func receive(message: Dictionary) -> void:
 				if render_pool.native_surface_output: world.set_meta("native_surface_output",true)
 				creation_trace("snapshot:world-open-before")
 				world.entry_prefetch_enabled=args.get("entry-prefetch","")!="false"; world.minutes_per_hour=int(data.get("module",{}).get("minutesPerHour",5)); world.use_skeleton=args.get("skeleton","")=="true"; host.add_child(world); world.open(catalog,data.area,epoch,ProjectSettings.globalize_path(str(args.get("prepared-cache","user://native-prepared-v2"))),render_pool,data.get("entry",{}))
+				bind_area_tile_lights()
 				if is_instance_valid(world.particle_stream_group):
 					world.particle_stream_group.prepare_lit_pipeline_during_loading(loading_screen, epoch)
 				native_material_policy_ready()
@@ -769,13 +793,15 @@ func receive(message: Dictionary) -> void:
 				creation_trace("snapshot:camera-before")
 				if camera==null:
 					camera=Camera3D.new(); host.add_child(camera); camera.near=0.1; camera.far=150; camera.current=true; camera.position=Vector3(0,15,15)
-					gamma_controller.attach(camera)
+					if not is_instance_valid(_alloy_renderer): gamma_controller.attach(camera)
 					controller=CameraController.new(); host.add_child(controller); controller.configure(camera,Vector3.ZERO)
 					configure_camera_preferences()
 				controller.keyboard_pan=false
 				creation_trace("snapshot:registry-hud-before")
 				FrameProfile.finish("transition_camera_setup_ms",transition_began);transition_began=FrameProfile.begin()
-				registry=Registry.new(); host.add_child(registry); gameplay_ui.world_camera=camera; gameplay_ui.world_registry=registry
+				registry=Registry.new()
+				if is_instance_valid(_alloy_renderer): _alloy_renderer.bind_camera(camera, registry, world)
+				host.add_child(registry); gameplay_ui.world_camera=camera; gameplay_ui.world_registry=registry
 				configure_world_highlights()
 				gameplay_ui.world_camera_yaw=func(): return controller.follow_state.quaternion_yaw(controller.follow_state.state.quaternion) if controller.follow_state!=null else NAN
 				transition_targets=preload("res://systems/native_render/transition_targets.gd").new(); world.add_child(transition_targets); transition_targets.configure(registry,world.area_id)
@@ -790,7 +816,8 @@ func receive(message: Dictionary) -> void:
 				world_input.left_click_exclusion=pointer_click_excluded_actor
 				world_input.ground_miss=project_missed_ground_click
 				var hover_presentation=preload("res://systems/native_render/world_hover_presentation.gd").new();world.add_child(hover_presentation);hover_presentation.configure(world,registry);world_input.hover_presentation=hover_presentation.select
-				world_input.extra_pointer_block=gameplay_ui.blocks_pointer; world_input.context_action=gameplay_ui.desktop.open_radial
+				world_input.extra_pointer_block=func(point):return alloy_entry_blocks_input() or gameplay_ui.blocks_pointer(point)
+				world_input.context_action=gameplay_ui.desktop.open_radial
 				world_input.cursor_action=gameplay_ui.mouse_cursor.world_pointer
 				world.instance_ready.connect(instance_ready)
 				world.whirlwind_feedback.connect(receive_whirlwind_feedback)
@@ -872,11 +899,22 @@ func receive(message: Dictionary) -> void:
 			pending_script_sounds.append(message); flush_script_sounds()
 		"raw-area-audio":
 			if int(message.get("generation",-1))<epoch or not message.get("command") is Dictionary: return
+			# A 4/4 command has two independent recipients. A missing audio
+			# player must never defer the area's weather or replay it later.
+			if message.command.get("weather") is Dictionary:
+				if pending_area_weather.size() < 128:
+					pending_area_weather.append(message)
+					flush_area_weather()
+				else:
+					report.area_weather_transport_overflow = int(report.get("area_weather_transport_overflow",0))+1
+					push_error("Area weather queue is full")
 			if pending_area_audio.size()>=128: report.area_audio_transport_overflow=int(report.get("area_audio_transport_overflow",0))+1; return
 			pending_area_audio.append(message)
 			flush_area_audio()
 		"raw-area-audio-pause":
 			receive_area_audio_pause(int(message.get("mask",0)),int(message.get("value",-1)))
+		"raw-area-tile-lights":
+			receive_area_tile_lights(message)
 		"raw-area-shadow-direction":
 			receive_area_shadow_direction(message)
 		"raw-camera-mode":
@@ -888,10 +926,7 @@ func receive(message: Dictionary) -> void:
 		"raw-camera-constraints":
 			if message.get("command") is Dictionary: receive_camera_constraint(message.command)
 		"movement":
-			if is_instance_valid(world) and int(message.get("generation",-1))==epoch and int(message.get("areaId",-1))==world.area_id:
-				var mirrored: Array = world.observe_movement(message.records)
-				if not mirrored.is_empty() and is_instance_valid(gameplay_ui):
-					gameplay_ui.mirror_world_movement(epoch, world.area_id, mirrored)
+			_apply_world_movement(message)
 		"drive-ack":
 			if is_instance_valid(keyboard) and int(message.get("generation",-1))==epoch and is_instance_valid(world) and int(message.get("areaId",-1))==world.area_id: keyboard.result(message)
 		"probe-walk": probe_walk(message)
@@ -1040,15 +1075,56 @@ func publish_area_environment(data: Dictionary,generation_value: int) -> bool:
 		if not environment.receive({"revision":maxi(0,environment.revision)+1,"state":state}):return false
 		environment.set_meta("native_header_scope",owner_scope)
 	# Weather packets can change while the rest of the area header holds still.
-	if world.get_meta("native_cx_particles",false) and data.area.get("weather") is Dictionary:
-		environment.receive_cx_weather(data.area.weather)
+	if data.area.get("weather") is Dictionary:
+		if world.get_meta(&"alloy_world_output", false):
+			if not environment.receive_alloy_weather(world, epoch, data.area.weather): return false
+		elif world.get_meta("native_cx_particles", false):
+			environment.receive_cx_weather(data.area.weather)
 	if data.area.get("ambient") is Dictionary:
 		world.publish_area_audio(data.area.ambient,phase.timeOfDay,area_audio_paused,data.area.get("weather",{}),int(data.area.fields.get("e3",0)))
 		if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):
 			world.effects.world_audio.update_placed_sounds(data.area,time,area_audio_paused)
 		flush_area_audio()
+	flush_area_weather()
 	flush_area_shadow_directions()
 	return true
+func bind_area_tile_lights() -> void:
+	if not is_instance_valid(world.terrain): return
+	if world.terrain.definition.is_empty():
+		world.terrain.definition_ready.connect(flush_area_tile_lights, CONNECT_ONE_SHOT)
+	else:
+		flush_area_tile_lights()
+
+# The server's 4/5 message has no area id. The session that accepted it
+# scopes the raw tile rows before they cross the same connection as the grid.
+func receive_area_tile_lights(message: Dictionary) -> void:
+	var owner = native_text_connection()
+	if owner == null or message.get("connection") != owner: return
+	var scope = preload("res://systems/native_data/overhead_speech_scope.gd")
+	if not scope.integer(message.get("generation"),1,4294967295) or int(message.generation) < epoch: return
+	if not scope.integer(message.get("areaId"),0,4294967295): return
+	if not message.get("tiles") is Array or message.tiles.is_empty(): return
+	pending_area_tile_lights.append(message)
+	flush_area_tile_lights()
+
+func flush_area_tile_lights(_definition: Dictionary = {}) -> void:
+	if pending_area_tile_lights.is_empty() or closing or not is_instance_valid(world): return
+	if world.closed or world.retiring or world.generation != epoch or not is_instance_valid(world.terrain): return
+	if world.terrain.definition.is_empty(): return
+	var owner = native_text_connection()
+	var waiting: Array[Dictionary] = []
+	for command in pending_area_tile_lights:
+		if command.connection != owner: continue
+		if int(command.generation) > epoch:
+			waiting.append(command)
+		elif int(command.generation) == epoch and int(command.areaId) == world.area_id:
+			var error: String = world.terrain.apply_tile_light_changes(command.tiles)
+			if not error.is_empty():
+				pending_area_tile_lights.clear()
+				fail("Area tile lights — " + error)
+				return
+	pending_area_tile_lights = waiting
+
 func receive_area_shadow_direction(message: Dictionary) -> void:
 	var scope=preload("res://systems/native_data/overhead_speech_scope.gd")
 	if not scope.integer(message.get("generation"),1,4294967295) or int(message.generation)<epoch: return
@@ -1078,6 +1154,23 @@ func flush_area_shadow_directions() -> void:
 			environment.stock_shadow_stage_direction(world.get_instance_id(),epoch,command.role,command.direction,command.seconds)
 	pending_area_shadow_directions=waiting
 
+func flush_area_weather() -> void:
+	if pending_area_weather.is_empty() or closing or not is_instance_valid(world) \
+			or world.retiring or world.closed or world.generation != epoch or not is_instance_valid(environment): return
+	var scope := [native_text_connection(),world.get_instance_id(),epoch,world.area_id,environment.get_instance_id()]
+	if environment.get_meta("native_header_scope",[]) != scope: return
+	var waiting: Array[Dictionary] = []
+	for message in pending_area_weather:
+		if message.get("connection",scope[0]) != scope[0]: continue
+		var generation := int(message.generation)
+		if generation > epoch:
+			waiting.append(message)
+		elif generation == epoch and int(message.get("areaId",-1)) == world.area_id \
+				and world.get_meta(&"alloy_world_output",false):
+			if not environment.receive_alloy_weather(world,generation,message.command.weather,true):
+				push_error("Invalid area weather command")
+	pending_area_weather = waiting
+
 func flush_area_audio() -> void:
 	if not is_instance_valid(world) or world.retiring or not is_instance_valid(world.area_audio): return
 	var waiting: Array[Dictionary]=[]
@@ -1088,7 +1181,8 @@ func flush_area_audio() -> void:
 			if message.command.get("placedSound") is Dictionary:
 				if is_instance_valid(world.effects) and is_instance_valid(world.effects.world_audio):
 					world.effects.world_audio.receive_placed_sound(message.command.placedSound)
-			else: world.area_audio.receive(message.command)
+			else:
+				world.area_audio.receive(message.command)
 	pending_area_audio=waiting
 func receive_area_audio_pause(mask: int,value: int) -> void:
 	# CNWClient::SetPauseState 0x1406e1fc0 applies the primary world
@@ -1140,7 +1234,14 @@ func capture_screen(profile: String) -> void:
 	if screenshot_input != null: screenshot_input.set_detached_controls_capture_hidden(true)
 	await screen_capture.capture(root,destination,caption)
 	if is_instance_valid(screenshot_input): screenshot_input.set_detached_controls_capture_hidden(false)
+func alloy_entry_blocks_input() -> bool:
+	return is_instance_valid(_alloy_renderer) and is_instance_valid(loading_screen) and loading_screen.blocks_input()
+
+func camera_input_blocked() -> bool:
+	return alloy_entry_blocks_input()
+
 func configure_camera_preferences() -> void:
+	if alloy_entry_blocks_input(): controller.set_gameplay_input_blocked(true)
 	if not controller.camera_mode_toggle_requested.is_connected(toggle_camera_mode):
 		controller.camera_mode_toggle_requested.connect(toggle_camera_mode)
 	controller.edge_turning=camera_edge_turning
@@ -1324,7 +1425,8 @@ func _profile_tick() -> void:
 		var movement: Dictionary=world.motion.objects.get(world.controlled_id,{})
 		if not movement.is_empty():
 			var dialog_inputs:=camera_dialog_inputs() if controller.follow_state!=null and not controller.follow_state.dialog_camera.is_empty() else {}
-			controller.follow_frame(position,rad_to_deg(atan2(movement.orientation.y,movement.orientation.x)),int(movement.animation),root.get_process_delta_time(),1.0,dialog_inputs,native_camera_obstruction_inputs())
+			controller.follow_frame(position,rad_to_deg(atan2(movement.orientation.y,movement.orientation.x)),int(movement.animation),root.get_process_delta_time(),1.0,dialog_inputs,native_camera_obstruction_inputs(),
+				world.instances[world.controlled_id] if is_instance_valid(_alloy_renderer) else null)
 		FrameProfile.finish("camera_follow_ms", camera_stage_began)
 		camera_stage_began = FrameProfile.begin()
 		native_camera_view_updated(position)
@@ -1344,8 +1446,15 @@ func _profile_tick() -> void:
 			arrival.terrain_eligible_usec = Time.get_ticks_usec()
 	var player_ready: bool=world.ready_for_control()
 	var entities_ready: bool=loading_screen.blocks_input() and load_errors.is_empty() and terrain_ready and player_ready and anchored and not loading_screen.minimum_visible_time_met() and entry_entities_complete()
-	loading_screen.advance(epoch,{"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors})
-	if loading_screen.blocks_input():model_pipeline_warmup.prepare(root,world,loading_screen)
+	var milestones := {"terrain":terrain_ready,"player":player_ready,"camera":anchored,"entities":entities_ready,"tiles":world.terrain.completed_tiles,"total_tiles":world.terrain.definition.get("tiles",[]).size(),"errors":load_errors}
+	# Admission, camera follow and asset publication must continue before
+	# Alloy draws. Only reveal and player input wait for the actual image.
+	if loading_screen.active and is_instance_valid(_alloy_renderer):
+		milestones.presented = _alloy_renderer.world_presented(world, epoch)
+	loading_screen.advance(epoch, milestones)
+	if milestones.has("presented") and not loading_screen.active and is_instance_valid(controller):
+		controller.set_gameplay_input_blocked(camera_input_blocked())
+	if model_pipeline_warmup != null and loading_screen.blocks_input():model_pipeline_warmup.prepare(root,world,loading_screen)
 	complete_native_entry_loading(load_errors)
 	if render_pool.scenery_publication_budget_us>render_pool.publication_budget_us:update_native_publication_loading(load_errors)
 	gameplay_ui.set_gameplay_visible(gameplay_presentation_allowed())
@@ -1581,7 +1690,7 @@ func configure_world_highlights() -> void:
 	registry.configure_live_highlights(world.references.assets,catalog,world.pool,
 		native_hilite_enabled(),native_hilite_glow_enabled(),native_hilite_colors(),native_hilite_channel_palette())
 	if is_instance_valid(world.effects):world.effects.configure_effect_highlight_writer(registry.set_effect_highlight)
-	glow_pipeline_warmup.request(root,world,registry.native_highlight,loading_screen,environment)
+	if glow_pipeline_warmup != null: glow_pipeline_warmup.request(root,world,registry.native_highlight,loading_screen,environment)
 func native_can_click_self() -> bool:return true
 func native_loadscreen_hints_in_chatlog() -> bool:return true
 func native_hide_quick_chat_log() -> bool:return false
@@ -1651,15 +1760,22 @@ static func missed_ground_hit(origin: Vector3, direction: Vector3, height: float
 	if not point.is_finite() or point.length() < 0.0001: return {}
 	return {"id":-1,"position":point,"projected_miss":true}
 
-func project_missed_ground_click(screen: Vector2) -> Dictionary:
+func project_missed_ground_click(screen: Vector2, segment := PackedVector3Array()) -> Dictionary:
 	if not is_instance_valid(camera) or not is_instance_valid(world) or not world.ready_for_control(): return {}
 	if is_instance_valid(gameplay_ui) and is_instance_valid(gameplay_ui.desktop) and not gameplay_ui.desktop.target.is_empty(): return {}
 	var state: Dictionary = world.motion.objects.get(world.controlled_id,{})
 	if not state.get("render") is Vector3: return {}
 	if not walkmesh_registered or not is_instance_valid(world.surface): return {}
 	if not camera.is_inside_tree() or not camera.get_viewport().get_visible_rect().has_point(screen): return {}
-	var pixel := Vector2(Vector2i(screen))
-	var hit := missed_ground_hit(camera.project_ray_origin(pixel),camera.project_ray_normal(pixel),state.render.z)
+	var hit: Dictionary
+	if is_instance_valid(registry) and registry.alloy_pointer_bound:
+		if segment.size() != 2: return {}
+		hit = missed_ground_hit(segment[0], segment[1] - segment[0], state.render.z)
+	elif is_instance_valid(_alloy_renderer) or world.get_meta(&"alloy_world_output", false):
+		return {}
+	else:
+		var pixel := Vector2(Vector2i(screen))
+		hit = missed_ground_hit(camera.project_ray_origin(pixel),camera.project_ray_normal(pixel),state.render.z)
 	if hit.is_empty(): return {}
 	# Never turn a miss beyond the area into a fabricated destination.
 	var area: Dictionary = world.surface.definition
@@ -1795,7 +1911,7 @@ func probe_walk(message: Dictionary) -> void:
 	await physics_frame; await physics_frame
 	if closing or epoch != generation or world != probe_world:
 		return
-	var hit: Dictionary=registry.pick(camera,camera.unproject_position(point))
+	var hit: Dictionary=registry.pick(camera,preload("res://systems/native_data/gui_projection.gd").world_point(camera,point))
 	# The dense fixture's wandering NPCs can cross the requested test point.
 	# Wait before dispatch, preserving the requested ray, distance and hit checks.
 	if message.get("wait_for_creature", false):
@@ -1803,7 +1919,7 @@ func probe_walk(message: Dictionary) -> void:
 		while int(registry.entities.get(hit.get("id",-1),{}).get("type",-1)) == 5 and Time.get_ticks_msec() < until:
 			await physics_frame
 			if closing or epoch != generation or world != probe_world: return
-			hit = registry.pick(camera,camera.unproject_position(point))
+			hit = registry.pick(camera,preload("res://systems/native_data/gui_projection.gd").world_point(camera,point))
 	report.pointer_probe={"terrain_hit":int(hit.get("id",-2))==-1,"hit_id":int(hit.get("id",-2)),"error":hit.position.distance_to(point) if hit.has("position") else INF,"runtime_geometry_reads":registry.stats.runtime_geometry_reads,"colliders":registry.stats.colliders,"source":"Native CPU-decoded original mesh shapes through physics ray and normal world-action callback"}
 	if hit.is_empty() or int(hit.get("id",-2))!=-1 or float(report.pointer_probe.error)>0.25: camera.global_transform=previous_camera; fail("Native pointer probe did not hit the requested ground"); return
 	var dispatched := world_action(hit)
@@ -1984,8 +2100,8 @@ func accepted_bundle_shutdown_snapshot() -> Dictionary:
 func shutdown() -> void:
 	if closing: return
 	closing=true
-	glow_pipeline_warmup.cancel()
-	model_pipeline_warmup.close()
+	if glow_pipeline_warmup != null: glow_pipeline_warmup.cancel()
+	if model_pipeline_warmup != null: model_pipeline_warmup.close()
 	if creation_runtime.enabled:creation_runtime.event("finish:shutdown-start",creation_runtime_values())
 	shutdown_stage("snapshot")
 	report.runtime_features=runtime_features_snapshot()
@@ -1995,9 +2111,9 @@ func shutdown() -> void:
 	report.presentation_state={"headless":DisplayServer.get_name()=="headless","engine":Engine.get_version_info(),"method":RenderingServer.get_current_rendering_method(),"driver":RenderingServer.get_current_rendering_driver_name(),"viewport":[root.size.x,root.size.y],"msaa_3d":root.msaa_3d,"vsync":DisplayServer.window_get_vsync_mode(root.get_window_id()) if DisplayServer.get_name()!="headless" else -1,"focused":root.has_focus(),"detailed_profiling":is_instance_valid(frame_profile) and FrameProfile.enabled,"nodes":Performance.get_monitor(Performance.OBJECT_NODE_COUNT),"draws":Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),"triangles":Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),"static_memory_bytes":Performance.get_monitor(Performance.MEMORY_STATIC),"texture_memory_bytes":Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED),"configured_threaded_cull_threshold":ProjectSettings.get_setting("rendering/limits/spatial_indexer/threaded_cull_minimum_instances",-1),"scope":"One cached-counter/configuration observation before shutdown captures; no forced GPU timing queries. Not a clean benchmark by itself."}
 	if is_instance_valid(frame_profile):
 		report.frame_hitches=frame_profile.hitch_snapshot(true)
-		var glow_preparation: Dictionary=glow_pipeline_warmup.snapshot()
+		var glow_preparation: Dictionary=glow_pipeline_warmup.snapshot() if glow_pipeline_warmup != null else {}
 		if not glow_preparation.is_empty():report.glow_pipeline_warmup=glow_preparation
-		var model_preparation: Dictionary=model_pipeline_warmup.snapshot()
+		var model_preparation: Dictionary=model_pipeline_warmup.snapshot() if model_pipeline_warmup != null else {}
 		if not model_preparation.is_empty():report.model_pipeline_warmup=model_preparation
 	report.diagnostic_preview_policy={"enabled":interactive and str(args.get("capture-preview","false"))=="true" and DisplayServer.get_name()!="headless","captured":preview_captured,"scope":"Automatic ready screenshot is opt-in; explicit diagnostic and shutdown captures are separate"}
 	report.animation_validation={"compiled_available":preload("res://systems/native_data/packed_animation_keys.gd").native_available,"forced_gd":OS.get_cmdline_user_args().has("--animation-keys=gd"),"scope":"Read-only binary key finite/time/range validation; ASCII precision and playback channels unchanged"}
@@ -2011,7 +2127,8 @@ func shutdown() -> void:
 	if is_instance_valid(registry): report.picking=registry.stats.duplicate(true)
 	if is_instance_valid(world) and world.instances.has(world.controlled_id):
 		var player: Vector3=world.instances[world.controlled_id].global_position
-		report.camera={"player":[player.x,player.y,player.z],"target":[controller.target.x,controller.target.y,controller.target.z],"valid":controller.follow_valid(player),"screen":[camera.unproject_position(player).x,camera.unproject_position(player).y]}
+		var screen := preload("res://systems/native_data/gui_projection.gd").world_point(camera,player)
+		report.camera={"player":[player.x,player.y,player.z],"target":[controller.target.x,controller.target.y,controller.target.z],"valid":controller.follow_valid(player),"screen":[screen.x,screen.y] if screen.is_finite() else []}
 		report.protocol_objects=[]
 		for id in world.desired:
 			var source: Dictionary=world.desired[id].object

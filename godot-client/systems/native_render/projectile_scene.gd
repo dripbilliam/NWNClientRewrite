@@ -28,7 +28,7 @@ static func prepare_parts(instance) -> void:
 		if instance.get("pick_surfaces") is Array: nodes.append_array(instance.pick_surfaces)
 		for node in nodes:
 			var data=null
-			if node is MeshInstance3D: data=node.mesh.get_meta("native_scene_geometry",null)
+			if node is MeshInstance3D and node.mesh != null: data=node.mesh.get_meta("native_scene_geometry",null)
 			elif node.has_meta("native_pick_geometry"): data=node.get_meta("native_pick_geometry").get_meta("native_scene_geometry",null)
 			if data!=null: parts.append({"node":node,"data":data})
 		instance.set_meta("native_scene_parts",parts)

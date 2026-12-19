@@ -98,7 +98,20 @@ func _input(event: InputEvent) -> void:
 	var scope:=context();var world: Node=scope.get("world");var camera: Camera3D=scope.get("camera")
 	show();move_to_front()
 	if not is_instance_valid(world) or not is_instance_valid(camera):status.text="No active world/camera.";return
-	var start:=camera.project_ray_origin(event.position);var end:=start+camera.project_ray_normal(event.position)*200.0
+	var registry = scope.get("registry")
+	var start: Vector3
+	var end: Vector3
+	if is_instance_valid(registry) and registry.alloy_pointer_bound:
+		var segment: PackedVector3Array = registry.pointer_segment(camera, event.position)
+		if segment.is_empty(): status.text="No current world camera segment."; return
+		start = segment[0]
+		end = segment[1]
+	elif world.get_meta(&"alloy_world_output", false):
+		status.text="No active world registry."
+		return
+	else:
+		start = camera.project_ray_origin(event.position)
+		end = start + camera.project_ray_normal(event.position) * 200.0
 	var request:=trace_request(world,scope,{"start":[start.x,start.y,start.z],"end":[end.x,end.y,end.z]})
 	var value:=SceneryTrace.capture(world,camera,request)
 	note_scenery_hit_interaction(world,value)

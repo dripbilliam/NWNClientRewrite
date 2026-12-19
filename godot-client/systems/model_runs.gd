@@ -35,7 +35,6 @@ static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start
 	speed = f(speed)
 	start = f(start)
 	if name == null or lower(str(name)) in ["", "null"]:
-		if gob.has("play_animation"): gob.play_animation.call("", speed, flags, start)
 		if guarded:
 			# A destructor must not consume a new run inserted by a callback.
 			var removed := runs.duplicate()
@@ -55,7 +54,6 @@ static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start
 				run = runs[index]
 				if flags & 512:
 					run.flagsC = int(run.flagsC) | 513
-					if gob.has("play_animation"): gob.play_animation.call(name, speed, flags, start)
 					return 1
 				remove(runs, run)
 				break
@@ -67,11 +65,11 @@ static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start
 				break
 	if flags & 128:
 		if run == null: return 0
-		if gob.has("play_animation"): gob.play_animation.call(name, speed, flags, start)
 		p.event.call("done" + str(run.clip0.name), 0)
 		p.destroyRun.call(run, 40)
 		return 1
-	var model: Variant = gob.get("model80")
+	# Bound Gobs pass the request to DbAnim, which alone owns add-in models.
+	var model: Variant = null if gob.has("play_animation") else gob.get("model80")
 	var clip: Variant = p.findAnimation.call(model, name) if model != null else null
 	if clip == null:
 		model = gob.model68
@@ -99,9 +97,6 @@ static func play(gob: Dictionary, name: Variant, speed: float, flags: int, start
 			if not (old & 8) and ((flags & 32) or not (old & 32)): break
 			index += 1
 	runs.insert(index, run)
-	# Submit the accepted Gob::PlayAnimation arguments before a lifecycle
-	# event can start another clip or retire this model. No clock polling.
-	if gob.has("play_animation"): gob.play_animation.call(name, speed, flags, start)
 	if (flags & 16) and runs.size() > index + 1:
 		run.time14 = runs[index + 1].time14
 	elif not (flags & 40):

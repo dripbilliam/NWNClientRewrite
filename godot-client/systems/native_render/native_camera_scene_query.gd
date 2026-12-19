@@ -78,6 +78,9 @@ static func reference_origin(reference: Node3D, world: Node, require_admitted: b
 	var current: Node = reference
 	while current != null and current != world:
 		if current.is_queued_for_deletion(): return null
+		# Expanded tile children have their own part indices. Only the
+		# enclosing tile's anchor path belongs to its Gob partition.
+		if current.has_meta(&"alloy_static_geometry"): physical.clear()
 		if current is Node3D and current.has_meta("native_part_index"): physical.append(current)
 		if current is Node3D and (current.has_meta("native_tile_index") or current.has_meta("world_object_id")):
 			if not current.get("parts") is Array: return null
@@ -144,6 +147,8 @@ static func _reference_hit(reference: Node3D, start: Array, end: Array) -> Varia
 	return best
 
 static func remember_hidden_reference(reference: Node3D, model: Node3D, bundle: Dictionary, world: Node) -> void:
+	# Static references already include hidden faces in their pick surfaces.
+	if model.has_meta(&"alloy_static_geometry"): return
 	if reference_origin(reference,world,false) == null: return
 	var rows: Array = bundle.value.nodes
 	var hidden := []

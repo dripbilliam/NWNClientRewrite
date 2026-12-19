@@ -71,6 +71,9 @@ var history: Array=[]
 var delivery:={"received":0,"stale":0,"overflow":0,"prepared":0}
 var player_effect_history: Array[Dictionary] = []
 var perception_visuals
+# Active selected-view programs in activation order. Keys are receipt
+# lifetimes, independent of the actor ID or the shared model resource.
+var alloy_view_lights: Dictionary = {}
 var actor_gore_profiles: Dictionary={}
 var actor_chunk_requests: Array[Dictionary]=[]
 var actor_gore_waiters: Array[Dictionary]=[]
@@ -140,6 +143,9 @@ func _authored_footstep(id: int, name: String, _serial: int) -> void:
 	var position := instance.global_position
 	var material: int = world.surface.material_at(position)
 	_play_footstep_sound(id, appearance_id, footstep_type, position, material)
+	# The original sound cue remains gameplay audio. CX owns prints and splashes.
+	if world.get_meta(&"alloy_world_output", false):
+		return
 	_emit_footstep_visual(id, instance, footstep_type, position, material)
 	if world.has_meta(&"native_snow_footsteps"):
 		var tracks: Variant = world.get_meta(&"native_snow_footsteps")
@@ -1289,7 +1295,7 @@ func advance(delta: float) -> void:
 			if not hosts.has(int(row.actor)): continue
 			var actor: Dictionary=client_dummies.entries[row.actor].object if int(row.privateToken)!=0 else world.desired[row.actor].object
 			var violence: int=blood.gore() if is_instance_valid(blood) else 2
-			row.definition=_visual_loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence})
+			row.definition=_visual_loader.prepare(actor,row.record,tables,hosts,{"quality64":int(high_quality_visuals),"violence40":violence,"alloy":world.get_meta(&"alloy_world_output",false) and int(row.privateToken)==0})
 			if row.definition.is_empty(): diagnose("visual.native-definition-unavailable",_visual_loader.failure,effect_id); _forget(effect_id,"failed"); continue
 		if not ensure_models(row.definition.resources): continue
 		if started>=2: continue
@@ -1477,6 +1483,7 @@ func close_controller(owner,phase: String) -> void:
 	if not is_instance_valid(owner): return
 	var began:=Timing.begin(); owner.close(); Timing.finish("retirement_effect_"+phase,began)
 func close() -> void:
+	alloy_view_lights.clear()
 	_waiting_effect_resumes.clear()
 	blocked_effect_owners.clear()
 	if closed: return

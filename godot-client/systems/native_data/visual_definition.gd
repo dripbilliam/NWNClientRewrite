@@ -125,7 +125,12 @@ func prepare(actor: Dictionary,record: Dictionary,tables: Dictionary,hosts: Dict
 	for program in state.programsD0:
 		if int(program)==65535 or definition.programs.has(str(program)): continue
 		var data := _program(tables.get("progfx", {}), program)
-		if not data.get("resource", "").is_empty(): resources[data.resource]=true
+		# Every type 4 candidate shares the same native admission. Only the
+		# independent Godot client needs a prepared model bundle for this program.
+		if settings.get("alloy", false) and (int(data.type.value) & 255) == 4:
+			if not definition.has("alloy_view_programs"): definition.alloy_view_programs = {}
+			definition.alloy_view_programs[program] = data
+		elif not data.get("resource", "").is_empty(): resources[data.resource]=true
 		definition.programs[str(program)]=data
 	definition.visual.integer.ShakeType=integer.call("ShakeType")
 	for column in ["ShakeDuration","ShakeDelay"]: definition.visual.float[column]=query(table,visual,column,"float")

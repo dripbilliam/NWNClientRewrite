@@ -129,11 +129,14 @@ func _collect_root(key: Vector2i) -> void:
 func _collect_reference(parts: Array, anchor_path: Array, publication: Dictionary, references: Dictionary) -> String:
 	var model: Node3D = publication.model.get_ref()
 	var rows: Variant = publication.rows
-	var rig: Variant = model.get("rigs")
-	if not rows is Array or rig == null:
+	var direct: bool = model.get_meta(&"alloy_static_geometry", false)
+	var rig: Variant = null if direct else model.get("rigs")
+	if not rows is Array or (not direct and rig == null):
 		return "Published reference has no authored Part owner"
-	var model_parts: Array = rig.entities.get(0, {}).get("model_parts", [])
-	if model_parts.is_empty() or model_parts[0].size() != rows.size():
+	var model_parts: Array = [] if direct else rig.entities.get(0, {}).get("model_parts", [])
+	if direct:
+		if model.parts.size() != rows.size(): return "Published tile reference Part count differs from the source"
+	elif model_parts.is_empty() or model_parts[0].size() != rows.size():
 		return "Published reference Part indices differ from the source"
 	var render_geometry: Dictionary
 	for draw: MeshInstance3D in model.meshes:
@@ -151,7 +154,7 @@ func _collect_reference(parts: Array, anchor_path: Array, publication: Dictionar
 		var path: Array = paths[parent].duplicate() if parent >= 0 else anchor_path.duplicate()
 		path.append(index if parent >= 0 else REFERENCE_CHILD)
 		paths.append(path)
-		var part: Node3D = rig.node_at(0, model_parts[0][index])
+		var part: Node3D = model.parts[index] if direct else rig.node_at(0, model_parts[0][index])
 		if not is_instance_valid(part):
 			return "Published reference Part is unavailable"
 		if row.has("reference"):
@@ -168,8 +171,8 @@ func _collect_reference(parts: Array, anchor_path: Array, publication: Dictionar
 		if mesh.is_empty() or mesh.get("collision_indices", mesh.get("indices", [])).is_empty():
 			continue
 		var metadata: Dictionary = part.get_meta(&"native_mesh_source", {})
-		var geometry: Resource = render_geometry.get(index)
-		if geometry == null and mesh.get("render") == false:
+		var geometry: Resource = part.get_meta(&"native_pick_geometry", null) if direct else render_geometry.get(index)
+		if not direct and geometry == null and mesh.get("render") == false:
 			geometry = publication.pool.hidden_geometry(publication.sha, index, mesh)
 		var failure := _collect_mesh(parts, part, geometry, metadata, path)
 		if not failure.is_empty():

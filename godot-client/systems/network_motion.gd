@@ -340,6 +340,10 @@ func _apply_stock_receive_position(id: int, state: Dictionary, candidate: Vector
 			state.orientation = state.targetOrientation
 	if (simulation_changed or display_snap) and not support.is_empty():
 		state._shadow_support_normal = support.normal
+	# Apply the cut with the displayed actor. The camera can still follow
+	# the previous pivot between packet receipt and pose publication.
+	if display_snap and render != candidate:
+		state.display_snapped = true
 
 func accept_stock_received_path(id: int, result: Dictionary) -> void:
 	if not objects.has(id):
@@ -364,7 +368,9 @@ func receive_retained_position(id: int, value: Variant) -> bool:
 	var point := Vector3(float(value[0]),float(value[1]),float(value[2]))
 	if not point.is_finite(): return false
 	var state: Dictionary = objects[id]
-	if state.render != point: note_display_pose_changed(id)
+	if state.render != point:
+		state.display_snapped = true
+		note_display_pose_changed(id)
 	state.position = point
 	state.render = point
 	return true
@@ -375,6 +381,7 @@ func accept_path(id: int, result: Dictionary, changes: Dictionary = {}) -> void:
 	var state: Dictionary = objects[id]
 	if result.has("reset"):
 		state.position = vector(result.reset)
+		if state.render != state.position: state.display_snapped = true
 		state.render = state.position
 	if not changes.is_empty():
 		apply_path_rate(state, changes)

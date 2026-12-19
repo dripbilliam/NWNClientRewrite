@@ -153,7 +153,7 @@ func publish_set(prepared: Dictionary) -> void:
 	instances=prepared.duplicate(); materials={}
 	for name in instances: materials[name]=instances[name].get_meta("sky_materials")
 	phases=desired_phases.duplicate(); horizon="skyfade1"; sky_id=requested_id; configured=true; published+=1
-	last_draw.clear(); last_period=-1; remove_meta("sky_staging")
+	last_draw.clear(); state.last_period=-1; remove_meta("sky_staging")
 func clear_models(include_staging: bool=true) -> void:
 	for node in instances.values():
 		if is_instance_valid(node): node.free()

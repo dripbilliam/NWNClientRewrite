@@ -7,6 +7,12 @@ const SelectionHighlight=preload("res://systems/native_render/selection_highligh
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const WALK_LAYER:=1
 const TARGET_LAYER:=2
+const TRANSITION_LAYER:=4
+
+# The provider can expire during teardown. A bound registry never switches
+# back to the Godot camera, even when its Alloy world is no longer available.
+var alloy_pointer_bound := false
+var _alloy_pointer: Callable
 
 var entities: Dictionary = {}
 var parts: Dictionary = {}
@@ -55,7 +61,7 @@ func configure_live_highlights(assets: Node,catalog,pool: RefCounted,enabled: bo
 	_live_targets=true
 	_eligible_dirty=true
 	if not native_highlight_enabled:
-		_retained_gpu_highlight_default=SelectionHighlight.retained_gpu_available()
+		_retained_gpu_highlight_default=not alloy_pointer_bound and SelectionHighlight.retained_gpu_available()
 		whole_character_highlight_enabled=not _retained_gpu_highlight_default
 		native_highlight_enabled=true
 	set_hilite_enabled(enabled)
@@ -127,10 +133,13 @@ func configure_highlights(view: Camera3D) -> void:
 		native_highlight.configure(view)
 func configure_highlight_assets(assets: Node,catalog,pool: RefCounted) -> void:
 	if not native_highlight_enabled:return
-	_ensure_native_highlight();native_highlight.configure_assets(assets,catalog,pool)
+	_ensure_native_highlight()
+	if not alloy_pointer_bound:native_highlight.configure_assets(assets,catalog,pool)
 func _ensure_native_highlight() -> void:
 	if native_highlight!=null:return
-	native_highlight=(preload("res://systems/native_render/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default));add_child(native_highlight)
+	native_highlight=(preload("res://systems/native_render/highlighting/whole_character_selection.gd").new() if whole_character_highlight_enabled else SelectionHighlight.new(_retained_gpu_highlight_default))
+	native_highlight.alloy_projection=alloy_pointer_bound
+	add_child(native_highlight)
 	native_highlight.set_glow_enabled(hilite_glow)
 	native_highlight.set_style(_hilite_style)
 	if is_instance_valid(highlight_camera):native_highlight.configure(highlight_camera)
@@ -442,7 +451,9 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		if prior.get("eligible",false)!=row.get("eligible",false):
 			_eligible_dirty=true
 			for body in native_bodies.get(id,[]):
-				if is_instance_valid(body):body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0
+				if is_instance_valid(body):
+					var layer := TRANSITION_LAYER if alloy_pointer_bound and int(row.get("type",-1)) == 7 else TARGET_LAYER
+					body.collision_layer=layer if row.get("eligible",false) else 0
 		entities[id]=row
 		_set_tab_blocked(id,not row.get("tab_admitted",true))
 		_set_tab_only(id,row.get("tab_only",false))
@@ -466,6 +477,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 	var root_pose: Transform3D
 	var world_to_root: Transform3D
 	var inverse_builds:=0
+	var cx_target := alloy_pointer_bound and int(row.get("type",-1)) in [5,6,9,10]
 	var surfaces: Array=instance.meshes.duplicate(); var hidden: Variant=instance.get("pick_surfaces")
 	if hidden is Array: surfaces.append_array(hidden)
 	for surface in surfaces:
@@ -474,7 +486,13 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		var geometry: Resource=surface.get_meta("native_pick_geometry") if surface.has_meta("native_pick_geometry") else null
 		var shape: Shape3D
 		var local_bounds:=AABB()
-		if geometry!=null:
+		if cx_target:
+			# The UI needs bounds for tabs and labels. CX owns all hit tests.
+			if surface.has_meta("native_pick_bounds"): local_bounds=surface.get_meta("native_pick_bounds")
+			elif geometry!=null: local_bounds=geometry.bounds
+			elif mesh!=null and mesh.mesh!=null: local_bounds=mesh.get_aabb()
+			else: continue
+		elif geometry!=null:
 			var before: int=geometry.builds
 			shape=geometry.get_shape(); local_bounds=geometry.bounds
 			if shape!=null:
@@ -484,15 +502,16 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		elif surface.has_meta("native_pick_shape"):
 			shape=surface.get_meta("native_pick_shape")
 			if mesh!=null and shape!=null: local_bounds=mesh.get_aabb()
-		if shape==null: continue
+		if not cx_target and shape==null: continue
 		var anchor: Node3D=surface.get_meta("native_pick_anchor",surface)
-		var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
-		# The target shape is fixed in its body's local space. Attach it
-		# directly and keep the existing one-body-per-surface pick order.
-		body.shape_owner_add_shape(body.create_shape_owner(body),shape)
-		anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
+		if not cx_target:
+			var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
+			if alloy_pointer_bound and int(row.get("type",-1)) == 7: body.collision_layer=TRANSITION_LAYER
+			body.shape_owner_add_shape(body.create_shape_owner(body),shape)
+			anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
+			if mesh!=null: mesh.set_meta("collision_body",body)
 		if mesh!=null:
-			mesh.set_meta("entity_id",id); mesh.set_meta("collision_body",body)
+			mesh.set_meta("entity_id",id)
 			target_meshes.append(mesh); stats.bound_meshes+=1
 		# An attachment can synchronously move its owner. Read the live pose
 		# here as before and only repeat the inverse if that pose changed.
@@ -514,7 +533,44 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 	FrameProfile.finish("instance_ready_selection_highlight_ms",began)
 	return true
 
+# The active Alloy world owns the indexed WOK. Never keep a retired area alive.
+var _walk_surface: WeakRef
+var _walk_generation := -1
+var _walk_mask: Variant
+var alloy_ground_pending := false
+
+func _alloy_surface_ready() -> bool:
+	if _walk_surface == null or not _walk_mask is int: return false
+	var surface = _walk_surface.get_ref()
+	if not is_instance_valid(surface) or not surface.is_inside_tree() or surface.is_queued_for_deletion() or not surface.ready():
+		return false
+	var area = surface.get_parent()
+	return is_instance_valid(area) and not area.is_queued_for_deletion() and not area.retiring and not area.closed \
+			and area.generation == _walk_generation
+
+func cast_ground(start: Vector3, end: Vector3) -> Variant:
+	alloy_ground_pending = true
+	if not _alloy_surface_ready(): return null
+	# Physics segments are Y up. The CX database uses the area's native XYZ.
+	var point: Array[Vector3] = [Vector3.ZERO]
+	var reply: String = ClassDB.class_call_static(&"NwnAlloy", &"cast_ground", _walk_generation, _walk_mask,
+			Vector3(start.x,-start.z,start.y), Vector3(end.x,-end.z,end.y), point)
+	if reply == "view_pending": return null
+	if reply != "miss" and not reply.is_empty():
+		push_error("Alloy ground cast failed • " + reply)
+		return null
+	alloy_ground_pending = false
+	if reply == "miss": return null
+	return Vector3(point[0].x,point[0].z,-point[0].y)
+
+
 func register_walkmesh(surface) -> void:
+	if alloy_pointer_bound or (surface is Node and is_instance_valid(surface.get_parent()) and surface.get_parent().get_meta(&"alloy_world_output",false)):
+		_walk_surface = weakref(surface)
+		_walk_generation = surface.get_parent().generation
+		_walk_mask = preload("res://systems/native_render/stock_dm_scene_pick.gd").walk_mask(surface.table)
+		if not _walk_mask is int: push_error("Alloy ground clicks require surfacemat.2da Walk bits.")
+		return
 	# Floor selection uses original walkable WOK faces, never roof/wall render
 	# triangles. Shared CPU source shapes require no GPU geometry readback.
 	var shapes: Dictionary={}
@@ -598,10 +654,87 @@ func _owner_pickable(id: int) -> bool:
 	return is_instance_valid(owner) and owner.is_inside_tree() and owner.is_visible_in_tree() \
 		and not owner.is_queued_for_deletion() and owner.get("retired") != true and entities.get(id,{}).get("eligible",false)
 
+func bind_alloy_pointer(provider: Callable) -> void:
+	alloy_pointer_bound = true
+	_alloy_pointer = provider
+
+func pointer_segment(camera: Camera3D, screen: Vector2) -> PackedVector3Array:
+	if not alloy_pointer_bound:
+		var origin := camera.project_ray_origin(screen)
+		return PackedVector3Array([origin, origin + camera.project_ray_normal(screen) * camera.far])
+	return gameplay_segment(alloy_segment(camera, screen))
+
+func alloy_segment(camera: Camera3D, screen: Vector2) -> PackedVector3Array:
+	if not _alloy_pointer.is_valid(): return PackedVector3Array()
+	var segment: PackedVector3Array = _alloy_pointer.call(camera, screen)
+	return segment if segment.size() == 2 else PackedVector3Array()
+
+# Only gameplay consumers (scenery inspection, movement) need Y up.
+func gameplay_segment(segment: PackedVector3Array) -> PackedVector3Array:
+	if segment.size() != 2: return PackedVector3Array()
+	var a := segment[0]
+	var b := segment[1]
+	return PackedVector3Array([Vector3(a.x, a.z, -a.y), Vector3(b.x, b.z, -b.y)])
+
 func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_surface: bool = false) -> Dictionary:
-	var origin := camera.project_ray_origin(screen)
-	var layers := TARGET_LAYER | WALK_LAYER if nearest_surface else TARGET_LAYER
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(screen) * camera.far, layers)
+	var segment := alloy_segment(camera, screen) if alloy_pointer_bound else pointer_segment(camera, screen)
+	if segment.is_empty(): return {}
+	return pick_from_segment(segment, excluded_entity, nearest_surface)
+
+func alloy_sight_clear(start: Vector3, end: Vector3, doors: Array) -> bool:
+	if not _alloy_surface_ready(): return false
+	var hit := [Vector3.ZERO, -1]
+	var reply: String = ClassDB.class_call_static(&"NwnAlloy", &"cast_sight", _walk_generation,
+			Vector3(start.x, -start.z, start.y), Vector3(end.x, -end.z, end.y), doors, hit)
+	if reply == "miss": return true
+	if not reply.is_empty(): push_error("Alloy sight query failed • " + reply)
+	return false
+
+func _pick_alloy(segment: PackedVector3Array, excluded_entity: int) -> Dictionary:
+	alloy_ground_pending = true
+	if segment.size() != 2 or not _alloy_surface_ready(): return {}
+	var eligible := []
+	var transitions := false
+	for id in entities:
+		if id == excluded_entity or not _owner_pickable(id): continue
+		if int(entities[id].get("type",-1)) == 7: transitions = true
+		else: eligible.append(id)
+	var a := segment[0]
+	var b := segment[1]
+	var output := [Vector3.ZERO,-1]
+	var reply: String = ClassDB.class_call_static(&"NwnAlloy",&"pick_world",_walk_generation,
+			_walk_mask & ~(1 << 30),a,b,eligible,output)
+	if reply == "view_pending": return {}
+	if reply != "miss" and not reply.is_empty():
+		push_error("Alloy world pick failed • " + reply)
+		return {}
+	alloy_ground_pending = false
+	var hit := {}
+	if reply.is_empty():
+		var id := int(output[1])
+		var point: Vector3 = output[0]
+		hit = {"id":id,"position":Vector3(point.x,point.z,-point.y),"entity":entities.get(id,{})}
+	# Type 7 has no CX prism until DbTriggers admits it. Only these regions
+	# retain their own collision layer. The CX hit limits their segment.
+	if transitions:
+		var ray := gameplay_segment(segment)
+		var region := PhysicsRayQueryParameters3D.create(ray[0],hit.get("position",ray[1]),TRANSITION_LAYER)
+		region.hit_back_faces = true
+		var target := get_world_3d().direct_space_state.intersect_ray(region)
+		if not target.is_empty():
+			var id := int(target.collider.get_meta("entity_id",-1))
+			if id != excluded_entity and _owner_pickable(id):
+				return {"id":id,"position":target.position,"entity":entities[id]}
+	return hit
+
+# Endpoints stay in the selected renderer's coordinates until the hit.
+func pick_from_segment(segment: PackedVector3Array, excluded_entity: int, nearest_surface: bool) -> Dictionary:
+	if alloy_pointer_bound: return _pick_alloy(segment,excluded_entity)
+	var origin := segment[0]
+	alloy_ground_pending = false
+	var cx_floor := alloy_pointer_bound or _walk_surface != null
+	var layers := TARGET_LAYER | WALK_LAYER if nearest_surface and not cx_floor else TARGET_LAYER
+	var query := PhysicsRayQueryParameters3D.create(origin, segment[1], layers)
 	query.hit_back_faces = true
 	if excluded_entity >= 0:
 		var excluded: Array[RID] = []
@@ -623,7 +756,13 @@ func pick(camera: Camera3D, screen: Vector2, excluded_entity: int = -1, nearest_
 			if is_instance_valid(body) and body!=hit.collider: ignored.append(body.get_rid())
 		query.exclude = ignored
 		hit = get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty() and not nearest_surface:
+	if cx_floor:
+		if nearest_surface or hit.is_empty():
+			var point: Variant = cast_ground(origin, query.to)
+			if alloy_ground_pending: return {}
+			if point is Vector3 and (hit.is_empty() or origin.distance_squared_to(point) < origin.distance_squared_to(hit.position)):
+				return {"id":-1,"position":point,"entity":{}}
+	elif hit.is_empty() and not nearest_surface:
 		query.collision_mask=WALK_LAYER; hit=get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return {}

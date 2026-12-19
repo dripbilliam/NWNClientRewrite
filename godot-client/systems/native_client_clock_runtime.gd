@@ -122,6 +122,12 @@ func bind_text_consumers()->void:
 	bound_ui=weakref(ui)
 func gui_delta()->Dictionary:
 	return services.gui_delta(current_frame) if ready else {"ready":false}
+func actor_visual_timer(world: Node) -> Variant:
+	if not ready or not module_present or not area_present or current_frame != Engine.get_process_frames() \
+			or not is_instance_valid(client) or client.world != world or world.closed or world.retiring \
+			or client.epoch != world.generation or current_scope != [client.session_connection, world.generation, world.area_id] \
+			or client.snapshot_transition_waiting(): return null
+	return services.actor_visual_timer(current_frame, current_scope)
 func reveal_timing()->Dictionary:
 	# Original fade reads the existing primary world snapshot. No resample,
 	# GUI delta, renderer frame delta or replacement wall-clock is introduced.

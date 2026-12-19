@@ -47,7 +47,7 @@ static func choose(table: Dictionary,a: String,b: String,edge: String,direct: in
 		var raw:=native_cell(table,index,"Model")
 		return {"ready":true,"row":index,"orientation":orientation,"rawModel":raw,"model":lower(raw.left(16)),"height":value}
 	return {"ready":true,"row":-1,"orientation":null,"rawModel":"","model":"","height":0}
-static func plan(area: Dictionary,set_data: Dictionary,table: Variant,gate: Dictionary) -> Dictionary:
+static func plan(area: Dictionary,set_data: Dictionary,table: Variant,gate: Dictionary,native_grid: bool=false) -> Dictionary:
 	if not gate.get("enabled") is bool or not gate.get("disabled") is bool:return {"ready":false,"reason":"Native border setting/area gate is unavailable."}
 	if not gate.enabled or gate.disabled:return {"ready":true,"enabled":false,"attempts":[],"placements":[]}
 	# null means a completed native Load2DA failure/known absence, never pending.
@@ -82,7 +82,13 @@ static func plan(area: Dictionary,set_data: Dictionary,table: Variant,gate: Dict
 				edge=""
 		var chosen:=choose(table,a,b,edge,cell[7])
 		if not chosen.ready:return chosen
-		var native_position: Array=[F.f(F.f(F.f(float(cell[1]))*F.f(10.0))+F.f(5.0)),F.f(F.f(F.f(float(y))*F.f(10.0))+F.f(5.0)),F.f(F.f(float(set_data.transition))*F.f(float(i32(int(chosen.height)+int(tile.height)))))]
+		var elevation:=i32(int(chosen.height)+int(tile.height))
+		if native_grid:
+			# CX owns CellPos, orientation transforms and the extent of the ring.
+			if not str(chosen.rawModel).is_empty():
+				placements.append({"model":chosen.model,"x":cell[1],"y":y,"height":elevation,"orientation":chosen.orientation,"nativeSpawnFlags":1})
+			continue
+		var native_position: Array=[F.f(F.f(F.f(float(cell[1]))*F.f(10.0))+F.f(5.0)),F.f(F.f(F.f(float(y))*F.f(10.0))+F.f(5.0)),F.f(F.f(float(set_data.transition))*F.f(float(elevation)))]
 		var result: Dictionary=chosen.duplicate();result.merge({"side":cell[0],"x":cell[1],"y":y,"sourceIndex":cell[3],"nativePosition":native_position,"position":Vector3(native_position[0],native_position[2],-native_position[1]),"nativeSpawnFlags":1})
 		attempts.append(result)
 		if not str(chosen.rawModel).is_empty():placements.append(result)

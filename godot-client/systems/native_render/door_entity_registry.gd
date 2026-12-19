@@ -40,6 +40,7 @@ func _register_loot_parts(id: int, row: Dictionary, instance) -> void:
 
 func register_native(id: int,row: Dictionary,instance) -> bool:
 	var changed:=super.register_native(id,row,instance)
+	if alloy_pointer_bound: return changed
 	_register_loot_parts(id,row,instance)
 	if entities.has(id) and row.get("eligible",false) and int(row.get("type",-1))==10 and is_instance_valid(instance) and instance.has_method("native_door_pick"):
 		if not _door_targets.has(id) or _door_targets[id].get_ref()!=instance:_door_targets[id]=weakref(instance)
@@ -49,14 +50,16 @@ func forget_entity(id: int) -> bool:
 	_door_targets.erase(id)
 	_loot_targets.erase(id)
 	return super.forget_entity(id)
-func pick(camera: Camera3D,screen: Vector2,excluded_entity: int=-1,nearest_surface: bool=false) -> Dictionary:
-	var best:=super.pick(camera,screen,excluded_entity,nearest_surface)
+func pick_from_segment(segment: PackedVector3Array, excluded_entity: int, nearest_surface: bool) -> Dictionary:
+	if alloy_pointer_bound: return super.pick_from_segment(segment, excluded_entity, nearest_surface)
+	var best := super.pick_from_segment(segment, excluded_entity, nearest_surface)
 	# A lower floor's physical targets must not win through an upper
 	# walkmesh. Keep the priority of coplanar transition triggers.
 	if not nearest_surface and int(best.get("entity",{}).get("type",-1)) in [5,6,9,10]:
-		best = super.pick(camera,screen,excluded_entity,true)
-	var origin:=camera.project_ray_origin(screen)
-	var end: Vector3=best.position if best.get("position") is Vector3 else origin+camera.project_ray_normal(screen)*camera.far
+		best = super.pick_from_segment(segment, excluded_entity, true)
+	if alloy_ground_pending: return {}
+	var origin := segment[0]
+	var end: Vector3 = best.position if best.get("position") is Vector3 else segment[1]
 	var distance:=origin.distance_squared_to(end)
 	# Pointer picking already runs at a bounded cadence. Visit only admitted
 	# doors, never scan or copy the client-known world on each frame.

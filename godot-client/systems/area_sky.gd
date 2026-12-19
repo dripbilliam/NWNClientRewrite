@@ -16,9 +16,6 @@ var state := State.new()
 var configured := false
 var updates := 0
 var camera: Camera3D
-var last_period := -1
-var last_cycle := false
-var last_night := false
 var last_draw: Array = []
 var material_updates := 0
 var horizon := ""
@@ -121,15 +118,7 @@ func advance(source: Dictionary, elapsed: float, fog: Variant = null) -> void:
 	if not configured or phases.is_empty() or not is_instance_valid(camera): return
 	global_position = camera.global_position
 	if fog is Color: horizon_color = fog
-	var fields: Dictionary = source.fields
-	var cycle := bool(fields.d8)
-	var period := int(source.time.timeOfDay)
-	var night := bool(fields.dc) if not cycle else period in [2, 3]
-	if last_period != period or last_cycle != cycle or last_night != bool(fields.dc):
-		state.reset(3 if night else 1)
-		last_period = period; last_cycle = cycle; last_night = bool(fields.dc)
-	var mode := "dawn" if cycle and period == 3 else "dusk" if cycle and period == 4 else "fixed"
-	state.advance(mode, elapsed, float(source.minutesPerHour) * 60.0, night)
+	state.update_sky(source, elapsed, state.reset, state.set_alpha)
 	var weights: Array = [state.current,state.target,state.alpha,horizon_color if not horizon.is_empty() else Color.WHITE]
 	if weights != last_draw:
 		for model in instances.values(): model.hide()

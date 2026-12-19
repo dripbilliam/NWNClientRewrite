@@ -70,6 +70,17 @@ public static unsafe partial class LiveClient
                 TexRegistry.CheckCatalogTextures();
                 source.InstallModels();
                 CatalogModelProbe.Check(source);
+                if (source.HasFixture("pmh0", 2002)) ModelChurnProbe.Check(source);
+                TileReferenceCheck.Check(source);
+                ObjectReferenceCheck.Check(source);
+                AuthoredLodCheck.Check(source);
+                if (source.HasFixture("pmh0", 2002))
+                {
+                    TileLightProbe.Check(source);
+                    if (!MeshSimplify.SelfCheck(log)) throw new InvalidOperationException("CX mesh simplification check failed.");
+                    TileSeamProbe.Check(source);
+                }
+                TileReplacementProbe.Check(source);
                 if (AlloyGate.Failed) throw new InvalidOperationException(AlloyGate.CapabilityReason);
             }
             finally

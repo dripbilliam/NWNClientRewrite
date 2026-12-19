@@ -75,10 +75,10 @@ func _bundle(source: String) -> Dictionary:
 func _reject(staged: bool, pieces: Array, plan: Array, label: String) -> void:
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
-	if not plan.is_empty(): actor.set_meta(Actor.MODEL_PLAN_META, plan)
+	actor.alloy_object_references = not plan.is_empty()
 	root.add_child(actor)
 	var pool := CheckedPool.new()
-	var ok := actor.begin_install(pieces, pool, 41, {}) if staged else actor.install(pieces, pool, 41, {})
+	var ok := actor.begin_install(pieces, pool, 41, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 41, {}, 0, {}, plan)
 	if _check(not ok and not actor.failure.is_empty() and actor.actor_alpha == null and actor.rigs == null
 			and actor.meshes.is_empty() and pool.stats.meshes_created == 0 and pool.material_calls == 0
 			and pool.texture_calls == 0, label + " refused before installation"):
@@ -91,12 +91,12 @@ func _exercise(staged: bool, native: bool, pieces: Array, plan: Array) -> void:
 	var actor := Actor.new()
 	actor.actor_alpha_enabled = true
 	actor.stock_keyhole_geometry = native
-	if native: actor.set_meta(Actor.MODEL_PLAN_META, plan)
+	actor.alloy_object_references = native
 	root.add_child(actor)
 	var pool := CheckedPool.new()
 	pool.picking = true
 	pool.blocked = native
-	var ok := actor.begin_install(pieces, pool, 42, {}) if staged else actor.install(pieces, pool, 42, {})
+	var ok := actor.begin_install(pieces, pool, 42, {}, 0, {}, plan) if staged else actor.install(pieces, pool, 42, {}, 0, {}, plan)
 	if staged and ok:
 		for step in 128:
 			var progress := actor.install_step(1, 0)
@@ -112,12 +112,12 @@ func _exercise(staged: bool, native: bool, pieces: Array, plan: Array) -> void:
 		for mesh: MeshInstance3D in actor.meshes:
 			var hit: Variant = mesh.get_meta(&"native_pick_geometry", null)
 			_check(hit != null and hit.vertices.size() == 3 and hit.indices.size() == 3
-				and mesh.get_meta(&"native_pick_shape", null) is Shape3D, label + "pick triangle")
+				and mesh.has_meta(&"native_pick_shape") != native, label + "pick shape ownership")
 			if native:
-				_check(mesh.layers == 0 and mesh.material_override == null and not mesh.has_signal("shadow_input_changed")
+				_check(mesh.mesh == null and mesh.layers == 0 and mesh.material_override == null and not mesh.has_signal("shadow_input_changed")
 					and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, label + "no Godot draw or shadow")
 			else:
-				_check(mesh.layers != 0 and mesh.material_override != null and mesh.has_signal("shadow_input_changed")
+				_check(mesh.mesh != null and mesh.layers != 0 and mesh.material_override != null and mesh.has_signal("shadow_input_changed")
 					and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, label + "Godot material and shadow")
 		_check(actor.actor_alpha.models.size() == 2 and actor.actor_alpha.endpoints.size() == (0 if native else 2),
 			label + "model state and material enrollment")

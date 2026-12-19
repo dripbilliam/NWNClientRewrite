@@ -25,9 +25,11 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args is not (["--check-scene"] or ["--check-gpu"] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-present", _] or ["--check-draw", _, _] or ["--show", _, _]))
+        if (args is not (["--check-weather"] or ["--check-scene"] or ["--check-raster"] or ["--check-raster", _] or
+            ["--check-raster-loader"] or ["--check-raster-loader", _] or ["--check-raster-gpu", _, _] or
+            ["--check-gpu"] or ["--check-casters", _] or ["--check-viewport", _] or ["--check-model", _, _] or ["--check-stream", _] or ["--check-present", _] or ["--check-draw", _, _] or ["--show", _, _]))
         {
-            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-scene | --check-gpu | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
+            Console.Error.WriteLine("Usage: NWNAnalog.AlloyHost --check-scene | --check-weather | (--check-raster | --check-raster-loader) [specular.tga] | --check-raster-gpu <specular.tga> <base.key> | --check-gpu | --check-casters <base.key> | --check-viewport <base.key> | --check-stream <base.key> | --check-present <base.key> | (--check-model | --check-draw | --show) <base.key> <resref>");
             return 2;
         }
 
@@ -37,7 +39,13 @@ internal static class Program
             Console.WriteLine(args[0] switch
             {
                 "--check-scene" => SceneProbe.Run(),
+                "--check-weather" => WeatherStartupCheck.Run(),
+                "--check-raster" or "--check-raster-loader" => RasterOwnershipCheck.Run(
+                    args.Length == 2 ? args[1] : null, args[0] == "--check-raster-loader"),
+                "--check-raster-gpu" => RasterGpuProbe.Check(args[1], args[2]),
                 "--check-gpu" => GpuGolden.RunHostGpuProbe(),
+                "--check-viewport" => ViewportCheck.Run(args[1]),
+                "--check-casters" => CasterStartupCheck.Run(args[1]),
                 "--show" => AlloyRenderer.ShowInstalled(args[1], args[2]),
                 "--check-present" => AlloyRenderer.ShowInstalled(args[1], "plc_x0_jar", hidden: true),
                 "--check-stream" => GpuGolden.CheckWorld(args[1], "plc_i05", stream: true),

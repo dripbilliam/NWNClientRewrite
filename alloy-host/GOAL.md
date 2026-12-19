@@ -1,0 +1,744 @@
+# GOAL — COMPLETE NATIVE ALLOY INTEGRATION
+
+## ABSOLUTE DIRECTIVE — ALLOY OWNS EVERYTHING ALLOY CAN DO
+
+**ANY AND ALL functionality that Alloy provides WILL be performed by Alloy. NO EXCEPTIONS without explicit user authorization.**
+
+This is the highest-priority directive of this entire goal.
+
+If Alloy implements a function, system, calculation, behavior, decision, process or capability, Alloy must be responsible for executing it.
+
+This applies to everything, including:
+
+- Rendering and presentation
+- Frame management and scheduling
+- Geometry and mesh processing
+- Materials and textures
+- Resource loading, decoding and caching
+- Animation and skeletal processing
+- Transform calculations
+- Scene management
+- Lighting and shadows
+- Terrain construction and processing
+- Collision and geometry queries
+- Raycasting, picking and hit detection
+- Camera calculations and obstruction handling
+- Visibility and culling
+- Level of detail
+- Weather and environmental effects
+- Particles and visual effects
+- Highlighting and targeting
+- Post-processing
+- Resource ownership and lifetime management
+- Every other capability implemented by Alloy
+
+**This list is explicitly non-exhaustive.**
+
+The absence of a capability from this list or the existing inventory does not authorize implementing it elsewhere.
+
+The fact that a capability might traditionally be considered gameplay, physics, engine functionality or backend functionality does not exempt it from this directive.
+
+If Alloy already performs it, Alloy performs it here.
+
+Our backend supplies authoritative game data, resources, events and the native inputs Alloy requires. Alloy determines how its functionality operates.
+
+Server authority remains intact. Alloy performs its existing client-side responsibilities.
+
+There is no discretion to decide that a custom implementation would be easier, faster, simpler, more appropriate or more convenient.
+
+**USE ALLOY.**
+
+---
+
+# 1. OBJECTIVE
+
+Take EVERY function previously identified in the Alloy function inventory as requiring external integration and connect it to our engine/backend.
+
+The authoritative inventory is:
+
+`alloy-host/CX-FUNCTIONS.txt`
+
+The working branch is:
+
+`perf/alloy-renderer`
+
+Work through the existing inventory ONE FUNCTION AT A TIME, in the order provided, until every required integration has been accounted for and completed.
+
+The discovery and classification phase has already been performed.
+
+- DO NOT restart it.
+- DO NOT create a new integration strategy.
+- DO NOT expand the scope of the task.
+- DO NOT redesign the renderer.
+- DO NOT generate another general inventory.
+
+The existing integration inventory IS your task list.
+
+The ultimate objective is for NWNAnalog to use the complete original CX/Alloy implementation for every capability available within it.
+
+---
+
+# 2. MANDATORY PHASE ORDER
+
+This goal consists of three strictly ordered phases.
+
+## PHASE 1 — COMPLETE NATIVE INTEGRATION
+
+- Connect every required original Alloy implementation.
+- Supply all required native backend inputs.
+- Eliminate duplicate functionality.
+- Eliminate translation layers.
+- Transfer ownership of every applicable responsibility to Alloy.
+- Disconnect corresponding legacy implementations.
+- Verify native execution, inputs, ownership and lifecycle.
+- Record visual discrepancies without investigating or correcting them.
+
+## PHASE 2 — FUNCTIONAL AND VISUAL CORRECTNESS
+
+Begins ONLY after Phase 1 is complete.
+
+- Investigate deferred visual discrepancies.
+- Verify functional and visual parity using real content.
+- Resolve graphical defects through correct backend integration.
+- Verify complete DensePerf gameplay.
+- Compare against the independently selected Godot renderer where appropriate.
+
+## PHASE 3 — PERFORMANCE
+
+Begins ONLY after functional integration and visual correctness are established.
+
+- Profile performance.
+- Compare matched frame times.
+- Identify remaining bottlenecks.
+- Optimize backend behavior where appropriate.
+- Verify performance improvements without sacrificing functionality or fidelity.
+
+**DO NOT PREMATURELY ENTER A LATER PHASE.**
+
+An incomplete integration is never an appropriate foundation for visual polishing or performance optimization.
+
+---
+
+# 3. MANDATORY EXECUTION LOOP
+
+Starting with the first incomplete integration entry:
+
+1. Identify the current inventory function.
+2. Read its original CX/Alloy implementation.
+3. Read its existing callers and execution requirements.
+4. Identify exactly what our backend must provide.
+5. Identify any existing Alloy functionality related to the required operation.
+6. Identify any existing backend functionality that satisfies those requirements.
+7. Identify any existing backend or Godot functionality that duplicates Alloy.
+8. Make the necessary changes to our backend.
+9. Connect the original Alloy implementation.
+10. Confirm the original implementation is executing.
+11. Disconnect the corresponding duplicate execution paths.
+12. Verify the connection again with those paths disconnected.
+13. Update the existing inventory with the result.
+14. Immediately proceed to the next incomplete function.
+
+Repeat until the entire integration inventory is complete.
+
+- Do not work on multiple integration entries simultaneously.
+- Do not jump between unrelated functions.
+- Do not stop after completing a batch.
+- Do not stop to produce a progress report instead of continuing work.
+- Do not request confirmation between functions.
+- Do not abandon the execution loop because another task appears more interesting or important.
+
+---
+
+# 4. ALLOY IS IMMUTABLE
+
+Alloy is an existing, functioning renderer.
+
+**Our backend is responsible for accommodating Alloy.**
+
+Under absolutely no circumstances may you independently:
+
+- Modify Alloy.
+- Rewrite an existing Alloy function.
+- Reimplement an existing Alloy function in our backend.
+- Copy Alloy's implementation into another location.
+- Create an equivalent or substitute implementation.
+- Bypass existing Alloy functionality.
+- Introduce fallback implementations.
+- Manually reproduce behavior already handled by Alloy.
+- Replace Alloy's internal execution paths.
+- Override private Alloy state to bypass an initialization requirement.
+- Modify generated copies of Alloy source.
+- Modify Alloy through build-time source substitutions.
+- Introduce host partial classes that replace or circumvent Alloy behavior.
+- Fabricate original-engine services, objects or handles.
+- Change Alloy's algorithms, shaders or internal decisions.
+
+These restrictions apply across the ENTIRE repository, including generated files, build scripts, dependencies, extensions and intermediate outputs.
+
+If Alloy already implements something, USE THAT IMPLEMENTATION.
+
+If you cannot currently use that implementation, resolve the backend integration issue preventing you from using it.
+
+Difficulty accessing an existing implementation is NEVER justification for recreating it.
+
+### Existing approved exceptions
+
+Previously explicitly authorized exceptions retain only their originally approved scope.
+
+They do not establish permission for any additional modifications.
+
+Existing unauthorized modifications encountered while integrating the current entry must be addressed.
+
+If an additional Alloy-side modification is genuinely unavoidable:
+
+1. Identify the exact technical dependency.
+2. Demonstrate why backend changes cannot satisfy it.
+3. Explain the smallest necessary exception.
+4. Request explicit user authorization.
+5. Wait for approval before making that modification.
+
+Continue independently achievable inventory work while awaiting a decision.
+
+---
+
+# 5. NATIVE INTEGRATION ONLY
+
+Our backend must natively produce the inputs, state, ownership and lifecycle expected by Alloy.
+
+**NO TRANSLATION LAYERS.**
+
+Do not introduce:
+
+- Renderer translation systems.
+- Godot-to-Alloy scene conversion.
+- Godot draw-list conversion.
+- Intermediate rendering representations.
+- Compatibility implementations.
+- Parallel scene representations for rendering.
+- Duplicate calculations.
+- Duplicate resource decisions.
+- Duplicate scheduling decisions.
+- Duplicate state ownership.
+- Custom implementations that imitate Alloy behavior.
+
+Where incompatibilities exist, change our backend at the authoritative source.
+
+If the server or backend currently produces data in a format unsuitable for Alloy, modify the backend to natively provide what Alloy requires.
+
+Preserve server authority, networking semantics and gameplay rules.
+
+Necessary native function bindings may transport inputs and results across language boundaries. They must contain no substitute behavior, semantic conversion or independent rendering decisions.
+
+Alloy must retain ownership of every responsibility it already implements.
+
+---
+
+# 6. MANDATORY EXISTING-FUNCTIONALITY CHECK
+
+Before introducing ANY new functionality, establish whether CX/Alloy already provides it.
+
+This requirement applies even when the proposed functionality appears unrelated to rendering.
+
+Consult the existing function inventory and inspect the relevant original source.
+
+Determine:
+
+1. Does Alloy already implement this operation?
+2. Does Alloy already perform an equivalent calculation?
+3. Does Alloy already own the relevant data or state?
+4. Does Alloy already provide a service that performs this responsibility?
+5. Does Alloy normally invoke this functionality through another execution path?
+6. Are we about to duplicate something Alloy already does?
+
+If the answer to ANY of these questions is yes, use the existing Alloy implementation.
+
+If the answer is uncertain, investigate the relevant original implementation before writing any substitute code.
+
+**Uncertainty is not permission to implement something yourself.**
+
+The absence of a direct public entry point does not authorize recreation.
+
+The absence of an existing backend connection does not authorize recreation.
+
+The existence of a working Godot implementation does not authorize retaining it in Alloy mode.
+
+---
+
+# 7. INTERNAL FUNCTIONS
+
+Functions previously classified as internal to Alloy are outside the independent implementation scope.
+
+Leave them alone.
+
+Allow Alloy to invoke them through its existing execution paths.
+
+You may inspect them when necessary to understand the requirements of the current integration entry.
+
+You may not independently:
+
+- Recreate them.
+- Replace them.
+- Bypass them.
+- Duplicate their decisions.
+- Manually orchestrate internal operations already managed by Alloy.
+
+If an internal function is not executing because a required upstream connection is missing, establish the correct upstream connection.
+
+Do not independently invoke every internal helper merely to claim coverage.
+
+**The objective is complete native ownership through Alloy's intended execution paths.**
+
+---
+
+# 8. BACKEND IMPLEMENTATION
+
+You may modify or introduce backend functionality where genuinely necessary to satisfy the requirements of the current inventory entry.
+
+Before introducing new functionality, verify that it does not already exist within CX/Alloy or our own engine.
+
+Reuse existing functionality wherever available.
+
+Where both Alloy and our backend implement the same responsibility, Alloy takes precedence in Alloy mode.
+
+All new code must have a direct, demonstrable relationship to the current integration entry.
+
+Implement only what is necessary to establish the correct native connection.
+
+Do not introduce functionality to compensate for incomplete integration elsewhere.
+
+---
+
+# 9. COMPLETE REMOVAL OF DUPLICATE FUNCTIONALITY
+
+Once an Alloy capability is connected, fully disconnect the corresponding legacy implementation in Alloy mode.
+
+This applies to:
+
+- Godot rendering methods
+- Godot processing methods
+- Existing custom renderer implementations
+- Custom backend implementations
+- Intermediate processing systems
+- Duplicate calculations
+- Duplicate resource preparation
+- Duplicate decision-making
+- Duplicate ownership
+- Previously introduced workarounds
+
+Disabling the final output while continuing to perform the underlying duplicate work is insufficient.
+
+The old implementation must cease executing the responsibility transferred to Alloy.
+
+Verify the original Alloy implementation again after disconnection.
+
+If the functionality stops working when the old implementation is disconnected, the integration is incomplete.
+
+Resolve the missing Alloy connection.
+
+**Do not reconnect the old implementation as a fallback.**
+
+The independently startup-selected Godot client must remain functional for future comparisons. Its existence does not justify executing its functionality in Alloy mode.
+
+---
+
+# 10. STRICT SCOPE CONTROL
+
+At all times, you must be able to identify the specific inventory entry currently being integrated.
+
+Every investigation, code change and debugging action must directly contribute to completing that entry.
+
+If an action does not contribute to completing the current entry, DO NOT DO IT.
+
+The following activities are explicitly outside the scope of Phase 1:
+
+- Rediscovering Alloy's architecture.
+- Repeating the function inventory.
+- Exploring unrelated rendering behavior.
+- General codebase cleanup.
+- Unrelated refactoring.
+- Performance optimization.
+- Architectural redesign.
+- Speculative improvements.
+- Investigating unrelated visual discrepancies.
+- Implementing features outside the inventory.
+- Preparing systems for hypothetical future requirements.
+- Developing alternative rendering techniques.
+- Improving existing Alloy algorithms.
+
+If you discover an unrelated issue, record it briefly and continue with the current integration entry.
+
+---
+
+# 11. ABSOLUTE PROHIBITION ON PREMATURE VISUAL DEBUGGING
+
+**DO NOT ATTEMPT TO FIX VISUAL ISSUES UNTIL EVERYTHING IS PLUGGED IN.**
+
+The current objective is complete native Alloy integration.
+
+Visual correctness is a separate phase.
+
+Until every required integration is complete, the following activities are prohibited:
+
+- Debugging visual discrepancies.
+- Correcting lighting appearance.
+- Correcting shadow appearance.
+- Adjusting colors or materials.
+- Adjusting animation alignment or blending.
+- Correcting terrain seams.
+- Correcting graphical artifacts.
+- Tuning rendering parameters.
+- Comparing visual fidelity against Godot.
+- Investigating why an otherwise connected feature looks incorrect.
+- Performance profiling or optimization.
+
+An incorrect visual result does not automatically constitute an integration failure.
+
+If a visual issue is encountered:
+
+1. Confirm the original Alloy implementation is executing.
+2. Confirm the required backend inputs are being supplied correctly.
+3. Confirm the required dependencies and initialization are present.
+4. Confirm the corresponding legacy implementation is disconnected.
+5. Record the discrepancy in the deferred visual issues list.
+6. Immediately continue with the next integration entry.
+
+**Do not investigate the visual discrepancy further during Phase 1.**
+
+The only exception is when an issue demonstrably prevents integration itself, such as:
+
+- A crash.
+- A missing required input.
+- An invalid resource.
+- Failed initialization.
+- An unreachable Alloy execution path.
+- Invalid ownership or lifetime.
+- Failure to execute the original implementation.
+
+Even then, resolve only the integration failure.
+
+Do not spend time polishing an incomplete renderer.
+
+---
+
+# 12. MANDATORY INTEGRATION VERIFICATION
+
+During Phase 1, VERIFIED means **verified native integration**.
+
+An integration may receive VERIFIED status only when:
+
+- The original Alloy implementation is demonstrably executing.
+- Its intended execution path is being used.
+- Real application data reaches that implementation.
+- Required inputs and dependencies are supplied.
+- Alloy owns the applicable behavior and decisions.
+- The corresponding legacy implementation is disconnected.
+- Verification succeeds again after disconnection.
+- Relevant creation, update, destruction and failure scenarios have been exercised.
+
+Visual perfection is not a Phase 1 verification requirement.
+
+Compilation, registration, mock objects, synthetic fixtures and isolated unit tests alone are insufficient evidence.
+
+A successful visual result produced by a duplicate implementation is a failed integration.
+
+A successful test of a substitute implementation is a failed integration.
+
+**Verification must establish that Alloy itself is performing the responsibility.**
+
+---
+
+# 13. CLASSIFICATION ERRORS
+
+The existing inventory is authoritative for execution order.
+
+However, an incorrect classification does not override the absolute requirement that Alloy perform every capability it provides.
+
+If working on the current entry reveals that another existing Alloy function requires external integration:
+
+1. Correct its classification in the existing inventory.
+2. Record the evidence for the correction.
+3. Add it to the integration queue.
+4. Continue with the current entry.
+
+If a previously classified internal function actually requires an external connection, correct its classification.
+
+If a previously unresolved function is established as necessary, add it to the integration queue.
+
+If a previously connected function is discovered to be bypassed, duplicated or incorrectly connected, return it to the integration queue.
+
+The classifications of the initial inventory do not place an artificial limit on the number of required integrations.
+
+This provision does not authorize restarting discovery or conducting another general inventory.
+
+**Never implement missing functionality yourself merely because its existing Alloy implementation was incorrectly classified.**
+
+---
+
+# 14. SUBAGENT DISCIPLINE
+
+Use subagents throughout the integration process.
+
+All subagents must inherit every restriction and directive in this goal.
+
+Subagents must remain focused exclusively on the current active integration entry.
+
+Responsibilities may include:
+
+- Investigating the original Alloy implementation.
+- Identifying required native backend inputs.
+- Identifying existing duplicate functionality.
+- Implementing the backend connection.
+- Independently verifying the connection.
+- Verifying the removal of legacy execution paths.
+
+Subagents may work concurrently on different aspects of the SAME integration entry.
+
+They may not independently begin subsequent integration entries.
+
+The primary agent remains responsible for independently verifying their conclusions and ensuring compliance with this goal.
+
+Subagents are not permitted to circumvent restrictions imposed on the primary agent.
+
+---
+
+# 15. DEPENDENCIES AND BLOCKERS
+
+If the current function depends on another incomplete inventory entry:
+
+1. Complete as much of the current connection as possible.
+2. Record the specific dependency.
+3. Mark the entry as AWAITING DEPENDENCY.
+4. Continue to the next inventory entry.
+
+Do not descend into unrelated chains of investigation.
+
+The following do not constitute genuine technical blockers:
+
+- Difficulty.
+- Complexity.
+- Unfamiliarity.
+- Missing backend functionality.
+- Inconvenient dependencies.
+- The amount of required work.
+- An existing Godot implementation being easier to use.
+- Alloy expecting inputs that our backend does not currently provide.
+
+A genuine technical blocker requires documented evidence identifying:
+
+- The exact condition preventing completion.
+- The original Alloy implementation involved.
+- The required missing capability.
+- Why authorized backend changes cannot resolve it.
+- What specifically would allow work to continue.
+
+Once the initial pass is complete, revisit all outstanding entries in their original order and resolve their dependencies.
+
+Continue until every technically achievable integration is complete.
+
+Outstanding blockers must never be silently treated as completed integrations.
+
+Do not advance to visual debugging while unresolved required integrations remain.
+
+---
+
+# 16. DEBUGGING DISCIPLINE
+
+If an integration produces incorrect behavior, FIRST establish whether the original Alloy implementation is actually executing.
+
+Then verify:
+
+1. Inputs.
+2. Dependencies.
+3. State.
+4. Initialization.
+5. Execution order.
+6. Ownership.
+7. Lifetime.
+8. Removal of duplicate execution paths.
+
+Do not attempt to correct Alloy's behavior externally.
+
+Do not spend extended periods debugging custom implementations of functionality that Alloy already provides.
+
+If you discover an existing backend implementation that duplicates an Alloy function, replace that redundant execution path with the original Alloy implementation.
+
+After two unsuccessful speculative fixes, stop guessing and obtain new evidence from the original implementation before proceeding.
+
+Never use debugging difficulty as justification for implementing a substitute.
+
+The prohibition on premature visual debugging remains in effect throughout this process.
+
+---
+
+# 17. PROGRESS TRACKING
+
+Maintain the existing function inventory as the authoritative record of progress.
+
+Use the following statuses:
+
+| Status | Meaning |
+|---|---|
+| PENDING | Integration has not started. |
+| IN PROGRESS | The single currently active integration entry. |
+| CONNECTED | The original Alloy implementation is connected and awaits verification. |
+| VERIFIED | Native execution and ownership have been verified with duplicate paths disconnected. |
+| AWAITING DEPENDENCY | Another identified integration must be completed first. |
+| BLOCKED | A documented technical condition prevents completion. |
+
+Only ONE entry may be IN PROGRESS at any given time.
+
+For each completed entry, record:
+
+- Original Alloy function.
+- Original source location.
+- Backend connection location.
+- Changes required.
+- Native inputs supplied.
+- Ownership transferred.
+- Legacy execution paths disconnected.
+- Verification performed.
+- Remaining dependencies, if any.
+- Deferred visual issues, if any.
+
+Maintain a separate deferred visual issues section without investigating those issues during Phase 1.
+
+When resuming after context compaction, interruption or a new session:
+
+1. Read this goal.
+2. Consult the existing inventory.
+3. Identify the current phase.
+4. Identify the first outstanding integration entry.
+5. Resume execution immediately.
+
+Do not restart discovery.
+
+Do not reinterpret the objective.
+
+Do not create a replacement work plan.
+
+---
+
+# 18. EXISTING EXECUTION CONSTRAINTS
+
+- Preserve server authority.
+- Preserve gameplay and networking behavior.
+- Preserve existing UI functionality.
+- Preserve the independently startup-selected Godot renderer.
+- No automatic renderer fallback.
+- No silent error recovery through alternative implementations.
+- Respect already running user games.
+- Do not collect frame times while the user has another game open.
+- Open visible tests on a secondary monitor whenever possible.
+- Do not introduce runtime monitor restrictions.
+- Do not terminate the client because a preferred monitor is unavailable.
+- Do not disturb unrelated running applications.
+- Do not substitute replay results for real DensePerf integration.
+
+---
+
+# 19. PHASE 1 COMPLETION CONDITIONS
+
+Phase 1 is complete ONLY when:
+
+- Every required integration entry has been addressed.
+- Every required native connection has been established and verified.
+- Every identified classification error has been corrected.
+- All outstanding dependencies have been revisited.
+- Original Alloy implementations are being used.
+- Alloy owns every applicable capability it provides.
+- No unauthorized Alloy modifications have been introduced.
+- Existing unauthorized substitutions have been resolved.
+- No substitute implementations remain active.
+- No duplicate Godot execution paths remain active for transferred responsibilities.
+- No semantic translation layers remain.
+- Integration verification has been performed using real application data.
+- All genuine blockers have been resolved or explicitly adjudicated by the user.
+
+Do not declare Phase 1 complete based on:
+
+- Compilation success.
+- Successful startup.
+- Successful registration.
+- Partial rendering.
+- Individual subsystem completion.
+- Successful isolated tests.
+- An arbitrary percentage of inventory entries.
+- The exhaustion of the originally identified integration queue while known missing connections remain.
+
+**Visual debugging remains prohibited until these conditions are satisfied.**
+
+---
+
+# 20. FINAL COMPLETION CONDITIONS
+
+The overall goal is complete only after all three phases have been fulfilled.
+
+The finished client must demonstrate:
+
+- Reliable DensePerf entry.
+- Reliable area travel.
+- Reliable disconnection and rejoining.
+- Correct player and NPC movement.
+- Correct interaction and selection.
+- Correct animation and equipment behavior.
+- Correct terrain rendering.
+- Correct lighting and shadows.
+- Correct environmental effects.
+- Correct combat and visual effects.
+- Reliable window movement, resizing, maximizing and fullscreen transitions.
+- Functional parity.
+- Visual parity.
+- Matched Godot and Alloy performance comparisons under equivalent conditions.
+- Stable resource ownership and teardown.
+
+All applicable functionality must remain under Alloy's native ownership throughout.
+
+---
+
+# FINAL DIRECTIVE
+
+You have already been provided with the working renderer.
+
+You have already been provided with its source code.
+
+You have already been provided with the function inventory.
+
+You have already been provided with the integration task list.
+
+Your job is to work through that list.
+
+**IF ALLOY DOES IT, ALLOY WILL DO IT.**
+
+Do not recreate it.
+
+Do not imitate it.
+
+Do not bypass it.
+
+Do not compensate for it.
+
+Do not replace it.
+
+Do not modify it without explicit authorization.
+
+Do not spend hours debugging visual issues while the renderer remains incompletely integrated.
+
+**Take the first function.**
+
+**Read the original implementation.**
+
+**Make our backend accommodate it.**
+
+**Plug it in.**
+
+**Unplug the duplicate implementation.**
+
+**Verify Alloy is doing the work.**
+
+**Mark it complete.**
+
+**Move to the next function.**
+
+**REPEAT UNTIL FINISHED.**
+
+**DO NOT DEVIATE FROM THIS OBJECTIVE.**

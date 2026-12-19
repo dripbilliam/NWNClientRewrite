@@ -1,0 +1,56 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+
+namespace NWNAnalog.AlloyHost;
+
+public static unsafe partial class LiveClient
+{
+    [UnmanagedCallersOnly]
+    public static int CheckTileFlames(int generation, int index, int first, int second)
+    {
+        try
+        {
+            var area = CurrentArea(generation, 0);
+            if (_ui != 0 || _window != null || _timing != null || _vk!.Presents != 0)
+                throw new InvalidOperationException("Expected the offscreen flame check.");
+            int tile = area.RequireActiveTile(index);
+            DbAnim.Settle();
+            DbFeed.FoldFrame();
+            var a = SceneDb.TileFlame1[tile];
+            var b = SceneDb.TileFlame2[tile];
+            if ((!a.IsNull && a == b) || TileBuild.NumTileFlames(area.Scene, SceneDb.TilePos[tile]) !=
+                (first != 0 ? 1 : 0) + (second != 0 ? 1 : 0))
+                throw new InvalidDataException($"Unexpected flame slots {generation}/{index}: {a.Value}, {b.Value}.");
+            Inspect(a, first);
+            Inspect(b, second);
+
+            void Inspect(DbId id, int clip)
+            {
+                if (clip == 0 && id.IsNull) return;
+                if (clip == 0 || !SceneDb.Objects.Valid(id) || SceneDb.ObjScene[id.Index] != area.Scene ||
+                    DbScene.Members(area.Scene).IndexOf(id) < 0 || !SceneDb.ObjVisible[id.Index] ||
+                    !string.Equals(SceneDb.ObjModel[id.Index]?.Name, "fx_flame01", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Invalid tile flame {generation}/{index} clip {clip}.");
+                var pose = SceneDb.ObjPos[id.Index];
+                if (SceneDb.ObjWorld[id.Index].Translation != pose || !float.IsFinite(pose.LengthSquared()) ||
+                    pose == SceneDb.TilePos[tile] || !float.IsFinite(SceneDb.ObjRot[id.Index].LengthSquared()))
+                    throw new InvalidDataException($"Invalid CX flame transform {id.Value}: {pose}.");
+                var run = DbAnim.GetAnimation(id, clip.ToString(CultureInfo.InvariantCulture), out float time, out float length);
+                if (clip == 255 ? run != 0 || length >= 0 || DbAnim.RunCount(id) != 0 :
+                    run == 0 || length <= 0 || time < 0 || !float.IsFinite(time))
+                    throw new InvalidDataException($"Unexpected source clip {clip}: time={time}, length={length}.");
+                int lights = 0, emitters = 0;
+                for (int l = 0; l < DbInputs.LightCount; ++l)
+                    if (DbInputs.Light(l, out var light) && light.Obj == id) ++lights;
+                for (int e = 0; e < DbInputs.EmitterCount; ++e)
+                    if (DbInputs.Emitter(e, out var emitter) && emitter.Obj == id) ++emitters;
+                _log!.Info($"CX flame {generation}/{index} id={id.Value} clip={clip} time={time} pose={pose} lights={lights} emitters={emitters}");
+                if (lights != 1 || emitters != 2)
+                    throw new InvalidDataException($"CX flame {id.Value} has {lights} lights, {emitters} emitters.");
+            }
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+}

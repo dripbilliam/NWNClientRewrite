@@ -84,6 +84,9 @@ func _check_stream() -> void:
 			"pmh0_part1007:2002", "pmh0_part1007:6", "helmet_007:2002", "helmet_007:6"]:
 		sources[key] = {"identity":key, "bytes":PackedByteArray([1])}
 	stream.catalog.install_development_entries(sources)
+	stream.assets = Stream.Assets.new()
+	stream.add_child(stream.assets)
+	stream.assets.configure(stream.catalog)
 	var object := _creature()
 	object.appearance.equipment[0].item.parts.fill(0)
 	object.appearance.equipment[0].item.parts[0] = 7

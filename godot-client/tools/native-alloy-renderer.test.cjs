@@ -26,12 +26,13 @@ function forwarded(argv,portableData=null){
  return nativeArgs;
 }
 
-test('Alloy builds only on request and the smoke test uses the owned secondary-screen route',()=>{
+test('Alloy builds only on request and prefers a secondary display for the owned smoke test',()=>{
  assert.match(join,/\[switch\]\$AlloyRenderer\b/);
  assert.match(join,/\[switch\]\$AlloyLiveCheck\b/);
  assert.match(join,/if\(\$AlloyRenderer\)\{\s*& \(Join-Path \$nativeRoot 'alloy-host\/build\.ps1'\)\s*& \(Join-Path \$PSScriptRoot 'tools\/alloy\/ensure-alloy\.ps1'\)\s*\$nativeStart\.ArgumentList\.Add\('--alloy-renderer'\)/);
  assert.match(join,/if\(\$DenseRendererCheck -or \$AlloyLiveCheck\)\{[\s\S]*?\$Server -cne '127\.0\.0\.1:5123'[\s\S]*?\$denseOwners\.Count -ne 1[\s\S]*?Loading Module: DensePerf/);
- assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*if\(\$nativeSecondaryScreen -lt 0\)\{throw [^\n]+\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
+ assert.match(join,/if\(\$AlloyLiveCheck\)\{\s*\$nativeStart\.ArgumentList\.Add\('--alloy-live-trial'\)/);
+ assert.match(join,/if\(\$nativeSecondaryScreen-ge0\).*'--native-screen='/);
  assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)policy\.allowed\.delete\('127\.0\.0\.1:5121'\)/);
  assert.match(host,/denseRendererTrial\|\|alloyLiveTrial\)nativeArgs\.push\('--lobby-preferences='/);
 });
@@ -52,9 +53,13 @@ test('Alloy and its live check preserve the normal runtime and remain opt-in',()
 test('Alloy refuses mixed renderers and headless, and its smoke check is loopback-only',()=>{
  for(const option of ['--custom-renderer','--native-headless','--dense-renderer-trial'])
   assert.throws(()=>forwarded(['--alloy-renderer',option]),/Alloy requires/);
- for(const required of [...normal.slice(0,3),'--alloy-renderer'])
+ assert.deepEqual(forwarded(trial.filter(arg=>!arg.startsWith('--native-screen='))),forwarded(trial));
+ for(const required of [...normal.slice(0,2),'--alloy-renderer'])
   assert.throws(()=>forwarded(trial.filter(arg=>arg!==required)),/Alloy live check/);
- for(const endpoint of ['127.0.0.1:5121','127.0.0.1:5133','example.org:5123'])
+ const isolated=trial.map(arg=>arg.startsWith('--server=')?'--server=127.0.0.1:5135':arg);
+ assert.deepEqual(forwarded(isolated),forwarded(trial));
+ assert.throws(()=>forwarded([...isolated,'--server=127.0.0.1:5123']));
+ for(const endpoint of ['127.0.0.1:5121','127.0.0.1:5133','127.0.0.1:5134','example.org:5123','example.org:5135'])
   assert.throws(()=>forwarded(trial.map(arg=>arg.startsWith('--server=')?'--server='+endpoint:arg)),/Alloy live check/);
  for(const option of ['--local-check','--menu-check','--public-servers','--record-loading','--action-check','--native-debugger'])
   assert.throws(()=>forwarded([...trial,option]),/Alloy live check/);
@@ -68,6 +73,7 @@ function completeCheck(){
  const sweep={...phase,peak_degrees:54,end_degrees:0};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
+  entryPresented:true,surfaceVisible:true,surfaceAligned:true,poseArmed:true,poseOwners:140,
   map:{success:true,marker:true,view:1,prior_view:0,tiles:3,explored:3,presents:4,
    scope:retired===1?[2,2147483780,21]:[1,2147483649,21]},
   grassRefreshWait:0,
@@ -79,7 +85,7 @@ function completeCheck(){
   lighting:{eyeX:3,eyeY:4,eyeZ:5,rotX:0,rotY:0,rotZ:0,rotW:1,verticalFov:45,timeOfDay:45000,areaFlags:19,windX:1,windY:0,windZ:0,fog:true,followsPlayer:true,fogStart:-5,fogEnd:45,fogAmount:35,fogR:0.2,fogG:0.7,fogB:0.6,near:0.1,far:135,
    latched:true,ambient:true,diffuse:true,sun:true,sunShadows:true,radius:2,inverse:0.41,factor:136.3,dayDim:0.333,directionZ:0.758,ambientR:0.187,diffuseR:0.73},
   shadowMin:4,shadowSamples:120,shadowLights:4,localLights:48,placeableLights:48,
-  shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
+  shadows:{cascades:4,sunViews:29,sunFrames:frames-1,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,
     spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
@@ -92,7 +98,7 @@ function completeCheck(){
      {mode:0,active:false,patches:0,ground:false,casters:false,cascadeMask:0,sampledMask:0},
      visit(3,368,2).grass]}],
   final:{grass:{active:false,casters:false,castLive:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
-   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,shadows:{boundMaps:0,cascades:0},faults:0}};
+   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},glow:{roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
 function receipt(overrides={},active=true,hostState={}){
@@ -129,16 +135,33 @@ test('DensePerf requires the two-frame data hold and a drained worker queue afte
  }
 });
 
-test('Alloy needs two independently presented visits on the requested screen and complete area retirement',()=>{
+test('Alloy entry, travel and rejoin require their own visible image, live poses and current shadow maps',()=>{
+ for(const select of [c=>c.visits[0],c=>c.visits[0].travel,c=>c.visits[1]]){
+  const check=completeCheck(),visit=select(check);
+  visit.shadowLights=5;
+  Object.assign(visit.shadows,{boundMaps:5,departing:1});
+  assert.equal(receipt({alloy_live_check:check}).success,true);
+  for(const fault of [{entryPresented:false},{surfaceVisible:false},{surfaceAligned:false},{poseArmed:false},{poseOwners:139},
+    {shadows:{...visit.shadows,currentBound:3,departing:2}},{shadows:{...visit.shadows,departing:0}},
+    {shadows:{...visit.shadows,fadeReserve:0}},{shadowLights:4}]){
+   const bad=completeCheck();
+   Object.assign(select(bad),visit,fault);
+   assert.equal(receipt({alloy_live_check:bad}).success,false,JSON.stringify(fault));
+  }
+ }
+});
+
+test('Alloy requires two independently presented visits and complete area retirement on any display',()=>{
  const {visits,final}=completeCheck();
  const accepted=state=>receipt({alloy_live_check:{...completeCheck(),...state}}).success;
- for(const invalid of [{step:'enter world'},{screen:2},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
+ for(const screen of [0,1,2])assert.equal(accepted({screen}),true);
+ for(const invalid of [{step:'enter world'},{screen:-1},{screen:null},{screen:0.5},{failure:'area lost'},{visits:null},{visits:[visits[0]]},
   {visits:[...visits,visits[1]]},{visits:[null,visits[1]]},{visits:[visits[0],{...visits[1],connection:visits[0].connection}]},
   {final:null}])assert.equal(accepted(invalid),false);
  for(const fault of [{ground_hit:false},{server_distance:0},{client_distance:2},{client_distance:0.7},{presents:1},{lit_frames:16},{sun_frames:16},{alloy_distance:0.5},{joint_poses:1},{clips:[]}]){
   assert.equal(accepted({visits:[{...visits[0],walk:{...visits[0].walk,...fault}},visits[1]]}),false);
  }
- for(const fault of [{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
+ for(const fault of [{surfaceVisible:true},{poseOwners:1},{shadows:{...final.shadows,departing:1}},{particles:null},{particles:{...final.particles,gpuGroups:1}},{retired:1},{generation:1},{tiles:1},{textures:1},{props:1},{propParts:1},{actors:1},{pieces:1},{actorParts:1},{plt:1},{placeableLights:1},{shadows:{boundMaps:1}},{faults:1}])
   assert.equal(accepted({final:{...final,...fault}}),false);
 });
 

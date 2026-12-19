@@ -356,12 +356,13 @@ func _begin_ready_disclosure(id: int, record: Dictionary) -> bool:
 
 func _start_disclosure_presentation(id: int,record: Dictionary,visual: Node3D) -> bool:
 	if record.kind != 5 or id == _scope.controlled_id or visual.is_queued_for_deletion() \
-			or not visual.is_visible_in_tree() or visual.get_meta("native_fade_blocked",false) == true \
+			or visual.get_meta("native_fade_blocked",false) == true \
 			or not visual.has_method("start_renderer_disclosure_fade"):
 		return false
 	if not _current_disclosure_visual(id,visual):
 		return false
 	var world: Node = _world.get_ref()
+	if not world.get_meta(&"alloy_world_output", false) and not visual.is_visible_in_tree(): return false
 	if visual.has_meta(GoreModel.UNLOADED) or visual.has_meta(GoreModel.PREPARED) \
 			or visual.has_meta(GoreModel.BODY_PARTS_REVISION) or visual.has_meta(GoreModel.REBUILD_REVISION):
 		return false

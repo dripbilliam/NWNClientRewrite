@@ -28,16 +28,16 @@ func parse(text: String) -> Dictionary:
 	var result:=Backend.two_da(text)
 	if result.has("error"): failure=str(result.error); return {}
 	return result
-func parse_reference(text: String) -> Dictionary:
+func parse_reference(text: String, engine_strings: bool = false) -> Dictionary:
 	failure = ""
 	var lines: Array = []
 	for source in text.replace("\r", "").split("\n"):
 		var line := source.strip_edges()
 		if not line.is_empty() and not line.begins_with(";"): lines.append(line)
 	if lines.is_empty() or not str(lines[0]).begins_with("2DA V"): failure = "Unsupported 2DA header"; return {}
-	var cursor := 1; var default_value := "****"
+	var cursor := 1; var default_value := "" if engine_strings else "****"
 	if cursor < lines.size() and str(lines[cursor]).to_upper().begins_with("DEFAULT:"):
-		var values := tokens(lines[cursor]); default_value = str(values[1]) if values.size() > 1 else "****"; cursor += 1
+		var values := tokens(lines[cursor]); default_value = str(values[1]) if values.size() > 1 else default_value; cursor += 1
 	if cursor >= lines.size(): failure = "Missing 2DA columns"; return {}
 	var columns := tokens(lines[cursor]); cursor += 1
 	var rows := {}; var ordered: Array = []; var cells: Array = []; var labels: Array=[]
@@ -47,6 +47,8 @@ func parse_reference(text: String) -> Dictionary:
 		var row := {}; var physical: Array = []
 		for index in columns.size():
 			var value: String = values[index + 1] if index + 1 < values.size() else default_value
+			# Engine string lookups clear explicit ****. Missing cells keep the table default verbatim.
+			if engine_strings and index + 1 < values.size() and value == "****": value = ""
 			physical.append(value)
 			if not row.has(columns[index]): row[columns[index]] = value
 		ordered.append(row); cells.append(physical); labels.append(str(values[0]))

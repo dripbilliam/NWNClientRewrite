@@ -2,17 +2,25 @@ param(
     [ValidateSet('Start','Status','Stop')][string]$Action = 'Status',
     [switch]$Showcase,
     [switch]$SettingsHub,
-    [switch]$NWSyncLab
+    [switch]$NWSyncLab,
+    [switch]$RendererTrial
 )
 $ErrorActionPreference = 'Stop'
 if (($Showcase -and $SettingsHub) -or ($NWSyncLab -and ($Showcase -or $SettingsHub))) { throw 'Choose one Dense Performance module.' }
+if ($RendererTrial -and ($Showcase -or $SettingsHub -or $NWSyncLab)) { throw 'RendererTrial uses the standard DensePerf module only.' }
 $denseRoot = Split-Path $PSScriptRoot -Parent
 $hub = $SettingsHub -or $NWSyncLab
-$useLaunchReceipt = $Showcase -or $hub
+$useLaunchReceipt = $Showcase -or $hub -or $RendererTrial
 $denseProfile = if ($hub) { 'dense-performance-settings-hub-server' } elseif ($Showcase) { 'dense-performance-cx-server' } else { 'dense-performance-server' }
 $denseModule = if ($hub) { 'DensePerfHub' } elseif ($Showcase) { 'DensePerfCx' } else { 'DensePerf' }
 $densePort = if ($hub) { 5134 } elseif ($Showcase) { 5133 } else { 5123 }
 $denseName = if ($hub) { 'Owned Settings Test Hub' } elseif ($Showcase) { 'Dense Performance CX Showcase' } else { 'Owned Dense Performance Fixture' }
+# Independent opt-in test instance. Never reconfigure or stop the main fixture.
+if ($RendererTrial) {
+    $denseProfile = 'dense-performance-renderer-trial'
+    $densePort = 5135
+    $denseName = 'DensePerf Renderer Trial'
+}
 $denseHome = [IO.Path]::GetFullPath((Join-Path $denseRoot "runtime-logs/$denseProfile"))
 $denseExecutable = [IO.Path]::GetFullPath((Join-Path $denseRoot '../FullDecomp/NwnRootInstall/bin/win32/nwserver.exe'))
 $denseReceipt = Join-Path $denseHome 'launch.json'
@@ -41,6 +49,15 @@ if ($Action -eq 'Start') {
     if ($denseEndpoint) { throw "UDP $densePort is occupied." }
     if ((Get-FileHash -LiteralPath $denseExecutable -Algorithm SHA256).Hash -ne '98951511AE7D06A251355F12D4F3E4B96269A2414FA3058E641AFD70098690F6') { throw 'Unverified installed server build.' }
     $modulePath = Join-Path $denseHome "modules/$denseModule.mod"
+    if ($RendererTrial) {
+        $source = Join-Path $denseRoot 'runtime-logs/dense-performance-server/modules/DensePerf.mod'
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Create the DensePerf module first.' }
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $modulePath))
+        if (-not (Test-Path -LiteralPath $modulePath)) { Copy-Item -LiteralPath $source -Destination $modulePath }
+        if ((Get-FileHash -LiteralPath $modulePath).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+            throw 'Renderer trial module differs from the main DensePerf module.'
+        }
+    }
     if ($hub -and -not (Test-Path -LiteralPath $modulePath)) {
         Push-Location -LiteralPath $denseRoot
         try {

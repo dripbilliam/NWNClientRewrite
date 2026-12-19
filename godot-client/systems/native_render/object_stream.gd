@@ -21,7 +21,9 @@ const EnvironmentShadowCasters = preload("res://systems/native_render/native_env
 const STOCK_LOD_PREFERENCES_SCOPE:=&"native_stock_model_lod_preferences"
 const LOD_STATIC_GROUP:="lod:static:"
 const LOD_ANIMATED_GROUP:="lod:animated:"
-const MODEL_RESREF_META := &"native_model_resref"
+const MODEL_RESREF_META := Placeable.MODEL_RESREF_META
+const ALLOY_ANIMATED_GROUP := "alloy:animated:"
+const ALLOY_STATIC_REFERENCES := &"alloy_static_references"
 var stock_keyhole_base:=false
 var recover_invalid_visuals := false
 var environment_shadow_casters: EnvironmentShadowCasters
@@ -46,6 +48,19 @@ func publication_state(placement: Dictionary) -> Dictionary:
 func _cancel_animated_publication() -> void:
 	var instance=_animated_instance;_animated_instance=null;_animated_entry={};_animated_state={}
 	if is_instance_valid(instance):instance.cancel_install();instance.retire()
+func _alloy_world() -> bool:
+	return is_instance_valid(admission_parent) and admission_parent.get_meta(&"alloy_world_output", false) == true
+
+func _animated_instance_for(entry: Dictionary, door: bool):
+	var instance = preload("res://systems/native_render/door_instance.gd").new() if door else Placeable.new()
+	if _alloy_world():
+		instance.alloy_object_references = true
+		instance.set_meta(MODEL_RESREF_META, requested_model(entry.model))
+	elif not door and stock_keyhole_base:
+		instance.stock_keyhole_geometry = true
+		instance.stock_keyhole_owned_parts = entry.bundle.stock_keyhole_owned_parts
+	return instance
+
 func _animated_publication(entry: Dictionary,door: bool) -> Dictionary:
 	var placement: Dictionary=entry.placement
 	var current: Dictionary=publication_state(placement);var selected: Dictionary={}
@@ -54,10 +69,7 @@ func _animated_publication(entry: Dictionary,door: bool) -> Dictionary:
 	if is_instance_valid(_animated_instance) and _animated_state!=selected:
 		_cancel_animated_publication();stats.superseded_animated_states=int(stats.get("superseded_animated_states",0))+1
 	if not is_instance_valid(_animated_instance):
-		var instance=preload("res://systems/native_render/door_instance.gd").new() if door else Placeable.new()
-		if not door and stock_keyhole_base:
-			instance.stock_keyhole_geometry=true
-			instance.stock_keyhole_owned_parts=entry.bundle.stock_keyhole_owned_parts
+		var instance = _animated_instance_for(entry, door)
 		var accepted: bool=instance.begin_install_door(entry.bundle,pool,int(placement.id),publication_state(placement)) if door else instance.begin_install_placeable(entry.bundle,pool,int(placement.id),publication_state(placement))
 		if not accepted:
 			var reason: String=instance.failure;instance.retire();return {"status":"failed","reason":reason}
@@ -260,7 +272,11 @@ func configure(catalog, shared_pool, objects: Array, target_area: int, cache_pat
 	reusable_table_scope=_table_scope(catalog);reusable_asset_epoch=assets.epoch;wave_parked=false
 	initial_static_tables_only=base_static_snapshot()
 	refresh_keyhole_base()
-	if not stock_model_lod_preferences.is_valid() and is_instance_valid(admission_parent) and admission_parent.has_meta(STOCK_LOD_PREFERENCES_SCOPE):
+	# The world scope also serves terrain. Never attach its object selector
+	# to Alloy, including a callback supplied directly to this stream.
+	if _alloy_world():
+		stock_model_lod_preferences = Callable()
+	elif not stock_model_lod_preferences.is_valid() and is_instance_valid(admission_parent) and admission_parent.has_meta(STOCK_LOD_PREFERENCES_SCOPE):
 		var receiver: Variant=admission_parent.get_meta(STOCK_LOD_PREFERENCES_SCOPE)
 		if receiver is Callable:stock_model_lod_preferences=receiver
 	var launch_args:=OS.get_cmdline_user_args()
@@ -280,7 +296,7 @@ func base_static_snapshot() -> bool:
 func refresh_keyhole_base() -> void:
 	# The stock static-placeable list stamps a native scene tile. Live entity
 	# batches do not acquire this provenance through a shared ModelName.
-	var eligible:=initial_static_tables_only and Keyhole.renderer_available(pool) and snapshot_objects.all(func(row):return BaseScenery.classify(row,area_id).base)
+	var eligible:=initial_static_tables_only and not _alloy_world() and Keyhole.renderer_available(pool) and snapshot_objects.all(func(row):return BaseScenery.classify(row,area_id).base)
 	if stock_keyhole_base!=eligible and base_templates!=null:base_templates.clear()
 	stock_keyhole_base=eligible
 func _fresh_wave_stats() -> Dictionary:
@@ -341,6 +357,9 @@ static func nwn_position(object: Dictionary) -> Array:
 
 const NWN_UP := Vector3(0, 0, 1)
 
+static func model_placement(position: Array, yaw: float) -> Dictionary:
+	return {"point":Vector3(position[0], position[1], position[2]), "turn":Quaternion(NWN_UP, yaw), "scale":1.0}
+
 static func pose(object: Dictionary, include_model: bool = false) -> Dictionary:
 	var position := nwn_position(object)
 	if position.is_empty(): return {}
@@ -351,7 +370,7 @@ static func pose(object: Dictionary, include_model: bool = false) -> Dictionary:
 	if not include_model: return result
 	# Resolve the NWN root once, before any scene nodes or camera transforms.
 	# Root offsets are local to the placement. Door poses omit placeable channels.
-	result.model = {"point":Vector3(position[0], position[1], position[2]), "turn":Quaternion(NWN_UP, yaw), "scale":1.0}
+	result.model = model_placement(position, yaw)
 	result.visual = placeable_visual_pose(state.get("visualTransform"), result.model) if int(object.objectType) == 9 else Transform3D.IDENTITY
 	return result
 
@@ -404,14 +423,24 @@ static func placeable_visual_pose(input: Variant, model: Dictionary = {}) -> Tra
 		Vector3(local.x, local.z, -local.y))
 	return visual if visual.is_finite() else Transform3D.IDENTITY
 
-func table_row(name: String, index: int) -> Dictionary:
-	var rows: Array=tables.get(name,{}).get("orderedRows",[])
+static func appearance_row(table: Dictionary, index: int) -> Dictionary:
+	var rows: Array=table.get("orderedRows",[])
 	return rows[index] if index>=0 and index<rows.size() else {}
 
+func table_row(name: String, index: int) -> Dictionary:
+	return appearance_row(tables.get(name, {}), index)
+
+static func appearance_model(row: Dictionary) -> String:
+	return str(row.get("ModelName",row.get("Model",""))).to_lower()
+
 static func requested_model(key: String) -> String:
-	return key.trim_prefix(LOD_STATIC_GROUP).trim_prefix(LOD_ANIMATED_GROUP)
+	return key.trim_prefix(LOD_STATIC_GROUP).trim_prefix(LOD_ANIMATED_GROUP).trim_prefix(ALLOY_ANIMATED_GROUP)
 
 func construction_group(name: String, object: Dictionary) -> String:
+	# A static placement needs only physical Parts and CPU pick geometry.
+	# Keep its job distinct from animated placements of the same MDL.
+	if _alloy_world():
+		return ALLOY_ANIMATED_GROUP + name if int(object.objectType) == 10 or Placeable.requires_animation(object.get("replicated", {})) else name
 	if _stock_lod_requests==null or not stock_model_lod_preferences.is_valid() or int(object.objectType)!=9: return name
 	if not bool(stock_model_lod_preferences.call().get("enabled",false)) or not assets.catalog.has_resource(name,ModelLodData.RESOURCE_TYPE): return name
 	if not Placeable.requires_animation(object.get("replicated",{})): return LOD_STATIC_GROUP+name
@@ -435,11 +464,11 @@ func plan_object_rows(objects: Array,exclude_retired_snapshot_rows: bool=false) 
 		else:
 			var appearance:=int(state.get("doorType",0)); row=table_row("genericdoors" if appearance==0 else "doortypes",int(state.get("genericType",0)) if appearance==0 else appearance)
 			if str(row.get("VisibleModel","1"))=="0": stats.invisible+=1; invisible_ids.append(int(object.id)); continue
-		var name:=str(row.get("ModelName",row.get("Model",""))).to_lower()
+		var name:=appearance_model(row)
 		if name.is_empty() or name=="****": object_failed(int(object.id),"Original appearance table has no model"); continue
 		# Stock takes the enable setting at named construction. Retain it on
 		# the reserved row through late publication and continuous refills.
-		var group := construction_group(name,object) if _stock_lod_requests!=null else name
+		var group := construction_group(name,object)
 		placement.merge({"id":int(object.id),"object":object,"model":group}); stats.planned+=1
 		# Retain the actual appearance-table classification through publication.
 		# The same model or display name can also belong to ordinary scenery.
@@ -487,7 +516,7 @@ func refill_live_entry_prop(source, shared_pool, object: Dictionary, key: String
 		return false
 	var state: Dictionary = object.get("replicated",{})
 	var rule := table_row("placeables",int(state.get("appearance",-1)))
-	var model := str(rule.get("ModelName",rule.get("Model",""))).to_lower()
+	var model := appearance_model(rule)
 	var placement := pose(object)
 	if model in ["","****"] or placement.is_empty():
 		return false
@@ -614,7 +643,7 @@ func _queue_prepared_model(name: String,result: Dictionary) -> void:
 			stats.mesh_preparation_ms=float(stats.get("mesh_preparation_ms",0.0))+float(timings.mesh_ms)
 			stats.meshes_prepared=int(stats.get("meshes_prepared",0))+int(timings.meshes)
 			stats.compiled_vertex_meshes=int(stats.get("compiled_vertex_meshes",0))+int(timings.get("compiled_vertex_meshes",0))
-	stats.warnings.append_array(prepared_warnings(requested_model(name) if _stock_lod_requests!=null else name,result))
+	stats.warnings.append_array(prepared_warnings(requested_model(name),result))
 	result = _base_placement_bundle(result)
 	if continuous_base_stream:group_bundles[name]=result
 	# Model de-duplication must not turn into model-group publication order.
@@ -663,20 +692,32 @@ func probe_ready_base_templates() -> void:
 	waiting=remaining
 func _model_options(animated: bool, allow_diffuse_recovery: bool = true) -> Dictionary:
 	if not animated:
+		# Use the same CPU-only geometry as nested static references. No
+		# renderer quality options, raster jobs or shadow topology on this path.
+		if _alloy_world(): return {Assets.ALLOY_STATIC_GEOMETRY:true}
 		var options := {"stock_static_gob_shadow":true} if StockGobShadow.prepares(pool) else {}
 		if recover_invalid_visuals and allow_diffuse_recovery: options[Assets.OPAQUE_DIFFUSE_RECOVERY] = true
 		return options
 	var options: Dictionary={"relevant_tracks":true}
-	if StockGobShadow.prepares(pool):options.stock_dynamic_shadow_topology=true
+	if _alloy_world(): options[Assets.ALLOY_ACTOR_MATERIALS] = true
+	elif StockGobShadow.prepares(pool):options.stock_dynamic_shadow_topology=true
 	return options
+
+func _request_model(name: String, animated: bool) -> int:
+	# Group, placement and CX admission keep the appearance-table name.
+	# Only the gameplay MDL job follows the authored primary resref.
+	var primary: String = assets.alloy_primary_model(name) if _alloy_world() else name
+	if primary.is_empty(): return -1
+	return assets.request(primary,2002,"actor-model" if animated else "static-model",_model_options(animated))
 
 func request_base_retry(name: String,placement: Dictionary,animated: bool) -> void:
 	# A queued hit can outlive its classification/scope. Acquire an ordinary
 	# fresh packet for this one current-wave placement instead of using {}.
-	var request_id: int=assets.request(name,2002,"actor-model" if animated else "static-model",_model_options(animated))
+	var request_id: int=_request_model(requested_model(name),animated)
 	if request_id<0:object_failed(int(placement.id),str(assets.failure),name)
 	else:base_retry_requests[request_id]={"model":name,"placement":placement};stats.model_jobs+=1
 func _base_placement_bundle(bundle: Dictionary) -> Dictionary:
+	if _alloy_world() or bundle.has(Assets.ALLOY_ACTOR_MATERIALS): return bundle
 	if initial_static_tables_only and pool.get("weather_surface_supported") == true:
 		bundle = bundle.merged({"weather_surface": true})
 	return KeyholePolicy.ownerless_placement_bundle(bundle) if stock_keyhole_base else bundle
@@ -704,7 +745,7 @@ func _profile_process(_delta: float) -> void:
 		var animated: bool=door or groups[name].any(func(row):return int(row.object.objectType)==9 and Placeable.requires_animation(row.object.get("replicated",{})))
 		if not _entry_prop_upgrade_rows.is_empty():_entry_prop_upgrade_group_phase(name, "requesting_usec")
 		if _live_refill_alias_revision >= 0: _live_refill_model_options[name] = _model_options(animated)
-		var source_name := requested_model(name) if _stock_lod_requests!=null else name
+		var source_name := requested_model(name)
 		if _stock_lod_requests!=null and name!=source_name and _stock_lod_requests.request(assets,source_name,name.begins_with(LOD_ANIMATED_GROUP),name,_model_options(animated,false)):
 			stats.model_jobs+=1
 			continue
@@ -712,7 +753,7 @@ func _profile_process(_delta: float) -> void:
 			# A speculative miss never suppresses this later ordinary lookup.
 			if probe_base_templates and base_template_probes.has(name):stats["base_template_probe_rechecks"]=int(stats.get("base_template_probe_rechecks",0))+1
 			if queue_base_template(name):continue
-		var id: int=assets.request(source_name,2002,"actor-model" if animated else "static-model",_model_options(animated))
+		var id: int=_request_model(source_name,animated)
 		if id<0: model_failed(name,str(assets.failure))
 		else: model_requests[id]=name; stats.model_jobs+=1
 	Timing.finish("object_stream_requests_ms",phase_began)
@@ -735,6 +776,22 @@ func _profile_process(_delta: float) -> void:
 			_cancel_publication_row(entry);discard_publication(int(placement.id))
 			if pool.has_method("construction_finished"):pool.construction_finished(unit_began)
 			elif pool.has_method("publication_finished"):pool.publication_finished(unit_began)
+			continue
+		var native := _alloy_world()
+		var native_rig := (door or placeable) and native
+		if (entry.bundle.has("stock_model_lod") or name.begins_with(LOD_STATIC_GROUP) or name.begins_with(LOD_ANIMATED_GROUP)) and native:
+			_cancel_publication_row(entry)
+			object_failed(int(placement.id), "Unexpected Godot object LOD in Alloy", name)
+			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
+			elif pool.has_method("publication_finished"): pool.publication_finished(unit_began)
+			continue
+		if entry.bundle.has(Assets.ALLOY_ACTOR_MATERIALS) != native_rig \
+				or (native and not native_rig and not entry.get("base_template_hit", false) and not Assets.tile_reference_geometry(entry.bundle)) \
+				or (not native and entry.bundle.has(Assets.ALLOY_STATIC_GEOMETRY)):
+			_cancel_publication_row(entry)
+			object_failed(int(placement.id), "Unexpected material owner for placed model", name)
+			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
+			elif pool.has_method("publication_finished"): pool.publication_finished(unit_began)
 			continue
 		var upgrade := _entry_prop_upgrade_current(int(placement.id)) if not _entry_prop_upgrade_rows.is_empty() else {}
 		if not upgrade.is_empty() and not upgrade.has("constructing_usec"):
@@ -772,6 +829,14 @@ func _profile_process(_delta: float) -> void:
 				base_templates.remember(name,Template.identity(entry.bundle,pool),prepared_warnings(name,entry.bundle))
 			for feature in template.limitations:
 				if not stats.limitations.has(feature): stats.limitations.append(feature)
+		# Retained base scenery can arrive with no bundle. Check the template
+		# itself before either packed or staged placement can clone it.
+		if native and not native_rig and (not templates[name] is Template or not templates[name].gameplay_geometry):
+			_cancel_publication_row(entry)
+			object_failed(int(placement.id), "Unexpected drawable template for Alloy placement", name)
+			if pool.has_method("construction_finished"): pool.construction_finished(unit_began)
+			elif pool.has_method("publication_finished"): pool.publication_finished(unit_began)
+			continue
 		if not door and not placeable and entry.bundle.has("stock_model_lod"):
 			if _stock_lod_publication==null:
 				_stock_lod_entry=entry
@@ -805,14 +870,11 @@ func _profile_process(_delta: float) -> void:
 			if creation.status=="failed":object_failed(int(placement.id),str(creation.reason),name)
 			instance=creation.get("instance")
 		elif door:
-			instance=preload("res://systems/native_render/door_instance.gd").new()
+			instance = _animated_instance_for(entry, true)
 			if not instance.install_door(entry.bundle,pool,int(placement.id),placement.object.get("replicated",{})):
 				object_failed(int(placement.id),instance.failure,name); instance.retire(); instance=null
 		elif placeable:
-			instance=Placeable.new()
-			if stock_keyhole_base:
-				instance.stock_keyhole_geometry=true
-				instance.stock_keyhole_owned_parts=entry.bundle.stock_keyhole_owned_parts
+			instance = _animated_instance_for(entry, false)
 			if not instance.install_placeable(entry.bundle,pool,int(placement.id),placement.object.get("replicated",{})):
 				object_failed(int(placement.id),instance.failure,name);instance.retire();instance=null
 		elif Template.cooperative(pool) and templates[name].has_method("create_step"):
@@ -834,12 +896,16 @@ func _profile_process(_delta: float) -> void:
 			# Preserve the appearance-table MDL resref even for cached and LOD templates.
 			instance.set_meta(MODEL_RESREF_META, requested_model(name))
 			if int(placement.object.objectType) == 9:
+				# Template clones keep private CPU Parts for gameplay queries.
+				# Mark this placement only, before reference helpers enter the tree.
+				if not placeable and native:
+					instance.set_meta(ALLOY_STATIC_REFERENCES, true)
 				if placement.get("body_bag",false): instance.set_meta("native_body_bag",true)
 				var visual := placeable_visual_pose(publication_state(placement).get("visualTransform"))
 				if visual != Transform3D.IDENTITY:
 					instance.transform = instance.transform * visual
 					instance.set_meta("native_placeable_visual_pose", true)
-			if stock_keyhole_base:Keyhole.bind_placement(instance, [] if placeable else instance.meshes)
+			if not native and stock_keyhole_base:Keyhole.bind_placement(instance, [] if placeable else instance.meshes)
 			if _stock_lod_publication!=null and is_same(entry,_stock_lod_entry):
 				_stock_lod_publication.commit(instance,stock_model_lod_preferences)
 			if _stock_animated_lod_publication!=null and is_same(entry,_stock_lod_entry):
@@ -852,15 +918,15 @@ func _profile_process(_delta: float) -> void:
 				instance.retire()
 				discard_publication(int(placement.id))
 			else:
-				if environment_shadow_casters != null and entry.bundle.has("value"):
+				if not native and environment_shadow_casters != null and entry.bundle.has("value"):
 					var source: Dictionary = admission_parent.desired[int(placement.id)].object if not publication_keys.is_empty() else placement.object
 					if BaseScenery.classify(source, area_id).base:
 						environment_shadow_casters.track_stamped_model(instance, entry.bundle.value)
-				if is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
+				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(StaticRelightSources.SCOPE):
 					StaticRelightSources.stage_object(instance,entry.bundle)
-				if is_instance_valid(admission_parent) and admission_parent.has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE):
+				if not native and is_instance_valid(admission_parent) and admission_parent.has_meta(preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").SCOPE):
 					preload("res://systems/native_render/stock_ambient_occlusion_placeable_order.gd").stage(admission_parent,instance,entry.bundle)
-				if not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):
+				if not native and not door and not placeable and (not templates[name].stock_static_gob.is_empty() or instance.has_meta(ModelLodPublication.Owner.META_OWNER)):
 					StockGobShadow.capture_static(instance,templates[name].stock_static_gob,pool)
 				instances[placement.id]=instance; stats.rendered+=1
 		if not _stock_lod_entry.is_empty() and is_same(entry,_stock_lod_entry):_cancel_stock_lod_publication()

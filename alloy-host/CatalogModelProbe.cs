@@ -25,7 +25,7 @@ internal static class CatalogModelProbe
     }
 
     private static void Piece(LiveArea area, uint id, string model, string anchor = "")
-        => area.Piece(id, model, anchor, 1f, false, "", false, "");
+        => area.Piece(id, model, anchor, 1f, false, "", false, "", anchor.Length == 0 ? -1 : 0, anchor.Length != 0);
 
     private static void Owners(LiveArea area, ModelDef model, int expected)
     {
@@ -63,9 +63,21 @@ internal static class CatalogModelProbe
         area.Light(20, true, Vector3.UnitY, Vector3.UnitX);
         Owners(area, lamp, 1);
         Require(source.ModelReads == before, "lamp update reuses model");
+        try
+        {
+            area.Remove(20);
+            throw new InvalidDataException("Removed a prop with a live lamp.");
+        }
+        catch (InvalidOperationException e) when (e.Message.Contains("Detach the light")) { }
+        Owners(area, jar, 2);
+        Owners(area, lamp, 1);
         area.Unlight(20);
         Require(ModelCache.Idle(lamp), "lamp retired");
+        // A standalone light may deliberately share the server's object ID.
+        area.Light(20, false, Vector3.UnitY, Vector3.One);
         area.Remove(20);
+        Owners(area, lamp, 1);
+        area.Unlight(20);
         Owners(area, jar, 1);
         area.Remove(21);
         Require(ModelCache.Idle(jar), "last installed prop retired");
@@ -159,8 +171,16 @@ internal static class CatalogModelProbe
             // CX's TileBuild resolves <name>.wok by a different typed alias
             // and retains the invisible floor with each tile.
             int floors = source.WalkmeshReads;
-            area.Tile(0, Body, 0, 0, Vector3.Zero, Vector3.Zero);
-            area.Tile(1, Body, 0, 1, Vector3.Zero, Vector3.Zero);
+            // A stock selection can name a missing bitmap. Only a matching
+            // placeholder should cause CX to request it.
+            int rasters = source.RasterReads;
+            var owners = TexRegistry.CountOwners();
+            area.Tile(0, Body, 0, 0, Vector3.Zero, Vector3.Zero, "t_flag02", 1, 1, 1);
+            area.Tile(1, Body, 0, 1, Vector3.Zero, Vector3.Zero, "", 0, 0, 0);
+            Require(SceneDb.TileReplaceTex[TileBuild.At(area.Scene, 0, 0)] == "t_flag02" &&
+                    SceneDb.TileReplaceTex[TileBuild.At(area.Scene, 1, 0)] == null &&
+                    source.RasterReads == rasters && TexRegistry.CountOwners() == owners,
+                    "tile without replace_tex acquired a replacement");
             var ranges = TileBuild.Plan(fresh).Ranges;
             Require(ranges.Length == 1 && ranges[0] >= 0, "shared tile geometry allocated in CX MeshArena");
             var wok = Cached(Body + ModelFeed.WokSuffix);
@@ -208,5 +228,35 @@ internal static class CatalogModelProbe
                 ModelCache.OverReleases == over && ModelCache.Recovered == recovered &&
                 SceneDb.Scenes.Live == 0 && SceneDb.Cameras.Live == 0 && SceneDb.Tiles.Live == 0 &&
                 SceneDb.Objects.Live == 0 && SceneDb.Parts.Live == 0, "module retirement before source detach");
+        DetachedOwners(source);
+    }
+
+    // Negative control. Leave one owner of each kind across a module
+    // change. Empty name indices alone would miss both of these leaks.
+    private static void DetachedOwners(SessionCatalog source)
+    {
+        var check = new ModelLifetimeCheck();
+        var model = ModelCache.Acquire(Base) ?? throw new InvalidDataException("Missing control model.");
+        TexId texture = default;
+        try
+        {
+            texture = TexRegistry.Acquire("auditpixel", TexKind.Plain);
+            check.Observe(model);
+            check.ObserveTexture(texture);
+            Require(check.ValidTextures == 1 && ModelCache.RefsOf(model) == 1, "control acquisition");
+            DbFeed.ModuleEdge(null);
+            Require(ModelCache.FindModel(Base) == null && ModelCache.Resident == 0 &&
+                    TexRegistry.CountOwners().References == 0 && check.ValidTextures == 1 &&
+                    check.Held(out int cached).Length == 1 && cached == 1 &&
+                    ReferenceEquals(ModelCache.Source, source) && ReferenceEquals(TexRegistry.SessionSource, source),
+                    "held resources escaped detached identity accounting");
+        }
+        finally
+        {
+            if (!texture.IsNull) TexRegistry.Release(texture);
+            ModelCache.Release(model);
+        }
+        Require(check.ValidTextures == 0 && check.Held(out int remaining).Length == 0 && remaining == 0,
+            "detached resource cleanup");
     }
 }

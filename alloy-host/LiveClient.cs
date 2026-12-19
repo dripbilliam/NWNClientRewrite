@@ -21,6 +21,8 @@ public static unsafe partial class LiveClient
     private static StreamWriter? _file;
     private static ExtenderLog? _log;
     private static SessionCatalog? _resources;
+    private static ModelLifetimeCheck? _modelCheck;
+    private static object? _modelRetirement;
     private static LiveArea? _area;
     internal static LiveArea? FrameArea => _area;
     private static VkBackend? _vk;
@@ -82,12 +84,35 @@ public static unsafe partial class LiveClient
             return Write(dst, capacity, System.Text.Json.JsonSerializer.Serialize(new
             {
                 generation = area?.Generation ?? -1, tiles = area?.Count ?? 0, frames = _frames,
-                catalog = _resources?.Stats, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
+                placementTexture = area?.TracedPlacementTexture(), environmentMap = AlloyEnvMap.Describe(),
+                catalog = _resources?.Stats, modelRetirement = _modelRetirement, streaming = TexRegistry.StreamingStats, textureWorkMs = _textureWorkMs,
                 presents = (_vk?.Presents ?? 0) - _areaStart, retired = _retired,
+                surfaceVisible = _window?.Visible ?? false, surfaceAligned = _window?.Aligned ?? false,
                 draws = AlloyRenderer.HostDraws, skipped = AlloyRenderer.HostSkipped, faults = _vk?.Faults ?? 0,
+                modelReload = area?.ModelReload,
+                skyAlpha = area?.SkyAlphaStats,
+                transitionCount = DbTriggers.Count,
+                transitionSource = _ui == 0 && area != null ? new
+                {
+                    scene = area.Scene.Value, facade = SceneDb.SceneFacade[area.Scene.Index] != 0,
+                    create = CX.Engine.EngineFn.AurPartTriggerCreate != null,
+                    delete = CX.Engine.EngineFn.AurPartTriggerDelete != null,
+                    release = CX.Engine.EngineFn.AurPartTriggerReleaseMemory != null,
+                    highlightSetter = CX.Engine.EngineFn.AurPartTriggerSetHighlight != null,
+                    paramsSetter = CX.Engine.EngineFn.AurPartTriggerSetHighlightParams != null,
+                    enrolled = TriggerHighlight.Enrolled, drawn = TriggerHighlight.Drawn,
+                    entries = Enumerable.Range(0, DbTriggers.Count).Select(DbTriggers.At)
+                        .Select(t => new
+                        {
+                            id = t.Payload, active = t.Highlighted, half = t.Half, height = t.Height,
+                            r = t.Colour.X, g = t.Colour.Y, b = t.Colour.Z, alpha = t.Colour.W
+                        }).ToArray()
+                } : null,
                 props = area?.PropCount ?? 0, propParts = area?.ResidentPropParts() ?? 0,
                 actors = area?.ActorCount ?? 0, pieces = area?.ActorPieces ?? 0, actorParts = area?.ActorParts ?? 0,
-                controlledPaletteRows = area?.ControlledPaletteRows(),
+                items = area?.ItemCount ?? 0, itemPieces = area?.ItemPieces ?? 0,
+                controlledPaletteRows = area?.ControlledPaletteRows(), playbackCheck = area?.PlaybackSample,
+                poseOwners = area?.PoseOwners ?? 0, poseArmed = RustHost.AnimPoseArmed(),
                 plt = textures.Plts, actorMoves = area?.ActorMoves ?? 0,
                 lookRequests = area?.LookRequests ?? 0, lookingActors = area?.LookingActors ?? 0,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
@@ -98,6 +123,7 @@ public static unsafe partial class LiveClient
                 localLights = area == null ? 0 : FrameInputs.LocalLightCount,
                 shadowLights = area == null ? 0 : FrameInputs.LightsWithCube,
                 renderWidth = AlloyRenderer.RenderWidth, renderHeight = AlloyRenderer.RenderHeight,
+                swapWidth = _vk?.HostSwapWidth ?? 0, swapHeight = _vk?.HostSwapHeight ?? 0,
                 textures = textures.Textures, textureReferences = textures.References, width = _width, height = _height
             }));
         }
@@ -105,11 +131,13 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int StartWindow(long hwnd)
+    public static int StartWindow(long hwnd) => StartRenderer(hwnd, false);
+
+    private static int StartRenderer(long hwnd, bool offscreenCheck)
     {
         try
         {
-            if (_owner != 0 || hwnd == 0) throw new InvalidOperationException("The client needs one live game window.");
+            if (_owner != 0 || (hwnd == 0) != offscreenCheck) throw new InvalidOperationException("Invalid Alloy startup or window.");
             _owner = Environment.CurrentManagedThreadId;
             _ui = (nint)hwnd;
             Environment.SetEnvironmentVariable("CX_MANAGED", typeof(LiveClient).Assembly.Location);
@@ -117,7 +145,15 @@ public static unsafe partial class LiveClient
             _file = new StreamWriter(Path.Combine(logs, $"live-{Environment.ProcessId}.log"), false)
                 { AutoFlush = true };
             _log = new ExtenderLog { Tap = _file.WriteLine };
+            RegisterLightConsumption(FrameRegistry.Global);
+            RegisterObjectFactory(FrameRegistry.Global, _log);
+            HitTest.Log = _log;
+            HitFeed.Logger(_log);
             _vk = AlloyRenderer.StartHost(_log);
+            // SeamDraw owns the first Fold subscriber. Supply the current area's
+            // value inputs on the game thread before CX publishes the snapshot.
+            if (RenderSnapshot.Fold == null) throw new InvalidOperationException("Missing CX snapshot fold.");
+            RenderSnapshot.Fold += static frame => _area?.FoldLighting(frame);
             // Keep FSR as temporal AA while matching the game viewport pixel for pixel.
             Post.Scale.V = 1f;
             return 0;
@@ -130,17 +166,24 @@ public static unsafe partial class LiveClient
                                int profile, delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int, int> kind,
                                delegate* unmanaged<byte*, int, nint, delegate* unmanaged<nint, byte*, int, byte*, void>, long> locate)
     {
+        bool claimed = false;
         try
         {
             RequireOwner();
             if (_area != null || _resources != null) throw new InvalidOperationException("Retire the previous Alloy area before opening another.");
             if (shadowLights < 0) throw new ArgumentOutOfRangeException(nameof(shadowLights));
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
-            var catalog = new SessionCatalog(read, kind, locate);
+            _modelCheck = profile == 1 || _ui == 0 ? new ModelLifetimeCheck() : null;
+            var catalog = new SessionCatalog(read, kind, locate)
+            {
+                ObserveParsedModel = _modelCheck == null ? null : _modelCheck.Observe
+            };
             _resources = catalog;
+            claimed = true;
             TexRegistry.SessionSource = catalog;
             MtrFeed.Attach(_log!);
             catalog.InstallModels();
+            CX.Alloy.Seam.ObjectFns.ResourcePresent = catalog.HasModel;
             InstalledPalettes.Load();
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
@@ -149,6 +192,7 @@ public static unsafe partial class LiveClient
             _pendingDelta = _textureWorkMs = 0;
             var timing = profile == 1 ? new LiveTiming(_vk) : null;
             _area = new LiveArea(catalog, generation, width, height, transition);
+            _area.StartPoses(_log!);
             GameGate.InModule = true;
             GrassField.HostBegin(_area.Scene, _log!);
             HostGlow.Begin(_area.Scene);
@@ -157,12 +201,23 @@ public static unsafe partial class LiveClient
             _file!.WriteLine($"Area generation {generation}, {width}x{height} tiles.");
             return 0;
         }
-        catch (Exception error) { return Fail(error); }
+        catch (Exception error)
+        {
+            // A failed open does not transfer the catalog to the caller.
+            // Drop our claim before the extension releases its callbacks.
+            if (claimed)
+            {
+                try { ReleaseArea(); }
+                catch (Exception cleanup) { return Fail(new AggregateException(error, cleanup)); }
+            }
+            return Fail(error);
+        }
     }
 
     [UnmanagedCallersOnly]
-    public static int PlaceTile(int generation, int index, byte* resref, int elevation, int orientation,
-                                double r1, double g1, double b1, double r2, double g2, double b2)
+    public static int PlaceTileWithLoops(int generation, int index, byte* resref, int elevation, int orientation,
+                                           double r1, double g1, double b1, double r2, double g2, double b2,
+                                           byte* replacement, int loop1, int loop2, int loop3)
     {
         try
         {
@@ -170,22 +225,56 @@ public static unsafe partial class LiveClient
             if (_area == null || generation != _area.Generation)
                 throw new InvalidOperationException("Tile belongs to a different area.");
             _area.Tile(index, Text(resref), elevation, orientation,
-                new((float)r1, (float)g1, (float)b1), new((float)r2, (float)g2, (float)b2));
+                new((float)r1, (float)g1, (float)b1), new((float)r2, (float)g2, (float)b2), Text(replacement), loop1, loop2, loop3);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int Camera(int generation, double x, double y, double z, double w,
-                             double qx, double qy, double qz, double fovy)
+    public static int CameraWithCut(int generation, double x, double y, double z, double w,
+                                    double qx, double qy, double qz, double fovy, int cut)
     {
         try
         {
             RequireOwner();
             if (_area == null || _area.Generation != generation)
                 throw new InvalidOperationException("Camera belongs to a different area.");
+            if (cut is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(cut));
             _area.SetCamera(new((float)x, (float)y, (float)z), new((float)qx, (float)qy, (float)qz, (float)w), (float)fovy);
+            // Only an accepted pose can invalidate the current world's history.
+            if (cut == 1) AlloyRenderer.CameraCut();
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int AdvanceActorScene(int generation, double delta, long controlled)
+    {
+        try
+        {
+            var area = CurrentArea(generation, 0);
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            area.SetPlayer(controlled);
+            area.PrepareProps();
+            area.Animate((float)delta);
+            _timing?.SceneStep(start);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int HideWorld(int generation)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _area?.Generation != generation)
+                throw new InvalidOperationException("No game window for the current area.");
+            _area.CameraPresented = false;
+            _window?.Hide();
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -200,8 +289,20 @@ public static unsafe partial class LiveClient
         {
             RequireOwner();
             var area = _area;
+            if (_ui == 0) throw new InvalidOperationException("World presentation requires the game window.");
             if (area == null || area.Generation != generation || !area.Ready) throw new InvalidOperationException("The current area is stale or incomplete.");
             if (!double.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
+            var vk = _vk!;
+            if (_window == null)
+            {
+                _window = new SecondaryWindow(width, height, _ui);
+                _window.AttachBelow(vk);
+            }
+            if (!_window.TryPlaceBelow(ref width, ref height, false))
+            {
+                if (_frames > 0) _pendingDelta += delta;
+                return 3;
+            }
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             bool ready = TexRegistry.TexturesReady();
             _textureWorkMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -210,17 +311,12 @@ public static unsafe partial class LiveClient
                 if (_frames > 0) _pendingDelta += delta;
                 return 2;
             }
+            // Only presentation and glow accumulate waits. Actor clocks already
+            // stepped with gameplay, including ticks without a drawable frame.
             delta += _pendingDelta;
             _pendingDelta = 0;
-            var vk = _vk!;
             timing = _timing;
             timing?.Begin();
-            if (_window == null)
-            {
-                _window = new SecondaryWindow(width, height);
-                _window.AttachBelow(vk, _ui);
-            }
-            else _window.PlaceBelow(width, height, false);
             if (width != _width || height != _height)
             {
                 PresentTarget.Ensure(width, height);
@@ -229,10 +325,7 @@ public static unsafe partial class LiveClient
                 _height = height;
             }
             timing?.Animation();
-            area.ControlledId = checked((uint)controlled);
-            area.PrepareProps();
-            area.Animate((float)delta);
-            HostGlow.Advance((float)delta);
+            area.PreparePresentation(checked((uint)controlled), (float)delta);
             timing?.Camera();
             area.PresentCamera(nowMs, new Vector3((float)windX, (float)windY, (float)windZ));
             var focus = new Vector3((float)fx, (float)fy, (float)fz);
@@ -240,7 +333,7 @@ public static unsafe partial class LiveClient
             timing?.Fold();
             if (!AlloyRenderer.RequestWorld(vk, area.Scene, area.Camera, out _, true, (float)delta))
             {
-                // This attempt already advanced the scene. Only an early wait above banks its delta.
+                // This attempt already advanced presentation. Only an early wait above banks its delta.
                 timing?.Cancel();
                 return 2;
             }
@@ -251,11 +344,13 @@ public static unsafe partial class LiveClient
             timing?.Presented();
             FrameRegistry.Global.Run(FramePhase.PostPresent);
             timing?.Window();
-            _window.PlaceBelow(width, height, true);
+            bool aligned = _window.TryPlaceBelow(ref width, ref height, true);
+            area.CameraPresented = aligned;
             timing?.Complete();
             if (++_frames == 1)
                 _file!.WriteLine($"Presented generation {area.Generation}, {area.Count} tiles, {AlloyRenderer.HostDraws} draws, {width}x{height}.");
-            return 0;
+            // A completed present counts even if the UI moved during it.
+            return aligned ? 0 : 3;
         }
         catch (Exception error)
         {
@@ -271,13 +366,21 @@ public static unsafe partial class LiveClient
         try
         {
             if (_area == null) return;
-            try { CasterPass.HostShadows.ReleaseArea(); }
+            try
+            {
+                try { _modelCheck?.ObserveScene(_area.Scene); }
+                finally { CasterPass.HostShadows.ReleaseArea(); }
+            }
             finally
             {
                 try { HostGlow.End(_area.Scene); }
                 finally
                 {
-                    try { EmitterSim.HostReset(); }
+                    try
+                    {
+                        EmitterSim.HostReset();
+                        if (_ui == 0) _area.CheckChunkRelease(_log!, true);
+                    }
                     finally { _area.Dispose(); }
                 }
             }
@@ -286,17 +389,44 @@ public static unsafe partial class LiveClient
         {
             _timing = null;
             _area = null;
-            TexRegistry.EndCatalog();
-            FrameSnapshot.ReleaseHostNoise();
-            try { DbFeed.ModuleEdge(_log); }
+            try
+            {
+                FrameSnapshot.ReleaseHostNoise();
+                int before = ModelCache.Resident;
+                long evictions = ModelCache.Evictions;
+                int observed = 0, survivors = 0;
+                var referenced = _modelCheck?.Held(out observed);
+                DbFeed.ModuleEdge(_log);
+                // Detaching a parent in the name walk does not imply it survives
+                // the subsequent eviction of its child. Check before SetSource clears.
+                long evicted = ModelCache.Evictions - evictions;
+                var held = _modelCheck?.Held(out survivors);
+                long remaining = Math.Max(before - evicted, survivors);
+                var scene = _modelCheck?.AfterModuleEdge(_resources);
+                _modelRetirement = new { before, evicted, remaining, indexed = ModelCache.Resident, observed, referenced, held, scene };
+                if (scene != null) _log?.Info("NWNAnalog ownership before source release " + System.Text.Json.JsonSerializer.Serialize(scene));
+                _log?.Info($"NWNAnalog model retirement before source release: {before} indexed, {evicted} evicted including parents, {remaining} remaining" +
+                           (held == null ? "" : $", tracked {observed}, referenced before [{string.Join(", ", referenced!)}], held after [{string.Join(", ", held)}]"));
+            }
             finally
             {
-                if (ReferenceEquals(ModelCache.Source, _resources)) ModelCache.SetSource(null);
-                _resources?.Dispose();
-                _resources = null;
+                // Stop the texture producer and drain detached slots while the
+                // model source and its catalog callbacks are still alive.
+                try
+                {
+                    TexRegistry.EndCatalog();
+                    TexRegistry.RetireCatalogTextures();
+                }
+                finally
+                {
+                    CX.Alloy.Seam.ObjectFns.ResourcePresent = ModelFeed.Present;
+                    if (ReferenceEquals(ModelCache.Source, _resources)) ModelCache.SetSource(null);
+                    _resources?.Dispose();
+                    _resources = null;
+                    _modelCheck = null;
+                }
             }
             Programs.State.SpliceStale = true;
-            TexRegistry.RetireCatalogTextures();
             // EndCatalog cleared the module gate. Release any remaining pages now.
             LightmapBake.ReleaseIdle();
             ++_retired;

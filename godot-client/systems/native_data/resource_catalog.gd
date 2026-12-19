@@ -252,6 +252,20 @@ func resource_alias_identity() -> String:
 func resolve_resource_alias(name: String, type: int) -> String:
 	return _resolve_normalized_alias(name.to_lower(),type)
 
+# A changed file can be requested under several logical resrefs. Follow the
+# same single typed override as location(), including when the file's own
+# name is redirected elsewhere.
+func resource_alias_sources(physical_name: String, type: int) -> Array[String]:
+	var physical := physical_name.to_lower()
+	var sources: Array[String] = []
+	if resolve_resource_alias(physical, type) == physical: sources.append(physical)
+	var suffix := ":" + str(type)
+	for key: String in _resource_aliases:
+		if _resource_aliases[key] != physical or not key.ends_with(suffix): continue
+		var source := key.trim_suffix(suffix)
+		if source != physical: sources.append(source)
+	return sources
+
 func _resolve_normalized_alias(name: String, type: int) -> String:
 	# GetKeyEntry calls GetOverride once and searches its returned name.
 	return name if _resource_aliases.is_empty() else _resource_aliases.get(name + ":" + str(type),name)
