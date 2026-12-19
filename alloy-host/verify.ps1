@@ -37,7 +37,16 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
     $log = Join-Path $out ($Option.TrimStart('-') + '.log')
     & $dotnet $hostDll $Option @Parameters 2>&1 | Tee-Object -FilePath $log | Select-Object -Last 1
     if ($LASTEXITCODE) { throw "$Option returned $LASTEXITCODE. See $log" }
-    if (Select-String -LiteralPath $log -Pattern 'worker fault|TexRegistry: .*did not load|HARD FAILURE' -Quiet) {
+    if (Select-String -LiteralPath $log -Pattern 'worker fault|HARD FAILURE' -Quiet) {
+        throw "An Alloy worker failed. See $log"
+    }
+    $refusals = @(Select-String -LiteralPath $log -Pattern 'TexRegistry: .*did not load')
+    if ($Option -eq '--check-raster-gpu') {
+        # RasterGpuProbe also checks the failed slot and unchanged GPU allocation.
+        if ($refusals.Count -ne 1 -or $refusals[0].Line -notmatch '^TexRegistry: "probe_badmap" \(Plain\) did not load -- an index outside the colour map, or the stream ends before the pixels do\.') {
+            throw "Expected only the truncated indexed raster refusal. See $log"
+        }
+    } elseif ($refusals.Count) {
         throw "An Alloy resource failed. See $log"
     }
 }
