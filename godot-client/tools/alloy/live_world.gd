@@ -58,7 +58,7 @@ func configure(viewport: Window) -> String:
 		if GDExtensionManager.load_extension(EXTENSION) != GDExtensionManager.LOAD_STATUS_OK:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
-			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
+			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
 			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
 		if not ClassDB.class_has_method(BACKEND, method):
@@ -685,6 +685,9 @@ func _process(delta: float) -> void:
 		return
 	var environment = session.environment
 	if not is_instance_valid(environment) or environment.sample.is_empty() or environment.range_state.is_empty(): return
+	# A moving actor can deliver a cue on the first scene step. Let the
+	# outstanding rule-table reads finish before binding its callbacks.
+	if _frames == 0 and is_instance_valid(world.effects) and world.effects.footstep_tables_pending(): return
 	if not _accept(environment.publish_alloy_environment(world, _generation)): return
 	if not _sync_props(world): return
 	var camera: Camera3D = session.get("camera")

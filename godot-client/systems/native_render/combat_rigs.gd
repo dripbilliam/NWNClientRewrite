@@ -3,9 +3,11 @@ extends Node
 # selector/queue/event contracts without copying models into a second renderer.
 const ModelRigs := preload("res://systems/model_rigs.gd")
 signal animation_event(id: int,name: String,serial: int)
+signal footfall(id: int)
 var entities: Dictionary={}
 var targets: Dictionary={}
 var listeners: Dictionary={}
+var _contacts: Dictionary={}
 func attach(id: int,rigs) -> void:
 	if targets.get(id)==rigs: return
 	forget(id); targets[id]=rigs; entities[id]=rigs.entities[id]
@@ -13,9 +15,17 @@ func attach(id: int,rigs) -> void:
 	var listener:=func(actor: int,event: String,serial: int):
 		if actor==id and targets.get(id)==rigs: animation_event.emit(id,event,serial)
 	listeners[id]=listener; rigs.animation_event.connect(listener)
+	if rigs is ModelRigs:
+		var contact := func(actor: int):
+			if actor == id and targets.get(id) == rigs: footfall.emit(id)
+		_contacts[id] = contact
+		rigs.footfall.connect(contact)
 func forget(id: int) -> void:
 	var rigs=targets.get(id)
 	if is_instance_valid(rigs) and listeners.has(id) and rigs.animation_event.is_connected(listeners[id]): rigs.animation_event.disconnect(listeners[id])
+	if is_instance_valid(rigs) and _contacts.has(id) and rigs.footfall.is_connected(_contacts[id]):
+		rigs.footfall.disconnect(_contacts[id])
+	_contacts.erase(id)
 	entities.erase(id); targets.erase(id); listeners.erase(id)
 func clip_length(id: int,animation: int,side: int=-1) -> float:
 	return targets[id].clip_length(id,animation,side) if targets.has(id) else 0.0

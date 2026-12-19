@@ -106,6 +106,8 @@ func configure(owner) -> void:
 	if is_instance_valid(combat) and is_instance_valid(combat.rigs):
 		_footstep_rigs = combat.rigs
 		_footstep_rigs.animation_event.connect(_authored_footstep)
+		if world.get_meta(&"alloy_world_output", false) and _footstep_rigs.has_signal(&"footfall"):
+			_footstep_rigs.footfall.connect(_footfall)
 	client_dummies=preload("res://systems/native_render/client_dummies.gd").new(); add_child(client_dummies); client_dummies.configure(self)
 	projectiles=preload("res://systems/native_render/projectile_world.gd").new(); add_child(projectiles); projectiles.configure(self)
 	attack_sounds=preload("res://systems/native_render/attack_sound_world.gd").new(); attack_sounds.configure(self,combat.engine if is_instance_valid(combat) else null)
@@ -119,14 +121,18 @@ func configure(owner) -> void:
 	equipped_attacks=preload("res://systems/native_render/equipped_attack_world.gd").new(); equipped_attacks.configure(self)
 	creature_voices=preload("res://systems/native_render/creature_voice_world.gd").new(); creature_voices.configure(self)
 	script_sounds=preload("res://systems/native_render/script_sound_world.gd").new(); script_sounds.configure(self)
+func footstep_tables_pending() -> bool:
+	for job: Dictionary in jobs.values():
+		if job.kind == "table" and job.name in ["appearance","footstepsounds","prioritygroups"]: return true
+	return false
+
 func _authored_footstep(id: int, name: String, _serial: int) -> void:
-	if name.nocasecmp_to("snd_footstep") != 0 or closed or not is_instance_valid(world) or world.closed or world.retiring:
-		return
-	if not tables.has("appearance") or not is_instance_valid(world.surface):
-		return
+	if name.nocasecmp_to("snd_footstep") == 0: _footfall(id)
+
+func _footfall(id: int) -> void:
+	if closed or not is_instance_valid(world) or world.closed or world.retiring: return
 	var instance: Node3D = world.instances.get(id)
-	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or not instance.is_inside_tree() \
-			or instance.get_meta("native_fade_blocked", false):
+	if not is_instance_valid(instance) or instance.is_queued_for_deletion() or not instance.is_inside_tree():
 		return
 	var desired: Dictionary = world.desired.get(id, {})
 	var source: Dictionary = desired.get("object", {})
@@ -136,16 +142,33 @@ func _authored_footstep(id: int, name: String, _serial: int) -> void:
 	var appearance: Dictionary = source.get("appearance", {})
 	var appearance_id := int(appearance.get("appearance", 65535)) & 65535
 	var footstep_type := int(appearance.get("field8A4", -1))
-	if (int(source.get("replicated", {}).get("associateState", 0)) & 2) != 0:
+	var soft := (int(source.get("replicated", {}).get("associateState", 0)) & 2) != 0
+	var skip := bool(instance.get_meta(&"native_fade_blocked", false))
+	if world.get_meta(&"alloy_world_output", false):
+		# Withdrawn gameplay clocks can still advance. Only the current CX
+		# body may submit a contact, whether authored or detected by the gait.
+		if world_scope.get("ticket") != world.generation or not world.alloy_placement_current(id, instance): return
+		var rigs: Variant = instance.get("rigs")
+		if not is_instance_valid(rigs) or not rigs.has_method("alloy_actor_bound") or not rigs.alloy_actor_bound(id): return
+		if not tables.has_all(["appearance","footstepsounds","prioritygroups"]) or _footstep_profiles.is_empty() \
+				or not is_instance_valid(world.surface) or world.surface.table.is_empty():
+			rigs.fail_alloy_footfall(id, "Missing Alloy footstep tables for actor " + str(id))
+			return
+		var kind := Definition.query(tables.appearance, appearance_id, "FootstepType", "integer")
+		var category := Definition.query(tables.appearance, appearance_id, "SizeCategory", "integer")
+		var error: String = ClassDB.class_call_static(&"NwnAlloy", &"actor_footstep", world.generation, id,
+			footstep_type, int(kind.value) if kind.found else -1, int(category.value) if category.found else 0,
+			int(soft), int(skip), world.surface.material_at(instance.global_position), self)
+		if not error.is_empty(): rigs.fail_alloy_footfall(id, error)
+		return
+	if skip or not tables.has("appearance") or not is_instance_valid(world.surface): return
+	if soft:
 		footstep_type = 3
 	elif footstep_type == -1:
 		footstep_type = int(Definition.query(tables.appearance,appearance_id,"FootstepType","integer").value)
 	var position := instance.global_position
 	var material: int = world.surface.material_at(position)
 	_play_footstep_sound(id, appearance_id, footstep_type, position, material)
-	# The original sound cue remains gameplay audio. CX owns prints and splashes.
-	if world.get_meta(&"alloy_world_output", false):
-		return
 	_emit_footstep_visual(id, instance, footstep_type, position, material)
 	if world.has_meta(&"native_snow_footsteps"):
 		var tracks: Variant = world.get_meta(&"native_snow_footsteps")
@@ -156,22 +179,34 @@ func _authored_footstep(id: int, name: String, _serial: int) -> void:
 func _play_footstep_sound(id: int, appearance_id: int, footstep_type: int, position: Vector3, material: int) -> void:
 	if _footstep_profiles.is_empty() or not tables.has("footstepsounds"):
 		return
-	var surface_name: String = Definition.query(world.surface.table,material,"Name","string").value
-	# A blank surface skips rand(), but the table can still supply its default.
-	var column := surface_name
-	if not column.is_empty():
-		column += str(_footstep_random.next() % 3)
-	var resource: String = Definition.query(tables.footstepsounds,footstep_type,column,"string").value
-	if resource.is_empty():
-		return
 	var priority := 17
 	if id != world.controlled_id:
 		var size := int(Definition.query(tables.appearance,appearance_id,"SizeCategory","integer").value)
 		priority = 18 if size >= 1 and size <= 3 else 16
+	_step_sound(footstep_type, priority, "", material, position)
+
+# CX selected the row, group and any weather column. Only its request for
+# an ordinary step consults the game's own surface and sound variation.
+func play_actor_step(id: int, row: int, priority: int, column: String, material: int) -> bool:
+	if closed or not is_instance_valid(world) or world_scope.get("ticket") != world.generation \
+			or not world.get_meta(&"alloy_world_output", false) or not tables.has("footstepsounds"): return false
+	var instance: Node3D = world.instances.get(id)
+	if not world.alloy_placement_current(id, instance) or not instance.rigs.alloy_actor_bound(id): return false
+	return _step_sound(row, priority, column, material, instance.global_position)
+
+func _step_sound(row: int, priority: int, column: String, material: int, position: Vector3) -> bool:
+	var ordinary := column.is_empty()
+	if ordinary:
+		column = Definition.query(world.surface.table,material,"Name","string").value
+		# A blank surface skips rand(), but the table can still supply its default.
+		if not column.is_empty(): column += str(_footstep_random.next() % 3)
+	var cell := Definition.query(tables.footstepsounds,row,column,"string")
+	if not ordinary and not cell.found: return false
+	var resource: String = cell.value
+	if resource.is_empty(): return false
 	var profile: Dictionary = _footstep_profiles.get(priority, {})
-	if profile.is_empty() or int(profile.volume) == 0:
-		return
-	world_audio.one_shot(resource,[position.x,-position.z,position.y],0.0,priority,0,profile.volume,0,profile.distance_range,profile.voice_limits)
+	if profile.is_empty() or int(profile.volume) == 0: return false
+	return world_audio.one_shot(resource,[position.x,-position.z,position.y],0.0,priority,0,profile.volume,0,profile.distance_range,profile.voice_limits) >= 0
 
 func _emit_footstep_visual(id: int, instance: Node3D, footstep_type: int, position: Vector3, material: int) -> void:
 	if footstep_type in [-1, 9, 10] or not world.has_method("footstep_scene_hit"):
@@ -1496,6 +1531,8 @@ func close() -> void:
 	close_controller(creature_voices,"voices"); close_controller(script_sounds,"script_sounds")
 	if is_instance_valid(_footstep_rigs) and _footstep_rigs.animation_event.is_connected(_authored_footstep):
 		_footstep_rigs.animation_event.disconnect(_authored_footstep)
+	if is_instance_valid(_footstep_rigs) and _footstep_rigs.has_signal(&"footfall") and _footstep_rigs.footfall.is_connected(_footfall):
+		_footstep_rigs.footfall.disconnect(_footfall)
 	_footstep_rigs = null
 	if is_instance_valid(world) and world.has_signal("instance_removed") and world.instance_removed.is_connected(retire_actor_gore_profile):
 		world.instance_removed.disconnect(retire_actor_gore_profile)

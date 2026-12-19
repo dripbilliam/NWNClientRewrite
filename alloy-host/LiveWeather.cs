@@ -68,6 +68,11 @@ internal sealed partial class LiveArea
         type = Weather.Type, kind = Weather.CurrentKind.ToString(), density = Weather.Density,
         sets = Weather.SetCount - _initialWeatherSets, tileset = Weather.Tileset, enabled = Weather.Enabled.V,
         awaitingPlacement = Weather.AwaitingPlacement, placed = Weather.Placed,
-        veil = Weather.VeilShare, description = Weather.Describe()
+        veil = Weather.VeilShare, description = Weather.Describe(),
+        contacts = _contacts, unvoiced = _unvoiced, stepBody = _stepBody, stepOpen = _stepOpen,
+        prints = Weather.StepCounts.Prints, splashes = Weather.StepCounts.Splashes,
+        wetSteps = Weather.StepCounts.Wet - _initialSteps.Wet,
+        snowSteps = Weather.StepCounts.Snow - _initialSteps.Snow,
+        sheltered = Weather.StepCounts.Sheltered - _initialSteps.Sheltered
     };
 }

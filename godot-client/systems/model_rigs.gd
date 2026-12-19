@@ -13,6 +13,7 @@ static var scalar_values:=preload("res://systems/native_data/scalar_representati
 
 signal animation_event(id: int, name: String, serial: int)
 signal model_event(id: int, model_index: int, name: String, serial: int)
+signal footfall(id: int)
 
 var entities: Dictionary = {}
 
@@ -27,6 +28,20 @@ var _binding_serial := 0
 var _actor_events_bound := false
 var _binding_initial_runs := false
 var _alloy_failure: Callable
+
+# CX detected a touchdown in a clip with no authored footstep cue.
+func alloy_footfall(generation: int, id: int, binding: int) -> bool:
+	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:
+		return true
+	var entry: Variant = entities.get(id)
+	if entry == null or not _cue_actor_is_live(id, entry): return true
+	footfall.emit(id)
+	return binding != _binding_serial or alloy_error.is_empty()
+
+func fail_alloy_footfall(id: int, error: String) -> void:
+	if not alloy_actor_bound(id) or not alloy_error.is_empty(): return
+	alloy_error = error
+	if _alloy_failure.is_valid(): _alloy_failure.call(error)
 
 func alloy_animation_event(generation: int, id: int, binding: int, index: int, event_name: String) -> bool:
 	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:

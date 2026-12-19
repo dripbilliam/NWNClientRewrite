@@ -249,6 +249,8 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'pose_pixels_check' 'Alloy pose pixels verified'
             Invoke-AlloyClientCheck 'foot_inputs_check' 'Installed Godot actor pose verified' @('--', '--godot') '-godot'
             Invoke-AlloyClientCheck 'foot_inputs_check' 'Alloy foot placement verified'
+            Invoke-AlloyClientCheck 'footfall_check' 'Alloy footfall contacts verified' @('--', '--stock-footstep-scene-bsp')
+            Invoke-AlloyClientCheck 'footfall_gait_check' 'Alloy footfall contacts verified'
             Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified'
             Invoke-AlloyClientCheck 'playback_pixels_check' 'Alloy playback pixels verified' @('--', '--stock-motion') '-stock'
             Invoke-AlloyClientCheck 'playback_late_check' 'Alloy late playback verified'

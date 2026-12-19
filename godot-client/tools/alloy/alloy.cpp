@@ -27,7 +27,9 @@ using ReadFn = int (*)(const char*, int, const uint8_t**);
 using KindFn = int (*)(const char*, int);
 using CompleteRead = void (*)(void*, const uint8_t*, int, const char*);
 using LocateFn = int64_t (*)(const char*, int, void*, CompleteRead);
+// A null name delivers a pose contact to the dedicated footfall callback.
 using ActorEventFn = int (*)(int64_t, int64_t, int64_t, int, const char*);
+using StepSoundFn = int (*)(void*, int64_t, int, int, const char*, int);
 using RunFn = int (*)(void*, const char*, int, float, float, float, float);
 struct Client {
  int (*start_window)(int64_t, int);
@@ -105,6 +107,7 @@ struct Client {
  int (*seed_actor_run)(int, int64_t, int, int, const char*, double, int, double, double, double);
  int (*seal_actor)(int, int64_t);
  int (*advance_world_scene)(int, double, int64_t, int, double, double, double);
+ int (*actor_footstep)(int, int64_t, int, int, int, int, int, int, StepSoundFn, void*);
  int (*bind_actor_events)(int, int64_t, int64_t, ActorEventFn);
  int (*unbind_actor_events)(int, int64_t, int64_t);
  int (*actor_runs)(int, int64_t, int, RunFn, void*);
@@ -254,6 +257,7 @@ void bind_client() {
  bind("DyeRows", api.dye_rows);
  bind("ActorPose", api.actor_pose);
  bind("ActorMotion", api.actor_motion);
+ bind("ActorFootstep", api.actor_footstep);
  bind("BeginLookAt", api.begin_look_at);
  bind("EndLookAt", api.end_look_at);
  bind("RemoveActor", api.remove_actor);
@@ -521,6 +525,7 @@ struct Invocation {
  bool drop_catalog = false;
  bool reading = false;
  bool calling_rig = false;
+ int64_t rig_id = -1;
  std::string failure;
  // A read lends a packed array until the next read or end of this call.
  // The managed owner copies the original payload immediately.
@@ -546,21 +551,35 @@ struct Invocation {
 };
 
 int actor_event(int64_t generation, int64_t id, int64_t serial, int model, const char* name) noexcept {
- if (GetCurrentThreadId() != owner_thread || !active || active->reading || active->calling_rig || !name) return 0;
+ if (GetCurrentThreadId() != owner_thread || !active || active->reading || active->calling_rig) return 0;
  try {
   auto it = actor_events.find(id);
   if (it == actor_events.end() || it->second.generation != generation ||
       it->second.serial != serial || !it->second.live()) return 0;
-  Variant gen(generation), object(id), binding(serial), index(static_cast<int64_t>(model)), event(name);
+  Variant gen(generation), object(id), binding(serial), index(static_cast<int64_t>(model)), event(name ? name : "");
   GDExtensionConstVariantPtr args[] = {gen.data, object.data, binding.data, index.data, event.data};
   struct CallbackScope {
    Invocation& invocation;
    explicit CallbackScope(Invocation& current) : invocation(current) { invocation.calling_rig = true; }
-   ~CallbackScope() { invocation.calling_rig = false; }
+   ~CallbackScope() { invocation.calling_rig = false; invocation.rig_id = -1; }
   } scope(*active);
-  Variant accepted(it->second.rig, "alloy_animation_event", args, 5);
+  active->rig_id = id;
+  Variant accepted(it->second.rig, name ? "alloy_animation_event" : "alloy_footfall", args, name ? 5 : 3);
   return type_of(accepted.data) == GDEXTENSION_VARIANT_TYPE_BOOL && booleanize(accepted.data) ? 1 : 0;
  } catch (...) { return 0; }
+}
+
+// The table and audio owner is borrowed for the duration of ActorFootstep.
+int play_actor_step(void* owner, int64_t id, int row, int group, const char* column, int surface) noexcept {
+ if (GetCurrentThreadId() != owner_thread || !active || !owner || !column) return -1;
+ try {
+  Variant actor(id), type(static_cast<int64_t>(row)), priority(static_cast<int64_t>(group)),
+          cell(column), material(static_cast<int64_t>(surface));
+  GDExtensionConstVariantPtr args[] = {actor.data, type.data, priority.data, cell.data, material.data};
+  Variant played(*static_cast<Variant*>(owner), "play_actor_step", args, 5);
+  if (type_of(played.data) != GDEXTENSION_VARIANT_TYPE_BOOL) return -1;
+  return booleanize(played.data) ? 1 : 0;
+ } catch (...) { return -1; }
 }
 
 // The managed owner walks its own queue synchronously. Copy each native
@@ -640,7 +659,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather,
-                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
+                BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -720,6 +739,7 @@ Method methods[] = {
  {Op::ItemPalette, "item_palette", "ius", {"generation", "id", "bitmap"}},
  {Op::Dye, "dye", "iuiiiiiiiiii", {"generation", "id", "row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9"}},
  {Op::ActorPose, "actor_pose", "iuffffff", {"generation", "id", "x", "y", "z", "yaw", "visual_scale", "opacity"}},
+ {Op::ActorFootstep, "actor_footstep", "iuiiiiiio", {"generation", "id", "own", "appearance_type", "size", "soft", "skip", "material", "audio"}},
  {Op::ActorMotion, "actor_motion", "iuiiffiiiffiffi", {"generation", "id", "appearance", "animation", "walk_rate", "run_rate",
                                                      "waypoint_count", "driving", "path_from_server", "special_walk", "speed_factor", "step_ms",
                                                      "desired_x", "desired_y", "correction_ms"}},
@@ -774,7 +794,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                    std::optional<Variant>& result) {
  if (GetCurrentThreadId() != owner_thread) return "Alloy must run on the scene thread";
  if (active && (!active->calling_rig || (method.op != Op::RequestAnimation &&
-     method.op != Op::PlayAnimation && method.op != Op::GetAnimation && method.op != Op::ActorPartPose)))
+     method.op != Op::PlayAnimation && method.op != Op::GetAnimation &&
+     method.op != Op::ActorFootstep && method.op != Op::ActorPartPose)))
   return "Alloy calls cannot reenter the managed host";
  Invocation invocation;
  if (!invocation.outer && !reap_reads(method.op == Op::Retire || method.op == Op::Shutdown))
@@ -1008,6 +1029,13 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.dye_rows(integers[0], id, integers + 2, static_cast<int>(count - 2));
    break;
   case Op::ActorPose: rc = client.actor_pose(integers[0], id, numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]); break;
+  case Op::ActorFootstep: {
+   if (!invocation.outer || invocation.outer->rig_id != id) return "No active Alloy footstep owner";
+   Variant audio(args[8]);
+   rc = client.actor_footstep(integers[0], id, integers[2], integers[3], integers[4],
+                              integers[5], integers[6], integers[7], play_actor_step, &audio);
+   break;
+  }
   case Op::ActorMotion:
    rc = client.actor_motion(integers[0], id, integers[2], integers[3], numbers[4], numbers[5], integers[6],
                             integers[7], integers[8], numbers[9], numbers[10], integers[11],
