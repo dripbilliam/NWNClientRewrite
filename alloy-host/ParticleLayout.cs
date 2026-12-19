@@ -118,6 +118,35 @@ public static unsafe partial class EngineLayout
         GobPlayAnimationSlot = Value("vtbl.PlayAnimation");
         GobSetColorShiftingSlot = Value("vtbl.SetColorShifting");
 
+        // SceneFns writes the name and fog on construction. SceneShell and
+        // Facade use the list words through retirement, even for an empty area.
+        record = "Scene";
+        SeamSceneSizeof = Value("seamSizeof");
+        if (SeamSceneSizeof != 0x518)
+            throw new InvalidDataException("Unexpected CX scene size.");
+        occupied = new bool[SeamSceneSizeof];
+        Array.Fill(occupied, true, 0, sizeof(nint));
+        SeamSceneSafeList = Member("seamSafeList", sizeof(CX.Engine.ExoArrayRec));
+        SceneName = Member("name", 0x40);
+        SceneGobs = Member("gobs", sizeof(nint));
+        SceneGobCount = Member("gobCount", sizeof(int));
+        SceneFogEnable = Member("fogEnable", sizeof(int));
+        SceneFogStart = Member("fogStart", sizeof(float));
+        SceneFogEnd = Member("fogEnd", sizeof(float));
+        SceneFogColor = Member("fogColor", sizeof(Vector3));
+        SceneLightManager = Member("lightManager", sizeof(nint));
+        SceneWindManager = Member("windManager", sizeof(nint));
+        SceneBspRoot = Member("bspRoot", sizeof(nint));
+        if (SeamSceneSafeList != GobSafePointers || SceneName + 0x40 != SceneGobs ||
+            SceneGobCount != SceneGobs + sizeof(nint) || SceneWindManager != 0x160)
+            throw new InvalidDataException("Unexpected pinned CX scene layout.");
+
+        // SeedWind consults this size even when the native ctor is absent.
+        record = "WindManager";
+        WindManagerSize = Value("size");
+        if (WindManagerSize != 0x870)
+            throw new InvalidDataException("Unexpected CX scene wind manager size.");
+
         record = "(abi)";
         occupied = new bool[2 * sizeof(nint)];
         ListItems = Member("list.items", sizeof(nint));

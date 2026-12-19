@@ -4,6 +4,7 @@ using System.Numerics;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
 
 namespace NWNAnalog.AlloyHost;
 
@@ -22,7 +23,7 @@ internal sealed partial class LiveArea : IDisposable
     private readonly DbId _cameraObject;
     private bool _disposed;
 
-    internal LiveArea(SessionCatalog resources, int generation, int width, int height, double transition)
+    internal unsafe LiveArea(SessionCatalog resources, int generation, int width, int height, double transition)
     {
         ArgumentNullException.ThrowIfNull(resources);
         if (!ReferenceEquals(ModelCache.Source, resources) || !ReferenceEquals(TexRegistry.SessionSource, resources))
@@ -37,12 +38,19 @@ internal sealed partial class LiveArea : IDisposable
         _resources = resources;
         _width = width;
         _cells = width * height;
-        Scene = DbScene.Create($"sceneWorldNWNAnalog{generation}");
-        if (Scene.IsNull) throw new InvalidOperationException("Alloy scene allocation failed.");
+        byte[] name = System.Text.Encoding.UTF8.GetBytes($"sceneWorldNWNAnalog{generation}\0");
+        delegate* unmanaged<byte*, nint> create = &SceneFns.OnNewCAurScene;
+        nint shell;
+        fixed (byte* p = name) shell = create(p);
+        if (shell == 0) throw new InvalidOperationException("CX scene allocation failed.");
+        Scene = Facade.SceneId(shell);
         try
         {
-            SceneDb.SceneIsWorld[Scene.Index] = true;
-            TileBuild.InitGrid(Scene, width, height, TileBuild.EngineRing, TileBuild.TileSize);
+            // CNWCArea::LoadArea's InitBSP arguments. The SET elevation step
+            // is independent of the horizontal cell size.
+            ((delegate* unmanaged<nint, int, int, int, byte, float, void>)SceneSlots.Table[6])(
+                RequireSceneFacade(), width, height, TileBuild.EngineRing, 1, TileBuild.TileSize);
+            if (DbScene.World() != Scene) throw new InvalidOperationException("CX refused world scene initialization.");
             TileBuild.SetTileset(step);
 
             _cameraObject = SceneDb.Objects.Alloc();
@@ -75,7 +83,7 @@ internal sealed partial class LiveArea : IDisposable
         TileBuild.ReplaceTileTexture(scene, pos, texture, TileBuild.ReplaceSlot);
     }
 
-    internal void Tile(int index, string resref, int elevation, int orientation, Vector3 first, Vector3 second,
+    internal unsafe void Tile(int index, string resref, int elevation, int orientation, Vector3 first, Vector3 second,
                        string replacement, int loop1, int loop2, int loop3)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -102,6 +110,7 @@ internal sealed partial class LiveArea : IDisposable
             StartTileLoops(tile, loop1, loop2, loop3);
             if (Count + 1 == _cells)
             {
+                ((delegate* unmanaged<nint, void>)SceneSlots.Table[25])(RequireSceneFacade());
                 // Seal once all cells have a verified resident draw.
                 DbAnim.Settle();
                 DbFeed.FoldFrame();
@@ -236,16 +245,10 @@ internal sealed partial class LiveArea : IDisposable
             if (Camera.IsNull) SceneDb.Objects.Free(_cameraObject);
         }
         DbCamera.Destroy(Camera);
-        if (SceneDb.Scenes.Valid(Scene)) TileBuild.SceneRevoke(Scene);
+        if (SceneDb.Scenes.Valid(Scene)) DestroyScene();
         foreach (var children in _tileReferences.Values)
             foreach (var child in children) ModelCache.Release(child);
         _tileReferences.Clear();
-        if (SceneDb.Scenes.Valid(Scene))
-        {
-            if (SceneDb.SceneObjects[Scene.Index] is { Count: 0 })
-                SceneDb.SceneObjects[Scene.Index] = null;
-            DestroyScene();
-        }
         DbAnim.Settle();
         DbFeed.FoldFrame();
     }

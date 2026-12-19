@@ -28,26 +28,25 @@ internal sealed partial class LiveArea
 {
     private (string Name, DbId Id)[]? _checkedSkies;
     private DbId _checkedHorizon;
+    private int? _objectsOutsideSky;
 
     internal void CheckSceneSky(ExtenderLog log, int row, bool enabled, string[] expected)
     {
+        nint scene = SceneDb.SceneFacade[Scene.Index];
+        if (scene == 0 || Facade.SceneId(scene) != Scene || expected.Length != SceneDb.SkyBoxSlots)
+            throw new InvalidDataException($"Missing CX scene or invalid sky slots for area {Generation}.");
         DbAnim.Settle();
         DbFeed.FoldFrame();
         MeshArena.Pump();
         _checkedSkies ??= new (string, DbId)[SceneDb.SkyBoxSlots];
         var found = new HashSet<DbId>();
+        bool changed = false;
         int draws = 0;
         for (int i = 0; i < expected.Length; ++i)
         {
             DbId obj = SceneDb.SceneSky(Scene, i);
-            if (row != 0 && SeamLayout.GobSize == 0)
-            {
-                var model = ModelCache.FindModel(expected[i]);
-                if (model == null || model.Refusals != 0 || ModelCache.RefsOf(model) != 0 || !obj.IsNull)
-                    throw new InvalidDataException($"Unparsed or retained sky model {expected[i]} after CX refused its shell.");
-                continue;
-            }
             var old = _checkedSkies[i];
+            changed |= old.Id != obj;
             if (!old.Id.IsNull && (old.Name == expected[i] ? old.Id != obj : SceneDb.Objects.Valid(old.Id)))
                 throw new InvalidDataException($"Invalid sky slot {i} lifetime {old.Id.Value} -> {obj.Value}.");
             _checkedSkies[i] = (expected[i], obj);
@@ -58,9 +57,13 @@ internal sealed partial class LiveArea
             }
             int o = obj.Index;
             if (!SceneDb.Objects.Valid(obj) || !found.Add(obj) || SceneDb.ObjScene[o] != Scene ||
-                SceneDb.ObjModel[o]?.Name != expected[i] || (SceneDb.ObjFlags[o] & ObjFlag.Sky) == 0 ||
-                !SceneDb.ObjVisible[o])
+                DbScene.Members(Scene).IndexOf(obj) < 0 || SceneDb.ObjModel[o] is not { } model ||
+                model.Name != expected[i] || ModelCache.RefsOf(model) != expected.Count(name => name == model.Name) ||
+                (SceneDb.ObjFlags[o] & ObjFlag.Sky) == 0 || !SceneDb.ObjVisible[o])
                 throw new InvalidDataException($"Expected {expected[i]} in sky slot {i}, got {obj.Value}.");
+            nint shell = Facade.ObjectShell(obj);
+            if (shell == 0 || Facade.ObjectId(shell) != obj || new CX.Engine.Gob(shell).Scene != scene)
+                throw new InvalidDataException($"Missing or detached CX sky shell for {expected[i]} in slot {i}.");
             int before = draws;
             int first = SceneDb.ObjPartFirst[o], end = first + SceneDb.ObjPartCount[o];
             for (int p = first; p < end; ++p)
@@ -74,31 +77,37 @@ internal sealed partial class LiveArea
             }
             if (draws == before) throw new InvalidDataException($"Missing sky records for {expected[i]}.");
         }
+        // No other object enters this installed area during the test. Count
+        // even unjoined objects so a rejected fourth model cannot leak three.
+        DbId fade = SceneDb.SceneSkyFade[Scene.Index];
+        int outside = 0;
         for (int i = 0; i < SceneDb.Objects.High; ++i)
-            if (SceneDb.Objects.LiveAt(i) && SceneDb.ObjScene[i] == Scene && (SceneDb.ObjFlags[i] & ObjFlag.Sky) != 0 &&
-                !found.Any(o => o.Index == i))
+        {
+            if (!SceneDb.Objects.LiveAt(i)) continue;
+            var id = SceneDb.Objects.IdAt(i);
+            if (found.Contains(id) || id == fade) continue;
+            if ((SceneDb.ObjFlags[i] & ObjFlag.Sky) != 0)
                 throw new InvalidDataException($"Leaked sky object at index {i}.");
+            ++outside;
+        }
+        _objectsOutsideSky ??= outside;
+        if (_objectsOutsideSky != outside)
+            throw new InvalidDataException($"Unexpected object count outside the sky: {_objectsOutsideSky} -> {outside}.");
         Span<DbSky.Role> roles = stackalloc DbSky.Role[DbSky.MaxRoles];
         int active = DbSky.Roles(Scene, roles);
-        if (row != 0 && SeamLayout.SceneSize == 0 && SeamLayout.GobSize == 0)
-        {
-            // The stock factory has already attempted the four object allocations.
-            if (Facade.Mint(FacadeKind.Scene, Scene) != 0 || SceneDb.SceneFacade[Scene.Index] != 0)
-                throw new InvalidDataException("CX admitted a scene without its required layout.");
-            if (found.Count != 0 || draws != 0 || active != 0 || !SceneDb.SceneSkyOff[Scene.Index])
-                throw new InvalidDataException("Sky became active without CX SetSkyBox.");
-            log.Info($"SetSkyBox {Generation} scene {Scene.Value}, {expected.Length} models refused and released.");
-        }
-        else if (row != 0 && (enabled == SceneDb.SceneSkyOff[Scene.Index] || enabled != (active > 0)))
+        bool on = enabled && row != 0;
+        if (on == SceneDb.SceneSkyOff[Scene.Index] || on != (active > 0))
             throw new InvalidDataException("CX sky box visibility disagrees with the area request.");
-        DbId fade = SceneDb.SceneSkyFade[Scene.Index];
+        if ((changed || row == 0) && SceneDb.SceneSkyT[Scene.Index] != 0f)
+            throw new InvalidDataException("CX did not reset the sky blend on replacement or clear.");
+        if (on && (roles[0].Obj != SceneDb.SceneSky(Scene, SceneDb.SceneSkyCur[Scene.Index]) ||
+            !found.Contains(roles[0].Obj) || (SceneDb.SceneSkyT[Scene.Index] == 0 && active != 2)))
+            throw new InvalidDataException("Missing CX current sky role.");
         var horizon = ModelCache.FindModel("skyfade1");
-        if (row == 0 || _fadeRefused)
+        if (row == 0)
         {
             if (!fade.IsNull || SceneDb.Objects.Valid(_checkedHorizon) || (horizon != null && ModelCache.RefsOf(horizon) != 0))
-                throw new InvalidDataException("Retained CX horizon after clear or factory refusal.");
-            if (_fadeRefused && (SeamLayout.GobSize != 0 || horizon == null || horizon.Refusals != 0))
-                throw new InvalidDataException("Expected the installed CX horizon model before facade refusal.");
+                throw new InvalidDataException("Retained CX horizon after clear.");
         }
         else
         {
@@ -110,7 +119,8 @@ internal sealed partial class LiveArea
                 throw new InvalidDataException("CX horizon role does not follow sky visibility.");
         }
         _checkedHorizon = fade;
-        log.Info($"Horizon {Generation} row={row} owner={fade.Value} refused={_fadeRefused} refs={((horizon == null) ? -1 : ModelCache.RefsOf(horizon))}");
+        log.Info($"Horizon {Generation} row={row} owner={fade.Value} refs={((horizon == null) ? -1 : ModelCache.RefsOf(horizon))}");
+        log.Info($"SetSkyBox {Generation} scene={Scene.Value} row={row} slots={string.Join(",", _checkedSkies.Select(s => $"{s.Name}/{s.Id.Value}"))}");
         log.Info($"Sky inputs {Generation} row={row} enabled={enabled} sky={found.Count} draws={draws} " +
                  $"roles={active} off={SceneDb.SceneSkyOff[Scene.Index]} SceneSize={SeamLayout.SceneSize} GobSize={SeamLayout.GobSize}");
     }

@@ -69,6 +69,7 @@ public static unsafe partial class LiveClient
                     throw new InvalidDataException($"Expected two material reads, got {source.MaterialRequests}.");
                 TexRegistry.CheckCatalogTextures();
                 source.InstallModels();
+                RegisterObjectFactory(FrameRegistry.Global, new ExtenderLog());
                 CatalogModelProbe.Check(source);
                 if (source.HasFixture("pmh0", 2002)) ModelChurnProbe.Check(source);
                 TileReferenceCheck.Check(source);

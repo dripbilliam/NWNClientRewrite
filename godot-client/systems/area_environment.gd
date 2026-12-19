@@ -539,12 +539,9 @@ func publish_alloy_sky(room: Node, generation: int) -> String:
 			names[slot] = resref
 	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"area_sky", generation, row_id,
 		int(sky_boxes_enabled), names[0], names[1], names[2], names[3])
-	if error == "scene_unavailable" and not _sky_scene_reported:
-		push_warning("Alloy sky unavailable. CX refused the scene or its model handles.")
-		_sky_scene_reported = true
-	if error.is_empty() or error == "scene_unavailable":
+	if error.is_empty():
 		_alloy_sky = {"generation":generation, "row":row_id, "enabled":sky_boxes_enabled, "names":names,
-			"bound":error.is_empty()}
+			"bound":true}
 		_alloy_sky_requests.last_period = -1
 		return ""
 	return error

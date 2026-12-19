@@ -13,7 +13,11 @@ public static unsafe partial class LiveClient
     // private SpawnChunk callback. The standalone client has no engine hooks.
     private static void RegisterObjectFactory(FrameRegistry frames, ExtenderLog log)
     {
+        if (NewAurObject != null) return;
         Facade.Log = log;
+        ObjectBridge.ObjectDestroy = ObjectSlots.DestroyRecord;
+        ObjectBridge.ObjectSceneDestroyed = ObjectSlots.LeaveDeadScene;
+        SceneSlots.Attach(log);
         SeamService.RegisterSkinnedMeshQuery();
         SeamBridge.ObjectBounds = ObjectSlots.PartRangeBounds;
         var registry = new SeamRegistry();

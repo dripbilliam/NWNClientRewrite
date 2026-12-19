@@ -10,6 +10,13 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly byte[] HostRuntime = GC.AllocateArray<byte>(EngineLayout.HostRuntimeBytes, pinned: true);
     private static DbId _hostCamera;
 
+    private static bool OwnsWorldView(DbId scene, DbId camera)
+    {
+        nint world = SceneDb.SceneFacade[scene.Index], view = SceneDb.CamFacade[camera.Index];
+        return world != 0 && Seam.Facade.SceneId(world) == scene &&
+               (view == 0 || Seam.Facade.CameraId(view) == camera);
+    }
+
     // Bind the shader block and the game terms that CX cannot derive from
     // the database. The stock DbKeyhole.Write owns the camera fields.
     internal static void HostCamera(DbId camera, int nowMs, int areaFlags, Vector3 wind)
@@ -20,8 +27,8 @@ public sealed unsafe partial class AlloyRenderer
         int c = camera.Index;
         DbId scene = SceneDb.CamScene[c], follow = SceneDb.CamFollow[c];
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index]
-            || SceneDb.SceneFacade[scene.Index] != 0 || SceneDb.CamFacade[c] != 0)
-            throw new InvalidOperationException("Alloy camera needs a host-owned world.");
+            || !OwnsWorldView(scene, camera))
+            throw new InvalidOperationException("Alloy camera needs its live CX world.");
         if (follow.IsNull)
         {
             ReleaseHostCamera();

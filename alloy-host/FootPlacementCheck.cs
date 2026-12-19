@@ -24,7 +24,7 @@ internal sealed partial class LiveArea
         var source = (IStandalonePoseSource)this;
         Require(PoseService.Standalone && PoseRig.Db && RustHost.AnimPoseArmed() &&
                 DbAnim.PoseWearer != null && DbAnim.PoseBefore != null && DbAnim.PoseAfter != null && AnimKnobs.FootIk.V &&
-                SceneRay.Armed && SceneRay.WorldScene() == (nint)Scene.Value && SceneDb.SceneFacade[Scene.Index] == 0,
+                SceneRay.Armed && SceneRay.WorldScene() == (nint)Scene.Value && DbScene.World() == Scene && RequireSceneFacade() != 0,
             "standalone DB pose or scene ray inactive");
         if (stage == "feet-removed")
         {

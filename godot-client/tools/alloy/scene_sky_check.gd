@@ -26,6 +26,10 @@ func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bo
 	clock.set_sky_boxes_enabled(enabled)
 	var error := clock.publish_alloy_sky(room, room.generation)
 	if not _check(error.is_empty(), "publish sky " + error): return false
+	if not _check(clock._alloy_sky.get("bound") == true and clock._alloy_sky.generation == room.generation
+			and clock._alloy_sky.row == row and clock._alloy_sky.enabled == enabled
+			and clock._alloy_sky.names == SLOTS[row], "unbound or incorrect sky " + str(clock._alloy_sky)):
+		return false
 	if not _check(not is_instance_valid(room.native_sky) and not room.has_meta(&"native_sky_owner")
 			and not is_instance_valid(clock.sky) and room.terrain.assets.serial == 0,
 			"Godot sky owner or asset jobs during native admission"): return false
@@ -34,6 +38,7 @@ func _publish_sky(room: LiveWorld, clock: AreaEnvironment, row: int, enabled: bo
 func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: bool) -> bool:
 	var generation := room.generation
 	if not _publish_sky(room, clock, row, true): return false
+	if not _check(not clock.publish_alloy_sky(room, generation - 1).is_empty(), "stale sky producer"): return false
 	var stale: String = ClassDB.class_call_static(BACKEND, &"area_sky", generation - 1, 0, 1, "", "", "", "")
 	if not _check(not stale.is_empty(), "stale generation cleared a sky") or not _inspect_sky(generation, row, true):
 		return false
@@ -44,7 +49,7 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: b
 	var old: Array = SLOTS[row]
 	var repeat: String = ClassDB.class_call_static(BACKEND, &"area_sky", generation, row, 1,
 			old[0], old[1], old[2], old[3])
-	if not _check(repeat == ("" if clock._alloy_sky.bound else "scene_unavailable"), "repeated sky " + repeat) or not _inspect_sky(generation, row, true):
+	if not _check(repeat.is_empty(), "repeated sky " + repeat) or not _inspect_sky(generation, row, true):
 		return false
 	clock.source.fields.e0 = 255
 	var invalid := clock.publish_alloy_sky(room, generation)
@@ -56,12 +61,15 @@ func _sky_sequence(room: LiveWorld, clock: AreaEnvironment, row: int, replace: b
 	var storm: Array = SLOTS[2]
 	var missing: String = ClassDB.class_call_static(BACKEND, &"area_sky", generation, 2, 1,
 			storm[0], storm[1], storm[2], MISSING)
-	if not _check(not missing.is_empty() and missing != "scene_unavailable", "missing night model accepted") or not _inspect_sky(generation, row, true):
+	if not _check(missing.contains(MISSING), "missing night model was not refused by name: " + missing) \
+			or not _inspect_sky(generation, row, true):
 		return false
 	# Row 6 references the same installed MDL from all four physical slots.
-	return _publish_sky(room, clock, 2, true) and _publish_sky(room, clock, 6, true) \
+	return _publish_sky(room, clock, 2, false) and _publish_sky(room, clock, 2, true) \
+		and _publish_sky(room, clock, 6, true) \
 		and _publish_sky(room, clock, 6, false) and _publish_sky(room, clock, 6, true) \
-		and _publish_sky(room, clock, 0, true) and _publish_sky(room, clock, row, true)
+		and _publish_sky(room, clock, 0, true) and _publish_sky(room, clock, row, false) \
+		and _publish_sky(room, clock, row, true)
 
 func _open_sky(room: LiveWorld, stream: AreaStream, row: int, replace: bool) -> bool:
 	var generation := room.generation

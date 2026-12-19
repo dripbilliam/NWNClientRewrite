@@ -22,11 +22,9 @@ public static unsafe partial class LiveClient
         {
             var area = CurrentArea(generation, 0);
             bool show = Flag(enabled);
-            bool bound = area.SetSkyModels(row, show, [Text(dawn), Text(day), Text(dusk), Text(night)]);
+            area.SetSkyModels(row, show, [Text(dawn), Text(day), Text(dusk), Text(night)]);
             if (row != 0) area.RequestSkyFade(_log!);
-            if (bound) return 0;
-            _log?.Always($"CX refused sky row {row} for area {generation}. SceneSize={SeamLayout.SceneSize} GobSize={SeamLayout.GobSize}.");
-            return 3;
+            return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
@@ -73,14 +71,14 @@ internal sealed partial class LiveArea
         return true;
     }
 
-    internal unsafe bool SetSkyModels(int row, bool enabled, string[] names)
+    internal unsafe void SetSkyModels(int row, bool enabled, string[] names)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)row > byte.MaxValue || names.Length != SceneDb.SkyBoxSlots ||
             names.Any(name => row == 0 ? name.Length != 0 : name.Length is 0 or > 16 ||
                 name.Any(c => c != '_' && !char.IsAsciiLetterOrDigit(c))))
             throw new InvalidDataException($"Invalid skyboxes.2da row {row}.");
-        if (row == 0) { ClearSkyModels(); return true; }
+        if (row == 0) { ClearSkyModels(); return; }
 
         // Stock NewCAurObject owns lookup, construction and failure cleanup.
         // Keep the prior row intact until all four real shells can be committed.
@@ -106,19 +104,13 @@ internal sealed partial class LiveArea
                 }
                 byte[] key = System.Text.Encoding.ASCII.GetBytes(names[i] + "\0");
                 fixed (byte* model = key) shells[i] = LiveClient.NewAurObject((nint)model, 0, 0);
-                if (shells[i] == 0)
-                {
-                    if (SeamLayout.GobSize == 0 && ModelCache.FindModel(names[i]) is { Refusals: 0 }) continue;
-                    throw new InvalidDataException($"CX refused {names[i]}.mdl.");
-                }
+                if (shells[i] == 0) throw new InvalidDataException($"CX refused {names[i]}.mdl.");
                 DbId id = next[i] = Facade.ObjectId(shells[i]);
                 if (!SceneDb.Objects.Valid(id) || SceneDb.ObjModel[id.Index] == null || SceneDb.ObjPartCount[id.Index] == 0)
                     throw new InvalidDataException($"Incomplete CX sky object {names[i]}.");
             }
 
-            nint scene = SceneDb.SceneFacade[Scene.Index];
-            if (scene == 0 || shells.Contains((nint)0)) return false;
-            if (Facade.SceneId(scene) != Scene) throw new InvalidDataException("Stale CX sky scene.");
+            nint scene = RequireSceneFacade();
             if (!prior.SequenceEqual(next))
             {
                 for (int i = 0; i < next.Length; ++i)
@@ -144,7 +136,6 @@ internal sealed partial class LiveArea
                 if (SceneDb.Objects.Valid(retired)) DestroyModelObject(retired);
             }
         }
-        return true;
     }
 
     // The horizon belongs to the area, independent of which of its four

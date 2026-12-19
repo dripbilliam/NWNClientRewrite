@@ -32,7 +32,7 @@ namespace CX.Alloy
             bool attached = !_hostCamera.IsNull;
             DbId scene = SceneDb.CamScene[camera.Index];
             if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
-                SceneDb.CamFacade[camera.Index] != 0 || SceneDb.SceneFacade[scene.Index] != 0 ||
+                !OwnsWorldView(scene, camera) ||
                 HasRuntime != attached || type < 0 || !float.IsFinite(size.LengthSquared()) || !float.IsFinite(range) ||
                 !float.IsFinite(point.LengthSquared()) || !float.IsFinite(colour.LengthSquared()))
                 throw new InvalidDataException("Invalid NWN target preview.");

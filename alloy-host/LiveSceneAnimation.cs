@@ -32,7 +32,6 @@ internal sealed partial class LiveArea
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!SceneDb.Scenes.Valid(Scene)) throw new InvalidOperationException("Inactive CX scene.");
         nint scene = SceneDb.SceneFacade[Scene.Index];
-        if (scene == 0) scene = Facade.Mint(FacadeKind.Scene, Scene);
         if (scene == 0 || Facade.SceneId(scene) != Scene)
             throw new InvalidOperationException($"CX cannot own scene {Scene.Value} (SceneSize={SeamLayout.SceneSize}).");
         return scene;
@@ -65,7 +64,8 @@ internal sealed partial class LiveArea
     private unsafe void DestroyScene()
     {
         nint shell = SceneDb.SceneFacade[Scene.Index];
-        if (shell == 0) DbScene.Destroy(Scene);
-        else ((delegate* unmanaged<nint, void>)SceneSlots.Table[1])(shell);
+        if (shell == 0 || Facade.SceneId(shell) != Scene)
+            throw new InvalidOperationException("Lost CX scene before retirement.");
+        ((delegate* unmanaged<nint, void>)SceneSlots.Table[1])(shell);
     }
 }
