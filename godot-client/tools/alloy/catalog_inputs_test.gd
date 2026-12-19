@@ -64,6 +64,10 @@ func _run(folder: String, loose: String) -> void:
 	if not _save(loose.path_join("auditrgb.tga"), PackedByteArray([255, 3, 0])): return
 	if not _save(loose.path_join("audittie.tga"), PackedByteArray([44])): return
 	if not _save(loose.path_join("audittie.dds"), PackedByteArray([55])): return
+	var material := "texture0 auditrgb\ncustomShaderVS auditvs\ncustomShaderFS auditfs\n"
+	if not _save(loose.path_join("auditmat.mtr"), material.to_utf8_buffer()): return
+	if not _save(loose.path_join("auditvs.shd"), "// vertex".to_utf8_buffer()): return
+	if not _save(loose.path_join("auditfs.shd"), "// fragment".to_utf8_buffer()): return
 
 	var catalog := Catalog.new()
 	if not _check(catalog.mount_erf(base, 100), "base ERF"): return

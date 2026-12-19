@@ -16,6 +16,14 @@ The live client opens a Vulkan window without any KEY path. Each area binds the 
 
 The headless catalog test covered a loose TGA versus an archive DDS, same-layer format order, single-hop typed aliases, clear and restore, an absent resource, a corrupt winning resource with valid data underneath, native rejection and successful rebinding. The actor inputs, 23 tile-order checks, 44 renderer checks and isolated CX scene check passed. Secondary-display DensePerf run b91 completed walk, camera, interaction, travel and rejoin. Each of the three samples used 17,343,614 catalog bytes, 65 model reads, 48 PLTs, 31 rasters and 7 TXIs with four point shadows, no skipped draws and no Vulkan faults. No MTR or separate WOK resources were read in this content. This run does not prove live overrides or complete feature or performance parity.
 
+### Verified step — CX material lookup and particle texture ownership
+
+The host build now checks the normalized source hashes of four CX files and compiles copies in the intermediate build directory with direct access to the area catalog. The original checkout is unchanged. CX MtrFeed owns material resolution, misses, render hints, shader source reads and late tangents. The headless test loaded authored MTR and SHD fixtures through this code and queried a present and absent material 100 times with only two material reads. This establishes source selection. A custom shader still needs a visible program and pixel check.
+
+The ordinary Godot emitter atlas preparation is disconnected in Alloy world model jobs, including cached bundles. The headless test replaces the old loader with an error and checks normal and UI jobs separately. Live b92 on the secondary monitor passed with 10 emitter-bearing deliveries per sample, zero Godot emitter textures, and 2,775, 2,631 and 2,837 CX GPU particles across entry, travel and rejoin. Four point maps stayed active and no draws were skipped. The headless catalog and actor tests, 23 tile-order checks, 44 renderer tests and isolated scene check passed. The engine logged three Unicode warnings before world entry and no script errors. Do not use b91 or b92 for performance comparison because another game was running.
+
+Open within this topic — native texture streaming, live asset changes, full model and alternate resource ownership, remaining Godot asset processing, material and shader output tests, and separately selected Godot regression coverage.
+
 ## Remaining topics in order
 
 1. Native object ownership, lifetime, duplicated render work, props and animation. Retain the game’s interaction and disclosure authority.
@@ -42,15 +50,15 @@ Each label is the original audit classification. A status is a work state. The f
 | 08 | CX engine, shaders and actual draw | Live | Regression check |
 | 09 | Custom frame assembly and resource policy | Bridge | Open |
 | 10 | Renderer lifecycle beyond normal travel | Partial | Open |
-| 11 | Resource selection and precedence | Duplicate | Active |
+| 11 | Resource selection and precedence | Duplicate | Session binding verified in b91 and b92. Full mounted-content coverage pending |
 | 12 | Server resource changes and development reloads | Missing | Open |
 | 13 | Model, supermodel and walkmesh preparation | Duplicate | Open |
 | 14 | Materials and texture format selection | Bridge | Open |
-| 15 | Texture loading and residency | Duplicate | Open |
+| 15 | Texture loading and residency | Duplicate | Godot emitter loader disconnected. CX streaming pending |
 | 16 | PLT palettes, dyes and item slot binding | Bridge | Open |
 | 17 | Child reference models and alternate models | Missing | Open |
 | 18 | Visual quality and recovery policy | Partial | Open |
-| 19 | Custom material programs | Missing | Open |
+| 19 | Custom material programs | Missing | CX shader reads tested. Program output pending |
 | 20 | Actor installation and model plans | Duplicate | Open |
 | 21 | Equipment and multi-piece attachment hierarchy | Partial | Open |
 | 22 | Player and creature motion | Live | Regression check |

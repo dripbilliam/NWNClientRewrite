@@ -22,9 +22,9 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs" />
-    <!-- Only the NWN executable's grass texture lookup is host-specific.
-         HostGrass resolves the same atlas in the live Alloy registry. -->
-    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**;$(Alloy)/Pass/GrassField.Samplers.cs" />
+    <!-- The original grass sampler assumes nwmain owns the textures.
+         The four resource files below are compiled with session catalog access. -->
+    <Compile Include="$(Cx)/managed/**/*.cs" Exclude="$(Cx)/managed/obj/**;$(Cx)/managed/bin/**;$(Alloy)/Pass/GrassField.Samplers.cs;$(Alloy)/MtrFeed.cs;$(Alloy)/Db/TexRegistry.Load.cs;$(Alloy)/Core/ShaderResource.cs;$(Alloy)/Core/VanillaShader.cs" />
     <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
     <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
     <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />
@@ -42,4 +42,13 @@
     <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/DeferredWalk.*.bin.gz" LogicalName="golden/%(Filename)" WithCulture="false" />
     <EmbeddedResource Include="$(Alloy)/Golden/Fixtures/DeferredWalkHak.txt" LogicalName="golden/DeferredWalkHak" />
   </ItemGroup>
+  <Target Name="BindCxResources" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <CxGenerated>$(IntermediateOutputPath)cx-resources</CxGenerated>
+    </PropertyGroup>
+    <Exec Command="pwsh.exe -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)build-cx-resources.ps1&quot; -OutputDirectory &quot;$(CxGenerated)&quot;" />
+    <ItemGroup>
+      <Compile Include="$(CxGenerated)/MtrFeed.cs;$(CxGenerated)/TexRegistry.Load.cs;$(CxGenerated)/ShaderResource.cs;$(CxGenerated)/VanillaShader.cs" />
+    </ItemGroup>
+  </Target>
 </Project>

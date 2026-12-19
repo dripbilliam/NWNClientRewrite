@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Alloy;
 using CX.Alloy.Db;
-using CX.Alloy.Mdl;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -135,8 +134,8 @@ public static unsafe partial class LiveClient
             if (profile is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(profile));
             var catalog = new SessionCatalog(read, raster);
             _resources = catalog;
-            MtrDef.Bytes = name => catalog.Read(name, MtrFeed.MtrResType);
-            MdlParser.MaterialHint = static name => MtrDef.Resolve(name)?.RenderHint ?? 0;
+            TexRegistry.SessionSource = catalog;
+            MtrFeed.Attach(_log!);
             InstalledPalettes.Load(catalog);
             _file!.WriteLine(PltPalettes.Note());
             CasterPass.HostShadows.Initialize(_log!, shadowLights);
@@ -267,12 +266,12 @@ public static unsafe partial class LiveClient
         {
             _timing = null;
             _area = null;
-            MdlParser.MaterialHint = null;
-            MtrDef.Bytes = null;
+            TexRegistry.SessionSource = null;
             _resources?.Dispose();
             _resources = null;
             TexRegistry.ReleaseInstalled();
             DbFeed.ModuleEdge(_log);
+            Programs.State.SpliceStale = true;
             TexRegistry.Drain();
             // The extender's GameGate does not own this client. A live area
             // keeps its lightmap pages until the session actually retires it.

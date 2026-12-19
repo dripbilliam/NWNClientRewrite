@@ -17,6 +17,8 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     private delegate* unmanaged<byte*, int> _raster;
     private int _models, _walkmeshes, _rasters, _plts, _materials, _txis;
     private long _bytes;
+    internal int MaterialRequests { get; private set; }
+    internal int ShaderRequests { get; private set; }
 
     internal SessionCatalog(delegate* unmanaged<byte*, int, byte**, int> read, delegate* unmanaged<byte*, int> raster)
     {
@@ -40,6 +42,8 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     {
         Span<byte> key = stackalloc byte[256];
         Name(name, key);
+        if (type == MtrFeed.MtrResType) ++MaterialRequests;
+        if (type == ShaderResource.ResTypeShd) ++ShaderRequests;
         byte* data = null;
         int length;
         fixed (byte* p = key) length = _read(p, type, &data);
@@ -72,7 +76,8 @@ internal sealed unsafe class SessionCatalog : IResourceSource, IDisposable
     internal object Stats => new
     {
         bytes = _bytes, models = _models, walkmeshes = _walkmeshes,
-        rasters = _rasters, plts = _plts, materials = _materials, txis = _txis
+        rasters = _rasters, plts = _plts, materials = _materials, txis = _txis,
+        materialRequests = MaterialRequests, shaderRequests = ShaderRequests
     };
 
     public void Dispose()

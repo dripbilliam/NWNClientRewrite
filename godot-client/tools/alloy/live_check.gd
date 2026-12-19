@@ -477,6 +477,17 @@ func _process(_delta: float) -> void:
 						"wind":options.grass_wind_scale, "parting":options.grass_character_parting}}
 				_fail("Missing, incomplete or mismatched DensePerf grass")
 				return
+			var catalog: Variant = current.get("catalog")
+			if not catalog is Dictionary or catalog.get("models",0) <= 0 or catalog.get("bytes",0) <= 0 \
+					or catalog.get("plts",0) <= 0 or catalog.get("rasters",0) <= 0 or catalog.get("materialRequests",0) <= 0:
+				_fail("Missing native session catalog reads")
+				return
+			var inputs: Dictionary = session.world.get_meta(&"alloy_emitter_stats", {}).duplicate()
+			if inputs.get("models",0) <= 0 or inputs.get("emitter_models",0) <= 0 or inputs.get("textures",-1) != 0 \
+					or current.particles.gpuParticles <= 0 or current.particles.missingTextures != 0:
+				_fail("Emitter textures must come exclusively from CX • " + str(inputs))
+				return
+			current.emitterInputs = inputs
 			current.actorVerified = true
 			current.camera_degrees = rad_to_deg(_peak)
 			current.connection = session.session_connection
@@ -761,6 +772,9 @@ func _process(_delta: float) -> void:
 			if lobby.state.get("phase") != "menu" or lobby.state.get("busy", false): return
 			if is_instance_valid(session.world) or not is_instance_valid(menu.pregame) or not is_instance_valid(menu.pregame.main) or not menu.pregame.main.is_visible_in_tree(): return
 			var current: Dictionary = renderer.stats()
+			if current.get("catalog") != null:
+				_fail("The retired session catalog is still bound")
+				return
 			if int(current.actors) != 0 or int(current.pieces) != 0 or int(current.actorParts) != 0 \
 					or int(current.plt) != 0 or renderer.actor_count() != 0:
 				_fail("Alloy retained creatures or PLT textures across the disconnect")

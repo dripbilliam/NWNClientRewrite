@@ -6,6 +6,8 @@ namespace CX.Alloy.Db;
 
 internal static unsafe partial class TexRegistry
 {
+    internal static SessionCatalog? SessionSource { get; set; }
+
     // Drain on the Vulkan thread before the first recipe fold. The active
     // area owns the references and the catalog decides every resource winner.
     private static readonly List<TexId> InstalledRefs = new();

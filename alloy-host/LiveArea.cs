@@ -107,6 +107,7 @@ internal sealed partial class LiveArea : IDisposable
         if (model.Refusals != 0)
             throw new InvalidDataException($"Incomplete model {name}.mdl. {model.RefusalNote}");
         model.Name = name; // ModelCache also keys parsed files by the requested resref.
+        MtrFeed.Warm(model);
         _models.Add(name, model);
         TexRegistry.LoadInstalled(_resources, model);
         return model;

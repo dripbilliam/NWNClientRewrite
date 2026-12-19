@@ -74,7 +74,7 @@ internal sealed partial class LiveArea
         }
     }
 
-    // Install the chain from the same KEY as the world. Acquire performs CX's
+    // Install the chain from the same catalog as the world. Acquire performs CX's
     // supermodel linking, ASCII node re-keying and animation scale resolution.
     private ModelDef ActorModel(string name, int depth = 0)
     {
@@ -84,12 +84,13 @@ internal sealed partial class LiveArea
         if (!_models.TryGetValue(name, out model))
         {
             byte[] bytes = _resources.Read(name, 2002)
-                ?? throw new FileNotFoundException($"Missing installed actor model {name}.mdl.");
+                ?? throw new FileNotFoundException($"Missing session actor model {name}.mdl.");
             model = MdlParser.Parse(bytes, name, out string? why)
                 ?? throw new InvalidDataException($"Cannot parse {name}.mdl. {why}");
             if (model.Refusals != 0)
                 throw new InvalidDataException($"Incomplete actor model {name}.mdl. {model.RefusalNote}");
             model.Name = name;
+            MtrFeed.Warm(model);
             _models.Add(name, model);
         }
         string parent = model.SuperName.ToLowerInvariant();

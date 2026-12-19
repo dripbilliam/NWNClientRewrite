@@ -52,6 +52,9 @@ const SharedAnimation=preload("res://systems/native_data/shared_animation_prepar
 const NativeDrawCache=preload("res://systems/native_render/native_draw_cache_runtime.gd")
 const BaseStaticDrawProof=preload("res://systems/native_render/base_static_draw_proof.gd")
 const RESOURCE_ALIAS_IDENTITY := "resource_alias_identity"
+const ALLOY_EMITTER_OWNER := "alloy_emitter_owner"
+const EMITTER_COUNTS := {"models":0, "emitter_models":0, "textures":0, "cache_hits":0}
+var alloy_emitter_stats := EMITTER_COUNTS.duplicate()
 const DECORATIVE_BITMAP_RECOVERY := "decorative_bitmap_recovery"
 const REJECTED_STATIC_MODEL := "rejected_static_model"
 const OPAQUE_DIFFUSE_RECOVERY := "opaque_diffuse_recovery"
@@ -158,6 +161,32 @@ func _refresh_job_resource_aliases(job: Dictionary) -> bool:
 	job.decoder_store = decoded_store(catalog)
 	return true
 
+func _alloy_world() -> Node:
+	if OS.get_thread_caller_id() != OS.get_main_thread_id() or not is_inside_tree(): return null
+	var owner_node := get_parent()
+	while owner_node != null and not owner_node is Viewport:
+		if owner_node.has_meta(&"alloy_world_output"):
+			return owner_node if owner_node.get_meta(&"alloy_world_output") == true else null
+		owner_node = owner_node.get_parent()
+	return null
+
+func _record_emitter_inputs(result: Dictionary) -> void:
+	var emitter_model: bool = result._alloy_emitter_model
+	result.erase("_alloy_emitter_model")
+	var world := _alloy_world()
+	if world == null:
+		result.error = "Alloy model lost its owning world"
+		return
+	# Streams can retire before the live check. Keep the combined counts on
+	# the area itself, including warm bundles, without retaining any assets.
+	if not world.has_meta(&"alloy_emitter_stats"):
+		world.set_meta(&"alloy_emitter_stats", EMITTER_COUNTS.duplicate())
+	for counts: Dictionary in [alloy_emitter_stats, world.get_meta(&"alloy_emitter_stats")]:
+		counts.models += 1
+		counts.emitter_models += int(emitter_model)
+		counts.textures += result.get("emitter_textures", {}).size()
+		counts.cache_hits += int(result.get("memory_cache_hit", false) or result.get("prework_hit", false))
+
 func request(name: String, type: int, decoder: String = "bytes", options: Dictionary = {}, preview_ticket: Dictionary = {}) -> int:
 	failure = ""
 	if closed or catalog == null: failure = "Native asset service is unavailable"; return -1
@@ -169,6 +198,13 @@ func request(name: String, type: int, decoder: String = "bytes", options: Dictio
 	var store=catalog.preparation_cache() if catalog.has_method("preparation_cache") else null
 	var pool_ready: bool=(raster_upload_preparation_enabled or worker_texture_creation_enabled) and OS.get_thread_caller_id()==OS.get_main_thread_id() and completion_pool is Object and is_instance_valid(completion_pool) and completion_pool.has_method("raster_upload_preparation_active") and completion_pool.raster_upload_preparation_active()
 	var owned_options:=options.duplicate(true)
+	# Ownership is captured on the scene thread. This option participates in
+	# named, preview, prework and memory cache keys, including neutral PLT keys.
+	owned_options.erase(ALLOY_EMITTER_OWNER)
+	if type == 2002 and decoder in ["actor-model", "static-model"] and not capture_preview_model_ticket \
+			and not owned_options.has("gui_texture_info") and not owned_options.has("icon_descriptor") \
+			and not owned_options.has("icon_layers") and _alloy_world() != null:
+		owned_options[ALLOY_EMITTER_OWNER] = 1
 	# Named bundles, preview tickets, memory and disk must agree on the
 	# resolved material. Static models and decoded source MDLs are unaffected.
 	if decoder == "actor-model" and owned_options.has("plt_candidates"):
@@ -573,7 +609,7 @@ func _work(job: Dictionary) -> void:
 				result.actor_bitmap = selected_bitmap
 				result.actor_plt = not selected_bitmap.is_empty() and int(palette_override.get("value", {}).get("type", -1)) == 6
 			result.textures = textures; result.dependencies = dependencies; result.missing_textures=missing_textures
-			if str(result.error).is_empty():
+			if str(result.error).is_empty() and not job.options.has(ALLOY_EMITTER_OWNER):
 				var emitter:=prepare_emitter_textures(reader,result.value,str(job.cache_directory))
 				if not str(emitter.error).is_empty(): result.error=emitter.error
 				else:
@@ -1153,6 +1189,12 @@ func cube_file_range(reader,job: Dictionary,name: String,count: int,authored_cub
 func raster_decode_key(type: int, source_sha: String) -> String:
 	return "decoded-native-v1:"+str(type)+":raster:"+source_sha+(":"+Raster.DDS_ALPHA_REVISION if type==2033 else ":"+EnvironmentMapping.REVISION if type==3 else "")
 func publish_result(job: Dictionary,result: Dictionary) -> void:
+	if not job.status_only and job.options.has(ALLOY_EMITTER_OWNER) and str(result.get("error", "")).is_empty():
+		# A cached Godot bundle must never reach raster upload in an Alloy world.
+		if result.has("emitter_textures"):
+			result.error = "Alloy model contains a Godot emitter texture bundle"
+		elif result.get("value") is Dictionary:
+			result._alloy_emitter_model = result.value.nodes.any(func(part): return part.has("emitter"))
 	if not job.status_only and job.get("initial_creature_environment_images",false) and str(result.get("error","")).is_empty():
 		var images: Dictionary={}
 		var retained_bytes:=0
@@ -1659,6 +1701,7 @@ func _profile_process(_delta: float) -> void:
 			pending.push_front(alias_job)
 		elif current_request:
 			phase_began=Timing.begin()
+			if result.has("_alloy_emitter_model"): _record_emitter_inputs(result)
 			var upload_sidecar: Variant=result.get("_raster_upload_sidecar")
 			result.erase("_raster_upload_sidecar") # Never expose ready pixels to caller key/serialization/template code.
 			if upload_sidecar is Dictionary and budget_owner is Object and is_instance_valid(budget_owner) and budget_owner.has_method("accept_raster_upload_sidecar"):budget_owner.accept_raster_upload_sidecar(upload_sidecar)
@@ -1708,6 +1751,7 @@ func _record_completion_diagnostic(id: int,request: Dictionary,source_sha: Strin
 		completion_diagnostic_logged+=1
 		print("NWN62_COMPLETION_TAIL ",JSON.stringify(row))
 func retire_scope() -> void:
+	alloy_emitter_stats = EMITTER_COUNTS.duplicate()
 	if completion_diagnose and not completion_diagnostic_peaks.is_empty():
 		print("NWN62_COMPLETION_SUMMARY ",JSON.stringify({"service":str(get_path()),"top":completion_diagnostic_peaks}))
 		completion_diagnostic_peaks.clear();completion_diagnostic_reported_max_us=0;completion_diagnostic_logged=0
