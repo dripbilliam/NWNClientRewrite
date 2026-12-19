@@ -7,6 +7,7 @@ var _bound_visits := 0
 var _scene_revokes := 0
 var _lit_views := 0
 var _unlit_views := 0
+var _pick_visits := 0
 
 func _trigger_stats() -> Dictionary:
 	return JSON.parse_string(ClassDB.class_call_static(Output.BACKEND, &"stats"))
@@ -57,6 +58,7 @@ func _early_receipt(targets: Targets, picks: Registry, row: Dictionary) -> void:
 	_expect(targets.receive([row]) and picks.entities.has(id), "missing early transition")
 	_expect(targets.receive([], [id], true) and not picks.entities.has(id), "early removal")
 	_expect(targets.receive([_shifted(row)], [], true) and targets.receive([row], [], true), "early replacement")
+	if not _creation_only: _expect(picks.trigger_bounds(id) == null, "transition bounds before native admission")
 	_empty_triggers("registered before area")
 
 func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
@@ -87,10 +89,15 @@ func _bind_receipt(targets: Targets, row: Dictionary, generation: int) -> bool:
 	var error := targets.bind_alloy(generation)
 	if not _expect(error.is_empty(), "transition bind " + error) or not _highlight_state(id, true, 0.0, true, "initial"): return false
 	_expect(targets.instances[id].pending_geometry.is_empty(), "published geometry still staged")
+	_no_pick_proxy(targets, targets.registry, id)
 	_expect(targets.bind_alloy(generation).is_empty(), "repeat bind failed")
 	_expect(not _create(generation, id, geometry.vertices, geometry.indices).is_empty(), "duplicate creation")
 	_expect(not _remove_trigger(stale, id).is_empty(), "stale release")
 	var other_id := int(_receipts.dense_b.id) if id == int(_receipts.dense_a.id) else int(_receipts.dense_a.id)
+	for invalid in [[stale, id], [generation, other_id]]:
+		var bounds := [Vector3.INF, Vector3.INF]
+		var result: String = ClassDB.class_call_static(Output.BACKEND, &"trigger_bounds", invalid[0], invalid[1], bounds)
+		_expect(not result.is_empty() and bounds == [Vector3.INF, Vector3.INF], "stale or foreign trigger bounds")
 	_expect(not _highlight(stale, id, 0, 9.0, 0).is_empty(), "prior generation changed reused ID")
 	_expect(not _highlight(generation, other_id, 0, 9.0, 0).is_empty(), "foreign ID changed current trigger")
 	if not _highlight_state(id, true, 0.0, true, "duplicate or stale call"): return false
@@ -235,6 +242,125 @@ func _trigger_view(label: String, lit: bool) -> bool:
 	else: _unlit_views += 1
 	return true
 
+func _no_pick_proxy(targets: Targets, picks: Registry, id: int) -> void:
+	var target: Targets.Target = targets.instances[id]
+	_expect(target.alloy and picks.native_owners.get(id) == target and target.meshes.is_empty()
+			and target.pick_surfaces.is_empty() and target.pending_geometry.is_empty()
+			and not target.has_meta("native_pick_bounds") and not target.has_meta("native_pick_shape")
+			and not target.has_meta("native_pick_geometry") and not target.has_meta("collision_body"),
+			"retained transition selection geometry " + str(id))
+	_expect(not picks.native_bodies.has(id) and not picks.parts.has(id) and not picks.entity_nodes.has(id)
+			and not picks.native_bounds.has(id) and not picks.bounds.has(id)
+			and picks.stats.target_colliders == 0 and picks.stats.native_shape_builds == 0,
+			"Godot transition selection bindings " + str(id))
+	for branch in [picks, targets]:
+		_expect(branch.find_children("*", "CollisionObject3D", true, false).is_empty()
+				and branch.find_children("*", "CollisionShape3D", true, false).is_empty(),
+				"Godot transition physics " + str(id))
+
+func _travel_actions(targets: Targets, picks: Registry, id: int, present: bool) -> void:
+	var nearby := preload("res://systems/native_data/nearby_interaction.gd").new()
+	var source := func(key: int) -> Dictionary: return targets.objects.get(key, {})
+	# Just outside the west edge. The owner node alone has no meaningful position.
+	var ctx := {"position":Vector3(47.75, 0.05, -20), "actor_id":-1, "area_id":targets.area_id}
+	var candidates := nearby.candidates(picks, ctx, 0.3, nearby.DEFAULT_PRIORITY, source)
+	var box: Variant = picks.trigger_bounds(id)
+	if not present:
+		_expect(box == null and id not in picks.eligible_ids() and candidates.is_empty()
+				and not picks.native_owners.has(id), "withdrawn transition remained nearby")
+		return
+	_expect(box is AABB and box.position.is_equal_approx(Vector3(48,0.05,-21))
+			and box.end.is_equal_approx(Vector3(52,0.05,-19)), "CX transition bounds " + str(box))
+	_expect(id in picks.eligible_ids() and candidates.size() == 1 and candidates[0].id == id
+			and candidates[0].category == "exit" and candidates[0].owner == targets.instances[id].get_instance_id()
+			and candidates[0].position.is_equal_approx(Vector3(48,0.05,-20))
+			and candidates[0].entity.destination == picks.entities[id].destination,
+			"nearby travel action " + str(candidates))
+	_expect(nearby.shape_query == null and nearby.candidates(picks,ctx,0.2,nearby.DEFAULT_PRIORITY,source).is_empty(),
+			"nearby travel radius or Godot shape query")
+	_expect(picks.label_position(id).is_equal_approx(Vector3(50,0.3,-20))
+			and picks.nameplate_position(id,ctx.position).is_equal_approx(Vector3(50,0.3,-20)),
+			"transition label anchor")
+	_no_pick_proxy(targets,picks,id)
+
+func _trigger_cast(ray: PackedVector3Array, ids: Array, expected: int, label: String,
+		height := 0.05, mask := 1 << 30) -> void:
+	var result := [Vector3.INF,-2]
+	var reply: String = ClassDB.class_call_static(Output.BACKEND, &"pick_world", _cx_generation,
+			mask, ray[0], ray[1], ids, result)
+	var detail := "CX transition " + label + " " + reply + " " + str(result)
+	if expected < 0:
+		_expect(reply == "miss" and result == [Vector3.INF,-2], detail)
+	else:
+		_expect(reply.is_empty() and result[1] == expected
+				and result[0].is_equal_approx(Vector3(ray[0].x,ray[0].y,height)), detail)
+
+func _travel_pick(picks: Registry, ray: PackedVector3Array, excluded: int, expected: int,
+		label: String, height := 0.05) -> void:
+	var hit := picks.pick_from_segment(ray, excluded, false)
+	var detail := "travel pick " + label + " " + str(hit)
+	if expected < 0:
+		_expect(not picks.alloy_ground_pending and hit.is_empty(), detail)
+	else:
+		_expect(not picks.alloy_ground_pending and hit.get("id") == expected
+				and hit.position.is_equal_approx(Vector3(ray[0].x,height,-ray[0].y))
+				and hit.entity.destination == picks.entities[expected].destination, detail)
+
+func _transition_picks(targets: Targets, picks: Registry, row: Dictionary, ray: PackedVector3Array) -> void:
+	var id := int(row.id)
+	_travel_actions(targets,picks,id,true)
+	var reverse := PackedVector3Array([ray[1], ray[0]])
+	var edge := PackedVector3Array([Vector3(48,20.25,1),Vector3(48,20.25,0.025)])
+	var outside := PackedVector3Array([Vector3(47.99,20.25,1),Vector3(47.99,20.25,0.025)])
+	var short_ray := PackedVector3Array([ray[0],Vector3(ray[0].x,ray[0].y,0.1)])
+	for segment in [ray,reverse,edge]:
+		_trigger_cast(segment,[id],id,str(segment))
+		_travel_pick(picks,segment,-1,id,str(segment))
+	for segment in [outside,short_ray,PackedVector3Array([ray[0],ray[0]])]:
+		_trigger_cast(segment,[id],-1,str(segment))
+		_travel_pick(picks,segment,-1,-1,str(segment))
+	_trigger_cast(ray,[],-1,"no eligible owners")
+	_trigger_cast(ray,[0xffffffff],-1,"unknown owner")
+	_trigger_cast(ray,[id],-1,"trigger bit off",0.05,0)
+	_travel_pick(picks,ray,id,-1,"sole owner excluded")
+	var unchanged := [Vector3.INF,-2]
+	var stale := 91 if _cx_generation == 93 else _cx_generation - 1
+	var reply: String = ClassDB.class_call_static(Output.BACKEND, &"pick_world", stale,
+			1 << 30, ray[0], ray[1], [id], unchanged)
+	_expect(reply not in ["","miss","view_pending"] and unchanged == [Vector3.INF,-2], "stale transition pick")
+
+	# Stack another copy of the received outline above the original. Filtering
+	# after intersection would hide the farther eligible transition in either direction.
+	var nearer := row.duplicate(true)
+	var other := id + 0x10000
+	nearer.id = other
+	for point in nearer.replicated.vertices: point[2] += 0.5
+	if not _expect(targets.receive([nearer],[],true) and targets.instances.has(other)
+			and _trigger_stats().transitionCount == 2, "overlapping transition admission"): return
+	_no_pick_proxy(targets,picks,other)
+	_trigger_cast(ray,[id,other],other,"nearest",0.55)
+	_trigger_cast(ray,[id],id,"nearer excluded")
+	_trigger_cast(reverse,[other,id],id,"reverse nearest")
+	_trigger_cast(reverse,[other],other,"reverse nearer excluded",0.55)
+	_trigger_cast(ray,[],-1,"both excluded")
+	_travel_pick(picks,ray,-1,other,"nearest",0.55)
+	_travel_pick(picks,ray,other,id,"nearer excluded")
+	_travel_pick(picks,reverse,-1,id,"reverse nearest")
+	_travel_pick(picks,reverse,id,other,"reverse nearer excluded",0.55)
+	var owner: Targets.Target = targets.instances[other]
+	var original: Dictionary = picks.entities[other]
+	var blocked := original.merged({"eligible":false,"tab_only":true},true)
+	_expect(picks.register_native(other,blocked,owner) and not picks._owner_pickable(other), "disable nearer travel")
+	_travel_pick(picks,ray,-1,id,"ineligible nearer owner")
+	_travel_pick(picks,ray,id,-1,"all ineligible or excluded")
+	_expect(picks.register_native(other,original,owner) and picks._owner_pickable(other), "restore nearer travel")
+	_travel_pick(picks,ray,-1,other,"eligibility restored",0.55)
+	_expect(targets.receive([],[other],true) and not picks.entities.has(other), "overlap withdrawal")
+	_trigger_cast(ray,[other],-1,"retired overlap")
+	_travel_pick(picks,ray,-1,id,"after overlap withdrawal")
+	_pick_visits += 1
+	print("DensePerf transition pick visit ",_cx_generation," installed=",id," overlapping=",other)
+
 func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targets) -> void:
 	var row: Dictionary = _receipts[area]
 	var id := int(row.id)
@@ -266,6 +392,9 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	_expect(selected.get("id") == id and selected.get("entity", {}).get("destination") == geometry.destination,
 			area + " transition destination not selectable " + str(selected))
 	_expect(picks.pick_from_segment(ray, id, false).get("id", -1) != id, "excluded trigger remained selectable")
+	# Ends below the transition and above the walkmesh so misses are unambiguous.
+	var travel_ray := PackedVector3Array([Vector3(50.25,20.25,1),Vector3(50.25,20.25,0.025)])
+	_transition_picks(targets,picks,row,travel_ray)
 	var state := _trigger_stats()
 	var visuals := targets.find_children("*","VisualInstance3D",true,false).size()
 	print("DensePerf trigger ", area," id=",id," CX=",state.transitionCount,
@@ -329,10 +458,16 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	# PresentCamera consumes its pose. Keep the next direct ray on a live view.
 	if not _trigger_view("removed", false) or not _trigger_camera(): return
 	_expect(picks.pick_from_segment(ray, -1, false).get("id", -1) != id, "retired trigger remained selectable")
+	_trigger_cast(travel_ray,[id],-1,"withdrawn")
+	_travel_pick(picks,travel_ray,-1,-1,"withdrawn")
+	_travel_actions(targets,picks,id,false)
 	_expect(not targets.receive([row.merged({"areaId":-1}, true)],[],true), "foreign area trigger")
 	var raised := row.duplicate(true)
 	raised.replicated.field40c = -2.0
 	_expect(targets.receive([raised],[],true), "trigger re-entry")
+	_trigger_cast(travel_ray,[id],id,"re-entry")
+	_travel_pick(picks,travel_ray,-1,id,"re-entry")
+	_travel_actions(targets,picks,id,true)
 	hover.select({"id":id},false)
 	_expect(hover.surface_hover != null and hover.surface_hover.get_ref() == targets.instances[id]
 			and targets.instances[id].highlight == null and targets.instances[id].meshes.is_empty(),
@@ -346,6 +481,8 @@ func _exercise_trigger(grid: World, area: String, picks: Registry, targets: Targ
 	if not _colour(id, Color(0,0,1,0), "cleared") or not _trigger_view("cleared", false): return
 	targets.close()
 	_expect(not picks.entities.has(id) and _trigger_stats().transitionCount == 0, "trigger close")
+	_travel_actions(targets,picks,id,false)
+	if _trigger_camera(): _trigger_cast(travel_ray,[id],-1,"closed")
 
 func _godot_control() -> void:
 	var picks := Registry.new()
@@ -359,7 +496,9 @@ func _godot_control() -> void:
 	var id := int(row.id)
 	if _expect(targets.receive([row]) and targets.instances.has(id), "Godot transition admission"):
 		var target: Targets.Target = targets.instances[id]
-		_expect(not target.alloy and target.meshes.size() == 1, "Godot pick mesh")
+		_expect(not target.alloy and target.meshes.size() == 1
+				and target.meshes[0].has_meta("native_pick_shape") and picks.native_bodies.get(id,[]).size() == 1,
+				"Godot pick mesh and body")
 		target.set_hovered(true)
 		_expect(target.highlight != null and target.highlight.visible
 				and target.highlight.material_override.shader != null, "Godot hover volume")
@@ -430,6 +569,7 @@ func _run() -> void:
 			grid.free()
 		_expect(_bound_visits == 3 and (not _creation_only or _scene_revokes == 1), "incomplete trigger visits")
 		if not _creation_only:
+			_expect(_pick_visits == 3, "incomplete native transition pick visits")
 			_expect(_lit_views == 18 and _unlit_views == 12, "incomplete native transition submissions")
 		pool.clear()
 		_shutdown_cx()

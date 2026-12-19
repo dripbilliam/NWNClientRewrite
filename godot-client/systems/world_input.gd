@@ -776,7 +776,11 @@ func _pointer_step(delta: float) -> void:
 func _run_smoke() -> void:
 	var id := -1
 	for candidate in registry.eligible_ids():
-		var center: Vector3 = registry.bounds[candidate].get_center()
+		var extent: Variant = registry.bounds.get(candidate)
+		if registry.alloy_pointer_bound and int(registry.entities[candidate].get("type", -1)) == 7:
+			extent = registry.trigger_bounds(candidate)
+		if not extent is AABB: continue
+		var center: Vector3 = extent.get_center()
 		var point := preload("res://systems/native_data/gui_projection.gd").world_point(camera,center,true)
 		if not point.is_finite(): continue
 		if not get_viewport().get_visible_rect().has_point(point):

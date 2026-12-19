@@ -25,6 +25,12 @@ class Target extends Node3D:
 	var _highlight_color: Variant
 	var _highlight_style := 2
 
+	func bound_generation(id: int) -> int:
+		var targets = get_parent()
+		if not alloy or not is_instance_valid(targets) or targets.closed or targets.instances.get(id) != self:
+			return -1
+		return targets._alloy_generation
+
 	func configure_highlight(vertices: PackedVector3Array,bounds: AABB,height: Variant) -> void:
 		if (height is int or height is float) and is_finite(float(height)):
 			highlight_half_height=absf(float(height))
@@ -198,17 +204,13 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 				target.free()
 				alloy_failed.emit(error)
 				break
-		var data := Surface.gameplay_surface(geometry)
 		add_child(target)
-		var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
 		if target.alloy:
 			if _alloy_generation < 0: target.pending_geometry = geometry
 			target.params_changed.connect(_params_changed.bind(id, target))
-			# The gameplay picker still uses this travel collider alone.
-			target.set_meta("native_pick_shape",shape)
-			target.set_meta("native_pick_bounds",data.bounds)
-			target.pick_surfaces.append(target)
 		else:
+			var data := Surface.gameplay_surface(geometry)
+			var shape:=ConcavePolygonShape3D.new(); shape.set_faces(data.faces); shape.backface_collision=true
 			if _highlight_enabled(replicated):
 				# 1407b1670 receives the half-height before the vertex count.
 				target.configure_highlight(data.vertices,data.bounds,replicated.get("field40c"))
@@ -222,7 +224,7 @@ func receive(rows: Array,removed: Array=[],delta: bool=false) -> bool:
 		var raw_name: Variant=replicated.get("name",{})
 		var name:=str(raw_name.get("text","Area transition")) if raw_name is Dictionary else "Area transition"
 		objects[id]=object; instances[id]=target
-		registry.register_native(id,{"id":id,"name":name,"type":7,"eligible":true,"color":"#55ddff","destination":data.destination},target); stats.registered+=1
+		registry.register_native(id,{"id":id,"name":name,"type":7,"eligible":true,"color":"#55ddff","destination":geometry.destination},target); stats.registered+=1
 	return int(stats.registered)+int(stats.removed)!=previous
 func close() -> void:
 	if closed: return

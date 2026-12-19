@@ -145,6 +145,7 @@ if ($WindowWorld) {
                 Invoke-AlloyClientCheck 'dense_terrain_inputs_check' 'DensePerf physical terrain samples collected'
                 & node "$project/tools/alloy/transition_inputs.mjs"
                 if ($LASTEXITCODE) { throw 'Failed to read the DensePerf transition fixtures.' }
+                Invoke-AlloyClientCheck 'pick_segment_check' 'Alloy pointer segments verified across two DensePerf area lifetimes'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified (creation-only)' @('--','--creation-only') '-creation'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'DensePerf trigger creation verified' @() '-full'
                 Invoke-AlloyClientCheck 'transition_inputs_check' 'Godot transition control verified' @('--','--godot-control') '-godot'
@@ -200,6 +201,10 @@ if ($TilePixels -or $ModelLifetime) {
             Invoke-AlloyClientCheck 'env_map_inputs_check' 'Alloy environment input activation verified'
             Invoke-AlloyClientCheck 'sky_visibility_check' 'Alloy sky visibility verified'
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
+            Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'
+            Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'
+            Invoke-AlloyClientCheck 'loose_item_check' 'Alloy installed loose item picks verified'
+            Invoke-AlloyClientCheck 'door_owner_check' 'Alloy door owner inputs verified'
             if (!(Select-String -LiteralPath (Join-Path $out 'catalog_inputs_test.log') -SimpleMatch 'Alloy tile seams verified' -Quiet)) {
                 throw 'Missing installed terrain seam evidence'
             }

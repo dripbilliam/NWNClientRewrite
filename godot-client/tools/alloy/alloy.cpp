@@ -87,6 +87,7 @@ struct Client {
  int (*trigger_create)(int, int64_t, const float*, int, const int32_t*, int);
  int (*trigger_remove)(int, int64_t);
  int (*trigger_highlight)(int, int64_t, int, double, int);
+ int (*trigger_bounds)(int, int64_t, float*);
  int (*trigger_params)(int, int64_t, double, double, double, double);
  int (*actor)(int, int64_t);
  int (*item)(int, int64_t);
@@ -239,6 +240,7 @@ void bind_client() {
  bind("TriggerRemove", api.trigger_remove);
  bind("TriggerHighlight", api.trigger_highlight);
  bind("TriggerParams", api.trigger_params);
+ bind("TriggerBounds", api.trigger_bounds);
  bind("Actor", api.actor);
  bind("Item", api.item);
  bind("PieceOnModel", api.piece);
@@ -631,7 +633,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
+                TriggerHighlight, TriggerParams, TriggerBounds, BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
 struct Method {
@@ -698,6 +700,7 @@ Method methods[] = {
  {Op::Pose, "pose", "iuffffffff", {"generation", "id", "x", "y", "z", "qx", "qy", "qz", "qw", "scale"}},
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
+ {Op::TriggerBounds, "trigger_bounds", "iua", {"generation", "id", "result"}},
  {Op::TriggerRemove, "trigger_remove", "iu", {"generation", "id"}},
  {Op::TriggerHighlight, "trigger_highlight", "iuifi", {"generation", "id", "on", "height", "half"}},
  {Op::TriggerParams, "trigger_params", "iuffff", {"generation", "id", "red", "green", "blue", "alpha"}},
@@ -1072,6 +1075,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::CheckCameraCut:
    rc = client.check_camera_cut(integers[0], integers[1]);
    break;
+  case Op::TriggerBounds:
   case Op::MapToScreen:
   case Op::PickSegment:
   case Op::CastSight:
@@ -1082,7 +1086,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    const bool sight = method.op == Op::CastSight;
    const bool world = method.op == Op::PickWorld || sight;
    const bool project = method.op == Op::MapToScreen;
-   const int slots = method.op == Op::PickSegment ? 2 : 1;
+   const bool bounds = method.op == Op::TriggerBounds;
+   const int slots = bounds || method.op == Op::PickSegment ? 2 : 1;
    Variant endpoints(args[count - 1]);
    if (Variant(endpoints, "size", nullptr, 0).integer() != (world ? 2 : slots) ||
        booleanize(Variant(endpoints, "is_read_only", nullptr, 0).data))
@@ -1096,7 +1101,9 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
      return slots == 1 ? "Expected a Vector3 Alloy point" : "Expected Vector3 Alloy segment endpoints";
    float xyz[6]{};
    int64_t picked = -2;
-   if (project) {
+   if (bounds) {
+    rc = client.trigger_bounds(integers[0], id, xyz);
+   } else if (project) {
     float point[3];
     as_vector3(point, const_cast<void*>(args[1]));
     rc = client.map_to_screen(integers[0], point, integers[2], integers[3], integers[4], xyz);

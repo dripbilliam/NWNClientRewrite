@@ -90,6 +90,10 @@ func candidates(registry: Node3D, context: Dictionary, radius: float, priority: 
 			var entry: Variant = entity.get("destination")
 			if not entry is Array or entry.size() != 3:
 				continue
+			if registry is Registry and registry.alloy_pointer_bound:
+				var extent: Variant = registry.trigger_bounds(id)
+				if not extent is AABB: continue
+				position = origin.clamp(extent.position, extent.end)
 		var distance := position.distance_squared_to(origin)
 		if not is_finite(distance) or distance > radius * radius:
 			continue

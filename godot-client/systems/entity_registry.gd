@@ -7,7 +7,6 @@ const SelectionHighlight=preload("res://systems/native_render/selection_highligh
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const WALK_LAYER:=1
 const TARGET_LAYER:=2
-const TRANSITION_LAYER:=4
 
 # The provider can expire during teardown. A bound registry never switches
 # back to the Godot camera, even when its Alloy world is no longer available.
@@ -347,16 +346,19 @@ func _collision(mesh: MeshInstance3D, id: int,layer: int=WALK_LAYER) -> void:
 	mesh.set_meta("collision_body", body)
 	stats.colliders += 1
 
+func _listed(id: int) -> bool:
+	return bounds.has(id) or (alloy_pointer_bound and native_owners.get(id) is TransitionTargets.Target)
+
 func eligible_ids() -> Array:
 	# Live ownership changes enter through register_native and forget_entity.
 	# Playback inspection can edit eligibility directly and remains uncached.
 	if not _live_targets:
-		return entities.keys().filter(func(id): return entities[id].get("eligible", false) and bounds.has(id))
+		return entities.keys().filter(func(id): return entities[id].get("eligible", false) and _listed(id))
 	if _eligible_dirty:
 		var next: Array=[]
 		var tab_targets: Array=[]
 		for id in entities:
-			if not bounds.has(id):continue
+			if not _listed(id):continue
 			var row: Dictionary=entities[id]
 			var selectable: bool=row.get("eligible",false)
 			if selectable:next.append(id)
@@ -431,7 +433,29 @@ func tab_eligible_ids() -> Array:
 	_tab_candidates_dirty=false
 	return current
 
+func trigger_bounds(id: int) -> Variant:
+	# Only labels and Nearby Use need the extent. CX owns the current prism.
+	if not alloy_pointer_bound or not _owner_pickable(id): return null
+	var target := native_owners.get(id) as TransitionTargets.Target
+	if target == null: return null
+	var generation := target.bound_generation(id)
+	if generation < 0: return null
+	var output := [Vector3.ZERO, Vector3.ZERO]
+	var error: String = ClassDB.class_call_static(&"NwnAlloy", &"trigger_bounds", generation, id, output)
+	if not error.is_empty():
+		push_error("Alloy trigger bounds failed • " + error)
+		return null
+	var low: Vector3 = output[0]
+	var high: Vector3 = output[1]
+	var start := Vector3(low.x, low.z, -high.y)
+	return AABB(start, Vector3(high.x, high.z, -low.y) - start)
+
 func label_position(id: int) -> Vector3:
+	if alloy_pointer_bound and native_owners.get(id) is TransitionTargets.Target:
+		var extent: Variant = trigger_bounds(id)
+		if not extent is AABB: return Vector3.INF
+		var center: Vector3 = extent.get_center()
+		return Vector3(center.x, extent.end.y + 0.25, center.z)
 	if native_owners.has(id) and is_instance_valid(native_owners[id]): bounds[id]=native_owners[id].global_transform*native_bounds[id]
 	var box: AABB = bounds.get(id, AABB())
 	return Vector3(box.get_center().x, box.end.y + 0.25, box.get_center().z)
@@ -455,8 +479,7 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 			_eligible_dirty=true
 			for body in native_bodies.get(id,[]):
 				if is_instance_valid(body):
-					var layer := TRANSITION_LAYER if alloy_pointer_bound and int(row.get("type",-1)) == 7 else TARGET_LAYER
-					body.collision_layer=layer if row.get("eligible",false) else 0
+					body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0
 		entities[id]=row
 		_set_tab_blocked(id,not row.get("tab_admitted",true))
 		_set_tab_only(id,row.get("tab_only",false))
@@ -464,18 +487,25 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 			_overlay_targets=[]
 			_register_highlight(id,row,instance)
 		return changed
-	var began:=FrameProfile.begin()
 	forget_entity(id)
 	entities[id]=row
+	native_owners[id]=instance
+	_set_tab_blocked(id,not row.get("tab_admitted",true))
+	_set_tab_only(id,row.get("tab_only",false))
+	if alloy_pointer_bound and instance is TransitionTargets.Target:
+		# Only the gameplay identity survives in this registry. No physics
+		# body, bounds cache, mesh inventory or overlay belongs to this ID.
+		_eligible_dirty=true
+		stats.entities=entities.size()
+		_register_highlight(id,row,instance)
+		return true
+	var began:=FrameProfile.begin()
 	# The native registry exposes the same visible picking meshes to both
 	# readers. Imported scenes also index lights and use separate lists.
 	var target_meshes: Array=[]
 	parts[id]=target_meshes
 	entity_nodes[id]=target_meshes
-	native_owners[id]=instance
 	native_bodies[id]=[]
-	_set_tab_blocked(id,not row.get("tab_admitted",true))
-	_set_tab_only(id,row.get("tab_only",false))
 	var local_box:=AABB(); var has_box:=false
 	var root_pose: Transform3D
 	var world_to_root: Transform3D
@@ -509,7 +539,6 @@ func register_native(id: int,row: Dictionary,instance) -> bool:
 		var anchor: Node3D=surface.get_meta("native_pick_anchor",surface)
 		if not cx_target:
 			var body:=StaticBody3D.new(); body.collision_layer=TARGET_LAYER if row.get("eligible",false) else 0; body.collision_mask=0; body.set_meta("entity_id",id)
-			if alloy_pointer_bound and int(row.get("type",-1)) == 7: body.collision_layer=TRANSITION_LAYER
 			body.shape_owner_add_shape(body.create_shape_owner(body),shape)
 			anchor.add_child(body); native_bodies[id].append(body); stats.colliders+=1; stats.target_colliders+=1
 			if mesh!=null: mesh.set_meta("collision_body",body)
@@ -617,7 +646,7 @@ func mark(ids: Array,hovered: int=-1,tab_active: bool=true) -> void:
 		var row: Dictionary=entities.get(id,{})
 		if not row.get("eligible",false) and not (tab_active and row.get("tab_only",false)):continue
 		desired[id]=true
-		if not native_owners.has(id) or int(entities[id].get("type",-1))==7:legacy.append(id)
+		if not native_owners.has(id) or (not alloy_pointer_bound and int(entities[id].get("type",-1))==7):legacy.append(id)
 	_mark_mesh_overlays(legacy);marked=desired
 	_overlay_targets=ids if _live_targets and ids.is_read_only() else []
 func _mark_mesh_overlays(ids: Array) -> void:
@@ -700,35 +729,27 @@ func _pick_alloy(segment: PackedVector3Array, excluded_entity: int) -> Dictionar
 	var transitions := false
 	for id in entities:
 		if id == excluded_entity or not _owner_pickable(id): continue
-		if int(entities[id].get("type",-1)) == 7: transitions = true
-		else: eligible.append(id)
+		if int(entities[id].get("type",-1)) == 7:
+			var target := native_owners.get(id) as TransitionTargets.Target
+			if target == null or target.bound_generation(id) != _walk_generation: continue
+			transitions = true
+		eligible.append(id)
 	var a := segment[0]
 	var b := segment[1]
 	var output := [Vector3.ZERO,-1]
+	# TriggerSurface is independent of surfacemat.2da's Walk column.
+	var mask: int = _walk_mask | (1 << 30) if transitions else _walk_mask & ~(1 << 30)
 	var reply: String = ClassDB.class_call_static(&"NwnAlloy",&"pick_world",_walk_generation,
-			_walk_mask & ~(1 << 30),a,b,eligible,output)
+			mask,a,b,eligible,output)
 	if reply == "view_pending": return {}
 	if reply != "miss" and not reply.is_empty():
 		push_error("Alloy world pick failed • " + reply)
 		return {}
 	alloy_ground_pending = false
-	var hit := {}
-	if reply.is_empty():
-		var id := int(output[1])
-		var point: Vector3 = output[0]
-		hit = {"id":id,"position":Vector3(point.x,point.z,-point.y),"entity":entities.get(id,{})}
-	# Type 7 has no CX prism until DbTriggers admits it. Only these regions
-	# retain their own collision layer. The CX hit limits their segment.
-	if transitions:
-		var ray := gameplay_segment(segment)
-		var region := PhysicsRayQueryParameters3D.create(ray[0],hit.get("position",ray[1]),TRANSITION_LAYER)
-		region.hit_back_faces = true
-		var target := get_world_3d().direct_space_state.intersect_ray(region)
-		if not target.is_empty():
-			var id := int(target.collider.get_meta("entity_id",-1))
-			if id != excluded_entity and _owner_pickable(id):
-				return {"id":id,"position":target.position,"entity":entities[id]}
-	return hit
+	if reply == "miss": return {}
+	var id := int(output[1])
+	var point: Vector3 = output[0]
+	return {"id":id,"position":Vector3(point.x,point.z,-point.y),"entity":entities.get(id,{})}
 
 # Endpoints stay in the selected renderer's coordinates until the hit.
 func pick_from_segment(segment: PackedVector3Array, excluded_entity: int, nearest_surface: bool) -> Dictionary:

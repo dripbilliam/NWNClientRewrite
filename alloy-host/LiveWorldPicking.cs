@@ -91,6 +91,8 @@ internal sealed partial class LiveArea
             else if (_props.TryGetValue(id, out DbId prop)) Admit(prop, id);
         }
         query.IgnoreBits = ignored;
+        if ((query.SurfaceMask & (1UL << HitQuery.TriggerSurface)) != 0)
+            query.StandaloneTriggerIds = eligible.ToArray();
         owner = -1;
         if (!HitTest.Cast(in query, out hit)) return false;
         if (!float.IsFinite(hit.Point.LengthSquared()))

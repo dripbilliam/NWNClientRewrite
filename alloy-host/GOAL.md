@@ -207,11 +207,12 @@ The user subsequently approved the following 17 standalone access and startup ch
 16. Supply area reset, tileset, placement and weather state to CX's weather service.
 17. Deliver real actor contacts to CX's footfall service using its clock, cover and body state.
 
-Three subsequent approvals are separate and limited to these exact changes on the standalone branch.
+Four subsequent approvals are separate and limited to these exact changes on the standalone branch.
 
 - Have CX allocate the three standalone Vulkan G-buffer images without aliasing at creation or resize. Keep the original game, reflections and validation unchanged.
 - Let ShaderResource.ChainUp recognize the attached standalone shader reader. Retain the original byte reader, shader selection, shader sources and compilation.
 - Release only Pixels and Ripple on recycled standalone catalog jobs. Leave active texture slots, decoding and original-game jobs unchanged.
+- Let DbTriggers.Cast read the eligible IDs for the current standalone pick before testing standalone trigger intersections. Preserve original game queries and intersection math.
 
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 

@@ -68,6 +68,28 @@ public static unsafe partial class LiveClient
         catch (Exception error) { return Fail(error); }
     }
 
+    // Gameplay range and labels read the prism CX owns. No second shape
+    // is built from the receipt, and no bound survives scene retirement.
+    [UnmanagedCallersOnly]
+    public static int TriggerBounds(int generation, long id, Vector3* bounds)
+    {
+        try
+        {
+            var scene = TriggerScene(generation, id);
+            if (bounds == null) throw new ArgumentNullException(nameof(bounds));
+            for (int i = 0; i < DbTriggers.Count; ++i)
+            {
+                var entry = DbTriggers.At(i);
+                if (entry.Scene != scene || entry.Payload != id) continue;
+                bounds[0] = entry.Min;
+                bounds[1] = entry.Max;
+                return 0;
+            }
+            throw new InvalidDataException($"Missing transition {id} in area {generation}.");
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
     [UnmanagedCallersOnly]
     public static int TriggerRemove(int generation, long id)
     {
