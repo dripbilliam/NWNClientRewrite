@@ -278,6 +278,11 @@ func targets() -> Array:
 	var hover := int(world_input.presented_hover)
 	return [lock, hover if hover >= 0 else INVALID]
 
+func window_key(name: String) -> int:
+	if not _current(): return -1
+	var key := OS.find_keycode_from_string(name)
+	return 0 if key == KEY_UNKNOWN else int(key)
+
 func target(id: int) -> Array:
 	if not ready or not _current() or id == INVALID or id <= 0: return []
 	var ui = _desktop.owner_ui

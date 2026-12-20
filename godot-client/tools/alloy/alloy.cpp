@@ -26,6 +26,7 @@ namespace fs = std::filesystem;
 
 using ReadFn = int (*)(const char*, int, const uint8_t**);
 using SpellTarget = int (*)(int64_t, uint32_t, int*, int*, float*, char*, int);
+using SpellWindowKey = int (*)(int64_t, const char*);
 using ChatCreature = int (*)(void*, uint32_t, int, const char*, const float*);
 using ChatArea = int (*)(int64_t, uint32_t*, float*, void*, ChatCreature);
 using ChatLabel = int (*)(int64_t, uint32_t, char*, int);
@@ -154,7 +155,7 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
- int (*cx_spell_begin)(int, int64_t, uint32_t, const char*, const int32_t*, int, SpellTarget);
+ int (*cx_spell_begin)(int, int64_t, uint32_t, const char*, const int32_t*, int, SpellTarget, SpellWindowKey);
  int (*cx_spell_table)(int, int64_t, const char**, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
  int (*cx_spell_player)(int, int64_t, const int32_t*, int, const int32_t*, int, int);
  int (*cx_spell_class)(int, int64_t, int, const char*, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int, const int32_t*, int);
@@ -677,10 +678,26 @@ int item_slots(int64_t owner, int parent, void* state, ItemSlot emit) noexcept {
  } catch (...) { return -1; }
 }
 
+bool current_spell_owner(int64_t view) {
+ return GetCurrentThreadId() == owner_thread && spell_owner &&
+        static_cast<int64_t>(object_id(spell_owner->data)) == view && object_from_id(object_id(spell_owner->data));
+}
+
+int spell_window_key(int64_t view, const char* name) noexcept {
+ try {
+  if (!name || !current_spell_owner(view)) return -1;
+  Variant key(name);
+  GDExtensionConstVariantPtr args[] = {key.data};
+  Variant value(*spell_owner, "window_key", args, 1);
+  if (type_of(value.data) != GDEXTENSION_VARIANT_TYPE_INT) return -1;
+  auto code = value.integer();
+  return code >= 0 && code <= INT_MAX ? static_cast<int>(code) : -1;
+ } catch (...) { return -1; }
+}
+
 int spell_target(int64_t view, uint32_t id, int* type, int* attitude, float* xyz, char* name, int capacity) noexcept {
  try {
-  if (GetCurrentThreadId() != owner_thread || !spell_owner ||
-      static_cast<int64_t>(object_id(spell_owner->data)) != view || !object_from_id(object_id(spell_owner->data))) return -1;
+  if (!current_spell_owner(view)) return -1;
   Variant oid(static_cast<int64_t>(id));
   GDExtensionConstVariantPtr args[] = {oid.data};
   Variant row(*spell_owner, "target", args, 1);
@@ -1779,7 +1796,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
     return "Invalid or repeated spellbook owner";
    PackedInput keys(args[5], as_indices);
    spell_owner.emplace(args[2]);
-   rc = client.cx_spell_begin(integers[0], signed64, object_ids[3], text[0].c_str(), keys.indices(), keys.count, spell_target);
+   rc = client.cx_spell_begin(integers[0], signed64, object_ids[3], text[0].c_str(), keys.indices(), keys.count, spell_target, spell_window_key);
    if (rc) spell_owner.reset();
    break;
   }

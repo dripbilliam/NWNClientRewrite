@@ -465,6 +465,10 @@ internal sealed partial class CustomQuickbar : IDisposable
                 .Where(p => p.slot.Type == QuickbarNative.TypeItem)
                 .Select(p => new { p.index, item = p.slot.Item, second = p.slot.Item2, param = p.slot.Param, icon = p.slot.Icon,
                     recorded = p.slot.Icon.Length > 0 && RecordedAt(p.index, p.slot.Icon) }).ToArray(),
+            spellButtons = Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_SPELL_ACTION_CHECK") != "1" ? null :
+                Input.Slots.Select((s, i) => (slot: s, index: i))
+                    .Where(p => p.slot.Type == 2 && p.slot.Icon.Length > 0)
+                    .Select(p => new { p.index, spell = p.slot.Param, count = p.slot.Count, recorded = RecordedAt(p.index, p.slot.Icon) }).ToArray(),
             spellRows = _spells.Length, itemRows = _items.Count,
             itemSpells = Input.Slots.Where(s => s.Type == QuickbarNative.TypeItem && s.Icon.Length > 0).Select(s => s.Icon).ToArray()
         };

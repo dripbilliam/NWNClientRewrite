@@ -26,14 +26,15 @@ public static unsafe partial class LiveClient
 
     [UnmanagedCallersOnly]
     public static int CxSpellBegin(int generation, long view, uint player, byte* character, int* keys, int count,
-        delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> target)
+        delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> target,
+        delegate* unmanaged<long, byte*, int> windowKey)
     {
         try
         {
             if (_spells != null || _ui == 0 || _area?.Generation != generation || !_area.InventoryOwner(player) ||
-                view == 0 || target == null || keys == null || count != 19 || string.IsNullOrWhiteSpace(Text(character)))
+                view == 0 || target == null || windowKey == null || keys == null || count != 19 || string.IsNullOrWhiteSpace(Text(character)))
                 throw new InvalidOperationException("Invalid CX spellbook session.");
-            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target);
+            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target, windowKey);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -286,14 +287,17 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal string Paste = "";
     internal bool Installed { get; private set; }
     private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
+    private readonly delegate* unmanaged<long, byte*, int> _windowKey;
     private bool _quickcast;
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
-        delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup)
+        delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup,
+        delegate* unmanaged<long, byte*, int> windowKey)
     {
         Generation = generation;
         View = view;
         _lookup = lookup;
+        _windowKey = windowKey;
         Input = new()
         {
             PlayerOid = player, CharacterKey = character, Lookup = LookUp,
@@ -318,11 +322,21 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             Escape = key[0], Return = key[1], KpEnter = key[2], Backspace = key[3], Delete = key[4],
             Tab = key[5], Left = key[6], Right = key[7], Up = key[8], Down = key[9], Home = key[10],
             End = key[11], F2 = key[12], A = key[13], C = key[14], E = key[15], Q = key[16], V = key[17], X = key[18],
+            WindowKey = WindowKey,
             StockQuickSlot = StockQuickSlot,
             AssignSpell = (slot, packed, sla) => { Packed("bind", packed, sla, slot); return true; },
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
+    }
+
+    private int WindowKey(string name)
+    {
+        fixed (byte* text = Encoding.UTF8.GetBytes(name + "\0"))
+        {
+            int key = _windowKey(View, text);
+            return key >= 0 ? key : throw new InvalidOperationException("Lost the current spell key input.");
+        }
     }
 
     private int StockQuickSlot(int x, int y)

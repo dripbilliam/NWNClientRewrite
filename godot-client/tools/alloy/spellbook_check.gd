@@ -228,6 +228,121 @@ static func _examine_and_target(run, world, visit: Dictionary, cx) -> String:
 	proof.cursor = {"spell":181, "changes":changes, "casts":casts.size()}
 	return ""
 
+const BarCheck = preload("res://tools/alloy/quickbar_check.gd")
+
+static func _binding_sample(run, world, visit: Dictionary, cx, index: int, kind: int) -> Dictionary:
+	var desktop = cx.desktop
+	for frame in 150:
+		await RenderingServer.frame_post_draw
+		if not _current(run, world, visit, cx, int(visit.spellbook.view)) or not _exclusive(desktop): return {}
+		var custom: bool = desktop.quickbar.custom_quickbar()
+		var native: Variant = run.session._alloy_renderer.stats().get("cxBar" if custom else "quickbar")
+		if not native is Dictionary or native.owner != world.controlled_id or native.view != desktop.quickbar.quickbar_id \
+				or native.presents < 2 or desktop.quick_bindings[index].type != kind: continue
+		if custom:
+			if not native.active or not native.visible or native.slots != 36: continue
+		elif native.page != 1: continue
+		if not desktop.quickbar.buttons.has(index): continue
+		var button: Button = desktop.quickbar.buttons[index]
+		if not button.is_visible_in_tree() or not desktop.quickbar_frame.alloy_pick.is_valid(): continue
+		var center := button.get_global_transform_with_canvas() * (button.size * 0.5)
+		if cx.blocks_pointer(center) or desktop.quickbar_frame.alloy_pick.call(center) != index: continue
+		if custom:
+			var rows: Array = native.spellButtons.filter(func(r): return r.index == index)
+			if kind == 2:
+				if rows.size() != 1 or rows[0].spell != LIGHT or not rows[0].recorded or rows[0].count != "1": continue
+			elif not rows.is_empty(): continue
+			return {"view":native.view, "point":center, "icons":native.icons, "rows":rows}
+		var slot: Dictionary = native.buttons[index - 12]
+		if slot.index != index or (kind == 2 and (slot.count != "1" or slot.countVertices <= 0)): continue
+		return {"view":native.view, "point":center, "icons":native.icons.count, "count":slot.count, "vertices":slot.countVertices}
+	return {}
+
+static func _binding(run, world, visit: Dictionary, cx, known: Dictionary) -> String:
+	var bar = cx.desktop.quickbar
+	var saved := [bar.quickbar_bank_count, bar.quickbar_side_by_side, bar.quickbar_scale, bar.quickbar_lock_slots,
+		bar.quickbar_position_locked, bar.quickbar_position, bar.quickbar_positions.duplicate(), bar.quickbar_labels_always]
+	var extras := [bar.quickbar_hover_bind, bar.quickbar_spacing, bar.quickbar_hidden, bar.quickbar_hidden_bindings, bar.quickbar_show_compass]
+	bar.set_quickbar_layout(1, false, 1.0, false, true, Vector2(-1,-1), {}, true)
+	bar.set_quickbar_extras(false, 0.0, false, false, false)
+	var issue := "Stock bar not presented for spellbook drag"
+	if not (await BarCheck._wait_panel(run, world, visit, 0)).is_empty():
+		issue = await _drop_binding(run, world, visit, cx, known, false)
+	if issue.is_empty():
+		bar.set_quickbar_layout(3, false, 1.0, false, false, Vector2(-1,-1), {}, true)
+		bar.set_quickbar_extras(false, 2.0, false, false, false)
+		issue = await BarCheck._custom(run, world, visit, 3, false)
+		if issue.is_empty(): issue = await _drop_binding(run, world, visit, cx, known, true)
+	if is_instance_valid(bar):
+		bar.set_quickbar_layout.callv(saved)
+		bar.set_quickbar_extras.callv(extras)
+	if not issue.is_empty(): return issue
+	return await _sample(run, world, visit, cx, "bindingRestored", BOOK, 0)
+
+static func _drop_binding(run, world, visit: Dictionary, cx, known: Dictionary, custom: bool) -> String:
+	var desktop = cx.desktop
+	var proof: Dictionary = visit.spellbook
+	var before: Array = desktop.quick_bindings.duplicate(true)
+	var index := -1
+	if before.size() != 36 or (desktop.quickbar_frame.cx_bar != null) != custom:
+		return "Unexpected Wizard quickbar owner or slot count"
+	for i in range(12, 24):
+		var slot: Dictionary = before[i]
+		if slot.type == 0 and slot.intParam == 0 and slot.classIndex == 0 and slot.metamagic == 0 and slot.domainLevel == 0:
+			index = i
+			break
+	if index == -1: return "No empty Wizard Shift slot available"
+	var root: Window = run.session.root
+	var bar = desktop.quickbar
+	var receipt := {"index":index}
+	proof.get_or_add("binding", {})["custom" if custom else "stock"] = receipt
+	if not custom: BarCheck._modifier(bar, KEY_SHIFT, true)
+	var empty := await _binding_sample(run, world, visit, cx, index, 0)
+	var issue := ""
+	if empty.is_empty() or before != desktop.quick_bindings or not bar.rows[index].empty or _memory(cx) != proof.actions.spent:
+		issue = "Shift bank did not present the empty spell destination"
+	else:
+		var panel: Dictionary = run.session._alloy_renderer.stats().spells
+		var start := root.get_final_transform().affine_inverse() * Vector2(known.x + 0.5, known.y + 0.5)
+		if not _light_points(panel).has(known) or not cx.blocks_pointer(start):
+			issue = "Lost the confirmed known Light source before drag"
+		else:
+			var commands := []
+			var observe := func(message: Dictionary):
+				if message.get("kind") == "native-quickbar-assign": commands.append(message.duplicate(true))
+			desktop.request.connect(observe)
+			Pointer._button(root, start, true)
+			var motion := InputEventMouseMotion.new()
+			motion.position = empty.point
+			motion.global_position = motion.position
+			motion.relative = motion.position - start
+			motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+			root.push_input(motion, true)
+			Pointer._button(root, empty.point, false)
+			desktop.request.disconnect(observe)
+			receipt.commands = commands
+			receipt.before = empty
+			var bound := await _binding_sample(run, world, visit, cx, index, 2)
+			receipt.bound = bound
+			if not _current(run, world, visit, cx, int(proof.view)): return "Lost the spell binding owner"
+			var actual: Dictionary = desktop.quick_bindings[index]
+			if actual.type != 2 or actual.intParam != LIGHT or actual.classIndex != 0 or actual.domainLevel != 0 or actual.metamagic != 0:
+				issue = "CX drag did not bind Light to the empty slot"
+			else:
+				if commands.size() != 1 or commands[0].index != index or commands[0].actorId != desktop.actor_id \
+						or commands[0].button.intParam != LIGHT or bound.is_empty() or bound.view == empty.view \
+						or bound.icons != empty.icons + 1 or bar.rows[index].icon.to_lower() != "is_light":
+					issue = "Missing submitted CX Light shortcut"
+				# The client owns the layout. Undo just this test's new binding
+				# via the same session transport and check all 36 slots.
+				desktop.assign(index, {"type":0})
+				var restored := await _binding_sample(run, world, visit, cx, index, 0)
+				receipt.restored = restored
+				if restored.is_empty() or restored.icons != empty.icons or before != desktop.quick_bindings \
+						or _memory(cx) != proof.actions.spent: issue = "Wizard bar or spell memory did not restore"
+	if is_instance_valid(bar) and not custom: BarCheck._modifier(bar, KEY_SHIFT, false)
+	return issue
+
 static func _actions(run, world, visit: Dictionary, cx) -> String:
 	var proof: Dictionary = visit.spellbook
 	var memory := _memory(cx).duplicate(true)
@@ -276,6 +391,8 @@ static func _actions(run, world, visit: Dictionary, cx) -> String:
 	if not cleared or not _light_points(proof.last).has(known): return "Missing spent or known Light entry"
 	if not _click(cx, known, MOUSE_BUTTON_LEFT): return "Known Light lost its book hit"
 	issue = await _ledger(run, world, visit, cx, "restoredSlot", BOOK, proof.actions.spent)
+	if not issue.is_empty(): return issue
+	issue = await _binding(run, world, visit, cx, known)
 	if not issue.is_empty(): return issue
 	Keyboard._key(run.session.root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "memoryClosed", 0)
