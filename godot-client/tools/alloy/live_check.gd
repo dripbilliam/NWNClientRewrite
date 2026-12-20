@@ -39,6 +39,7 @@ var _last_change := 0
 var _prior_position := Vector3.ZERO
 var _shadow_min := 0
 var _shadow_samples := 0
+var _last_camera_present := 0
 var _grass_refresh_start := -1
 var _leg_hits := {}
 var _preview_point := Vector3.INF
@@ -543,6 +544,7 @@ func _process(_delta: float) -> void:
 			_lit_frames_before_camera = int(current.shadows.framesAtBudget)
 			_sun_frames_before_camera = int(current.shadows.sunFrames)
 			_shadow_samples = 0
+			_last_camera_present = int(current.presents)
 			_grass_refresh_start = -1
 			_start_frames = int(current.frames)
 			_start_world_ms = int(current.lighting.timeOfDay)
@@ -557,6 +559,13 @@ func _process(_delta: float) -> void:
 			var current: Dictionary = renderer.stats()
 			var samples := int(current.frames) - _start_frames
 			var requested: int = session.native_point_shadow_limit()
+			var present := int(current.presents)
+			if present == _last_camera_present: return
+			if present != _last_camera_present + 1:
+				result.camera_gap = {"previous": _last_camera_present, "next": present, "generation": current.generation}
+				_fail("Missed a presented frame during the Alloy camera check")
+				return
+			_last_camera_present = present
 			if samples > 0:
 				if not _camera_matches(current.lighting, renderer.checked_view, renderer.checked_fov):
 					result.failed_camera = {"native":current.lighting, "view":str(renderer.checked_view), "fov":renderer.checked_fov}
@@ -572,6 +581,11 @@ func _process(_delta: float) -> void:
 			if samples < 90:
 				session.controller.orbit(Vector2(3.0 if samples < 45 else -3.0, 0.0))
 			if samples < 120 or Time.get_ticks_msec() - _ready_at < 1500: return
+			# A device period can span more than one area. Exercise that boundary
+			# on a new connection without changing the renderer's own schedule.
+			if renderer.functional_check and result.visits.size() == 1 and not _traveling \
+					and OS.get_environment("NWNANALOG_ALLOY_SHADOW_PERIOD_CHECK") == "1" \
+					and int(current.shadows.periodResets) == 0: return
 			if _peak < 0.025 or int(current.faults) != 0 or int(current.skipped) != 0 or int(current.draws) <= 0 or int(current.presents) != int(current.frames):
 				_fail("Camera motion or Vulkan presentation check failed")
 				return
@@ -605,9 +619,12 @@ func _process(_delta: float) -> void:
 				_fail("DensePerf needs all four sun cascades on every presented frame")
 				return
 			current.cameraFramesAtBudget = int(shadows.framesAtBudget) - _lit_frames_before_camera
-			if int(current.cameraFramesAtBudget) != (samples if requested > 0 else 0) or _shadow_min != requested or _shadow_samples < 120 \
+			if int(current.cameraFramesAtBudget) != (samples if requested > 0 else 0) or _shadow_min != requested or _shadow_samples != samples \
 					or (requested > 0 and (int(shadows.areaViews) <= 0 or int(shadows.areaDispatches) <= 0 \
 					or int(shadows.areaDrawCalls) <= 0 or int(shadows.staged) <= 0 or not shadows.gatherActive)):
+				result.point_failure = {"generation": current.generation, "requested": requested, "min": _shadow_min,
+					"samples": _shadow_samples, "frames": samples, "at_budget": current.cameraFramesAtBudget,
+					"start_budget": _lit_frames_before_camera, "shadows": shadows}
 				_fail("Alloy failed to record and maintain the requested point shadows")
 				return
 			current.shadowMin = _shadow_min

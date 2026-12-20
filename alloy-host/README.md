@@ -149,6 +149,10 @@ Wait for the trial process to bind UDP 5135 and log `Loading Module: DensePerf` 
 ./godot-client/join-native.ps1 -AlloyRenderer -AlloyLiveCheck -LocalOnly -Server 127.0.0.1:5135 -ShadowLights 4 -DetailedProfiling off -Run alloy-isolated-check
 ```
 
+For gameplay verification, set `$env:NWNANALOG_ALLOY_FUNCTIONAL_CHECK='1'` in the trial shell before launch. This disables host frame profiling and omits periodic GPU and caster measurements from the test log. CX still maintains its internal counters. Functional reports cannot satisfy a timing comparison. The live check requires every presented camera view to have four fresh sun cascades and the requested point-shadow count.
+
+To exercise a CX counter reset after rejoining, also set `$env:NWNANALOG_ALLOY_SHADOW_PERIOD_CHECK='1'`. The functional trial keeps checking the new area's camera until CX completes a reporting period. Inspect `visits[1].shadows.periodResets`, `areaDispatches` and `areaDrawCalls` in the live report. The last two are area totals and must keep increasing across a device reporting boundary. Close the trial shell or unset these variables before a timed comparison.
+
 Stop only a trial you started with `./scripts/dense-performance-server.ps1 -RendererTrial -Action Stop`. The launcher checks the owner, build and module, plus the launch receipt for the trial. It never switches endpoints after a rejection. Login failure leaves the live check incomplete.
 
 For a no-network startup comparison, run the same gameplay profile twice.

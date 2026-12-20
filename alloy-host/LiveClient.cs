@@ -188,7 +188,8 @@ public static unsafe partial class LiveClient
             bool functional = !offscreenCheck && Environment.GetEnvironmentVariable("NWNANALOG_ALLOY_FUNCTIONAL_CHECK") == "1";
             _log = new ExtenderLog { Tap = message =>
             {
-                if (functional && (message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
+                if (functional && (message.StartsWith("CasterPass: [casters]", StringComparison.Ordinal) ||
+                                   message.StartsWith("VulkanFrame: [vkgpu]", StringComparison.Ordinal) ||
                                    message.StartsWith("VulkanFrame: [vkpass]", StringComparison.Ordinal) ||
                                    message.StartsWith("VulkanFrame: [vkpipe]", StringComparison.Ordinal))) return;
                 file.WriteLine(message);

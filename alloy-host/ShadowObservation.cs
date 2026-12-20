@@ -11,7 +11,7 @@ public sealed unsafe partial class CasterPass
         private static readonly IntPtr[] PreviousKeys = new IntPtr[MaxCubes];
         private static readonly float[] PreviousFade = new float[MaxCubes];
         private static int _slots, _before, _queued, _bound, _pages, _locals, _departing;
-        private static int _framesWithDepartures, _peakDeparting, _framesAtBudget, _sunFrames;
+        private static int _framesWithDepartures, _peakDeparting, _framesAtBudget, _sunFrames, _periodResets;
         private static int CurrentBound => _bound - _departing;
         private static long _dispatchStart, _drawStart, _sunStart;
         private static long _viewsRecorded, _dispatches, _drawCalls, _sunViews;
@@ -97,14 +97,24 @@ public sealed unsafe partial class CasterPass
         internal static void VerifyRecorded(DbId camera)
         {
             ObserveSubmission(camera);
+            // OnPassSlot runs Lifecycle after BeforeView. A zero period count
+            // means CX cleared all three totals before recording this view.
+            // The scene can have changed since the previous period began.
+            if (_frames == 0)
+            {
+                _dispatchStart = _drawStart = _sunStart = 0;
+                ++_periodResets;
+            }
             if (!_active || _vk.Queued != 0
                 || (_sunRan && (!CascadesFresh || CascadeCount != _cascades))
                 || _queued != _vk.Baked || BakeStoodDown || (_pages > 0 && VkCubeDynMap.IsNull)
+                || CasterGather.LayerDispatches < _dispatchStart || _mdiCalls < _drawStart
+                || _sunBakedViews + _sunDynBakedViews < _sunStart
                 || (_queued > 0 && CasterGather.LayerDispatches == _dispatchStart))
                 throw new InvalidOperationException($"Incomplete CX caster submission: queued={_queued}, baked={_vk.Baked}, " +
                     $"remaining={_vk.Queued}, dispatches={CasterGather.LayerDispatches - _dispatchStart}, " +
                     $"sun={_sunRan}/{CascadesFresh}/{CascadeCount}, pages={_pages}, refused={BakeStoodDown}.");
-            _sunViews += Math.Max(0L, _sunBakedViews + _sunDynBakedViews - _sunStart);
+            _sunViews += _sunBakedViews + _sunDynBakedViews - _sunStart;
             _viewsRecorded += _vk.Baked;
             _dispatches += CasterGather.LayerDispatches - _dispatchStart;
             _drawCalls += _mdiCalls - _drawStart;
@@ -143,7 +153,7 @@ public sealed unsafe partial class CasterPass
             dispatches = !_active ? 0 : CasterGather.LayerDispatches - _dispatchStart,
             indirectCalls = !_active ? 0 : _mdiCalls - _drawStart,
             queuedViews = _queued, bakedViews = !_active ? 0 : _vk.Baked,
-            areaViews = _viewsRecorded, areaDispatches = _dispatches, areaDrawCalls = _drawCalls,
+            areaViews = _viewsRecorded, areaDispatches = _dispatches, areaDrawCalls = _drawCalls, periodResets = _periodResets,
             framesAtBudget = _framesAtBudget, cpuMs = profile ? LastShadowMs : (float?)null
         };
 
@@ -154,7 +164,7 @@ public sealed unsafe partial class CasterPass
             ClearGrassReceipt();
             _active = _warming = false;
             _locals = _queued = _bound = _departing = _pages = 0;
-            _framesWithDepartures = _peakDeparting = _framesAtBudget = _sunFrames = 0;
+            _framesWithDepartures = _peakDeparting = _framesAtBudget = _sunFrames = _periodResets = 0;
             _sunViews = _viewsRecorded = _dispatches = _drawCalls = 0;
         }
     }
