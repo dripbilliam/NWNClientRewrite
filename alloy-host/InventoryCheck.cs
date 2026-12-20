@@ -139,6 +139,201 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX associate release affected the player or retained a resource.");
     }
 
+    private static (int X, int Y) FindInventoryHit(InventoryWindow window, InvHitKind kind, Func<int, int, bool> eligible)
+    {
+        for (int y = (int)window.Y; y < window.Y + window.H; y += 4)
+        for (int x = (int)window.X; x < window.X + window.W; x += 4)
+            if (window.HitTest(x, y).Kind == kind && eligible(x, y)) return (x, y);
+        throw new InvalidOperationException($"No eligible CX {kind} on open={window.Open}, readOnly={window.ReadOnly} " +
+            $"at {window.X},{window.Y} {window.W}x{window.H}, page={window.Page}, awaiting={window.Model.Awaiting}.");
+    }
+
+    // Local click and drag receipts, without a server connection or account mutation.
+    private void CheckInventoryRequests(VkBackend vk, InventoryConnection primary, ExtenderLog log)
+    {
+        const uint item = 45;
+        var player = primary.Window;
+        var input = primary.Input;
+        int row = player.Page * InventoryModel.Rows;
+        primary.Icons.Set(item, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+            [0,256,770,771,1028,1029,1286,1287,1536,1536]);
+        try
+        {
+            input.Items[item] = input.Items[42] with { RepoX = 0, RepoY = row };
+            input.BagAdd(item, row);
+            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            var model = player.Model;
+            int index = model.Find(item);
+            if (index < 0) throw new InvalidOperationException("Missing CX request fixture item.");
+            var bag = FindInventoryHit(player, InvHitKind.Cell, (x, y) =>
+            {
+                var hit = player.HitTest(x, y);
+                return InventoryService.StandaloneHit(x, y) && model.ItemAt(hit.X, hit.Y) == index;
+            });
+            var free = FindInventoryHit(player, InvHitKind.Cell, (x, y) =>
+            {
+                var hit = player.HitTest(x, y);
+                return InventoryService.StandaloneHit(x, y) && model.ItemAt(hit.X, hit.Y) < 0;
+            });
+            // Exercise the approved window inputs; CX picks the action and coordinates.
+            int x = (int)player.X - 8, y = bag.Y;
+            if (x < 0 || UiHost.HitTest(x, y) != null) throw new InvalidOperationException("No external drop location.");
+            void Expect(string verb, uint source, int at, int? slot = null)
+            {
+                var actions = primary.Events.Skip(at).Where(e => e.Kind != "HoverItem").ToArray();
+                if (actions.Length != 1 || actions[0].Kind != verb || actions[0].Oid != source ||
+                    slot.HasValue && actions[0].X != slot)
+                    throw new InvalidOperationException($"CX expected {verb} on {source}, got " +
+                        string.Join(", ", actions.Select(e => $"{e.Kind}:{e.Oid}:{e.X}")));
+            }
+            void Drag(string verb, int tag, int slot)
+            {
+                int at = primary.Events.Count;
+                primary.Slot = slot;
+                primary.GuiTag = tag;
+                if (!UiHost.DispatchMouseButton(true, 1, bag.X, bag.Y))
+                    throw new InvalidOperationException("CX rejected disclosed item press.");
+                UiHost.DispatchMouseMotion(x, y);
+                if (!player.Dragging || !player.DragIcon(out var d) || d.Oid != item)
+                    throw new InvalidOperationException("No CX inventory item drag.");
+                UiHost.DispatchMouseButton(false, 1, x, y);
+                Expect(verb, item, at, slot < 0 ? null : slot);
+            }
+            int before = primary.Events.Count;
+            UiHost.DispatchMouseButton(true, 3, bag.X, bag.Y);
+            UiHost.DispatchMouseButton(false, 3, bag.X, bag.Y);
+            Expect("Radial", item, before);
+            Drag("quickbar", 0, 8);
+            Drag("offer", InventoryWindow.BarterBoxTag, -1);
+            before = primary.Events.Count;
+            input.StoreDrag = (46, 1, 1);
+            UiHost.DispatchMouseButton(false, 1, free.X, free.Y);
+            input.StoreDrag = default;
+            Expect("Buy", 46, before);
+            Drag("sell", InventoryNative.StoreBoxTag, -1);
+            log.Info("CX inventory request callbacks verified: radial, quickbar, offer, buy and sell.");
+        }
+        finally
+        {
+            primary.GuiTag = 0;
+            primary.Slot = -1;
+            input.StoreDrag = default;
+            primary.RemoveItem(item);
+        }
+        TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+        if (UiHost.HasPointerGrab || player.Dragging || player.Model.Find(item) >= 0 ||
+            RadialIcons.StandaloneItemCells(item, out _, out _))
+            throw new InvalidOperationException("CX kept a retired request source.");
+    }
+
+    private void CheckInventoryOverlap(VkBackend vk, InventoryConnection primary)
+    {
+        var player = primary.Window;
+        var input = primary.Input;
+        int gold = input.Gold, windows = UiHost.Windows.Count;
+        uint escape = input.Escape;
+        List<string> failures = new();
+
+        InventoryConnection Disclose(int view)
+        {
+            var other = BeginAssociateInventory(primary.Owner, 77, view, view, view);
+            InventoryService.SetAssociateVisible(true, false);
+            TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
+            if (!other.Window.Open || !other.Window.ReadOnly || !player.Open ||
+                !other.Events.Any(e => e.Kind == "SelectPanel" && e.X == other.Window.Page))
+                throw new InvalidOperationException($"CX disclosure failed. {State(primary)} {State(other)}");
+            return other;
+        }
+
+        static string State(InventoryConnection inv) =>
+            $"owner={inv.Owner} view={inv.View} open={inv.Window.Open} readOnly={inv.Window.ReadOnly} " +
+            $"drag={inv.Window.Dragging} commands=[{string.Join(", ", inv.Events.Select(e =>
+                $"{e.Kind}(oid={e.Oid},mask={e.Mask},x={e.X},y={e.Y},to={e.Destination})"))}]";
+
+        // Open the real prompt first. A newly disclosed read-only window must not steal its Escape.
+        var button = FindInventoryHit(player, InvHitKind.Gold, InventoryService.StandaloneHit);
+        try
+        {
+            input.Gold = 100;
+            input.Escape = 0x1B;
+            if (InventoryService.StandaloneKeyboard || UiHost.HasPointerGrab ||
+                !UiHost.DispatchMouseButton(true, 1, button.X, button.Y) ||
+                !UiHost.DispatchMouseButton(false, 1, button.X, button.Y) || !InventoryService.StandaloneKeyboard ||
+                InventoryService.StandaloneSearchFocused || UiHost.HasPointerGrab)
+                throw new InvalidOperationException($"CX gold prompt did not take input. {State(primary)}");
+            var other = Disclose(22);
+            int before = primary.Events.Count, alternate = other.Events.Count;
+            bool modal = InventoryService.StandaloneKeyboard && !InventoryService.StandaloneSearchFocused;
+            bool handled = UiHost.DispatchKey(input.Escape, 0);
+            if (!modal || !handled || InventoryService.StandaloneKeyboard || !player.Open || !other.Window.Open ||
+                primary.Events.Count != before || other.Events.Count != alternate)
+                failures.Add($"Gold Escape at {button}, modal={modal}, handled={handled}, " +
+                    $"keyboardAfter={InventoryService.StandaloneKeyboard}. {State(primary)} {State(other)}");
+        }
+        finally
+        {
+            if (UiHost.HasPointerGrab) UiHost.DispatchMouseButton(false, 1, button.X, button.Y);
+            EndAssociateInventory();
+            if (InventoryService.StandaloneKeyboard) UiHost.DispatchKey(input.Escape, 0);
+            input.Gold = gold;
+            input.Escape = escape;
+        }
+
+        // Admit a backpack item so the covered player cell is a live drop target, not a loading page.
+        const uint helm = 42, spare = 44;
+        var source = FindInventoryHit(player, InvHitKind.Slot, (x, y) => InventoryService.StandaloneHit(x, y) &&
+            player.Model.Equipped[player.HitTest(x, y).Index].Oid == helm);
+        try
+        {
+            primary.Icons.Set(spare, IconKind.Layered, 2, 2, true, ["ihelm_001"],
+                [0,256,770,771,1028,1029,1286,1287,1536,1536]);
+            int row = player.Page * InventoryModel.Rows;
+            input.Items[spare] = input.Items[helm] with { RepoX = 0, RepoY = row };
+            input.BagAdd(spare, row);
+            var other = Disclose(23);
+            if (player.Model.Find(spare) < 0 || other.Window.Model.Find(spare) >= 0)
+                throw new InvalidOperationException($"Covered cell fixture missing or shared. {State(primary)} {State(other)}");
+            var cover = other.Window;
+            // Slide the top window by its title, exposing the player's helm but leaving the grids overlapping.
+            var title = FindInventoryHit(cover, InvHitKind.Title, InventoryService.AssociateHit);
+            int movedY = title.Y + source.Y + 24 - (int)cover.Y;
+            if (!UiHost.DispatchMouseButton(true, 1, title.X, title.Y) ||
+                !UiHost.DispatchMouseMotion(title.X, movedY) || !UiHost.DispatchMouseButton(false, 1, title.X, movedY) ||
+                UiHost.HasPointerGrab || !InventoryService.StandaloneHit(source.X, source.Y))
+                throw new InvalidOperationException($"CX title move failed at {title} to y={movedY}. {State(primary)} {State(other)}");
+            var target = FindInventoryHit(player, InvHitKind.Cell, (x, y) =>
+            {
+                var cell = player.HitTest(x, y);
+                return !player.Model.Blank(cell.Y / InventoryModel.Rows) && player.Model.ItemAt(cell.X, cell.Y) < 0 &&
+                    cover.HitTest(x, y).Kind == InvHitKind.Cell && InventoryService.AssociateHit(x, y);
+            });
+            int before = primary.Events.Count, alternate = other.Events.Count;
+            if (!UiHost.DispatchMouseButton(true, 1, source.X, source.Y) || !UiHost.HasPointerGrab ||
+                !UiHost.DispatchMouseMotion(source.X + 16, source.Y) || !player.Dragging ||
+                !player.DragIcon(out var icon) || icon.Oid != helm)
+                throw new InvalidOperationException($"No CX helm drag at {source}. {State(primary)} {State(other)}");
+            UiHost.DispatchMouseMotion(target.X, target.Y);
+            bool covered = InventoryService.AssociateHit(target.X, target.Y) && !InventoryService.StandaloneHit(target.X, target.Y);
+            bool grabbed = UiHost.HasPointerGrab && player.Dragging && !cover.Dragging;
+            bool released = UiHost.DispatchMouseButton(false, 1, target.X, target.Y);
+            if (!covered || !grabbed || !released || UiHost.HasPointerGrab || player.Dragging || cover.Dragging ||
+                !player.Open || !cover.Open || primary.Events.Skip(before).Any(e => e.Kind != "HoverItem") ||
+                other.Events.Count != alternate)
+                failures.Add($"Covered release {source}->{target}, covered={covered}, grabbed={grabbed}, " +
+                    $"released={released}, grabAfter={UiHost.HasPointerGrab}. {State(primary)} {State(other)}");
+        }
+        finally
+        {
+            if (UiHost.HasPointerGrab) UiHost.DispatchMouseButton(false, 1, source.X, source.Y);
+            EndAssociateInventory();
+            primary.RemoveItem(spare);
+        }
+        if (UiHost.Windows.Count != windows || UiHost.HasPointerGrab || InventoryService.StandaloneKeyboard ||
+            RadialIcons.StandaloneItemCells(spare, out _, out _))
+            failures.Add($"CX inventory overlap leaked a window, grab, prompt or spare item. {State(primary)}");
+        if (failures.Count != 0) throw new InvalidOperationException(string.Join(" | ", failures));
+    }
+
     private void CheckInventory(VkBackend vk, ExtenderLog log)
     {
         int initial = UiHost.Windows.Count;
@@ -178,6 +373,9 @@ internal sealed partial class LiveArea
             if (!RadialIcons.StandaloneItemCells(42, out _, out _))
                 throw new InvalidOperationException("Quickbar closure removed the player inventory icon.");
             CheckAssociateInventory(vk, inv);
+            CheckInventoryRequests(vk, inv, log);
+            CheckInventoryOverlap(vk, inv);
+            int beforeWithdrawal = inv.Events.Count;
             var helm = input.Items[42];
             int slot = Array.IndexOf(input.Equipped, 42u);
             CheckWithdrawnDrag(vk, inv, window, true);
@@ -188,7 +386,7 @@ internal sealed partial class LiveArea
             input.EquipmentChanged();
             TilePixelCheck.ReadFrame(this, vk, new(10, 5, 18), Quaternion.Identity, 40);
             CheckWithdrawnDrag(vk, inv, window, false);
-            if (inv.Events.Any(e => e.Kind is not ("HoverItem" or "Status" or "SelectPanel")))
+            if (inv.Events.Skip(beforeWithdrawal).Any(e => e.Kind is not ("HoverItem" or "Status" or "SelectPanel")))
                 throw new InvalidOperationException("Stale action after withdrawal.");
             InventoryService.SetStandaloneVisible(false, true);
             if (window.Open || !inv.Events.Any(e => e.Kind == "Status" && e.X == 0))
@@ -204,6 +402,6 @@ internal sealed partial class LiveArea
         finally { EndInventory(); CloseCustomBar(); }
         if (UiHost.Windows.Count != initial || RadialIcons.Standalone || IconOwners.Count != 0)
             throw new InvalidOperationException("Inventory leaked icon references or windows.");
-        log.Info("CX inventory verified: refusal, failed replacement, equipment, page request, separate read-only window, press and drag withdrawal, close and both icon release orders.");
+        log.Info("CX inventory verified: refusal, failed replacement, equipment, page request, separate read-only window, modal Escape, covered drop, press and drag withdrawal, close and both icon release orders.");
     }
 }

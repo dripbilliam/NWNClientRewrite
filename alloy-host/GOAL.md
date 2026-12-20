@@ -268,6 +268,8 @@ The user separately approved using a second instance of CX's inventory window on
 
 The user also approved cancellation of only the standalone pending item press or drag matching a withdrawn inventory item. Keep ordinary input, unrelated controls and original-game behavior intact.
 
+The user subsequently approved two standalone inventory overlap fixes on the separate CX branch. Keep the open player gold prompt above the second inventory and route a player release covered by that inventory through CX's existing blocked-drop check. Preserve original-game behavior, drop rules and server permissions.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
