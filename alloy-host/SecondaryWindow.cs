@@ -1,58 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using CX.Graphics.Rhi;
-using Vortice.Vulkan;
-
-namespace CX.Graphics.Rhi
-{
-    internal sealed unsafe partial class VkBackend
-    {
-        // MakeSurface obtains its HWND exclusively through NWN's SDL. Supply the
-        // host HWND to the same Win32 Vulkan entry point before the first Screen().
-        // EnsureSwapchain, acquire, presentation and ReleaseWindow stay upstream.
-        internal void AttachHostWindow(nint hwnd, int interval)
-        {
-            if (!Win || hwnd == 0 || !OnThread("attach host window") ||
-                _swap.Surface.IsNotNull || _swap.Chain.IsNotNull || !_scr.Now.IsNull)
-                throw new InvalidOperationException("Attach the host HWND before the first Vulkan acquire.");
-
-            var info = new VkWin32SurfaceCreateInfoKHR { hinstance = GetModuleHandleW(null), hwnd = hwnd };
-            VkSurfaceKHR surface;
-            VkResult result = _vki.vkCreateWin32SurfaceKHR(&info, null, &surface);
-            if (result != VkResult.Success)
-                throw new InvalidOperationException($"vkCreateWin32SurfaceKHR failed ({result}).");
-            VkBool32 supported;
-            result = _vki.vkGetPhysicalDeviceSurfaceSupportKHR(_phys, _family, surface, &supported);
-            if (result != VkResult.Success || !supported)
-            {
-                _vki.vkDestroySurfaceKHR(surface, null);
-                throw new InvalidOperationException($"Queue family {_family} cannot present to the host HWND ({result}).");
-            }
-            // TakeScreen chooses a swapchain mode before the first Present.
-            // Match each caller's presentation interval from its first acquire.
-            _scr.Interval = interval;
-            _swap.Surface = surface;
-            HostWindowHandle = hwnd;
-        }
-
-        // Win32 dictates the swapchain extent. Tell CX the surface changed
-        // before its next acquire. CX recreates the chain in EnsureSwapchain.
-        internal void HostWindowResized()
-        {
-            if (HostFrameHeld || AcquiredHostImage || !HostWindowAttached)
-                throw new InvalidOperationException("Unexpected frame ownership during a window resize.");
-            if (_swap.Chain.IsNotNull) _swap.Stale = true;
-        }
-
-        internal nint HostWindowHandle { get; private set; }
-        internal int HostInterval => _scr.Interval;
-        internal int HostSwapWidth => _swap.W;
-        internal int HostSwapHeight => _swap.H;
-        internal bool HostFrameHeld => _held.Slot != null;
-        internal bool AcquiredHostImage => _scr.Index >= 0 && !_scr.Now.IsNull;
-        internal bool HostWindowAttached => _swap.Surface.IsNotNull && !_swap.Refused;
-    }
-}
 
 namespace NWNAnalog.AlloyHost
 {
@@ -127,7 +75,7 @@ namespace NWNAnalog.AlloyHost
             RequireOwner();
             if (_backend != null || _ui == 0)
                 throw new InvalidOperationException("Expected an unattached game window.");
-            vk.AttachHostWindow(_hwnd, 0);
+            vk.AttachStandaloneWindow(_hwnd, 0);
             _backend = vk;
         }
 
@@ -197,7 +145,7 @@ namespace NWNAnalog.AlloyHost
                 if (!SetWindowPos(_hwnd, _ui, at.X, at.Y, width, height, show ? 0x50u : 0x10u))
                     throw new Win32Exception();
             }
-            if (resized) _backend!.HostWindowResized();
+            if (resized) _backend!.StandaloneWindowResized(_hwnd);
             if (show) _shown = true;
             if (_shown && !Poll()) throw new InvalidOperationException("The Alloy world surface closed.");
             if (show && !Aligned)
@@ -238,7 +186,7 @@ namespace NWNAnalog.AlloyHost
             RequireOwner();
             if (_backend != null) throw new InvalidOperationException("Window already attached.");
             VerifyPreviewLaunch();
-            vk.AttachHostWindow(_hwnd, 1);
+            vk.AttachStandaloneWindow(_hwnd, 1);
             _backend = vk;
             _hiddenProbe = hidden;
             if (!hidden) ShowWindow(_hwnd, 4); // SW_SHOWNOACTIVATE

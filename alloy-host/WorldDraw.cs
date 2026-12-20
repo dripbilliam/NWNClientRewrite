@@ -30,14 +30,13 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkBackend StartHostDevice(ExtenderLog log)
     {
-        _log = log;
         if (!Renderer.OnVulkan) throw new InvalidOperationException("Alloy Vulkan is not available.");
         PresentTarget.Attach(log);
         SceneFeed.Attach(log);
         RenderSnapshot.Attach(log);
         new FramePump().Initialize(log, null!);
-        if (!AttachWorldPasses(log))
-            throw new InvalidOperationException("CX refused the renderer post-present subscription.");
+        if (!AttachStandaloneWorldPasses(log))
+            throw new InvalidOperationException("CX refused standalone renderer pass registration.");
         new SceneInputs().Initialize(log, null!);
         if (!Shadows.Enabled.Boot || Shadows.Stage.Boot < 4 || !Shadows.Gather.V ||
             !CasterPass.InitializeStandalone(log))
@@ -49,18 +48,20 @@ public sealed unsafe partial class AlloyRenderer
         var vk = AlloyDevice.Vulkan(log) ?? throw new InvalidOperationException("Alloy refused the Vulkan device.");
         if (vk.Faults != 0) throw new InvalidOperationException("Alloy could not start Vulkan cleanly.");
         FramePump.Available = true;
-        FrameDelta.Resolve(log);
         SeamDraw.Install(log);
-        AlloyGate.Arm(log);
+        AlloyGate.ArmStandalone(log, static () =>
+        {
+            EngineLayout.RequireHostRuntimeLayout();
+            EngineLayout.RequireParticleLayout();
+        });
         if (!FrameRegistry.Global.Register(FramePhase.Start, 9, Mdl.ModelCache.Pump, "ModelCache.pump", log))
             throw new InvalidOperationException("CX refused model cache maintenance.");
+        FrameRegistry.Global.EnableStandaloneCallbackGuard();
         FrameRegistry.Global.Seal();
         if (!FrameRegistry.Global.Sealed || SeamDraw.Pass == null || DbFeed.Draw == null || !FrameDelta.Ready)
             throw new InvalidOperationException($"CX frame startup refused. Registry sealed={FrameRegistry.Global.Sealed}, " +
                 $"world pass={SeamDraw.Pass != null}, scene draw={DbFeed.Draw != null}, clock={FrameDelta.Ready} " +
-                $"({FrameDelta.Missing}), layout={EngineLayout.KeyOk}, draw hooks={DrawFunnelService.Armed}, " +
-                $"single pass hook={RspShim.Armed}.");
-        _armed = true;
+                $"({FrameDelta.Missing}).");
         // CX starts its embedded-only shader worker on the first target.
         // Finish it before attaching any thread-bound session catalog.
         PresentTarget.Ensure(640, 360);
@@ -146,7 +147,6 @@ public sealed unsafe partial class AlloyRenderer
         if (!AlloyGate.Alloy || AlloyGate.Failed || vk.HostFrameHeld || RenderSnapshot.Building.ViewCount != 0 ||
             DbFeed.ViewCount != 0 || (window && !vk.HostWindowAttached))
             throw new InvalidOperationException($"CX cannot accept a world view. {AlloyGate.Reason} {AlloyGate.CapabilityReason}");
-        if (!float.IsFinite(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
         if (!SceneDb.Cameras.Valid(camera)) throw new InvalidOperationException("Missing world camera.");
         if (LiveClient.FrameArea is { } current)
         {
@@ -156,7 +156,7 @@ public sealed unsafe partial class AlloyRenderer
         else if (TexRegistry.SessionSource is not InstalledScene)
             throw new InvalidOperationException("Missing area for the world view.");
         // The stock world camera inherits the frame viewport from CX.
-        WindowInputs.Publish(guiScale);
+        WindowInputs.Publish(guiScale, delta);
         if (LiveClient.FrameArea != null)
         {
             nint view = SceneDb.CamFacade[camera.Index];

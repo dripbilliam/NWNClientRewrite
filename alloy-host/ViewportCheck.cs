@@ -18,23 +18,33 @@ internal static class ViewportCheck
             TexRegistry.StartPreview(world);
             foreach (float invalid in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })
             {
-                try { WindowInputs.Publish(invalid); }
+                try { WindowInputs.Publish(invalid, .25f); }
                 catch (ArgumentOutOfRangeException) { continue; }
                 throw new InvalidOperationException("Accepted invalid GUI scale.");
             }
-            if (SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0)
+            foreach (float invalid in new[] { -1f, float.NaN, float.PositiveInfinity })
+            {
+                try { WindowInputs.Publish(1f, invalid); }
+                catch (ArgumentOutOfRangeException) { continue; }
+                throw new InvalidOperationException("Accepted invalid frame clock.");
+            }
+            if (!FrameDelta.Ready || FrameDelta.Delta(0f) != 0f || FrameDelta.Delta(FrameDelta.DtFloor) != FrameDelta.DtFloor ||
+                SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0)
                 throw new InvalidOperationException("An invalid request published window inputs.");
             foreach (var (w, h, scale) in new[] {
                 (640, 360, 1f), (640, 360, 1.5f), (640, 360, 1f), (800, 600, 2f), (640, 360, 1f) })
             {
                 PresentTarget.Ensure(w, h);
-                try { AlloyRenderer.RecordPreview(vk, world, false, 0f, scale); }
+                float step = scale == 1f ? 0f : 1f / 60f;
+                try { AlloyRenderer.RecordPreview(vk, world, false, step, scale); }
                 finally
                 {
                     SeamFrame.Viewport(out float x, out float y, out float width, out float height);
                     log.Info($"CX view target={PresentTarget.Width}x{PresentTarget.Height}, rect={x},{y},{width},{height}, " +
                         $"screen={SeamFrame.ScreenW}x{SeamFrame.ScreenH}, scale={SeamFrame.GuiScale}.");
                 }
+                if (FrameDelta.Delta(0f) != step || !GameGate.InModule || !AlloyGate.Alloy)
+                    throw new InvalidOperationException("The world view lost its clock or active module.");
                 if (!vk.WaitSubmitted()) throw new InvalidOperationException("No submitted view.");
                 FrameRegistry.Global.Run(FramePhase.PostPresent);
                 SeamFrame.Viewport(out var left, out var bottom, out var vw, out var vh);
@@ -71,10 +81,15 @@ internal static class ViewportCheck
         }
         finally { AlloyRenderer.ClosePreview(); }
         SeamFrame.Viewport(out _, out _, out float rw, out float rh);
-        if (rw != 0 || rh != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1f)
+        if (FrameDelta.Ready || FrameDelta.Delta(1f) != 0f || rw != 0 || rh != 0 || SeamFrame.ScreenW != 0 || SeamFrame.ScreenH != 0 || SeamFrame.GuiScale != 1f)
             throw new InvalidOperationException("CX retained a released window.");
         WindowInputs.Attach();
-        WindowInputs.Detach();
+        try
+        {
+            if (!FrameDelta.Ready || FrameDelta.Delta(0f) != 0f)
+                throw new InvalidOperationException("The new window inherited the retired frame clock.");
+        }
+        finally { WindowInputs.Detach(); }
         return "CX viewport verified across two target changes, GUI scale, teardown and reattachment";
     }
 }

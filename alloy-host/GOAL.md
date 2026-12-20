@@ -214,6 +214,18 @@ Four subsequent approvals are separate and limited to these exact changes on the
 - Release only Pixels and Ripple on recycled standalone catalog jobs. Leave active texture slots, decoding and original-game jobs unchanged.
 - Let DbTriggers.Cast read the eligible IDs for the current standalone pick before testing standalone trigger intersections. Preserve original game queries and intersection math.
 
+The user separately approved nine additional standalone changes after the direct source build exposed the following dependencies. These are limited to the separate CX branch. Preserve original executable startup, algorithms and shaders.
+
+1. Bind and unbind the standalone frame clock in seconds for FrameDelta. Keep its existing step calculation.
+2. Let AlloyGate check the actual pinned layouts, registered draw and world pass with clock in place of the original executable identity and two GL hooks.
+3. Skip the original executable's UI recording when that UI is uninitialized in standalone mode. Preserve the session gate, GUI flush and frame release.
+4. Let ScreenOwner and the Vulkan backend accept the standalone Win32 window, presentation interval, resize events and log. Omit the absent engine GL reset. CX owns surface creation, validation, resizing and presentation.
+5. Keep the first standalone frame callback exception within the managed dispatcher until Rust returns. Skip later managed callbacks during the failed walk, restore nested state and rethrow.
+6. Let MtrFeed.Attach recognize the attached standalone resource catalog.
+7. Read palette bytes through the attached standalone catalog before CX's original decode, composition, grading and publication.
+8. Bind the standalone scene, grass material records and settings to GrassField. Use the scene database for enrollment and retire bindings with their scene.
+9. Let GrassField hold and release native catalog atlas IDs, use its existing Vulkan readback in the absence of original CPU textures and retire pending reads on scene teardown.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:
