@@ -79,7 +79,7 @@ internal sealed partial class LiveArea
         camera = _sheetCamera.Value, panel = _sheetPanel.Value, title = _sheetTitle.Value,
         caption = CompassCaption(TextObjects.Of(_sheetTitle)!), vertices = TextObjects.Of(_sheetTitle)!.QuadVerts,
         page = _sheetPage, height = _sheetHeight, presents = _sheetPresents, issued = _sheetIssued,
-        statistics = SheetStatistics(),
+        statistics = SheetStatistics(), entries = SheetEntriesStats(),
         buttons = _sheetControls.Select((button, index) => new
         {
             index, button = button.Value, parent = SceneDb.ObjAttachTo[button.Index].Value,
@@ -107,7 +107,7 @@ internal sealed partial class LiveArea
             throw new InvalidDataException("Invalid character sheet owner, subject, caption or GUI state.");
         byte[] bytes = PanelTextBytes(caption);
         if (owner != _sheetOwner || subject != _sheetSubject) ReleaseSheet();
-        else if (view != _sheetView) ReleaseStatistics();
+        else if (view != _sheetView) ReleaseSheetPage();
         try
         {
             if (_sheetScene.IsNull)
@@ -156,6 +156,7 @@ internal sealed partial class LiveArea
         Vector4 rect;
         if (index == 6) return new(0, 0, _sheetWidth, _sheetDefaultHeight);
         if (index is >= 9 and <= 15) return DetailBounds(index);
+        if (index == 16) return SheetEntryBounds();
         if (index == 7)
         {
             Vector3 origin = PanelHook(_sheetPanel, "pages") / TextObjects.UnitPerPixel;
@@ -203,8 +204,9 @@ internal sealed partial class LiveArea
 
     internal void PlaceSheet(int x, int y, int height, int page, int pressed)
     {
-        if (page == 0 ? _sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count || _detailList.IsNull : !_sheetCharacter.IsNull)
-            throw new InvalidOperationException("Missing, incomplete or unexpected character statistics page.");
+        if (_detailList.IsNull || page == 0 && (_sheetCharacter.IsNull || _sheetFields.Count != SheetFieldNames.Count))
+            throw new InvalidOperationException("Missing or incomplete character sheet page.");
+        if (page != 0) RequireSheetEntries(page);
         if ((uint)page > 2 || (pressed == 8 ? _sheetLevel.IsNull : pressed is < -1 or > 4) ||
             height <= -PanelHook(_sheetPanel, "pages").Y / TextObjects.UnitPerPixel)
             throw new InvalidDataException("Invalid character sheet page, press or height.");
@@ -220,7 +222,7 @@ internal sealed partial class LiveArea
             DbCamera.SetViewPort(_sheetCamera, x, y, _sheetWidth, height);
             DbCamera.SetPosition(_sheetCamera, new Vector3(0, -height * TextObjects.UnitPerPixel, 10));
             DbAnim.ComposeFor(SceneDb.CamObj[_sheetCamera.Index]);
-            if (page == 0) PlaceSheetDetails(x, y, height);
+            PlaceSheetDetails(x, y, height);
             _sheetPresents = 0;
             _sheetIssued = null;
         }
@@ -259,17 +261,29 @@ internal sealed partial class LiveArea
                 SceneDb.ObjAttachTo[id.Index] != parent)
                 throw new InvalidOperationException($"Detached character sheet control {i}.");
         }
-        if (_sheetPage == 0) RequireDetails(false);
+        RequireDetails(_sheetPage, false);
         RequestGuiView(_sheetScene, _sheetCamera);
         // SeamDraw visits views in submission order. Put the clipped text
         // over its parent page, as for the board in the map panel.
-        if (_sheetPage == 0 && _detailHeight > 0) RequestGuiView(_detailScene, _detailCamera);
+        // An unselected skill or feat has a valid empty document for picking.
+        // Its panel and scrollbar submit normally, with no text layer to draw.
+        if (_detailHeight > 0 && EditSelect.Total(DetailDocument) > 0) RequestGuiView(_detailScene, _detailCamera);
+    }
+
+    private void ReleaseSheetPage()
+    {
+        _sheetPlaced = false;
+        ReleaseSheetDetails();
+        ReleaseStatistics();
+        if (SceneDb.Objects.Valid(_sheetEntries)) DestroyModelObject(_sheetEntries);
+        _sheetEntries = default;
+        _sheetPage = _sheetEntryKind = _sheetEntryId = _sheetDefinition = -1;
+        _descriptionHeight = _descriptionInset = 0;
     }
 
     internal void ReleaseSheet()
     {
-        _sheetPlaced = false;
-        ReleaseStatistics();
+        ReleaseSheetPage();
         if (SceneDb.Objects.Valid(_sheetTitle)) TextObjects.Destroy(_sheetTitle);
         for (int i = _sheetControls.Length - 1; i >= 0; --i)
         {
@@ -281,7 +295,6 @@ internal sealed partial class LiveArea
         if (SceneDb.Scenes.Valid(_sheetScene)) DestroyScene(_sheetScene);
         _sheetTitle = _sheetPanel = _sheetCamera = _sheetScene = default;
         _sheetOwner = _sheetSubject = -1;
-        _sheetPage = -1;
         _sheetWidth = _sheetDefaultHeight = _sheetHeight = _sheetPresents = 0;
         _sheetIssued = null;
         // Keep the last view so delayed calls cannot reopen a retired target.

@@ -79,8 +79,18 @@ func title(table: String,id: int,column: String="Name") -> String:
 		if scoped is Dictionary and scoped.get("found",false):value=scoped.text
 	var result: String=text.raw({"strRef":number(value,4294967295)}) if value!=null else ""
 	return result if not result.is_empty() else str(cell(data,"Label",table+" "+str(id)))
+func _description_source(table: String,id: int) -> Dictionary:
+	return {"strRef":number(cell(row(table,id),"SpellDesc" if table=="spells" else "Description"),4294967295)}
 func description(table: String,id: int) -> Dictionary:
-	return text.rich({"strRef":number(cell(row(table,id),"SpellDesc" if table=="spells" else "Description"),4294967295)},-1)
+	return text.rich(_description_source(table,id),-1)
+func record_description(table: String,id: int,engine_text: bool) -> Variant:
+	if not engine_text: return description(table,id)
+	var value: String=text.resolve(_description_source(table,id),-1)
+	var encoded:=preload("res://systems/native_data/native_text_encoding.gd").encode(value,0,true,true)
+	if not encoded.ready:
+		push_error(encoded.reason)
+		return null
+	return encoded.bytes
 func icon(table: String,id: int) -> String: return str(cell(row(table,id),"IconResRef" if table=="spells" else "Icon",""))
 func portrait(object: Dictionary,size: int=4) -> String:
 	var state: Dictionary=object.get("replicated",{})
@@ -262,7 +272,7 @@ static func record_detail_bytes(rows: Array) -> PackedByteArray:
 
 static func record_signed(value: int) -> String:
 	return "+%d" % value if value>0 else str(value)
-func record_entries(actor: Dictionary,page: int) -> Array:
+func record_entries(actor: Dictionary,page: int,engine_text:=false) -> Array:
 	var result: Array=[]
 	if page==1:
 		for skill in actor.get("inventoryStats",{}).get("skills",[]):
@@ -271,22 +281,24 @@ func record_entries(actor: Dictionary,page: int) -> Array:
 		var inv: Dictionary=actor.get("inventoryStats",{}); var player: Dictionary=actor.get("playerState",{})
 		var fallback: Array=player.get("feats",inv.get("feats",[]).map(func(entry):return int(entry.id)))
 		var primary: Array=inv.get("fields118",fallback); var bonus: Array=inv.get("fields128",player.get("bonusFeats",[]))
-		return record_feat_entries(primary,bonus)
-	return decorate_record_entries(result,"skills",1)
+		return record_feat_entries(primary,bonus,engine_text)
+	return decorate_record_entries(result,"skills",1,engine_text)
 func record_feat_definition(id: int) -> Dictionary:
 	var data:=row("feat",id); var name: Variant=cell(data,"FEAT")
 	return {} if data.is_empty() or name==null or str(name) in ["","****"] else data
-func record_feat_entries(primary: Array,bonus: Array=[]) -> Array:
+func record_feat_entries(primary: Array,bonus: Array=[],engine_text:=false) -> Array:
 	var admitted:=RecordEntries.feat_admission(primary,bonus,func(id):
 		var data:=record_feat_definition(int(id))
 		return null if data.is_empty() else number(cell(data,"SUCCESSOR"),-1))
 	record_errors=admitted.errors
 	var result: Array=[]
 	for id in admitted.ids: result.append({"id":id,"binding":{"type":4,"intParam":id}})
-	return decorate_record_entries(result,"feat",2)
-func decorate_record_entries(result: Array,table: String,page: int) -> Array:
+	return decorate_record_entries(result,"feat",2,engine_text)
+func decorate_record_entries(result: Array,table: String,page: int,engine_text:=false) -> Array:
 	for index in result.size():
-		var entry: Dictionary=result[index]; entry.entryId=index; entry.name=title(table,int(entry.id),"Name" if page==1 else "FEAT"); entry.description=description(table,int(entry.id)); entry.icon=icon(table,int(entry.id)); entry.canDrag=page==2 or int(entry.get("value",0))>0
+		var entry: Dictionary=result[index]; entry.entryId=index; entry.name=title(table,int(entry.id),"Name" if page==1 else "FEAT")
+		entry.description=record_description(table,int(entry.id),engine_text)
+		entry.icon=icon(table,int(entry.id)); entry.canDrag=page==2 or int(entry.get("value",0))>0
 	result=RecordEntries.ordered(result)
 	for index in result.size(): result[index].entryId=index
 	return result

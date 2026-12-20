@@ -2,8 +2,8 @@ extends RefCounted
 # CPanelCharSheet14088a0a0 / CCharPageChar1409b3440 and Skills1409bf0f0.
 # Programmatic bindings use active original models, not a captured screenshot.
 const Model=preload("res://systems/native_data/inventory_equipment_layout.gd")
-const LIST_RESOURCES=["pnl_chrsht_skils","ctl_chrsht_desc","ctl_chr_btnlstbx","ctl_chr_btn_skil","ctl_chr_btn_feat","scrollbar_simple","pb_scrl_up","pb_scrl_down"]
-const RESOURCES=LIST_RESOURCES+["ctl_chrsht_lstbx","pnl_chrsht_char","ctl_chrsht_lvlup","pnl_chrsht","ctl_chrsht_resiz","ctl_btn_x","ctl_chr_btn_tab1","ctl_chr_btn_tab2","ctl_chr_btn_tab3"]
+const LIST_RESOURCES=["ctl_chr_btnlstbx","ctl_chr_btn_skil","ctl_chr_btn_feat","scrollbar_simple","pb_scrl_up","pb_scrl_down"]
+const RESOURCES=LIST_RESOURCES+["pnl_chrsht_skils","ctl_chrsht_desc","ctl_chrsht_lstbx","pnl_chrsht_char","ctl_chrsht_lvlup","pnl_chrsht","ctl_chrsht_resiz","ctl_btn_x","ctl_chr_btn_tab1","ctl_chr_btn_tab2","ctl_chr_btn_tab3"]
 const CAPTION={"AurString_Font":"fnt_galahad14","AurString_AlignH":0.5,"AurString_AlignV":0.5}
 const LEFT_CAPTION={"AurString_Font":"fnt_galahad14","AurString_AlignH":0.0,"AurString_AlignV":0.5}
 static func box(model: Dictionary,first: String,last: String,offset: Vector2=Vector2.ZERO) -> Rect2:

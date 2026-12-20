@@ -236,9 +236,11 @@ struct Client {
  int (*sheet_character)(int, int, const char*, const char*);
  int (*sheet_field)(int, int, const char*, const char*, float, float, float);
  int (*sheet_details)(int, int, const char*, const uint8_t*, int);
- int (*sheet_detail_metrics)(int, int, int, float*);
- int (*sheet_detail_span)(int, int, double, float*);
- int (*sheet_detail_scroll)(int, int, double, double, const char*, const char*);
+ int (*sheet_entries)(int, int, int);
+ int (*sheet_description)(int, int, int, int, int, const uint8_t*, int);
+ int (*sheet_detail_metrics)(int, int, int, int, float*);
+ int (*sheet_detail_span)(int, int, int, double, float*);
+ int (*sheet_detail_scroll)(int, int, int, double, double, const char*, const char*);
  int (*sheet_bounds)(int, int, int, float*);
  int (*sheet_window)(int, int, int, int, int, int, int);
  int (*sheet_pick)(int, int, int, int, int*);
@@ -516,6 +518,8 @@ void bind_client() {
  bind("SheetCharacter", api.sheet_character);
  bind("SheetField", api.sheet_field);
  bind("SheetDetails", api.sheet_details);
+ bind("SheetEntries", api.sheet_entries);
+ bind("SheetDescription", api.sheet_description);
  bind("SheetDetailMetrics", api.sheet_detail_metrics);
  bind("SheetDetailSpan", api.sheet_detail_span);
  bind("SheetDetailScroll", api.sheet_detail_scroll);
@@ -1097,7 +1101,8 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarIcon,
                 ActionQueueArt, ActionQueueOpen, ActionQueueButton, ActionQueueBounds, ActionQueuePick, ActionQueueClose,
                 EffectOpen, EffectButton, EffectBounds, EffectPick, EffectClose,
-                SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
+                SheetOpen, SheetCharacter, SheetField, SheetDetails, SheetEntries, SheetDescription,
+                SheetDetailMetrics, SheetDetailSpan, SheetDetailScroll,
                 SheetBounds, SheetWindow, SheetPick, SheetClose,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
@@ -1309,9 +1314,11 @@ Method methods[] = {
  {Op::SheetCharacter, "sheet_character", "iiss", {"generation", "view", "portrait", "level_caption"}},
  {Op::SheetField, "sheet_field", "iissfff", {"generation", "view", "hook", "text", "r", "g", "b"}},
  {Op::SheetDetails, "sheet_details", "iisB", {"generation", "view", "font", "payload"}},
- {Op::SheetDetailMetrics, "sheet_detail_metrics", "iii", {"generation", "view", "requested_top"}},
- {Op::SheetDetailSpan, "sheet_detail_span", "iif", {"generation", "view", "time"}},
- {Op::SheetDetailScroll, "sheet_detail_scroll", "iiffss", {"generation", "view", "time", "offset", "up", "down"}},
+ {Op::SheetEntries, "sheet_entries", "iii", {"generation", "view", "page"}},
+ {Op::SheetDescription, "sheet_description", "iiiiiB", {"generation", "view", "page", "entry_id", "definition_id", "payload"}},
+ {Op::SheetDetailMetrics, "sheet_detail_metrics", "iiii", {"generation", "view", "page", "requested_top"}},
+ {Op::SheetDetailSpan, "sheet_detail_span", "iiif", {"generation", "view", "page", "time"}},
+ {Op::SheetDetailScroll, "sheet_detail_scroll", "iiiffss", {"generation", "view", "page", "time", "offset", "up", "down"}},
  {Op::SheetBounds, "sheet_bounds", "iii", {"generation", "view", "index"}},
  {Op::SheetWindow, "sheet_window", "iiiiiii", {"generation", "view", "x", "y", "height", "page", "pressed"}},
  {Op::SheetPick, "sheet_pick", "iiii", {"generation", "view", "x", "y"}},
@@ -2352,9 +2359,21 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
                              length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
    break;
   }
+  case Op::SheetEntries:
+   rc = client.sheet_entries(integers[0], integers[1], integers[2]);
+   break;
+  case Op::SheetDescription: {
+   Variant payload(args[5]);
+   const auto length = Variant(payload, "size", nullptr, 0).integer();
+   if (length < 0 || length > INT32_MAX) return "Invalid sheet description byte count";
+   PackedBytes storage(payload);
+   rc = client.sheet_description(integers[0], integers[1], integers[2], integers[3], integers[4],
+                                 length ? byte_at(storage.data, 0) : nullptr, static_cast<int>(length));
+   break;
+  }
   case Op::SheetDetailMetrics: {
    std::array<float, 4> value{};
-   rc = client.sheet_detail_metrics(integers[0], integers[1], integers[2], value.data());
+   rc = client.sheet_detail_metrics(integers[0], integers[1], integers[2], integers[3], value.data());
    if (!rc) {
     result.emplace(GDEXTENSION_VARIANT_TYPE_ARRAY);
     for (float n : value) result->append(Variant(static_cast<double>(n)));
@@ -2363,12 +2382,12 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   }
   case Op::SheetDetailSpan: {
    float value{};
-   rc = client.sheet_detail_span(integers[0], integers[1], numbers[2], &value);
+   rc = client.sheet_detail_span(integers[0], integers[1], integers[2], numbers[3], &value);
    if (!rc) result.emplace(static_cast<double>(value));
    break;
   }
   case Op::SheetDetailScroll:
-   rc = client.sheet_detail_scroll(integers[0], integers[1], numbers[2], numbers[3], text[0].c_str(), text[1].c_str());
+   rc = client.sheet_detail_scroll(integers[0], integers[1], integers[2], numbers[3], numbers[4], text[0].c_str(), text[1].c_str());
    break;
   case Op::SheetBounds: {
    std::array<float, 4> rect{};

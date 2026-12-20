@@ -20,6 +20,8 @@ var _buttons: Array = []
 var title: HudButton
 const Details = preload("res://tools/alloy/cx_character_details.gd")
 var details: Details
+var description: Details
+var entry_list_origin: Vector2
 
 func dialog_font_changed() -> void:
 	if details != null: _record = -1
@@ -28,6 +30,9 @@ func _release_details() -> void:
 	if details != null:
 		details.close()
 		details = null
+	if description != null:
+		description.close()
+		description = null
 
 func _init(owner_ui) -> void:
 	desktop = owner_ui
@@ -56,6 +61,7 @@ func attach(skin) -> void:
 func cancel_input() -> void:
 	_pressed = -1
 	if details != null: details.cancel_input()
+	if description != null: description.cancel_input()
 	if not is_instance_valid(desktop): return
 	if is_instance_valid(desktop.sheet): desktop.sheet.dragging = false
 	if is_instance_valid(desktop.sheet_frame): desktop.sheet_frame.resizing = false
@@ -144,6 +150,19 @@ func _statistics(skin) -> String:
 		panel.level_button.show()
 	return ""
 
+func publish_description(row: Dictionary, reset: bool) -> void:
+	if not _failure.is_empty(): return
+	var panel = desktop.sheet
+	if not current_record(panel.view_id) or panel.page not in [1, 2] or not panel.wanted: return
+	if not row.description is PackedByteArray or row.description.has(0):
+		_failure = "Invalid character record description bytes"
+		return
+	_failure = ClassDB.class_call_static(BACKEND, &"sheet_description", _generation, view,
+			panel.page, int(row.entryId), int(row.id), row.description)
+	if reset and _failure.is_empty():
+		panel.scrolls.erase(str(panel.page) + ":description")
+		if description != null: description.cancel_input()
+
 func sync(generation: int, pixel: Callable) -> String:
 	if not _failure.is_empty(): return _failure
 	if not is_instance_valid(desktop) or desktop.closed or generation != desktop.generation:
@@ -171,11 +190,18 @@ func sync(generation: int, pixel: Callable) -> String:
 		if panel.page == 0:
 			result = _statistics(skin)
 			if not result.is_empty(): return result
+		else:
+			result = ClassDB.class_call_static(BACKEND, &"sheet_entries", generation, view, panel.page)
+			if not result.is_empty(): return result
+			var list: Variant = _bounds(16)
+			if not list is Rect2: return str(list)
+			entry_list_origin = list.position
 		if not skin.layout_ready:
 			result = _layout(skin)
 			if not result.is_empty(): return result
 		else:
 			panel.render()
+		if not _failure.is_empty(): return _failure
 	if not panel.is_visible_in_tree():
 		if _pixel.is_valid(): return release(generation)
 		return ""
@@ -195,7 +221,8 @@ func sync(generation: int, pixel: Callable) -> String:
 	if panel.page == 0:
 		if details == null: details = Details.new(skin, generation, view, pick, _bounds)
 		return details.sync()
-	return ""
+	if description == null: description = Details.new(skin, generation, view, pick, _bounds)
+	return description.sync()
 
 func release(generation: int) -> String:
 	if view < 0: return ""

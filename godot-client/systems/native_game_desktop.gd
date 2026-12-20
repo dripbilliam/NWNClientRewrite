@@ -742,7 +742,9 @@ func refresh_sheet() -> void:
 	var foreign:=not sheet_context.is_empty();var identity:=str(generation)+":"+str(displayed.id)
 	if foreign:identity+=":"+str(sheet_context.actorLifetime)+":"+str(sheet_context.targetLifetime)
 	elif not _self_sheet.is_empty():identity+=":"+str(_self_sheet.actorLifetime)+":"+str(_self_sheet.nativeLifetime)
-	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {},sheet.alloy_inputs!=null);var entries:Array=rules.record_entries(displayed,sheet.page) if sheet.page>0 else []
+	var engine_text: bool=sheet.alloy_inputs!=null
+	var model:=rules.record(displayed,identity,sheet_hands(displayed) if sheet.page==0 else {},engine_text)
+	var entries:Array=rules.record_entries(displayed,sheet.page,engine_text) if sheet.page>0 else []
 	if foreign:
 		# Original nonself record hides progression. The controlled armor/mode
 		# buffer is not the NPC's current armor result; leave unproved data null.
@@ -762,7 +764,8 @@ func inspect_sheet_entry(message: Dictionary) -> void:
 	if sheet.page==2 and rules.record_feat_definition(int(row.id)).is_empty(): return
 	# Active server TLK overrides/custom tokens can arrive after the previous
 	# click. Resolve this row again without rebuilding the whole record/list.
-	sheet.receive({"kind":"sheet-description","viewId":sheet.view_id,"page":sheet.page,"entryId":id,"description":rules.description("skills" if sheet.page==1 else "feat",int(row.id))})
+	var description: Variant=rules.record_description("skills" if sheet.page==1 else "feat",int(row.id),sheet.alloy_inputs!=null)
+	sheet.receive({"kind":"sheet-description","viewId":sheet.view_id,"page":sheet.page,"entryId":id,"description":description})
 	if sheet.page==1: command({"kind":"native-panel","panel":"skill","open":true,"skillId":int(row.id)}.merged(scope))
 	else: command({"kind":"native-panel","panel":"feat","open":true,"featId":int(row.id)}.merged(scope))
 func sheet_portrait() -> String:

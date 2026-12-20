@@ -133,6 +133,12 @@ func receive(message: Dictionary) -> void:
 			if not wanted or int(message.get("viewId",-1))!=view_id or int(message.get("page",-1))!=page: return
 			var id:=int(message.get("entryId",-1))
 			if not entry_data.has(id): return
+			if alloy_inputs != null:
+				if not native_skin.alloy_header.current_record(view_id): return
+				entry_data[id].description = message.description
+				if int(selected.get(str(page), -1)) == int(entry_data[id].id):
+					native_skin.alloy_header.publish_description(entry_data[id], true)
+				return
 			entry_data[id].description=message.description.duplicate(true)
 			if int(selected.get(str(page),-1))==int(entry_data[id].id): set_description(entry_data[id].description)
 
@@ -214,7 +220,8 @@ func inspect_entry(id: int) -> void:
 	# physical skill selection, then sends GUI event3. Restoring selection while
 	# rebuilding a view must not simulate another click or trigger a server loop.
 	if not wanted or not entry_data.has(id): return
-	select_entry(id)
+	if alloy_inputs != null and not native_skin.alloy_header.current_record(view_id): return
+	select_entry(id, true)
 	request.emit({"kind":"sheet-select","viewId":view_id,"page":page,"entryId":id})
 
 func set_description(rich: Dictionary) -> void:
@@ -222,10 +229,18 @@ func set_description(rich: Dictionary) -> void:
 	displayed_description=rich.duplicate(true)
 	Text.set_text(description,rich)
 
-func select_entry(id: int) -> void:
+func select_entry(id: int, inspect := false) -> void:
 	if not wanted: return
 	if entry_data.has(id):
 		var row: Dictionary=entry_data[id]
+		if alloy_inputs != null:
+			if not native_skin.alloy_header.current_record(view_id): return
+			selected[str(page)] = int(row.id)
+			native_skin.select_entry(id)
+			# A physical selection gets fresh TLK text in inspect_sheet_entry.
+			# A restored selection already carries the current server data.
+			if not inspect: native_skin.alloy_header.publish_description(row, false)
+			return
 		var began:=Time.get_ticks_usec()
 		selected[str(page)] = int(row.id)
 		set_description(row.description)

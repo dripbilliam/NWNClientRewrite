@@ -21,35 +21,35 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
-    public static int SheetDetailMetrics(int generation, int view, int requestedTop, float* metrics4)
+    public static int SheetDetailMetrics(int generation, int view, int page, int requestedTop, float* metrics4)
     {
         try
         {
             if (metrics4 == null) throw new ArgumentNullException(nameof(metrics4));
-            SheetArea(generation, view).ScrollSheetDetails(requestedTop).CopyTo(new Span<float>(metrics4, 4));
+            SheetArea(generation, view).ScrollSheetDetails(page, requestedTop).CopyTo(new Span<float>(metrics4, 4));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int SheetDetailSpan(int generation, int view, double time, float* span)
+    public static int SheetDetailSpan(int generation, int view, int page, double time, float* span)
     {
         try
         {
             if (span == null) throw new ArgumentNullException(nameof(span));
-            *span = SheetArea(generation, view).BeginDetailScroll((float)time);
+            *span = SheetArea(generation, view).BeginDetailScroll(page, (float)time);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
     }
 
     [UnmanagedCallersOnly]
-    public static int SheetDetailScroll(int generation, int view, double time, double offset, byte* up, byte* down)
+    public static int SheetDetailScroll(int generation, int view, int page, double time, double offset, byte* up, byte* down)
     {
         try
         {
-            SheetArea(generation, view).SetDetailScroll((float)time, (float)offset, Text(up), Text(down));
+            SheetArea(generation, view).SetDetailScroll(page, (float)time, (float)offset, Text(up), Text(down));
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -66,12 +66,14 @@ internal sealed partial class LiveArea
     private TextDoc DetailDocument => TextObjects.Of(_detailText) ??
         throw new InvalidOperationException("Missing CX character details document.");
 
-    private void RequireDetails(bool visible)
+    private void RequireDetails(int page, bool visible)
     {
-        if (!_sheetPlaced || _sheetPage != 0 || visible && _detailHeight == 0 ||
-            !SceneDb.Objects.Valid(_detailList) || SceneDb.ObjScene[_detailList.Index] != _sheetScene ||
-            SceneDb.ObjAttachTo[_detailList.Index] != _sheetCharacter ||
-            SceneDb.ObjAttachPart[_detailList.Index] != SheetPart(_sheetCharacter, "list") ||
+        if (page != 0) RequireSheetEntries(page);
+        DbId parent = page == 0 ? _sheetCharacter : _sheetEntries;
+        if (!_sheetPlaced || _sheetPage != page || visible && _detailHeight == 0 ||
+            !SceneDb.Objects.Valid(parent) || !SceneDb.Objects.Valid(_detailList) ||
+            SceneDb.ObjScene[_detailList.Index] != _sheetScene || SceneDb.ObjAttachTo[_detailList.Index] != parent ||
+            SceneDb.ObjAttachPart[_detailList.Index] != SheetPart(parent, page == 0 ? "list" : "description") ||
             !SceneDb.Scenes.Valid(_detailScene) || !SceneDb.Cameras.Valid(_detailCamera) ||
             SceneDb.CamScene[_detailCamera.Index] != _detailScene || !SceneDb.Objects.Valid(_detailText) ||
             SceneDb.ObjScene[_detailText.Index] != _detailScene || SceneDb.ObjAttachTo[_detailText.Index] != _detailList ||
@@ -85,12 +87,17 @@ internal sealed partial class LiveArea
             !_detailList.IsNull || font is not (TextFonts.Default or TextFonts.DialogLarge) ||
             payload.IsEmpty || payload.Contains((byte)0))
             throw new InvalidDataException("Invalid or duplicate character details.");
+        AddSheetDocument(_sheetCharacter, "list", "ctl_chrsht_lstbx", font, payload);
+    }
+
+    private void AddSheetDocument(DbId parent, string hook, string model, string font, ReadOnlySpan<byte> payload)
+    {
         try
         {
-            _detailList = PartyControl("ctl_chrsht_lstbx", _sheetScene, _sheetCharacter, "list");
+            _detailList = PartyControl(model, _sheetScene, parent, hook);
             // The original list box supplies its corners and the rail hooks.
             // A separate GUI view clips the outer lines during pixel scrolling.
-            (_detailScene, _detailCamera) = MapScene("ctl_chrsht_lstbx");
+            (_detailScene, _detailCamera) = MapScene(model);
             _detailText = TextObjects.Create(_detailScene, -1);
             if (_detailText.IsNull || TextSlots.SetFont(_detailText, font) < 0)
                 throw new InvalidDataException($"Missing CX character details font {font}.");
@@ -99,16 +106,26 @@ internal sealed partial class LiveArea
             TextSlots.SetAlignmentVertical(_detailText, 0);
             TextSlots.SetColorDefault(_detailText, 1, 1, 1, 1);
             TextSlots.SetTextWrapping(_detailText, true);
-            // Inline colour tokens contain raw RGB bytes in the game code page.
-            TextSlots.SetText(_detailText, payload);
-            TextDoc doc = DetailDocument;
-            if (!EditSelect.Joined(doc).SequenceEqual(payload))
-                throw new InvalidDataException("Incomplete CX character details text.");
-            for (int i = 0; i < doc.LineCount; i++)
-                TextSlots.SetLinePixelHeight(_detailText, i, DetailLinePixels);
-            TextSlots.RefreshDisplay(_detailText);
+            SetSheetDocument(payload);
         }
         catch { ReleaseSheetDetails(); throw; }
+    }
+
+    private void SetSheetDocument(ReadOnlySpan<byte> payload)
+    {
+        // Inline colour tokens contain raw RGB bytes in the game code page.
+        TextSlots.SetText(_detailText, payload);
+        TextDoc doc = DetailDocument;
+        if (!EditSelect.Joined(doc).SequenceEqual(payload))
+            throw new InvalidDataException("Incomplete CX character sheet text.");
+        // The statistics list specifies an item height. Skill and feat help
+        // use the original caption font's own metrics and wrapping.
+        if (_sheetEntries.IsNull)
+            for (int i = 0; i < doc.LineCount; i++)
+                TextSlots.SetLinePixelHeight(_detailText, i, DetailLinePixels);
+        TextSlots.RefreshDisplay(_detailText);
+        TextSlots.ScrollToPixel(_detailText, 0);
+        TextObjects.ShowAsManyLines(doc);
     }
 
     private void AttachDetailCorners()
@@ -124,7 +141,9 @@ internal sealed partial class LiveArea
         const float unit = TextObjects.UnitPerPixel;
         Vector3 top = PanelHook(_detailList, "text0"), rail = PanelHook(_detailList, "scrollmin");
         int h = height + (int)MathF.Round(top.Y / unit) - DetailFooterInset;
-        if (h <= (int)MathF.Round((top.Y - rail.Y) / unit) + DetailScrollInset)
+        if (!_sheetEntries.IsNull) h = Math.Min(h, _descriptionHeight);
+        int inset = _sheetEntries.IsNull ? DetailScrollInset : _descriptionInset;
+        if (h <= (int)MathF.Round((top.Y - rail.Y) / unit) + inset)
         {
             _detailHeight = 0;
             ReleaseDetailScroll();
@@ -132,10 +151,13 @@ internal sealed partial class LiveArea
         }
         if (h != _detailHeight)
         {
-            float bottom = top.Y - h * unit;
-            SetSheetHookY(_detailList, "text1", bottom);
-            SetSheetHookY(_detailList, "scrollmax", bottom + DetailScrollInset * unit);
-            AttachDetailCorners();
+            if (_sheetEntries.IsNull || h != (int)MathF.Round(DetailDocument.MaxHeight / unit))
+            {
+                float bottom = top.Y - h * unit;
+                SetSheetHookY(_detailList, "text1", bottom);
+                SetSheetHookY(_detailList, "scrollmax", bottom + inset * unit);
+                AttachDetailCorners();
+            }
             HitFeed.Fold();
             _detailHeight = h;
         }
@@ -156,9 +178,9 @@ internal sealed partial class LiveArea
         return new(doc.TotalHeight / unit, top / unit, DetailLinePixels, _detailHeight);
     }
 
-    internal Vector4 ScrollSheetDetails(int requestedTop)
+    internal Vector4 ScrollSheetDetails(int page, int requestedTop)
     {
-        RequireDetails(false);
+        RequireDetails(page, false);
         if (requestedTop < 0) throw new ArgumentOutOfRangeException(nameof(requestedTop));
         TextDoc doc = DetailDocument;
         int end = Math.Max(0, (int)MathF.Round(doc.TotalHeight / TextObjects.UnitPerPixel) - _detailHeight);
@@ -169,7 +191,7 @@ internal sealed partial class LiveArea
 
     internal Vector4 DetailBounds(int index)
     {
-        RequireDetails(true);
+        RequireDetails(_sheetPage, true);
         HitFeed.Sync();
         (Vector3 lo, Vector3 hi) = index switch
         {
@@ -192,9 +214,9 @@ internal sealed partial class LiveArea
         static (Vector3, Vector3) Bounds(DbId id) => (SceneDb.HitObjBMin[id.Index], SceneDb.HitObjBMax[id.Index]);
     }
 
-    internal float BeginDetailScroll(float time)
+    internal float BeginDetailScroll(int page, float time)
     {
-        RequireDetails(true);
+        RequireDetails(page, true);
         if (!float.IsFinite(time) || time < 0) throw new InvalidDataException("Invalid character details rail size.");
         try
         {
@@ -211,9 +233,9 @@ internal sealed partial class LiveArea
         catch { ReleaseDetailScroll(); throw; }
     }
 
-    internal void SetDetailScroll(float time, float offset, string up, string down)
+    internal void SetDetailScroll(int page, float time, float offset, string up, string down)
     {
-        RequireDetails(true);
+        RequireDetails(page, true);
         if (!SceneDb.Objects.Valid(_detailBar) || !SceneDb.Objects.Valid(_detailUp) ||
             !SceneDb.Objects.Valid(_detailDown) || !float.IsFinite(offset) || offset < 0 || offset > DetailBounds(15).W ||
             up is not ("up" or "down") || down is not ("up" or "down"))

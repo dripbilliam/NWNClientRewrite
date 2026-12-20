@@ -88,7 +88,7 @@ internal sealed partial class LiveArea
 
     internal void AddSheetCharacter(string portrait, string levelCaption)
     {
-        if (_sheetPlaced || !_sheetCharacter.IsNull || portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
+        if (_sheetPlaced || !_sheetEntries.IsNull || !_sheetCharacter.IsNull || portrait.Length > 16 || !System.Text.Ascii.IsValid(portrait) ||
             portrait.Length > 0 && string.IsNullOrWhiteSpace(portrait))
             throw new InvalidDataException("Invalid or duplicate character statistics page.");
         try
@@ -199,7 +199,6 @@ internal sealed partial class LiveArea
 
     private void ReleaseStatistics()
     {
-        ReleaseSheetDetails();
         foreach (DbId label in _sheetFields.Values) TextObjects.Destroy(label);
         _sheetFields.Clear();
         if (SceneDb.Objects.Valid(_sheetLevelCaption)) TextObjects.Destroy(_sheetLevelCaption);

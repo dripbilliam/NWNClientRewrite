@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Isolated SelfActions invocation. Exercise the shell and statistics page.
+# Isolated SelfActions invocation. Exercise the shell and all three pages.
 const Presenter = preload("res://tools/alloy/live_world.gd")
 const Pointer = preload("res://tools/alloy/party_tooltip_check.gd")
 const RecordValues = preload("res://systems/native_data/character_record_values.gd")
@@ -20,7 +20,8 @@ static func observe(desktop, visit: Dictionary) -> void:
 		watch.existing.append(str(image.get_instance_id()) if image != null else "")
 		var event := func(key: String):
 			if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") \
-					or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:"):
+					or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:") \
+					or key.begins_with("gui:pnl_chrsht_skils:") or key.begins_with("gui:ctl_chrsht_desc:"):
 				watch.requests.append(key)
 		art.binding_requested.connect(event)
 		art.set_meta(&"sheet_check_watch", event)
@@ -30,6 +31,11 @@ static func _godot_clear(desktop, portrait: String) -> String:
 	var frame = desktop.sheet_frame
 	var sheet = desktop.sheet
 	var level: Button = sheet.level_button
+	if not frame.prewarmed_page_keys.is_empty() or not frame.image_requests.is_empty() \
+			or sheet.description != null or not sheet.displayed_description.is_empty() \
+			or sheet.active_scrolls.has("description") or frame.resizable_scrolls.has("description") \
+			or not sheet.find_children("*", "RichTextLabel", true, false).is_empty():
+		return "Godot prepared a sheet background, description or text scroll"
 	if frame.detail_fonts != null or sheet.active_scrolls.has("details") or frame.resizable_scrolls.has("details"):
 		return "The old Godot character detail font or scroll container is still active"
 	if not frame.icon_warm_targets.is_empty() or level.visible or not level.text.is_empty() or level.icon != null \
@@ -60,7 +66,8 @@ static func _godot_clear(desktop, portrait: String) -> String:
 		keys.append_array(art.binding_resources.values())
 	for key in keys:
 		if key == portrait or key.begins_with("gui_chrsht_") or key.begins_with("gui:pnl_chrsht_char:") \
-				or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:"):
+				or key.begins_with("gui:ctl_chrsht_lvlup:") or key.begins_with("gui:ctl_chrsht_lstbx:") \
+				or key.begins_with("gui:pnl_chrsht_skils:") or key.begins_with("gui:ctl_chrsht_desc:"):
 			return "Godot prepared character sheet art " + key
 	return ""
 
@@ -91,9 +98,146 @@ static func _details(desktop, body: Dictionary) -> String:
 		return "Invalid CX character detail rail " + str(rail)
 	return ""
 
-static func _reject_scroll(generation: int, view: int) -> bool:
-	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_detail_metrics", generation, view, 0)
+static func _reject_scroll(generation: int, view: int, page: int = 0) -> bool:
+	var result: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_detail_metrics", generation, view, page, 0)
 	return result is String and not result.is_empty()
+
+static func _list_controls(desktop, current: Dictionary) -> String:
+	var panel = desktop.sheet
+	var frame = desktop.sheet_frame
+	var owner = frame.alloy_header.description
+	var entries: Variant = current.entries
+	if not entries is Dictionary or entries.model != "pnl_chrsht_skils" or entries.page == 0 \
+			or entries.parent != current.panel or entries.kind != current.page:
+		return "Missing CX Skills/Feats page " + str(entries)
+	var doc: Variant = entries.description
+	if not doc is Dictionary or doc.model != "ctl_chrsht_desc" or doc.list == 0 or doc.parent != entries.page \
+			or doc.text == 0 or doc.scene == 0 or doc.camera == 0 or doc.viewport <= 0 or not doc.scrollbar is Dictionary:
+		return "Missing CX character description " + str(doc)
+	if owner == null or not owner.body.is_visible_in_tree() or not owner.bar.is_visible_in_tree() \
+			or not owner.bar.alloy_input or not owner.bar.alloy_bounds_ready or owner.bar.range_control.visible \
+			or owner.bar.rail != null or owner.bar.thumb != null or owner.bar.scroll != null:
+		return "Missing native description input or duplicate Godot scrollbar"
+	# Only the lower acquired row list still runs the original Godot controls.
+	if panel.active_scrolls.size() != 1 or not panel.active_scrolls.has("entries") or frame.bars.size() != 1 \
+			or frame.bars[0].scroll != panel.active_scrolls.entries:
+		return "Unexpected description or row list ownership"
+	for row in panel.entry_data.values():
+		if not row.description is PackedByteArray: return "Old rich description prepared for a record row"
+	return ""
+
+# Only physical clicks on fully visible, currently disclosed rows. Choose a
+# long installed description to exercise scrolling without changing the data.
+static func _select_row(desktop, window: Window, current: Dictionary, button: Callable) -> Variant:
+	var panel = desktop.sheet
+	var list: ScrollContainer = panel.active_scrolls.entries
+	var chosen: Dictionary = {}
+	var target
+	var point := Vector2.ZERO
+	var longest := 0
+	for row in panel.entry_data.values():
+		var control = panel.entry_nodes.get(row.entryId)
+		if not is_instance_valid(control) or not control.is_visible_in_tree() or control.disabled \
+				or control.is_queued_for_deletion() or not control.current(): continue
+		var local: Transform2D = list.get_global_transform_with_canvas().affine_inverse() * control.get_global_transform_with_canvas()
+		var rect: Rect2 = local * Rect2(Vector2.ZERO, control.size)
+		if rect.position.y < 0 or rect.end.y > list.size.y or not Rect2(Vector2.ZERO, list.size).has_point(rect.get_center()): continue
+		if row.description.size() <= longest: continue
+		# The viewport's hovered Control cannot see CX windows. Keep CX's
+		# own coverage decision and click an exposed part of a real row.
+		for fraction in [0.5, 0.1, 0.9]:
+			var at: Vector2 = control.get_global_transform_with_canvas() * (control.size * Vector2(fraction, 0.5))
+			var ui = desktop.owner_ui
+			if ui.chat.blocks_pointer(at) or (is_instance_valid(ui.nui) and ui.nui.blocks_pointer(at)) \
+					or (is_instance_valid(desktop.alloy_spells) and desktop.alloy_spells.blocks_pointer(at)): continue
+			chosen = row
+			longest = row.description.size()
+			target = control
+			point = at
+			break
+	if chosen.is_empty(): return "No visible disclosed row with a description on page " + str(panel.page)
+	var view: int = panel.view_id
+	Pointer._move(window, point)
+	if window.gui_get_hovered_control() != target or not target.current() or target.entry_id != chosen.entryId \
+			or target != panel.entry_nodes.get(chosen.entryId) or not desktop.blocks_pointer(point) \
+			or desktop.sheet_frame.alloy_view != current.view or panel.page != current.page or view != panel.view_id \
+			or not desktop.sheet_frame.alloy_header.current_record(view):
+		return "The selected record row was replaced, clipped or covered"
+	var commands: Array[Dictionary] = []
+	var observe := func(message: Dictionary):
+		if message.get("kind") == "native-panel": commands.append(message.duplicate())
+	desktop.request.connect(observe)
+	button.call(window, point, true)
+	button.call(window, point, false)
+	desktop.request.disconnect(observe)
+	var kind := "skill" if current.page == 1 else "feat"
+	if commands.size() != 1 or commands[0].panel != kind or commands[0].get(kind + "Id") != chosen.id \
+			or commands[0].targetId != desktop.actor_id or commands[0].actorId != desktop.actor_id \
+			or commands[0].open != true or panel.selected.get(str(int(current.page))) != chosen.id:
+		return "Wrong character row action " + str(commands)
+	return chosen
+
+static func _entry_trial(check, world, visit: Dictionary, desktop, proof: Dictionary, button: Callable, current: Dictionary) -> String:
+	var window: Window = check.session.root
+	var page := int(current.page)
+	var source: Dictionary = current.entries
+	var initial: Dictionary = source.description
+	if source.entry != -1 or source.definition != -1 or initial.inputBytes != 0 or initial.payload != "":
+		return "Native description retained a previous selection"
+	var row: Variant = _select_row(desktop, window, current, button)
+	if row is String: return row
+	var selected: Variant = await _present(check, world, visit, desktop, page, proof.height, current)
+	if selected is String: return selected
+	var entry: Dictionary = selected.entries
+	var doc: Dictionary = entry.description
+	var table := "skills" if page == 1 else "feat"
+	var bytes: PackedByteArray = desktop.rules.record_description(table, int(row.id), true)
+	if entry.entry != row.entryId or entry.definition != row.id or desktop.sheet.entry_data.get(row.entryId, {}).get("description") != bytes \
+			or bytes.is_empty() or doc.inputBytes != bytes.size() or Marshalls.base64_to_raw(doc.payload) != bytes \
+			or doc.vertices <= 0 or doc.visibleLines <= 0 or not is_zero_approx(doc.top) \
+			or selected.view != current.view or entry.page != source.page or doc.text != initial.text or doc.list != initial.list:
+		return "CX selection %d view %s -> %s, page %s -> %s, document %s -> %s, bytes %d/%d, vertices %d, presents %s -> %s" % [
+				row.id, current.view, selected.view, source.page, entry.page, initial.text, doc.text,
+				doc.inputBytes, bytes.size(), doc.vertices, current.presents, selected.presents]
+	var witness := {"view":current.view, "kind":page, "model":entry.model, "page":entry.page, "parent":entry.parent,
+			"initial":initial, "entry":entry.entry, "definition":entry.definition, "description":doc, "stale":false, "scroll":[]}
+	proof.entries.append(witness)
+	var point: Variant = _point(window, desktop, visit.epoch, 9)
+	if point is String: return point
+	witness.hit = 9
+	var limit := float(doc.total) - float(doc.viewport)
+	var previous: Dictionary = selected
+	var directions: Array = [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP] if limit >= 1.0 else []
+	for direction in directions:
+		_wheel(window, point, direction)
+		var scrolled: Variant = await _present(check, world, visit, desktop, page, proof.height, previous)
+		if scrolled is String: return scrolled
+		previous = scrolled
+		var next: Dictionary = scrolled.entries.description
+		var expected := minf(limit, doc.step * 3.0) if direction == MOUSE_BUTTON_WHEEL_DOWN else 0.0
+		if scrolled.view != current.view or scrolled.entries.entry != row.entryId or next.text != doc.text \
+				or next.vertices <= 0 or next.payload != doc.payload or absf(next.top - expected) > 0.6:
+			return "CX description scroll did not track its own text " + str(next)
+		witness.scroll.append({"text":next.text, "top":next.top, "vertices":next.vertices})
+	# Refresh from the actual disclosure. Restoring the selection is not a click.
+	desktop.refresh_sheet()
+	var refreshed: Variant = await _present(check, world, visit, desktop, page, proof.height)
+	if refreshed is String: return refreshed
+	var restored: Dictionary = refreshed.entries
+	if refreshed.view <= current.view or restored.page == entry.page or restored.description.text == doc.text \
+			or restored.description.payload != doc.payload or restored.description.vertices <= 0 \
+			or restored.entry != row.entryId or restored.definition != row.id \
+			or not _reject_description(visit.epoch, witness, current.view):
+		return "Refreshing the disclosed record failed to restore the selected description"
+	witness.restored = {"view":refreshed.view, "page":restored.page, "description":restored.description,
+			"entry":restored.entry, "definition":restored.definition, "stale":true}
+	return ""
+
+static func _reject_description(generation: int, prior: Dictionary, view: int) -> bool:
+	var bytes := Marshalls.base64_to_raw(prior.description.payload)
+	var issue: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_description", generation,
+			view, int(prior.kind), int(prior.entry), int(prior.definition), bytes)
+	return issue is String and not issue.is_empty() and _reject_scroll(generation, view, int(prior.kind))
 
 static func _statistics(desktop, current: Dictionary) -> String:
 	var sheet = desktop.sheet
@@ -102,11 +246,13 @@ static func _statistics(desktop, current: Dictionary) -> String:
 	var portrait: String = desktop.art.portrait_resource(desktop.sheet_portrait())
 	var issue := _godot_clear(desktop, portrait)
 	if not issue.is_empty(): return issue
-	if not current.has("statistics"): return "Missing CX statistics observer"
+	if not current.has("statistics") or not current.has("entries"): return "Missing CX character page observer"
 	var body: Variant = current.statistics
 	if current.page != 0:
 		if frame.alloy_header.details != null: return "Character detail input survived a page switch"
-		return "" if body == null else "CX retained character statistics on a list page"
+		return _list_controls(desktop, current) if body == null else "CX retained character statistics on a list page"
+	if current.entries != null or frame.alloy_header.description != null:
+		return "A retired Skills/Feats page survived on Character"
 	if not body is Dictionary or body.page == 0 or body.parent != current.panel or body.model != "pnl_chrsht_char" \
 			or portrait.is_empty() or body.portrait != portrait or body.portraitPart < 0 or body.portraitRecipe < 0 \
 			or sheet.state.canLevelUp or body.level != null or body.icons.size() != 6 or body.fields.size() != 25:
@@ -155,7 +301,7 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 		return "The generic Godot character record widgets are still installed"
 	if current.buttons.size() != BUTTONS.size() or sheet.tabs.size() != 3:
 		return "Incomplete character sheet controls"
-	for resource in BUTTONS + ["pnl_chrsht", "pnl_chrsht_char", "ctl_chrsht_lvlup", "ctl_chrsht_lstbx"]:
+	for resource in BUTTONS + ["pnl_chrsht", "pnl_chrsht_char", "ctl_chrsht_lvlup", "ctl_chrsht_lstbx", "pnl_chrsht_skils", "ctl_chrsht_desc"]:
 		if frame.models.has(resource) or frame.definition.get("models", {}).has(resource) or resource in frame.jobs.values():
 			return "Godot prepared the CX sheet model " + resource
 	var controls: Array = [sheet.close_button] + sheet.tabs + [frame.footer]
@@ -177,7 +323,7 @@ static func _shell(desktop, current: Dictionary, page: int) -> String:
 			return "Godot still owns artwork for " + node.model
 	return _statistics(desktop, current)
 
-static func _present(check, world, visit: Dictionary, desktop, page: int, height: int = -1) -> Variant:
+static func _present(check, world, visit: Dictionary, desktop, page: int, height: int = -1, after: Dictionary = {}) -> Variant:
 	var uploads := 0
 	while check.is_processing() and not check.session.closing:
 		await RenderingServer.frame_post_draw
@@ -190,6 +336,9 @@ static func _present(check, world, visit: Dictionary, desktop, page: int, height
 		if not frame.layout_ready or not desktop.sheet.is_visible_in_tree() or not current is Dictionary \
 				or current.presents <= 0 or current.page != page or desktop.sheet.page != page \
 				or (height > 0 and current.height != height): continue
+		# The selected bytes change in the input callback. Only a subsequent
+		# CX presentation can attest to that document's glyphs and scroll.
+		if not after.is_empty() and current.view == after.view and current.presents <= after.presents: continue
 		if current.owner != world.controlled_id or current.subject != world.controlled_id:
 			return "Character sheet belongs to a foreign subject"
 		if not frame.alloy_header.current_record(desktop.sheet.view_id): continue
@@ -217,7 +366,8 @@ static func _point(window: Window, desktop, generation: int, index: int) -> Vari
 		return "CX sheet missed control %d, got %s" % [index, str(hit)]
 	Pointer._move(window, point)
 	if index in [9, 13, 14]:
-		var details = desktop.sheet_frame.alloy_header.details
+		var header = desktop.sheet_frame.alloy_header
+		var details = header.details if sheet.page == 0 else header.description
 		var target: Control = details.body if index == 9 else (details.bar.up if index == 13 else details.bar.down)
 		if window.gui_get_hovered_control() != target or (target is BaseButton and target.disabled):
 			return "Viewport did not reach CX character details control " + str(index)
@@ -362,12 +512,19 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 	var proof := {"owner":world.controlled_id, "subject":world.controlled_id, "pages":[], "views":[],
 			"presents":[], "picks":[], "superseded":0, "closed":false, "stale":false, "detached":false}
 	proof.statistics = []
+	proof.entries = []
 	proof.details = {"samples":[], "hits":[], "stalePage":false, "staleClose":false, "detached":false}
 	proof.coverage = []
 	visit.characterSheet = proof
 	for page in [0, 1, 2, 0]:
 		var current: Variant = await _present(check, world, visit, desktop, page)
 		if current is String: return current
+		if page in [1, 2]:
+			for attempt in 300:
+				if not desktop.sheet.entry_data.is_empty(): break
+				current = await _present(check, world, visit, desktop, page)
+				if current is String: return current
+			if desktop.sheet.entry_data.is_empty(): return "No disclosed entries on sheet page " + str(page)
 		# The panel opens before DensePerf discloses the combat report.
 		# Start the gesture sequence on the complete document. Never combine
 		# samples across a server replacement or inject rows into the sheet.
@@ -384,10 +541,17 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 		proof.pages.append(current.page)
 		proof.views.append(current.view)
 		proof.presents.append(current.presents)
+		if not proof.entries.is_empty():
+			var prior: Dictionary = proof.entries.back()
+			if not _reject_description(visit.epoch, prior, int(prior.restored.view)) or not _reject_scroll(visit.epoch, int(current.view), int(prior.kind)):
+				return "A switched character tab accepted a previous description"
+			prior.stale = true
 		if page in [1, 2]:
 			if not _reject_scroll(visit.epoch, int(current.view)) or not _reject_scroll(visit.epoch, int(proof.details.samples.back().view)):
 				return "A list page retained the old character detail text or accepted its scroll request"
 			if page == 2: proof.details.stalePage = true
+			var selection := await _entry_trial(check, world, visit, desktop, proof, button, current)
+			if not selection.is_empty(): return selection
 		if page == 0:
 			var model: Dictionary = desktop.sheet.state.model
 			if not proof.statistics.is_empty() and current.statistics.page == proof.statistics[0].page:
@@ -432,6 +596,12 @@ static func run(check, world, visit: Dictionary, button: Callable) -> String:
 				or session._alloy_renderer.stats().characterSheet != null:
 			return "CX character sheet retained a client or native owner after close"
 		proof.closed = true
+		if desktop.sheet_frame.alloy_header.description != null or not proof.entries.any(func(row): return not row.scroll.is_empty()):
+			return "Character descriptions remained active or no installed description scrolled"
+		for prior in proof.entries:
+			if not _reject_description(visit.epoch, prior, int(prior.restored.view)):
+				return "Closed sheet accepted a stale description"
+			prior.staleClose = true
 		var stale: Variant = ClassDB.class_call_static(&"NwnAlloy", &"sheet_pick", visit.epoch, view, pixel.x, pixel.y)
 		if not stale is String or stale.is_empty(): return "Retired character sheet accepted a pick"
 		proof.stale = true

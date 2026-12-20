@@ -175,9 +175,10 @@ func image(name: String,parent: Control,rect: Rect2,layer: String="",region: Rec
 			target.tree_exiting.connect(func():if is_instance_valid(frame) and is_instance_valid(frame.art) and frame.art.loaded.is_connected(callback): frame.art.loaded.disconnect(callback),CONNECT_ONE_SHOT)
 	return target
 func activate() -> void:
-	for name in ["pnl_chrsht_skils"] if alloy_header!=null else ["pnl_chrsht_char","pnl_chrsht_skils"]:
-		prewarmed_page_keys.append(frame.art.request_model(name,"",{},0,"gui_boxes_ingame",[],Rect2(0,0,definition.size.x,background_height)))
-	if alloy_header==null: prewarmed_page_keys.append(frame.art.request_model("pnl_chrsht_char","",{},0,"gui_shield",[],Rect2(3,211,32,32)))
+	if alloy_header==null:
+		for name in ["pnl_chrsht_char","pnl_chrsht_skils"]:
+			prewarmed_page_keys.append(frame.art.request_model(name,"",{},0,"gui_boxes_ingame",[],Rect2(0,0,definition.size.x,background_height)))
+		prewarmed_page_keys.append(frame.art.request_model("pnl_chrsht_char","",{},0,"gui_shield",[],Rect2(3,211,32,32)))
 	layout_ready=true
 	if alloy_header==null: panel.window_column.hide(); panel.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
 	panel.custom_minimum_size=definition.size; panel.size=definition.size
@@ -249,13 +250,15 @@ func render() -> void:
 	if alloy_header==null:
 		panel.notice.hide()
 		for index in 3: panel.tabs[index].disabled=false; panel.tabs[index].set_pressed_no_signal(index==panel.page)
-	if alloy_header!=null and panel.page==0: return
+	if alloy_header!=null:
+		if panel.page!=0: entries()
+		return
 	var background: String="pnl_chrsht_char" if panel.page==0 else "pnl_chrsht_skils"
 	var page_bounds := Rect2(0,0,definition.size.x,background_height)
 	frame.brighten_dividers(image(background,page_root,page_bounds,"gui_boxes_ingame",page_bounds), true)
 	if panel.page==0: statistics()
 	else: entries()
-	if alloy_header==null: panel.level_button.visible=panel.page==0 and panel.wanted and bool(panel.state.get("canLevelUp",false))
+	panel.level_button.visible=panel.page==0 and panel.wanted and bool(panel.state.get("canLevelUp",false))
 func statistics() -> void:
 	var model: Dictionary=panel.state.model; var layout: Dictionary=definition.models.pnl_chrsht_char
 	picture("portrait",Rect2(1,0,128,200),page_root)
@@ -306,15 +309,20 @@ func details_list(model: Dictionary,origin: Vector2) -> void:
 		spans.append_array(row.get("parts",[{"text":panel.value(row.get("value"))}]))
 	Text.set_text(text,{"spans":spans})
 func entries() -> void:
-	var layout: Dictionary=definition.models.pnl_chrsht_skils
-	var description:=scroll("description","ctl_chrsht_desc",page_root,layout.hooks.description,"fnt_galahad14")
-	panel.description=Text.label({},description.size.x); description.add_child(panel.description); panel.description.custom_minimum_size.x=description.size.x; panel.description.size_flags_horizontal=Control.SIZE_EXPAND_FILL; frame.font_style(panel.description,Plan.CAPTION)
+	var list_origin: Vector2
+	if alloy_header!=null:
+		list_origin=alloy_header.entry_list_origin
+	else:
+		var layout: Dictionary=definition.models.pnl_chrsht_skils
+		list_origin=layout.hooks.list
+		var description:=scroll("description","ctl_chrsht_desc",page_root,layout.hooks.description,"fnt_galahad14")
+		panel.description=Text.label({},description.size.x); description.add_child(panel.description); panel.description.custom_minimum_size.x=description.size.x; panel.description.size_flags_horizontal=Control.SIZE_EXPAND_FILL; frame.font_style(panel.description,Plan.CAPTION)
 	# List item positions are supplied by the original list and linked icon model.
 	var list_model: Dictionary=definition.models.ctl_chr_btnlstbx
 	var viewport_rect:=Plan.box(list_model,"top","bottom")
-	var list: ScrollContainer=panel.scroll_box("entries",Vector2.ZERO); page_root.add_child(list); list.position=layout.hooks.list+viewport_rect.position; list.size=Vector2(viewport_rect.size.x,maxf(1,page_root.size.y-layout.hooks.list.y-PAGE_FOOTER_INSET)); list.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	var list: ScrollContainer=panel.scroll_box("entries",Vector2.ZERO); page_root.add_child(list); list.position=list_origin+viewport_rect.position; list.size=Vector2(viewport_rect.size.x,maxf(1,page_root.size.y-list_origin.y-PAGE_FOOTER_INSET)); list.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	var resource: String="ctl_chr_btn_skil" if panel.page==1 else "ctl_chr_btn_feat"; var row_model: Dictionary=definition.models[resource]
-	var bar:=Bar.new(); page_root.add_child(bar); var bar_model: Dictionary=list_model.duplicate(true); bar_model.hooks.bottom.y=list.size.y; bar_model.hooks.scrollmax.y=list.size.y-14; var bar_entry:={"offset":layout.hooks.list,"model":bar_model,"caption":{}}; bar.configure(frame,models,bar_entry,list,row_model.hooks.next.y); bars.append(bar)
+	var bar:=Bar.new(); page_root.add_child(bar); var bar_model: Dictionary=list_model.duplicate(true); bar_model.hooks.bottom.y=list.size.y; bar_model.hooks.scrollmax.y=list.size.y-14; var bar_entry:={"offset":list_origin,"model":bar_model,"caption":{}}; bar.configure(frame,models,bar_entry,list,row_model.hooks.next.y); bars.append(bar)
 	resizable_scrolls.entries={"scroll":list,"bar":bar,"entry":bar_entry,"bottom":"bottom"}
 	var rows:=Control.new(); list.add_child(rows); var origin: Vector2=list_model.hooks.listitem; var group:=ButtonGroup.new()
 	rows.custom_minimum_size=Vector2(list.size.x,maxf(0,origin.y+row_model.bounds.position.y+panel.state.get("entries",[]).size()*row_model.hooks.next.y))
