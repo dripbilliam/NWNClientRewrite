@@ -145,6 +145,10 @@ func _sequence() -> void:
 	if not _check(not _interrupt and _cues.count("snd_footstep") == 2
 			and rigs._alloy_animation(0, "walk")[0] == -1.0
 			and rigs._alloy_animation(0, "pausetrd")[0] > 0.0, "reentrant queue " + str([_raw, _cues])): return
+	rigs._stop_model_playback(rigs.entities[WIZARD_ID].models[0])
+	var cleared: Variant = ClassDB.class_call_static(BACKEND, &"actor_runs", GENERATION, WIZARD_ID, 0)
+	if not _check(cleared is Array and cleared.is_empty() and rigs.alloy_error.is_empty(),
+			"explicit stop left CX runs " + str(cleared)): return
 	if not _ok(rigs.unbind_alloy_models(GENERATION, WIZARD_ID)): return
 	if not _ok(rigs.alloy_error): return
 	var unbound := _stats()

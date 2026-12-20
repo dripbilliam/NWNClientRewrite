@@ -88,6 +88,7 @@ func _sequence() -> void:
 		if _check(id == WIZARD_ID, "wrong gameplay owner"): _cues.append(name.to_lower()))
 	if not _sync(true, 0.0) or not _refused(GENERATION - 1, 0) or not _refused(GENERATION, models.size()): return
 	var serial: int = rigs._binding_serial
+	var old_play: Callable = models[0].play_animation
 	rigs.set_playback(WIZARD_ID, 2, 1.0, true, false, -1, 0.0, true)
 	for tick in 10:
 		if not _sync(true, DT): return
@@ -121,6 +122,9 @@ func _sequence() -> void:
 			and _stats().actorEventDeliveries == delivered, "undisclosed cues " + str(_cues)): return
 	var count := _raw.size()
 	if not _check(_actor.set_renderer_disclosure_opacity(1.0), "redisclose") or not _sync(true, DT): return
+	# The same gameplay rig owns a new CX binding. A valid clip through the
+	# previous binding must fail before touching either run or firing a cue.
+	if not _check(old_play.call("pause1", 1.0, 66, 0.0) == false, "withdrawn playback reached a new actor"): return
 	var admitted := _snapshot(true, 12)
 	if _failed: return
 	# SealActor runs CX's zero-delta pose. The native garment follows its
