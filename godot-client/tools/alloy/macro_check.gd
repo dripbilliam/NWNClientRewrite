@@ -1,5 +1,6 @@
 extends RefCounted
-## Local Wizard only. Never confirm the command page or activate a shortcut.
+## Local Wizard only. No activation. The separate save trial uses one empty
+## slot and verifies both server exports without persisting an exported BIC.
 const Visit = preload("res://tools/alloy/party_member_check.gd")
 
 const Keys = preload("res://tools/alloy/chat_check.gd")
@@ -14,6 +15,10 @@ var popup
 var root: Window
 var original: Array
 var evidence: Dictionary
+var expected: Array
+var pending_type := -1
+const SAVE_SLOT := 12
+const SAVED := {"type":18, "commandLabel":"macro", "commandLine":"##macrocheck"}
 var sends := []
 var click: Callable
 var choose: Callable
@@ -32,6 +37,7 @@ static func run(check, world, visit: Dictionary, button: Callable, menu_click: C
 	trial.click = button
 	trial.choose = menu_click
 	trial.original = trial.desktop.quick_bindings.duplicate(true)
+	trial.expected = trial.original
 	if trial.original.size() != 36 or not trial._idle(): return "Unexpected initial macro state"
 	for index in range(12, 24):
 		if trial.original[index].type == 0:
@@ -47,17 +53,30 @@ static func run(check, world, visit: Dictionary, button: Callable, menu_click: C
 	if not issue.is_empty(): return issue
 	if not trial._current() or not trial._idle(): return "Macro left focus or changed the quickbar"
 	trial.evidence.restored = true
+	if OS.get_environment("NWNANALOG_ALLOY_MACRO_CHECK") == "1": return await trial._save()
 	return ""
 
 func _observe(message: Dictionary) -> void:
+	if message.kind == "native-quickbar-assign" and pending_type >= 0 and message.index == SAVE_SLOT \
+			and message.actorId == room.controlled_id and message.generation == receipt.epoch and message.areaId == room.area_id:
+		var button: Dictionary = message.button
+		if button == (SAVED if pending_type == 18 else original[SAVE_SLOT]):
+			evidence.requests.append({"index":message.index, "actorId":message.actorId, "areaId":message.areaId,
+					"generation":message.generation, "type":button.type, "commandLabel":button.commandLabel,
+					"commandLine":button.commandLine})
+			pending_type = -1
+			return
 	if message.kind in ["chat", "native-quickbar-activate", "native-quickbar-assign", "native-quickchat",
 			"native-activity", "native-cast", "native-spell-like", "native-mode", "lobby-export"]:
 		sends.append(message.kind)
 
-func _current() -> bool:
-	return pilot._same_visit(room, receipt) and not pilot.session.closing and is_instance_valid(desktop) \
+func _owner() -> bool:
+	return Visit._scope(pilot, pilot.session, room, receipt) and is_instance_valid(desktop) \
 			and not desktop.closed and desktop == pilot.session.gameplay_ui.desktop and desktop.actor_id == room.controlled_id \
-			and desktop.generation == receipt.epoch and desktop.quick_bindings == original \
+			and desktop.generation == receipt.epoch and desktop.area_id == room.area_id and desktop.quick_bindings.size() == 36
+
+func _current() -> bool:
+	return _owner() and desktop.quick_bindings == expected \
 			and sends.is_empty() and is_instance_valid(dialogs) and is_instance_valid(popup) and dialogs.edit == popup \
 			and dialogs.information == null and not desktop.owner_ui.chat.keyboard
 
@@ -69,12 +88,16 @@ func _idle() -> bool:
 			and not (is_instance_valid(focus) and focus.get_meta(&"alloy_edit", false)) \
 			and pilot.session._alloy_renderer.stats().get("editPopup") == null
 
-func _menu() -> String:
+func _menu(slot := 0) -> String:
+	# Only the three editor entries are eligible. Never select Execute (3).
+	var refs := {0:1159, 2:6903, 6:6902}
+	if not refs.has(slot): return "Unexpected macro editor action"
 	var index: int = evidence.index
 	var bar = desktop.quickbar
 	# The quickbar check itself preloads the HUD test.
 	var bar_check = load("res://tools/alloy/quickbar_check.gd")
-	if not _current() or not _idle() or bar.rows.size() != 36 or not bar.rows[index].empty: return "Macro destination is not empty"
+	if not _current() or not _idle() or bar.rows.size() != 36 or bar.rows[index].empty != (slot == 0):
+		return "Wrong macro destination"
 	bar_check._modifier(bar, KEY_SHIFT, true)
 	var request := 0
 	for frame in 120:
@@ -90,18 +113,20 @@ func _menu() -> String:
 		request = desktop.radial_request_id()
 		break
 	if is_instance_valid(bar): bar_check._modifier(bar, KEY_SHIFT, false)
-	if not _current() or request <= 0: return "No active empty CX shortcut hit"
+	if not _current() or request <= 0: return "No active CX shortcut hit"
 	for frame in 120:
 		await RenderingServer.frame_post_draw
 		if not _current() or not desktop.is_current() or request != desktop.radial_request_id() \
 				or desktop.shortcut_context.get("index") != index or not desktop.shortcut_scope_valid(desktop.shortcut_context):
-			return "Lost the empty shortcut context"
+			return "Lost the shortcut context"
 		var menu: Variant = pilot.session._alloy_renderer.stats().inventory.menu
 		if not menu is Dictionary or menu.vertices <= 0: continue
 		if not menu.testProfile or menu.kind != "Quickbar" or menu.depth != 1 or menu.target != 0 or menu.item != 0:
-			return "Unexpected menu for the empty slot"
-		evidence.menu = menu
-		return choose.call(root, desktop.owner_ui, menu, 0, 1159, false)
+			return "Unexpected shortcut menu or non-private profile"
+		if slot == 0: evidence.menu = menu
+		elif slot == 2: evidence.labelMenu = menu
+		else: evidence.commandMenu = menu
+		return choose.call(root, desktop.owner_ui, menu, slot, refs[slot], false)
 	return "No native Quickbar macro menu"
 
 func _focused(stage: String) -> bool:
@@ -121,7 +146,7 @@ func _controls(native: Dictionary, stage: String) -> bool:
 				or b.button == 0 or b.model != "ctl_btn_pre_176" or b.clip.is_empty() or b.recipe < 0: return false
 		buttons.erase(int(b.slot))
 	var labels := [0,1,2]
-	var title: String = desktop.owner_ui.text.raw({"strRef":6679 if stage == "new-label" else 6628})
+	var title: String = desktop.owner_ui.text.raw({"strRef":6628 if stage == "line" else 6679})
 	for nameplate in native.labels:
 		if not labels.has(int(nameplate.slot)) or nameplate.caption.is_empty() or nameplate.vertices <= 0 \
 				or nameplate.text == 0 or (nameplate.slot == 2 and nameplate.caption != title): return false
@@ -140,7 +165,9 @@ func _sample(key: String, stage: String, content: String, anchor := -1) -> Strin
 		if not _focused(stage) or desktop.radial_active() or state.inventory.menu != null \
 				or native.owner != room.controlled_id or native.slot != evidence.index or not _controls(native, stage):
 			return "Wrong owner, controls or focus on macro " + key
-		if native.content != content or native.caret != content.length() or native.anchor != anchor \
+		var seeded := key in ["reopenedLabel", "reopenedCommand"]
+		if native.content != content or native.caret > content.length() or native.caret < 0 \
+				or (not seeded and native.caret != content.length()) or native.anchor != anchor \
 				or (not content.is_empty() and native.vertices <= 0) or popup._text(false) != [content]:
 			return "Wrong CX macro text or selection on " + key
 		evidence[key] = native
@@ -233,4 +260,146 @@ func _exercise() -> String:
 	issue = await _retired(evidence.cancel.view, pixel)
 	if not issue.is_empty(): return issue
 	evidence.closed = true
+	return ""
+
+# The isolated host consumes this exact export in memory, ahead of all vault
+# handling. A quickbar assignment receipt alone cannot prove server contents.
+func _export(kind: int) -> String:
+	if not _owner() or desktop.quick_bindings[SAVE_SLOT] != expected[SAVE_SLOT] \
+			or expected[SAVE_SLOT].type != kind or not evidence.menu.testProfile:
+		return "Lost isolated macro export owner"
+	var before: int = pilot.session.export_receipt_serial
+	if not evidence.receipts.is_empty() and before != evidence.receipts.back():
+		return "Unexpected intervening character export"
+	pilot.session.lobby_request({"kind":"lobby-export"})
+	var deadline := Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < deadline:
+		await RenderingServer.frame_post_draw
+		if not _owner() or desktop.quick_bindings[SAVE_SLOT] != expected[SAVE_SLOT]:
+			return "Slot changed during the isolated macro export"
+		var serial: int = pilot.session.export_receipt_serial
+		if serial == before: continue
+		if serial != before + 1: return "Unexpected macro export receipt"
+		evidence.receipts.append(serial)
+		return ""
+	return "No verified macro export for shortcut type " + str(kind)
+
+func _transition(kind: int, after: int) -> String:
+	if pending_type >= 0: return "Missing scoped macro assignment"
+	for frame in 240:
+		await RenderingServer.frame_post_draw
+		if not _owner(): return "Session changed during macro assignment"
+		if desktop.quick_bindings[SAVE_SLOT] != expected[SAVE_SLOT]: continue
+		var issue := await _export(kind)
+		if not issue.is_empty(): return issue
+		for draw in 120:
+			await RenderingServer.frame_post_draw
+			if not _current(): return "Unexpected shortcut change after macro export"
+			var bar = desktop.quickbar
+			var state: Dictionary = pilot.session._alloy_renderer.stats()
+			var native: Variant = state.get("cxBar" if bar.custom_quickbar() else "quickbar")
+			if not native is Dictionary or native.owner != room.controlled_id or native.view != bar.quickbar_id \
+					or native.view <= after or not bar.shortcut_input_admitted: continue
+			if bar.custom_quickbar():
+				if not native.active or not native.visible or native.vertices <= 0: continue
+			elif native.presents < 2: continue
+			if bar.rows[SAVE_SLOT].empty != (kind == 0): return "Macro slot did not refresh"
+			evidence["assigned" if kind == 18 else "restored"] = bar.quickbar_id
+			return ""
+		return "Missing updated CX quickbar after macro export"
+	var actual: Dictionary = desktop.quick_bindings[SAVE_SLOT]
+	var mismatch := []
+	for field in expected[SAVE_SLOT]:
+		var wanted: Variant = expected[SAVE_SLOT][field]
+		if actual.get(field) != wanted or typeof(actual.get(field)) != typeof(wanted): mismatch.append(field)
+	return "No shortcut update for type %d, current type %d, fields %s" % [kind, actual.type, mismatch]
+
+func _reopen(slot: int) -> String:
+	var issue := await _menu(slot)
+	if not issue.is_empty(): return issue
+	var label := slot == 2
+	var key := "reopenedLabel" if label else "reopenedCommand"
+	issue = await _sample(key, "label" if label else "line", SAVED.commandLabel if label else SAVED.commandLine)
+	if not issue.is_empty(): return issue
+	var view: int = evidence[key].view
+	if view <= evidence.stale.back() or dialogs.macro != expected[SAVE_SLOT]:
+		return "Existing macro did not retain both fields"
+	var cancel := _hit(1)
+	if not cancel.is_finite(): return "No native Cancel on reopened macro"
+	var pixel: Vector2i = pilot.session._alloy_renderer._hud_pixel(cancel)
+	if label:
+		click.call(root, cancel, true, MOUSE_BUTTON_LEFT)
+		click.call(root, cancel, false, MOUSE_BUTTON_LEFT)
+	else:
+		Keys._key(root, KEY_ESCAPE)
+	return await _retired(view, pixel)
+
+func _create_and_check(saved: Array) -> String:
+	var issue := await _menu()
+	if not issue.is_empty(): return issue
+	issue = await _sample("labelStart", "new-label", "")
+	if not issue.is_empty(): return issue
+	if not _type("new-label", SAVED.commandLabel): return "Lost macro label focus"
+	issue = await _sample("label", "new-label", SAVED.commandLabel)
+	if not issue.is_empty(): return issue
+	var ok := _hit(0)
+	if not ok.is_finite() or not _focused("new-label"): return "Missing isolated label hit"
+	var pixel: Vector2i = pilot.session._alloy_renderer._hud_pixel(ok)
+	Keys._key(root, KEY_ENTER)
+	issue = await _sample("commandStart", "line", "")
+	if not issue.is_empty(): return issue
+	if not _reject(evidence.label.view, pixel) or dialogs.macro.commandLabel != SAVED.commandLabel:
+		return "Macro save did not advance to command entry"
+	if not _type("line", SAVED.commandLine): return "Lost macro command focus"
+	issue = await _sample("command", "line", SAVED.commandLine)
+	if not issue.is_empty(): return issue
+	ok = _hit(0)
+	if not ok.is_finite() or not _focused("line") or not evidence.menu.testProfile \
+			or dialogs.macro.commandLabel != SAVED.commandLabel or popup._text(false) != [SAVED.commandLine]:
+		return "Refused a changed macro save"
+	pixel = pilot.session._alloy_renderer._hud_pixel(ok)
+	evidence.before = desktop.quickbar.quickbar_id
+	pending_type = 18
+	click.call(root, ok, true, MOUSE_BUTTON_LEFT)
+	click.call(root, ok, false, MOUSE_BUTTON_LEFT)
+	expected = saved
+	issue = await _transition(18, evidence.before)
+	if not issue.is_empty(): return issue
+	issue = await _retired(evidence.command.view, pixel)
+	if not issue.is_empty(): return issue
+	issue = await _reopen(2)
+	if not issue.is_empty(): return issue
+	return await _reopen(6)
+
+func _save() -> String:
+	var prior: Dictionary = original[SAVE_SLOT]
+	if OS.get_environment("NWNANALOG_ALLOY_SHEET_CHECK") != "1" or not _current() or evidence.index != SAVE_SLOT \
+			or not evidence.menu.testProfile or prior.type != 0 \
+			or prior.intParam != 0 or prior.commandLabel != "" or prior.commandLine != "":
+		return "Macro save requires the private Wizard's empty slot 12"
+	var saved := original.duplicate(true)
+	saved[SAVE_SLOT].merge(SAVED, true)
+	# A whole Dictionary comparison includes Variant number types. Keep
+	# the actual slot's numeric representation for the full 36-row check.
+	if prior.type is float: saved[SAVE_SLOT].type = float(SAVED.type)
+	evidence.save = {"index":SAVE_SLOT, "stale":[], "requests":[], "receipts":[]}
+	evidence = evidence.save
+	desktop.request.connect(_observe)
+	var issue := await _create_and_check(saved)
+	# Even a failed popup assertion must release our own exact assignment.
+	# A bare type 0 leaves command fields in the client-owned slot record.
+	if not evidence.requests.is_empty() and _owner() and desktop.quick_bindings[SAVE_SLOT] == saved[SAVE_SLOT]:
+		var before: int = desktop.quickbar.quickbar_id
+		expected = original
+		pending_type = 0
+		desktop.assign(SAVE_SLOT, prior.duplicate(true))
+		var cleanup := await _transition(0, before)
+		if not cleanup.is_empty(): issue += " Macro restoration failed. " + cleanup
+	if is_instance_valid(desktop): desktop.request.disconnect(_observe)
+	if not issue.is_empty(): return issue
+	if evidence.requests.size() != 2 or evidence.receipts.size() != 2 or expected != original \
+			or not _current() or not _idle() or evidence.stale.size() != 4:
+		return "Macro save did not restore all 36 original shortcuts and retire the editor"
+	evidence.closed = true
+	evidence.clean = true
 	return ""

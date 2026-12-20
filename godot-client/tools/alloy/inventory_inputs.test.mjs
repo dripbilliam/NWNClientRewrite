@@ -44,7 +44,7 @@ test('an attitude press cannot migrate to a replacement character or a new party
  assert.equal(sent.length,1);
 });
 
-function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRenderer=alloyLiveTrial){
+function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRenderer=alloyLiveTrial,macro=null,lobby=null){
  // Run the production dispatch, including the actorId it derives from the live
  // session. Calling the session methods alone would bypass this ownership gate.
  const host=readFileSync(new URL('../native-session-host.cjs',import.meta.url),'utf8');
@@ -58,8 +58,8 @@ function nativeActions(session,replies,report={},alloyLiveTrial=false,alloyRende
   ${sheetTrial}
   const actionQuickbarCheck=false,actionSpecialAttackCheck=false,actionFeatCheck=false,actionCheck=false,levelSourceCheck=false;
   return async message=>{${actions}};
- `,['session','send','report','alloyLiveTrial','alloyRenderer'],{filename:'actual-native-action-dispatch.cjs'});
- return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer);
+ `,['session','send','report','alloyLiveTrial','alloyRenderer','macro','lobby'],{filename:'actual-native-action-dispatch.cjs'});
+ return dispatch(session,row=>replies.push(row.message),report,alloyLiveTrial,alloyRenderer,macro,lobby);
 }
 
 test('a numeric portrait update retires the previous custom resource on the same creature',()=>{
@@ -125,6 +125,46 @@ test('CX character record sends scoped pages and rejects old clicks after the sa
  assert.equal(sent.length,2);
  assert.deepEqual(sent[1],[...characterSheetRequest({targetId:PC,page:2})]);
  assert.deepEqual(report.alloySheetSends.map(r=>[r.actorLifetime,r.subjectLifetime,r.page]),[[prior,prior,0],[current,current,2]]);
+});
+
+test('the macro probe refuses a client-only update, stale owners and unexpected exports',async t=>{
+ const {s,sent}=harness(),replies=[],report={},index=12;
+ const lobby={connection:7,selected:'installed:wizard.bic',session:s};
+ const {trial}=await import('./macro_receipts.cjs').then(m=>m.default);
+ const probe=trial(report),dispatch=nativeActions(s,replies,report,true,true,probe,lobby);
+ t.after(()=>{s.pendingCharacterExport=null;return s.disconnect();});
+ const slot={kind:'native-quickbar-assign',index,connection:7,generation:s.areaGeneration,areaId:AREA,actorId:PC};
+ const original=structuredClone(s.world.quickbar[index]);
+ const button={type:18,commandLabel:'macro',commandLine:'##macrocheck'};
+ const data={QBList:Array.from({length:36},()=>({QBObjectType:0}))};
+ const exported=()=>probe.exported(s,7,lobby,data);
+ assert.throws(exported,/Unowned/);
+ await dispatch({...slot,actorId:PC-1,button});
+ assert.equal(replies.shift().accepted,false);
+ assert.equal(report.macroAssignments.length,0);
+ await dispatch({...slot,button});
+ assert.equal(replies.shift().accepted,true);
+ assert.deepEqual(sent,[[...quickbarAssignmentRequest({index,button})]]);
+ assert.equal(report.macroAssignments.length,1);
+ assert.equal(report.macroExports.length,0);
+ assert.throws(exported,/Unowned/);
+ s.pendingCharacterExport={};
+ for(const other of [{connection:8},{session:{}},{selected:'installed:cleric.bic'}])
+  assert.throws(()=>probe.exported(s,7,{...lobby,...other},data),/Unowned/);
+ const wrong=trial({});
+ wrong.assigned(s,slot,lobby,button);
+ assert.throws(()=>wrong.exported(s,7,lobby,data),/server-exported/);
+ data.QBList[index]={QBObjectType:18,QBCommandLabel:'macro',QBCommandLine:'##macrocheck'};
+ exported();
+ assert.throws(exported,/Unowned/);
+ await dispatch({...slot,button:original});
+ assert.equal(replies.shift().accepted,true);
+ assert.deepEqual(s.world.quickbar[index],original);
+ assert.deepEqual(sent[1],[...quickbarAssignmentRequest({index,button:original})]);
+ data.QBList[index]={QBObjectType:0};
+ exported();
+ assert.deepEqual(report.macroExports.map(e=>[e.serverType,e.valid]),[[18,true],[0,true]]);
+ assert.throws(exported,/Unowned/);
 });
 
 test('sheet shortcut records follow completed skill and feat sends and ignore stale actors and closed pages',async t=>{

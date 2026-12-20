@@ -190,6 +190,10 @@ let hostCpu=process.cpuUsage(),hostClock=performance.now(),hostLoop=performance.
 function setHostProfiling(value){if(value===hostDelayEnabled)return;hostDelayEnabled=value;if(value){hostDelay.enable();hostDelay.reset();hostCpu=process.cpuUsage();hostClock=performance.now();hostLoop=performance.eventLoopUtilization();}else hostDelay.disable();}
 function hostMetrics(){const now=performance.now(),cpu=process.cpuUsage(),loop=performance.eventLoopUtilization(),span=Math.max(1,now-hostClock);const out={interval_ms:span,cpu_ms:(cpu.user+cpu.system-hostCpu.user-hostCpu.system)/1000,event_loop_utilization:performance.eventLoopUtilization(loop,hostLoop).utilization,event_loop_resolution_ms:20,event_loop_mean_ms:Number.isFinite(hostDelay.mean)?hostDelay.mean/1e6:0,event_loop_p95_ms:hostDelay.percentile(95)/1e6,event_loop_max_ms:hostDelay.max/1e6,...process.memoryUsage()};hostCpu=cpu;hostClock=now;hostLoop=loop;hostDelay.reset();return out;}
 const run=arg('run')??'native-session-'+Date.now();if(!/^[a-z0-9-]+$/.test(run))throw Error('Invalid native run name');
+const macroTrial=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_MACRO_CHECK==='1';
+if(macroTrial&&(!sheetTrial||!/^alloy-join-functional-gui39[a-z0-9-]+$/.test(run)||
+   path.resolve(process.env.NWNANALOG_ALLOY_SELF_PROFILE??'')!==path.join(root,'.cache','alloy-host','trial-profiles',run)))
+ throw Error('The macro check requires an isolated 5135 Wizard HUD trial and its own CX profile');
 const fixtureHome=path.join(root,'runtime-logs',playersFixture?'players-trials':journalFixture||identifyFixture?'journal-trials':effectFixture?'effect-icon-trials':'associate-inventory-trials',run);
 if(hudFixture&&!/^alloy-join-functional-gui39[a-z0-9-]{1,48}$/.test(run))throw Error('Invalid isolated HUD trial name');
 const reportsDirectory=portableData?path.join(portableData,'logs'):path.join(project,'reports');
@@ -1097,6 +1101,10 @@ async function finish(reason){
        !report.sheetEntriesVerified||!report.sheetRowsVerified||!report.sheetDragVerified)
      report.failure??='Incomplete character sheet, rows, cursor, shortcut drop, descriptions, scrolling, page requests or release';
    }
+   if(macroTrial){
+    report.macroVerified=require('./alloy/macro_receipts.cjs').verified(first,report);
+    if(!report.macroVerified)report.failure??='Incomplete native macro edit, server character export or restoration';
+   }
    const complete=expiryComplete&&effectComplete&&lightsComplete&&queueComplete&&chatComplete&&itemComplete&&released&&displayComplete(first)&&walked&&pickedActor&&previewed&&examined&&highlighted&&traveled&&phasesComplete&&check?.success===true&&!check.failure&&check.step==='disconnected'&&
     Number.isSafeInteger(check.screen)&&check.screen>=0&&
     Array.isArray(visits)&&visits.length===2&&rendered(first,0)&&rendered(visits[1],2)&&switchedGrass(visits[1])&&visits[0].connection!==visits[1].connection&&
@@ -1464,6 +1472,7 @@ async function finish(reason){
   }
   sourceFiles.push('.cache/custom-renderer/terrain-reader-v2.dll');
  }
+ if(macroTrial)sourceFiles.push('tools/alloy/macro_receipts.cjs','../src/network_quickbar.js');
  if(playersFixture)sourceFiles.push('tools/alloy/players_receipts.cjs');
  if(invitationFixture)sourceFiles.push('tools/alloy/invitation_receipts.cjs');
  if(identifyFixture)sourceFiles.push('tools/alloy/identify_receipts.cjs','../src/network_store.js','../src/network_examine.js','../src/network_player_requests.js');
@@ -1569,6 +1578,7 @@ async function finish(reason){
   if(!Number.isInteger(value)||value<12||value>20)throw Error('Invalid game object cache size');
   gameObjectCacheBits=value;
  };
+ const macro=macroTrial?require('./alloy/macro_receipts.cjs').trial(report):null;
  const rememberVaultId=current=>{const state=sessionPersistence.get(current);if(state&&lobby.session===current&&lobby.connection===state.connection)state.vaultId=lobby.vaultId??state.vaultId;return state?.vaultId??null;};
  const retirePresentation=(current,connection)=>{
   if(current){networkApplicationJournal.retire(current);debugAssertJournal.retire(current);}
@@ -1877,6 +1887,11 @@ async function finish(reason){
  const createSession=async(request,connection,{signal,owned=()=>!ending&&connection===lobby.connection}={})=>{
   const {nativeVaultId=null,...options}=request,state={connection,vaultId:nativeVaultId};
    const created=await createInstalledNetworkSession({...options,language:activeLanguage,legacyCodepage,gameObjectCacheBits,stockMovementSequence:true,signal,runGeneralWork:generalWork.available()?generalWork.run:null,onServerQueryDebugNetwork:networkApplicationJournal.observeServerQuery(connection,owned),onDiagnostic:d=>{if(report.diagnostics.length<128)report.diagnostics.push(d);sessionFailureJournal.record(d,connection);},persistCharacter:async message=>{
+    // Trial exports never enter the vault. Only the two owned Wizard replies are admitted.
+    if(macroTrial){
+     const {parseGff}=await import('../../src/gff.js');
+     return macro.exported(created.session,connection,lobby,parseGff(message.data,'BIC ').root);
+    }
     if(directHandoffCheck){if(!directHandoffHarness.exported(created.session,connection,message.data))throw Error('Unexpected owned direct export');return{id:'native-direct-handoff',name:'Original handoff fixture'};}
     if(!actionCheck&&!creationCheck&&!levelSourceCheck&&!scriptFloatingOwned){rememberVaultId(created.session);const saved=await vault.save(message,{id:state.vaultId});state.vaultId=saved.id;return saved;}
     const {parseGff}=await import('../../src/gff.js'),c=parseGff(message.data,'BIC ').root;
@@ -2568,6 +2583,8 @@ async function finish(reason){
      (report.alloySheetSends??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       actorId:message.actorId,owner:input.actorId,subject:input.targetId,actorLifetime:input.recordActorLifetime,
       subjectLifetime:input.recordTargetLifetime,open:input.open,page:input.open?input.page:-1,sent:true});
+    if(macro&&message.kind==='native-quickbar-assign'&&result?.sent===true&&input.index===12)
+     macro.assigned(session,message,lobby,result.button);
     if(sheetTrial&&message.kind==='native-quickbar-assign'&&result?.sent===true&&[1,2].includes(report.alloySheetSends?.at(-1)?.page))
      (report.alloySheetDrops??=[]).push({connection:message.connection,generation:message.generation,areaId:message.areaId,
       owner:input.actorId,page:report.alloySheetSends.at(-1).page,index:input.index,type:result.button.type,
