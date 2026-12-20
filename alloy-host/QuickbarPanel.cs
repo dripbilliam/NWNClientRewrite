@@ -117,7 +117,7 @@ internal sealed partial class LiveArea
     {
         owner = _quickOwner, view = _quickView, page = _quickPage, presents = _quickPresents,
         scene = _quickScene.Value, camera = _quickCamera.Value, icons = QuickbarIconStats(),
-        issued = _quickPresents > 0 && _mapScene.IsNull && _tipScene.IsNull && _noteScene.IsNull ? (int?)DbGui.LastIssued : null,
+        issued = _quickPresents > 0 && !_compassRequested && _mapScene.IsNull && _tipScene.IsNull && _noteScene.IsNull ? (int?)DbGui.LastIssued : null,
         buttons = _quickControls.Select((c, i) => new
         {
             index = QuickbarLayout.Button(_quickPage, i), model = SceneDb.ObjModel[c.Button.Index]?.Name,

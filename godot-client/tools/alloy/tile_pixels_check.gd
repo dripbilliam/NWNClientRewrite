@@ -404,9 +404,9 @@ func _run(folder: String, install: String) -> void:
 			_check(retired.get("generation") == -1 and retired.get("tiles") == 0
 					and retired.get("textureReferences") == 0, "area or texture references survived retirement")
 			var models: Dictionary = retired.get("modelRetirement", {})
-			# Nine world models plus the player panel, portrait, HP, map and level controls.
-			_check(models.get("before") == 44 and models.before == models.evicted and models.remaining == 0
-					and models.observed == 44 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
+			# The original 44 world and HUD models plus pnl_compass and ctl_compass.
+			_check(models.get("before") == 46 and models.before == models.evicted and models.remaining == 0
+					and models.observed == 46 and models.indexed == 0 and models.held == [], "world or panel models survived " + str(models))
 	var closed := _call(&"shutdown")
 	stream.free()
 	_finished = closed and _pixels_verified and not _failed

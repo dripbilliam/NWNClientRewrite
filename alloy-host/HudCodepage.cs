@@ -49,6 +49,8 @@ internal static unsafe partial class WindowInputs
         _bytes.Clear();
     }
 
+    internal static bool HasGameByte(char symbol) => _bytes.ContainsKey(symbol);
+
     internal static byte[] Encode(string text)
     {
         byte[] bytes = new byte[text.Length];

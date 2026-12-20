@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        capture = GuiPass.Capturing, issued = _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull ? (int?)DbGui.LastIssued : null,
+        capture = GuiPass.Capturing, issued = !_compassRequested && _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull ? (int?)DbGui.LastIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -368,6 +368,7 @@ internal sealed partial class LiveArea
     {
         if (_partyScene.IsNull) return;
         ReleasePartyTip();
+        ReleaseCompass();
         ReleaseMapPanel();
         ReleaseQuickbar();
         CloseCustomBar();
@@ -414,6 +415,7 @@ internal sealed partial class LiveArea
             throw new InvalidOperationException("CX party panel view differs from its camera.");
         if (_members.Count > 0) RequestGuiView(_memberScene, _memberCamera);
         RequestQuickbarView();
+        RequestCompassView();
         RequestMapView();
         RequestNoteView();
         RequestPartyTipView();
@@ -551,6 +553,7 @@ internal sealed partial class LiveArea
                 CheckMapNote(vk, log);
                 CheckQuickbar(vk, log);
                 CheckCustomQuickbar(vk, log);
+                CheckCompass(vk, log, screenW);
                 CheckHudInputs();
             }
             if (step == 2)
@@ -567,6 +570,7 @@ internal sealed partial class LiveArea
                 CheckPartyMembers(vk, log);
                 CheckPartyScroll(vk, log);
                 CheckMapPanel(vk, log);
+                CheckCompassRetirement(vk, screenW);
             }
         }
         catch
