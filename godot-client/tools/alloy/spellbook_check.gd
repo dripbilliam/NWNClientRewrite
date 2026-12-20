@@ -478,6 +478,70 @@ static func _settings_sample(run, world, visit: Dictionary, cx, label: String, q
 		return "CX settings lost its private profile, draw or input owner during " + label
 	return ""
 
+static func _capture_key(run, world, visit: Dictionary, cx, box: String, label: String) -> String:
+	# CX may have reflowed the list after a warning or restored its prior
+	# offset on reopen. Wheel over the live list and re-query the key box.
+	for turn in 32:
+		var settings: Dictionary = visit.spellbook.last.check.settings
+		var row: Variant = settings[box]
+		if not settings.keyboard or settings.waiting or not row is Dictionary:
+			return "Unavailable CX key control for " + label
+		if row.hit:
+			if not _click(cx, row, MOUSE_BUTTON_LEFT): return "Missed CX key control for " + label
+			var issue := await _settings_sample(run, world, visit, cx, label, false)
+			if not issue.is_empty(): return issue
+			var captured: Dictionary = visit.spellbook.last.check.settings
+			var active: Variant = captured[box]
+			if not captured.waiting or captured.warning != null or not active is Dictionary \
+					or not active.waiting or not active.hit or active.keyText != "Press a key":
+				return "CX did not capture a key for " + label
+			return ""
+		var column: Dictionary = settings.column
+		var down: bool = row.y > column.y
+		if not _click(cx, column, MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP):
+			return "Missed the CX settings column for " + label
+		var step := await _settings_sample(run, world, visit, cx, label + "Wheel" + str(turn), false)
+		if not step.is_empty(): return step
+		var after: float = visit.spellbook.last.check.settings.column.offset
+		if (down and after <= column.offset) or (not down and after >= column.offset):
+			return "CX list stopped before reaching " + label
+	return "Could not reach the CX key control for " + label
+
+static func _bind_and_decline(run, world, visit: Dictionary, cx) -> String:
+	var root: Window = run.session.root
+	var proof: Dictionary = visit.spellbook
+	if not proof.last.check.testProfile or proof.last.check.qcKey != "" or proof.last.check.radKey != "":
+		return "Key capture needs two unbound controls in the private CX profile"
+	var issue := await _capture_key(run, world, visit, cx, "qcBox", "quickcastKeyCapture")
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_F8, 0, true)
+	issue = await _settings_sample(run, world, visit, cx, "quickcastKeyBound", false)
+	if not issue.is_empty(): return issue
+	var bound: Dictionary = proof.last.check
+	if bound.qcKey != "Ctrl+F8" or bound.radKey != "" or bound.settings.waiting \
+			or bound.settings.warning != null or bound.settings.qcBox.keyText != bound.qcKey:
+		return "Quickcast did not bind Ctrl+F8 in CX"
+	issue = await _capture_key(run, world, visit, cx, "radBox", "radialKeyCapture")
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_F8, 0, true)
+	issue = await _settings_sample(run, world, visit, cx, "radialKeyConflict", false)
+	if not issue.is_empty(): return issue
+	var conflict: Dictionary = proof.last.check
+	var warning: Variant = conflict.settings.warning
+	if not conflict.settings.waiting or not conflict.settings.radBox.waiting \
+			or conflict.settings.radBox.keyText != bound.qcKey or not warning is String \
+			or not warning.contains(bound.qcKey) or not warning.contains("Toggle Quickcast") \
+			or conflict.qcKey != bound.qcKey or conflict.radKey != "":
+		return "CX did not retain the conflicting chord behind its warning"
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _settings_sample(run, world, visit, cx, "radialKeyDeclined", false)
+	if not issue.is_empty(): return issue
+	var declined: Dictionary = proof.last.check
+	if declined.settings.waiting or declined.settings.warning != null or declined.qcKey != bound.qcKey \
+			or declined.radKey != "" or declined.settings.radBox.keyText != "Unbound":
+		return "Escape did not preserve the original CX binding"
+	return ""
+
 static func _settings(run, world, visit: Dictionary, cx) -> String:
 	var root: Window = run.session.root
 	var proof: Dictionary = visit.spellbook
@@ -514,11 +578,17 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 		if not issue.is_empty(): return issue
 	# Disable the open Quickcast through its real toggle, then restore it
 	# through a fresh hit in the same panel. No direct preference writes.
+	var last_toggle: Dictionary
 	for label in ["preferenceOff", "preferenceOn"]:
 		var toggle: Variant = proof.last.check.settings.toggle
 		if not toggle is Dictionary or not toggle.hit or not _click(cx, toggle, MOUSE_BUTTON_LEFT):
 			return "CX missed the Quickcast setting during " + label
+		last_toggle = toggle
 		issue = await _settings_sample(run, world, visit, cx, label, false)
+		if not issue.is_empty(): return issue
+	var keys := OS.get_environment("NWNANALOG_ALLOY_SPELL_KEYS_CHECK") == "1"
+	if keys:
+		issue = await _bind_and_decline(run, world, visit, cx)
 		if not issue.is_empty(): return issue
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "settingsClosed", 0)
@@ -527,13 +597,31 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 	if closed.open or closed.keyboard or closed.suppress or closed.editing or closed.vertices != 0 \
 			or closed.size != initial.size or closed.quickcast != initial.quickcast:
 		return "CX retained the settings window or a changed preference"
-	for point: Dictionary in [initial.toggle, icons[0]]:
+	for point: Dictionary in [last_toggle, icons[0]]:
 		var at := root.get_final_transform().affine_inverse() * Vector2(point.x + 0.5, point.y + 0.5)
 		if cx.blocks_pointer(at): return "Closed settings or Quickcast retained its pointer"
+	if keys:
+		Keyboard._key(root, KEY_F8, 0, true)
+		issue = await _sample(run, world, visit, cx, "capturedKeyOpen", QUICKCAST, 1)
+		if not issue.is_empty(): return issue
+		if _light_points(proof.last).size() != 1: return "Ctrl+F8 did not open the Wizard's Quickcast"
+		Keyboard._key(root, KEY_F8, 0, true)
+		issue = await _sample(run, world, visit, cx, "capturedKeyClosed", 0)
+		if not issue.is_empty(): return issue
 	issue = await _command(run, world, visit, cx, "/settings")
 	if not issue.is_empty(): return issue
 	issue = await _settings_sample(run, world, visit, cx, "settingsCommand", false)
 	if not issue.is_empty(): return issue
+	if keys:
+		issue = await _capture_key(run, world, visit, cx, "qcBox", "quickcastKeyRecapture")
+		if not issue.is_empty(): return issue
+		Keyboard._key(root, KEY_BACKSPACE)
+		issue = await _settings_sample(run, world, visit, cx, "quickcastKeyUnbound", false)
+		if not issue.is_empty(): return issue
+		var cleared: Dictionary = proof.last.check
+		if cleared.qcKey != "" or cleared.radKey != "" or cleared.settings.waiting \
+				or cleared.settings.warning != null or cleared.settings.qcBox.keyText != "Unbound":
+			return "Backspace did not clear the captured CX chord"
 	Keyboard._key(root, KEY_ESCAPE)
 	issue = await _sample(run, world, visit, cx, "settingsCommandClosed", 0)
 	if not issue.is_empty(): return issue

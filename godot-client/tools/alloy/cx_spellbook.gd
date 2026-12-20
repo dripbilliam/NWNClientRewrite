@@ -4,7 +4,8 @@ const BACKEND := &"NwnAlloy"
 const Inputs = preload("res://tools/alloy/cx_spell_data.gd")
 const Lifetime = preload("res://systems/native_data/entity_presentation_lifetime.gd")
 const KEYS := [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_BACKSPACE, KEY_DELETE, KEY_TAB, KEY_LEFT,
-	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_F2, KEY_A, KEY_C, KEY_E, KEY_Q, KEY_V, KEY_X, KEY_F1, KEY_F12]
+	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_F2, KEY_A, KEY_C, KEY_E, KEY_Q, KEY_V, KEY_X, KEY_F1, KEY_F12,
+	KEY_CTRL, KEY_SHIFT, KEY_ALT, KEY_META]
 const BOOK := 1
 const QUICKCAST := 2
 const RADIAL := 3

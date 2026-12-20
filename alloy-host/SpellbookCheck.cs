@@ -88,6 +88,9 @@ internal static class SpellbookCheck
         var master = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.Enabled));
         var toggle = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.QuickcastEnabled));
         var size = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.Size));
+        var quickKey = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.QuickcastKey));
+        var radialKey = panel.Rows.Find(r => ReferenceEquals(r.K, SpellbookKnobs.RadialKey));
+        var list = panel.List;
         object? Point(KnobPanel.Row? row, bool value)
         {
             if (!panel.Open || panel.Collapsed || row == null || panel.Greyed(row)) return null;
@@ -98,7 +101,9 @@ internal static class SpellbookCheck
             int x = (int)((x0 + x1) * .5f), y = (int)((y0 + y1) * .5f);
             return new
             {
-                x, y, label = row.Text, hit = panel.List.Contains(x, y) && !panel.List.OverBar(x, y) &&
+                x, y, label = row.Text, waiting = panel.Waiting(row),
+                keyText = row == quickKey || row == radialKey ? panel.KeyBoxText(row) : null,
+                hit = list.Contains(x, y) && !list.OverBar(x, y) &&
                     y >= top && y < top + row.H && ReferenceEquals(UiHost.HitTest(x, y), window)
             };
         }
@@ -111,7 +116,10 @@ internal static class SpellbookCheck
             quickcast = SpellbookKnobs.QuickcastEnabled.V, radial = SpellbookKnobs.RadialEnabled.V,
             size = SpellbookKnobs.Size.V, editing = panel.Editing,
             draft = size != null && panel.EditingRow(size) && LiveArea.IsPrivateMenuTrial() ? panel.EditText : "",
-            toggle = Point(toggle, false), value = Point(size, true)
+            toggle = Point(toggle, false), value = Point(size, true),
+            qcBox = Point(quickKey, false), radBox = Point(radialKey, false),
+            waiting = panel.WaitingAny, warning = panel.KeyWarning,
+            column = new { x = (int)(list.X + list.W * .5f), y = (int)(list.Y + list.H * .5f), offset = list.Offset }
         };
     }
 

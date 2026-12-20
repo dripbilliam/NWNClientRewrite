@@ -28,14 +28,16 @@ public static unsafe partial class LiveClient
     [UnmanagedCallersOnly]
     public static int CxSpellBegin(int generation, long view, uint player, byte* character, int* keys, int count,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> target,
-        delegate* unmanaged<long, byte*, int> windowKey)
+        delegate* unmanaged<long, byte*, int> windowKey,
+        delegate* unmanaged<long, int, byte*, int, int> windowName)
     {
         try
         {
             if (_spells != null || _ui == 0 || _area?.Generation != generation || !_area.InventoryOwner(player) ||
-                view == 0 || target == null || windowKey == null || keys == null || count != 21 || string.IsNullOrWhiteSpace(Text(character)))
+                view == 0 || target == null || windowKey == null || windowName == null ||
+                keys == null || count != 25 || string.IsNullOrWhiteSpace(Text(character)))
                 throw new InvalidOperationException("Invalid CX spellbook session.");
-            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target, windowKey);
+            _spells = new(generation, view, player, Text(character), new ReadOnlySpan<uint>(keys, count), target, windowKey, windowName);
             return 0;
         }
         catch (Exception error) { return Fail(error); }
@@ -312,16 +314,19 @@ internal sealed unsafe class SpellbookConnection : IDisposable
     internal bool Installed { get; private set; }
     private readonly delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> _lookup;
     private readonly delegate* unmanaged<long, byte*, int> _windowKey;
+    private readonly delegate* unmanaged<long, int, byte*, int, int> _windowName;
     private readonly KnobPanel.WindowKeys _settingsKeys;
 
     internal SpellbookConnection(int generation, long view, uint player, string character, ReadOnlySpan<uint> key,
         delegate* unmanaged<long, uint, int*, int*, float*, byte*, int, int> lookup,
-        delegate* unmanaged<long, byte*, int> windowKey)
+        delegate* unmanaged<long, byte*, int> windowKey,
+        delegate* unmanaged<long, int, byte*, int, int> windowName)
     {
         Generation = generation;
         View = view;
         _lookup = lookup;
         _windowKey = windowKey;
+        _windowName = windowName;
         Input = new()
         {
             PlayerOid = player, CharacterKey = character, Lookup = LookUp,
@@ -352,7 +357,8 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             CopyText = text => { Events.Enqueue(new("copy", Text: text)); return true; },
             PasteText = () => Paste
         };
-        _settingsKeys = new(Window, Window.Escape, Window.Return, Window.KpEnter, key[19], key[20], () => Window.Modifiers);
+        _settingsKeys = new(Window, Window.Escape, Window.Return, Window.KpEnter, key[19], key[20], () => Window.Modifiers,
+            new(key[21], key[22], key[23], key[24], WindowKey, WindowName));
     }
 
     private int WindowKey(string name)
@@ -362,6 +368,17 @@ internal sealed unsafe class SpellbookConnection : IDisposable
             int key = _windowKey(View, text);
             return key >= 0 ? key : throw new InvalidOperationException("Lost the current spell key input.");
         }
+    }
+
+    private string WindowName(int key)
+    {
+        const int capacity = 128;
+        byte* text = stackalloc byte[capacity];
+        int size = _windowName(View, key, text, capacity);
+        if (size == 0) return "";
+        if (size < 0 || size > capacity || text[size - 1] != 0)
+            throw new InvalidOperationException("Invalid or stale window key name.");
+        return Encoding.UTF8.GetString(text, size - 1);
     }
 
     private int StockQuickSlot(int x, int y)

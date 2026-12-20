@@ -283,6 +283,10 @@ func window_key(name: String) -> int:
 	var key := OS.find_keycode_from_string(name)
 	return 0 if key == KEY_UNKNOWN else int(key)
 
+func window_key_name(code: int) -> Variant:
+	if not _current(): return null
+	return OS.get_keycode_string(code) if code > 0 and code != KEY_UNKNOWN else ""
+
 func target(id: int) -> Array:
 	if not ready or not _current() or id == INVALID or id <= 0: return []
 	var ui = _desktop.owner_ui
