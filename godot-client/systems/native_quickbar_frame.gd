@@ -57,13 +57,26 @@ var dialog_fonts
 var dialog_options
 var dialog_font := Plan.FONT
 var pending_dialog_font := Plan.FONT
+var alloy_view := -1
+var alloy_owner := -1
+var alloy_generation := -1
+var alloy_page := -1
+var alloy_viewport := Vector2i.ZERO
+var alloy_font := ""
+var alloy_pick: Callable
+var alloy_rect: Rect2
 func configure(target,catalog,cache_path: String,text,painter,icon_pool=null,font_options=null,font_owner=null) -> void:
 	panel=target; panel.native_skin=self; frame=painter; text_owner=text
-	retained_item_icons=panel.retained_item_icons; item_icon_pool=icon_pool
-	assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
-	panel.rendered.connect(render); frame.art.loaded.connect(art_loaded)
-	dialog_fonts=font_owner if is_instance_valid(font_owner) else frame.fonts
-	dialog_fonts.loaded.connect(font_loaded)
+	panel.rendered.connect(render)
+	if panel.alloy_quickbar:
+		set_process(false)
+		stage = panel.cells
+	else:
+		retained_item_icons=panel.retained_item_icons; item_icon_pool=icon_pool
+		assets=Assets.new(); add_child(assets); assets.configure(catalog); assets.cache_directory=cache_path; assets.maximum_workers=2; assets.completed.connect(prepared)
+		frame.art.loaded.connect(art_loaded)
+		dialog_fonts=font_owner if is_instance_valid(font_owner) else frame.fonts
+		dialog_fonts.loaded.connect(font_loaded)
 	dialog_options=font_options
 	if is_instance_valid(dialog_options):
 		dialog_options.settings_changed.connect(apply_dialog_preferences)
@@ -72,10 +85,13 @@ func apply_dialog_preferences(values: Dictionary) -> void:
 	var requested_font := DialogFont.font_name(bool(values.get(DialogFont.KEY,DialogFont.DEFAULT)))
 	if requested_font == pending_dialog_font: return
 	pending_dialog_font=requested_font
+	if panel.alloy_quickbar:
+		dialog_font = requested_font
+		return
 	dialog_fonts.request(pending_dialog_font)
 	if dialog_fonts.fonts.has(pending_dialog_font): font_loaded(pending_dialog_font)
 func _process(_delta: float) -> void:
-	if closed or requested: return
+	if closed or requested or panel.alloy_quickbar: return
 	requested=true
 	set_process(false)
 	for name in Plan.RESOURCES:
@@ -132,6 +148,8 @@ func row_art_ready() -> bool:
 		if not frame.art.textures.has(resource): return false
 	return true
 func admission_ready() -> bool:
+	if panel.alloy_quickbar:
+		return layout_ready and alloy_pick.is_valid() and alloy_view == panel.quickbar_id and alloy_page == panel.shown_page and failure.is_empty()
 	return layout_ready and row_art_ready() and panel.extra_art_ready() and failure.is_empty()
 func try_activate() -> void:
 	if closed or layout_ready or not frame_art_ready(): return
@@ -168,10 +186,11 @@ func create_bank(index: int) -> BankSurface:
 	bank.root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stage.add_child(bank.root)
 
-	bank.backdrop = Panel.new()
-	bank.backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bank.backdrop.add_theme_stylebox_override("panel", box_style(Color(0.055, 0.075, 0.09, 0.95), Color(0.31, 0.40, 0.43, 0.88)))
-	bank.root.add_child(bank.backdrop)
+	if not panel.alloy_quickbar:
+		bank.backdrop = Panel.new()
+		bank.backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bank.backdrop.add_theme_stylebox_override("panel", box_style(Color(0.055, 0.075, 0.09, 0.95), Color(0.31, 0.40, 0.43, 0.88)))
+		bank.root.add_child(bank.backdrop)
 
 	bank.cells = Control.new()
 	bank.cells.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -247,13 +266,35 @@ func layout_banks() -> void:
 		bank.root.move_child(stock_background, 0)
 		bank.root.move_child(endcaps, 1)
 
+func place_alloy_bank(rect: Rect2) -> void:
+	alloy_rect = rect
+	panel.custom_minimum_size = rect.size
+	panel.size = rect.size
+	if not bank_surfaces.has(alloy_page): create_bank(alloy_page)
+	for index in bank_surfaces:
+		bank_surfaces[index].root.visible = index == alloy_page
+	bank_surfaces[alloy_page].root.size = rect.size
+	layout_ready = true
+	place()
+
+func alloy_origin() -> Vector2i:
+	var bank: BankSurface = bank_surfaces[alloy_page]
+	var saved: Vector2 = panel.quickbar_positions.get(alloy_page, UNSET_BANK_POSITION)
+	var base: Vector2 = panel.quickbar_position
+	if dragging_bank != alloy_page and (saved.x < 0 or saved.y < 0) and (base.x < 0 or base.y < 0):
+		return Vector2i(-1, -1)
+	return Vector2i(bank.root.get_global_transform_with_canvas().origin.round())
+
 func place() -> void:
 	if not layout_ready or closed: return
 	var inverse: Transform2D = panel.get_parent().get_global_transform_with_canvas().affine_inverse()
 	var viewport: Rect2 = panel.get_viewport_rect()
 	var area := Rect2(inverse * viewport.position, inverse * viewport.end - inverse * viewport.position)
-	var stock: Rect2 = definition.bounds
-	var native_position := Vector2(area.position.x + floorf((area.size.x - float(definition.width)) * 0.5), area.end.y + stock.position.y)
+	var native_position: Vector2
+	if panel.alloy_quickbar:
+		native_position = inverse * alloy_rect.position
+	else:
+		native_position = Vector2(area.position.x + floorf((area.size.x - float(definition.width)) * 0.5), area.end.y + definition.bounds.position.y)
 	var banks: Array[int] = panel.visible_banks
 	if banks.is_empty() or not bank_surfaces.has(banks[0]):
 		panel.position = native_position
@@ -280,7 +321,7 @@ func place() -> void:
 	var use_native_position := not multi and not legacy_position_set and is_equal_approx(scale_value, 1.0) and float(panel.quickbar_spacing) == 0.0
 	var usable := area.grow(-VIEWPORT_INSET)
 	var fit := usable.size / group
-	var displayed_scale := 1.0 if use_native_position else maxf(0.01, minf(scale_value, minf(fit.x, fit.y)))
+	var displayed_scale := 1.0 if use_native_position or panel.alloy_quickbar else maxf(0.01, minf(scale_value, minf(fit.x, fit.y)))
 	var anchor_offset := Vector2(0.0, space_above) * displayed_scale
 	var group_range := (usable.size - group * displayed_scale).max(Vector2.ZERO)
 	var normalized := group_position.clamp(Vector2.ZERO, Vector2.ONE) if legacy_position_set else DEFAULT_BANK_POSITION
@@ -346,6 +387,11 @@ func _notification(what: int) -> void:
 func blocks_pointer(point: Vector2) -> bool:
 	if not layout_ready or closed or not panel.is_visible_in_tree():
 		return false
+	if panel.alloy_quickbar:
+		if control_at_point(panel.hover_bind_button, point): return true
+		for bank: BankSurface in bank_surfaces.values():
+			if control_at_point(bank.grip, point): return true
+		return alloy_pick.is_valid() and alloy_pick.call(point) != -1
 	if bank_surfaces.is_empty():
 		return control_at_point(panel, point)
 	if control_at_point(panel.hover_bind_button, point): return true
@@ -353,6 +399,9 @@ func blocks_pointer(point: Vector2) -> bool:
 		if control_at_point(bank.root, point) or control_at_point(bank.grip, point):
 			return true
 	return false
+
+func alloy_control_hit(point: Vector2, view: int, slot: int) -> bool:
+	return not closed and layout_ready and view == alloy_view and view == panel.quickbar_id and alloy_page == panel.shown_page and alloy_pick.is_valid() and alloy_pick.call(point) == slot
 
 func control_at_point(control: Control, point: Vector2) -> bool:
 	return control.is_visible_in_tree() and Rect2(Vector2.ZERO, control.size).has_point(control.get_global_transform_with_canvas().affine_inverse() * point)
@@ -369,23 +418,35 @@ func icon_host_for(index: int) -> Control:
 	return bank.icon_host if bank != null else null
 
 func render() -> void:
-	if closed or not layout_ready: return
+	if closed or (not layout_ready and not panel.alloy_quickbar): return
 	keys.clear()
 	if retained_item_icons:
 		panel.hide()
 		for bank: BankSurface in bank_surfaces.values():
 			if is_instance_valid(bank.icon_host):
 				bank.icon_host.clear()
-	layout_banks()
+	if not panel.alloy_quickbar: layout_banks()
 	var local_bindings = panel.key_bindings
 	var have_key_bindings: bool = is_instance_valid(local_bindings) and local_bindings.bindings_ready
 	var active_keys: Array = local_bindings.active.hotbar if have_key_bindings else []
 	var default_keys: Array = local_bindings.hotbar_defaults() if have_key_bindings else []
 	var prefixes := {0: ""}
 	for index in panel.buttons:
-		var button: Button=panel.buttons[index]; var entry: Dictionary=definition.slots[int(index)%SLOTS_PER_BANK].duplicate()
+		var button = panel.buttons[index]
 		var slot := int(index)
 		var bank_index := slot_bank(slot)
+		if not prefixes.has(bank_index):
+			prefixes[bank_index] = text_owner.raw({"strRef": Plan.PREFIX_REFS[bank_index]})
+		var label: String = prefixes[bank_index] + "F%d" % (slot % SLOTS_PER_BANK + 1)
+		var custom: bool = slot < active_keys.size() and active_keys[slot] != default_keys[slot]
+		if custom:
+			label = local_bindings.caption(active_keys[slot], func(ref): return text_owner.raw({"strRef":ref}))
+			button.tooltip_text += "\n" + (label if not label.is_empty() else "Unbound")
+		if panel.alloy_quickbar:
+			button.shortcut_caption = label
+			if is_instance_valid(frame.tooltips): frame.tooltips.register_control(button)
+			continue
+		var entry: Dictionary = definition.slots[slot % SLOTS_PER_BANK].duplicate()
 		var bank: BankSurface = bank_surfaces[bank_index]
 		var origin := slot_origin(slot)
 		entry.offset += origin
@@ -395,17 +456,13 @@ func render() -> void:
 		frame.button(button,entry,bank.cells,models,false)
 		button.caption.hide(); button.image.size=Vector2(32,32); button.secondary_image.size=Vector2(16,16)
 		var key:=Label.new(); button.add_child(key); keys[slot]=key; key.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		if not prefixes.has(bank_index):
-			prefixes[bank_index] = text_owner.raw({"strRef": Plan.PREFIX_REFS[bank_index]})
 		key.add_theme_color_override("font_color", Color.WHITE)
-		key.text=prefixes[bank_index]+"F%d"%(slot%SLOTS_PER_BANK+1); key.add_theme_color_override("font_shadow_color",Color.BLACK); key.add_theme_constant_override("shadow_offset_x",1); key.add_theme_constant_override("shadow_offset_y",1)
-		if slot < active_keys.size() and active_keys[slot] != default_keys[slot]:
-			key.text=local_bindings.caption(active_keys[slot],func(ref):return text_owner.raw({"strRef":ref})); key.clip_text=true
-			button.tooltip_text+="\n"+(key.text if not key.text.is_empty() else "Unbound")
+		key.text=label; key.clip_text=custom; key.add_theme_color_override("font_shadow_color",Color.BLACK); key.add_theme_constant_override("shadow_offset_x",1); key.add_theme_constant_override("shadow_offset_y",1)
 		button.counter.remove_theme_constant_override("outline_size"); button.counter.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT; button.counter.vertical_alignment=VERTICAL_ALIGNMENT_TOP; button.counter.clip_text=true
 		button.counter.add_theme_color_override("font_color",Color.WHITE)
 		bind_dialog_font(key,button.counter)
 		layout_children(slot)
+	if panel.alloy_quickbar: return
 	refresh_key_labels()
 	place()
 func refresh_key_labels() -> void:
@@ -462,6 +519,7 @@ func snapshot() -> Dictionary:
 	return {"ready":layout_ready,"admitted":panel.visible,"failure":failure,"requested":requested,"pending":jobs.size(),"frame_art":art_keys.size(),"resident_icons":resident_icons.size(),"current_icons":current_icons.size(),"keys":keys.size(),"native_only":true,"full_quickbar_parity":false}
 func close() -> void:
 	if closed: return
+	alloy_pick = Callable()
 	closed=true; keys.clear(); jobs.clear(); models.clear(); art_keys.clear(); current_icons.clear(); resident_icons.clear()
 	_slot_geometry_art.clear()
 	for bank: BankSurface in bank_surfaces.values():

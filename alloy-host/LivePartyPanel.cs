@@ -121,7 +121,7 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        capture = GuiPass.Capturing, issued = _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull ? (int?)DbGui.LastIssued : null,
+        capture = GuiPass.Capturing, issued = _tipScene.IsNull && _members.Count == 0 && _mapScene.IsNull && _quickScene.IsNull ? (int?)DbGui.LastIssued : null,
         tooltip = PartyTipStats(), vk = GuiPassVk.Stats(), members = MemberStats(), leader = _leaderEntry,
         memberScene = _memberScene.Value, scroll = PartyScrollStats,
         buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
@@ -269,6 +269,7 @@ internal sealed partial class LiveArea
         if (!GuiPass.Capturing || DbGui.LastIssued <= 0 || DbGui.LastWhy is not ('C' or 'd'))
             throw new InvalidOperationException($"CX refused the live party view. {DbGui.Stats()} {GuiPass.Stats()}");
         ++_partyPresents;
+        if (!_quickScene.IsNull) ++_quickPresents;
         if (!_mapScene.IsNull) ++_mapPresents;
     }
 
@@ -367,6 +368,7 @@ internal sealed partial class LiveArea
         if (_partyScene.IsNull) return;
         ReleasePartyTip();
         ReleaseMapPanel();
+        ReleaseQuickbar();
         ReleasePartyScroll();
         ReleaseMembers();
         foreach (var button in _partyButtons.Values) DestroyModelObject(button);
@@ -409,6 +411,7 @@ internal sealed partial class LiveArea
             gui.CamPos != DbCamera.PosOf(_partyCamera))
             throw new InvalidOperationException("CX party panel view differs from its camera.");
         if (_members.Count > 0) RequestGuiView(_memberScene, _memberCamera);
+        RequestQuickbarView();
         RequestMapView();
         RequestNoteView();
         RequestPartyTipView();
@@ -544,6 +547,7 @@ internal sealed partial class LiveArea
             if (step == 1)
             {
                 CheckMapNote(vk, log);
+                CheckQuickbar(vk, log);
                 CheckHudInputs();
             }
             if (step == 2)

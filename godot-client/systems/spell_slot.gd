@@ -20,9 +20,8 @@ func native_tooltip_content() -> Dictionary:
 	return {"rich":rich,"owner":get_instance_id(),"identity":[get_instance_id(),hash(rich)],"below":false}
 
 func setup(label: String, uses: Variant = null, compact: bool = false) -> void:
-	focus_mode = Control.FOCUS_NONE
+	setup_input(label)
 	custom_minimum_size = Vector2(50, 58) if compact else Vector2(258, 58)
-	tooltip_text = label
 	image = TextureRect.new()
 	image.position = Vector2(5, 10)
 	image.size = Vector2(38, 38)
@@ -56,6 +55,10 @@ func setup(label: String, uses: Variant = null, compact: bool = false) -> void:
 	counter.add_theme_constant_override("outline_size", 4)
 	counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(counter)
+
+func setup_input(label: String) -> void:
+	focus_mode = Control.FOCUS_NONE
+	tooltip_text = label
 	pressed.connect(func(): selected.emit())
 	gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.pressed:

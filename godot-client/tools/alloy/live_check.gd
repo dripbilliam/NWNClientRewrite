@@ -178,7 +178,16 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			or str(player.portraitKey).is_empty() or not player.health is Dictionary:
 		_fail("Incomplete DensePerf player panel or unexpected layout %s, expected %s" % [actual, panel])
 		return false
-	var native: Variant = after.get("partyPanel")
+	_advance("quickbar", 15)
+	issue = await preload("res://tools/alloy/quickbar_check.gd").run(self, world, visit)
+	if session.closing or not is_processing(): return false
+	if not issue.is_empty():
+		_fail(issue)
+		return false
+	# DbGui.LastIssued is per view. Inspect the actual player-only sample
+	# taken while the bar was hidden, before the restored bar draws last.
+	var native: Variant = visit.partyOnly
+	visit.erase("partyOnly")
 	if not native is Dictionary or native.owner != player.id or native.presents < 2 or not native.capture \
 			or native.issued == null or native.issued < 4 or native.scene == 0 or native.camera == 0 or not native.visibleHealth \
 			or native.portrait != desktop.art.portrait_resource(str(player.portraitKey)) \
@@ -336,13 +345,15 @@ func _check_window_changes(visit: Dictionary) -> bool:
 			stable += 1
 			if stable >= 24:
 				var hud: Variant = state.get("partyPanel")
-				if not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued == null or hud.issued < 4 \
+				var bar: Variant = state.get("quickbar")
+				if not bar is Dictionary or bar.owner != world.controlled_id or bar.issued == null or bar.issued < 12 \
+						or not hud is Dictionary or not hud.capture or hud.owner != world.controlled_id or hud.issued != null \
 						or Rect2i(hud.x, hud.y, hud.width, hud.height) != Rect2i(PartyLayout.panel_rect(window.get_visible_rect())):
 					issue = "Lost the native player panel during " + stage + " " + str(hud)
 					break
 				_capture_client(visit, stage)
 				visit.windowChanges.append({"stage":stage, "screen":window.current_screen, "width":state.width, "height":state.height,
-					"partyScene":hud.scene, "partyDraws":hud.issued,
+					"partyScene":hud.scene, "quickbarScene":bar.scene, "quickbarDraws":bar.issued,
 					"x":window.position.x, "y":window.position.y, "aligned":state.surfaceAligned, "visible":state.surfaceVisible,
 					"presents":last-start, "stable":stable, "shadows":state.shadows.currentBound, "faults":state.faults,
 					"requested":state.shadows.requested, "departing":state.shadows.departing, "boundMaps":state.shadows.boundMaps,

@@ -15,6 +15,15 @@ const Slot = preload("res://systems/spell_slot.gd")
 const Numbers = preload("res://systems/native_data/game_numbers.gd")
 const Images = preload("res://systems/runtime_image.gd")
 const Bindings = preload("res://systems/native_key_bindings.gd")
+
+class AlloySlot extends Slot:
+	var shortcut_caption := ""
+	var native_hit: Callable
+
+	func _has_point(at: Vector2) -> bool:
+		return is_visible_in_tree() and native_hit.is_valid() and native_hit.call(get_global_transform_with_canvas() * at)
+
+var alloy_quickbar := false
 var quickbar_id := -1
 var shortcut_input_admitted := false
 var page := 0
@@ -261,6 +270,14 @@ func set_shown_page(index: int) -> void:
 		render(index)
 
 func setup() -> void:
+	if alloy_quickbar:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		cells = Control.new()
+		cells.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(cells)
+		_finish_setup(cells)
+		return
 	var outer := VBoxContainer.new()
 	add_child(outer)
 	var navigation := HBoxContainer.new()
@@ -301,6 +318,13 @@ func setup() -> void:
 	caption = Label.new()
 	caption.add_theme_font_size_override("font_size", 12)
 	navigation.add_child(caption)
+	var grid := GridContainer.new()
+	grid.columns = 12
+	cells = grid
+	outer.add_child(cells)
+	_finish_setup(navigation)
+
+func _finish_setup(navigation: Control) -> void:
 	hover_bind_button = Button.new()
 	hover_bind_button.focus_mode = Control.FOCUS_NONE
 	hover_bind_button.pressed.connect(toggle_hover_binding)
@@ -308,13 +332,10 @@ func setup() -> void:
 	update_bind_button()
 	setup_compass()
 	set_process(false)
-	var grid := GridContainer.new()
-	grid.columns = 12
-	cells = grid
-	outer.add_child(cells)
 	get_viewport().size_changed.connect(place)
 	get_viewport().gui_focus_changed.connect(func(control):
-		if control is LineEdit or control is TextEdit: cancel_hover_binding())
+		if control is LineEdit or control is TextEdit or (is_instance_valid(control) and control.get_meta(&"alloy_edit", false)):
+			cancel_hover_binding())
 	visibility_changed.connect(func():
 		if quickbar_id >= 0 and is_visible_in_tree(): shortcut_input_admitted = true
 		else: cancel_hover_binding())
@@ -347,12 +368,14 @@ func clear_slot_buttons() -> void:
 
 func blocks_pointer(point: Vector2) -> bool:
 	if not is_visible_in_tree(): return false
+	if alloy_quickbar: return is_instance_valid(native_skin) and native_skin.blocks_pointer(point)
 	if is_instance_valid(native_skin) and native_skin.layout_ready: return native_skin.blocks_pointer(point)
 	return get_global_rect().has_point(point)
 
 func place() -> void:
 	if is_instance_valid(native_skin) and native_skin.layout_ready:
 		native_skin.place(); return
+	if alloy_quickbar: return
 	position = Vector2(maxf(0, (get_viewport_rect().size.x - size.x) / 2), maxf(0, get_viewport_rect().size.y - size.y - 8))
 
 func update_spell_counts(next_rows: Array) -> bool:
@@ -370,7 +393,7 @@ func update_spell_counts(next_rows: Array) -> bool:
 		var next: Dictionary = next_rows[index]
 		rows[index].uses = next.uses
 		rows[index].enabled = next.enabled
-		if not buttons.has(index): continue
+		if alloy_quickbar or not buttons.has(index): continue
 		var button = buttons[index]
 		button.counter.text = Numbers.text(next.uses, "")
 		button.modulate.a = 1.0 if next.enabled or next.empty else 0.5
@@ -378,6 +401,7 @@ func update_spell_counts(next_rows: Array) -> bool:
 
 func receive(message: Dictionary) -> void:
 	if message.kind == "quickbar-icon":
+		if alloy_quickbar: return
 		if int(message.quickbarId) == quickbar_id:
 			var index:=int(message.index)
 			if retained_item_icons and index>=0 and index<rows.size() and bool(rows[index].get("itemIcon",false)): return
@@ -391,7 +415,7 @@ func receive(message: Dictionary) -> void:
 		cancel_hover_binding()
 		if is_instance_valid(native_skin):
 			hide()
-			native_skin.prewarm_rows(message.rows)
+			if not alloy_quickbar: native_skin.prewarm_rows(message.rows)
 		textures.clear()
 		secondary_textures.clear()
 		quickbar_id = int(message.quickbarId)
@@ -419,11 +443,17 @@ func render(index: int) -> void:
 			if slot >= rows.size():
 				continue
 			var row: Dictionary = rows[slot]
-			var button := Slot.new()
-			button.setup(str(row.label), row.uses, true)
+			var button = AlloySlot.new() if alloy_quickbar else Slot.new()
 			button.set_meta("quickbar_slot", slot)
-			button.image.texture = textures.get(slot)
-			button.secondary_image.texture = secondary_textures.get(slot)
+			if alloy_quickbar:
+				button.setup_input(str(row.label))
+				button.native_hit = native_skin.alloy_control_hit.bind(owner_view, slot)
+				for style in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+					button.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+			else:
+				button.setup(str(row.label), row.uses, true)
+				button.image.texture = textures.get(slot)
+				button.secondary_image.texture = secondary_textures.get(slot)
 			if not quickbar_lock_slots and not row.empty:
 				button.payload = {"kind": "shortcut", "quickbarId": quickbar_id, "sourceIndex": slot}
 			button.selected.connect(func():
@@ -433,8 +463,9 @@ func render(index: int) -> void:
 				if quickbar_id != owner_view:
 					return
 				selected_index = slot
-				caption.text = "Selected F%s · %s" % [slot % 12 + 1, str(row.label).left(30)]
-				clear.disabled = false)
+				if not alloy_quickbar:
+					caption.text = "Selected F%s · %s" % [slot % 12 + 1, str(row.label).left(30)]
+					clear.disabled = false)
 			button.context_requested.connect(func(point):
 				if quickbar_id == owner_view: assignment_requested.emit(slot,point))
 			button.accepts = func(data): return quickbar_id == owner_view and (data.get("kind") == "spell" and data.has("viewId") and data.has("entryId") or data.get("kind") == "record-entry" and record_valid.is_valid() and record_valid.call(data) or data.get("kind") == "native-inventory-item" and inventory_valid.is_valid() and inventory_valid.call(data) or data.get("kind") in ["radial-entry","item-radial-entry"] and radial_valid.is_valid() and radial_valid.call(data) or not quickbar_lock_slots and data.get("kind") == "shortcut" and int(data.get("quickbarId", -2)) == owner_view and data.has("sourceIndex"))
@@ -451,19 +482,20 @@ func render(index: int) -> void:
 					request.emit({"kind":"item-radial-shortcut" if data.kind=="item-radial-entry" else "radial-shortcut","quickbarId":owner_view,"requestId":data.requestId,"menuId":data.menuId,"slot":data.slot,"index":slot,"kindSource":data.kind})
 				else:
 					request.emit({"kind": "quickbar-move", "quickbarId": quickbar_id, "sourceIndex": data.sourceIndex, "index": slot}))
-			button.modulate = Color(1, 1, 1, 1.0 if row.enabled or row.empty else 0.5)
-			var key := Label.new()
-			key.text = "F%s" % (i + 1)
-			key.visible = quickbar_labels_always or not row.empty
-			key.position = Vector2(23, 41)
-			key.add_theme_font_size_override("font_size", 10)
-			key.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			button.add_child(key)
+			if not alloy_quickbar:
+				button.modulate = Color(1, 1, 1, 1.0 if row.enabled or row.empty else 0.5)
+				var key := Label.new()
+				key.text = "F%s" % (i + 1)
+				key.visible = quickbar_labels_always or not row.empty
+				key.position = Vector2(23, 41)
+				key.add_theme_font_size_override("font_size", 10)
+				key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				button.add_child(key)
 			cells.add_child(button)
 			buttons[slot] = button
-	for i in 3:
+	for i in pages.size():
 		pages[i].disabled = i == index
-	clear.disabled = selected_index < 0
+	if not alloy_quickbar: clear.disabled = selected_index < 0
 	rendered.emit()
 
 func activate(index: int) -> void:

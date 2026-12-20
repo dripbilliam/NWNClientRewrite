@@ -16,6 +16,7 @@ const Tooltip := preload("res://systems/native_data/item_tooltip.gd")
 const PARTY_ACTION_ORDER := ["map", "inventory", "journal", "character", "options", "spells", "rest", "pvp"]
 const Bearing := preload("res://systems/native_data/party_locator.gd")
 const TextEncoding = preload("res://systems/native_data/native_text_encoding.gd")
+const QuickbarPanel := preload("res://tools/alloy/quickbar_panel.gd")
 const MapPanel := preload("res://tools/alloy/map_panel.gd")
 const PartyScroll := preload("res://tools/alloy/party_scroll.gd")
 const PartyHealth := preload("res://systems/native_data/party_health.gd")
@@ -76,6 +77,8 @@ func configure(viewport: Window) -> String:
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
 			&"party_scroll", &"party_scroll_span",
+			&"quickbar_open", &"quickbar_origin", &"quickbar_button", &"quickbar_icon",
+			&"quickbar_bounds", &"quickbar_pick", &"quickbar_close",
 			&"hud_codepage", &"map_panel", &"map_bounds", &"map_viewport", &"map_tile", &"map_button",
 			&"map_pin", &"map_player", &"map_bar", &"pick_map", &"close_map",
 			&"light", &"unlight", &"view_light", &"remove_view_light", &"blind_lights", &"highlight", &"target", &"camera", &"keyhole_inputs", &"map_to_screen", &"pick_segment", &"cast_ground", &"pick_world", &"cast_sight", &"draw", &"hide_world", &"retire", &"shutdown", &"stats", &"player_sample"]:
@@ -523,6 +526,7 @@ func _sync_blind_lights(world) -> bool:
 	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
 
 func _clear_party_panel(ui) -> bool:
+	if not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if not _accept(MapPanel.release(ui, _generation)): return false
 	_party_tip_input = {}
 	return _accept(ClassDB.class_call_static(BACKEND, &"party_panel", _generation, -1, 0, 0, 0, 0, "", "", 0.0))
@@ -587,6 +591,9 @@ func _sync_party_panel(ui, world) -> bool:
 	var player: Dictionary = party.rows[0]
 	if not ui.alloy_party or not party.alloy_player(player):
 		return _accept("Player panel still has a Godot artwork owner")
+	var bar = ui.desktop.quickbar_frame
+	if bar.alloy_view >= 0 and bar.alloy_owner != player.id:
+		if not _accept(QuickbarPanel.release(ui, _generation)): return false
 	if ui.desktop.map_frame.alloy_view >= 0 and not ui.desktop.area_map.wanted:
 		if not _accept(MapPanel.release(ui, _generation)): return false
 	var layout = ui.desktop.party_frame
@@ -620,6 +627,7 @@ func _sync_party_panel(ui, world) -> bool:
 			rect.position.x, rect.position.y, rect.size.x, rect.size.y, portrait, clip, sample)): return false
 	if not _sync_party_buttons(party, player) or not _sync_members(party, ui.desktop.art): return false
 	if not _accept(PartyScroll.sync(party, _generation)): return false
+	if not _accept(QuickbarPanel.sync(ui, world, _generation)): return false
 	ui.desktop.map_frame.alloy_pick = _pick_map
 	if not _accept(MapPanel.sync(ui, world, _generation, _hud_pixel)): return false
 	return _sync_party_tooltip(party)
@@ -798,7 +806,10 @@ func _sync_highlights(world, registry, camera: Camera3D) -> bool:
 
 func retire(owner: Node = null) -> void:
 	if _owner_id == 0 or (owner != null and owner.get_instance_id() != _owner_id): return
-	if is_inside_tree(): _accept(MapPanel.release(get_tree().get("gameplay_ui"), _generation))
+	if is_inside_tree():
+		var ui = get_tree().get("gameplay_ui")
+		_accept(QuickbarPanel.release(ui, _generation))
+		_accept(MapPanel.release(ui, _generation))
 	_root.transparent_bg = false
 	var world = instance_from_id(_owner_id)
 	_owner_id = 0
@@ -984,6 +995,7 @@ func _process(delta: float) -> void:
 	var wind: Array = wind_source.parameters.wind
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	if not present_world(delta, int(world.controlled_id), timing.now_ms, wind): return
+	if not _accept(QuickbarPanel.presented(session.gameplay_ui, _generation, _hud_pixel)): return
 	if _profile:
 		publication_us = draw_start - publication_start
 		draw_us = Time.get_ticks_usec() - draw_start

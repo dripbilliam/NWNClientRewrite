@@ -145,6 +145,13 @@ struct Client {
  int (*note_scroll_span)(int, int, int, double, float*);
  int (*note_scroll)(int, int, int, double, double, const char*, const char*);
  int (*note_close)(int, int, int);
+ int (*quickbar_open)(int, int64_t, int64_t, int, int, int, const char*);
+ int (*quickbar_origin)(int, int64_t, int64_t, int, int);
+ int (*quickbar_button)(int, int64_t, int64_t, int, const char*, const char*, const char*, int);
+ int (*quickbar_bounds)(int, int64_t, int64_t, int, float*);
+ int (*quickbar_pick)(int, int64_t, int64_t, int, int, int*);
+ int (*quickbar_close)(int, int64_t, int64_t);
+ int (*quickbar_icon)(int, int64_t, int64_t, int, int, const char*, const char**, int, const int32_t*, int);
  int (*map_panel)(int, int, int64_t, const char*, int, int, int);
  int (*map_bounds)(int, int, const char*, float*);
  int (*map_viewport)(int, int, int, int, int, int);
@@ -339,6 +346,13 @@ void bind_client() {
  bind("NoteScrollSpan", api.note_scroll_span);
  bind("NoteScroll", api.note_scroll);
  bind("NoteClose", api.note_close);
+ bind("QuickbarOpen", api.quickbar_open);
+ bind("QuickbarOrigin", api.quickbar_origin);
+ bind("QuickbarButton", api.quickbar_button);
+ bind("QuickbarBounds", api.quickbar_bounds);
+ bind("QuickbarPick", api.quickbar_pick);
+ bind("QuickbarClose", api.quickbar_close);
+ bind("QuickbarIcon", api.quickbar_icon);
  bind("MapPanel", api.map_panel);
  bind("MapBounds", api.map_bounds);
  bind("MapViewport", api.map_viewport);
@@ -736,6 +750,8 @@ int resource_kind(const char* name, int type_id) noexcept {
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
                 NotePanel, NoteControl, NoteView, NoteClip, NoteBounds, NoteHit, NoteInput, NotePointer, NoteText, NoteMetrics, NoteScrollSpan, NoteScroll, NoteClose,
+                QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
+                QuickbarIcon,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
                 TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
@@ -867,6 +883,13 @@ Method methods[] = {
  {Op::NoteScrollSpan, "note_scroll_span", "iiif", {"generation", "view", "serial", "time"}},
  {Op::NoteScroll, "note_scroll", "iiiffss", {"generation", "view", "serial", "time", "offset", "up", "down"}},
  {Op::NoteClose, "note_close", "iii", {"generation", "view", "serial"}},
+ {Op::QuickbarOpen, "quickbar_open", "iuliiis", {"generation", "owner", "view", "page", "width", "height", "font"}},
+ {Op::QuickbarOrigin, "quickbar_origin", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::QuickbarButton, "quickbar_button", "iulisssi", {"generation", "owner", "view", "index", "clip", "caption", "count", "enabled"}},
+ {Op::QuickbarBounds, "quickbar_bounds", "iuli", {"generation", "owner", "view", "index"}},
+ {Op::QuickbarPick, "quickbar_pick", "iulii", {"generation", "owner", "view", "x", "y"}},
+ {Op::QuickbarClose, "quickbar_close", "iul", {"generation", "owner", "view"}},
+ {Op::QuickbarIcon, "quickbar_icon", "iuliisaI", {"generation", "owner", "view", "index", "secondary", "model", "textures", "rows"}},
  {Op::MapPanel, "map_panel", "iilsiii", {"generation", "view", "owner", "frame", "columns", "rows", "pixels"}},
  {Op::MapBounds, "map_bounds", "iis", {"generation", "view", "model"}},
  {Op::MapViewport, "map_viewport", "iiiiii", {"generation", "view", "x", "y", "pan_x", "pan_y"}},
@@ -1412,6 +1435,48 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
   case Op::NoteClose:
    rc = client.note_close(integers[0], integers[1], integers[2]);
    break;
+  case Op::QuickbarOpen:
+   rc = client.quickbar_open(integers[0], id, signed64, integers[3], integers[4], integers[5], text[0].c_str());
+   break;
+  case Op::QuickbarOrigin:
+   rc = client.quickbar_origin(integers[0], id, signed64, integers[3], integers[4]);
+   break;
+  case Op::QuickbarButton:
+   rc = client.quickbar_button(integers[0], id, signed64, integers[3], text[0].c_str(), text[1].c_str(), text[2].c_str(), integers[7]);
+   break;
+  case Op::QuickbarBounds: {
+   std::array<float, 4> rect{};
+   rc = client.quickbar_bounds(integers[0], id, signed64, integers[3], rect.data());
+   if (!rc) result.emplace(rect);
+   break;
+  }
+  case Op::QuickbarPick: {
+   int slot{};
+   rc = client.quickbar_pick(integers[0], id, signed64, integers[3], integers[4], &slot);
+   if (!rc) result.emplace(static_cast<int64_t>(slot));
+   break;
+  }
+  case Op::QuickbarClose:
+   rc = client.quickbar_close(integers[0], id, signed64);
+   break;
+  case Op::QuickbarIcon: {
+   Variant refs(args[6]);
+   const auto n = Variant(refs, "size", nullptr, 0).integer();
+   if (n < 0 || n > INT32_MAX) return "Invalid Alloy icon texture count";
+   std::vector<std::string> names(static_cast<size_t>(n));
+   std::vector<const char*> pointers(static_cast<size_t>(n));
+   for (int i = 0; i < n; ++i) {
+    Variant key(refs, i);
+    if (type_of(key.data) != GDEXTENSION_VARIANT_TYPE_STRING) return "Expected Alloy icon texture names";
+    names[i] = Text(key.data).bytes();
+    pointers[i] = names[i].c_str();
+   }
+   PackedInput rows(args[7], as_indices);
+   rc = client.quickbar_icon(integers[0], id, signed64, integers[3], integers[4], text[0].c_str(),
+                             pointers.empty() ? nullptr : pointers.data(), static_cast<int>(n),
+                             rows.count ? index_at(rows.data, 0) : nullptr, rows.count);
+   break;
+  }
   case Op::MapPanel:
    rc = client.map_panel(integers[0], integers[1], signed64, text[0].c_str(), integers[4], integers[5], integers[6]);
    break;
@@ -1620,6 +1685,7 @@ void initialize(void*, GDExtensionInitializationLevel level) {
        method.op == Op::NoteInput || method.op == Op::NoteText ||
        method.op == Op::NoteMetrics ||
        method.op == Op::NoteScrollSpan ||
+       method.op == Op::QuickbarBounds || method.op == Op::QuickbarPick ||
        method.op == Op::MapBounds ||
        method.op == Op::PartyMember || method.op == Op::PartyScrollSpan ||
        method.op == Op::PartyAnchor || method.op == Op::PartyBounds) {
