@@ -141,6 +141,7 @@ func configure(ui,catalog,cache_path: String,layout: String="user://native-menu-
 	dm_creator_layout=layout
 	owner_ui=ui; rules.text=ui.text; feat_rules.rules=rules; ability_rules.rules=rules; ability_rules.feats=feat_rules; spell_rules.rules=rules; spell_rules.abilities=ability_rules; art=Art.new(); add_child(art); art.configure(catalog,cache_path); art.assets.completed.connect(map_prepared); art.loaded.connect(map_art_ready)
 	party=preload("res://systems/server_party.gd").new(); party.alloy_party=ui.alloy_party
+	if party.alloy_party: party.alloy_party_pick=ui.alloy_party_pick
 	ui.controls.add_child(party); party.setup(); party.panel_requested.connect(panel)
 	party.portrait_selected.connect(func(index,_point):
 		if index>=party.rows.size(): return
@@ -557,7 +558,7 @@ func sync_party() -> void:
 			if party.alloy_player(row): continue
 			var button: Button=party.cards[int(row.entryId)].get_node("Box/Portrait"); art.bind_portrait(button.get_node("Image"),str(row.portraitKey)); button.text=""
 		for index in hud_actions.size():
-			if party_frame.layout_ready: continue
+			if party.alloy_party or party_frame.layout_ready: continue
 			var button: Button=party.action_buttons[index]
 			for definition in [["up","normal"],["hilite","hover"],["down","pressed"]]:
 				var style:=StyleBoxTexture.new(); button.add_theme_stylebox_override(definition[1],style); art.bind(style,str(Rules.HUD_ACTIONS[index][2]),"texture",true,str(definition[0]))

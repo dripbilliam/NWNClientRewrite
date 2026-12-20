@@ -131,6 +131,8 @@ struct Client {
  int (*cast_sight)(int, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*pick_world)(int, int64_t, float*, float*, uint32_t*, int, float*, int64_t*);
  int (*party_panel)(int, int64_t, int, int, int, int, const char*, const char*, double);
+ int (*party_button)(int, int64_t, const char*, const char*, const char*);
+ int (*pick_party)(int, int64_t, int, int, char*, int);
  int (*draw)(int, int, int, double, int64_t, int, double, double, double, double);
  int (*hide_world)(int);
  int (*retire)();
@@ -290,6 +292,8 @@ void bind_client() {
  bind("PickWorld", api.pick_world);
  bind("CastSight", api.cast_sight);
  bind("PartyPanel", api.party_panel);
+ bind("PartyButton", api.party_button);
+ bind("PickParty", api.pick_party);
  bind("Draw", api.draw);
  bind("HideWorld", api.hide_world);
  bind("Retire", api.retire);
@@ -664,7 +668,7 @@ int resource_kind(const char* name, int type_id) noexcept {
 }
 
 enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, CheckPartyPanel, CheckTileMotion, CheckAdmission, CheckPropAnimation, CheckDoorOwner, AreaLoaded, CheckBakeInputs, CheckCreature, CheckEquipment, CheckOutfit, CheckPlayback, CheckPose, BeginArea, ReloadModels, CheckCatalog, GrassOptions, GrassMaterial, AreaLights, AreaFog, TilesetEnvironment, CheckEnvironmentFrame, CheckCoverOpen, CheckKeyholeFrame, AreaSky, SkyAlpha, CheckSceneSky, TileTime, PlaceTile, PlaceBorder, CheckBorders, SetFoggedByWar, CheckExploration, CheckTileFade, SetTileFlames, CheckTileFlames, SetTileLights, Light, Unlight, ViewLight, RemoveViewLight, BlindLights, CheckBlindLights, Place, PlaceStatic, CheckStaticScenery, CheckStaticCount, CheckStaticCell, Pose, Remove, TriggerCreate, TriggerRemove,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel,
+                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, PartyButton, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -780,6 +784,8 @@ Method methods[] = {
  {Op::CastSight, "cast_sight", "ivvaa", {"generation", "from", "to", "doors", "result"}},
  {Op::PickWorld, "pick_world", "ilvvaa", {"generation", "surface_mask", "from", "to", "eligible", "result"}},
  {Op::PartyPanel, "party_panel", "iliiiissf", {"generation", "owner", "x", "y", "width", "height", "portrait", "clip", "sample"}},
+ {Op::PartyButton, "party_button", "ilsss", {"generation", "owner", "model", "hook", "clip"}},
+ {Op::PickParty, "pick_party", "ilii", {"generation", "owner", "x", "y"}},
  {Op::Draw, "draw", "iiifuiffff", {"generation", "width", "height",
                                      "delta", "controlled_id", "world_ms", "wind_x", "wind_y", "wind_z", "gui_scale"}},
  {Op::HideWorld, "hide_world", "i", {"generation"}},
@@ -1229,6 +1235,15 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.party_panel(integers[0], signed64, integers[2], integers[3], integers[4], integers[5],
                            text[0].c_str(), text[1].c_str(), numbers[8]);
    break;
+  case Op::PartyButton:
+   rc = client.party_button(integers[0], signed64, text[0].c_str(), text[1].c_str(), text[2].c_str());
+   break;
+  case Op::PickParty: {
+   char name[256]{};
+   rc = client.pick_party(integers[0], signed64, integers[2], integers[3], name, sizeof(name));
+   if (!rc) { result.emplace(name); return {}; }
+   break;
+  }
   case Op::Draw:
    rc = client.draw(integers[0], integers[1], integers[2], numbers[3], id, integers[5],
                     numbers[6], numbers[7], numbers[8], numbers[9]);
@@ -1274,14 +1289,19 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
 void call(void* userdata, GDExtensionClassInstancePtr, const GDExtensionConstVariantPtr* args,
           GDExtensionInt count, GDExtensionVariantPtr result, GDExtensionCallError* error) {
  error->error = GDEXTENSION_CALL_OK;
+ const auto& method = *static_cast<Method*>(userdata);
+ std::string message;
  try {
   std::optional<Variant> value;
-  auto message = invoke(*static_cast<Method*>(userdata), args, count, value);
-  if (value && message.empty()) copy_variant(result, value->data);
-  else from_string(result, Text(message.c_str()).data);
+  message = invoke(method, args, count, value);
+  if (value && message.empty()) { copy_variant(result, value->data); return; }
  } catch (const std::exception& ex) {
-  from_string(result, Text(ex.what()).data);
+  message = ex.what();
  }
+ // A pick returns a model name or an empty string. Keep every diagnostic
+ // distinct from those values without interpreting the resource names.
+ if (method.op == Op::PickParty) message.insert(0, "pick_party_error ");
+ from_string(result, Text(message.c_str()).data);
 }
 
 void free_instance(void*, GDExtensionClassInstancePtr) {}

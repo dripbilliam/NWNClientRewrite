@@ -27,6 +27,34 @@ public static unsafe partial class LiveClient
     }
 
     [UnmanagedCallersOnly]
+    public static int PartyButton(int generation, long owner, byte* model, byte* hook, byte* clip)
+    {
+        try
+        {
+            RequireOwner();
+            if (_ui == 0 || _area is not { } area || area.Generation != generation || !area.HasPlayerPanel(owner))
+                throw new InvalidOperationException("Stale party button owner.");
+            area.SetPartyButton(Text(model), Text(hook), Text(clip));
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    public static int PickParty(int generation, long owner, int x, int y, byte* dst, int capacity)
+    {
+        try
+        {
+            RequireOwner();
+            string name = _ui != 0 && _area is { CameraPresented: true } area && area.Generation == generation &&
+                          area.HasPresentedPanel(owner) ? area.PickPartyModel(x, y) : "";
+            Write(dst, capacity, name);
+            return 0;
+        }
+        catch (Exception error) { return Fail(error); }
+    }
+
+    [UnmanagedCallersOnly]
     public static int CheckPartyPanel(int generation, int screenW, int screenH, int x, int y, int width, int height, int step,
                                       byte* portrait, byte* clip, double sample)
     {
@@ -50,6 +78,7 @@ internal sealed partial class LiveArea
     // camera and controls from the active module's model catalog.
     private DbId _partyScene, _partyCamera, _partyBacking, _partyPortrait, _partyHealth;
 
+    private readonly Dictionary<string, DbId> _partyButtons = new(StringComparer.Ordinal);
     private long _partyOwner = -1;
     private string _partyImage = "", _partyClip = "";
     private float _partySample;
@@ -62,7 +91,8 @@ internal sealed partial class LiveArea
         width = SceneDb.CamViewW[_partyCamera.Index], height = SceneDb.CamViewH[_partyCamera.Index],
         portrait = _partyImage, health = DbAnim.CurrentAnimation(_partyHealth),
         visibleHealth = SceneDb.ObjVisible[_partyHealth.Index], presents = _partyPresents,
-        capture = GuiPass.Capturing, issued = DbGui.LastIssued, vk = GuiPassVk.Stats()
+        capture = GuiPass.Capturing, issued = DbGui.LastIssued, vk = GuiPassVk.Stats(),
+        buttons = _partyButtons.ToDictionary(p => p.Key, p => DbAnim.CurrentAnimation(p.Value))
     };
 
     internal void UpdatePartyPanel(long owner, int x, int y, int width, int height,
@@ -91,6 +121,42 @@ internal sealed partial class LiveArea
             RetirePartyPanel();
             throw;
         }
+    }
+
+    internal bool HasPlayerPanel(long owner) => owner >= 0 && owner == _partyOwner && !_partyScene.IsNull;
+
+    internal bool HasPresentedPanel(long owner) => HasPlayerPanel(owner) && _partyPresents > 0;
+
+    internal void SetPartyButton(string model, string hook, string clip)
+    {
+        if (clip.Length == 0)
+        {
+            if (_partyButtons.Remove(model, out var old)) DestroyModelObject(old);
+            return;
+        }
+        if (!_partyButtons.TryGetValue(model, out var button))
+        {
+            button = PartyControl(model, _partyScene, _partyBacking, hook);
+            _partyButtons.Add(model, button);
+        }
+        // The level-up badge is a static model attached only while available.
+        if (model == "ctl_btn_pb_lvlup" || DbAnim.CurrentAnimation(button) == clip) return;
+        DbAnim.GetAnimation(button, clip, out _, out float end);
+        if (end < 0 || DbAnim.PlayAnimation(button, clip, 0, RunFlags.NoFadeIn | RunFlags.NoReuse, end) == 0)
+            throw new InvalidDataException($"CX refused party action {model}/{clip}.");
+        DbAnim.AnimateObject(button, 0);
+    }
+
+    internal unsafe string PickPartyModel(int px, int py)
+    {
+        if (_partyScene.IsNull || !SceneDb.Cameras.Valid(_partyCamera)) return "";
+        SeamFrame.Viewport(out float vx, out float vy, out float vw, out float vh);
+        GuiUpscale.Ask(_partyCamera, vx, vy, vw, vh, SeamFrame.GuiScale, out var up);
+        if (!DbCamera.PickSegment(_partyCamera, px, py, vx, vy, vw, vh, in up, out var from, out var to))
+            return "";
+        SeamHit.Cast(_partyScene, from, to, null, 0, out var obj);
+        if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index] != _partyScene) return "";
+        return SceneDb.ObjModel[obj.Index]?.Name ?? "";
     }
 
     internal void CheckPartyOwner(long controlled)
@@ -202,6 +268,8 @@ internal sealed partial class LiveArea
     private void RetirePartyPanel()
     {
         if (_partyScene.IsNull) return;
+        foreach (var button in _partyButtons.Values) DestroyModelObject(button);
+        _partyButtons.Clear();
         if (SceneDb.Objects.Valid(_partyHealth)) DestroyModelObject(_partyHealth);
         if (SceneDb.Objects.Valid(_partyPortrait)) DestroyModelObject(_partyPortrait);
         if (SceneDb.Objects.Valid(_partyBacking)) DestroyModelObject(_partyBacking);
@@ -362,6 +430,8 @@ internal sealed partial class LiveArea
                     throw new InvalidDataException("Unexpected native draws when withholding and restoring health.");
                 CheckPartyStatus(portrait, clip, sample, log);
                 log.Info($"Party health disclosure verified. CX draws {complete}, {redacted}, {restored}.");
+                CheckPartyActions(complete);
+                CheckPartyFont();
             }
         }
         catch
@@ -374,6 +444,56 @@ internal sealed partial class LiveArea
         if (step != 2) return;
         CheckRetirement();
         log.Info("Party panel inputs and release verified. CX GUI draws submitted.");
+
+        // Exercise the real label owner and the installed party font separately
+        // from model controls. A failed SetFont cannot count as a text draw.
+        void CheckPartyFont()
+        {
+            const string name = "ttf fnt_default 14";
+            var font = TextFontLoad.ParseName(name);
+            var bytes = TexRegistry.ReadResourceBytes(font.Resref, TextFontLoad.ResTtf, out string? reason);
+            var text = TextObjects.Create(panel, 1);
+            if (text.IsNull || SceneDb.ObjScene[text.Index] != panel)
+                throw new InvalidOperationException("CX could not admit the party label.");
+            try
+            {
+                int slot = TextSlots.SetFont(text, name);
+                log.Info($"Party label {name} catalog bytes={bytes?.Length ?? 0} reason={reason} font slot={slot}.");
+                if (slot < 0) log.Info("Party text drawing blocked. CX refused its TTF font.");
+            }
+            finally { TextObjects.Destroy(text); }
+            if (SceneDb.Objects.Valid(text) || DbScene.Members(panel).IndexOf(text) >= 0)
+                throw new InvalidOperationException("CX retained the party label.");
+        }
+
+        void CheckPartyActions(int baseline)
+        {
+            foreach (string state in new[] { "up", "hilite", "down", "disabled", "up" })
+            {
+                SetPartyButton("pb_but_map", "mapbutton", state);
+                int drawn = HealthFrame(clip, sample);
+                string map = PickPartyModel(x + 21, y + height - 118);
+                string face = PickPartyModel(x + 44, y + height - 54);
+                DbId action = _partyButtons["pb_but_map"];
+                DbAnim.GetAnimation(action, state, out float time, out float length);
+                log.Info($"Party action {state} at {time}/{length}, draws={drawn}, hits={map}/{face}.");
+                if (state != DbAnim.CurrentAnimation(action) || length < 0 || Math.Abs(time - length) > .0001f ||
+                    map != "pb_but_map" || face != "pb_portrait" || PickPartyModel(x - 1, y + height - 118) != "" ||
+                    (state != "up" && drawn <= baseline))
+                    throw new InvalidDataException("CX party button playback or picking failed.");
+            }
+            SetPartyButton("ctl_btn_pb_lvlup", "portrait", "up");
+            DbId level = _partyButtons["ctl_btn_pb_lvlup"];
+            HealthFrame(clip, sample);
+            int raised = HealthFrame(clip, sample);
+            if (raised <= baseline + 2 || SceneDb.ObjAttachTo[level.Index] != _partyBacking)
+                throw new InvalidDataException("CX level-up model did not join the player panel.");
+            SetPartyButton("ctl_btn_pb_lvlup", "portrait", "");
+            SetPartyButton("pb_but_map", "mapbutton", "");
+            if (SceneDb.Objects.Valid(level) || HealthFrame(clip, sample) != baseline ||
+                PickPartyModel(x + 21, y + height - 118) == "pb_but_map")
+                throw new InvalidDataException("CX retained a removed party action.");
+        }
 
         int HealthFrame(string status, float time)
         {

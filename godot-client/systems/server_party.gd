@@ -17,9 +17,42 @@ var column: VBoxContainer
 var retired: Array = []
 var native_skin
 var alloy_party:=false
+var alloy_party_pick: Callable
 var art_pending:=false
 var art_error:=""
 var art_notice: Label
+
+# Godot retains focus, input routing and tooltips. Only an authored CX
+# control in the current player's scene can claim a pointer event.
+class AlloyButton extends Button:
+	var owner_id: int
+	var model_name: String
+	var pick: Callable
+
+	func _init(id: int, query: Callable) -> void:
+		owner_id=id
+		pick=query
+		for state in ["normal","hover","pressed","hover_pressed","disabled","focus"]:
+			add_theme_stylebox_override(state,StyleBoxEmpty.new())
+		add_theme_font_size_override("font_size",1)
+
+	func native_tooltip_content() -> Dictionary:
+		return preload("res://systems/native_item_tooltip.gd").label_content(self)
+
+	func _get_tooltip(_position: Vector2) -> String:
+		return "" if get_meta("native_tooltip_managed",false) else tooltip_text
+
+	func _has_point(local: Vector2) -> bool:
+		if model_name.is_empty() or not is_visible_in_tree() or not pick.is_valid(): return false
+		return pick.call(owner_id,get_global_transform_with_canvas()*local)==model_name
+
+func _button(row: Dictionary) -> Button:
+	if alloy_player(row): return AlloyButton.new(int(row.id),alloy_party_pick)
+	return Button.new()
+
+func place_alloy_button(control: AlloyButton,entry: Dictionary,parent: Control) -> void:
+	control.model_name=str(entry.resource)
+	native_skin.frame.relocate(control,parent,entry.rect)
 
 func alloy_player(row: Dictionary) -> bool:
 	return alloy_party and bool(row.self)
@@ -97,6 +130,7 @@ func receive(message: Dictionary) -> void:
 			if first_health_art:request_art_admission()
 			call_deferred("place")
 		elif message.kind == "party-art":
+			if alloy_party: return
 			var texture := Images.png(str(message.skin.url), 512)
 			if texture != null:
 				art["%s:%s" % [int(message.index), message.state]] = texture
@@ -117,7 +151,7 @@ func make_card(row: Dictionary) -> PanelContainer:
 	if not native_player:
 		var style := StyleBoxFlat.new(); style.bg_color = Color("111912f0"); style.border_color = Color("b6a16a"); style.set_border_width_all(1); style.set_content_margin_all(3); card.add_theme_stylebox_override("panel", style)
 	var box := VBoxContainer.new(); box.name = "Box"; box.add_theme_constant_override("separation", 2); box.mouse_filter = Control.MOUSE_FILTER_IGNORE; card.add_child(box)
-	var button := Button.new(); button.name = "Portrait"; button.custom_minimum_size = Vector2(64, 100 if row.self else 64); button.focus_mode = Control.FOCUS_NONE; box.add_child(button)
+	var button := _button(row); button.name = "Portrait"; button.custom_minimum_size = Vector2(64, 100 if row.self else 64); button.focus_mode = Control.FOCUS_NONE; box.add_child(button)
 	if not native_player:
 		button.text = "?"
 		var image := TextureRect.new(); image.name = "Image"; image.mouse_filter = Control.MOUSE_FILTER_IGNORE; image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; button.add_child(image); image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -137,13 +171,16 @@ func make_card(row: Dictionary) -> PanelContainer:
 	if row.self:
 		var grid := GridContainer.new(); grid.name = "Actions"; grid.columns = 2; grid.add_theme_constant_override("h_separation", 1); grid.add_theme_constant_override("v_separation", 1); box.add_child(grid)
 		for action in actions:
-			var control := Button.new(); control.name = "Action%s" % int(action.index); control.custom_minimum_size = Vector2(34, 22); control.text = str(action.label).left(1); control.tooltip_text = str(action.label) + (" (%s)" % str(action.key).to_upper() if action.key != null else ""); control.focus_mode = Control.FOCUS_NONE
+			var control := _button(row); control.name = "Action%s" % int(action.index); control.custom_minimum_size = Vector2(34, 22); control.text = "" if native_player else str(action.label).left(1); control.tooltip_text = str(action.label) + (" (%s)" % str(action.key).to_upper() if action.key != null else ""); control.focus_mode = Control.FOCUS_NONE
 			control.pressed.connect(func():
 				if cards.get(index)!=card or index>=rows.size() or not rows[index].available: return
 				if str(action.id) == "rest": request.emit({"kind":"party-rest","viewId":view_id})
 				else: panel_requested.emit(str(action.id)))
 			grid.add_child(control)
-		var level := Button.new(); level.name = "Level"; level.text = "Level Up"; level.add_theme_font_size_override("font_size", 11); level.focus_mode = Control.FOCUS_NONE; level.pressed.connect(func(): if cards.get(index)==card and index<rows.size() and rows[index].available and rows[index].canLevelUp: panel_requested.emit("level-up")); box.add_child(level)
+		var level := _button(row); level.name = "Level"
+		if not native_player:
+			level.text = "Level Up"; level.add_theme_font_size_override("font_size", 11)
+		level.focus_mode = Control.FOCUS_NONE; level.pressed.connect(func(): if cards.get(index)==card and index<rows.size() and rows[index].available and rows[index].canLevelUp: panel_requested.emit("level-up")); box.add_child(level)
 	var label := Label.new(); label.name = "Name"; label.custom_minimum_size.x = 64; label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; label.add_theme_font_size_override("font_size", 11); label.mouse_filter = Control.MOUSE_FILTER_IGNORE; box.add_child(label)
 	return card
 
@@ -159,7 +196,8 @@ func update_card(row: Dictionary) -> void:
 	if row.self:
 		box.get_node("Level").visible = bool(row.canLevelUp) and bool(row.available)
 		for action in actions:
-			var control: Button = box.get_node("Actions/Action%s" % int(action.index)); control.disabled = not row.available; action_buttons[int(action.index)] = control; apply_art(int(action.index))
+			var control: Button = box.get_node("Actions/Action%s" % int(action.index)); control.disabled = not row.available; action_buttons[int(action.index)] = control
+			if not alloy_party: apply_art(int(action.index))
 	if is_instance_valid(native_skin) and native_skin.layout_ready: native_skin.update_card(row)
 
 func apply_art(index: int) -> void:
@@ -180,4 +218,4 @@ func blocks_pointer(point: Vector2) -> bool:
 	if is_instance_valid(native_skin) and native_skin.layout_ready: return native_skin.blocks_pointer(point)
 	if not visible or not scroll.get_global_rect().has_point(point): return false
 	if scroll.get_v_scroll_bar().visible and scroll.get_v_scroll_bar().get_global_rect().has_point(point): return true
-	return cards.values().any(func(card): return card.get_global_rect().has_point(point))
+	return cards.values().any(func(card): return not (alloy_party and bool(card.get_meta("self",false))) and card.get_global_rect().has_point(point))

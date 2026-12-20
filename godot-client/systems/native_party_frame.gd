@@ -58,6 +58,7 @@ func request_models() -> void:
 	for name in ["pnl_party_bar","pb_pnl_member","pb_nametag","ctl_party_leader"]:
 		if panel.alloy_party and name=="pnl_party_bar": continue
 		static_art_keys.append(frame.art.request_model(name,""))
+	if panel.alloy_party: return
 	for name in ["ctl_btn_pb_lvlup"]+Plan.ACTIONS.values().map(func(row):return str(row[0])):
 		for clip in ["up","hilite","down"]:static_art_keys.append(frame.art.request_model(str(name),clip))
 func _process(_delta: float) -> void:
@@ -95,6 +96,11 @@ func image(resource: String,offset: Vector2,parent: Control,bind_image: bool=tru
 		result.set_meta("native_party_art_key",GuiIcons.model_key(resource,""))
 		frame.art.bind(result,resource,"texture",true,"")
 	return result
+func action_button(button: Button,entry: Dictionary,parent: Control) -> void:
+	if panel.alloy_party:
+		panel.place_alloy_button(button,entry,parent)
+		if is_instance_valid(frame.tooltips): frame.tooltips.register_control(button)
+	else: frame.button(button,entry,parent,models,false)
 func update_card(row: Dictionary) -> void:
 	if not layout_ready or closed or not panel.cards.has(int(row.entryId)): return
 	var native_player: bool=panel.alloy_player(row)
@@ -103,13 +109,12 @@ func update_card(row: Dictionary) -> void:
 		card.set_meta("native_party_frame",true); card.add_theme_stylebox_override("panel",StyleBoxEmpty.new()); card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		box=manual_box(box)
 		var entry: Dictionary=definition.portrait if row.self else definition.member_portrait; var button: Button=box.get_node("Portrait")
-		frame.relocate(button,box,entry.rect); button.add_theme_stylebox_override("normal",StyleBoxEmpty.new()); button.add_theme_stylebox_override("hover",StyleBoxEmpty.new()); button.add_theme_stylebox_override("pressed",StyleBoxEmpty.new()); button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new()); button.add_theme_font_size_override("font_size",1)
 		card.custom_minimum_size=Vector2(80,definition.members.y) if row.self else Vector2(63,definition.row_height)
 		card.size=card.custom_minimum_size
 		if native_player:
-			# Keep the authored portrait hit area, tooltip and left/right actions.
-			button.add_theme_stylebox_override("hover_pressed",StyleBoxEmpty.new())
+			panel.place_alloy_button(button,entry,box)
 		else:
+			frame.relocate(button,box,entry.rect); button.add_theme_stylebox_override("normal",StyleBoxEmpty.new()); button.add_theme_stylebox_override("hover",StyleBoxEmpty.new()); button.add_theme_stylebox_override("pressed",StyleBoxEmpty.new()); button.add_theme_stylebox_override("disabled",StyleBoxEmpty.new()); button.add_theme_font_size_override("font_size",1)
 			image("pnl_party_bar" if row.self else "pb_pnl_member",Vector2.ZERO,box)
 			var status:=Status.new(); status.name="NativeHealth"; box.add_child(status); status.configure(frame.art,"ctl_playr_health" if row.self else "ctl_party_health",definition.models.pnl_party_bar.hooks.health if row.self else definition.models.pb_pnl_member.hooks.health)
 		var name: Label=box.get_node("Name"); name.visible=not row.self
@@ -124,8 +129,8 @@ func update_card(row: Dictionary) -> void:
 			var actions:=manual_box(box.get_node("Actions")); actions.size=Vector2(80,definition.members.y)
 			for action in panel.actions:
 				if not definition.actions.has(str(action.id)): continue
-				var control: Button=actions.get_node("Action%s"%int(action.index)); var data: Dictionary=definition.actions[str(action.id)]; frame.button(control,data,actions,models,false); control.tooltip_text=text_owner.raw({"strRef":int(data.tooltip)})
-			var level: Button=box.get_node("Level"); frame.button(level,definition.level,box,models,false); level.tooltip_text=text_owner.raw({"strRef":0x209a})
+				var control: Button=actions.get_node("Action%s"%int(action.index)); var data: Dictionary=definition.actions[str(action.id)]; action_button(control,data,actions); control.tooltip_text=text_owner.raw({"strRef":int(data.tooltip)})
+			var level: Button=box.get_node("Level"); action_button(level,definition.level,box); level.tooltip_text=text_owner.raw({"strRef":0x209a})
 	if not native_player:
 		box.get_node("Health").hide()
 		box.get_node("NativeHealth").set_health(row.health)
@@ -236,6 +241,7 @@ func cohort_snapshot() -> Dictionary:
 				if status.picture.texture!=null and is_equal_approx(float(status.desired),float(status.published)) and str(status.desired_clip)==str(status.published_clip):result.images_ready+=1
 				else:result.pending.append("party-health:"+str(id))
 		if bool(row.self):
+			if panel.alloy_party: continue
 			for button in box.get_node("Actions").get_children()+[box.get_node("Level")]:
 				var data: Dictionary=frame.button_geometry.get(button.get_instance_id(),{})
 				if data.is_empty():continue
@@ -297,6 +303,9 @@ func blocks_pointer(point: Vector2) -> bool:
 	for row in panel.rows:
 		var card: Control=panel.cards.get(int(row.entryId))
 		if not is_instance_valid(card): continue
+		if panel.alloy_player(row):
+			if panel.alloy_party_pick.is_valid() and panel.alloy_party_pick.call(int(row.id),point)!="": return true
+			continue
 		if row.self and card.get_global_rect().has_point(point): return true
 		if not row.self and panel.scroll.get_global_rect().has_point(point) and card.get_global_rect().has_point(point): return true
 	return false

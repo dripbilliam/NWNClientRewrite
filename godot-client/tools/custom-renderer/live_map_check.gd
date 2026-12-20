@@ -10,6 +10,25 @@ static func _button(party) -> Button:
 				return button
 	return null
 
+static func _activate(party, button: Button) -> void:
+	if not party.alloy_party:
+		button.pressed.emit()
+		return
+	# Route both button edges through the real client viewport and CX pick.
+	# The system cursor and other windows are untouched.
+	var hover := InputEventMouseMotion.new()
+	hover.position = button.get_global_transform_with_canvas() * (button.size * 0.5)
+	hover.global_position = hover.position
+	button.get_viewport().push_input(hover, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = hover.position
+		event.global_position = hover.position
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		button.get_viewport().push_input(event, true)
+
 static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String:
 	var session = check.session
 	var desktop = session.gameplay_ui.desktop
@@ -33,7 +52,7 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		if not opened:
 			if button == null or skin.scope() != scope: continue
 			if panel.wanted or panel.visible: return "Map was already open before HUD input"
-			button.pressed.emit()
+			_activate(desktop.party, button)
 			if not panel.wanted: return "HUD map button did not open the map"
 			opened = true
 			result.waiting = "native map frame"
@@ -75,7 +94,8 @@ static func run(check, world, visit: Dictionary, suffix := ".map.png") -> String
 		if image == null or image.is_empty() or image.save_png(str(session.args.report).trim_suffix(".json") + suffix) != OK:
 			return "Map capture failed"
 		result.merge({"view": panel.view_id, "marker": true, "zoom": board.zoom})
-		button.pressed.emit()
+		_activate(desktop.party, button)
+		result.viewportClick = desktop.party.alloy_party
 		await RenderingServer.frame_post_draw
 		if session.closing: return ""
 		if not check._same_visit(world, visit) or not is_instance_valid(panel) or panel.visible or panel.wanted \

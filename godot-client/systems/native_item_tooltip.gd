@@ -46,13 +46,16 @@ func prune_control(identifier: int) -> void:
 	# Reparenting also exits the tree. Keep live controls registered so closing
 	# the scope can restore their engine behavior; remove freed weak entries.
 	if controls.has(identifier) and not is_instance_valid(controls[identifier].get_ref()): controls.erase(identifier)
+static func label_content(control: Control) -> Dictionary:
+	if control.tooltip_text.is_empty(): return {}
+	var rich:=Rich.parse(control.tooltip_text)
+	return {"rich":rich,"owner":control.get_instance_id(),"identity":[control.get_instance_id(),hash(rich)],"below":false}
+
 func content(control: Control) -> Dictionary:
 	if closed or not control.is_visible_in_tree(): return {}
 	var value: Dictionary={}
 	if control.has_method("native_tooltip_content"): value=control.native_tooltip_content()
-	else:
-		if control.tooltip_text.is_empty(): return {}
-		var rich:=Rich.parse(control.tooltip_text); value={"rich":rich,"owner":control.get_instance_id(),"identity":[control.get_instance_id(),hash(rich)],"below":false}
+	else: value=label_content(control)
 	if value.is_empty(): return {}
 	if comparison_provider.is_valid():
 		var comparison: Dictionary = comparison_provider.call(control)

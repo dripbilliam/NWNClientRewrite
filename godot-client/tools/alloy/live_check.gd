@@ -190,10 +190,30 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 		_fail("Godot still owns part of the Alloy player panel")
 		return false
 	var button := card.get_node_or_null("Box/Portrait") as Button
-	if not button or button.disabled or not button.text.is_empty() or not button.get_global_rect().has_area():
+	if not button or button.disabled or not button.text.is_empty() or not button.get_global_rect().has_area() \
+			or not button.get_meta("native_tooltip_managed", false) or button.call("native_tooltip_content").is_empty():
 		_fail("Player portrait input no longer available")
 		return false
+	var hits: Array[String] = []
+	for action in party.actions:
+		var control: Button = party.action_buttons.get(action.index)
+		var model: String = PartyLayout.ACTIONS[action.id][0]
+		if not control or not control.is_visible_in_tree() or control.get("model_name") != model \
+				or desktop.party_frame.frame.button_geometry.has(control.get_instance_id()) \
+				or not control.get_meta("native_tooltip_managed", false) \
+				or not native.buttons.get(model, "") in ["up", "hilite", "down", "disabled"] \
+				or not control.call(&"_has_point", control.size * 0.5) \
+				or control.call(&"_has_point", control.get_global_transform_with_canvas().affine_inverse() * Vector2.ZERO):
+			_fail("Missing CX hit, playback or exclusive draw ownership for " + model + " " + str(native))
+			return false
+		hits.append(model)
+	if hits.size() != 8 or native.issued < 4 + 2 * hits.size() \
+			or not button.call(&"_has_point", button.size * 0.5) \
+			or native.buttons.has("ctl_btn_pb_lvlup") != card.get_node("Box/Level").is_visible_in_tree():
+		_fail("Missing native player controls " + str(native))
+		return false
 	visit.partyInput = {"owner":player.id, "view":party.view_id, "x":panel.position.x, "y":panel.position.y,
+		"hits":hits,
 		"width":panel.size.x, "height":panel.size.y, "scale":after.guiScale,
 		"portrait":true, "health":true, "native":native, "godotPlayerArt":false, "portraitInput":true}
 	return true
