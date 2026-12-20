@@ -62,6 +62,8 @@ static func prepare(world,lease: Dictionary,bundle: Dictionary={}) -> Dictionary
 	if not current(world,lease): return {"error":"Actor presentation retired before model preparation"}
 	var source: Node3D=lease.expected.get_ref()
 	var replacement:=Actor.new()
+	var alloy:=bool(world.get_meta(&"alloy_world_output",false))
+	if alloy:replacement.publishes_nameplate_height=false
 	replacement.hide()
 	world.add_child(replacement)
 	replacement.transform=Transform3D(source.basis.orthonormalized(),source.position)
@@ -81,7 +83,7 @@ static func prepare(world,lease: Dictionary,bundle: Dictionary={}) -> Dictionary
 			if is_instance_valid(node):
 				replacement.rigs.set_manual_pose(int(lease.actor),node,lease.positions[part],node.quaternion)
 				node.position=lease.positions[part]
-	if source.has_meta("native_nameplate_height"):
+	if not alloy and source.has_meta("native_nameplate_height"):
 		replacement.set_meta("native_nameplate_height",source.get_meta("native_nameplate_height"))
 	var combat_state: Variant=source.get_meta("native_combat_actor",source.get_meta("native_programmed_combat_source",{}))
 	if combat_state is Dictionary and not combat_state.is_empty():

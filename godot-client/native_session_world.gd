@@ -2245,6 +2245,8 @@ func _ensure_development_assets() -> void:
 	if not is_instance_valid(development_assets):
 		development_assets = preload("res://systems/native_data/development_asset_reload.gd").new()
 		development_assets.alloy_output = is_instance_valid(_alloy_renderer)
+		if development_assets.alloy_output:
+			development_assets.alloy_models_reloaded.connect(_alloy_renderer.refresh_plate_models)
 		host.add_child(development_assets)
 		development_assets.status_changed.connect(render_settings.set_development_assets_status)
 

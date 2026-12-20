@@ -1626,11 +1626,12 @@ func _profile_instance_ready(id: int,source: Dictionary,instance) -> void:
 	# All visual sources, including non-interactable scenery, get only a small
 	# provenance stamp. Selection registry eligibility remains unchanged.
 	var text_context:=preload("res://systems/native_data/overhead_speech_scope.gd").context(native_text_connection(),epoch,world.area_id)
-	preload("res://systems/native_data/overhead_speech_anchor.gd").stamp(instance,source,text_context)
+	var alloy_model:=is_instance_valid(_alloy_renderer) and int(source.get("objectType",-1)) in [5,9]
+	preload("res://systems/native_data/overhead_speech_anchor.gd").stamp(instance,source,text_context,alloy_model)
 	# Wake only an already-admitted popup candidate at actual visual publication.
 	# This follows the identity stamp and also covers non-interactable speakers;
 	# no world scan or new raw entity update is needed when a model finishes.
-	if text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
+	if not alloy_model and text_context.get("ready",false) and is_instance_valid(gameplay_ui) and gameplay_ui.has_method("popup_visual_ready"):
 		gameplay_ui.popup_visual_ready(id,source,[text_context.connection,text_context.generation,text_context.areaId])
 	FrameProfile.finish("instance_ready_selection_speech_ms",phase_began)
 	phase_began=FrameProfile.begin()

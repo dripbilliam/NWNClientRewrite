@@ -4,6 +4,17 @@ extends RefCounted
 const Anchor = preload("res://systems/native_data/overhead_speech_anchor.gd")
 const Scope = preload("res://systems/native_data/overhead_speech_scope.gd")
 const Objects = preload("res://systems/native_render/object_stream.gd")
+const Rules = preload("res://systems/native_data/game_ui_rules.gd")
+
+# Expose physical table rows and the active language. CX chooses the row
+# and owns any cache, markup, colours and refresh when text.revision changes.
+static func damage_word(text, row: int) -> Variant:
+	var rows: Array = text.tables.get("damagelevels", {}).get("orderedRows", [])
+	if row < 0 or row >= rows.size(): return null
+	var ref := Rules.number(Rules.cell(rows[row], "STRING_REF"))
+	if ref < 0: return null
+	var entry: Dictionary = text.fetch_reference(ref)
+	return entry.text if entry.get("found", false) else null
 
 static func object_facts(ui, world, id: int) -> Dictionary:
 	if not is_instance_valid(ui) or ui.closed or not is_instance_valid(world) or world.closed or world.retiring \
@@ -40,6 +51,10 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		position = Vector3(point[0], point[1], point[2])
 	var facts := {"id": id, "nativeLifetime": identity[1], "knownLifetime": identity[2],
 		"type": kind, "area": world.area_id, "position": position, "visible": visible}
+	if visible and kind in [5, 9]:
+		var key := &"native_nameplate_height" if kind == 5 else &"native_speech_height"
+		var owner: Node3D = world.instances[id]
+		if owner.has_meta(key): facts.height = owner.get_meta(key)
 	var state: Dictionary = source.get("replicated", {})
 	var item: Dictionary = source.get("item", state.get("item", {}))
 	if kind == 5:
@@ -52,9 +67,13 @@ static func object_facts(ui, world, id: int) -> Dictionary:
 		if state.has("reaction"): facts.attitude = int(state.reaction)
 		if state.has("damageLevel"): facts.damage = int(state.damageLevel)
 	else:
-		var name: Variant = item.get("name", state.get("name", source.get("staticState", {}).get("name")))
+		var name: Variant = item.get("name", state.get("name", source.get("appearance", {}).get("name", source.get("staticState", {}).get("name"))))
 		if name != null: facts.name = ui.text.name(name, id)
-	if state.has("portrait"): facts.portrait = int(state.portrait)
+	if state.has("portrait"):
+		facts.portrait = int(state.portrait)
+		var portraits: Array = ui.text.tables.get("portraits", {}).get("orderedRows", [])
+		if facts.portrait >= 0 and facts.portrait < portraits.size():
+			facts.portraitBase = Rules.cell(portraits[facts.portrait], "BaseResRef")
 	if state.has("portraitRef"): facts.portraitRef = state.portraitRef
 	var misc: Dictionary = state.get("light", {})
 	if misc.has("field264"): facts.field264 = misc.field264

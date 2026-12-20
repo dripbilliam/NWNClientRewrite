@@ -140,6 +140,8 @@ static func run(check, world, visit: Dictionary) -> String:
 		var issue := await _settings(check, world, visit, closed)
 		if not issue.is_empty(): return issue
 	if OS.get_environment("NWNANALOG_ALLOY_SELF_TELL_CHECK") == "1" and check.result.visits.size() == 2:
+		if OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1":
+			return await _plate_receipt(check, world, visit, closed)
 		return await _self_tell(check, world, visit, closed)
 	return ""
 
@@ -233,6 +235,41 @@ static func _overlap(check, world, visit: Dictionary, chat: Dictionary, field: V
 		return "Slot failed to recover after closing chat settings " + str(visit.chatInput.overlap)
 	visit.chatInput.overlap.restored = true
 	visit.chatInput.settingsCancelled = true
+	return ""
+
+# Observe the same raw arrival used by the client before any log formatting.
+# The isolated launcher already restricts the only send to this player.
+static func _plate_receipt(check, world, visit: Dictionary, before: Dictionary) -> String:
+	var ui = check.session.gameplay_ui
+	var arrivals := preload("res://tools/alloy/cx_plate_speech.gd").new()
+	var faults: Array[String] = []
+	var receive := func(current: Dictionary, receipt: Dictionary):
+		var error := arrivals.receive(current, receipt)
+		if not error.is_empty(): faults.append(error)
+	ui.speech_received.connect(receive)
+	var error := await _self_tell(check, world, visit, before)
+	if is_instance_valid(ui): ui.speech_received.disconnect(receive)
+	if not error.is_empty(): return error
+	if not faults.is_empty(): return faults[0]
+	if not check._same_visit(world, visit): return "Speech source retired during self-Tell"
+	var proof := {"received":0}
+	visit.chatInput.tell.plate = proof
+	var submit := func(event: Dictionary, channel: int, bytes: PackedByteArray, forced: float, _age: int) -> String:
+		if channel != 4 or bytes != "cxcheck".to_ascii_buffer(): return ""
+		var actor := preload("res://tools/alloy/cx_plate_objects.gd").object_facts(ui, world, world.controlled_id)
+		if actor.is_empty() or not actor.visible or not actor.has("height") or forced != 0.0 \
+				or event.witness != [actor.id, actor.nativeLifetime, actor.knownLifetime] \
+				or event.scope != [visit.connection, world.generation, world.area_id]:
+			return "Received self-Tell does not match the live CX model"
+		proof.received += 1
+		proof.serial = event.serial
+		proof.witness = event.witness
+		proof.scope = event.scope
+		return ""
+	error = arrivals.deliver(ui.overhead_context(), ui.text, submit)
+	arrivals.clear()
+	if not error.is_empty(): return error
+	if proof.received != 1: return "Expected exactly one scoped self-Tell for the CX model"
 	return ""
 
 static func _self_tell(check, world, visit: Dictionary, before: Dictionary) -> String:

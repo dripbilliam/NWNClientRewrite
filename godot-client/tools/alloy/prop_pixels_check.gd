@@ -43,6 +43,26 @@ func _rejected_binding() -> void:
 			and not _chest_model.rigs.entities[CHEST_ID].models[0].has("play_animation"), "wrong rig retained native owner")
 	probe.free()
 
+func _check_reload_height() -> void:
+	var key := &"native_speech_height"
+	if not _check(_chest_model.has_meta(key), "Missing installed CX chest height"): return
+	var expected := float(_chest_model.get_meta(key))
+	var watcher := preload("res://systems/native_data/development_asset_reload.gd").new()
+	watcher.alloy_output = true
+	watcher.world = _world
+	watcher.alloy_models_reloaded.connect(_presenter.refresh_plate_models)
+	var names: Array[String] = [str(_chest_model.get_meta(Objects.MODEL_RESREF_META))]
+	var invalid: Array[String] = [""]
+	_chest_model.remove_meta(key)
+	var rejected := watcher._reload_models(invalid)
+	_check(not rejected.is_empty() and not _chest_model.has_meta(key), "Rejected model published a height")
+	var error := watcher._reload_models(names)
+	watcher.free()
+	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
+	if not _check(error.is_empty() and stats.modelReload.swapped > 0 and _chest_model.has_meta(key) \
+			and is_equal_approx(float(_chest_model.get_meta(key)), expected), "Reloaded chest height " + error): return
+	print("CX chest hook after reload ", expected)
+
 func _checkpoint(stage: String, delta: float) -> void:
 	if _failed: return
 	if stage == "closed":
@@ -56,6 +76,9 @@ func _checkpoint(stage: String, delta: float) -> void:
 		_check(error.contains("Invalid Alloy model playback"), "accepted malformed flags " + error)
 		_last_run = _door_model.rigs.entities[DOOR_ID].models[0].play_animation
 	if stage == "removed":
+		var hook: Array[Vector3] = [Vector3.INF]
+		_check(ClassDB.class_call_static(BACKEND, &"nameplate_hook", GENERATION, CHEST_ID, 9, hook) == "model_pending" \
+				and hook[0] == Vector3.INF, "Withdrawn chest supplied a hook")
 		var late: String = ClassDB.class_call_static(BACKEND, &"play_animation", GENERATION, DOOR_ID, 0, "closed", 1, 0, 0, 0)
 		_check(late.contains("Missing Alloy actor") and _presenter.prop_count() == 0, "accepted stale playback " + late)
 		if _last_run.is_valid(): _last_run.call("opening1", 1.0, -1, 0.0)
@@ -71,6 +94,7 @@ func _checkpoint(stage: String, delta: float) -> void:
 		_check(_presenter._fault.is_empty() and _door_model.rigs.alloy_error.is_empty(), "old callback reached replacement")
 		_last_run = _door_model.rigs.entities[DOOR_ID].models[0].play_animation
 		_ok(ClassDB.class_call_static(BACKEND, &"check_prop_animation", "rebound", 0.0))
+		if not _failed and OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1": _check_reload_height()
 	if stage == "removed": print("Alloy installed prop pixels verified")
 
 func _before_close() -> void:

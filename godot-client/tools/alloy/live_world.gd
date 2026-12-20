@@ -72,7 +72,7 @@ func configure(viewport: Window) -> String:
 			return "Could not load the Alloy backend"
 	for method in [&"start", &"primary_model", &"begin_area", &"tileset_environment", &"area_loaded", &"grass_options", &"grass_material", &"area_lights", &"area_fog", &"area_sky", &"tile_time", &"place_tile", &"place_border", &"place_static", &"set_tile_lights", &"place", &"pose", &"remove",
 			&"actor", &"item", &"piece", &"item_palette", &"dye", &"actor_pose", &"actor_motion", &"actor_footstep", &"bind_actor_events", &"unbind_actor_events", &"actor_runs", &"actor_part_pose", &"get_animation", &"load_add_in_animations", &"remove_add_in_animations", &"request_animation", &"play_animation", &"seed_actor_run", &"seal_actor", &"advance_world_scene", &"begin_look_at", &"end_look_at", &"remove_actor",
-			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds",
+			&"weather_tileset", &"weather_placed", &"area_weather", &"trigger_create", &"trigger_remove", &"trigger_highlight", &"trigger_params", &"trigger_bounds", &"nameplate_hook",
 			&"party_panel", &"hud_compass", &"party_button", &"party_anchor", &"party_bounds", &"pick_party",
 			&"measure_tooltip", &"place_tooltip", &"note_panel", &"note_control", &"note_view", &"note_clip", &"note_bounds",
 			&"note_hit", &"note_input", &"note_pointer", &"note_text", &"note_metrics", &"note_scroll_span", &"note_scroll", &"note_close", &"party_member", &"party_locator", &"party_roster",
@@ -260,8 +260,50 @@ func _object_removed(id: int) -> void:
 	_prop_dirty.erase(id)
 	_unplace(id)
 
+# Obtain the original hook from CX's admitted main model. The gameplay
+# height belongs to this instance only, like the placement and bindings.
+func _plate_height(id: int, kind: int, instance: Node3D, model_scale := 1.0) -> bool:
+	const Anchor = preload("res://systems/native_data/nameplate_anchor.gd")
+	var key := &"native_nameplate_height" if kind == 5 else &"native_speech_height"
+	if OS.get_environment("NWNANALOG_ALLOY_PLATE_INPUT_CHECK") == "1" and instance.has_meta(key):
+		return _accept("Height already published before CX model admission " + str(id))
+	var point: Array[Vector3] = [Vector3.ZERO]
+	var reply: String = ClassDB.class_call_static(BACKEND, &"nameplate_hook", _generation, id, kind, point)
+	if reply == "model_pending": return _accept("No CX model for admitted plate owner " + str(id))
+	if reply != "no_hook" and not _accept(reply): return false
+	var found := reply.is_empty()
+	var height := Anchor.height_for_head(found, point[0].z) * model_scale if kind == 5 else Anchor.height_for_placeable(found, point[0].z)
+	instance.set_meta(key, height)
+	# A pending speaker can bind only after its own CX model has arrived.
+	var scope: Array = instance.get_meta(&"native_speech_scope", [])
+	if not scope.is_empty() and is_inside_tree():
+		var ui = get_tree().get("gameplay_ui")
+		if is_instance_valid(ui): ui.popup_visual_ready(id, ui.overhead_source(id), scope)
+	return true
+
+# A model can be replaced in place without another instance_ready. Resolve
+# through the currently admitted roots, including dependents and alias edits.
+func refresh_plate_models(world) -> void:
+	if not is_instance_valid(world) or world.closed or world.retiring or world.get_instance_id() != _owner_id \
+			or world.generation != _generation: return
+	for id in _actors.keys():
+		if _creatures.get(id) != 5: continue
+		var actor: Node3D = world.instances.get(id)
+		if not owns_actor(id, actor) or not _admitted(world, id, actor): continue
+		var plan: Array = world.alloy_creature_models.get(id, [])
+		if plan.is_empty(): continue
+		if actor.has_meta(&"native_nameplate_height"): actor.remove_meta(&"native_nameplate_height")
+		if not _plate_height(id, 5, actor, float(plan[0].get("scale", 1.0))): return
+	for id in _placed.keys():
+		var prop: Node3D = world.instances.get(id)
+		if not owns_prop(id, prop) or not _admitted(world, id, prop) or int(world.desired[id].object.objectType) != 9: continue
+		if prop.has_meta(&"native_speech_height"): prop.remove_meta(&"native_speech_height")
+		if not _plate_height(id, 9, prop): return
+
 func _unbind_prop(id: int) -> void:
 	var instance := instance_from_id(_placed[id])
+	if is_instance_valid(instance) and instance.has_meta(&"native_speech_height"):
+		instance.remove_meta(&"native_speech_height")
 	if is_instance_valid(instance) and instance is AnimatedModel and is_instance_valid(instance.rigs):
 		instance.rigs.unbind_alloy_models(_generation, id)
 
@@ -279,6 +321,9 @@ func _admitted(world, id: int, instance: Variant) -> bool:
 
 func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	if not _actors.has(id): return true
+	var actor := instance_from_id(_actors[id].owner)
+	if is_instance_valid(actor) and actor.has_meta(&"native_nameplate_height"):
+		actor.remove_meta(&"native_nameplate_height")
 	var rigs = _actors[id].rigs
 	var pending: String = ""
 	if is_instance_valid(rigs):
@@ -447,6 +492,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			if not _accept(admit_actor(_generation, id, instance, plan, movement,
 					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms)): return false
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
+		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
 	return true
 
 func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
@@ -456,8 +502,9 @@ func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
 		if int(wanted.object.objectType) != 9 or not wanted.object.staticState is Dictionary \
 				or wanted.object.staticState.get("id") != id:
 			return _accept("Invalid static scenery owner " + str(id))
+		if owns_prop(id, instance) and instance.has_meta(&"native_speech_height"): return true
 		_placed[id] = instance.get_instance_id()
-		return true
+		return _plate_height(id, 9, instance)
 	if not wanted.get("model_pose") is Dictionary: return _accept("Missing model placement for " + str(id))
 	var pose: Dictionary = wanted.model_pose
 	if pose.is_empty(): return _unplace(id)
@@ -493,6 +540,9 @@ func _publish_prop(id: int, wanted: Dictionary, instance: Node3D) -> bool:
 				if not rollback.is_empty(): error += "\nProp rollback failed — " + rollback
 				return _accept(error)
 		_placed[id] = instance.get_instance_id()
+		if int(wanted.object.objectType) == 9 and not _plate_height(id, 9, instance):
+			if owns_prop(id, instance): _unplace(id)
+			return false
 	return true
 
 func _sync_props(world) -> bool:

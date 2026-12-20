@@ -104,6 +104,7 @@ struct Client {
  int (*trigger_remove)(int, int64_t);
  int (*trigger_highlight)(int, int64_t, int, double, int);
  int (*trigger_bounds)(int, int64_t, float*);
+ int (*nameplate_hook)(int, int64_t, int, float*);
  int (*trigger_params)(int, int64_t, double, double, double, double);
  int (*actor)(int, int64_t);
  int (*item)(int, int64_t);
@@ -364,6 +365,7 @@ void bind_client() {
  bind("TriggerHighlight", api.trigger_highlight);
  bind("TriggerParams", api.trigger_params);
  bind("TriggerBounds", api.trigger_bounds);
+ bind("NameplateHook", api.nameplate_hook);
  bind("Actor", api.actor);
  bind("Item", api.item);
  bind("PieceOnModel", api.piece);
@@ -1049,7 +1051,7 @@ enum class Op { PrimaryModel, Start, StartOffscreenCheck, CheckTilePixels, Check
                 QuickbarOpen, QuickbarOrigin, QuickbarButton, QuickbarBounds, QuickbarPick, QuickbarClose,
                 QuickbarIcon,
                 HudCodepage, MapPanel, MapBounds, MapViewport, MapTile, MapButton, MapPin, MapPlayer, MapBar, PickMap, CloseMap,
-                TriggerHighlight, TriggerParams, TriggerBounds, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
+                TriggerHighlight, TriggerParams, TriggerBounds, NameplateHook, WeatherTileset, WeatherPlaced, AreaWeather, PartyPanel, HudCompass, PartyButton, PartyMember, PartyLocator, PartyRoster, PartyScrollSpan, PartyScroll, MeasureTooltip, PlaceTooltip, PartyAnchor, PartyBounds, PickParty,
                 BindActorEvents, UnbindActorEvents, ActorRuns, ActorPartPose, ActorFootstep,
                 Actor, Item, Piece, ItemPalette, Dye, ActorPose, ActorMotion, BeginLookAt, EndLookAt, RemoveActor, SeedActorRun, SealActor, AdvanceWorldScene, GetAnimation, LoadAddInAnimations, RemoveAddInAnimations, CheckAddIn, CheckChunkRetirement, PlayAnimation, RequestAnimation, Highlight, Target, Camera, KeyholeInputs, CheckCameraCut, MapToScreen, PickSegment, CastGround, PickWorld, CastSight, Draw, HideWorld, Retire, Shutdown, Stats, PlayerSample, CheckCasterWorld };
 constexpr uint32_t MaxArgs = 18;
@@ -1123,6 +1125,7 @@ Method methods[] = {
  {Op::Remove, "remove", "iu", {"generation", "id"}},
  {Op::TriggerCreate, "trigger_create", "iuVI", {"generation", "id", "vertices", "indices"}},
  {Op::TriggerBounds, "trigger_bounds", "iua", {"generation", "id", "result"}},
+ {Op::NameplateHook, "nameplate_hook", "iuia", {"generation", "id", "kind", "output"}},
  {Op::TriggerRemove, "trigger_remove", "iu", {"generation", "id"}},
  {Op::TriggerHighlight, "trigger_highlight", "iuifi", {"generation", "id", "on", "height", "half"}},
  {Op::TriggerParams, "trigger_params", "iuffff", {"generation", "id", "red", "green", "blue", "alpha"}},
@@ -1634,6 +1637,7 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    rc = client.check_camera_cut(integers[0], integers[1]);
    break;
   case Op::TriggerBounds:
+  case Op::NameplateHook:
   case Op::MapToScreen:
   case Op::PickSegment:
   case Op::CastSight:
@@ -1661,6 +1665,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
    int64_t picked = -2;
    if (bounds) {
     rc = client.trigger_bounds(integers[0], id, xyz);
+   } else if (method.op == Op::NameplateHook) {
+    rc = client.nameplate_hook(integers[0], id, integers[2], xyz);
    } else if (project) {
     float point[3];
     as_vector3(point, const_cast<void*>(args[1]));
@@ -2399,6 +2405,8 @@ std::string invoke(const Method& method, const GDExtensionConstVariantPtr* args,
  if (method.op == Op::PlayAnimation && rc == 2) return "Alloy rejected '" + text[0] + "'";
  if ((method.op == Op::PickSegment || method.op == Op::MapToScreen) && rc == 2) return "view_pending";
  if (method.op == Op::MapToScreen && rc == 3) return "not_projected";
+ if (method.op == Op::NameplateHook && rc == 2) return "model_pending";
+ if (method.op == Op::NameplateHook && rc == 3) return "no_hook";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld || method.op == Op::CastSight) && rc == 2) return "miss";
  if ((method.op == Op::CastGround || method.op == Op::PickWorld) && rc == 3) return "view_pending";
  if (method.op == Op::Draw && rc == 2) return "textures_pending";

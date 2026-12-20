@@ -256,7 +256,7 @@ func install(pieces: Array,shared_pool,id: int,maps: Dictionary,initial_animatio
 		nodes.append({"name":str(model.name)+"_owner","parent":parent,"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[scale_value,scale_value,scale_value]})
 		var converted:=asset(model); var parts: Array=[]
 		if converted.is_empty(): failure="Native worker rig preparation is absent"; holder.free(); return false
-		if model_index==0 and publishes_nameplate_height:
+		if model_index==0 and publishes_nameplate_height and not bundle.get("alloy_actor_materials", false):
 			set_meta("native_nameplate_height",NameplateAnchor.model_height(model)*scale_value)
 		for index in model.nodes.size():
 			var row: Dictionary=model.nodes[index]; var original_parent:=int(row.parent); var target:=nodes.size(); parts.append(target)
@@ -379,7 +379,7 @@ func _install_model_begin(state: Dictionary) -> bool:
 	nodes.append({"name":str(model.name)+"_owner","parent":parent,"position":[0.0,0.0,0.0],"quaternion":[0.0,0.0,0.0,1.0],"scale":[scale_value,scale_value,scale_value]})
 	var converted:=asset(model); var parts: Array=[]
 	if converted.is_empty(): failure="Native worker rig preparation is absent"; holder.free(); return false
-	if model_index==0: set_meta("native_nameplate_height",NameplateAnchor.model_height(model)*scale_value)
+	if model_index==0 and not bundle.get("alloy_actor_materials", false): set_meta("native_nameplate_height",NameplateAnchor.model_height(model)*scale_value)
 	state.current={"piece":piece,"bundle":bundle,"model":model,"converted":converted,"parts":parts,"root_index":root_index,"physical_parent":physical_parent};state.index=0;return true
 func _install_model_part(state: Dictionary) -> bool:
 	var shared_pool=state.pool

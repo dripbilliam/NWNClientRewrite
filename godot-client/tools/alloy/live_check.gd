@@ -144,19 +144,62 @@ func _capture_client(visit: Dictionary, stage: String) -> void:
 	visit.get_or_add("captures", {})[stage] = {"image":path.get_file(), "present":state.presents,
 		"width":bounds.size.x, "height":bounds.size.y}
 
+static func _check_plate_hook(world, facts: Dictionary, report: Dictionary) -> String:
+	const Anchor = preload("res://systems/native_data/nameplate_anchor.gd")
+	var id: int = facts.id
+	var kind: int = facts.type
+	if kind not in [5, 9]: return ""
+	var instance: Node3D = world.instances.get(id)
+	if not is_instance_valid(instance): return "Missing admitted nameplate model"
+	var point: Array[Vector3] = [Vector3.INF]
+	var reply: String = ClassDB.class_call_static(&"NwnAlloy", &"nameplate_hook", world.generation, id, kind, point)
+	if reply != "" and reply != "no_hook": return "CX hook query for %s failed %s" % [id, reply]
+	var found := reply.is_empty()
+	if found != point[0].is_finite(): return "Inconsistent CX model hook result"
+	var key := &"native_nameplate_height" if kind == 5 else &"native_speech_height"
+	if not instance.has_meta(key) or not facts.has("height") or facts.height != instance.get_meta(key): return "Missing CX height for " + str(id)
+	var height: float = instance.get_meta(key)
+	var expected: float
+	if kind == 5:
+		var plan: Array = world.alloy_creature_models.get(id, [])
+		if plan.is_empty(): return "No current root on CX actor " + str(id)
+		expected = Anchor.height_for_head(found, point[0].z) * float(plan[0].get("scale", 1.0))
+	else:
+		expected = Anchor.height_for_placeable(found, point[0].z)
+	if not is_finite(height) or not is_equal_approx(height, expected): return "Stale CX height for " + str(id)
+	var category := str(kind) + ("_hook" if found else "_absent")
+	report.hooks[category] = int(report.hooks.get(category, 0)) + 1
+	return ""
+
 static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> String:
 	# Inspect the same disclosure and placement lookup used by the CX input.
 	# No GUI, forced hover or fake objects. This alone cannot prove a CX draw.
 	const Source = preload("res://tools/alloy/cx_plate_objects.gd")
 	var id: int = world.controlled_id
 	var actor := Source.object_facts(session_ui, world, id)
-	var report := {"controlled":id, "fields":actor.keys(), "targetTypes":{}, "named":0, "visible":0}
+	var report := {"controlled":id, "fields":actor.keys(), "targetTypes":{}, "hooks":{}, "named":0, "visible":0}
 	visit.plateInputs = report
 	var received: Dictionary = session_ui.text.objects.get(id, {})
 	if actor.is_empty() or not actor.visible or actor.type != 5 or actor.area != visit.area_id \
 			or actor.nativeLifetime != received.get("nativeLifetime") or actor.knownLifetime != received.get("clientKnownLifetime") \
 			or actor.position != world.motion.objects[id].render or str(actor.get("name", "")).is_empty():
 		return "Missing controlled nameplate data " + str(report)
+	var bands: Array = session_ui.text.tables.get("damagelevels", {}).get("orderedRows", [])
+	report.damageRows = bands.size()
+	report.localized = 0
+	for index in bands.size():
+		var word: Variant = Source.damage_word(session_ui.text, index)
+		if word is String and not word.is_empty(): report.localized += 1
+	if report.localized == 0 or Source.damage_word(session_ui.text, bands.size()) != null:
+		return "Missing damage table or invalid row accepted " + str(report)
+	if str(actor.get("portraitRef", "")) in ["", "****"] and str(actor.get("portraitBase", "")) in ["", "****", "<null>"]:
+		return "Neither custom nor table portrait disclosed " + str(report)
+	var error := _check_plate_hook(world, actor, report)
+	if not error.is_empty(): return error
+	var wrong_type: Array[Vector3] = [Vector3.INF]
+	var wrong_reply: String = ClassDB.class_call_static(&"NwnAlloy", &"nameplate_hook", world.generation, id, 9, wrong_type)
+	if wrong_reply != "model_pending" or wrong_type[0] != Vector3.INF: return "Creature lent its model to a placeable"
+	report.wrongTypeRefused = true
 	for target in registry.tab_eligible_ids():
 		var facts := Source.object_facts(session_ui, world, target)
 		if facts.is_empty() or not facts.visible: continue
@@ -168,6 +211,11 @@ static func _plate_sources(session_ui, world, registry, visit: Dictionary) -> St
 		report.targetTypes[kind] = int(report.targetTypes.get(kind, 0)) + 1
 		report.visible += 1
 		if not str(facts.get("name", "")).is_empty(): report.named += 1
+		if target != id:
+			error = _check_plate_hook(world, facts, report)
+			if not error.is_empty(): return error
+	if report.hooks.get("5_hook", 0) == 0: return "No real HeadConjure hook reached CX " + str(report)
+	if report.hooks.get("9_hook", 0) == 0: return "No real head_hit hook reached CX " + str(report)
 	if not Source.object_facts(session_ui, world, -1).is_empty(): return "Undisclosed nameplate ID admitted"
 	return ""
 

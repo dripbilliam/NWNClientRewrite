@@ -5,6 +5,7 @@ const Timing=preload("res://systems/native_render/frame_profile.gd")
 signal request(message: Dictionary)
 signal options_requested
 signal gui_sound_requested(resource: String)
+signal speech_received(current: Dictionary, receipt: Dictionary)
 const Desktop=preload("res://systems/native_game_desktop.gd")
 const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
 var door_checks := preload("res://systems/arelith_door_checks.gd").new()
@@ -723,6 +724,7 @@ func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) 
 	var speech_receipt: Dictionary={}
 	if message.get("kind")=="server-speech":
 		speech_receipt=capture_speech_text(message)
+		if alloy_party: speech_received.emit(overhead_context(),speech_receipt)
 		if is_instance_valid(overhead):overhead.receive(message,speech_receipt)
 	if message.get("kind")=="gui-panel-access-event":
 		if is_instance_valid(gui_panel_access): gui_panel_access.receive_event(message.get("event"))

@@ -1,6 +1,7 @@
 extends Node
 
 signal status_changed(message: String)
+signal alloy_models_reloaded(owner: Node)
 
 const Assets = preload("res://systems/native_data/asset_service.gd")
 const SafeLoose = preload("res://systems/native_data/loose_index.gd")
@@ -548,7 +549,10 @@ func reload_alloy_alias(source, target_world: Node, name: String, type: int) -> 
 func _reload_models(keys: Array[String]) -> String:
 	if not ClassDB.class_has_method(&"NwnAlloy", &"reload_models"):
 		return "Missing Alloy model reload binding."
-	return ClassDB.class_call_static(&"NwnAlloy", &"reload_models", world.generation, keys)
+	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"reload_models", world.generation, keys)
+	if result.is_empty() or result.begins_with("applied_with_error "):
+		alloy_models_reloaded.emit(world)
+	return result
 
 func _refresh_alloy_models() -> void:
 	if not is_instance_valid(world.terrain) or not world.terrain.alloy_tiles_ready: return

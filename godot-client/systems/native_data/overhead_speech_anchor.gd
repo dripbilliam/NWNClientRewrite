@@ -16,7 +16,7 @@ static func item_main_ready(instance: Node3D) -> bool:
 static func witness(row: Dictionary) -> Array:
 	if not Scope.integer(row.get("id"),0,Scope.MAX_ID) or not Scope.integer(row.get("nativeLifetime"),1,Scope.MAX_SAFE) or not Scope.integer(row.get("clientKnownLifetime"),1,Scope.MAX_SAFE):return []
 	return [int(row.id),int(row.nativeLifetime),int(row.clientKnownLifetime)]
-static func stamp(instance: Node3D,row: Dictionary,current: Dictionary) -> void:
+static func stamp(instance: Node3D,row: Dictionary,current: Dictionary,alloy: bool=false) -> void:
 	if not is_instance_valid(instance) or not Scope.current_context(current):return
 	var identity:=witness(row)
 	if identity.is_empty():return
@@ -29,11 +29,11 @@ static func stamp(instance: Node3D,row: Dictionary,current: Dictionary) -> void:
 		elif instance.has_meta("native_item_popup_height"):instance.remove_meta("native_item_popup_height")
 	# Placeable871440 stores the successful model's authored head_hit height.
 	# Resolve once at visual installation; never scan mesh bounds or animation.
-	if int(row.get("objectType",0))==9 and not instance.has_meta("native_speech_height"):
+	if not alloy and int(row.get("objectType",0))==9 and not instance.has_meta("native_speech_height"):
 		var model_name:=str(instance.get_meta("native_model_name",""))
 		var hook_name:=model_name.substr(4).to_lower()+"_head_hit"
 		var parts: Variant=instance.get("parts")
-		var height:=1.5
+		var height:=Anchor.height_for_placeable(false,0.0)
 		if parts is Array:
 			for part in parts:
 				if is_instance_valid(part) and str(part.get_meta("native_part_name","")).to_lower()==hook_name:

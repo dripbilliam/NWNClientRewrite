@@ -7,6 +7,8 @@ static func height_for_head(found: bool,height: float) -> float:
 	if not found: return M.f(2.1)
 	height=M.f(height)
 	return M.f(height-M.f(M.f(height*M.f(0.3))/M.f(2.4)))
+static func height_for_placeable(found: bool,height: float) -> float:
+	return height if found else 1.5
 static func model_height(model: Dictionary) -> float:
 	var nodes: Array=model.get("nodes",[]); var defaults: Array=model.get("rig_asset",{}).get("defaults",[])
 	if defaults.size()!=nodes.size(): return height_for_head(false,0)
