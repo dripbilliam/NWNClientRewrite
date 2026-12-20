@@ -6,6 +6,7 @@ signal request(message: Dictionary)
 signal options_requested
 signal gui_sound_requested(resource: String)
 signal speech_received(current: Dictionary, receipt: Dictionary)
+signal quick_chat_received(current: Dictionary, metadata: Dictionary, body: String, raw: PackedByteArray)
 const Desktop=preload("res://systems/native_game_desktop.gd")
 const StockWindowSlots = preload("res://systems/native_stock_window_slots.gd")
 var door_checks := preload("res://systems/arelith_door_checks.gd").new()
@@ -1118,7 +1119,7 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 		else:
 			chat.append_message({"kind":"chat","channel":1,"chat_mask":2,"objectId":id,"rich":Rich.parse(line),"text":Rich.parse(body).text,"reply":reply})
 		stats.speech+=1
-	if is_instance_valid(overhead):
+	if alloy_party or is_instance_valid(overhead):
 		var bracketed: bool=not is_self and controlled!=null and has_peer
 		var raw:=PackedByteArray()
 		# Retain the TLK byte stream for a later bubble refit. Rich spans
@@ -1129,7 +1130,9 @@ func publish_quick_chat(caption: Dictionary) -> bool:
 				var before:=CaptionState.encoded("[" if bracketed else prefix)
 				var after:=CaptionState.encoded("]: " if bracketed else ": "+quick_chat_talk_color)
 				raw=before.bytes+encoded_name.bytes+after.bytes+caption.bodyBytes
-		overhead.quick_chat(metadata,"["+name+"]: "+body if bracketed else line,raw)
+		var popup: String="["+name+"]: "+body if bracketed else line
+		if alloy_party:quick_chat_received.emit(current,metadata,popup,raw)
+		if is_instance_valid(overhead):overhead.quick_chat(metadata,popup,raw)
 	return true
 func clear_floating() -> void:
 	for row in floating_rows:

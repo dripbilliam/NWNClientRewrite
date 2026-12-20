@@ -1,4 +1,9 @@
 extends Node
+
+# One publication from the gameplay picker, before any caption filtering.
+# A held Tab list is reused between sweeps. Hover can change independently.
+signal feedback_targets(ids: Array, hover: int, tab_held: bool, tab_sweep: bool)
+
 const FrameProfile=preload("res://systems/native_render/frame_profile.gd")
 const DOUBLE_CLICK_MS := 350
 const DOUBLE_CLICK_PIXELS := 2
@@ -80,7 +85,6 @@ var highlight_key:=0
 var _held_tab_targets: Array=[]
 var _held_tab_hover:=-1
 var _tab_sweep_pending:=false
-var _stock_tab_labels:=false
 var _stock_tab_cadence:=false
 func configure_detached_camera(context: Callable, on_active_changed: Callable = Callable(),
 		on_hud_changed: Callable = Callable()) -> void:
@@ -587,9 +591,12 @@ func configure(value, view: Camera3D, interface) -> void:
 	registry = value
 	camera = view
 	if registry.has_method("configure_highlights"):registry.configure_highlights(view)
+	if is_instance_valid(hud) and hud.has_method("labels_with_tab_sweep") and feedback_targets.is_connected(hud.labels_with_tab_sweep):
+		feedback_targets.disconnect(hud.labels_with_tab_sweep)
 	hud = interface
 	_stock_tab_cadence=registry.has_method("mark_tab_hover")
-	_stock_tab_labels=hud.has_method("labels_with_tab_sweep")
+	if hud.has_method("labels_with_tab_sweep"):
+		feedback_targets.connect(hud.labels_with_tab_sweep)
 	get_viewport().gui_focus_changed.connect(text_focus_changed)
 
 func text_focus_changed(control: Control) -> void:
@@ -763,8 +770,8 @@ func _pointer_step(delta: float) -> void:
 	FrameProfile.finish("pointer_highlight_targets",target_began)
 	if FrameProfile.enabled:FrameProfile.count("count_tab_area_sweeps",int(tab_sweep))
 	var labels_began:=FrameProfile.begin()
-	if stock_cadence and _stock_tab_labels:
-		hud.labels_with_tab_sweep(ids,selection_hover,tab,tab_sweep)
+	if stock_cadence and feedback_targets.has_connections():
+		feedback_targets.emit(ids,selection_hover,tab,tab_sweep)
 	else:
 		hud.labels(ids,selection_hover)
 	FrameProfile.finish("pointer_highlight_labels",labels_began)

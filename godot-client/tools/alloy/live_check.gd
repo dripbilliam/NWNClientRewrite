@@ -269,6 +269,10 @@ func _check_map(visit: Dictionary, suffix: String) -> bool:
 			_fail("Nameplate checks require the isolated untimed server")
 			return false
 		issue = _plate_sources(ui, world, session.registry, visit)
+		if issue.is_empty():
+			_advance("nameplate targets", 15)
+			issue = await preload("res://tools/alloy/plate_target_check.gd").new().run(self, world, visit)
+			if session.closing or not is_processing(): return false
 		if not issue.is_empty():
 			_fail(issue)
 			return false
