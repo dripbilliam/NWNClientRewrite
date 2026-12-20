@@ -72,7 +72,7 @@ static func _sample(run, world, visit: Dictionary, cx, label: String, flags: int
 static func _command(run, world, visit: Dictionary, cx, text: String) -> String:
 	var root: Window = run.session.root
 	var chat: Dictionary = run.session._alloy_renderer.stats().chat
-	if text not in ["/qc", "/srad", "/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
+	if text not in ["/qc", "/srad", "/settings", "/spellbook qckey Ctrl+J", "/spellbook radkey Ctrl+K"] or chat.editing or chat.length != 0: return "Occupied CX chat before spell command"
 	Keyboard._key(root, KEY_ENTER)
 	for i in text.length():
 		Keyboard._key(root, text.to_upper().unicode_at(i) as Key, text.unicode_at(i))
@@ -522,6 +522,13 @@ static func _settings(run, world, visit: Dictionary, cx) -> String:
 	for point: Dictionary in [initial.toggle, icons[0]]:
 		var at := root.get_final_transform().affine_inverse() * Vector2(point.x + 0.5, point.y + 0.5)
 		if cx.blocks_pointer(at): return "Closed settings or Quickcast retained its pointer"
+	issue = await _command(run, world, visit, cx, "/settings")
+	if not issue.is_empty(): return issue
+	issue = await _settings_sample(run, world, visit, cx, "settingsCommand", false)
+	if not issue.is_empty(): return issue
+	Keyboard._key(root, KEY_ESCAPE)
+	issue = await _sample(run, world, visit, cx, "settingsCommandClosed", 0)
+	if not issue.is_empty(): return issue
 	issue = await _command(run, world, visit, cx, "/qc")
 	if not issue.is_empty(): return issue
 	issue = await _sample(run, world, visit, cx, "settingsRestored", QUICKCAST, 1)

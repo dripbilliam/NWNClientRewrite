@@ -296,15 +296,13 @@ public static unsafe partial class LiveClient
             _area = new LiveArea(catalog, generation, width, height, transition);
             _area.StartPoses(_log!);
             GameGate.InModule = true;
-            if (CX.Ui.UiHostService.StandaloneActive)
+            if (_ui != 0)
             {
-                if (CX.Ui.KnobPanelService.StandaloneWindow != null)
-                    throw new InvalidOperationException("A settings window survived its previous area.");
-                // The stock service registers directly with UiHost, without installing engine hooks.
-                new CX.Ui.KnobPanelService().Initialize(_log!, null!);
+                if (CX.Ui.KnobPanelService.StandaloneWindow == null || _settingsIcons != null)
+                    throw new InvalidOperationException("Invalid CX settings window or catalog lifetime.");
                 // Live settings and spell windows share CX skin textures. Their catalog
                 // must outlive a player inventory or chat closed first on a disconnect.
-                if (_ui != 0) _settingsIcons = new PlayerItemIcons(_area);
+                _settingsIcons = new PlayerItemIcons(_area);
             }
             GrassField.HostBegin(_area.Scene);
             AttachGlow(_area);
@@ -466,7 +464,13 @@ public static unsafe partial class LiveClient
             if (_area == null) return;
             try
             {
-                try { CX.Ui.KnobPanelService.ReleaseStandalone(); }
+                try
+                {
+                    // Window registration and font faces belong to the UI host.
+                    // Only its active input and native artwork belong to this area.
+                    CX.Ui.KnobPanelService.Close();
+                    CX.Ui.KnobPanelService.StandalonePanel?.ReleaseStandaloneArt();
+                }
                 finally
                 {
                     try { ReleaseSpells(); }

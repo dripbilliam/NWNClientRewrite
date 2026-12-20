@@ -306,6 +306,8 @@ Small #44 standalone settings draw observation correction under the pre-change p
 
 Small #44 standalone spell widget closure under the same pre-change push rule. CX's Quickcast and radial settings call SpellbookService.Relayout. Turning a widget off stops drawing but the window remains open and its CX hit tests still accept input. The host used to close both from a shared Godot preference. With that duplicate disconnected, NWNAnalog receives no before-change event and OpenRadialAt returns once disabled. After the verified push let CX on the standalone branch close only a disabled open widget using its own existing close paths and keyboard release. Do not change the original executable or any layout, toggle, casting or hit-test rules.
 
+Small #44 standalone spellbook default under the pre-change push rule. The standalone client has no stock spellbook. SpellbookKnobs uses an original-game master default of false. The host currently forces Enabled.V true on every admission, overriding the player's saved Off choice. A one-time write only for absent keys would also undo a saved Off because KnobFile.Compose omits values equal to the declared default. After a verified push, use the armed standalone AlloyGate as the default for only this master on the standalone branch. Remove the host override. Preserve standard game startup, the CX preference reader, command gate, master handler, UI and all other defaults.
+
 Existing unauthorized modifications encountered while integrating the current entry must be addressed.
 
 If an additional Alloy-side modification is genuinely unavoidable:

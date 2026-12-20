@@ -34,11 +34,16 @@ public static unsafe partial class LiveClient
         InstallInventory(log);
         RadialService.InstallStandalone(log);
         Theme.Apply();
+        // Register the same settings window for the lifetime of this UiHost.
+        // Its startup self-check runs before the first viewport and catalog.
+        _ = General.G;
+        new KnobPanelService().Initialize(log, null!);
     }
 
     internal static void ReleaseUi()
     {
         if (!UiHostService.StandaloneActive) return;
+        KnobPanelService.ReleaseStandalone();
         RadialService.ReleaseStandalone();
         ReleaseChat();
         CX.Services.Inventory.InventoryService.ReleaseStandalone();

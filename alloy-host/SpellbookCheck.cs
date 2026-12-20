@@ -105,7 +105,7 @@ internal static class SpellbookCheck
         {
             open = panel.Open, keyboard = window.WantsKeyboard && UiHost.AnyKeyboardOwner,
             suppress = window.SuppressChords && UiHost.AnySuppressChords,
-            vertices = KnobPanelService.StandaloneVertices,
+            vertices = KnobPanelService.StandaloneVertices / VertexBatch.Floats,
             quickcast = SpellbookKnobs.QuickcastEnabled.V, radial = SpellbookKnobs.RadialEnabled.V,
             size = SpellbookKnobs.Size.V, editing = panel.Editing,
             draft = size != null && panel.EditingRow(size) && LiveArea.IsPrivateMenuTrial() ? panel.EditText : "",
