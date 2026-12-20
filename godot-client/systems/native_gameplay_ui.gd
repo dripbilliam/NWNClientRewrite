@@ -270,7 +270,7 @@ func configure(source,install: String,cache_path: String,layout: String="user://
 		chat_skin=preload("res://systems/native_chat_hud.gd").new(); add_child(chat_skin); chat_skin.context_prepared.connect(bind_modal_radials); chat_skin.configure(self,catalog,cache_path,layout)
 	bind_modal_radials()
 	mouse_cursor=preload("res://systems/native_mouse_cursor.gd").new(); add_child(mouse_cursor); mouse_cursor.configure(self,catalog,cache_path)
-	mouse_cursor.target_presentation_origin=spell_target_origin
+	if not alloy_party: mouse_cursor.target_presentation_origin=spell_target_origin
 	conversation_skin=preload("res://systems/native_conversation_frame.gd").new(); add_child(conversation_skin); conversation_skin.configure(self,catalog,cache_path)
 	barter=preload("res://systems/native_barter.gd").new(); add_child(barter); barter.configure(self,catalog,cache_path,layout)
 	examine_skin=preload("res://tools/alloy/cx_examine.gd").new() if alloy_party else preload("res://systems/native_examine_frame.gd").new()

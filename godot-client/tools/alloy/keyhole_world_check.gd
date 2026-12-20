@@ -81,20 +81,37 @@ func _view(label: String, opened: bool, free_camera := false, cutscene := false)
 	var error: String = ClassDB.class_call_static(BACKEND, &"check_keyhole_frame", GENERATION, int(opened))
 	return _check(error.is_empty(), label + " " + error)
 
-func _spell(enabled: bool) -> bool:
-	# The same target as SceneProbe. Keyhole state must survive both the
-	# activation of the shared shader parameters and release of the spell.
-	var error: String
-	if enabled:
-		error = ClassDB.class_call_static(BACKEND, &"target", GENERATION, 2, 1, 19, 58, -1,
+func _submit_target(generation: int, spell: int) -> String:
+	# Same two target inputs as SceneProbe, here with a live camera on the landing.
+	if spell == 58:
+		return ClassDB.class_call_static(BACKEND, &"target", generation, 2, 1, 19, 58, -1,
 				3.0, 5.0, 10.0, LANDING.x, LANDING.y, LANDING.z, 1.0, 0.0, 0.0, 0.0)
-	else:
-		error = ClassDB.class_call_static(BACKEND, &"target", GENERATION, 0, 0, 0, 0, 0,
-				0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-	if not _ok(error) or not _view("spell " + str(enabled), true): return false
+	if spell == 367:
+		return ClassDB.class_call_static(BACKEND, &"target", generation, 2, 1, 0, 367, -1,
+				6.67, 0.0, 20.0, LANDING.x + 1.0, LANDING.y, LANDING.z, 1.0, 1.0, 1.0, 1.0)
+	return ClassDB.class_call_static(BACKEND, &"target", generation, 0, 0, 0, 0, 0,
+			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+func _check_target(spell: int) -> bool:
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
-	return _check(stats.targetPreview.active == enabled and (not enabled or stats.targetPreview.spell == 58),
-			"spell owner " + str(stats.targetPreview))
+	var target: Dictionary = stats.targetPreview
+	if not _check(stats.worldCamera > 0 and stats.worldScene > 0 and stats.worldCamera == target.camera
+			and stats.worldScene == target.scene and stats.generation == GENERATION and target.active == (spell != 0),
+			"spell owner " + str(target)): return false
+	if spell == 0:
+		for field in ["type", "shape", "spell", "feat", "flags", "origin", "range", "sizeX", "sizeY", "x", "y", "z", "r", "g", "b", "a"]:
+			if not _check(target[field] == 0, "retained spell input " + field): return false
+		return true
+	var first := spell == 58
+	return _check(target.spell == spell and target.type == 2 and target.shape == 1 and target.feat == -1
+			and target.flags == (19 if first else 0) and target.origin == int(first) and target.range == (10 if first else 20)
+			and Vector2(target.sizeX, target.sizeY).is_equal_approx(Vector2(3, 5) if first else Vector2(6.67, 0))
+			and Vector3(target.x, target.y, target.z).is_equal_approx(LANDING if first else LANDING + Vector3.RIGHT)
+			and Vector4(target.r, target.g, target.b, target.a) == (Vector4(1, 0, 0, 0) if first else Vector4.ONE),
+			"spell inputs " + str(target))
+
+func _spell(spell: int) -> bool:
+	return _ok(_submit_target(GENERATION, spell)) and _view("spell " + str(spell), true) and _check_target(spell)
 
 func _sequence() -> void:
 	if not _check(_world.controlled_id == WIZARD_ID and _world.motion.objects[WIZARD_ID].render.is_equal_approx(LANDING),
@@ -102,7 +119,10 @@ func _sequence() -> void:
 	# Newly admitted actors follow on the next normal world step.
 	if not _step_view(false, false) or not _check(_presenter.owns_actor(WIZARD_ID, _actor), "wizard admission"): return
 	if not _view("enabled", true) or not _view("held", true): return
-	if not _spell(true) or not _spell(false): return
+	if not _spell(58) or not _spell(367): return
+	if not _check(not _submit_target(GENERATION - 1, 58).is_empty() and not _submit_target(GENERATION - 1, 0).is_empty(),
+			"stale spell replacement or cancel accepted"): return
+	if not _view("spell after stale requests", true) or not _check_target(367) or not _spell(0): return
 	if not _view("free", false, true) or not _view("chase", true) or not _view("cutscene", false, false, true): return
 	_policy.configure({"enabled":false})
 	if not _check(_policy.draw_requested, "draw request lost") or not _view("disabled", false): return
@@ -118,15 +138,16 @@ func _sequence() -> void:
 	var stale := Presenter.publish_keyhole_inputs(GENERATION - 1, true, true, _policy)
 	if not _check(not stale.is_empty(), "stale camera policy accepted"): return
 	if not _ok(ClassDB.class_call_static(BACKEND, &"check_keyhole_frame", GENERATION, 1)): return
+	if not _spell(58): return
 	_world.receive_delta([], [], -1)
-	if not _view("no follow", false) or not _check(_presenter.owns_actor(WIZARD_ID, _actor), "uncontrolled wizard lost"): return
+	if not _view("no follow", false) or not _check_target(0) or not _check(_presenter.owns_actor(WIZARD_ID, _actor), "uncontrolled wizard lost"): return
 	_world.receive_delta([], [], WIZARD_ID)
-	_complete = _view("follow restored", true)
+	_complete = _view("follow restored", true) and _check_target(0) and _spell(367)
 
 func _pose_removed() -> void:
 	if _presenter == null: return
 	if not _failed and _check(_complete and _presenter.actor_count() == 0, "wizard not withdrawn"):
-		_view("actor removed", false)
+		if _view("actor removed", false): _check_target(0)
 	if _presenter._owner_id != 0:
 		_presenter.retire(_world)
 		_check(_presenter._fault.is_empty(), _presenter._fault)
@@ -134,8 +155,11 @@ func _pose_removed() -> void:
 		_ok(ClassDB.class_call_static(BACKEND, &"retire"))
 	var stats: Dictionary = JSON.parse_string(ClassDB.class_call_static(BACKEND, &"stats"))
 	_check(stats.generation == -1 and stats.actors == 0 and stats.tiles == 0 and not stats.targetPreview.active
+			and stats.worldCamera == 0 and stats.worldScene == 0 and stats.targetPreview.camera == 0 and stats.targetPreview.scene == 0
 			and stats.presents == 0 and stats.faults == 0 and stats.textureReferences == 0
 			and stats.modelRetirement.remaining == 0 and stats.modelRetirement.held.is_empty(), "keyhole retirement")
+	_check(not _submit_target(GENERATION, 58).is_empty() and not _submit_target(GENERATION, 0).is_empty(),
+			"retired spell activation or cancel accepted")
 	_check(not Presenter.publish_keyhole_inputs(GENERATION, false, false, _policy).is_empty(), "retired policy accepted")
 	_ok(ClassDB.class_call_static(BACKEND, &"shutdown"))
 	_presenter.free()

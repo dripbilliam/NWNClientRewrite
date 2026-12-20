@@ -87,6 +87,7 @@ var _menu_callbacks: Dictionary={}
 var _menu_waits_for_classes:=false
 var _self_request: Dictionary={}
 var target: Dictionary={}
+var _preview_caster: Dictionary={}
 var target_prompt: Label
 var script_pointer:=RefCounted.new()
 var script_pointer_version:=-1
@@ -339,6 +340,8 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 		signatures.erase("book")
 	Timing.finish("snapshot_ui_desktop_objects_ms",began); began=Timing.begin()
 	state=header; dirty=true
+	if not _preview_caster.is_empty() and not target_preview_scope_current():
+		_retire_target_preview()
 	if is_instance_valid(dm_creator): dm_creator.observe_scope()
 	if is_instance_valid(dm_chooser): dm_chooser.observe_scope()
 	refresh_dm_scene_capture()
@@ -1163,7 +1166,7 @@ func target_preview_descriptor() -> Dictionary:
 	var type:=int(target.get("type",0))
 	if type==45:
 		var data: Variant=state.get("scriptTargetingData")
-		return data if data is Dictionary and target_preview_scope_current() else {}
+		return data if data is Dictionary and _target_input_current() else {}
 	if type not in [1,2,4,44] or type==1 and int(item_target_property(target).get("type",-1))!=15:
 		return {}
 	var spell_id:=cast_target_spell_id(target)
@@ -1172,7 +1175,21 @@ func target_preview_descriptor() -> Dictionary:
 	var override: Variant=overrides.get(str(spell_id),overrides.get(spell_id)) if overrides is Dictionary else null
 	var feat_id: int=(int(target.get("intParam",0))&65535) if type==4 else -1
 	return SpellTargetDescriptor.for_spell(spell_id,rules.row("spells",spell_id),rules.text.tables.get("ranges",{}),override if override is Dictionary else {},feat_id)
-func target_preview_scope_current() -> bool:
+# Replacing just the visual model keeps the caster. Reusing an object ID
+# after a disclosure ends cannot transfer a latched preview to a new owner.
+func target_preview_scope_current(world_caster: Variant=null) -> bool:
+	if not _target_input_current(): return false
+	if not SpellTargetVisual.alloy_output: return true
+	return not _preview_caster.is_empty() and _preview_caster.id==actor_id \
+		and _preview_caster.known==world_member_lifetime(actor_id) \
+		and _preview_caster.native==actor().get("nativeLifetime") \
+		and (world_caster==null or (world_caster.get("id")==actor_id \
+			and world_caster.get("clientKnownLifetime")==_preview_caster.known \
+			and world_caster.get("nativeLifetime")==_preview_caster.native))
+func _retire_target_preview() -> void:
+	_preview_caster.clear()
+	SpellTargetVisual.reset(get_instance_id())
+func _target_input_current() -> bool:
 	if target.is_empty() or not objects.has(actor_id): return false
 	if int(target.get("type",0))!=45: return true
 	var mode: Variant=state.get("scriptTargeting")
@@ -1182,7 +1199,7 @@ func show_target_prompt(prompt: String) -> void:
 	var order=action_pointer_order()
 	if is_instance_valid(order):
 		var type:=int(target.get("type",0))
-		if type==45 and target_preview_scope_current():
+		if type==45 and _target_input_current():
 			var admitted_target:=target
 			script_pointer_version=int(target.version)
 			if not order.acquire_pointer(script_pointer,lose_script_pointer.bind(script_pointer_version)):
@@ -1190,7 +1207,7 @@ func show_target_prompt(prompt: String) -> void:
 				return
 		# Item/spell and CGuiCreatureActionTarget share this native slot.
 		# Direct casts and immediate mode changes never reach the prompt.
-		elif type in [1,2,3,4,6,7,10,40,41,44,DM_CREATOR_TARGET] and target_preview_scope_current():
+		elif type in [1,2,3,4,6,7,10,40,41,44,DM_CREATOR_TARGET] and _target_input_current():
 			var admitted_target:=target
 			if not order.acquire_pointer(self,lose_local_target.bind(admitted_target)):
 				if is_same(admitted_target,target) and not target.is_empty():cancel_target(false)
@@ -1198,7 +1215,15 @@ func show_target_prompt(prompt: String) -> void:
 		else:
 			order.release_pointer(self)
 			retire_script_pointer()
-	SpellTargetVisual.begin(target_preview_descriptor(),get_instance_id())
+	var preview:=target_preview_descriptor()
+	_preview_caster.clear()
+	if SpellTargetVisual.alloy_output and not preview.is_empty():
+		var known: Variant=world_member_lifetime(actor_id)
+		if known!=null:
+			_preview_caster={"id":actor_id,"known":known,"native":actor().get("nativeLifetime")}
+		else:
+			preview={}
+	SpellTargetVisual.begin(preview,get_instance_id())
 	target_prompt.text=prompt
 	target_prompt.show()
 	target_changed.emit(true)
@@ -1264,7 +1289,7 @@ func cancel_target(notify_script: bool=false) -> void:
 	retire_script_pointer()
 	target.clear()
 	if is_instance_valid(quickcast) and not quickcast.aiming.is_empty(): quickcast.retire_target()
-	SpellTargetVisual.reset(get_instance_id())
+	_retire_target_preview()
 	if is_instance_valid(target_prompt): target_prompt.hide()
 	target_changed.emit(false)
 	if version>=0:report_script_target_cancel(version)

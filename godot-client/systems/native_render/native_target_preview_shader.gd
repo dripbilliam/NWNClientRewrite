@@ -71,7 +71,7 @@ static func preserves_opaque_depth() -> bool:return _depth_neutral
 static func source_identity() -> String:return "inc_target:2069:"+str(source_profile.get("sha256","")) if loaded() else ""
 
 static func ensure()->void:
-	if registered:return
+	if alloy_output or registered:return
 	RenderingServer.global_shader_parameter_add("nwn_target_type",RenderingServer.GLOBAL_VAR_TYPE_INT,0)
 	RenderingServer.global_shader_parameter_add("nwn_target_shape",RenderingServer.GLOBAL_VAR_TYPE_INT,0)
 	RenderingServer.global_shader_parameter_add("nwn_target_flags",RenderingServer.GLOBAL_VAR_TYPE_INT,0)
@@ -111,14 +111,20 @@ static func has_activation(owner: int) -> bool:
 	return active_owner == owner and not active_preview.is_empty()
 
 static func set_hover(kind: int, native_point: Vector3, native_player: Vector3, owner: int = 0) -> void:
+	if not alloy_output: _set_hover(kind, native_point, owner, native_player)
+
+static func set_alloy_hover(kind: int, native_point: Vector3, owner: int) -> void:
+	if alloy_output: _set_hover(kind, native_point, owner)
+
+static func _set_hover(kind: int, native_point: Vector3, owner: int, native_player: Variant = null) -> void:
 	if not has_activation(owner): return
-	if kind <= 0 or not native_point.is_finite() or not native_player.is_finite():
+	if kind <= 0 or not native_point.is_finite() or (not alloy_output and not native_player.is_finite()):
 		clear_hover(owner)
 		return
-	if hover_type == kind and hover_point == native_point and player_point == native_player: return
+	if hover_type == kind and hover_point == native_point and (alloy_output or player_point == native_player): return
 	hover_type = kind
 	hover_point = native_point
-	player_point = native_player
+	if not alloy_output: player_point = native_player
 	_publish_hover()
 
 static func clear_hover(owner: int = 0) -> void:
@@ -152,9 +158,10 @@ static func _publish_hover() -> void:
 		"enabled": shape != 0 or spell_range != 0.0,
 		"type": hover_type, "shape": shape, "range": spell_range, "flags": flags,
 		"size": active_preview.size,
-		"point": hover_point, "player": player_point, "color": activated_color,
+		"point": hover_point, "color": activated_color,
 		"spellId": active_preview.spellId, "featId": active_preview.featId,
 	}
+	if not alloy_output: next.player = player_point
 	if current == next: return
 	if alloy_output:
 		current = next

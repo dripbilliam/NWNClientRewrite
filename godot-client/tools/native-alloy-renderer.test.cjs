@@ -80,6 +80,10 @@ function completeCheck(){
  const phase={frames:120,player_frames:120,max_position_error:0,max_facing_error_deg:0,grass_frames:120,window_presents:120,window_totals:{gpu_frames:120},window_ms:2040,end_particles:2400,
   shadow_min:4,point_frames:120,instances_min:128,instances_max:129,wall_ms:stats,draw_ms:stats,publication_ms:stats};
  const sweep={...phase,peak_degrees:54,end_degrees:0};
+ const inactive={active:false,uploaded:false,camera:0,scene:0,type:0,shape:0,spell:0,feat:0,flags:0,origin:0,
+  sizeX:0,sizeY:0,range:0,x:0,y:0,z:0,r:0,g:0,b:0,a:0};
+ const active={active:true,uploaded:true,camera:13,scene:11,type:2,shape:1,spell:58,feat:-1,flags:19,origin:1,
+  sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1};
  const visit=(connection,frames,retired)=>({connection,generation:1,area_id:2147483649,
   worldScene:11+retired,glow:{scene:11+retired,rejectedOwners:2},
   width:1280,height:800,renderWidth:1280,renderHeight:800,tiles:100,
@@ -99,7 +103,8 @@ function completeCheck(){
   shadows:{cascades:4,sunViews:29,sunFrames:frames,requested:4,boundMaps:4,currentBound:4,departing:0,fadeReserve:4,gatherActive:true,staged:20,areaViews:24,areaDispatches:1,areaDrawCalls:4},props:80,published:80,propParts:80,draws:27,frames,presents:frames,retired,faults:0,skipped:0,camera_degrees:16});
  return {success:true,step:'disconnected',screen:1,visits:[
    {...visit(1,243,0),actor_pick:{id:123,leg:0.3,torso:1.1,distance:0.12,same_owner:true},interaction:{picked:42,examined:42,resident:true},trigger:37,trigger_pick:{id:37,destination:[50,20,0]},
-    spell_preview:{active:true,cleared:true,type:2,shape:1,spell:58,sizeX:4,sizeY:0,range:10,x:42,y:39,z:0,r:1,g:0,b:0,a:1},
+    worldCamera:13,spell_preview:{...active,presents:205,cleared:true,replacement:{...active,x:45,presents:210},
+     disabled:{...inactive,camera:13,scene:11,uploaded:true,presents:211}},
     highlights:{picked:42,cleared:true,detached:true,scene:11,
      axisFirst:{present:301,axis:0.5,quads:21},axisChanged:{present:305,axis:0.6,quads:21},
      hover:{scene:11,texture:'fxpa_dot02',roots:1,quads:21,resident:true},tab:{scene:11,texture:'fxpa_dot02',roots:128,quads:4036,resident:true}},
@@ -111,7 +116,7 @@ function completeCheck(){
      {mode:0,active:false,patches:0,ground:false,casters:false,cascadeMask:0,sampledMask:0},
      visit(3,368,2).grass]}],
   final:{grass:{active:false,casters:false,castLive:true,held:0,pending:false,cascadeMask:0,sampledMask:0,reuseFrames:0,ground:false,materials:0,ready:0,classified:0,enrolled:0,faces:0,patches:0,
-   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:{active:false,type:0,shape:0,range:0},worldScene:0,glow:{scene:0,texture:'',axis:0,roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
+   resident:0,drawn:0,cards:0,near:0,far:0},targetPreview:inactive,worldCamera:0,worldScene:0,glow:{scene:0,texture:'',axis:0,roots:0,quads:0,resident:false},particles:{emitters:0,liveEmitters:0,particles:0,gpuParticles:0,gpuGroups:0},retired:3,generation:-1,tiles:0,textures:0,actors:0,pieces:0,actorParts:0,plt:0,props:0,propParts:0,placeableLights:0,surfaceVisible:false,poseOwners:0,shadows:{boundMaps:0,currentBound:0,departing:0,cascades:0},faults:0}};
 }
 
 const triggerSend={connection:1,areaId:2147483649,generation:1,targetId:37,position:[50,20,0],sequence:4,sent:true};
@@ -241,7 +246,14 @@ test('ground spell preview requires an active shape, cancellation and clean shad
   v.spell_preview=fault&&{...v.spell_preview,...fault};
   assert.equal(receipt({alloy_live_check:check}).success,false);
  }
- for(const fault of [null,{type:2},{active:true},{range:1},{shape:1}]){
+ for(const [field,fault] of [['replacement',{x:42}],['replacement',{presents:205}],['replacement',{uploaded:false}],
+  ['replacement',{scene:14}],['replacement',{spell:11}],['disabled',{camera:0}],['disabled',{r:1}],
+  ['disabled',{uploaded:false}],['disabled',{flags:16}],['disabled',{presents:209}]]){
+  const check=completeCheck();
+  Object.assign(check.visits[0].spell_preview[field],fault);
+  assert.equal(receipt({alloy_live_check:check}).success,false);
+ }
+ for(const fault of [null,{type:2},{active:true},{range:1},{shape:1},{camera:13},{uploaded:true},{feat:-1}]){
   const check=completeCheck(),v=check.final;
   v.targetPreview=fault&&{...v.targetPreview,...fault};
   assert.equal(receipt({alloy_live_check:check}).success,false);

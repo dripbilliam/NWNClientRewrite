@@ -90,7 +90,7 @@ internal sealed partial class LiveArea : IDisposable
             DbId obj = SceneDb.CamObj[camera.Index];
             if (!SceneDb.Objects.Valid(obj)) throw new InvalidOperationException("Missing CX camera object.");
             ObjectSlots.JoinScene(obj, new CX.Engine.Camera(view).GobSub, Facade.SceneId(scene), scene);
-            if (world) AlloyRenderer.BindWorldInputs(camera);
+            if (world) WorldShaderInputs.BindWorldInputs(camera);
             return camera;
         }
         catch
@@ -261,7 +261,7 @@ internal sealed partial class LiveArea : IDisposable
         if (!_cameraReady) throw new InvalidOperationException("Missing camera for this Alloy frame.");
         _cameraReady = false;
         FollowCameraTarget(ControlledId);
-        AlloyRenderer.HostCamera(Camera, nowMs, _areaFlags, wind);
+        WorldShaderInputs.HostCamera(Camera, nowMs, _areaFlags, wind);
     }
 
     public unsafe void Dispose()
@@ -270,7 +270,7 @@ internal sealed partial class LiveArea : IDisposable
         _disposed = true;
         Ready = false;
         GrassField.HostEnd(Scene);
-        AlloyRenderer.ReleaseHostCamera();
+        WorldShaderInputs.ReleaseHostCamera(Camera);
         if (SceneDb.Cameras.Valid(Camera)) SceneDb.CamFollow[Camera.Index] = default;
         ClearViewLights();
         try { ClearActors(); }
@@ -284,7 +284,7 @@ internal sealed partial class LiveArea : IDisposable
         ClearProps();
         if (SceneDb.Cameras.Valid(Camera))
         {
-            AlloyRenderer.UnbindWorldInputs(Camera);
+            WorldShaderInputs.UnbindWorldInputs(Camera);
             DestroySceneCamera(Camera);
         }
         if (SceneDb.Scenes.Valid(Scene)) DestroyScene(Scene);

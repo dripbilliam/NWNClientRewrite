@@ -866,12 +866,18 @@ async function finish(reason){
     [data.submitted,data.deferred,data.worker_payloads,data.shutdown_payloads,data.min_release_frames]
      .every(n=>Number.isSafeInteger(n)&&n>=0)&&data.submitted>0&&data.worker_payloads>0&&
     data.min_release_frames>=2&&data.deferred===data.worker_payloads+data.shutdown_payloads;
-   const target=first?.spell_preview;
-   const previewed=target?.active===true&&target.cleared===true&&target.type===2&&
-    Number.isSafeInteger(target.spell)&&target.spell>=0&&[1,2,3,4].includes(target.shape)&&
-    [target.x,target.y,target.z,target.sizeX,target.sizeY,target.range,target.r,target.g,target.b,target.a].every(Number.isFinite)&&
-    target.sizeX>0&&target.a>0&&last?.targetPreview?.active===false&&
-    last.targetPreview.type===0&&last.targetPreview.shape===0&&last.targetPreview.range===0;
+   const target=first?.spell_preview,replacement=target?.replacement,off=target?.disabled;
+   const targetFields=['type','shape','spell','feat','flags','origin','sizeX','sizeY','range','r','g','b','a'];
+   const noTarget=p=>p?.active===false&&[...targetFields,'x','y','z'].every(k=>p[k]===0);
+   const previewed=target?.cleared===true&&Number.isSafeInteger(first.worldCamera)&&first.worldCamera>0&&
+    [target,replacement,off].every(p=>p?.uploaded===true&&p.camera===first.worldCamera&&p.scene===first.worldScene&&
+     Number.isSafeInteger(p.presents)&&p.presents>0)&&target.presents<replacement.presents&&replacement.presents<off.presents&&
+    [target,replacement].every(p=>p.active===true&&p.type===2&&Number.isSafeInteger(p.spell)&&p.spell>=0&&
+     [1,2,3,4].includes(p.shape)&&[...targetFields,'x','y','z'].every(k=>Number.isFinite(p[k]))&&p.sizeX>0&&p.a>0)&&
+    targetFields.every(k=>target[k]===replacement[k])&&
+    Math.hypot(target.x-replacement.x,target.y-replacement.y,target.z-replacement.z)>=0.25&&noTarget(off)&&
+    last?.worldCamera===0&&noTarget(last.targetPreview)&&last.targetPreview.camera===0&&last.targetPreview.scene===0&&
+    last.targetPreview.uploaded===false;
    const itemCheck=process.env.NWNANALOG_ALLOY_ITEM_CHECK==='1',itemVisit=check?.item_visit,cleric=itemVisit?.cleric;
    const itemComplete=itemCheck?functionalOnly&&itemVisit?.retired===3&&itemVisit.faults===0&&nativeMode(itemVisit)&&
     Number.isSafeInteger(itemVisit.connection)&&itemVisit.connection>visits?.[1]?.connection&&

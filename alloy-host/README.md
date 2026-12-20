@@ -341,6 +341,8 @@ Alloy sessions retain the backend's authored actor poses, gameplay cues, visibil
 
 The live trial ray-picks the lower leg of an active NPC and then its upper body after the same owner has moved at least 0.1 units. Both probes run after timing. In b44 the HUD map button showed 15 of 15 explored tiles before travel, 9 of 9 after travel and 9 of 9 on rejoin. The actor marker and current area matched each time. Alloy presented 15, 9 and 16 frames during those checks. The .map.png files record the UI plane alone. The full idle capture is godot-client/reports/alloy-live-b44.native.alloy.png. The matching Godot viewpoint in godot-live-b34.native.world.png has different NPCs, lighter terrain and less intense flame cores. Both captures show the riverbank gap.
 
+The standalone renderer binds the world camera's pinned shader tables on creation. `DbKeyhole.Write` supplies the player and camera terms. Cancelling a spell clears its own fields and keeps the other shader values bound until camera teardown. The live trial checks the lit program's frame uniform bytes for the original and replacement ground points and for cancellation.
+
 The session supplies the current scoped world timer's millisecond value, the complete area flag word and the accepted NWN area wind vector to the original shader runtime. It clears them with the camera. The b44 trial observed a progressing clock on all three visits. DensePerf used zero flags and calm wind. Only the isolated test exercises high flag bits, a stationary clock and changing nonzero wind. These checks do not establish synchronization with the server down to the millisecond or prove weather effects.
 
 ## Duplicate work measurements

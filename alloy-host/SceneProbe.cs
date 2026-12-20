@@ -59,7 +59,7 @@ internal static class SceneProbe
     {
         // The CPU scene has no dissolve candidates.
         DbKeyhole.Write(SceneDb.CamFacade[camera.Index], Array.Empty<int>(), 0, Array.Empty<int>(), camera);
-        AlloyRenderer.VerifyHostCamera(camera);
+        WorldShaderInputs.VerifyHostCamera(camera);
     }
 
     private static ModelDef ProbeModel()
@@ -481,10 +481,10 @@ internal static class SceneProbe
 
                 const int flags = unchecked((int)0x80000021);
                 var wind = new Vector3(1.25f, -.5f, .125f);
-                AlloyRenderer.HostCamera(camera, 43021, flags, wind);
+                WorldShaderInputs.HostCamera(camera, 43021, flags, wind);
                 Require(AlloyRenderer.TimeOfDay == 43021 && AlloyRenderer.Rt.AreaFlags == flags &&
                         AlloyRenderer.Rt.AreaWind == wind, "paused clock, complete flags and custom wind");
-                AlloyRenderer.HostCamera(camera, 43021 + step * 16, flags, Vector3.UnitY);
+                WorldShaderInputs.HostCamera(camera, 43021 + step * 16, flags, Vector3.UnitY);
                 Require(AlloyRenderer.PlayerPos != position, "host did not write player position");
                 CheckCameraRuntime(camera);
                 Require(AlloyRenderer.TimeOfDay == 43021 + step * 16 && AlloyRenderer.Rt.AreaWind == Vector3.UnitY &&
@@ -492,8 +492,8 @@ internal static class SceneProbe
                 Require(AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == position &&
                         AlloyRenderer.Rt.CamPos == DbCamera.PosOf(camera) && AlloyRenderer.Rt.CamFocus == position &&
                         MathF.Abs(AlloyRenderer.Rt.CamDist - position.Length()) < .00001f, $"camera tracking frame {step}");
-                AlloyRenderer.HostTarget(camera, 2, 1, 19, 58, -1, new(3f, 5f), 10f, position, Vector4.UnitX);
-                var target = System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats);
+                WorldShaderInputs.HostTarget(camera, 2, 1, 19, 58, -1, new(3f, 5f), 10f, position, Vector4.UnitX);
+                var target = System.Text.Json.JsonSerializer.SerializeToElement(WorldShaderInputs.TargetStats);
                 Require(target.GetProperty("active").GetBoolean() && target.GetProperty("origin").GetInt32() == 1 &&
                         target.GetProperty("spell").GetInt32() == 58 && target.GetProperty("range").GetSingle() == 10f &&
                         target.GetProperty("x").GetSingle() == position.X, "spell target shader inputs");
@@ -517,26 +517,26 @@ internal static class SceneProbe
             }
 
             SceneDb.CamFollow[camera.Index] = default;
-            AlloyRenderer.HostCamera(camera, 0, 0, default);
+            WorldShaderInputs.HostCamera(camera, 0, 0, default);
             CheckCameraRuntime(camera);
-            Require(!System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+            Require(!System.Text.Json.JsonSerializer.SerializeToElement(WorldShaderInputs.TargetStats)
                     .GetProperty("active").GetBoolean(), "target retirement on camera release");
             Require(!AlloyRenderer.HasRuntime && AlloyRenderer.PlayerPos == default &&
                     AlloyRenderer.TimeOfDay == 0 && AlloyRenderer.AreaWind() == default, "camera follow release");
             // A new player instance can arrive in the same generation. The
             // desktop publishes before Draw has attached this frame's follow.
-            AlloyRenderer.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
-            AlloyRenderer.HostCamera(camera, 1, 0, default);
+            WorldShaderInputs.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
+            WorldShaderInputs.HostCamera(camera, 1, 0, default);
             CheckCameraRuntime(camera);
-            Require(!System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+            Require(!System.Text.Json.JsonSerializer.SerializeToElement(WorldShaderInputs.TargetStats)
                     .GetProperty("active").GetBoolean(), "no preview without a follow object");
-            AlloyRenderer.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
+            WorldShaderInputs.HostTarget(camera, 2, 1, 0, 367, -1, new(6.67f, 0f), 20f, Vector3.Zero, Vector4.One);
             SceneDb.CamFollow[camera.Index] = obj;
-            AlloyRenderer.HostCamera(camera, 2, 0, default);
+            WorldShaderInputs.HostCamera(camera, 2, 0, default);
             CheckCameraRuntime(camera);
-            Require(AlloyRenderer.HasRuntime && System.Text.Json.JsonSerializer.SerializeToElement(AlloyRenderer.TargetStats)
+            Require(AlloyRenderer.HasRuntime && System.Text.Json.JsonSerializer.SerializeToElement(WorldShaderInputs.TargetStats)
                     .GetProperty("active").GetBoolean(), "target with newly attached follow");
-            AlloyRenderer.ReleaseHostCamera();
+            WorldShaderInputs.ReleaseHostCamera(camera);
             SceneDb.CamFollow[camera.Index] = default;
             SceneDb.ObjVisible[o] = false;
             SceneDb.Touch(obj, Dirty.Visible);
@@ -549,7 +549,7 @@ internal static class SceneProbe
         }
         finally
         {
-            AlloyRenderer.ReleaseHostCamera();
+            WorldShaderInputs.ReleaseHostCamera(camera);
             if (SceneDb.Objects.Valid(obj))
             {
                 DbScene.Leave(scene, obj);
@@ -557,7 +557,7 @@ internal static class SceneProbe
                 SceneDb.ObjModel[obj.Index] = null;
                 SceneDb.Objects.Free(obj);
             }
-            AlloyRenderer.UnbindWorldInputs(camera);
+            WorldShaderInputs.UnbindWorldInputs(camera);
             if (viewShell != 0) ((delegate* unmanaged<nint, void>)CameraSlots.Table[1])(viewShell);
             DbFeed.TakeFrame();
             DrawRecipe.Forget(model);

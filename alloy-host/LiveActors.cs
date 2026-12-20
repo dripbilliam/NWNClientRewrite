@@ -537,7 +537,7 @@ internal sealed partial class LiveArea
         if (SceneDb.CamFollow[Camera.Index] == body.Root)
         {
             SceneDb.CamFollow[Camera.Index] = default;
-            AlloyRenderer.ReleaseHostCamera();
+            WorldShaderInputs.ReleaseHostCamera(Camera);
         }
         DbScene.RemoveHighlight(Scene, body.Root);
         FreeBody(body);

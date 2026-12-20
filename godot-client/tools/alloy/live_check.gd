@@ -626,7 +626,7 @@ func _pick_actor(world, renderer) -> Dictionary:
 # Use a ground-targeted spell already on the installed wizard's quickbar.
 # Reject every self-cast mask before entering targeting. No click or cast.
 func _start_preview(desktop) -> bool:
-	if not Target.alloy_output or Target.loaded() or not desktop.target.is_empty(): return false
+	if not Target.alloy_output or Target.loaded() or Target.registered or not desktop.target.is_empty(): return false
 	for binding: Dictionary in desktop.quick_bindings:
 		if int(binding.get("type", 0)) not in [2, 44]: continue
 		var spell: Dictionary = desktop.cast_target_spell(binding)
@@ -640,10 +640,9 @@ func _start_preview(desktop) -> bool:
 			and desktop.target_cursor(-1, true).get("valid", false)
 	return false
 
-func _aim_preview(world, desktop) -> bool:
+func _aim_preview(desktop) -> bool:
 	var camera: Camera3D = session.camera
 	var rect: Rect2 = session.root.get_visible_rect()
-	var player: Vector3 = world.motion.objects[world.controlled_id].render
 	for dy in [0.4, 0.35, 0.3]:
 		for dx in [0.46, 0.54, 0.42, 0.58, 0.38, 0.62]:
 			var point := rect.size * Vector2(dx, dy)
@@ -651,10 +650,18 @@ func _aim_preview(world, desktop) -> bool:
 			var hit: Dictionary = session.registry.pick(camera, point)
 			if hit.is_empty() or int(hit.get("id", -1)) != -1: continue
 			var scene: Vector3 = hit.position
-			_preview_point = Vector3(scene.x, -scene.z, scene.y)
-			Target.set_hover(2, _preview_point, player, desktop.get_instance_id())
+			var ground := Vector3(scene.x, -scene.z, scene.y)
+			if not ground.is_finite() or (_preview_point.is_finite() and ground.distance_to(_preview_point) < 0.25): continue
+			_preview_point = ground
+			Target.set_alloy_hover(2, _preview_point, desktop.get_instance_id())
 			return true
 	return false
+
+func _preview_owner(draw: Dictionary) -> bool:
+	return draw.generation == session.epoch and draw.worldScene == result.visits[0].worldScene \
+		and draw.worldCamera == result.visits[0].worldCamera and draw.worldCamera > 0 and draw.worldScene > 0 \
+		and draw.targetPreview.camera == draw.worldCamera and draw.targetPreview.scene == draw.worldScene \
+		and not Target.registered and not Target.loaded()
 
 # The installed wizard's ring supplies VFX_DUR_LIGHT_WHITE_15 (175), whose
 # duration program 302 adds a local light alongside the 48 braziers.
@@ -1252,18 +1259,22 @@ func _process(_delta: float) -> void:
 				var desktop = ui.desktop
 				if step == "spell preview":
 					if _preview_point == Vector3.INF:
-						if not _start_preview(desktop) or not _aim_preview(world, desktop):
+						if not _start_preview(desktop) or not _aim_preview(desktop):
 							_fail("No ground spell preview from the installed wizard")
 							return
 						_ready_at = Time.get_ticks_msec()
 						return
-					var player: Vector3 = world.motion.objects[world.controlled_id].render
-					Target.set_hover(2, _preview_point, player, desktop.get_instance_id())
+					Target.set_alloy_hover(2, _preview_point, desktop.get_instance_id())
 					var draw: Dictionary = renderer.stats()
 					var preview: Dictionary = draw.targetPreview
 					var expected: Dictionary = Target.current
-					if not preview.active or not expected.get("enabled", false): return
-					if preview.type != 2 or preview.shape != expected.shape or preview.spell != expected.spellId \
+					if not preview.active or not preview.uploaded or not expected.get("enabled", false): return
+					if result.visits[0].has("spell_preview") and draw.presents <= result.visits[0].spell_preview.presents: return
+					if not _preview_owner(draw) or expected.has("player") or not desktop.target_preview_scope_current() \
+							or not Target.has_activation(desktop.get_instance_id()) or expected.type != 2 \
+							or preview.type != expected.type or preview.shape != expected.shape or preview.spell != expected.spellId \
+							or preview.feat != expected.featId or preview.flags != (int(expected.flags) & 31) \
+							or preview.origin != ((int(expected.flags) >> 4) & 1) \
 							or not is_equal_approx(preview.range, expected.range) \
 							or not Vector2(preview.sizeX, preview.sizeY).is_equal_approx(expected["size"]) \
 							or not Vector3(preview.x, preview.y, preview.z).is_equal_approx(_preview_point) \
@@ -1271,13 +1282,28 @@ func _process(_delta: float) -> void:
 						_fail("Alloy target constants differ from the current spell and ground pick")
 						return
 					if Time.get_ticks_msec() - _ready_at < 1600: return
-					result.visits[0].spell_preview = preview
+					preview.presents = draw.presents
+					if not result.visits[0].has("spell_preview"):
+						result.visits[0].spell_preview = preview
+						if not _aim_preview(desktop):
+							_fail("No second ground pick for the active wizard spell")
+						return
+					result.visits[0].spell_preview.replacement = preview
 					desktop.cancel_target()
 					_advance("clear preview", 5)
 					return
-				var cleared: Dictionary = renderer.stats().targetPreview
-				if cleared.active or cleared.type != 0 or cleared.shape != 0 or cleared.range != 0.0 \
-						or not desktop.target.is_empty() or Target.has_activation(desktop.get_instance_id()): return
+				var off: Dictionary = renderer.stats()
+				var cleared: Dictionary = off.targetPreview
+				if off.presents <= result.visits[0].spell_preview.replacement.presents or not cleared.uploaded or cleared.active: return
+				if not _preview_owner(off) or not desktop.target.is_empty() or Target.has_activation(desktop.get_instance_id()):
+					_fail("Target cancellation lost the current CX camera or retained the wizard spell")
+					return
+				for field in ["type", "shape", "spell", "feat", "flags", "origin", "range", "sizeX", "sizeY", "x", "y", "z", "r", "g", "b", "a"]:
+					if cleared[field] != 0:
+						_fail("Cancelled CX target retained " + field)
+						return
+				cleared.presents = off.presents
+				result.visits[0].spell_preview.disabled = cleared
 				result.visits[0].spell_preview.cleared = true
 				_advance("pick", 15)
 				return

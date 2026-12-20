@@ -54,11 +54,11 @@ function Invoke-AlloyHostCheck([string]$Option, [string[]]$Parameters = @()) {
 function Invoke-AlloyClientCheck([string]$Name, [string]$Marker = '', [string[]]$Parameters = @(), [string]$LogSuffix = '') {
     $log = Join-Path $out "$Name$LogSuffix.log"
     $exe = "$project/.tools/Godot_v4.7.2-stable_win64_console.exe"
-    if ($Name -eq 'tile_pixels_check') {
-        # The text check uses the same stb_truetype exports as live HUDs.
+    if ($Name -in 'tile_pixels_check','keyhole_world_check','pick_segment_check') {
+        # The live CX scene checks also start the HUD and require its font exports.
         $gui = Get-Content -LiteralPath "$project/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
         $exe = Join-Path $project $gui.relative
-        $Marker = 'Alloy tile pixels verified'
+        if ($Name -eq 'tile_pixels_check') { $Marker = 'Alloy tile pixels verified' }
     }
     & $exe --headless --path $project --script "res://tools/alloy/$Name.gd" @Parameters 2>&1 |
         Tee-Object -FilePath $log | Select-Object -Last 1
@@ -239,6 +239,8 @@ if ($TilePixels -or $ModelLifetime) {
                 Invoke-AlloyClientCheck 'weather_inputs_check' 'Alloy weather inputs verified'
                 Invoke-AlloyClientCheck 'rain_cover_check' 'Alloy rain cover verified'
             } finally { $env:NWNANALOG_WEATHER_INPUTS = $oldWeather }
+            Invoke-AlloyClientCheck 'target_inputs_check' 'Target preview inputs verified for Alloy'
+            Invoke-AlloyClientCheck 'target_inputs_check' 'Target preview inputs verified for Godot' @('--','--godot-control') '-godot'
             Invoke-AlloyClientCheck 'keyhole_world_check' 'Alloy keyhole ownership verified'
             Invoke-AlloyClientCheck 'actor_picking_check' 'CX installed actor picks verified'
             Invoke-AlloyClientCheck 'door_picking_check' 'Alloy installed door and chest picks verified'

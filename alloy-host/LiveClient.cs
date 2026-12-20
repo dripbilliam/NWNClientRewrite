@@ -137,7 +137,7 @@ public static unsafe partial class LiveClient
                 actorEventOwners = area?.ActorEventOwners ?? 0, actorEventDeliveries = area?.ActorEventDeliveries ?? 0,
                 cxCallbacks = CX.Alloy.Seam.CallbackList.Alive,
                 piecePlays = area?.PiecePlays ?? 0, playingActors = area?.PlayingActors ?? 0, controlled = area?.ControlledPose(_frames),
-                grass = GrassField.HostStats(), targetPreview = AlloyRenderer.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, worldScene = area?.Scene.Value ?? 0, glow = GlowStats(),
+                grass = GrassField.HostStats(), worldCamera = area?.Camera.Value ?? 0, targetPreview = WorldShaderInputs.TargetStats, lighting = area?.LightStats(), particles = EmitterSim.HostStats, worldScene = area?.Scene.Value ?? 0, glow = GlowStats(),
                 bake = new { pages = LightmapBake.VkLivePages, hasSet = LightmapBake.SetHash != 0, cubes = !CasterPass.VkBakeCubes.IsNull,
                     refused = LightmapBake.LoadRefusals, loaded = area?.AreaAcknowledged == true },
                 placeableLights = area?.Lamps ?? 0, shadows = CasterPass.ShadowObservation.Stats(_timing != null),

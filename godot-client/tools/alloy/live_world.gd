@@ -890,10 +890,12 @@ func _sync_target(session, world) -> bool:
 	var value: Dictionary = Target.current
 	if _frames > 0 and value.get("enabled", false) and is_instance_valid(session.gameplay_ui):
 		var desktop = session.gameplay_ui.desktop
+		var caster = world.instances.get(world.controlled_id)
 		if is_instance_valid(desktop) and not desktop.closed and desktop.generation == _generation \
 				and Target.has_activation(desktop.get_instance_id()) \
-				and desktop.target_preview_scope_current() and desktop.area_id == world.area_id \
-				and desktop.actor_id == world.controlled_id and has_actor(world.controlled_id):
+				and desktop.area_id == world.area_id and desktop.actor_id == world.controlled_id \
+				and owns_actor(world.controlled_id, caster) and _admitted(world, world.controlled_id, caster) \
+				and desktop.target_preview_scope_current(world.desired[world.controlled_id].object):
 			var point: Vector3 = value.point
 			var size: Vector2 = value["size"]
 			var colour: Vector4 = value.color

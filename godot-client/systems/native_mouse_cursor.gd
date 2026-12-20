@@ -89,7 +89,9 @@ func world_pointer(hit: Dictionary,blocked: bool) -> void:
 		var fallback: Dictionary=desktop.target_cursor(-1)
 		select(fallback if not fallback.is_empty() else Policy.selection(),pressed); return
 	var targeting: Dictionary=desktop.target_cursor(int(hit.get("id",-1)),not hit.is_empty())
-	if target_preview_owner==0: target_preview_owner=desktop.get_instance_id()
+	if target_preview_owner!=desktop.get_instance_id():
+		clear_target_preview_hover()
+		target_preview_owner=desktop.get_instance_id()
 	if SpellTargetVisual.has_activation(target_preview_owner):
 		present_target_preview(desktop,hit,targeting)
 	if not targeting.is_empty(): select(targeting,pressed); return
@@ -108,6 +110,12 @@ func present_target_preview(desktop,hit: Dictionary,targeting: Dictionary) -> vo
 	if not point is Vector3 or not point.is_finite():
 		clear_target_preview_hover()
 		return
+	var kind:=int(desktop.objects.get(int(hit.get("id",-1)),{}).get("objectType",2))
+	var native_point:=Vector3(point.x,-point.z,point.y)
+	if SpellTargetVisual.alloy_output:
+		# CX owns the followed player's position through DbKeyhole.Write.
+		SpellTargetVisual.set_alloy_hover(kind,native_point,target_preview_owner)
+		return
 	var native_origin: Variant=null
 	if target_presentation_origin.is_valid():
 		var presented: Variant=target_presentation_origin.call()
@@ -120,8 +128,7 @@ func present_target_preview(desktop,hit: Dictionary,targeting: Dictionary) -> vo
 	if not native_origin is Vector3:
 		clear_target_preview_hover()
 		return
-	var kind:=int(desktop.objects.get(int(hit.get("id",-1)),{}).get("objectType",2))
-	SpellTargetVisual.set_hover(kind,Vector3(point.x,-point.z,point.y),native_origin,target_preview_owner)
+	SpellTargetVisual.set_hover(kind,native_point,native_origin,target_preview_owner)
 func hovered_selection(control: Control,dragging: bool) -> Dictionary:
 	if not is_processing_input(): return Policy.selection()
 	while is_instance_valid(control):
@@ -154,7 +161,7 @@ func target_slot(control: Control) -> bool:
 func _process(_delta: float) -> void:
 	var began:=Timing.begin()
 	cursor_step()
-	if target_preview_owner!=0 and SpellTargetVisual.has_activation(target_preview_owner):
+	if not SpellTargetVisual.alloy_output and target_preview_owner!=0 and SpellTargetVisual.has_activation(target_preview_owner):
 		SpellTargetVisual.tick(Time.get_ticks_msec())
 	Timing.finish("callback_mouse_cursor",began)
 func cursor_step() -> void:
